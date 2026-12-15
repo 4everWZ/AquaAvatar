@@ -51,7 +51,8 @@ export async function benchmark({ panel, pets, snapshot, profileDir, app, screen
           return { form: snapshot().pets[index].form, width, height, frames: measure.frames.length,
             paints: paintCounts[index],
             cpuRenderP95Ms: percentile(measure.render, .95), frameP95Ms: percentile(measure.frames, .95),
-            touchesAccepted: Number(touches[index]), pointerToDrawMs: percentile(measure.touch, .95) };
+            touchesAccepted: Number(touches[index]), pointerToDrawMs: percentile(measure.touch, .95),
+            frameIntervalsMs: measure.frames };
         }));
         profile.rounds.push({ count, round, result });
         await save();
