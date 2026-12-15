@@ -12,7 +12,13 @@ Windows 离线检视包完整解压后，双击 `start-viewer.cmd` 可在默认�
 
 转头、俯仰、转身可独立调节，百分比表示该动作的输入量。打开[追视时序对照](http://127.0.0.1:4186/apps/viewer/benchmark.html?follow&rate=60)可自动比较左右方向和两个形态，使用受控帧钟对比同帧的中性与转向画面。结果中的 `onsetMs` 是眼睛、额发与腰带区域变化达到阈值的模拟时刻，衡量动画时序。输入延时和实际帧率需要另测。
 
-默认使用本机 P1 目录下的运行图层。交付到另一个目录时，将 `AQUA_ASSET_DIR` 指向含 `q/png/01.png` 与 `mature/png/01.png` 等图层的目录。服务监听回环地址，只提供检视台、运行模块和这两套共十二张运行图层。
+默认使用本机 P1 目录下的运行图层。交付到另一个目录时，将 `AQUA_ASSET_DIR` 指向含 `q/png/01.png` 与 `mature/png/01.png` 等图层的目录。服务监听回环地址，按白名单提供页面、运行模块、十二张轻量版运行图层和下述检视素材。
+
+### 成女多视角
+
+点击页头的「成女多视角」打开[胸像检视](http://127.0.0.1:4186/apps/viewer/multiview.html)。自动演示包含短扫、左右侧看、眨眼与急反向。指针模式下，在画面上移动或触摸拖动。点击任一朝向进入手调，用滑条检查邻接关键形之间的变化。系统要求减少动画时默认进入手调，暂停时停止连续绘制。百分数是输入量。
+
+此页使用独立的 WebGL 2 绑定试验。需要本地 `.local/multiview/mature/` 下的 `views-01`、`mid-01`、`profile-01` 各一张 `01.png`，以及 `layers-01`、`mid-layers-01`、`profile-layers-01` 各自的 `01/02/03/04/06` 号 PNG。缺少素材时会显示重试入口。离线单文件版 `Aqua-Mature.html` 已内嵌这些素材，直接在支持 WebGL 2 的浏览器中打开。Cubism 导出、复验方式与已知差异见[实测记录](../../evaluations/results/multiview-mature.md)。
 
 [透明视图](http://127.0.0.1:4186/apps/viewer/index.html?embed=1) 可用于查看无控件的完整动作。附加 `form=mature` 选择成熟版。桌宠和工坊直接加载 `characters/dafeiyu/index.mjs` 的 `mountDafeiyu`，可通过 `assetBase` 或 `resolveAsset(form, filename)` 提供其本机图片。挂载返回的控制器支持更换形态、设置姿态和活动、互动、暂停、跳转与释放。
 
