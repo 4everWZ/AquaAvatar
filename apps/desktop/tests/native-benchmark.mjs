@@ -40,7 +40,7 @@ export async function benchmark({ panel, pets, snapshot, profileDir, app, screen
         });
         await Promise.all(windows.map((win) => exec(win, 'window.aquaMeasure.start()')));
         await wait(sample / 2);
-        const touches = await Promise.all(windows.map((win) => exec(win, 'window.aquaMeasure.touch()')));
+        await Promise.all(windows.map((win) => exec(win, 'window.aquaMeasure.touch()')));
         await wait(sample / 2);
         const result = await Promise.all(windows.map(async (win, index) => {
           const measure = await exec(win, 'window.aquaMeasure.stop()');
@@ -48,10 +48,11 @@ export async function benchmark({ panel, pets, snapshot, profileDir, app, screen
           const { width, height } = win.getBounds();
           assert(measure.frames.length > 4);
           assert(paintCounts[index] > 4);
+          assert.equal(measure.touch.length, 1, 'The posed sprite must react to a pointer event');
           return { form: snapshot().pets[index].form, width, height, frames: measure.frames.length,
             paints: paintCounts[index],
             cpuRenderP95Ms: percentile(measure.render, .95), frameP95Ms: percentile(measure.frames, .95),
-            touchesAccepted: Number(touches[index]), pointerToDrawMs: percentile(measure.touch, .95),
+            touchesAccepted: measure.touch.length, pointerToDrawMs: percentile(measure.touch, .95),
             frameIntervalsMs: measure.frames };
         }));
         profile.rounds.push({ count, round, result });

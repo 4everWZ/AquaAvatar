@@ -152,7 +152,6 @@ try {
         armedTouch = { start: performance.now(), accepted: false };
         canvas.dispatchEvent(new PointerEvent('pointerdown', event));
         canvas.dispatchEvent(new PointerEvent('pointerup', event));
-        return armedTouch?.accepted === true;
       },
     } });
   }
