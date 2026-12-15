@@ -51,13 +51,16 @@ function showNotice(text = '', tone = 'warning') {
 }
 
 async function request(action, payload) {
+  const activeTarget = () => !payload?.id || payload.id === selected;
   try {
     const result = await api.request(action, payload);
-    if (result?.ok === false) showNotice(result.message || '无法完成这个操作。');
-    else showNotice(state?.warning);
+    if (activeTarget()) {
+      if (result?.ok === false) showNotice(result.message || '无法完成这个操作。');
+      else showNotice(state?.warning);
+    }
     return result;
   } catch {
-    showNotice('无法联系桌宠窗口。请重试。');
+    if (activeTarget()) showNotice('无法联系桌宠窗口。请重试。');
     return { ok: false };
   }
 }
@@ -120,6 +123,8 @@ function selectPet(id) {
   if (selected === id) return;
   selected = id;
   companion = undefined;
+  $('perception-health').hidden = true;
+  showNotice(state.warning);
   $('message').value = drafts.get(id) ?? '';
   $('messages').replaceChildren();
   updateActivity();
@@ -190,6 +195,7 @@ function paintMode() {
   $('local-chat-hint').hidden = savedMode !== 'local';
   $('memory-label').textContent = savedMode === 'studio' ? '允许工坊保存本次感知' : '保留本实例的陪伴记录';
   $('memory-hint').hidden = savedMode === 'studio';
+  $('perception-health').hidden = savedMode !== 'studio' || companion?.perceptionHealth !== 'degraded';
   $('share-desktop').hidden = savedMode !== 'studio';
   $('share-desktop').disabled = !['sensing', 'sending', 'memory'].every((key) => companion?.permissions?.[key]);
 }
@@ -250,8 +256,9 @@ $('clear-history').addEventListener('click', async () => {
   if (result?.ok && !result.cancelled && id === selected) await loadCompanion();
 });
 $('share-desktop').addEventListener('click', async () => {
+  const id = selected;
   const result = await forCompanion('share-desktop');
-  if (result?.ok && !result.cancelled) showNotice('工坊已收到本次状态。', 'success');
+  if (id === selected && result?.ok && !result.cancelled) showNotice('工坊已收到本次状态。', 'success');
 });
 
 $('connection').addEventListener('submit', async (event) => {

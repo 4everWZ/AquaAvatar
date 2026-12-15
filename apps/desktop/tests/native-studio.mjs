@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { makeStudioWindows } from '../src/studio.mjs';
+import { wireDesktopPerception } from '../src/desktop-perception.mjs';
 
 export async function verifyStudioObservation() {
   let responseChoice = 0;
@@ -42,9 +43,10 @@ export async function verifyStudioObservation() {
     if (revokeWhileReviewing) granted = false;
     return { response: responseChoice };
   } });
+  const perception = wireDesktopPerception({ readIdleState: () => { sampleCalls++; return 'active'; } });
   try {
     await studio.open(1, value);
-    const args = { value, sample: () => { sampleCalls++; return 'active'; }, allowed: () => granted };
+    const args = { value, sample: (stillOpen) => perception.sample(1, () => stillOpen() && granted), allowed: () => granted };
     assert.equal((await studio.share(1, args)).ok, false);
     assert.equal(reviewCalls, 0);
     assert.equal(sampleCalls, 0);

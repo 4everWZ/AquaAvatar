@@ -62,8 +62,10 @@ export function makeStudioWindows({ show = true, review = (win, options) => dial
       sharing.add(id);
       try {
         if (!await allowed()) return { ok: false, message: '桌面感知、发送和工坊记录授权均需启用。' };
-        const state = sample();
-        if (!['active', 'idle'].includes(state)) return { ok: false, message: '无法确认当前桌面的活跃状态。' };
+        const reading = await sample(stillOpen);
+        if (reading?.reason === 'denied') return { ok: false, message: '授权或目标已变更，本次未发送。' };
+        const state = reading?.state;
+        if (reading?.ok !== true || !['active', 'idle'].includes(state)) return { ok: false, message: '无法确认当前桌面的活跃状态。' };
         if (!stillOpen()) return { ok: false, message: '工坊窗口不可用。' };
         const { response } = await review(record.win, {
           type: 'question', title: '分享一条桌面感知', message: `发送桌面状态「${state === 'idle' ? '空闲' : '活跃'}」？`,

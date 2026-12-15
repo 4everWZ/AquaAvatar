@@ -11,6 +11,7 @@ import { makeSpeechQueue } from './src/speech.mjs';
 import { makeStudioWindows } from './src/studio.mjs';
 import { studioBase } from './src/studio-url.mjs';
 import { createCompanion } from './src/companion.cjs';
+import { wireDesktopPerception } from './src/desktop-perception.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const portable = !process.defaultApp;
@@ -25,13 +26,16 @@ const resources = {
 const ACTIVE_NAMES = new Set(['idle', 'thinking', 'speaking', 'working', 'listening', 'success']);
 const pets = new Map();
 const status = new Map();
+const sharingRevisions = new Map();
 const winOptions = {
   preload: join(here, 'preload.cjs'), backgroundThrottling: !profileDir, contextIsolation: true,
   sandbox: true, nodeIntegration: false, webviewTag: false, devTools: false,
 };
-let state, stateFile, panel, tray, warning, shortcut, companion, studio, speechDeadline;
+let state, stateFile, panel, tray, warning, shortcut, companion, studio, perception, speechDeadline;
 let passThrough = false;
 let locked = false;
+let screenLocked = false;
+let lockRevision = 0;
 let quitting = false;
 let stateDirty = false;
 let moveWrite;
@@ -254,11 +258,13 @@ async function removePet(pet) {
     buttons: ['取消', '移除'], defaultId: 0, cancelId: 0, noLink: true,
   });
   if (result.response !== 1 || !state.pets.includes(pet)) return false;
+  invalidateSharing(pet.id);
   const forgotten = await companion.dispatch(pet.id, 'forget');
   if (forgotten?.ok === false) throw new Error(forgotten.message);
   speech.clear(pet.id);
   studio.close(pet.id);
   status.delete(pet.id);
+  sharingRevisions.delete(pet.id);
   state.pets = state.pets.filter(({ id }) => id !== pet.id);
   pets.get(pet.id)?.destroy();
   pets.delete(pet.id);
@@ -366,6 +372,40 @@ function acceptCompanion(payload) {
   }
 }
 
+function invalidateSharing(id) {
+  sharingRevisions.set(id, (sharingRevisions.get(id) ?? 0) + 1);
+  perception.forget(id);
+  studio.abortShares(id);
+}
+
+function studioGrant(value) {
+  return value?.mode === 'studio' && typeof value.studioUrl === 'string' &&
+    ['sensing', 'sending', 'memory'].every((key) => value.permissions?.[key] === true);
+}
+
+async function shareDesktop(pet, payload) {
+  if (Object.keys(payload).some((key) => key !== 'action' && key !== 'id')) {
+    return { ok: false, message: '只能分享当前实例的桌面状态。' };
+  }
+  const shareRevision = sharingRevisions.get(pet.id);
+  const sessionRevision = lockRevision;
+  const active = () => !quitting && !locked && state.pets.includes(pet) &&
+    sharingRevisions.get(pet.id) === shareRevision && lockRevision === sessionRevision;
+  if (!active()) return { ok: false, message: '当前实例不可采样。' };
+  const current = await companion.dispatch(pet.id, 'get');
+  if (!active() || !studioGrant(current)) return { ok: false, message: '桌面感知、发送和工坊记录授权均需启用。' };
+
+  const allowed = async () => {
+    if (!active()) return false;
+    const latest = await companion.dispatch(pet.id, 'get');
+    return active() && studioGrant(latest) && latest.studioUrl === current.studioUrl;
+  };
+  return studio.share(pet.id, {
+    value: current.studioUrl, allowed,
+    sample: (stillOpen) => perception.sample(pet.id, async () => stillOpen() && await allowed() && stillOpen()),
+  });
+}
+
 async function companionAction(pet, payload) {
   if (payload?.action === 'open-studio-browser') {
     const current = await companion.dispatch(pet.id, 'get');
@@ -373,20 +413,7 @@ async function companionAction(pet, payload) {
     await shell.openExternal(studioBase(current.studioUrl).href);
     return { ok: true };
   }
-  if (payload?.action === 'share-desktop') {
-    const current = await companion.dispatch(pet.id, 'get');
-    const permitted = (value) => value?.mode === 'studio' && typeof value.studioUrl === 'string' &&
-      ['sensing', 'sending', 'memory'].every((key) => value.permissions?.[key] === true);
-    if (locked || !permitted(current)) return { ok: false, message: '桌面感知、发送和工坊记录授权均需启用。' };
-    return studio.share(pet.id, {
-      value: current.studioUrl,
-      sample: () => powerMonitor.getSystemIdleState(300),
-      allowed: async () => {
-        const latest = await companion.dispatch(pet.id, 'get');
-        return !locked && state.pets.includes(pet) && permitted(latest) && latest.studioUrl === current.studioUrl;
-      },
-    });
-  }
+  if (payload?.action === 'share-desktop') return shareDesktop(pet, payload);
   const accepted = acceptCompanion(payload);
   if (!accepted) return { ok: false, message: '陪伴设置有误。' };
   if (accepted[0] === 'clear-history') {
@@ -396,7 +423,7 @@ async function companionAction(pet, payload) {
     });
     if (result.response !== 1) return { ok: true, cancelled: true };
   }
-  if (accepted[0] === 'configure' || accepted[0] === 'permissions') studio.abortShares(pet.id);
+  if (accepted[0] === 'configure' || accepted[0] === 'permissions') invalidateSharing(pet.id);
   const reply = await companion.dispatch(pet.id, ...accepted);
   if (reply?.ok === false) return { ok: false, message: cleanText(reply.message, 240) };
   if (accepted[0] === 'configure') studio.close(pet.id);
@@ -405,6 +432,7 @@ async function companionAction(pet, payload) {
       mode: ['local', 'openai', 'studio'].includes(reply?.mode) ? reply.mode : 'local',
       endpoint: cleanText(reply?.endpoint, 1000), model: cleanText(reply?.model, 180), studioUrl: cleanText(reply?.studioUrl, 1000),
       available: reply?.available !== false, hasKey: reply?.hasKey === true,
+      perceptionHealth: perception.health(pet.id),
       memoryWarning: reply?.memoryWarning === true,
       role: ['companion', 'focus', 'memo'].includes(reply?.role) ? reply.role : 'companion',
       roleName: cleanText(reply?.roleName, 40), persona: cleanText(reply?.persona, 600),
@@ -497,6 +525,7 @@ async function routeCommand(event, action, payload) {
 
 function suspend() {
   locked = true;
+  lockRevision++;
   speech.clear();
   persist();
   for (const pet of state.pets) {
@@ -524,6 +553,7 @@ async function init() {
   session.defaultSession.on('will-download', (event) => event.preventDefault());
   protocol.handle('aqua', serve);
   studio = makeStudioWindows();
+  perception = wireDesktopPerception({ readIdleState: (threshold) => powerMonitor.getSystemIdleState(threshold) });
   companion = createCompanion({
     storeDir: join(app.getPath('userData'), 'companion'), safeStorage, emit: companionEmit,
     openStudio: (id, url) => studio.open(id, url),
@@ -547,10 +577,10 @@ async function init() {
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) {
     screen.on(event, () => { for (const pet of state.pets) syncPet(pet, { adjustBounds: true }); });
   }
-  powerMonitor.on('lock-screen', suspend);
-  powerMonitor.on('unlock-screen', resume);
+  powerMonitor.on('lock-screen', () => { screenLocked = true; suspend(); });
+  powerMonitor.on('unlock-screen', () => { screenLocked = false; resume(); });
   powerMonitor.on('suspend', suspend);
-  powerMonitor.on('resume', () => { if (powerMonitor.getSystemIdleState(1) !== 'locked') resume(); });
+  powerMonitor.on('resume', () => { if (!screenLocked) resume(); });
   if (profileDir) {
     if (benchmarkMode) {
       const { benchmark } = await import('./tests/native-benchmark.mjs');

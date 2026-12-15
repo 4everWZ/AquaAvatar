@@ -29,6 +29,8 @@ export async function verify({ panel, pets, snapshot, profileDir, app, screen, s
     assert.equal(await script(panel, `window.aquaDesktop.request('unsupported')`).then(({ ok }) => ok), false);
     assert.equal(await script(panel, `fetch('https://example.invalid/').then(() => false, () => true)`), true);
     const firstId = snapshot().pets[0].id;
+    const forged = await script(panel, `window.aquaDesktop.request('companion', { id: ${firstId}, action: 'share-desktop', state: 'active' })`);
+    assert.deepEqual(forged, { ok: false, message: '只能分享当前实例的桌面状态。' });
     await expectForm(firstId, 'q');
     completed.push('Native Windows host loads the offline shared renderer and isolates Node/remote navigation');
 
