@@ -192,7 +192,7 @@ export async function mountAvatar(canvas, options = {}) {
       next = null;
       assets = null;
       pendingHit = null;
-      renderer.clearTextures();
+      renderer.clearScene();
       previous?.session.dispose();
       previous?.assets.dispose();
       scene.session.seek(frameContext(0));

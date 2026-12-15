@@ -75,6 +75,7 @@ function bindHead(config, images, createCanvas, imageOrigins) {
     mouthCommand,
     layer(fore, 60, 19, config.fore),
   ];
+  commands.forEach((command, index) => { command.topologyId = index; });
 
   let previous = {};
   return {
