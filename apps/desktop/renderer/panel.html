@@ -72,6 +72,14 @@
           </div>
         </section>
         <section id="companion" aria-label="陪伴与授权" hidden>
+          <div class="group" id="chat-group">
+            <h2>对话 <span id="activity" role="status"></span></h2>
+            <div id="messages" role="log" aria-label="对话记录" aria-live="polite"></div>
+            <form id="chat"><label for="message" class="screen-reader">发给当前桌宠</label><input id="message" maxlength="2000" placeholder="对大肥鱼说点什么" autocomplete="off" required><button class="primary">发送</button><button id="cancel-chat" type="button" class="quiet" hidden>取消</button></form>
+            <p id="local-chat-hint" class="hint">可试试「专注 25 分钟」「5 分钟后提醒我喝水」或「记住 …」。</p>
+            <p id="remote-chat-hint" class="hint" hidden>在下方授权发送后可使用此服务。</p>
+            <button type="button" id="clear-history" class="quiet">清除本实例记录</button>
+          </div>
           <div class="group">
             <form id="connection">
               <div class="switch-row"><label for="mode">陪伴来源</label><select id="mode">
@@ -102,13 +110,6 @@
             <label class="switch-row"><span id="memory-label">保留本实例的陪伴记录</span><input id="grant-memory" class="toggle" type="checkbox"></label>
             <p id="memory-hint" class="hint">关闭后会清除当前来源的已保存对话和记忆。</p>
             <div class="buttons"><button id="share-desktop" class="quiet" hidden>审阅并分享当前桌面状态</button></div>
-          </div>
-          <div class="group" id="chat-group">
-            <h2>对话 <span id="activity" role="status"></span></h2>
-            <div id="messages" role="log" aria-label="对话记录" aria-live="polite"></div>
-            <form id="chat"><label for="message" class="screen-reader">发给当前桌宠</label><input id="message" maxlength="2000" placeholder="对大肥鱼说点什么" autocomplete="off" required><button class="primary">发送</button><button id="cancel-chat" type="button" class="quiet" hidden>取消</button></form>
-            <p id="local-chat-hint" class="hint">可试试「专注 25 分钟」「5 分钟后提醒我喝水」或「记住 …」。</p>
-            <button type="button" id="clear-history" class="quiet">清除本实例记录</button>
           </div>
         </section>
       </section>

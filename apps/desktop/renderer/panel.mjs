@@ -121,6 +121,8 @@ function selectPet(id) {
   selected = id;
   companion = undefined;
   $('message').value = drafts.get(id) ?? '';
+  $('messages').replaceChildren();
+  updateActivity();
   paint();
   if (tab === 'companion') void loadCompanion();
 }
@@ -169,8 +171,10 @@ function appendMessage(role, text) {
 
 function updateActivity() {
   const labels = { thinking: '正在想', working: '正在处理', listening: '在听', speaking: '正在说话' };
+  const needsGrant = companion?.mode === 'openai' && !companion.permissions.sending;
   $('activity').textContent = labels[activity.get(selected)] ?? '';
-  $('chat').querySelector('button').disabled = pendingChats.has(selected);
+  $('chat').querySelector('button').disabled = !companion?.available || needsGrant || pendingChats.has(selected);
+  $('remote-chat-hint').hidden = !needsGrant;
   $('cancel-chat').hidden = !pendingChats.has(selected);
 }
 
@@ -280,7 +284,7 @@ $('chat').addEventListener('submit', async (event) => {
   event.preventDefault();
   const id = selected;
   const text = $('message').value.trim();
-  if (!text || pendingChats.has(id)) return;
+  if (!text || !companion?.available || $('chat').querySelector('button').disabled) return;
   pendingChats.add(id);
   updateActivity();
   const reply = await forCompanion('chat', { text });
