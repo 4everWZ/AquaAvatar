@@ -17,12 +17,12 @@ async function until(predicate, description) {
   throw new Error(`Timed out waiting for ${description}`);
 }
 
-export async function benchmarkResources({ panel, pets, snapshot, profileDir, app, screen, remove }) {
+export async function benchmarkResources({ panel, pets, snapshot, profileDir, app, screen, tiers, remove }) {
   const output = join(profileDir, 'desktop-resources.json');
   const details = {
     startedAt: new Date().toISOString(), electron: process.versions.electron, platform: process.platform,
     displayScale: screen.getPrimaryDisplay().scaleFactor, nativeWindowOpacity: 0, offscreenRendering: true,
-    frameRateCap: 60, phases: [], switches: [],
+    frameRateCap: 60, tiers, phases: [], switches: [],
   };
   const save = () => writeFile(output, JSON.stringify(details, null, 2));
   const execute = (win, source) => win.webContents.executeJavaScript(source, true);
@@ -65,7 +65,7 @@ export async function benchmarkResources({ panel, pets, snapshot, profileDir, ap
       view.frames = await Promise.all(windows.map(async ([id, win], index) => {
         const samples = await execute(win, 'window.aquaMeasure.stop()');
         const { width, height } = win.getBounds();
-        return { id, width, height, paints: paintCounts[index], frameP95Ms: percentile(samples.frames, .95),
+        return { id, width, height, paints: paintCounts[index], draws: samples.render.length, frameP95Ms: percentile(samples.frames, .95),
           cpuRenderP95Ms: percentile(samples.render, .95), touchMs: samples.touch, frameIntervalsMs: samples.frames };
       }));
       if (touch) assert(view.frames.every((record) => record.paints > 4 && record.touchMs.length === 1), `${name} expects active, interactive rendering`);
@@ -78,7 +78,7 @@ export async function benchmarkResources({ panel, pets, snapshot, profileDir, ap
   try {
     assert.equal(pets.size, 0, 'Start with a dedicated profile seeded with zero pets');
     await phase(0, 'empty', 6);
-    for (const count of [1, 2, 4]) {
+    for (const count of tiers) {
       const ids = [];
       for (let i = 0; i < count; i++) {
         const { id } = await action('add');
@@ -103,13 +103,12 @@ export async function benchmarkResources({ panel, pets, snapshot, profileDir, ap
       assert([...pets.values()].every((win) => !win.isVisible()));
       await phase(count, 'hidden', 8, { frameProbe: true });
       for (const id of ids) await action('visible', { id, value: true });
-      assert([...pets.values()].every((win) => win.isVisible()));
+      await until(() => [...pets.values()].every((win) => win.isVisible()), 'all pet windows to show');
       await wait(1500);
       await phase(count, 'restored', 6, { frameProbe: true, touch: true });
       const windows = [...pets.values()];
       for (const id of ids) assert(await remove(id));
-      assert.equal(pets.size, 0);
-      assert(windows.every((win) => win.isDestroyed()));
+      await until(() => pets.size === 0 && windows.every((win) => win.isDestroyed()), 'all pet windows to close');
       await phase(count, 'released', 9);
     }
     details.ok = true;

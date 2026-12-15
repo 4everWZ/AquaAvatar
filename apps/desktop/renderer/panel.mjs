@@ -104,7 +104,7 @@ function paint() {
   if (!pet) return;
   $('pet-title').textContent = `大肥鱼 #${pet.id}`;
   paintPortrait($('pet-sign'), pet.form);
-  const label = pet.status === 'loading' ? '正在加载立绘' : pet.status === 'error' ? '立绘加载失败' : pet.speaking ? '正在说话' : pet.visible ? '显示中' : '已隐藏';
+  const label = !pet.visible ? '已隐藏' : pet.status === 'loading' ? '正在加载立绘' : pet.status === 'error' ? '立绘加载失败' : pet.speaking ? '正在说话' : '显示中';
   $('pet-state').textContent = `${pet.form === 'q' ? 'Q 版' : '成熟版'} · ${label}`;
   $('visibility').textContent = pet.visible ? '隐藏' : '显示';
   $('visibility').dataset.next = String(!pet.visible);

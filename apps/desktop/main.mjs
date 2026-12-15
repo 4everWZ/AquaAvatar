@@ -18,6 +18,7 @@ const portable = !process.defaultApp;
 const project = portable ? here : resolve(here, '../..');
 const profileDir = process.env.AQUA_DESKTOP_VERIFY_DIR;
 const benchmarkMode = profileDir && process.env.AQUA_DESKTOP_VERIFY_PERF;
+const resourceTiers = benchmarkMode === 'resources' ? [1, 2, 4] : benchmarkMode === 'resources-one' ? [1] : null;
 const resources = {
   renderer: join(here, 'renderer'), project,
   art: join(project, portable ? 'rig-assets' : '.local/p1/v1'),
@@ -75,7 +76,7 @@ function snapshot() {
 }
 
 function petSnapshot(pet) {
-  return { ...pet, passThrough, speaking: speech.current() === pet.id, verify: Boolean(profileDir) };
+  return { ...pet, passThrough, rendering: pet.visible && !locked, speaking: speech.current() === pet.id, verify: Boolean(profileDir) };
 }
 
 function broadcast() {
@@ -173,16 +174,18 @@ function syncPet(pet, { adjustBounds = false } = {}) {
   const win = pets.get(pet.id);
   if (!win || win.isDestroyed()) return;
   if (adjustBounds) win.setBounds(boundsFor(pet));
+  const loaded = win.webContents.getURL() === PET_URL;
+  const readyToShow = loaded && status.has(pet.id) && status.get(pet.id) !== 'loading';
   if (benchmarkMode) {
-    if (benchmarkMode === 'resources' && (!pet.visible || locked)) win.hide();
-    else if (win.webContents.getURL() === PET_URL && !win.isVisible()) win.showInactive();
+    if (resourceTiers && (!pet.visible || locked)) win.hide();
+    else if ((resourceTiers ? readyToShow : loaded) && !win.isVisible()) win.showInactive();
     send(win, { type: 'state', data: petSnapshot(pet) });
     return;
   }
   win.setAlwaysOnTop(state.overlay);
-  win.setIgnoreMouseEvents(passThrough);
-  if (profileDir || locked || !pet.visible) win.hide();
-  else if (win.webContents.getURL() === PET_URL && !win.isVisible()) win.showInactive();
+  win.setIgnoreMouseEvents(passThrough || Boolean(profileDir));
+  if (locked || !pet.visible) win.hide();
+  else if (readyToShow && !win.isVisible()) win.showInactive();
   send(win, { type: 'state', data: petSnapshot(pet) });
 }
 
@@ -192,7 +195,7 @@ function makePetWindow(pet) {
     ...bounds, frame: false, thickFrame: false, transparent: true,
     backgroundColor: '#00000000', hasShadow: false, skipTaskbar: true, resizable: false,
     fullscreenable: false, minimizable: false, maximizable: false, show: false,
-    opacity: benchmarkMode ? 0 : 1, focusable: !benchmarkMode,
+    opacity: profileDir ? 0 : 1, focusable: !profileDir,
     webPreferences: benchmarkMode
       ? { ...winOptions, offscreen: { deviceScaleFactor: screen.getDisplayMatching(bounds).scaleFactor } }
       : winOptions,
@@ -210,13 +213,13 @@ function makePetWindow(pet) {
     });
   }
   win.on('close', (event) => {
-    if (quitting) return;
+    if (quitting || !state.pets.includes(pet)) return;
     event.preventDefault();
     changePet(pet, 'visible', false);
   });
   win.once('closed', () => { if (pets.get(pet.id) === win) pets.delete(pet.id); });
   win.on('move', () => {
-    if (quitting || !pets.has(pet.id)) return;
+    if (quitting || !state.pets.includes(pet)) return;
     const [x, y] = win.getPosition();
     pet.position = { x, y };
     stateDirty = true;
@@ -225,7 +228,7 @@ function makePetWindow(pet) {
   });
   win.webContents.on('context-menu', () => popupPetMenu(pet, win));
   win.webContents.on('render-process-gone', () => {
-    if (quitting || !pets.has(pet.id)) return;
+    if (quitting || !state.pets.includes(pet)) return;
     status.set(pet.id, 'error');
     speech.clear(pet.id);
     win.hide();
@@ -238,6 +241,7 @@ function makePetWindow(pet) {
 }
 
 function changePet(pet, key, value) {
+  if (key === 'form' && pet.form !== value) status.set(pet.id, 'loading');
   pet[key] = value;
   if ((key === 'visible' && !value) || (key === 'muted' && value)) speech.clear(pet.id);
   syncPet(pet, { adjustBounds: key === 'scale' });
@@ -267,8 +271,7 @@ async function removePet(pet, confirmedForBenchmark = false) {
   status.delete(pet.id);
   sharingRevisions.delete(pet.id);
   state.pets = state.pets.filter(({ id }) => id !== pet.id);
-  pets.get(pet.id)?.destroy();
-  pets.delete(pet.id);
+  pets.get(pet.id)?.close();
   commit();
   return true;
 }
@@ -477,8 +480,14 @@ async function routeCommand(event, action, payload) {
           if (speech.finish(pet.id, payload.token) && speech.current() === null) clearTimeout(speechDeadline);
         }
         break;
-      case 'ready': status.set(pet.id, 'ready'); broadcast(); break;
-      case 'load-failed': status.set(pet.id, 'error'); broadcast(); break;
+      case 'ready':
+      case 'load-failed':
+        if (payload?.form === pet.form) {
+          status.set(pet.id, action === 'ready' ? 'ready' : 'error');
+          syncPet(pet);
+          broadcast();
+        }
+        break;
       default: return { ok: false };
     }
     return { ok: true };
@@ -583,9 +592,9 @@ async function init() {
   powerMonitor.on('suspend', suspend);
   powerMonitor.on('resume', () => { if (!screenLocked) resume(); });
   if (profileDir) {
-    if (benchmarkMode === 'resources') {
+    if (resourceTiers) {
       const { benchmarkResources } = await import('./tests/native-resources.mjs');
-      await benchmarkResources({ panel, pets, snapshot, profileDir, app, screen,
+      await benchmarkResources({ panel, pets, snapshot, profileDir, app, screen, tiers: resourceTiers,
         remove: (id) => removePet(state.pets.find((pet) => pet.id === id), true) });
       return;
     }

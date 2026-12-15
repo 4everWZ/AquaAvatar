@@ -20,6 +20,8 @@ export async function verify({ panel, pets, snapshot, profileDir, app, screen, s
   let exit = 0;
   const script = (win, source) => win.webContents.executeJavaScript(source, true);
   const click = (selector) => script(panel, `document.querySelector(${JSON.stringify(selector)}).click()`);
+  const command = (name, payload) => script(panel, `window.aquaDesktop.request(${JSON.stringify(name)}, ${JSON.stringify(payload)})`);
+  const playback = (id) => script(pets.get(id), 'window.aquaMeasure?.playback()');
   const expectForm = (id, form) => eventually(`${id} to render ${form}`, async () =>
     snapshot().pets.some((pet) => pet.id === id && pet.status === 'ready') &&
       await script(pets.get(id), `document.documentElement.dataset.form === ${JSON.stringify(form)}`));
@@ -27,7 +29,7 @@ export async function verify({ panel, pets, snapshot, profileDir, app, screen, s
     await eventually('settings have loaded', () => script(panel, `Boolean(document.querySelector('.pet-item'))`).catch(() => false));
     assert.equal(await script(panel, `typeof process`), 'undefined');
     assert.equal(await script(panel, `window.aquaDesktop.request('unsupported')`).then(({ ok }) => ok), false);
-    assert.equal(await script(panel, `fetch('https://example.invalid/').then(() => false, () => true)`), true);
+    assert.equal(await script(panel, `fetch('http://127.0.0.1:1/').then(() => false, () => true)`), true);
     const firstId = snapshot().pets[0].id;
     const forged = await script(panel, `window.aquaDesktop.request('companion', { id: ${firstId}, action: 'share-desktop', state: 'active' })`);
     assert.deepEqual(forged, { ok: false, message: '只能分享当前实例的桌面状态。' });
@@ -44,13 +46,30 @@ export async function verify({ panel, pets, snapshot, profileDir, app, screen, s
     await expectForm(secondId, 'q');
     await expectForm(firstId, 'mature');
     assert.notDeepEqual(pets.get(firstId).getNativeWindowHandle(), pets.get(secondId).getNativeWindowHandle());
+    for (const win of pets.values()) {
+      assert(win.isVisible());
+      assert(!win.isFocused() && !win.webContents.isOffscreen());
+      assert.equal(win.getOpacity(), 0);
+    }
     completed.push('Two separate native windows remain in independently switched forms');
 
     await script(panel, `(() => { const input = document.querySelector('#scale'); input.value = '130'; input.dispatchEvent(new Event('change')); })()`);
     await eventually('native scale', () => Math.abs(pets.get(secondId).getBounds().width - Math.min(416, screen.getPrimaryDisplay().workArea.width)) <= 2);
     assert.equal(snapshot().pets[0].scale, 100);
     await click('#visibility');
-    await eventually('selected pet hidden', () => !snapshot().pets[1].visible);
+    await eventually('selected pet hidden', () => !snapshot().pets[1].visible && !pets.get(secondId).isVisible());
+    await eventually('hidden pet paused', async () => (await playback(secondId))?.playing === false);
+    const hidden = await playback(secondId);
+    await command('form', { id: secondId, value: 'mature' });
+    await command('muted', { id: secondId, value: true });
+    await command('react', { id: secondId });
+    await delay(250);
+    assert.deepEqual(await playback(secondId), hidden);
+    assert.equal(snapshot().pets[1].form, 'mature');
+    assert(snapshot().pets[1].muted);
+    await command('retry', { id: secondId });
+    await eventually('hidden renderer shell', async () => Boolean(await playback(secondId)));
+    assert.deepEqual(await playback(secondId), { form: null, playing: false, time: 0 });
     await click('#pass-through');
     await eventually('pass-through on', () => snapshot().passThrough);
     await script(pets.get(firstId), `document.body.classList.contains('pass-through')`).then(assert.ok);
@@ -58,10 +77,19 @@ export async function verify({ panel, pets, snapshot, profileDir, app, screen, s
     await eventually('native topmost cleared', () => !pets.get(firstId).isAlwaysOnTop() && !pets.get(secondId).isAlwaysOnTop());
     await click('#restore');
     await eventually('both pets restored', () => snapshot().pets.every(({ visible }) => visible) && !snapshot().passThrough);
+    await expectForm(secondId, 'mature');
+    assert(pets.get(secondId).isVisible() && (await playback(secondId)).playing);
+    await command('form', { id: secondId, value: 'q' });
+    await command('muted', { id: secondId, value: false });
+    await expectForm(secondId, 'q');
     await click('#overlay');
     await eventually('native topmost restored', () => pets.get(firstId).isAlwaysOnTop() && pets.get(secondId).isAlwaysOnTop());
     suspend();
+    await eventually('suspended pets paused', async () => !(await playback(firstId))?.playing && !(await playback(secondId))?.playing);
+    assert([...pets.values()].every((win) => !win.isVisible()));
     resume();
+    await eventually('resumed pets playing', async () => (await playback(firstId))?.playing && (await playback(secondId))?.playing);
+    assert([...pets.values()].every((win) => win.isVisible()));
     assert.equal(snapshot().passThrough, false);
     assert(snapshot().pets.every(({ visible }) => visible));
     const saved = JSON.parse(await readFile(join(profileDir, 'desktop-v1.json'), 'utf8'));

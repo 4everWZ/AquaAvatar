@@ -76,7 +76,7 @@ try {
   copyNamedFiles(here, app, ['main.mjs', 'package.json', 'preload.cjs']);
   copyPublicModules(join(here, 'src'), join(app, 'src'));
   copyNamedFiles(join(here, 'renderer'), join(app, 'renderer'), ['panel.html', 'panel.css', 'panel.mjs', 'pet.html', 'pet.css', 'pet.mjs']);
-  copyNamedFiles(join(here, 'tests'), join(app, 'tests'), ['native-smoke.mjs', 'native-benchmark.mjs', 'native-studio.mjs']);
+  copyNamedFiles(join(here, 'tests'), join(app, 'tests'), ['native-smoke.mjs', 'native-benchmark.mjs', 'native-resources.mjs', 'native-studio.mjs']);
   for (const dir of codeDirectories) copyPublicModules(join(root, dir), join(app, dir));
   for (const form of ['q', 'mature']) {
     const layerSource = join(source, form, 'png');
