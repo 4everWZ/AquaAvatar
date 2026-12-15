@@ -23,7 +23,7 @@ function sourcePlan(rig) {
   const head = rig.head;
   return {
     // Pass originals to the binders once so each final material is painted directly.
-    '01': rig.body.tail.occlusion ? transient : undefined,
+    '01': transient,
     '02': transient,
     '03': transient,
     '04': transient,

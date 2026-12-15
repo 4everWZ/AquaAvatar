@@ -42,6 +42,30 @@ const painted = {
   mature: [[815, 2325], [1121, 2205], [1532, 2245]],
 };
 
+test('the mature tail binds a cropped material with the original atlas UVs', () => {
+  const rig = dafeiyuCharacter.forms.mature;
+  const image = { width: rig.width, height: rig.height };
+  const calls = [];
+  const createCanvas = (width, height) => ({
+    width,
+    height,
+    getContext: () => ({
+      drawImage(...args) { calls.push(args); },
+    }),
+  });
+  const [left, top, right, bottom] = rig.textureRegions['01'];
+  const width = right - left;
+  const height = bottom - top;
+  const tail = createTailMesh(rig, image, createCanvas);
+  const original = createTailMesh(rig);
+  const neutral = (x, y) => [x, y];
+  assert.equal(tail.source.width, width);
+  assert.equal(tail.source.height, height);
+  assert.deepEqual(calls, [[image, left, top, width, height, 0, 0, width, height]]);
+  assert.deepEqual(tail.uvRegion, [left / rig.width, top / rig.height, width / rig.width, height / rig.height]);
+  assert.deepEqual(tail.build(articulateMotion(), neutral), original.build(articulateMotion(), neutral));
+});
+
 for (const [form, rig] of Object.entries(dafeiyuCharacter.forms)) {
   test(`${form}: the flukes fan out across the peduncle and clear the feet`, () => {
     const tail = createTailMesh(rig);

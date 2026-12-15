@@ -443,7 +443,7 @@ export const bodyPlugin = {
       },
       buildFrame() {
         return [
-          { layer: '01', order: 10, topologyId: 'tail', source: tail.source, mesh: tail.build(motion, point) },
+          { layer: '01', order: 10, topologyId: 'tail', source: tail.source, uvRegion: tail.uvRegion, mesh: tail.build(motion, point) },
           { layer: '03', order: 30, topologyId: 'body', source, mesh: body.update() },
         ];
       },

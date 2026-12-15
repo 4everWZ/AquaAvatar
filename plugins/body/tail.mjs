@@ -23,10 +23,17 @@ function interpolate(knots, values, coordinate) {
 // from the colours on either side. Keep alpha and the original asset intact.
 function bindMaterial(rig, image, createCanvas) {
   const seam = rig.body.tail.occlusion;
-  if (!seam || !image || !createCanvas) return;
-  const [left, top, right, bottom] = rig.textureRegions['01'];
+  const region = rig.textureRegions?.['01'];
+  if (!region || !image || !createCanvas) return;
+  const [left, top, right, bottom] = region;
   const canvas = createCanvas(right - left, bottom - top);
   const ctx = canvas.getContext('2d');
+  if (!seam) {
+    // Bake the same authored region that the renderer used to crop at upload.
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(image, left, top, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
   ctx.drawImage(image, -left, -top);
   const { x, y, spacing, above, below } = seam;
   const width = (y.length - 1) * spacing + 1;
@@ -214,11 +221,17 @@ function poseSpine(rows, root, shape, motion, body, floor, bounds) {
 export function createTailMesh(rig, image, createCanvas) {
   const shape = rig.body.tail;
   const source = bindMaterial(rig, image, createCanvas);
-  const { mesh, rows } = bindSurface(rig, source);
+  const { mesh, rows } = bindSurface(rig, shape.occlusion && source);
+  let uvRegion;
+  if (source && !shape.occlusion) {
+    // Preserve the original atlas UVs and shader normalization for an unretouched tail.
+    const [left, top, right, bottom] = rig.textureRegions['01'];
+    uvRegion = [left / rig.width, top / rig.height, (right - left) / rig.width, (bottom - top) / rig.height];
+  }
   const root = rows.findIndex(({ s }) => s === 0);
   const floor = rig.body.sole - shape.groundInset;
   return {
-    rows, source,
+    rows, source, uvRegion,
     build(motion, body) {
       const { roll, flex } = poseSpine(rows, root, shape, motion, body, floor, rig.bounds);
       let offset = 0;

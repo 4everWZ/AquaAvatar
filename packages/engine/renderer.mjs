@@ -222,7 +222,7 @@ export class AvatarRenderer {
       throw new TypeError('Mesh buffers must contain Float32 XY/UV and Uint16 indices.');
     }
     const textureRegion = this.#bindTexture(command, frame, pluginId);
-    gl.uniform4fv(this.#uniform.textureRegion, textureRegion);
+    gl.uniform4fv(this.#uniform.textureRegion, command.uvRegion ?? textureRegion);
     gl.uniform1f(this.#uniform.opacity, command.opacity ?? 1);
     this.#bindTopology(command.topologyId, pluginId, uvs, indices);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.#position);
