@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aqua Avatar · 桌宠管理</title>
+  <link rel="stylesheet" href="panel.css">
+  <script src="panel.mjs" type="module"></script>
+</head>
+<body>
+  <header class="titlebar">
+    <div class="brand-mark" aria-hidden="true"><span></span></div>
+    <div><strong>Aqua Avatar</strong><div class="subtitle">桌宠管理</div></div>
+    <div class="header-actions">
+      <button id="restore" class="quiet">恢复桌宠</button>
+      <button id="add" class="primary"><span aria-hidden="true">＋</span> 添加桌宠</button>
+    </div>
+  </header>
+  <div class="workspace">
+    <aside aria-label="桌宠及桌面设置">
+      <section>
+        <h2>我的桌宠 <span id="count"></span></h2>
+        <div id="pet-list" class="pet-list"></div>
+      </section>
+      <section class="global">
+        <h2>桌面</h2>
+        <label class="switch-row"><span>始终置顶</span><input id="overlay" class="toggle" type="checkbox"></label>
+        <label class="switch-row"><span>鼠标穿透</span><input id="pass-through" class="toggle" type="checkbox" aria-describedby="recovery"></label>
+        <p class="hint" id="recovery"></p>
+        <label class="switch-row"><span>本地语音</span><input id="speech" class="toggle" type="checkbox"></label>
+        <button id="quit" class="quiet exit">退出 Aqua Avatar</button>
+      </section>
+    </aside>
+    <main>
+      <p id="notice" role="status" hidden></p>
+      <section id="empty" hidden>
+        <h1>还没有桌宠</h1>
+        <p>添加一只大肥鱼后，可分别设置形态、大小和陪伴方式。</p>
+        <button id="empty-add" class="primary">添加桌宠</button>
+      </section>
+      <section id="detail" hidden aria-labelledby="pet-title">
+        <div class="pet-header">
+          <div class="sign" id="pet-sign" aria-hidden="true">Q</div>
+          <div><h1 id="pet-title">大肥鱼</h1><p id="pet-state"></p></div>
+          <button class="quiet" id="visibility">隐藏</button>
+        </div>
+        <nav class="tabs" aria-label="当前桌宠">
+          <button id="tab-appearance" aria-pressed="true">外观与动作</button>
+          <button id="tab-companion" aria-pressed="false">陪伴与授权</button>
+        </nav>
+        <section id="appearance" aria-label="外观与动作">
+          <fieldset>
+            <legend>形态</legend>
+            <div class="forms">
+              <label><input type="radio" name="form" value="q"><span class="form-mark" data-portrait="q" aria-hidden="true">Q</span><strong>Q 版</strong></label>
+              <label><input type="radio" name="form" value="mature"><span class="form-mark mature" data-portrait="mature" aria-hidden="true">成</span><strong>成熟版</strong></label>
+            </div>
+          </fieldset>
+          <div class="group">
+            <label class="value-row" for="scale"><span>桌宠大小</span><output id="scale-value" for="scale">100%</output></label>
+            <input type="range" min="60" max="160" step="5" value="100" id="scale">
+            <div class="endpoints" aria-hidden="true"><span>60%</span><span>160%</span></div>
+          </div>
+          <div class="group">
+            <label class="switch-row"><span>静音此桌宠</span><input id="muted" class="toggle" type="checkbox"></label>
+            <div class="buttons">
+              <button id="react" class="quiet">摸摸</button>
+              <button id="say" class="quiet">试听语音</button>
+              <button id="retry" class="quiet" hidden>重试立绘</button>
+              <button id="remove" class="danger">移除桌宠</button>
+            </div>
+          </div>
+        </section>
+        <section id="companion" aria-label="陪伴与授权" hidden>
+          <div class="group">
+            <form id="connection">
+              <div class="switch-row"><label for="mode">陪伴来源</label><select id="mode">
+                <option value="local">本地陪伴</option><option value="openai">OpenAI 兼容服务</option><option value="studio">Tuber Studio</option>
+              </select></div>
+              <div id="openai-settings" class="fields" hidden>
+                <label>服务地址 <input id="endpoint" type="url" maxlength="1000" placeholder="https://example.com/v1" autocomplete="off"></label>
+                <label>模型 <input id="model" maxlength="180" autocomplete="off"></label>
+                <label>API 密钥 <input id="api-key" type="password" maxlength="3000" autocomplete="new-password"></label>
+                <label class="inline"><input type="checkbox" id="remove-key">清除已保存的密钥</label>
+              </div>
+              <div id="studio-settings" class="fields" hidden>
+                <label>工坊地址 <input id="studio-url" type="url" maxlength="1000" placeholder="http://localhost:8000" autocomplete="off"></label>
+              </div>
+              <div id="persona-settings" class="fields">
+                <label>角色职责 <select id="role"><option value="companion">日常陪伴</option><option value="focus">专注伙伴</option><option value="memo">备忘伙伴</option></select></label>
+                <label>显示名称 <input id="role-name" maxlength="40" placeholder="大肥鱼" autocomplete="off"></label>
+                <label>角色设定 <textarea id="persona" rows="2" maxlength="600" placeholder="可填常用称呼、语气与工作习惯"></textarea></label>
+              </div>
+              <div class="buttons"><button id="save-link" class="quiet" type="submit">保存来源</button><button id="open-studio" type="button" class="primary" hidden>打开工坊</button><button id="open-studio-browser" type="button" class="quiet" hidden>在浏览器打开</button></div>
+              <p class="hint source-hint">更换角色会清除本实例的陪伴记录。更换服务后需重新授权发送。</p>
+            </form>
+          </div>
+          <div class="group">
+            <h2>授权</h2>
+            <label class="switch-row"><span>读取桌面活跃状态</span><input id="grant-sensing" class="toggle" type="checkbox"></label>
+            <label class="switch-row"><span>允许发送到已选服务</span><input id="grant-sending" class="toggle" type="checkbox"></label>
+            <label class="switch-row"><span id="memory-label">保留本实例的陪伴记录</span><input id="grant-memory" class="toggle" type="checkbox"></label>
+            <p id="memory-hint" class="hint">关闭后会清除当前来源的已保存对话和记忆。</p>
+            <div class="buttons"><button id="share-desktop" class="quiet" hidden>审阅并分享当前桌面状态</button></div>
+          </div>
+          <div class="group" id="chat-group">
+            <h2>对话 <span id="activity" role="status"></span></h2>
+            <div id="messages" role="log" aria-label="对话记录" aria-live="polite"></div>
+            <form id="chat"><label for="message" class="screen-reader">发给当前桌宠</label><input id="message" maxlength="2000" placeholder="对大肥鱼说点什么" autocomplete="off" required><button class="primary">发送</button><button id="cancel-chat" type="button" class="quiet" hidden>取消</button></form>
+            <p id="local-chat-hint" class="hint">可试试「专注 25 分钟」「5 分钟后提醒我喝水」或「记住 …」。</p>
+            <button type="button" id="clear-history" class="quiet">清除本实例记录</button>
+          </div>
+        </section>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
