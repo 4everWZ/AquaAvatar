@@ -1,0 +1,6 @@
+{
+  "q-design-sheet": "<absolute path to the Q design PNG>",
+  "q-anatomy-sheet": "<absolute path to the Q anatomy PNG>",
+  "mature-design-sheet": "<absolute path to the mature design PNG>",
+  "mature-anatomy-sheet": "<absolute path to the mature anatomy PNG>"
+}

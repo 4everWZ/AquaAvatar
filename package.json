@@ -1,0 +1,13 @@
+{
+  "name": "aqua-avatar",
+  "private": true,
+  "packageManager": "pnpm@10.28.1",
+  "engines": {
+    "node": "24.x",
+    "pnpm": "10.28.1"
+  },
+  "scripts": {
+    "p0": "uv run --project tools/art-pipeline --locked python tools/art-pipeline/preflight.py",
+    "test": "uv run --project tools/art-pipeline --locked python -m unittest discover -s tools/art-pipeline/tests"
+  }
+}

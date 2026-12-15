@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "allowed_use": "local-production-reference-only",
+  "redistribution_allowed": false,
+  "references": {
+    "q-design-sheet": {"format": "PNG", "width": 1672, "height": 941},
+    "q-anatomy-sheet": {"format": "PNG", "width": 1448, "height": 1086},
+    "mature-design-sheet": {"format": "PNG", "width": 1672, "height": 941},
+    "mature-anatomy-sheet": {"format": "PNG", "width": 1448, "height": 1086}
+  }
+}

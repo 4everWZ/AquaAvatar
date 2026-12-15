@@ -1,0 +1,11 @@
+[project]
+name = "aqua-avatar-art-pipeline"
+version = "0.1.0"
+description = "Aqua Avatar reference preflight and art comparison tools"
+requires-python = ">=3.11"
+dependencies = ["pillow>=12.0,<13"]
+
+[project.optional-dependencies]
+layers = [
+    "google-genai==3.9.0",
+]
