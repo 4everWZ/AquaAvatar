@@ -35,6 +35,6 @@ node tools/performance/desktop-report.mjs before.json after.json
 
 - 每秒先累加同一采样点的所有 Electron 进程，含管理窗、主进程、GPU 和辅助进程。各阶段取末四次采样的中位数，偶数项取中间两项的平均值。单文件汇总另列这四次私有内存的最小值与最大值。
 - `privateMiB` 为进程私有提交量总和。工作集汇总 `workingSetMiB` 可能重复计算共享页。两者都无法直接得出独占显存用量。短时间的缓存驻留也不足以判定内存泄漏。
-- `cpuPercent` 汇总 Electron 报告的进程 CPU 占用百分比。`paints` 为该阶段全部窗口的离屏绘制回调次数。隐藏期间无帧间隔时显示空值。
+- `cpuPercent` 汇总 Electron 报告的进程 CPU 占用百分比。`paints` 为该阶段全部窗口的离屏绘制回调次数。`draws` 为引擎实际提交帧的次数。刚隐藏窗口时可能收到上一次绘制的回调。无帧间隔或旧记录未采集的值显示为空。
 - `frameP95Ms` 和 `renderP95Ms` 逐窗口计算 P95，报告该档最慢窗口。前者是帧间隔，后者是 CPU 侧绘制提交时间。`touchMaxMs` 由合成触摸到首次反应绘制，排除实体输入与系统合成时间。
 - 切换表的时长截至所有窗口确认目标形态。`maxSampledMiB` 取四个确认时刻中最高的私有提交量。它可能低于两次采样之间的真实峰值。

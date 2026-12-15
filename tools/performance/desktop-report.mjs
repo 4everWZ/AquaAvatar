@@ -41,6 +41,8 @@ export function summarizePhase({ count, name, samples, frames }) {
     workingSetMiB: median(tail.map(sample => total(sample, 'workingSetKiB') / 1024)),
     cpuPercent: median(tail.map(sample => total(sample, 'systemCpuPercent'))),
     paints: frames.reduce((all, frame) => all + metric(frame.paints), 0),
+    draws: frames.some(frame => frame.draws == null) ? null
+      : frames.reduce((all, frame) => all + metric(frame.draws), 0),
     frameP95Ms: worst(frames.map(frame => frame.frameP95Ms)),
     renderP95Ms: worst(frames.map(frame => frame.cpuRenderP95Ms)),
     touchMaxMs: worst(frames.flatMap(frame => frame.touchMs)),
@@ -101,8 +103,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const result = b ? compareRuns(a, b) : summarizeRun(a);
   if (b) {
     const { stages, switches } = result;
-    console.table(stages.map(({ count, name, privateMiB, workingSetMiB, cpuPercent, paints }) =>
-      ({ count, name, privateMiB, workingSetMiB, cpuPercent, paints })));
+    console.table(stages.map(({ count, name, privateMiB, workingSetMiB, cpuPercent, paints, draws }) =>
+      ({ count, name, privateMiB, workingSetMiB, cpuPercent, paints, draws })));
     console.table(stages.filter(row => row.frameP95Ms !== '– → –').map(
       ({ count, name, frameP95Ms, renderP95Ms, touchMaxMs }) => ({ count, name, frameP95Ms, renderP95Ms, touchMaxMs })));
     console.table(switches);

@@ -61,3 +61,11 @@ test('single-window probes are valid in isolation but cannot stand in for full r
   assert.equal(summarizeRun(one).stages.length, 6);
   assert.throws(() => compareRuns(one, run()), /Incompatible/);
 });
+
+test('a late native paint while paused is distinct from an engine draw', () => {
+  const paused = phase(1, 'hidden', [{ ...sleeping, paints: 1, draws: 0 }]);
+  const summary = summarizePhase(paused);
+  assert.equal(summary.draws, 0);
+  assert.equal(summary.paints, 1);
+  assert.equal(summarizePhase(phase(1, 'shown', [activeWindow])).draws, null);
+});
