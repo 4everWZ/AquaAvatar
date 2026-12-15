@@ -1,6 +1,18 @@
 # Aqua Avatar
 
-Aqua Avatar v1.1 提供共享 Avatar 引擎、Windows 桌宠和 Tuber Studio Pets 接入。两种宿主分别运行并保存各自状态。桌宠宿主管理窗口、托盘和独立陪伴，Tuber Studio 管理其 Agent 的身份、记忆、授权、对话和运营。
+可嵌入的 WebGL 2.5D 角色引擎、动作检视工具和 Windows 多桌宠宿主。独立桌宠可以使用本地陪伴、OpenAI 兼容服务，或在单独的窗口中接入 Tuber Studio。
+
+**公开仓库只包含源码和脱敏记录。** 大肥鱼的四张设定图、两套立绘、运行 PNG、含素材的安装包和本机配置均由作者单独保管。克隆后可以直接运行无素材测试。显示角色需要另备获授权、与绑定数据匹配的图层，目录约定见[动作检视](apps/viewer/README.md)。
+
+使用 Node.js 24，在仓库根目录执行以下命令即可检验几何、插件、桌宠状态和导出契约。导出使用 Git 里的固定版本，需完整克隆历史。
+
+```sh
+node --test packages/engine/*.test.mjs plugins/body/*.test.mjs plugins/head/*.test.mjs apps/desktop/tests/*.test.mjs tools/distribution/*.test.mjs
+```
+
+## 两个宿主
+
+两种宿主分别运行并保存各自状态。桌宠宿主管理窗口、托盘和独立陪伴，Tuber Studio 管理其 Agent 的身份、记忆、授权、对话和运营。
 
 引擎通过插件接入角色图层、网格、姿势和互动。当前大肥鱼角色包可以在 Q 版与成熟版之间切换。两套动态演出使用 P1 女仆装母版及相应透明图层。工坊的衣橱继续管理服装选择，成熟版默认衣橱项为成女常服与玛丽珍鞋。P2 制作记录、宿主实测与剩余验收项见 [P2 与双宿主交付实测](evaluations/results/p2-hosts.md)。
 

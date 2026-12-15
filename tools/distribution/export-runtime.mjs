@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const version = '0.1.1';
-const sourceRevision = 'e73cf0947362830d3a5af8e213120b010b36cecb';
+const sourceRevision = 'f0955a2b019df95f1a18c1bc0f6fc6ba597aaa9d';
 const entry = 'characters/dafeiyu/index.mjs';
 const files = new Set([
   entry,
