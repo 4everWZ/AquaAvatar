@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { nativeImage } from 'electron';
+import { verifyStudioObservation } from './native-studio.mjs';
 
 async function eventually(label, predicate) {
   const deadline = Date.now() + 20000;
@@ -107,6 +108,8 @@ export async function verify({ panel, pets, snapshot, profileDir, app, screen, s
       await eventually('isolated conversation', () => script(panel, `!document.querySelector('#connection').inert && !document.querySelector('#messages .message')`));
       completed.push('Local chat responds with all grants off and a sibling Avatar has an independent conversation');
     }
+    await verifyStudioObservation();
+    completed.push('A native isolated Studio session submits one reviewed state with its owner cookie and aborts on denial or revoked grants');
   } catch (error) {
     exit = 1;
     completed.push(error.stack);

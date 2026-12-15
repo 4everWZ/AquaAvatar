@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { BrowserWindow, dialog, session } from 'electron';
 import { studioBase, studioNavigation, studioResource } from './studio-url.mjs';
 
-export function makeStudioWindows() {
+export function makeStudioWindows({ show = true, review = (win, options) => dialog.showMessageBox(win, options) } = {}) {
   const windows = new Map();
   const sharing = new Set();
   let sequence = 0;
@@ -18,7 +18,7 @@ export function makeStudioWindows() {
       current?.win.destroy();
       const profile = session.fromPartition(`studio-${++sequence}`);
       const win = new BrowserWindow({
-        width: 1100, height: 820, minWidth: 600, minHeight: 460, title: 'Tuber Studio',
+        width: 1100, height: 820, minWidth: 600, minHeight: 460, title: 'Tuber Studio', show,
         webPreferences: { session: profile, contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: false, devTools: false },
       });
       let micPrompt = false;
@@ -64,7 +64,7 @@ export function makeStudioWindows() {
         if (!await allowed()) return { ok: false, message: '桌面感知、发送和工坊记录授权均需启用。' };
         const state = sample();
         if (!['active', 'idle'].includes(state) || !stillOpen()) return { ok: false, message: '工坊窗口不可用。' };
-        const { response } = await dialog.showMessageBox(record.win, {
+        const { response } = await review(record.win, {
           type: 'question', title: '分享一条桌面感知', message: `发送桌面状态「${state === 'idle' ? '空闲' : '活跃'}」？`,
           detail: `${base.href}\n工坊会把这条状态保存为仅号主可见的观察记录。`,
           buttons: ['取消', '确认发送'], defaultId: 0, cancelId: 0, noLink: true,
