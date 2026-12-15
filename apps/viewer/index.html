@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>大肥鱼 · 动作检视</title>
+  <link rel="stylesheet" href="./viewer.css">
+  <script type="module" src="./viewer.mjs"></script>
+</head>
+<body>
+  <header class="appbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">≈</span>
+      <div><span class="product">Aqua Avatar</span><h1>动作检视</h1></div>
+    </div>
+    <output id="connection" class="connection" data-state="loading" role="status">正在加载图层</output>
+  </header>
+
+  <main class="workspace">
+    <section class="preview" aria-label="角色预览">
+      <div class="bar">
+        <div class="forms" aria-label="形态" role="group">
+          <button type="button" data-form="q" aria-pressed="true">Q 版</button>
+          <button type="button" data-form="mature" aria-pressed="false">成熟版</button>
+        </div>
+        <label class="backdrop-label">
+          <span>背景</span>
+          <select id="background">
+            <option value="deep">深色</option>
+            <option value="light">浅色</option>
+            <option value="grid">透明棋盘</option>
+          </select>
+        </label>
+      </div>
+      <div id="stage" class="stage" data-background="deep" aria-busy="true">
+        <canvas id="avatar" aria-label="大肥鱼实时立绘"></canvas>
+        <p class="stage-tip">移动指针引导视线 · 点击角色互动</p>
+        <div class="stage-error" id="stage-error" hidden>
+          <strong>角色加载失败</strong>
+          <p id="error-detail"></p>
+          <button type="button" id="retry">重试</button>
+        </div>
+      </div>
+      <div class="transport">
+        <button type="button" id="play" aria-pressed="true">暂停</button>
+        <input type="range" id="timeline" min="0" max="12" step="0.01" value="0" aria-label="预览时间">
+        <output id="timecode" for="timeline">0.00 s</output>
+      </div>
+    </section>
+
+    <aside class="inspector" aria-labelledby="controls-heading">
+      <div class="panel-heading">
+        <h2 id="controls-heading">动作控制</h2>
+        <button id="reset" type="button" class="subtle">恢复自动</button>
+      </div>
+      <fieldset>
+        <legend>头部</legend>
+        <div class="slider"><label for="yaw">转头</label><output for="yaw" data-value="yaw">自动</output><input id="yaw" data-pose="yaw" type="range" min="-1" max="1" value="0" step="0.01"></div>
+        <div class="slider"><label for="gazeX">横向视线</label><output for="gazeX" data-value="gazeX">自动</output><input id="gazeX" data-pose="gazeX" type="range" min="-1" max="1" value="0" step="0.01"></div>
+        <div class="slider"><label for="gazeY">纵向视线</label><output for="gazeY" data-value="gazeY">自动</output><input id="gazeY" data-pose="gazeY" type="range" min="-1" max="1" value="0" step="0.01"></div>
+        <div class="slider"><label for="blink">闭眼</label><output for="blink" data-value="blink">自动</output><input id="blink" data-pose="blink" type="range" min="0" max="1" value="0" step="0.01"></div>
+        <div class="slider"><label for="speech">口型</label><output for="speech" data-value="speech">自动</output><input id="speech" data-pose="speech" type="range" min="0" max="1" value="0" step="0.01"></div>
+      </fieldset>
+      <fieldset>
+        <legend>身体与尾部</legend>
+        <div class="slider"><label for="lean">骨盆摆动</label><output for="lean" data-value="lean">自动</output><input id="lean" data-pose="lean" type="range" min="-1" max="1" value="0" step="0.01"></div>
+        <div class="slider"><label for="tail">尾巴摆动</label><output for="tail" data-value="tail">自动</output><input id="tail" data-pose="tail" type="range" min="-1" max="1" value="0" step="0.01"></div>
+      </fieldset>
+      <fieldset>
+        <legend>互动</legend>
+        <label class="activity-label">活动
+          <select id="activity">
+            <option value="idle">待机</option>
+            <option value="listening">聆听</option>
+            <option value="thinking">思考</option>
+            <option value="working">工作</option>
+            <option value="speaking">说话</option>
+            <option value="success">完成任务</option>
+          </select>
+        </label>
+        <div class="actions">
+          <button type="button" data-react="pet">摸摸头</button>
+          <button type="button" data-react="poke">戳一下</button>
+        </div>
+        <output id="interaction" role="status">等待互动</output>
+      </fieldset>
+    </aside>
+  </main>
+</body>
+</html>

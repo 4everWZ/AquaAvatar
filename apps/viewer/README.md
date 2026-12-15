@@ -1,0 +1,15 @@
+# 动作检视
+
+用 Node 24 在 Aqua Avatar 仓库根目录启动检视台。客户端和渲染资源均从本机读取。
+
+```powershell
+node apps/viewer/serve.mjs
+```
+
+打开 [动作检视](http://127.0.0.1:4186/)。页内可切换 Q 版和成熟版、暂停并定位时间、操控转头与眼睑等参数、触发互动。选择「透明棋盘」可以检查遮挡和图层边缘。「恢复自动」会释放动作参数的手动控制。
+
+默认使用本机 P1 目录下的运行图层。交付到另一个目录时，将 `AQUA_ASSET_DIR` 指向含 `q/png/01.png` 与 `mature/png/01.png` 等图层的目录。服务监听回环地址，只提供检视台、运行模块和这两套共十二张运行图层。
+
+[透明视图](http://127.0.0.1:4186/apps/viewer/index.html?embed=1) 可用于查看无控件的完整动作。附加 `form=mature` 选择成熟版。桌宠和工坊直接加载 `characters/dafeiyu/index.mjs` 的 `mountDafeiyu`，可通过 `assetBase` 或 `resolveAsset(form, filename)` 提供其本机图片。挂载返回的控制器支持更换形态、设置姿态和活动、互动、暂停、跳转与释放。
+
+在 [浏览器帧时](http://127.0.0.1:4186/apps/viewer/benchmark.html) 点击「开始测量」，窗口需容纳四个 304 × 420 CSS 像素的实例并保持标签页在前台。每档 1、2、4 个实例各预热 30 秒、记录 60 秒，重复三轮。下载的 JSON 保留每个实例的原始帧间隔和健康状态，P95 采用升序第 `ceil(0.95 × n)` 项。附加 `form=mature` 测成熟版。可用 [短样本](http://127.0.0.1:4186/apps/viewer/benchmark.html?warmup=1&seconds=5&rounds=1) 检查运行环境，正式宿主验收用各自的实际运行入口。
