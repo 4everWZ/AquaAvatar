@@ -105,6 +105,10 @@ export async function loadSceneImages({ form, rig, plan, loadImage, createCanvas
       images,
       origins,
       dispose,
+      hasOnlyCompactSources() {
+        return Object.entries(images).every(([id, image]) => Object.hasOwn(origins, id) &&
+          (image.width < rig.width || image.height < rig.height));
+      },
       releaseTransient() {
         for (const id of transient) disposeLayer(id);
         transient.clear();

@@ -8,6 +8,7 @@ export { PluginRegistry } from './plugins.mjs';
 const ACTIVITIES = new Set(['idle', 'thinking', 'speaking', 'working', 'listening', 'success']);
 const SIGNED_FIELDS = new Set(['yaw', 'gazeX', 'gazeY', 'lean', 'lift', 'tail']);
 const UNIT_FIELDS = new Set(['blink', 'speech']);
+const FORM_REUSE_MS = 1800;
 
 function naturalBlink(time) {
   const span = 4.72;
@@ -36,6 +37,7 @@ export async function mountAvatar(canvas, options = {}) {
   const document = canvas.ownerDocument;
   const window = document.defaultView;
   const loadImage = imageLoader(assetBase, resolveAsset, window.Image, document.baseURI);
+  const reuseBoundForms = options.reuseBoundForms === true && !resolveAsset && Boolean(sourcePlan);
   const createCanvas = (width, height) => {
     const surface = document.createElement('canvas');
     surface.width = width;
@@ -52,6 +54,8 @@ export async function mountAvatar(canvas, options = {}) {
   let disposed = false;
   let lost = false;
   let loading;
+  let standby;
+  let standbyTimer = 0;
   let activity = 'idle';
   let touch;
   let down;
@@ -134,6 +138,7 @@ export async function mountAvatar(canvas, options = {}) {
   function pause() {
     active = false;
     lastTime = undefined;
+    releaseStandby();
     window.cancelAnimationFrame(frameHandle);
     frameHandle = 0;
   }
@@ -167,6 +172,47 @@ export async function mountAvatar(canvas, options = {}) {
     if (!active) seek(elapsed);
   }
 
+  function releaseScene(bound) {
+    bound?.session.dispose();
+    bound?.assets.dispose();
+  }
+
+  function takeStandby() {
+    const entry = standby;
+    standby = null;
+    if (standbyTimer) {
+      window.clearTimeout(standbyTimer);
+      standbyTimer = 0;
+    }
+    return entry;
+  }
+
+  function releaseStandby() {
+    releaseScene(takeStandby()?.scene);
+  }
+
+  function activateScene(next) {
+    const previous = scene;
+    scene = next;
+    pendingHit = null;
+    // Reset GPU state on every switch, even when the bound Canvas2D materials are reused.
+    renderer.clearScene();
+    if (reuseBoundForms && active && !lost && previous?.assets.hasOnlyCompactSources() &&
+        previous.session.health().every(plugin => plugin.state === 'healthy')) {
+      const entry = { scene: previous, deadline: window.performance.now() + FORM_REUSE_MS };
+      standby = entry;
+      standbyTimer = window.setTimeout(() => {
+        if (standby === entry) releaseStandby();
+      }, FORM_REUSE_MS);
+    } else {
+      releaseScene(previous);
+    }
+    if (scene === next) {
+      next.session.seek(frameContext(0));
+      render(0);
+    }
+  }
+
   async function setForm(form) {
     if (disposed) return false;
     const rig = Object.hasOwn(character.forms, form) ? character.forms[form] : null;
@@ -174,6 +220,12 @@ export async function mountAvatar(canvas, options = {}) {
     loading?.abort();
     loading = null;
     if (scene?.form === form) return true;
+    const entry = takeStandby();
+    if (entry?.scene.form === form && entry.deadline > window.performance.now()) {
+      activateScene(entry.scene);
+      return true;
+    }
+    releaseScene(entry?.scene);
     const request = new window.AbortController();
     loading = request;
     let assets;
@@ -187,16 +239,10 @@ export async function mountAvatar(canvas, options = {}) {
       }, onHealth);
       if (disposed || request.signal.aborted) return false;
       assets.releaseTransient();
-      const previous = scene;
-      scene = next;
+      const assembled = next;
       next = null;
       assets = null;
-      pendingHit = null;
-      renderer.clearScene();
-      previous?.session.dispose();
-      previous?.assets.dispose();
-      scene.session.seek(frameContext(0));
-      render(0);
+      activateScene(assembled);
       return true;
     } catch (error) {
       if (request.signal.aborted) return false;
@@ -266,6 +312,7 @@ export async function mountAvatar(canvas, options = {}) {
   function onContextLost(event) {
     event.preventDefault();
     lost = true;
+    releaseStandby();
     lastTime = undefined;
     window.cancelAnimationFrame(frameHandle);
     frameHandle = 0;
@@ -301,9 +348,8 @@ export async function mountAvatar(canvas, options = {}) {
     pause();
     observer.disconnect();
     for (const [name, callback] of listeners) canvas.removeEventListener(name, callback);
-    scene?.session.dispose();
     renderer.dispose();
-    scene?.assets.dispose();
+    releaseScene(scene);
     scene = null;
   }
 

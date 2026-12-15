@@ -96,9 +96,13 @@ test('an input failure destroys earlier crops and keeps dimension validation', a
   assert.equal(crops[0].width, 0);
 });
 
-function sandbox() {
+function sandbox(automated = ['q']) {
   const images = [];
   const surfaces = [];
+  const listeners = new Map();
+  const timers = new Map();
+  let now = 0;
+  let nextTimer = 1;
   const gl = new Proxy({}, { get: (_, name) => {
     if (name === 'getParameter') return () => 2048;
     if (name === 'getShaderParameter' || name === 'getProgramParameter') return () => true;
@@ -112,7 +116,7 @@ function sandbox() {
     constructor() { images.push(this); }
     set src(value) {
       this.url = value;
-      if (value.includes('/q/')) queueMicrotask(() => this.onload?.());
+      if (automated.some(form => value.includes('/' + form + '/'))) queueMicrotask(() => this.onload?.());
     }
     removeAttribute() {
       assert.equal(this.released, false);
@@ -124,8 +128,15 @@ function sandbox() {
     defaultView: {
       Image: ImageProbe,
       AbortController,
-      performance,
+      performance: { now: () => now },
+      requestAnimationFrame() { return 1; },
       cancelAnimationFrame() {},
+      setTimeout(callback, ms) {
+        const id = nextTimer++;
+        timers.set(id, { callback, deadline: now + ms });
+        return id;
+      },
+      clearTimeout(id) { timers.delete(id); },
       ResizeObserver: class { observe() {} disconnect() {} },
     },
     createElement() {
@@ -136,12 +147,23 @@ function sandbox() {
   };
   return {
     images, surfaces,
+    timers,
+    advance(ms, { fire = true } = {}) {
+      now += ms;
+      for (const [id, { callback, deadline }] of timers) {
+        if (fire && now >= deadline) {
+          timers.delete(id);
+          callback();
+        }
+      }
+    },
+    dispatch(type, event = {}) { listeners.get(type)?.(event); },
     canvas: {
       ownerDocument: document,
       getContext: () => gl,
       getBoundingClientRect: () => ({ width: 30, height: 30 }),
-      addEventListener() {},
-      removeEventListener() {},
+      addEventListener(type, listener) { listeners.set(type, listener); },
+      removeEventListener(type) { listeners.delete(type); },
     },
   };
 }
@@ -201,4 +223,126 @@ test('an aborted asset resolver cannot start decoding the obsolete layer', async
   resolve('http://example.test/shape.png');
   await assert.rejects(obsolete, { name: 'AbortError' });
   assert.equal(images.length, 0);
+});
+
+async function mountReusable(host, options = {}, hooks = {}) {
+  const bound = [];
+  const disposed = [];
+  const sought = [];
+  const avatar = await mountAvatar(host.canvas, {
+    character: { defaultForm: 'q', forms: { q: rig, mature: rig, other: rig } },
+    sourcePlan: () => plan,
+    assetBase: '/assets',
+    reuseBoundForms: true,
+    plugins: [{
+      id: 'test',
+      create({ form }) {
+        bound.push(form);
+        hooks.create?.(form);
+        return {
+          seek({ time, pose }) { sought.push({ form, time, blink: pose.blink }); },
+          buildFrame: () => [],
+          dispose() { disposed.push(form); },
+        };
+      },
+    }],
+    ...options,
+  });
+  return { avatar, bound, disposed, sought };
+}
+
+test('only the previous bound form is reused, with the current time and pose, before expiry', async () => {
+  const host = sandbox(['q', 'mature', 'other']);
+  const { avatar, bound, disposed, sought } = await mountReusable(host);
+  assert.equal(await avatar.setForm('mature'), true);
+  assert.deepEqual(bound, ['q', 'mature']);
+  assert.equal(host.images.length, 4);
+  assert.equal(host.images.every(image => image.released), true);
+  avatar.setPose({ blink: 0.4 });
+  avatar.seek(2.1);
+  host.advance(425);
+  assert.equal(await avatar.setForm('q'), true);
+  assert.equal(await avatar.setForm('mature'), true);
+  assert.deepEqual(bound, ['q', 'mature']);
+  assert.equal(host.images.length, 4);
+  assert.deepEqual(sought.slice(-2), [
+    { form: 'q', time: 2.1, blink: 0.4 },
+    { form: 'mature', time: 2.1, blink: 0.4 },
+  ]);
+  assert.deepEqual(disposed, []);
+  assert.equal(host.timers.size, 1);
+  host.advance(1800);
+  assert.deepEqual(disposed, ['q']);
+  assert.equal(host.surfaces[0].width, 0);
+  assert.equal(host.timers.size, 0);
+  assert.equal(await avatar.setForm('q'), true);
+  assert.deepEqual(bound, ['q', 'mature', 'q']);
+  avatar.dispose();
+  assert.deepEqual(disposed, ['q', 'mature', 'q']);
+  assert.equal(host.surfaces.every(surface => surface.width === 0), true);
+  assert.equal(host.timers.size, 0);
+});
+
+test('pause, context loss and stale deadlines release the standby without disturbing the visible form', async () => {
+  const host = sandbox(['q', 'mature']);
+  const { avatar, bound, disposed } = await mountReusable(host);
+  await avatar.setForm('mature');
+  avatar.pause();
+  assert.deepEqual(disposed, ['q']);
+  assert.equal(avatar.form, 'mature');
+  await avatar.setForm('q');
+  avatar.resume();
+  await avatar.setForm('mature');
+  host.dispatch('webglcontextlost', { preventDefault() {} });
+  assert.deepEqual(disposed, ['q', 'mature', 'q']);
+  assert.equal(host.timers.size, 0);
+  host.dispatch('webglcontextrestored');
+  assert.equal(avatar.form, 'mature');
+  assert.equal(avatar.playing, true);
+  await avatar.setForm('q');
+  host.advance(2000, { fire: false });
+  await avatar.setForm('mature');
+  assert.deepEqual(bound, ['q', 'mature', 'q', 'mature', 'q', 'mature']);
+  assert.equal(host.timers.size, 1);
+  avatar.dispose();
+  assert.equal(host.timers.size, 0);
+});
+
+test('form caching is opt-in and skips dynamic assets, full-size sources and degraded bindings', async () => {
+  const cases = [
+    [{ reuseBoundForms: false }, {}],
+    [{ resolveAsset: (form, name) => 'http://example.test/' + form + '/png/' + name }, {}],
+    [{ sourcePlan: () => ({}) }, {}],
+    [{}, { create(form) { if (form === 'q') throw new Error('broken plugin'); } }],
+  ];
+  for (const [options, hooks] of cases) {
+    const host = sandbox(['q', 'mature']);
+    const { avatar, bound } = await mountReusable(host, options, hooks);
+    await avatar.setForm('mature');
+    await avatar.setForm('q');
+    assert.deepEqual(bound, ['q', 'mature', 'q']);
+    assert.equal(host.images.length, 6);
+    avatar.dispose();
+    assert.equal(host.timers.size, 0);
+  }
+});
+
+test('a newer request cancels pending decode and a failed load leaves the current form active', async () => {
+  const host = sandbox(['q', 'mature']);
+  const { avatar, bound, disposed } = await mountReusable(host);
+  await avatar.setForm('mature');
+  const obsolete = avatar.setForm('other');
+  assert.equal(await avatar.setForm('mature'), true);
+  assert.equal(await obsolete, false);
+  assert.equal(host.images[4].released, true);
+  assert.equal(host.images[5].released, true);
+  const failed = avatar.setForm('other');
+  host.images[6].onerror();
+  await assert.rejects(failed, /Cannot load avatar layer/);
+  assert.equal(host.images[7].released, true);
+  assert.equal(avatar.form, 'mature');
+  assert.equal(avatar.playing, true);
+  assert.deepEqual(bound, ['q', 'mature']);
+  assert.deepEqual(disposed, ['q']);
+  avatar.dispose();
 });
