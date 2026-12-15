@@ -4,8 +4,8 @@ import { dirname, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const version = '0.1.0';
-const sourceRevision = '5e6526268027f2894ef26eaae92347c975ca18b0';
+const version = '0.1.1';
+const sourceRevision = 'e73cf0947362830d3a5af8e213120b010b36cecb';
 const entry = 'characters/dafeiyu/index.mjs';
 const files = new Set([
   entry,
