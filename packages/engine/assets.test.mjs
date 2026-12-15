@@ -5,19 +5,18 @@ import { mountAvatar } from './index.mjs';
 
 const rig = { width: 12, height: 9, bounds: [0, 0, 12, 9], layers: { shape: 'shape.png', detail: 'detail.png' } };
 const plan = {
-  shape: { rect: [2, 3, 5, 6] },
+  shape: { retain: false },
   detail: { rect: [8, 1, 3, 3], retain: true },
 };
 
-test('cropped sources preserve original texels, release each full source before the next and keep only declared sources', async () => {
+test('source loads overlap, baking can access originals, and only declared crops survive binding', async () => {
   const pixels = Array.from({ length: rig.width * rig.height }, (_, index) => index);
   const loadOrder = [];
-  let live = 0;
+  const releases = [];
   const createCanvas = (width, height) => {
     const canvas = { width, height, pixels: [] };
     canvas.getContext = () => ({
       drawImage(image, left, top, w, h, dx, dy, dw, dh) {
-        assert.equal(live, 1);
         assert.deepEqual([dx, dy, dw, dh], [0, 0, w, h]);
         for (let y = top; y < top + h; y++) {
           canvas.pixels.push(...image.pixels.slice(y * rig.width + left, y * rig.width + left + w));
@@ -26,31 +25,33 @@ test('cropped sources preserve original texels, release each full source before 
     });
     return canvas;
   };
+  let start;
+  const ready = new Promise(resolve => { start = resolve; });
   const loadImage = async (form, filename) => {
-    assert.equal(live, 0, 'previous full-size source still resident');
-    live += 1;
     loadOrder.push([form, filename]);
+    await ready;
     return {
       pixels,
       naturalWidth: rig.width,
       naturalHeight: rig.height,
       removeAttribute(attribute) {
         assert.equal(attribute, 'src');
-        assert.equal(live, 1);
-        live -= 1;
+        releases.push(filename);
       },
     };
   };
-  const assets = await loadSceneImages({ form: 'q', rig, plan, loadImage, createCanvas, signal: new AbortController().signal });
+  const loading = loadSceneImages({ form: 'q', rig, plan, loadImage, createCanvas, signal: new AbortController().signal });
   assert.deepEqual(loadOrder, [['q', 'shape.png'], ['q', 'detail.png']]);
-  assert.deepEqual(assets.origins, { shape: [2, 3], detail: [8, 1] });
-  assert.equal(live, 0);
+  start();
+  const assets = await loading;
+  assert.deepEqual(assets.origins, { detail: [8, 1] });
+  assert.deepEqual(releases, ['detail.png']);
   const { shape, detail } = assets.images;
   assert.deepEqual(detail.pixels, [20, 21, 22, 32, 33, 34, 44, 45, 46]);
-  assert.equal(shape.width, 5);
+  assert.equal(shape.naturalWidth, 12);
   assets.releaseTransient();
   assert.deepEqual(Object.keys(assets.images), ['detail']);
-  assert.equal(shape.width, 0);
+  assert.deepEqual(releases, ['detail.png', 'shape.png']);
   assert.equal(detail.width, 3);
   assets.dispose();
   assert.equal(detail.width, 0);
@@ -84,7 +85,7 @@ test('an input failure destroys earlier crops and keeps dimension validation', a
     return canvas;
   };
   await assert.rejects(loadSceneImages({
-    form: 'q', rig, plan, createCanvas, signal: new AbortController().signal,
+    form: 'q', rig, plan: { shape: { rect: [2, 3, 5, 6] } }, createCanvas, signal: new AbortController().signal,
     loadImage: async (_form, filename) => ({
       naturalWidth: filename === 'shape.png' ? rig.width : 1,
       naturalHeight: rig.height,
@@ -157,30 +158,31 @@ test('switching or disposing cancels an in-flight source without tearing down th
     plugins: [{
       id: 'test',
       create({ form, images: cuts, imageOrigins }) {
-        assert.deepEqual(imageOrigins, { shape: [2, 3], detail: [8, 1] });
-        assert.equal(cuts.shape.width, 5);
+        assert.deepEqual(imageOrigins, { detail: [8, 1] });
+        assert.equal(cuts.shape.naturalWidth, 12);
         bound.push(form);
         return { buildFrame: () => [], dispose: () => disposed.push(form) };
       },
     }],
   });
   assert.equal(asset.form, 'q');
-  assert.equal(surfaces[0].width, 0);
+  assert.equal(surfaces[0].width, 3);
   const first = asset.setForm('mature');
   assert.equal(images[2].url, 'http://example.test/assets/mature/png/shape.png');
   assert.equal(await asset.setForm('q'), true);
   assert.equal(await first, false);
   assert.deepEqual(disposed, []);
   assert.equal(images[2].released, true);
+  assert.equal(images[3].released, true);
   const second = asset.setForm('mature');
-  images[3].onload();
-  await new Promise(setImmediate);
-  assert.equal(images[4].url, 'http://example.test/assets/mature/png/detail.png');
   images[4].onload();
+  assert.equal(images[5].url, 'http://example.test/assets/mature/png/detail.png');
+  images[5].onload();
   assert.equal(await second, true);
   assert.deepEqual(bound, ['q', 'mature']);
   assert.deepEqual(disposed, ['q']);
-  assert.equal(surfaces[1].width, 0);
+  assert.equal(surfaces[0].width, 0);
+  assert.equal(surfaces[1].width, 3);
   asset.dispose();
   asset.dispose();
   assert.deepEqual(disposed, ['q', 'mature']);

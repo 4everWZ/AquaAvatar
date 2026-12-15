@@ -178,7 +178,7 @@ function trace(ctx, points, smooth = false) {
   }
 }
 
-function paintShoe(ctx, stance, leg, index, image, originX, originY) {
+function paintShoe(ctx, stance, leg, index, image) {
   const { shoe, footRadius: radius, footLength: length } = stance;
   const { line, trim, sparkle } = shoe;
   const { project, ground, welt, toe, vamp, heelBase, heelTop, heel, instep, strap } = shoeModel(stance, leg.turnout);
@@ -303,17 +303,17 @@ function paintShoe(ctx, stance, leg, index, image, originX, originY) {
   ctx.stroke();
   ctx.clip();
   ctx.scale(sign, 1);
-  ctx.drawImage(image, originX - sampleX, originY - sampleY);
+  ctx.drawImage(image, -sampleX, -sampleY);
   ctx.restore();
 }
 
-function bakeShoes(rig, image, createCanvas, [originX, originY] = [0, 0]) {
+function bakeShoes(rig, image, createCanvas) {
   if (!image || !createCanvas) return;
   const [x, y, end, bottom] = rig.textureRegions['03'];
   const { stance, sole } = rig.body;
   const source = createCanvas(end - x, bottom - y);
   const ctx = source.getContext('2d');
-  ctx.drawImage(image, originX - x, originY - y);
+  ctx.drawImage(image, -x, -y);
   const start = stance.cut - stance.feather;
   const finish = stance.cut + stance.feather;
   const blend = (context, offset) => {
@@ -335,7 +335,7 @@ function bakeShoes(rig, image, createCanvas, [originX, originY] = [0, 0]) {
     paint.scale(2, 2);
     paint.translate(pad, sole - start);
     paint.scale(i ? 1 : -1, 1);
-    paintShoe(paint, stance, leg, i, image, originX, originY);
+    paintShoe(paint, stance, leg, i, image);
     paint.resetTransform();
     paint.scale(2, 2);
     paint.globalCompositeOperation = 'destination-in';
@@ -393,12 +393,12 @@ export const bodyPlugin = {
   domain: 'rig',
   apiVersion: 1,
   layerIds: ['01', '03'],
-  create({ rig, images, createCanvas, imageOrigins = {} }) {
-    const tail = createTailMesh(rig, images?.['01'], createCanvas, imageOrigins['01']);
+  create({ rig, images, createCanvas }) {
+    const tail = createTailMesh(rig, images?.['01'], createCanvas);
     let motion = articulateMotion();
     let simulated;
     let point;
-    const source = bakeShoes(rig, images?.['03'], createCanvas, imageOrigins['03']);
+    const source = bakeShoes(rig, images?.['03'], createCanvas);
     const body = mapMesh(makeBodyMesh(rig, source), (px, py) => point(px, py));
 
     function advance(frame, reset) {
@@ -446,6 +446,10 @@ export const bodyPlugin = {
           { layer: '01', order: 10, topologyId: 'tail', source: tail.source, mesh: tail.build(motion, point) },
           { layer: '03', order: 30, topologyId: 'body', source, mesh: body.update() },
         ];
+      },
+      dispose() {
+        if (source) source.width = 0;
+        if (tail.source) tail.source.width = 0;
       },
     };
   },

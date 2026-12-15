@@ -38,7 +38,7 @@ export function imageLoader(root, resolveAsset, ImageElement, baseURI) {
 function cropSource(image, [x, y, width, height], createCanvas) {
   const canvas = createCanvas(width, height);
   try {
-    const context = canvas.getContext('2d');
+    const context = canvas.getContext('2d', { willReadFrequently: true });
     if (!context) throw new Error('Avatar source regions need a Canvas2D context.');
     context.drawImage(image, x, y, width, height, 0, 0, width, height);
     return canvas;
@@ -77,9 +77,10 @@ export async function loadSceneImages({ form, rig, plan, loadImage, createCanvas
       if (image.naturalWidth !== rig.width || image.naturalHeight !== rig.height) {
         throw new Error(`Avatar layer dimensions must be ${rig.width} × ${rig.height} for ${form}.`);
       }
-      if (!crop) {
+      if (!crop?.rect) {
         images[id] = image;
         disposable.set(id, releaseImage);
+        if (crop?.retain === false) transient.add(id);
         retained = true;
         return;
       }
@@ -99,11 +100,7 @@ export async function loadSceneImages({ form, rig, plan, loadImage, createCanvas
   }
 
   try {
-    if (plan) {
-      for (const entry of entries) await loadLayer(entry);
-    } else {
-      await Promise.all(entries.map(loadLayer));
-    }
+    await Promise.all(entries.map(loadLayer));
     return {
       images,
       origins,

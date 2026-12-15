@@ -30,17 +30,17 @@ function expressionPose(pose) {
 function bindHead(config, images, createCanvas, imageOrigins) {
   const rear = texture(createCanvas, config.back.rect);
   paintUnderlay(rear, config.back.underpaint);
-  paintSource(rear, images['02'], undefined, imageOrigins['02']);
+  paintSource(rear, images['02']);
   const neck = texture(createCanvas, config.neck.rect);
   paintNeck(neck, config.neck);
   const ears = config.ears.map(ear => {
     const target = texture(createCanvas, ear.rect);
     paintUnderlay(target, ear.underpaint);
-    paintSource(target, images['04'], ear.mask, imageOrigins['04']);
+    paintSource(target, images['04'], ear.mask);
     return layer(target, 37, 18, ear);
   });
   const face = texture(createCanvas, config.face.rect, { willReadFrequently: true });
-  paintSource(face, images['04'], config.face.mask, imageOrigins['04']);
+  paintSource(face, images['04'], config.face.mask);
   healFeatures(face, [...config.eyes, ...config.brows, config.mouth], createCanvas);
   trimTexture(face, config.face.mask);
 
@@ -64,7 +64,7 @@ function bindHead(config, images, createCanvas, imageOrigins) {
   const mouthCommand = layer(mouth, 44, 9, config.face, true);
 
   const fore = texture(createCanvas, config.fore.rect);
-  paintSource(fore, images['06'], undefined, imageOrigins['06']);
+  paintSource(fore, images['06']);
   const commands = [
     layer(rear, 20, 22, config.back),
     layer(neck, config.neck.order ?? 25, 13, config.neck),
@@ -104,6 +104,9 @@ function bindHead(config, images, createCanvas, imageOrigins) {
         command.mesh.update(project, time);
       }
       return commands;
+    },
+    dispose() {
+      for (const { source } of commands) source.width = 0;
     },
   };
 }

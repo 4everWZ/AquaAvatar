@@ -12,11 +12,11 @@ export function texture(createCanvas, rect, options) {
   return { canvas, context, rect };
 }
 
-export function paintSource(target, source, mask, [originX, originY] = [0, 0]) {
+export function paintSource(target, source, mask) {
   const { context, rect: [x, y, width, height] } = target;
   context.save();
   if (mask) context.clip(new Path2D(mask));
-  context.drawImage(source, x - originX, y - originY, width, height, x, y, width, height);
+  context.drawImage(source, x, y, width, height, x, y, width, height);
   context.restore();
 }
 
