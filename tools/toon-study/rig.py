@@ -103,7 +103,7 @@ def influences(section, name, side, bottom, pivots):
             return [('fluke', 1)]
         return tail
     if name.startswith('Leg '):
-        return lambda z: (blend('thigh'+side, 'shin'+side, .5 + (pivots['shin'+side][2]-z)/.53)
+        return lambda z: (blend('thigh'+side, 'shin'+side, .5 + (pivots['shin'+side][2]-z)/.78)
                           if z > 1 else blend('shin'+side, 'foot'+side, (.68-z)/.28))
     return rigid('foot'+side)
 

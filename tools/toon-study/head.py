@@ -28,30 +28,58 @@ def on_face(x, z, inset=0):
 
 def eye(side):
     def point(u, v, layer):
-        return on_face(side * (.178 + u * .119), 6.526 + v * .092 + .002 * u, layer)
+        return on_face(side * (.181 + u * .132), 6.52 + v * .081 + .009 * u, layer)
+
     def lid(u, upper):
-        return (.91 if upper else -.7) * max(0, 1 - u ** 2) ** .66
+        width = max(0, 1 - u*u)
+        return (.792 * width**.62 if upper else -.38*width**.82) + .07*u
+
     xs = [i / 20 for i in range(-20, 21)]
-    rows = [[point(u, lid(u, top), .005) for top in [False, True]] for u in xs]
-    mesh('Sclera', sum(rows, []), [(i, i+2, i+3, i+1) for i in range(0, 80, 2)], 'FFFAFF')
+    whites = [point(-1, -.07, .005)]
+    whites.extend(point(u, lid(u, top), .005) for u in xs[1:-1] for top in (False, True))
+    whites.append(point(1, .07, .005))
+    mesh('Sclera', whites, [(0,1,2), *((i,i+2,i+3,i+1) for i in range(1,77,2)), (77,79,78)], 'FFF8FB')
+    # Paint the iris as an occluded oval with a dark limbal ring and lower caustic.
+    # The top third stays behind the lash, even when the gaze is centred.
     for j, (scale, center, color) in enumerate([
-        (.97, .045, INK), (.85, .015, '3365C7'), (.64, -.115, '4BABFD'),
-        (.48, .14, '112566'), (.29, .21, INK),
+        (1., .19, '201B43'), (.91, .165, '233874'), (.78, .125, '395EC5'),
+        (.60, .023, '5687FA'), (.44, -.083, '80CBFF'), (.505, .305, '16193F'),
     ]):
-        pts = [point(-.05, center, .009 + .002 * j)]
-        pts += [point(-.05 + .54 * scale * cos(tau*i/36), center + .83 * scale * sin(tau*i/36),
-                      .009 + .002 * j) for i in range(36)]
-        mesh('Iris', pts, [(0, i + 1, (i+1) % 36 + 1) for i in range(36)], color)
-    for x, y, r in [(-side*.26, .42, .016), (side*.22, -.29, .008), (.02, -.55, .006)]:
-        ball('Catchlight', point(x, y, .021), (r, .006, r), WHITE)
-    tube('Lashes', [point(u, lid(u, True), .018) for u in xs] + [point(1.17, .51, .02)],
-         [.003 + .013 * (1 - (.68 - u) ** 2 / 3) for u in xs] + [.001], INK)
-    line('Lower lash', [point(u, lid(u, False), .012) for u in xs[24:]], .004, '863C51')
-    tube('Brow', [point(u, 1.44 + .23 * (1 - u*u), .01) for u in xs],
-         [.002 + .008 * (1 - u*u) for u in xs], '604061')
-    for i in range(4):
-        u = .48 + .15 * i
-        line('Blush', [point(u, -1.27, .008), point(u + .07, -1.04, .008)], .005, 'F58C8D')
+        pts = [point(-.047, center, .009 + .0014*j)]
+        for i in range(40):
+            a = tau * i/40
+            u = -.047 + .51 * scale * cos(a)
+            v = center + .68 * scale * sin(a)
+            pts.append(point(u, min(lid(u, True), max(-.43, v)), .009 + .0014*j))
+        mesh('Iris', pts, [(0,i+1,(i+1)%40+1) for i in range(40)], color)
+    for x,y,r in [(-side*.228,.46,.013), (side*.227,-.16,.007), (.03,-.26,.005)]:
+        ball('Catchlight', point(x,y,.022), (r,.005,r*.88), WHITE)
+    tube('Lashes', [point(u, lid(u, True), .019) for u in xs] + [point(1.19,.36,.016)],
+         [.0035 + .014*(1 - (.51-u)**2 / 2.25) for u in xs] + [.0009], '2C182F')
+    for t in (.71, .86):
+        tube('Lashes', [point(t,lid(t, True),.019),point(t+.22,lid(t,True)+.118,.015)],
+             [.01,.001], '311E3E', 8)
+    tube('Lower lash', [point(u,lid(u,False),.013) for u in xs[26:]],
+         [.001 + .005 * (u-.30)/.70 for u in xs[26:]], '93465F', 8)
+    tube('Brow', [point(u,1.38+.32*(1-u*u)-.18*u,.01) for u in xs],
+         [.001+.008*(1-u*u) for u in xs], '503047')
+    tube('Brow', [point(u,lid(u,True)+.37,.01) for u in xs[4:-7]],
+         [.001 + .003*(1-u*u) for u in xs[4:-7]], 'BE6968', 8)
+    for i in range(5):
+        u = .29 + .143*i
+        line('Blush', [point(u,-1.09,.006),point(u+.084,-.85,.006)], .0034, 'F58C8D')
+
+
+def smile():
+    # Curved smile, enamel on the upper rim and a rose-coloured lower lip.
+    def shape(t, v):
+        return on_face(.098*t, 6.33 + (1-t*t)**.77*v + .01*t*t, .01)
+    us = [i/24 for i in range(-23,24)]
+    for v0, v1, color in [(-.064, -.036, 'FC8D91'), (-.036, .019, 'A83F51'), (.019,.036, 'FFFAFE')]:
+        pts = [shape(t,v) for t in us for v in (v0,v1)]
+        mesh('Inner mouth', pts, [(i,i+2,i+3,i+1) for i in range(0,len(pts)-2,2)], color)
+    line('Smile', [shape(t,.036) for t in us], .0042, '96384B')
+    line('Smile', [shape(t,-.064) for t in us], .0036, 'DC716B')
 
 
 def arc(points, count=6):
@@ -70,11 +98,11 @@ def arc(points, count=6):
 def shade(band, z, depth, x, long):
     # Keep colour changes gradual along each lock, with a narrow crown highlight.
     hue = [
-        ('1A3086', '263D92', '2C4EB0', '4566CD'),
+        ('182960', '23367B', '2B418F', '475FAF'),
         ('285AC2', '3981EE', '45A2FE', '79CDFF'),
     ]
     a, b = [bytes.fromhex(row[band]) for row in hue]
-    t = max(0, min(1, (6.16 - z + x*.23 - depth*.37) / 1.64)) if long else 0
+    t = max(0, min(1, (6.16 - z + x*.23 - depth*.37) / 1.64)) if long else max(0, min(.5, (6.94-z)*.77))
     t = round(t * 28) / 28
     return bytes(round(p + (q-p)*t) for p,q in zip(a,b)).hex()
 
@@ -101,7 +129,7 @@ def hair():
     ball('Crown', (0, .083, 6.76), (.486, .483, .506), NAVY)
     ball('Nape', (0, .223, 6.36), (.474, .391, .655), NAVY)
     for side in (-1, 1):
-        for i in range(7):
+        for i in range(1 if side < 0 else 0, 7):
             f = i / 6
             wave = sin(2.6*i + .6*side)
             end = 4.58 + .20 * cos(i*1.81 + side*.47) - .22*f
@@ -136,13 +164,32 @@ def hair():
                     (.376, -.179, 6.913, .102, .145), (.448, -.152, 6.61, .073, .111),
                     (.472, -.166, 6.431, .037, .069), (.531, -.18, 6.466, .001, .002)], False, -1)
     lock(1, [(-.035, -.019, 7.247, .021, .033), (-.063, -.298, 7.146, .157, .066),
-             (-.064, -.441, 6.951, .196, .058), (-.042, -.476, 6.735, .142, .061),
-             (.064, -.489, 6.565, .003, .002)])
+             (-.065, -.44, 6.945, .172, .074), (-.067, -.472, 6.732, .111, .056),
+             (.035, -.467, 6.51, .002, .002)])
     lock(-1, [(.088, -.279, 7.147, .061, .053), (.177, -.397, 6.987, .111, .051),
               (.203, -.432, 6.828, .112, .039), (.143, -.466, 6.666, .004, .002)], False, -1)
+    # Wisps split the broad fringe into swept individual locks.
+    lock(1, [(-.043,-.264,7.156,.022,.031),(.087,-.418,6.978,.087,.05),
+             (.186,-.427,6.821,.057,.032),(.302,-.377,6.724,.002,.002)], False, -1)
+    lock(1, [(-.041,-.361,7.085,.051,.042),(.036,-.475,6.887,.066,.043),
+             (.024,-.493,6.693,.026,.031),(-.037,-.479,6.602,.002,.002)])
+    for j in range(4):
+        t = j*.014
+        path = arc([(-.171+t,-.437,6.983),(-.165+t,-.524,6.816),
+                    (-.113+t,-.53,6.666),(.021+t,-.489,6.528+j*.021)], 7)
+        tube('Fine hair',path,[.0005+.0023*sin(pi*i/(len(path)-1)) for i in range(len(path))],
+             ('2C4383','6C83D9','4461AE','233876')[j],8)
+    for s in (-1,1):
+        for i in range(3):
+            t = i*.021
+            path = arc([(.14,-.187,7.165),(.365,-.304,6.923),
+                        (.46+t,-.252,6.694),(.53+t,-.216,6.547),(.65+t,-.193,6.612)], 7)
+            tube('Loose hair',[(s*x,y,z+t) for x,y,z in path],
+                 [.001+.008*sin(pi*i/(len(path)-1)) for i in range(len(path))],
+                 ('203875','3250A3','4862B5')[i],8)
     strand = arc([(0,-.076,7.21,.046), (-.066,-.165,7.499,.038),
-                  (-.308,-.327,7.493,.026), (-.483,-.508,7.354,.017),
-                  (-.5,-.536,7.232,.009), (-.426,-.473,7.22,.001)], 9)
+                  (-.397,-.355,7.492,.029), (-.578,-.508,7.276,.019),
+                  (-.578,-.536,7.105,.009), (-.521,-.473,7.131,.001)], 9)
     tube('Ahoge', [p[:3] for p in strand], [p[3] for p in strand], BLUE)
 
 
@@ -186,13 +233,11 @@ def build():
     eye(-1)
     eye(1)
     ball('Nose', (0,-.409,6.438), (.025,.039,.032), SKIN)
-    ball('Inner mouth', (0,-.411,6.326), (.055,.006,.007), '913243')
-    line('Smile', [on_face(.088*t, 6.32 + .019*t*t, .008) for t in (i/14 for i in range(-14,15))],
-         .006, 'AC504F')
+    smile()
     hair()
     headdress()
     for obj in bpy.context.collection.objects:
         if obj != neck:
             obj.location.z -= .108
-            obj.location.x *= 1.04
-            obj.scale.x *= 1.04
+            obj.location.x *= 1.08
+            obj.scale.x *= 1.08

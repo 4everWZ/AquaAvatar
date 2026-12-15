@@ -22,16 +22,17 @@ def seam(name, point, radius, color, count=64):
 def skirt(a, t, lift=0):
     # The same cut drives the apron, skirt and embroidery. t=0 is the dress hem.
     flare = (1 - t) ** .8
-    fold = (.033 * cos(16 * a) + .012 * cos(32 * a)) * flare
-    rx = .414 + .69 * flare + lift + fold
-    ry = .317 + .54 * flare + lift + fold
-    z = 3.205 + 1.36 * t + flare * (.021 * cos(16 * a) + .07 * sin(a) ** 2)
+    fold = (.033 * cos(16 * a) + .009 * cos(32 * a)) * flare
+    rx = .414 + .693 * flare + lift + fold
+    ry = .317 + .553 * flare + lift + fold
+    z = 2.462 + 2.103 * t + flare * (.017 * cos(16 * a) + .066 * sin(a) ** 2)
     return rx * sin(a), -ry * cos(a), z
 
 
 def split_angle(u, t):
-    # Leave a small overlap where the seam meets the curved peduncle.
-    width = min(.37 + .17 * t, 2.65 * max(0, .85 - t))
+    # Allow for the full section of the tail and its lateral lag on a step.
+    # The edges taper together above the root, underneath the back bow.
+    width = min(.585 + .145 * t, 4.82 * max(0, .885 - t))
     return (2 * u - 1) * (pi - width)
 
 
@@ -39,42 +40,48 @@ def dress():
     def surface(u, t):
         return skirt(split_angle(u, t), t)
 
-    panel("Box pleats", 192, 30, surface, NAVY)
+    panel("Box pleats", 192, 40, surface, NAVY)
     for u in (0, 1):
-        seam("Tail vent", lambda t: surface(u, .85 * t), .016, INK)
+        seam("Tail vent", lambda t: surface(u, .885 * t), .012, INK)
     for i in range(2):
         def lace(u, v):
             a = split_angle(u, 0)
             wave = cos(42 * a + i * pi)
-            lift = (.071 + .037 * wave) * (1 - v) - .024 - .043 * i
+            lift = (.062 + .034 * wave) * (1 - v) - .025 - .039 * i
             x, y, z = skirt(a, 0, lift)
-            return x, y, z + .012 * wave - (.178 + .132 * i) * (1 - v) + .032 * v
+            return x, y, z + .011 * wave - (.185 + .139 * i) * (1 - v) + .032 * v
 
         panel("Ruffled underskirt", 336, 5, lace, WHITE if not i else LILAC)
         seam("Lace selvedge", lambda u: lace(u, 0), .011, LILAC if not i else WHITE, 336)
 
-    for t, color, size in ((.006, INK, .022), (.045, GOLD, .012), (.068, GOLD, .005)):
+    thread = "CDA66D"
+    for t, color, size in ((.004, INK, .017), (.025, thread, .009), (.039, thread, .0035)):
         seam("Bound hem", lambda u: skirt(split_angle(u, t), t, .009), size, color, 256)
-    for k in range(-10, 11):
-        a = k * .25
-        seam("Gold scroll", lambda u: skirt(a + .127 * cos(tau * u),
-             .115 + .046 * sin(2 * tau * u), .013), .006, GOLD, 40)
-        line("Embroidered crown", [skirt(a + da, t, .013) for da, t in
-             [(0, .11), (-.024, .15), (0, .193), (.024, .15), (0, .11)]], .007, GOLD)
+    for k in range(-8, 9):
+        a = k * .277
+        seam("Gold scroll", lambda u: skirt(a + .139 * cos(tau * u),
+             .071 + .024 * sin(2 * tau * u), .009), .0045, thread, 48)
+        line("Embroidered crown", [skirt(a + da, t, .01) for da, t in
+             [(0, .069), (-.034, .091), (0, .118), (.034, .091), (0, .069)]], .005, thread)
+        line("Embroidered crown", [skirt(a + da, t, .01) for da, t in
+             [(0, .114), (-.012, .126), (0, .14), (.012, .126), (0, .114)]], .005, GOLD)
 
 
 def apron():
+    def fabric(a, t, relief=0):
+        return skirt(a, t, .041 + .008 * sin(19 * a) * t + relief)
+
     def cut(u, v, trim=0):
         w = 2 * u - 1
-        t = .245 + .745 * v + (1 - v) * .267 * (1 - sqrt(max(0, 1 - w * w)))
-        a = w * (.625 + .392 * v + .10 * sin(pi * v))
-        return skirt(a, t - trim, .04 + .007 * sin(19 * a) * v)
+        t = .349 + .641 * v + (1 - v) * .265 * (1 - sqrt(max(0, 1 - w * w)))
+        a = w * (.767 + .244 * v + .085 * sin(pi * v))
+        return fabric(a, t - trim)
 
     panel("Apron", 80, 22, cut, WHITE)
 
     def frill(u, v):
-        x, y, z = cut(u, 0, (1 - v) * .074)
-        ripple = (1 - v) * (.018 * sin(tau * 23 * u) + .009)
+        x, y, z = cut(u, 0, (1 - v) * .067)
+        ripple = (1 - v) * (.015 * sin(tau * 23 * u) + .008)
         return x, y - ripple, z - ripple
 
     panel("Apron frill", 184, 4, frill, WHITE)
@@ -83,20 +90,31 @@ def apron():
     for side in (0, 1):
         seam("Apron seam", lambda v: cut(side, v), .014, LILAC)
 
-    # The badge follows the tangent of the curved fabric.
-    def badge(dx, dz):
-        return skirt(.29 + dx, .391 + dz, .069)
+    # Project every embroidery vertex onto the same pleated surface. The
+    # water droplets stay stitched to the apron even in a profile view.
+    def patch(name, dx, dz, rx, rz, color, angle=0, relief=.004):
+        points = [fabric(.335 + dx, .455 + dz / 2.103, relief)]
+        faces = []
+        n = 24
+        for ring in range(1, 6):
+            for j in range(n):
+                a = tau * j / n
+                x, z = rx * cos(a) * ring / 5, rz * sin(a) * ring / 5
+                points.append(fabric(.335 + dx + x * cos(angle) - z * sin(angle),
+                                     .455 + (dz + x * sin(angle) + z * cos(angle)) / 2.103, relief))
+                i = (ring - 1) * n + 1 + j
+                k = (ring - 1) * n + 1 + (j + 1) % n
+                faces.append((0, i, k) if ring == 1 else (i-n, i, k, k-n))
+        mesh(name, points, faces, color)
 
     blue = "355AC2"
-    ball("Whale badge", badge(0, 0), (.121, .026, .081), blue, (-.29, 0, .3))
-    tube("Whale badge fluke", [badge(.068, -.014), badge(.14, 0), badge(.175, .05)],
-         [.057, .033, .017], blue)
+    patch("Whale badge", 0, 0, .143, .083, blue, -.12)
+    patch("Whale badge fluke", .126, -.007, .101, .039, blue, .46, .005)
     for s in (-1, 1):
-        ball("Mini fluke", badge(.175 + .033 * s, .055), (.04, .025, .028), blue)
-        ball("Spray", badge(.043 * s, .093), (.018, .018, .026), blue, (0, .58 * s, 0))
-    ball("Spray", badge(0, .12), (.022, .018, .034), blue)
-    x, y, z = badge(-.061, .005)
-    ball("Whale eye", (x, y - .031, z), (.012,) * 3, WHITE)
+        patch("Mini fluke", .198 + .03 * s, .05, .042, .026, blue, .72 * s, .006)
+        patch("Spray", -.006 + .045 * s, .123, .016, .029, blue, -.81 * s)
+    patch("Spray", -.006, .155, .02, .033, blue)
+    patch("Whale eye", -.084, .009, .013, .0105, WHITE, relief=.008)
 
 
 def bodice():
