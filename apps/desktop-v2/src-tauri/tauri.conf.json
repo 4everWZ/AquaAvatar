@@ -1,0 +1,26 @@
+{
+  "productName": "Aqua Avatar P0",
+  "version": "2.0.0-alpha.1",
+  "identifier": "app.aquaavatar.desktop.p0",
+  "build": { "frontendDist": "../dist" },
+  "app": {
+    "windows": [],
+    "withGlobalTauri": true,
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' ipc: http://ipc.localhost; font-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "capabilities": [
+        {
+          "identifier": "pet",
+          "windows": ["pet-*"],
+          "permissions": ["allow-pet-action", "allow-pet-region"]
+        },
+        {
+          "identifier": "bubble",
+          "windows": ["bubble-*"],
+          "permissions": ["allow-pet-action"]
+        }
+      ]
+    }
+  },
+  "bundle": { "active": false }
+}

@@ -1,0 +1,102 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { corners, gesture, handleScale, previewFrame, relativePoint, silhouette } from '../src/geometry.ts'
+
+test('an outside point keeps its direction, including after a move or resize', () => {
+  const bounds = { left: 80, top: 50, width: 320, height: 420 }
+  assert.deepEqual(relativePoint(-80, 575, bounds), { x:-0.5, y:1.25 })
+  assert.deepEqual(relativePoint(480, -160, bounds), { x:1.25, y:-0.5 })
+  assert.deepEqual(relativePoint(240, 260, bounds), { x:0.5, y:0.5 })
+  assert.equal(relativePoint(240, 260, {...bounds, width:0}), null)
+})
+
+test('an outward pull on any handle enlarges continuously, inward shrinks', () => {
+  for (const corner of corners) {
+    const dx = corner.endsWith('e') ? 16 : -16
+    const dy = corner.startsWith('n') ? -42 : 42
+    assert.equal(handleScale(100, dx, dy, corner), 110)
+    assert.equal(handleScale(100, -dx, -dy, corner), 90)
+    assert.equal(handleScale(100, dx/4, dy/4, corner), 102.5)
+    assert.equal(handleScale(100, dx*100, dy*100, corner), 220)
+    assert.equal(handleScale(100, -dx*100, -dy*100, corner), 40)
+  }
+  assert.ok(handleScale(100, 0, -64, 'ne') > 100)
+})
+
+test('a tap with jitter can chat, a drag cannot turn back into a tap', () => {
+  const pointer = gesture()
+  pointer.begin(-80, 10, 1)
+  assert.equal(pointer.move(-75, 8, 1), false)
+  assert.equal(pointer.finish(2), false)
+  assert.equal(pointer.finish(1), true)
+  pointer.begin(0,0,3)
+  assert.equal(pointer.move(9,0,3), true)
+  assert.equal(pointer.move(0,0,3), false)
+  assert.equal(pointer.finish(3), false)
+  pointer.begin(0,0,4)
+  pointer.cancel()
+  assert.equal(pointer.finish(4), false)
+})
+
+test('preview anchors the feet and clamps the full edit frame to the viewport', () => {
+  const area = { width: 1200, height: 1000 }
+  const initial = previewFrame(area,100)
+  assert.deepEqual(initial.foot,{x:600,y:710})
+  const changed = previewFrame(area,135,initial.foot)
+  assert.deepEqual(changed.foot,initial.foot)
+  assert.deepEqual(previewFrame(area,40,{x:-500,y:2000}),
+    {foot:{x:64,y:1000},width:128,height:168,percent:40})
+  const narrow = previewFrame({width:280,height:520},220)
+  assert.equal(narrow.width,280)
+  assert.equal(narrow.foot.x,140)
+  assert.equal(narrow.height,367.5)
+})
+
+test('silhouette allows motion, preserves separated gaps and clips to the window', () => {
+  const width = 48, height = 30
+  const pixels = new Uint8ClampedArray(width*height*4)
+  for (const [x,y] of [[2,0],[45,29]]) pixels[4*(y*width+x)+3] = 255
+  const rows = silhouette(pixels,width,height,8)
+  const hit = (x,y) => rows.some(([l,t,r,b]) => x >= l && x < r && y >= t && y < b)
+  assert.ok(hit(0,0) && hit(10,8) && hit(47,29))
+  assert.ok(!hit(24,14))
+  assert.ok(rows.every(([l,t,r,b]) => l>=0 && t>=0 && l<r && r<=width && t<b && b<=height))
+})
+
+test('browser preview can switch from a conversation to its editor, without IPC', async () => {
+  globalThis.window = new EventTarget()
+  globalThis.location = {search:'?pet=2&form=mature'}
+  try {
+    const bridge = await import('../src/bridge.ts?preview')
+    assert.equal(bridge.instance, '2')
+    assert.equal(bridge.initialForm, 'mature')
+    const events = []
+    for (const name of ['aqua:edit','preview-bubble','aqua:scale']) {
+      window.addEventListener(name,e => events.push([name,e.detail]))
+    }
+    await bridge.action('bubble')
+    await bridge.action('edit',1)
+    await bridge.action('scale',88.5)
+    await bridge.action('edit',0)
+    assert.deepEqual(events,[['preview-bubble',true],['preview-bubble',false],
+      ['aqua:edit',true],['aqua:scale',88.5],['aqua:edit',false]])
+  } finally {
+    delete globalThis.window
+    delete globalThis.location
+  }
+})
+
+test('native IPC never accepts an instance ID from UI state', async () => {
+  const calls = []
+  globalThis.window = {__TAURI__:{core:{invoke:async (...args) => calls.push(args)}}}
+  globalThis.location = {search:'?bubble=2'}
+  try {
+    const bridge = await import('../src/bridge.ts?native')
+    assert.ok(bridge.isBubble)
+    await bridge.action('edit',1)
+    assert.deepEqual(calls,[['pet_action',{action:'edit',value:1}]])
+  } finally {
+    delete globalThis.window
+    delete globalThis.location
+  }
+})
