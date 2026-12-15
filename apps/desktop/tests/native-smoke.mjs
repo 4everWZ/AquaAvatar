@@ -14,7 +14,7 @@ async function eventually(label, predicate) {
   throw new Error(`Timed out waiting for ${label}`);
 }
 
-export async function verify({ panel, pets, snapshot, profileDir, app, screen, suspend, resume, portable }) {
+export async function verify({ panel, pets, snapshot, profileDir, app, screen, suspend, resume, portable, interceptRequests }) {
   const output = join(profileDir, 'desktop-verify.json');
   const completed = [];
   let exit = 0;
@@ -36,8 +36,42 @@ export async function verify({ panel, pets, snapshot, profileDir, app, screen, s
     await expectForm(firstId, 'q');
     completed.push('Native Windows host loads the offline shared renderer and isolates Node/remote navigation');
 
+    const waitForFirstError = () => eventually('first pet reports missing artwork', () => snapshot().pets[0].status === 'error');
+    let missingLayerRequests = 0;
+    interceptRequests((request) => {
+      if (request.method !== 'GET' || request.url !== 'aqua://app/rig-assets/mature/png/01.png') return;
+      missingLayerRequests++;
+      return new Response(null, { status: 404 });
+    });
     await click('[name="form"][value="mature"]');
+    await waitForFirstError();
+    assert.deepEqual(await playback(firstId).then(({ form, playing }) => ({ form, playing })), { form: 'q', playing: false });
+    const failedSwitchRequests = missingLayerRequests;
+    assert(failedSwitchRequests > 0);
+    await command('muted', { id: firstId, value: true });
+    await command('muted', { id: firstId, value: false });
+    await delay(350);
+    assert.equal(missingLayerRequests, failedSwitchRequests);
+    await click('[name="form"][value="q"]');
+    await expectForm(firstId, 'q');
+    assert((await playback(firstId)).playing);
+
+    await click('[name="form"][value="mature"]');
+    await waitForFirstError();
+    const requestsBeforeReload = missingLayerRequests;
+    await command('retry', { id: firstId });
+    await eventually('reloaded renderer fails once', () => missingLayerRequests > requestsBeforeReload && snapshot().pets[0].status === 'error');
+    assert.deepEqual(await playback(firstId), { form: null, playing: false, time: 0 });
+    const failedStartupRequests = missingLayerRequests;
+    await command('muted', { id: firstId, value: true });
+    await command('muted', { id: firstId, value: false });
+    await delay(350);
+    assert.equal(missingLayerRequests, failedStartupRequests);
+    interceptRequests();
+    await click('#retry');
     await expectForm(firstId, 'mature');
+    completed.push('A failed switch and startup stop requesting the missing layer and recover on a target change or explicit retry');
+
     await click('#add');
     await eventually('second pet to be added', () => snapshot().pets.length === 2);
     const secondId = snapshot().pets[1].id;
@@ -67,6 +101,15 @@ export async function verify({ panel, pets, snapshot, profileDir, app, screen, s
     assert.deepEqual(await playback(secondId), hidden);
     assert.equal(snapshot().pets[1].form, 'mature');
     assert(snapshot().pets[1].muted);
+    await command('form', { id: secondId, value: 'q' });
+    assert.equal(snapshot().pets[1].status, 'loading');
+    assert.deepEqual(await playback(secondId), hidden);
+    await command('visible', { id: secondId, value: true });
+    await expectForm(secondId, 'q');
+    await eventually('native double-switch window shown', () => pets.get(secondId).isVisible());
+    assert((await playback(secondId)).playing);
+    await command('visible', { id: secondId, value: false });
+    await command('form', { id: secondId, value: 'mature' });
     await command('retry', { id: secondId });
     await eventually('hidden renderer shell', async () => Boolean(await playback(secondId)));
     assert.deepEqual(await playback(secondId), { form: null, playing: false, time: 0 });

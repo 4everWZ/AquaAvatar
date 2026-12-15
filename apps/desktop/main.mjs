@@ -561,7 +561,8 @@ async function init() {
     finish({ cancel: !request.url.startsWith(`${APP_ORIGIN}/`) && !request.url.startsWith('blob:') && !request.url.startsWith('data:') });
   });
   session.defaultSession.on('will-download', (event) => event.preventDefault());
-  protocol.handle('aqua', serve);
+  let verificationIntercept;
+  protocol.handle('aqua', profileDir ? (request) => verificationIntercept?.(request) ?? serve(request) : serve);
   studio = makeStudioWindows();
   perception = wireDesktopPerception({ readIdleState: (threshold) => powerMonitor.getSystemIdleState(threshold) });
   companion = createCompanion({
@@ -604,7 +605,8 @@ async function init() {
       return;
     }
     const { verify } = await import('./tests/native-smoke.mjs');
-    await verify({ panel, pets, snapshot, profileDir, app, screen, suspend, resume, portable });
+    await verify({ panel, pets, snapshot, profileDir, app, screen, suspend, resume, portable,
+      interceptRequests(handler) { verificationIntercept = handler; } });
   }
 }
 

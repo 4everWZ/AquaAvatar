@@ -5,6 +5,8 @@ const speechProblem = document.querySelector('#speech-error');
 let instance;
 let wanted;
 let appliedForm;
+let reportedForm;
+let failedForm;
 let updating = false;
 let disposing = false;
 let currentSpeech;
@@ -18,14 +20,19 @@ let captureFrame;
 
 async function applyState(value) {
   if (disposing || !value?.form) return;
+  if (value.form !== wanted?.form) {
+    reportedForm = undefined;
+    failedForm = undefined;
+  }
   wanted = value;
   document.body.classList.toggle('pass-through', value.passThrough);
   if (!value.rendering) {
     if (instance?.playing) instance.pause();
     return;
   }
-  if (updating) return;
+  if (updating || failedForm === value.form) return;
   if (instance && appliedForm === value.form) {
+    reportReady();
     resumePlayback();
     return;
   }
@@ -63,12 +70,21 @@ async function applyState(value) {
 function markForm(form) {
   appliedForm = form;
   document.documentElement.dataset.form = form;
+  reportReady();
+}
+
+function reportReady() {
+  if (appliedForm !== wanted?.form || appliedForm === reportedForm) return;
   problem.hidden = true;
-  void api.request('ready', { form });
+  reportedForm = appliedForm;
+  void api.request('ready', { form: appliedForm });
 }
 
 function reportFailure(error, form) {
   console.error('Avatar renderer failed', error);
+  failedForm = form;
+  reportedForm = undefined;
+  instance?.pause();
   problem.hidden = false;
   void api.request('load-failed', { form });
 }
