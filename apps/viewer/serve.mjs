@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -5,7 +6,9 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const port = Number(process.argv[2] ?? 4186);
+const args = process.argv.slice(2);
+const port = Number(args.find(argument => !argument.startsWith('--')) ?? 4186);
+const openBrowser = args.includes('--open');
 const assets = resolve(root, process.env.AQUA_ASSET_DIR ?? '.local/p1/v1');
 
 const routes = [
@@ -15,7 +18,7 @@ const routes = [
   [/^\/((?:apps\/viewer|packages\/engine|plugins\/(?:body|head)|characters\/dafeiyu)\/[\w-]+\.mjs)$/, root, 'text/javascript; charset=utf-8'],
 ];
 
-createServer(async (request, response) => {
+const server = createServer(async (request, response) => {
   const path = new URL(request.url, 'http://127.0.0.1').pathname;
   if (path === '/' || path === '/apps/viewer/') {
     response.writeHead(302, { Location: '/apps/viewer/index.html' });
@@ -44,6 +47,16 @@ createServer(async (request, response) => {
     response.writeHead(404);
     response.end();
   }
-}).listen(port, '127.0.0.1', () => {
-  console.log(`Aqua Avatar 检视台 http://127.0.0.1:${port}/`);
+});
+
+server.listen(port, '127.0.0.1', () => {
+  const address = `http://127.0.0.1:${server.address().port}/`;
+  console.log(`Aqua Avatar 检视台 ${address}`);
+  if (openBrowser && process.platform === 'win32') {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Start-Process '${address}'`], {
+      windowsHide: true,
+    }, (error) => {
+      if (error) console.error(`请在浏览器打开 ${address}`);
+    });
+  }
 });
