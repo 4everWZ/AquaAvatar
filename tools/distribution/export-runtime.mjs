@@ -4,14 +4,15 @@ import { dirname, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const version = '0.1.3';
-const sourceRevision = 'dabcb3bcd29946b9f58e648c55c88f1801a38be9';
+const version = '0.1.4';
+const sourceRevision = '1f05de2ba9a30247985452febed6fd7982d697d2';
 const entry = 'characters/dafeiyu/index.mjs';
 const files = new Set([
   entry,
   'characters/dafeiyu/body.mjs',
   'characters/dafeiyu/head-mature.mjs',
   'characters/dafeiyu/head-q.mjs',
+  'characters/dafeiyu/torso.mjs',
   'packages/engine/assets.mjs',
   'packages/engine/index.mjs',
   'packages/engine/mesh.mjs',
@@ -20,6 +21,7 @@ const files = new Set([
   'plugins/body/index.mjs',
   'plugins/body/springs.mjs',
   'plugins/body/tail.mjs',
+  'plugins/body/torso.mjs',
   'plugins/head/face-paint.mjs',
   'plugins/head/index.mjs',
   'plugins/head/surface.mjs',
@@ -27,6 +29,7 @@ const files = new Set([
 ]);
 const browserGlobals = {
   'packages/engine/assets.mjs': 'URL',
+  'plugins/body/torso.mjs': 'Path2D',
   'plugins/head/face-paint.mjs': 'Path2D',
   'plugins/head/textures.mjs': 'OffscreenCanvas, document, Path2D',
 };

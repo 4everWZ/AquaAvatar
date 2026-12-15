@@ -89,8 +89,7 @@ async function showForm(form) {
 
 function displayPoseValue(name, value) {
   const output = document.querySelector(`[data-value="${name}"]`);
-  if (name === 'yaw') output.value = `${Math.round(value * 15)}°`;
-  else output.value = `${Math.round(value * 100)}%`;
+  output.value = `${Math.round(value * 100)}%`;
 }
 
 for (const button of formButtons) button.addEventListener('click', () => showForm(button.dataset.form));

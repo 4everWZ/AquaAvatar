@@ -80,7 +80,22 @@ async function run(count, round) {
   }
 }
 
-start.addEventListener('click', async () => {
+if (params.has('follow')) {
+  start.hidden = true;
+  document.title = '追视时序 · WebGL 像素对照';
+  document.querySelector('h1').textContent = document.title;
+  status.textContent = '正在重放两种形态的中性注视与左右转头…';
+  try {
+    const { checkFollow } = await import('./follow-check.mjs');
+    const result = await checkFollow(Number(params.get('rate') ?? 60));
+    resultNode.textContent = JSON.stringify(result, null, 2);
+    status.textContent = result.ordered && !result.spikes
+      ? '两种形态均按眼睛、头部、躯干顺序启动。模拟时间内，取样区域未检出孤立突变。'
+      : '动作顺序或连续性异常，请复查 onsetMs 与 spikesMs 对应的模拟时间。';
+  } catch (error) {
+    status.textContent = '测量中断 · ' + error.message;
+  }
+} else start.addEventListener('click', async () => {
   start.disabled = true;
   try {
     for (const count of counts) {

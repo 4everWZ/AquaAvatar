@@ -21,7 +21,7 @@ test('runtime exports only the pinned portable modules and can load both charact
   assert.equal(result.status, 0, result.stderr);
   const files = (await readdir(destination, { recursive: true, withFileTypes: true }))
     .filter((entry) => entry.isFile());
-  assert.equal(files.filter((entry) => entry.name.endsWith('.mjs')).length, 16);
+  assert.equal(files.filter((entry) => entry.name.endsWith('.mjs')).length, 18);
   assert.deepEqual(files.filter((entry) => !entry.name.endsWith('.mjs')).map((entry) => entry.name), ['version.json']);
   const version = JSON.parse(await readFile(join(destination, 'version.json'), 'utf8'));
   assert.match(version.sourceRevision, /^[0-9a-f]{40}$/);
