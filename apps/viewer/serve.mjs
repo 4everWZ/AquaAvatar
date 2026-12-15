@@ -12,10 +12,11 @@ const openBrowser = args.includes('--open');
 const assets = resolve(root, process.env.AQUA_ASSET_DIR ?? '.local/p1/v1');
 
 const routes = [
+  [/^\/turn-assets\/((?:(?:views|mid|profile)-01\/01|(?:layers|profile-layers|mid-layers)-01\/0[12346])\.png)$/, resolve(root, '.local/multiview/mature'), 'image/png'],
   [/^\/rig-assets\/((?:q|mature)\/png\/0[1-6]\.png)$/, assets, 'image/png'],
   [/^\/(apps\/viewer\/[\w-]+\.html)$/, root, 'text/html; charset=utf-8'],
   [/^\/(apps\/viewer\/[\w-]+\.css)$/, root, 'text/css; charset=utf-8'],
-  [/^\/((?:apps\/viewer|packages\/engine|plugins\/(?:body|head)|characters\/dafeiyu)\/[\w-]+\.mjs)$/, root, 'text/javascript; charset=utf-8'],
+  [/^\/((?:apps\/viewer|packages\/engine|plugins\/(?:body|head|multiview)|characters\/dafeiyu)\/[\w-]+\.mjs)$/, root, 'text/javascript; charset=utf-8'],
 ];
 
 const server = createServer(async (request, response) => {
