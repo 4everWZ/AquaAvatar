@@ -8,23 +8,42 @@ export function smoothstep(from, to, value) {
 
 // The artwork is the camera's front projection. Lift its UVs onto a curved
 // surface by first undoing the front perspective at each authored depth.
-export function makeProjection({ pivot, focalLength, yawDegrees }, yaw, headPoint = identity) {
-  const angle = yaw * yawDegrees * radians;
+export function makeProjection({ pivot, focalLength, yawDegrees }, yaw, headPoint = identity, { turn = 0, pitch = 0 } = {}) {
+  const angle = (yaw * yawDegrees + turn * 23) * radians;
   const cosine = Math.cos(angle);
   const sine = Math.sin(angle);
+  const nod = pitch * 12 * radians;
+  const nodCos = Math.cos(nod);
+  const nodSin = Math.sin(nod);
   const [originX, originY] = pivot;
+  const radius = focalLength * 0.109;
+  const surfaceWeight = smoothstep(0, 1, Math.hypot(turn, pitch * 0.8));
 
-  return (x, y, depth, follow = 1) => {
+  return (x, y, depth, follow = 1, neck = false) => {
     const lift = 1 - depth / focalLength;
     const localX = (x - originX) * lift;
     const localY = (y - originY) * lift;
-    const rotatedX = localX * cosine + depth * sine;
-    const rotatedZ = depth * cosine - localX * sine;
+    const raisedY = localY * nodCos + depth * nodSin;
+    const raisedZ = depth * nodCos - localY * nodSin;
+    const rotatedX = localX * cosine + raisedZ * sine;
+    const rotatedZ = raisedZ * cosine - localX * sine;
     const lens = focalLength / (focalLength - rotatedZ);
-    return headPoint(
-      x + (originX + rotatedX * lens - x) * follow,
-      y + (originY + localY * lens - y) * follow,
-    );
+    let dx = originX + rotatedX * lens - x;
+    let dy = originY + raisedY * lens - y;
+    // The painted dome is steep near the temples. At grazing angles, carry
+    // both the features and the fringe on a broader common skull surface.
+    // Use a long lens there so the far eye stays readable in the front atlas.
+    if (surfaceWeight) {
+      const u = (x - originX) / radius;
+      const v = (y - originY) / radius;
+      const relief = depth <= 0 ? depth * 0.54 : neck ? depth
+        : depth * 0.09 + radius * 0.83 * Math.exp(-0.30 * u * u - 0.17 * v * v - 0.24 * Math.max(v, 0) ** 2);
+      const across = (x - originX) * (cosine - 1) + relief * sine;
+      const down = (y - originY) * (nodCos - 1) + relief * nodSin;
+      dx += (across - dx) * surfaceWeight;
+      dy += (down - dy) * surfaceWeight;
+    }
+    return headPoint(x + dx * follow, y + dy * follow);
   };
 }
 
@@ -89,7 +108,7 @@ export function surfaceMesh(rect, step = 26, surface = {}) {
         const bend = tuft ? wave * weight * weight * tuft.sway : 0;
         for (let column = 0; column <= columns; column++, index += 2) {
           const px = x + uvs[index] * width + bend;
-          const [screenX, screenY] = project(px, py, depths[index / 2], follow[row]);
+          const [screenX, screenY] = project(px, py, depths[index / 2], follow[row], surface.floor != null);
           positions[index] = screenX;
           positions[index + 1] = screenY;
         }

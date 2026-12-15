@@ -25,13 +25,37 @@ test('depth separates frontal and rear geometry as yaw changes direction', () =>
   }
 });
 
-test('both production head surfaces stay finite and unfolded at the yaw endpoints', () => {
+test('wide turns preserve the eye opening, carry the bangs with the face and follow vertical gaze', () => {
   for (const rig of [qHeadRig, matureHeadRig]) {
-    const surfaces = [rig.face, rig.fore, rig.back, ...rig.ears];
+    const [x, y] = rig.camera.pivot;
+    const face = depthAt(rig.face.depth, x, y);
+    const hair = depthAt(rig.fore.depth, x, y);
+    for (const turn of [-1, 1]) {
+      const small = makeProjection(rig.camera, turn)(x, y, face);
+      for (const pitch of [-1, 1]) {
+        const project = makeProjection(rig.camera, turn, undefined, { turn, pitch });
+        const [nx, ny] = project(x, y, face);
+        assert.ok((nx - x) * turn > 1.8 * Math.abs(small[0] - x));
+        assert.ok((ny - y) * pitch > rig.face.rect[3] * 0.06);
+        const [hx, hy] = project(x, y, hair);
+        assert.ok(Math.hypot(nx - hx, ny - hy) < rig.face.rect[2] * 0.025);
+        for (const { upper } of rig.eyes) {
+          const [a, b] = [upper[0], upper[3]].map(([x, y]) => project(x, y, depthAt(rig.face.depth, x, y)));
+          assert.ok(b[0] - a[0] > 0.48 * (upper[3][0] - upper[0][0]));
+        }
+      }
+    }
+  }
+});
+
+test('both production head surfaces stay finite and unfolded through yaw, turn and pitch', () => {
+  for (const rig of [qHeadRig, matureHeadRig]) {
+    const surfaces = [rig.face, rig.fore, rig.back, rig.neck, ...rig.ears];
     for (const region of surfaces) {
       const mesh = surfaceMesh(region.rect, 13, region);
-      for (const direction of [-1, 1]) {
-        const project = makeProjection(rig.camera, direction);
+      const poses = [[0, 0], [0.5, -0.5], [1, -1], [1, 1]];
+      for (const [yaw, turn, pitch] of poses.flatMap(([t, p]) => [[1, t, p], [-1, -t, p]])) {
+        const project = makeProjection(rig.camera, yaw, undefined, { turn, pitch });
         mesh.update(project);
         const { indices, positions } = mesh;
         for (let offset = 0; offset < indices.length; offset += 3) {

@@ -2,15 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dafeiyuCharacter } from '../../characters/dafeiyu/index.mjs';
 import { bodyPlugin, shoeModel } from './index.mjs';
+import { articulateMotion } from './springs.mjs';
 
-function render(instance, time, lean, lift, touch) {
-  const pose = { lean, lift, yaw: lean, tail: lean, activity: 'idle' };
+function render(instance, time, lean, lift, touch, turn = 0) {
+  const pose = { lean, lift, yaw: lean, tail: lean, activity: 'idle', turn };
   const frame = { time, pose, poseAt: () => pose, touch, dt: 0 };
   instance.seek(frame);
-  instance.contributeFrame(frame);
+  const { body: attachment } = instance.contributeFrame(frame);
   const [tail, body] = instance.buildFrame();
   assert.ok(tail.order < body.order);
-  return { tail: tail.mesh, body: body.mesh };
+  return { tail: tail.mesh, body: body.mesh, attachment };
 }
 
 function distance(a, b) {
@@ -28,7 +29,38 @@ function rowX(mesh, rig, x, y) {
   assert.fail('expected an authored mesh slice at the landmark');
 }
 
+test('turns propagate through the shoulders, pelvis and hem, then settle on release', () => {
+  const motion = articulateMotion();
+  const pose = { lean: 0, yaw: 0, tail: 0, lift: 0, turn: 1 };
+  const { shoulders, pelvis, hem } = motion;
+  for (let i = 0; i < 30; i++) motion.update(i / 120, 1 / 120, pose);
+  assert.ok(shoulders.value > pelvis.value && pelvis.value > hem.value && hem.value > 0);
+  pose.turn = 0;
+  for (let i = 30; i < 270; i++) motion.update(i / 120, 1 / 120, pose);
+  for (const spring of [shoulders, pelvis, hem]) assert.ok(Math.abs(spring.value) < 0.001);
+});
+
 for (const [form, rig] of Object.entries(dafeiyuCharacter.forms)) {
+  test(`${form}: turning alone foreshortens the far shoulder and carries the neck ahead of the skirt`, () => {
+    const instance = bodyPlugin.create({ rig });
+    const { neck, chest, skirtWidth, stance } = rig.body;
+    const rest = render(instance, 0, 0, 0).attachment;
+    for (const turn of [-1, 1]) {
+      const { body, attachment } = render(instance, 0, 0, 0, null, turn);
+      const { uvs } = body;
+      let height = 0;
+      for (let i = 1; i < uvs.length; i += 2) {
+        const y = uvs[i] * rig.height;
+        if (Math.abs(y - chest) < Math.abs(height - chest)) height = y;
+      }
+      const x = (side) => rowX(body, rig, neck[0] + side * turn * skirtWidth * 0.52, height);
+      assert.ok(Math.abs(x(0) - x(1)) < 0.8 * Math.abs(x(0) - x(-1)));
+      const shift = (attachment.dx - rest.dx) * turn;
+      assert.ok(shift > skirtWidth * 0.18);
+      assert.ok(Math.abs(rowX(body, rig, neck[0], stance.thigh) - neck[0]) < shift * 0.5);
+      assert.deepEqual(attachment.headPoint(...neck), [neck[0] + attachment.dx, neck[1] + attachment.dy]);
+    }
+  });
   test(`${form}: both lasts turn outwards without stretching the toe, heel, band or sole`, () => {
     const { stance } = rig.body;
     const neutral = shoeModel(stance, 0);
@@ -81,8 +113,8 @@ for (const [form, rig] of Object.entries(dafeiyuCharacter.forms)) {
     for (const lean of [-1, 1]) {
       const touch = { type: 'poke', at: 0.1, x: lean > 0 ? 0.25 : 0.75, y: 0.67 };
       for (const lift of [-1, 1]) {
-        for (const time of [0.1, 0.37, 0.75, 2]) {
-          const { body: moved } = render(instance, time, lean, lift, touch);
+        for (const [time, turn] of [[0.1, 0], [0.37, 0], [0.75, 0], [2, 0], [0.37, lean], [0.37, -lean]]) {
+          const { body: moved } = render(instance, time, lean, lift, touch, turn);
           const { positions, uvs, indices } = moved;
           legs.forEach((leg, side) => {
             const x = rowX(moved, rig, leg.kneeX, knee);

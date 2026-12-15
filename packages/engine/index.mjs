@@ -6,7 +6,7 @@ import { AvatarRenderer, letterbox } from './renderer.mjs';
 export { PluginRegistry } from './plugins.mjs';
 
 const ACTIVITIES = new Set(['idle', 'thinking', 'speaking', 'working', 'listening', 'success']);
-const SIGNED_FIELDS = new Set(['yaw', 'gazeX', 'gazeY', 'lean', 'lift', 'tail']);
+const SIGNED_FIELDS = new Set(['yaw', 'pitch', 'turn', 'gazeX', 'gazeY', 'lean', 'lift', 'tail']);
 const UNIT_FIELDS = new Set(['blink', 'speech']);
 const FORM_REUSE_MS = 1800;
 
@@ -42,6 +42,9 @@ export async function mountAvatar(canvas, options = {}) {
     const surface = document.createElement('canvas');
     surface.width = width;
     surface.height = height;
+    // Opt in before a binder requests its context. Keep one-shot painting
+    // and readback off the shared GPU process, not the final WebGL scene.
+    if (options.cpuMaterials) surface.getContext('2d', { willReadFrequently: true });
     return surface;
   };
 
@@ -61,7 +64,43 @@ export async function mountAvatar(canvas, options = {}) {
   let down;
   let pendingHit;
   const manual = {};
-  const aim = { targetX: 0, targetY: 0, x: 0, y: 0 };
+  const aim = { x: 0, y: 0, yaw: 0, pitch: 0, turn: 0 };
+  let target;
+
+  // A host may report points beyond its transparent window. Keep the ray
+  // direction through the letterbox, including on a distant diagonal.
+  function setLookTarget(point) {
+    target = !disposed && Number.isFinite(point?.x) && Number.isFinite(point?.y)
+      ? { x: point.x, y: point.y } : undefined;
+  }
+
+  function track(dt, width, height) {
+    let x = 0;
+    let y = 0;
+    if (target && width && height) {
+      const { bounds, head } = scene.rig;
+      const fit = letterbox(bounds, width, height);
+      const [cx, cy] = head?.camera?.pivot ?? [
+        (bounds[0] + bounds[2]) / 2, mix(bounds[1], bounds[3], 0.34),
+      ];
+      const dx = target.x * width - fit.x - cx * fit.scale;
+      const dy = target.y * height - fit.y - cy * fit.scale;
+      const depth = (bounds[3] - bounds[1]) * fit.scale * 0.16;
+      const length = Math.hypot(dx, dy, depth);
+      if (Number.isFinite(length)) {
+        x = dx / length;
+        y = dy / length;
+      }
+    }
+    const step = Math.min(dt, 0.25);
+    const eyes = 1 - Math.exp(-step * 27);
+    const head = 1 - Math.exp(-step * 12);
+    aim.x = mix(aim.x, x, eyes);
+    aim.y = mix(aim.y, y, eyes);
+    aim.yaw = mix(aim.yaw, x, head);
+    aim.pitch = mix(aim.pitch, y, head);
+    aim.turn = mix(aim.turn, x, 1 - Math.exp(-step * 7));
+  }
 
   function poseAt(time) {
     const thinking = activity === 'thinking';
@@ -69,14 +108,16 @@ export async function mountAvatar(canvas, options = {}) {
     const touchAge = touch ? time - touch.at : -1;
     const pet = touch?.type === 'pet' ? smoothstep(0, 0.13, touchAge) * (1 - smoothstep(0.20, 0.56, touchAge)) : 0;
     const surprise = touch?.type === 'poke' ? smoothstep(0, 0.08, touchAge) * (1 - smoothstep(0.18, 0.4, touchAge)) : 0;
-    const gazeDrift = Math.sin(time * 1.12) * (thinking ? 0.28 : 0.07);
+    const gazeDrift = target ? 0 : Math.sin(time * 1.12) * (thinking ? 0.28 : 0.07);
     return {
-      yaw: clamp(aim.x * (listening ? 0.64 : 0.42) + Math.sin(time * 0.74) * 0.09, -1, 1),
-      gazeX: clamp(aim.x * (listening ? 0.96 : 0.82) + gazeDrift, -1, 1),
-      gazeY: clamp(aim.y * 0.74 - (thinking ? 0.18 : 0), -1, 1),
+      yaw: clamp(aim.yaw + (target ? 0 : Math.sin(time * 0.74) * 0.09), -1, 1),
+      turn: aim.turn,
+      pitch: aim.pitch,
+      gazeX: clamp(aim.x + gazeDrift, -1, 1),
+      gazeY: clamp(aim.y - (thinking && !target ? 0.18 : 0), -1, 1),
       blink: Math.max(naturalBlink(time), pet * 0.73),
       speech: activity === 'speaking' ? Math.max(0.06, Math.abs(Math.sin(time * 14)) * 0.65) : surprise * 0.41,
-      lean: aim.x * 0.27 + (listening ? 0.11 : 0),
+      lean: aim.turn * 0.23 + (listening ? 0.11 : 0),
       lift: 0,
       tail: 0,
       ...manual,
@@ -104,6 +145,7 @@ export async function mountAvatar(canvas, options = {}) {
     if (!scene || disposed || lost) return;
     const start = window.performance.now();
     const [width, height] = outputSize();
+    if (dt > 0) track(dt, width, height);
     const frame = frameContext(dt);
     renderer.begin(scene.rig.bounds, width, height);
     scene.session.render(frame, renderer);
@@ -123,9 +165,6 @@ export async function mountAvatar(canvas, options = {}) {
     const dt = lastTime == null ? 0 : (timestamp - lastTime) / 1000;
     lastTime = timestamp;
     elapsed += dt;
-    const follow = 1 - Math.exp(-Math.min(dt, 0.25) * 9);
-    aim.x = mix(aim.x, aim.targetX, follow);
-    aim.y = mix(aim.y, aim.targetY, follow);
     try {
       render(dt);
     } catch (error) {
@@ -265,15 +304,13 @@ export async function mountAvatar(canvas, options = {}) {
   }
 
   function onPointerMove(event) {
-    if (!scene || event.isPrimary === false) return;
-    const { x, y } = positionFromClient(event.clientX, event.clientY);
-    aim.targetX = clamp((x - 0.47) * 2.6, -1, 1);
-    aim.targetY = clamp((y - 0.34) * 2.25, -1, 1);
+    if (!scene || event.isPrimary === false || options.externalLook) return;
+    const rect = canvas.getBoundingClientRect();
+    setLookTarget({ x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height });
   }
 
   function onPointerLeave() {
-    aim.targetX = 0;
-    aim.targetY = 0;
+    if (!options.externalLook) setLookTarget(null);
     down = null;
   }
 
@@ -363,7 +400,7 @@ export async function mountAvatar(canvas, options = {}) {
   }
   if (autoplay) resume();
   return {
-    setForm, setPose, setActivity, react, pause, resume, seek, dispose,
+    setForm, setPose, setActivity, setLookTarget, react, pause, resume, seek, dispose,
     health: () => scene?.session.health() ?? [],
     get form() { return scene?.form; },
     get time() { return elapsed; },

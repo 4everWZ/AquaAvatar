@@ -46,11 +46,17 @@ test('the mature tail binds a cropped material with the original atlas UVs', () 
   const rig = dafeiyuCharacter.forms.mature;
   const image = { width: rig.width, height: rig.height };
   const calls = [];
+  const patches = [];
   const createCanvas = (width, height) => ({
     width,
     height,
     getContext: () => ({
       drawImage(...args) { calls.push(args); },
+      getImageData(x, y, width, height) {
+        const data = new Uint8ClampedArray(width * height * 4).fill(width === 1 ? 205 : 48);
+        return { data, width, height };
+      },
+      putImageData(patch, x, y) { patches.push({ ...patch, x, y }); },
     }),
   });
   const [left, top, right, bottom] = rig.textureRegions['01'];
@@ -62,6 +68,12 @@ test('the mature tail binds a cropped material with the original atlas UVs', () 
   assert.equal(tail.source.width, width);
   assert.equal(tail.source.height, height);
   assert.deepEqual(calls, [[image, left, top, width, height, 0, 0, width, height]]);
+  const [patch] = patches;
+  assert.ok(patch.data.every((value, i) => i % 4 !== 3 || value === 48), 'coverage is unchanged');
+  for (const [y, , x] of rig.body.tail.ventral.profile.slice(3, -1)) {
+    const index = (y - top - patch.y) * patch.width + x - left - patch.x;
+    assert.ok(patch.data[index * 4] > 190, 'uninterrupted ventral stripe');
+  }
   assert.deepEqual(tail.uvRegion, [left / rig.width, top / rig.height, width / rig.width, height / rig.height]);
   assert.deepEqual(tail.build(articulateMotion(), neutral), original.build(articulateMotion(), neutral));
 });
@@ -82,7 +94,14 @@ for (const [form, rig] of Object.entries(dafeiyuCharacter.forms)) {
       assert.ok(Math.abs(notch[0] - rig.body.neck[0]) < 10);
       assert.ok(right[0] - left[0] > 1090 && right[0] - left[0] < 1210);
     } else {
-      assert.ok(left[0] > 803 && right[0] - left[0] > 650);
+      const [a, b] = rig.body.stance.legs.map(leg => leg.plantX);
+      assert.ok(Math.abs(notch[0] - (a + b) / 2) < 28, 'the fork rests behind the ankles');
+      assert.ok(left[0] < a && right[0] > b && right[0] - left[0] > 650);
+      assert.ok(Math.abs(left[1] - right[1]) < 5, 'both tips at the same ground depth');
+      for (const [y, , x] of rig.body.tail.ventral.profile.slice(3)) {
+        const [bellyX] = projectedPoint(mesh, rig, x, y);
+        assert.ok(Math.abs(bellyX - notch[0]) < 18, 'the belly stays on axis up to the fork');
+      }
     }
   });
 
@@ -91,9 +110,10 @@ for (const [form, rig] of Object.entries(dafeiyuCharacter.forms)) {
     const state = articulateMotion();
     const [left, top, right] = rig.bounds;
     const bottom = rig.body.sole - rig.body.tail.groundInset;
-    for (let mask = 0; mask < 64; mask++) {
+    for (let mask = 0; mask < (rig.body.tail.followPelvis ? 128 : 64); mask++) {
       const sign = bit => (mask & (1 << bit)) ? 1 : -1;
       const place = (x, y) => [x + sign(0) * 59, y + (sign(1) > 0 ? 59 : -94)];
+      state.pelvis.value = sign(6);
       ['root', 'middle', 'fluke', 'twist'].forEach((name, i) => { state[name].value = sign(i + 2) * 1.5; });
       const mesh = tail.build(state, place);
       assertWinding(mesh, mesh.positions);

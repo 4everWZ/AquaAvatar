@@ -22,7 +22,9 @@ function expressionPose(pose) {
   return {
     blink: quantize(pose.blink ?? 0),
     gazeX: quantize(pose.gazeX ?? 0),
-    gazeY: quantize(pose.gazeY ?? 0),
+    // Let the skull take part of a large nod so the pupil stays in the lid
+    // opening, including when looking diagonally down.
+    gazeY: quantize((pose.gazeY ?? 0) * (1 - 0.28 * Math.abs(pose.pitch ?? 0))),
     speech: quantize(pose.speech ?? 0),
   };
 }
@@ -99,7 +101,7 @@ function bindHead(config, images, createCanvas, imageOrigins) {
       }
       previous = next;
 
-      const project = makeProjection(config.camera, pose.yaw ?? 0, body?.headPoint ?? identity);
+      const project = makeProjection(config.camera, pose.yaw ?? 0, body?.headPoint ?? identity, pose);
       for (const command of commands) {
         command.mesh.update(project, time);
       }

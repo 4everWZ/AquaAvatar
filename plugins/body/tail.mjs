@@ -18,6 +18,34 @@ function interpolate(knots, values, coordinate) {
     + t * (1 - t) * ((1 - t) * start - t * end);
 }
 
+// A projected ventral patch belongs to the same UV surface as the rest
+// of the tail. Bind once, never paint a screen-space overlay during motion.
+function bindVentral(ctx, [left, top], { sample, profile }) {
+  const levels = profile.map(([y]) => y);
+  const edges = [1, 2, 3].map(i => profile.map(row => row[i]));
+  const x0 = Math.min(...edges[0]);
+  const width = Math.max(...edges[2]) - x0 + 1;
+  const height = levels.at(-1) - levels[0] + 1;
+  const light = ctx.getImageData(sample[0] - left, sample[1] - top, 1, 1).data;
+  const patch = ctx.getImageData(x0 - left, levels[0] - top, width, height);
+  for (let j = 0; j < height; j++) {
+    const y = levels[0] + j;
+    const [lo, mid, hi] = edges.map(edge => interpolate(levels, edge, y));
+    const fade = smoothstep(levels[0], levels[3], y);
+    for (let x = Math.max(x0, Math.ceil(lo)); x < Math.min(hi, x0 + width); x++) {
+      const offset = 4 * (j * width + x - x0);
+      const edge = Math.min(x - lo, hi - x);
+      const t = Math.abs(x - mid) / Math.max(1, x < mid ? mid - lo : hi - mid);
+      const weight = fade * smoothstep(0, Math.min(12, (hi - lo) * 0.3), edge);
+      for (let channel = 0; channel < 3; channel++) {
+        const shade = light[channel] - t * t * [52, 44, 17][channel];
+        patch.data[offset + channel] = mix(patch.data[offset + channel], shade, weight);
+      }
+    }
+  }
+  ctx.putImageData(patch, x0 - left, levels[0] - top);
+}
+
 // A fore-lobe occlusion line painted into an oblique view can cross the
 // repositioned peduncle. Reconstruct just that strip of the bound material
 // from the colours on either side. Keep alpha and the original asset intact.
@@ -32,6 +60,7 @@ function bindMaterial(rig, image, createCanvas) {
     // Bake the same authored region that the renderer used to crop at upload.
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(image, left, top, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+    if (rig.body.tail.ventral) bindVentral(ctx, region, rig.body.tail.ventral);
     return canvas;
   }
   ctx.drawImage(image, -left, -top);
@@ -166,7 +195,8 @@ function poseSpine(rows, root, shape, motion, body, floor, bounds) {
     const { middle, fluke } = row;
     row.angle = row.pitch + mix(mix(base * 0.083, bend * 0.12, middle), curl * 0.16, fluke);
     row.heading = row.yaw + mix(mix(-base * 0.048, -bend * 0.041, middle), curl * 0.048, fluke)
-      + (shape.sweep ?? 0) * mix(base, bend, middle * 0.55);
+      + (shape.sweep ?? 0) * mix(base, bend, middle * 0.55)
+      - (shape.followPelvis ?? 0) * clamp(motion.pelvis.value, -1, 1);
     if (i > root) {
       const previous = rows[i - 1];
       const pitch = (previous.angle + row.angle) / 2;
@@ -224,7 +254,7 @@ export function createTailMesh(rig, image, createCanvas) {
   const { mesh, rows } = bindSurface(rig, shape.occlusion && source);
   let uvRegion;
   if (source && !shape.occlusion) {
-    // Preserve the original atlas UVs and shader normalization for an unretouched tail.
+    // Material calibration is in atlas space, so the same UVs apply after cropping.
     const [left, top, right, bottom] = rig.textureRegions['01'];
     uvRegion = [left / rig.width, top / rig.height, (right - left) / rig.width, (bottom - top) / rig.height];
   }

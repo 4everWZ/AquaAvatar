@@ -161,12 +161,50 @@ function sandbox(automated = ['q']) {
     canvas: {
       ownerDocument: document,
       getContext: () => gl,
-      getBoundingClientRect: () => ({ width: 30, height: 30 }),
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 30, height: 30 }),
       addEventListener(type, listener) { listeners.set(type, listener); },
       removeEventListener(type) { listeners.delete(type); },
     },
   };
 }
+
+test('eyes lead head and shoulders around a target outside the host, re-aim after a form switch and release', async () => {
+  const { canvas, dispatch } = sandbox(['q', 'mature']);
+  let next, pose;
+  canvas.ownerDocument.defaultView.requestAnimationFrame = callback => { next = callback; return 1; };
+  const form = y => ({ ...rig, head: { camera: { pivot: [6, y] } } });
+  const avatar = await mountAvatar(canvas, {
+    character: { defaultForm: 'q', forms: { q: form(4.5), mature: form(1.5) } },
+    assetBase: '/assets', externalLook: true,
+    plugins: [{ id: 'observe', create: () => ({
+      buildFrame(frame) { pose = frame.pose; return []; },
+    }) }],
+  });
+  let time = 0;
+  const tick = (n = 1) => { for (let i = 0; i < n; i++) next(time += 16); };
+  tick();
+  avatar.setLookTarget({ x: 2, y: 0.5 });
+  dispatch('pointerleave');
+  tick();
+  assert.ok(pose.gazeX > pose.yaw && pose.yaw > pose.turn && pose.turn > 0);
+  for (const [x, y] of [[1, 0], [3, 1], [0, 1], [-1, 0], [0, -1]]) {
+    avatar.setLookTarget({ x: 0.5 + 2 * x, y: 0.5 + 2 * y });
+    tick(60);
+    const length = Math.hypot(x, y);
+    for (const [observed, component] of [[pose.gazeX, x], [pose.yaw, x], [pose.turn, x],
+      [pose.gazeY, y], [pose.pitch, y]]) assert.ok(Math.abs(observed - component / length) < 0.02);
+  }
+  avatar.setLookTarget({ x: 0.5, y: 0.5 });
+  tick(60);
+  assert.ok(Math.abs(pose.pitch) < 0.01);
+  await avatar.setForm('mature');
+  tick(60);
+  assert.ok(pose.pitch > 0.8);
+  avatar.setLookTarget(null);
+  tick(60);
+  assert.ok(Math.abs(pose.pitch) < 0.01 && Math.abs(pose.turn) < 0.01);
+  avatar.dispose();
+});
 
 test('switching or disposing cancels an in-flight source without tearing down the current form early', async () => {
   const { canvas, images, surfaces } = sandbox();

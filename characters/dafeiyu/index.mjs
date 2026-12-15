@@ -44,7 +44,7 @@ export const dafeiyuCharacter = {
       head: qHeadRig,
     },
     mature: {
-      width: 1664, height: 2496, bounds: [140, -70, 1660, 2493], layers,
+      width: 1664, height: 2496, bounds: [-60, -70, 1460, 2493], layers,
       textureRegions: { '01': [612, 1193, 1580, 2380], '03': [203, 425, 1205, 2443] },
       body: matureBodyRig,
       head: matureHeadRig,
