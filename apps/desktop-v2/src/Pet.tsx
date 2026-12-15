@@ -1,25 +1,29 @@
 import { useEffect, useRef, useState } from 'react'
 import { action, initialForm, inHost, region } from './bridge'
-import { bindCharacter } from './character'
+import { bindCharacter, bindToon, type Motion } from './character'
 import { Editor } from './Editor'
 import { silhouette } from './geometry'
 import { attachControls } from './interaction'
 
-type Motion = Awaited<ReturnType<typeof bindCharacter>>
-type Commands = ReturnType<typeof attachControls> & { changeForm(): Promise<void> }
+type Commands = ReturnType<typeof attachControls> & { changeForm(): Promise<void>, changeRenderer(): Promise<void> }
 
 export function Pet() {
   const container = useRef<HTMLElement>(null)
   const ref = useRef<HTMLCanvasElement>(null)
+  const model = useRef<HTMLCanvasElement>(null)
   const commands = useRef<Commands | null>(null)
   const [error, setError] = useState(false)
   const [editing, setEditing] = useState(false)
   const [form, setForm] = useState(initialForm)
   const [scale, setScale] = useState(100)
   const [changing, setChanging] = useState(false)
+  const [toon, setToon] = useState(false)
+  const [notice, setNotice] = useState('')
 
   useEffect(() => {
     const canvas = ref.current!
+    const surface = model.current!
+    let active = canvas
     const mask = document.createElement('canvas')
     mask.width = 160
     mask.height = 210
@@ -42,6 +46,8 @@ export function Pet() {
       setForm(pet.form)
       marker.form = pet.form
       marker.playing = String(pet.playing)
+      marker.renderer = active === surface ? 'toon' : 'layers'
+      setToon(active === surface)
     }
 
     async function fail(e: unknown) {
@@ -65,7 +71,7 @@ export function Pet() {
       try {
         const {width,height} = mask
         ctx.clearRect(0,0,width,height)
-        ctx.drawImage(canvas,0,0,width,height)
+        ctx.drawImage(active,0,0,width,height)
         const rects = silhouette(ctx.getImageData(0,0,width,height).data, width,height,8)
         if (!rects.length) throw new Error('empty character')
         const key = JSON.stringify(rects)
@@ -92,21 +98,51 @@ export function Pet() {
       updateState()
     }
 
-    async function changeForm() {
+    async function switchTo(next: typeof canvas, form: typeof initialForm) {
       if (switching || !pet || failed) return
       switching = true
       setChanging(true)
+      setNotice('')
       maskAt = -Infinity
+      let incoming: Motion | undefined
       try {
-        await pet.setForm(pet.form === 'q' ? 'mature' : 'q')
+        if (active === next && pet.setForm) {
+          await pet.setForm(form)
+        } else {
+          incoming = next === surface ? await bindToon(surface, canvas, {
+            ...events, onError: fallback,
+            onFrame() { if (active === surface && inHost) void hitRegion() },
+          }, signal) : await bindCharacter(canvas, form, events)
+          if (signal.aborted) { incoming.dispose(); return }
+          incoming.pause()
+          incoming.seek(0)
+          pet.dispose()
+          pet = incoming
+          active = next
+          canvas.style.opacity = active === surface ? '0' : '1'
+          surface.style.visibility = active === surface ? 'visible' : 'hidden'
+          syncVisibility()
+        }
         maskAt = -Infinity
         updateState()
-      } catch (e) { await fail(e) }
+      } catch (e) {
+        if (incoming && incoming !== pet) incoming.dispose()
+        if (signal.aborted) return
+        if (next === surface) setNotice('3D 加载失败，已保留立绘')
+        else await fail(e)
+      }
       finally {
         switching = false
         if (!signal.aborted) setChanging(false)
       }
     }
+    async function fallback() {
+      if (signal.aborted || active !== surface) return
+      await switchTo(canvas, 'mature')
+      if (!signal.aborted) setNotice('3D 暂不可用，已恢复立绘')
+    }
+    const changeForm = () => switchTo(canvas, pet?.form === 'q' ? 'mature' : 'q')
+    const changeRenderer = () => switchTo(active === canvas ? surface : canvas, 'mature')
     const controls = attachControls(container.current!,canvas,{
       edit(value) {
         setEditing(value)
@@ -124,14 +160,15 @@ export function Pet() {
         pet.setLookTarget(point)
       },
     },signal)
-    commands.current = {...controls,changeForm}
+    commands.current = {...controls,changeForm,changeRenderer}
     document.addEventListener('visibilitychange',syncVisibility,{signal})
 
-    void bindCharacter(canvas,initialForm,{
-      onFrame() { if (pet && inHost) void hitRegion() },
+    const events = {
+      onFrame() { if (pet && active === canvas && inHost) void hitRegion() },
       onInteraction:controls.touched,
       onError:fail,
-    }).then(async mounted => {
+    }
+    void bindCharacter(canvas,initialForm,events).then(async mounted => {
       if (signal.aborted) { mounted.dispose(); return }
       pet = mounted
       syncVisibility()
@@ -156,7 +193,9 @@ export function Pet() {
     </section> : <>
       <canvas ref={ref} role="button" tabIndex={0} aria-keyshortcuts="Enter Space F2"
         aria-label={editing ? '拖动大肥鱼移动位置，拖动四角缩放，按 Esc 完成' : '大肥鱼，单击聊天，右键或 F2 编辑'} />
-      {editing && <Editor scale={scale} form={form} changing={changing}
+      <canvas ref={model} className="model" aria-hidden="true" />
+      {editing && <Editor scale={scale} form={form} changing={changing} toon={toon} notice={notice}
+        onRenderer={() => void commands.current?.changeRenderer()}
         onScale={value => commands.current?.scale(value)}
         onForm={() => void commands.current?.changeForm()}
         onFinish={() => commands.current?.finish()} />}

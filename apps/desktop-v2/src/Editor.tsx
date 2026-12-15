@@ -7,13 +7,16 @@ type Controls = {
   scale: number
   form: Form
   changing: boolean
+  toon: boolean
+  notice: string
+  onRenderer(): void
   onScale(percent: number): void
   onForm(): void
   onFinish(): void
 }
 const positions = { ne: '右上', nw: '左上', sw: '左下', se: '右下' }
 
-export function Editor({scale, form, changing, onScale, onForm, onFinish}: Controls) {
+export function Editor({scale, form, changing, toon, notice, onRenderer, onScale, onForm, onFinish}: Controls) {
   const grip = useRef<{ id: number, x: number, y: number, initial: number, corner: Corner } | null>(null)
   function begin(e: Pointer<HTMLButtonElement>, corner: Corner) {
     if (e.button !== 0 || !e.isPrimary) return
@@ -41,6 +44,13 @@ export function Editor({scale, form, changing, onScale, onForm, onFinish}: Contr
         <path d="M4 3h9v9M13 3 4 12"/>
       </svg>
     </button>)}
+    {form === 'mature' && <div className="edit-tools mode">
+      <button type="button" data-action="renderer" disabled={changing}
+        title={toon ? '切回 2.5D 立绘' : '试用三渲二全身模型'} onClick={onRenderer}>
+        {changing ? '加载中' : toon ? '切回 2.5D' : '试用 3D'}
+      </button>
+    </div>}
+    {notice && <div className="mode-notice" role="status">{notice}</div>}
     <div className="edit-tools">
       <button type="button" data-action="form" aria-label={`切换到${switchTo}`}
         title={`切换到${switchTo}（F）`} disabled={changing} onClick={onForm}>

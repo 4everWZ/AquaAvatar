@@ -187,6 +187,42 @@ fn follow_check(pet: &WebviewWindow) -> Result {
     )
 }
 
+fn toon_check(pet: &WebviewWindow, report: &mut Value) -> Result {
+    let toggle = "document.querySelector('[data-action=renderer]').click()";
+    let active = "document.documentElement.dataset.renderer";
+    pet.eval(toggle).map_err(message)?;
+    wait("mature model", 6, || {
+        eval(pet, active).ok() == Some(json!("toon"))
+    })?;
+    pet.eval("document.querySelector('[data-action=done]').click()")
+        .map_err(message)?;
+    wait("model hit test", 3, || {
+        !editing(pet, false) && hit_test(pet).unwrap_or(false)
+    })?;
+    pet.eval(include_str!("verify_toon.js")).map_err(message)?;
+    report["toon_memory"] = json!(sample_set()?);
+    wait("fixed-camera capture", 12, || {
+        eval(pet, "window.toonPreview?.shots.length===5").ok() == Some(json!(true))
+    })?;
+    let preview = eval(pet, "window.toonPreview")?;
+    let shots = preview["shots"]
+        .as_array()
+        .ok_or("missing model captures")?;
+    check(
+        "distinct front and rear",
+        shots[0] != shots[1] && shots[2] != shots[3],
+    )?;
+    fs::write(folder()?.join("toon.json"), preview.to_string()).map_err(message)?;
+    pet.eval("document.querySelector('canvas').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))").map_err(message)?;
+    wait("reopen editor", 3, || editing(pet, true))?;
+    pet.eval(toggle).map_err(message)?;
+    wait("restore mature layers", 5, || {
+        eval(pet, active).ok() == Some(json!("layers")) && form(pet) == Some(json!("mature"))
+    })?;
+    report["toon"] = json!(true);
+    Ok(())
+}
+
 fn edit_check(pet: &WebviewWindow, report: &mut Value) -> Result {
     let initial = pet.outer_position().map_err(message)?;
     let old = pet.inner_size().map_err(message)?;
@@ -242,6 +278,9 @@ fn edit_check(pet: &WebviewWindow, report: &mut Value) -> Result {
     pet.eval("document.querySelector('[data-action=form]').click()")
         .map_err(message)?;
     wait("Q to mature", 5, || form(pet) == Some(json!("mature")))?;
+    if env::var("AQUA_VERIFY_TOON").as_deref() == Ok("1") {
+        toon_check(pet, report)?;
+    }
     pet.eval("document.querySelector('[data-action=form]').click()")
         .map_err(message)?;
     wait("mature to Q", 5, || form(pet) == Some(json!("q")))?;
@@ -370,10 +409,11 @@ fn run(app: &AppHandle, count: usize, report: &mut Value) -> Result {
         })
     })?;
     report["hidden"] = json!(sample_set()?);
+    let samples_before = eval(pet, "window.aquaSamples")?;
     follow::sample(app, Some(POINT { x: 1, y: 1 }))?;
     check(
         "hidden gaze paused",
-        eval(pet, "window.aquaSamples===2")? == true,
+        eval(pet, "window.aquaSamples")? == samples_before,
     )?;
     use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_LBUTTONUP};
     let hwnd = pet.hwnd().map_err(message)?.0 as HWND;
