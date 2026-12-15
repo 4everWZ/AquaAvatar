@@ -7,7 +7,6 @@ export { PluginRegistry } from './plugins.mjs';
 const ACTIVITIES = new Set(['idle', 'thinking', 'speaking', 'working', 'listening', 'success']);
 const SIGNED_FIELDS = new Set(['yaw', 'gazeX', 'gazeY', 'lean', 'lift', 'tail']);
 const UNIT_FIELDS = new Set(['blink', 'speech']);
-const TAU = Math.PI * 2;
 
 function naturalBlink(time) {
   const span = 4.72;
@@ -50,32 +49,6 @@ function imageLoader(root, resolveAsset, ImageElement, baseURI) {
   };
 }
 
-function makeHitMask(rig, images, createCanvas) {
-  const height = 128;
-  const width = Math.round(rig.width / rig.height * height);
-  const canvas = createCanvas(width, height);
-  const context = canvas.getContext('2d', { willReadFrequently: true });
-  for (const image of Object.values(images)) context.drawImage(image, 0, 0, width, height);
-  try {
-    const data = context.getImageData(0, 0, width, height).data;
-    return (x, y) => {
-      if (x < 0 || x >= 1 || y < 0 || y >= 1) return false;
-      const column = Math.floor(x * width);
-      const row = Math.floor(y * height);
-      for (let dy = -2; dy <= 2; dy += 1) {
-        for (let dx = -2; dx <= 2; dx += 1) {
-          const sampleX = clamp(column + dx, 0, width - 1);
-          const sampleY = clamp(row + dy, 0, height - 1);
-          if (data[(sampleY * width + sampleX) * 4 + 3] > 60) return true;
-        }
-      }
-      return false;
-    };
-  } catch {
-    return (x, y) => x >= 0.15 && x <= 0.88 && y >= 0.05 && y <= 0.93;
-  }
-}
-
 /**
  * Mount a character package on a transparent WebGL canvas. Plugins are supplied
  * by the composition entry point; the engine never selects a character.
@@ -110,6 +83,7 @@ export async function mountAvatar(canvas, options = {}) {
   let activity = 'idle';
   let touch;
   let down;
+  let pendingHit;
   const manual = {};
   const aim = { targetX: 0, targetY: 0, x: 0, y: 0 };
 
@@ -159,6 +133,11 @@ export async function mountAvatar(canvas, options = {}) {
     scene.session.render(frame, renderer);
     if (onFrame) {
       onFrame({ time: elapsed, dt, renderMs: window.performance.now() - start, width, height, form: scene.form });
+    }
+    if (pendingHit) {
+      const { x, y, point } = pendingHit;
+      pendingHit = null;
+      if (renderer.hasInk(x, y)) react(point.y < 0.42 ? 'pet' : 'poke', point);
     }
   }
 
@@ -231,9 +210,10 @@ export async function mountAvatar(canvas, options = {}) {
         throw new Error(`Avatar layer dimensions must be ${rig.width} × ${rig.height} for ${form}.`);
       }
     }
-    const next = { form, rig, images, hit: makeHitMask(rig, images, createCanvas) };
+    const next = { form, rig, images };
     next.session = new PluginSession(registry, { form, rig, images, createCanvas }, onHealth);
     scene?.session.dispose();
+    pendingHit = null;
     scene = next;
     renderer.clearTextures();
     scene.session.seek(frameContext(0));
@@ -285,8 +265,14 @@ export async function mountAvatar(canvas, options = {}) {
     down = null;
     if (!scene || !origin || origin[2] !== event.pointerId ||
         Math.hypot(event.clientX - origin[0], event.clientY - origin[1]) > 8) return;
-    const point = positionFromClient(event.clientX, event.clientY);
-    if (scene.hit(point.x, point.y)) react(point.y < 0.42 ? 'pet' : 'poke', point);
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    pendingHit = {
+      x: (event.clientX - rect.left) / rect.width,
+      y: (event.clientY - rect.top) / rect.height,
+      point: positionFromClient(event.clientX, event.clientY),
+    };
+    if (!active) render(0);
   }
 
   function onContextLost(event) {

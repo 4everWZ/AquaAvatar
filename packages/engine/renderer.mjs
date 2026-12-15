@@ -71,6 +71,7 @@ export class AvatarRenderer {
   #elements;
   #textures = new Map();
   #maxTextureExtent;
+  #hitPixels = new Uint8Array(5 * 5 * 4);
 
   constructor(canvas, createCanvas, options) {
     const gl = canvas.getContext('webgl2', {
@@ -184,6 +185,25 @@ export class AvatarRenderer {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.#elements);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STREAM_DRAW);
     gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);
+  }
+
+  hasInk(x, y) {
+    if (x < 0 || x >= 1 || y < 0 || y >= 1) return false;
+    const gl = this.#gl;
+    const width = this.#canvas.width;
+    const height = this.#canvas.height;
+    const pixelX = Math.floor(x * width);
+    const pixelY = height - 1 - Math.floor(y * height);
+    const left = Math.max(0, pixelX - 2);
+    const bottom = Math.max(0, pixelY - 2);
+    const columns = Math.min(width - left, 5);
+    const rows = Math.min(height - bottom, 5);
+    // Read only after drawing the current pose, including articulated silhouettes.
+    gl.readPixels(left, bottom, columns, rows, gl.RGBA, gl.UNSIGNED_BYTE, this.#hitPixels);
+    for (let index = 3; index < columns * rows * 4; index += 4) {
+      if (this.#hitPixels[index] > 60) return true;
+    }
+    return false;
   }
 
   clearTextures() {
