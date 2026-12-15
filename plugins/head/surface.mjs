@@ -35,7 +35,7 @@ export function depthAt({ center, radius, foundation, rise }, x, y) {
   return foundation + rise * dome;
 }
 
-export function surfaceMesh(rect, step = 26) {
+export function surfaceMesh(rect, step = 26, surface = {}) {
   const [x, y, width, height] = rect;
   const columns = Math.max(3, Math.ceil(width / step));
   const rows = Math.max(3, Math.ceil(height / step));
@@ -44,12 +44,25 @@ export function surfaceMesh(rect, step = 26) {
   const positions = new Float32Array(count * 2);
   const uvs = new Float32Array(count * 2);
   const indices = new Uint16Array(columns * rows * 6);
+  // Bind depth to the original drawing. Only yaw, body and tuft motion vary
+  // per frame. Use the same rounded UVs as the texture sampler.
+  const { depth = 0, tuft } = surface;
+  const depths = new Float64Array(count);
+  const follow = new Float64Array(rows + 1);
+  const tuftWeights = new Float64Array(rows + 1);
 
   for (let row = 0; row <= rows; row++) {
+    const py = y + Math.fround(row / rows) * height;
+    follow[row] = surface.strandRoot != null ? followHair(surface, py)
+      : surface.floor != null ? 1 - smoothstep(y, surface.floor, py) : 1;
+    if (tuft) tuftWeights[row] = 1 - smoothstep(tuft.tipY, tuft.rootY, py);
     for (let column = 0; column <= columns; column++) {
       const vertex = (row * stride + column) * 2;
       uvs[vertex] = column / columns;
       uvs[vertex + 1] = row / rows;
+      const px = x + uvs[vertex] * width;
+      const base = typeof depth === 'number' ? depth : depthAt(depth, px, py);
+      depths[vertex / 2] = tuft ? base + tuft.depth * tuftWeights[row] : base;
     }
   }
 
@@ -67,11 +80,19 @@ export function surfaceMesh(rect, step = 26) {
     positions,
     uvs,
     indices,
-    update(project) {
-      for (let index = 0; index < uvs.length; index += 2) {
-        const [screenX, screenY] = project(x + uvs[index] * width, y + uvs[index + 1] * height);
-        positions[index] = screenX;
-        positions[index + 1] = screenY;
+    update(project, time = 0) {
+      const wave = tuft ? Math.sin(time * 3.4) : 0;
+      let index = 0;
+      for (let row = 0; row <= rows; row++) {
+        const py = y + uvs[index + 1] * height;
+        const weight = tuftWeights[row];
+        const bend = tuft ? wave * weight * weight * tuft.sway : 0;
+        for (let column = 0; column <= columns; column++, index += 2) {
+          const px = x + uvs[index] * width + bend;
+          const [screenX, screenY] = project(px, py, depths[index / 2], follow[row]);
+          positions[index] = screenX;
+          positions[index + 1] = screenY;
+        }
       }
     },
   };
