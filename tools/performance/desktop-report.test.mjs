@@ -52,3 +52,12 @@ test('incomplete runs, missing metrics and unequal window conditions cannot yiel
   view.samples.at(-1).processes[0].privateKiB = null;
   assert.throws(() => summarizePhase(view), /Incomplete process/);
 });
+
+test('single-window probes are valid in isolation but cannot stand in for full runs', () => {
+  const one = run();
+  one.tiers = [1];
+  one.phases = one.phases.filter(phase => phase.count <= 1);
+  one.switches = one.switches.filter(row => row.count === 1);
+  assert.equal(summarizeRun(one).stages.length, 6);
+  assert.throws(() => compareRuns(one, run()), /Incompatible/);
+});

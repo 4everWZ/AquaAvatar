@@ -3,7 +3,6 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const phaseNames = ['shown', 'afterSwitch', 'hidden', 'restored', 'released'];
-const counts = [1, 2, 4];
 
 function metric(value) {
   if (!Number.isFinite(value) || value < 0) throw new Error('Incomplete process or timing sample');
@@ -50,7 +49,11 @@ export function summarizePhase({ count, name, samples, frames }) {
 
 export function summarizeRun(run) {
   if (run.ok !== true) throw new Error('Measurement did not complete');
+  // The initial resources trace predates the single-window mode and its tier metadata.
+  const counts = run.tiers ?? [1, 2, 4];
+  if (!Array.isArray(counts) || !['1', '1,2,4'].includes(counts.join(','))) throw new Error('Unknown window tiers');
   const phases = [[0, 'empty'], ...counts.flatMap(count => phaseNames.map(name => [count, name]))];
+  if (run.phases.length !== phases.length) throw new Error('Incomplete phase sequence');
   const stages = phases.map(([count, name]) => {
     const matches = run.phases.filter(phase => phase.name === name && phase.count === count);
     if (matches.length !== 1) throw new Error(`Expected one ${name} measurement for ${count} pets`);
@@ -76,11 +79,11 @@ function conditions(run) {
 }
 
 export function compareRuns(before, after) {
+  const a = summarizeRun(before);
+  const b = summarizeRun(after);
   if (JSON.stringify(conditions(before)) !== JSON.stringify(conditions(after))) {
     throw new Error('Incompatible environment, sample duration or window sizes');
   }
-  const a = summarizeRun(before);
-  const b = summarizeRun(after);
   const rows = (left, right) => left.map((item, i) => Object.fromEntries(
     Object.entries(item).map(([key, value]) => {
       if (key === 'name' || key === 'count') return [key, value];
