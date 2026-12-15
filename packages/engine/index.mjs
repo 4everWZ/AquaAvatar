@@ -33,15 +33,20 @@ function imageLoader(root, resolveAsset, ImageElement, baseURI) {
       ? await resolveAsset(form, filename)
       : new URL(`${encodeURIComponent(form)}/png/${encodeURIComponent(filename)}`, base);
     if (!source) throw new Error(`Missing layer for ${form}: ${filename}`);
-    const result = new ImageElement();
-    result.decoding = 'async';
-    result.src = String(source);
-    try {
-      await result.decode();
-    } catch (error) {
-      throw new Error(`Cannot decode avatar layer ${filename} for ${form}.`, { cause: error });
-    }
-    return result;
+    return new Promise((resolve, reject) => {
+      const image = new ImageElement();
+      const finish = (loaded) => {
+        image.onload = null;
+        image.onerror = null;
+        if (loaded) resolve(image);
+        else reject(new Error(`Cannot load avatar layer ${filename} for ${form}.`));
+      };
+      // A hidden host can load and render images before Chromium's decode()
+      // promise settles, so wait on the image resource rather than that promise.
+      image.onload = () => finish(true);
+      image.onerror = () => finish(false);
+      image.src = String(source);
+    });
   };
 }
 
@@ -222,7 +227,7 @@ export async function mountAvatar(canvas, options = {}) {
     ));
     if (disposed || request !== operation) return false;
     for (const image of Object.values(images)) {
-      if (image.width !== rig.width || image.height !== rig.height) {
+      if (image.naturalWidth !== rig.width || image.naturalHeight !== rig.height) {
         throw new Error(`Avatar layer dimensions must be ${rig.width} × ${rig.height} for ${form}.`);
       }
     }
