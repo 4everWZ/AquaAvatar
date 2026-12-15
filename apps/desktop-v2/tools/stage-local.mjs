@@ -30,12 +30,3 @@ for (const part of files) {
   await copyFile(join(input, part), to);
 }
 console.log('Staged %d private layers for local use only.', files.length);
-const model = join(project, '../../.local/turn-study/3d/mature.glb');
-const info = await lstat(model).catch(error => {
-  if (error.code !== 'ENOENT') throw error;
-});
-if (info?.isFile()) {
-  if ((await readFile(model)).toString('ascii', 0, 4) !== 'glTF') throw new Error('Invalid mature GLB');
-  await copyFile(model, join(output, 'mature/mature.glb'));
-  console.log('Staged local 3D study.');
-}
