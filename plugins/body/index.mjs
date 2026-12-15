@@ -36,9 +36,9 @@ export const bodyPlugin = {
   domain: 'rig',
   apiVersion: 1,
   layerIds: ['01', '03'],
-  create({ rig }) {
+  create({ rig, images, createCanvas }) {
     const [x, y, right, bottom] = rig.textureRegions['03'];
-    const tail = createTailMesh(rig);
+    const tail = createTailMesh(rig, images?.['01'], createCanvas);
     let motion = articulateMotion();
     let simulated;
     let point;
@@ -89,7 +89,7 @@ export const bodyPlugin = {
       },
       buildFrame() {
         return [
-          { layer: '01', order: 10, mesh: tail.build(motion, point) },
+          { layer: '01', order: 10, source: tail.source, mesh: tail.build(motion, point) },
           { layer: '03', order: 30, mesh: body.update() },
         ];
       },

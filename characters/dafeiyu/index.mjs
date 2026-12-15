@@ -14,7 +14,7 @@ export const dafeiyuCharacter = {
   defaultForm: 'q',
   forms: {
     q: {
-      width: 1752, height: 2336, bounds: [130, 35, 1750, 2235], layers,
+      width: 1752, height: 2336, bounds: [9, 35, 1629, 2235], layers,
       textureRegions: { '01': [748, 1230, 1652, 2142], '03': [305, 925, 1328, 2187] },
       body: qBodyRig,
       head: qHeadRig,

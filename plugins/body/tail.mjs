@@ -1,100 +1,244 @@
-import { clamp, makeGridMesh, mix, smoothstep } from '../../packages/engine/mesh.mjs';
+import { clamp, mix, smoothstep } from '../../packages/engine/mesh.mjs';
 
-function rotateXYZ(x, y, z) {
-  const sx = Math.sin(x);
-  const cx = Math.cos(x);
-  const sy = Math.sin(y);
-  const cy = Math.cos(y);
-  const sz = Math.sin(z);
-  const cz = Math.cos(z);
-  return [
-    cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx,
-    sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx,
-    -sy, cy * sx, cy * cx,
-  ];
+const RAD = Math.PI / 180;
+const COLUMNS = 24;
+
+// Smoothly interpolate nonuniform landmarks in the atlas. The spine and the
+// notch share u=0 even where the painted silhouette bends away from that line.
+function interpolate(knots, values, coordinate) {
+  let i = 0;
+  while (i < knots.length - 2 && coordinate > knots[i + 1]) i++;
+  const a = Math.max(i - 1, 0);
+  const b = Math.min(i + 2, knots.length - 1);
+  const width = knots[i + 1] - knots[i];
+  const t = (coordinate - knots[i]) / width;
+  const start = (values[i + 1] - values[a]) * width / (knots[i + 1] - knots[a]);
+  const end = (values[b] - values[i]) * width / (knots[b] - knots[i]);
+  return mix(values[i], values[i + 1], t * t * (3 - 2 * t))
+    + t * (1 - t) * ((1 - t) * start - t * end);
 }
 
-function apply(matrix, x, y, z) {
-  return [
-    matrix[0] * x + matrix[1] * y + matrix[2] * z,
-    matrix[3] * x + matrix[4] * y + matrix[5] * z,
-    matrix[6] * x + matrix[7] * y + matrix[8] * z,
-  ];
+// A fore-lobe occlusion line painted into an oblique view can cross the
+// repositioned peduncle. Reconstruct just that strip of the bound material
+// from the colours on either side. Keep alpha and the original asset intact.
+function bindMaterial(rig, image, createCanvas) {
+  const seam = rig.body.tail.occlusion;
+  if (!seam || !image || !createCanvas) return;
+  const [left, top, right, bottom] = rig.textureRegions['01'];
+  const canvas = createCanvas(right - left, bottom - top);
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(image, -left, -top);
+  const { x, y, spacing, above, below } = seam;
+  const width = (y.length - 1) * spacing + 1;
+  const start = Math.min(...y) - above;
+  const height = Math.max(...y) + below - start + 1;
+  const strip = ctx.getImageData(x - left, start - top, width, height);
+  const knots = y.map((_, index) => index * spacing);
+  const data = strip.data;
+  for (let column = 0; column < width; column++) {
+    const line = Math.round(interpolate(knots, y, column)) - start;
+    const amount = smoothstep(0, 32, column) * smoothstep(0, 26, width - column);
+    const from = ((line - above) * width + column) * 4;
+    const to = ((line + below) * width + column) * 4;
+    for (let row = 1; row < above + below; row++) {
+      const offset = from + row * width * 4;
+      for (let channel = 0; channel < 3; channel++) {
+        const color = mix(data[from + channel], data[to + channel], row / (above + below));
+        data[offset + channel] = mix(data[offset + channel], color, amount);
+      }
+    }
+  }
+  ctx.putImageData(strip, x - left, start - top);
+  const belly = rig.body.tail.belly;
+  if (belly) {
+    // Aft-facing lighting is baked into the oblique view. Carry the lighter
+    // ventral material around to face the camera along the new midline.
+    const [notchX, notchY] = belly.notch;
+    const levels = belly.profile.map(([y]) => y);
+    const axis = belly.profile.map(([, x]) => x);
+    const widths = belly.profile.map(([, , width]) => width);
+    const [red, green, blue] = ctx.getImageData(belly.sample[0] - left, belly.sample[1] - top, 1, 1).data;
+    const pigment = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const colors = pigment.data;
+    for (let row = levels[0]; row <= levels.at(-1); row++) {
+      const center = interpolate(levels, axis, row) - left;
+      const radius = interpolate(levels, widths, row);
+      const opacity = smoothstep(levels[0], levels[1], row) * smoothstep(0, 39, levels.at(-1) - row);
+      for (let col = Math.floor(center - radius); col < canvas.width; col++) {
+        const offset = 4 * ((row - top) * canvas.width + col);
+        const side = 1 - Math.abs(col - center) / radius;
+        const inner = smoothstep(0, 1, side);
+        const notch = smoothstep(0, 6, notchY - row) * smoothstep(0, 8, 12 - Math.abs(col + left - notchX));
+        const shade = smoothstep(0, 85, col + left - notchX) * smoothstep(0, 110, row - notchY + 185);
+        const pigmentWeight = Math.max(notch, smoothstep(110, 185, colors[offset + 2]));
+        const light = opacity * pigmentWeight * Math.max(0.9 * inner, 0.19 * shade);
+        colors[offset] = mix(colors[offset], red, light);
+        colors[offset + 1] = mix(colors[offset + 1], green, light);
+        colors[offset + 2] = mix(colors[offset + 2], blue, light);
+      }
+    }
+    ctx.putImageData(pigment, 0, 0);
+  }
+  return canvas;
 }
 
-function multiply(parent, local) {
-  const first = apply(parent, local[0], local[3], local[6]);
-  const second = apply(parent, local[1], local[4], local[7]);
-  const third = apply(parent, local[2], local[5], local[8]);
-  return [first[0], second[0], third[0], first[1], second[1], third[1], first[2], second[2], third[2]];
-}
-
-function move(origin, rotation, x, y, z) {
-  const displacement = apply(rotation, x, y, z);
-  return displacement.map((value, index) => origin[index] + value);
-}
-
-function skinInfluence(x, y, shape) {
-  const [root, middle, heel] = shape.joints;
-  const first = projection(x, y, root, middle);
-  const second = 1 + projection(x, y, middle, heel);
-  const join = smoothstep(middle[1] - 150, middle[1] + 150, y);
-  const progress = mix(first, second, join);
-  const baseToCenter = smoothstep(0.42, 1.44, progress);
-  const farLobe = Math.max(0, x - heel[0] - 45);
-  const centerToFluke = smoothstep(heel[1] - 195, heel[1] + 41, y + farLobe * 0.15);
-  const wingDistance = x - heel[0];
-  return { x, y, baseToCenter, centerToFluke, wingDistance };
-}
-
-function projection(x, y, source, target) {
-  const dx = target[0] - source[0];
-  const dy = target[1] - source[1];
-  return ((x - source[0]) * dx + (y - source[1]) * dy) / (dx * dx + dy * dy);
-}
-
-export function createTailMesh(rig) {
-  const shape = rig.body.tail;
-  const [x, y, right, bottom] = rig.textureRegions['01'];
-  const mesh = makeGridMesh({
-    x, y, width: right - x, height: bottom - y, columns: 31, rows: 34,
-    imageWidth: rig.width, imageHeight: rig.height,
-  });
-  const vertices = [];
-  for (let index = 0; index < mesh.positions.length; index += 2) {
-    vertices.push(skinInfluence(mesh.positions[index], mesh.positions[index + 1], shape));
+function bindSurface(rig, source) {
+  const [left, top] = source ? rig.textureRegions['01'] : [0, 0];
+  const { width, height } = source ?? rig;
+  const { sections, halfSpan, peduncle } = rig.body.tail;
+  const distances = sections.map(([s]) => s);
+  const pitches = sections.map(([, pitch]) => pitch * RAD);
+  const yaws = sections.map(([, , yaw]) => yaw * RAD);
+  const rows = [];
+  for (let i = 0; i < distances.length; i++) {
+    const begin = distances[i];
+    const end = distances[i + 1] ?? begin;
+    const steps = Math.max(1, Math.ceil((end - begin) / 22));
+    for (let j = 0; j < steps; j++) {
+      const s = mix(begin, end, j / steps);
+      const yaw = interpolate(distances, yaws, s);
+      rows.push({
+        s, yaw, pitch: interpolate(distances, pitches, s),
+        // Bind the actual transverse span, accounting for foreshortening.
+        radius: halfSpan / Math.cos(yaw),
+        middle: smoothstep(0, peduncle * 0.74, s),
+        fluke: smoothstep(peduncle * 0.65, peduncle + 75, s),
+        x: 0, y: 0, z: 0, angle: 0, heading: 0,
+      });
+    }
   }
 
-  const [root, middle, heel] = shape.joints;
-  return {
-    build(motion, body) {
-      const drive = shape.amplitude;
-      const rootSpeed = clamp(motion.root.value * drive, -1.42, 1.42);
-      const bend = clamp(motion.middle.value * drive, -1.34, 1.34);
-      const curl = clamp(motion.fluke.value * drive, -1.22, 1.22);
-      const twist = motion.twist.value * drive;
-      const rootRotation = rotateXYZ(rootSpeed * 0.21, twist * 0.3, motion.lean.value * 0.045 - rootSpeed * 0.145);
-      const centerRotation = multiply(rootRotation, rotateXYZ(bend * -0.28, twist * 0.29, bend * 0.22));
-      const leafRotation = multiply(centerRotation, rotateXYZ(curl * 0.40, twist * 0.76, curl * -0.097));
-      const [rootX, rootY] = body(root[0], root[1]);
-      const rootOrigin = [rootX, rootY, 0];
-      const centerOrigin = move(rootOrigin, rootRotation, middle[0] - root[0], middle[1] - root[1], 0);
-      const leafOrigin = move(centerOrigin, centerRotation, heel[0] - middle[0], heel[1] - middle[1], 0);
-      const focal = rig.height * 2.15;
+  const stride = COLUMNS + 1;
+  const positions = new Float32Array(rows.length * stride * 2);
+  const uvs = new Float32Array(positions.length);
+  const indices = new Uint16Array((rows.length - 1) * COLUMNS * 6);
+  const lateral = [-1, -1 / 3, 0, 1 / 3, 1];
+  const detailed = [-1, -2 / 3, -1 / 3, 0, 1 / 3, 2 / 3, 1];
+  for (let column = 0; column <= COLUMNS; column++) {
+    const u = column * 2 / COLUMNS - 1;
+    const uv = sections.map(([, , , marks]) => {
+      if (marks.length === 2) return [marks[0] + halfSpan * u, marks[1]];
+      const knots = marks.length === 14 ? detailed : lateral;
+      return [0, 1].map((axis) => interpolate(knots, marks.filter((_, k) => k % 2 === axis), u));
+    });
+    const xs = uv.map(([x]) => x);
+    const ys = uv.map(([, y]) => y);
+    for (let row = 0; row < rows.length; row++) {
+      const vertex = row * stride + column;
+      const s = rows[row].s;
+      uvs[2 * vertex] = (interpolate(distances, xs, s) - left) / width;
+      uvs[2 * vertex + 1] = (interpolate(distances, ys, s) - top) / height;
+      if (column < COLUMNS && row + 1 < rows.length) {
+        const offset = 6 * (row * COLUMNS + column);
+        indices.set([vertex, vertex + 1, vertex + stride, vertex + 1, vertex + stride + 1, vertex + stride], offset);
+      }
+    }
+  }
+  return { rows, mesh: { positions, uvs, indices } };
+}
 
-      for (let index = 0; index < vertices.length; index += 1) {
-        const { x, y, baseToCenter, centerToFluke, wingDistance } = vertices[index];
-        const basal = move(rootOrigin, rootRotation, x - root[0], y - root[1], 0);
-        const central = move(centerOrigin, centerRotation, x - middle[0], y - middle[1], 0);
-        const wingSpan = clamp(wingDistance / shape.flukeSpan, -1, 1);
-        const flex = Math.abs(wingSpan) ** 2 * (curl * 24 + twist * wingSpan * 25);
-        const distal = move(leafOrigin, leafRotation, x - heel[0], y - heel[1] + flex * 0.42, flex);
-        const finalX = mix(mix(basal[0], central[0], baseToCenter), distal[0], centerToFluke);
-        const finalY = mix(mix(basal[1], central[1], baseToCenter), distal[1], centerToFluke);
-        const finalZ = mix(mix(basal[2], central[2], baseToCenter), distal[2], centerToFluke);
-        const perspective = focal / (focal - finalZ);
-        mesh.positions[index * 2] = rootX + (finalX - rootX) * perspective;
-        mesh.positions[index * 2 + 1] = rootY + (finalY - rootY) * perspective;
+// Coordinates in rig units: x right, y down, z away from camera. Integrate the
+// tangent rather than blending displaced joints. Every interval keeps its arc
+// length and the peduncle and both flukes share the same material frame.
+function poseSpine(rows, root, shape, motion, body, floor, bounds) {
+  const drive = (joint) => clamp(joint.value * shape.amplitude, -1.2, 1.2);
+  const base = drive(motion.root);
+  const bend = drive(motion.middle);
+  const curl = drive(motion.fluke);
+  const compliance = Math.min(1, 0.4 * shape.peduncle / shape.halfSpan);
+  const roll = shape.bank * RAD + drive(motion.twist) * compliance * 0.095;
+  const flex = compliance * (clamp(curl - bend, -0.9, 0.9) * 0.13 + curl * 0.065);
+
+  const pelvis = rows[root];
+  [pelvis.x, pelvis.y] = body(...shape.pelvis);
+  pelvis.z = 0;
+  let drop = 0;
+  let reach = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const { middle, fluke } = row;
+    row.angle = row.pitch + mix(mix(base * 0.083, bend * 0.12, middle), curl * 0.16, fluke);
+    row.heading = row.yaw + mix(mix(-base * 0.048, -bend * 0.041, middle), curl * 0.048, fluke)
+      + (shape.sweep ?? 0) * mix(base, bend, middle * 0.55);
+    if (i > root) {
+      const previous = rows[i - 1];
+      const pitch = (previous.angle + row.angle) / 2;
+      const ds = row.s - previous.s;
+      drop += ds * Math.cos(pitch);
+      reach += ds * Math.sin(pitch);
+    }
+  }
+
+  // Share a ground reaction along the arc instead of clipping individual
+  // vertices or scaling the tail when the pelvis descends. The contact envelope
+  // includes the low side of the rolled, cupped fluke.
+  const edge = rows.at(-1).radius * (Math.abs(roll) + Math.max(0, flex / 2));
+  const clearance = floor - pelvis.y - edge;
+  const correction = drop <= clearance ? 0 :
+    Math.acos(clamp(clearance / Math.hypot(drop, reach), -1, 1)) - Math.atan2(reach, drop);
+  // If the pose would leave the host canvas, turn the whole chain about
+  // the pelvis toward the rear instead of squashing the outer lobe.
+  let lateral = 0;
+  let depth = 0;
+  for (let i = root + 1; i < rows.length; i++) {
+    const a = rows[i - 1];
+    const b = rows[i];
+    const ds = (b.s - a.s) * Math.sin((a.angle + b.angle) / 2 + correction);
+    const yaw = (a.heading + b.heading) / 2;
+    lateral += ds * Math.sin(yaw);
+    depth += ds * Math.cos(yaw);
+  }
+  // Keep room for the broader transverse projection where the flukes join.
+  const margin = rows.at(-1).radius + 30;
+  const room = clamp(lateral, bounds[0] + margin - pelvis.x, bounds[2] - margin - pelvis.x);
+  const steer = lateral === room ? 0 :
+    Math.atan2(lateral, depth) - Math.asin(room / Math.hypot(lateral, depth));
+  for (const row of rows) {
+    row.angle += correction;
+    row.heading -= steer;
+  }
+  for (let i = 1; i < rows.length; i++) {
+    const k = i <= root ? root - i : i;
+    const row = rows[k];
+    const previous = rows[k + (i <= root ? 1 : -1)];
+    const pitch = (previous.angle + row.angle) / 2;
+    const yaw = (previous.heading + row.heading) / 2;
+    const ds = row.s - previous.s;
+    row.x = previous.x + ds * Math.sin(pitch) * Math.sin(yaw);
+    row.y = previous.y + ds * Math.cos(pitch);
+    row.z = previous.z + ds * Math.sin(pitch) * Math.cos(yaw);
+  }
+  return { roll, flex };
+}
+
+export function createTailMesh(rig, image, createCanvas) {
+  const shape = rig.body.tail;
+  const source = bindMaterial(rig, image, createCanvas);
+  const { mesh, rows } = bindSurface(rig, source);
+  const root = rows.findIndex(({ s }) => s === 0);
+  const floor = rig.body.sole - shape.groundInset;
+  return {
+    rows, source,
+    build(motion, body) {
+      const { roll, flex } = poseSpine(rows, root, shape, motion, body, floor, rig.bounds);
+      let offset = 0;
+      for (const row of rows) {
+        // B = (cos yaw, 0, -sin yaw), N = T cross B. Rotate B about T and
+        // bend the leaf across a circular arc, preserving its transverse length.
+        const cosine = Math.cos(row.heading);
+        const normalX = -Math.sin(row.heading) * Math.cos(row.angle);
+        const normalY = Math.sin(row.angle);
+        const tilt = row.fluke * roll;
+        const curvature = row.fluke * flex;
+        for (let column = 0; column <= COLUMNS; column++) {
+          const u = column * 2 / COLUMNS - 1;
+          const halfAngle = u * curvature / 2;
+          const chord = row.radius * u * (halfAngle === 0 ? 1 : Math.sin(halfAngle) / halfAngle);
+          const across = chord * Math.cos(tilt + halfAngle);
+          const normal = chord * Math.sin(tilt + halfAngle);
+          mesh.positions[offset++] = row.x + across * cosine + normal * normalX;
+          mesh.positions[offset++] = row.y + normal * normalY;
+        }
       }
       return mesh;
     },
