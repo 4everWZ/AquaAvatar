@@ -4,14 +4,15 @@ import { dirname, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const version = '0.1.1';
-const sourceRevision = 'f0955a2b019df95f1a18c1bc0f6fc6ba597aaa9d';
+const version = '0.1.2';
+const sourceRevision = '49206ea95acf88253acbde5f367ce9ca2f1a790e';
 const entry = 'characters/dafeiyu/index.mjs';
 const files = new Set([
   entry,
   'characters/dafeiyu/body.mjs',
   'characters/dafeiyu/head-mature.mjs',
   'characters/dafeiyu/head-q.mjs',
+  'packages/engine/assets.mjs',
   'packages/engine/index.mjs',
   'packages/engine/mesh.mjs',
   'packages/engine/plugins.mjs',
@@ -25,7 +26,7 @@ const files = new Set([
   'plugins/head/textures.mjs',
 ]);
 const browserGlobals = {
-  'packages/engine/index.mjs': 'URL',
+  'packages/engine/assets.mjs': 'URL',
   'plugins/head/face-paint.mjs': 'Path2D',
   'plugins/head/textures.mjs': 'OffscreenCanvas, document, Path2D',
 };
