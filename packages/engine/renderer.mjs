@@ -69,6 +69,7 @@ export class AvatarRenderer {
   #positionBytes = 0;
   #uv;
   #elements;
+  #vao;
   #textures = new Map();
   #maxTextureExtent;
   #hitPixels = new Uint8Array(5 * 5 * 4);
@@ -93,6 +94,7 @@ export class AvatarRenderer {
     this.#position = gl.createBuffer();
     this.#uv = gl.createBuffer();
     this.#elements = gl.createBuffer();
+    this.#vao = gl.createVertexArray();
     this.#maxTextureExtent = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), options.maxTextureExtent ?? 2048);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -109,6 +111,7 @@ export class AvatarRenderer {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(this.#program);
+    gl.bindVertexArray(this.#vao);
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1i(this.#uniform.image, 0);
     gl.uniform2f(this.#uniform.viewportScale, 2 * transform.scale / width, -2 * transform.scale / height);
@@ -207,12 +210,17 @@ export class AvatarRenderer {
   }
 
   clearTextures() {
+    this.#gl.bindTexture(this.#gl.TEXTURE_2D, null);
     for (const entry of this.#textures.values()) this.#gl.deleteTexture(entry.native);
     this.#textures.clear();
   }
 
   dispose() {
     this.clearTextures();
+    this.#gl.useProgram(null);
+    this.#gl.bindVertexArray(null);
+    this.#gl.bindBuffer(this.#gl.ARRAY_BUFFER, null);
+    this.#gl.deleteVertexArray(this.#vao);
     for (const buffer of [this.#position, this.#uv, this.#elements]) this.#gl.deleteBuffer(buffer);
     this.#gl.deleteProgram(this.#program);
   }

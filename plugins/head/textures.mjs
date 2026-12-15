@@ -12,11 +12,11 @@ export function texture(createCanvas, rect, options) {
   return { canvas, context, rect };
 }
 
-export function paintSource(target, source, mask) {
+export function paintSource(target, source, mask, [originX, originY] = [0, 0]) {
   const { context, rect: [x, y, width, height] } = target;
   context.save();
   if (mask) context.clip(new Path2D(mask));
-  context.drawImage(source, x, y, width, height, x, y, width, height);
+  context.drawImage(source, x - originX, y - originY, width, height, x, y, width, height);
   context.restore();
 }
 
@@ -73,6 +73,7 @@ export function healFeatures(target, features, createCanvas) {
     const patch = texture(createCanvas, rect, { willReadFrequently: true });
     patch.context.fill(new Path2D(mask));
     const maskData = patch.context.getImageData(0, 0, width, height).data;
+    patch.canvas.width = 0;
     const cured = target.context.getImageData(x - baseX, y - baseY, width, height);
     const pixels = cured.data;
     const samples = collectSkin(maskData, pixels, width, height);

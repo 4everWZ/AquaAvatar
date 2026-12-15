@@ -9,6 +9,32 @@ const layers = Object.freeze({
   '01': '01.png', '02': '02.png', '03': '03.png', '04': '04.png', '05': '05.png', '06': '06.png',
 });
 
+function box([left, top, right, bottom]) {
+  return [left, top, right - left, bottom - top];
+}
+
+function enclosingRect(rectangles, padding = 0) {
+  const left = Math.min(...rectangles.map(([x]) => x)) - padding;
+  const top = Math.min(...rectangles.map(([, y]) => y)) - padding;
+  const right = Math.max(...rectangles.map(([x, , width]) => x + width)) + padding;
+  const bottom = Math.max(...rectangles.map(([, y, , height]) => y + height)) + padding;
+  return box([left, top, right, bottom]);
+}
+
+function sourcePlan(rig) {
+  const head = rig.head;
+  return {
+    // A baked tail uses the region during binding. An unpatched tail needs its source layer.
+    '01': rig.body.tail.occlusion ? { rect: box(rig.textureRegions['01']) } : undefined,
+    '02': { rect: head.back.rect },
+    '03': { rect: box(rig.textureRegions['03']) },
+    '04': { rect: enclosingRect([head.face.rect, ...head.ears.map(ear => ear.rect)]) },
+    // The gaze render is fractional. Keep the neighboring texels for the same filtering.
+    '05': { rect: enclosingRect(head.eyes.map(eye => eye.iris), 2), retain: true },
+    '06': { rect: head.fore.rect },
+  };
+}
+
 export const dafeiyuCharacter = {
   id: 'dafeiyu',
   defaultForm: 'q',
@@ -33,5 +59,6 @@ export function mountDafeiyu(canvas, options = {}) {
     ...options,
     character: dafeiyuCharacter,
     plugins: [bodyPlugin, headPlugin],
+    sourcePlan,
   });
 }

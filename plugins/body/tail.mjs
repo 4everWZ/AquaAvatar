@@ -21,13 +21,13 @@ function interpolate(knots, values, coordinate) {
 // A fore-lobe occlusion line painted into an oblique view can cross the
 // repositioned peduncle. Reconstruct just that strip of the bound material
 // from the colours on either side. Keep alpha and the original asset intact.
-function bindMaterial(rig, image, createCanvas) {
+function bindMaterial(rig, image, createCanvas, [originX, originY] = [0, 0]) {
   const seam = rig.body.tail.occlusion;
   if (!seam || !image || !createCanvas) return;
   const [left, top, right, bottom] = rig.textureRegions['01'];
   const canvas = createCanvas(right - left, bottom - top);
   const ctx = canvas.getContext('2d');
-  ctx.drawImage(image, -left, -top);
+  ctx.drawImage(image, originX - left, originY - top);
   const { x, y, spacing, above, below } = seam;
   const width = (y.length - 1) * spacing + 1;
   const start = Math.min(...y) - above;
@@ -211,9 +211,9 @@ function poseSpine(rows, root, shape, motion, body, floor, bounds) {
   return { roll, flex };
 }
 
-export function createTailMesh(rig, image, createCanvas) {
+export function createTailMesh(rig, image, createCanvas, imageOrigin) {
   const shape = rig.body.tail;
-  const source = bindMaterial(rig, image, createCanvas);
+  const source = bindMaterial(rig, image, createCanvas, imageOrigin);
   const { mesh, rows } = bindSurface(rig, source);
   const root = rows.findIndex(({ s }) => s === 0);
   const floor = rig.body.sole - shape.groundInset;

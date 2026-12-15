@@ -1,4 +1,5 @@
 import { clamp, mix, smoothstep } from './mesh.mjs';
+import { imageLoader, loadSceneImages } from './assets.mjs';
 import { PluginRegistry, PluginSession } from './plugins.mjs';
 import { AvatarRenderer, letterbox } from './renderer.mjs';
 
@@ -20,35 +21,6 @@ function naturalBlink(time) {
   return Math.max(close * open, double);
 }
 
-function imageLoader(root, resolveAsset, ImageElement, baseURI) {
-  let base;
-  if (!resolveAsset) {
-    if (!root) throw new TypeError('Provide the avatar asset directory or a resolveAsset function.');
-    base = new URL(root, baseURI);
-    if (!base.pathname.endsWith('/')) base.pathname += '/';
-  }
-  return async (form, filename) => {
-    const source = resolveAsset
-      ? await resolveAsset(form, filename)
-      : new URL(`${encodeURIComponent(form)}/png/${encodeURIComponent(filename)}`, base);
-    if (!source) throw new Error(`Missing layer for ${form}: ${filename}`);
-    return new Promise((resolve, reject) => {
-      const image = new ImageElement();
-      const finish = (loaded) => {
-        image.onload = null;
-        image.onerror = null;
-        if (loaded) resolve(image);
-        else reject(new Error(`Cannot load avatar layer ${filename} for ${form}.`));
-      };
-      // A hidden host can load and render images before Chromium's decode()
-      // promise settles, so wait on the image resource rather than that promise.
-      image.onload = () => finish(true);
-      image.onerror = () => finish(false);
-      image.src = String(source);
-    });
-  };
-}
-
 /**
  * Mount a character package on a transparent WebGL canvas. Plugins are supplied
  * by the composition entry point; the engine never selects a character.
@@ -56,7 +28,7 @@ function imageLoader(root, resolveAsset, ImageElement, baseURI) {
 export async function mountAvatar(canvas, options = {}) {
   const {
     character, plugins = [], form: initialForm = character?.defaultForm,
-    assetBase, resolveAsset, pointer = true, autoplay = true,
+    assetBase, resolveAsset, sourcePlan, pointer = true, autoplay = true,
     onHealth, onInteraction, onFrame, onError,
   } = options;
   if (!character?.forms?.[initialForm]) throw new RangeError(`Unknown avatar form: ${initialForm}`);
@@ -79,7 +51,7 @@ export async function mountAvatar(canvas, options = {}) {
   let active = false;
   let disposed = false;
   let lost = false;
-  let operation = 0;
+  let loading;
   let activity = 'idle';
   let touch;
   let down;
@@ -110,7 +82,7 @@ export async function mountAvatar(canvas, options = {}) {
 
   function frameContext(dt) {
     return {
-      time: elapsed, dt, pose: poseAt(elapsed), poseAt, form: scene.form, rig: scene.rig, images: scene.images,
+      time: elapsed, dt, pose: poseAt(elapsed), poseAt, form: scene.form, rig: scene.rig, images: scene.assets.images,
       touch: touch && elapsed >= touch.at ? { ...touch, age: elapsed - touch.at } : null,
     };
   }
@@ -199,26 +171,42 @@ export async function mountAvatar(canvas, options = {}) {
     if (disposed) return false;
     const rig = Object.hasOwn(character.forms, form) ? character.forms[form] : null;
     if (!rig) throw new RangeError(`Unknown avatar form: ${form}`);
-    const request = ++operation;
+    loading?.abort();
+    loading = null;
     if (scene?.form === form) return true;
-    const images = Object.fromEntries(await Promise.all(
-      Object.entries(rig.layers).map(async ([id, filename]) => [id, await loadImage(form, filename)]),
-    ));
-    if (disposed || request !== operation) return false;
-    for (const image of Object.values(images)) {
-      if (image.naturalWidth !== rig.width || image.naturalHeight !== rig.height) {
-        throw new Error(`Avatar layer dimensions must be ${rig.width} × ${rig.height} for ${form}.`);
-      }
+    const request = new window.AbortController();
+    loading = request;
+    let assets;
+    let next;
+    try {
+      assets = await loadSceneImages({ form, rig, plan: sourcePlan?.(rig), loadImage, createCanvas, signal: request.signal });
+      if (disposed || request.signal.aborted) return false;
+      next = { form, rig, assets };
+      next.session = new PluginSession(registry, {
+        form, rig, images: assets.images, imageOrigins: assets.origins, createCanvas,
+      }, onHealth);
+      if (disposed || request.signal.aborted) return false;
+      assets.releaseTransient();
+      const previous = scene;
+      scene = next;
+      next = null;
+      assets = null;
+      pendingHit = null;
+      renderer.clearTextures();
+      previous?.session.dispose();
+      previous?.assets.dispose();
+      scene.session.seek(frameContext(0));
+      render(0);
+      return true;
+    } catch (error) {
+      if (request.signal.aborted) return false;
+      request.abort();
+      throw error;
+    } finally {
+      next?.session?.dispose();
+      assets?.dispose();
+      if (loading === request) loading = null;
     }
-    const next = { form, rig, images };
-    next.session = new PluginSession(registry, { form, rig, images, createCanvas }, onHealth);
-    scene?.session.dispose();
-    pendingHit = null;
-    scene = next;
-    renderer.clearTextures();
-    scene.session.seek(frameContext(0));
-    render(0);
-    return true;
   }
 
   function positionFromClient(clientX, clientY) {
@@ -308,13 +296,15 @@ export async function mountAvatar(canvas, options = {}) {
   function dispose() {
     if (disposed) return;
     disposed = true;
-    operation += 1;
+    loading?.abort();
+    loading = null;
     pause();
     observer.disconnect();
     for (const [name, callback] of listeners) canvas.removeEventListener(name, callback);
     scene?.session.dispose();
-    scene = null;
     renderer.dispose();
+    scene?.assets.dispose();
+    scene = null;
   }
 
   for (const [name, callback] of listeners) canvas.addEventListener(name, callback);

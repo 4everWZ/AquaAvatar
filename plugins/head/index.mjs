@@ -28,29 +28,31 @@ function expressionPose(pose) {
   };
 }
 
-function bindHead(config, images, createCanvas) {
+function bindHead(config, images, createCanvas, imageOrigins) {
   const rear = texture(createCanvas, config.back.rect);
   paintUnderlay(rear, config.back.underpaint);
-  paintSource(rear, images['02']);
+  paintSource(rear, images['02'], undefined, imageOrigins['02']);
   const neck = texture(createCanvas, config.neck.rect);
   paintNeck(neck, config.neck);
   const ears = config.ears.map(ear => {
     const target = texture(createCanvas, ear.rect);
     paintUnderlay(target, ear.underpaint);
-    paintSource(target, images['04'], ear.mask);
+    paintSource(target, images['04'], ear.mask, imageOrigins['04']);
     return layer(target, 37, 18, (project, x, y) => project(x, y, depthAt(ear.depth, x, y)));
   });
   const face = texture(createCanvas, config.face.rect, { willReadFrequently: true });
-  paintSource(face, images['04'], config.face.mask);
+  paintSource(face, images['04'], config.face.mask, imageOrigins['04']);
   healFeatures(face, [...config.eyes, ...config.brows, config.mouth], createCanvas);
   trimTexture(face, config.face.mask);
   const faceProject = (project, x, y) => project(x, y, depthAt(config.face.depth, x, y));
 
+  const iris = images['05'];
+  const irisOrigin = imageOrigins['05'];
   const eyes = config.eyes.map(eye => {
     const target = texture(createCanvas, eye.rect);
     return {
       command: layer(target, 44, 9, faceProject, true),
-      paint: pose => paintEye(target, eye, images['05'], pose),
+      paint: pose => paintEye(target, eye, iris, pose, irisOrigin),
     };
   });
   const brows = config.brows.map(brow => {
@@ -64,7 +66,7 @@ function bindHead(config, images, createCanvas) {
   const mouthCommand = layer(mouth, 44, 9, faceProject, true);
 
   const fore = texture(createCanvas, config.fore.rect);
-  paintSource(fore, images['06']);
+  paintSource(fore, images['06'], undefined, imageOrigins['06']);
   const commands = [
     layer(rear, 20, 22, (project, x, y) => project(
       x, y, depthAt(config.back.depth, x, y), followHair(config.back, y),
@@ -121,8 +123,8 @@ export const headPlugin = {
   domain: 'rig',
   apiVersion: 1,
   layerIds: ['02', '04', '05', '06'],
-  create({ rig, images, createCanvas = defaultCanvas }) {
+  create({ rig, images, createCanvas = defaultCanvas, imageOrigins = {} }) {
     if (!rig.head) throw new Error('Avatar form has no head rig');
-    return bindHead(rig.head, images, createCanvas);
+    return bindHead(rig.head, images, createCanvas, imageOrigins);
   },
 };
