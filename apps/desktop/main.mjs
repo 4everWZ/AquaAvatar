@@ -33,6 +33,7 @@ let state, stateFile, panel, tray, warning, shortcut, companion, studio, speechD
 let passThrough = false;
 let locked = false;
 let quitting = false;
+let stateDirty = false;
 let moveWrite;
 
 app.setName('Aqua Avatar');
@@ -82,8 +83,10 @@ function broadcast() {
 function persist() {
   clearTimeout(moveWrite);
   moveWrite = undefined;
+  if (!stateDirty) return;
   try {
     saveState(stateFile, state);
+    stateDirty = false;
     warning = '';
   } catch {
     warning = '无法写入设置。当前窗口仍可继续使用。';
@@ -91,7 +94,10 @@ function persist() {
 }
 
 function commit({ save = true } = {}) {
-  if (save) persist();
+  if (save) {
+    stateDirty = true;
+    persist();
+  }
   refreshTray();
   broadcast();
 }
@@ -208,6 +214,7 @@ function makePetWindow(pet) {
     if (quitting || !pets.has(pet.id)) return;
     const [x, y] = win.getPosition();
     pet.position = { x, y };
+    stateDirty = true;
     clearTimeout(moveWrite);
     moveWrite = setTimeout(() => { persist(); broadcast(); }, 300);
   });
@@ -373,7 +380,7 @@ async function companionAction(pet, payload) {
     if (locked || !permitted(current)) return { ok: false, message: '桌面感知、发送和工坊记录授权均需启用。' };
     return studio.share(pet.id, {
       value: current.studioUrl,
-      sample: () => powerMonitor.getSystemIdleTime() >= 300 ? 'idle' : 'active',
+      sample: () => powerMonitor.getSystemIdleState(300),
       allowed: async () => {
         const latest = await companion.dispatch(pet.id, 'get');
         return !locked && state.pets.includes(pet) && permitted(latest) && latest.studioUrl === current.studioUrl;
@@ -543,7 +550,7 @@ async function init() {
   powerMonitor.on('lock-screen', suspend);
   powerMonitor.on('unlock-screen', resume);
   powerMonitor.on('suspend', suspend);
-  powerMonitor.on('resume', resume);
+  powerMonitor.on('resume', () => { if (powerMonitor.getSystemIdleState(1) !== 'locked') resume(); });
   if (profileDir) {
     if (benchmarkMode) {
       const { benchmark } = await import('./tests/native-benchmark.mjs');
