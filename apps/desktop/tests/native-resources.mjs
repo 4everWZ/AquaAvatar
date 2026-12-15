@@ -17,12 +17,12 @@ async function until(predicate, description) {
   throw new Error(`Timed out waiting for ${description}`);
 }
 
-export async function benchmarkResources({ panel, pets, snapshot, profileDir, app, screen, tiers, remove }) {
+export async function benchmarkResources({ panel, pets, snapshot, profileDir, app, screen, tiers, reuseBoundForms, remove }) {
   const output = join(profileDir, 'desktop-resources.json');
   const details = {
     startedAt: new Date().toISOString(), electron: process.versions.electron, platform: process.platform,
     displayScale: screen.getPrimaryDisplay().scaleFactor, nativeWindowOpacity: 0, offscreenRendering: true,
-    frameRateCap: 60, tiers, phases: [], switches: [],
+    frameRateCap: 60, tiers, reuseBoundForms, phases: [], switches: [],
   };
   const save = () => writeFile(output, JSON.stringify(details, null, 2));
   const execute = (win, source) => win.webContents.executeJavaScript(source, true);

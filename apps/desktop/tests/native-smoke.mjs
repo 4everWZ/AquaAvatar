@@ -72,6 +72,23 @@ export async function verify({ panel, pets, snapshot, profileDir, app, screen, s
     await expectForm(firstId, 'mature');
     completed.push('A failed switch and startup stop requesting the missing layer and recover on a target change or explicit retry');
 
+    if (portable) {
+      let requests = 0;
+      interceptRequests((request) => {
+        if (request.method === 'GET' && /^aqua:\/\/app\/rig-assets\/(q|mature)\/png\/0[1-6]\.png$/.test(request.url)) requests++;
+      });
+      await click('[name="form"][value="q"]');
+      await expectForm(firstId, 'q');
+      assert.equal(requests, 6, 'The first switch reads the six fixed layers');
+      for (const form of ['mature', 'q', 'mature']) {
+        await click(`[name="form"][value="${form}"]`);
+        await expectForm(firstId, form);
+        assert.equal(requests, 6, `Rapidly switching to ${form} reuses its bound scene`);
+      }
+      interceptRequests();
+      completed.push('Rapid two-way switching in the packaged host reuses bound scenes without reading artwork again');
+    }
+
     await click('#add');
     await eventually('second pet to be added', () => snapshot().pets.length === 2);
     const secondId = snapshot().pets[1].id;

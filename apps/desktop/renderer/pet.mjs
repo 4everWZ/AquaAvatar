@@ -45,7 +45,7 @@ async function applyState(value) {
       target = wanted.form;
       const controller = await mountDafeiyu(canvas, {
         ...(wanted.verify ? probe : {}), form: target, assetBase: new URL('/rig-assets/', location.href),
-        autoplay: false, pointer: true,
+        autoplay: false, pointer: true, reuseBoundForms: wanted.reuseBoundForms === true,
         onError(error) { reportFailure(error, appliedForm); },
       });
       if (disposing) { controller.dispose(); return; }

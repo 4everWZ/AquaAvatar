@@ -19,6 +19,7 @@ const project = portable ? here : resolve(here, '../..');
 const profileDir = process.env.AQUA_DESKTOP_VERIFY_DIR;
 const benchmarkMode = profileDir && process.env.AQUA_DESKTOP_VERIFY_PERF;
 const resourceTiers = benchmarkMode === 'resources' ? [1, 2, 4] : benchmarkMode === 'resources-one' ? [1] : null;
+const reuseBoundForms = portable || Boolean(resourceTiers);
 const resources = {
   renderer: join(here, 'renderer'), project,
   art: join(project, portable ? 'rig-assets' : '.local/p1/v1'),
@@ -76,7 +77,8 @@ function snapshot() {
 }
 
 function petSnapshot(pet) {
-  return { ...pet, passThrough, rendering: pet.visible && !locked, speaking: speech.current() === pet.id, verify: Boolean(profileDir) };
+  return { ...pet, passThrough, rendering: pet.visible && !locked, speaking: speech.current() === pet.id,
+    reuseBoundForms, verify: Boolean(profileDir) };
 }
 
 function broadcast() {
@@ -595,7 +597,7 @@ async function init() {
   if (profileDir) {
     if (resourceTiers) {
       const { benchmarkResources } = await import('./tests/native-resources.mjs');
-      await benchmarkResources({ panel, pets, snapshot, profileDir, app, screen, tiers: resourceTiers,
+      await benchmarkResources({ panel, pets, snapshot, profileDir, app, screen, tiers: resourceTiers, reuseBoundForms,
         remove: (id) => removePet(state.pets.find((pet) => pet.id === id), true) });
       return;
     }
