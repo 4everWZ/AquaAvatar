@@ -168,7 +168,7 @@ function sandbox(automated = ['q']) {
   };
 }
 
-test('eyes lead head and shoulders around a target outside the host, re-aim after a form switch and release', async () => {
+async function trackingProbe(t) {
   const { canvas, dispatch } = sandbox(['q', 'mature']);
   let next, pose;
   canvas.ownerDocument.defaultView.requestAnimationFrame = callback => { next = callback; return 1; };
@@ -180,30 +180,165 @@ test('eyes lead head and shoulders around a target outside the host, re-aim afte
       buildFrame(frame) { pose = frame.pose; return []; },
     }) }],
   });
+  t.after(() => avatar.dispose());
   let time = 0;
-  const tick = (n = 1) => { for (let i = 0; i < n; i++) next(time += 16); };
-  tick();
+  next(0);
+  function advance(seconds) {
+    next(time += seconds * 1000);
+    return pose;
+  }
+  return { avatar, advance, dispatch, get pose() { return pose; } };
+}
+
+test('a brief glance ends before the head gate and a middle glance never pulls the torso', async t => {
+  const { avatar, advance, dispatch } = await trackingProbe(t);
   avatar.setLookTarget({ x: 2, y: 0.5 });
   dispatch('pointerleave');
-  tick();
-  assert.ok(pose.gazeX > pose.yaw && pose.yaw > pose.turn && pose.turn > 0);
+  const quick = advance(0.08);
+  assert.ok(quick.gazeX > 0.7);
+  assert.equal(quick.yaw, 0);
+  assert.equal(quick.turn, 0);
+  avatar.setLookTarget(null);
+  const released = advance(0.48);
+  assert.ok(Math.abs(released.gazeX) < 0.001);
+  assert.equal(released.yaw, 0);
+  assert.equal(released.turn, 0);
+  avatar.setLookTarget({ x: -2, y: 0.5 });
+  const middle = advance(0.21);
+  assert.ok(middle.yaw < -0.35);
+  assert.equal(middle.turn, 0);
+  avatar.setLookTarget(null);
+  assert.equal(advance(0.55).turn, 0);
+});
+
+test('gaze, independent head yaw and torso have distinct onsets and half-times across frame rates', async t => {
+  const results = [];
+  for (const rate of [15, 30, 60, 120, 240, 1000]) {
+    const { avatar, advance } = await trackingProbe(t);
+    avatar.setLookTarget({ x: 2, y: 0.5 });
+    const frames = Array.from({ length: rate }, () => advance(1 / rate));
+    const timing = ['gazeX', 'yaw', 'turn'].map(key => {
+      const peak = Math.max(...frames.map(frame => frame[key]));
+      const timeAt = fraction => (frames.findIndex(p => p[key] > fraction * peak) + 1) / rate;
+      return { start: timeAt(1e-8), visible: timeAt(0.1), halfway: timeAt(0.5), peak };
+    });
+    const [eye, head, body] = timing;
+    assert.equal(eye.start, 1 / rate);
+    assert.ok(eye.start < head.start && head.start < body.start);
+    assert.ok(eye.visible < head.visible && head.visible < body.visible);
+    assert.ok(head.start > 0.11 && head.start <= 0.11 + 1 / rate + 1e-12);
+    assert.ok(body.start > 0.26 && body.start <= 0.26 + 1 / rate + 1e-12);
+    for (const [channel, expected] of [[eye, 0.028], [head, 0.222], [body, 0.446]]) {
+      assert.ok(channel.peak > 0.8 && Math.abs(channel.halfway - expected) < 1 / rate + 0.003);
+    }
+    if (rate === 60 || rate === 1000) t.diagnostic(JSON.stringify({ rate, timing }));
+    if (rate <= 240) results.push(frames.filter((_, i) => (i + 1) % (rate / 15) === 0));
+  }
+  for (const series of results.slice(1)) {
+    for (const [i, frame] of series.entries()) {
+      for (const key of ['gazeX', 'yaw', 'turn']) {
+        assert.ok(Math.abs(frame[key] - results[0][i][key]) < 1e-10, key + ' at ' + i);
+      }
+    }
+  }
+});
+
+test('small eye-only adjustments reject jitter, preserve manual overrides and defer a coincident blink', async t => {
+  const { avatar, advance } = await trackingProbe(t);
+  avatar.setLookTarget({ x: 0.52, y: 0.50 });
+  const glance = advance(1.2);
+  assert.ok(glance.gazeX > 0.15 && glance.gazeX < 0.2);
+  for (let i = 0; i < 20; i++) {
+    avatar.setLookTarget({ x: i % 2 ? 0.521 : 0.519, y: 0.5 });
+    const now = advance(1 / 60);
+    assert.equal(now.yaw, 0);
+    assert.equal(now.turn, 0);
+    assert.ok(Math.abs(now.gazeX - glance.gazeX) < 1e-10);
+  }
+  avatar.setLookTarget({ x: 2, y: 0.5 });
+  const looking = advance(1.78 - avatar.time);
+  assert.equal(looking.blink, 0);
+  avatar.setPose({ yaw: -0.8, gazeX: 0.62, turn: 0.55, blink: 1 });
+  const manual = advance(0.01);
+  assert.deepEqual([manual.yaw, manual.gazeX, manual.turn, manual.blink], [-0.8, 0.62, 0.55, 1]);
+  avatar.setPose({ yaw: null, gazeX: null, turn: null, blink: null });
+  const automatic = advance(0.95);
+  assert.ok(automatic.yaw > 0.98 && automatic.turn > 0.98 && automatic.gazeX < 0.35);
+  assert.ok(advance(6.45 - avatar.time).blink > 0.8);
+});
+
+test('head leads shoulders after reversal, eye movement settles toward the center as the face turns', async t => {
+  const { avatar, advance } = await trackingProbe(t);
+  avatar.setLookTarget({ x: 2, y: 0.5 });
+  const right = advance(2);
+  assert.ok(right.yaw > 0.99 && right.turn > 0.99 && right.gazeX > 0.3 && right.gazeX < 0.35);
+  avatar.setLookTarget({ x: -1, y: 0.5 });
+  const eyes = advance(0.09);
+  assert.ok(eyes.gazeX < -0.8 && eyes.gazeX > -0.91 && eyes.yaw > 0.99 && eyes.turn > 0.99);
+  const head = advance(0.15);
+  assert.ok(head.yaw < 0 && head.turn > 0.99);
+  const left = advance(1);
+  assert.ok(left.turn < -0.99 && left.gazeX > -0.35 && left.gazeX < -0.3);
+  avatar.setLookTarget(null);
+  const released = advance(0.06);
+  assert.ok(released.gazeX > 0 && released.yaw < -0.99 && released.turn < -0.99);
+  const centered = advance(1.3);
+  assert.ok(Math.abs(centered.turn) < 0.001 && Math.abs(centered.yaw) < 0.1);
+});
+
+test('distant targets preserve direction through the letterbox, changing form re-aims to the new pivot', async t => {
+  const { avatar, advance } = await trackingProbe(t);
   for (const [x, y] of [[1, 0], [3, 1], [0, 1], [-1, 0], [0, -1]]) {
     avatar.setLookTarget({ x: 0.5 + 2 * x, y: 0.5 + 2 * y });
-    tick(60);
+    const pose = advance(1.5);
     const length = Math.hypot(x, y);
-    for (const [observed, component] of [[pose.gazeX, x], [pose.yaw, x], [pose.turn, x],
-      [pose.gazeY, y], [pose.pitch, y]]) assert.ok(Math.abs(observed - component / length) < 0.02);
+    for (const [observed, component] of [[pose.gazeX / 0.32, x], [pose.yaw, x], [pose.turn, x],
+      [pose.gazeY / 0.36, y], [pose.pitch, y]]) assert.ok(Math.abs(observed - component / length) < 0.02);
   }
   avatar.setLookTarget({ x: 0.5, y: 0.5 });
-  tick(60);
-  assert.ok(Math.abs(pose.pitch) < 0.01);
+  assert.ok(Math.abs(advance(1).pitch) < 0.01);
   await avatar.setForm('mature');
-  tick(60);
-  assert.ok(pose.pitch > 0.8);
+  assert.ok(advance(1).pitch > 0.8);
   avatar.setLookTarget(null);
-  tick(60);
+  const pose=advance(1);
   assert.ok(Math.abs(pose.pitch) < 0.01 && Math.abs(pose.turn) < 0.01);
-  avatar.dispose();
+});
+
+test('an orbit recruits the torso without resetting the onset on every cursor update', async t => {
+  const { avatar, advance } = await trackingProbe(t);
+  const frames = [];
+  for (let i = 0; i <= 240; i++) {
+    const angle = i * Math.PI / 60;
+    avatar.setLookTarget({ x: 0.5 + Math.cos(angle), y: 0.5 + Math.sin(angle) });
+    frames.push(advance(1 / 60));
+  }
+  assert.ok(frames[120].yaw > 0.8 && frames[120].turn > 0.55);
+  assert.ok(frames[180].yaw < -0.8 && frames[180].turn < -0.55);
+  assert.ok(frames[150].pitch > 0.8 && frames[210].pitch < -0.8);
+  for (let i = 1; i < frames.length; i++) {
+    const now = frames[i];
+    assert.ok(Math.hypot(now.gazeX, now.gazeY) <= 0.9);
+    assert.ok(Math.abs(now.turn - frames[i - 1].turn) < 0.08);
+  }
+});
+
+test('a fast orbit with twelve input samples per revolution tracks identically at 15 and 120 Hz', async t => {
+  const slow = await trackingProbe(t);
+  const fast = await trackingProbe(t);
+  const motion = [];
+  for (let i = 0; i < 36; i++) {
+    const angle = i * Math.PI / 6;
+    const point = { x: 0.5 + Math.cos(angle), y: 0.5 + Math.sin(angle) };
+    slow.avatar.setLookTarget(point);
+    fast.avatar.setLookTarget(point);
+    slow.advance(1 / 15);
+    for (let j = 0; j < 8; j++) fast.advance(1 / 120);
+    for (const key of ['gazeX', 'gazeY', 'yaw', 'pitch', 'turn']) {
+      assert.ok(Math.abs(slow.pose[key] - fast.pose[key]) < 1e-10);
+    }
+    motion.push(slow.pose.turn);
+  }
+  assert.ok(Math.max(...motion) > 0.38 && Math.min(...motion) < -0.38);
 });
 
 test('switching or disposing cancels an in-flight source without tearing down the current form early', async () => {

@@ -4,14 +4,14 @@ import { dafeiyuCharacter } from '../../characters/dafeiyu/index.mjs';
 import { bodyPlugin, shoeModel } from './index.mjs';
 import { articulateMotion } from './springs.mjs';
 
-function render(instance, time, lean, lift, touch, turn = 0) {
-  const pose = { lean, lift, yaw: lean, tail: lean, activity: 'idle', turn };
+function render(instance, time, lean, lift, touch, turn = 0, yaw = lean) {
+  const pose = { lean, lift, yaw, tail: lean, activity: 'idle', turn };
   const frame = { time, pose, poseAt: () => pose, touch, dt: 0 };
   instance.seek(frame);
   const { body: attachment } = instance.contributeFrame(frame);
-  const [tail, body] = instance.buildFrame();
+  const [tail, body, ...arms] = instance.buildFrame();
   assert.ok(tail.order < body.order);
-  return { tail: tail.mesh, body: body.mesh, attachment };
+  return { tail: tail.mesh, body: body.mesh, arms, attachment };
 }
 
 function distance(a, b) {
@@ -41,12 +41,22 @@ test('turns propagate through the shoulders, pelvis and hem, then settle on rele
 });
 
 for (const [form, rig] of Object.entries(dafeiyuCharacter.forms)) {
-  test(`${form}: turning alone foreshortens the far shoulder and carries the neck ahead of the skirt`, () => {
+  test(`${form}: looking around without turning leaves the wardrobe and spine in place`, () => {
+    const instance = bodyPlugin.create({ rig });
+    const snapshot = yaw => {
+      const { body, arms, attachment } = render(instance, 0, 0, 0, null, 0, yaw);
+      return [attachment.dx, attachment.dy, ...[body, ...arms.map(arm => arm.mesh)].map(m => m.positions.slice())];
+    };
+    const front = snapshot(0);
+    for (const yaw of [-1, 1]) assert.deepEqual(snapshot(yaw), front);
+  });
+
+  test(`${form}: a turn carries the clasp around the spine and brings the near sleeve forward`, () => {
     const instance = bodyPlugin.create({ rig });
     const { neck, chest, skirtWidth, stance } = rig.body;
     const rest = render(instance, 0, 0, 0).attachment;
     for (const turn of [-1, 1]) {
-      const { body, attachment } = render(instance, 0, 0, 0, null, turn);
+      const { body, attachment, arms } = render(instance, 0, 0, 0, null, turn);
       const { uvs } = body;
       let height = 0;
       for (let i = 1; i < uvs.length; i += 2) {
@@ -56,11 +66,27 @@ for (const [form, rig] of Object.entries(dafeiyuCharacter.forms)) {
       const x = (side) => rowX(body, rig, neck[0] + side * turn * skirtWidth * 0.52, height);
       assert.ok(Math.abs(x(0) - x(1)) < 0.8 * Math.abs(x(0) - x(-1)));
       const shift = (attachment.dx - rest.dx) * turn;
-      assert.ok(shift > skirtWidth * 0.18);
-      assert.ok(Math.abs(rowX(body, rig, neck[0], stance.thigh) - neck[0]) < shift * 0.5);
+      assert.ok(shift > 0 && shift < skirtWidth * 0.09);
+      const [cx, cy] = form === 'q' ? [816, 1018] : [704, 545];
+      const clasp = attachment.collarPoint(cx, cy)[0];
+      assert.ok((clasp - cx) * turn - shift > 72);
+      assert.ok(Math.abs(distance(attachment.collarPoint(cx - 16, cy), attachment.collarPoint(cx + 16, cy)) - 32) < 2);
+      assert.ok(Math.abs(rowX(body, rig, neck[0], stance.thigh) - neck[0]) < skirtWidth * 0.05);
       assert.deepEqual(attachment.headPoint(...neck), [neck[0] + attachment.dx, neck[1] + attachment.dy]);
+      for (const side of [-1, 1]) {
+        const arm = arms.find(cmd => cmd.topologyId === 'sleeve-' + side);
+        assert.equal(arm.order, side === turn ? 28 : 32);
+        const { positions, indices } = arm.mesh;
+        for (let i = 0; i < indices.length; i += 3) {
+          const a = indices[i] * 2, b = indices[i + 1] * 2, c = indices[i + 2] * 2;
+          const area = (positions[b] - positions[a]) * (positions[c + 1] - positions[a + 1])
+            - (positions[b + 1] - positions[a + 1]) * (positions[c] - positions[a]);
+          assert.ok(area > 0, 'sleeve folded through the elbow');
+        }
+      }
     }
   });
+
   test(`${form}: both lasts turn outwards without stretching the toe, heel, band or sole`, () => {
     const { stance } = rig.body;
     const neutral = shoeModel(stance, 0);
