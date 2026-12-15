@@ -174,7 +174,8 @@ function syncPet(pet, { adjustBounds = false } = {}) {
   if (!win || win.isDestroyed()) return;
   if (adjustBounds) win.setBounds(boundsFor(pet));
   if (benchmarkMode) {
-    if (win.webContents.getURL() === PET_URL && !win.isVisible()) win.showInactive();
+    if (benchmarkMode === 'resources' && (!pet.visible || locked)) win.hide();
+    else if (win.webContents.getURL() === PET_URL && !win.isVisible()) win.showInactive();
     send(win, { type: 'state', data: petSnapshot(pet) });
     return;
   }
@@ -252,8 +253,8 @@ function addPet() {
   return pet.id;
 }
 
-async function removePet(pet) {
-  const result = await dialog.showMessageBox(panel ?? pets.get(pet.id), {
+async function removePet(pet, confirmedForBenchmark = false) {
+  const result = confirmedForBenchmark ? { response: 1 } : await dialog.showMessageBox(panel ?? pets.get(pet.id), {
     type: 'question', title: '移除桌宠', message: `移除大肥鱼 #${pet.id}？`, detail: '此实例的独立设置与陪伴记录会被清除。',
     buttons: ['取消', '移除'], defaultId: 0, cancelId: 0, noLink: true,
   });
@@ -582,6 +583,12 @@ async function init() {
   powerMonitor.on('suspend', suspend);
   powerMonitor.on('resume', () => { if (!screenLocked) resume(); });
   if (profileDir) {
+    if (benchmarkMode === 'resources') {
+      const { benchmarkResources } = await import('./tests/native-resources.mjs');
+      await benchmarkResources({ panel, pets, snapshot, profileDir, app, screen,
+        remove: (id) => removePet(state.pets.find((pet) => pet.id === id), true) });
+      return;
+    }
     if (benchmarkMode) {
       const { benchmark } = await import('./tests/native-benchmark.mjs');
       await benchmark({ panel, pets, snapshot, profileDir, app, screen, mode: benchmarkMode });
