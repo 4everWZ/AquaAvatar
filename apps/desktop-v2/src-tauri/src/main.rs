@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod chat;
 mod follow;
+mod jetson;
 mod region;
 mod tray;
 mod verify;
@@ -28,6 +30,7 @@ struct Host {
     interaction: follow::Interaction,
     count: usize,
     verify: bool,
+    verify_jetson: bool,
     masks: Mutex<HashMap<String, Mask>>,
     ready: Mutex<HashSet<String>>,
 }
@@ -36,6 +39,7 @@ impl Host {
     fn parse(args: impl IntoIterator<Item = String>) -> Result<Self> {
         let mut count = 1;
         let mut verify = false;
+        let mut verify_jetson = false;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -48,13 +52,18 @@ impl Host {
                     }
                 }
                 "--verify" => verify = true,
+                "--verify-jetson" => verify_jetson = true,
                 _ => return Err("unknown parameter".into()),
             }
+        }
+        if verify && verify_jetson {
+            return Err("choose either offline or Jetson verification".into());
         }
         Ok(Self {
             interaction: Default::default(),
             count,
-            verify,
+            verify: verify || verify_jetson,
+            verify_jetson,
             masks: Default::default(),
             ready: Default::default(),
         })
@@ -364,6 +373,18 @@ fn pet_region(window: WebviewWindow, width: i32, height: i32, rects: Vec<[i32; 4
     Ok(())
 }
 
+#[tauri::command]
+fn chat_draft(window: WebviewWindow, text: Option<String>) -> Result<String> {
+    let id = id_of(window.label(), "bubble")?;
+    window.state::<chat::Chat>().draft(id, text)
+}
+
+#[tauri::command]
+fn chat_action(window: WebviewWindow, action: String, text: String) -> Result<chat::Snapshot> {
+    let id = id_of(window.label(), "bubble")?;
+    window.state::<chat::Chat>().action(id, &action, &text)
+}
+
 // Creation of a new WebView2 window must not run from a synchronous IPC handler.
 #[tauri::command]
 async fn pet_action(window: WebviewWindow, action: String, value: f64) -> Result {
@@ -454,10 +475,24 @@ fn main() {
     };
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![pet_action, pet_region])
+        .invoke_handler(tauri::generate_handler![pet_action, pet_region, chat_action, chat_draft])
         .on_window_event(on_window)
         .setup(|app| {
             let host = app.state::<Host>();
+            let backend = if host.verify && !host.verify_jetson {
+                None
+            } else {
+                jetson::configured()
+            };
+            let handle = app.handle().clone();
+            app.manage(chat::Chat::new(backend, std::sync::Arc::new(move |id, busy| {
+                if let Some(pet) = handle.get_webview_window(&format!("pet-{id}")) {
+                    let state = if busy { "thinking" } else { "idle" };
+                    let _ = pet.eval(format!(
+                        "window.dispatchEvent(new CustomEvent('aqua:activity',{{detail:'{state}'}}))"
+                    ));
+                }
+            })));
             if host.verify {
                 verify::start(app.handle().clone());
             }
@@ -483,5 +518,6 @@ mod tests {
             assert!(id_of(label, "pet").is_err());
         }
         assert!(Host::parse(["--pets".into(), "8".into()]).is_err());
+        assert!(Host::parse(["--verify".into(), "--verify-jetson".into()]).is_err());
     }
 }

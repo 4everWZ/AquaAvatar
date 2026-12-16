@@ -1,6 +1,6 @@
 {
-  "productName": "Aqua Avatar P0",
-  "version": "2.0.0-alpha.2",
+  "productName": "AquaAvatar",
+  "version": "2.0.0-alpha.4",
   "identifier": "app.aquaavatar.desktop.p0",
   "build": { "frontendDist": "../dist" },
   "app": {
@@ -17,7 +17,7 @@
         {
           "identifier": "bubble",
           "windows": ["bubble-*"],
-          "permissions": ["allow-pet-action"]
+          "permissions": ["allow-pet-action", "allow-chat-action", "allow-chat-draft"]
         }
       ]
     }

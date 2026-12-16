@@ -1,5 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { action, instance } from './bridge'
+import { characterName } from './character'
+import { canSend, chatTransport, initialChat, openChat } from './chat'
+import './bubble.css'
+
+const transport = chatTransport(window.__TAURI__?.core)
+const drafts = new Map<string, string>()
+const status = {
+  local:'本地试写', unknown:'正在连接', connecting:'正在连接 Jetson', ready:'Jetson 在线', offline:'连接中断',
+}
+const suggestions = [
+  ['抱抱', '🫂', 'M10 16 3 9a4 4 0 0 1 7-5 4 4 0 0 1 7 5Z'],
+  ['聊聊今天', '你想听听我今天的故事吗？', 'M4 4h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM6 8h8m-8 3h4'],
+  ['讲个故事', '给我讲个海底的小故事吧。', 'M10 6Q7 3 2 4v12q5-1 8 2 3-3 8-2V4q-5-1-8 2Zm0 0v12'],
+]
 
 function Whale() {
   return <svg width="34" height="34" viewBox="0 0 40 40" aria-hidden="true">
@@ -10,64 +24,173 @@ function Whale() {
   </svg>
 }
 
+function Icon({ path }: { path: string }) {
+  return <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"
+    stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={path}/></svg>
+}
+
 export function Bubble() {
-  const [messages, setMessages] = useState<string[]>([])
-  const [draft, setDraft] = useState('')
+  const [chat, setChat] = useState(initialChat)
+  const [draft, setDraft] = useState(() => drafts.get(instance) ?? '')
+  const [confirming, setConfirming] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [following, setFollowing] = useState(true)
+  const session = useRef<ReturnType<typeof openChat> | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const history = useRef<HTMLDivElement>(null)
   const composing = useRef(false)
+  const { connection, messages, busy, error } = chat
+  const local = connection === 'local'
+  const offline = connection === 'offline'
+  const waiting = busy && messages.at(-1)?.role !== 'assistant'
+  const sendable = canSend(chat) && !pending && !confirming && !!draft.trim()
+
+  function updateDraft(text: string) {
+    void window.__TAURI__?.core.invoke('chat_draft', { text }).catch(() => {})
+    if (text) drafts.set(instance, text)
+    else drafts.delete(instance)
+    setDraft(text)
+  }
+
   useEffect(() => {
-    void action('ready').then(() => input.current?.focus())
+    const reader = openChat(transport, setChat)
+    session.current = reader
+    const refresh = () => { void reader.refresh() }
+    window.addEventListener('focus', refresh)
+    const restore = window.__TAURI__?.core.invoke('chat_draft', {text:null}).catch(() => null)
+    void Promise.all([reader.start(), restore]).then(async ([,saved]) => {
+      if (session.current !== reader) return
+      if (typeof saved === 'string' && !drafts.has(instance)) {
+        drafts.set(instance, saved)
+        setDraft(saved)
+      }
+      await action('ready')
+      input.current?.focus()
+    })
+    return () => {
+      window.removeEventListener('focus', refresh)
+      reader.dispose()
+      session.current = null
+    }
+  }, [])
+
+  useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !e.isComposing && !composing.current) void action('dismiss')
+      if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || composing.current) return
+      if (confirming) {
+        setConfirming(false)
+        input.current?.focus()
+      } else void action('dismiss')
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [])
+  }, [confirming])
+
   useEffect(() => {
-    if (history.current) history.current.scrollTop = history.current.scrollHeight
-  }, [messages])
-  const post = () => {
-    if (!draft.trim() || composing.current) return
-    setMessages(items => [...items.slice(-29), draft.trim()])
-    setDraft('')
+    const el = history.current
+    if (el && following) el.scrollTop = el.scrollHeight
+  }, [chat, following, confirming])
+
+  async function perform(command: 'send' | 'stop' | 'clear' | 'probe') {
+    const reader = session.current
+    if (!reader || pending || (command === 'send' && (!sendable || composing.current))) return
+    setPending(true)
+    const accepted = await reader.run(command, command === 'send' ? draft : '')
+    if (reader !== session.current) return
+    setPending(false)
+    setConfirming(false)
+    if (accepted && (command === 'send' || command === 'clear')) {
+      setFollowing(true)
+      if (command === 'clear' || drafts.get(instance) === draft) updateDraft('')
+    }
     input.current?.focus()
   }
-  return <article className="bubble">
+
+  function insert(text: string) {
+    const el = input.current
+    if (!el || composing.current) return
+    const { selectionStart:start, selectionEnd:end } = el
+    const next = draft.slice(0, start) + text + draft.slice(end)
+    if (next.length > el.maxLength) return
+    updateDraft(next)
+    el.focus()
+    requestAnimationFrame(() => el.setSelectionRange(start + text.length, start + text.length))
+  }
+
+  return <article className="bubble chat" data-connection={connection} data-busy={busy} aria-label={`与 ${characterName}（桌宠 ${instance}）聊天`}>
     <header>
       <div className="badge"><Whale /></div>
-      <div className="identity"><strong>大肥鱼</strong><small>桌宠 {instance} · 本地预览</small></div>
+      <div className="identity">
+        <strong>{characterName}</strong>
+        <small role="status">桌宠 {instance} · {busy ? '正在回复' : status[connection]}</small>
+      </div>
+      <button className="icon-button" type="button" data-action="clear" aria-label="清空对话" title="清空对话"
+        disabled={!messages.length || pending || busy} onClick={() => setConfirming(true)}>
+        <Icon path="M3 5h14M8 5V3h4v2M5 5l1 12h8l1-12M8.5 8.5v5m3-5v5"/>
+      </button>
       <button className="icon-button pencil" type="button" data-action="edit" aria-label="编辑桌宠位置和大小"
         title="编辑桌宠位置和大小" onClick={() => void action('edit',1)}>
-        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"
-          stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round">
-          <path d="M3 16.8 4 12 13.7 2.3a1.4 1.4 0 0 1 2 0l2 2a1.4 1.4 0 0 1 0 2L8 16l-5 .8ZM12 4l4 4M11 17h6"/>
-        </svg>
+        <Icon path="M3 16.8 4 12 13.7 2.3a1.4 1.4 0 0 1 2 0l2 2a1.4 1.4 0 0 1 0 2L8 16l-5 .8ZM12 4l4 4M11 17h6"/>
       </button>
-      <button className="icon-button" type="button" aria-label="关闭对话" title="关闭对话（Esc）" onClick={() => void action('dismiss')}>
-        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M5 5L15 15M5 15L15 5"/></svg>
+      <button className="icon-button" type="button" aria-label="关闭对话" aria-keyshortcuts="Escape"
+        title="关闭对话（Esc）" onClick={() => void action('dismiss')}>
+        <Icon path="M5 5L15 15M5 15L15 5"/>
       </button>
     </header>
-    <div id="messages" ref={history} role="log" aria-label="本次对话">
-      <div className="note">我在这儿。想给我挪个位置，点右上角的小铅笔就好啦。</div>
-      {!messages.length && <div className="tips">编辑时拖动四角缩放 · 按 Esc 收起</div>}
-      {messages.map((message, index) => <div className="mine" key={index}>{message}</div>)}
+    {confirming && <div className="clear-chat" role="group" aria-label="确认清空对话">
+      <span>清空对话和草稿？</span>
+      <button type="button" autoFocus onClick={() => { setConfirming(false); input.current?.focus() }}>取消</button>
+      <button type="button" data-action="confirm-clear" disabled={pending} onClick={() => void perform('clear')}>清空</button>
+    </div>}
+    <div className="chat-history">
+      <div id="messages" ref={history} role="log" aria-label="本次对话" aria-busy={busy} tabIndex={0}
+        onScroll={({currentTarget:el}) => setFollowing(el.scrollHeight - el.clientHeight - el.scrollTop < 24)}>
+        {!messages.length && !busy && <div className="chat-welcome">
+          <svg viewBox="0 0 118 52" width="118" height="52" fill="none" aria-hidden="true">
+            <circle cx="60" cy="23" r="20" fill="#ffe3a7"/>
+            <path d="M7 37Q24 24 43 33T82 33Q98 26 111 34Q101 46 65 47T7 37" fill="#b0ebef"/>
+            <path d="M1 34Q15 29 38 38T81 38Q100 28 117 37Q94 51 58 51T1 34" fill="#83c5fa"/>
+            <path d="M27 13q5-2 9 3 2-6 7-6M81 21q4-1 6 2 1-4 5-4" stroke="#4678b9" strokeWidth="2" strokeLinecap="round"/>
+          </svg>
+          <strong>{local ? '写下此刻的心情' : offline ? `暂时连不上 ${characterName}` : '今天想聊点什么？'}</strong>
+          <span>{local ? `仅在本地试写，${characterName} 不会回复` : offline ? '可以先写草稿，重连后再发送' : `和 ${characterName} 分享一件小事吧`}</span>
+        </div>}
+        {messages.map(({role, text}, i) => <div className={role === 'user' ? 'mine' : 'note'}
+          role="article" aria-label={role === 'user' ? '我' : characterName} data-role={role} key={i}>{text}
+          {busy && role === 'assistant' && i === messages.length-1 && <i className="typing" aria-hidden="true"/>}
+        </div>)}
+        {waiting && <div className="note" aria-label="等待回复"><i className="typing"/></div>}
+      </div>
+      {!following && <button type="button" className="latest" aria-label="回到最新消息" onClick={() => setFollowing(true)}>
+        <Icon path="M10 3v13m-6-6 6 6 6-6"/>
+      </button>}
     </div>
-    <form onSubmit={e => { e.preventDefault(); post() }}>
-      <textarea aria-label="本地消息" rows={2} ref={input} maxLength={1200}
-        value={draft} onChange={e => setDraft(e.target.value)}
+    {(offline || error) && <div className="chat-error" role="alert">
+      <span>{error || 'Jetson 暂时离线'}</span>
+      {offline && <button type="button" data-action="probe" disabled={pending} onClick={() => void perform('probe')}>重新连接</button>}
+    </div>}
+    <div className="quick-chat" aria-label="插入到输入框" role="group">
+      {suggestions.map(([label, text, path]) => <button type="button" key={label} title={`插入${text}`}
+        disabled={draft.length + text.length > 1200} onClick={() => insert(text)}><Icon path={path}/>{label}</button>)}
+    </div>
+    <form onSubmit={e => { e.preventDefault(); void perform('send') }}>
+      <textarea aria-label={local ? `${characterName} 本地试写` : `发给 ${characterName} 的消息`} rows={2} ref={input} maxLength={1200}
+        value={draft} onChange={e => updateDraft(e.target.value)}
         onCompositionStart={() => { composing.current = true }}
         onCompositionEnd={() => { composing.current = false }}
         onKeyDown={e => {
           if (e.key !== 'Enter' || e.shiftKey || composing.current || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
           e.preventDefault()
-          post()
+          if (!e.repeat) void perform('send')
         }}
-        placeholder="写点什么吧…" />
-      <footer><span>仅本窗可见，关闭后清空</span>
-        <button className="submit" type="submit" aria-label="加入本地消息" disabled={!draft.trim()}>
-          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M10 16V4M4 10L10 4L16 10"/></svg>
-        </button>
+        placeholder={local ? '在这里试写…' : `和 ${characterName} 说点什么…`} />
+      <footer>
+        <span>{draft.length > 1100 ? `${draft.length} / 1200` : local ? '仅本地 · Shift + Enter 换行' : 'Shift + Enter 换行'}</span>
+        {busy ? <button className="stop-chat" type="button" data-action="stop" disabled={pending} onClick={() => void perform('stop')}>
+          <i aria-hidden="true"/>停止生成
+        </button> : <button className="submit" type="submit" data-action="send" aria-label={local ? '加入本地消息' : '发送消息'} disabled={!sendable}>
+          <Icon path="M10 16V4M4 10L10 4L16 10"/>
+        </button>}
       </footer>
     </form>
   </article>

@@ -32,7 +32,12 @@ fn icon() -> PathBuf {
 }
 
 fn main() {
-    let manifest = tauri_build::AppManifest::new().commands(&["pet_action", "pet_region"]);
+    let manifest = tauri_build::AppManifest::new().commands(&[
+        "pet_action",
+        "pet_region",
+        "chat_action",
+        "chat_draft",
+    ]);
     let windows = tauri_build::WindowsAttributes::new().window_icon_path(icon());
     tauri_build::try_build(
         tauri_build::Attributes::new()

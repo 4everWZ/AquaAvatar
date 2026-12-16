@@ -257,6 +257,9 @@ fn edit_check(pet: &WebviewWindow, report: &mut Value) -> Result {
     Ok(())
 }
 
+#[path = "verify_chat.rs"]
+mod verify_chat;
+
 fn run(app: &AppHandle, count: usize, report: &mut Value) -> Result {
     let started = Instant::now();
     let host = app.state::<Host>();
@@ -306,6 +309,9 @@ fn run(app: &AppHandle, count: usize, report: &mut Value) -> Result {
     wait("bubble ready", 8, || host.is_ready("bubble-1"))?;
     let bubble = app.get_webview_window("bubble-1").ok_or("missing bubble")?;
     report["bubble_ready_ms"] = json!(start.elapsed().as_millis());
+    if host.verify_jetson {
+        return verify_chat::run(&pets, &bubble, report);
+    }
     check("bubble controls",eval(&bubble,"Boolean(document.querySelector('form textarea') && document.querySelector('#messages'))")?==true)?;
     bubble.eval("(()=>{const t=document.querySelector('textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'测试消息'); t.dispatchEvent(new Event('input',{bubbles:true}));})()").map_err(message)?;
     wait("bubble draft", 2, || {
@@ -406,7 +412,15 @@ pub fn start(app: AppHandle) {
         let written = folder().is_ok_and(|path| {
             fs::create_dir_all(&path)
                 .and_then(|_| {
-                    fs::write(path.join(format!("probe-{count}.json")), report.to_string())
+                    let kind = if app.state::<Host>().verify_jetson {
+                        "jetson"
+                    } else {
+                        "probe"
+                    };
+                    fs::write(
+                        path.join(format!("{kind}-{count}.json")),
+                        report.to_string(),
+                    )
                 })
                 .is_ok()
         });
