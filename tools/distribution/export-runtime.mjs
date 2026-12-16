@@ -4,8 +4,8 @@ import { dirname, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const version = '0.1.4';
-const sourceRevision = '1f05de2ba9a30247985452febed6fd7982d697d2';
+const version = '0.2.0';
+const sourceRevision = '0ca52eab9c25f56624c8c874f90f939f6b8d12cf';
 const entry = 'characters/dafeiyu/index.mjs';
 const files = new Set([
   entry,
@@ -18,6 +18,9 @@ const files = new Set([
   'packages/engine/mesh.mjs',
   'packages/engine/plugins.mjs',
   'packages/engine/renderer.mjs',
+  'packages/engine/sprite-manifest.mjs',
+  'plugins/behavior/index.mjs',
+  'plugins/body/contact.mjs',
   'plugins/body/index.mjs',
   'plugins/body/springs.mjs',
   'plugins/body/tail.mjs',
@@ -26,12 +29,15 @@ const files = new Set([
   'plugins/head/index.mjs',
   'plugins/head/surface.mjs',
   'plugins/head/textures.mjs',
+  'plugins/sprite-pet/index.mjs',
 ]);
 const browserGlobals = {
   'packages/engine/assets.mjs': 'URL',
+  'packages/engine/index.mjs': 'queueMicrotask',
   'plugins/body/torso.mjs': 'Path2D',
   'plugins/head/face-paint.mjs': 'Path2D',
   'plugins/head/textures.mjs': 'OffscreenCanvas, document, Path2D',
+  'plugins/sprite-pet/index.mjs': 'AbortController',
 };
 
 function releaseSources() {

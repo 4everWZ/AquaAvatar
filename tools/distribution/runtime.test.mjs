@@ -21,13 +21,14 @@ test('runtime exports only the pinned portable modules and can load both charact
   assert.equal(result.status, 0, result.stderr);
   const files = (await readdir(destination, { recursive: true, withFileTypes: true }))
     .filter((entry) => entry.isFile());
-  assert.equal(files.filter((entry) => entry.name.endsWith('.mjs')).length, 18);
+  assert.equal(files.filter((entry) => entry.name.endsWith('.mjs')).length, 22);
   assert.deepEqual(files.filter((entry) => !entry.name.endsWith('.mjs')).map((entry) => entry.name), ['version.json']);
   const version = JSON.parse(await readFile(join(destination, 'version.json'), 'utf8'));
   assert.match(version.sourceRevision, /^[0-9a-f]{40}$/);
   const runtime = await import(pathToFileURL(join(destination, version.entry)).href);
   assert.equal(typeof runtime.mountDafeiyu, 'function');
   assert.deepEqual(Object.keys(runtime.dafeiyuCharacter.forms), ['q', 'mature']);
+  assert.equal(runtime.dafeiyuCharacter.forms.q.spritePack?.manifest, 'sprite/manifest.json');
   for (const rig of Object.values(runtime.dafeiyuCharacter.forms)) {
     assert.deepEqual(Object.values(rig.layers), ['01.png', '02.png', '03.png', '04.png', '05.png', '06.png']);
   }

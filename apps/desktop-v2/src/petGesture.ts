@@ -2,7 +2,7 @@ import type { gesture, Point } from './geometry'
 
 type Sample = Pick<PointerEvent, 'pointerId' | 'screenX' | 'screenY' | 'timeStamp'>
 export type Contact = 'tap' | 'stroke' | 'hold' | 'drop' | 'cancel'
-export type Activity = 'thinking' | 'idle'
+export type Activity = 'idle' | 'thinking' | 'speaking' | 'listening' | 'working' | 'success'
 
 // Screen positions stay stable across native moves and changes of scale.
 // The existing click threshold latches until release, including on a return

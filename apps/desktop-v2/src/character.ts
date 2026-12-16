@@ -8,7 +8,9 @@ export const characterName = dafeiyuCharacter.displayName
 type Motion = {
   setLookTarget(point: Point | null): void
   setActivity(value: Activity): void
-  setPose(pose: {lean: number | null, tail: number | null}): void
+  setPose(pose: {lean?: number | null, tail?: number | null, speech?: number | null}): void
+  setExpression?(updates: {emotion?: string | null, viseme?: string | null} | null): void
+  triggerBehavior?(name: string, opts?: Record<string, unknown>): void
   contact(gesture: Contact, point?: Point): void
   dispose(): void
   setForm(form: Form): Promise<boolean>
@@ -32,6 +34,7 @@ export const bindCharacter = (canvas: HTMLCanvasElement, form: Form, events: {
   onError(error: unknown): void
 }): Promise<Motion> => mountDafeiyu(canvas, {
   ...events, form, pointer: false, autoplay: true, externalLook: true,
+  behaviorMode: 'autonomous', maxCachedAtlases: 3,
   maxTextureExtent: 1024, reuseBoundForms: false, cpuMaterials: true,
   assetBase: new URL('./rig-assets/', document.baseURI),
 }) as Promise<Motion>

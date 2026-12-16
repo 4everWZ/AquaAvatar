@@ -8,6 +8,7 @@ import type { Activity } from './petGesture'
 
 type Motion = Awaited<ReturnType<typeof bindCharacter>>
 type Commands = ReturnType<typeof attachControls> & { changeForm(): Promise<void> }
+const ACTIVITIES = new Set<Activity>(['idle', 'thinking', 'speaking', 'listening', 'working', 'success'])
 
 export function Pet() {
   const container = useRef<HTMLElement>(null)
@@ -138,9 +139,24 @@ export function Pet() {
     commands.current = {...controls,changeForm}
     window.addEventListener('aqua:activity', e => {
       const value = (e as CustomEvent<unknown>).detail
-      if (value !== 'idle' && value !== 'thinking') return
-      activity = value
+      if (typeof value !== 'string' || !ACTIVITIES.has(value as Activity)) return
+      activity = value as Activity
       if (pet?.playing && !failed) performActivity(pet, activity)
+    }, {signal})
+    window.addEventListener('aqua:expression', e => {
+      if (!pet || failed) return
+      const detail = (e as CustomEvent<unknown>).detail
+      if (!detail || typeof detail !== 'object') return
+      const expr = detail as { emotion?: string | null; viseme?: string | null; speech?: number | null }
+      if ('emotion' in expr || 'viseme' in expr) {
+        pet.setExpression?.({
+          ...('emotion' in expr ? { emotion: expr.emotion ?? null } : {}),
+          ...('viseme' in expr ? { viseme: expr.viseme ?? null } : {}),
+        })
+      }
+      if ('speech' in expr && (expr.speech === null || Number.isFinite(expr.speech))) {
+        pet.setPose({ speech: expr.speech ?? null })
+      }
     }, {signal})
     document.addEventListener('visibilitychange',syncVisibility,{signal})
 
