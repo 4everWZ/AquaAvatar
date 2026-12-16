@@ -12,6 +12,44 @@ use windows_sys::Win32::{
 
 pub(super) const CALLBACK: u32 = WM_APP + 81;
 
+// start_dragging can return before the native move loop ends. A WebView
+// pointerup is not guaranteed once Windows takes the pointer capture.
+pub fn watch_move(window: &WebviewWindow) -> Result<(), String> {
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as HWND;
+    let state = Box::into_raw(Box::new(window.clone()));
+    // SAFETY: created on the pet's UI thread, released at WM_NCDESTROY.
+    unsafe {
+        if SetWindowSubclass(hwnd, Some(moved), 2, state as usize) == 0 {
+            drop(Box::from_raw(state));
+            return Err("move callback failed".into());
+        }
+    }
+    Ok(())
+}
+
+unsafe extern "system" fn moved(
+    hwnd: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    state: usize,
+) -> LRESULT {
+    let ptr = state as *mut WebviewWindow;
+    if msg == WM_NCDESTROY {
+        RemoveWindowSubclass(hwnd, Some(moved), id);
+        drop(Box::from_raw(ptr));
+    } else if msg == WM_EXITSIZEMOVE {
+        let pet = &*ptr;
+        if super::id_of(pet.label(), "pet")
+            .is_ok_and(|i| pet.state::<Host>().interaction.editing(i))
+        {
+            let _ = pet.eval("window.dispatchEvent(new CustomEvent('aqua:drop'))");
+        }
+    }
+    DefSubclassProc(hwnd, msg, w, l)
+}
+
 fn icon(hwnd: HWND) -> NOTIFYICONDATAW {
     let mut data = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
@@ -31,7 +69,7 @@ fn icon(hwnd: HWND) -> NOTIFYICONDATAW {
     for (dest, src) in data
         .szTip
         .iter_mut()
-        .zip("Aqua Avatar · 单击恢复，右键菜单".encode_utf16())
+        .zip("Aqua · 单击恢复，右键菜单".encode_utf16())
     {
         *dest = src;
     }
@@ -137,7 +175,7 @@ unsafe extern "system" fn callback(
                     (1, "恢复全部"),
                     (3, edit),
                     (4, gaze),
-                    (2, "退出 Aqua Avatar"),
+                    (2, "退出 AquaAvatar"),
                 ] {
                     let text: Vec<u16> = label.encode_utf16().chain([0]).collect();
                     AppendMenuW(menu, MF_STRING, n, text.as_ptr());

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { action, initialForm, inHost, region } from './bridge'
-import { bindCharacter } from './character'
+import { bindCharacter, characterName, performActivity } from './character'
 import { Editor } from './Editor'
 import { silhouette } from './geometry'
 import { attachControls } from './interaction'
+import type { Activity } from './petGesture'
 
 type Motion = Awaited<ReturnType<typeof bindCharacter>>
 type Commands = ReturnType<typeof attachControls> & { changeForm(): Promise<void> }
@@ -36,6 +37,7 @@ export function Pet() {
     let lastMask = ''
     let switching = false
     let movingUntil = 0
+    let activity: Activity = 'idle'
 
     function updateState() {
       if (!pet || signal.aborted) return
@@ -84,7 +86,10 @@ export function Pet() {
 
     function syncVisibility() {
       if (!pet || failed) return
-      if (visible && !document.hidden) pet.resume()
+      if (visible && !document.hidden) {
+        pet.resume()
+        performActivity(pet, activity)
+      }
       else {
         pet.setLookTarget(null)
         pet.pause()
@@ -95,6 +100,7 @@ export function Pet() {
     async function changeForm() {
       if (switching || !pet || failed) return
       switching = true
+      pet.contact('cancel')
       setChanging(true)
       maskAt = -Infinity
       try {
@@ -114,6 +120,11 @@ export function Pet() {
       },
       scale: setScale,
       form: () => void changeForm(),
+      contact(gesture, point) {
+        if (!pet || failed || switching) return
+        movingUntil = performance.now() + 900
+        pet.contact(gesture, point)
+      },
       visibility(value) {
         visible = value
         syncVisibility()
@@ -125,6 +136,12 @@ export function Pet() {
       },
     },signal)
     commands.current = {...controls,changeForm}
+    window.addEventListener('aqua:activity', e => {
+      const value = (e as CustomEvent<unknown>).detail
+      if (value !== 'idle' && value !== 'thinking') return
+      activity = value
+      if (pet?.playing && !failed) performActivity(pet, activity)
+    }, {signal})
     document.addEventListener('visibilitychange',syncVisibility,{signal})
 
     void bindCharacter(canvas,initialForm,{
@@ -148,14 +165,14 @@ export function Pet() {
     }
   }, [])
 
-  return <section ref={container} className={editing ? 'pet editing' : 'pet'} aria-label="大肥鱼">
+  return <section ref={container} className={editing ? 'pet editing' : 'pet'} aria-label={characterName}>
     {error ? <section className="problem" role="alert">
-      <strong>暂时无法显示大肥鱼</strong>
+      <strong>暂时无法显示 {characterName}</strong>
       <span>请检查本地角色图层和 WebGL 2 支持。</span>
       <button onClick={() => location.reload()}>重新加载</button>
     </section> : <>
       <canvas ref={ref} role="button" tabIndex={0} aria-keyshortcuts="Enter Space F2"
-        aria-label={editing ? '拖动大肥鱼移动位置，拖动四角缩放，按 Esc 完成' : '大肥鱼，单击聊天，右键或 F2 编辑'} />
+        aria-label={editing ? `拖动 ${characterName} 移动位置，拖动四角缩放，按 Esc 完成` : `${characterName}，按住划过头部抚摸，单击互动并聊天，右键或 F2 编辑`} />
       {editing && <Editor scale={scale} form={form} changing={changing}
         onScale={value => commands.current?.scale(value)}
         onForm={() => void commands.current?.changeForm()}

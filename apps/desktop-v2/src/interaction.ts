@@ -1,11 +1,13 @@
 import { action, inHost } from './bridge'
 import { clampScale, gesture, previewFrame, relativePoint, type Point } from './geometry'
+import { petGesture, type Contact } from './petGesture'
 
 type Controls = {
   edit(editing: boolean): void
   scale(percent: number): void
   form(): void
   look(point: Point | null): void
+  contact(gesture: Contact, point?: Point): void
   visibility(visible: boolean): void
 }
 
@@ -16,11 +18,11 @@ export function attachControls(container: HTMLElement, canvas: HTMLCanvasElement
   let pending: number | null = null
   let frame = 0
   let foot: Point | undefined
-  let drag: { id: number, x: number, y: number, origin: Point } | undefined
-  let clicked = false
+  let origin: Point | undefined
+  let held = false
   const marker = document.documentElement.dataset
   marker.editing = 'false'
-  const pointer = gesture()
+  const pointer = petGesture(gesture())
   const send = (command: Parameters<typeof action>[0], value = 0) =>
     void action(command, value).catch(console.error)
 
@@ -54,12 +56,21 @@ export function attachControls(container: HTMLElement, canvas: HTMLCanvasElement
     flushScale()
     send('edit', 0)
   }
+  function drop() {
+    if (!held) return
+    held = false
+    pointer.cancel()
+    ui.contact('drop')
+  }
+  function cancel() {
+    pointer.cancel()
+    if (held) drop()
+    else ui.contact('cancel')
+  }
   function setEditor(value: boolean) {
     editing = value
     marker.editing = String(value)
-    clicked = false
-    pointer.cancel()
-    drag = undefined
+    cancel()
     pending = null
     ui.look(null)
     ui.edit(value)
@@ -75,17 +86,19 @@ export function attachControls(container: HTMLElement, canvas: HTMLCanvasElement
   window.addEventListener('aqua:scale', e => applyScale((e as CustomEvent<number>).detail), {signal})
   window.addEventListener('aqua:visibility', e => {
     active = (e as CustomEvent<boolean>).detail
-    if (!active) ui.look(null)
+    if (!active) { cancel(); ui.look(null) }
     ui.visibility(active)
   }, {signal})
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancel() }, {signal})
   if (inHost) {
     window.addEventListener('aqua:look', e => look((e as CustomEvent<Point | null>).detail), {signal})
+    window.addEventListener('aqua:drop', drop, {signal})
   } else {
     applyScale(percent)
     window.addEventListener('pointermove', e => {
       if (e.pointerType !== 'touch') look(relativePoint(e.clientX,e.clientY,canvas.getBoundingClientRect()))
     }, {signal})
-    window.addEventListener('blur', () => look(null), {signal})
+    window.addEventListener('blur', () => { cancel(); look(null) }, {signal})
     window.addEventListener('resize', () => applyScale(percent), {signal})
     document.documentElement.addEventListener('pointerleave', () => look(null), {signal})
   }
@@ -95,35 +108,45 @@ export function attachControls(container: HTMLElement, canvas: HTMLCanvasElement
     if (!editing) send('edit', 1)
   }, {signal})
   canvas.addEventListener('pointerdown', e => {
-    if (editing) e.stopImmediatePropagation()
-    if (e.button !== 0 || !e.isPrimary) return
-    clicked = false
-    pointer.begin(e.screenX, e.screenY, e.pointerId)
+    if (e.button !== 0 || !e.isPrimary || !active || document.hidden || held) return
+    pointer.begin(e, editing, canvas.getBoundingClientRect().width)
+    origin = foot
     if (e.isTrusted) canvas.setPointerCapture(e.pointerId)
-    if (editing && foot) drag = { id:e.pointerId, x:e.screenX, y:e.screenY, origin:foot }
   }, {signal})
+  function interact(e: PointerEvent, kind: 'tap' | 'stroke') {
+    const p = relativePoint(e.clientX, e.clientY, canvas.getBoundingClientRect())
+    if (p && active && !document.hidden) ui.contact(kind, p)
+  }
   canvas.addEventListener('pointermove', e => {
-    if (!(e.buttons & 1)) return
-    const started = pointer.move(e.screenX,e.screenY,e.pointerId)
-    if (!editing) return
-    if (inHost && started) {
-      if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId)
-      send('drag')
-    } else if (drag && drag.id === e.pointerId) {
-      preview(percent, {x:drag.origin.x + e.screenX - drag.x, y:drag.origin.y + e.screenY - drag.y})
+    if (!e.isPrimary || !(e.buttons & 1)) return
+    const move = pointer.move(e)
+    if (!move) return
+    if (move.action === 'stroke') return interact(e, 'stroke')
+    if (move.action === 'hold') {
+      held = true
+      ui.contact('hold', move.delta)
+      if (inHost) {
+        // WebView2 loses capture when the native move loop takes over.
+        // Its completion is signalled by aqua:drop, not the IPC promise.
+        if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId)
+        void action('drag').catch(error => { drop(); console.error(error) })
+      }
+    }
+    if (!inHost && origin) {
+      preview(percent, {x:origin.x + move.delta.x, y:origin.y + move.delta.y})
     }
   }, {signal})
   canvas.addEventListener('pointerup', e => {
-    if (editing) e.stopImmediatePropagation()
     if (!e.isPrimary || e.button !== 0) return
-    drag = undefined
-    clicked = pointer.finish(e.pointerId) && !editing
+    const result = pointer.finish(e)
+    if (result === 'drop') drop()
+    else if (result === 'tap') interact(e, 'tap')
   }, {signal})
-  canvas.addEventListener('pointercancel', () => {
-    drag = undefined
-    clicked = false
-    pointer.cancel()
-  }, {signal})
+  const interrupted = (e: PointerEvent) => {
+    if (pointer.matches(e) && !(inHost && held)) cancel()
+  }
+  canvas.addEventListener('pointercancel', interrupted, {signal})
+  canvas.addEventListener('lostpointercapture', interrupted, {signal})
 
   window.addEventListener('keydown', e => {
     if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
@@ -143,9 +166,10 @@ export function attachControls(container: HTMLElement, canvas: HTMLCanvasElement
   signal.addEventListener('abort',() => cancelAnimationFrame(frame),{once:true})
   return {
     scale:queueScale, finish:leave,
-    touched() {
-      if (clicked && !editing && !signal.aborted) send('bubble')
-      clicked = false
+    touched(hit: {type:string, gesture:Contact}) {
+      if (editing || !active || document.hidden || signal.aborted) return
+      marker.interaction = hit.type
+      if (hit.gesture === 'tap') send('bubble')
     },
   }
 }

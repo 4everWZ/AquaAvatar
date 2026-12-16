@@ -147,7 +147,7 @@ fn create(app: &AppHandle, id: usize, bubble: bool) -> Result<WebviewWindow> {
     let verification = app.state::<Host>().verify;
     let url = WebviewUrl::App(format!("index.html?{query}").into());
     let mut builder = WebviewWindowBuilder::new(app, &label, url)
-        .title(format!("Aqua Avatar · {id}"))
+        .title(format!("Aqua · {id}"))
         .inner_size(w, h)
         .visible(false)
         .focused(false)
@@ -184,6 +184,7 @@ fn create(app: &AppHandle, id: usize, bubble: bool) -> Result<WebviewWindow> {
         layout(&window, &owner, BUBBLE, None)?;
     } else {
         layout(&window, &window, BASE, Some(id))?;
+        tray::watch_move(&window)?;
     }
     Ok(window)
 }

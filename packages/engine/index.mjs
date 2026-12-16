@@ -194,7 +194,7 @@ export async function mountAvatar(canvas, options = {}) {
   function poseAt(time) {
     const thinking = activity === 'thinking';
     const listening = activity === 'listening';
-    const touchAge = touch ? time - touch.at : -1;
+    const touchAge = touch && !touch.gesture ? time - touch.at : -1;
     const pet = touch?.type === 'pet' ? smoothstep(0, 0.13, touchAge) * (1 - smoothstep(0.20, 0.56, touchAge)) : 0;
     const surprise = touch?.type === 'poke' ? smoothstep(0, 0.08, touchAge) * (1 - smoothstep(0.18, 0.4, touchAge)) : 0;
     const look = aim.pose(time, thinking);
@@ -232,15 +232,35 @@ export async function mountAvatar(canvas, options = {}) {
     const [width, height] = outputSize();
     if (dt > 0) track(dt, width, height);
     const frame = frameContext(dt);
+    const hit = pendingHit;
+    if (hit?.gesture) {
+      const fit = letterbox(scene.rig.bounds, width, height);
+      frame.contact = {
+        x: (hit.x * width - fit.x) / fit.scale,
+        y: (hit.y * height - fit.y) / fit.scale,
+      };
+    }
     renderer.begin(scene.rig.bounds, width, height);
     scene.session.render(frame, renderer);
     if (onFrame) {
       onFrame({ time: elapsed, dt, renderMs: window.performance.now() - start, width, height, form: scene.form });
     }
-    if (pendingHit) {
-      const { x, y, point } = pendingHit;
+    if (hit && pendingHit === hit) {
+      const { x, y, point, gesture } = pendingHit;
       pendingHit = null;
-      if (renderer.hasInk(x, y)) react(point.y < 0.42 ? 'pet' : 'poke', point);
+      if (!renderer.hasInk(x, y)) return;
+      if (!gesture) {
+        react(point.y < 0.42 ? 'pet' : 'poke', point);
+        return;
+      }
+      // Query the current deformed rig only on confirmed ink. The host
+      // recognizes the gesture, the rig owns its touchable regions.
+      const { x: px, y: py, type = 'poke' } = frame.contact;
+      if (gesture === 'stroke' && type !== 'pet') return;
+      const continuing = gesture === 'stroke' && touch?.gesture === gesture && elapsed - touch.last < 0.3;
+      touch = { type, gesture, side: frame.contact.side, x: clamp(px / scene.rig.width), y: clamp(py / scene.rig.height),
+        at: continuing ? touch.at : elapsed, last: elapsed };
+      onInteraction?.({ type, gesture, x: touch.x, y: touch.y });
     }
   }
 
@@ -319,6 +339,7 @@ export async function mountAvatar(canvas, options = {}) {
     const previous = scene;
     scene = next;
     pendingHit = null;
+    if (touch?.gesture) touch = null;
     // Reset GPU state on every switch, even when the bound Canvas2D materials are reused.
     renderer.clearScene();
     if (reuseBoundForms && active && !lost && previous?.assets.hasOnlyCompactSources() &&
@@ -412,6 +433,28 @@ export async function mountAvatar(canvas, options = {}) {
     return true;
   }
 
+  // Optional host-owned recognition. Legacy canvas listeners and react()
+  // retain their original hit test, callback shape and impulse profiles.
+  function contact(gesture, point) {
+    if (disposed || !scene) return;
+    if (gesture === 'cancel') {
+      pendingHit = null;
+      if (touch?.gesture) touch = null;
+      return;
+    }
+    if (!active || lost) return;
+    if (gesture === 'hold') {
+      pendingHit = null;
+      touch = { gesture, type: gesture, at: elapsed, direction: Math.sign(point?.x ?? 0) };
+    } else if (gesture === 'drop' && touch?.gesture === 'hold') {
+      touch.released = elapsed;
+      touch.gesture = 'drop';
+    } else if ((gesture === 'stroke' || gesture === 'tap') &&
+        Number.isFinite(point?.x) && Number.isFinite(point?.y)) {
+      pendingHit = { x: point.x, y: point.y, gesture };
+    }
+  }
+
   function onPointerDown(event) {
     if (event.isPrimary !== false && event.button === 0) down = [event.clientX, event.clientY, event.pointerId];
   }
@@ -485,7 +528,7 @@ export async function mountAvatar(canvas, options = {}) {
   }
   if (autoplay) resume();
   return {
-    setForm, setPose, setActivity, setLookTarget, react, pause, resume, seek, dispose,
+    setForm, setPose, setActivity, setLookTarget, react, contact, pause, resume, seek, dispose,
     health: () => scene?.session.health() ?? [],
     get form() { return scene?.form; },
     get time() { return elapsed; },

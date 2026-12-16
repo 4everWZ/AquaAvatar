@@ -1,6 +1,42 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { corners, gesture, handleScale, previewFrame, relativePoint, silhouette } from '../src/geometry.ts'
+import { petGesture } from '../src/petGesture.ts'
+
+const sample = (x, ms, id = 1) => ({ screenX: x, screenY: 140, timeStamp: ms, pointerId: id })
+
+test('regular gestures separate taps, a sustained stroke and a cancelled press', () => {
+  const input = petGesture(gesture())
+  input.begin(sample(50,0), false, 320)
+  assert.equal(input.move(sample(54,20)), undefined)
+  assert.equal(input.finish(sample(52,40)), 'tap')
+  assert.equal(input.finish(sample(52,41)), undefined)
+  input.begin(sample(50,0), false, 320)
+  assert.equal(input.move(sample(78,30,2)), undefined)
+  assert.equal(input.move(sample(62,40)), undefined)
+  assert.equal(input.move(sample(78,60)).action, 'stroke')
+  assert.equal(input.move(sample(52,90)), undefined)
+  assert.equal(input.move(sample(71,150)).action, 'stroke')
+  assert.equal(input.finish(sample(50,180)), undefined)
+  input.begin(sample(50,0), false, 320)
+  assert.equal(input.finish(sample(100,2)), undefined)
+  input.begin(sample(50,0), false, 320)
+  input.cancel()
+  assert.equal(input.finish(sample(50,2)), undefined)
+})
+
+test('editing has one pickup, a series of absolute offsets and one drop, never chat', () => {
+  const input = petGesture(gesture())
+  input.begin(sample(-40,0), true, 320)
+  assert.equal(input.move(sample(-44,10)), undefined)
+  assert.deepEqual(input.move(sample(-60,20)), { action: 'hold', delta: {x:-20, y:0} })
+  assert.deepEqual(input.move(sample(-32,40)), { action: 'move', delta: {x:8, y:0} })
+  assert.equal(input.finish(sample(-40,50,2)), undefined)
+  assert.equal(input.finish(sample(-40,60)), 'drop')
+  assert.equal(input.finish(sample(-40,80)), undefined)
+  input.begin(sample(5,0), true, 320)
+  assert.equal(input.finish(sample(5,50)), undefined)
+})
 
 test('an outside point keeps its direction, including after a move or resize', () => {
   const bounds = { left: 80, top: 50, width: 320, height: 420 }
