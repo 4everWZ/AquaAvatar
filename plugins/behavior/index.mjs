@@ -195,7 +195,11 @@ export const behaviorPlugin = {
         if (trigger && trigger.seq !== lastTriggerSeq) {
           lastTriggerSeq = trigger.seq;
           const mapped = TRIGGER_ALIASES[trigger.name] ?? trigger.name;
-          if (hasClip(mapped)) {
+          if (trigger.opts?.managed) {
+            // The host owns the timeline. Keep this trigger across touches and form changes.
+            clearTransitions(true, time);
+            oneShot = null;
+          } else if (hasClip(mapped)) {
             const isPosture = mapped === defaultClip || SUSTAINED_POSTURES.has(mapped);
             if (isPosture && !trigger.opts?.immediate) {
               oneShot = null;
@@ -224,6 +228,8 @@ export const behaviorPlugin = {
         const holding = touch?.gesture === 'hold' && time >= touch.at;
         const stroking = touch?.gesture === 'stroke' && touch.type === 'pet' && time >= touch.at && (time - (touch.last ?? touch.at)) < STROKE_TIMEOUT;
         const activity = pose.activity ?? 'idle';
+        const managed = trigger?.opts?.managed === true;
+        const requested = managed && (hasClip(trigger.name) ? trigger.name : trigger.opts.fallback);
 
         if (holding) {
           clearTransitions(true, time);
@@ -243,7 +249,11 @@ export const behaviorPlugin = {
           clipStart = strokeStartedAt;
         } else {
           strokeStartedAt = null;
-          if (activity !== 'idle') {
+          if (managed && (requested !== defaultClip || activity === 'idle')) {
+            nextClip = pickClip(requested);
+            clipStart = Math.min(trigger.at ?? time, time);
+            isStatic = nextClip === defaultClip;
+          } else if (activity !== 'idle') {
             clearTransitions(true, time);
             nextClip = pickClip(activity);
             clipStart = activeClip === nextClip ? activeClipStart : time;
@@ -264,7 +274,8 @@ export const behaviorPlugin = {
           activeClipStart = clipStart;
         }
 
-        const [squashX, squashY] = computeSquash(time, touch);
+        const painted = spriteManifest.form === 'mature';
+        const [squashX, squashY] = painted ? [1, 1] : computeSquash(time, touch);
         const dropActive = squashX !== 1 || squashY !== 1;
         const clipSpec = clips[nextClip];
         return {
@@ -272,11 +283,12 @@ export const behaviorPlugin = {
             clip: nextClip,
             clipTime: Math.max(0, time - activeClipStart),
             facing,
-            mirror: facing === -1 && Boolean(clipSpec?.mirrorable),
+            mirror: !painted && facing === -1 && Boolean(clipSpec?.mirrorable),
             squashX,
             squashY,
             emotion: frame?.expression?.emotion ?? shotEmotion ?? defaultEmotion(nextClip),
-            viseme: frame?.expression?.viseme ?? shotViseme ?? defaultViseme(nextClip, pose.speech, time),
+            viseme: frame?.expression?.viseme ?? shotViseme ?? defaultViseme(
+              managed && activity === 'speaking' ? activity : nextClip, pose.speech, time),
             static: isStatic && !dropActive && (pose.blink ?? 0) === 0,
           },
         };

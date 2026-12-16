@@ -2,8 +2,45 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { speechToViseme } from '../../packages/engine/sprite-manifest.mjs';
 import { behaviorPlugin } from './index.mjs';
+import bedtime from '../../packages/contracts/bedtime.json' with { type: 'json' };
 
 const TRANSITION_CLIPS = ['sit_in', 'sit_out', 'nap_in', 'nap_out', 'read_in', 'read_out', 'eat_in', 'eat_out'];
+
+test('host timeline survives conversation, long holds, touches and re-binding either form', () => {
+  const trigger = { seq: 1, at: 2, name: 'read', opts: { managed: true } };
+  for (const form of ['q', 'mature']) {
+    const plugin = behaviorPlugin.create({ spriteManifest: { ...makeManifest(), form }, behaviorMode: 'quiet' });
+    const frame = (time, activity, touch) => plugin.contributeFrame({
+      time, behaviorTrigger: trigger, pose: { activity, yaw: -1 }, touch,
+    }).behavior;
+    assert.equal(frame(2, 'idle').clip, 'read');
+    assert.equal(frame(3, 'thinking').clip, 'read');
+    const speech = frame(4, 'speaking');
+    assert.equal(speech.clip, 'read');
+    assert.equal(speech.clipTime, 2);
+    assert.notEqual(speech.viseme, 'closed');
+    assert.equal(frame(5, 'idle', { gesture: 'tap', at: 5, type: 'pet' }).clip, 'pet_head');
+    const after = frame(600, 'idle', { gesture: 'drop', released: 599.94 });
+    assert.equal(after.clip, 'read');
+    assert.equal(after.clipTime, 598);
+    assert.equal(after.mirror, form === 'q');
+    assert.equal(after.squashY === 1, form === 'mature');
+  }
+});
+
+test('bedtime clips follow acknowledged steps with posture fallback on partial packs', () => {
+  for (const partial of [false, true]) {
+    const manifest = partial ? makeManifest(['idle', 'read', 'nap', 'sit', 'walk']) : makeManifest();
+    const plugin = behaviorPlugin.create({ spriteManifest: manifest });
+    let time = 0, seq = 0;
+    for (const step of bedtime.steps) {
+      const behaviorTrigger = { seq: ++seq, at: time, name: step.clip, opts: { managed: true, fallback: step.posture } };
+      const { behavior } = plugin.contributeFrame({ time, behaviorTrigger, pose: { activity: 'idle' } });
+      assert.equal(behavior.clip, partial ? step.posture : step.clip);
+      time += step.durationMs / 1000;
+    }
+  }
+});
 
 function makeManifest(clipIds = [
   'idle', 'thinking', 'listening', 'speaking', 'working', 'success',

@@ -305,7 +305,7 @@ export const spritePetPlugin = {
 
         const clip = manifest.clips[drawClipId];
         const frameSpec = clip.frames[drawIndex] ?? clip.frames[0];
-        const facing = behavior.facing ?? 1;
+        const facing = manifest.form === 'mature' ? 1 : (behavior.facing ?? 1);
         const squashX = behavior.squashX ?? 1;
         const squashY = behavior.squashY ?? 1;
         const emotion = behavior.emotion ?? frame.expression?.emotion ?? 'neutral';
@@ -335,6 +335,7 @@ export const spritePetPlugin = {
 
         const drawKey = `${drawClipId}:${drawIndex}:${facing}:${emotion}:${viseme}:${Math.round((pose.blink ?? 0) * 20)}:${Math.round((pose.gazeX ?? 0) * 50)}:${Math.round((pose.gazeY ?? 0) * 50)}:${squashX.toFixed(3)}:${squashY.toFixed(3)}`;
         frame.spriteStatic = Boolean(behavior.static) && drawKey === prevDrawKey && readyTarget;
+        frame.sprite = { clip: drawClipId, index: drawIndex, ready: readyTarget };
         prevDrawKey = drawKey;
         return commands;
       },

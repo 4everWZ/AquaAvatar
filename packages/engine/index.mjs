@@ -281,7 +281,8 @@ export async function mountAvatar(canvas, options = {}) {
       idleFps: frame.behavior?.idleFps ?? null,
     };
     if (onFrame) {
-      onFrame({ time: elapsed, dt, renderMs: window.performance.now() - start, width, height, form: scene.form });
+      onFrame({ time: elapsed, dt, renderMs: window.performance.now() - start, width, height,
+        form: scene.form, sprite: frame.sprite ?? null });
     }
     if (hit && pendingHit === hit) {
       const { x, y, point, gesture } = pendingHit;
@@ -521,6 +522,7 @@ export async function mountAvatar(canvas, options = {}) {
       if (disposed || request.signal.aborted) return { status: 'aborted' };
       if (raw == null) return { status: 'missing' };
       spriteManifest = validateSpriteManifest(raw);
+      if (spriteManifest.form !== form) throw new RangeError('Sprite pack does not match the selected form.');
     } catch (error) {
       if (disposed || request.signal.aborted) return { status: 'aborted' };
       emitDegraded('sprite-pet', 'manifest', error instanceof Error ? error.message : String(error));

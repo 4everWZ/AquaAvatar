@@ -386,6 +386,7 @@ test('mountDafeiyu mounts sprite-pet on q without loading legacy 6 PNGs, uses ma
 
   // Paused: 0 frames render autonomously; seek/setPose/setActivity/setExpression render immediately
   const initialCount = frames.length;
+  assert.deepEqual(frames.at(-1).sprite, { clip: 'idle', index: 0, ready: true });
   host.tick(100);
   assert.equal(frames.length, initialCount);
 
@@ -422,7 +423,7 @@ test('mountDafeiyu mounts sprite-pet on q without loading legacy 6 PNGs, uses ma
   avatar.dispose();
 });
 
-test('mountDafeiyu falls back silently on 404 manifest, emits degraded on corrupt manifest/plugin, and skips probe on mature', async () => {
+test('mountDafeiyu falls back on absent, corrupt, failed or wrong-form sprite packs', async () => {
   // 1. 404 manifest -> silent fallback to legacy 2.5D
   const missingHost = createEngineSandbox({
     manifestResponse: { status: 404, ok: false },
@@ -487,7 +488,7 @@ test('mountDafeiyu falls back silently on 404 manifest, emits degraded on corrup
   assert.deepEqual(brokenAvatar.health(), []);
   brokenAvatar.dispose();
 
-  // 4. mature form never probes sprite/manifest.json
+  // A misplaced Chibi pack must not silently replace the Mature artwork.
   const matureHost = createEngineSandbox({
     manifestResponse: { status: 200, ok: true, text: async () => JSON.stringify(manifest) },
     legacyWidth: 1664,
@@ -499,7 +500,17 @@ test('mountDafeiyu falls back silently on 404 manifest, emits degraded on corrup
     fetch: matureHost.fetchMock,
     autoplay: false,
   });
-  assert.equal(matureHost.loadedUrls.some((u) => u.includes('manifest.json')), false);
+  assert.ok(matureHost.loadedUrls.some((u) => u.endsWith('/mature/sprite/manifest.json')));
   assert.deepEqual(matureAvatar.health().map((h) => h.id), ['articulated-body', 'layered-head']);
   matureAvatar.dispose();
+
+  manifest.form = 'mature';
+  const painted = await mountDafeiyu(matureHost.canvas, {
+    form: 'mature',
+    assetBase: '/rig-assets/',
+    fetch: matureHost.fetchMock,
+    autoplay: false,
+  });
+  assert.deepEqual(painted.health().map((h) => h.id), ['behavior', 'sprite-pet']);
+  painted.dispose();
 });
