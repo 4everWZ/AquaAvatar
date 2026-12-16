@@ -189,12 +189,15 @@ function validateClips(clips, defaultClip, profile, atlases, face) {
   }
 }
 
-export function validateSpriteManifest(data) {
+export function validateSpriteManifest(data, expectedForm = undefined) {
   assertObject(data, 'manifest');
   assertIntRange(data.apiVersion, 1, 1, 'apiVersion');
   if (typeof data.format !== 'string') throw new TypeError('format must be a string.');
   if (data.format !== 'aqua-sprite-pack') throw new RangeError(`Unsupported manifest format: ${data.format}`);
   assertEnum(data.form, FORMS, 'form');
+  if (expectedForm !== undefined && data.form !== expectedForm) {
+    throw new RangeError(`Sprite form mismatch: expected ${expectedForm}, got ${data.form}.`);
+  }
   assertEnum(data.profile, PROFILES, 'profile');
   assertIntRange(data.designWidth, 1, Number.MAX_SAFE_INTEGER, 'designWidth');
   assertIntRange(data.designHeight, 1, Number.MAX_SAFE_INTEGER, 'designHeight');

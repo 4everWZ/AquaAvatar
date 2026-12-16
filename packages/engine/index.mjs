@@ -521,8 +521,7 @@ export async function mountAvatar(canvas, options = {}) {
       const raw = await fetchJsonOptional(manifestSource, fetchImpl, request.signal);
       if (disposed || request.signal.aborted) return { status: 'aborted' };
       if (raw == null) return { status: 'missing' };
-      spriteManifest = validateSpriteManifest(raw);
-      if (spriteManifest.form !== form) throw new RangeError('Sprite pack does not match the selected form.');
+      spriteManifest = validateSpriteManifest(raw, form);
     } catch (error) {
       if (disposed || request.signal.aborted) return { status: 'aborted' };
       emitDegraded('sprite-pet', 'manifest', error instanceof Error ? error.message : String(error));

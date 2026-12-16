@@ -24,7 +24,12 @@ DESKTOP_CLIPS = (
     "nap", "walk", "sit", "eat", "read", "sulk",
     "sit_in", "sit_out", "nap_in", "nap_out", "read_in", "read_out", "eat_in", "eat_out",
 )
-VALID_FORMS = ("q", "mature")
+PROFILE_MAX_HEIGHT = {
+    "q": {"full": 512, "lite": 256},
+    "mature": {"full": 1152, "lite": 768},
+}
+MATURE_FULL_HEIGHTS = (PROFILE_MAX_HEIGHT["mature"]["full"], 1536)
+VALID_FORMS = tuple(PROFILE_MAX_HEIGHT)
 VALID_PROFILES = ("full", "lite")
 VALID_FACINGS = ("front", "three_quarter", "side", "back")
 VALID_FACE_OVERLAYS = ("full", "mouth-only", "none")
@@ -35,7 +40,6 @@ ATLAS_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 ALPHA_THRESHOLD = 4
 DEFAULT_MAX_ATLAS = 2048
 DEFAULT_PADDING = 4
-PROFILE_MAX_HEIGHT = {"full": 512, "lite": 256}
 
 
 def _is_int(v: Any) -> bool:
@@ -336,12 +340,24 @@ def _pack_face_views(
 def pack_profile(
     raw_dir: Path, out_dir: Path, profile: str,
     max_atlas_size: int = DEFAULT_MAX_ATLAS, padding: int = DEFAULT_PADDING,
-    fmt: str = "webp", lossless: bool = False,
+    fmt: str = "webp", lossless: bool = False, *, mature_full_height: int | None = None,
 ) -> dict[str, Any]:
     """Pack raw frames & face patches for a given profile ('full' or 'lite')."""
     if profile not in VALID_PROFILES or fmt not in VALID_FORMATS or not (1 <= max_atlas_size <= DEFAULT_MAX_ATLAS) or padding < 0:
         raise ValueError("invalid profile, format, max-atlas-size, or padding")
     raw_manifest = json.loads((raw_dir / "raw_manifest.json").read_text(encoding="utf-8"))
+    if not isinstance(raw_manifest, dict):
+        raise ValueError("raw_manifest.json must be a JSON object")
+    form = raw_manifest.get("form", "q")
+    if form not in VALID_FORMS:
+        raise ValueError(f"invalid form {form!r}")
+    max_height = PROFILE_MAX_HEIGHT[form][profile]
+    if mature_full_height is not None:
+        if form != "mature" or profile != "full":
+            raise ValueError("--mature-full-height requires the mature form and full profile")
+        if not _is_int(mature_full_height) or mature_full_height not in MATURE_FULL_HEIGHTS:
+            raise ValueError(f"--mature-full-height must be one of {MATURE_FULL_HEIGHTS}")
+        max_height = mature_full_height
     _validate_hit_zones(raw_manifest.get("hitZones"))
     raw_clips = raw_manifest.get("clips") or {}
     if not isinstance(raw_clips, dict) or "idle" not in raw_clips:
@@ -366,7 +382,7 @@ def pack_profile(
             entries.append((path, head))
         resolved_clips[cid] = entries
 
-    scale = min(1.0, PROFILE_MAX_HEIGHT[profile] / max_raw_h)
+    scale = min(1.0, max_height / max_raw_h)
     design_w, design_h = max(1, round(max_raw_w * scale)), max(1, round(max_raw_h * scale))
     out_dir.mkdir(parents=True, exist_ok=True)
     mime = "image/webp" if fmt == "webp" else "image/png"
@@ -408,7 +424,7 @@ def pack_profile(
 
     face_out = _pack_face_views(raw_dir, out_dir, raw_manifest, scale, max_atlas_size, padding, fmt, lossless, atlases)
     manifest: dict[str, Any] = {
-        "apiVersion": API_VERSION, "format": FORMAT_ID, "form": raw_manifest.get("form", "q"),
+        "apiVersion": API_VERSION, "format": FORMAT_ID, "form": form,
         "profile": profile, "designWidth": design_w, "designHeight": design_h,
         "bounds": [0, 0, design_w, design_h], "defaultClip": "idle", "padding": padding,
         "hitZones": raw_manifest["hitZones"], "atlases": atlases, "clips": clips_out,
@@ -469,6 +485,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--input", required=True, type=Path)
     p.add_argument("--output-full", type=Path)
     p.add_argument("--output-lite", type=Path)
+    p.add_argument("--mature-full-height", type=int, choices=MATURE_FULL_HEIGHTS,
+                   help=f"Height cap in pixels for mature full only (default {MATURE_FULL_HEIGHTS[0]}). Never upscales.")
     p.add_argument("--review", type=Path)
     p.add_argument("--max-atlas-size", type=int, default=DEFAULT_MAX_ATLAS)
     p.add_argument("--padding", type=int, default=DEFAULT_PADDING)
@@ -477,11 +495,16 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     if a.output_full is None and a.output_lite is None:
         p.error("at least one of --output-full or --output-lite is required")
+    if a.mature_full_height is not None and a.output_full is None:
+        p.error("--mature-full-height requires --output-full")
     profiles: dict[str, tuple[Path, dict[str, Any]]] = {}
     try:
         for prof, out in (("full", a.output_full), ("lite", a.output_lite)):
             if out is not None:
-                profiles[prof] = (out, pack_profile(a.input, out, prof, a.max_atlas_size, a.padding, a.format, a.lossless))
+                profiles[prof] = (out, pack_profile(
+                    a.input, out, prof, a.max_atlas_size, a.padding, a.format, a.lossless,
+                    mature_full_height=a.mature_full_height if prof == "full" else None,
+                ))
         if a.review is not None:
             write_review_html(a.review, profiles)
     except (ValueError, OSError, KeyError, json.JSONDecodeError) as exc:

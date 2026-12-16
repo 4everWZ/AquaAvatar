@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { mkdtemp, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { stageLocal } from '../tools/stage-local.mjs';
 
 function makePngHeader(width, height) {
@@ -30,26 +30,26 @@ async function makeRigDir(root) {
   }
 }
 
-test('stageLocal stages 12 PNGs without sprite pack and whitelists valid sprite pack files', async (t) => {
-  const work = await mkdtemp(join(tmpdir(), 'aqua-stage-'));
+async function fixture(t) {
+  const temporary = fileURLToPath(new URL('../../../tmp/', import.meta.url));
+  await mkdir(temporary, { recursive: true });
+  const workspaceTemp = await realpath(temporary);
+  const work = await mkdtemp(join(workspaceTemp, 'aqua-stage-'));
+  assert.equal(dirname(await realpath(work)), workspaceTemp);
   t.after(() => rm(work, { recursive: true, force: true }));
 
-  const rigDir = join(work, 'rig');
-  const spriteDir = join(work, 'sprite-pack');
-  const outDir = join(work, 'out');
-  await makeRigDir(rigDir);
+  const input = join(work, 'rig');
+  await makeRigDir(input);
+  return { input, spriteInput: join(work, 'sprite-pack'), output: join(work, 'out') };
+}
 
-  // Without sprite pack
-  const res1 = await stageLocal({ input: rigDir, spriteInput: spriteDir, output: outDir });
-  assert.deepEqual(res1, { layerCount: 12, spriteCount: 0 });
-
-  // With valid sprite pack + an unreferenced stray file that must NOT be copied
-  const qSprite = join(spriteDir, 'q', 'sprite');
-  await mkdir(qSprite, { recursive: true });
+async function makePack(root, form) {
+  const sprite = join(root, form, 'sprite');
+  await mkdir(sprite, { recursive: true });
   const manifest = {
     apiVersion: 1,
     format: 'aqua-sprite-pack',
-    form: 'q',
+    form,
     profile: 'lite',
     designWidth: 256,
     designHeight: 256,
@@ -65,16 +65,79 @@ test('stageLocal stages 12 PNGs without sprite pack and whitelists valid sprite 
       },
     },
   };
-  await writeFile(join(qSprite, 'manifest.json'), JSON.stringify(manifest));
-  await writeFile(join(qSprite, 'idle.webp'), makeWebpStub());
-  await writeFile(join(qSprite, 'stray.txt'), 'must-not-copy');
+  await writeFile(join(sprite, 'manifest.json'), JSON.stringify(manifest));
+  await writeFile(join(sprite, 'idle.webp'), makeWebpStub());
+  await writeFile(join(sprite, 'stray.webp'), makeWebpStub());
+  await writeFile(join(sprite, 'stray.txt'), 'must-not-copy');
+  return manifest;
+}
 
-  const res2 = await stageLocal({ input: rigDir, spriteInput: spriteDir, output: outDir });
-  assert.deepEqual(res2, { layerCount: 12, spriteCount: 2 });
-  const stagedFiles = await readdir(join(outDir, 'q', 'sprite'));
-  assert.deepEqual(stagedFiles.sort(), ['idle.webp', 'manifest.json']);
+test('forms can independently gain or lose their optional pack without mixing or leaving stale files', async (t) => {
+  const paths = await fixture(t);
+  const { spriteInput, output } = paths;
+  const check = async (forms) => {
+    assert.deepEqual(await stageLocal(paths), { layerCount: 12, spriteCount: 2 * forms.length });
+    for (const form of ['q', 'mature']) {
+      assert.equal((await readdir(join(output, form, 'png'))).length, 6);
+      const sprite = join(output, form, 'sprite');
+      if (!forms.includes(form)) {
+        await assert.rejects(readdir(sprite), { code: 'ENOENT' });
+        continue;
+      }
+      assert.deepEqual((await readdir(sprite)).sort(), ['idle.webp', 'manifest.json']);
+      assert.equal(JSON.parse(await readFile(join(sprite, 'manifest.json'), 'utf8')).form, form);
+    }
+  };
+  await check([]);
+  await makePack(spriteInput, 'q');
+  await check(['q']);
+  await makePack(spriteInput, 'mature');
+  await check(['q', 'mature']);
+  await rm(join(spriteInput, 'q', 'sprite', 'manifest.json'));
+  await check(['mature']);
+  await rm(join(spriteInput, 'mature', 'sprite', 'manifest.json'));
+  await check([]);
+});
 
-  // Bad magic header fails loudly
-  await writeFile(join(qSprite, 'idle.webp'), Buffer.from('NOTWEBPHEADER'));
-  await assert.rejects(stageLocal({ input: rigDir, spriteInput: spriteDir, output: outDir }), /magic header/);
+test('invalid or cross-form packs are rejected before either previous pack is changed', async (t) => {
+  const paths = await fixture(t);
+  const { spriteInput, output } = paths;
+  await makePack(spriteInput, 'q');
+  await makePack(spriteInput, 'mature');
+  await stageLocal(paths);
+  await rm(join(spriteInput, 'q', 'sprite', 'manifest.json'));
+  const sprite = join(spriteInput, 'mature', 'sprite');
+  const manifest = await makePack(spriteInput, 'mature');
+  const save = () => writeFile(join(sprite, 'manifest.json'), JSON.stringify(manifest));
+  manifest.form = 'q';
+  await save();
+  await assert.rejects(stageLocal(paths), /form mismatch: expected mature, got q/);
+  manifest.form = 'mature';
+  manifest.atlases.idle.file = '../escape.webp';
+  await save();
+  await assert.rejects(stageLocal(paths), /invalid filename/);
+  manifest.atlases.idle.file = 'idle.webp';
+  await save();
+  await writeFile(join(sprite, 'idle.webp'), Buffer.from('NOTWEBPHEADER'));
+  await assert.rejects(stageLocal(paths), /magic header/);
+  await rm(join(sprite, 'idle.webp'));
+  await assert.rejects(stageLocal(paths), /Missing or unsafe sprite atlas/);
+  for (const form of ['q', 'mature']) {
+    assert.deepEqual(await readFile(join(output, form, 'sprite', 'idle.webp')), makeWebpStub());
+  }
+});
+
+test('staging rejects aliased inputs and does not follow a linked sprite directory', async (t) => {
+  const paths = await fixture(t);
+  const { spriteInput, output } = paths;
+  await makePack(spriteInput, 'mature');
+  await assert.rejects(stageLocal({ ...paths, output: spriteInput }), /separate directories/);
+  await assert.rejects(stageLocal({
+    ...paths, output: spriteInput, spriteInput: join(spriteInput, 'mature', 'sprite'),
+  }), /separate directories/);
+  await mkdir(join(output, 'mature'), { recursive: true });
+  await symlink(join(spriteInput, 'mature', 'sprite'), join(output, 'mature', 'sprite'), 'junction');
+  await assert.rejects(stageLocal(paths), /Unsafe staging directory/);
+  await assert.rejects(stageLocal({ ...paths, output: spriteInput, spriteInput: output }), /Unsafe staging directory/);
+  assert.deepEqual(await readFile(join(spriteInput, 'mature', 'sprite', 'idle.webp')), makeWebpStub());
 });

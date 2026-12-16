@@ -1,6 +1,7 @@
 import copy
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -54,6 +55,90 @@ class PackAtlasTest(unittest.TestCase):
             "hitZones": copy.deepcopy(HIT_ZONES),
             "clips": {},
         }
+
+    def test_mature_resolutions_and_face_alignment_through_desktop_staging(self):
+        raw = self.cwd / "raw"
+        manifest = self._base_raw(raw)
+        manifest.update(form="mature", pivot=[0.5, 1], face={"front": _make_face_dir(raw)})
+        head = {"x": 0.5, "y": 0.25, "scale": 1.0, "rot": 0.0}
+        manifest["clips"] = {
+            "idle": {"frames": ["frames/body.png"]},
+            "read": {"faceOverlay": "full", "faceView": "front", "frames": [{"file": "frames/body.png", "head": head}]},
+        }
+        Image.new("RGBA", (1024, 1536), (40, 160, 240, 255)).save(raw / "frames/body.png")
+        (raw / "raw_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        full, lite, detail = (self.cwd / name for name in ("full", "lite", "detail"))
+        self.assertEqual(main([
+            "--input", str(raw), "--output-full", str(full / "mature/sprite"), "--format", "png",
+        ]), 0)
+        self.assertEqual(main([
+            "--input", str(raw), "--output-full", str(detail / "mature/sprite"), "--mature-full-height", "1536",
+            "--output-lite", str(lite / "mature/sprite"), "--lossless",
+        ]), 0)
+
+        # Exercise the same optional-pack discovery and JS validation as a desktop build.
+        rig = self.cwd / "rig"
+        for form, size in (("q", (1752, 2336)), ("mature", (1664, 2496))):
+            layers = rig / form / "png"
+            layers.mkdir(parents=True)
+            Image.new("L", size).save(layers / "01.png")
+            layer = (layers / "01.png").read_bytes()
+            for index in range(2, 7):
+                (layers / f"0{index}.png").write_bytes(layer)
+        output = self.cwd / "staged"
+        stage = """
+            import {stageLocal} from './apps/desktop-v2/tools/stage-local.mjs';
+            const [input, spriteInput, output] = process.argv.slice(1);
+            await stageLocal({input, spriteInput, output});
+        """
+        for source, width, height in ((full, 768, 1152), (lite, 512, 768), (detail, 1024, 1536)):
+            with self.subTest(height=height):
+                result = subprocess.run(
+                    ["node", "--input-type=module", "-e", stage, str(rig), str(source), str(output)],
+                    cwd=REPO, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                sprite = output / "mature/sprite"
+                packed = validate_manifest(json.loads((sprite / "manifest.json").read_text(encoding="utf-8")), sprite)
+                self.assertEqual((packed["designWidth"], packed["designHeight"]), (width, height))
+                self.assertEqual(packed["face"]["front"]["baseSize"], [height // 12] * 2)
+                frame = packed["clips"]["idle"]["frames"][0]
+                self.assertEqual(frame["rect"], [4, 4, width, height])
+                self.assertEqual(frame["offset"], [-width // 2, -height])
+                if source == lite:
+                    self.assertNotIn("read", packed["clips"])
+                else:
+                    self.assertEqual(packed["clips"]["read"]["frames"][0]["head"], head)
+                for atlas in packed["atlases"].values():
+                    with Image.open(sprite / atlas["file"]) as image:
+                        image.load()
+                        self.assertEqual(image.size, (atlas["width"], atlas["height"]))
+
+    def test_mature_detail_requires_valid_form_profile_and_height_and_never_upscales(self):
+        raw = self.cwd / "raw"
+        manifest = self._base_raw(raw)
+        manifest["clips"]["idle"] = {"frames": ["frames/body.png"]}
+        Image.new("RGBA", (96, 512), (40, 160, 240, 255)).save(raw / "frames/body.png")
+        source = raw / "raw_manifest.json"
+        output = self.cwd / "output"
+        for form, profile, height in (
+            ("mature", "full", 2048), ("mature", "full", 1152.0), ("mature", "lite", 1536),
+            ("q", "full", 1536), ("unknown", "full", None),
+        ):
+            with self.subTest(form=form, profile=profile, height=height):
+                manifest["form"] = form
+                source.write_text(json.dumps(manifest), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    pack_profile(raw, output, profile, mature_full_height=height)
+                self.assertFalse(output.exists())
+        manifest["form"] = "mature"
+        source.write_text(json.dumps(manifest), encoding="utf-8")
+        packed = pack_profile(raw, output, "full", mature_full_height=1536)
+        self.assertEqual((packed["designWidth"], packed["designHeight"]), (96, 512))
+        del manifest["form"]
+        source.write_text(json.dumps(manifest), encoding="utf-8")
+        packed = pack_profile(raw, output, "lite")
+        self.assertEqual((packed["form"], packed["designHeight"]), ("q", 256))
 
     def test_tight_crop_ignores_low_alpha_and_preserves_foot_pivot_and_jump_lift(self):
         raw = self.cwd / "raw_pivot"

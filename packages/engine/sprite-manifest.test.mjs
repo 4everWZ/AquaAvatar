@@ -104,6 +104,14 @@ test('validateSpriteManifest accepts valid full and minimal manifests', () => {
   assert.equal(validateSpriteManifest(minimal), minimal);
 });
 
+test('sprite packs must match the requested form at staging and mount time', () => {
+  for (const [form, other] of [['q', 'mature'], ['mature', 'q']]) {
+    const manifest = makeValidManifest({ form });
+    assert.equal(validateSpriteManifest(manifest, form), manifest);
+    assert.throws(() => validateSpriteManifest(manifest, other), /form mismatch/);
+  }
+});
+
 test('validateSpriteManifest rejects invalid fields with TypeError or RangeError', () => {
   assert.throws(() => validateSpriteManifest(null), TypeError);
   assert.throws(() => validateSpriteManifest([]), TypeError);
