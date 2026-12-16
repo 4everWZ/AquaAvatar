@@ -1,22 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { speechToViseme } from '../../packages/engine/sprite-manifest.mjs';
 import { behaviorPlugin } from './index.mjs';
+
+const TRANSITION_CLIPS = ['sit_in', 'sit_out', 'nap_in', 'nap_out', 'read_in', 'read_out', 'eat_in', 'eat_out'];
 
 function makeManifest(clipIds = [
   'idle', 'thinking', 'listening', 'speaking', 'working', 'success',
   'pet_head', 'poke_body', 'tap_tail', 'drag_dangle',
   'nap', 'walk', 'sit', 'eat', 'read', 'sulk',
+  ...TRANSITION_CLIPS,
 ]) {
   const clips = {};
   for (const id of clipIds) {
+    const isOnce = ['pet_head', 'poke_body', 'tap_tail', 'success', ...TRANSITION_CLIPS].includes(id);
     clips[id] = {
-      fps: 12,
-      loop: !['pet_head', 'poke_body', 'tap_tail', 'success'].includes(id),
+      fps: 10,
+      loop: !isOnce,
       facing: 'front',
       mirrorable: true,
       faceOverlay: 'none',
       pivot: [0.5, 0.9],
-      frames: [{ atlas: 'a0', rect: [0, 0, 128, 128], offset: [0, 0] }],
+      frames: id.endsWith('_in') || id.endsWith('_out')
+        ? Array.from({ length: 4 }, () => ({ atlas: 'a0', rect: [0, 0, 128, 128], offset: [0, 0] }))
+        : [{ atlas: 'a0', rect: [0, 0, 128, 128], offset: [0, 0] }],
     };
   }
   return {
@@ -38,17 +45,14 @@ function makeManifest(clipIds = [
 test('priority cascade: hold > one-shot > stroke > activity > idle', () => {
   const plugin = behaviorPlugin.create({ spriteManifest: makeManifest(), behaviorMode: 'reactive' });
 
-  // Idle baseline
   let out = plugin.contributeFrame({ time: 0, pose: { activity: 'idle', yaw: 0, speech: 0 } });
   assert.equal(out.behavior.clip, 'idle');
   assert.deepEqual(plugin.buildFrame(out), []);
 
-  // Activity speaking
   out = plugin.contributeFrame({ time: 1, pose: { activity: 'speaking', yaw: 0, speech: 0.5 } });
   assert.equal(out.behavior.clip, 'speaking');
   assert.ok(['I', 'E', 'O', 'A'].includes(out.behavior.viseme));
 
-  // Stroke beats activity
   out = plugin.contributeFrame({
     time: 1.1,
     pose: { activity: 'speaking', yaw: 0, speech: 0.5 },
@@ -56,7 +60,6 @@ test('priority cascade: hold > one-shot > stroke > activity > idle', () => {
   });
   assert.equal(out.behavior.clip, 'pet_head');
 
-  // One-shot triggerBehavior beats stroke
   out = plugin.contributeFrame({
     time: 1.2,
     pose: { activity: 'speaking', yaw: 0, speech: 0 },
@@ -66,7 +69,6 @@ test('priority cascade: hold > one-shot > stroke > activity > idle', () => {
   assert.equal(out.behavior.clip, 'success');
   assert.equal(out.behavior.emotion, 'joy');
 
-  // Hold (drag_dangle) beats one-shot & activity
   out = plugin.contributeFrame({
     time: 1.3,
     pose: { activity: 'speaking', yaw: 0, speech: 0 },
@@ -75,7 +77,6 @@ test('priority cascade: hold > one-shot > stroke > activity > idle', () => {
   });
   assert.equal(out.behavior.clip, 'drag_dangle');
 
-  // One-shot tap on tail plays tap_tail then expires
   out = plugin.contributeFrame({
     time: 2.0,
     pose: { activity: 'idle', yaw: 0, speech: 0 },
@@ -90,37 +91,84 @@ test('priority cascade: hold > one-shot > stroke > activity > idle', () => {
   assert.equal(out.behavior.clip, 'idle');
 });
 
-test('reactive mode never enters autonomous idle cycle; autonomous mode cycles available clips', () => {
+test('reactive never cycles; quiet (and autonomous alias) + lively follow calm weighted cadence without walk', () => {
   const reactive = behaviorPlugin.create({ spriteManifest: makeManifest(), behaviorMode: 'reactive', random: () => 0.3 });
-  for (let t = 0; t <= 30; t += 1) {
-    const out = reactive.contributeFrame({ time: t, pose: { activity: 'idle', yaw: 0 } });
-    assert.equal(out.behavior.clip, 'idle');
+  for (let t = 0; t <= 120; t += 1) {
+    assert.equal(reactive.contributeFrame({ time: t, pose: { activity: 'idle', yaw: 0 } }).behavior.clip, 'idle');
   }
 
-  const manifestSubset = makeManifest(['idle', 'sit', 'nap', 'walk']);
-  const values = [0.1, 0.4, 0.8, 0.2, 0.6];
-  let idx = 0;
-  const autonomous = behaviorPlugin.create({
-    spriteManifest: manifestSubset,
+  // quiet (via 'autonomous' alias): initial hold 45..90s (random()=0 => 45s)
+  const quiet = behaviorPlugin.create({
+    spriteManifest: makeManifest(),
     behaviorMode: 'autonomous',
-    random: () => values[idx++ % values.length],
+    random: () => 0.0,
+  });
+  assert.equal(quiet.contributeFrame({ time: 44, pose: { activity: 'idle' } }).behavior.clip, 'idle');
+  assert.equal(quiet.contributeFrame({ time: 45, pose: { activity: 'idle' } }).behavior.clip, 'sit_in');
+  assert.equal(quiet.contributeFrame({ time: 45.4, pose: { activity: 'idle' } }).behavior.clip, 'sit');
+  assert.equal(quiet.contributeFrame({ time: 70.4, pose: { activity: 'idle' } }).behavior.clip, 'sit_out');
+  assert.equal(quiet.contributeFrame({ time: 70.8, pose: { activity: 'idle' } }).behavior.clip, 'idle');
+
+  // lively cycles faster (15..30s initial), allows sulk at high roll (0.98), never auto-selects walk
+  const livelyRolls = [0.2, 0.98, 0.1, 0.5, 0.2, 0.6];
+  let idx = 0;
+  const lively = behaviorPlugin.create({
+    spriteManifest: makeManifest(),
+    behaviorMode: 'lively',
+    random: () => livelyRolls[idx++ % livelyRolls.length],
   });
   const seen = new Set();
-  for (let t = 0; t <= 40; t += 0.5) {
-    const out = autonomous.contributeFrame({ time: t, pose: { activity: 'idle', yaw: 0 } });
-    assert.ok(['idle', 'sit', 'nap', 'walk'].includes(out.behavior.clip));
-    seen.add(out.behavior.clip);
+  for (let t = 0; t <= 120; t += 1) {
+    seen.add(lively.contributeFrame({ time: t, pose: { activity: 'idle' } }).behavior.clip);
   }
-  assert.ok(seen.size >= 3, `expected autonomous cycling across >=3 clips, saw ${[...seen]}`);
+  assert.ok(seen.has('sulk'), `expected lively mode to allow sulk, saw ${[...seen]}`);
+  assert.equal(seen.has('walk'), false, 'walk must not be part of default autonomous pool');
+
+  // Explicit triggerBehavior('walk') still plays walk
+  const walked = lively.contributeFrame({
+    time: 121,
+    pose: { activity: 'idle' },
+    behaviorTrigger: { name: 'walk', opts: { duration: 1 }, at: 121, seq: 1 },
+  });
+  assert.equal(walked.behavior.clip, 'walk');
+
+  // Dynamic frame.behaviorMode switching to reactive returns to idle
+  assert.equal(lively.contributeFrame({ time: 123, pose: { activity: 'idle' }, behaviorMode: 'reactive' }).behavior.clip, 'idle');
 });
 
-test('facing hysteresis applies deadband on pose.yaw', () => {
+test('transition queue plays A_out -> B_in -> B and clears on immediate interrupts', () => {
+  const plugin = behaviorPlugin.create({ spriteManifest: makeManifest(), behaviorMode: 'reactive' });
+  // Trigger sit (4-frame sit_in @ 10fps = 0.4s)
+  assert.equal(plugin.contributeFrame({
+    time: 0, pose: { activity: 'idle' },
+    behaviorTrigger: { name: 'sit', opts: { duration: 2 }, at: 0, seq: 1 },
+  }).behavior.clip, 'sit_in');
+  assert.equal(plugin.contributeFrame({ time: 0.45, pose: { activity: 'idle' } }).behavior.clip, 'sit');
+
+  // Switch sit -> nap: plays sit_out (0.4s) -> nap_in (0.4s) -> nap
+  assert.equal(plugin.contributeFrame({
+    time: 1.0, pose: { activity: 'idle' },
+    behaviorTrigger: { name: 'nap', opts: { duration: 2 }, at: 1.0, seq: 2 },
+  }).behavior.clip, 'sit_out');
+  assert.equal(plugin.contributeFrame({ time: 1.45, pose: { activity: 'idle' } }).behavior.clip, 'nap_in');
+  assert.equal(plugin.contributeFrame({ time: 1.85, pose: { activity: 'idle' } }).behavior.clip, 'nap');
+
+  // Trigger read, then interrupt during read_in with speaking -> clears transition queue
+  assert.equal(plugin.contributeFrame({
+    time: 2.0, pose: { activity: 'idle' },
+    behaviorTrigger: { name: 'read', opts: { duration: 2 }, at: 2.0, seq: 3 },
+  }).behavior.clip, 'nap_out');
+  assert.equal(plugin.contributeFrame({ time: 2.1, pose: { activity: 'speaking' } }).behavior.clip, 'speaking');
+  assert.equal(plugin.contributeFrame({ time: 2.5, pose: { activity: 'idle' } }).behavior.clip, 'idle');
+});
+
+test('facing hysteresis applies 0.34 deadband on pose.yaw', () => {
   const plugin = behaviorPlugin.create({ spriteManifest: makeManifest() });
   assert.equal(plugin.contributeFrame({ time: 0, pose: { yaw: 0 } }).behavior.facing, 1);
-  assert.equal(plugin.contributeFrame({ time: 0.1, pose: { yaw: -0.15 } }).behavior.facing, 1);
-  assert.equal(plugin.contributeFrame({ time: 0.2, pose: { yaw: -0.35 } }).behavior.facing, -1);
-  assert.equal(plugin.contributeFrame({ time: 0.3, pose: { yaw: 0.15 } }).behavior.facing, -1);
-  assert.equal(plugin.contributeFrame({ time: 0.4, pose: { yaw: 0.35 } }).behavior.facing, 1);
+  assert.equal(plugin.contributeFrame({ time: 0.1, pose: { yaw: -0.25 } }).behavior.facing, 1);
+  assert.equal(plugin.contributeFrame({ time: 0.2, pose: { yaw: -0.40 } }).behavior.facing, -1);
+  assert.equal(plugin.contributeFrame({ time: 0.3, pose: { yaw: 0.25 } }).behavior.facing, -1);
+  assert.equal(plugin.contributeFrame({ time: 0.4, pose: { yaw: 0.40 } }).behavior.facing, 1);
 });
 
 test('drop squash-and-stretch runs ~0.28s and settles back to 1,1', () => {
@@ -138,13 +186,26 @@ test('drop squash-and-stretch runs ~0.28s and settles back to 1,1', () => {
   assert.equal(settled.behavior.squashY, 1);
 });
 
-test('expression overrides take precedence over automatic clip emotion and viseme', () => {
+test('procedural mouth viseme animates during text-streaming speaking while audio speech takes priority', () => {
   const plugin = behaviorPlugin.create({ spriteManifest: makeManifest() });
-  const out = plugin.contributeFrame({
+  const seen = new Set();
+  for (let i = 0; i < 20; i += 1) {
+    const out = plugin.contributeFrame({ time: i * 0.1, pose: { activity: 'speaking', speech: 0 } });
+    seen.add(out.behavior.viseme);
+    assert.ok(['I', 'E', 'O', 'A'].includes(out.behavior.viseme));
+  }
+  assert.ok(seen.size >= 2);
+
+  // Real audio speech >= 0.08 takes priority over synthetic curve
+  const audioOut = plugin.contributeFrame({ time: 0.35, pose: { activity: 'speaking', speech: 0.92 } });
+  assert.equal(audioOut.behavior.viseme, speechToViseme(0.92, 0.35));
+
+  // Manual expression overrides take precedence over both
+  const overrideOut = plugin.contributeFrame({
     time: 0.5,
     pose: { activity: 'idle', speech: 0 },
     expression: { emotion: 'angry', viseme: 'cat' },
   });
-  assert.equal(out.behavior.emotion, 'angry');
-  assert.equal(out.behavior.viseme, 'cat');
+  assert.equal(overrideOut.behavior.emotion, 'angry');
+  assert.equal(overrideOut.behavior.viseme, 'cat');
 });

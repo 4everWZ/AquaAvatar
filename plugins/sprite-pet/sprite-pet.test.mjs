@@ -412,9 +412,12 @@ test('mountDafeiyu mounts sprite-pet on q without loading legacy 6 PNGs, uses ma
   host.tick(200);
   assert.equal(frames.length, afterPause);
 
-  // triggerBehavior works cleanly
+  // triggerBehavior and setBehaviorMode work cleanly
+  avatar.setBehaviorMode('lively');
+  avatar.setBehaviorMode('quiet');
+  avatar.setBehaviorMode('reactive');
   avatar.triggerBehavior('walk', { duration: 0.5 });
-  assert.equal(frames.length, afterPause + 1);
+  assert.equal(frames.length, afterPause + 4);
 
   avatar.dispose();
 });

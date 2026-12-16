@@ -76,6 +76,7 @@ test('manifest constants match canonical contract', () => {
     'idle', 'thinking', 'listening', 'speaking', 'working', 'success',
     'pet_head', 'poke_body', 'tap_tail', 'drag_dangle',
     'nap', 'walk', 'sit', 'eat', 'read', 'sulk',
+    'sit_in', 'sit_out', 'nap_in', 'nap_out', 'read_in', 'read_out', 'eat_in', 'eat_out',
   ]);
   assert.deepEqual(EMOTIONS, ['neutral', 'joy', 'fun', 'angry', 'sorrow', 'surprised']);
   assert.deepEqual(VISEMES, ['closed', 'A', 'I', 'U', 'E', 'O', 'smile', 'frown', 'surprised', 'cat']);
