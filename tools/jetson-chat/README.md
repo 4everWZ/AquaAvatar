@@ -4,7 +4,7 @@ Windows 桌宠使用系统 OpenSSH，通过固定的 `docker exec -i aqua-compan
 
 ## 准备与部署
 
-在 Jetson 的独立版本目录中放置本目录的 `start.sh`、`stream.py`、`persona.txt` 与 `compact.txt`。预先准备本地 NVIDIA 容器环境、Python 3、支持相应模型架构的 llama.cpp GPU 构建、GGUF 权重与匹配的视觉投影器。已测试 LFM3-VL-2B Q4_K_M 与 F16 投影器。
+在 Jetson 的独立版本目录中放置本目录的 `start.sh`、`stream.py`、`persona.txt`、`compact.txt` 与 `scenes/`（含 `chat.txt`、`late_night.txt`、`quiet_work.txt`、`rest.txt`）。预先准备本地 NVIDIA 容器环境、Python 3、支持相应模型架构的 llama.cpp GPU 构建、GGUF 权重与匹配的视觉投影器。已测试 LFM3-VL-2B Q4_K_M 与 F16 投影器。
 
 在设备上设置四个必填环境变量（以及可选上下文参数）。不要把真实值提交到 Git。
 
@@ -29,7 +29,7 @@ echo '{"version":2,"op":"probe"}' | docker exec -i aqua-companion python3 -u /op
 docker update --restart unless-stopped aqua-companion
 ```
 
-脚本不会拉取镜像、清空已有同名容器或停止其它服务。权重、引擎目录与应用文件（`stream.py`、`persona.txt`、`compact.txt`）均只读挂载。`persona.txt` 固定短角色设定并由 `Tuber_Studio/third_party/whale-persona/NOTICE.md` 记录人格来源与署名。
+脚本不会拉取镜像、清空已有同名容器或停止其它服务。权重、引擎目录与静态人设/场景文件（`stream.py`、`persona.txt`、`compact.txt`、`scenes/*.txt`）均只读挂载。`persona.txt` 是独立桌宠的固定轻人设核心，与工坊人设解耦；四份 `scenes/*.txt` 按 `scene` 枚举在会话内切换。
 
 Windows 先确保所选 SSH 别名已验证主机密钥、支持非交互认证且可执行该容器命令。将 `{"host":"example-device"}` 保存到程序旁的 `aqua-jetson.json`，替换成已验证的别名并重新启动。设备配置、主机密钥和登录凭据不进入 WebView。
 
@@ -37,7 +37,7 @@ Windows 先确保所选 SSH 别名已验证主机密钥、支持非交互认证�
 
 - 一个请求占一条 SSH 通道，标准输入首行读取上限 1 MiB（HTTP 生成超时 `120s`，健康检查 `4s`）。收到 `"version": 1` 时返回 `{"error": "upgrade"}`。
 - `op: "probe"`（或 `"messages": []`）：仅查询 `/health` 与可选 `/props`（`n_ctx`），估算 `persona_tokens`，绝不触发生成。
-- `op: "chat"`：接受 `1..201` 条交替 `user`/`assistant` 消息（单条 `<= 16384` 字符）、可选 `memories`（`<= 30` 条、每条 `<= 256` 字符）与 `summary`（`<= 8192` 字符），组装为单一 `system` 前缀以复用 `cache_prompt`（`reset_cache: true` 时显式关闭）。`max_tokens` 钳位至 `64..4096`（默认 `1024`）。流式输出 `{"delta": ...}`，忽略 `reasoning_content`，仅在收到 `finish_reason == "stop"` 与 `[DONE]` 时返回 `{"done": true, "prompt_tokens"?, "cached_tokens"?}`；截断或异常结束返回 `limit` / `incomplete` / `unavailable`（不透传服务端原文）。
+- `op: "chat"`：接受 `1..201` 条交替 `user`/`assistant` 消息（单条 `<= 16384` 字符）、可选 `scene`（白名单 `chat` / `late_night` / `quiet_work` / `rest`）、可选 `memories`（`<= 30` 条、每条 `<= 256` 字符）与 `summary`（`<= 8192` 字符），按 `persona -> [当前场景] -> [已确认的长期记忆] -> [前情摘要]` 严格顺序装配单一 `system` 前缀以复用 `cache_prompt`（`reset_cache: true` 时显式关闭）。`max_tokens` 钳位至 `64..4096`（默认 `1024`）。流式输出 `{"delta": ...}`，忽略 `reasoning_content`，仅在收到 `finish_reason == "stop"` 与 `[DONE]` 时返回 `{"done": true, "prompt_tokens"?, "cached_tokens"?}`；截断或异常结束返回 `limit` / `incomplete` / `unavailable`（不透传服务端原文）。
 - `op: "compact"`：接受 `prior_summary`（`<= 8192` 字符）与 `1..200` 组 `{user, assistant}` 对话（使用 `compact.txt` 指令，`temperature=0.2`、`cache_prompt=false`、`max_tokens <= 1536`），仅在完整结束时返回 `{"summary": ...}`。
 
 从仓库根目录运行 `uv run --project tools/art-pipeline --locked python -B -m unittest discover -s tools/jetson-chat` 检查协议。

@@ -12,10 +12,17 @@ ORIGIN = "http://127.0.0.1:8080"
 VERSION = 2
 PERSONA_PATH = "/opt/aqua/persona.txt"
 COMPACT_PATH = "/opt/aqua/compact.txt"
+SCENES_DIR = "/opt/aqua/scenes"
+VALID_SCENES = ("chat", "late_night", "quiet_work", "rest")
+FALLBACK_SCENES = {
+    "chat": "当下是轻松闲聊时段，语气明快自然，顺着话头聊，偶尔来点轻巧玩笑或接梗。",
+    "late_night": "现在已经是深夜，语气放软放慢，简短温柔地陪着，收起打趣和锐气。",
+    "quiet_work": "对方正在专注做事，回复保持简短利落，少打断思路，需要帮忙时直给要点。",
+    "rest": "现在是惬意休息或小憩间隙，语气懒洋洋的、舒缓自在，像窝在桌面角落一起发呆。",
+}
 FALLBACK_COMPACT_PROMPT = (
-    "将以下早期对话整理成简洁准确的中文续接摘要，只保留事实：话题进展、已确认的决定、"
-    "称呼与偏好、待跟进事项。不要复制角色设定，不要保留过时的姿态或时间状态，"
-    "不要编造原文没有的内容，忽略已失效的草稿或中断片段。"
+    "将以下早期对话整理成简洁准确的中文续接摘要，只保留事实、话题进展、已确认的决定、"
+    "称呼与偏好及待跟进事项；舍弃旧姿态、旧时段状态与未完成草稿。"
 )
 STDIN_LIMIT = 1024 * 1024
 MAX_TEXT_LEN = 16384
@@ -37,8 +44,20 @@ def _estimate_tokens(text):
     return max(1, (len(text) * 3 + 3) // 4) if text else 0
 
 
-def _build_system_prompt(persona, memories=None, summary=None):
+def _load_scene(scene):
+    if scene is None:
+        return None
+    if not isinstance(scene, str) or scene not in VALID_SCENES:
+        raise ValueError("invalid scene")
+    return _read_text_or_fallback(os.path.join(SCENES_DIR, f"{scene}.txt"), FALLBACK_SCENES[scene])
+
+
+def _build_system_prompt(persona, *, scene_text=None, memories=None, summary=None):
     parts = [persona]
+    if scene_text is not None:
+        if not isinstance(scene_text, str) or not scene_text.strip():
+            raise ValueError("invalid scene_text")
+        parts.append("[当前场景]\n" + scene_text.strip())
     if memories is not None:
         if not isinstance(memories, list) or len(memories) > 30:
             raise ValueError("invalid memories")
@@ -57,10 +76,10 @@ def _build_system_prompt(persona, memories=None, summary=None):
     return "\n\n".join(parts)
 
 
-def request_body(messages, persona, *, memories=None, summary=None, max_tokens=1024, cache_prompt=True):
+def request_body(messages, persona, *, scene_text=None, memories=None, summary=None, max_tokens=1024, cache_prompt=True):
     if not isinstance(messages, list) or not (1 <= len(messages) <= 201) or len(messages) % 2 == 0:
         raise ValueError("invalid dialogue")
-    system_prompt = _build_system_prompt(persona, memories=memories, summary=summary)
+    system_prompt = _build_system_prompt(persona, scene_text=scene_text, memories=memories, summary=summary)
     turns = [{"role": "system", "content": system_prompt}]
     for i, item in enumerate(messages):
         role = "user" if i % 2 == 0 else "assistant"
@@ -227,9 +246,11 @@ def relay(envelope, emit):
         return
     if op == "chat":
         persona = _read_text_or_fallback(PERSONA_PATH)
+        scene_text = _load_scene(envelope.get("scene"))
         data = request_body(
             envelope.get("messages"),
             persona,
+            scene_text=scene_text,
             memories=envelope.get("memories"),
             summary=envelope.get("summary"),
             max_tokens=envelope.get("max_tokens", 1024),

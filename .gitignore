@@ -46,6 +46,8 @@
 !/tools/jetson-chat/start.sh
 !/tools/jetson-chat/persona.txt
 !/tools/jetson-chat/compact.txt
+!/tools/jetson-chat/scenes/
+!/tools/jetson-chat/scenes/*.txt
 !/tools/**/*.md
 !/tools/**/*.json
 !/tools/**/*.yaml

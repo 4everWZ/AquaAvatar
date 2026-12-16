@@ -35,16 +35,18 @@ class ProtocolV2Test(unittest.TestCase):
     def test_chat_body_memories_summary_and_cache_prompt(self):
         turn = {"role": "user", "text": "你好", "image": "ignored"}
         body = request_body(
-            [turn], "Aqua", memories=["喜欢热白饭", "称呼对方为搭档"], summary="聊过桌面缩放。", max_tokens=99999, cache_prompt=True
+            [turn], "Aqua", scene_text="现在是闲聊。", memories=["喜欢热白饭", "称呼对方为搭档"], summary="聊过桌面缩放。", max_tokens=99999, cache_prompt=True
         )
         self.assertEqual(body["max_tokens"], 4096)
         self.assertTrue(body["cache_prompt"])
         self.assertTrue(body["stream"])
         self.assertEqual(body["messages"][1], {"role": "user", "content": "你好"})
         sys_msg = body["messages"][0]["content"]
-        self.assertIn("Aqua", sys_msg)
-        self.assertIn("[已确认的长期记忆]\n喜欢热白饭\n称呼对方为搭档", sys_msg)
-        self.assertIn("[前情摘要]\n聊过桌面缩放。", sys_msg)
+        idx_p = sys_msg.index("Aqua")
+        idx_sc = sys_msg.index("[当前场景]\n现在是闲聊。")
+        idx_mem = sys_msg.index("[已确认的长期记忆]\n喜欢热白饭\n称呼对方为搭档")
+        idx_sum = sys_msg.index("[前情摘要]\n聊过桌面缩放。")
+        self.assertTrue(idx_p < idx_sc < idx_mem < idx_sum)
 
         reset_body = request_body([turn], "Aqua", max_tokens=10, cache_prompt=False)
         self.assertEqual(reset_body["max_tokens"], 64)
@@ -132,6 +134,7 @@ class ProtocolV2Test(unittest.TestCase):
                 relayed = []
                 relay({
                     "version": 2, "op": "chat",
+                    "scene": "late_night",
                     "messages": [{"role": "user", "text": "hi"}],
                     "memories": ["喜欢白饭"], "summary": "之前聊过。", "reset_cache": True,
                 }, relayed.append)
@@ -140,7 +143,29 @@ class ProtocolV2Test(unittest.TestCase):
                 self.assertEqual(client.open.call_args.kwargs["timeout"], 120)
                 sent_body = json.loads(req.data.decode("utf-8"))
                 self.assertFalse(sent_body["cache_prompt"])
+                self.assertIn("[当前场景]\n现在已经是深夜", sent_body["messages"][0]["content"])
                 self.assertIn("[已确认的长期记忆]", sent_body["messages"][0]["content"])
+
+                # Custom SCENES_DIR overrides fallback, while omitted scene keeps v2 compatibility
+                sdir = Path(tmp) / "scenes"
+                sdir.mkdir()
+                (sdir / "chat.txt").write_text("自定义闲聊场景。", encoding="utf-8")
+                with patch.object(stream, "SCENES_DIR", str(sdir)):
+                    client.open.return_value = _sse_reply([event("在", "stop"), b"data: [DONE]"])
+                    out_custom = []
+                    relay({"version": 2, "op": "chat", "scene": "chat", "messages": [{"role": "user", "text": "hi"}]}, out_custom.append)
+                    custom_body = json.loads(client.open.call_args.args[0].data.decode("utf-8"))
+                    self.assertIn("[当前场景]\n自定义闲聊场景。", custom_body["messages"][0]["content"])
+
+                    client.open.return_value = _sse_reply([event("在", "stop"), b"data: [DONE]"])
+                    out_none = []
+                    relay({"version": 2, "op": "chat", "messages": [{"role": "user", "text": "hi"}]}, out_none.append)
+                    none_body = json.loads(client.open.call_args.args[0].data.decode("utf-8"))
+                    self.assertNotIn("[当前场景]", none_body["messages"][0]["content"])
+
+                for bad_scene in ("bogus", 123, "../secret"):
+                    with self.assertRaises(ValueError):
+                        relay({"version": 2, "op": "chat", "scene": bad_scene, "messages": [{"role": "user", "text": "hi"}]}, [].append)
 
     def test_compact_success_and_failure_modes(self):
         with tempfile.TemporaryDirectory() as tmp:
