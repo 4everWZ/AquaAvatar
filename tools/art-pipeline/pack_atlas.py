@@ -22,6 +22,7 @@ CORE_CLIPS = ("idle", "thinking", "listening", "speaking", "working", "success")
 DESKTOP_CLIPS = (
     *CORE_CLIPS, "pet_head", "poke_body", "tap_tail", "drag_dangle",
     "nap", "walk", "sit", "eat", "read", "sulk",
+    "sit_in", "sit_out", "nap_in", "nap_out", "read_in", "read_out", "eat_in", "eat_out",
 )
 VALID_FORMS = ("q", "mature")
 VALID_PROFILES = ("full", "lite")
@@ -272,7 +273,7 @@ def _discover_face_views(raw_dir: Path, raw_manifest: dict[str, Any]) -> dict[st
                         gmap.setdefault(f.stem, f.relative_to(raw_dir).as_posix())
             spec[grp] = gmap
         for single in ("iris", "bangs"):
-            if spec.get(single) is None:
+            if single not in spec:
                 for ext in (".png", ".webp"):
                     if (vdir / f"{single}{ext}").is_file():
                         spec[single] = (vdir / f"{single}{ext}").relative_to(raw_dir).as_posix()

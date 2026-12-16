@@ -19,11 +19,11 @@ from q_actions_core import CORE_BUILDERS, PoseCtx, ensure_props, set_prop_visibl
 from q_actions_qq import QQ_BUILDERS  # noqa: E402
 
 CLIPS_SPEC: dict[str, dict] = {
-    "idle": {"frames": 12, "fps": 10, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "full", "faceView": "front", "hero_idx": 3},
-    "thinking": {"frames": 12, "fps": 10, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "full", "faceView": "front", "hero_idx": 3},
-    "listening": {"frames": 12, "fps": 10, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "full", "faceView": "front", "hero_idx": 3},
-    "speaking": {"frames": 12, "fps": 12, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "full", "faceView": "front", "hero_idx": 3},
-    "working": {"frames": 12, "fps": 10, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "full", "faceView": "front", "hero_idx": 3},
+    "idle": {"frames": 16, "fps": 5, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "full", "faceView": "front", "hero_idx": 4},
+    "thinking": {"frames": 12, "fps": 6, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "full", "faceView": "front", "hero_idx": 3},
+    "listening": {"frames": 12, "fps": 6, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "full", "faceView": "front", "hero_idx": 3},
+    "speaking": {"frames": 12, "fps": 8, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "full", "faceView": "front", "hero_idx": 3},
+    "working": {"frames": 12, "fps": 8, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "full", "faceView": "front", "hero_idx": 3},
     "success": {"frames": 12, "fps": 12, "loop": False, "facing": "front", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 5},
     "pet_head": {"frames": 10, "fps": 10, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 2},
     "poke_body": {"frames": 10, "fps": 12, "loop": False, "facing": "front", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 4},
@@ -35,10 +35,44 @@ CLIPS_SPEC: dict[str, dict] = {
     "eat": {"frames": 12, "fps": 10, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 3},
     "read": {"frames": 12, "fps": 8, "loop": True, "facing": "three_quarter", "mirrorable": True, "faceOverlay": "none", "faceView": None, "hero_idx": 3},
     "sulk": {"frames": 10, "fps": 8, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 2},
+    "sit_in": {"frames": 4, "fps": 10, "loop": False, "facing": "front", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 2},
+    "sit_out": {"frames": 4, "fps": 10, "loop": False, "facing": "front", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 1},
+    "nap_in": {"frames": 4, "fps": 10, "loop": False, "facing": "three_quarter", "mirrorable": True, "faceOverlay": "none", "faceView": None, "hero_idx": 2},
+    "nap_out": {"frames": 4, "fps": 10, "loop": False, "facing": "three_quarter", "mirrorable": True, "faceOverlay": "none", "faceView": None, "hero_idx": 1},
+    "read_in": {"frames": 4, "fps": 10, "loop": False, "facing": "three_quarter", "mirrorable": True, "faceOverlay": "none", "faceView": None, "hero_idx": 2},
+    "read_out": {"frames": 4, "fps": 10, "loop": False, "facing": "three_quarter", "mirrorable": True, "faceOverlay": "none", "faceView": None, "hero_idx": 1},
+    "eat_in": {"frames": 4, "fps": 10, "loop": False, "facing": "front", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 2},
+    "eat_out": {"frames": 4, "fps": 10, "loop": False, "facing": "front", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 1},
 }
 
 CLIP_ORDER = tuple(CLIPS_SPEC.keys())
 ALL_BUILDERS = {**CORE_BUILDERS, **QQ_BUILDERS}
+for _tc in ("sit", "nap", "read", "eat"):
+    def _mk_trans(target_id: str, is_in: bool):
+        def _fn(ctx: PoseCtx, t: float):
+            s = t * t * (3.0 - 2.0 * t)
+            w = s if is_in else (1.0 - s)
+            def snap(fn):
+                fn(ctx, 0.0)
+                bones = {pb.name: (pb.location.copy(), pb.rotation_quaternion.copy()) for pb in ctx.p_bones}
+                sk = {kb.name: kb.value for kb in ctx.mzk.data.shape_keys.key_blocks} if ctx.mzk.data.shape_keys else {}
+                return bones, sk
+            b0, s0 = snap(CORE_BUILDERS["idle"])
+            b1, s1 = snap(QQ_BUILDERS[target_id])
+            ctx.reset()
+            for pb in ctx.p_bones:
+                l0, q0 = b0[pb.name]
+                l1, q1 = b1[pb.name]
+                pb.location = l0.lerp(l1, w)
+                pb.rotation_mode = "QUATERNION"
+                pb.rotation_quaternion = q0.slerp(q1, w)
+            if ctx.mzk.data.shape_keys:
+                for kb in ctx.mzk.data.shape_keys.key_blocks:
+                    kb.value = s0[kb.name] * (1.0 - w) + s1[kb.name] * w
+            ctx.clamp_floor(0.0, include_tail=(target_id in ("sit", "nap")), include_body=(target_id == "nap"))
+        return _fn
+    ALL_BUILDERS[f"{_tc}_in"] = _mk_trans(_tc, True)
+    ALL_BUILDERS[f"{_tc}_out"] = _mk_trans(_tc, False)
 FACING_ANGLES = {"front": 0.0, "three_quarter": 38.0, "side": 90.0, "back": 180.0}
 
 HERO_TILE_PY = r'''
@@ -131,7 +165,7 @@ def apply_clip_frame(ctx: PoseCtx, props: dict, clip_id: str, frame_idx: int):
     spec = CLIPS_SPEC[clip_id]
     n = spec["frames"]
     t = (frame_idx / float(n)) if spec["loop"] else (frame_idx / float(max(1, n - 1)))
-    active_prop = "cookie" if clip_id == "eat" else ("book" if clip_id == "read" else None)
+    active_prop = "cookie" if clip_id.startswith("eat") else ("book" if clip_id.startswith("read") else None)
     set_prop_visible(props, active_prop)
     ALL_BUILDERS[clip_id](ctx, t)
 

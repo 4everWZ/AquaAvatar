@@ -141,7 +141,7 @@ def pose_nap(ctx: PoseCtx, t: float):
     ctx.rot_world("Q fluke.L", -8.0, -6.0, 0.0)
     ctx.rot_world("Q fluke.R", -8.0, 6.0, 0.0)
     apply_skirt_drape(ctx, t, lp, lp, front_extra=6.0, side_flare=10.0, back_extra=-8.0, sway=0.8)
-    apply_secondary_motion(ctx, t, hair_amp=1.0, ear_amp=1.5, ribbon_amp=1.5)
+    apply_secondary_motion(ctx, t, hair_amp=0.8, ear_amp=1.5, ribbon_amp=1.5, gravity_drape=8.0)
     # Let long back hair drape downward toward the floor instead of sticking straight back
     for chain in ("11", "12", "13", "14", "15", "16", "17", "18"):
         ctx.rot_world(f"J_Sec_Hair1_{chain}", -42.0, 0.0, 0.0)
@@ -190,7 +190,7 @@ def pose_sit(ctx: PoseCtx, t: float):
     ctx.set_hips_world(0.0, 0.02, -0.18)
     ctx.rot_world("J_Bip_C_Hips", -6.0, 0.0, 0.0)
     ctx.rot_world("J_Bip_C_Chest", 5.0 + 1.5 * br, 0.0, 0.0)
-    ctx.rot_world("J_Bip_C_Head", -2.0 - 1.5 * br, 2.0 * math.sin(ph), 1.5)
+    ctx.rot_world("J_Bip_C_Head", -1.0 - 0.5 * br, 2.0 * math.sin(ph), 0.0)
     # Knees together & modestly tucked forward, shins down to shoes at z=0
     lp = -30.0
     ctx.rot_world("J_Bip_L_UpperLeg", lp, 3.0, -2.0)
@@ -214,7 +214,7 @@ def pose_sit(ctx: PoseCtx, t: float):
     ctx.rot_world("Q fluke.R", -10.0, -2.0 * br, 0.0)
     # Explicit closed skirt drape covering thighs & knee gap completely
     apply_skirt_drape(ctx, t, lp, lp, front_extra=10.0, front_lower_extra=10.0, side_flare=5.0, back_extra=8.0, sway=1.0, front_inward=12.0)
-    apply_secondary_motion(ctx, t, hair_amp=1.6, ear_amp=2.5, ribbon_amp=2.5)
+    apply_secondary_motion(ctx, t, hair_amp=1.2, ear_amp=2.0, ribbon_amp=2.0, gravity_drape=4.0)
     ctx.clamp_floor(0.0, include_tail=True)
 
 
@@ -251,7 +251,7 @@ def pose_read(ctx: PoseCtx, t: float):
     ctx.rot_world("J_Bip_R_LowerArm", -22.0, 12.0, -68.0)
     ctx.rot_world("J_Opt_C_FoxTail4_01", 0.0, 3.0 * nod, 4.5 * nod)
     apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=5.5, sway=1.2)
-    apply_secondary_motion(ctx, t, hair_amp=1.5, ear_amp=2.2, ribbon_amp=2.0)
+    apply_secondary_motion(ctx, t, hair_amp=1.2, ear_amp=2.0, ribbon_amp=1.8, gravity_drape=5.0)
     ctx.set_face({"Fcl_EYE_Natural": 0.4, "Fcl_MTH_Small": 0.35})
     ctx.clamp_floor(0.0, include_tail=True)
 

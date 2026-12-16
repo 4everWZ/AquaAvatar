@@ -8,7 +8,7 @@ import bpy
 from mathutils import Euler, Vector
 from mathutils.bvhtree import BVHTree
 
-REPO_ROOT = Path(r"d:\Code\PythonCurriculum\AquaAvatar")
+REPO_ROOT = Path(__file__).resolve().parents[3]
 SRC_BLEND = REPO_ROOT / ".local" / "source-assets" / "blender" / "Aqua_Q版.blend"
 OUT_DIR = REPO_ROOT / ".local" / "sprite-build" / "q"
 MASTER_BLEND = OUT_DIR / "aqua_q_master.blend"
@@ -26,7 +26,7 @@ import json
 from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-out_dir = Path(r"d:\Code\PythonCurriculum\AquaAvatar\.local\sprite-build\q")
+out_dir = Path(r"{OUT_DIR}")
 raw_dir, fin_dir = out_dir / "raw1024", out_dir / "views512"
 fin_dir.mkdir(parents=True, exist_ok=True)
 
@@ -291,8 +291,11 @@ def repair_geometry():
 
 
 def build_cel_shader(mat):
-    """Upgrade flat emission/principled materials to 2-step anime cel shader + highlights."""
+    """Upgrade flat emission/principled materials to 2-step anime cel shader + AO + highlights."""
     cat, nt = mat_category(mat.name), mat.node_tree
+    pass_map = {"skin": 1, "hair": 2, "hair_deep": 2, "white": 3, "top_apron": 3, "eyewhite": 3,
+                "navy": 4, "satin_blue": 4, "ear_fin": 4, "gold_gem": 5, "overlay": 6}
+    mat.pass_index = pass_map.get(cat, 0)
     if cat == "overlay" or not nt:
         return
     out = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"), None)
@@ -337,26 +340,38 @@ def build_cel_shader(mat):
         n.operation = op
         nt.links.new(a, n.inputs[0]) if not isinstance(a, tuple) else setattr(n.inputs[0], "default_value", a)
         if b is not None:
-            nt.links.new(b, n.inputs[1]) if not isinstance(b, tuple) else setattr(n.inputs[1], "default_value", b)
-        return n.outputs[0 if op in ("ADD", "NORMALIZE") else "Value"]
+            idx = "Scale" if op == "SCALE" else 1
+            if op == "SCALE":
+                n.inputs["Scale"].default_value = b
+            else:
+                nt.links.new(b, n.inputs[idx]) if not isinstance(b, tuple) else setattr(n.inputs[idx], "default_value", b)
+        return n.outputs[0 if op in ("ADD", "NORMALIZE", "SCALE") else "Value"]
 
-    def mrange(val, fmin, fmax):
+    def mrange(val, fmin, fmax, tmin=0.0, tmax=1.0):
         r = nt.nodes.new("ShaderNodeMapRange")
-        r.clamp, r.inputs["From Min"].default_value, r.inputs["From Max"].default_value = True, fmin, fmax
+        r.clamp = True
+        r.inputs["From Min"].default_value, r.inputs["From Max"].default_value = fmin, fmax
+        r.inputs["To Min"].default_value, r.inputs["To Max"].default_value = tmin, tmax
         nt.links.new(val, r.inputs["Value"])
         return r.outputs["Result"]
 
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
     if col_sock is None:
         rgb = nt.nodes.new("ShaderNodeRGB")
         rgb.outputs[0].default_value = flat_col
         col_sock = rgb.outputs[0]
     if cat == "hair_deep":
-        col_sock = mix_rgba("MULTIPLY", 1.0, col_sock, (0.76, 0.78, 0.90, 1.0))
+        col_sock = mix_rgba("MULTIPLY", 1.0, col_sock, (0.68, 0.72, 0.88, 1.0))
+    elif cat == "hair":
+        pz = nt.nodes.new("ShaderNodeSeparateXYZ")
+        nt.links.new(geom.outputs["Position"], pz.inputs["Vector"])
+        z_tint = mix_rgba("MIX", mrange(pz.outputs["Z"], 0.56, 0.92), (0.78, 1.05, 1.16, 1.0), (0.94, 0.96, 1.04, 1.0))
+        col_sock = mix_rgba("MULTIPLY", 1.0, col_sock, z_tint)
     elif cat in ("navy", "ear_fin"):
         col_sock = mix_rgba("ADD", 0.08 if cat == "navy" else 0.14, col_sock, (0.04, 0.06, 0.14, 1.0) if cat == "navy" else (0.05, 0.08, 0.22, 1.0))
 
-    geom = nt.nodes.new("ShaderNodeNewGeometry")
-    ramp = mrange(vmath("DOT_PRODUCT", geom.outputs["Normal"], tuple(KEY_DIR)), -0.22 if cat == "skin" else -0.14, 0.04 if cat == "skin" else 0.08)
+    ndotl = vmath("DOT_PRODUCT", geom.outputs["Normal"], tuple(KEY_DIR))
+    ramp = mrange(ndotl, -0.22 if cat == "skin" else -0.14, 0.04 if cat == "skin" else 0.08)
     cfg = {
         "skin": ((0.96, 0.78, 0.72, 1.0), 0.18), "hair": ((0.60, 0.68, 0.95, 1.0), 0.26),
         "hair_deep": ((0.50, 0.58, 0.90, 1.0), 0.34), "white": ((0.75, 0.79, 0.98, 1.0), 0.23),
@@ -367,21 +382,42 @@ def build_cel_shader(mat):
     stint, sw = cfg[cat]
     final_col = mix_rgba("MIX", ramp, mix_rgba("MIX", sw, col_sock, mix_rgba("MULTIPLY", 1.0, col_sock, stint)), col_sock)
 
+    ao_cfg = {
+        "skin": (0.08, (0.98, 0.76, 0.74, 1.0), 0.24), "hair": (0.14, (0.42, 0.50, 0.86, 1.0), 0.44),
+        "hair_deep": (0.14, (0.34, 0.42, 0.78, 1.0), 0.44), "white": (0.12, (0.62, 0.68, 0.96, 1.0), 0.34),
+        "top_apron": (0.12, (0.62, 0.68, 0.96, 1.0), 0.34), "satin_blue": (0.12, (0.54, 0.62, 0.92, 1.0), 0.34),
+        "navy": (0.12, (0.44, 0.52, 0.86, 1.0), 0.34), "ear_fin": (0.12, (0.50, 0.58, 0.90, 1.0), 0.34),
+        "gold_gem": (0.08, (0.58, 0.40, 0.22, 1.0), 0.30),
+    }
+    if cat in ao_cfg:
+        dist, atint, aw = ao_cfg[cat]
+        ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+        ao.samples, ao.only_local, ao.inside = 8, False, False
+        ao.inputs["Distance"].default_value = dist
+        final_col = mix_rgba("MIX", mrange(ao.outputs["AO"], 0.25, 0.96, aw, 0.0), final_col, mix_rgba("MULTIPLY", 1.0, final_col, atint))
+    if cat in ("skin", "top_apron", "white"):
+        dao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+        dao.samples, dao.only_local, dao.inside = 8, False, False
+        dao.inputs["Distance"].default_value = 0.13
+        nt.links.new(vmath("NORMALIZE", vmath("ADD", vmath("SCALE", geom.outputs["Normal"], 0.28), tuple(KEY_DIR * 0.72))), dao.inputs["Normal"])
+        dw, dtint = (0.28, (0.96, 0.74, 0.72, 1.0)) if cat == "skin" else (0.20, (0.62, 0.68, 0.96, 1.0))
+        final_col = mix_rgba("MIX", mrange(dao.outputs["AO"], 0.48, 0.78, dw, 0.0), final_col, mix_rgba("MULTIPLY", 1.0, final_col, dtint))
+
     if cat in ("hair", "satin_blue", "gold_gem"):
         half = vmath("NORMALIZE", vmath("ADD", geom.outputs["Incoming"], tuple(KEY_DIR)))
         hfac = mrange(vmath("DOT_PRODUCT", geom.outputs["Normal"], half), 0.86 if cat == "hair" else 0.78, 0.93 if cat == "hair" else 0.87)
         if cat == "hair":
             nz = nt.nodes.new("ShaderNodeSeparateXYZ")
             nt.links.new(geom.outputs["Normal"], nz.inputs["Vector"])
-            hm = nt.nodes.new("ShaderNodeMath")
-            hm.operation = "MULTIPLY"
-            nt.links.new(hfac, hm.inputs[0])
-            nt.links.new(mrange(nz.outputs["Z"], 0.05, 0.35), hm.inputs[1])
-            hfac = hm.outputs["Value"]
+            hm_z = nt.nodes.new("ShaderNodeMath"); hm_z.operation = "MULTIPLY"
+            nt.links.new(hfac, hm_z.inputs[0]); nt.links.new(mrange(nz.outputs["Z"], 0.05, 0.35), hm_z.inputs[1])
+            hm_lit = nt.nodes.new("ShaderNodeMath"); hm_lit.operation = "MULTIPLY"
+            nt.links.new(hm_z.outputs["Value"], hm_lit.inputs[0]); nt.links.new(mrange(ndotl, 0.02, 0.25), hm_lit.inputs[1])
+            hfac = hm_lit.outputs["Value"]
         hm2 = nt.nodes.new("ShaderNodeMath")
-        hm2.operation, hm2.inputs[1].default_value = "MULTIPLY", 0.24 if cat == "hair" else (0.18 if cat == "satin_blue" else 0.35)
+        hm2.operation, hm2.inputs[1].default_value = "MULTIPLY", 0.18 if cat == "hair" else (0.18 if cat == "satin_blue" else 0.35)
         nt.links.new(hfac, hm2.inputs[0])
-        hcol = (0.72, 0.86, 1.0, 1.0) if cat == "hair" else ((0.82, 0.92, 1.0, 1.0) if cat == "satin_blue" else (1.0, 0.96, 0.84, 1.0))
+        hcol = (0.68, 0.88, 1.0, 1.0) if cat == "hair" else ((0.82, 0.92, 1.0, 1.0) if cat == "satin_blue" else (1.0, 0.96, 0.84, 1.0))
         final_col = mix_rgba("SCREEN", hm2.outputs["Value"], final_col, hcol)
 
     if cat in ("skin", "top_apron", "satin_blue"):
@@ -571,7 +607,7 @@ def main():
     run_pose_sanity()
     subprocess.run(
         ["uv", "run", "--project", str(REPO_ROOT / "tools" / "art-pipeline"), "--locked", "--offline", "python", "-"],
-        input=POST_PY, text=True, check=True,
+        input=POST_PY.replace("{OUT_DIR}", str(OUT_DIR)), text=True, check=True,
     )
 
 

@@ -156,7 +156,7 @@ class PackAtlasTest(unittest.TestCase):
         manifest = self._base_raw(raw, size=(1024, 1024))
         manifest["face"] = {"front": _make_face_dir(raw, "front")}
         _draw_box((1024, 1024), (300, 100, 700, 900)).save(raw / "frames/body.png")
-        for cid in (*CORE_CLIPS, "pet_head", "walk", "nap"):
+        for cid in (*CORE_CLIPS, "pet_head", "walk", "nap", "sit_in", "sit_out"):
             overlay = "full" if cid in ("idle", "speaking") else "none"
             frame = {"file": "frames/body.png", "head": {"x": 0.5, "y": 0.25, "scale": 1.0, "rot": 0.0}} if overlay != "none" else "frames/body.png"
             clip = {"fps": 12, "loop": True, "facing": "front", "mirrorable": True, "faceOverlay": overlay, "frames": [frame]}
@@ -177,13 +177,23 @@ class PackAtlasTest(unittest.TestCase):
         self.assertEqual((lite_m["designWidth"], lite_m["designHeight"]), (256, 256))
         self.assertEqual(set(lite_m["clips"].keys()), set(CORE_CLIPS))
         self.assertIn("pet_head", full_m["clips"])
+        self.assertIn("sit_in", full_m["clips"])
+        self.assertIn("sit_out", full_m["clips"])
         self.assertNotIn("pet_head", lite_m["clips"])
+        self.assertNotIn("sit_in", lite_m["clips"])
         self.assertEqual(full_m["face"]["front"]["atlas"], "face-front")
         self.assertEqual(full_m["face"]["front"]["baseSize"], [64, 64])
         self.assertEqual(lite_m["face"]["front"]["baseSize"], [32, 32])
         self.assertIn("neutral", full_m["face"]["front"]["brows"])
         self.assertIsNotNone(full_m["face"]["front"]["bangs"])
-        self.assertEqual(len(DESKTOP_CLIPS), 16)
+        self.assertEqual(len(DESKTOP_CLIPS), 24)
+
+        # Explicit "bangs": null in raw_manifest suppresses disk auto-discovery of bangs.png
+        manifest_nobangs = copy.deepcopy(manifest)
+        manifest_nobangs["face"]["front"]["bangs"] = None
+        (raw / "raw_manifest.json").write_text(json.dumps(manifest_nobangs), encoding="utf-8")
+        packed_nobangs = pack_profile(raw, self.cwd / "dist/nobangs", "lite")
+        self.assertIsNone(packed_nobangs["face"]["front"]["bangs"])
 
         html_text = review.read_text(encoding="utf-8")
         self.assertNotIn("http://", html_text.lower())

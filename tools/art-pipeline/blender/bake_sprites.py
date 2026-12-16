@@ -52,20 +52,23 @@ FACE_ORTHO_SCALE = ORTHO_SCALE * (FACE_PATCH_PX / DESIGN_SIZE)
 HEAD_REST_WORLD = Vector((0.0, -0.095, 0.812))
 
 POST_BATCH_PY = r'''
-import json
+import json, math
 from pathlib import Path
-from PIL import Image, ImageChops, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 raw_root = Path(r"{RAW_ROOT}")
 stage_dir = Path(r"{STAGE_DIR}")
+gate1_mode = int(r"{GATE1}")
 
 def add_graded_contour(im: Image.Image) -> Image.Image:
     im = im.convert("RGBA")
-    mask64 = im.getchannel("A").point(lambda a: 255 if a > 64 else 0)
-    rgb = Image.composite(im.convert("RGB"), Image.new("RGB", im.size, (0, 0, 0)), mask64)
-    mr, mg, mb = (c.filter(ImageFilter.MaxFilter(5)) for c in rgb.split())
     a = im.getchannel("A")
-    ring = ImageChops.subtract(a.filter(ImageFilter.MaxFilter(5)), a)
+    # Threshold above ground shadow max alpha (<=62) so contour never outlines the soft shadow
+    a_body = a.point(lambda v: v if v > 80 else 0)
+    mask80 = a.point(lambda v: 255 if v > 80 else 0)
+    rgb = Image.composite(im.convert("RGB"), Image.new("RGB", im.size, (0, 0, 0)), mask80)
+    mr, mg, mb = (c.filter(ImageFilter.MaxFilter(5)) for c in rgb.split())
+    ring = ImageChops.subtract(a_body.filter(ImageFilter.MaxFilter(5)), a_body)
     skin_m = ImageChops.darker(
         Image.eval(ImageChops.subtract(mr, mb), lambda v: 255 if v > 22 else 0),
         Image.eval(mr, lambda v: 255 if v > 190 else 0),
@@ -84,23 +87,61 @@ def add_graded_contour(im: Image.Image) -> Image.Image:
     outline = Image.merge("RGBA", (*ink.split(), ring.point(lambda v: min(230, v))))
     return Image.alpha_composite(outline, im)
 
+def comp_patch(base_im: Image.Image, hd: dict, vspec: dict, brow="neutral", eye="neutral", mouth="closed", gaze=(0, 0)) -> Image.Image:
+    fpx = int(r"{FACE_PX}")
+    comp = base_im.copy()
+    deg = -math.degrees(hd.get("rot", 0.0))
+    cx, cy = hd["x"] * 512.0, hd["y"] * 512.0
+    layers = [
+        (vspec["iris"], (gaze[0], gaze[1])),
+        (vspec["eyes"][eye], (0, 0)),
+        (vspec["brows"][brow], (0, 0)),
+        (vspec["mouths"][mouth], (0, 0)),
+    ]
+    for rel, (gx, gy) in layers:
+        if not rel:
+            continue
+        p = Image.open(raw_root / rel).convert("RGBA")
+        if abs(deg) > 0.05:
+            p = p.rotate(deg, resample=Image.Resampling.BICUBIC, expand=True)
+        rad = math.radians(hd.get("rot", 0.0))
+        dx = gx * math.cos(rad) - gy * math.sin(rad)
+        dy = gx * math.sin(rad) + gy * math.cos(rad)
+        comp.alpha_composite(p, (round(cx - p.width * 0.5 + dx), round(cy - p.height * 0.5 + dy)))
+    return comp
+
+def make_grid(items, cols, dst):
+    rows = (len(items) + cols - 1) // cols
+    sheet = Image.new("RGB", (512 * cols, 512 * rows), (246, 249, 255))
+    draw = ImageDraw.Draw(sheet)
+    for i, (label, im) in enumerate(items):
+        r, c = divmod(i, cols)
+        tile = Image.new("RGBA", (512, 512), (246, 249, 255, 255))
+        tile.alpha_composite(im)
+        sheet.paste(tile.convert("RGB"), (c * 512, r * 512))
+        draw.text((c * 512 + 12, r * 512 + 10), label, fill=(20, 30, 70))
+    sheet.save(dst)
+
 manifest = json.loads((raw_root / "raw_manifest.json").read_text(encoding="utf-8"))
 total_frames = 0
 for cid, cspec in manifest["clips"].items():
     for fr in cspec["frames"]:
         src = stage_dir / fr["file"]
+        if not src.is_file():
+            continue
         dst = raw_root / fr["file"]
         dst.parent.mkdir(parents=True, exist_ok=True)
         with Image.open(src) as im:
             add_graded_contour(im).resize((512, 512), Image.Resampling.LANCZOS).save(dst)
         total_frames += 1
 
-# Process face overlay patches (320 -> 160 Lanczos; eyelid skin mask for closed/squint eye states)
+# Process face overlay patches (320 -> 160 Lanczos; eyelid skin masked by MaxFilter(5)(eyewhite) & ~bangs_mask)
 fpx = int(r"{FACE_PX}")
 for vid, vspec in manifest["face"].items():
     ew_src = stage_dir / "face" / vid / "_eyewhite.png"
-    ew_mask = Image.open(ew_src).convert("RGBA").getchannel("A").filter(ImageFilter.MaxFilter(7))
-    ew_mask = ew_mask.point(lambda v: 255 if v > 20 else 0)
+    bm_src = stage_dir / "face" / vid / "_bangs_mask.png"
+    ew_mask = Image.open(ew_src).convert("RGBA").getchannel("A").filter(ImageFilter.MaxFilter(5)).point(lambda v: 255 if v > 20 else 0)
+    non_bangs = Image.open(bm_src).convert("RGBA").getchannel("A").point(lambda v: 255 - v) if bm_src.is_file() else Image.new("L", ew_mask.size, 255)
     for grp in ("brows", "eyes", "mouths"):
         for k, rel in vspec[grp].items():
             dst = raw_root / rel
@@ -110,44 +151,69 @@ for vid, vspec in manifest["face"].items():
                 skin_p = stage_dir / "face" / vid / f"_skin_{k}.png"
                 if skin_p.is_file():
                     sk = Image.open(skin_p).convert("RGBA")
-                    sk.putalpha(ImageChops.darker(sk.getchannel("A"), ew_mask))
+                    sk.putalpha(ImageChops.darker(ImageChops.darker(sk.getchannel("A"), ew_mask), non_bangs))
                     im = Image.alpha_composite(sk, im)
             im.resize((fpx, fpx), Image.Resampling.LANCZOS).save(dst)
-    for single in ("iris", "bangs"):
-        if vspec.get(single):
-            dst = raw_root / vspec[single]
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            Image.open(stage_dir / vspec[single]).convert("RGBA").resize((fpx, fpx), Image.Resampling.LANCZOS).save(dst)
+    if vspec.get("iris"):
+        dst = raw_root / vspec["iris"]
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        Image.open(stage_dir / vspec["iris"]).convert("RGBA").resize((fpx, fpx), Image.Resampling.LANCZOS).save(dst)
 
-# Composite check per view against direct face frame
 checks = {}
 for vid in manifest["face"]:
     dir_p = stage_dir / "face" / vid / "_direct_check.png"
     base_p = stage_dir / "face" / vid / "_base_check.png"
     if not (dir_p.is_file() and base_p.is_file()):
         continue
-    d_im = Image.open(dir_p).convert("RGBA").resize((512, 512), Image.Resampling.LANCZOS)
     b_im = add_graded_contour(Image.open(base_p)).resize((512, 512), Image.Resampling.LANCZOS)
-    vspec = manifest["face"][vid]
-    clip_id = "idle" if vid == "front" else "walk"
-    hd = manifest["clips"][clip_id]["frames"][0]["head"]
-    comp = b_im.copy()
-    hx_f, hy_f = hd["x"] * 512 - fpx * 0.5, hd["y"] * 512 - fpx * 0.5
-    hx, hy = int(hx_f), int(hy_f)
-    fx, fy = hx_f - hx, hy_f - hy
-    for rel in (vspec["iris"], vspec["eyes"]["neutral"], vspec["brows"]["neutral"], vspec["mouths"]["closed"], vspec["bangs"]):
-        if rel:
-            patch = Image.open(raw_root / rel).convert("RGBA")
-            if fx > 1e-3 or fy > 1e-3:
-                patch = patch.transform((fpx + 2, fpx + 2), Image.Transform.AFFINE, (1, 0, -fx, 0, 1, -fy), Image.Resampling.BILINEAR)
-            comp.alpha_composite(patch, (hx, hy))
     d_im_c = add_graded_contour(Image.open(dir_p)).resize((512, 512), Image.Resampling.LANCZOS)
+    vspec = manifest["face"][vid]
+    hd = manifest["clips"]["idle"]["frames"][0]["head"]
+    comp = comp_patch(b_im, hd, vspec)
     dp, cp = d_im_c.load(), comp.load()
     errs = [(abs(dp[x, y][0] - cp[x, y][0]) + abs(dp[x, y][1] - cp[x, y][1]) + abs(dp[x, y][2] - cp[x, y][2])) / 3.0
-            for y in range(60, 290) for x in range(130, 382) if dp[x, y][3] > 16]
+            for y in range(60, 290) for x in range(130, 382) if dp[x, y][3] > 80]
     mae = sum(errs) / max(1, len(errs))
     checks[vid] = round(mae, 4)
     comp.save(raw_root.parent / f"face_composite_{vid}.png")
+
+if gate1_mode:
+    out_q = raw_root.parent
+    gdir = stage_dir / "gate1"
+    vkeys = ("front", "three_quarter", "side", "back", "face")
+    g0_row = [(f"Gate 0 {k}", Image.open(out_q / "views512" / f"after_{k}.png").convert("RGBA"))
+              if (out_q / "views512" / f"after_{k}.png").is_file()
+              else (f"Gate 0 {k} (missing)", Image.new("RGBA", (512, 512), (246, 249, 255, 255))) for k in vkeys]
+    g1_row = [(f"Gate 1 {k}", add_graded_contour(Image.open(gdir / f"cmp_{k}.png")).resize((512, 512), Image.Resampling.LANCZOS)) for k in vkeys]
+    make_grid(g0_row + g1_row, 5, out_q / "gate1_compare.png")
+
+    vs = manifest["face"]["front"]
+    def g1_tile(cid, fi, label, **kw):
+        fr = [f for f in manifest["clips"][cid]["frames"] if f["file"].endswith(f"_{fi:03d}.png")][0]
+        im = Image.open(raw_root / fr["file"]).convert("RGBA")
+        if "head" in fr:
+            im = comp_patch(im, fr["head"], vs, **kw)
+        return (label, im)
+    idle0_b = Image.open(raw_root / manifest["clips"]["idle"]["frames"][0]["file"]).convert("RGBA")
+    idle0_hd = manifest["clips"]["idle"]["frames"][0]["head"]
+    d0 = add_graded_contour(Image.open(stage_dir / "face/front/_direct_check.png")).resize((512, 512), Image.Resampling.LANCZOS)
+    c0 = comp_patch(idle0_b, idle0_hd, vs)
+    diff8 = ImageChops.difference(d0.convert("RGB"), c0.convert("RGB")).point(lambda p: min(255, p * 8)).convert("RGBA")
+    tiles = [
+        g1_tile("idle", 0, f"idle f0 neutral (MAE={checks.get('front', 0):.3f})"),
+        g1_tile("idle", 4, "idle f4 neutral"),
+        g1_tile("idle", 8, "idle f8 neutral"),
+        g1_tile("thinking", 3, "thinking f3"),
+        g1_tile("speaking", 3, "speaking f3 A", mouth="A"),
+        g1_tile("sit", 3, "sit f3 smile", brow="joy", eye="joy", mouth="smile"),
+        g1_tile("idle", 0, "idle f0 closed blink", eye="closed"),
+        g1_tile("idle", 0, "idle f0 joy+smile", brow="joy", eye="joy", mouth="smile"),
+        g1_tile("idle", 0, "idle f0 gaze (+3,+2)+A", mouth="A", gaze=(3, 2)),
+        g1_tile("idle", 0, "idle f0 gaze (-3,-2)+cat", mouth="cat", gaze=(-3, -2)),
+        g1_tile("nap", 2, "nap f2 (direct)"),
+        ("idle f0 Diff x8", diff8),
+    ]
+    make_grid(tiles, 4, out_q / "gate1_face_composites.png")
 
 print(f"POST_BATCH_OK frames={total_frames} composite_mae={checks}")
 '''
@@ -182,9 +248,110 @@ def compute_head_anchor(arm, cam, head_rest_m: Matrix, head_offset_rest: Vector)
     }
 
 
+def ensure_shadow_plane() -> bpy.types.Object:
+    """Create pose-accurate Cycles AO ground contact shadow plane at z=-0.001 (max alpha <= 0.24)."""
+    obj = bpy.data.objects.get("Q_Ground_Shadow")
+    if obj is None:
+        bpy.ops.mesh.primitive_plane_add(size=1.1, location=(0.0, 0.04, -0.001))
+        obj = bpy.context.active_object
+        obj.name = "Q_Ground_Shadow"
+    m = bpy.data.materials.get("Q_Ground_Shadow_Mat") or bpy.data.materials.new("Q_Ground_Shadow_Mat")
+    m.pass_index = 0
+    nt = m.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.samples, ao.only_local, ao.inside = 8, False, False
+    ao.inputs["Distance"].default_value = 0.22
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    dist = nt.nodes.new("ShaderNodeVectorMath"); dist.operation = "DISTANCE"
+    nt.links.new(geom.outputs["Position"], dist.inputs[0])
+    dist.inputs[1].default_value = (0.0, 0.04, -0.001)
+    def mr(v, f0, f1, t0, t1):
+        r = nt.nodes.new("ShaderNodeMapRange"); r.clamp = True
+        r.inputs["From Min"].default_value, r.inputs["From Max"].default_value = f0, f1
+        r.inputs["To Min"].default_value, r.inputs["To Max"].default_value = t0, t1
+        nt.links.new(v, r.inputs["Value"])
+        return r.outputs["Result"]
+    m1 = nt.nodes.new("ShaderNodeMath"); m1.operation = "MULTIPLY"
+    nt.links.new(mr(ao.outputs["AO"], 0.18, 0.98, 1.0, 0.0), m1.inputs[0])
+    nt.links.new(mr(dist.outputs["Value"], 0.24, 0.50, 1.0, 0.0), m1.inputs[1])
+    m2 = nt.nodes.new("ShaderNodeMath"); m2.operation = "MULTIPLY"; m2.inputs[1].default_value = 0.24
+    nt.links.new(m1.outputs["Value"], m2.inputs[0])
+    tr, em, msh = nt.nodes.new("ShaderNodeBsdfTransparent"), nt.nodes.new("ShaderNodeEmission"), nt.nodes.new("ShaderNodeMixShader")
+    em.inputs["Color"].default_value = (0.10, 0.14, 0.30, 1.0)
+    nt.links.new(m2.outputs["Value"], msh.inputs["Fac"])
+    nt.links.new(tr.outputs["BSDF"], msh.inputs[1]); nt.links.new(em.outputs["Emission"], msh.inputs[2])
+    nt.links.new(msh.outputs["Shader"], out.inputs["Surface"])
+    if not obj.data.materials:
+        obj.data.materials.append(m)
+    else:
+        obj.data.materials[0] = m
+    return obj
+
+
+def set_shadow_visible(shadow_obj: bpy.types.Object, clip_id: str | None, frame_idx: int):
+    hide = clip_id is None or clip_id == "drag_dangle"
+    if clip_id == "success":
+        t = frame_idx / float(max(1, CLIPS_SPEC["success"]["frames"] - 1))
+        hop = max(0.0, math.sin(math.pi * max(0.0, min(1.0, (t - 0.15) / 0.70))))
+        hide = hop >= 0.08
+    shadow_obj.hide_viewport = shadow_obj.hide_render = hide
+
+
+def setup_inner_lineart_compositor(sc):
+    """Subtle graded inner lineart on alpha > 200 (skipping overlay pass_index == 6 and skin Normal edges)."""
+    vl = sc.view_layers[0]
+    vl.use_pass_normal = True
+    vl.use_pass_material_index = True
+    ng = bpy.data.node_groups.get("InnerLineartComp") or bpy.data.node_groups.new("InnerLineartComp", "CompositorNodeTree")
+    sc.compositing_node_group = ng
+    sc.use_nodes = True
+    ng.nodes.clear()
+    if not any(s.name == "Image" and s.in_out == "OUTPUT" for s in ng.interface.items_tree):
+        ng.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    rl, go = ng.nodes.new("CompositorNodeRLayers"), ng.nodes.new("NodeGroupOutput")
+    def sobel(sock):
+        f = ng.nodes.new("CompositorNodeFilter"); f.inputs["Type"].default_value = "Sobel"
+        ng.links.new(sock, f.inputs["Image"])
+        vm = ng.nodes.new("ShaderNodeVectorMath"); vm.operation = "LENGTH"
+        ng.links.new(f.outputs["Image"], vm.inputs[0])
+        return vm.outputs["Value"]
+    def mr(v, f0, f1, t0, t1):
+        r = ng.nodes.new("ShaderNodeMapRange"); r.clamp = True
+        r.inputs["From Min"].default_value, r.inputs["From Max"].default_value = f0, f1
+        r.inputs["To Min"].default_value, r.inputs["To Max"].default_value = t0, t1
+        ng.links.new(v, r.inputs["Value"])
+        return r.outputs["Result"]
+    def mm(op, a, b):
+        m = ng.nodes.new("ShaderNodeMath"); m.operation = op
+        ng.links.new(a, m.inputs[0]) if not isinstance(a, (int, float)) else setattr(m.inputs[0], "default_value", a)
+        ng.links.new(b, m.inputs[1]) if not isinstance(b, (int, float)) else setattr(m.inputs[1], "default_value", b)
+        return m.outputs["Value"]
+    def mixc(fac, c1, c2):
+        m = ng.nodes.new("ShaderNodeMix"); m.data_type, m.clamp_result = "RGBA", True
+        ng.links.new(fac, m.inputs["Factor"]) if not isinstance(fac, (int, float)) else setattr(m.inputs["Factor"], "default_value", fac)
+        ng.links.new(c1, m.inputs[6]) if not isinstance(c1, tuple) else setattr(m.inputs[6], "default_value", c1)
+        ng.links.new(c2, m.inputs[7]) if not isinstance(c2, tuple) else setattr(m.inputs[7], "default_value", c2)
+        return m.outputs[2]
+    not_skin = mm("GREATER_THAN", rl.outputs["Material Index"], 1.5)
+    en = mm("MULTIPLY", mr(sobel(rl.outputs["Normal"]), 0.62, 1.35, 0.0, 0.32), not_skin)
+    em = mr(sobel(rl.outputs["Material Index"]), 0.8, 2.2, 0.0, 0.45)
+    valid = mm("MULTIPLY", mm("GREATER_THAN", rl.outputs["Alpha"], 0.784),
+               mm("MULTIPLY", mm("GREATER_THAN", rl.outputs["Material Index"], 0.5), mm("LESS_THAN", rl.outputs["Material Index"], 5.5)))
+    efac = mm("MULTIPLY", mm("MAXIMUM", en, em), valid)
+    is_skin = mm("LESS_THAN", rl.outputs["Material Index"], 1.5)
+    is_white = mm("MULTIPLY", mm("GREATER_THAN", rl.outputs["Material Index"], 2.5), mm("LESS_THAN", rl.outputs["Material Index"], 3.5))
+    ink = mixc(is_skin, mixc(is_white, (0.008, 0.015, 0.060, 1.0), (0.14, 0.18, 0.42, 1.0)), (0.18, 0.065, 0.042, 1.0))
+    sa = ng.nodes.new("CompositorNodeSetAlpha")
+    ng.links.new(mixc(efac, rl.outputs["Image"], ink), sa.inputs["Image"])
+    ng.links.new(rl.outputs["Alpha"], sa.inputs["Alpha"])
+    ng.links.new(sa.outputs["Image"], go.inputs["Image"])
+
+
 def make_mat_caches(mzk):
     orig_slots = [s.material for s in mzk.material_slots]
-    other_objs = [o for o in bpy.data.objects if o.type == "MESH" and o != mzk]
+    other_objs = [o for o in bpy.data.objects if o.type == "MESH" and o not in (mzk,) and o.name != "Q_Ground_Shadow"]
     orig_other = {o.name: [s.material for s in o.material_slots] for o in other_objs}
 
     def flat(name, ntype):
@@ -301,10 +468,10 @@ def render_file(sc, out_path: Path):
     bpy.ops.render.render(write_still=True)
 
 
-def run_benchmark(sc, out_dir: Path):
+def run_benchmark(sc, out_dir: Path, shadow_obj):
     bench_dir = out_dir / "_bench"
     bench_dir.mkdir(parents=True, exist_ok=True)
-    # Reference 24-sample CPU
+    set_shadow_visible(shadow_obj, "idle", 0)
     sc.render.engine = "CYCLES"
     sc.cycles.device = "CPU"
     sc.cycles.samples = 24
@@ -316,6 +483,7 @@ def run_benchmark(sc, out_dir: Path):
     t_ref = time.perf_counter() - t0
 
     configure_fast_cycles(sc)
+    setup_inner_lineart_compositor(sc)
     results = {"ref24_s": round(t_ref, 3)}
     for samp in (8, 12):
         sc.cycles.samples = samp
@@ -340,7 +508,7 @@ for s in (8, 12):
     print("BENCHMARK:", results, out.strip())
 
 
-def bake_face_views(sc, arm, mzk, props, ctx, caches, stage_dir: Path, head_rest_m: Matrix, head_off_rest: Vector) -> dict:
+def bake_face_views(sc, arm, mzk, props, ctx, caches, shadow_obj, stage_dir: Path, head_rest_m: Matrix, head_off_rest: Vector) -> dict:
     face_meta = {}
     brows_map = {"neutral": {}, "joy": {"Fcl_BRW_Joy": 1.0}, "angry": {"Fcl_BRW_Angry": 1.0},
                  "sorrow": {"Fcl_BRW_Sorrow": 1.0}, "surprised": {"Fcl_BRW_Surprised": 1.0}}
@@ -354,8 +522,8 @@ def bake_face_views(sc, arm, mzk, props, ctx, caches, stage_dir: Path, head_rest
                   "surprised": {"Fcl_MTH_Surprised": 1.0}, "cat": {"_mouthPress+CatMouth": 1.0}}
 
     non_overlay = {ms.material.name for ms in mzk.material_slots if ms.material and ms.material.name not in OVERLAY_MATS}
-    bang_hold = non_overlay - BANG_MATS
-    face_hold = SKIN_MATS | EYEWHITE_MATS
+    face_hold = SKIN_MATS | EYEWHITE_MATS | BANG_MATS
+    mouth_hold = SKIN_MATS | BANG_MATS
     gn_filter = make_face_gn_filter(mzk)
 
     def clear_face_keys():
@@ -375,32 +543,34 @@ def bake_face_views(sc, arm, mzk, props, ctx, caches, stage_dir: Path, head_rest
         pt_head = (arm.matrix_world @ pb.head) + ((head_cur_m @ head_rest_m.transposed()) @ head_off_rest)
         ang = FACING_ANGLES[vid]
 
-        # 1. Direct & base check at full body camera (for composite verification)
+        # 1. Direct & base check at full body camera (with shadow + inner lineart compositor)
         sc.render.resolution_x = sc.render.resolution_y = 1024
+        sc.use_nodes = True
+        set_shadow_visible(shadow_obj, clip_ref, 0)
         point_camera(sc.camera, ang, tuple(CAM_TARGET), ORTHO_SCALE)
         set_visibility_mode(mzk, caches, None, None, True, gn_filter)
         render_file(sc, vdir / "_direct_check.png")
         set_visibility_mode(mzk, caches, non_overlay, None, True, gn_filter)
         render_file(sc, vdir / "_base_check.png")
 
-        # 2. Face patches at 320x320 (2x of 160x160) centered at pt_head
+        # 2. Face patches at 320x320 (2x of 160x160) centered at pt_head (no compositor lineart on patches)
+        sc.use_nodes = False
+        set_shadow_visible(shadow_obj, None, 0)
         sc.render.resolution_x = sc.render.resolution_y = FACE_PATCH_PX * 2
         point_camera(sc.camera, ang, tuple(pt_head), FACE_ORTHO_SCALE)
 
-        # EyeWhite alpha mask for closed/squinted eyelids
+        # EyeWhite & build-only bangs masks
         set_visibility_mode(mzk, caches, EYEWHITE_MATS, BANG_MATS | SKIN_MATS, False, gn_filter)
         render_file(sc, vdir / "_eyewhite.png")
+        set_visibility_mode(mzk, caches, BANG_MATS, None, False, gn_filter)
+        render_file(sc, vdir / "_bangs_mask.png")
 
         # Iris (clean circular iris behind bangs & lashes)
         clear_face_keys()
         set_visibility_mode(mzk, caches, IRIS_MATS, None, False, gn_filter)
         render_file(sc, vdir / "iris.png")
 
-        # Bangs occlusion layer (order 28; hold out headband/bows/collar/skin/back-hair so bangs only cover face)
-        set_visibility_mode(mzk, caches, BANG_MATS, bang_hold, False, gn_filter)
-        render_file(sc, stage_dir / f"face/{vid}/bangs.png")
-
-        # Brows
+        # Brows (hold out skin/eyewhite/bangs)
         brow_rel = {}
         for bk, bkeys in brows_map.items():
             clear_face_keys()
@@ -410,7 +580,7 @@ def bake_face_views(sc, arm, mzk, props, ctx, caches, stage_dir: Path, head_rest
             render_file(sc, stage_dir / rel)
             brow_rel[bk] = rel
 
-        # Eyes + eyelid skin patch for closed/squint expressions
+        # Eyes + eyelid skin patch (both holding out bangs)
         eye_rel = {}
         for ek, ekeys in eyes_map.items():
             clear_face_keys()
@@ -419,16 +589,16 @@ def bake_face_views(sc, arm, mzk, props, ctx, caches, stage_dir: Path, head_rest
             rel = f"face/{vid}/eyes/{ek}.png"
             render_file(sc, stage_dir / rel)
             if ek in ("half", "closed", "joy", "fun", "angry", "sorrow"):
-                set_visibility_mode(mzk, caches, SKIN_MATS, None, False, gn_filter)
+                set_visibility_mode(mzk, caches, SKIN_MATS, BANG_MATS, False, gn_filter)
                 render_file(sc, vdir / f"_skin_{ek}.png")
             eye_rel[ek] = rel
 
-        # Mouths (hold out opaque face skin so hidden mouth cavity stays masked when closed)
+        # Mouths (hold out skin + bangs)
         mouth_rel = {}
         for mk, mkeys in mouths_map.items():
             clear_face_keys()
             ctx.set_face(mkeys)
-            set_visibility_mode(mzk, caches, MOUTH_MATS, SKIN_MATS, False, gn_filter)
+            set_visibility_mode(mzk, caches, MOUTH_MATS, mouth_hold, False, gn_filter)
             rel = f"face/{vid}/mouths/{mk}.png"
             render_file(sc, stage_dir / rel)
             mouth_rel[mk] = rel
@@ -436,14 +606,15 @@ def bake_face_views(sc, arm, mzk, props, ctx, caches, stage_dir: Path, head_rest
         face_meta[vid] = {
             "baseSize": [FACE_PATCH_PX, FACE_PATCH_PX],
             "anchor": [0.5, 0.5],
-            "irisRange": [6, 4],
+            "irisRange": [3, 2],
             "brows": brow_rel,
             "eyes": eye_rel,
             "iris": f"face/{vid}/iris.png",
             "mouths": mouth_rel,
-            "bangs": f"face/{vid}/bangs.png",
+            "bangs": None,
         }
 
+    sc.use_nodes = True
     set_visibility_mode(mzk, caches, None, None, True, gn_filter)
     sc.render.resolution_x = sc.render.resolution_y = 1024
     return face_meta
@@ -453,6 +624,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--benchmark", action="store_true")
     parser.add_argument("--only-face", action="store_true")
+    parser.add_argument("--gate1", action="store_true")
     parser.add_argument("--clips", nargs="*", help="Optional subset of clip ids to re-render into existing raw_manifest")
     args, _ = parser.parse_known_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
 
@@ -464,11 +636,13 @@ def main():
 
     bpy.ops.wm.open_mainfile(filepath=str(out_dir / "aqua_q_master.blend"))
     sc = bpy.context.scene
+    shadow_obj = ensure_shadow_plane()
     if args.benchmark:
-        run_benchmark(sc, out_dir)
+        run_benchmark(sc, out_dir, shadow_obj)
         return
 
     configure_fast_cycles(sc)
+    setup_inner_lineart_compositor(sc)
     arm = bpy.data.objects["Prefab rig | 171 ordered original bind matrices"]
     mzk = bpy.data.objects["Mzkagami | Original full body, with native vertex IDs"]
     arm.animation_data_clear()
@@ -476,18 +650,52 @@ def main():
     caches = make_mat_caches(mzk)
     non_overlay = {ms.material.name for ms in mzk.material_slots if ms.material and ms.material.name not in OVERLAY_MATS}
 
-    # Reference J_Bip_C_Head rotation & offset from bone head to face center
     head_bone = arm.data.bones["J_Bip_C_Head"]
     head_rest_m = head_bone.matrix_local.to_3x3()
     head_off_rest = HEAD_REST_WORLD - (arm.matrix_world @ head_bone.head_local)
-
-    # Exact floor pivot from ortho projection of (0,0,0)
     point_camera(sc.camera, 0.0, tuple(CAM_TARGET), ORTHO_SCALE)
     _, pivot_y = world_to_norm(Vector((0.0, 0.0, 0.0)), sc.camera)
     pivot = [0.5, round(pivot_y, 4)]
 
     manifest_path = raw_root / "raw_manifest.json"
-    if args.only_face and manifest_path.is_file():
+    if args.gate1:
+        gate_specs = {"idle": (0, 4, 8), "thinking": (3,), "speaking": (3,), "sit": (3,), "nap": (2,)}
+        apply_clip_frame(ctx, props, "idle", 0)
+        set_shadow_visible(shadow_obj, "idle", 0)
+        set_visibility_mode(mzk, caches, None, None, True)
+        for vn, ang, tgt, scale in (
+            ("front", 0.0, (0.0, 0.0, 0.67), 1.48), ("three_quarter", 40.0, (0.0, 0.0, 0.67), 1.48),
+            ("side", 90.0, (0.0, 0.08, 0.67), 1.48), ("back", 180.0, (0.0, 0.0, 0.67), 1.48),
+            ("face", 0.0, (0.0, -0.02, 0.86), 0.56),
+        ):
+            point_camera(sc.camera, ang, tgt, scale)
+            render_file(sc, stage_dir / "gate1" / f"cmp_{vn}.png")
+        clips_meta = {}
+        for cid, fidxs in gate_specs.items():
+            spec = CLIPS_SPEC[cid]
+            ang = FACING_ANGLES[spec["facing"]]
+            hide_face = spec["faceOverlay"] != "none"
+            frames_meta = []
+            for fi in fidxs:
+                apply_clip_frame(ctx, props, cid, fi)
+                set_shadow_visible(shadow_obj, cid, fi)
+                point_camera(sc.camera, ang, tuple(CAM_TARGET), ORTHO_SCALE)
+                set_visibility_mode(mzk, caches, non_overlay if hide_face else None, None, True)
+                rel = f"clips/{cid}/{cid}_{fi:03d}.png"
+                render_file(sc, stage_dir / rel)
+                entry = {"file": rel}
+                if hide_face:
+                    entry["head"] = compute_head_anchor(arm, sc.camera, head_rest_m, head_off_rest)
+                frames_meta.append(entry)
+            c_obj = {"fps": spec["fps"], "loop": spec["loop"], "facing": spec["facing"],
+                     "mirrorable": spec["mirrorable"], "faceOverlay": spec["faceOverlay"], "pivot": pivot, "frames": frames_meta}
+            if spec["faceView"]:
+                c_obj["faceView"] = spec["faceView"]
+            clips_meta[cid] = c_obj
+        raw_manifest = {"form": "q", "designWidth": DESIGN_SIZE, "designHeight": DESIGN_SIZE, "pivot": pivot,
+                        "hitZones": {"head": [0.32, 0.06, 0.68, 0.48], "body": [0.30, 0.48, 0.70, 0.92], "tail": [0.24, 0.74, 0.76, 0.95]},
+                        "clips": clips_meta}
+    elif args.only_face and manifest_path.is_file():
         raw_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     else:
         existing_clips = json.loads(manifest_path.read_text(encoding="utf-8")).get("clips", {}) if (args.clips and manifest_path.is_file()) else {}
@@ -503,6 +711,7 @@ def main():
             frames_meta = []
             for fi in range(spec["frames"]):
                 apply_clip_frame(ctx, props, cid, fi)
+                set_shadow_visible(shadow_obj, cid, fi)
                 point_camera(sc.camera, ang, tuple(CAM_TARGET), ORTHO_SCALE)
                 set_visibility_mode(mzk, caches, non_overlay if hide_face else None, None, True)
                 rel = f"clips/{cid}/{cid}_{fi:03d}.png"
@@ -511,26 +720,21 @@ def main():
                 if hide_face:
                     entry["head"] = compute_head_anchor(arm, sc.camera, head_rest_m, head_off_rest)
                 frames_meta.append(entry)
-            c_obj = {
-                "fps": spec["fps"], "loop": spec["loop"], "facing": spec["facing"],
-                "mirrorable": spec["mirrorable"], "faceOverlay": spec["faceOverlay"],
-                "pivot": pivot, "frames": frames_meta,
-            }
+            c_obj = {"fps": spec["fps"], "loop": spec["loop"], "facing": spec["facing"],
+                     "mirrorable": spec["mirrorable"], "faceOverlay": spec["faceOverlay"], "pivot": pivot, "frames": frames_meta}
             if spec["faceView"]:
                 c_obj["faceView"] = spec["faceView"]
             clips_meta[cid] = c_obj
             print(f"BAKED_CLIP {cid} ({spec['frames']}f) elapsed={time.perf_counter() - t_start:.1f}s")
+        raw_manifest = {"form": "q", "designWidth": DESIGN_SIZE, "designHeight": DESIGN_SIZE, "pivot": pivot,
+                        "hitZones": {"head": [0.32, 0.06, 0.68, 0.48], "body": [0.30, 0.48, 0.70, 0.92], "tail": [0.24, 0.74, 0.76, 0.95]},
+                        "clips": clips_meta}
 
-        raw_manifest = {
-            "form": "q", "designWidth": DESIGN_SIZE, "designHeight": DESIGN_SIZE, "pivot": pivot,
-            "hitZones": {"head": [0.32, 0.06, 0.68, 0.48], "body": [0.30, 0.48, 0.70, 0.92], "tail": [0.24, 0.74, 0.76, 0.95]},
-            "clips": clips_meta,
-        }
-
-    raw_manifest["face"] = bake_face_views(sc, arm, mzk, props, ctx, caches, stage_dir, head_rest_m, head_off_rest)
+    raw_manifest["face"] = bake_face_views(sc, arm, mzk, props, ctx, caches, shadow_obj, stage_dir, head_rest_m, head_off_rest)
     manifest_path.write_text(json.dumps(raw_manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    py_src = POST_BATCH_PY.replace("{RAW_ROOT}", str(raw_root)).replace("{STAGE_DIR}", str(stage_dir)).replace("{FACE_PX}", str(FACE_PATCH_PX))
+    py_src = (POST_BATCH_PY.replace("{RAW_ROOT}", str(raw_root)).replace("{STAGE_DIR}", str(stage_dir))
+              .replace("{FACE_PX}", str(FACE_PATCH_PX)).replace("{GATE1}", "1" if args.gate1 else "0"))
     subprocess.run(
         ["uv", "run", "--project", str(REPO_ROOT / "tools" / "art-pipeline"), "--locked", "--offline", "python", "-"],
         input=py_src, text=True, check=True,

@@ -202,22 +202,29 @@ def apply_secondary_motion(
     hair_amp: float = 2.2,
     ear_amp: float = 3.0,
     ribbon_amp: float = 3.5,
+    gravity_drape: float = 0.0,
 ):
     """Apply deterministic phase-lagged periodic motion to hair, ear-fins, and rear bow tails."""
     ph = 2.0 * math.pi * t
-    # Ahoge & front bangs
+    # Ahoge & front bangs (roots stay anchored)
     ctx.rot_world("J_Sec_Hair1_10", hair_amp * math.sin(ph), hair_amp * 0.8 * math.cos(ph), 0.0)
     ctx.rot_world("J_Sec_Hair2_10", hair_amp * 1.2 * math.sin(ph - 0.5), 0.0, 0.0)
     for b_idx, p_off in (("01", 0.2), ("02", 0.5), ("03", 0.7), ("04", 0.9), ("05", 1.1), ("06", 1.3), ("07", 0.4)):
-        s = hair_amp * 0.55 * math.sin(ph - p_off)
-        ctx.rot_world(f"J_Sec_Hair1_{b_idx}", s * 0.6, s, 0.0)
-    # Long back hair locks (4-segment lag)
+        s = hair_amp * 0.45 * math.sin(ph - p_off)
+        ctx.rot_world(f"J_Sec_Hair1_{b_idx}", s * 0.5, s, 0.0)
+    # Long back hair locks (4-segment attenuated weights so scalp roots stay anchored)
+    seg_weights = (0.25, 0.55, 0.85, 1.05)
     for chain, p_off in (("11", 0.3), ("12", 0.7), ("13", 1.0), ("14", 0.4), ("15", 0.8), ("16", 1.1), ("17", 0.5), ("18", 0.9)):
         for seg in range(1, 5):
             bn = f"J_Sec_Hair{seg}_{chain}"
             if bn in ctx.p_bones:
-                ctx.rot_world(bn, hair_amp * 0.65 * math.sin(ph - p_off - seg * 0.45),
-                              hair_amp * 0.45 * math.cos(ph - p_off - seg * 0.35), 0.0)
+                sw_seg = seg_weights[seg - 1]
+                ctx.rot_world(
+                    bn,
+                    -gravity_drape * sw_seg + hair_amp * sw_seg * 0.65 * math.sin(ph - p_off - seg * 0.45),
+                    hair_amp * sw_seg * 0.45 * math.cos(ph - p_off - seg * 0.35),
+                    0.0,
+                )
     # Whale ear-fins
     for bn, sgn, p_off in (("J_Opt_L_CatEar1_02", -1.0, 0.3), ("J_Opt_L_CatEar1_04", -1.0, 0.4),
                            ("J_Opt_R_CatEar1_01", 1.0, 0.35), ("J_Opt_R_CatEar1_03", 1.0, 0.45)):
@@ -309,19 +316,18 @@ def pose_idle(ctx: PoseCtx, t: float):
     ph = 2.0 * math.pi * t
     br = math.sin(ph)
     sw = math.sin(ph - 0.3)
-    apply_base_pose(ctx, arm_down=55.0 + 1.5 * br, arm_fwd=10.0, elbow_bend=20.0 + 2.0 * br)
-    ctx.set_hips_world(0.0, 0.0, 0.003 * br)
-    ctx.rot_world("J_Bip_C_Hips", 0.0, 1.2 * sw, 1.0 * sw)
-    ctx.rot_world("J_Bip_C_Chest", 1.5 * br, -1.0 * sw, 0.0)
-    ctx.rot_world("J_Bip_C_Head", -1.5 * br, 1.2 * sw, 1.5 * math.cos(ph))
-    # Tail slow S-wave grounded at z=0
-    ctx.rot_world("J_Opt_C_FoxTail2_01", 0.0, 3.0 * sw, 4.5 * sw)
-    ctx.rot_world("J_Opt_C_FoxTail4_01", 0.0, 4.0 * math.sin(ph - 0.8), 6.0 * math.sin(ph - 0.8))
-    ctx.rot_world("Q fluke.L", 0.0, 3.5 * math.sin(ph - 1.2), 0.0)
-    ctx.rot_world("Q fluke.R", 0.0, -3.5 * math.sin(ph - 1.2), 0.0)
-    apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=5.0, sway=1.2)
-    apply_secondary_motion(ctx, t, hair_amp=1.8, ear_amp=2.5, ribbon_amp=2.5)
-    ctx.clamp_floor(0.0, include_tail=True)
+    apply_base_pose(ctx, arm_down=55.5 + 0.6 * br, arm_fwd=10.0, elbow_bend=20.0 + 0.8 * br)
+    ctx.set_hips_world(0.0, 0.0, 0.0)
+    ctx.rot_world("J_Bip_C_Hips", 0.0, 0.0, 0.0)
+    ctx.rot_world("J_Bip_C_Chest", 0.9 * br, 0.0, 0.0)
+    ctx.rot_world("J_Bip_C_Head", -0.4 * br, 0.0, 0.0)
+    # Tail base quiet; gentle tip & fluke drift
+    ctx.rot_world("J_Opt_C_FoxTail4_01", 0.0, 1.2 * sw, 2.2 * sw)
+    ctx.rot_world("Q fluke.L", 0.0, 1.8 * math.sin(ph - 1.2), 0.0)
+    ctx.rot_world("Q fluke.R", 0.0, -1.8 * math.sin(ph - 1.2), 0.0)
+    apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=5.0, sway=0.5)
+    apply_secondary_motion(ctx, t, hair_amp=0.65, ear_amp=1.2, ribbon_amp=1.2)
+    ctx.clamp_floor(0.0, include_tail=False)
 
 
 def pose_thinking(ctx: PoseCtx, t: float):
@@ -329,8 +335,8 @@ def pose_thinking(ctx: PoseCtx, t: float):
     br = math.sin(ph)
     apply_base_pose(ctx, arm_down=56.0, arm_fwd=10.0, elbow_bend=22.0)
     ctx.rot_world("J_Bip_C_Chest", 2.0, -2.5, 2.0)
-    # Keep yaw subtle (<=4 deg) so faceOverlay stays pixel-locked
-    ctx.rot_world("J_Bip_C_Head", -2.5 + 1.5 * br, -4.0, -3.5)
+    # Keep abs(rx)<=1.5 deg and rz=0 so faceOverlay stays pixel-locked
+    ctx.rot_world("J_Bip_C_Head", -1.2 + 0.3 * br, -4.0, 0.0)
     # Right hand raised thoughtfully near chin
     ctx.rot_world("J_Bip_R_Shoulder", 0.0, 12.0, -10.0)
     ctx.rot_world("J_Bip_R_UpperArm", -36.0, 14.0, -48.0)
@@ -340,11 +346,11 @@ def pose_thinking(ctx: PoseCtx, t: float):
     ctx.rot_world("J_Bip_L_UpperArm", -8.0, -48.0, 22.0)
     ctx.rot_world("J_Bip_L_LowerArm", -12.0, -10.0, 44.0)
     # Tail slow thoughtful sway on floor
-    ctx.rot_world("J_Opt_C_FoxTail3_01", 0.0, 4.0 * math.sin(ph), 8.0 * math.sin(ph))
-    ctx.rot_world("J_Opt_C_FoxTail5_01", 0.0, 5.0 * math.sin(ph - 0.7), 10.0 * math.sin(ph - 0.7))
-    apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=5.0, sway=1.2)
-    apply_secondary_motion(ctx, t, hair_amp=1.8, ear_amp=3.0, ribbon_amp=2.5)
-    ctx.clamp_floor(0.0, include_tail=True)
+    ctx.rot_world("J_Opt_C_FoxTail3_01", 0.0, 3.0 * math.sin(ph), 6.0 * math.sin(ph))
+    ctx.rot_world("J_Opt_C_FoxTail5_01", 0.0, 4.0 * math.sin(ph - 0.7), 8.0 * math.sin(ph - 0.7))
+    apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=5.0, sway=1.0)
+    apply_secondary_motion(ctx, t, hair_amp=1.4, ear_amp=2.2, ribbon_amp=2.0)
+    ctx.clamp_floor(0.0, include_tail=False)
 
 
 def pose_listening(ctx: PoseCtx, t: float):
@@ -352,16 +358,16 @@ def pose_listening(ctx: PoseCtx, t: float):
     nod = math.sin(ph)
     apply_base_pose(ctx, arm_down=54.0, arm_fwd=16.0, elbow_bend=34.0)
     ctx.rot_world("J_Bip_C_Chest", 4.0 + 1.5 * nod, 0.0, 0.0)
-    ctx.rot_world("J_Bip_C_Head", 3.5 * nod, 2.5, 2.0)
+    ctx.rot_world("J_Bip_C_Head", 1.5 * nod, 2.5, 0.0)
     # Hands loosely clasped forward at waist
     ctx.rot_world("J_Bip_L_UpperArm", -14.0, -46.0, 26.0)
     ctx.rot_world("J_Bip_R_UpperArm", -14.0, 46.0, -26.0)
     ctx.rot_world("J_Bip_L_LowerArm", -12.0, -12.0, 42.0)
     ctx.rot_world("J_Bip_R_LowerArm", -12.0, 12.0, -42.0)
-    ctx.rot_world("J_Opt_C_FoxTail4_01", 0.0, 4.0 * math.sin(ph), 5.0 * math.sin(ph))
-    apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=5.0, sway=1.3)
-    apply_secondary_motion(ctx, t, hair_amp=2.0, ear_amp=5.0, ribbon_amp=3.0)
-    ctx.clamp_floor(0.0, include_tail=True)
+    ctx.rot_world("J_Opt_C_FoxTail4_01", 0.0, 3.0 * math.sin(ph), 4.0 * math.sin(ph))
+    apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=5.0, sway=1.0)
+    apply_secondary_motion(ctx, t, hair_amp=1.5, ear_amp=4.0, ribbon_amp=2.4)
+    ctx.clamp_floor(0.0, include_tail=False)
 
 
 def pose_speaking(ctx: PoseCtx, t: float):
@@ -369,16 +375,16 @@ def pose_speaking(ctx: PoseCtx, t: float):
     g1, g2 = math.sin(ph), math.cos(ph)
     apply_base_pose(ctx, arm_down=52.0, arm_fwd=14.0, elbow_bend=30.0)
     ctx.rot_world("J_Bip_C_Chest", 2.0 + 1.5 * g1, 1.5 * g2, 2.0 * g1)
-    ctx.rot_world("J_Bip_C_Head", 2.0 * g2, -1.5 * g1, 2.5 * g1)
+    ctx.rot_world("J_Bip_C_Head", 1.2 * g2, -1.5 * g1, 0.0)
     # Expressive alternating hand gestures
     ctx.rot_world("J_Bip_L_UpperArm", -14.0 + 8.0 * g1, -46.0 + 6.0 * g1, 22.0)
     ctx.rot_world("J_Bip_R_UpperArm", -14.0 - 8.0 * g1, 46.0 - 6.0 * g1, -22.0)
     ctx.rot_world("J_Bip_L_LowerArm", -16.0 - 10.0 * g1, -10.0, 46.0 + 10.0 * g2)
     ctx.rot_world("J_Bip_R_LowerArm", -16.0 + 10.0 * g1, 10.0, -46.0 - 10.0 * g2)
-    ctx.rot_world("J_Opt_C_FoxTail3_01", 0.0, 4.5 * g1, 7.0 * g1)
-    apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=6.0, sway=1.8)
-    apply_secondary_motion(ctx, t, hair_amp=2.4, ear_amp=4.0, ribbon_amp=3.5)
-    ctx.clamp_floor(0.0, include_tail=True)
+    ctx.rot_world("J_Opt_C_FoxTail3_01", 0.0, 3.5 * g1, 5.5 * g1)
+    apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=6.0, sway=1.5)
+    apply_secondary_motion(ctx, t, hair_amp=1.8, ear_amp=3.5, ribbon_amp=3.0)
+    ctx.clamp_floor(0.0, include_tail=False)
 
 
 def pose_working(ctx: PoseCtx, t: float):
@@ -387,16 +393,16 @@ def pose_working(ctx: PoseCtx, t: float):
     apply_base_pose(ctx, arm_down=48.0, arm_fwd=22.0, elbow_bend=48.0)
     ctx.rot_world("J_Bip_C_Spine", 4.0, 0.0, 0.0)
     ctx.rot_world("J_Bip_C_Chest", 5.0 + 1.0 * w1, 0.0, 0.0)
-    ctx.rot_world("J_Bip_C_Head", 4.0 + 1.5 * math.sin(ph), 0.0, 2.0 * math.sin(ph))
+    ctx.rot_world("J_Bip_C_Head", 1.0 + 0.5 * math.sin(ph), 0.0, 0.0)
     # Rhythmic alternating typing/working arms in front
     ctx.rot_world("J_Bip_L_UpperArm", -18.0 + 4.0 * w1, -44.0, 28.0)
     ctx.rot_world("J_Bip_R_UpperArm", -18.0 - 4.0 * w1, 44.0, -28.0)
     ctx.rot_world("J_Bip_L_LowerArm", -18.0 - 8.0 * w2, -10.0, 48.0)
     ctx.rot_world("J_Bip_R_LowerArm", -18.0 + 8.0 * w2, 10.0, -48.0)
-    ctx.rot_world("J_Opt_C_FoxTail4_01", 0.0, 3.0 * math.sin(ph), 4.0 * math.sin(ph))
-    apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=5.5, sway=1.4)
-    apply_secondary_motion(ctx, t, hair_amp=1.8, ear_amp=2.5, ribbon_amp=2.5)
-    ctx.clamp_floor(0.0, include_tail=True)
+    ctx.rot_world("J_Opt_C_FoxTail4_01", 0.0, 2.5 * math.sin(ph), 3.5 * math.sin(ph))
+    apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=5.5, sway=1.2)
+    apply_secondary_motion(ctx, t, hair_amp=1.4, ear_amp=2.0, ribbon_amp=2.0)
+    ctx.clamp_floor(0.0, include_tail=False)
 
 
 def pose_success(ctx: PoseCtx, t: float):
