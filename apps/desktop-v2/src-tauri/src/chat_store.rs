@@ -21,10 +21,6 @@ pub struct MemoryEntry {
 pub struct StoredTurn {
     pub user: String,
     pub assistant: String,
-    #[serde(default)]
-    pub state_prefix: String,
-    #[serde(default)]
-    pub media_tags: Vec<String>,
     pub reply_chars: usize,
     pub truncated: bool,
     pub completed: bool,
@@ -265,8 +261,6 @@ mod tests {
             turns: vec![StoredTurn {
                 user: "你好".into(),
                 assistant: "我在".into(),
-                state_prefix: "[state] {}".into(),
-                media_tags: vec![],
                 reply_chars: 2,
                 truncated: false,
                 completed: true,
@@ -275,6 +269,13 @@ mod tests {
         store.save_state(1, &state).unwrap();
         assert_eq!(store.load_state(1), Some(state));
         assert_eq!(store.load_state(2), None);
+
+        // Legacy v1 state.json containing state_prefix/media_tags still loads cleanly.
+        let legacy_json = br#"{"version":1,"epoch":1,"summary":"","compaction_count":0,"last_prompt_tokens":10,"turns":[{"user":"u","assistant":"a","state_prefix":"[state] {}","media_tags":[],"reply_chars":1,"truncated":false,"completed":true}]}"#;
+        fs::write(root.join("pets").join("pet-2").join("state.json"), legacy_json).ok();
+        let _ = fs::create_dir_all(root.join("pets").join("pet-2"));
+        fs::write(root.join("pets").join("pet-2").join("state.json"), legacy_json).unwrap();
+        assert_eq!(store.load_state(2).unwrap().turns[0].user, "u");
 
         store
             .save_memories(
@@ -296,8 +297,6 @@ mod tests {
                 &[StoredTurn {
                     user: "灯塔和鲸鱼怎么样".into(),
                     assistant: "灯塔很亮".into(),
-                    state_prefix: String::new(),
-                    media_tags: vec![],
                     reply_chars: 4,
                     truncated: false,
                     completed: true,

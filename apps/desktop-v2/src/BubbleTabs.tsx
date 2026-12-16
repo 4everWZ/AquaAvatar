@@ -10,6 +10,13 @@ const MOOD_LABEL: Record<string, string> = {
   focused: '专注',
 }
 
+const SCENE_LABEL: Record<string, string> = {
+  chat: '闲聊',
+  late_night: '深夜',
+  quiet_work: '专注',
+  rest: '休息',
+}
+
 export function MemoryTab({
   chat,
   onSnapshot,
@@ -125,7 +132,7 @@ export function SettingsTab({
         <div><dt>时段</dt><dd>{ws.weekday} · {ws.period}</dd></div>
         <div><dt>姿态</dt><dd>{ws.posture}</dd></div>
         <div><dt>心情</dt><dd>{MOOD_LABEL[ws.mood] ?? ws.mood}</dd></div>
-        <div><dt>关系</dt><dd>{ws.relationship}</dd></div>
+        <div><dt>场景</dt><dd>{SCENE_LABEL[ws.scene] ?? ws.scene}</dd></div>
         <div><dt>Epoch</dt><dd>{ws.epoch}</dd></div>
         <div><dt>近期互动</dt><dd>{ws.interactions.length ? ws.interactions.join(' / ') : '无'}</dd></div>
       </dl>

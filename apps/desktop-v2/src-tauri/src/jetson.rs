@@ -237,6 +237,7 @@ impl Backend for Jetson {
             "version": 2,
             "op": "chat",
             "watch": true,
+            "scene": req.scene,
             "messages": req.messages,
             "summary": req.summary,
             "memories": req.memories,

@@ -6,14 +6,130 @@ extern "system" {
     fn GetLocalTime(lpSystemTime: *mut SYSTEMTIME);
 }
 
-const MOOD_DECAY: Duration = Duration::from_secs(15 * 60);
-const POKE_WINDOW: Duration = Duration::from_secs(10);
+const TOUCH_COOLDOWN: Duration = Duration::from_secs(2);
+const DECAY_PER_MIN: f32 = 0.05;
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct Capabilities {
-    pub vision: bool,
-    pub audio: bool,
-    pub desktop_control: bool,
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scene {
+    Chat,
+    LateNight,
+    QuietWork,
+    Rest,
+}
+
+impl Scene {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Chat => "chat",
+            Self::LateNight => "late_night",
+            Self::QuietWork => "quiet_work",
+            Self::Rest => "rest",
+        }
+    }
+
+    pub fn derive(period: &str, posture: &str) -> Self {
+        if matches!(posture, "nap" | "eat") {
+            Self::Rest
+        } else if period == "深夜" {
+            Self::LateNight
+        } else if matches!(posture, "read" | "working" | "thinking") {
+            Self::QuietWork
+        } else {
+            Self::Chat
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct BodyState {
+    pub form: String,
+    pub posture: String,
+    pub autonomy_mode: String,
+}
+
+#[derive(Clone, Debug)]
+struct AffectBuffer {
+    valence: f32,
+    arousal: f32,
+    annoyance: f32,
+    last_updated: Instant,
+    last_touch_at: [Option<Instant>; 3],
+}
+
+impl AffectBuffer {
+    fn new(now: Instant) -> Self {
+        Self {
+            valence: 0.0,
+            arousal: 0.0,
+            annoyance: 0.0,
+            last_updated: now,
+            last_touch_at: [None, None, None],
+        }
+    }
+
+    fn decay(&mut self, now: Instant) {
+        let dt = now.saturating_duration_since(self.last_updated);
+        if dt.is_zero() {
+            return;
+        }
+        let step = DECAY_PER_MIN * (dt.as_secs_f32() / 60.0);
+        self.valence = move_toward_zero(self.valence, step).clamp(-1.0, 1.0);
+        self.arousal = (self.arousal - step).clamp(0.0, 1.0);
+        self.annoyance = (self.annoyance - step).clamp(0.0, 1.0);
+        self.last_updated = now;
+    }
+
+    fn apply_touch(&mut self, kind: &str, now: Instant) -> bool {
+        let (idx, dv, da, dn): (usize, f32, f32, f32) = match kind {
+            "pet" => (0, 0.20, 0.10, -0.20),
+            "poke" => (1, -0.10, 0.15, 0.25),
+            "tail" => (2, -0.05, 0.20, 0.25),
+            _ => return false,
+        };
+        if self.last_touch_at[idx].is_some_and(|prev| now.saturating_duration_since(prev) < TOUCH_COOLDOWN) {
+            return false;
+        }
+        self.decay(now);
+        self.valence = (self.valence + dv.clamp(-0.25, 0.20)).clamp(-1.0, 1.0);
+        self.arousal = (self.arousal + da.clamp(-0.20, 0.20)).clamp(0.0, 1.0);
+        self.annoyance = (self.annoyance + dn.clamp(-0.20, 0.25)).clamp(0.0, 1.0);
+        self.last_touch_at[idx] = Some(now);
+        true
+    }
+
+    fn resolve_mood(&self, current_mood: &str, scene: Scene, posture: &str) -> &'static str {
+        if current_mood == "pouty" {
+            if self.annoyance > 0.20 {
+                return "pouty";
+            }
+        } else if self.annoyance >= 0.45 {
+            return "pouty";
+        }
+        if current_mood == "cheerful" && self.valence > 0.15 {
+            return "cheerful";
+        }
+        if self.valence >= 0.35 {
+            return "cheerful";
+        }
+        if scene == Scene::LateNight || posture == "nap" {
+            return "sleepy";
+        }
+        if scene == Scene::QuietWork {
+            return "focused";
+        }
+        "calm"
+    }
+}
+
+fn move_toward_zero(v: f32, step: f32) -> f32 {
+    if v > 0.0 {
+        (v - step).max(0.0)
+    } else if v < 0.0 {
+        (v + step).min(0.0)
+    } else {
+        0.0
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -21,28 +137,22 @@ pub struct WorldStateSnapshot {
     pub form: String,
     pub posture: String,
     pub autonomy_mode: String,
+    pub scene: Scene,
     pub period: String,
     pub weekday: String,
     pub mood: String,
     pub interactions: Vec<String>,
-    pub relationship: String,
-    pub capabilities: Capabilities,
     pub epoch: u64,
 }
 
 pub struct WorldState {
-    pub form: String,
-    pub posture: String,
-    pub autonomy_mode: String,
+    pub body: BodyState,
     pub period: String,
     pub weekday: String,
     pub mood: String,
     pub interactions: Vec<String>,
-    pub relationship: String,
-    pub capabilities: Capabilities,
     pub epoch: u64,
-    last_mood_at: Option<Instant>,
-    recent_pokes: Vec<Instant>,
+    affect: AffectBuffer,
 }
 
 pub fn period_from_hour(hour: u16) -> &'static str {
@@ -80,23 +190,33 @@ fn local_clock() -> (u16, u16) {
 
 impl WorldState {
     pub fn new(form: &str) -> Self {
+        let now = Instant::now();
         let (hour, dow) = local_clock();
         let period = period_from_hour(hour).to_owned();
-        let mood = if period == "深夜" { "sleepy" } else { "calm" }.to_owned();
+        let scene = Scene::derive(&period, "idle");
+        let mood = if scene == Scene::LateNight { "sleepy" } else { "calm" }.to_owned();
         Self {
-            form: if form == "mature" { "mature" } else { "q" }.to_owned(),
-            posture: "idle".to_owned(),
-            autonomy_mode: "quiet".to_owned(),
+            body: BodyState {
+                form: if form == "mature" { "mature" } else { "q" }.to_owned(),
+                posture: "idle".to_owned(),
+                autonomy_mode: "quiet".to_owned(),
+            },
             period,
             weekday: weekday_name(dow).to_owned(),
             mood,
             interactions: Vec::new(),
-            relationship: "familiar".to_owned(),
-            capabilities: Capabilities::default(),
             epoch: 0,
-            last_mood_at: None,
-            recent_pokes: Vec::new(),
+            affect: AffectBuffer::new(now),
         }
+    }
+
+    pub fn scene(&self) -> Scene {
+        Scene::derive(&self.period, &self.body.posture)
+    }
+
+    fn sync_mood(&mut self) {
+        let scene = self.scene();
+        self.mood = self.affect.resolve_mood(&self.mood, scene, &self.body.posture).to_owned();
     }
 
     pub fn refresh_clock(&mut self, now: Instant) {
@@ -107,27 +227,16 @@ impl WorldState {
     pub fn refresh_with_clock(&mut self, now: Instant, hour: u16, dow: u16) {
         self.period = period_from_hour(hour).to_owned();
         self.weekday = weekday_name(dow).to_owned();
-        if let Some(at) = self.last_mood_at {
-            if now.duration_since(at) >= MOOD_DECAY {
-                self.mood = if self.period == "深夜" || self.posture == "nap" {
-                    "sleepy"
-                } else {
-                    "calm"
-                }
-                .to_owned();
-                self.last_mood_at = None;
-            }
-        } else if self.period == "深夜" && self.mood == "calm" {
-            self.mood = "sleepy".to_owned();
-        }
+        self.affect.decay(now);
+        self.sync_mood();
     }
 
     pub fn set_form(&mut self, form: &str) {
-        self.form = if form == "mature" { "mature" } else { "q" }.to_owned();
+        self.body.form = if form == "mature" { "mature" } else { "q" }.to_owned();
     }
 
     pub fn set_autonomy(&mut self, mode: &str) {
-        self.autonomy_mode = if mode == "lively" { "lively" } else { "quiet" }.to_owned();
+        self.body.autonomy_mode = if mode == "lively" { "lively" } else { "quiet" }.to_owned();
     }
 
     pub fn set_posture(&mut self, posture: &str, now: Instant) {
@@ -138,37 +247,20 @@ impl WorldState {
         if !valid {
             return;
         }
-        self.posture = posture.to_owned();
-        if posture == "nap" {
-            self.mood = "sleepy".to_owned();
-            self.last_mood_at = Some(now);
-        } else if posture == "read" || posture == "working" {
-            self.mood = "focused".to_owned();
-            self.last_mood_at = Some(now);
-        }
+        self.affect.decay(now);
+        self.body.posture = posture.to_owned();
+        self.sync_mood();
     }
 
     pub fn record_touch(&mut self, touch_type: &str, now: Instant) {
-        let kind = match touch_type {
-            "pet" | "poke" | "tail" => touch_type,
-            _ => return,
-        };
+        if !self.affect.apply_touch(touch_type, now) {
+            return;
+        }
         if self.interactions.len() >= 3 {
             self.interactions.remove(0);
         }
-        self.interactions.push(kind.to_owned());
-        if kind == "pet" {
-            self.mood = "cheerful".to_owned();
-            self.last_mood_at = Some(now);
-            self.recent_pokes.clear();
-        } else {
-            self.recent_pokes.retain(|&t| now.duration_since(t) <= POKE_WINDOW);
-            self.recent_pokes.push(now);
-            if self.recent_pokes.len() >= 2 {
-                self.mood = "pouty".to_owned();
-                self.last_mood_at = Some(now);
-            }
-        }
+        self.interactions.push(touch_type.to_owned());
+        self.sync_mood();
     }
 
     pub fn consume_interactions(&mut self) {
@@ -177,62 +269,57 @@ impl WorldState {
 
     pub fn snapshot(&self) -> WorldStateSnapshot {
         WorldStateSnapshot {
-            form: self.form.clone(),
-            posture: self.posture.clone(),
-            autonomy_mode: self.autonomy_mode.clone(),
+            form: self.body.form.clone(),
+            posture: self.body.posture.clone(),
+            autonomy_mode: self.body.autonomy_mode.clone(),
+            scene: self.scene(),
             period: self.period.clone(),
             weekday: self.weekday.clone(),
             mood: self.mood.clone(),
             interactions: self.interactions.clone(),
-            relationship: self.relationship.clone(),
-            capabilities: self.capabilities.clone(),
             epoch: self.epoch,
         }
     }
 
-    pub fn render_delta(
-        &self,
-        epoch_start: bool,
-        prev_snapshot: Option<&WorldStateSnapshot>,
-        extra_recall: Option<&str>,
-    ) -> (String, WorldStateSnapshot) {
-        let cur = self.snapshot();
-        let state_line = match (epoch_start, prev_snapshot) {
-            (false, Some(prev)) => {
-                let mut map = serde_json::Map::new();
-                for (k, a, b) in [
-                    ("form", &cur.form, &prev.form),
-                    ("posture", &cur.posture, &prev.posture),
-                    ("autonomy_mode", &cur.autonomy_mode, &prev.autonomy_mode),
-                    ("period", &cur.period, &prev.period),
-                    ("weekday", &cur.weekday, &prev.weekday),
-                    ("mood", &cur.mood, &prev.mood),
-                ] {
-                    if a != b { map.insert(k.into(), a.clone().into()); }
-                }
-                if cur.interactions != prev.interactions {
-                    map.insert("interactions".into(), serde_json::json!(cur.interactions));
-                }
-                if cur.epoch != prev.epoch {
-                    map.insert("epoch".into(), cur.epoch.into());
-                }
-                if map.is_empty() { String::new() } else { format!("[state] {}", serde_json::Value::Object(map)) }
+    pub fn compile_directive(&self, extra_recall: Option<&str>) -> String {
+        let form_zh = if self.body.form == "mature" { "常规版" } else { "Q版" };
+        let mut lines = vec![
+            "<runtime_directive>".to_owned(),
+            format!(
+                "时段: {} · {} | 形态: {} | 姿态: {}",
+                self.weekday, self.period, form_zh, self.body.posture
+            ),
+        ];
+        if !self.interactions.is_empty() {
+            let events: Vec<&'static str> = self
+                .interactions
+                .iter()
+                .filter_map(|k| match k.as_str() {
+                    "pet" => Some("被轻摸了头"),
+                    "poke" => Some("被戳了一下"),
+                    "tail" => Some("尾巴被碰了一下"),
+                    _ => None,
+                })
+                .collect();
+            if !events.is_empty() {
+                lines.push(format!("刚发生: {}", events.join("、")));
             }
-            _ => format!("[state] {}", serde_json::to_string(&cur).unwrap_or_default()),
+        }
+        let hint = match self.mood.as_str() {
+            "cheerful" => Some("心情不错，语气轻快一点"),
+            "pouty" => Some("刚被逗得有点小别扭，嘴硬但别真生气"),
+            "sleepy" => Some("有点犯困，短句温和地说话"),
+            "focused" => Some("正安安静静陪着干活，回复利落些"),
+            _ => None,
         };
-
-        let recall = extra_recall
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| format!("[recall] {s}"));
-
-        let combined = match (state_line.is_empty(), recall) {
-            (true, None) => String::new(),
-            (false, None) => state_line,
-            (true, Some(r)) => r,
-            (false, Some(r)) => format!("{state_line}\n{r}"),
-        };
-        (combined, cur)
+        if let Some(h) = hint {
+            lines.push(format!("本轮提示: {h}"));
+        }
+        if let Some(recall) = extra_recall.map(str::trim).filter(|s| !s.is_empty()) {
+            lines.push(format!("[recall] {recall}"));
+        }
+        lines.push("</runtime_directive>".to_owned());
+        lines.join("\n")
     }
 }
 
@@ -241,49 +328,70 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mood_transitions_and_decay_work_deterministically() {
+    fn affect_step_cap_cooldown_hysteresis_and_decay() {
         let t0 = Instant::now();
         let mut ws = WorldState::new("q");
         ws.refresh_with_clock(t0, 14, 3);
         assert_eq!(ws.period, "下午");
-        assert_eq!(ws.weekday, "周三");
-
-        ws.record_touch("pet", t0);
-        assert_eq!(ws.mood, "cheerful");
-
-        ws.record_touch("poke", t0 + Duration::from_secs(1));
-        assert_eq!(ws.mood, "cheerful");
-        ws.record_touch("tail", t0 + Duration::from_secs(3));
-        assert_eq!(ws.mood, "pouty");
-        assert_eq!(ws.interactions, vec!["pet", "poke", "tail"]);
-
-        ws.record_touch("pet", t0 + Duration::from_secs(4));
-        assert_eq!(ws.interactions, vec!["poke", "tail", "pet"]);
-        assert_eq!(ws.mood, "cheerful");
-
-        ws.refresh_with_clock(t0 + MOOD_DECAY + Duration::from_secs(5), 15, 3);
+        assert_eq!(ws.scene(), Scene::Chat);
         assert_eq!(ws.mood, "calm");
 
-        ws.refresh_with_clock(t0 + MOOD_DECAY + Duration::from_secs(6), 23, 3);
-        assert_eq!(ws.period, "深夜");
+        // Cooldown blocks rapid duplicate touches of the same kind within 2s.
+        ws.record_touch("pet", t0);
+        ws.record_touch("pet", t0 + Duration::from_millis(500));
+        assert_eq!(ws.interactions, vec!["pet"]);
+        assert_eq!(ws.mood, "calm"); // 0.20 < 0.35 enter threshold
+
+        // Second pet after cooldown crosses 0.35 -> cheerful.
+        ws.record_touch("pet", t0 + Duration::from_secs(3));
+        assert_eq!(ws.mood, "cheerful"); // valence = 0.40
+
+        // Single poke lowers valence by -0.10 to 0.30 (> 0.15 exit threshold -> stays cheerful).
+        ws.record_touch("poke", t0 + Duration::from_secs(4));
+        assert_eq!(ws.mood, "cheerful");
+
+        // Poke cooldown prevents immediate double-poke, tail after 1s pushes annoyance to 0.50 >= 0.45 -> pouty.
+        ws.record_touch("tail", t0 + Duration::from_secs(5));
+        assert_eq!(ws.mood, "pouty");
+
+        // Decay after 10 minutes lowers annoyance by 0.50 -> <= 0.20 -> leaves pouty.
+        ws.refresh_with_clock(t0 + Duration::from_secs(5 + 600), 14, 3);
+        assert_ne!(ws.mood, "pouty");
+        assert_eq!(ws.mood, "calm");
+
+        // Late night clock shifts Scene and sleepy mood.
+        ws.refresh_with_clock(t0 + Duration::from_secs(6 + 600), 23, 3);
+        assert_eq!(ws.scene(), Scene::LateNight);
         assert_eq!(ws.mood, "sleepy");
     }
 
     #[test]
-    fn delta_rendering_emits_full_on_epoch_start_and_only_changes_thereafter() {
+    fn scene_derivation_and_directive_compilation_stay_clean() {
         let t0 = Instant::now();
-        let mut ws = WorldState::new("q");
+        let mut ws = WorldState::new("mature");
         ws.refresh_with_clock(t0, 10, 1);
-        let (full, snap1) = ws.render_delta(true, None, None);
-        assert!(full.starts_with("[state] {"));
-        assert!(full.contains("\"relationship\":\"familiar\""));
+        assert_eq!(ws.scene(), Scene::Chat);
 
-        let (empty, snap2) = ws.render_delta(false, Some(&snap1), None);
-        assert_eq!(empty, "");
+        ws.set_posture("read", t0);
+        assert_eq!(ws.scene(), Scene::QuietWork);
+        assert_eq!(ws.mood, "focused");
 
-        ws.set_posture("sit", t0);
-        let (delta, _) = ws.render_delta(false, Some(&snap2), Some("之前聊过小鲸鱼"));
-        assert!(delta.contains("[state] {\"posture\":\"sit\"}"));
-        assert!(delta.contains("[recall] 之前聊过小鲸鱼"));
+        ws.set_posture("eat", t0 + Duration::from_secs(1));
+        assert_eq!(ws.scene(), Scene::Rest);
+
+        ws.record_touch("pet", t0 + Duration::from_secs(3));
+        let dir = ws.compile_directive(Some("之前聊过小鲸鱼"));
+        assert!(dir.starts_with("<runtime_directive>\n"));
+        assert!(dir.contains("形态: 常规版"));
+        assert!(dir.contains("刚发生: 被轻摸了头"));
+        assert!(dir.contains("[recall] 之前聊过小鲸鱼"));
+        assert!(dir.ends_with("\n</runtime_directive>"));
+        // Raw affect floats must never leak into directive or snapshot JSON.
+        assert!(!dir.contains("0."));
+        let snap_json = serde_json::to_string(&ws.snapshot()).unwrap();
+        assert!(!snap_json.contains("relationship"));
+        assert!(!snap_json.contains("capabilities"));
+        assert!(!snap_json.contains("valence"));
+        assert!(!snap_json.contains("annoyance"));
     }
 }

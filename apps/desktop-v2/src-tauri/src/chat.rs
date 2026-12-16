@@ -20,8 +20,8 @@ const MAX_INPUT: usize = 4_000;
 const MAX_REPLY: usize = 12_000;
 const MAX_TURNS: usize = 100;
 const MAX_MEMORY_CHARS: usize = 256;
-const DEFAULT_CTX_SIZE: usize = 4_096;
-const DEFAULT_PERSONA_TOKENS: usize = 260;
+const DEFAULT_CTX_SIZE: usize = 32_768;
+const DEFAULT_PERSONA_TOKENS: usize = 120;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ActivityPhase {
@@ -57,6 +57,7 @@ pub struct ChatDoneMeta { pub prompt_tokens: Option<usize>, pub cached_tokens: O
 #[derive(Clone, Debug)]
 pub struct ChatRequest {
     pub messages: Vec<Message>,
+    pub scene: String,
     pub summary: Option<String>,
     pub memories: Vec<String>,
     pub max_tokens: usize,
@@ -114,8 +115,6 @@ pub struct Snapshot {
 struct Turn {
     user: String,
     assistant: String,
-    state_prefix: String,
-    media_tags: Vec<String>,
     reply_chars: usize,
     truncated: bool,
     completed: bool,
@@ -128,27 +127,21 @@ impl Turn {
         )
     }
 
-    fn outbound_user(&self) -> String {
-        if self.state_prefix.is_empty() { self.user.clone() } else { format!("{}\n{}", self.state_prefix, self.user) }
-    }
-
     fn tokens(&self) -> usize {
-        estimate_tokens(&self.state_prefix) + estimate_tokens(&self.user) + estimate_tokens(&self.assistant) + 6
+        estimate_tokens(&self.user) + estimate_tokens(&self.assistant) + 6
     }
 
     fn to_stored(&self) -> StoredTurn {
         StoredTurn {
-            user: self.user.clone(), assistant: self.assistant.clone(), state_prefix: self.state_prefix.clone(),
-            media_tags: self.media_tags.clone(), reply_chars: self.reply_chars,
-            truncated: self.truncated, completed: self.completed,
+            user: self.user.clone(), assistant: self.assistant.clone(),
+            reply_chars: self.reply_chars, truncated: self.truncated, completed: self.completed,
         }
     }
 
     fn from_stored(s: StoredTurn) -> Self {
         Self {
-            user: s.user, assistant: s.assistant, state_prefix: s.state_prefix,
-            media_tags: s.media_tags, reply_chars: s.reply_chars,
-            truncated: s.truncated, completed: s.completed,
+            user: s.user, assistant: s.assistant,
+            reply_chars: s.reply_chars, truncated: s.truncated, completed: s.completed,
         }
     }
 }
@@ -167,7 +160,8 @@ struct Session {
     memories: Vec<MemoryEntry>,
     next_memory_id: u64,
     world: WorldState,
-    last_state_snapshot: Option<WorldStateSnapshot>,
+    pending_directive: Option<String>,
+    pending_recall: Option<String>,
     reset_cache: bool,
     archived_count: usize,
 }
@@ -184,8 +178,8 @@ impl Session {
             draft: String::new(), revision: 0, turns, error: None, epoch: persisted.epoch,
             summary: persisted.summary, compaction_count: persisted.compaction_count, compaction_warning: None,
             last_prompt_tokens: persisted.last_prompt_tokens, last_cached_tokens: 0,
-            memories, next_memory_id, world, last_state_snapshot: None, reset_cache: false,
-            archived_count: store.archived_count(id),
+            memories, next_memory_id, world, pending_directive: None, pending_recall: None,
+            reset_cache: false, archived_count: store.archived_count(id),
         }
     }
 
@@ -197,10 +191,10 @@ impl Session {
         }
     }
 
-    fn push(&mut self, user: String, state_prefix: String) {
+    fn push(&mut self, user: String) {
         if self.turns.len() == MAX_TURNS { self.turns.pop_front(); }
         self.turns.push_back(Turn {
-            user, assistant: String::new(), state_prefix, media_tags: Vec::new(),
+            user, assistant: String::new(),
             reply_chars: 0, truncated: false, completed: false,
         });
     }
@@ -209,7 +203,8 @@ impl Session {
         let mem: usize = self.memories.iter().map(|m| estimate_tokens(&m.text) + 4).sum();
         let sum = estimate_tokens(&self.summary);
         let turns: usize = self.turns.iter().map(Turn::tokens).sum();
-        persona_tokens + mem + sum + turns
+        let dir = self.pending_directive.as_deref().map_or(0, estimate_tokens);
+        persona_tokens + mem + sum + turns + dir
     }
 
     fn occupancy_pct(&self, ctx_size: usize, persona_tokens: usize) -> u8 {
@@ -223,8 +218,9 @@ impl Session {
         let base = persona_tokens
             + self.memories.iter().map(|m| estimate_tokens(&m.text) + 4).sum::<usize>()
             + estimate_tokens(&self.summary);
+        let dir_tokens = self.pending_directive.as_deref().map_or(0, estimate_tokens);
         let emergency_cap = (ctx_size * 95) / 100;
-        let mut used = base + current.map_or(0, Turn::tokens);
+        let mut used = base + current.map_or(0, Turn::tokens) + dir_tokens;
         let mut kept: Vec<&Turn> = current.into_iter().collect();
         for turn in iter.filter(|t| t.completed) {
             let cost = turn.tokens();
@@ -232,9 +228,15 @@ impl Session {
             used += cost;
             kept.push(turn);
         }
+        let total = kept.len();
         let mut out = Vec::new();
-        for turn in kept.into_iter().rev() {
-            out.push(Message { role: "user".into(), text: turn.outbound_user() });
+        for (idx, turn) in kept.into_iter().rev().enumerate() {
+            let is_pending_turn = include_pending && idx + 1 == total;
+            let text = match (is_pending_turn, self.pending_directive.as_deref()) {
+                (true, Some(dir)) if !dir.is_empty() => format!("{dir}\n\n{}", turn.user),
+                _ => turn.user.clone(),
+            };
+            out.push(Message { role: "user".into(), text });
             if !turn.assistant.is_empty() {
                 out.push(Message { role: "assistant".into(), text: turn.assistant.clone() });
             }
@@ -480,6 +482,8 @@ impl Chat {
                 }
                 let s = &mut state.sessions[id - 1];
                 changed |= s.error.take().is_some();
+                s.pending_directive = None;
+                s.pending_recall = None;
                 if action == "clear" {
                     s.draft.clear();
                     changed |= !s.turns.is_empty() || !s.summary.is_empty();
@@ -488,7 +492,6 @@ impl Chat {
                     s.compaction_warning = None;
                     s.last_prompt_tokens = 0;
                     s.last_cached_tokens = 0;
-                    s.last_state_snapshot = None;
                     s.reset_cache = true;
                     s.epoch += 1;
                     s.world.epoch = s.epoch;
@@ -534,15 +537,11 @@ impl Chat {
             let s = &mut state.sessions[id - 1];
             let now = Instant::now();
             s.world.refresh_clock(now);
-            let epoch_start = s.turns.is_empty() || s.last_state_snapshot.is_none();
-            let (prefix, snap) = s.world.render_delta(
-                epoch_start,
-                s.last_state_snapshot.as_ref(),
-                recalled.as_deref(),
-            );
-            s.last_state_snapshot = Some(snap);
+            let directive = s.world.compile_directive(recalled.as_deref());
+            s.pending_recall = recalled;
+            s.pending_directive = (!directive.is_empty()).then_some(directive);
             s.world.consume_interactions();
-            s.push(trimmed.into(), prefix);
+            s.push(trimmed.into());
             s.draft.clear();
         }
         state.sessions[id - 1].error = None;
@@ -640,16 +639,9 @@ impl Worker {
         s.world.epoch = s.epoch;
         s.compaction_count += 1;
         s.last_prompt_tokens = 0;
-        s.last_state_snapshot = None;
         if has_pending {
-            let recall = s.turns.back().and_then(|t| {
-                t.state_prefix.lines().find(|l| l.starts_with("[recall] ")).map(|l| l.trim_start_matches("[recall] ").to_owned())
-            });
-            let (prefix, snap) = s.world.render_delta(true, None, recall.as_deref());
-            if let Some(pending) = s.turns.back_mut().filter(|t| !t.completed) {
-                pending.state_prefix = prefix;
-            }
-            s.last_state_snapshot = Some(snap);
+            let directive = s.world.compile_directive(s.pending_recall.as_deref());
+            s.pending_directive = (!directive.is_empty()).then_some(directive);
         }
         s.compaction_warning = None;
         s.reset_cache = true;
@@ -709,6 +701,7 @@ impl Worker {
                         let reset_cache = std::mem::take(&mut s.reset_cache);
                         ChatRequest {
                             messages: s.build_outbound(ctx_size, persona, true),
+                            scene: s.world.scene().as_str().to_owned(),
                             summary: (!s.summary.is_empty()).then(|| s.summary.clone()),
                             memories: s.memories.iter().map(|m| m.text.clone()).collect(),
                             max_tokens: 1024,
@@ -798,6 +791,10 @@ impl Worker {
                     if let Some(pt) = pm.persona_tokens.filter(|&v| v > 0) { state.persona_tokens = pt; }
                 }
                 let s = &mut state.sessions[id - 1];
+                if active.kind == Kind::Send {
+                    s.pending_directive = None;
+                    s.pending_recall = None;
+                }
                 if let Some(dm) = done_meta {
                     if let Some(pt) = dm.prompt_tokens { s.last_prompt_tokens = pt; }
                     if let Some(ct) = dm.cached_tokens { s.last_cached_tokens = ct; }
@@ -816,7 +813,12 @@ impl Worker {
             Err(Failure::Offline(message)) => { state.health = Connection::Offline; Some(message.to_owned()) }
             Err(Failure::Reply(message)) => { state.health = Connection::Ready; Some(message.to_owned()) }
         };
-        state.sessions[id - 1].error = error;
+        let s = &mut state.sessions[id - 1];
+        s.error = error;
+        if active.kind == Kind::Send {
+            s.pending_directive = None;
+            s.pending_recall = None;
+        }
         state.changed(id, before);
     }
 }
@@ -828,12 +830,14 @@ mod tests {
 
     const TIMEOUT: Duration = Duration::from_secs(3);
 
-    struct PhaseBackend;
+    struct PhaseBackend { outbound_log: Arc<Mutex<Vec<Vec<Message>>>> }
     impl Backend for PhaseBackend {
         fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> {
             Ok(ProbeMeta { ctx_size: Some(1024), persona_tokens: Some(100) })
         }
         fn run(&self, req: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
+            assert!(!req.scene.is_empty());
+            self.outbound_log.lock().unwrap().push(req.messages.clone());
             if !req.messages.is_empty() { emit("在的"); }
             Ok(ChatDoneMeta { prompt_tokens: Some(120), cached_tokens: Some(80) })
         }
@@ -851,7 +855,7 @@ mod tests {
             Ok(ChatDoneMeta { prompt_tokens: Some(900), cached_tokens: Some(0) })
         }
         fn compact(&self, _: &str, turns: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> {
-            assert!(turns.iter().all(|t| !t.user.contains("[state]")));
+            assert!(turns.iter().all(|t| !t.user.contains("<runtime_directive>") && !t.user.contains("[state]")));
             Ok("紧凑摘要".into())
         }
     }
@@ -884,7 +888,8 @@ mod tests {
     #[test]
     fn activity_phases_emit_thinking_speaking_idle_and_probe_is_silent() {
         let (tx, rx) = mpsc::channel();
-        let chat = Chat::new(Some(Arc::new(PhaseBackend)), ChatStore::in_memory(), Arc::new(move |id, p| { let _ = tx.send((id, p)); }));
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let chat = Chat::new(Some(Arc::new(PhaseBackend { outbound_log: Arc::clone(&log) })), ChatStore::in_memory(), Arc::new(move |id, p| { let _ = tx.send((id, p)); }));
         action(&chat, 1, "probe", "");
         wait_for_slot(&chat);
         assert!(rx.try_recv().is_err());
@@ -895,6 +900,17 @@ mod tests {
         assert_eq!(events, vec![(1, ActivityPhase::Thinking), (1, ActivityPhase::Speaking), (1, ActivityPhase::Idle)]);
         let snap = action(&chat, 1, "state", "");
         assert_eq!((snap.ctx_size, snap.prompt_tokens, snap.cached_tokens), (1024, 120, 80));
+
+        // Second turn strips <runtime_directive> from turn 1 and injects fresh directive only before turn 2.
+        action(&chat, 1, "send", "第二句");
+        wait_for_slot(&chat);
+        let guard = log.lock().unwrap();
+        assert_eq!(guard.len(), 2);
+        assert!(guard[0][0].text.contains("<runtime_directive>") && guard[0][0].text.ends_with("你好"));
+        assert_eq!(guard[1][0].text, "你好");
+        assert!(guard[1][2].text.contains("<runtime_directive>") && guard[1][2].text.ends_with("第二句"));
+        let ui_snap = action(&chat, 1, "state", "");
+        assert!(ui_snap.messages.iter().all(|m| !m.text.contains("<runtime_directive>")));
     }
 
     #[test]
@@ -917,7 +933,7 @@ mod tests {
         let snap = action(&chat, 1, "state", "");
         assert!(snap.compaction_count >= 1 && snap.archived_count >= 1);
         assert_eq!(snap.summary, "紧凑摘要");
-        assert!(snap.messages.iter().all(|m| !m.text.contains("[state]")));
+        assert!(snap.messages.iter().all(|m| !m.text.contains("<runtime_directive>") && !m.text.contains("[state]")));
 
         let after_del = chat.memory_action(1, "delete", "", Some(mem_id)).unwrap();
         assert!(after_del.memories.is_empty());

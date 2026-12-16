@@ -6,16 +6,17 @@ export type MemoryEntry = {
   created_at: number
 }
 
+export type SceneKind = 'chat' | 'late_night' | 'quiet_work' | 'rest'
+
 export type WorldStateSnapshot = {
   form: 'q' | 'mature'
   posture: string
   autonomy_mode: 'quiet' | 'lively'
+  scene: SceneKind
   period: string
   weekday: string
   mood: string
   interactions: string[]
-  relationship: string
-  capabilities: { vision: boolean; audio: boolean; desktop_control: boolean }
   epoch: number
 }
 
@@ -42,12 +43,11 @@ export const defaultWorldState: WorldStateSnapshot = {
   form: 'q',
   posture: 'idle',
   autonomy_mode: 'quiet',
+  scene: 'chat',
   period: '白天',
   weekday: '今天',
   mood: 'calm',
   interactions: [],
-  relationship: 'familiar',
-  capabilities: { vision: false, audio: false, desktop_control: false },
   epoch: 0,
 }
 
@@ -59,7 +59,7 @@ export const initialChat: ChatSnapshot = {
   error: null,
   epoch: 0,
   summary: '',
-  ctx_size: 4096,
+  ctx_size: 32768,
   occupancy_pct: 0,
   cached_tokens: 0,
   prompt_tokens: 0,
