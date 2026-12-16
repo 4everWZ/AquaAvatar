@@ -1,5 +1,6 @@
 use super::{
     chat_store::{now_unix_secs, ChatStore, MemoryEntry, PersistedState, StoredTurn, MAX_MEMORIES},
+    life::{Clock, Life, LifeSnapshot},
     world_state::{WorldState, WorldStateSnapshot},
 };
 use serde::Serialize;
@@ -79,7 +80,7 @@ pub fn estimate_tokens(text: &str) -> usize {
     for ch in text.chars() {
         if ch.is_ascii() { ascii += 1; } else { cjk += 1; }
     }
-    ((cjk * 3 + 1) / 2 + (ascii + 3) / 4).max(1)
+    ((cjk * 3).div_ceil(2) + ascii.div_ceil(4)).max(1)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -160,7 +161,10 @@ struct Session {
     memories: Vec<MemoryEntry>,
     next_memory_id: u64,
     world: WorldState,
+    life_initialized: bool,
+    restore_pending: bool,
     pending_directive: Option<String>,
+    pending_interactions: Vec<String>,
     pending_recall: Option<String>,
     reset_cache: bool,
     archived_count: usize,
@@ -169,6 +173,12 @@ struct Session {
 impl Session {
     fn new(id: usize, store: &ChatStore) -> Self {
         let mut world = WorldState::new(if id == 1 { "q" } else { "mature" });
+        world.life.stagger(id);
+        let record = store.load_life(id);
+        let life_initialized = record.is_some();
+        if let Some(record) = record {
+            world.restore_life(record, now_unix_secs());
+        }
         let memories = store.load_memories(id);
         let next_memory_id = memories.iter().map(|m| m.id).max().unwrap_or(0) + 1;
         let persisted = store.load_state(id).unwrap_or_default();
@@ -178,9 +188,54 @@ impl Session {
             draft: String::new(), revision: 0, turns, error: None, epoch: persisted.epoch,
             summary: persisted.summary, compaction_count: persisted.compaction_count, compaction_warning: None,
             last_prompt_tokens: persisted.last_prompt_tokens, last_cached_tokens: 0,
-            memories, next_memory_id, world, pending_directive: None, pending_recall: None,
+            memories, next_memory_id, world, life_initialized, restore_pending: life_initialized,
+            pending_directive: None,
+            pending_interactions: Vec::new(), pending_recall: None,
             reset_cache: false, archived_count: store.archived_count(id),
         }
+    }
+
+    fn sync_life(
+        &mut self, store: &ChatStore, id: usize, clock: Clock,
+        action: Option<(&str, &str, u64)>,
+    ) -> Result<(), String> {
+        let mut next = self.world.life.clone();
+        if let Some((source, value, revision)) = action {
+            next.act(source, value, revision, clock)?;
+        } else if self.restore_pending && next.needs_recovery(clock.now) && !clock.busy {
+            next.recover(clock);
+        } else {
+            next.poll(clock);
+        }
+        if self.life_initialized && next == self.world.life && !self.world.save_error {
+            self.restore_pending = false;
+            return Ok(());
+        }
+        let previous = std::mem::replace(&mut self.world.life, next);
+        self.world.refresh_clock(Instant::now());
+        if store.save_life(id, &self.world.life_record(clock.now)).is_err() {
+            // A renderer must never get a completion receipt that could not
+            // survive a restart. Preserve the last committed revision.
+            self.world.life = previous;
+            self.world.refresh_clock(Instant::now());
+            if !self.world.save_error { self.revision += 1; }
+            self.world.save_error = true;
+            return Err("无法保存生活状态，保留上次进度。".into());
+        }
+        if self.life_initialized || previous != self.world.life || self.world.save_error {
+            self.revision += 1;
+        }
+        self.life_initialized = true;
+        self.restore_pending = false;
+        self.world.save_error = false;
+        Ok(())
+    }
+
+    fn resume_if_needed(&mut self, store: &ChatStore, id: usize, clock: Clock) -> Result<(), String> {
+        if self.restore_pending && !clock.busy && self.world.life.needs_recovery(clock.now) {
+            self.sync_life(store, id, clock, None)?;
+        }
+        Ok(())
     }
 
     fn to_persisted(&self) -> PersistedState {
@@ -393,11 +448,33 @@ impl Chat {
     }
 
     pub fn record_touch(&self, id: usize, touch_type: &str) {
-        self.with_world(id, |w, now| { w.refresh_clock(now); w.record_touch(touch_type, now); });
+        self.with_world(id, |w, now| {
+            w.refresh_clock(now);
+            if w.record_touch(touch_type, now) {
+                w.save_error = self.store.save_life(id, &w.life_record(now_unix_secs())).is_err();
+            }
+        });
     }
 
-    pub fn set_posture(&self, id: usize, posture: &str) {
-        self.with_world(id, |w, now| { w.refresh_clock(now); w.set_posture(posture, now); });
+    pub fn life_snapshot(&self, id: usize) -> LifeSnapshot {
+        let Ok(mut state) = self.state.lock() else { return Life::new(0).snapshot(); };
+        let busy = state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send);
+        let Some(session) = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)) else {
+            return Life::new(0).snapshot();
+        };
+        let clock = session.world.clock(busy);
+        let _ = session.sync_life(&self.store, id, clock, None);
+        session.world.life_snapshot()
+    }
+
+    pub fn life_action(&self, id: usize, source: &str, value: &str, revision: u64) -> Result<LifeSnapshot, String> {
+        let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
+        let busy = state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send);
+        let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        let clock = session.world.clock(busy);
+        session.resume_if_needed(&self.store, id, clock)?;
+        session.sync_life(&self.store, id, clock, Some((source, value, revision)))?;
+        Ok(session.world.life_snapshot())
     }
 
     pub fn set_form(&self, id: usize, form: &str) {
@@ -405,7 +482,13 @@ impl Chat {
     }
 
     pub fn set_autonomy(&self, id: usize, mode: &str) {
-        self.with_world(id, |w, _| w.set_autonomy(mode));
+        self.with_world(id, |w, now| {
+            if w.body.autonomy_mode != mode {
+                w.refresh_clock(now);
+                w.set_autonomy(mode);
+                w.save_error = self.store.save_life(id, &w.life_record(now_unix_secs())).is_err();
+            }
+        });
     }
 
     pub fn memory_action(
@@ -469,6 +552,11 @@ impl Chat {
         let mut state = self.state.lock().map_err(|_| "无法读取聊天状态。")?;
         let before = state.connection();
 
+        if matches!(action, "state" | "send") {
+            let busy = state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send);
+            let session = &mut state.sessions[id - 1];
+            let _ = session.resume_if_needed(&self.store, id, session.world.clock(busy));
+        }
         match action {
             "state" => return Ok(state.snapshot(id)),
             "stop" | "clear" => {
@@ -483,6 +571,7 @@ impl Chat {
                 let s = &mut state.sessions[id - 1];
                 changed |= s.error.take().is_some();
                 s.pending_directive = None;
+                s.pending_interactions.clear();
                 s.pending_recall = None;
                 if action == "clear" {
                     s.draft.clear();
@@ -540,7 +629,7 @@ impl Chat {
             let directive = s.world.compile_directive(recalled.as_deref());
             s.pending_recall = recalled;
             s.pending_directive = (!directive.is_empty()).then_some(directive);
-            s.world.consume_interactions();
+            s.pending_interactions = std::mem::take(&mut s.world.interactions);
             s.push(trimmed.into());
             s.draft.clear();
         }
@@ -588,7 +677,7 @@ impl Chat {
             .spawn(move || task.run(id, kind, backend))
             .is_err()
         {
-            worker.finish_error("无法启动 Jetson 聊天。".into());
+            worker.finish_error("无法启动 Jetson 聊天。");
             return self.action(id, "state", "");
         }
         Ok(snapshot)
@@ -639,10 +728,6 @@ impl Worker {
         s.world.epoch = s.epoch;
         s.compaction_count += 1;
         s.last_prompt_tokens = 0;
-        if has_pending {
-            let directive = s.world.compile_directive(s.pending_recall.as_deref());
-            s.pending_directive = (!directive.is_empty()).then_some(directive);
-        }
         s.compaction_warning = None;
         s.reset_cache = true;
         let _ = self.store.save_state(id, &s.to_persisted());
@@ -695,6 +780,13 @@ impl Worker {
                         let ctx_size = state.ctx_size;
                         let persona = state.persona_tokens;
                         let s = &mut state.sessions[id - 1];
+                        // Compaction may have taken long enough for an acknowledged
+                        // movement. Capture scene and position together at dispatch,
+                        // but keep touches received after Send for the next turn.
+                        s.world.refresh_clock(Instant::now());
+                        s.pending_directive = Some(s.world.compile_turn_directive(
+                            s.pending_recall.as_deref(), &s.pending_interactions,
+                        ));
                         if compact_err && s.estimated_tokens(persona) >= (ctx_size * 95) / 100 {
                             s.compaction_warning = Some("自动压缩失败，本次发送已临时裁剪最早历史。".into());
                         }
@@ -817,6 +909,7 @@ impl Worker {
         s.error = error;
         if active.kind == Kind::Send {
             s.pending_directive = None;
+            s.pending_interactions.clear();
             s.pending_recall = None;
         }
         state.changed(id, before);
@@ -964,5 +1057,58 @@ mod tests {
         assert_eq!(val["messages"], serde_json::json!([{ "role": "user", "text": "试写" }]));
         assert_eq!((val["error"].clone(), val["epoch"].clone()), (serde_json::Value::Null, serde_json::json!(0)));
         assert!(action(&chat, 1, "clear", "").messages.is_empty());
+    }
+
+    #[test]
+    fn life_is_shared_across_forms_but_not_across_pets_or_chat_history() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tmp")
+            .join(format!("aqua-life-test-{}-{}", std::process::id(), now_unix_secs()));
+        let store = ChatStore::at_root(dir.clone());
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let backend = PhaseBackend { outbound_log: Arc::clone(&log) };
+        let chat = Chat::new(Some(Arc::new(backend)), store.clone(), Arc::new(|_, _| {}));
+        let reading = chat.life_action(1, "menu", "read", 0).unwrap();
+        chat.set_form(1, "mature");
+        action(&chat, 1, "send", "在做什么？");
+        wait_for_slot(&chat);
+        assert_eq!(chat.life_snapshot(1), reading);
+        assert_eq!(chat.life_snapshot(2).posture, "idle");
+        assert!(log.lock().unwrap()[0][0].text.contains("在沙发上捧书阅读"));
+        let stored = store.load_state(1).unwrap();
+        assert_eq!(stored.turns[0].user, "在做什么？");
+        assert_eq!(stored.turns.len(), 1);
+        chat.set_form(1, "q");
+        assert_eq!(action(&chat, 1, "state", "").world_state.life, reading);
+        let nap = chat.life_action(1, "menu", "nap", 0).unwrap();
+        chat.set_form(1, "mature");
+        assert_eq!(chat.life_snapshot(1), nap);
+        let restarted = Chat::new(None, store.clone(), Arc::new(|_, _| {}));
+        assert_eq!(restarted.life_snapshot(1), nap);
+        assert_eq!(restarted.life_snapshot(2).posture, "idle");
+        assert_eq!(action(&restarted, 1, "state", "").messages.len(), 2);
+        action(&restarted, 1, "clear", "");
+        assert!(store.load_state(1).is_none());
+        assert_eq!(store.load_life(1).unwrap().life.snapshot(), nap);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_life_write_preserves_last_position_and_revision() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tmp")
+            .join(format!("aqua-life-write-test-{}-{}", std::process::id(), now_unix_secs()));
+        let store = ChatStore::at_root(dir.clone());
+        let chat = Chat::new(None, store.clone(), Arc::new(|_, _| {}));
+        let reading = chat.life_action(1, "menu", "read", 0).unwrap();
+        let blocked = dir.join("pets/pet-1/life.json.tmp");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(chat.life_action(1, "menu", "nap", 0).is_err());
+        let snapshot = chat.life_snapshot(1);
+        assert!(snapshot.save_error);
+        assert_eq!(snapshot.revision, reading.revision);
+        assert_eq!(snapshot.posture, "read");
+        assert_eq!(store.load_life(1).unwrap().life.snapshot(), reading);
+        std::fs::remove_dir(&blocked).unwrap();
+        assert_eq!(chat.life_snapshot(1), reading);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

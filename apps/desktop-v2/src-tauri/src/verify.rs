@@ -175,7 +175,10 @@ fn follow_check(pet: &WebviewWindow) -> Result {
     wait("deduplicated outside gaze", 2, || {
         eval(pet, "window.aquaSamples===1 && window.aquaOutside").ok() == Some(json!(true))
     })?;
-    let far = POINT { x: pos.x + size.width as i32 + 1600, y: pos.y };
+    let far = POINT {
+        x: pos.x + size.width as i32 + 1600,
+        y: pos.y,
+    };
     follow::sample(app, Some(far))?;
     wait("far outside gaze emits null", 2, || {
         eval(pet, "window.aquaLookDetail===null").ok() == Some(json!(true))
@@ -207,11 +210,17 @@ fn edit_check(pet: &WebviewWindow, report: &mut Value) -> Result {
     let old = pet.inner_size().map_err(message)?;
     report["initial_size"] = json!(old);
     require_denied(pet, "'scale'")?;
-    pet.eval("window.__TAURI__.core.invoke('pet_set_pref',{key:'locked',value:'true'})").map_err(message)?;
-    wait("locked state synced", 2, || pet.app_handle().state::<Host>().is_locked(1))?;
+    pet.eval("window.__TAURI__.core.invoke('pet_set_pref',{key:'locked',value:'true'})")
+        .map_err(message)?;
+    wait("locked state synced", 2, || {
+        pet.app_handle().state::<Host>().is_locked(1)
+    })?;
     require_denied(pet, "'drag'")?;
-    pet.eval("window.__TAURI__.core.invoke('pet_set_pref',{key:'locked',value:'false'})").map_err(message)?;
-    wait("unlocked state synced", 2, || !pet.app_handle().state::<Host>().is_locked(1))?;
+    pet.eval("window.__TAURI__.core.invoke('pet_set_pref',{key:'locked',value:'false'})")
+        .map_err(message)?;
+    wait("unlocked state synced", 2, || {
+        !pet.app_handle().state::<Host>().is_locked(1)
+    })?;
     pet.eval("document.querySelector('canvas').dispatchEvent(new WheelEvent('wheel',{deltaY:168,bubbles:true,cancelable:true}))").map_err(message)?;
     pet.eval("document.querySelector('canvas').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))").map_err(message)?;
     wait("enter editing", 3, || editing(pet, true))?;
@@ -280,6 +289,103 @@ fn edit_check(pet: &WebviewWindow, report: &mut Value) -> Result {
 #[path = "verify_chat.rs"]
 mod verify_chat;
 
+fn bedtime_check(pet: &WebviewWindow, report: &mut Value) -> Result {
+    let chat = pet.state::<chat::Chat>();
+    let read = "document.documentElement.dataset.clip==='read'";
+    let invoke = |key: &str, value: &str| {
+        pet.eval(format!(
+            "window.__TAURI__.core.invoke('pet_set_pref',{{key:'{key}',value:'{value}'}})"
+        ))
+        .map_err(message)
+    };
+    invoke("action", "read")?;
+    wait("full Chibi read clip", 5, || {
+        eval(pet, read).ok() == Some(json!(true))
+    })?;
+    let reading = chat.life_snapshot(1);
+    for activity in ["thinking", "speaking", "idle"] {
+        pet.eval(format!(
+            "window.dispatchEvent(new CustomEvent('aqua:activity',{{detail:'{activity}'}}))"
+        ))
+        .map_err(message)?;
+        thread::sleep(Duration::from_millis(300));
+        check("read while responding", eval(pet, read)? == true)?;
+    }
+    for target in ["mature", "q"] {
+        invoke("form", target)?;
+        wait("switch while reading", 5, || {
+            form(pet) == Some(json!(target))
+        })?;
+        let snapshot = chat.action(1, "state", "")?;
+        check(
+            "chat agrees with rendered form",
+            json!(snapshot)["world_state"]["form"] == target,
+        )?;
+        check(
+            "shared activity",
+            chat.life_snapshot(1).revision == reading.revision,
+        )?;
+    }
+    wait("resume read", 5, || {
+        eval(pet, read).ok() == Some(json!(true))
+    })?;
+    report["read_across_forms"] = json!(true);
+    pet.eval("document.querySelector('canvas').dispatchEvent(new PointerEvent('pointermove',{bubbles:true}))").map_err(message)?;
+    wait("toolbar", 3, || {
+        eval(pet, "!!document.querySelector('[data-action=actions]')").ok() == Some(json!(true))
+    })?;
+    pet.eval("document.querySelector('[data-action=actions]').click()")
+        .map_err(message)?;
+    wait("invite button", 3, || {
+        eval(pet, "!!document.querySelector('[data-action=invite]')").ok() == Some(json!(true))
+    })?;
+    pet.eval("document.querySelector('[data-action=invite]').click()")
+        .map_err(message)?;
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../../packages/contracts/bedtime.json"))
+            .map_err(message)?;
+    let mut clips = vec![];
+    for step in fixture["steps"]
+        .as_array()
+        .ok_or("missing bedtime steps")?
+        .iter()
+        .skip(1)
+    {
+        let clip = &step["clip"];
+        // A daytime invitation waits for the local reading grace period.
+        let timeout = if clip == "read_out" { 24 } else { 5 };
+        wait(&format!("render {clip}"), timeout, || {
+            eval(pet, "document.documentElement.dataset.clip")
+                .ok()
+                .as_ref()
+                == Some(clip)
+        })?;
+        let state = chat.life_snapshot(1);
+        check(
+            "clip agrees with local life",
+            step["posture"] == state.posture && step["location"] == state.location,
+        )?;
+        clips.push(clip);
+    }
+    report["rendered"] = json!(clips);
+    let asleep = chat.life_snapshot(1);
+    for target in ["mature", "q"] {
+        invoke("form", target)?;
+        wait("switch while sleeping", 5, || {
+            form(pet) == Some(json!(target))
+        })?;
+        check(
+            "shared sleep",
+            chat.life_snapshot(1).revision == asleep.revision,
+        )?;
+    }
+    wait("resume nap", 5, || {
+        eval(pet, "document.documentElement.dataset.clip==='nap'").ok() == Some(json!(true))
+    })?;
+    report["nap_across_forms"] = json!(true);
+    check("sleep confirmed", chat.life_snapshot(1).pending.is_none())
+}
+
 fn run(app: &AppHandle, count: usize, report: &mut Value) -> Result {
     let started = Instant::now();
     let host = app.state::<Host>();
@@ -309,6 +415,9 @@ fn run(app: &AppHandle, count: usize, report: &mut Value) -> Result {
         canvas.push(info);
     }
     report["canvases"] = json!(canvas);
+    if host.verify_life {
+        return bedtime_check(pet, report);
+    }
     thread::sleep(Duration::from_secs(3));
     report["visible"] = json!(sample_set()?);
     wait("native silhouette before resize", 3, || {
@@ -337,15 +446,24 @@ fn run(app: &AppHandle, count: usize, report: &mut Value) -> Result {
     wait("hover toolbar opens", 3, || {
         eval(pet, "document.documentElement.dataset.toolbar==='open' && !!document.querySelector('[data-action=chat]')").ok() == Some(json!(true))
     })?;
-    pet.eval("document.querySelector('[data-action=chat]').click()").map_err(message)?;
+    pet.eval("document.querySelector('[data-action=chat]').click()")
+        .map_err(message)?;
     wait("bubble ready", 8, || host.is_ready("bubble-1"))?;
     let bubble = app.get_webview_window("bubble-1").ok_or("missing bubble")?;
     report["bubble_ready_ms"] = json!(start.elapsed().as_millis());
-    check("compact bubble mode", eval(&bubble, "document.querySelector('[data-mode]')?.dataset.mode==='compact'")? == true)?;
+    check(
+        "compact bubble mode",
+        eval(
+            &bubble,
+            "document.querySelector('[data-mode]')?.dataset.mode==='compact'",
+        )? == true,
+    )?;
     if host.verify_jetson {
         return verify_chat::run(&pets, &bubble, report);
     }
-    bubble.eval("document.querySelector('[data-action=expand]').click()").map_err(message)?;
+    bubble
+        .eval("document.querySelector('[data-action=expand]').click()")
+        .map_err(message)?;
     wait("expanded panel mode", 3, || {
         eval(&bubble, "document.querySelector('[data-mode]')?.dataset.mode==='expanded' && !!document.querySelector('[data-tab=memory]')").ok() == Some(json!(true))
     })?;
@@ -451,6 +569,8 @@ pub fn start(app: AppHandle) {
                 .and_then(|_| {
                     let kind = if app.state::<Host>().verify_jetson {
                         "jetson"
+                    } else if app.state::<Host>().verify_life {
+                        "life"
                     } else {
                         "probe"
                     };

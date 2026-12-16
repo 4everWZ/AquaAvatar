@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { action, initialForm, inHost, region, setPref, type HostState } from './bridge'
+import { action, initialForm, inHost, region, requestLife, setPref, type HostState } from './bridge'
+import { createLifePlayer, type LifeSnapshot } from './life'
 import { bindCharacter, characterName, performActivity } from './character'
 import { Editor } from './Editor'
 import { silhouette } from './geometry'
@@ -20,6 +21,8 @@ export function Pet() {
   const bridgeRef = useRef<HTMLDivElement>(null)
   const toastRef = useRef<HTMLDivElement>(null)
   const commands = useRef<Commands | null>(null)
+  const lifeRef = useRef<ReturnType<typeof createLifePlayer> | null>(null)
+  const [pending, setPending] = useState(false)
   const hitRegionRef = useRef<((force?: boolean, recapture?: boolean) => Promise<void>) | null>(null)
   const [error, setError] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -36,6 +39,12 @@ export function Pet() {
   const toastTimer = useRef<number | undefined>(undefined)
   const hostStateRef = useRef(hostState)
   hostStateRef.current = hostState
+
+  const notify = useCallback((message: string) => {
+    clearTimeout(toastTimer.current)
+    setToast(message)
+    toastTimer.current = window.setTimeout(() => setToast(null), 2400)
+  }, [])
 
   const clearHoverTimers = useCallback(() => {
     clearTimeout(showTimer.current)
@@ -95,8 +104,31 @@ export function Pet() {
     let lastMask = ''
     let lastBodyRects: number[][] = []
     let switching = false
+    let formRetry: number | undefined
     let movingUntil = 0
     let activity: Activity = 'idle'
+
+    const life = inHost ? createLifePlayer(requestLife, (state, clip) => {
+      marker.posture = state.posture
+      marker.step = state.step
+      setPending(!!state.pending)
+      pet?.triggerBehavior?.(clip, { managed: true, fallback: state.posture })
+      maskAt = -Infinity
+    }, notify) : null
+    lifeRef.current = life
+
+    async function confirmForm() {
+      if (!inHost || signal.aborted || !pet || failed) return
+      clearTimeout(formRetry)
+      const current = pet.form
+      try {
+        await setPref('form-ready', current)
+      } catch {
+        if (signal.aborted || pet.form !== current) return
+        notify('正在重新同步形态')
+        formRetry = window.setTimeout(confirmForm, 3000)
+      }
+    }
 
     function updateState() {
       if (!pet || signal.aborted) return
@@ -109,6 +141,7 @@ export function Pet() {
       if (signal.aborted || failed) return
       console.error(e)
       failed = true
+      life?.dispose()
       pet?.pause()
       updateState()
       setError(true)
@@ -178,6 +211,7 @@ export function Pet() {
 
     function syncVisibility() {
       if (!pet || failed) return
+      life?.visible(visible && !document.hidden)
       if (visible && !document.hidden) {
         pet.resume()
         performActivity(pet, activity)
@@ -193,15 +227,20 @@ export function Pet() {
       const next = target ?? (pet.form === 'q' ? 'mature' : 'q')
       if (next === pet.form) return
       switching = true
+      clearTimeout(formRetry)
       pet.contact('cancel')
       setChanging(true)
       maskAt = -Infinity
       try {
-        await pet.setForm(next)
-        if (inHost) void setPref('form', next).catch(() => {})
+        if (!await pet.setForm(next)) return
+        performActivity(pet, activity)
+        await confirmForm()
         maskAt = -Infinity
         updateState()
-      } catch (e) { await fail(e) }
+      } catch {
+        await confirmForm()
+        notify('切换失败，保留当前形态')
+      }
       finally {
         switching = false
         if (!signal.aborted) setChanging(false)
@@ -233,10 +272,7 @@ export function Pet() {
         pet.setLookTarget(point)
       },
       react(type: string, _gesture: Contact) {
-        const msg = TOAST_TEXT[type] ?? TOAST_TEXT.poke
-        clearTimeout(toastTimer.current)
-        setToast(msg)
-        toastTimer.current = window.setTimeout(() => setToast(null), 1800)
+        notify(TOAST_TEXT[type] ?? TOAST_TEXT.poke)
       },
       isLocked: () => hostStateRef.current.locked,
     }, signal)
@@ -273,12 +309,16 @@ export function Pet() {
       const mode = (e as CustomEvent<unknown>).detail
       if (mode === 'quiet' || mode === 'lively') {
         setHostState(prev => ({ ...prev, autonomyMode: mode }))
-        pet?.setBehaviorMode?.(mode)
+        if (!life) pet?.setBehaviorMode?.(mode)
+        else life.visible(visible && !document.hidden)
       }
+    }, { signal })
+    window.addEventListener('aqua:life', e => {
+      if (pet && !failed) life?.accept((e as CustomEvent<LifeSnapshot>).detail)
     }, { signal })
     window.addEventListener('aqua:trigger-behavior', e => {
       const detail = (e as CustomEvent<{ name?: string; opts?: Record<string, unknown> }>).detail
-      if (detail?.name && pet && !failed) pet.triggerBehavior?.(detail.name, detail.opts)
+      if (!life && detail?.name && pet && !failed) pet.triggerBehavior?.(detail.name, detail.opts)
     }, { signal })
     window.addEventListener('aqua:set-form', e => {
       const next = (e as CustomEvent<unknown>).detail
@@ -290,12 +330,21 @@ export function Pet() {
     document.addEventListener('visibilitychange', syncVisibility, { signal })
 
     void bindCharacter(canvas, initialForm, {
-      onFrame() { if (pet && inHost) void hitRegion() },
+      behaviorMode: inHost ? 'reactive' : 'quiet',
+      onFrame(frame) {
+        if (!pet || !inHost) return
+        if (!switching && !failed) life?.frame(frame)
+        const clip = frame.sprite?.ready ? frame.sprite.clip : ''
+        if (clip !== marker.clip) marker.clip = clip
+        void hitRegion()
+      },
       onInteraction: controls.touched,
       onError: fail,
     }).then(async mounted => {
       if (signal.aborted) { mounted.dispose(); return }
       pet = mounted
+      await confirmForm()
+      if (signal.aborted) return
       syncVisibility()
       if (inHost) {
         pet.seek(0)
@@ -303,6 +352,9 @@ export function Pet() {
       }
     }).catch(fail)
     return () => {
+      life?.dispose()
+      clearTimeout(formRetry)
+      lifeRef.current = null
       hitRegionRef.current = null
       clearHoverTimers()
       clearTimeout(toastTimer.current)
@@ -310,7 +362,7 @@ export function Pet() {
       pet?.dispose()
       commands.current = null
     }
-  }, [clearHoverTimers, closeToolbarNow])
+  }, [clearHoverTimers, closeToolbarNow, notify])
 
   const bridgeTop = Math.max(40, Math.min(88, silhouetteBottom - 4))
   return <section ref={container} className={editing ? 'pet editing' : 'pet'} aria-label={characterName}
@@ -325,6 +377,8 @@ export function Pet() {
         aria-label={editing ? `拖动 ${characterName} 移动位置，拖动四角缩放，按 Esc 完成` : `${characterName}，双击或按 Enter 聊天，划过头部抚摸，右键或 F2 编辑`} />
       {!editing && <PetToolbar
         open={toolbarOpen} submenu={submenuOpen} locked={hostState.locked}
+        pending={pending} onInvite={inHost ? () => void lifeRef.current?.invite() : undefined}
+        onPosture={name => void setPref('action', name).catch(() => notify('无法保存动作，已保留原进度'))}
         autonomyMode={hostState.autonomyMode} toast={toast}
         onToggleSubmenu={() => setSubmenuOpen(s => !s)} onCloseAll={closeToolbarNow}
         onPointerEnter={scheduleShow} onPointerLeave={scheduleHide}

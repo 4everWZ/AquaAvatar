@@ -1,3 +1,5 @@
+import type { LifeSnapshot } from './life'
+
 export type ChatAction = 'state' | 'probe' | 'send' | 'stop' | 'clear' | 'compact'
 
 export type MemoryEntry = {
@@ -9,6 +11,7 @@ export type MemoryEntry = {
 export type SceneKind = 'chat' | 'late_night' | 'quiet_work' | 'rest'
 
 export type WorldStateSnapshot = {
+  life?: LifeSnapshot
   form: 'q' | 'mature'
   posture: string
   autonomy_mode: 'quiet' | 'lively'

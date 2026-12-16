@@ -1,3 +1,4 @@
+use super::life::{now_unix_secs, Clock, Life, LifeSnapshot};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::SYSTEMTIME;
@@ -44,7 +45,6 @@ impl Scene {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct BodyState {
     pub form: String,
-    pub posture: String,
     pub autonomy_mode: String,
 }
 
@@ -73,11 +73,15 @@ impl AffectBuffer {
         if dt.is_zero() {
             return;
         }
+        self.fade(dt);
+        self.last_updated = now;
+    }
+
+    fn fade(&mut self, dt: Duration) {
         let step = DECAY_PER_MIN * (dt.as_secs_f32() / 60.0);
         self.valence = move_toward_zero(self.valence, step).clamp(-1.0, 1.0);
         self.arousal = (self.arousal - step).clamp(0.0, 1.0);
         self.annoyance = (self.annoyance - step).clamp(0.0, 1.0);
-        self.last_updated = now;
     }
 
     fn apply_touch(&mut self, kind: &str, now: Instant) -> bool {
@@ -136,6 +140,7 @@ fn move_toward_zero(v: f32, step: f32) -> f32 {
 pub struct WorldStateSnapshot {
     pub form: String,
     pub posture: String,
+    pub life: LifeSnapshot,
     pub autonomy_mode: String,
     pub scene: Scene,
     pub period: String,
@@ -145,8 +150,22 @@ pub struct WorldStateSnapshot {
     pub epoch: u64,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LifeRecord {
+    pub version: u32,
+    pub life: Life,
+    #[serde(default)]
+    affect: [f32; 3],
+    #[serde(default)]
+    mood: String,
+    #[serde(default)]
+    saved_at: u64,
+}
+
 pub struct WorldState {
     pub body: BodyState,
+    pub life: Life,
+    pub save_error: bool,
     pub period: String,
     pub weekday: String,
     pub mood: String,
@@ -179,28 +198,29 @@ pub fn weekday_name(dow: u16) -> &'static str {
     }
 }
 
-fn local_clock() -> (u16, u16) {
+fn local_clock() -> (u16, u16, u64) {
     // SAFETY: GetLocalTime writes all fields of the provided valid SYSTEMTIME pointer.
     unsafe {
         let mut st: SYSTEMTIME = std::mem::zeroed();
         GetLocalTime(&mut st);
-        (st.wHour, st.wDayOfWeek)
+        (st.wHour, st.wDayOfWeek, u64::from(st.wMinute) * 60 + u64::from(st.wSecond))
     }
 }
 
 impl WorldState {
     pub fn new(form: &str) -> Self {
         let now = Instant::now();
-        let (hour, dow) = local_clock();
+        let (hour, dow, _) = local_clock();
         let period = period_from_hour(hour).to_owned();
         let scene = Scene::derive(&period, "idle");
         let mood = if scene == Scene::LateNight { "sleepy" } else { "calm" }.to_owned();
         Self {
             body: BodyState {
                 form: if form == "mature" { "mature" } else { "q" }.to_owned(),
-                posture: "idle".to_owned(),
                 autonomy_mode: "quiet".to_owned(),
             },
+            life: Life::new(now_unix_secs()),
+            save_error: false,
             period,
             weekday: weekday_name(dow).to_owned(),
             mood,
@@ -211,16 +231,16 @@ impl WorldState {
     }
 
     pub fn scene(&self) -> Scene {
-        Scene::derive(&self.period, &self.body.posture)
+        Scene::derive(&self.period, self.life.posture())
     }
 
     fn sync_mood(&mut self) {
         let scene = self.scene();
-        self.mood = self.affect.resolve_mood(&self.mood, scene, &self.body.posture).to_owned();
+        self.mood = self.affect.resolve_mood(&self.mood, scene, self.life.posture()).to_owned();
     }
 
     pub fn refresh_clock(&mut self, now: Instant) {
-        let (hour, dow) = local_clock();
+        let (hour, dow, _) = local_clock();
         self.refresh_with_clock(now, hour, dow);
     }
 
@@ -237,30 +257,58 @@ impl WorldState {
 
     pub fn set_autonomy(&mut self, mode: &str) {
         self.body.autonomy_mode = if mode == "lively" { "lively" } else { "quiet" }.to_owned();
+        self.life.reschedule(mode == "lively");
     }
 
-    pub fn set_posture(&mut self, posture: &str, now: Instant) {
-        let valid = matches!(
-            posture,
-            "idle" | "sit" | "nap" | "read" | "eat" | "walk" | "thinking" | "speaking" | "working"
-        );
-        if !valid {
-            return;
+    pub fn clock(&self, busy: bool) -> Clock {
+        let (hour, _, within_hour) = local_clock();
+        Clock {
+            now: now_unix_secs(),
+            hour,
+            within_hour,
+            lively: self.body.autonomy_mode == "lively",
+            busy,
         }
-        self.affect.decay(now);
-        self.body.posture = posture.to_owned();
+    }
+
+    pub fn life_record(&self, saved_at: u64) -> LifeRecord {
+        LifeRecord {
+            version: 1,
+            life: self.life.clone(),
+            affect: [self.affect.valence, self.affect.arousal, self.affect.annoyance],
+            mood: self.mood.clone(),
+            saved_at,
+        }
+    }
+
+    pub fn restore_life(&mut self, record: LifeRecord, now: u64) {
+        if record.version != 1 || !record.life.valid() { return; }
+        self.life = record.life;
+        let [v, a, n] = record.affect;
+        self.affect.valence = v.clamp(-1.0, 1.0);
+        self.affect.arousal = a.clamp(0.0, 1.0);
+        self.affect.annoyance = n.clamp(0.0, 1.0);
+        self.affect.fade(Duration::from_secs(now.saturating_sub(record.saved_at)));
+        self.mood = record.mood;
         self.sync_mood();
     }
 
-    pub fn record_touch(&mut self, touch_type: &str, now: Instant) {
+    pub fn life_snapshot(&self) -> LifeSnapshot {
+        let mut snapshot = self.life.snapshot();
+        snapshot.save_error = self.save_error;
+        snapshot
+    }
+
+    pub fn record_touch(&mut self, touch_type: &str, now: Instant) -> bool {
         if !self.affect.apply_touch(touch_type, now) {
-            return;
+            return false;
         }
         if self.interactions.len() >= 3 {
             self.interactions.remove(0);
         }
         self.interactions.push(touch_type.to_owned());
         self.sync_mood();
+        true
     }
 
     pub fn consume_interactions(&mut self) {
@@ -270,7 +318,8 @@ impl WorldState {
     pub fn snapshot(&self) -> WorldStateSnapshot {
         WorldStateSnapshot {
             form: self.body.form.clone(),
-            posture: self.body.posture.clone(),
+            posture: self.life.posture().into(),
+            life: self.life_snapshot(),
             autonomy_mode: self.body.autonomy_mode.clone(),
             scene: self.scene(),
             period: self.period.clone(),
@@ -282,17 +331,21 @@ impl WorldState {
     }
 
     pub fn compile_directive(&self, extra_recall: Option<&str>) -> String {
+        self.compile_turn_directive(extra_recall, &self.interactions)
+    }
+
+    pub fn compile_turn_directive(&self, extra_recall: Option<&str>, interactions: &[String]) -> String {
         let form_zh = if self.body.form == "mature" { "常规版" } else { "Q版" };
         let mut lines = vec![
             "<runtime_directive>".to_owned(),
             format!(
                 "时段: {} · {} | 形态: {} | 姿态: {}",
-                self.weekday, self.period, form_zh, self.body.posture
+                self.weekday, self.period, form_zh, self.life.posture()
             ),
+            self.life.directive(),
         ];
-        if !self.interactions.is_empty() {
-            let events: Vec<&'static str> = self
-                .interactions
+        if !interactions.is_empty() {
+            let events: Vec<&'static str> = interactions
                 .iter()
                 .filter_map(|k| match k.as_str() {
                     "pet" => Some("被轻摸了头"),
@@ -372,11 +425,14 @@ mod tests {
         ws.refresh_with_clock(t0, 10, 1);
         assert_eq!(ws.scene(), Scene::Chat);
 
-        ws.set_posture("read", t0);
+        let clock = ws.clock(false);
+        ws.life.act("menu", "read", 0, clock).unwrap();
+        ws.refresh_with_clock(t0, 10, 1);
         assert_eq!(ws.scene(), Scene::QuietWork);
         assert_eq!(ws.mood, "focused");
 
-        ws.set_posture("eat", t0 + Duration::from_secs(1));
+        ws.life.act("menu", "eat", 0, clock).unwrap();
+        ws.refresh_with_clock(t0 + Duration::from_secs(1), 10, 1);
         assert_eq!(ws.scene(), Scene::Rest);
 
         ws.record_touch("pet", t0 + Duration::from_secs(3));
@@ -393,5 +449,31 @@ mod tests {
         assert!(!snap_json.contains("capabilities"));
         assert!(!snap_json.contains("valence"));
         assert!(!snap_json.contains("annoyance"));
+    }
+
+    #[test]
+    fn restore_migrates_optional_fields_and_decays_only_saved_affect() {
+        let start = Instant::now();
+        let mut original = WorldState::new("mature");
+        original.record_touch("pet", start);
+        original.record_touch("pet", start + Duration::from_secs(3));
+        assert_eq!(original.mood, "cheerful");
+        let saved = original.life_record(100);
+        let mut restored = WorldState::new("q");
+        restored.restore_life(saved.clone(), 103);
+        assert_eq!(restored.mood, "cheerful");
+        assert_eq!(restored.body.form, "q");
+        assert!(restored.interactions.is_empty());
+        restored.restore_life(saved.clone(), 3700);
+        assert_ne!(restored.mood, "cheerful");
+        let mut legacy = serde_json::json!({ "version": 1, "life": saved.life });
+        legacy["life"].as_object_mut().unwrap().remove("events");
+        legacy["life"].as_object_mut().unwrap().remove("seed");
+        restored.restore_life(serde_json::from_value(legacy).unwrap(), 3700);
+        assert_eq!(restored.life_snapshot(), original.life_snapshot());
+        let mut invalid = serde_json::to_value(saved).unwrap();
+        invalid["life"]["energy_ticks"] = serde_json::json!(9000000);
+        restored.restore_life(serde_json::from_value(invalid).unwrap(), 3700);
+        assert_eq!(restored.life_snapshot(), original.life_snapshot());
     }
 }

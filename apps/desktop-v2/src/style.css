@@ -114,7 +114,7 @@ footer{margin-top:5px;justify-content:space-between}
 .pet-toolbar button{min-width:28px;height:28px;padding:0 7px;border-radius:999px}
 .pet-toolbar button:hover,.pet-submenu button:hover{background:#dbeaff;color:#1048b8}
 .pet-toolbar button[aria-pressed=true]{background:#245ecf;color:#fff}
-.pet-submenu{border-radius:14px;padding:4px 6px;gap:2px}
+.pet-submenu{border-radius:14px;padding:4px 6px;gap:2px;flex-wrap:wrap;justify-content:center;width:min(206px,94vw)}
 .pet-submenu button{padding:4px 8px;border-radius:9px;white-space:nowrap}
 @media(max-height:320px){
   .bubble{padding:8px 12px}

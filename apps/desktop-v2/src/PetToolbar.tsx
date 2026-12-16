@@ -14,6 +14,9 @@ export function PetToolbar({
   locked,
   autonomyMode,
   toast,
+  pending,
+  onInvite,
+  onPosture,
   onToggleSubmenu,
   onCloseAll,
   onPointerEnter,
@@ -29,6 +32,9 @@ export function PetToolbar({
   locked: boolean
   autonomyMode: AutonomyMode
   toast: string | null
+  pending: boolean
+  onInvite?: () => void
+  onPosture(name: string): void
   onToggleSubmenu(): void
   onCloseAll(): void
   onPointerEnter(): void
@@ -47,7 +53,9 @@ export function PetToolbar({
       <div className="pet-dock" onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>
         {submenu && <div ref={submenuRef} className="pet-submenu" role="menu" aria-label="快捷动作">
           {POSTURES.map(p => <button key={p.id} type="button" role="menuitem" data-posture={p.id}
-            onClick={() => { void setPref('action', p.id); onCloseAll() }}>{p.label}</button>)}
+            onClick={() => { onPosture(p.id); onCloseAll() }}>{p.label}</button>)}
+          {onInvite && <button type="button" role="menuitem" data-action="invite"
+            onClick={() => { onInvite(); onCloseAll() }}>{pending ? '取消邀请' : '邀她休息'}</button>}
         </div>}
         <div ref={toolbarRef} className="pet-toolbar" role="toolbar" aria-label="桌宠快捷栏">
           <button type="button" data-action="chat" title="快捷聊天" aria-label="快捷聊天"

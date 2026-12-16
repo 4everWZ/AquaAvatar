@@ -131,6 +131,12 @@ export function SettingsTab({
       <dl>
         <div><dt>时段</dt><dd>{ws.weekday} · {ws.period}</dd></div>
         <div><dt>姿态</dt><dd>{ws.posture}</dd></div>
+        {ws.life && <>
+          <div><dt>精力</dt><dd>{ws.life.energy} / 100</dd></div>
+          <div><dt>位置</dt><dd>{({ sofa: '沙发', room: '房间', bedside: '床边', bed: '床上' } as Record<string, string>)[ws.life.location]}</dd></div>
+          <div><dt>生活记录</dt><dd>{ws.life.recent_events.slice(-3).join(' · ') || '暂无'}</dd></div>
+          {ws.life.save_error && <div><dt>存档</dt><dd role="alert">暂未保存</dd></div>}
+        </>}
         <div><dt>心情</dt><dd>{MOOD_LABEL[ws.mood] ?? ws.mood}</dd></div>
         <div><dt>场景</dt><dd>{SCENE_LABEL[ws.scene] ?? ws.scene}</dd></div>
         <div><dt>Epoch</dt><dd>{ws.epoch}</dd></div>

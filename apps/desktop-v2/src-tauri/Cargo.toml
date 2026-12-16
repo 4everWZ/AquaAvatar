@@ -1,6 +1,6 @@
 [package]
 name = "aqua-avatar-p0"
-version = "2.0.0-alpha.4"
+version = "2.0.0-alpha.5"
 edition = "2021"
 publish = false
 description = "Aqua Avatar desktop host experiment"

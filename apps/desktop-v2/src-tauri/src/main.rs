@@ -4,6 +4,7 @@ mod chat;
 mod chat_store;
 mod follow;
 mod jetson;
+mod life;
 mod region;
 mod tray;
 mod verify;
@@ -40,6 +41,7 @@ struct Host {
     count: usize,
     verify: bool,
     verify_jetson: bool,
+    verify_life: bool,
     masks: Mutex<HashMap<String, Mask>>,
     ready: Mutex<HashSet<String>>,
     locked: AtomicU8,
@@ -53,6 +55,7 @@ impl Host {
         let mut count = 1;
         let mut verify = false;
         let mut verify_jetson = false;
+        let mut verify_life = false;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -65,18 +68,25 @@ impl Host {
                     }
                 }
                 "--verify" => verify = true,
+                "--verify-life" => verify_life = true,
                 "--verify-jetson" => verify_jetson = true,
                 _ => return Err("unknown parameter".into()),
             }
         }
-        if verify && verify_jetson {
-            return Err("choose either offline or Jetson verification".into());
+        if [verify, verify_jetson, verify_life]
+            .into_iter()
+            .filter(|v| *v)
+            .count()
+            > 1
+        {
+            return Err("choose one verification mode".into());
         }
         Ok(Self {
             interaction: Default::default(),
             count,
-            verify: verify || verify_jetson,
+            verify: verify || verify_jetson || verify_life,
             verify_jetson,
+            verify_life,
             masks: Default::default(),
             ready: Default::default(),
             locked: AtomicU8::new(0),
@@ -145,7 +155,8 @@ fn sync_pet_ui(app: &AppHandle, id: usize) {
         "editing": host.interaction.editing(id),
         "gaze": host.interaction.enabled(),
     });
-    let script = format!("window.dispatchEvent(new CustomEvent('aqua:host-state',{{detail:{payload}}}))");
+    let script =
+        format!("window.dispatchEvent(new CustomEvent('aqua:host-state',{{detail:{payload}}}))");
     for label in [format!("pet-{id}"), format!("bubble-{id}")] {
         if let Some(win) = app.get_webview_window(&label) {
             let _ = win.eval(script.clone());
@@ -271,7 +282,12 @@ fn create(app: &AppHandle, id: usize, bubble: Option<(bool, &str)>) -> Result<We
         let owner = app
             .get_webview_window(&format!("pet-{id}"))
             .ok_or("owner unavailable")?;
-        layout(&window, &owner, if expanded { BUBBLE } else { COMPACT }, None)?;
+        layout(
+            &window,
+            &owner,
+            if expanded { BUBBLE } else { COMPACT },
+            None,
+        )?;
     } else {
         layout(&window, &window, BASE, Some(id))?;
         tray::watch_move(&window)?;
@@ -562,7 +578,9 @@ async fn pet_set_pref(window: WebviewWindow, key: String, value: String) -> Resu
     let pet = app
         .get_webview_window(&format!("pet-{id}"))
         .ok_or("pet unavailable")?;
-    host.last_active_pet.store(id as u8, Relaxed);
+    if key != "form-ready" {
+        host.last_active_pet.store(id as u8, Relaxed);
+    }
     match key.as_str() {
         "locked" => {
             let on = match value.as_str() {
@@ -598,12 +616,12 @@ async fn pet_set_pref(window: WebviewWindow, key: String, value: String) -> Resu
             sync_all_pet_ui(&app);
         }
         "action" => {
-            if !matches!(value.as_str(), "idle" | "sit" | "nap" | "read" | "eat") {
-                return Err("invalid posture action".into());
-            }
-            app.state::<chat::Chat>().set_posture(id, &value);
+            let snapshot = app
+                .state::<chat::Chat>()
+                .life_action(id, "menu", &value, 0)?;
             pet.eval(format!(
-                "window.dispatchEvent(new CustomEvent('aqua:trigger-behavior',{{detail:{{name:'{value}'}}}}))"
+                "window.dispatchEvent(new CustomEvent('aqua:life',{{detail:{}}}))",
+                json!(snapshot)
             ))
             .map_err(message)?;
         }
@@ -623,11 +641,17 @@ async fn pet_set_pref(window: WebviewWindow, key: String, value: String) -> Resu
             if !matches!(value.as_str(), "q" | "mature") {
                 return Err("invalid form value".into());
             }
-            app.state::<chat::Chat>().set_form(id, &value);
             pet.eval(format!(
                 "window.dispatchEvent(new CustomEvent('aqua:set-form',{{detail:'{value}'}}))"
             ))
             .map_err(message)?;
+        }
+        "form-ready" => {
+            id_of(label, "pet")?;
+            if !matches!(value.as_str(), "q" | "mature") {
+                return Err("invalid form value".into());
+            }
+            app.state::<chat::Chat>().set_form(id, &value);
         }
         _ => return Err("unknown preference key".into()),
     }
@@ -635,16 +659,29 @@ async fn pet_set_pref(window: WebviewWindow, key: String, value: String) -> Resu
 }
 
 #[tauri::command]
-fn pet_interact(window: WebviewWindow, touch_type: String, posture: Option<String>) -> Result {
+fn pet_life(
+    window: WebviewWindow,
+    source: String,
+    value: String,
+    revision: u64,
+) -> Result<life::LifeSnapshot> {
+    let id = id_of(window.label(), "pet")?;
+    let chat = window.state::<chat::Chat>();
+    match source.as_str() {
+        "snapshot" => Ok(chat.life_snapshot(id)),
+        "complete" | "invite" | "cancel" => chat.life_action(id, &source, &value, revision),
+        _ => Err("unknown life action".into()),
+    }
+}
+
+#[tauri::command]
+fn pet_interact(window: WebviewWindow, touch_type: String) -> Result {
     let id = id_of(window.label(), "pet")?;
     let host = window.state::<Host>();
     host.last_active_pet.store(id as u8, Relaxed);
     let chat = window.state::<chat::Chat>();
     if matches!(touch_type.as_str(), "pet" | "poke" | "tail") {
         chat.record_touch(id, &touch_type);
-    }
-    if let Some(p) = posture {
-        chat.set_posture(id, &p);
     }
     Ok(())
 }
@@ -744,6 +781,7 @@ fn main() {
             pet_open_panel,
             pet_set_pref,
             pet_interact,
+            pet_life,
             chat_action,
             chat_draft,
             memory_action
@@ -807,5 +845,8 @@ mod tests {
         }
         assert!(Host::parse(["--pets".into(), "8".into()]).is_err());
         assert!(Host::parse(["--verify".into(), "--verify-jetson".into()]).is_err());
+        assert!(Host::parse(["--verify-life".into(), "--verify-jetson".into()]).is_err());
+        let host = Host::parse(["--verify-life".into()]).unwrap();
+        assert!(host.verify && host.verify_life && !host.verify_jetson);
     }
 }

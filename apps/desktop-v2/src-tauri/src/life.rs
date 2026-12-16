@@ -1,0 +1,747 @@
+//! One local clock and one confirmed activity per pet. Both renderers acknowledge
+//! steps using (revision, step). They never advance time on their own.
+use serde::{Deserialize, Serialize};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+const HOUR: u64 = 3600;
+const MAX_ABSENCE: u64 = 24 * HOUR;
+const HEARTBEAT: u64 = 120;
+const OFFLINE_GAP: u64 = 300;
+const ENERGY_UNIT: u64 = 600;
+const KEEP_EVENTS: usize = 6;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Clock {
+    pub now: u64,
+    pub hour: u16,
+    pub within_hour: u64,
+    pub lively: bool,
+    pub busy: bool,
+}
+
+impl Clock {
+    fn night(self) -> bool {
+        self.hour >= 23 || self.hour < 6
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LifeSnapshot {
+    pub revision: u64,
+    pub posture: String,
+    pub location: String,
+    pub energy: u8,
+    pub step: String,
+    pub pending: Option<String>,
+    pub outcome: String,
+    pub book: String,
+    /// Unix seconds. next_at is zero while waiting for a renderer acknowledgement.
+    pub changed_at: u64,
+    pub next_at: u64,
+    pub recent_events: Vec<String>,
+    pub save_error: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Activity {
+    Idle,
+    Sit,
+    Read,
+    Eat,
+    Nap,
+    CloseBook,
+    Stand,
+    Walk,
+    SitBed,
+    TuckIn,
+    // Resting points after interruption. A cancelled step does not teleport
+    // Aqua back to the sofa or complete the rest of the sequence.
+    SofaIdle,
+    BedsideSit,
+    BedSit,
+}
+
+use Activity::*;
+
+impl Activity {
+    fn from_menu(value: &str) -> Result<Self, String> {
+        match value {
+            "idle" => Ok(Idle),
+            "sit" => Ok(Sit),
+            "read" => Ok(Read),
+            "eat" => Ok(Eat),
+            "nap" => Ok(Nap),
+            _ => Err("不支持的生活动作。".into()),
+        }
+    }
+
+    fn frame(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Idle => ("stable", "idle", "room"),
+            Sit => ("stable", "sit", "sofa"),
+            Read => ("stable", "read", "sofa"),
+            Eat => ("stable", "eat", "sofa"),
+            Nap => ("stable", "nap", "bed"),
+            CloseBook => ("close_book", "read", "sofa"),
+            Stand => ("stand", "idle", "sofa"),
+            Walk => ("walk", "walk", "room"),
+            SitBed => ("sit_bed", "sit", "bedside"),
+            TuckIn => ("tuck_in", "sit", "bed"),
+            SofaIdle => ("stable", "idle", "sofa"),
+            BedsideSit => ("stable", "sit", "bedside"),
+            BedSit => ("stable", "sit", "bed"),
+        }
+    }
+
+    fn next(self) -> Option<Self> {
+        Some(match self {
+            CloseBook => Stand,
+            Stand => Walk,
+            Walk => SitBed,
+            SitBed => TuckIn,
+            TuckIn => Nap,
+            _ => return None,
+        })
+    }
+
+    fn cancel(self) -> Self {
+        match self {
+            CloseBook => Read,
+            Stand => SofaIdle,
+            Walk => Idle,
+            SitBed => BedsideSit,
+            TuckIn => BedSit,
+            other => other,
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            Idle => "在房间里休息",
+            Sit => "坐在沙发上",
+            Read => "在沙发上捧书阅读",
+            Eat => "在沙发上吃点心",
+            Nap => "在床上睡着了",
+            CloseBook => "在沙发上合书",
+            Stand => "已把书放在沙发边，正在起身",
+            Walk => "正在房间里走向床边",
+            SitBed => "到了床边，正在坐下",
+            TuckIn => "坐在床上，正在盖被子",
+            SofaIdle => "站在沙发边",
+            BedsideSit => "坐在床边",
+            BedSit => "坐在床上",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Outcome {
+    Idle,
+    Accepted,
+    Declined,
+    Deferred,
+    Cancelled,
+    Completed,
+}
+
+impl Outcome {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Accepted => "accepted",
+            Self::Declined => "declined",
+            Self::Deferred => "deferred",
+            Self::Cancelled => "cancelled",
+            Self::Completed => "completed",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct Event {
+    at: u64,
+    offline: bool,
+    activity: Activity,
+    #[serde(default)]
+    woke_up: bool,
+}
+
+impl Event {
+    fn label(&self) -> String {
+        let source = if self.offline { "离线推演 · " } else { "" };
+        let description = if self.woke_up {
+            "睡醒了"
+        } else {
+            self.activity.description()
+        };
+        format!("{source}{description}")
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Life {
+    revision: u64,
+    #[serde(default)]
+    seed: u64,
+    activity: Activity,
+    outcome: Outcome,
+    changed_at: u64,
+    next_at: u64,
+    settled_at: u64,
+    // Keep sub-unit precision across frequent actions and restarts.
+    energy_ticks: u64,
+    #[serde(default)]
+    events: Vec<Event>,
+}
+
+impl Life {
+    pub fn new(now: u64) -> Self {
+        Self {
+            revision: 1,
+            seed: 0,
+            activity: Idle,
+            outcome: Outcome::Idle,
+            changed_at: now,
+            settled_at: now,
+            next_at: now.saturating_add(45 + now % 46),
+            energy_ticks: 70 * ENERGY_UNIT,
+            events: Vec::new(),
+        }
+    }
+
+    pub fn stagger(&mut self, id: usize) {
+        self.seed = id as u64 * 17;
+        self.reschedule(false);
+    }
+
+    pub fn reschedule(&mut self, lively: bool) {
+        if self.bedtime_pending() || self.activity == Nap {
+            return;
+        }
+        self.next_at = self.changed_at.saturating_add(self.stable_duration(lively));
+    }
+
+    fn stable_duration(&self, lively: bool) -> u64 {
+        let jitter = self.draw(self.changed_at);
+        match (self.activity, lively, self.revision) {
+            (Idle, true, 1) => 15 + jitter % 16,
+            (Idle, false, 1) => 45 + jitter % 46,
+            (Idle, true, _) => 20 + jitter % 31,
+            (Idle, false, _) => 45 + jitter % 76,
+            (_, true, _) => 15 + jitter % 26,
+            (_, false, _) => 25 + jitter % 66,
+        }
+    }
+
+    pub fn valid(&self) -> bool {
+        self.energy_ticks <= 100 * ENERGY_UNIT
+            && self.changed_at <= self.settled_at
+            && self.events.len() <= KEEP_EVENTS
+            && self.events.iter().all(|e| e.at <= self.settled_at)
+            && (self.activity.next().is_some() == (self.next_at == 0))
+            && (self.outcome != Outcome::Deferred || matches!(self.activity, Read | Eat))
+            && self.revision > 0
+            && self.revision < (1 << 53)
+    }
+
+    pub fn posture(&self) -> &'static str {
+        self.activity.frame().1
+    }
+
+    fn energy(&self) -> u8 {
+        ((self.energy_ticks + ENERGY_UNIT / 2) / ENERGY_UNIT) as u8
+    }
+
+    fn step(&self) -> &'static str {
+        if self.outcome == Outcome::Deferred {
+            "deferred"
+        } else {
+            self.activity.frame().0
+        }
+    }
+
+    fn bedtime_pending(&self) -> bool {
+        self.outcome == Outcome::Deferred || self.activity.next().is_some()
+    }
+
+    pub fn snapshot(&self) -> LifeSnapshot {
+        LifeSnapshot {
+            revision: self.revision,
+            posture: self.posture().into(),
+            location: self.activity.frame().2.into(),
+            energy: self.energy(),
+            step: self.step().into(),
+            pending: self.bedtime_pending().then(|| "nap".into()),
+            outcome: self.outcome.label().into(),
+            book: if matches!(self.activity, Read | CloseBook) {
+                "hand"
+            } else {
+                "sofa"
+            }
+            .into(),
+            changed_at: self.changed_at,
+            next_at: self.next_at,
+            recent_events: self.events.iter().map(Event::label).collect(),
+            save_error: false,
+        }
+    }
+
+    pub fn directive(&self) -> String {
+        let energy = match self.energy() {
+            0..=25 => "有些累",
+            26..=75 => "精力平常",
+            _ => "精神不错",
+        };
+        let decision = match self.outcome {
+            Outcome::Deferred => "，想稍后再睡",
+            Outcome::Declined => "，刚婉拒了邀请",
+            Outcome::Cancelled => "，已取消就寝安排",
+            _ => "",
+        };
+        let mut text = format!(
+            "当前生活: {}，{energy}{decision}",
+            self.activity.description()
+        );
+        if !self.events.is_empty() {
+            let recent = &self.events[self.events.len().saturating_sub(3)..];
+            let labels: Vec<_> = recent.iter().map(Event::label).collect();
+            text.push_str(&format!(
+                "\n过去的生活记录（仅限本人活动）: {}",
+                labels.join("、")
+            ));
+        }
+        text
+    }
+
+    fn settle(&mut self, until: u64) {
+        let elapsed = until.saturating_sub(self.settled_at).min(MAX_ABSENCE);
+        self.energy_ticks = if self.activity == Nap {
+            (self.energy_ticks + elapsed * 2).min(100 * ENERGY_UNIT)
+        } else {
+            self.energy_ticks.saturating_sub(elapsed)
+        };
+        self.settled_at = self.settled_at.max(until);
+    }
+
+    // Jitter prevents independent pets drifting into lockstep while keeping a
+    // fixed test clock reproducible. Timing follows the quiet/lively plugin.
+    fn draw(&self, now: u64) -> u64 {
+        self.revision
+            .wrapping_mul(0x9e3779b97f4a7c15)
+            .rotate_left(17)
+            ^ now
+            ^ self.seed
+    }
+
+    fn change(&mut self, activity: Activity, outcome: Outcome, clock: Clock, offline: bool) {
+        self.settle(clock.now);
+        let now = self.settled_at;
+        let woke_up = self.activity == Nap && activity != Nap;
+        if activity != self.activity
+            && (matches!(activity, Read | Nap | Eat | Stand | SitBed)
+                || (offline && activity == Idle)
+                || woke_up)
+        {
+            if self.events.len() == KEEP_EVENTS {
+                self.events.remove(0);
+            }
+            self.events.push(Event {
+                at: now,
+                offline,
+                activity,
+                woke_up,
+            });
+        }
+        self.activity = activity;
+        self.outcome = outcome;
+        self.changed_at = now;
+        self.revision += 1;
+        self.next_at = match activity {
+            _ if activity.next().is_some() => 0,
+            _ if outcome == Outcome::Deferred => now.saturating_add(20),
+            Nap if clock.night() || self.energy() < 25 => now.saturating_add(15 * 60),
+            _ => now.saturating_add(self.stable_duration(clock.lively)),
+        };
+    }
+
+    fn start_bedtime(&mut self, clock: Clock) {
+        let step = match self.activity {
+            Read => CloseBook,
+            BedsideSit | BedSit => TuckIn,
+            _ => Walk,
+        };
+        self.change(step, Outcome::Accepted, clock, false);
+    }
+
+    fn invite(&mut self, target: Activity, clock: Clock) {
+        let tired = self.energy() <= 25 || clock.night();
+        if target == self.activity {
+            self.change(target, Outcome::Completed, clock, false);
+        } else if target == Read {
+            if tired || self.activity == Nap {
+                self.change(self.activity, Outcome::Declined, clock, false);
+            } else {
+                self.change(Read, Outcome::Accepted, clock, false);
+            }
+        } else if !tired && self.energy() >= 90 {
+            self.change(self.activity, Outcome::Declined, clock, false);
+        } else if self.activity == Eat || (self.activity == Read && !tired) {
+            self.change(self.activity, Outcome::Deferred, clock, false);
+        } else {
+            self.start_bedtime(clock);
+        }
+    }
+
+    pub fn act(
+        &mut self,
+        source: &str,
+        value: &str,
+        revision: u64,
+        clock: Clock,
+    ) -> Result<(), String> {
+        if source != "menu" && revision != self.revision {
+            return Err("生活状态已更新，请刷新后再试。".into());
+        }
+        match source {
+            "menu" => self.change(
+                Activity::from_menu(value)?,
+                Outcome::Completed,
+                clock,
+                false,
+            ),
+            "invite" if matches!(value, "read" | "nap") && !self.bedtime_pending() => {
+                self.settle(clock.now);
+                self.invite(Activity::from_menu(value)?, clock);
+            }
+            "complete" if value == self.step() => {
+                let next = self.activity.next().ok_or("没有等待完成的动作。")?;
+                let outcome = if next == Nap {
+                    Outcome::Completed
+                } else {
+                    Outcome::Accepted
+                };
+                self.change(next, outcome, clock, false);
+            }
+            "cancel" if self.bedtime_pending() => {
+                self.change(self.activity.cancel(), Outcome::Cancelled, clock, false)
+            }
+            "autonomous" if value == self.posture() => (), // observed frame, never a new timer
+            _ => return Err("该动作不适用于当前生活状态。".into()),
+        }
+        Ok(())
+    }
+
+    fn choose(&self, clock: Clock) -> Activity {
+        if self.activity != Idle {
+            return Idle;
+        }
+        let roll = self.draw(clock.now) % 100;
+        if roll < if clock.lively { 38 } else { 40 } {
+            Sit
+        } else if roll < if clock.lively { 66 } else { 70 } {
+            Read
+        } else if roll < if clock.lively { 85 } else { 90 } {
+            Nap
+        } else {
+            Eat
+        }
+    }
+
+    pub fn needs_recovery(&self, now: u64) -> bool {
+        now.saturating_sub(self.settled_at) >= OFFLINE_GAP
+    }
+
+    pub fn poll(&mut self, clock: Clock) {
+        if clock.now < self.settled_at {
+            return;
+        }
+        let elapsed = clock.now - self.settled_at;
+        let due = self.next_at;
+        if due == 0 || clock.now < due || clock.busy {
+            if elapsed >= HEARTBEAT {
+                self.settle(clock.now);
+            }
+            return;
+        }
+        self.settle(clock.now);
+        if self.activity == Nap && (clock.night() || self.energy() < 40) {
+            self.next_at = clock.now.saturating_add(15 * 60);
+        } else if self.activity != Nap
+            && (self.bedtime_pending() || clock.night() || self.energy() <= 20)
+        {
+            self.start_bedtime(clock);
+        } else {
+            let target = self.choose(clock);
+            if target == Nap {
+                self.start_bedtime(clock);
+            } else {
+                self.change(target, Outcome::Idle, clock, false);
+            }
+        }
+    }
+
+    // At most one sleep and one wake-up. The cursor and the events they
+    // produced are saved together, including when the system clock jumps.
+    pub fn recover(&mut self, clock: Clock) {
+        if !self.needs_recovery(clock.now) {
+            return;
+        }
+        // After a long restart, settle an interrupted move at the last safe
+        // position. No renderer acknowledged that Aqua ever reached the bed.
+        if self.activity.next().is_some() {
+            self.change(self.activity.cancel(), Outcome::Cancelled, clock, false);
+            return;
+        }
+        let now = clock.now;
+        let gap = (now - self.settled_at).min(MAX_ABSENCE);
+        let start = now - gap;
+        self.settled_at = start;
+        let since_bedtime = ((u64::from(clock.hour) + 1) % 24) * HOUR + clock.within_hour;
+        let crossed_bedtime = gap >= since_bedtime;
+        if self.activity != Nap && (self.bedtime_pending() || clock.night() || crossed_bedtime) {
+            let at = if self.bedtime_pending() {
+                self.next_at.max(start).min(now)
+            } else {
+                now.saturating_sub(since_bedtime).max(start)
+            };
+            self.change(Nap, Outcome::Completed, Clock { now: at, ..clock }, true);
+        }
+        if self.activity == Nap && !clock.night() && now >= self.next_at {
+            let awake = now
+                .saturating_sub(u64::from(clock.hour.saturating_sub(6)) * HOUR + clock.within_hour);
+            let at = if awake > self.settled_at { awake } else { now };
+            self.settle(at);
+            if self.energy() >= 40 {
+                self.change(Idle, Outcome::Completed, Clock { now: at, ..clock }, true);
+            }
+        } else if self.activity != Nap && now >= self.next_at {
+            self.change(Idle, Outcome::Idle, clock, true);
+        }
+        self.settle(now);
+        if self.next_at <= now {
+            self.next_at = now.saturating_add(60);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(now: u64, hour: u16) -> Clock {
+        Clock {
+            now,
+            hour,
+            within_hour: 0,
+            lively: false,
+            busy: false,
+        }
+    }
+
+    fn reading(clock: Clock) -> Life {
+        let mut life = Life::new(clock.now);
+        life.act("menu", "read", 0, clock).unwrap();
+        life
+    }
+
+    #[test]
+    fn shared_bedtime_contract_tracks_only_confirmed_frames() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../packages/contracts/bedtime.json"))
+                .unwrap();
+        let clock = at(23 * HOUR, 23);
+        let mut life = reading(clock);
+        for row in fixture["steps"].as_array().unwrap() {
+            let snapshot = life.snapshot();
+            let id = if snapshot.step == "stable" {
+                &snapshot.posture
+            } else {
+                &snapshot.step
+            };
+            assert_eq!(id, row["id"].as_str().unwrap());
+            assert_eq!(snapshot.posture, row["posture"]);
+            assert_eq!(snapshot.location, row["location"]);
+            assert_eq!(snapshot.book == "hand", snapshot.posture == "read");
+            assert_eq!(life.directive().contains("睡着了"), id == "nap");
+            if id == "nap" {
+                break;
+            }
+            if id == "read" {
+                life.act("invite", "nap", snapshot.revision, clock).unwrap();
+            } else {
+                assert_eq!(snapshot.pending.as_deref(), Some("nap"));
+                life.act("complete", id, snapshot.revision, clock).unwrap();
+                assert!(life.act("complete", id, snapshot.revision, clock).is_err());
+            }
+            assert!(life.valid());
+        }
+        assert_eq!(life.activity, Nap);
+        assert_eq!(life.snapshot().pending, None);
+        assert_eq!(
+            life.events.iter().filter(|e| e.activity == Stand).count(),
+            1
+        );
+        assert_eq!(life.events.iter().filter(|e| e.activity == Nap).count(), 1);
+    }
+
+    #[test]
+    fn awake_reader_defers_until_chat_finishes_and_declines_when_rested() {
+        let clock = at(100, 14);
+        let mut life = reading(clock);
+        life.act("invite", "nap", life.revision, clock).unwrap();
+        assert_eq!(life.step(), "deferred");
+        assert_eq!(life.posture(), "read");
+        let due = at(life.next_at, 14);
+        life.poll(Clock { busy: true, ..due });
+        assert_eq!(life.step(), "deferred");
+        life.poll(due);
+        assert_eq!(life.activity, CloseBook);
+        assert!(life.act("autonomous", "idle", life.revision, due).is_err());
+        let mut rested = reading(clock);
+        rested.energy_ticks = 95 * ENERGY_UNIT;
+        rested.act("invite", "nap", rested.revision, clock).unwrap();
+        assert_eq!(rested.snapshot().outcome, "declined");
+        assert_eq!(rested.posture(), "read");
+        assert_eq!(rested.snapshot().pending, None);
+        assert!(!rested.directive().contains("睡着了"));
+    }
+
+    #[test]
+    fn cancellation_preserves_position_and_rejects_late_completions() {
+        let clock = at(100, 23);
+        let mut life = reading(clock);
+        life.act("invite", "nap", life.revision, clock).unwrap();
+        while let Some(next) = life.activity.next() {
+            let mut interrupted = life.clone();
+            let frame = life.snapshot();
+            interrupted
+                .act("cancel", "", frame.revision, clock)
+                .unwrap();
+            assert_eq!(interrupted.snapshot().location, frame.location);
+            assert_eq!(interrupted.snapshot().pending, None);
+            assert!(interrupted
+                .act("complete", &frame.step, frame.revision, clock)
+                .is_err());
+            assert!(interrupted
+                .act("invite", "nap", frame.revision, clock)
+                .is_err());
+            assert!(interrupted.act("menu", "speaking", 0, clock).is_err());
+            assert_ne!(interrupted.activity, Nap);
+            life.act("complete", &frame.step, frame.revision, clock)
+                .unwrap();
+            assert_eq!(life.activity, next);
+        }
+    }
+
+    #[test]
+    fn offline_life_bounded_idempotent_and_separate_from_live_events() {
+        let mut life = reading(at(22 * HOUR, 22));
+        let morning = at(32 * HOUR, 8);
+        life.recover(morning);
+        assert_eq!(life.activity, Idle);
+        assert!(life.energy() > 70);
+        assert_eq!(life.events.iter().filter(|e| e.offline).count(), 2);
+        assert!(life.directive().contains("离线推演"));
+        let mut restored: Life =
+            serde_json::from_slice(&serde_json::to_vec(&life).unwrap()).unwrap();
+        restored.recover(morning);
+        restored.recover(at(22 * HOUR, 22));
+        restored.recover(morning);
+        assert_eq!(restored, life);
+        restored.recover(at(500 * 24 * HOUR + 8 * HOUR, 8));
+        assert!(restored.events.len() <= life.events.len() + 2);
+        assert!(restored.valid());
+        assert_eq!(restored.activity, Idle);
+    }
+
+    #[test]
+    fn quiet_and_lively_schedule_once_and_wait_for_acknowledgements() {
+        for lively in [false, true] {
+            let mut life = Life::new(100);
+            life.stagger(1);
+            life.reschedule(lively);
+            let mut clock = Clock {
+                lively,
+                ..at(100, 15)
+            };
+            let first = life.clone();
+            for _ in 0..30 {
+                life.poll(clock);
+            }
+            assert_eq!(life, first);
+            clock.now += if lively { 30 } else { 90 };
+            life.poll(clock);
+            assert_ne!(life.activity, Idle);
+            let stable = life.clone();
+            for _ in 0..30 {
+                life.poll(clock);
+            }
+            assert_eq!(life, stable);
+            life.act("menu", "read", 0, clock).unwrap();
+            clock.hour = 23;
+            clock.now = life.next_at;
+            life.poll(clock);
+            assert_eq!(life.activity, CloseBook);
+            clock.now += 60;
+            life.poll(clock);
+            assert_eq!(life.activity, CloseBook);
+        }
+    }
+
+    #[test]
+    fn mode_changes_preserve_plans_and_short_restarts_resume_the_current_step() {
+        let clock = at(5 * HOUR, 11);
+        let mut life = reading(clock);
+        life.act("invite", "nap", life.revision, clock).unwrap();
+        let deferred = life.clone();
+        life.reschedule(true);
+        assert_eq!(life, deferred);
+        life.poll(at(life.next_at, 11));
+        life.act(
+            "complete",
+            "close_book",
+            life.revision,
+            at(clock.now + 21, 11),
+        )
+        .unwrap();
+        life.act("complete", "stand", life.revision, at(clock.now + 22, 11))
+            .unwrap();
+        let mut resumed: Life =
+            serde_json::from_slice(&serde_json::to_vec(&life).unwrap()).unwrap();
+        resumed.poll(at(clock.now + 25, 11));
+        assert_eq!(resumed, life);
+        assert_eq!(resumed.activity, Walk);
+        let mut hidden = resumed.clone();
+        hidden.poll(at(clock.now + 5 * HOUR, 16));
+        assert_eq!(hidden.activity, Walk);
+        assert_eq!(hidden.revision, life.revision);
+        resumed.recover(at(clock.now + 5 * HOUR, 16));
+        assert_eq!(resumed.activity, Idle);
+        assert!(!resumed.events.iter().any(|e| e.activity == Nap));
+        assert!(resumed
+            .act(
+                "complete",
+                "walk",
+                life.revision,
+                at(clock.now + 5 * HOUR, 16)
+            )
+            .is_err());
+        assert_eq!(
+            resumed
+                .events
+                .iter()
+                .filter(|e| e.activity == Stand)
+                .count(),
+            1
+        );
+    }
+}

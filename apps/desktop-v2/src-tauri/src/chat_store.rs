@@ -1,11 +1,12 @@
+use super::world_state::LifeRecord;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs::{self, OpenOptions},
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
+pub use super::life::now_unix_secs;
 
 pub const MAX_MEMORIES: usize = 30;
 const RECALL_MAX_CHARS: usize = 1800;
@@ -44,13 +45,6 @@ struct ArchiveRow {
     ts: u64,
 }
 
-pub fn now_unix_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 #[derive(Clone, Debug)]
 pub struct ChatStore {
     root: Option<PathBuf>,
@@ -75,12 +69,25 @@ impl ChatStore {
         };
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-        if fs::rename(&tmp, path).is_err() {
-            let _ = fs::remove_file(path);
-            fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+        {
+            let mut file = fs::File::create(&tmp).map_err(|e| e.to_string())?;
+            file.write_all(bytes).map_err(|e| e.to_string())?;
+            file.sync_all().map_err(|e| e.to_string())?;
         }
-        Ok(())
+        // rename replaces the existing file on Windows. Never unlink the
+        // previous good state on a sharing violation or I/O failure.
+        fs::rename(&tmp, path).map_err(|e| e.to_string())
+    }
+
+    pub fn load_life(&self, id: usize) -> Option<LifeRecord> {
+        let raw = fs::read(self.pet_dir(id)?.join("life.json")).ok()?;
+        serde_json::from_slice(&raw).ok()
+    }
+
+    pub fn save_life(&self, id: usize, record: &LifeRecord) -> Result<(), String> {
+        let Some(dir) = self.pet_dir(id) else { return Ok(()); };
+        let bytes = serde_json::to_vec(record).map_err(|e| e.to_string())?;
+        Self::atomic_write(&dir.join("life.json"), &bytes)
     }
 
     pub fn load_state(&self, id: usize) -> Option<PersistedState> {
@@ -237,6 +244,7 @@ fn query_tokens(query: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_root(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

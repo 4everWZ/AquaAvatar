@@ -38,6 +38,7 @@ fn main() {
         "pet_open_panel",
         "pet_set_pref",
         "pet_interact",
+        "pet_life",
         "chat_action",
         "chat_draft",
         "memory_action",

@@ -1,6 +1,6 @@
 {
   "productName": "AquaAvatar",
-  "version": "2.0.0-alpha.4",
+  "version": "2.0.0-alpha.5",
   "identifier": "app.aquaavatar.desktop.p0",
   "build": { "frontendDist": "../dist" },
   "app": {
@@ -17,7 +17,8 @@
             "allow-pet-region",
             "allow-pet-open-panel",
             "allow-pet-set-pref",
-            "allow-pet-interact"
+            "allow-pet-interact",
+            "allow-pet-life"
           ]
         },
         {

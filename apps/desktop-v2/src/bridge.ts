@@ -1,3 +1,5 @@
+import type { LifeSnapshot, RequestLife } from './life'
+
 export type Form = 'q' | 'mature'
 export type BubbleTab = 'chat' | 'memory' | 'settings'
 export type AutonomyMode = 'quiet' | 'lively'
@@ -8,7 +10,7 @@ export type HostState = {
   gaze: boolean
 }
 type Action = 'ready' | 'bubble' | 'dismiss' | 'drag' | 'scale' | 'edit' | 'quit'
-type PrefKey = 'locked' | 'autonomy' | 'gaze' | 'action' | 'visibility' | 'form'
+type PrefKey = 'locked' | 'autonomy' | 'gaze' | 'action' | 'visibility' | 'form' | 'form-ready'
 type IPC = { core: { invoke: (command: string, args: Record<string, unknown>) => Promise<unknown> } }
 declare global {
   interface Window { __TAURI__?: IPC }
@@ -23,6 +25,11 @@ export const initialExpanded = params.get('mode') === 'expanded'
 const rawTab = params.get('tab')
 export const initialTab: BubbleTab = rawTab === 'memory' || rawTab === 'settings' ? rawTab : 'chat'
 export const inHost = !!native
+
+export const requestLife: RequestLife = async (source, value, revision) => {
+  if (!native) throw new Error('生活状态需要桌面宿主')
+  return await native.invoke('pet_life', { source, value, revision }) as LifeSnapshot
+}
 
 export async function action(action: Action, value = 0) {
   if (native) await native.invoke('pet_action', { action, value })
@@ -61,8 +68,8 @@ export async function setPref(key: PrefKey, value: string) {
   }
 }
 
-export async function interact(touchType: string, posture?: string) {
-  if (native) await native.invoke('pet_interact', { touchType, posture: posture ?? null })
+export async function interact(touchType: string) {
+  if (native) await native.invoke('pet_interact', { touchType })
 }
 
 export async function memoryAction(action: 'add' | 'delete' | 'clear', text = '', id?: number) {

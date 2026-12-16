@@ -1,21 +1,27 @@
 # Aqua Avatar 2.0 桌宠预览
 
-Windows x64 的 2.0 桌面预览使用 Tauri 2、系统 WebView2、React 和 TypeScript。角色正式名称为 **Aqua**（「大肥鱼」为昵称，包 ID 为 `dafeiyu`）。当前 Chibi 支持本地烘焙精灵图集和面部叠片，桌面默认 `quiet`，可切换到 `lively`。Mature 仍用分层 2.5D 绑定。桌面支持悬停工具栏、双态对话面板与 Jetson `32K` 文字陪伴。
+Windows x64 的 `2.0.0-alpha.5` 使用 Tauri 2、系统 WebView2、React 和 TypeScript。角色正式名称为 **Aqua**（「大肥鱼」为昵称，包 ID 为 `dafeiyu`）。两种形态共用本地生活状态，各自可装精灵图集。当前本机 Chibi 有完整烘焙动作，Mature 仍显示六层绑定，已限制桌面追视中的整身转动。
 
-[Wave 5](../../docs/wave-5.md) 计划增加 Mature 立绘小屋、家具邀请及跨形态生活存档。下文介绍当前预览版。全双工语音与主动视觉感知保留在 [2.0 路线图](../../docs/aqua-avatar-2.0.md)。
+## 试用睡前流程
+
+1. 在 Chibi 上悬停，点「动 → 看书」。思考和说话期间保留阅读动作。当前 Chibi 阅读片段的表情细节受图包限制。
+2. 点「动 → 邀她休息」。白天可能先继续阅读，夜间或疲倦时进入合书、起身、行走、坐床、入被。期间可点「取消邀请」。菜单里的「小憩」仍是直接指定姿态的快捷操作。
+3. 阅读中或入睡后按 F2 进入编辑，再按 F 切形态。场景面板显示当前精力、位置和最近记录。缺少过渡片段时进度暂停，可切回完整 Chibi 或取消邀请。原生窗口暂未显示完整小屋，独立[房间样片](../viewer/README.md)可测试家具和镜头。
+
+生活记录按宠物存放在应用本地数据目录的 `desktop-v2/pets/pet-<id>/life.json`。新版本与旧版本共用应用数据目录。生活事件与真实聊天分开存放，离线结算规则见[自主生活系统](../../docs/autonomous-life.md)。Jetson v2 提供文字对话，结构化活动意愿尚未接入。
 
 ## 用法
 
 - 双击本机便携包的 `AquaAvatar.exe` 启动一只宠物。需要同时显示两只或四只时，在启动命令后加 `--pets 2` 或 `--pets 4`。第一个窗口为 Q 版，其余为成女。
-- **追视与交互**：移动鼠标时，在 `500 DIP` 门控范围内眼睛先看目标，头、肩、腰、裙摆依次跟进，静止 2 秒后平滑回中。未锁定位置时，可用左键按身体/头部不同拖拽阈值拖移位置；轻点或持续抚摸头部触发非抢焦吐司提示与表情反应，不会意外弹出输入窗。
-- **悬停工具栏与双态面板**：鼠标移至角色附近延迟显现内嵌悬浮工具栏（`250 ms` 显示、`380 ms` 移出收起），提供**快捷聊天（`聊`）、动作子菜单（`动`：吃点心/坐下/小憩/看书/站立）、安静/活泼模式切换（`静`/`活`）、锁定/解锁位置（`锁`/`移`）与完整面板（`详`）**五个快捷入口；双击角色、点击工具栏「聊」或按全局快捷键 `Win+Alt+A` 可展开或收起贴身对话窗口 `bubble-{id}`。
-- **气泡模式与上下文**支持 `compact`（`340×176` 单行速聊）与 `expanded`（`380×480` 对话、记忆、场景三标签）切换。每只 Aqua 独立保存已完成对话、长期记忆、`epoch`、`summary` 和旧轮归档 `archive.jsonl`。草稿与 `WorldState` 的姿态、情绪保留在当前进程。`AffectBuffer` 结合 `chat`、`late_night`、`quiet_work`、`rest` 等情境调节心情。`<runtime_directive>` 只注入当前待发消息，持久化时剥离。达到 `85%` 上下文阈值时调用 Jetson `compact` 两轮压回 `40%`，支持权威清空记忆。
+- **追视与交互**。鼠标在 `500 DIP` 范围内驱动追视，静止 2 秒后平滑回中，动作幅度取决于形态和可用图层。未锁定位置时，可用左键拖移位置。轻点或持续抚摸头部触发提示与表情反应。
+- **悬停工具栏与双态面板**：鼠标移至角色附近延迟显现内嵌悬浮工具栏（`250 ms` 显示、`380 ms` 移出收起），提供**快捷聊天（`聊`）、动作子菜单（`动`：吃点心/坐下/小憩/看书/站立/邀她休息）、安静/活泼模式切换（`静`/`活`）、锁定/解锁位置（`锁`/`移`）与完整面板（`详`）**五个快捷入口；双击角色、点击工具栏「聊」或按全局快捷键 `Win+Alt+A` 可展开或收起贴身对话窗口 `bubble-{id}`。
+- **气泡模式与上下文**支持 `compact`（`340×176` 单行速聊）与 `expanded`（`380×480` 对话、记忆、场景三标签）切换。每只 Aqua 独立保存已完成对话、长期记忆、`epoch`、`summary` 和旧轮归档 `archive.jsonl`。草稿保留在当前进程。生活状态和情绪单独存档。`AffectBuffer` 结合 `chat`、`late_night`、`quiet_work`、`rest` 等情境调节心情。`<runtime_directive>` 只注入当前待发消息，持久化时剥离。达到 `85%` 上下文阈值时调用 Jetson `compact` 两轮压回 `40%`，支持权威清空记忆。
 - **连接设备**：旁置 `aqua-jetson.json`（仅填 SSH 别名）即可接入 Jetson `v2` 服务（默认 `32768` 上下文 + `--cache-ram 256`，参见[Jetson 文字服务](../../tools/jetson-chat/README.md)）；无设备配置时回退到本地试写态，不会向外部发送内容。
 - **编辑布局**：通过右键角色、托盘右键或获得焦点时按 `F2` 进入编辑模式，拖动移动位置并拖拽四角按比例连续缩放（`40%`–`220%`），按 `F` 切换形态，按 `Esc` 或点击「完成」恢复轮廓点透。
 
 ## 从源码验证
 
-准备 Windows x64、WebView2、MSVC C++ 工具链、Rust、Node.js 24 与 pnpm 10.28.1。在本目录执行以下命令。使用已授权的本地运行素材目录：`AQUA_RIG_DIR`（包含 `q/png` 与 `mature/png` 各 6 张 PNG，未设置时默认回退至仓库根目录 `.local/rig-assets`），可选通过 `AQUA_SPRITE_DIR` 指定 Q 版 `aqua-sprite-pack` 目录（默认 `.local/sprite-pack/full`）。
+准备 Windows x64、WebView2、MSVC C++ 工具链、Rust、Node.js 24 与 pnpm 10.28.1。在本目录执行以下命令。`AQUA_RIG_DIR` 指向包含 `q/png`、`mature/png` 各六张授权 PNG 的目录，默认 `.local/rig-assets`。`AQUA_SPRITE_DIR` 默认为 `.local/sprite-pack/full`，两种形态可独立提供 `<form>/sprite/manifest.json` 及图集。两包都会先校验，错放或损坏会中止装配。
 
 ```powershell
 pnpm install --frozen-lockfile --ignore-scripts
@@ -29,8 +35,11 @@ cargo test --locked --offline
 cargo clippy --release --locked --offline --all-targets -- -D warnings
 cargo build --release --locked --offline
 .\target\release\aqua-avatar-p0.exe --verify --pets 1
+.\target\release\aqua-avatar-p0.exe --verify-life --pets 1
 ```
 
-无本地素材时可用 `pnpm run build` 验证类型检查与前端构建；实际打包运行需先用 `build:local` 再编译原生宿主。切勿将私有原画、图层或 `.local/` 图集随产物对外分发。`--verify` 会依次检查 1/2/4 宠的窗口、编辑、轮廓、追视、悬浮栏、双态面板与释放；配置了测试设备时可另行运行 `.\target\release\aqua-avatar-p0.exe --verify-jetson --pets 2` 验证流式推理、增量前缀、记忆、停止、隔离与清空。
+无本地素材时可用 `pnpm run build` 验证类型检查与前端构建。实际打包运行需先用 `build:local` 再编译原生宿主。切勿将私有原画、图层或 `.local/` 图集随产物对外分发。
+
+`--verify` 分别传入 `--pets 1`、`2`、`4` 检查窗口、编辑、轮廓、追视、悬浮栏、双态面板与释放。`--verify-life` 需要完整 Chibi 包，使用内存存档、模拟对话阶段和真实 WebView2 检查跨形态状态及就寝动作，报告位于可执行文件旁的 `verification/life-1.json`。两者均离线运行。配置了测试设备时可另行运行 `.\target\release\aqua-avatar-p0.exe --verify-jetson --pets 2` 验证流式推理、增量前缀、记忆、停止、隔离与清空。
 
 [Wave 3/4 实测](../../evaluations/results/aqua-v2-wave4-jetson-ctx.md) · [Q 版精灵包 P1 验收](../../evaluations/results/aqua-q-sprite-p1.md) · [alpha.4 实测](../../evaluations/results/aqua-v2-alpha4.md) · [Agent 权限边界](../../packages/contracts/README.md)
