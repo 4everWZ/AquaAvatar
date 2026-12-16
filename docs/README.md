@@ -4,8 +4,14 @@
 
 ## 当前入口与交接
 
-- [当前项目交接（Wave 3/4）](handoff.md)
+- [当前项目交接（Wave 3/4 基线与 Wave 5 接手）](handoff.md)
 - [AquaAvatar 2.0 完整技术方案与实施计划](aqua-avatar-2.0.md)
+
+## Wave 5 双形态与自主生活
+
+- [实施计划与《Aqua 的睡前时光》联合验收](wave-5.md)
+- [Mature 立绘与小屋美术规范](mature-art.md)
+- [自主生活系统设计](autonomous-life.md)
 
 ## 使用与模块指南
 

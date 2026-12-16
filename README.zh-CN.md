@@ -20,7 +20,15 @@
 
 **角色正式名为 Aqua**（「大肥鱼」是昵称，内部角色包 ID 沿用 `dafeiyu`）。Aqua Avatar 以极低内存开销重新设计 Windows 桌面伙伴与可嵌入 2.5D 角色引擎：同一套协议驱动的 **Everything-Plugin** 运行包（`0.3.0`，22 个纯 ESM 模块）同时服务独立的 Tauri 2 Windows 多桌宠宿主与 [Tuber Studio](https://github.com/4everWZ/Tuber_Studio) 内嵌桌宠槽位，两边各自独立管理身份、凭据、记忆与对话记录，互不跨端同步。
 
-## 核心亮点
+## Wave 5 开发方向
+
+**Mature（`mature`）住在长期存在的厚涂立绘小屋里，Chibi（`q`）以 Blender 烘焙的 Q 版形象在桌面活动。** 目标是让同一只 Aqua 切换形态后延续活动、心情、精力和安排。Windows 桌宠与 Tuber Studio 继续各自保存状态。
+
+美术制作与本地调度、Jetson AI 并行推进。首个联合验收场景《Aqua 的睡前时光》从沙发阅读、捧书交谈到上床入睡，切到 Chibi 后继续睡觉，重启后按作息恢复。小屋与这些行为尚待实现，当前 Mature 仍使用分层绑定。
+
+[Wave 5 实施计划](docs/wave-5.md) · [Mature 美术规范](docs/mature-art.md) · [自主生活系统设计](docs/autonomous-life.md)
+
+## 当前能力
 
 - **内存大幅低于 Electron 方案**：从 r5 Electron 宿主（1/2/4 宠可见内存 `571 / 851 / 1,314 MiB`；旧版源码已归档于 Git 提交 `481d0b1`）演进到 Wave 3/4 Tauri 2 + WebView2 宿主（`230.3–238.0 / 354.9–359.7 / 643.8–656.8 MiB`），单宠与双宠私有内存降低一半以上。
 - **双形态共享 ESM 运行时（`0.3.0`）**：支持按实例切换 Q 版（`q`——可无缝挂载本机 24 动作烘焙 WebP 精灵包 `aqua-sprite-pack` 与实时 `faceOverlay` 眼神/眨眼/口型叠片）与成熟版（`mature`——分层 2.5D 关节绑定），缺失精灵包时自动平滑回退到 12 张基础图层。
@@ -101,6 +109,6 @@ node apps/viewer/serve.mjs
 ## 文档导航
 
 - [完整文档索引](docs/README.md) — 统一汇总使用指南、2.0 规范、实测记录与历史 r5 归档
-- [当前项目交接（Wave 3/4）](docs/handoff.md) — 当前基线、Wave 5 待闭环项与后续探索评估（成女多视角姿态库、OC 视觉锚点）
+- [当前项目交接](docs/handoff.md) — Wave 3/4 基线、Wave 5 接手步骤与历史实验
 - [AquaAvatar 2.0 技术方案](docs/aqua-avatar-2.0.md) — 产品目标、`P0`–`P9` 阶段划分与资源约束
 - [Wave 3/4 实测报告](evaluations/results/aqua-v2-wave4-jetson-ctx.md) — 最新视觉、交互、桌面内存与 Jetson 32K 实机指标

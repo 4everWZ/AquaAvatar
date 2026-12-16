@@ -20,7 +20,15 @@ English · [简体中文](README.zh-CN.md)
 
 **Aqua** (nicknamed *Da-Fei-Yu* / 大肥鱼; internal pack ID `dafeiyu`) brings a low-overhead desktop pet back to Windows without bloated Electron footprints or monolithic coupling. Built around a protocol-driven **Everything-Plugin** runtime (`0.3.0`), the exact same pure-ESM 2.5D engine powers both the standalone Windows Tauri 2 desktop companion and the embedded pet slot inside [Tuber Studio](https://github.com/4everWZ/Tuber_Studio), while keeping identity, credentials, memory, and conversations strictly isolated on each host.
 
-## Why Aqua Avatar?
+## Wave 5 roadmap
+
+The next milestone pairs **Mature** (`mature`), a painted character in a persistent miniature home, with **Chibi** (`q`), the Blender-rendered desktop pet. Switching forms will preserve the same pet’s activity, mood, energy and plans. The Windows app and Tuber Studio will continue to keep separate state.
+
+Art production and local scheduling with Jetson AI will proceed in parallel. The first joint test follows Aqua from reading on the sofa through a conversation to falling asleep. She should stay asleep when you switch to Chibi and resume her routine on restart. The room and these behaviors are planned. The current build still uses a layered rig for Mature.
+
+[Wave 5 plan](docs/wave-5.md) · [Mature artwork and room](docs/mature-art.md) · [Autonomous routines](docs/autonomous-life.md)
+
+## Current features
 
 - **Significantly Lighter Than Electron**: Moving from the r5 Electron host (`571 / 851 / 1,314 MiB` for `1 / 2 / 4` visible pets; r5 source now archived in Git history `481d0b1`) to the Wave 3/4 Tauri 2 + WebView2 host (`230.3–238.0 / 354.9–359.7 / 643.8–656.8 MiB`) cuts single- and dual-pet private memory by more than half while preserving crisp transparent windows.
 - **Dual-Form Shared ESM Runtime (`0.3.0`)**: Switches seamlessly per instance between chibi (`q` — optionally upgraded to a 24-clip WebP `aqua-sprite-pack` with dynamic `faceOverlay` gaze, blinking, and speaking visemes) and mature (`mature` — layered 2.5D articulated rig), exported as 22 portable `.mjs` modules.
@@ -101,6 +109,6 @@ All original character sheets, layered `.png` exports, `.blend` project files, `
 ## Documentation
 
 - [Documentation Index](docs/README.md) — Complete Chinese navigation across guides, specs, evaluations, and legacy r5 notes
-- [Current Handoff (`Wave 3/4`)](docs/handoff.md) — Current baseline, open Wave 5 items, and deferred architecture notes
+- [Current Handoff](docs/handoff.md) — Wave 3/4 baseline, next steps for Wave 5 and earlier experiments
 - [AquaAvatar 2.0 Plan & Roadmap](docs/aqua-avatar-2.0.md) — Product goals, `P0`–`P9` milestones, and resource targets
 - [Evaluations (`evaluations/results/`)](evaluations/results/aqua-v2-wave4-jetson-ctx.md) — Wave 3/4, Q-sprite P1, `alpha.4`, and P0–P2 measurements
