@@ -2,7 +2,7 @@
 
 [AquaAvatar 2.0 完整技术方案与实施计划](docs/aqua-avatar-2.0.md) · [P0 实测与待验项目](evaluations/results/aqua-v2-p0.md)
 
-美术主线为成女多视角 Live2D。首轮提供[七视角胸像与 Cubism 导出实测](evaluations/results/multiview-mature.md)。[动作检视](apps/viewer/README.md)可以检查眼睛、头和肩的时序。两个正式宿主继续使用双形态轻量版。
+美术主线为成女多视角 Live2D。[AquaFlow 胸像与 Cubism 连续转头实测](evaluations/results/multiview-mature.md)。[动作检视](apps/viewer/README.md)可以检查眼睛、头和肩的时序。两个正式宿主继续使用双形态轻量版。
 
 可嵌入的 WebGL 2.5D 角色引擎、动作检视工具和 Windows 多桌宠宿主。[2.0 桌宠预览](apps/desktop-v2/README.md)使用 Tauri 2 和 WebView2，提供双形态追视、转身、编辑和本地气泡。旧版 r5 保留本地陪伴、OpenAI 兼容服务和独立窗口接入 Tuber Studio 的能力。
 

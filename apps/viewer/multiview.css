@@ -40,7 +40,7 @@ main {
 }
 #stage[data-mode="follow"] { cursor: crosshair; touch-action: none; }
 #avatar, #error { grid-area: 1/1; }
-#avatar { width: 100%; max-width: min(610px, 70svh); aspect-ratio: 540/640; }
+#avatar { width: 100%; max-width: min(610px, 70svh); aspect-ratio: 8/9; }
 #error { text-align: center; padding: 18px; background: #fff; border-radius: 14px; }
 fieldset { min-width: 0; padding: clamp(22px, 3vw, 40px); border: none; align-self: center; }
 h1 { font-size: 28px; letter-spacing: .04em; }
@@ -76,7 +76,8 @@ fieldset section, dl { border-top: 1px solid var(--edge); margin-top: 22px; padd
 #views canvas { width: 100%; margin-bottom: 4px; }
 #views button[aria-pressed="true"] { font-weight: 650; box-shadow: inset 0 0 0 1px #489cd5; }
 #yaw { display: block; width: 100%; cursor: pointer; accent-color: var(--ink); margin: 8px 0 -10px; height: 36px; }
-.expressions { margin-top: 12px; }
+.expressions { margin-top: 12px; grid-template-columns: repeat(4, minmax(0,1fr)); }
+.expressions button { padding-inline: 2px; }
 dl { grid-template-columns: 1fr 1fr 1.25fr; }
 dd { font: 600 14px/1.5 Consolas, monospace; margin-top: 4px; white-space: nowrap; }
 @media (max-width: 760px) {

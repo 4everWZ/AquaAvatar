@@ -6,6 +6,9 @@
   <title>大肥鱼 · 多视角检视</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./multiview.css">
+  <script src="/sdk/pixi.min.js"></script>
+  <script src="/sdk/live2dcubismcore.min.js"></script>
+  <script src="/sdk/cubism4.min.js"></script>
   <script type="module" src="./multiview.mjs"></script>
 </head>
 <body>
@@ -25,17 +28,17 @@
 
   <main>
     <section id="stage" aria-label="胸像预览" aria-busy="true">
-      <canvas width="810" height="960" id="avatar" aria-label="大肥鱼动态胸像"></canvas>
+      <canvas width="960" height="1080" id="avatar" aria-label="大肥鱼动态胸像"></canvas>
       <div id="error" role="alert" hidden>
-        <strong id="reason">未找到本地立绘素材</strong>
-        <p>请检查本地多视角素材和预览服务。</p>
+        <strong id="reason">未能加载模型</strong>
+        <p>请检查本地模型、Cubism SDK 和浏览器的 WebGL 支持。</p>
         <button id="retry" type="button">重新加载</button>
       </div>
     </section>
 
     <fieldset id="controls" aria-label="动作控制" disabled>
       <div class="title">
-        <h1>大肥鱼</h1><span>成女 · 胸像</span>
+        <h1>大肥鱼</h1><span>成女 · Live2D 胸像</span>
       </div>
       <div class="modes" role="group" aria-label="驱动方式">
         <button data-mode="demo">自动演示</button>
@@ -59,6 +62,7 @@
         <h2>表情</h2>
         <div class="expressions" role="group" aria-label="调整表情">
           <button id="blink">眨眼</button>
+          <button data-mode="portrait">歪头笑</button>
           <button data-speech="1">微笑</button>
           <button data-speech="0">闭嘴</button>
         </div>
@@ -66,7 +70,7 @@
       <dl aria-label="实时姿态">
         <div><dt>转头</dt><dd id="head">—</dd></div>
         <div><dt>转肩</dt><dd id="turn">—</dd></div>
-        <div><dt>视线 X / Y</dt><dd id="gaze">—</dd></div>
+        <div><dt>视线 / 歪头</dt><dd id="gaze">—</dd></div>
       </dl>
     </fieldset>
   </main>

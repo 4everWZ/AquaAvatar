@@ -11,13 +11,14 @@ const hints = {
   follow: '在预览区移动指针，或用手指拖动。',
   demo: '正在演示转头与视线变化。点选关键形可暂停。',
   manual: '点选下方关键形，或拖动滑条微调朝向。',
+  portrait: '歪头看向你。点「指针跟随」恢复追视。',
 };
 const labels = {farLeft:'左侧',midLeft:'左转',left:'偏左',front:'正面',right:'偏右',midRight:'右转',farRight:'右侧'};
 const views = studyViews.map(({id:key,yaw}) => {
   const button = document.createElement('button');
   const thumbnail = document.createElement('canvas');
-  thumbnail.width = 135;
-  thumbnail.height = 160;
+  thumbnail.width = 128;
+  thumbnail.height = 144;
   thumbnail.setAttribute('aria-hidden', 'true');
   button.dataset.view = key;
   button.append(thumbnail, labels[key]);
@@ -46,6 +47,7 @@ function pressed(button, active) {
 function changeMode(next) {
   mode = next;
   if (next === 'demo') demoStart = clock;
+  if (next === 'portrait') speech = 1;
   target = { x: 0, y: 0 };
   stage.dataset.mode = next;
   byId('hint').textContent = hints[next];
@@ -79,6 +81,7 @@ byId('blink').addEventListener('click', () => {
 for (const button of mouths) {
   button.addEventListener('click', () => {
     if (mode === 'demo') manual(pose?.yaw ?? 0);
+    if (mode === 'portrait') changeMode('follow');
     speech = Number(button.dataset.speech);
     resume();
   });
@@ -106,18 +109,18 @@ function display(state) {
   const gap = view=>Math.abs(slider.valueAsNumber-view.yaw);
   const selected = studyViews.reduce((a,b)=>gap(a)<gap(b)?a:b);
   views.forEach(({ button, key }) => pressed(button, key === selected.id));
-  for (const button of mouths) pressed(button, Number(button.dataset.speech) === Number(state.speech >= .5));
+  for (const button of mouths) pressed(button, mode !== 'portrait' && Number(button.dataset.speech) === Number(state.speech >= .5));
   const percent = value => Math.round(value * 100) + '%';
   readout('head', percent(state.yaw));
   readout('turn', percent(state.turn));
-  readout('gaze', percent(state.gazeX) + ' / ' + percent(state.gazeY));
+  readout('gaze', percent(state.gazeX) + ' / ' + Math.round(state.roll) + '°');
 }
 
 function fail(loading) {
   byId('controls').disabled = true;
   byId('status').dataset.state = 'error';
   byId('status').value = loading ? '加载失败' : '预览中断';
-  byId('reason').textContent = loading ? '未找到本地立绘素材' : '无法继续渲染动作';
+  byId('reason').textContent = loading ? '未能加载模型' : '无法继续渲染动作';
   byId('error').hidden = false;
   stage.setAttribute('aria-busy', 'false');
   dispose();
@@ -133,7 +136,7 @@ function draw(now) {
   try {
     pose = mode === 'demo'
       ? pet.demo(clock - demoStart, dt)
-      : pet.render({ time: clock, dt, target, yaw: mode === 'manual' ? yaw : null, blink, speech });
+      : pet.render({ dt, target, portrait: mode === 'portrait', yaw: mode === 'manual' ? yaw : null, blink, speech });
     display(pose);
     if (mode !== 'manual' || phase < 1) frame = requestAnimationFrame(draw);
   } catch (error) {
@@ -156,15 +159,16 @@ function dispose() {
 
 async function load() {
   try {
-    const embedded = byId('art-atlas');
-    const atlas = embedded && JSON.parse(embedded.textContent);
+    const embedded = byId('local-model');
+    const source = embedded ? { ...JSON.parse(embedded.textContent), url: location.href } : undefined;
     embedded?.remove();
-    pet = await mountStudy(canvas, atlas ? {resolve:name=>atlas[name]} : {});
-    for (const { key, thumbnail } of views) pet.thumbnail(key, thumbnail);
+    pet = await mountStudy(canvas, { source });
+    views.forEach(({ thumbnail }, i) => pet.thumbnail(studyViews[i].yaw, thumbnail));
+    pet.render({ dt: 0, yaw: 0 });
     changeMode(mode);
     byId('controls').disabled = false;
     byId('status').dataset.state = 'ready';
-    byId('status').value = '本地素材已就绪';
+    byId('status').value = 'Live2D 已就绪';
     stage.setAttribute('aria-busy', 'false');
     resume();
   } catch (error) {

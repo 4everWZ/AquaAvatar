@@ -1,82 +1,81 @@
-import { lookMotion } from '../../packages/engine/index.mjs';
 import { PluginRegistry, PluginSession } from '../../packages/engine/plugins.mjs';
-import { clamp, smoothstep } from '../../packages/engine/mesh.mjs';
-import { bindMesh } from './mesh.mjs';
-import { rendererFor } from './renderer.mjs';
+import { createPerformance, demoTarget } from './performance.mjs';
 
-const multiviewRig = {
-  id:'multiview.keyforms', domain:'rig', apiVersion:1,
-  create({keys}) {
-    const base = bindMesh(keys), fringe = bindMesh(keys), torso = bindMesh(keys);
-    function command(mesh, part, order) {
-      return { mesh, layer:mesh.key[part], order };
-    }
+const rig = {
+  id: 'multiview.cubism', domain: 'rig', apiVersion: 1,
+  create({ model }) {
+    let motion = createPerformance();
     return {
       buildFrame(frame) {
-        const skin = base(frame,'base');
-        skin.key.express(frame);
-        return [command(skin,'base',1),command(torso(frame,'torso'),'torso',0),
-          command(fringe(frame,'fringe'),'fringe',2)];
+        const { dt, yaw, target } = frame;
+        if (yaw != null) motion = createPerformance(yaw);
+        const params = motion.advance(target, yaw == null ? dt : 0);
+        frame.params = params;
+        return [{ mesh: model, order: 0 }];
       },
     };
   },
 };
 
-function demonstration(time) {
-  const t = time%12;
-  const x = t<.6 ? 0 : t<.68 ? -.9 : t<1.15 ? 0 : t<2.7 ? -.69 : t<4.3 ? -1
-    : t<6 ? 0 : t<7.6 ? .69 : t<9.3 ? 1 : t<10.6 ? -.47 : 0;
-  const y = t>6 && t<7.6 ? -.31 : t>9.3 && t<10.6 ? .22 : 0;
-  const eye = Math.min(...[.93,3.94,5.74,8.74,11.14].map(v=>Math.abs(v-t)));
-  return { target:{ x,y }, blink:1-smoothstep(.029,.13,eye),
-    speech:1 - smoothstep(3.61,3.97,t)*(1-smoothstep(5.6,6.12,t)) };
-}
-
-export function mountKeyforms(canvas, keys, onHealth) {
-  const renderer = rendererFor(canvas);
-  const session = new PluginSession(new PluginRegistry([multiviewRig]), { keys }, onHealth);
-  let follow = lookMotion(), lastTime = 0, lastYaw = 0, offset = 0, velocity = 0;
-  function render({time,dt,target,yaw,blink,speech=1}) {
-    if (time<lastTime) { follow = lookMotion(); lastYaw = offset = velocity = 0; }
-    lastTime = time;
-    const manual = yaw != null;
-    dt = clamp(dt,0,.1);
-    if (manual) {
-      // Seed the return to pointer control from the pose on display. A
-      // frozen frame has no clock ticks to settle the follow controller.
-      follow = lookMotion(yaw);
-    }
-    follow.advance(manual ? yaw : target.x,manual ? 0 : target.y,true,manual?0:dt,manual?0:time-dt,false);
-    const p = follow.pose(time,false);
-    // Limit neck travel while the sternum catches up after a sudden reversal.
-    const requested = p.yaw;
-    p.yaw = p.turn + clamp(requested-p.turn,-.33,.33);
-    p.gazeX = clamp(p.gazeX + .68*(requested-p.yaw),-1,1);
-    // A damped response to the change of bearing. Gravity and inertia have a
-    // stronger visible effect on loose tips than at the scalp.
-    if (manual) {
-      offset = velocity = 0;
-    } else {
-      velocity -= (p.yaw-lastYaw)*103;
-      const steps = Math.max(1,Math.ceil(dt*120));
-      for (let i=0;i<steps;i++) {
-        velocity -= (240*offset + 20*velocity) * dt/steps;
-        offset += velocity*dt/steps;
+// The host owns the frame clock. Advance only the authored parameters and
+// native pendulums, without the player's default idle head movements.
+export async function mountCubism(canvas, source, pixi, onHealth) {
+  const model = await pixi.live2d.Live2DModel.from(source, { autoInteract: false, autoUpdate: false });
+  const internal = model.internalModel;
+  const core = internal.coreModel;
+  if (!internal.physics) {
+    model.destroy({ texture: true, baseTexture: true });
+    throw new Error('Model requires physics3 hair groups');
+  }
+  const { width, height } = canvas;
+  const app = new pixi.Application({ view: canvas, width, height, backgroundAlpha: 0,
+    autoStart: false, preserveDrawingBuffer: true, antialias: true });
+  app.stage.addChild(model);
+  model.anchor.set(.5);
+  model.position.set(width / 2, height / 2);
+  model.scale.set(.99 * Math.min(width / model.width, height / model.height));
+  const session = new PluginSession(new PluginRegistry([rig]), { model }, onHealth);
+  let smile = 0;
+  const renderer = {
+    draw({ mesh }, { params, dt, yaw }) {
+      for (const [name, value] of Object.entries(params)) core.setParameterValueById(name, value);
+      if (yaw != null) {
+        // A frozen key needs repeatable hair irrespective of the last live frame.
+        for (const id of ['ParamHairFront','ParamHairBack','ParamAhoge']) core.setParameterValueById(id, 0);
+      } else if (dt > 0) {
+        internal.physics.evaluate(core, dt);
       }
-    }
-    lastYaw = p.yaw;
-    const pose = { ...p, time:manual ? 0 : time, speech, smile:1,
-      blink:blink ?? (manual ? 0 : p.blink), sway:clamp(offset,-6,6) };
-    if (manual) Object.assign(pose,{ yaw,turn:yaw,pitch:0,gazeX:0,gazeY:0 });
-    renderer.begin();
-    session.render(pose,renderer);
-    const issue = session.health().find(item=>item.state==='degraded');
+      core.update();
+      app.renderer.render(mesh.parent);
+    },
+  };
+
+  function present(frame) {
+    session.render(frame, renderer);
+    const issue = session.health().find(item => item.state === 'degraded');
     if (issue) throw new Error(issue.detail);
-    return pose;
+    const p = frame.params;
+    return { yaw: p.ParamAngleX / 30, turn: p.ParamBodyAngleX / 30,
+      gazeX: p.ParamEyeBallX, roll: p.ParamAngleZ, speech: p.ParamMouthOpenY };
   }
   return {
-    render, demo:(time,dt)=>render({time,dt,...demonstration(time)}),
-    thumbnail:(id,canvas)=>keys.find(key=>key.id===id).thumbnail(canvas),
-    dispose() { session.dispose(); renderer.dispose(); keys.length=0; },
+    render({ dt, yaw, target, blink, speech = 1, portrait = false }) {
+      if (portrait) target = demoTarget(10);
+      smile = yaw != null ? 0 : smile + (Number(portrait) - smile) * (1 - Math.exp(-dt * 9));
+      return present({ dt, yaw, target: { ...target, smile, blink: blink ?? (yaw != null ? 0 : undefined), speech } });
+    },
+    demo(time, dt) {
+      const target = demoTarget(time);
+      smile = target.smile;
+      return present({ dt, target });
+    },
+    thumbnail(yaw, thumb) {
+      present({ dt: 0, yaw, target: {} });
+      thumb.getContext('2d').drawImage(canvas, 0, 0, thumb.width, thumb.height);
+    },
+    dispose() {
+      session.dispose();
+      app.destroy(false, { children: true, texture: true, baseTexture: true });
+    },
   };
 }
