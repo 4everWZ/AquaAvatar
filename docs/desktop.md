@@ -1,6 +1,6 @@
 # Aqua Avatar Windows 桌宠
 
-便携版解压后双击 `AquaAvatar.exe`。同目录保留 Electron 运行文件、共享引擎和运行图层。首次启动显示一只 Q 版大肥鱼。双击运行中的程序可恢复所有桌宠并打开管理。桌宠也可独立于 Tuber Studio 使用。
+便携版解压后双击 `AquaAvatar.exe`。同目录保留 Electron 运行文件、共享引擎和运行图层。首次启动显示一只 Q 版 Aqua。双击运行中的程序可恢复所有桌宠并打开管理。桌宠也可独立于 Tuber Studio 使用。
 
 ## 桌面操作
 

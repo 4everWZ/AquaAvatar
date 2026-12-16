@@ -66,7 +66,7 @@ function normalizeState(raw) {
   return {
     version: 1,
     mode,
-    roleName: text(input.roleName, 40) || '大肥鱼',
+    roleName: text(input.roleName, 40) || 'Aqua',
     persona: text(input.persona, 600),
     role: ROLES.includes(input.role) ? input.role : 'companion',
     endpoint: text(input.endpoint, 1000),
@@ -89,7 +89,7 @@ function settings(previous, payload) {
   }
   const next = {
     ...previous, mode,
-    roleName: payload.roleName === undefined ? previous.roleName : (text(payload.roleName, 40) || '大肥鱼'),
+    roleName: payload.roleName === undefined ? previous.roleName : (text(payload.roleName, 40) || 'Aqua'),
     persona: payload.persona === undefined ? previous.persona : text(payload.persona, 600),
     role: payload.role ?? previous.role,
     grants: { ...previous.grants },

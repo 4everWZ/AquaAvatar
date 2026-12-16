@@ -74,7 +74,7 @@ function makeListEntry(id) {
   sign.setAttribute('aria-hidden', 'true');
   const detail = document.createElement('span');
   const title = document.createElement('strong');
-  title.textContent = `大肥鱼 #${id}`;
+  title.textContent = `Aqua #${id}`;
   detail.append(title, document.createElement('small'));
   button.append(sign, detail);
   button.addEventListener('click', () => selectPet(id));
@@ -102,7 +102,7 @@ function paint() {
   $('recovery').textContent = state.shortcut ? `${state.shortcut} 或托盘可恢复鼠标互动。` : '可从托盘恢复鼠标互动。';
   paintList();
   if (!pet) return;
-  $('pet-title').textContent = `大肥鱼 #${pet.id}`;
+  $('pet-title').textContent = `Aqua #${pet.id}`;
   paintPortrait($('pet-sign'), pet.form);
   const label = !pet.visible ? '已隐藏' : pet.status === 'loading' ? '正在加载立绘' : pet.status === 'error' ? '立绘加载失败' : pet.speaking ? '正在说话' : '显示中';
   $('pet-state').textContent = `${pet.form === 'q' ? 'Q 版' : '成熟版'} · ${label}`;
@@ -167,7 +167,7 @@ function appendMessage(role, text) {
   const node = document.createElement('p');
   node.className = role === 'user' ? 'message user' : 'message';
   const who = document.createElement('strong');
-  who.textContent = role === 'user' ? '你' : companion?.roleName || '大肥鱼';
+  who.textContent = role === 'user' ? '你' : companion?.roleName || 'Aqua';
   node.append(who, document.createTextNode(text));
   $('messages').append(node);
   if ($('messages').children.length > 100) $('messages').firstElementChild.remove();

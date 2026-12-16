@@ -36,6 +36,7 @@ function sourcePlan(rig) {
 
 export const dafeiyuCharacter = {
   id: 'dafeiyu',
+  displayName: 'Aqua',
   defaultForm: 'q',
   forms: {
     q: {

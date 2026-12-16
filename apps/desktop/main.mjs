@@ -261,7 +261,7 @@ function addPet() {
 
 async function removePet(pet, confirmedForBenchmark = false) {
   const result = confirmedForBenchmark ? { response: 1 } : await dialog.showMessageBox(panel ?? pets.get(pet.id), {
-    type: 'question', title: '移除桌宠', message: `移除大肥鱼 #${pet.id}？`, detail: '此实例的独立设置与陪伴记录会被清除。',
+    type: 'question', title: '移除桌宠', message: `移除 Aqua #${pet.id}？`, detail: '此实例的独立设置与陪伴记录会被清除。',
     buttons: ['取消', '移除'], defaultId: 0, cancelId: 0, noLink: true,
   });
   if (result.response !== 1 || !state.pets.includes(pet)) return false;
@@ -521,7 +521,7 @@ async function routeCommand(event, action, payload) {
     case 'visible': changePet(pet, 'visible', payload.value === true); break;
     case 'muted': changePet(pet, 'muted', payload.value === true); break;
     case 'react': react(pet, 'pet'); break;
-    case 'say': return { ok: say(pet, '你好呀，我是大肥鱼。'), message: '桌宠需要显示且启用语音。' };
+    case 'say': return { ok: say(pet, '你好呀，我是 Aqua。'), message: '桌宠需要显示且启用语音。' };
     case 'remove': return { ok: true, removed: await removePet(pet) };
     case 'retry':
       status.set(pet.id, 'loading');
