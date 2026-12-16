@@ -1,6 +1,7 @@
 # 默认仅纳入 P0 的公开资料、脱敏记录、源代码和锁文件。
 *
 !/.gitignore
+!/.gitattributes
 !/.node-version
 !/AGENTS.md
 !/README.md
@@ -41,6 +42,8 @@
 !/tools/**/*.mjs
 !/tools/**/*.ts
 !/tools/**/*.ps1
+!/tools/jetson-chat/start.sh
+!/tools/jetson-chat/persona.txt
 !/tools/**/*.md
 !/tools/**/*.json
 !/tools/**/*.yaml
@@ -158,6 +161,7 @@
 !/characters/**/uv.lock
 
 # 私密资料和本地生成内容优先于放行规则。
+**/aqua-jetson.json
 .env*
 .env*/
 **/.*/
