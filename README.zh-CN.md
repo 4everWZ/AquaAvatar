@@ -22,10 +22,10 @@
 
 ## 核心亮点
 
-- **内存大幅低于 Electron 方案**：从 r5 Electron 宿主（1/2/4 宠可见内存 `571 / 851 / 1,314 MiB`）演进到 Wave 3/4 Tauri 2 + WebView2 宿主（`230.3–238.0 / 354.9–359.7 / 643.8–656.8 MiB`），单宠与双宠私有内存降低一半以上。
+- **内存大幅低于 Electron 方案**：从 r5 Electron 宿主（1/2/4 宠可见内存 `571 / 851 / 1,314 MiB`；旧版源码已归档于 Git 提交 `481d0b1`）演进到 Wave 3/4 Tauri 2 + WebView2 宿主（`230.3–238.0 / 354.9–359.7 / 643.8–656.8 MiB`），单宠与双宠私有内存降低一半以上。
 - **双形态共享 ESM 运行时（`0.3.0`）**：支持按实例切换 Q 版（`q`——可无缝挂载本机 24 动作烘焙 WebP 精灵包 `aqua-sprite-pack` 与实时 `faceOverlay` 眼神/眨眼/口型叠片）与成熟版（`mature`——分层 2.5D 关节绑定），缺失精灵包时自动平滑回退到 12 张基础图层。
-- **不打扰的桌面交互与悬浮工具栏**：像素 Alpha 点击穿透（`silhouette > 72` 自动忽略底部接触影）、`500 DIP` + 2 秒静止平滑回中追视、轻点/轻抚不抢焦点提示、悬停 `250 ms` 显隐工具栏（移出 `380 ms` 收起）、未锁定时左键分区拖拽、`Win+Alt+A` 全局呼出以及可懒加载切换的双态气泡窗（`compact` `340×176` 速聊胶囊 ↔ `expanded` `380×480` 对话/记忆/状态三标签面板）。
-- **KV Cache 友好的 Jetson 32K 常驻聊天**：经系统 OpenSSH stdio 通道（`op: "probe" | "chat" | "compact"`）直连仅监听容器回环的 Jetson Orin Nano 8GB `LFM3-VL-2B` 服务（`32768` 上下文、`--cache-ram 256`）；以约 `260` tokens 短固定前缀替代臃肿 RP 提示词，配合不可变确定性 `WorldState` 增量标签 `[state] {...}`、`85% -> 40%` 两轮原子压缩与按宠隔离持久化（`archive.jsonl` 召回与权威清空）。
+- **不打扰的桌面交互与悬浮工具栏**：像素 Alpha 点击穿透（`silhouette > 72` 自动忽略底部接触影）、`500 DIP` + 2 秒静止平滑回中追视、轻点/轻抚不抢焦点提示、悬停 `250 ms` 显隐工具栏（移出 `380 ms` 收起）、未锁定时左键分区拖拽、`Win+Alt+A` 全局呼出以及可懒加载切换的双态气泡窗（`compact` `340×176` 速聊胶囊 ↔ `expanded` `380×480` 对话/记忆/场景三标签面板）。
+- **KV Cache 友好的 Jetson 32K 常驻聊天**：经系统 OpenSSH stdio 通道（`op: "probe" | "chat" | "compact"`）直连仅监听容器回环的 Jetson Orin Nano 8GB `LFM3-VL-2B` 服务（`32768` 上下文、`--cache-ram 256`）；以三层上下文架构替代臃肿 RP 提示词与黑名单词表——`Layer 0` 不可变 `96`-token 核心人设（`tools/jetson-chat/persona.txt`）、`Layer 1` 会话级场景技能（`tools/jetson-chat/scenes/*.txt`）及由正交确定性 `WorldState` / `AffectBuffer`（步长限制、`2s` 冷却、`0.05/min` 衰减与迟滞阈值，绝不暴露原始浮点）编译的尾部瞬态 `Layer 2` `<runtime_directive>`（发包后即从持久化历史剥离），配合 `85% -> 40%` 两轮原子压缩与按宠隔离持久化（`archive.jsonl` 召回与权威清空）。
 - **Everything-Plugin 架构与严格隐私边界**：核心只依赖共享契约与插件注册表，单插件异常独立降级；四张设定图、`.blend` 原工程、运行图层、`.local/` 图集、权重与本机 `aqua-jetson.json` 全部保留在本地，不入公开仓库。
 
 ## 系统架构
@@ -62,7 +62,7 @@ flowchart LR
 | 2.0 Wave 3/4 开单个气泡 / 隐藏末值 | 410.7 / 350.3 MiB | 529.6 / 479.9 MiB | 788.1 / 748.1 MiB | [aqua-v2-wave4-jetson-ctx.md](evaluations/results/aqua-v2-wave4-jetson-ctx.md) |
 
 - **Q 版精灵包（仅本机）**：`full`（`512×512`，24 动作 / 218 帧 / 25 个 WebP 图集，最大单页 `2041×833`）总计 **`6.55 MiB`**；`lite`（`256×256`，6 核心动作 / 76 帧 / 7 个 WebP 图集，最大单页 `2024×202`）总计 **`0.89 MiB`**；前脸叠片合成 MAE `0.4428/255`。
-- **Jetson Orin Nano 8GB（`32768` 上下文，`--cache-ram 256`）**：整机剩余可用内存 `3390 MiB`（`MemUsage = 2.585 GiB`，Swap 未增长），长上下文二轮命中 `cached_tokens = 303` 并准确回忆跨 2K token 暗号 `742`，摘要压缩用时 `1.147s`，解码 `32–34 tok/s`，`--verify-jetson --pets 2` 全项 `ok: true`。
+- **Jetson Orin Nano 8GB（`32768` 上下文，`--cache-ram 256`）**：更新后实机 `available = 3438 MiB`（`MemUsage = 1.784 GiB`，`Swap: 392 MiB`），`persona_tokens = 96`（`L0` + 4 只读 `scenes/`），沿用 Wave 4 长上下文（2248 tok）`cached_tokens = 303` 与暗号 `742` 召回（`compact` `1.147s`、解码 `32–34 tok/s`），清理重构后复测 Release `--verify --pets 1`（`ok: true`，可见 `232.3–240.3 MiB`，开气泡 `437.2 MiB`，隐藏 `373.8 MiB`）与 `--verify-jetson --pets 2` 全项 `ok: true`。
 
 ## Aqua 生态仓库矩阵
 
