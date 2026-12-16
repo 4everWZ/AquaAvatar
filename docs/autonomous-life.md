@@ -2,7 +2,15 @@
 
 同一只 Aqua 只有一份生活状态。她在小屋里读书时切换为 Chibi，会在桌面继续读书。若她随后睡着，切回 Mature 就能看到她在床上睡觉。形态和镜头决定如何呈现，生活进度由本地系统维护。
 
-**当前能力。** [桌面 WorldState](../apps/desktop-v2/src-tauri/src/world_state.rs) 已记录形态、姿态、心情和近期互动。[行为插件](../plugins/behavior/index.mjs) 有自主选姿和触摸反馈，但对话活动会清除原姿态。[聊天存档](../apps/desktop-v2/src-tauri/src/chat_store.rs) 能恢复已完成的对话和摘要。完整生活存档、跨形态进度、离线推演和 AI 活动意愿仍待 [Wave 5 实施与验证](wave-5.md)。
+**alpha.5 已实现的部分**包括[本地调度](../apps/desktop-v2/src-tauri/src/life.rs)、[渲染回报](../apps/desktop-v2/src/life.ts)、跨形态状态和[独立生活存档](../apps/desktop-v2/src-tauri/src/chat_store.rs)。Chibi 已验证对话时保持阅读。Mature 正式画面、原生家具邀请和 AI 意愿仍待 [Wave 5 联合验收](wave-5.md)。
+
+### 首轮运行规则
+
+- `WorldState.life` 按宠物保存活动。`pet_life` 从调用窗口识别实例，接受 `snapshot`、`invite`、`cancel` 和 `complete`。后三者携带 `revision`。快捷姿态菜单是直接指定动作的入口，原有「小憩」与「邀她休息」用途不同。
+- `stable` 和 `deferred` 继续显示当前姿态。过渡使用[共用分镜](../packages/contracts/bedtime.json)中的 `close_book → stand → walk → sit_bed → tuck_in`。只有匹配且就绪的片段累计到约定时长，桌宠才上报该步骤和版本。触摸、缺帧、暂停或切形态不会完成步骤。末步确认后进入 `stable + nap`。
+- 默认精力 70。夜间按本地时间 23 时到次日 6 时计算。精力至多 25 或处于夜间时更倾向休息。白天阅读可延后 20 秒，精力至少 90 时可婉拒。选择安静或活泼模式只重排普通活动的下次时间。
+- 每只宠物单独原子写入版本 1 的 `life.json`，保留最近六条事件。启动时距离上次结算至少五分钟才推演，回看至多 24 小时，最多一次入睡和一次醒来。短时重启可从当前步骤重播，长时离开遇到未确认移动时恢复到安全位置。窗口隐藏不会触发离线推演。
+- 以上是首轮可调默认值。下一轮对话使用实时活动与最近三条事件，推演事件带来源标记。Jetson v2 仍只传文字。
 
 ## 谁决定活动
 
@@ -33,7 +41,7 @@ flowchart LR
 
 ## 哪些状态要分开
 
-下表定义语义和一致性要求。字段名、存储格式和协议版本由实现阶段确定。
+下表定义完整场景的语义与一致性要求。
 
 | 状态 | 阅读时的例子 | 变化规则 |
 |---|---|---|

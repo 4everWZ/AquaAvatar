@@ -18,20 +18,20 @@ English · [简体中文](README.zh-CN.md)
 
 ---
 
-**Aqua** (nicknamed *Da-Fei-Yu* / 大肥鱼; internal pack ID `dafeiyu`) brings a low-overhead desktop pet back to Windows without bloated Electron footprints or monolithic coupling. Built around a protocol-driven **Everything-Plugin** runtime (`0.3.0`), the exact same pure-ESM 2.5D engine powers both the standalone Windows Tauri 2 desktop companion and the embedded pet slot inside [Tuber Studio](https://github.com/4everWZ/Tuber_Studio), while keeping identity, credentials, memory, and conversations strictly isolated on each host.
+**Aqua** (大肥鱼, pack ID `dafeiyu`) is a Windows desktop companion built on a portable ESM engine. The desktop app and [Tuber Studio](https://github.com/4everWZ/Tuber_Studio) keep independent identities, credentials, memory and conversation history.
 
 ## Wave 5 roadmap
 
-The next milestone pairs **Mature** (`mature`), a painted character in a persistent miniature home, with **Chibi** (`q`), the Blender-rendered desktop pet. Switching forms will preserve the same pet’s activity, mood, energy and plans. The Windows app and Tuber Studio will continue to keep separate state.
+Wave 5 pairs **Mature** (`mature`), a painted character in a miniature home, with **Chibi** (`q`), the Blender-rendered desktop pet. Windows `2.0.0-alpha.5` shares local activity, mood, energy and bedtime plans between forms.
 
-Art production and local scheduling with Jetson AI will proceed in parallel. The first joint test follows Aqua from reading on the sofa through a conversation to falling asleep. She should stay asleep when you switch to Chibi and resume her routine on restart. The room and these behaviors are planned. The current build still uses a layered rig for Mature.
+In the [first local build](evaluations/results/aqua-v2-wave5-bedtime.md), Chibi can keep reading while responding, accept or defer a bedtime invitation and resume after restart. The [room preview](apps/viewer/README.md) uses synthetic artwork. The native Mature view still uses the layered rig until a painted pack is installed. Jetson activity suggestions and native wide-room input remain open.
 
 [Wave 5 plan](docs/wave-5.md) · [Mature artwork and room](docs/mature-art.md) · [Autonomous routines](docs/autonomous-life.md)
 
 ## Current features
 
 - **Significantly Lighter Than Electron**: Moving from the r5 Electron host (`571 / 851 / 1,314 MiB` for `1 / 2 / 4` visible pets; r5 source now archived in Git history `481d0b1`) to the Wave 3/4 Tauri 2 + WebView2 host (`230.3–238.0 / 354.9–359.7 / 643.8–656.8 MiB`) cuts single- and dual-pet private memory by more than half while preserving crisp transparent windows.
-- **Dual-Form Shared ESM Runtime (`0.3.0`)**: Switches seamlessly per instance between chibi (`q` — optionally upgraded to a 24-clip WebP `aqua-sprite-pack` with dynamic `faceOverlay` gaze, blinking, and speaking visemes) and mature (`mature` — layered 2.5D articulated rig), exported as 22 portable `.mjs` modules.
+- **Dual-form ESM runtime (`0.4.0`)** supports optional, independently validated sprite packs for both forms with a layered fallback. The portable export contains 22 modules. Tuber Studio remains on its previously deployed version.
 - **Layered Desktop UX (Non-Intrusive by Default)**: Pixel-alpha click-through (`silhouette > 72` ignores ground contact shadow), `500 DIP` + 2s-idle recenter gaze, non-focus-stealing tap/stroke toasts, a debounced in-pet hover toolbar (`250 ms` show / `380 ms` hide), unlocked zone-aware left-drag, `Win+Alt+A` hotkey, and a lazy dual-mode `bubble-{id}` window (`compact` `340×176` ↔ `expanded` `380×480` with Chat / Memory / Scene tabs).
 - **KV-Cache-Friendly 32K Jetson Edge Chat**: Talks over OS OpenSSH stdio (`op: "probe" | "chat" | "compact"`) to a loopback-only `LFM3-VL-2B` server on Jetson Orin Nano 8GB (`32768` context, `--cache-ram 256`). Replaces bulky roleplay walls and blacklists with a 3-layer prompt architecture: an immutable `96`-token Layer 0 core prefix (`tools/jetson-chat/persona.txt`), a session-cached Layer 1 scene skill (`tools/jetson-chat/scenes/*.txt`), and an ephemeral Layer 2 `<runtime_directive>` computed by a deterministic orthogonal `WorldState` / `AffectBuffer` (step caps, `2s` cooldown, `0.05/min` decay, hysteresis; never exposing raw floats) and stripped from stored history, plus `85% -> 40%` two-pass epoch compaction and per-pet isolated `archive.jsonl` recall.
 - **Everything-Plugin + Strict Isolation**: Core depends only on contracts, registries, and adapters (`packages/contracts/`, `plugins/behavior/`, `plugins/body/`, `plugins/head/`, `plugins/sprite-pet/`). Single-plugin failures degrade cleanly, and private assets stay cleanly outside Git.
@@ -41,7 +41,7 @@ Art production and local scheduling with Jetson AI will proceed in parallel. The
 ```mermaid
 flowchart LR
     subgraph Win["Windows Desktop Host (apps/desktop-v2 · Tauri 2)"]
-        Pet["Pet Window (WebGL2 Engine 0.3.0)<br/>Hover Toolbar · Pixel Click-Through"]
+        Pet["Pet Window (WebGL2 Engine 0.4.0)<br/>Hover Toolbar · Pixel Click-Through"]
         Bubble["Lazy Dual-Mode Bubble<br/>Compact 340×176 ↔ Expanded 380×480"]
         Rust["Rust Core<br/>WorldState · chat_store · tray · follow"]
         Pet --> Rust
@@ -54,7 +54,7 @@ flowchart LR
         Studio["React 19 Workbench · Pets Slot<br/>0.3.0 ESM Runtime (reactive mode)"]
     end
 
-    Engine["Shared ESM Engine (0.3.0)<br/>22 modules · Everything-Plugin"] -. "export-runtime.mjs" .-> Win
+    Engine["Shared ESM Engine (0.4.0)<br/>22 modules · Everything-Plugin"] -. "export-runtime.mjs" .-> Win
     Engine -. "no cross-end sync" .-> Peer
 ```
 
@@ -82,7 +82,7 @@ All desktop memory measurements use `apps/desktop-v2` Release sequential runs (`
 
 ## Quick Start & Verification
 
-Requirements: Node.js 24 ([`.node-version`](.node-version)), `pnpm@10.28.1`, [uv](https://docs.astral.sh/uv/), and (for the native desktop host) Rust + MSVC + WebView2. Clone with full history if exporting the pinned `0.3.0` runtime.
+Requirements: Node.js 24 ([`.node-version`](.node-version)), `pnpm@10.28.1`, [uv](https://docs.astral.sh/uv/), and (for the native desktop host) Rust + MSVC + WebView2. Clone with full history if exporting the pinned `0.4.0` runtime.
 
 ```powershell
 # Install JS deps & run art-pipeline tests + manifest-only P0 preflight
@@ -91,7 +91,7 @@ pnpm test
 pnpm p0 --manifest-only
 
 # Run the full asset-free Node test suite (engine, plugins, contracts, desktop-v2, jetson)
-node --test packages/engine/*.test.mjs plugins/body/*.test.mjs plugins/head/*.test.mjs plugins/behavior/*.test.mjs plugins/sprite-pet/*.test.mjs tools/distribution/*.test.mjs packages/contracts/*.test.mjs tools/jetson/*.test.mjs tools/jetson-vision/*.test.mjs apps/desktop-v2/tests/*.test.mjs
+node --test packages/engine/*.test.mjs plugins/body/*.test.mjs plugins/head/*.test.mjs plugins/behavior/*.test.mjs plugins/sprite-pet/*.test.mjs tools/distribution/*.test.mjs packages/contracts/*.test.mjs tools/jetson/*.test.mjs tools/jetson-vision/*.test.mjs apps/desktop-v2/tests/*.test.mjs apps/viewer/*.test.mjs
 
 # Run Jetson chat protocol v2 tests
 uv run --project tools/art-pipeline --locked python -B -m unittest discover -s tools/jetson-chat -v
