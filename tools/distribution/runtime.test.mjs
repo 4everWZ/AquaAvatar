@@ -28,8 +28,8 @@ test('runtime exports only the pinned portable modules and can load both charact
   const runtime = await import(pathToFileURL(join(destination, version.entry)).href);
   assert.equal(typeof runtime.mountDafeiyu, 'function');
   assert.deepEqual(Object.keys(runtime.dafeiyuCharacter.forms), ['q', 'mature']);
-  assert.equal(runtime.dafeiyuCharacter.forms.q.spritePack?.manifest, 'sprite/manifest.json');
   for (const rig of Object.values(runtime.dafeiyuCharacter.forms)) {
+    assert.equal(rig.spritePack?.manifest, 'sprite/manifest.json');
     assert.deepEqual(Object.values(rig.layers), ['01.png', '02.png', '03.png', '04.png', '05.png', '06.png']);
   }
 
