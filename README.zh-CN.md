@@ -1,0 +1,106 @@
+<div align="center">
+
+# Aqua Avatar
+
+**轻量级 Tauri 2 + WebGL2 智能桌宠宿主与可嵌入 2.5D 角色引擎——双形态、插件优先、BYOA，搭配 Jetson 32K 边缘文字陪伴。**
+
+[English](README.md) · 简体中文
+
+[![Tauri 2](https://img.shields.io/badge/Tauri-2-FFC131?style=flat-square&logo=tauri&logoColor=000)](apps/desktop-v2/README.md)
+[![Rust](https://img.shields.io/badge/Rust-Native_Host-000000?style=flat-square&logo=rust&logoColor=fff)](apps/desktop-v2/src-tauri/Cargo.toml)
+[![React + TypeScript](https://img.shields.io/badge/React_%2B_TS-WebGL2-149ECA?style=flat-square&logo=react&logoColor=fff)](apps/desktop-v2/README.md)
+[![Node 24](https://img.shields.io/badge/Node-24-339933?style=flat-square&logo=nodedotjs&logoColor=fff)](.node-version)
+[![Jetson Orin Nano 32K](https://img.shields.io/badge/Jetson_Orin_Nano-32K_Context-76B900?style=flat-square&logo=nvidia&logoColor=fff)](tools/jetson-chat/README.md)
+
+[文档索引](docs/README.md) · [当前项目交接](docs/handoff.md) · [2.0 方案与路线图](docs/aqua-avatar-2.0.md) · [Wave 3/4 实测基准](evaluations/results/aqua-v2-wave4-jetson-ctx.md)
+
+</div>
+
+---
+
+**角色正式名为 Aqua**（「大肥鱼」是昵称，内部角色包 ID 沿用 `dafeiyu`）。Aqua Avatar 以极低内存开销重新设计 Windows 桌面伙伴与可嵌入 2.5D 角色引擎：同一套协议驱动的 **Everything-Plugin** 运行包（`0.3.0`，22 个纯 ESM 模块）同时服务独立的 Tauri 2 Windows 多桌宠宿主与 [Tuber Studio](https://github.com/4everWZ/Tuber_Studio) 内嵌桌宠槽位，两边各自独立管理身份、凭据、记忆与对话记录，互不跨端同步。
+
+## 核心亮点
+
+- **内存大幅低于 Electron 方案**：从 r5 Electron 宿主（1/2/4 宠可见内存 `571 / 851 / 1,314 MiB`）演进到 Wave 3/4 Tauri 2 + WebView2 宿主（`230.3–238.0 / 354.9–359.7 / 643.8–656.8 MiB`），单宠与双宠私有内存降低一半以上。
+- **双形态共享 ESM 运行时（`0.3.0`）**：支持按实例切换 Q 版（`q`——可无缝挂载本机 24 动作烘焙 WebP 精灵包 `aqua-sprite-pack` 与实时 `faceOverlay` 眼神/眨眼/口型叠片）与成熟版（`mature`——分层 2.5D 关节绑定），缺失精灵包时自动平滑回退到 12 张基础图层。
+- **不打扰的桌面交互与悬浮工具栏**：像素 Alpha 点击穿透（`silhouette > 72` 自动忽略底部接触影）、`500 DIP` + 2 秒静止平滑回中追视、轻点/轻抚不抢焦点提示、悬停 `250 ms` 显隐工具栏（移出 `380 ms` 收起）、未锁定时左键分区拖拽、`Win+Alt+A` 全局呼出以及可懒加载切换的双态气泡窗（`compact` `340×176` 速聊胶囊 ↔ `expanded` `380×480` 对话/记忆/状态三标签面板）。
+- **KV Cache 友好的 Jetson 32K 常驻聊天**：经系统 OpenSSH stdio 通道（`op: "probe" | "chat" | "compact"`）直连仅监听容器回环的 Jetson Orin Nano 8GB `LFM3-VL-2B` 服务（`32768` 上下文、`--cache-ram 256`）；以约 `260` tokens 短固定前缀替代臃肿 RP 提示词，配合不可变确定性 `WorldState` 增量标签 `[state] {...}`、`85% -> 40%` 两轮原子压缩与按宠隔离持久化（`archive.jsonl` 召回与权威清空）。
+- **Everything-Plugin 架构与严格隐私边界**：核心只依赖共享契约与插件注册表，单插件异常独立降级；四张设定图、`.blend` 原工程、运行图层、`.local/` 图集、权重与本机 `aqua-jetson.json` 全部保留在本地，不入公开仓库。
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    subgraph Win["Windows 桌面宿主（apps/desktop-v2 · Tauri 2）"]
+        Pet["桌宠主窗（WebGL2 Engine 0.3.0）<br/>悬浮工具栏 · 像素级点击穿透"]
+        Bubble["懒加载双态气泡窗<br/>Compact 340×176 ↔ Expanded 380×480"]
+        Rust["Rust 核心<br/>WorldState · chat_store · 托盘 · 追视"]
+        Pet --> Rust
+        Bubble --> Rust
+    end
+
+    Rust -- "OpenSSH stdio (v2)<br/>无公网端口 · 本机私钥" --> Jetson["Jetson Orin Nano 8GB<br/>llama-server LFM3-VL-2B（32K · cache-ram 256）"]
+
+    subgraph Peer["平级独立宿主（Tuber_Studio）"]
+        Studio["React 19 创作工坊 · 桌宠槽位<br/>0.3.0 ESM 运行时（reactive 模式）"]
+    end
+
+    Engine["共享 ESM 引擎（0.3.0）<br/>22 模块 · Everything-Plugin"] -. "export-runtime.mjs" .-> Win
+    Engine -. "状态零跨端同步" .-> Peer
+```
+
+## 实测数据与对比
+
+以下桌面端内存均在 `apps/desktop-v2` Release 顺序实测中采样（`--verify --pets 1/2/4`，私有提交内存 MiB）。详见 [Wave 3/4 实测报告](evaluations/results/aqua-v2-wave4-jetson-ctx.md) 与 [Q 版精灵包 P1 验收](evaluations/results/aqua-q-sprite-p1.md)。
+
+| 宿主版本 / 指标 | 1 宠 | 2 宠 | 4 宠 | 证据记录 |
+|---|---:|---:|---:|---|
+| 旧版 r5（Electron）可见私有内存 | 571 MiB | 851 MiB | 1,314 MiB | [desktop-r5.md](evaluations/results/desktop-r5.md) |
+| 2.0 Wave 2 可见私有内存 | 247.4–253.8 MiB | 379.6–380.8 MiB | 645.8–659.8 MiB | [aqua-q-sprite-p1.md](evaluations/results/aqua-q-sprite-p1.md) |
+| **2.0 Wave 3/4 可见私有内存** | **230.3–238.0 MiB** | **354.9–359.7 MiB** | **643.8–656.8 MiB** | [aqua-v2-wave4-jetson-ctx.md](evaluations/results/aqua-v2-wave4-jetson-ctx.md) |
+| 2.0 Wave 3/4 开单个气泡 / 隐藏末值 | 410.7 / 350.3 MiB | 529.6 / 479.9 MiB | 788.1 / 748.1 MiB | [aqua-v2-wave4-jetson-ctx.md](evaluations/results/aqua-v2-wave4-jetson-ctx.md) |
+
+- **Q 版精灵包（仅本机）**：`full`（`512×512`，24 动作 / 218 帧 / 25 个 WebP 图集，最大单页 `2041×833`）总计 **`6.55 MiB`**；`lite`（`256×256`，6 核心动作 / 76 帧 / 7 个 WebP 图集，最大单页 `2024×202`）总计 **`0.89 MiB`**；前脸叠片合成 MAE `0.4428/255`。
+- **Jetson Orin Nano 8GB（`32768` 上下文，`--cache-ram 256`）**：整机剩余可用内存 `3390 MiB`（`MemUsage = 2.585 GiB`，Swap 未增长），长上下文二轮命中 `cached_tokens = 303` 并准确回忆跨 2K token 暗号 `742`，摘要压缩用时 `1.147s`，解码 `32–34 tok/s`，`--verify-jetson --pets 2` 全项 `ok: true`。
+
+## Aqua 生态仓库矩阵
+
+| 仓库 | 定位 | 运行载体 |
+|---|---|---|
+| [**AquaAvatar**](https://github.com/4everWZ/AquaAvatar) | 可嵌入 WebGL 2.5D 角色引擎、Blender/WebP 美术管线、Tauri 2 Windows 多桌宠宿主与 Jetson 32K 文字服务 | Windows 11 + Jetson Orin Nano 8GB |
+| [**Tuber_Studio**](https://github.com/4everWZ/Tuber_Studio) | 自部署 AI 创作搭档与 B 站直播工作台（四支柱元认知 Agent、自主运营、OBS 直播、Remotion 制片与内嵌 Aqua 桌宠） | Linux / Windows 工作站与浏览器 |
+| [**omni-avatar-api**](https://github.com/4everWZ/omni-avatar-api) | 自部署多模态推理网关（双卡 `TP=2` Qwen4-35B-A3B 262K、纯 CPU 全双工语音视觉、Qwen3-TTS、faster-whisper 与 FLUX.2-klein + LoRA 生图） | 双 RTX 3090 Linux 工作站 |
+
+## 快速开始与验证
+
+依赖 Node.js 24（见 [`.node-version`](.node-version)）、`pnpm@10.28.1`、[uv](https://docs.astral.sh/uv/)；如需从源码编译桌面原生宿主，另需 Rust、MSVC 与 WebView2。导出固定版本 `0.3.0` 运行包需保留完整 Git 历史。
+
+```powershell
+# 安装 JS 依赖并运行美术管线测试 + 清单预检
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm test
+pnpm p0 --manifest-only
+
+# 运行全仓无素材自动化测试（引擎、插件、契约、desktop-v2 与 Jetson 工具）
+node --test packages/engine/*.test.mjs plugins/body/*.test.mjs plugins/head/*.test.mjs plugins/behavior/*.test.mjs plugins/sprite-pet/*.test.mjs apps/desktop/tests/*.test.mjs tools/distribution/*.test.mjs tools/performance/*.test.mjs packages/contracts/*.test.mjs tools/jetson/*.test.mjs tools/jetson-vision/*.test.mjs apps/desktop-v2/tests/*.test.mjs
+
+# 运行 Jetson 文字协议 v2 单元测试
+uv run --project tools/art-pipeline --locked python -B -m unittest discover -s tools/jetson-chat -v
+
+# 启动本机动作检视台（通过 AQUA_ASSET_DIR 指定已授权本地图层目录）
+node apps/viewer/serve.mjs
+```
+
+桌面端编译与实机 `--verify` / `--verify-jetson` 说明见 [2.0 桌宠预览指南](apps/desktop-v2/README.md)，边缘端部署见 [Jetson 文字服务](tools/jetson-chat/README.md)。
+
+## 自备素材（BYOA）与隐私约定
+
+公开仓库只纳入源代码、锁文件、测试与脱敏实测报告。原画设定图、透明分件图层、`.blend` 源工程、本机 `.local/` 图集、模型权重、`aqua-jetson.json` 设备别名与原始运行日志全部留存本机，不随仓库分发。克隆后即可直接跑通全套无素材单测；界面渲染角色需自行提供获授权且匹配绑定契约的本地素材目录。
+
+## 文档导航
+
+- [完整文档索引](docs/README.md) — 统一汇总使用指南、2.0 规范、实测记录与历史 r5 归档
+- [当前项目交接（Wave 3/4）](docs/handoff.md) — 当前基线、Wave 5 待闭环项与后续探索评估（成女多视角姿态库、OC 视觉锚点）
+- [AquaAvatar 2.0 技术方案](docs/aqua-avatar-2.0.md) — 产品目标、`P0`–`P9` 阶段划分与资源约束
+- [Wave 3/4 实测报告](evaluations/results/aqua-v2-wave4-jetson-ctx.md) — 最新视觉、交互、桌面内存与 Jetson 32K 实机指标

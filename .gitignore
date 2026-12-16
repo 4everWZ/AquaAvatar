@@ -5,6 +5,7 @@
 !/.node-version
 !/AGENTS.md
 !/README.md
+!/README.zh-CN.md
 !/LICENSE
 !/package.json
 !/pnpm-workspace.yaml

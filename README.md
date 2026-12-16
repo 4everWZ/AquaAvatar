@@ -1,63 +1,106 @@
+<div align="center">
+
 # Aqua Avatar
 
-[AquaAvatar 2.0 完整技术方案与实施计划](docs/aqua-avatar-2.0.md) · [P0 实测与待验项目](evaluations/results/aqua-v2-p0.md)
+**Lightweight Tauri 2 + WebGL2 desktop companion & embeddable 2.5D avatar engine — dual-form, plugin-first, BYOA, with 32K Jetson edge chat.**
 
-可嵌入的 WebGL 2.5D 角色引擎、动作检视工具和 Windows 多桌宠宿主。[2.0 桌宠预览](apps/desktop-v2/README.md)使用 Tauri 2 和 WebView2，提供双形态追视、分区触摸、连续缩放和 [Jetson 流式文字聊天](tools/jetson-chat/README.md)。旧版 r5 保留本地陪伴、OpenAI 兼容服务和独立窗口接入 Tuber Studio 的能力。
+English · [简体中文](README.zh-CN.md)
 
-**角色正式名为 Aqua**，「大肥鱼」是昵称。角色包沿用内部 ID `dafeiyu`。公开仓库只包含源码和脱敏记录。四张设定图、两套立绘、运行 PNG、含素材的安装包和本机配置均由作者单独保管。克隆后可以直接运行无素材测试。显示角色需要另备获授权、与绑定数据匹配的图层，目录约定见[动作检视](apps/viewer/README.md)。
+[![Tauri 2](https://img.shields.io/badge/Tauri-2-FFC131?style=flat-square&logo=tauri&logoColor=000)](apps/desktop-v2/README.md)
+[![Rust](https://img.shields.io/badge/Rust-Native_Host-000000?style=flat-square&logo=rust&logoColor=fff)](apps/desktop-v2/src-tauri/Cargo.toml)
+[![React + TypeScript](https://img.shields.io/badge/React_%2B_TS-WebGL2-149ECA?style=flat-square&logo=react&logoColor=fff)](apps/desktop-v2/README.md)
+[![Node 24](https://img.shields.io/badge/Node-24-339933?style=flat-square&logo=nodedotjs&logoColor=fff)](.node-version)
+[![Jetson Orin Nano 32K](https://img.shields.io/badge/Jetson_Orin_Nano-32K_Context-76B900?style=flat-square&logo=nvidia&logoColor=fff)](tools/jetson-chat/README.md)
 
-使用 Node.js 24，在仓库根目录执行以下命令即可检验几何、插件、桌宠状态和导出契约。导出使用 Git 里的固定版本，需完整克隆历史。
+[Docs Index](docs/README.md) · [Current Handoff](docs/handoff.md) · [2.0 Roadmap](docs/aqua-avatar-2.0.md) · [Wave 3/4 Benchmarks](evaluations/results/aqua-v2-wave4-jetson-ctx.md)
 
-```sh
-node --test packages/engine/*.test.mjs plugins/body/*.test.mjs plugins/head/*.test.mjs apps/desktop/tests/*.test.mjs tools/distribution/*.test.mjs tools/performance/*.test.mjs packages/contracts/*.test.mjs tools/jetson/*.test.mjs tools/jetson-vision/*.test.mjs apps/desktop-v2/tests/*.test.mjs
+</div>
+
+---
+
+**Aqua** (nicknamed *Da-Fei-Yu* / 大肥鱼; internal pack ID `dafeiyu`) brings a low-overhead desktop pet back to Windows without bloated Electron footprints or monolithic coupling. Built around a protocol-driven **Everything-Plugin** runtime (`0.3.0`), the exact same pure-ESM 2.5D engine powers both the standalone Windows Tauri 2 desktop companion and the embedded pet slot inside [Tuber Studio](https://github.com/4everWZ/Tuber_Studio), while keeping identity, credentials, memory, and conversations strictly isolated on each host.
+
+## Why Aqua Avatar?
+
+- **Significantly Lighter Than Electron**: Moving from the r5 Electron host (`571 / 851 / 1,314 MiB` for `1 / 2 / 4` visible pets) to the Wave 3/4 Tauri 2 + WebView2 host (`230.3–238.0 / 354.9–359.7 / 643.8–656.8 MiB`) cuts single- and dual-pet private memory by more than half while preserving crisp transparent windows.
+- **Dual-Form Shared ESM Runtime (`0.3.0`)**: Switches seamlessly per instance between chibi (`q` — optionally upgraded to a 24-clip WebP `aqua-sprite-pack` with dynamic `faceOverlay` gaze, blinking, and speaking visemes) and mature (`mature` — layered 2.5D articulated rig), exported as 22 portable `.mjs` modules.
+- **Layered Desktop UX (Non-Intrusive by Default)**: Pixel-alpha click-through (`silhouette > 72` ignores ground contact shadow), `500 DIP` + 2s-idle recenter gaze, non-focus-stealing tap/stroke toasts, a debounced in-pet hover toolbar (`250 ms` show / `380 ms` hide), unlocked zone-aware left-drag, `Win+Alt+A` hotkey, and a lazy dual-mode `bubble-{id}` window (`compact` `340×176` ↔ `expanded` `380×480` with Chat / Memory / Status tabs).
+- **KV-Cache-Friendly 32K Jetson Edge Chat**: Talks over OS OpenSSH stdio (`op: "probe" | "chat" | "compact"`) to a loopback-only `LFM3-VL-2B` server on Jetson Orin Nano 8GB (`32768` context, `--cache-ram 256`). Replaces bulky roleplay walls with a fixed `~260`-token persona prefix, immutable deterministic `[state] {...}` `WorldState` delta tags, `85% -> 40%` two-pass epoch compaction, and per-pet isolated `archive.jsonl` recall.
+- **Everything-Plugin + Strict Isolation**: Core depends only on contracts, registries, and adapters (`packages/contracts/`, `plugins/behavior/`, `plugins/body/`, `plugins/head/`, `plugins/sprite-pet/`). Single-plugin failures degrade cleanly, and private assets stay cleanly outside Git.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Win["Windows Desktop Host (apps/desktop-v2 · Tauri 2)"]
+        Pet["Pet Window (WebGL2 Engine 0.3.0)<br/>Hover Toolbar · Pixel Click-Through"]
+        Bubble["Lazy Dual-Mode Bubble<br/>Compact 340×176 ↔ Expanded 380×480"]
+        Rust["Rust Core<br/>WorldState · chat_store · tray · follow"]
+        Pet --> Rust
+        Bubble --> Rust
+    end
+
+    Rust -- "OpenSSH stdio (v2)<br/>no HTTP ports · local config" --> Jetson["Jetson Orin Nano 8GB<br/>llama-server LFM3-VL-2B (32K · cache-ram 256)"]
+
+    subgraph Peer["Independent Peer Host (Tuber_Studio)"]
+        Studio["React 19 Workbench · Pets Slot<br/>0.3.0 ESM Runtime (reactive mode)"]
+    end
+
+    Engine["Shared ESM Engine (0.3.0)<br/>22 modules · Everything-Plugin"] -. "export-runtime.mjs" .-> Win
+    Engine -. "no cross-end sync" .-> Peer
 ```
 
-## 两个宿主
+## Measured Benchmarks
 
-两种宿主分别运行并保存各自状态。桌宠宿主管理窗口、托盘和独立陪伴，Tuber Studio 管理其 Agent 的身份、记忆、授权、对话和运营。
+All desktop memory measurements use `apps/desktop-v2` Release sequential runs (`--verify --pets 1/2/4`, private commit MiB). See [Wave 3/4 Benchmarks](evaluations/results/aqua-v2-wave4-jetson-ctx.md) and [Q Sprite Pack P1](evaluations/results/aqua-q-sprite-p1.md).
 
-Windows 交互、进程树内存、共享引擎和 Jetson 视觉单测见 [2.0 P0 实测](evaluations/results/aqua-v2-p0.md)。旧版的进程内存、CPU、切换形态、隐藏和恢复见 [r5 实测记录](evaluations/results/desktop-r5.md)及[资源测量与对比工具](tools/performance/README.md)。
+| Host / Metric | 1 Pet | 2 Pets | 4 Pets | Source |
+|---|---:|---:|---:|---|
+| Legacy r5 (Electron) visible private RAM | 571 MiB | 851 MiB | 1,314 MiB | [desktop-r5.md](evaluations/results/desktop-r5.md) |
+| v2.0 Wave 2 visible private RAM | 247.4–253.8 MiB | 379.6–380.8 MiB | 645.8–659.8 MiB | [aqua-q-sprite-p1.md](evaluations/results/aqua-q-sprite-p1.md) |
+| **v2.0 Wave 3/4 visible private RAM** | **230.3–238.0 MiB** | **354.9–359.7 MiB** | **643.8–656.8 MiB** | [aqua-v2-wave4-jetson-ctx.md](evaluations/results/aqua-v2-wave4-jetson-ctx.md) |
+| v2.0 Wave 3/4 with bubble open / hidden | 410.7 / 350.3 MiB | 529.6 / 479.9 MiB | 788.1 / 748.1 MiB | [aqua-v2-wave4-jetson-ctx.md](evaluations/results/aqua-v2-wave4-jetson-ctx.md) |
 
-引擎通过插件接入角色图层、网格、姿势和互动。Aqua 角色包可以在 Q 版与成熟版之间切换。两套动态演出使用 P1 女仆装母版及相应透明图层。工坊的衣橱继续管理服装选择，成熟版默认衣橱项为成女常服与玛丽珍鞋。P2 制作记录、宿主实测与剩余验收项见 [P2 与双宿主交付实测](evaluations/results/p2-hosts.md)。
+- **Q-Version Local Sprite Pack**: `full` (`512×512`, 24 clips / 218 frames / 25 WebP atlases, max `2041×833`) = **`6.55 MiB`**; `lite` (`256×256`, 6 core clips / 76 frames / 7 WebP atlases, max `2024×202`) = **`0.89 MiB`**; face overlay composite MAE = `0.4428/255`.
+- **Jetson Orin Nano 8GB (`32768` ctx, `--cache-ram 256`)**: `available = 3390 MiB` (`MemUsage = 2.585 GiB`, zero swap growth), `cached_tokens = 303` on long multi-turn recall (`742` needle passed), `compact` latency `1.147s`, `32–34 tok/s` decode, `--verify-jetson --pets 2` all `ok: true`.
 
-## 运行
+## The Aqua Ecosystem
 
-- **Windows 2.0 预览** 支持右键编辑、四角连续缩放和按实例切换形态。解压本机便携 ZIP 后双击 `AquaAvatar.exe`。构建与操作见[桌宠预览](apps/desktop-v2/README.md)。
-- **Windows r5** 可从托盘打开桌宠管理，添加桌宠、切换形态、启用语音或恢复鼠标互动。从源码启动和重新打包见 [Windows 桌宠](docs/desktop.md)。
-- **动作检视**：在仓库根目录运行 `node apps/viewer/serve.mjs`。用本机页面检查眼睑、视线、转头、触摸和尾巴运动。见 [动作检视](apps/viewer/README.md)。
-- **Tuber Studio Pets**：从工坊的 Pets 入口使用已配置的角色和本地运行素材。运行模块导出和部署方式见 [运行包导出](tools/distribution/README.md)。
+| Repository | Role | Target Hardware |
+|---|---|---|
+| [**AquaAvatar**](https://github.com/4everWZ/AquaAvatar) | Embeddable WebGL 2.5D avatar engine, Blender/WebP art pipeline, Tauri 2 Windows multi-pet host, and Jetson 32K edge chat | Windows 11 + Jetson Orin Nano 8GB |
+| [**Tuber_Studio**](https://github.com/4everWZ/Tuber_Studio) | Self-hosted AI creative partner & VTuber workbench (metacognitive agent, community ops, OBS live stage, Remotion video, embedded Aqua Pets) | Linux / Windows workstation & browser |
+| [**omni-avatar-api**](https://github.com/4everWZ/omni-avatar-api) | Self-hosted multimodal inference gateway (`TP=2` Qwen4-35B-A3B 262K, CPU full-duplex voice/vision, Qwen3-TTS, faster-whisper, FLUX.2-klein + LoRA) | Dual RTX 3090 Linux workstation |
 
-桌宠每个实例有自己的陪伴来源和授权。记录、外部发送和桌面状态感知默认关闭。工坊负责自己的登录和语音播放。见 [桌宠陪伴与授权](docs/companion.md)。
+## Quick Start & Verification
 
-## Windows 本地预检
-
-使用 Node 24（见 [.node-version](.node-version)）、pnpm 10.28.1 和 uv。在仓库根目录运行以下命令。
+Requirements: Node.js 24 ([`.node-version`](.node-version)), `pnpm@10.28.1`, [uv](https://docs.astral.sh/uv/), and (for the native desktop host) Rust + MSVC + WebView2. Clone with full history if exporting the pinned `0.3.0` runtime.
 
 ```powershell
+# Install JS deps & run art-pipeline tests + manifest-only P0 preflight
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm test
 pnpm p0 --manifest-only
+
+# Run the full asset-free Node test suite (engine, plugins, contracts, desktop-v2, jetson)
+node --test packages/engine/*.test.mjs plugins/body/*.test.mjs plugins/head/*.test.mjs plugins/behavior/*.test.mjs plugins/sprite-pet/*.test.mjs apps/desktop/tests/*.test.mjs tools/distribution/*.test.mjs tools/performance/*.test.mjs packages/contracts/*.test.mjs tools/jetson/*.test.mjs tools/jetson-vision/*.test.mjs apps/desktop-v2/tests/*.test.mjs
+
+# Run Jetson chat protocol v2 tests
+uv run --project tools/art-pipeline --locked python -B -m unittest discover -s tools/jetson-chat -v
+
+# Start the local motion viewer (provide authorized rig assets via AQUA_ASSET_DIR)
+node apps/viewer/serve.mjs
 ```
 
-从 [本机绑定模板](tools/art-pipeline/references.local.example.json) 复制到忽略的 `.local/references.json`。按 [素材清单](assets/references.json) 的四个逻辑 ID 填写对应图的本机绝对文件路径。UNC 路径和设备命名空间会在访问目标文件前被拒绝。仅在本地保存已填写的绑定、原图和制作文件。绑定完成后，从仓库根目录运行：
+See [Desktop 2.0 Guide](apps/desktop-v2/README.md) for building the Tauri 2 host (`--verify` / `--verify-jetson`) and [Jetson Chat Guide](tools/jetson-chat/README.md) for edge deployment.
 
-```powershell
-pnpm p0
-```
+## Bring Your Own Artwork (BYOA) & Privacy
 
-清单预检只检查可入库的清单。完整预检另外验证本机四张参考图的 PNG 格式、尺寸、末尾 IEND 块和可解码性。pnpm 的默认脚本日志可能显示本机路径。采集可入库证据时可用 `pnpm --silent p0` 省略脚本前缀，先检查并脱敏输出，仅记录核验结果。原始输出留在本机。
+All original character sheets, layered `.png` exports, `.blend` project files, `.local/` sprite atlases, GGUF model weights, SSH host aliases (`aqua-jetson.json`), and unsanitized runtime logs stay strictly on your local machine — the public repository contains source code, lockfiles, tests, and sanitized evaluation reports only. Cloning runs all asset-free automated suites out of the box; rendering characters requires supplying your own authorized, rig-compatible assets.
 
-- [P0 实测记录](evaluations/results/p0-baseline.md)
+## Documentation
 
-## P1 母版与图层检视
-
-在已有本地母版及响应文件的仓库根目录运行以下命令生成离线检视页。
-
-```powershell
-uv run --project tools/art-pipeline --locked --offline python tools/art-pipeline/assess_layers.py --review
-```
-
-在浏览器打开 `.local/p1/v1/analysis/review.html`，切换形态并逐层关闭或恢复透明 PNG，核对母版与复装。每组图层按自身画布坐标叠放。五次供应商 SVG 试验均未收到媒体。检视页也提供本地封装六张原 PNG 的分层 SVG，可在支持 SVG 图层的编辑器中检查。四张正式参考图、生成母版、拆层输出和原始回执留在本地，仓库只记录脱敏实验结论。
-
-- [P1 母版与拆层实测](evaluations/results/p1-layers.md)
-- [v1.1 阶段索引与实验交接](docs/p0-handoff.md)
+- [Documentation Index](docs/README.md) — Complete Chinese navigation across guides, specs, evaluations, and legacy r5 notes
+- [Current Handoff (`Wave 3/4`)](docs/handoff.md) — Current baseline, open Wave 5 items, and deferred architecture notes
+- [AquaAvatar 2.0 Plan & Roadmap](docs/aqua-avatar-2.0.md) — Product goals, `P0`–`P9` milestones, and resource targets
+- [Evaluations (`evaluations/results/`)](evaluations/results/aqua-v2-wave4-jetson-ctx.md) — Wave 3/4, Q-sprite P1, `alpha.4`, and P0–P2 measurements
