@@ -15,7 +15,8 @@ const routes = [
   [/^\/rig-assets\/((?:q|mature)\/png\/0[1-6]\.png)$/, assets, 'image/png'],
   [/^\/(apps\/viewer\/[\w-]+\.html)$/, root, 'text/html; charset=utf-8'],
   [/^\/(apps\/viewer\/[\w-]+\.css)$/, root, 'text/css; charset=utf-8'],
-  [/^\/((?:apps\/viewer|packages\/engine|plugins\/(?:body|head)|characters\/dafeiyu)\/[\w-]+\.mjs)$/, root, 'text/javascript; charset=utf-8'],
+  [/^\/(packages\/contracts\/bedtime\.json)$/, root, 'application/json'],
+  [/^\/((?:apps\/viewer|packages\/engine|plugins\/(?:body|head|behavior|sprite-pet)|characters\/dafeiyu)\/[\w-]+\.mjs)$/, root, 'text/javascript; charset=utf-8'],
 ];
 
 const server = createServer(async (request, response) => {

@@ -1,0 +1,41 @@
+:root { font: 15px "Segoe UI","Microsoft YaHei UI",sans-serif; color: #e6effc; background: #101623; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { width: min(1140px, 95vw, max(740px, (100dvh - 225px) * 16 / 9)); margin: auto; padding: 16px 0; }
+header, h1, .camera, footer, .transport, nav { display: flex; align-items: center; gap: 12px; }
+header, footer { flex-wrap: wrap; }
+h1 { font-size: 20px; font-weight: 600; margin: 0; letter-spacing: .05em; }
+svg { width: 28px; }
+a, footer { color: #a5b8d2; font-size: 13px; }
+a { text-underline-offset: 4px; }
+button { font: inherit; font-size: 14px; border: 1px solid transparent; color: #cee0f4; background: #22324b; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+button:hover { background: #344966; }
+button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid #fbdb99; outline-offset: 2px; }
+button[aria-pressed=true], #play { background: #a5dfff; color: #0f2e49; font-weight: 600; }
+.camera { margin-left: auto; gap: 0; background: #1a263b; padding: 3px; border-radius: 10px; }
+.camera button { padding: 5px 15px; }
+.camera button[aria-pressed=false] { background: transparent; }
+.stage { margin-top: 14px; position: relative; border-radius: 16px 16px 0 0; overflow: hidden; background: #233952; }
+canvas { display: block; width: 100%; height: auto; }
+#targets { position: absolute; inset: 0; pointer-events: none; }
+#targets button { pointer-events: auto; position: absolute; transform: translate(-50%,-100%); background: #fff1c8; color: #173348; border-color: #ffe5a4; box-shadow: 0 2px 12px #1b213d70; }
+.controls { background: #1a2334; border-radius: 0 0 16px 16px; padding: 14px 18px 10px; }
+.transport { gap: 16px; }
+#position { flex: 1; min-width: 30px; accent-color: #a5dfff; cursor: pointer; }
+#clock { color: #bdd1e9; font: 13px ui-monospace,Consolas,monospace; white-space: nowrap; }
+nav { gap: 4px; margin-top: 11px; }
+nav button { flex: 1; font-size: 13px; padding: 7px 0; color: #afbed5; background: transparent; }
+nav button[aria-current=true] { color: #ffe2a7; background: #343544; }
+footer { justify-content: space-between; margin: 12px 4px; }
+#feedback { color: #bcd5ed; }
+@media (max-width: 660px) {
+  header, .transport, footer { gap: 8px; }
+  h1 { flex: 1 0 65%; }
+  .camera { margin-left: 0; }
+  .controls { padding: 10px 8px; }
+  .transport { flex-wrap: wrap; }
+  #clock { font-size: 12px; }
+  button { padding: 7px 9px; }
+  nav { display: grid; grid-template-columns: repeat(4, 1fr); }
+  #targets button { font-size: 12px; padding: 4px; }
+}
