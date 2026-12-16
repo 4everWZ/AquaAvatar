@@ -1,5 +1,7 @@
 # AquaAvatar 2.0 完整技术方案与实施计划
 
+> 导航：[文档索引](README.md) · [当前项目交接（Wave 3/4）](handoff.md) · [Wave 3/4 实测证据](../evaluations/results/aqua-v2-wave4-jetson-ctx.md)
+
 **Aqua 是具备独立人格、实时感知、自然语音和多 Agent 协作入口的智能桌面伙伴。**
 
 保留 Aqua 双形态和轻量 2.5D 引擎，重构桌面宿主，建立独立的 Jetson 推理系统。交互体验参考经典 QQ 宠物，主动陪伴参考 Dots 和 Muse。

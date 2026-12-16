@@ -1,0 +1,25 @@
+# Aqua Avatar 文档索引
+
+> 导航索引仅提供权威文档入口，架构契约、实施路线、交接状态与实测证据由对应文档各自维护。
+
+## 当前入口与交接
+
+- [当前项目交接（Wave 3/4）](handoff.md)
+- [AquaAvatar 2.0 完整技术方案与实施计划](aqua-avatar-2.0.md)
+
+## 使用与模块指南
+
+- [2.0 桌宠预览（Tauri 2 + WebView2）](../apps/desktop-v2/README.md) · [Jetson 文字服务（协议 v2）](../tools/jetson-chat/README.md) · [共享运行包导出（0.3.0）](../tools/distribution/README.md)
+- [动作检视与浏览器基准](../apps/viewer/README.md) · [Agent 运行时契约 v1](../packages/contracts/README.md) · [桌面资源测量工具](../tools/performance/README.md)
+
+## 2.0 实测与验收记录
+
+- [Wave 3/4 视觉、交互与 Jetson 32K 实测](../evaluations/results/aqua-v2-wave4-jetson-ctx.md) · [Q 版精灵包 P1 验收](../evaluations/results/aqua-q-sprite-p1.md)
+- [2.0 alpha.4 实测](../evaluations/results/aqua-v2-alpha4.md) · [2.0 P0 基线与待验](../evaluations/results/aqua-v2-p0.md)
+- [Jetson 同一通话联合验证（P0-C）](../tools/jetson/README.md) · [Jetson 合成画面单项试验](../tools/jetson-vision/README.md)
+
+## 历史 v1.1 / r5 归档
+
+- [r5 Windows 桌宠](desktop.md) · [r5 陪伴与授权](companion.md) · [v1.1 实验交接（已由 handoff.md 接替）](p0-handoff.md)
+- 历史实测：[P0 基线](../evaluations/results/p0-baseline.md) · [P1 母版拆层](../evaluations/results/p1-layers.md) · [P2 与双宿主交付](../evaluations/results/p2-hosts.md) · [r5 桌面实测](../evaluations/results/desktop-r5.md)
+- 注：`archive/mature-live2d`、`archive/mature-front-rig`、`archive/mature-seven-views` 与 `archive/mature-toon3d` 为仅保留在本地的成女方向历史实验分支（未推送远端）。
