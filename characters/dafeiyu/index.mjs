@@ -1,6 +1,8 @@
 import { mountAvatar } from '../../packages/engine/index.mjs';
+import { behaviorPlugin } from '../../plugins/behavior/index.mjs';
 import { bodyPlugin } from '../../plugins/body/index.mjs';
 import { headPlugin } from '../../plugins/head/index.mjs';
+import { spritePetPlugin } from '../../plugins/sprite-pet/index.mjs';
 import { matureBodyRig, qBodyRig } from './body.mjs';
 import { matureTorso, qTorso } from './torso.mjs';
 import { matureHeadRig } from './head-mature.mjs';
@@ -42,6 +44,7 @@ export const dafeiyuCharacter = {
     q: {
       width: 1752, height: 2336, bounds: [9, 35, 1629, 2235], layers,
       textureRegions: { '01': [748, 1230, 1652, 2142], '03': [305, 925, 1328, 2187] },
+      spritePack: { manifest: 'sprite/manifest.json' },
       body: qBodyRig,
       torso: qTorso,
       head: qHeadRig,
@@ -60,7 +63,10 @@ export function mountDafeiyu(canvas, options = {}) {
   return mountAvatar(canvas, {
     ...options,
     character: dafeiyuCharacter,
-    plugins: [bodyPlugin, headPlugin],
+    plugins: options.plugins ?? [bodyPlugin, headPlugin],
+    selectPlugins: options.selectPlugins ?? (({ spriteManifest }) => (
+      spriteManifest ? [behaviorPlugin, spritePetPlugin] : [bodyPlugin, headPlugin]
+    )),
     sourcePlan,
   });
 }
