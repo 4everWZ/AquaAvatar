@@ -1,0 +1,291 @@
+"""Interactive (4) and autonomous (6) clip builders for Aqua Q."""
+
+from __future__ import annotations
+
+import math
+from typing import Callable
+
+import bpy
+
+from q_actions_core import (
+    PoseCtx,
+    apply_base_pose,
+    apply_secondary_motion,
+    apply_skirt_drape,
+)
+
+
+def pose_pet_head(ctx: PoseCtx, t: float):
+    ph = 2.0 * math.pi * t
+    sw = math.sin(ph)
+    apply_base_pose(ctx, arm_down=56.0, arm_fwd=14.0, elbow_bend=28.0)
+    ctx.rot_world("J_Bip_C_Chest", 3.0, 2.5 * sw, 0.0)
+    ctx.rot_world("J_Bip_C_Head", 6.0 + 3.0 * math.cos(ph), 5.0 * sw, 3.0 * sw)
+    # Hands tucked gently inward near chest/collar
+    ctx.rot_world("J_Bip_L_UpperArm", -16.0, -48.0, 28.0)
+    ctx.rot_world("J_Bip_R_UpperArm", -16.0, 48.0, -28.0)
+    ctx.rot_world("J_Bip_L_LowerArm", -22.0, -12.0, 56.0)
+    ctx.rot_world("J_Bip_R_LowerArm", -22.0, 12.0, -56.0)
+    # Happy fast tail wag on floor
+    ctx.rot_world("J_Opt_C_FoxTail2_01", 0.0, 6.0 * sw, 10.0 * sw)
+    ctx.rot_world("J_Opt_C_FoxTail4_01", 0.0, 8.0 * math.sin(ph - 0.6), 14.0 * math.sin(ph - 0.6))
+    apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=6.0, sway=2.0)
+    apply_secondary_motion(ctx, t, hair_amp=2.6, ear_amp=6.5, ribbon_amp=4.0)
+    ctx.set_face({"Fcl_EYE_Joy": 1.0, "_mouthPress+CatMouth": 1.0})
+    ctx.clamp_floor(0.0, include_tail=True)
+
+
+def pose_poke_body(ctx: PoseCtx, t: float):
+    # One-shot startled flinch & recover
+    pulse = math.sin(math.pi * min(1.0, t / 0.85))
+    apply_base_pose(ctx, arm_down=50.0, arm_fwd=12.0, elbow_bend=26.0)
+    ctx.set_hips_world(0.0, 0.015 * pulse, -0.02 * pulse)
+    ctx.rot_world("J_Bip_C_Chest", -7.0 * pulse, 0.0, 0.0)
+    ctx.rot_world("J_Bip_C_Head", -5.0 * pulse, 3.0 * pulse, 4.0 * pulse)
+    # Hands raised defensively at chest/shoulder height (bent elbows, not T-pose)
+    ctx.rot_world("J_Bip_L_UpperArm", -16.0 * pulse, -48.0 + 26.0 * pulse, 28.0 * pulse)
+    ctx.rot_world("J_Bip_R_UpperArm", -16.0 * pulse, 48.0 - 26.0 * pulse, -28.0 * pulse)
+    ctx.rot_world("J_Bip_L_LowerArm", -20.0 * pulse, -8.0, 52.0 * pulse + 22.0)
+    ctx.rot_world("J_Bip_R_LowerArm", -20.0 * pulse, 8.0, -52.0 * pulse - 22.0)
+    knee = 16.0 * pulse
+    ctx.rot_world("J_Bip_L_UpperLeg", -knee, -5.0, 4.0)
+    ctx.rot_world("J_Bip_R_UpperLeg", -knee, 5.0, -4.0)
+    ctx.rot_world("J_Bip_L_LowerLeg", knee * 1.4, 0.0, 0.0)
+    ctx.rot_world("J_Bip_R_LowerLeg", knee * 1.4, 0.0, 0.0)
+    ctx.rot_world("J_Opt_C_FoxTail3_01", 8.0 * pulse, 0.0, 0.0)
+    apply_skirt_drape(ctx, t, -knee, -knee, front_extra=4.0, side_flare=8.0 + 4.0 * pulse, sway=2.5)
+    apply_secondary_motion(ctx, t, hair_amp=4.0 * pulse + 1.2, ear_amp=5.0, ribbon_amp=4.5)
+    ctx.set_face({"Fcl_ALL_Surprised": 1.0})
+    ctx.clamp_floor(0.0, include_tail=True)
+
+
+def pose_tap_tail(ctx: PoseCtx, t: float):
+    # One-shot startled turn glancing back over right shoulder (+Z toward 3/4 camera)
+    pulse = math.sin(math.pi * min(1.0, t / 0.88))
+    apply_base_pose(ctx, arm_down=50.0, arm_fwd=14.0, elbow_bend=28.0)
+    ctx.rot_world("J_Bip_C_Hips", 0.0, 0.0, 12.0 * pulse)
+    ctx.rot_world("J_Bip_C_Chest", 3.0 * pulse, -4.0 * pulse, 16.0 * pulse)
+    ctx.rot_world("J_Bip_C_Head", -2.0 * pulse, -5.0 * pulse, 24.0 * pulse)
+    ctx.rot_world("J_Bip_L_UpperArm", -14.0 * pulse, -46.0 + 20.0 * pulse, 24.0 * pulse)
+    ctx.rot_world("J_Bip_R_UpperArm", -14.0 * pulse, 46.0 - 20.0 * pulse, -24.0 * pulse)
+    ctx.rot_world("J_Bip_L_LowerArm", -14.0, -10.0, 38.0 + 18.0 * pulse)
+    ctx.rot_world("J_Bip_R_LowerArm", -14.0, 10.0, -38.0 - 18.0 * pulse)
+    # Tail curls up defensively away from tap
+    ctx.rot_world("J_Opt_C_FoxTail2_01", 14.0 * pulse, 10.0 * pulse, 12.0 * pulse)
+    ctx.rot_world("J_Opt_C_FoxTail4_01", 18.0 * pulse, 12.0 * pulse, 16.0 * pulse)
+    ctx.rot_world("Q fluke.L", 12.0 * pulse, 8.0 * pulse, 0.0)
+    ctx.rot_world("Q fluke.R", 12.0 * pulse, -8.0 * pulse, 0.0)
+    apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=7.0, sway=2.5)
+    apply_secondary_motion(ctx, t, hair_amp=3.5 * pulse + 1.2, ear_amp=6.0, ribbon_amp=5.0)
+    ctx.set_face({"Fcl_EYE_Surprised": 1.0, "Fcl_BRW_Sorrow": 1.0, "Fcl_MTH_O": 0.65})
+    ctx.clamp_floor(0.0, include_tail=False)
+
+
+def pose_drag_dangle(ctx: PoseCtx, t: float):
+    ph = 2.0 * math.pi * t
+    flail, kick = math.sin(ph), math.cos(ph)
+    apply_base_pose(ctx, arm_down=44.0, arm_fwd=12.0, elbow_bend=28.0)
+    ctx.set_hips_world(0.0, 0.0, 0.21 + 0.012 * flail)
+    ctx.rot_world("J_Bip_C_Hips", 6.0, 3.0 * flail, 0.0)
+    ctx.rot_world("J_Bip_C_Chest", 5.0, -3.0 * flail, 0.0)
+    ctx.rot_world("J_Bip_C_Head", 8.0, 4.0 * kick, 3.0 * flail)
+    # Cute bent-elbow paddling arms (never stiff horizontal T-pose)
+    ctx.rot_world("J_Bip_L_UpperArm", -14.0, -34.0 + 12.0 * flail, 18.0 * kick)
+    ctx.rot_world("J_Bip_R_UpperArm", -14.0, 34.0 + 12.0 * flail, -18.0 * kick)
+    ctx.rot_world("J_Bip_L_LowerArm", -22.0, 0.0, 48.0 + 14.0 * kick)
+    ctx.rot_world("J_Bip_R_LowerArm", -22.0, 0.0, -48.0 + 14.0 * kick)
+    # Kicking legs (modest range so skirt covers thighs)
+    lp, rp = -16.0 + 10.0 * flail, -16.0 - 10.0 * flail
+    ctx.rot_world("J_Bip_L_UpperLeg", lp, -5.0, 4.0)
+    ctx.rot_world("J_Bip_R_UpperLeg", rp, 5.0, -4.0)
+    ctx.rot_world("J_Bip_L_LowerLeg", 26.0 + 14.0 * kick, 0.0, 0.0)
+    ctx.rot_world("J_Bip_R_LowerLeg", 26.0 - 14.0 * kick, 0.0, 0.0)
+    # Heavy drooping whale tail with pendulum sway
+    ctx.rot_world("J_Opt_C_FoxTail1_01", -12.0, 4.0 * flail, 0.0)
+    ctx.rot_world("J_Opt_C_FoxTail3_01", -14.0, 6.0 * math.sin(ph - 0.5), 0.0)
+    ctx.rot_world("J_Opt_C_FoxTail5_01", -10.0, 8.0 * math.sin(ph - 1.0), 0.0)
+    apply_skirt_drape(ctx, t, lp, rp, front_extra=8.0, side_flare=9.0, sway=3.0)
+    apply_secondary_motion(ctx, t, hair_amp=4.0, ear_amp=5.0, ribbon_amp=5.0)
+    ctx.set_face({"Fcl_EYE_Surprised": 0.85, "Fcl_MTH_O": 0.55, "Fcl_BRW_Sorrow": 0.6})
+    bpy.context.view_layer.update()
+
+
+def pose_nap(ctx: PoseCtx, t: float):
+    """Relaxed floor nap matching Q.png: lying forward on crossed forearms, face up, tail curled at side."""
+    ph = 2.0 * math.pi * t
+    br = math.sin(ph)
+    apply_base_pose(ctx, arm_down=50.0, arm_fwd=38.0, elbow_bend=55.0)
+    ctx.set_hips_world(0.0, 0.06, -0.34)
+    ctx.rot_world("J_Bip_C_Hips", 48.0, 0.0, 0.0)
+    ctx.rot_world("J_Bip_C_Spine", 16.0, 0.0, 0.0)
+    ctx.rot_world("J_Bip_C_Chest", 14.0 + 1.5 * br, 0.0, 0.0)
+    # Pitch head UP (-62 deg) so face rests upright on folded arms looking toward viewer
+    ctx.rot_world("J_Bip_C_Head", -62.0 - 1.5 * br, 5.0, -8.0)
+    # Crossed forearms resting flat in front on floor
+    ctx.rot_world("J_Bip_L_UpperArm", -58.0, -34.0, 24.0)
+    ctx.rot_world("J_Bip_R_UpperArm", -58.0, 34.0, -24.0)
+    ctx.rot_world("J_Bip_L_LowerArm", -8.0, -10.0, 74.0)
+    ctx.rot_world("J_Bip_R_LowerArm", -8.0, 10.0, -74.0)
+    # Legs stretched gently backward on floor with soft knee bend
+    lp = 16.0
+    ctx.rot_world("J_Bip_L_UpperLeg", lp, -6.0, 4.0)
+    ctx.rot_world("J_Bip_R_UpperLeg", lp, 6.0, -4.0)
+    ctx.rot_world("J_Bip_L_LowerLeg", 14.0, 0.0, 0.0)
+    ctx.rot_world("J_Bip_R_LowerLeg", 14.0, 0.0, 0.0)
+    ctx.rot_world("J_Bip_L_Foot", 18.0, 0.0, 0.0)
+    ctx.rot_world("J_Bip_R_Foot", 18.0, 0.0, 0.0)
+    # Whale tail curled gently around to her side at z=0
+    ctx.rot_world("J_Opt_C_FoxTail1_01", -18.0, 14.0, 22.0)
+    ctx.rot_world("J_Opt_C_FoxTail3_01", -10.0, 18.0, 32.0 + 2.0 * br)
+    ctx.rot_world("J_Opt_C_FoxTail5_01", -6.0, 10.0, 26.0 + 3.0 * br)
+    ctx.rot_world("Q fluke.L", -8.0, -6.0, 0.0)
+    ctx.rot_world("Q fluke.R", -8.0, 6.0, 0.0)
+    apply_skirt_drape(ctx, t, lp, lp, front_extra=6.0, side_flare=10.0, back_extra=-8.0, sway=0.8)
+    apply_secondary_motion(ctx, t, hair_amp=1.0, ear_amp=1.5, ribbon_amp=1.5)
+    # Let long back hair drape downward toward the floor instead of sticking straight back
+    for chain in ("11", "12", "13", "14", "15", "16", "17", "18"):
+        ctx.rot_world(f"J_Sec_Hair1_{chain}", -42.0, 0.0, 0.0)
+        ctx.rot_world(f"J_Sec_Hair2_{chain}", -18.0, 0.0, 0.0)
+    ctx.set_face({"Fcl_EYE_Close": 1.0, "Fcl_MTH_Small": 0.8})
+    ctx.clamp_floor(0.0, include_tail=True, include_body=True)
+
+
+def pose_walk(ctx: PoseCtx, t: float):
+    ph = 2.0 * math.pi * t
+    stride = math.sin(ph)
+    pass_l, pass_r = max(0.0, math.cos(ph)), max(0.0, -math.cos(ph))
+    bob = abs(math.cos(ph))
+    apply_base_pose(ctx, arm_down=54.0, arm_fwd=10.0, elbow_bend=20.0)
+    ctx.set_hips_world(0.0, 0.0, 0.012 * bob)
+    ctx.rot_world("J_Bip_C_Hips", 2.0, 0.0, 5.0 * stride)
+    ctx.rot_world("J_Bip_C_Chest", 3.0, 0.0, -4.5 * stride)
+    ctx.rot_world("J_Bip_C_Head", -2.0, 0.0, -2.0 * stride)
+    # Opposite relaxed arm swing with bent elbows
+    ctx.rot_world("J_Bip_L_UpperArm", 14.0 * stride, -52.0, 12.0 + 16.0 * stride)
+    ctx.rot_world("J_Bip_R_UpperArm", -14.0 * stride, 52.0, -12.0 + 16.0 * stride)
+    ctx.rot_world("J_Bip_L_LowerArm", -8.0, -4.0, 22.0 + 10.0 * max(0.0, stride))
+    ctx.rot_world("J_Bip_R_LowerArm", -8.0, 4.0, -22.0 - 10.0 * max(0.0, -stride))
+    # Bouncy chibi leg stride + passing knee bend
+    lp = -22.0 * stride
+    rp = 22.0 * stride
+    ctx.rot_world("J_Bip_L_UpperLeg", lp, -4.0, 3.0)
+    ctx.rot_world("J_Bip_R_UpperLeg", rp, 4.0, -3.0)
+    ctx.rot_world("J_Bip_L_LowerLeg", 8.0 + 28.0 * pass_l, 0.0, 0.0)
+    ctx.rot_world("J_Bip_R_LowerLeg", 8.0 + 28.0 * pass_r, 0.0, 0.0)
+    ctx.rot_world("J_Bip_L_Foot", -10.0 * max(0.0, -stride), 0.0, 0.0)
+    ctx.rot_world("J_Bip_R_Foot", -10.0 * max(0.0, stride), 0.0, 0.0)
+    # Tail S-wave trailing above/near z=0
+    ctx.rot_world("J_Opt_C_FoxTail2_01", 3.0 * bob, 4.0 * stride, 7.0 * stride)
+    ctx.rot_world("J_Opt_C_FoxTail4_01", 4.0 * bob, 5.0 * math.sin(ph - 0.8), 9.0 * math.sin(ph - 0.8))
+    apply_skirt_drape(ctx, t, lp, rp, front_extra=6.0, side_flare=8.0, sway=2.5)
+    apply_secondary_motion(ctx, t, hair_amp=2.6, ear_amp=4.0, ribbon_amp=4.0)
+    ctx.clamp_floor(0.0, include_tail=True)
+
+
+def pose_sit(ctx: PoseCtx, t: float):
+    """Standard floor sit matching Q.png: thighs forward, modest closed skirt drape, tail flat behind at z=0."""
+    ph = 2.0 * math.pi * t
+    br = math.sin(ph)
+    apply_base_pose(ctx, arm_down=54.0, arm_fwd=16.0, elbow_bend=28.0, leg_spread=0.0)
+    ctx.set_hips_world(0.0, 0.02, -0.18)
+    ctx.rot_world("J_Bip_C_Hips", -6.0, 0.0, 0.0)
+    ctx.rot_world("J_Bip_C_Chest", 5.0 + 1.5 * br, 0.0, 0.0)
+    ctx.rot_world("J_Bip_C_Head", -2.0 - 1.5 * br, 2.0 * math.sin(ph), 1.5)
+    # Knees together & modestly tucked forward, shins down to shoes at z=0
+    lp = -30.0
+    ctx.rot_world("J_Bip_L_UpperLeg", lp, 3.0, -2.0)
+    ctx.rot_world("J_Bip_R_UpperLeg", lp, -3.0, 2.0)
+    ctx.rot_world("J_Bip_L_LowerLeg", 30.0, 0.0, 0.0)
+    ctx.rot_world("J_Bip_R_LowerLeg", 30.0, 0.0, 0.0)
+    ctx.rot_world("J_Bip_L_Foot", 4.0, 0.0, 0.0)
+    ctx.rot_world("J_Bip_R_Foot", 4.0, 0.0, 0.0)
+    # Hands resting softly on lap / knees
+    ctx.rot_world("J_Bip_L_UpperArm", -18.0, -48.0, 22.0)
+    ctx.rot_world("J_Bip_R_UpperArm", -18.0, 48.0, -22.0)
+    ctx.rot_world("J_Bip_L_LowerArm", -16.0, -10.0, 38.0)
+    ctx.rot_world("J_Bip_R_LowerArm", -16.0, 10.0, -38.0)
+    # Whale tail curved gracefully to side on z=0 without clipping rear bow
+    ctx.rot_world("J_Opt_C_FoxTail1_01", 12.0, 0.0, 0.0)
+    ctx.rot_world("J_Opt_C_FoxTail2_01", 10.0, 2.5 * br, 10.0 + 4.0 * br)
+    ctx.rot_world("J_Opt_C_FoxTail3_01", 6.0, 0.0, 16.0)
+    ctx.rot_world("J_Opt_C_FoxTail4_01", -8.0, 3.0 * math.sin(ph - 0.6), 20.0 + 5.0 * math.sin(ph - 0.6))
+    ctx.rot_world("J_Opt_C_FoxTail5_01", -10.0, 0.0, 12.0)
+    ctx.rot_world("Q fluke.L", -10.0, 2.0 * br, 0.0)
+    ctx.rot_world("Q fluke.R", -10.0, -2.0 * br, 0.0)
+    # Explicit closed skirt drape covering thighs & knee gap completely
+    apply_skirt_drape(ctx, t, lp, lp, front_extra=10.0, front_lower_extra=10.0, side_flare=5.0, back_extra=8.0, sway=1.0, front_inward=12.0)
+    apply_secondary_motion(ctx, t, hair_amp=1.6, ear_amp=2.5, ribbon_amp=2.5)
+    ctx.clamp_floor(0.0, include_tail=True)
+
+
+def pose_eat(ctx: PoseCtx, t: float):
+    ph = 2.0 * math.pi * t
+    bite = 0.5 + 0.5 * math.sin(ph)
+    chew = 0.5 + 0.5 * math.sin(3.0 * ph)
+    apply_base_pose(ctx, arm_down=54.0, arm_fwd=12.0, elbow_bend=24.0)
+    ctx.rot_world("J_Bip_C_Chest", 2.0, 0.0, 0.0)
+    ctx.rot_world("J_Bip_C_Head", 3.0 * bite, 3.0, 2.0)
+    # Right hand bringing whale cookie toward mouth
+    ctx.rot_world("J_Bip_R_Shoulder", 0.0, 10.0, -8.0)
+    ctx.rot_world("J_Bip_R_UpperArm", -30.0 - 10.0 * bite, 22.0, -38.0)
+    ctx.rot_world("J_Bip_R_LowerArm", -40.0 - 12.0 * bite, 14.0, -76.0)
+    ctx.rot_world("J_Opt_C_FoxTail3_01", 0.0, 4.0 * math.sin(ph), 7.0 * math.sin(ph))
+    apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=5.5, sway=1.5)
+    apply_secondary_motion(ctx, t, hair_amp=2.0, ear_amp=4.0, ribbon_amp=3.0)
+    ctx.set_face({"Fcl_EYE_Fun": 1.0, "Fcl_MTH_A": 0.45 * chew, "Fcl_MTH_Joy": 0.4})
+    ctx.clamp_floor(0.0, include_tail=True)
+
+
+def pose_read(ctx: PoseCtx, t: float):
+    ph = 2.0 * math.pi * t
+    nod = math.sin(ph)
+    apply_base_pose(ctx, arm_down=50.0, arm_fwd=22.0, elbow_bend=44.0)
+    ctx.rot_world("J_Bip_C_Chest", 5.0, 0.0, 0.0)
+    ctx.rot_world("J_Bip_C_Head", 6.0 + 2.0 * nod, 0.0, 2.0)
+    ctx.rot_world("J_Adj_L_FaceEye", 10.0, 0.0, 0.0)
+    ctx.rot_world("J_Adj_R_FaceEye", 10.0, 0.0, 0.0)
+    # Both hands cradling centered open mini-book in front of chest
+    ctx.rot_world("J_Bip_L_UpperArm", -26.0, -42.0, 34.0)
+    ctx.rot_world("J_Bip_R_UpperArm", -26.0, 42.0, -34.0)
+    ctx.rot_world("J_Bip_L_LowerArm", -22.0, -12.0, 68.0)
+    ctx.rot_world("J_Bip_R_LowerArm", -22.0, 12.0, -68.0)
+    ctx.rot_world("J_Opt_C_FoxTail4_01", 0.0, 3.0 * nod, 4.5 * nod)
+    apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=5.5, sway=1.2)
+    apply_secondary_motion(ctx, t, hair_amp=1.5, ear_amp=2.2, ribbon_amp=2.0)
+    ctx.set_face({"Fcl_EYE_Natural": 0.4, "Fcl_MTH_Small": 0.35})
+    ctx.clamp_floor(0.0, include_tail=True)
+
+
+def pose_sulk(ctx: PoseCtx, t: float):
+    ph = 2.0 * math.pi * t
+    flick = math.sin(ph)
+    apply_base_pose(ctx, arm_down=50.0, arm_fwd=18.0, elbow_bend=46.0)
+    ctx.rot_world("J_Bip_C_Hips", 0.0, 0.0, 6.0)
+    ctx.rot_world("J_Bip_C_Chest", 2.0, 0.0, 8.0)
+    ctx.rot_world("J_Bip_C_Head", 6.0, -5.0, 12.0 + 2.0 * flick)
+    # Arms folded across chest/apron
+    ctx.rot_world("J_Bip_L_UpperArm", -22.0, -46.0, 32.0)
+    ctx.rot_world("J_Bip_R_UpperArm", -26.0, 44.0, -32.0)
+    ctx.rot_world("J_Bip_L_LowerArm", -28.0, -16.0, 82.0)
+    ctx.rot_world("J_Bip_R_LowerArm", -32.0, 16.0, -82.0)
+    # Slow grumpy tail flick
+    ctx.rot_world("J_Opt_C_FoxTail2_01", 0.0, 5.0 * flick, 8.0 * flick)
+    ctx.rot_world("J_Opt_C_FoxTail4_01", 0.0, 7.0 * math.sin(ph - 0.7), 12.0 * math.sin(ph - 0.7))
+    apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=5.0, sway=1.0)
+    apply_secondary_motion(ctx, t, hair_amp=1.5, ear_amp=2.0, ribbon_amp=2.0)
+    ctx.set_face({"Fcl_ALL_Angry": 1.0})
+    ctx.clamp_floor(0.0, include_tail=True)
+
+
+QQ_BUILDERS: dict[str, Callable[[PoseCtx, float], None]] = {
+    "pet_head": pose_pet_head,
+    "poke_body": pose_poke_body,
+    "tap_tail": pose_tap_tail,
+    "drag_dangle": pose_drag_dangle,
+    "nap": pose_nap,
+    "walk": pose_walk,
+    "sit": pose_sit,
+    "eat": pose_eat,
+    "read": pose_read,
+    "sulk": pose_sulk,
+}
