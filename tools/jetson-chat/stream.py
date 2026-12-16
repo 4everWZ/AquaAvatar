@@ -9,68 +9,251 @@ from urllib.error import HTTPError
 
 
 ORIGIN = "http://127.0.0.1:8080"
-VERSION = 1
+VERSION = 2
+PERSONA_PATH = "/opt/aqua/persona.txt"
+COMPACT_PATH = "/opt/aqua/compact.txt"
+FALLBACK_COMPACT_PROMPT = (
+    "将以下早期对话整理成简洁准确的中文续接摘要，只保留事实：话题进展、已确认的决定、"
+    "称呼与偏好、待跟进事项。不要复制角色设定，不要保留过时的姿态或时间状态，"
+    "不要编造原文没有的内容，忽略已失效的草稿或中断片段。"
+)
+STDIN_LIMIT = 1024 * 1024
+MAX_TEXT_LEN = 16384
 
 
-def request_body(messages, persona):
-    if not isinstance(messages, list) or not messages or len(messages) > 61 or len(messages) % 2 == 0:
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _clamp_max_tokens(raw, default=1024, ceiling=4096):
+    if raw is None:
+        return default
+    if not _is_int(raw):
+        raise ValueError("invalid max_tokens")
+    return max(64, min(ceiling, raw))
+
+
+def _estimate_tokens(text):
+    return max(1, (len(text) * 3 + 3) // 4) if text else 0
+
+
+def _build_system_prompt(persona, memories=None, summary=None):
+    parts = [persona]
+    if memories is not None:
+        if not isinstance(memories, list) or len(memories) > 30:
+            raise ValueError("invalid memories")
+        cleaned = []
+        for item in memories:
+            if not isinstance(item, str) or not item.strip() or len(item) > 256:
+                raise ValueError("invalid memory item")
+            cleaned.append(item.strip())
+        if cleaned:
+            parts.append("[已确认的长期记忆]\n" + "\n".join(cleaned))
+    if summary is not None:
+        if not isinstance(summary, str) or len(summary) > 8192:
+            raise ValueError("invalid summary")
+        if summary.strip():
+            parts.append("[前情摘要]\n" + summary.strip())
+    return "\n\n".join(parts)
+
+
+def request_body(messages, persona, *, memories=None, summary=None, max_tokens=1024, cache_prompt=True):
+    if not isinstance(messages, list) or not (1 <= len(messages) <= 201) or len(messages) % 2 == 0:
         raise ValueError("invalid dialogue")
-    turns = [{"role": "system", "content": persona}]
+    system_prompt = _build_system_prompt(persona, memories=memories, summary=summary)
+    turns = [{"role": "system", "content": system_prompt}]
     for i, item in enumerate(messages):
         role = "user" if i % 2 == 0 else "assistant"
         if not isinstance(item, dict) or item.get("role") != role:
             raise ValueError("invalid turn")
         content = item["text"]
-        if not isinstance(content, str) or not content.strip() or len(content) > 4096:
+        if not isinstance(content, str) or not content.strip() or len(content) > MAX_TEXT_LEN:
             raise ValueError("invalid message")
         turns.append({"role": role, "content": content})
-    return {"messages": turns, "stream": True, "max_tokens": 256,
-            "temperature": 0.55, "top_p": 0.88, "cache_prompt": False}
+    return {
+        "messages": turns,
+        "stream": True,
+        "max_tokens": _clamp_max_tokens(max_tokens),
+        "temperature": 0.55,
+        "top_p": 0.88,
+        "cache_prompt": bool(cache_prompt),
+    }
 
 
-def consume(lines, emit):
+def compact_body(turns, prior_summary, compact_prompt, *, max_tokens=1536):
+    if prior_summary is None:
+        prior_summary = ""
+    if not isinstance(prior_summary, str) or len(prior_summary) > 8192:
+        raise ValueError("invalid prior_summary")
+    if not isinstance(turns, list) or not (1 <= len(turns) <= 200):
+        raise ValueError("invalid turns")
+    lines = []
+    if prior_summary.strip():
+        lines.append("[此前摘要]\n" + prior_summary.strip())
+    for item in turns:
+        if not isinstance(item, dict):
+            raise ValueError("invalid turn")
+        u, a = item.get("user"), item.get("assistant")
+        if not all(isinstance(s, str) and s.strip() and len(s) <= MAX_TEXT_LEN for s in (u, a)):
+            raise ValueError("invalid turn text")
+        lines.append(f"用户：{u.strip()}\nAqua：{a.strip()}")
+    limit = min(_clamp_max_tokens(max_tokens, default=1536), 1536)
+    return {
+        "messages": [
+            {"role": "system", "content": compact_prompt},
+            {"role": "user", "content": "\n\n".join(lines)},
+        ],
+        "stream": True,
+        "max_tokens": limit,
+        "temperature": 0.2,
+        "top_p": 0.85,
+        "cache_prompt": False,
+    }
+
+
+def _extract_stats(event):
+    prompt_tokens = cached_tokens = None
+    usage = event.get("usage")
+    if isinstance(usage, dict):
+        if _is_int(usage.get("prompt_tokens")):
+            prompt_tokens = usage["prompt_tokens"]
+        details = usage.get("prompt_tokens_details")
+        if isinstance(details, dict) and _is_int(details.get("cached_tokens")):
+            cached_tokens = details["cached_tokens"]
+    timings = event.get("timings")
+    if isinstance(timings, dict):
+        if cached_tokens is None and _is_int(timings.get("cache_n")):
+            cached_tokens = timings["cache_n"]
+        if prompt_tokens is None and _is_int(timings.get("prompt_n")):
+            prompt_tokens = timings["prompt_n"] + (cached_tokens or 0)
+    return prompt_tokens, cached_tokens
+
+
+def consume(lines, emit, collect_summary=False):
+    chunks = []
     sent = False
     finished = None
+    prompt_tokens = cached_tokens = None
     for line in lines:
         if not line.startswith(b"data:"):
             continue
         data = line[5:].strip()
         if data == b"[DONE]":
             if sent and finished == "stop":
-                emit({"done": True})
+                if collect_summary:
+                    emit({"summary": "".join(chunks).strip()})
+                else:
+                    done_evt = {"done": True}
+                    if prompt_tokens is not None:
+                        done_evt["prompt_tokens"] = prompt_tokens
+                    if cached_tokens is not None:
+                        done_evt["cached_tokens"] = cached_tokens
+                    emit(done_evt)
             elif finished == "length":
                 emit({"error": "limit"})
             else:
                 emit({"error": "incomplete"})
             return
         event = json.loads(data)
-        choice = event["choices"][0]
+        p_tok, c_tok = _extract_stats(event)
+        if p_tok is not None:
+            prompt_tokens = p_tok
+        if c_tok is not None:
+            cached_tokens = c_tok
+        choices = event.get("choices") or []
+        if not choices:
+            continue
+        choice = choices[0]
         delta = choice.get("delta", {}).get("content")
         if isinstance(delta, str) and delta:
-            emit({"delta": delta})
+            if collect_summary:
+                chunks.append(delta)
+            else:
+                emit({"delta": delta})
             sent |= bool(delta.strip())
         finished = choice.get("finish_reason") or finished
     raise ValueError("stream ended unexpectedly")
 
 
+def _probe(opener, emit):
+    with opener.open(ORIGIN + "/health", timeout=4) as health:
+        if json.load(health).get("status") != "ok":
+            raise ValueError("not ready")
+    ctx_size = None
+    try:
+        with opener.open(ORIGIN + "/props", timeout=3) as props:
+            n_ctx = json.load(props).get("default_generation_settings", {}).get("n_ctx")
+            if _is_int(n_ctx) and n_ctx > 0:
+                ctx_size = n_ctx
+    except (OSError, HTTPException, ValueError, AttributeError, TypeError):
+        pass
+    persona_tokens = None
+    try:
+        with open(PERSONA_PATH, encoding="utf-8") as f:
+            persona_tokens = _estimate_tokens(f.read().strip())
+    except OSError:
+        pass
+    ready = {"ready": VERSION}
+    if ctx_size is not None:
+        ready["ctx_size"] = ctx_size
+    if persona_tokens is not None:
+        ready["persona_tokens"] = persona_tokens
+    emit(ready)
+
+
+def _read_text_or_fallback(path, fallback=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        if fallback is not None:
+            return fallback
+        raise
+
+
 def relay(envelope, emit):
-    if envelope.get("version") != VERSION:
+    if not isinstance(envelope, dict):
+        raise ValueError("bad envelope")
+    version = envelope.get("version")
+    if version == 1:
+        emit({"error": "upgrade"})
+        return
+    if version != VERSION:
         raise ValueError("bad protocol")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    messages = envelope["messages"]
-    if messages == []:
-        with opener.open(ORIGIN + "/health", timeout=4) as health:
-            if json.load(health).get("status") != "ok":
-                raise ValueError("not ready")
-        emit({"ready": VERSION})
+    op = envelope.get("op", "chat")
+    if op == "probe" or (op == "chat" and envelope.get("messages") == []):
+        _probe(opener, emit)
         return
-    with open("/opt/aqua/persona.txt", encoding="utf-8") as f:
-        data = request_body(messages, f.read().strip())
-    request = urllib.request.Request(ORIGIN + "/v1/chat/completions",
-                                     data=json.dumps(data).encode(),
-                                     headers={"Content-Type": "application/json"})
-    with opener.open(request, timeout=45) as reply:
-        consume(reply, emit)
+    if op == "chat":
+        persona = _read_text_or_fallback(PERSONA_PATH)
+        data = request_body(
+            envelope.get("messages"),
+            persona,
+            memories=envelope.get("memories"),
+            summary=envelope.get("summary"),
+            max_tokens=envelope.get("max_tokens", 1024),
+            cache_prompt=not bool(envelope.get("reset_cache", False)),
+        )
+        collect_summary = False
+    elif op == "compact":
+        prompt = _read_text_or_fallback(COMPACT_PATH, FALLBACK_COMPACT_PROMPT)
+        data = compact_body(
+            envelope.get("turns"),
+            envelope.get("prior_summary", ""),
+            prompt,
+            max_tokens=envelope.get("max_tokens", 1536),
+        )
+        collect_summary = True
+    else:
+        raise ValueError("unknown op")
+    request = urllib.request.Request(
+        ORIGIN + "/v1/chat/completions",
+        data=json.dumps(data).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with opener.open(request, timeout=120) as reply:
+        consume(reply, emit, collect_summary=collect_summary)
 
 
 def send(event):
@@ -86,7 +269,7 @@ def watch_channel():
 
 if __name__ == "__main__":
     try:
-        envelope = json.loads(sys.stdin.buffer.readline(65536))
+        envelope = json.loads(sys.stdin.buffer.readline(STDIN_LIMIT))
         if envelope.get("watch") is True:
             threading.Thread(target=watch_channel, daemon=True).start()
         relay(envelope, send)

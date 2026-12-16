@@ -4,33 +4,40 @@ Windows 桌宠使用系统 OpenSSH，通过固定的 `docker exec -i aqua-compan
 
 ## 准备与部署
 
-在 Jetson 的独立版本目录中放置本目录的 `start.sh`、`stream.py` 和 `persona.txt`。预先准备本地 NVIDIA 容器环境、Python 3、支持相应模型架构的 llama.cpp GPU 构建、GGUF 权重与匹配的视觉投影器。已测试 LFM3-VL-2B Q4_K_M 与 F16 投影器。旧二进制可能无法识别该架构。
+在 Jetson 的独立版本目录中放置本目录的 `start.sh`、`stream.py`、`persona.txt` 与 `compact.txt`。预先准备本地 NVIDIA 容器环境、Python 3、支持相应模型架构的 llama.cpp GPU 构建、GGUF 权重与匹配的视觉投影器。已测试 LFM3-VL-2B Q4_K_M 与 F16 投影器。
 
-在设备上设置四个本地环境变量。不要把真实值提交到 Git。
+在设备上设置四个必填环境变量（以及可选上下文参数）。不要把真实值提交到 Git。
 
 | 变量 | 内容 |
 |---|---|
 | `AQUA_VISION_IMAGE` | 已有兼容的本地容器镜像，包含 Python 3 和 CUDA 运行库 |
-| `AQUA_LLAMA_BIN` | 包含 llama-server 和匹配动态库的绝对目录 |
+| `AQUA_LLAMA_BIN` | 包含 `llama-server` 和匹配动态库的绝对目录 |
 | `AQUA_VISION_MODEL` | 模型 GGUF 绝对路径 |
 | `AQUA_VISION_PROJECTOR` | 投影器 GGUF 绝对路径 |
+| `AQUA_CTX_SIZE` | 可选，上下文长度，默认 `32768` |
+| `AQUA_BATCH_SIZE` | 可选，批大小，默认 `512` |
+| `AQUA_UBATCH_SIZE` | 可选，微批大小，默认 `128` |
+| `AQUA_CACHE_RAM` | 可选，前缀提示缓存上限（MiB），默认 `256` |
+| `AQUA_KV_TYPE` | 可选，KV cache 量化类型（非空时同时传 `--cache-type-k/v`） |
+| `AQUA_FLASH_ATTN` | 可选，设为 `on` 时附加 `-fa on` |
 
 ```sh
 sh start.sh
-# 待模型就绪后检查，成功返回 {"ready": 1}
-echo '{"version":1,"messages":[]}' | docker exec -i aqua-companion python3 -u /opt/aqua/stream.py
+# 检查服务与上下文配置，返回 {"ready": 2, "ctx_size": 32768, "persona_tokens": ...}
+echo '{"version":2,"op":"probe"}' | docker exec -i aqua-companion python3 -u /opt/aqua/stream.py
 # 需要随设备启动时，在健康检查通过后启用
 docker update --restart unless-stopped aqua-companion
 ```
 
-脚本不会拉取镜像、清空已有同名容器或停止其它服务。权重、引擎目录和两份应用文件只读挂载。用 `docker stop aqua-companion` 暂停，用 `docker start aqua-companion` 恢复。更新挂载文件或换版后从对应版本目录重新创建专用容器，保留旧版目录供回退。
+脚本不会拉取镜像、清空已有同名容器或停止其它服务。权重、引擎目录与应用文件（`stream.py`、`persona.txt`、`compact.txt`）均只读挂载。`persona.txt` 固定短角色设定并由 `Tuber_Studio/third_party/whale-persona/NOTICE.md` 记录人格来源与署名。
 
-Windows 先确保所选 SSH 别名已验证主机密钥、支持非交互认证且可执行该容器命令。将 `{"host":"example-device"}` 保存到程序旁的 `aqua-jetson.json`，替换成已验证的别名并重新启动。配置只接受一个别名。设备配置、主机密钥和登录凭据不进入 WebView。SSH 账号权限由设备管理，桌宠程序只执行上面的固定命令。
+Windows 先确保所选 SSH 别名已验证主机密钥、支持非交互认证且可执行该容器命令。将 `{"host":"example-device"}` 保存到程序旁的 `aqua-jetson.json`，替换成已验证的别名并重新启动。设备配置、主机密钥和登录凭据不进入 WebView。
 
-## 消息与生命周期
+## 协议 v2 与生命周期
 
-- 一个请求占一条 SSH 通道。标准输入首行是版本 1 的 JSON，`messages` 为空时仅检查健康状态。对话按 user、assistant 交替，最后一条为 user。每条只取 `role` 和 `text`。角色说明在板上读取。
-- 桌宠发送 `watch: true` 并保持输入管道。通道断开时关闭本次 HTTP 连接。输出逐行返回 `delta`，只有正文非空、停止原因是 stop 且收到结束帧才返回 `done: true`。推理内容、凭据与设备报错原文不转发到气泡。
-- 窗口之间只共享设备状态与一个推理槽。断线不重放，回复截断不计入后续上下文。模型上下文 4096 tokens，每次最多生成 256 tokens。关闭 WebUI、容器日志和服务端提示缓存复用，不写对话文件。此处不提供录音、截屏、工具调用或其他 Agent 调度。
+- 一个请求占一条 SSH 通道，标准输入首行读取上限 1 MiB（HTTP 生成超时 `120s`，健康检查 `4s`）。收到 `"version": 1` 时返回 `{"error": "upgrade"}`。
+- `op: "probe"`（或 `"messages": []`）：仅查询 `/health` 与可选 `/props`（`n_ctx`），估算 `persona_tokens`，绝不触发生成。
+- `op: "chat"`：接受 `1..201` 条交替 `user`/`assistant` 消息（单条 `<= 16384` 字符）、可选 `memories`（`<= 30` 条、每条 `<= 256` 字符）与 `summary`（`<= 8192` 字符），组装为单一 `system` 前缀以复用 `cache_prompt`（`reset_cache: true` 时显式关闭）。`max_tokens` 钳位至 `64..4096`（默认 `1024`）。流式输出 `{"delta": ...}`，忽略 `reasoning_content`，仅在收到 `finish_reason == "stop"` 与 `[DONE]` 时返回 `{"done": true, "prompt_tokens"?, "cached_tokens"?}`；截断或异常结束返回 `limit` / `incomplete` / `unavailable`（不透传服务端原文）。
+- `op: "compact"`：接受 `prior_summary`（`<= 8192` 字符）与 `1..200` 组 `{user, assistant}` 对话（使用 `compact.txt` 指令，`temperature=0.2`、`cache_prompt=false`、`max_tokens <= 1536`），仅在完整结束时返回 `{"summary": ...}`。
 
-从仓库根目录运行 `uv run --project tools/art-pipeline --locked python -B -m unittest discover -s tools/jetson-chat` 检查协议。真实链路跑[桌宠验收](../../apps/desktop-v2/README.md)中的 `--verify-jetson --pets 2`。
+从仓库根目录运行 `uv run --project tools/art-pipeline --locked python -B -m unittest discover -s tools/jetson-chat` 检查协议。
