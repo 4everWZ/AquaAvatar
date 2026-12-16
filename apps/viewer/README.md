@@ -12,15 +12,7 @@ Windows 离线检视包完整解压后，双击 `start-viewer.cmd` 可在默认�
 
 转头、俯仰、转身可独立调节，百分比表示该动作的输入量。打开[追视时序对照](http://127.0.0.1:4186/apps/viewer/benchmark.html?follow&rate=60)可自动比较左右方向和两个形态，使用受控帧钟对比同帧的中性与转向画面。结果中的 `onsetMs` 是眼睛、额发与腰带区域变化达到阈值的模拟时刻，衡量动画时序。输入延时和实际帧率需要另测。
 
-默认使用本机 P1 目录下的运行图层。交付到另一个目录时，将 `AQUA_ASSET_DIR` 指向含 `q/png/01.png` 与 `mature/png/01.png` 等图层的目录。服务监听回环地址，按白名单提供页面、运行模块、十二张轻量版运行图层和下述检视素材。
-
-### 成女多视角
-
-将 `AQUA_CUBISM_SDK_DIR` 指向本机获授权的 PixiJS 7、Cubism Core、Cubism 4 播放器脚本目录，文件名依次为 `pixi.min.js`、`live2dcubismcore.min.js`、`cubism4.min.js`。将 `AQUA_CUBISM_MODEL_DIR` 指向 AquaFlow 的 `runtime` 目录，默认读取 `.local/multiview/runtime`。设置后启动检视台。脚本和模型均留在本机，轻量版不依赖它们。
-
-点击页头「成女多视角」打开[胸像检视](http://127.0.0.1:4186/apps/viewer/multiview.html)。在预览区移动指针或触摸拖动。短扫只动眼睛，持续偏移后转头、转肩。「歪头笑」保持向左倾头看人的姿态。「自动演示」循环演示眼神、左右转头、回正和笑容。点击任一朝向进入手调，可拖动滑条逐步检查同一模型。系统要求减少动画时默认手调。百分数是参数输入量。详见[实测记录](../../evaluations/results/multiview-mature.md)。
-
-### 双形态轻量版
+默认使用本机 P1 目录下的运行图层。交付到另一个目录时，将 `AQUA_ASSET_DIR` 指向含 `q/png/01.png` 与 `mature/png/01.png` 等图层的目录。服务监听回环地址，只提供检视台、运行模块和这两套共十二张运行图层。
 
 [透明视图](http://127.0.0.1:4186/apps/viewer/index.html?embed=1) 可用于查看无控件的完整动作。附加 `form=mature` 选择成熟版。桌宠和工坊直接加载 `characters/dafeiyu/index.mjs` 的 `mountDafeiyu`，可通过 `assetBase` 或 `resolveAsset(form, filename)` 提供其本机图片。挂载返回的控制器支持更换形态、设置姿态和活动、互动、暂停、跳转与释放。
 

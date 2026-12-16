@@ -2,8 +2,6 @@
 
 [AquaAvatar 2.0 完整技术方案与实施计划](docs/aqua-avatar-2.0.md) · [P0 实测与待验项目](evaluations/results/aqua-v2-p0.md)
 
-美术主线为成女多视角 Live2D。[AquaFlow 胸像与 Cubism 连续转头实测](evaluations/results/multiview-mature.md)。[动作检视](apps/viewer/README.md)可以检查眼睛、头和肩的时序。两个正式宿主继续使用双形态轻量版。
-
 可嵌入的 WebGL 2.5D 角色引擎、动作检视工具和 Windows 多桌宠宿主。[2.0 桌宠预览](apps/desktop-v2/README.md)使用 Tauri 2 和 WebView2，提供双形态追视、转身、编辑和本地气泡。旧版 r5 保留本地陪伴、OpenAI 兼容服务和独立窗口接入 Tuber Studio 的能力。
 
 **公开仓库只包含源码和脱敏记录。** 大肥鱼的四张设定图、两套立绘、运行 PNG、含素材的安装包和本机配置均由作者单独保管。克隆后可以直接运行无素材测试。显示角色需要另备获授权、与绑定数据匹配的图层，目录约定见[动作检视](apps/viewer/README.md)。
@@ -11,7 +9,7 @@
 使用 Node.js 24，在仓库根目录执行以下命令即可检验几何、插件、桌宠状态和导出契约。导出使用 Git 里的固定版本，需完整克隆历史。
 
 ```sh
-node --test packages/engine/*.test.mjs plugins/body/*.test.mjs plugins/head/*.test.mjs apps/desktop/tests/*.test.mjs tools/distribution/*.test.mjs tools/performance/*.test.mjs packages/contracts/*.test.mjs tools/jetson/*.test.mjs tools/jetson-vision/*.test.mjs apps/desktop-v2/tests/*.test.mjs plugins/multiview/*.test.mjs tools/art-pipeline/*.test.mjs
+node --test packages/engine/*.test.mjs plugins/body/*.test.mjs plugins/head/*.test.mjs apps/desktop/tests/*.test.mjs tools/distribution/*.test.mjs tools/performance/*.test.mjs packages/contracts/*.test.mjs tools/jetson/*.test.mjs tools/jetson-vision/*.test.mjs apps/desktop-v2/tests/*.test.mjs
 ```
 
 ## 两个宿主

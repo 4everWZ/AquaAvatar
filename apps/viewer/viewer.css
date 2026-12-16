@@ -46,8 +46,6 @@ button[aria-pressed="true"] {
   background: #141c2c;
 }
 .brand { display: flex; align-items: center; gap: 12px; }
-.appbar a { color: var(--accent); white-space: nowrap; text-underline-offset: 4px; }
-.appbar a:hover { color: white; }
 .brand-mark {
   display: grid;
   place-items: center;
@@ -179,11 +177,6 @@ input[type="range"] {
   .backdrop-label > span { position: absolute; clip: rect(0 0 0 0); }
   .bar, .transport { padding: 8px; gap: 7px; }
   .bar select { max-width: 105px; }
-}
-@media (max-width: 460px) {
-  .appbar { gap: 6px; padding-inline: 10px; font-size: 12px; }
-  .appbar .brand-mark { display: none; }
-  .appbar h1 { font-size: 15px; }
 }
 html[data-embed] { background: transparent; }
 html[data-embed] body { width: 100dvw; height: 100dvh; overflow: hidden; }

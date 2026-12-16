@@ -43,14 +43,10 @@ function axis(rate) {
   };
 }
 
-export function lookMotion(initialYaw = 0) {
+function lookMotion() {
   const eyesX = axis(52), eyesY = axis(52);
   const headX = axis(15), headY = axis(15);
   const torso = axis(9);
-  // A host can resume following from a manually selected view.
-  headX.offset(initialYaw);
-  torso.offset(initialYaw);
-  eyesX.offset(initialYaw * .68);
   let x = 0, y = 0, radius = 0;
   let focused = false;
   let age = Infinity;
