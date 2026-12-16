@@ -16,8 +16,8 @@
 | P0-B 宿主 | [alpha.4](../apps/desktop-v2/README.md)已验证多窗、轮廓、编辑和本地气泡。内存仍超目标，跨显示器和长稳待验。 |
 | P0-C 模型 | 已完成[单项视觉试验](../tools/jetson-vision/README.md)。[同一通话联合验证](../tools/jetson/README.md)缺少在板证据。 |
 | P0-D 契约 | [Agent 契约 v1](../packages/contracts/README.md)已验证合成事件和授权。真实来源与跨插件接入待验。 |
-| P1–P2 宿主与动作 | [alpha.4 实测](../evaluations/results/aqua-v2-alpha4.md)覆盖轻量双形态与桌面交互；[Q 版精灵包 P1](../evaluations/results/aqua-q-sprite-p1.md)已打通 Blender 5.3 动作烘焙、2D 图集打包、`sprite-pet` / `behavior` 双宿主接入（16 动作 / 182 帧，`full` 5.62 MiB、`lite` 0.89 MiB）及 Release 1/2/4 宠顺序实测（内存均低于 `alpha.4` 基线）。原生多屏拖移、长稳与成女形态待进一步验证。 |
-| P3 独立陪伴 | [Jetson 文字服务](../tools/jetson-chat/README.md)已打通气泡到板端的文字流。当前仅运行期会话，长期记忆与主动消息待实现。 |
+| P1–P2 宿主与动作 | [alpha.4 实测](../evaluations/results/aqua-v2-alpha4.md)覆盖轻量双形态与桌面交互；[Q 版精灵包 P1](../evaluations/results/aqua-q-sprite-p1.md)与 [Wave 3/4 实测](../evaluations/results/aqua-v2-wave4-jetson-ctx.md)已完成无头盔面片修复、AO/内描边/接触影烘焙（24 动作 / 218 帧，`full` 6.55 MiB、`lite` 0.89 MiB）、`0.3.0` 双宿主同步，以及悬停工具栏、`compact/expanded` 双态气泡与 Release 1/2/4 宠顺序实测（可见内存 `230.3–238.0 / 354.9–359.7 / 643.8–656.8 MiB`）。原生多屏拖移、长稳与成女 3D 路线留待 P8–P9。 |
+| P3 独立陪伴 | [Jetson 文字服务](../tools/jetson-chat/README.md)已升级协议 `v2` 并完成[Wave 3/4 实测](../evaluations/results/aqua-v2-wave4-jetson-ctx.md)：Orin Nano 8GB 在 `LFM3-VL-2B` 下实装 `32768` 上下文（保留 `3390 MiB` 可用内存）、固定短 `persona.txt` + 不可变 `WorldState` 增量、`85% -> 40%` 两轮原子压缩、按宠隔离持久化/归档与 `--verify-jetson --pets 2` 全通过；基于工作状态的定时主动问候策略留待后续增量扩展。 |
 | P4–P9 | 保持以下交付范围，按实机证据验收。 |
 
 角色正式名为 Aqua，「大肥鱼」只作昵称。内部角色包 ID 沿用 `dafeiyu`。主线采用轻量版。成女多视角 Live2D 的最后一次实验保存在本地分支 `archive/mature-live2d`（`afbf994`），后脑发量与侧转体积未通过验收。工程和样片留在本地。主线没有该实验的渲染器、依赖或切换入口。
