@@ -21,9 +21,15 @@ def topology(client, layout):
         target = mesh["target"]
         query = dict(target=target, limit=4096)
         vertices = client.call("mesh_get_topology", dict(query, section="vertices"))[0]
+        if vertices["vertex_count"] > 800:
+            layer = mesh["layerId"]
+            client.edit("layer_mesh_update", layer_id=layer,
+                        changes=dict(outerMargin=2, maxEdgeDistance=42, interiorDensity=36))
+            client.edit("layer_mesh_rebuild", layer_id=layer)
+            vertices = client.call("mesh_get_topology", dict(query, section="vertices"))[0]
         triangles = client.call("mesh_get_topology", dict(query, section="triangles"))[0]
         if vertices["vertex_count"] != len(vertices["items"]) or len(triangles["items"]) >= 4096:
-            raise ValueError("incomplete mesh")
+            raise ValueError(f"incomplete mesh {mesh['layerId']} {vertices['vertex_count']} {len(triangles['items'])}")
         data[mesh["layerId"]] = dict(target=target, points=vertices["items"],
                                       bounds=vertices["bounds"], triangles=triangles["items"])
     return data
@@ -80,11 +86,11 @@ def author(client, meshes, recipe):
         for group in batches(seeds, 128):
             client.edit("keyform_apply", changes=group)
         for group in moves:
-            client.edit("rig_deform", changes=group)
+            if group:
+                client.edit("rig_deform", changes=group)
 
     center = recipe["rotationOrigin"]
-    head = [mesh["target"].split(":")[1] for key, mesh in meshes.items()
-            if key not in ("Shoulders", "Cascade")]
+    head = [meshes[key]["target"].split(":")[1] for key in recipe["head"]]
     client.edit("canvas_rotation", id="Tilt", name="Head tilt", meshes=head,
                 origin=center, angle=0, handle_length=80)
     tilt = "rotation:Tilt"

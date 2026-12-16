@@ -33,7 +33,7 @@ test('rapid reversals respect neck travel while the shoulders catch up', () => {
   let previous = motion.advance({ x: 1 }, 2);
   for (let i = 0; i < 180; ++i) {
     const p = motion.advance({ x: -1 }, 1 / 60);
-    assert.ok(Math.abs(p.ParamAngleX - p.ParamBodyAngleX) < 16);
+    assert.ok(Math.abs(p.ParamAngleX - p.ParamBodyAngleX) < 10);
     assert.ok(Math.abs(p.ParamAngleX - previous.ParamAngleX) < 3);
     previous = p;
   }

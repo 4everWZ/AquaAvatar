@@ -16,7 +16,7 @@ export function demoTarget(seconds) {
     x: -.92 * hold(.42, .445, .488, .516) + .8 * hold(.57, .598, .64, .668)
       - .7 * hold(1.24, 1.98, 4.08, 5.08) - .3 * hold(2.47, 3.09, 4.08, 5.08)
       + .7 * hold(5.86, 6.59, 8.4, 9.22) + .3 * hold(7.01, 7.55, 8.4, 9.22)
-      - .19 * tilt,
+      - .068 * tilt,
     y: .18 * hold(1.48, 2.05, 2.57, 3.12) - .28 * hold(5.93, 6.58, 7.12, 7.8)
       + .91 * tilt,
     smile,
@@ -42,9 +42,9 @@ const target = value => Math.abs(value) > .98 ? Math.sign(value) : Math.abs(valu
 
 function turnWithShoulders(head, body) {
   const delta = head - body;
-  const excess = Math.abs(delta) - .34;
+  const excess = Math.abs(delta) - .22;
   if (excess <= 0) return head;
-  return body + Math.sign(delta) * (.34 + .18 * Math.tanh(excess / .18));
+  return body + Math.sign(delta) * (.22 + .11 * Math.tanh(excess / .11));
 }
 
 // The model's physics3 groups exclusively own the three hair parameters.

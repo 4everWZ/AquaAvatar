@@ -1,31 +1,56 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkWinding, combinations, opacity, point, shapes } from './mature-binding.mjs';
+import { compile, warp } from './mature-binding.mjs';
+import { checkWinding,register } from './landmark-warp.mjs';
+import { headGuides } from './head-guides.mjs';
+import { shoulderGuides } from './shoulder-guides.mjs';
+import { panels, panel } from './face-guides.mjs';
 
-test('yaw keeps the portrait meshes opaque from end to end', () => {
-  for (const id of ['Cheeks','Cascade','Fringe','Ahoge','Mouth','Shoulders']) {
-    for (const key of combinations(shapes[id])) assert.equal(opacity(id,key),1);
-  }
-  for (const suffix of ['East','West']) {
-    const sign = suffix === 'East' ? 1 : -1;
-    assert.equal(opacity('Fin'+suffix,{ParamAngleX:sign*30}),0);
-    assert.equal(opacity('Behind'+suffix,{ParamAngleX:sign*30}),1);
+test('all 7 drawings own both range endpoints, including the occluded side', () => {
+  for (const [i,name] of panels.entries()) {
+    assert.equal(headGuides[name].length,49);
+    assert.equal(shoulderGuides[name].length,45);
+    assert.equal(panel(i).eyes.length, i===0 || i===6 ? 1 : 2);
+    for (const part of ['Locks','Skin','Rear','Torso']) {
+      const id=part+i;
+      const mesh={points:[[0,320,180],[1,300,200],[2,300,180]],triangles:[[0,0,1,2]]};
+      const {poses}=compile({[id]:mesh});
+      const axis=part==='Torso'?'ParamBodyAngleX':'ParamAngleX';
+      for (const x of [-30,0,30,panel(i).yaw]) {
+        const bound=poses[id].filter(({key})=>key[axis]===x);
+        assert.ok(bound.length);
+        assert.ok(bound.every(({opacity})=>opacity===Number(x===panel(i).yaw)));
+      }
+    }
   }
 });
 
-test('the head can move without the collar, and each loose end can move relative to its root', () => {
-  const pose = { ParamAngleX: 30, ParamBodyAngleX: 0, ParamAngleZ: 0 };
-  const xy = [320,480];
-  assert.deepEqual(point('Shoulders',...xy,pose),xy);
-  assert.ok(point('Cheeks',320,360,pose)[0] > 390);
-  for (const [id, param, start, end] of [
-    ['Ahoge','ParamAhoge',[332,121],[165,138]],
-    ['Cascade','ParamHairBack',[320,180],[120,625]],
-    ['Fringe','ParamHairFront',[320,120],[200,585]],
-  ]) {
-    const move = (p,v) => point(id,...p,{...pose,[param]:v})[0];
-    assert.equal(move(start,1), move(start,-1));
-    assert.ok(move(end,1) - move(end,-1) > 20);
+test('the crown turns about the neck while the bottom edge stays level and swings', () => {
+  const pose={ParamAngleX:0,ParamHairBack:0,ParamAngleZ:25};
+  const theta=-25*Math.PI/180;
+  const crown=warp('Rear3',pose,320,180);
+  assert.ok(Math.abs(crown[0]-(320+245*Math.sin(theta)))<1e-6);
+  assert.ok(Math.abs(crown[1]-(425-245*Math.cos(theta)))<1e-6);
+  assert.deepEqual(warp('Rear3',pose,100,630),[100,630]);
+  const wind={...pose,ParamHairBack:1};
+  assert.deepEqual(warp('Rear3',wind,320,180),crown);
+  assert.ok(warp('Rear3',wind,100,630)[0]>122);
+});
+
+test('the brooch and the centre button have different trajectories in side view',()=>{
+  const field=register(shoulderGuides.front,shoulderGuides.left,.11);
+  const [pin]=field(250,467),[button]=field(250,596);
+  assert.ok(Math.abs(pin+27)<3);
+  assert.ok(button<pin-30);
+});
+
+test('the far eye passes behind the fringe before reaching the profile',()=>{
+  for(const [id,side,yaw] of [['EyeR1','R',-1],['EyeL5','L',1]]) {
+    const mesh={points:[[0,201,340]],triangles:[]};
+    const {poses}=compile({[id]:mesh});
+    const open=poses[id].filter(({key})=>key['ParamEye'+side+'Open']===1);
+    assert.ok(open.some(({key,opacity})=>key.ParamAngleX===20*yaw&&opacity===1));
+    assert.ok(open.every(({key,opacity})=>key.ParamAngleX*yaw<25||opacity===0));
   }
 });
 

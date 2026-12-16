@@ -1,121 +1,149 @@
-// Authoring coordinates are half-resolution pixels of the upright view.
-// Each cut keeps its original canvas offset in the Layout, including on export.
-export async function paintParts(resolve) {
-  const load = async name => {
-    const image = new Image();
-    image.src = resolve(name);
-    await image.decode();
-    return image;
-  };
-  const [rear, clothing, ears, face, eyes, bangs, art] = await Promise.all(
-    [...[1,2,3,4,5,6].map(n=>'layers-01/0'+n+'.png'),'views-01/01.png'].map(load));
-  const canvas = { width:640, height:720 };
-  const layers = [];
-  function draw(id,[x,y,w,h],fn) {
-    const element=document.createElement('canvas');
-    element.width=w*2;
-    element.height=h*2;
-    const ctx=element.getContext('2d',{willReadFrequently:true});
-    ctx.scale(2,2);
-    ctx.translate(-x,-y);
-    fn(ctx,img=>ctx.drawImage(img,1020,0,1020,1312,0,0,510,656));
-    layers.push({id,rect:{left:x+65,top:y+40,width:w,height:h},
-      image:{width:w*2,height:h*2,path:id+'.png'},rgba:element.toDataURL().split(',')[1]});
-  }
-  // The same fin passes behind the head. The rear section remains visible
-  // through the moving silhouette after the temple covers the bow.
-  draw('BehindWest',[7,224,138,150],(_,stamp)=>stamp(ears));
-  draw('BehindEast',[365,224,138,150],(_,stamp)=>stamp(ears));
-  draw('Cascade',[0,78,510,535],(ctx,stamp)=>{
-    stamp(rear);
-    ctx.globalCompositeOperation='destination-over';
-    const strand=ctx.createLinearGradient(0,245,0,530);
-    strand.addColorStop(0,'#192654');strand.addColorStop(.48,'#3253a4');strand.addColorStop(1,'#81d4ff');
-    ctx.fillStyle=strand;
-    ctx.fill(new Path2D('M135 208 C118 286 27 312 50 335 Q62 349 114 313 Q54 357 45 335 C26 310 110 279 135 208Z'));
-    ctx.fill(new Path2D('M143 337 C91 407 91 436 19 448 Q74 445 95 408 Q126 364 143 337Z'));
-    ctx.fill(new Path2D('M368 298 C398 344 469 357 432 415 Q426 423 437 412 C464 369 418 337 368 298Z'));
-    // Cover the space revealed behind the jaw and shoulders on a turn.
-    const light=ctx.createLinearGradient(110,0,390,0);
-    for (const [loc,c] of [[0,'#415eaa'],[.22,'#29427d'],[.5,'#17275a'],[.78,'#29427d'],[1,'#415eaa']]) {
-      light.addColorStop(loc,c);
-    }
-    ctx.fillStyle=light;
-    ctx.beginPath();
-    ctx.moveTo(255,100);
-    ctx.bezierCurveTo(135,100,127,173,127,286);
-    ctx.bezierCurveTo(122,421,41,479,44,593);
-    ctx.quadraticCurveTo(244,642,466,593);
-    ctx.bezierCurveTo(469,479,388,421,383,286);
-    ctx.bezierCurveTo(383,173,376,100,255,100);
-    ctx.fill();
-  });
-  draw('Shoulders',[36,332,440,310],(ctx,stamp)=>{
-    ctx.save();
-    ctx.clip(new Path2D('M0 411 L219 411 L221 403 Q255 433 289 403 L291 411 H510 V656 H0Z'));
-    stamp(clothing);
-    ctx.restore();
-    ctx.globalCompositeOperation='destination-over';
-    const shade=ctx.createLinearGradient(0,358,0,418);
-    shade.addColorStop(0,'#9f5260'); shade.addColorStop(.7,'#d9837c');shade.addColorStop(1,'#f7b8a6');
-    ctx.fillStyle=shade;
-    ctx.strokeStyle='#653137';ctx.lineWidth=1.8;
-    const neck=new Path2D('M212 340 Q222 385 221 418 L289 418 Q288 382 298 340Z');
-    ctx.stroke(neck);ctx.fill(neck);
-  });
-  const sockets = [['R',203],['L',307]];
-  const socket = new Path2D('M-46 1 Q-31 -22 -2 -23 Q30 -26 33 3 Q34 22 1 22 Q-28 22 -46 1Z');
-  function eye(ctx, side, mid) {
-    ctx.translate(mid,295);
-    if(side==='L')ctx.scale(-1,1);
-  }
-  draw('Cheeks',[145,140,220,285],(ctx,stamp)=>{
-    ctx.clip(new Path2D('M144 120 H366 V364 Q322 383 286 397 Q261 413 255 413.5 Q248 413 224 397 Q188 378 144 365Z'));
-    stamp(face);
-    for(const [side,mid] of sockets){
-      ctx.save();
-      eye(ctx,side,mid);
-      const light=ctx.createLinearGradient(0,-28,0,24);
-      light.addColorStop(0,'#ffecdf');light.addColorStop(.66,'#ffecde');light.addColorStop(1,'#ffdfcf');
-      ctx.fillStyle=light;
-      ctx.fill(socket);
-      ctx.restore();
-    }
-  });
-  for (const [side,mid] of sockets) {
-    draw('White'+side,[mid-48,268,96,52],(ctx,stamp)=>{
-      const local=ctx.getTransform();
-      eye(ctx,side,mid);
-      ctx.clip(socket);
-      ctx.setTransform(local);
-      stamp(face);
-    });
-  }
-  draw('IrisR',[170,270,65,55],(_,stamp)=>stamp(eyes));
-  draw('IrisL',[275,270,65,55],(_,stamp)=>stamp(eyes));
-  for(const [side,mid] of sockets){
-    draw('Lid'+side,[mid-47,260,94,64],(ctx)=>{
-      eye(ctx,side,mid);
-      ctx.fillStyle='#502538';
-      ctx.fill(new Path2D('M-42 0 Q-33 4 -25 0 Q8 -10 28 8 Q9 -2 -22 5 Q-34 8 -42 0Z'));
-      for (const x of [-31,-23,-15]) {
-        ctx.fill(new Path2D('M'+x+' 4 q-6 -2 -6 -8 q3 4 11 5Z'));
+import { panels, panel } from './face-guides.mjs';
+
+function path(points) {
+  const p=new Path2D();
+  for(const [x,y] of points) p.lineTo(x,y);
+  p.closePath();
+  return p;
+}
+
+const density=1.6;
+function surface(w,h) {
+  const el=document.createElement('canvas');
+  el.width=w;el.height=h;
+  return el.getContext('2d',{willReadFrequently:true});
+}
+
+function collect(ctx,id,top) {
+  const {width,height}=ctx.canvas;
+  const pixels=ctx.getImageData(0,0,width,height);
+  const raw=pixels.data;
+  // Isolated matte specks otherwise generate disconnected, needle-like meshes.
+  const seen=new Uint8Array(width*height),queue=new Int32Array(seen.length);
+  for(let p=0;p<seen.length;p++){
+    if(seen[p]||raw[4*p+3]<8)continue;
+    let size=1;queue[0]=p;seen[p]=1;
+    for(let n=0;n<size;n++) {
+      const k=queue[n];
+      for(const q of [k-width,k+width,k-1,k+1])if(!seen[q]&&raw[q*4+3]>=8){
+        queue[size++]=q;seen[q]=1;
       }
-    });
+    }
+    if(size<130)for(let n=0;n<size;n++)raw[queue[n]*4+3]=0;
   }
-  draw('Mouth',[221,341,70,53],(ctx,stamp)=>{
-    ctx.clip(new Path2D('M230 356 Q235 351 255 352 Q275 351 280 356 Q280 380 255 385 Q230 380 230 356Z'));
-    stamp(art);
-  });
-  // The free end and the root intersect only over the white hairband.
-  const loop = new Path2D('M78 10 H274 V80 L260 81 Q253 55 214 62 L125 111 V140 H78Z');
-  draw('Fringe',[73,62,364,510],(ctx,stamp)=>{
-    stamp(bangs);ctx.globalCompositeOperation='destination-out';ctx.translate(0,-4);ctx.fill(loop);
-  });
-  draw('Ahoge',[82,19,205,123],(ctx,stamp)=>{
-    ctx.clip(loop);stamp(bangs);
-  });
-  draw('FinWest',[7,224,138,150],(_,stamp)=>stamp(ears));
-  draw('FinEast',[365,224,138,150],(_,stamp)=>stamp(ears));
-  return {canvas,layers};
+  for(let k=3;k<raw.length;k+=4)if(raw[k]<8)raw[k]=0;
+  ctx.putImageData(pixels,0,0);
+  let l=width,r=0,t=height,b=0;
+  for(let i=3;i<raw.length;i+=4) {
+    if(raw[i]<4)continue;
+    const x=(i>>2)%width,y=Math.floor((i>>2)/width);
+    if(x<l)l=x;if(x>r)r=x;if(y<t)t=y;if(y>b)b=y;
+  }
+  if(l>=r || t>=b)throw new Error('Empty plate '+id);
+  const part=surface(r-l+5,b-t+5);
+  part.drawImage(ctx.canvas,2-l,2-t);
+  const w=part.canvas.width,h=part.canvas.height;
+  return {id,rect:{left:70+(l-2)/density,top:top+(t-2)/density,width:w/density,height:h/density},
+    image:{width:w,height:h,path:id+'.png'},rgba:part.canvas.toDataURL().split(',')[1]};
+}
+
+export async function paintParts(resolve) {
+  const layers=[];
+  const canvas={width:640,height:720};
+  for (const sheet of ['views','mid','profile']) {
+    const dir=sheet==='views'?'layers':sheet+'-layers';
+    const sources=await Promise.all([sheet+'-01/01.png',...[1,2,3,4,6].map(n=>dir+'-01/0'+n+'.png')].map(async name=>{
+      const img=new Image();img.src=resolve(name);await img.decode();return img;
+    }));
+    const [art,hair,clothes,fins,skin,bangs]=sources;
+    const count=sheet==='views'?3:2;
+    for(const [i] of panels.entries()){
+      const view=panel(i);
+      if(view.sheet!==sheet)continue;
+      const {index,top,jaw,neck:[neckX,neckW],eyes,mouth:[mx,my,mw,mh]}=view;
+      const draw=(name,order,fn)=>{
+        const ctx=surface(500*density,Math.ceil(668*density));
+        ctx.scale(density,density);
+        const stamp=img=>ctx.drawImage(img,img.width/count*index,0,img.width/count,img.height,
+          0,0,500,500*count*img.height/img.width);
+        fn(ctx,stamp);
+        layers.push({...collect(ctx,name+i,top),order});
+      };
+      const faceCut=path([[jaw[0][0],0],...jaw,[jaw.at(-1)[0],0]]);
+      draw('Rear',0,(ctx,stamp)=>{
+        stamp(hair);
+        ctx.globalCompositeOperation='destination-over';
+        const dark=ctx.createLinearGradient(80,0,420,0);
+        dark.addColorStop(0,'#3c5796');dark.addColorStop(.5,'#142757');dark.addColorStop(1,'#345193');
+        ctx.fillStyle=dark;
+        // The concealed mass is narrow on the profile side, otherwise it
+        // would fill the negative space behind the nose and chin.
+        const a=[225,165,135,137,135,138,138][i],b=[362,362,365,363,365,335,275][i];
+        ctx.beginPath();ctx.roundRect(a,163,b-a,330,62);ctx.fill();
+      });
+      draw('Torso',1,(ctx,stamp)=>{
+        stamp(clothes);
+        ctx.globalCompositeOperation='destination-out';
+        ctx.fill(faceCut);ctx.lineWidth=3;ctx.stroke(faceCut);
+        ctx.clearRect(0,0,500,354);
+        ctx.globalCompositeOperation='destination-over';
+        const shade=ctx.createLinearGradient(0,359,0,414);
+        shade.addColorStop(0,'#a15b62');shade.addColorStop(1,'#e8a090');
+        ctx.fillStyle=shade;
+        ctx.beginPath();ctx.ellipse(neckX,382,neckW*.6,44,0,0,Math.PI*2);ctx.fill();
+      });
+      draw('Skin',2,(ctx,stamp)=>{
+        stamp(skin);
+        ctx.globalCompositeOperation='destination-in';
+        const mask=path([[0,0],[0,303],...jaw.toSorted((a,b)=>a[0]-b[0]),[500,303],[500,0]]);
+        ctx.fill(mask);
+        ctx.globalCompositeOperation='source-atop';
+        for(const eye of eyes) {
+          const {cols,min,max}=eye;
+          const patch=path([...cols.map(c=>[c[0],c[1]-1]),...cols.toReversed().map(c=>[c[0],c[4]+1])]);
+          const shade=ctx.createLinearGradient(0,min,0,max);
+          shade.addColorStop(0,'#ffecdf');shade.addColorStop(1,'#ffe1d0');
+          ctx.strokeStyle=ctx.fillStyle=shade;ctx.lineWidth=2;ctx.fill(patch);ctx.stroke(patch);
+        }
+      });
+      for(const {cols,side} of eyes) {
+        draw('Eye'+side,3,(ctx,stamp)=>{
+          const patch=path([...cols.map(c=>[c[0],c[1]-1]),...cols.toReversed().map(c=>[c[0],c[4]+1])]);
+          ctx.clip(patch);stamp(art);
+        });
+      }
+      draw('Mouth',3,(ctx,stamp)=>{
+        ctx.beginPath();ctx.roundRect(mx-2,my-2,mw+4,mh+4,5);ctx.clip();stamp(art);
+      });
+      draw('Locks',5,(ctx,stamp)=>{
+        stamp(bangs);stamp(fins);
+        // Keep painted highlights and linework wherever the plate covers
+        // the master, including the side braid and the obscured far eye.
+        ctx.globalCompositeOperation='source-in';stamp(art);
+        ctx.globalCompositeOperation='source-over';
+        const mirror=i>=5;
+        if(mirror){ctx.translate(500,0);ctx.scale(-1,1)}
+        const x=mirror?500-view.curl:view.curl;
+        ctx.clearRect(0,0,500,66);
+        ctx.globalCompositeOperation='destination-out';
+        ctx.fill(path([[0,65],[x-30,65],[x-83,100],[x-119,146],[0,146]]));
+      });
+      if(i===3)draw('Ahoge',6,(ctx,stamp)=>{
+        ctx.clip(new Path2D('M45 8 H269 V76 L256 76 L251 65 L183 64 L122 120 V144 H45Z'));
+        stamp(bangs);
+      });
+    }
+  }
+  for(const side of ['L','R']){
+    const eye=panel(3).eyes.find(e=>e.side===side);
+    const ctx=surface(500*density,668*density);
+    ctx.scale(density,density);ctx.translate(eye.cx,eye.cy);
+    if(side==='L')ctx.scale(-1,1);
+    ctx.fillStyle='#502538';
+    ctx.fill(new Path2D('M-42 0 Q-33 4 -25 0 Q8 -10 28 8 Q9 -2 -22 5 Q-34 8 -42 0Z'));
+    for(const x of [-31,-23,-15])ctx.fill(new Path2D('M'+x+' 4 q-6 -2 -6 -8 q3 4 11 5Z'));
+    layers.push({...collect(ctx,'Lid'+side,38),order:4});
+  }
+  layers.sort((a,b)=>a.order-b.order||Math.abs(a.id.at(-1)-3)-Math.abs(b.id.at(-1)-3));
+  return {canvas,layers:layers.map(({order,...layer})=>layer)};
 }

@@ -14,7 +14,7 @@ const assets = resolve(root, process.env.AQUA_ASSET_DIR ?? '.local/p1/v1');
 const flow = resolve(root, process.env.AQUA_CUBISM_MODEL_DIR ?? '.local/multiview/runtime');
 const routes = [
   [/^\/flow\/(AquaFlow\.moc3)$/, flow, 'application/octet-stream'],
-  [/^\/flow\/(AquaFlow\.4096\/texture_00\.png)$/, flow, 'image/png'],
+  [/^\/flow\/(AquaFlow\.4096\/texture_\d{2}\.png)$/, flow, 'image/png'],
   [/^\/flow\/(AquaFlow\.model3\.json|Hair\.physics3\.json|Watch\.motion3\.json)$/, flow, 'application/json'],
   [/^\/rig-assets\/((?:q|mature)\/png\/0[1-6]\.png)$/, assets, 'image/png'],
   [/^\/(apps\/viewer\/[\w-]+\.html)$/, root, 'text/html; charset=utf-8'],

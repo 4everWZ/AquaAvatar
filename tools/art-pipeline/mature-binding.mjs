@@ -1,159 +1,196 @@
-// Authored on the 510 x 656 portrait. The other six drawings supply targets
-// for the cheek, iris, fringe and ear trajectories, never alternate frames.
-const clamp=x=>Math.max(0,Math.min(1,x));
-const smooth=(lo,hi,v)=>{const t=clamp((v-lo)/(hi-lo));return t*t*(3-2*t)};
-const mix=(a,b,t)=>a+(b-a)*t;
-export const rotationOrigin=[320,414];
+import { panel,panels } from './face-guides.mjs';
+import { headGuides } from './head-guides.mjs';
+import { shoulderGuides } from './shoulder-guides.mjs';
+import { register,constrain,checkWinding } from './landmark-warp.mjs';
+
+export const rotationOrigin=[320,425];
 export const axes={
   ParamAngleX:[-30,30,0], ParamAngleZ:[-25,25,0], ParamBodyAngleX:[-30,30,0],
   ParamEyeBallX:[-1,1,0], ParamEyeLOpen:[0,1,1],ParamEyeROpen:[0,1,1],
   ParamEyeSmile:[0,1,0], ParamMouthOpenY:[0,1,1],
   ParamHairFront:[-1,1,0],ParamHairBack:[-1,1,0],ParamAhoge:[-1,1,0],
 };
-const turn=[-30,-20,-10,0,10,20,30];
-const yaw={ParamAngleX:turn}, swing=[-1,0,1];
-export const shapes={
-  Cascade:{ParamAngleX:[-30,0,30],ParamHairBack:swing,ParamAngleZ:[-25,0,25]},
-  Shoulders:{ParamBodyAngleX:[-30,-15,0,15,30]},
-  FinWest:yaw, FinEast:yaw, BehindWest:yaw, BehindEast:yaw,
-  Cheeks:{...yaw,ParamEyeSmile:[0,1]},
-  ...Object.fromEntries(['R','L'].flatMap(side=>{
-    const eye={...yaw,['ParamEye'+side+'Open']:[0,.19,1],ParamEyeSmile:[0,1]};
-    return [['White'+side,eye],['Lid'+side,eye],['Iris'+side,{...eye,ParamEyeBallX:swing}]];
-  })),
-  Mouth:{...yaw,ParamMouthOpenY:[0,.18,1],ParamEyeSmile:[0,1]},
-  Fringe:{...yaw,ParamHairFront:swing},
-  Ahoge:{...yaw,ParamAhoge:swing},
+const views=panels.map((_,i)=>panel(i));
+const turn=views.map(v=>v.yaw);
+const swing=[-1,0,1];
+const mix=(u,v,t)=>u+(v-u)*t;
+const smooth=(a,b,x)=>{
+  const t=Math.min(1,Math.max(0,(x-a)/(b-a)));
+  return t*t*(3-2*t);
+};
+const socket=(view,side)=>view.eyes.find(e=>e.side===side);
+const lookup = (v,side) => {
+  const e=socket(v,side);
+  if(e)return e;
+  // Disappearing far eye ends on the bangs at the nose bridge.
+  const cx=v.nose[0]+(side==='R'?4:-4);
+  return {cx,cy:281,min:269,max:294,lo:cx-7,hi:cx+7,travel:.3};
 };
 
-function project(x,y,yaw) {
-  const t=Math.abs(yaw), dir=Math.sign(yaw);
-  const radial=(x-255)*dir;
-  const far=smooth(-22,136,radial);
-  const jaw=smooth(365,413,y);
-  const depth=smooth(177,286,y)*(1-.32*jaw);
-  const travel=(79+depth*28)*t - (56*far+7+21*smooth(25,101,-radial))*t*t;
-  const muzzle=8*smooth(300,331,y)*(1-smooth(333,367,y))*t*t;
-  return [x+dir*(travel+muzzle-12*jaw*t), y-(7+6*depth)*t*t + (x-255)*yaw*.025];
+function landmarks(part,v) {
+  const head=headGuides[v.id];
+  if(part==='Locks')return [...head,[v.curl,69]];
+  if(part==='Rear')return [10,11,28,36,44,48].map(i=>head[i]).concat([
+    [250,105],[250,400],[250,575],[v.curl,92],
+    [(head[10][0]+250)/2,125],[(head[11][0]+250)/2,125],
+  ]);
+  if(part==='Torso')return shoulderGuides[v.id];
+  const [x,y,w,h]=v.mouth;
+  const jaw=v.jaw.toSorted((a,b)=>a[0]-b[0]);
+  const chin=jaw.reduce((a,b)=>a[1]>b[1]?a:b);
+  return [
+    [x+w/2,y+h/2],v.nose,chin,jaw[0],jaw.at(-1),
+    ...['R','L'].flatMap(side=>{
+      const e=lookup(v,side);
+      return [[e.lo,e.cy],[e.hi,e.cy],[e.cx,e.min-15],[e.cx,e.max]];
+    }),head[12],head[13],head[14],
+  ];
 }
 
-function local(id,x,y,p) {
-  const yaw=(p.ParamAngleX||0)/30, mag=Math.abs(yaw);
-  if(id==='Shoulders') {
-    const b=p.ParamBodyAngleX/30;
-    // Collar follows the sternum, outside shoulder wraps away in perspective.
-    const wrap=smooth(42,210,Math.abs(x-255));
-    const weight=smooth(365,510,y);
-    return [x+b*mix(15,42,weight)*(1-.67*wrap) - (x-255)*b*b*.072,
-      y+(x-255)*b*.04*weight-2*b*b];
+const fields=new Map();
+function shift(part,a,b,x,y){
+  if(a===b)return [0,0];
+  const key=part+a.id+b.id;
+  if(!fields.has(key)){
+    fields.set(key,register(landmarks(part,a),landmarks(part,b),
+      {Skin:.08,Torso:.11,Locks:.19,Rear:1}[part]));
   }
-  if(id==='Cascade') {
-    const tip=smooth(224,596,y);
-    const z=-p.ParamAngleZ*Math.PI/180*(1-smooth(180,482,y));
-    return [255+(x-255)*Math.cos(z)-(y-374)*Math.sin(z) + yaw*14*(1-tip)+p.ParamHairBack*tip*23,
-      374+(y-374)*Math.cos(z)+(x-255)*Math.sin(z)-mag*mag*6+(x-255)*.027*tip*p.ParamHairBack];
-  }
-  if(id.startsWith('Fin') || id.startsWith('Behind')) {
-    const side=id.endsWith('East')?1:-1;
-    const far=(side*yaw>0)?mag:0;
-    const dx=side*125;
-    const anchor=255+dx;
-    return [anchor+yaw*(73-16*far)-dx*.14*mag*mag+(x-anchor)*(1-.53*far),
-      y-12*mag*mag-side*(x-anchor)*far*.17];
-  }
-  if(id==='Ahoge'){
-    const w=smooth(25,141,Math.hypot(x-267,y-81));
-    return [x+yaw*69+(x-267)*(-.19*mag*mag)*w+w*p.ParamAhoge*37,
-      y-4*mag*mag+w*p.ParamAhoge*25];
-  }
-  if(id==='Fringe') {
-    const free=smooth(328,554,y);
-    const crown=smooth(100,285,y);
-    const edge=smooth(30,165,Math.abs(x-255));
-    const far=smooth(10,164,Math.sign(yaw)*(x-255));
-    const travel=mix(69,99,crown)*(1-edge*.26)-far*mag*43*crown;
-    const weight=Math.max(free, .34*crown*(1-edge));
-    const drift=1+.25*Math.sin((y-310)/78+Math.tanh((x-255)/65));
-    return [x+yaw*travel*(1-.52*free)+p.ParamHairFront*29*weight*drift,
-      y-(4+8*crown)*mag*mag + free*(x-255)*p.ParamHairFront*.032];
-  }
-  if(id==='Mouth') {
-    const open=p.ParamMouthOpenY, smile=p.ParamEyeSmile;
-    const cx=255+(x-255)*(.8+.2*open+.09*smile)*(1-.065*mag*mag);
-    const cy=361+(y-361)*(.11+.89*open)*(1+.19*smile-.125*mag*mag)
-      -2.5*smile*((x-255)/24)**2-2*smile;
-    return project(cx,cy,yaw);
-  }
-  if(id.startsWith('Iris')) {
-    const center=id==='IrisR'?205:306;
-    const travel=1-.87*smooth(7,26,Math.abs(x-center));
-    x+=p.ParamEyeBallX*6.75*travel;
-  }
-  if(/^(White|Iris|Lid)/.test(id)) {
-    const open=p['ParamEye'+id.at(-1)+'Open'];
-    const side=id.endsWith('R')?-1:1;
-    const localX=(x-255)*side-51;
-    y=298+(y-295)*(id.startsWith('Lid')?1:.11+.89*open)-3*open
-      -p.ParamEyeSmile*(1.8+.069*localX);
-    // Preserve the round iris on the near side as the cheek comes forward.
-    const [u,v]=project(x,y,yaw);
-    const near=Math.max(0,-side*yaw);
-    return [u-.12*side*localX*near*near,v];
-  }
-  if(id==='Cheeks') {
-    x+=p.ParamEyeSmile*3.6*Math.tanh((x-255)/25)*smooth(312,370,y);
-  }
-  return project(x,y,yaw);
+  return fields.get(key)(x,y);
 }
 
-const defaults=Object.fromEntries(Object.entries(axes).map(([id,range])=>[id,range[2]]));
-export function point(id,x,y,key){
-  const [u,v]=local(id,x-65,y-40,{...defaults,...key});
-  return [u+65,v+40];
+// Each drawing only covers its two neighbours. Transfer its geometry
+// towards the adjacent drawing before revealing the newly painted surfaces.
+function localKeys(i,id) {
+  const yaw=turn[i];
+  // Cubism adds range endpoints for sparse parameter tables. Bind these
+  // explicitly so an off-axis plate cannot reappear on the opposite side.
+  const values=new Set([yaw,-30,0,30]);
+  for(const delta of [-10,10]){
+    const next=yaw+delta;
+    if(Math.abs(next)>30)continue;
+    values.add(next);
+    const entering=Math.abs(yaw)>Math.abs(next);
+    const mid=id.startsWith('Skin')?.52:id.startsWith('Eye')?.54:id.startsWith('Torso')?.49:.58;
+    const width=id.startsWith('Rear')?.32:.19;
+    if(entering){
+      values.add(yaw+(1-mid+width)*delta);
+      values.add(yaw+(1-mid-width)*delta);
+    }else if(id.startsWith('Eye')&&!socket(views[i+delta/10],id[3])){
+      values.add(yaw+.27*delta);
+      values.add(yaw+.56*delta);
+    }else values.add(yaw+mid*delta);
+  }
+  return [...values].sort((a,b)=>a-b);
+}
+
+function specs(id) {
+  if(id==='Ahoge3')return {ParamAngleX:turn,ParamAhoge:swing};
+  if(id.startsWith('Lid'))return {ParamAngleX:turn,['ParamEye'+id[3]+'Open']:[0,.2,1]};
+  const local=localKeys(+id.at(-1),id);
+  const yaw={ParamAngleX:local};
+  if(id.startsWith('Eye'))return {...yaw,['ParamEye'+id[3]+'Open']:[0,.2,1],ParamEyeBallX:swing};
+  if(id.startsWith('Mouth'))return {...yaw,ParamMouthOpenY:[0,1],ParamEyeSmile:[0,1]};
+  if(id.startsWith('Locks'))return {...yaw,ParamHairFront:swing};
+  if(id.startsWith('Rear'))return {...yaw,ParamHairBack:swing,ParamAngleZ:[-25,0,25]};
+  if(id.startsWith('Torso'))return {ParamBodyAngleX:local};
+  return yaw;
 }
 
 export function opacity(id,key) {
-  if(id.startsWith('Fin'))return 1-smooth(0,16,key.ParamAngleX*(id==='FinEast'?1:-1));
-  if(/^(White|Iris|Lid)/.test(id)) {
-    const visible=key['ParamEye'+id.at(-1)+'Open']===0?0:1;
-    return id.startsWith('Lid')?1-visible:visible;
+  if(id==='Ahoge3')return 1;
+  if(id.startsWith('Lid')){
+    const visible=socket(views[Math.round(key.ParamAngleX/10)+3],id[3]);
+    return visible&&key['ParamEye'+id[3]+'Open']===0?1:0;
   }
-  return 1;
+  const i=+id.at(-1);
+  const yaw=key.ParamAngleX??key.ParamBodyAngleX;
+  const distance=Math.abs(yaw-turn[i]);
+  if(distance>9.9)return 0;
+  if(id.startsWith('Eye')&&key['ParamEye'+id[3]+'Open']===0)return 0;
+  if(id.startsWith('Eye')&&Math.abs(yaw)>25&&!socket(views[yaw<0?0:6],id[3]))return 0;
+  if(distance===0)return 1;
+  return Math.abs(yaw)>Math.abs(turn[i])||distance<5?1:0;
 }
 
-export function combinations(entries) {
-  return Object.entries(entries).reduce((keys,[id,values])=>
+export function warp(id,key,X,Y) {
+  const angle=key.ParamAngleX??key.ParamBodyAngleX;
+  const global=id==='Ahoge3'||id.startsWith('Lid');
+  const i=global?3:+id.at(-1);
+  const a=views[i];
+  const distance=angle-a.yaw;
+  if(!global && Math.abs(distance)>10)return [X,Y];
+  const b=views[global?Math.round(angle/10)+3:i+Math.sign(distance)];
+  const t=global?1:Math.abs(distance)/10;
+  const x=X-70,y=Y-a.top;
+  const top=mix(a.top,b.top,t);
+  const part=id.slice(0,-1);
+  if(part==='Ahoge'){
+    const free=smooth(18,134,Math.hypot(x-a.curl,y-71));
+    const squeeze=1-.19*Math.abs(angle/30);
+    return [70+b.curl+(x-a.curl)*squeeze+key.ParamAhoge*free*40,
+      top+y+free*(5*Math.abs(angle/30)+key.ParamAhoge*26)];
+  }
+  if(id.startsWith('Eye')||id.startsWith('Lid')){
+    const side=id[3],from=lookup(a,side),to=lookup(b,side);
+    const cx=mix(from.cx,to.cx,t),cy=mix(from.cy,to.cy,t);
+    const open=key['ParamEye'+side+'Open'];
+    const lx=x-from.cx;
+    const width=e=>lx>0?e.hi-e.cx:e.cx-e.lo;
+    const ratio=mix(1,width(to)/width(from),t);
+    const pupil=1-.94*smooth(.32,1,Math.abs(lx)/width(from));
+    const gaze=(key.ParamEyeBallX||0)*mix(from.travel,to.travel,t)*pupil*(.38+.62*open);
+    const height=mix(1,(to.max-to.min)/(from.max-from.min),t);
+    const span=id.startsWith('Lid')?1:.12+open*.88;
+    return [70+cx+lx*ratio+gaze,top+cy+(y-from.cy)*height*span+2*(1-open)];
+  }
+  if(part==='Mouth'){
+    const [x1,y1,w,h]=a.mouth;
+    const [tx,ty,tw,th]=b.mouth;
+    const u=(x-x1)/w-.5,v=(y-y1)/h-.32;
+    const open=key.ParamMouthOpenY,smile=key.ParamEyeSmile;
+    return [70+mix(x1+w/2,tx+tw/2,t)+mix(w,tw,t)*u*(.8+.2*open+.055*smile),
+      top+mix(y1+h*.32,ty+th*.32,t)+v*mix(h,th,t)*(.105+.895*open)*(1+.12*smile)-smile*(1.5+6*u*u)];
+  }
+  const [dx,dy]=shift(part,a,b,x,y);
+  let u=x+t*dx,v=y+t*dy;
+  if(part==='Rear'){
+    const tip=smooth(258,564,y);
+    // From crown to nape the hair follows the very same neck pivot as the
+    // face. Blend out this rotation down the lengths, preserving the hem.
+    const angle=-key.ParamAngleZ*Math.PI/180*(1-smooth(237,510,y));
+    const dx=u+70-rotationOrigin[0],dy=v+top-rotationOrigin[1];
+    u+=dx*(Math.cos(angle)-1)-dy*Math.sin(angle);
+    v+=dy*(Math.cos(angle)-1)+dx*Math.sin(angle);
+    u+=key.ParamHairBack*tip*26;
+    v+=key.ParamHairBack*tip*(x-250)*.038;
+  }
+  if(part==='Locks'){
+    const tip=smooth(325,530,y);
+    const fringe=smooth(164,292,y)*(1-smooth(35,125,Math.abs(x-headGuides[a.id][12][0])));
+    const drift=1+.28*Math.sin((y-310)/78+Math.tanh((x-250)/65));
+    u+=key.ParamHairFront*27*Math.max(tip,fringe*.23)*drift;
+    v+=key.ParamHairFront*tip*(x-250)*.04;
+  }
+  return [u+70,v+top];
+}
+
+function combinations(axes) {
+  return Object.entries(axes).reduce((keys,[id,values])=>
     keys.flatMap(k=>values.map(v=>({...k,[id]:v}))),[{}]);
 }
 
 export function compile(meshes) {
   const poses={};
-  if(Object.keys(shapes).some(id=>!meshes[id])) throw new Error('Missing registered art mesh');
-  for(const [id,{points,triangles}] of Object.entries(meshes)) {
-    poses[id]=combinations(shapes[id]).map(key=>({
-      key, opacity:opacity(id,key),
-      positions:points.map(([index,x,y])=>{
-        const [u,v]=point(id,x,y,key);
-        return [index,u-x,v-y];
-      }),
-    }));
+  for(const [id,{points,triangles}] of Object.entries(meshes)){
+    const keys=specs(id);
+    poses[id]=combinations(keys).map(key=>{
+      const posed=points.map(([index,x,y])=>[index,...warp(id,key,x,y)]);
+      constrain(points,triangles,posed);
+      const positions=points.map(([index,x,y])=>[index,posed[index][1]-x,posed[index][2]-y]);
+      return {key,opacity:opacity(id,key),positions};
+    });
     checkWinding(id,points,triangles,poses[id]);
   }
-  return {axes,rotationOrigin,poses};
-}
-
-// Long thin hair triangles can invert even if all neighbouring tips
-// travel in the intended direction. Reject those keys before authoring.
-export function checkWinding(id,points,triangles,frames) {
-  const area=([,a,b,c],p)=>
-    (p[b][1]-p[a][1])*(p[c][2]-p[a][2])-(p[c][1]-p[a][1])*(p[b][2]-p[a][2]);
-  const rest=triangles.map(t=>area(t,points));
-  for(const {key,positions} of frames) {
-    const posed=points.map(([i,x,y])=>[i,x+positions[i][1],y+positions[i][2]]);
-    for(const [index,t] of triangles.entries()) {
-      if(!(area(t,posed)*rest[index]>0)) {
-        throw new Error(`Fold in ${id} triangle ${index} at ${JSON.stringify(key)}`);
-      }
-    }
-  }
+  const head=Object.keys(meshes).filter(id=>!id.startsWith('Torso')&&!id.startsWith('Rear'));
+  return {axes,rotationOrigin,poses,head};
 }
