@@ -1,19 +1,26 @@
 //! Keep a native restore and quit path even if the WebView fails to load.
 use super::{follow, Host};
-use std::{mem::size_of, ptr};
+use std::{
+    mem::size_of,
+    ptr,
+    sync::atomic::Ordering::Relaxed,
+};
 use tauri::{AppHandle, Manager, WebviewWindow};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
     System::RemoteDesktop::{
         WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
     },
-    UI::{Shell::*, WindowsAndMessaging::*},
+    UI::{
+        Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_WIN},
+        Shell::*,
+        WindowsAndMessaging::*,
+    },
 };
 
 pub(super) const CALLBACK: u32 = WM_APP + 81;
+const HOTKEY_ID: i32 = 0x4151;
 
-// start_dragging can return before the native move loop ends. A WebView
-// pointerup is not guaranteed once Windows takes the pointer capture.
 pub fn watch_move(window: &WebviewWindow) -> Result<(), String> {
     let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as HWND;
     let state = Box::into_raw(Box::new(window.clone()));
@@ -41,9 +48,7 @@ unsafe extern "system" fn moved(
         drop(Box::from_raw(ptr));
     } else if msg == WM_EXITSIZEMOVE {
         let pet = &*ptr;
-        if super::id_of(pet.label(), "pet")
-            .is_ok_and(|i| pet.state::<Host>().interaction.editing(i))
-        {
+        if super::id_of(pet.label(), "pet").is_ok() {
             let _ = pet.eval("window.dispatchEvent(new CustomEvent('aqua:drop'))");
         }
     }
@@ -59,7 +64,6 @@ fn icon(hwnd: HWND) -> NOTIFYICONDATAW {
         uCallbackMessage: CALLBACK,
         ..Default::default()
     };
-    // SAFETY: the owner provides a live HWND. These shared icons are borrowed.
     unsafe {
         data.hIcon = SendMessageW(hwnd, WM_GETICON, ICON_SMALL as usize, 0) as HICON;
         if data.hIcon.is_null() {
@@ -79,8 +83,6 @@ fn icon(hwnd: HWND) -> NOTIFYICONDATAW {
 pub fn install(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
     let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as HWND;
     let state = Box::into_raw(Box::new(app.clone()));
-    // SAFETY: installed on the window's UI thread. The callback takes ownership
-    // until WM_NCDESTROY. Failed registration unwinds both handles here.
     unsafe {
         if SetWindowSubclass(hwnd, Some(callback), 1, state as usize) == 0 {
             drop(Box::from_raw(state));
@@ -91,10 +93,11 @@ pub fn install(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
             drop(Box::from_raw(state));
             return Err("tray icon unavailable".into());
         }
-        if !app.state::<Host>().verify
-            && WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) == 0
-        {
-            follow::set_pause(app, follow::UNAVAILABLE, true);
+        if !app.state::<Host>().verify {
+            if WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) == 0 {
+                follow::set_pause(app, follow::UNAVAILABLE, true);
+            }
+            let _ = RegisterHotKey(hwnd, HOTKEY_ID, MOD_WIN | MOD_ALT, 0x41);
         }
     }
     Ok(())
@@ -112,6 +115,7 @@ unsafe extern "system" fn callback(
     if msg == WM_NCDESTROY {
         KillTimer(hwnd, follow::TIMER);
         if !app.state::<Host>().verify {
+            UnregisterHotKey(hwnd, HOTKEY_ID);
             WTSUnRegisterSessionNotification(hwnd);
         }
         RemoveWindowSubclass(hwnd, Some(callback), id);
@@ -127,6 +131,9 @@ unsafe extern "system" fn callback(
         drop(Box::from_raw(state as *mut AppHandle));
     } else if msg == WM_TIMER && w == follow::TIMER {
         follow::tick(app);
+        return 0;
+    } else if msg == WM_HOTKEY && w as i32 == HOTKEY_ID {
+        super::toggle_hotkey_bubble(app);
         return 0;
     } else if msg == WM_WTSSESSION_CHANGE {
         match w as u32 {
@@ -161,6 +168,7 @@ unsafe extern "system" fn callback(
                     return 0;
                 }
                 let host = app.state::<Host>();
+                let active_id = (host.last_active_pet.load(Relaxed) as usize).clamp(1, host.count);
                 let edit = if host.interaction.any_editor() {
                     "结束编辑"
                 } else {
@@ -171,9 +179,21 @@ unsafe extern "system" fn callback(
                 } else {
                     "开启鼠标跟随"
                 };
+                let lock_label = if host.is_locked(active_id) {
+                    "解锁位置"
+                } else {
+                    "锁定位置"
+                };
+                let auto_label = if host.is_lively(active_id) {
+                    "切换安静模式"
+                } else {
+                    "切换活泼模式"
+                };
                 for (n, label) in [
                     (1, "恢复全部"),
                     (3, edit),
+                    (5, lock_label),
+                    (6, auto_label),
                     (4, gaze),
                     (2, "退出 AquaAvatar"),
                 ] {
@@ -202,7 +222,12 @@ unsafe extern "system" fn callback(
             1 => super::restore(&app),
             2 => app.exit(0),
             3 => super::edit_all(&app),
-            4 => follow::toggle(&app),
+            4 => {
+                follow::toggle(&app);
+                super::sync_all_pet_ui(&app);
+            }
+            5 => super::toggle_lock_active(&app),
+            6 => super::toggle_autonomy_active(&app),
             _ => {}
         }
         return 0;

@@ -2,9 +2,12 @@
 //! window titles or pointer history. Only the latest relative position is kept
 //! for deduplication and is discarded as soon as a target becomes inactive.
 use super::{id_of, AppHandle, Host, Manager, Result, WebviewWindow, LIMIT};
-use std::sync::{
-    atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed},
-    Mutex,
+use std::{
+    sync::{
+        atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed},
+        Mutex,
+    },
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT},
@@ -18,6 +21,8 @@ pub const LOCKED: u8 = 1;
 pub const DISCONNECTED: u8 = 2;
 pub const SLEEP: u8 = 4;
 pub const UNAVAILABLE: u8 = 8;
+const MAX_PROXIMITY_DIP: f64 = 500.0;
+const IDLE_RECENTER: Duration = Duration::from_secs(2);
 
 pub struct Interaction {
     enabled: AtomicBool,
@@ -27,6 +32,7 @@ pub struct Interaction {
     probe_ticks: AtomicU32,
     timer: AtomicBool,
     last: Mutex<[Option<(f64, f64)>; LIMIT]>,
+    cursor: Mutex<Option<(i32, i32, Instant)>>,
 }
 
 impl Default for Interaction {
@@ -39,6 +45,7 @@ impl Default for Interaction {
             probe_ticks: AtomicU32::new(0),
             timer: AtomicBool::new(false),
             last: Mutex::default(),
+            cursor: Mutex::default(),
         }
     }
 }
@@ -59,6 +66,9 @@ impl Interaction {
     }
     pub fn enabled(&self) -> bool {
         self.enabled.load(Relaxed)
+    }
+    pub fn set_enabled(&self, on: bool) {
+        self.enabled.store(on, Relaxed);
     }
     pub fn set_hidden(&self, id: usize, hidden: bool) {
         if hidden {
@@ -89,16 +99,33 @@ impl Interaction {
         last[id - 1] = point;
         true
     }
+    fn cursor_active(&self, point: POINT, now: Instant) -> bool {
+        let Ok(mut guard) = self.cursor.lock() else {
+            return true;
+        };
+        match *guard {
+            Some((x, y, since)) if x == point.x && y == point.y => now.duration_since(since) < IDLE_RECENTER,
+            _ => {
+                *guard = Some((point.x, point.y, now));
+                true
+            }
+        }
+    }
 }
 
-fn relative(p: POINT, r: RECT) -> Option<(f64, f64)> {
+fn dip_distance(p: POINT, r: RECT, scale_factor: f64) -> f64 {
+    let dx = (r.left - p.x).max(0).max(p.x - r.right) as f64;
+    let dy = (r.top - p.y).max(0).max(p.y - r.bottom) as f64;
+    let unit = if scale_factor > 0. { scale_factor } else { 1. };
+    (dx * dx + dy * dy).sqrt() / unit
+}
+
+fn relative(p: POINT, r: RECT, scale_factor: f64) -> Option<(f64, f64)> {
     let (w, h) = ((r.right - r.left) as f64, (r.bottom - r.top) as f64);
-    (w > 0. && h > 0.).then(|| {
-        (
-            (p.x as f64 - r.left as f64) / w,
-            (p.y as f64 - r.top as f64) / h,
-        )
-    })
+    if w <= 0. || h <= 0. || dip_distance(p, r, scale_factor) > MAX_PROXIMITY_DIP {
+        return None;
+    }
+    Some(((p.x as f64 - r.left as f64) / w, (p.y as f64 - r.top as f64) / h))
 }
 
 fn send(win: &WebviewWindow, id: usize, point: Option<(f64, f64)>) {
@@ -134,8 +161,6 @@ fn targets(app: &AppHandle) -> Vec<(usize, WebviewWindow, HWND)> {
 }
 
 pub fn reconcile(app: &AppHandle) {
-    // SetTimer must run on the HWND owner thread. The async ready handler
-    // may be running on a worker when the first pet becomes visible.
     if app.state::<Host>().verify {
         let _ = targets(app);
     }
@@ -158,8 +183,6 @@ fn update_timer(app: &AppHandle) {
     else {
         return;
     };
-    // SAFETY: the first pet owns this timer, including when it is hidden but
-    // another pet is visible. Its subclass removes the timer on destruction.
     let running = unsafe {
         if active {
             SetTimer(hwnd.0 as HWND, TIMER, 34, None) != 0
@@ -199,29 +222,35 @@ pub fn toggle(app: &AppHandle) {
     reconcile(app);
 }
 
-// A verification host accepts only synthetic samples from its own Rust probe.
-// No command exposes this argument to a WebView.
 pub fn sample(app: &AppHandle, synthetic: Option<POINT>) -> Result {
-    if app.state::<Host>().verify != synthetic.is_some() {
+    let host = app.state::<Host>();
+    if host.verify != synthetic.is_some() {
         return Err("unexpected input source".into());
     }
     let active = targets(app);
     if active.is_empty() {
         return Ok(());
     }
-    // SAFETY: GetCursorPos writes one POINT, GetWindowRect writes one RECT.
-    // Neither call injects input or needs foreground activation.
-    let point = synthetic.or_else(|| {
-        let mut point = POINT::default();
-        (unsafe { GetCursorPos(&mut point) } != 0).then_some(point)
-    });
+    let now = Instant::now();
+    let point = match synthetic {
+        Some(p) => Some(p),
+        None => {
+            let mut p = POINT::default();
+            if unsafe { GetCursorPos(&mut p) } != 0 && host.interaction.cursor_active(p, now) {
+                Some(p)
+            } else {
+                None
+            }
+        }
+    };
     for (id, win, hwnd) in active {
         let mut rect = RECT::default();
+        let scale = win.scale_factor().unwrap_or(1.0);
         let relative_point = point.and_then(|p| {
             if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
                 return None;
             }
-            relative(p, rect)
+            relative(p, rect, scale)
         });
         send(&win, id, relative_point);
     }
@@ -231,17 +260,29 @@ pub fn sample(app: &AppHandle, synthetic: Option<POINT>) -> Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn outside_windows_and_negative_origins_are_preserved() {
-        let r = RECT {
-            left: -800,
-            top: -100,
-            right: -400,
-            bottom: 100,
-        };
-        assert_eq!(relative(POINT { x: -900, y: 150 }, r), Some((-0.25, 1.25)));
-        assert_eq!(relative(POINT { x: -600, y: 0 }, r), Some((0.5, 0.5)));
+    fn proximity_gate_drops_far_outside_and_preserves_near_outside() {
+        let r = RECT { left: -800, top: -100, right: -400, bottom: 100 };
+        assert_eq!(relative(POINT { x: -900, y: 150 }, r, 1.0), Some((-0.25, 1.25)));
+        assert_eq!(relative(POINT { x: -600, y: 0 }, r, 1.0), Some((0.5, 0.5)));
+        // 501 DIP away from right edge (-400 + 501 = 101)
+        assert_eq!(relative(POINT { x: 101, y: 0 }, r, 1.0), None);
+        // On 2x HiDPI, 600 physical px = 300 DIP <= 500 -> accepted
+        assert!(relative(POINT { x: 200, y: 0 }, r, 2.0).is_some());
     }
+
+    #[test]
+    fn idle_cursor_recenters_after_two_seconds() {
+        let s = Interaction::default();
+        let t0 = Instant::now();
+        let p = POINT { x: 100, y: 200 };
+        assert!(s.cursor_active(p, t0));
+        assert!(s.cursor_active(p, t0 + Duration::from_millis(1900)));
+        assert!(!s.cursor_active(p, t0 + Duration::from_secs(2)));
+        assert!(s.cursor_active(POINT { x: 101, y: 200 }, t0 + Duration::from_secs(3)));
+    }
+
     #[test]
     fn blocked_sources_and_independent_editors() {
         let s = Interaction::default();
@@ -260,6 +301,7 @@ mod tests {
         s.enabled.store(false, Relaxed);
         assert!(!s.accepts(1));
     }
+
     #[test]
     fn only_changed_positions_are_delivered() {
         let s = Interaction::default();

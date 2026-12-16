@@ -1,16 +1,24 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod chat;
+mod chat_store;
 mod follow;
 mod jetson;
 mod region;
 mod tray;
 mod verify;
+mod world_state;
 
+use chat::ActivityPhase;
+use chat_store::ChatStore;
 use region::Mask;
+use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicU8, Ordering::Relaxed},
+        Mutex,
+    },
 };
 use tauri::{
     webview::{NewWindowResponse, PermissionResponse},
@@ -19,7 +27,8 @@ use tauri::{
 };
 
 const BASE: (f64, f64) = (320., 420.);
-const BUBBLE: (f64, f64) = (360., 420.);
+const COMPACT: (f64, f64) = (340., 176.);
+const BUBBLE: (f64, f64) = (380., 480.);
 const LIMIT: usize = 4;
 type Result<T = ()> = std::result::Result<T, String>;
 fn message(e: impl std::fmt::Display) -> String {
@@ -33,6 +42,10 @@ struct Host {
     verify_jetson: bool,
     masks: Mutex<HashMap<String, Mask>>,
     ready: Mutex<HashSet<String>>,
+    locked: AtomicU8,
+    autonomy_mode: AtomicU8,
+    last_active_pet: AtomicU8,
+    bubble_mode: Mutex<[(bool, String); LIMIT]>,
 }
 
 impl Host {
@@ -66,6 +79,10 @@ impl Host {
             verify_jetson,
             masks: Default::default(),
             ready: Default::default(),
+            locked: AtomicU8::new(0),
+            autonomy_mode: AtomicU8::new(0),
+            last_active_pet: AtomicU8::new(1),
+            bubble_mode: Mutex::new(std::array::from_fn(|_| (false, "chat".to_owned()))),
         })
     }
     fn is_ready(&self, label: &str) -> bool {
@@ -74,12 +91,73 @@ impl Host {
     fn mask(&self, label: &str) -> Option<Mask> {
         self.masks.lock().ok()?.get(label).cloned()
     }
+    pub fn is_locked(&self, id: usize) -> bool {
+        self.locked.load(Relaxed) & (1 << id) != 0
+    }
+    pub fn set_locked(&self, id: usize, on: bool) {
+        if on {
+            self.locked.fetch_or(1 << id, Relaxed);
+        } else {
+            self.locked.fetch_and(!(1 << id), Relaxed);
+        }
+    }
+    pub fn is_lively(&self, id: usize) -> bool {
+        self.autonomy_mode.load(Relaxed) & (1 << id) != 0
+    }
+    pub fn set_lively(&self, id: usize, on: bool) {
+        if on {
+            self.autonomy_mode.fetch_or(1 << id, Relaxed);
+        } else {
+            self.autonomy_mode.fetch_and(!(1 << id), Relaxed);
+        }
+    }
+    fn bubble_pref(&self, id: usize) -> (bool, String) {
+        self.bubble_mode
+            .lock()
+            .ok()
+            .and_then(|g| g.get(id - 1).cloned())
+            .unwrap_or_else(|| (false, "chat".into()))
+    }
+    fn set_bubble_pref(&self, id: usize, expanded: bool, tab: &str) {
+        if let Ok(mut g) = self.bubble_mode.lock() {
+            if let Some(slot) = g.get_mut(id - 1) {
+                *slot = (expanded, tab.to_owned());
+            }
+        }
+    }
 }
 
 fn id_of(label: &str, prefix: &str) -> Result<usize> {
     (1..=LIMIT)
         .find(|id| label == format!("{prefix}-{id}"))
         .ok_or("unknown window".into())
+}
+
+fn valid_tab(tab: &str) -> bool {
+    matches!(tab, "chat" | "memory" | "settings")
+}
+
+fn sync_pet_ui(app: &AppHandle, id: usize) {
+    let host = app.state::<Host>();
+    let payload = json!({
+        "locked": host.is_locked(id),
+        "autonomyMode": if host.is_lively(id) { "lively" } else { "quiet" },
+        "editing": host.interaction.editing(id),
+        "gaze": host.interaction.enabled(),
+    });
+    let script = format!("window.dispatchEvent(new CustomEvent('aqua:host-state',{{detail:{payload}}}))");
+    for label in [format!("pet-{id}"), format!("bubble-{id}")] {
+        if let Some(win) = app.get_webview_window(&label) {
+            let _ = win.eval(script.clone());
+        }
+    }
+}
+
+fn sync_all_pet_ui(app: &AppHandle) {
+    let count = app.state::<Host>().count;
+    for id in 1..=count {
+        sync_pet_ui(app, id);
+    }
 }
 
 fn layout(
@@ -104,7 +182,6 @@ fn layout(
     );
     let gap = (14. * unit).round() as i32;
     let (x, y) = if let Some(id) = pet {
-        // Spread instances across the work area without exceeding the right edge.
         let count = window.state::<Host>().count;
         let dx = (w + gap).min((aw - w - gap * 2).max(0) / (count as i32 - 1).max(1));
         (x0 + aw - w - gap - (id as i32 - 1) * dx, y0 + ah - h - gap)
@@ -112,7 +189,6 @@ fn layout(
         let pos = owner.outer_position().map_err(message)?;
         let old = owner.outer_size().map_err(message)?;
         if owner.label() == window.label() {
-            // Keep the feet planted while an edit handle changes the size.
             (
                 pos.x + (old.width as i32 - w) / 2,
                 pos.y + old.height as i32 - h,
@@ -142,13 +218,20 @@ fn layout(
 
 fn anchor(owner: &WebviewWindow, id: usize) {
     if let Some(bubble) = owner.get_webview_window(&format!("bubble-{id}")) {
-        let _ = layout(&bubble, owner, BUBBLE, None);
+        let (expanded, _) = owner.state::<Host>().bubble_pref(id);
+        let size = if expanded { BUBBLE } else { COMPACT };
+        let _ = layout(&bubble, owner, size, None);
     }
 }
 
-fn create(app: &AppHandle, id: usize, bubble: bool) -> Result<WebviewWindow> {
-    let (label, query, (w, h)) = if bubble {
-        (format!("bubble-{id}"), format!("bubble={id}"), BUBBLE)
+fn create(app: &AppHandle, id: usize, bubble: Option<(bool, &str)>) -> Result<WebviewWindow> {
+    let (label, query, (w, h)) = if let Some((expanded, tab)) = bubble {
+        let mode = if expanded { "expanded" } else { "compact" };
+        (
+            format!("bubble-{id}"),
+            format!("bubble={id}&mode={mode}&tab={tab}"),
+            if expanded { BUBBLE } else { COMPACT },
+        )
     } else {
         let form = if id == 1 { "q" } else { "mature" };
         (format!("pet-{id}"), format!("pet={id}&form={form}"), BASE)
@@ -179,18 +262,16 @@ fn create(app: &AppHandle, id: usize, bubble: bool) -> Result<WebviewWindow> {
         });
     if verification {
         let dir = verify::folder()?.join(format!("webview-{}", std::process::id()));
-        // Physical wheel input during the automated test would alter its
-        // expected initial size. Synthetic events still exercise the UI.
         builder = builder.data_directory(dir).initialization_script(
             "for (const type of ['pointerdown','wheel','contextmenu','keydown']) window.addEventListener(type,e=>{if(e.isTrusted){e.preventDefault();e.stopImmediatePropagation()}},{capture:true,passive:false})"
         );
     }
     let window = builder.build().map_err(message)?;
-    if bubble {
+    if let Some((expanded, _)) = bubble {
         let owner = app
             .get_webview_window(&format!("pet-{id}"))
             .ok_or("owner unavailable")?;
-        layout(&window, &owner, BUBBLE, None)?;
+        layout(&window, &owner, if expanded { BUBBLE } else { COMPACT }, None)?;
     } else {
         layout(&window, &window, BASE, Some(id))?;
         tray::watch_move(&window)?;
@@ -198,18 +279,69 @@ fn create(app: &AppHandle, id: usize, bubble: bool) -> Result<WebviewWindow> {
     Ok(window)
 }
 
-fn open_bubble(pet: &WebviewWindow, id: usize) -> Result {
+fn open_bubble_mode(pet: &WebviewWindow, id: usize, expanded: bool, tab: &str) -> Result {
+    if !valid_tab(tab) {
+        return Err("invalid panel tab".into());
+    }
     if !pet.is_visible().map_err(message)? {
         return Err("pet is hidden".into());
     }
+    let app = pet.app_handle();
+    let host = app.state::<Host>();
+    host.last_active_pet.store(id as u8, Relaxed);
+    host.set_bubble_pref(id, expanded, tab);
     if let Some(bubble) = pet.get_webview_window(&format!("bubble-{id}")) {
-        if bubble.is_visible().map_err(message)? {
+        let size = if expanded { BUBBLE } else { COMPACT };
+        layout(&bubble, pet, size, None)?;
+        let detail = json!({ "expanded": expanded, "tab": tab });
+        let _ = bubble.eval(format!(
+            "window.dispatchEvent(new CustomEvent('aqua:bubble-view',{{detail:{detail}}}))"
+        ));
+        if bubble.is_visible().map_err(message)? && !host.verify {
             bubble.set_focus().map_err(message)?;
         }
+        sync_pet_ui(app, id);
     } else {
-        create(pet.app_handle(), id, true)?;
+        create(app, id, Some((expanded, tab)))?;
     }
     Ok(())
+}
+
+fn toggle_hotkey_bubble(app: &AppHandle) {
+    let host = app.state::<Host>();
+    let id = (host.last_active_pet.load(Relaxed) as usize).clamp(1, host.count);
+    if let Some(bubble) = app.get_webview_window(&format!("bubble-{id}")) {
+        if bubble.is_visible().unwrap_or(false) {
+            let _ = bubble.destroy();
+            return;
+        }
+    }
+    if let Some(pet) = app.get_webview_window(&format!("pet-{id}")) {
+        let _ = open_bubble_mode(&pet, id, false, "chat");
+    }
+}
+
+fn toggle_lock_active(app: &AppHandle) {
+    let host = app.state::<Host>();
+    let id = (host.last_active_pet.load(Relaxed) as usize).clamp(1, host.count);
+    let next = !host.is_locked(id);
+    host.set_locked(id, next);
+    sync_pet_ui(app, id);
+}
+
+fn toggle_autonomy_active(app: &AppHandle) {
+    let host = app.state::<Host>();
+    let id = (host.last_active_pet.load(Relaxed) as usize).clamp(1, host.count);
+    let lively = !host.is_lively(id);
+    host.set_lively(id, lively);
+    let mode = if lively { "lively" } else { "quiet" };
+    app.state::<chat::Chat>().set_autonomy(id, mode);
+    if let Some(pet) = app.get_webview_window(&format!("pet-{id}")) {
+        let _ = pet.eval(format!(
+            "window.dispatchEvent(new CustomEvent('aqua:autonomy',{{detail:'{mode}'}}))"
+        ));
+    }
+    sync_pet_ui(app, id);
 }
 
 fn visibility(window: &WebviewWindow, visible: bool) -> Result {
@@ -299,7 +431,9 @@ fn edit(pet: &WebviewWindow, id: usize, enter: bool) -> Result {
     pet.eval(format!(
         "window.dispatchEvent(new CustomEvent('aqua:edit',{{detail:{enter}}}))"
     ))
-    .map_err(message)
+    .map_err(message)?;
+    sync_pet_ui(pet.app_handle(), id);
+    Ok(())
 }
 
 fn edit_all(app: &AppHandle) {
@@ -314,8 +448,6 @@ fn edit_all(app: &AppHandle) {
     }
 }
 
-// Keep edit checks together with window mutations on the UI thread. Even if
-// IPC and a tray action race, stale scale/drag messages cannot escape edit mode.
 fn editor_action(window: WebviewWindow, action: String, value: f64) -> Result {
     let app = window.app_handle().clone();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -339,15 +471,23 @@ fn editor_action(window: WebviewWindow, action: String, value: f64) -> Result {
             if action == "edit" && (value == 1. || value == 0.) {
                 return edit(&window, id, value == 1.);
             }
-            if !host.interaction.editing(id)
-                || host.interaction.blocked()
-                || !window.is_visible().map_err(message)?
-            {
-                return Err("edit mode required".into());
+            let visible = window.is_visible().map_err(message)?;
+            if host.interaction.blocked() || !visible {
+                return Err("pet unavailable".into());
             }
             match action.as_str() {
-                "drag" => window.start_dragging().map_err(message),
-                "scale" => resize(&window, value),
+                "drag" => {
+                    if !host.interaction.editing(id) && host.is_locked(id) {
+                        return Err("pet position locked".into());
+                    }
+                    window.start_dragging().map_err(message)
+                }
+                "scale" => {
+                    if !host.interaction.editing(id) {
+                        return Err("edit mode required".into());
+                    }
+                    resize(&window, value)
+                }
                 _ => Err("invalid edit action".into()),
             }
         })();
@@ -385,7 +525,130 @@ fn chat_action(window: WebviewWindow, action: String, text: String) -> Result<ch
     window.state::<chat::Chat>().action(id, &action, &text)
 }
 
-// Creation of a new WebView2 window must not run from a synchronous IPC handler.
+#[tauri::command]
+fn memory_action(
+    window: WebviewWindow,
+    action: String,
+    text: String,
+    id: Option<u64>,
+) -> Result<chat::Snapshot> {
+    let pet_id = id_of(window.label(), "bubble")?;
+    window
+        .state::<chat::Chat>()
+        .memory_action(pet_id, &action, &text, id)
+}
+
+#[tauri::command]
+async fn pet_open_panel(window: WebviewWindow, expanded: bool, tab: String) -> Result {
+    let label = window.label();
+    if let Ok(id) = id_of(label, "pet") {
+        return open_bubble_mode(&window, id, expanded, &tab);
+    }
+    if let Ok(id) = id_of(label, "bubble") {
+        let owner = window
+            .get_webview_window(&format!("pet-{id}"))
+            .ok_or("owner unavailable")?;
+        return open_bubble_mode(&owner, id, expanded, &tab);
+    }
+    Err("window unavailable".into())
+}
+
+#[tauri::command]
+async fn pet_set_pref(window: WebviewWindow, key: String, value: String) -> Result {
+    let app = window.app_handle().clone();
+    let label = window.label();
+    let id = id_of(label, "pet").or_else(|_| id_of(label, "bubble"))?;
+    let host = app.state::<Host>();
+    let pet = app
+        .get_webview_window(&format!("pet-{id}"))
+        .ok_or("pet unavailable")?;
+    host.last_active_pet.store(id as u8, Relaxed);
+    match key.as_str() {
+        "locked" => {
+            let on = match value.as_str() {
+                "true" | "1" => true,
+                "false" | "0" => false,
+                _ => return Err("invalid locked value".into()),
+            };
+            host.set_locked(id, on);
+            sync_pet_ui(&app, id);
+        }
+        "autonomy" => {
+            let lively = match value.as_str() {
+                "lively" => true,
+                "quiet" => false,
+                _ => return Err("invalid autonomy value".into()),
+            };
+            host.set_lively(id, lively);
+            app.state::<chat::Chat>().set_autonomy(id, &value);
+            pet.eval(format!(
+                "window.dispatchEvent(new CustomEvent('aqua:autonomy',{{detail:'{value}'}}))"
+            ))
+            .map_err(message)?;
+            sync_pet_ui(&app, id);
+        }
+        "gaze" => {
+            let on = match value.as_str() {
+                "true" | "1" => true,
+                "false" | "0" => false,
+                _ => return Err("invalid gaze value".into()),
+            };
+            host.interaction.set_enabled(on);
+            follow::reconcile(&app);
+            sync_all_pet_ui(&app);
+        }
+        "action" => {
+            if !matches!(value.as_str(), "idle" | "sit" | "nap" | "read" | "eat") {
+                return Err("invalid posture action".into());
+            }
+            app.state::<chat::Chat>().set_posture(id, &value);
+            pet.eval(format!(
+                "window.dispatchEvent(new CustomEvent('aqua:trigger-behavior',{{detail:{{name:'{value}'}}}}))"
+            ))
+            .map_err(message)?;
+        }
+        "visibility" => {
+            let on = match value.as_str() {
+                "true" | "1" => true,
+                "false" | "0" => false,
+                _ => return Err("invalid visibility value".into()),
+            };
+            if on {
+                visibility(&pet, true)?;
+            } else {
+                hide(&pet, id)?;
+            }
+        }
+        "form" => {
+            if !matches!(value.as_str(), "q" | "mature") {
+                return Err("invalid form value".into());
+            }
+            app.state::<chat::Chat>().set_form(id, &value);
+            pet.eval(format!(
+                "window.dispatchEvent(new CustomEvent('aqua:set-form',{{detail:'{value}'}}))"
+            ))
+            .map_err(message)?;
+        }
+        _ => return Err("unknown preference key".into()),
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn pet_interact(window: WebviewWindow, touch_type: String, posture: Option<String>) -> Result {
+    let id = id_of(window.label(), "pet")?;
+    let host = window.state::<Host>();
+    host.last_active_pet.store(id as u8, Relaxed);
+    let chat = window.state::<chat::Chat>();
+    if matches!(touch_type.as_str(), "pet" | "poke" | "tail") {
+        chat.record_touch(id, &touch_type);
+    }
+    if let Some(p) = posture {
+        chat.set_posture(id, &p);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn pet_action(window: WebviewWindow, action: String, value: f64) -> Result {
     if matches!(action.as_str(), "edit" | "scale" | "drag") {
@@ -396,17 +659,16 @@ async fn pet_action(window: WebviewWindow, action: String, value: f64) -> Result
     let pet = id_of(label, "pet").ok();
     let bubble = id_of(label, "bubble").ok();
     match (pet, bubble, action.as_str()) {
-        (Some(_), _, "ready") | (_, Some(_), "ready") => {
+        (Some(id), _, "ready") | (_, Some(id), "ready") => {
             if pet.is_some() && host.mask(label).is_none() {
                 return Err("missing silhouette".into());
             }
-            if let Some(id) = bubble {
-                if !window
+            if bubble.is_some()
+                && !window
                     .get_webview_window(&format!("pet-{id}"))
                     .is_some_and(|p| p.is_visible().unwrap_or(false))
-                {
-                    return window.destroy().map_err(message);
-                }
+            {
+                return window.destroy().map_err(message);
             }
             window.show().map_err(message)?;
             if bubble.is_some() && !host.verify {
@@ -416,9 +678,10 @@ async fn pet_action(window: WebviewWindow, action: String, value: f64) -> Result
             if pet.is_some() {
                 follow::reconcile(window.app_handle());
             }
+            sync_pet_ui(window.app_handle(), id);
             Ok(())
         }
-        (Some(id), _, "bubble") => open_bubble(&window, id),
+        (Some(id), _, "bubble") => open_bubble_mode(&window, id, false, "chat"),
         (Some(_), _, "quit") => {
             window.app_handle().exit(0);
             Ok(())
@@ -475,7 +738,16 @@ fn main() {
     };
     tauri::Builder::default()
         .manage(host)
-        .invoke_handler(tauri::generate_handler![pet_action, pet_region, chat_action, chat_draft])
+        .invoke_handler(tauri::generate_handler![
+            pet_action,
+            pet_region,
+            pet_open_panel,
+            pet_set_pref,
+            pet_interact,
+            chat_action,
+            chat_draft,
+            memory_action
+        ])
         .on_window_event(on_window)
         .setup(|app| {
             let host = app.state::<Host>();
@@ -484,20 +756,36 @@ fn main() {
             } else {
                 jetson::configured()
             };
+            let store = if host.verify {
+                ChatStore::in_memory()
+            } else {
+                app.path()
+                    .app_local_data_dir()
+                    .map(|p| ChatStore::at_root(p.join("desktop-v2")))
+                    .unwrap_or_else(|_| ChatStore::in_memory())
+            };
             let handle = app.handle().clone();
-            app.manage(chat::Chat::new(backend, std::sync::Arc::new(move |id, busy| {
-                if let Some(pet) = handle.get_webview_window(&format!("pet-{id}")) {
-                    let state = if busy { "thinking" } else { "idle" };
-                    let _ = pet.eval(format!(
-                        "window.dispatchEvent(new CustomEvent('aqua:activity',{{detail:'{state}'}}))"
-                    ));
-                }
-            })));
+            app.manage(chat::Chat::new(
+                backend,
+                store,
+                std::sync::Arc::new(move |id, phase| {
+                    if let Some(pet) = handle.get_webview_window(&format!("pet-{id}")) {
+                        let state = match phase {
+                            ActivityPhase::Thinking => "thinking",
+                            ActivityPhase::Speaking => "speaking",
+                            ActivityPhase::Idle => "idle",
+                        };
+                        let _ = pet.eval(format!(
+                            "window.dispatchEvent(new CustomEvent('aqua:activity',{{detail:'{state}'}}))"
+                        ));
+                    }
+                }),
+            ));
             if host.verify {
                 verify::start(app.handle().clone());
             }
             for id in 1..=host.count {
-                let pet = create(app.handle(), id, false)?;
+                let pet = create(app.handle(), id, None)?;
                 if id == 1 {
                     tray::install(app.handle(), &pet)?;
                 }

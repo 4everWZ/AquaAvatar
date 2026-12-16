@@ -35,8 +35,12 @@ fn main() {
     let manifest = tauri_build::AppManifest::new().commands(&[
         "pet_action",
         "pet_region",
+        "pet_open_panel",
+        "pet_set_pref",
+        "pet_interact",
         "chat_action",
         "chat_draft",
+        "memory_action",
     ]);
     let windows = tauri_build::WindowsAttributes::new().window_icon_path(icon());
     tauri_build::try_build(

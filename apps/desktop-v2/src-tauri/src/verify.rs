@@ -117,11 +117,16 @@ fn sample_set() -> Result<Vec<memory::Sample>> {
         .collect()
 }
 
-const OPEN: &str = r#"(()=>{
+const TAP: &str = r#"(()=>{
   const c=document.querySelector('canvas'), b=c.getBoundingClientRect()
   for (const type of ['pointerdown','pointerup'])
     c.dispatchEvent(new PointerEvent(type, {pointerType:'mouse', pointerId:1, isPrimary:true,
       button:0, bubbles:true, clientX:b.x+b.width/2, clientY:b.y+b.height/3}))
+})()"#;
+
+const OPEN: &str = r#"(()=>{
+  const c=document.querySelector('canvas'), b=c.getBoundingClientRect()
+  c.dispatchEvent(new MouseEvent('dblclick', {button:0, bubbles:true, clientX:b.x+b.width/2, clientY:b.y+b.height/3}))
 })()"#;
 
 fn editing(win: &WebviewWindow, on: bool) -> bool {
@@ -157,8 +162,9 @@ fn follow_check(pet: &WebviewWindow) -> Result {
         y: pos.y + size.height as i32 + 40,
     };
     pet.eval(
-        r#"window.aquaSamples=0; window.aquaOutside=false;
+        r#"window.aquaSamples=0; window.aquaOutside=false; window.aquaLookDetail=undefined;
       window.addEventListener('aqua:look',e=>{
+        window.aquaLookDetail=e.detail;
         if (e.detail) ++window.aquaSamples
         window.aquaOutside=!!e.detail && e.detail.x<0 && e.detail.y>1
       })"#,
@@ -169,21 +175,30 @@ fn follow_check(pet: &WebviewWindow) -> Result {
     wait("deduplicated outside gaze", 2, || {
         eval(pet, "window.aquaSamples===1 && window.aquaOutside").ok() == Some(json!(true))
     })?;
+    let far = POINT { x: pos.x + size.width as i32 + 1600, y: pos.y };
+    follow::sample(app, Some(far))?;
+    wait("far outside gaze emits null", 2, || {
+        eval(pet, "window.aquaLookDetail===null").ok() == Some(json!(true))
+    })?;
+    follow::sample(app, Some(point))?;
+    wait("near outside gaze restored", 2, || {
+        eval(pet, "window.aquaSamples===2 && window.aquaOutside").ok() == Some(json!(true))
+    })?;
     follow::set_pause(app, follow::LOCKED, true);
     follow::sample(app, Some(point))?;
     check(
         "session lock",
-        eval(pet, "window.aquaSamples===1 && !window.aquaOutside")? == true,
+        eval(pet, "window.aquaSamples===2 && !window.aquaOutside")? == true,
     )?;
     follow::set_pause(app, follow::LOCKED, false);
     follow::toggle(app);
     follow::sample(app, Some(point))?;
-    check("opt out", eval(pet, "window.aquaSamples===1")? == true)?;
+    check("opt out", eval(pet, "window.aquaSamples===2")? == true)?;
     follow::toggle(app);
     follow::sample(app, Some(point))?;
     check(
         "gaze resumed",
-        eval(pet, "window.aquaSamples===2 && window.aquaOutside")? == true,
+        eval(pet, "window.aquaSamples===3 && window.aquaOutside")? == true,
     )
 }
 
@@ -191,7 +206,12 @@ fn edit_check(pet: &WebviewWindow, report: &mut Value) -> Result {
     let initial = pet.outer_position().map_err(message)?;
     let old = pet.inner_size().map_err(message)?;
     report["initial_size"] = json!(old);
-    require_denied(pet, "'scale','drag'")?;
+    require_denied(pet, "'scale'")?;
+    pet.eval("window.__TAURI__.core.invoke('pet_set_pref',{key:'locked',value:'true'})").map_err(message)?;
+    wait("locked state synced", 2, || pet.app_handle().state::<Host>().is_locked(1))?;
+    require_denied(pet, "'drag'")?;
+    pet.eval("window.__TAURI__.core.invoke('pet_set_pref',{key:'locked',value:'false'})").map_err(message)?;
+    wait("unlocked state synced", 2, || !pet.app_handle().state::<Host>().is_locked(1))?;
     pet.eval("document.querySelector('canvas').dispatchEvent(new WheelEvent('wheel',{deltaY:168,bubbles:true,cancelable:true}))").map_err(message)?;
     pet.eval("document.querySelector('canvas').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))").map_err(message)?;
     wait("enter editing", 3, || editing(pet, true))?;
@@ -205,7 +225,7 @@ fn edit_check(pet: &WebviewWindow, report: &mut Value) -> Result {
     )?;
     check(
         "gaze paused in editor",
-        eval(pet, "window.aquaSamples===2 && !window.aquaOutside")? == true,
+        eval(pet, "window.aquaSamples===3 && !window.aquaOutside")? == true,
     )?;
     let hwnd = pet.hwnd().map_err(message)?.0 as HWND;
     // SAFETY: test our own window's corner without injecting OS input.
@@ -304,14 +324,31 @@ fn run(app: &AppHandle, count: usize, report: &mut Value) -> Result {
     report["outside_gaze"] = json!(true);
     edit_check(pet, report)?;
 
+    // Single click does NOT open bubble-1; hover toolbar [data-action=chat] opens compact bubble.
+    pet.eval(TAP).map_err(message)?;
+    thread::sleep(Duration::from_millis(300));
+    check(
+        "single click does not open bubble",
+        app.get_webview_window("bubble-1").is_none(),
+    )?;
+
     let start = Instant::now();
-    pet.eval(OPEN).map_err(message)?;
+    pet.eval("document.querySelector('canvas').dispatchEvent(new PointerEvent('pointermove',{bubbles:true}))").map_err(message)?;
+    wait("hover toolbar opens", 3, || {
+        eval(pet, "document.documentElement.dataset.toolbar==='open' && !!document.querySelector('[data-action=chat]')").ok() == Some(json!(true))
+    })?;
+    pet.eval("document.querySelector('[data-action=chat]').click()").map_err(message)?;
     wait("bubble ready", 8, || host.is_ready("bubble-1"))?;
     let bubble = app.get_webview_window("bubble-1").ok_or("missing bubble")?;
     report["bubble_ready_ms"] = json!(start.elapsed().as_millis());
+    check("compact bubble mode", eval(&bubble, "document.querySelector('[data-mode]')?.dataset.mode==='compact'")? == true)?;
     if host.verify_jetson {
         return verify_chat::run(&pets, &bubble, report);
     }
+    bubble.eval("document.querySelector('[data-action=expand]').click()").map_err(message)?;
+    wait("expanded panel mode", 3, || {
+        eval(&bubble, "document.querySelector('[data-mode]')?.dataset.mode==='expanded' && !!document.querySelector('[data-tab=memory]')").ok() == Some(json!(true))
+    })?;
     check("bubble controls",eval(&bubble,"Boolean(document.querySelector('form textarea') && document.querySelector('#messages'))")?==true)?;
     bubble.eval("(()=>{const t=document.querySelector('textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'测试消息'); t.dispatchEvent(new Event('input',{bubbles:true}));})()").map_err(message)?;
     wait("bubble draft", 2, || {
@@ -379,7 +416,7 @@ fn run(app: &AppHandle, count: usize, report: &mut Value) -> Result {
     follow::sample(app, Some(POINT { x: 1, y: 1 }))?;
     check(
         "hidden gaze paused",
-        eval(pet, "window.aquaSamples===2")? == true,
+        eval(pet, "window.aquaSamples===3")? == true,
     )?;
     use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_LBUTTONUP};
     let hwnd = pet.hwnd().map_err(message)?.0 as HWND;

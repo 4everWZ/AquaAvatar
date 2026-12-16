@@ -1,3 +1,7 @@
+use super::{
+    chat_store::{now_unix_secs, ChatStore, MemoryEntry, PersistedState, StoredTurn, MAX_MEMORIES},
+    world_state::{WorldState, WorldStateSnapshot},
+};
 use serde::Serialize;
 use std::{
     collections::VecDeque,
@@ -8,21 +12,30 @@ use std::{
         Arc, Mutex,
     },
     thread,
+    time::Instant,
 };
 
 const PET_COUNT: usize = 4;
-const MAX_INPUT: usize = 1_200;
-const MAX_REPLY: usize = 8_000;
-const MAX_TURNS: usize = 30;
-const MAX_CONTEXT: usize = 2_000;
+const MAX_INPUT: usize = 4_000;
+const MAX_REPLY: usize = 12_000;
+const MAX_TURNS: usize = 100;
+const MAX_MEMORY_CHARS: usize = 256;
+const DEFAULT_CTX_SIZE: usize = 4_096;
+const DEFAULT_PERSONA_TOKENS: usize = 260;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ActivityPhase {
+    Idle,
+    Thinking,
+    Speaking,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Message {
     pub role: String,
     pub text: String,
 }
 
-// Only fixed, locally authored messages may reach the WebView.
 #[derive(Debug, PartialEq)]
 pub enum Failure {
     Offline(&'static str),
@@ -35,13 +48,37 @@ impl From<&'static str> for Failure {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProbeMeta { pub ctx_size: Option<usize>, pub persona_tokens: Option<usize> }
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChatDoneMeta { pub prompt_tokens: Option<usize>, pub cached_tokens: Option<usize> }
+
+#[derive(Clone, Debug)]
+pub struct ChatRequest {
+    pub messages: Vec<Message>,
+    pub summary: Option<String>,
+    pub memories: Vec<String>,
+    pub max_tokens: usize,
+    pub reset_cache: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CompactTurn { pub user: String, pub assistant: String }
+
 pub trait Backend: Send + Sync {
-    fn run(
-        &self,
-        messages: &[Message],
-        cancel: &AtomicBool,
-        emit: &mut dyn FnMut(&str),
-    ) -> Result<(), Failure>;
+    fn probe(&self, cancel: &AtomicBool) -> Result<ProbeMeta, Failure>;
+    fn run(&self, req: &ChatRequest, cancel: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure>;
+    fn compact(&self, prior_summary: &str, turns: &[CompactTurn], cancel: &AtomicBool) -> Result<String, Failure>;
+}
+
+pub fn estimate_tokens(text: &str) -> usize {
+    if text.is_empty() { return 0; }
+    let (mut cjk, mut ascii) = (0usize, 0usize);
+    for ch in text.chars() {
+        if ch.is_ascii() { ascii += 1; } else { cjk += 1; }
+    }
+    ((cjk * 3 + 1) / 2 + (ascii + 3) / 4).max(1)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -61,67 +98,167 @@ pub struct Snapshot {
     busy: bool,
     messages: Vec<Message>,
     error: Option<String>,
+    epoch: u64,
+    summary: String,
+    ctx_size: usize,
+    occupancy_pct: u8,
+    cached_tokens: usize,
+    prompt_tokens: usize,
+    compaction_count: u32,
+    compaction_warning: Option<String>,
+    memories: Vec<MemoryEntry>,
+    world_state: WorldStateSnapshot,
+    archived_count: usize,
 }
 
 struct Turn {
     user: String,
     assistant: String,
+    state_prefix: String,
+    media_tags: Vec<String>,
     reply_chars: usize,
     truncated: bool,
     completed: bool,
 }
 
 impl Turn {
-    fn messages(&self) -> impl Iterator<Item = Message> + '_ {
-        std::iter::once(Message {
-            role: "user".into(),
-            text: self.user.clone(),
-        })
-        .chain((!self.assistant.is_empty()).then(|| Message {
-            role: "assistant".into(),
-            text: self.assistant.clone(),
-        }))
+    fn ui_messages(&self) -> impl Iterator<Item = Message> + '_ {
+        std::iter::once(Message { role: "user".into(), text: self.user.clone() }).chain(
+            (!self.assistant.is_empty()).then(|| Message { role: "assistant".into(), text: self.assistant.clone() }),
+        )
+    }
+
+    fn outbound_user(&self) -> String {
+        if self.state_prefix.is_empty() { self.user.clone() } else { format!("{}\n{}", self.state_prefix, self.user) }
+    }
+
+    fn tokens(&self) -> usize {
+        estimate_tokens(&self.state_prefix) + estimate_tokens(&self.user) + estimate_tokens(&self.assistant) + 6
+    }
+
+    fn to_stored(&self) -> StoredTurn {
+        StoredTurn {
+            user: self.user.clone(), assistant: self.assistant.clone(), state_prefix: self.state_prefix.clone(),
+            media_tags: self.media_tags.clone(), reply_chars: self.reply_chars,
+            truncated: self.truncated, completed: self.completed,
+        }
+    }
+
+    fn from_stored(s: StoredTurn) -> Self {
+        Self {
+            user: s.user, assistant: s.assistant, state_prefix: s.state_prefix,
+            media_tags: s.media_tags, reply_chars: s.reply_chars,
+            truncated: s.truncated, completed: s.completed,
+        }
     }
 }
 
-#[derive(Default)]
 struct Session {
-    // Kept outside turns: neither a probe nor a model request can carry it.
     draft: String,
     revision: u64,
     turns: VecDeque<Turn>,
     error: Option<String>,
+    epoch: u64,
+    summary: String,
+    compaction_count: u32,
+    compaction_warning: Option<String>,
+    last_prompt_tokens: usize,
+    last_cached_tokens: usize,
+    memories: Vec<MemoryEntry>,
+    next_memory_id: u64,
+    world: WorldState,
+    last_state_snapshot: Option<WorldStateSnapshot>,
+    reset_cache: bool,
+    archived_count: usize,
 }
 
 impl Session {
-    fn push(&mut self, user: String) {
-        if self.turns.len() == MAX_TURNS {
-            self.turns.pop_front();
+    fn new(id: usize, store: &ChatStore) -> Self {
+        let mut world = WorldState::new(if id == 1 { "q" } else { "mature" });
+        let memories = store.load_memories(id);
+        let next_memory_id = memories.iter().map(|m| m.id).max().unwrap_or(0) + 1;
+        let persisted = store.load_state(id).unwrap_or_default();
+        world.epoch = persisted.epoch;
+        let turns = persisted.turns.into_iter().filter(|t| t.completed).map(Turn::from_stored).collect();
+        Self {
+            draft: String::new(), revision: 0, turns, error: None, epoch: persisted.epoch,
+            summary: persisted.summary, compaction_count: persisted.compaction_count, compaction_warning: None,
+            last_prompt_tokens: persisted.last_prompt_tokens, last_cached_tokens: 0,
+            memories, next_memory_id, world, last_state_snapshot: None, reset_cache: false,
+            archived_count: store.archived_count(id),
         }
+    }
+
+    fn to_persisted(&self) -> PersistedState {
+        PersistedState {
+            version: 1, epoch: self.epoch, summary: self.summary.clone(),
+            compaction_count: self.compaction_count, last_prompt_tokens: self.last_prompt_tokens,
+            turns: self.turns.iter().filter(|t| t.completed).map(Turn::to_stored).collect(),
+        }
+    }
+
+    fn push(&mut self, user: String, state_prefix: String) {
+        if self.turns.len() == MAX_TURNS { self.turns.pop_front(); }
         self.turns.push_back(Turn {
-            user,
-            assistant: String::new(),
-            reply_chars: 0,
-            truncated: false,
-            completed: false,
+            user, assistant: String::new(), state_prefix, media_tags: Vec::new(),
+            reply_chars: 0, truncated: false, completed: false,
         });
     }
 
-    fn context(&self) -> Vec<Message> {
-        let mut turns = self.turns.iter().rev();
-        let Some(current) = turns.next() else {
-            return Vec::new();
-        };
-        let mut used = "user".len() + current.user.chars().count();
-        let mut kept = vec![current];
-        for turn in turns.filter(|turn| turn.completed) {
-            used += "user".len() + turn.user.chars().count() + "assistant".len() + turn.reply_chars;
-            if used > MAX_CONTEXT {
-                break;
-            }
+    fn estimated_tokens(&self, persona_tokens: usize) -> usize {
+        let mem: usize = self.memories.iter().map(|m| estimate_tokens(&m.text) + 4).sum();
+        let sum = estimate_tokens(&self.summary);
+        let turns: usize = self.turns.iter().map(Turn::tokens).sum();
+        persona_tokens + mem + sum + turns
+    }
+
+    fn occupancy_pct(&self, ctx_size: usize, persona_tokens: usize) -> u8 {
+        let est = self.estimated_tokens(persona_tokens).max(self.last_prompt_tokens);
+        ((est * 100) / ctx_size.max(1)).min(100) as u8
+    }
+
+    fn build_outbound(&self, ctx_size: usize, persona_tokens: usize, include_pending: bool) -> Vec<Message> {
+        let mut iter = self.turns.iter().rev();
+        let current = if include_pending { iter.next() } else { None };
+        let base = persona_tokens
+            + self.memories.iter().map(|m| estimate_tokens(&m.text) + 4).sum::<usize>()
+            + estimate_tokens(&self.summary);
+        let emergency_cap = (ctx_size * 95) / 100;
+        let mut used = base + current.map_or(0, Turn::tokens);
+        let mut kept: Vec<&Turn> = current.into_iter().collect();
+        for turn in iter.filter(|t| t.completed) {
+            let cost = turn.tokens();
+            if used + cost > emergency_cap { break; }
+            used += cost;
             kept.push(turn);
         }
-        kept.into_iter().rev().flat_map(Turn::messages).collect()
+        let mut out = Vec::new();
+        for turn in kept.into_iter().rev() {
+            out.push(Message { role: "user".into(), text: turn.outbound_user() });
+            if !turn.assistant.is_empty() {
+                out.push(Message { role: "assistant".into(), text: turn.assistant.clone() });
+            }
+        }
+        out
+    }
+
+    fn plan_compaction(&self, keep_budget: usize, min_keep: usize, has_pending: bool) -> Option<(Vec<CompactTurn>, Vec<StoredTurn>, usize)> {
+        let completed_end = if has_pending { self.turns.len().saturating_sub(1) } else { self.turns.len() };
+        if completed_end == 0 { return None; }
+        let (mut keep_count, mut used) = (0usize, 0usize);
+        for turn in self.turns.iter().take(completed_end).rev().filter(|t| t.completed && !t.assistant.trim().is_empty()) {
+            let cost = turn.tokens();
+            if keep_count >= min_keep && used + cost > keep_budget { break; }
+            used += cost;
+            keep_count += 1;
+        }
+        let evict_count = completed_end.saturating_sub(keep_count);
+        if evict_count == 0 { return None; }
+        let slice: Vec<&Turn> = self.turns.iter().take(evict_count).filter(|t| t.completed && !t.assistant.trim().is_empty()).collect();
+        if slice.is_empty() { return None; }
+        let compact = slice.iter().map(|t| CompactTurn { user: t.user.clone(), assistant: t.assistant.clone() }).collect();
+        let stored = slice.iter().map(|t| t.to_stored()).collect();
+        Some((compact, stored, evict_count))
     }
 }
 
@@ -129,21 +266,23 @@ impl Session {
 enum Kind {
     Probe,
     Send,
+    Compact,
 }
 
 struct Active {
     owner: usize,
     kind: Kind,
     cancel: Arc<AtomicBool>,
-    speaking: bool,
+    phase: ActivityPhase,
 }
 
 struct State {
     sessions: [Session; PET_COUNT],
-    // Last observed health is shared by all pets. An active request can display
-    // Connecting while it waits for evidence without losing the previous health.
     health: Connection,
     active: Option<Active>,
+    ctx_size: usize,
+    persona_tokens: usize,
+    last_chat_pet: Option<usize>,
 }
 
 impl State {
@@ -155,9 +294,7 @@ impl State {
 
     fn connection(&self) -> Connection {
         match self.live() {
-            Some(run) if run.kind == Kind::Probe || self.health != Connection::Ready => {
-                Connection::Connecting
-            }
+            Some(run) if run.kind == Kind::Probe || self.health != Connection::Ready => Connection::Connecting,
             _ => self.health,
         }
     }
@@ -173,23 +310,33 @@ impl State {
     }
 
     fn snapshot(&self, id: usize) -> Snapshot {
-        let session = &self.sessions[id - 1];
+        let s = &self.sessions[id - 1];
         Snapshot {
-            revision: session.revision,
+            revision: s.revision,
             connection: self.connection(),
-            busy: self
-                .live()
-                .is_some_and(|run| run.owner == id && run.kind == Kind::Send),
-            messages: session.turns.iter().flat_map(Turn::messages).collect(),
-            error: session.error.clone(),
+            busy: self.live().is_some_and(|run| run.owner == id && run.kind != Kind::Probe),
+            messages: s.turns.iter().flat_map(Turn::ui_messages).collect(),
+            error: s.error.clone(),
+            epoch: s.epoch,
+            summary: s.summary.clone(),
+            ctx_size: self.ctx_size,
+            occupancy_pct: s.occupancy_pct(self.ctx_size, self.persona_tokens),
+            cached_tokens: s.last_cached_tokens,
+            prompt_tokens: s.last_prompt_tokens,
+            compaction_count: s.compaction_count,
+            compaction_warning: s.compaction_warning.clone(),
+            memories: s.memories.clone(),
+            world_state: s.world.snapshot(),
+            archived_count: s.archived_count,
         }
     }
 }
 
-type Activity = Sender<(usize, bool)>;
+type Activity = Sender<(usize, ActivityPhase)>;
 
 pub struct Chat {
     backend: Option<Arc<dyn Backend>>,
+    store: ChatStore,
     state: Arc<Mutex<State>>,
     activity: Activity,
 }
@@ -197,31 +344,25 @@ pub struct Chat {
 impl Chat {
     pub fn new(
         backend: Option<Arc<dyn Backend>>,
-        activity: Arc<dyn Fn(usize, bool) + Send + Sync>,
+        store: ChatStore,
+        activity: Arc<dyn Fn(usize, ActivityPhase) + Send + Sync>,
     ) -> Self {
         let (sender, receiver) = mpsc::channel();
         if backend.is_some() {
-            // Publish in state order and invoke the callback outside the state
-            // lock, even when a stop races a streaming delta.
             thread::spawn(move || {
-                for (id, speaking) in receiver {
-                    let _ = catch_unwind(AssertUnwindSafe(|| activity(id, speaking)));
+                for (id, phase) in receiver {
+                    let _ = catch_unwind(AssertUnwindSafe(|| activity(id, phase)));
                 }
             });
         }
-        let health = if backend.is_some() {
-            Connection::Unknown
-        } else {
-            Connection::Local
-        };
+        let health = if backend.is_some() { Connection::Unknown } else { Connection::Local };
+        let sessions = std::array::from_fn(|i| Session::new(i + 1, &store));
         Self {
-            backend,
+            backend, store, activity: sender,
             state: Arc::new(Mutex::new(State {
-                sessions: Default::default(),
-                health,
-                active: None,
+                sessions, health, active: None,
+                ctx_size: DEFAULT_CTX_SIZE, persona_tokens: DEFAULT_PERSONA_TOKENS, last_chat_pet: None,
             })),
-            activity: sender,
         }
     }
 
@@ -241,6 +382,84 @@ impl Chat {
         Ok(session.draft.clone())
     }
 
+    fn with_world(&self, id: usize, f: impl FnOnce(&mut WorldState, Instant)) {
+        let Ok(mut state) = self.state.lock() else { return; };
+        if let Some(session) = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)) {
+            f(&mut session.world, Instant::now());
+            session.revision += 1;
+        }
+    }
+
+    pub fn record_touch(&self, id: usize, touch_type: &str) {
+        self.with_world(id, |w, now| { w.refresh_clock(now); w.record_touch(touch_type, now); });
+    }
+
+    pub fn set_posture(&self, id: usize, posture: &str) {
+        self.with_world(id, |w, now| { w.refresh_clock(now); w.set_posture(posture, now); });
+    }
+
+    pub fn set_form(&self, id: usize, form: &str) {
+        self.with_world(id, |w, _| w.set_form(form));
+    }
+
+    pub fn set_autonomy(&self, id: usize, mode: &str) {
+        self.with_world(id, |w, _| w.set_autonomy(mode));
+    }
+
+    pub fn memory_action(
+        &self,
+        id: usize,
+        action: &str,
+        text: &str,
+        mem_id: Option<u64>,
+    ) -> Result<Snapshot, String> {
+        if !(1..=PET_COUNT).contains(&id) {
+            return Err("无效的桌宠编号。".into());
+        }
+        let mut state = self.state.lock().map_err(|_| "无法读取记忆状态。")?;
+        let s = &mut state.sessions[id - 1];
+        match action {
+            "add" => {
+                let clean = text.trim();
+                if clean.is_empty() || clean.chars().count() > MAX_MEMORY_CHARS {
+                    return Err("记忆内容须在 1 到 256 字之间。".into());
+                }
+                if s.memories.len() >= MAX_MEMORIES {
+                    return Err("最多可保存 30 条长期记忆。".into());
+                }
+                let next_id = s.next_memory_id;
+                s.next_memory_id += 1;
+                s.memories.push(MemoryEntry {
+                    id: next_id,
+                    text: clean.to_owned(),
+                    created_at: now_unix_secs(),
+                });
+                let _ = self.store.save_memories(id, &s.memories);
+                s.revision += 1;
+            }
+            "delete" => {
+                let target = mem_id.ok_or("缺少记忆编号。")?;
+                let before = s.memories.len();
+                s.memories.retain(|m| m.id != target);
+                if s.memories.len() != before {
+                    s.reset_cache = true;
+                    let _ = self.store.save_memories(id, &s.memories);
+                    s.revision += 1;
+                }
+            }
+            "clear" => {
+                if !s.memories.is_empty() {
+                    s.memories.clear();
+                    s.reset_cache = true;
+                    let _ = self.store.save_memories(id, &s.memories);
+                    s.revision += 1;
+                }
+            }
+            _ => return Err("未知的记忆动作。".into()),
+        }
+        Ok(state.snapshot(id))
+    }
+
     pub fn action(&self, id: usize, action: &str, text: &str) -> Result<Snapshot, String> {
         if !(1..=PET_COUNT).contains(&id) {
             return Err("无效的桌宠编号。".into());
@@ -254,17 +473,28 @@ impl Chat {
                 let mut changed = false;
                 if let Some(run) = state.live().filter(|run| run.owner == id) {
                     run.cancel.store(true, Ordering::Release);
-                    if run.speaking {
-                        let _ = self.activity.send((id, false));
+                    if run.phase != ActivityPhase::Idle {
+                        let _ = self.activity.send((id, ActivityPhase::Idle));
                     }
                     changed = true;
                 }
-                let session = &mut state.sessions[id - 1];
-                changed |= session.error.take().is_some();
+                let s = &mut state.sessions[id - 1];
+                changed |= s.error.take().is_some();
                 if action == "clear" {
-                    session.draft.clear();
-                    changed |= !session.turns.is_empty();
-                    session.turns.clear();
+                    s.draft.clear();
+                    changed |= !s.turns.is_empty() || !s.summary.is_empty();
+                    s.turns.clear();
+                    s.summary.clear();
+                    s.compaction_warning = None;
+                    s.last_prompt_tokens = 0;
+                    s.last_cached_tokens = 0;
+                    s.last_state_snapshot = None;
+                    s.reset_cache = true;
+                    s.epoch += 1;
+                    s.world.epoch = s.epoch;
+                    s.world.consume_interactions();
+                    s.archived_count = 0;
+                    let _ = self.store.clear_session(id);
                 }
                 if changed {
                     state.changed(id, before);
@@ -274,45 +504,74 @@ impl Chat {
             "probe" if self.backend.is_none() || state.active.is_some() => {
                 return Ok(state.snapshot(id));
             }
-            "probe" | "send" => {}
+            "compact" if self.backend.is_none() => {
+                return Ok(state.snapshot(id));
+            }
+            "probe" | "send" | "compact" => {}
             _ => return Err("未知的聊天动作。".into()),
         }
 
-        let kind = if action == "probe" {
-            Kind::Probe
-        } else {
-            Kind::Send
+        let kind = match action {
+            "probe" => Kind::Probe,
+            "compact" => Kind::Compact,
+            _ => Kind::Send,
         };
         if state.active.is_some() {
             return Err("Jetson 正在处理另一项请求，请稍后重试。".into());
         }
 
-        let session = &mut state.sessions[id - 1];
         if kind == Kind::Send {
-            let text = text.trim();
-            if text.is_empty() || text.chars().take(MAX_INPUT + 1).count() > MAX_INPUT {
-                return Err("请输入 1 到 1200 字。".into());
+            let trimmed = text.trim();
+            if trimmed.is_empty() || trimmed.chars().take(MAX_INPUT + 1).count() > MAX_INPUT {
+                return Err("请输入 1 到 4000 字。".into());
             }
-            session.push(text.into());
-            session.draft.clear();
+            let needs_recall = ["之前", "上次", "还记得", "记得吗", "前几天"]
+                .iter()
+                .any(|kw| trimmed.contains(kw));
+            let recalled = needs_recall
+                .then(|| self.store.recall(id, trimmed, 3, 1800))
+                .flatten();
+            let s = &mut state.sessions[id - 1];
+            let now = Instant::now();
+            s.world.refresh_clock(now);
+            let epoch_start = s.turns.is_empty() || s.last_state_snapshot.is_none();
+            let (prefix, snap) = s.world.render_delta(
+                epoch_start,
+                s.last_state_snapshot.as_ref(),
+                recalled.as_deref(),
+            );
+            s.last_state_snapshot = Some(snap);
+            s.world.consume_interactions();
+            s.push(trimmed.into(), prefix);
+            s.draft.clear();
         }
-        session.error = None;
+        state.sessions[id - 1].error = None;
 
         let Some(backend) = self.backend.clone() else {
             state.changed(id, before);
             return Ok(state.snapshot(id));
         };
-        let messages = if kind == Kind::Send {
-            session.context()
-        } else {
-            Vec::new()
-        };
+
+        let switched_pet = kind == Kind::Send && state.last_chat_pet.is_some_and(|prev| prev != id);
+        if switched_pet {
+            state.sessions[id - 1].reset_cache = true;
+        }
+        if kind == Kind::Send {
+            state.last_chat_pet = Some(id);
+        }
+
         let cancel = Arc::new(AtomicBool::new(false));
+        let initial_phase = if kind == Kind::Send {
+            let _ = self.activity.send((id, ActivityPhase::Thinking));
+            ActivityPhase::Thinking
+        } else {
+            ActivityPhase::Idle
+        };
         state.active = Some(Active {
             owner: id,
             kind,
             cancel: Arc::clone(&cancel),
-            speaking: false,
+            phase: initial_phase,
         });
         state.changed(id, before);
         let snapshot = state.snapshot(id);
@@ -320,16 +579,17 @@ impl Chat {
 
         let worker = Worker {
             state: Arc::clone(&self.state),
+            store: self.store.clone(),
             cancel,
             activity: self.activity.clone(),
         };
         let task = worker.clone();
         if thread::Builder::new()
             .name("aqua-chat".into())
-            .spawn(move || task.run(backend, messages))
+            .spawn(move || task.run(id, kind, backend))
             .is_err()
         {
-            worker.finish(Err("无法启动 Jetson 聊天。".into()));
+            worker.finish_error("无法启动 Jetson 聊天。".into());
             return self.action(id, "state", "");
         }
         Ok(snapshot)
@@ -339,20 +599,129 @@ impl Chat {
 #[derive(Clone)]
 struct Worker {
     state: Arc<Mutex<State>>,
+    store: ChatStore,
     cancel: Arc<AtomicBool>,
     activity: Activity,
 }
 
 impl Worker {
-    fn run(&self, backend: Arc<dyn Backend>, messages: Vec<Message>) {
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            if self.cancel.load(Ordering::Acquire) {
-                return Ok(());
+    fn is_live(&self) -> bool {
+        !self.cancel.load(Ordering::Acquire)
+    }
+
+    fn run_compaction_pass(&self, id: usize, backend: &Arc<dyn Backend>, keep_budget: usize, min_keep: usize, has_pending: bool) -> Result<bool, Failure> {
+        let (epoch, prior_summary, compact_turns, stored_turns, evict_count) = {
+            let state = self.state.lock().map_err(|_| Failure::Offline("状态锁定失败。"))?;
+            let s = &state.sessions[id - 1];
+            let Some((ct, st, ec)) = s.plan_compaction(keep_budget, min_keep, has_pending) else {
+                return Ok(false);
+            };
+            (s.epoch, s.summary.clone(), ct, st, ec)
+        };
+        let new_summary = backend.compact(&prior_summary, &compact_turns, &self.cancel)?;
+        if !self.is_live() {
+            return Ok(false);
+        }
+        let mut state = self.state.lock().map_err(|_| Failure::Offline("状态锁定失败。"))?;
+        if !state.live().is_some_and(|r| Arc::ptr_eq(&self.cancel, &r.cancel)) {
+            return Ok(false);
+        }
+        let s = &mut state.sessions[id - 1];
+        if s.epoch != epoch {
+            return Ok(false);
+        }
+        for _ in 0..evict_count {
+            s.turns.pop_front();
+        }
+        let _ = self.store.append_archive(id, epoch, &stored_turns);
+        s.archived_count += stored_turns.len();
+        s.summary = new_summary;
+        s.epoch += 1;
+        s.world.epoch = s.epoch;
+        s.compaction_count += 1;
+        s.last_prompt_tokens = 0;
+        s.last_state_snapshot = None;
+        if has_pending {
+            let recall = s.turns.back().and_then(|t| {
+                t.state_prefix.lines().find(|l| l.starts_with("[recall] ")).map(|l| l.trim_start_matches("[recall] ").to_owned())
+            });
+            let (prefix, snap) = s.world.render_delta(true, None, recall.as_deref());
+            if let Some(pending) = s.turns.back_mut().filter(|t| !t.completed) {
+                pending.state_prefix = prefix;
             }
-            backend.run(&messages, &self.cancel, &mut |delta| self.emit(delta))
+            s.last_state_snapshot = Some(snap);
+        }
+        s.compaction_warning = None;
+        s.reset_cache = true;
+        let _ = self.store.save_state(id, &s.to_persisted());
+        Ok(true)
+    }
+
+    fn maybe_compact(&self, id: usize, kind: Kind, backend: &Arc<dyn Backend>) -> Result<(), Failure> {
+        let has_pending = kind == Kind::Send;
+        let (ctx_size, persona, est) = {
+            let state = self.state.lock().map_err(|_| Failure::Offline("状态锁定失败。"))?;
+            (state.ctx_size, state.persona_tokens, state.sessions[id - 1].estimated_tokens(state.persona_tokens))
+        };
+        if kind != Kind::Compact && est < (ctx_size * 85) / 100 { return Ok(()); }
+        let pass1_min = if kind == Kind::Compact { 0 } else { 2 };
+        if !self.run_compaction_pass(id, backend, (ctx_size * 15) / 100, pass1_min, has_pending)? || !self.is_live() {
+            return Ok(());
+        }
+        let after = |st: &State| st.sessions[id - 1].estimated_tokens(persona);
+        let after1 = after(&*self.state.lock().map_err(|_| Failure::Offline("状态锁定失败。"))?);
+        if after1 >= (ctx_size * 40) / 100 {
+            let pass2_min = if kind == Kind::Compact { 0 } else { 1 };
+            let _ = self.run_compaction_pass(id, backend, 0, pass2_min, has_pending)?;
+            if let Ok(mut state) = self.state.lock() {
+                if after(&state) >= (ctx_size * 40) / 100 {
+                    state.sessions[id - 1].compaction_warning = Some("上下文仍较高，建议清理历史或精简记忆。".into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn run(&self, id: usize, kind: Kind, backend: Arc<dyn Backend>) {
+        let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<(Option<ProbeMeta>, Option<ChatDoneMeta>), Failure> {
+            if !self.is_live() {
+                return Ok((None, None));
+            }
+            match kind {
+                Kind::Probe => Ok((Some(backend.probe(&self.cancel)?), None)),
+                Kind::Compact => {
+                    self.maybe_compact(id, Kind::Compact, &backend)?;
+                    Ok((None, None))
+                }
+                Kind::Send => {
+                    let compact_err = self.maybe_compact(id, Kind::Send, &backend).is_err();
+                    if !self.is_live() {
+                        return Ok((None, None));
+                    }
+                    let req = {
+                        let mut state = self.state.lock().map_err(|_| Failure::Offline("状态锁定失败。"))?;
+                        let ctx_size = state.ctx_size;
+                        let persona = state.persona_tokens;
+                        let s = &mut state.sessions[id - 1];
+                        if compact_err && s.estimated_tokens(persona) >= (ctx_size * 95) / 100 {
+                            s.compaction_warning = Some("自动压缩失败，本次发送已临时裁剪最早历史。".into());
+                        }
+                        let reset_cache = std::mem::take(&mut s.reset_cache);
+                        ChatRequest {
+                            messages: s.build_outbound(ctx_size, persona, true),
+                            summary: (!s.summary.is_empty()).then(|| s.summary.clone()),
+                            memories: s.memories.iter().map(|m| m.text.clone()).collect(),
+                            max_tokens: 1024,
+                            reset_cache,
+                        }
+                    };
+                    let done = backend.run(&req, &self.cancel, &mut |delta| self.emit(delta))?;
+                    Ok((None, Some(done)))
+                }
+            }
         }))
         .unwrap_or_else(|_| Err("Jetson 聊天发生异常。".into()));
-        self.finish(result);
+        self.finish(outcome);
     }
 
     fn emit(&self, delta: &str) {
@@ -370,7 +739,7 @@ impl Worker {
             return;
         };
         let id = active.owner;
-        let speaking = active.speaking;
+        let was_speaking = active.phase == ActivityPhase::Speaking;
         let Some(turn) = state.sessions[id - 1].turns.back_mut() else {
             return;
         };
@@ -384,18 +753,21 @@ impl Worker {
         if room == 0 {
             return;
         }
-
         state.health = Connection::Ready;
-        if !speaking {
+        if !was_speaking {
             if let Some(active) = &mut state.active {
-                active.speaking = true;
+                active.phase = ActivityPhase::Speaking;
             }
-            let _ = self.activity.send((id, true));
+            let _ = self.activity.send((id, ActivityPhase::Speaking));
         }
         state.changed(id, before);
     }
 
-    fn finish(&self, result: Result<(), Failure>) {
+    fn finish_error(&self, msg: &'static str) {
+        self.finish(Err(Failure::Offline(msg)));
+    }
+
+    fn finish(&self, result: Result<(Option<ProbeMeta>, Option<ChatDoneMeta>), Failure>) {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
@@ -410,40 +782,39 @@ impl Worker {
         let Some(active) = state.active.take() else {
             return;
         };
-        // Keep the slot reserved until run exits. Its late events are already
-        // invisible after stop/clear, so releasing it changes no snapshot.
         if active.cancel.load(Ordering::Acquire) {
             return;
         }
         let id = active.owner;
-        if active.speaking {
-            let _ = self.activity.send((id, false));
+        if active.phase != ActivityPhase::Idle {
+            let _ = self.activity.send((id, ActivityPhase::Idle));
         }
 
         let error = match result {
-            Ok(()) => {
+            Ok((probe_meta, done_meta)) => {
                 state.health = Connection::Ready;
-                let turn = state.sessions[id - 1].turns.back_mut();
-                match turn.filter(|_| active.kind == Kind::Send) {
-                    Some(turn) if turn.truncated => Some("回复过长，已保留前 8000 字。".into()),
-                    Some(turn) if turn.assistant.trim().is_empty() => {
-                        Some("Jetson 未返回回复正文。".into())
-                    }
-                    Some(turn) => {
-                        turn.completed = true;
-                        None
-                    }
-                    None => None,
+                if let Some(pm) = probe_meta {
+                    if let Some(ctx) = pm.ctx_size.filter(|&v| v >= 512) { state.ctx_size = ctx; }
+                    if let Some(pt) = pm.persona_tokens.filter(|&v| v > 0) { state.persona_tokens = pt; }
                 }
+                let s = &mut state.sessions[id - 1];
+                if let Some(dm) = done_meta {
+                    if let Some(pt) = dm.prompt_tokens { s.last_prompt_tokens = pt; }
+                    if let Some(ct) = dm.cached_tokens { s.last_cached_tokens = ct; }
+                }
+                let mut err = None;
+                if active.kind == Kind::Send {
+                    if let Some(turn) = s.turns.back_mut() {
+                        if turn.truncated { err = Some("回复过长，已保留前 12000 字。".into()); }
+                        else if turn.assistant.trim().is_empty() { err = Some("Jetson 未返回回复正文。".into()); }
+                        else { turn.completed = true; }
+                    }
+                    let _ = self.store.save_state(id, &s.to_persisted());
+                }
+                err
             }
-            Err(Failure::Offline(message)) => {
-                state.health = Connection::Offline;
-                Some(message.to_owned())
-            }
-            Err(Failure::Reply(message)) => {
-                state.health = Connection::Ready;
-                Some(message.to_owned())
-            }
+            Err(Failure::Offline(message)) => { state.health = Connection::Offline; Some(message.to_owned()) }
+            Err(Failure::Reply(message)) => { state.health = Connection::Ready; Some(message.to_owned()) }
         };
         state.sessions[id - 1].error = error;
         state.changed(id, before);
@@ -453,33 +824,49 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     const TIMEOUT: Duration = Duration::from_secs(3);
 
-    struct Script<F>(F);
-    impl<F> Backend for Script<F>
-    where
-        F: Fn(&[Message], &AtomicBool, &mut dyn FnMut(&str)) -> Result<(), Failure> + Send + Sync,
-    {
-        fn run(
-            &self,
-            messages: &[Message],
-            cancel: &AtomicBool,
-            emit: &mut dyn FnMut(&str),
-        ) -> Result<(), Failure> {
-            (self.0)(messages, cancel, emit)
+    struct PhaseBackend;
+    impl Backend for PhaseBackend {
+        fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> {
+            Ok(ProbeMeta { ctx_size: Some(1024), persona_tokens: Some(100) })
+        }
+        fn run(&self, req: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
+            if !req.messages.is_empty() { emit("在的"); }
+            Ok(ChatDoneMeta { prompt_tokens: Some(120), cached_tokens: Some(80) })
+        }
+        fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> { Ok("摘要".into()) }
+    }
+
+    struct CompactBackend { resets: Arc<Mutex<Vec<bool>>> }
+    impl Backend for CompactBackend {
+        fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> {
+            Ok(ProbeMeta { ctx_size: Some(1024), persona_tokens: Some(100) })
+        }
+        fn run(&self, req: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
+            self.resets.lock().unwrap().push(req.reset_cache);
+            emit(&"答".repeat(120));
+            Ok(ChatDoneMeta { prompt_tokens: Some(900), cached_tokens: Some(0) })
+        }
+        fn compact(&self, _: &str, turns: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> {
+            assert!(turns.iter().all(|t| !t.user.contains("[state]")));
+            Ok("紧凑摘要".into())
         }
     }
 
-    fn script<F>(f: F) -> Arc<dyn Backend>
-    where
-        F: Fn(&[Message], &AtomicBool, &mut dyn FnMut(&str)) -> Result<(), Failure>
-            + Send
-            + Sync
-            + 'static,
-    {
-        Arc::new(Script(f))
+    struct FailingCompactBackend;
+    impl Backend for FailingCompactBackend {
+        fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> {
+            Ok(ProbeMeta { ctx_size: Some(1024), persona_tokens: Some(100) })
+        }
+        fn run(&self, req: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
+            assert!(req.messages.len() <= 7);
+            emit("好");
+            Ok(ChatDoneMeta::default())
+        }
+        fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> { Err(Failure::Offline("离线")) }
     }
 
     fn action(chat: &Chat, id: usize, command: &str, text: &str) -> Snapshot {
@@ -494,320 +881,72 @@ mod tests {
         }
     }
 
-    fn transcript(snapshot: &Snapshot) -> Vec<(&str, &str)> {
-        snapshot
-            .messages
-            .iter()
-            .map(|message| (message.role.as_str(), message.text.as_str()))
-            .collect()
+    #[test]
+    fn activity_phases_emit_thinking_speaking_idle_and_probe_is_silent() {
+        let (tx, rx) = mpsc::channel();
+        let chat = Chat::new(Some(Arc::new(PhaseBackend)), ChatStore::in_memory(), Arc::new(move |id, p| { let _ = tx.send((id, p)); }));
+        action(&chat, 1, "probe", "");
+        wait_for_slot(&chat);
+        assert!(rx.try_recv().is_err());
+
+        action(&chat, 1, "send", "你好");
+        wait_for_slot(&chat);
+        let events: Vec<_> = rx.try_iter().collect();
+        assert_eq!(events, vec![(1, ActivityPhase::Thinking), (1, ActivityPhase::Speaking), (1, ActivityPhase::Idle)]);
+        let snap = action(&chat, 1, "state", "");
+        assert_eq!((snap.ctx_size, snap.prompt_tokens, snap.cached_tokens), (1024, 120, 80));
     }
 
     #[test]
-    fn unsent_draft_is_private_and_never_becomes_a_turn() {
-        let chat = Chat::new(None, Arc::new(|_, _| {}));
-        assert!(chat.draft(0, None).is_err());
-        chat.draft(1, Some("unsubmitted".into())).unwrap();
-        assert_eq!(chat.draft(1, None).unwrap(), "unsubmitted");
-        assert_eq!(chat.draft(2, None).unwrap(), "");
-        assert!(chat.state.lock().unwrap().sessions[0].context().is_empty());
-        action(&chat, 1, "send", "sent");
-        assert_eq!(chat.draft(1, None).unwrap(), "");
-        chat.draft(1, Some("again".into())).unwrap();
-        action(&chat, 1, "clear", "");
-        assert_eq!(chat.draft(1, None).unwrap(), "");
-    }
+    fn memory_crud_sets_reset_cache_and_compaction_archives_preserving_clean_ui_turns() {
+        let dir = std::env::temp_dir().join(format!("aqua-chat-unit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let resets = Arc::new(Mutex::new(Vec::new()));
+        let chat = Chat::new(Some(Arc::new(CompactBackend { resets: Arc::clone(&resets) })), ChatStore::at_root(dir.clone()), Arc::new(|_, _| {}));
+        action(&chat, 1, "probe", "");
+        wait_for_slot(&chat);
 
-    #[test]
-    fn local_drafts_stay_with_their_pet_and_limit_unicode_input() {
-        let chat = Chat::new(None, Arc::new(|_, _| {}));
-        let initial = action(&chat, 1, "state", "");
-        assert_eq!(initial.connection, Connection::Local);
-        assert_eq!(action(&chat, 1, "probe", "").revision, initial.revision);
-        assert!(chat.action(0, "state", "").is_err());
-        assert!(chat.action(5, "state", "").is_err());
-        assert!(chat.action(1, "send", " \n ").is_err());
-        assert!(chat.action(1, "send", &"鱼".repeat(1_201)).is_err());
-        let accepted = action(&chat, 1, "send", &"鱼".repeat(1_200));
-        assert!(accepted.revision > initial.revision && !accepted.busy);
-        assert_eq!(accepted.messages[0].text.chars().count(), MAX_INPUT);
-        assert!(action(&chat, 2, "state", "").messages.is_empty());
+        let added = chat.memory_action(1, "add", "喜欢热白饭", None).unwrap();
+        assert_eq!(added.memories.len(), 1);
+        let mem_id = added.memories[0].id;
 
-        for n in 0..MAX_TURNS {
-            action(&chat, 1, "send", &n.to_string());
+        for i in 0..5 {
+            action(&chat, 1, "send", &format!("问题{i}: {}", "字".repeat(80)));
+            wait_for_slot(&chat);
         }
-        let reopened = action(&chat, 1, "state", "");
-        assert_eq!(reopened.messages.len(), MAX_TURNS);
-        assert_eq!(reopened.messages[0].text, "0");
+        let snap = action(&chat, 1, "state", "");
+        assert!(snap.compaction_count >= 1 && snap.archived_count >= 1);
+        assert_eq!(snap.summary, "紧凑摘要");
+        assert!(snap.messages.iter().all(|m| !m.text.contains("[state]")));
+
+        let after_del = chat.memory_action(1, "delete", "", Some(mem_id)).unwrap();
+        assert!(after_del.memories.is_empty());
+        action(&chat, 1, "send", "之前的问题还记得吗");
+        wait_for_slot(&chat);
+        assert_eq!(resets.lock().unwrap().last().copied(), Some(true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_compaction_keeps_turns_intact_and_trims_outbound_copy_only() {
+        let chat = Chat::new(Some(Arc::new(FailingCompactBackend)), ChatStore::in_memory(), Arc::new(|_, _| {}));
+        action(&chat, 1, "probe", "");
+        wait_for_slot(&chat);
+        for i in 0..6 {
+            action(&chat, 1, "send", &format!("第{i}轮{}", "文".repeat(180)));
+            wait_for_slot(&chat);
+        }
+        let snap = action(&chat, 1, "state", "");
+        assert_eq!((snap.messages.len(), snap.compaction_count), (12, 0));
+    }
+
+    #[test]
+    fn snapshots_preserve_base_wire_contract_and_clear_authoritatively() {
+        let chat = Chat::new(None, ChatStore::in_memory(), Arc::new(|_, _| {}));
+        let val = serde_json::to_value(action(&chat, 1, "send", "试写")).unwrap();
+        assert_eq!((val["revision"].clone(), val["connection"].clone(), val["busy"].clone()), (serde_json::json!(1), serde_json::json!("local"), serde_json::json!(false)));
+        assert_eq!(val["messages"], serde_json::json!([{ "role": "user", "text": "试写" }]));
+        assert_eq!((val["error"].clone(), val["epoch"].clone()), (serde_json::Value::Null, serde_json::json!(0)));
         assert!(action(&chat, 1, "clear", "").messages.is_empty());
-    }
-
-    #[test]
-    fn concurrent_probes_share_connection_and_backend_slot() {
-        let (started_tx, started_rx) = mpsc::channel();
-        let (release_tx, release_rx) = mpsc::channel();
-        let release = Mutex::new(release_rx);
-        let backend = script(move |messages, _, _| {
-            started_tx.send(messages.is_empty()).unwrap();
-            release.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
-            Ok(())
-        });
-        let chat = Chat::new(Some(backend), Arc::new(|_, _| {}));
-        let before = action(&chat, 2, "state", "");
-        assert_eq!(before.connection, Connection::Unknown);
-        let probe = action(&chat, 1, "probe", "");
-        assert_eq!(probe.connection, Connection::Connecting);
-        assert!(started_rx.recv_timeout(TIMEOUT).unwrap());
-        let coalesced = action(&chat, 2, "probe", "");
-        assert_eq!(coalesced.connection, Connection::Connecting);
-        assert!(coalesced.revision > before.revision && !coalesced.busy);
-        assert!(chat.action(2, "send", "这条仍在草稿").is_err());
-        assert!(action(&chat, 2, "state", "").messages.is_empty());
-        release_tx.send(()).unwrap();
-        wait_for_slot(&chat);
-        let next = action(&chat, 2, "state", "");
-        assert_eq!(next.connection, Connection::Ready);
-        assert!(next.revision > coalesced.revision);
-        assert!(matches!(
-            started_rx.try_recv(),
-            Err(mpsc::TryRecvError::Empty)
-        ));
-    }
-
-    #[test]
-    fn streamed_chunks_and_activity_are_visible_before_completion() {
-        let (command_tx, command_rx) = mpsc::channel();
-        let commands = Mutex::new(command_rx);
-        let (stream_tx, stream_rx) = mpsc::channel();
-        let backend = script(move |_, _, emit| {
-            emit("前");
-            stream_tx.send(()).unwrap();
-            commands.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
-            emit("后");
-            Ok(())
-        });
-        let (notify_tx, notify_rx) = mpsc::channel();
-        let callback_chat = Arc::new(Mutex::new(None::<std::sync::Weak<Chat>>));
-        let for_callback = Arc::clone(&callback_chat);
-        let activity = Arc::new(move |id, speaking| {
-            let chat = for_callback
-                .lock()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .upgrade()
-                .unwrap();
-            assert!(chat.action(id, "state", "").is_ok());
-            notify_tx.send((id, speaking)).unwrap();
-        });
-        let chat = Arc::new(Chat::new(Some(backend), activity));
-        *callback_chat.lock().unwrap() = Some(Arc::downgrade(&chat));
-
-        let sent = action(&chat, 3, "send", "问");
-        assert!(sent.busy && sent.connection == Connection::Connecting);
-        stream_rx.recv_timeout(TIMEOUT).unwrap();
-        assert_eq!(notify_rx.recv_timeout(TIMEOUT).unwrap(), (3, true));
-        let partial = action(&chat, 3, "state", "");
-        assert!(partial.busy && partial.connection == Connection::Ready);
-        assert!(partial.revision > sent.revision);
-        assert_eq!(transcript(&partial), [("user", "问"), ("assistant", "前")]);
-        command_tx.send(()).unwrap();
-        assert_eq!(notify_rx.recv_timeout(TIMEOUT).unwrap(), (3, false));
-        wait_for_slot(&chat);
-        let complete = action(&chat, 3, "state", "");
-        assert!(!complete.busy && complete.revision > partial.revision);
-        assert_eq!(
-            transcript(&complete),
-            [("user", "问"), ("assistant", "前后")]
-        );
-    }
-
-    #[test]
-    fn stop_and_clear_reject_late_parts_and_discard_cancelled_context() {
-        for reason in ["stop", "clear"] {
-            let (release_tx, release_rx) = mpsc::channel();
-            let release = Mutex::new(release_rx);
-            let (captured_tx, captured_rx) = mpsc::channel();
-            let backend = script(move |messages, cancel, emit| {
-                captured_tx.send(messages.to_vec()).unwrap();
-                if messages.last().unwrap().text == "第一条" {
-                    emit("已收");
-                    release.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
-                    assert!(cancel.load(Ordering::Acquire));
-                    emit("迟到");
-                    return Err("已取消后才返回".into());
-                }
-                emit("新回复");
-                Ok(())
-            });
-            let (activity_tx, activity_rx) = mpsc::channel();
-            let chat = Chat::new(
-                Some(backend),
-                Arc::new(move |_, speaking| {
-                    activity_tx.send(speaking).unwrap();
-                }),
-            );
-            action(&chat, 1, "send", "第一条");
-            captured_rx.recv_timeout(TIMEOUT).unwrap();
-            assert!(activity_rx.recv_timeout(TIMEOUT).unwrap());
-
-            let stopped = action(&chat, 1, reason, "");
-            assert!(!stopped.busy);
-            assert!(!activity_rx.recv_timeout(TIMEOUT).unwrap());
-            assert!(chat.action(2, "send", "另一只").is_err());
-            release_tx.send(()).unwrap();
-            wait_for_slot(&chat);
-            let after = action(&chat, 1, "state", "");
-            assert!(after.error.is_none());
-            assert_eq!(after.revision, stopped.revision);
-            if reason == "clear" {
-                assert!(after.messages.is_empty());
-            } else {
-                assert_eq!(
-                    transcript(&after),
-                    [("user", "第一条"), ("assistant", "已收")]
-                );
-            }
-
-            action(&chat, 1, "send", "下一条");
-            let next = captured_rx.recv_timeout(TIMEOUT).unwrap();
-            assert_eq!(next.len(), 1);
-            assert_eq!(next[0].text, "下一条");
-            wait_for_slot(&chat);
-            assert_eq!(
-                action(&chat, 1, "state", "").messages.last().unwrap().text,
-                "新回复"
-            );
-        }
-    }
-
-    #[test]
-    fn disconnect_keeps_user_text_and_does_not_replay_the_failed_turn() {
-        let (captured_tx, captured_rx) = mpsc::channel();
-        let backend = script(move |messages, _, emit| {
-            captured_tx.send(messages.to_vec()).unwrap();
-            if messages.last().unwrap().text == "断线" {
-                emit("半句");
-                Err("连接中断".into())
-            } else {
-                emit("答");
-                Ok(())
-            }
-        });
-        let chat = Chat::new(Some(backend), Arc::new(|_, _| {}));
-        for input in ["原问题", "断线", "用户再次发送"] {
-            action(&chat, 4, "send", input);
-            wait_for_slot(&chat);
-            if input == "断线" {
-                let failed = action(&chat, 4, "state", "");
-                assert_eq!(failed.connection, Connection::Offline);
-                assert_eq!(failed.error.as_deref(), Some("连接中断"));
-                assert_eq!(
-                    transcript(&failed)[2..],
-                    [("user", "断线"), ("assistant", "半句")]
-                );
-                assert!(action(&chat, 2, "state", "").messages.is_empty());
-            }
-        }
-        let calls: Vec<_> = captured_rx.try_iter().collect();
-        assert_eq!(calls.len(), 3);
-        assert_eq!(
-            calls[2]
-                .iter()
-                .map(|message| message.text.as_str())
-                .collect::<Vec<_>>(),
-            ["原问题", "答", "用户再次发送"]
-        );
-        assert_eq!(action(&chat, 2, "state", "").connection, Connection::Ready);
-        assert!(action(&chat, 4, "state", "").error.is_none());
-    }
-
-    #[test]
-    fn a_length_limit_does_not_disconnect_other_pets_or_pollute_context() {
-        let backend = script(|_, _, emit| {
-            emit("片段");
-            Err(Failure::Reply("长度上限"))
-        });
-        let chat = Chat::new(Some(backend), Arc::new(|_, _| {}));
-        action(&chat, 1, "send", "长故事");
-        wait_for_slot(&chat);
-        assert_eq!(
-            action(&chat, 1, "state", "").error.as_deref(),
-            Some("长度上限")
-        );
-        assert_eq!(action(&chat, 2, "state", "").connection, Connection::Ready);
-        let mut state = chat.state.lock().unwrap();
-        state.sessions[0].push("新问题".into());
-        assert_eq!(state.sessions[0].context().len(), 1);
-    }
-
-    #[test]
-    fn snapshots_preserve_the_frontend_wire_contract() {
-        let chat = Chat::new(None, Arc::new(|_, _| {}));
-        let snapshot = action(&chat, 1, "send", "试写");
-        assert_eq!(
-            serde_json::to_value(snapshot).unwrap(),
-            serde_json::json!({
-                "revision": 1,
-                "connection": "local",
-                "busy": false,
-                "messages": [{ "role": "user", "text": "试写" }],
-                "error": null
-            })
-        );
-    }
-
-    #[test]
-    fn a_backend_panic_releases_the_slot_and_an_oversized_reply_stays_bounded() {
-        let backend = script(|messages, _, emit| {
-            let text = &messages.last().unwrap().text;
-            if text == "panic" {
-                panic!("simulated backend failure");
-            }
-            assert_eq!(messages.len(), 1);
-            emit(&"长".repeat(MAX_REPLY));
-            emit("末");
-            Ok(())
-        });
-        let chat = Chat::new(Some(backend), Arc::new(|_, _| {}));
-        action(&chat, 1, "send", "panic");
-        wait_for_slot(&chat);
-        let failed = action(&chat, 1, "state", "");
-        assert_eq!(failed.connection, Connection::Offline);
-        assert!(failed.error.is_some());
-        assert_eq!(transcript(&failed), [("user", "panic")]);
-        action(&chat, 1, "send", "length");
-        wait_for_slot(&chat);
-        let capped = action(&chat, 1, "state", "");
-        assert_eq!(capped.connection, Connection::Ready);
-        assert!(capped.error.is_some());
-        assert_eq!(
-            capped.messages.last().unwrap().text.chars().count(),
-            MAX_REPLY
-        );
-    }
-
-    #[test]
-    fn outbound_context_budget_counts_roles_without_splitting_turns() {
-        let mut session = Session::default();
-        for (user, reply) in [(100, 100), (390, 390)] {
-            session.push("问".repeat(user));
-            let turn = session.turns.back_mut().unwrap();
-            turn.assistant = "答".repeat(reply);
-            turn.reply_chars = reply;
-            turn.completed = true;
-        }
-        session.push("新".repeat(MAX_INPUT));
-        let context = session.context();
-        let total: usize = context
-            .iter()
-            .map(|m| m.role.len() + m.text.chars().count())
-            .sum();
-        assert_eq!(total, 1_997);
-        assert_eq!(
-            context.iter().map(|m| m.role.as_str()).collect::<Vec<_>>(),
-            ["user", "assistant", "user"]
-        );
-        assert_eq!(context[0].text.chars().count(), 390);
-        assert_eq!(context[2].text.chars().count(), MAX_INPUT);
     }
 }

@@ -1,6 +1,15 @@
 export type Form = 'q' | 'mature'
+export type BubbleTab = 'chat' | 'memory' | 'settings'
+export type AutonomyMode = 'quiet' | 'lively'
+export type HostState = {
+  locked: boolean
+  autonomyMode: AutonomyMode
+  editing: boolean
+  gaze: boolean
+}
 type Action = 'ready' | 'bubble' | 'dismiss' | 'drag' | 'scale' | 'edit' | 'quit'
-type IPC = { core: { invoke: (command: string, args: Record<string,unknown>) => Promise<unknown> } }
+type PrefKey = 'locked' | 'autonomy' | 'gaze' | 'action' | 'visibility' | 'form'
+type IPC = { core: { invoke: (command: string, args: Record<string, unknown>) => Promise<unknown> } }
 declare global {
   interface Window { __TAURI__?: IPC }
 }
@@ -10,10 +19,13 @@ const params = new URLSearchParams(location.search)
 export const instance = params.get('bubble') || params.get('pet') || '1'
 export const isBubble = params.has('bubble')
 export const initialForm: Form = params.get('form') === 'mature' ? 'mature' : 'q'
+export const initialExpanded = params.get('mode') === 'expanded'
+const rawTab = params.get('tab')
+export const initialTab: BubbleTab = rawTab === 'memory' || rawTab === 'settings' ? rawTab : 'chat'
 export const inHost = !!native
 
 export async function action(action: Action, value = 0) {
-  if (native) await native.invoke('pet_action', {action, value})
+  if (native) await native.invoke('pet_action', { action, value })
   else if (action === 'bubble' || action === 'dismiss') {
     window.dispatchEvent(new CustomEvent('preview-bubble', { detail: action === 'bubble' }))
   } else if (action === 'edit') {
@@ -23,6 +35,37 @@ export async function action(action: Action, value = 0) {
     window.dispatchEvent(new CustomEvent('aqua:scale', { detail: value }))
   }
 }
+
 export async function region(width: number, height: number, rects: number[][]) {
-  if (native) await native.invoke('pet_region', {width, height, rects})
+  if (native) await native.invoke('pet_region', { width, height, rects })
+}
+
+export async function openPanel(expanded: boolean, tab: BubbleTab = 'chat') {
+  if (native) {
+    await native.invoke('pet_open_panel', { expanded, tab })
+  } else {
+    window.dispatchEvent(new CustomEvent('preview-bubble', { detail: true }))
+    window.dispatchEvent(new CustomEvent('aqua:bubble-view', { detail: { expanded, tab } }))
+  }
+}
+
+export async function setPref(key: PrefKey, value: string) {
+  if (native) {
+    await native.invoke('pet_set_pref', { key, value })
+  } else if (key === 'autonomy') {
+    window.dispatchEvent(new CustomEvent('aqua:autonomy', { detail: value }))
+  } else if (key === 'action') {
+    window.dispatchEvent(new CustomEvent('aqua:trigger-behavior', { detail: { name: value } }))
+  } else if (key === 'form') {
+    window.dispatchEvent(new CustomEvent('aqua:set-form', { detail: value }))
+  }
+}
+
+export async function interact(touchType: string, posture?: string) {
+  if (native) await native.invoke('pet_interact', { touchType, posture: posture ?? null })
+}
+
+export async function memoryAction(action: 'add' | 'delete' | 'clear', text = '', id?: number) {
+  if (!native) return null
+  return await native.invoke('memory_action', { action, text, id: id ?? null })
 }

@@ -1,8 +1,8 @@
 //! Windows OpenSSH is the only network client. The WebView cannot choose
 //! a command, machine, endpoint or session identifier.
-use super::chat::{Backend, Failure, Message};
+use super::chat::{Backend, ChatDoneMeta, ChatRequest, CompactTurn, Failure, ProbeMeta};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{
     env, fs,
     io::{BufRead, BufReader, Read, Write},
@@ -19,6 +19,7 @@ use std::{
 
 const LOST: &str = "未能连接 Jetson，请检查设备和 SSH 配置。";
 const BROKEN: &str = "回复连接中断，已保留收到的内容。";
+const UPGRADE: &str = "Jetson 服务端协议版本过旧，请升级服务端。";
 const REMOTE: &str = "docker exec -i aqua-companion python3 -u /opt/aqua/stream.py";
 
 #[derive(Deserialize)]
@@ -45,45 +46,110 @@ pub fn configured() -> Option<Arc<dyn Backend>> {
     valid(&device.host).then(|| Arc::new(device) as Arc<dyn Backend>)
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Packet {
-    Ready(u8),
-    Delta(String),
-    Done(bool),
-    Error(String),
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum StreamKind {
+    Probe,
+    Chat,
+    Compact,
 }
 
-fn accept(line: &str, probe: bool, emit: &mut dyn FnMut(&str)) -> Result<bool, Failure> {
-    match serde_json::from_str::<Packet>(line) {
-        Ok(Packet::Ready(1)) if probe => Ok(true),
-        Ok(Packet::Done(true)) if !probe => Ok(true),
-        Ok(Packet::Delta(text)) if !probe => {
-            emit(&text);
-            Ok(false)
-        }
-        Ok(Packet::Error(code)) if !probe => Err(match code.as_str() {
-            "limit" => Failure::Reply("本次回复达到长度上限，已保留片段。"),
-            "context" => Failure::Reply("超出模型上下文，请缩短消息或清空对话后重试。"),
-            "incomplete" => Failure::Offline(BROKEN),
-            _ => Failure::Offline("Jetson 模型暂不可用，请稍后重新连接。"),
-        }),
-        _ => Err(if probe { LOST } else { BROKEN }.into()),
+#[derive(Default)]
+struct StreamOutcome {
+    probe: ProbeMeta,
+    done: ChatDoneMeta,
+    summary: String,
+}
+
+fn map_error(code: &str) -> Failure {
+    match code {
+        "upgrade" => Failure::Offline(UPGRADE),
+        "limit" => Failure::Reply("本次回复达到长度上限，已保留片段。"),
+        "context" => Failure::Reply("超出模型上下文，请缩短消息或清空对话后重试。"),
+        "incomplete" => Failure::Offline(BROKEN),
+        _ => Failure::Offline("Jetson 模型暂不可用，请稍后重新连接。"),
     }
 }
 
-impl Backend for Jetson {
-    fn run(
+fn accept(
+    line: &str,
+    kind: StreamKind,
+    emit: &mut dyn FnMut(&str),
+    outcome: &mut StreamOutcome,
+) -> Result<bool, Failure> {
+    let Ok(val) = serde_json::from_str::<Value>(line) else {
+        return Err(if kind == StreamKind::Probe { LOST } else { BROKEN }.into());
+    };
+    let Some(obj) = val.as_object() else {
+        return Err(if kind == StreamKind::Probe { LOST } else { BROKEN }.into());
+    };
+    if let Some(code) = obj.get("error").and_then(Value::as_str) {
+        return Err(if kind == StreamKind::Probe && code != "upgrade" {
+            LOST.into()
+        } else {
+            map_error(code)
+        });
+    }
+    match kind {
+        StreamKind::Probe => {
+            if obj.get("ready").and_then(Value::as_u64) == Some(2) && obj.get("delta").is_none() {
+                outcome.probe.ctx_size = obj
+                    .get("ctx_size")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as usize);
+                outcome.probe.persona_tokens = obj
+                    .get("persona_tokens")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as usize);
+                return Ok(true);
+            }
+            Err(LOST.into())
+        }
+        StreamKind::Chat => {
+            if obj.len() == 1 {
+                if let Some(text) = obj.get("delta").and_then(Value::as_str) {
+                    emit(text);
+                    return Ok(false);
+                }
+            }
+            if obj.get("done").and_then(Value::as_bool) == Some(true) && obj.get("delta").is_none() {
+                outcome.done.prompt_tokens = obj
+                    .get("prompt_tokens")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as usize);
+                outcome.done.cached_tokens = obj
+                    .get("cached_tokens")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as usize);
+                return Ok(true);
+            }
+            Err(BROKEN.into())
+        }
+        StreamKind::Compact => {
+            if obj.get("delta").is_none() {
+                if let Some(summary) = obj.get("summary").and_then(Value::as_str) {
+                    let trimmed = summary.trim();
+                    if !trimmed.is_empty() {
+                        outcome.summary = trimmed.to_owned();
+                        return Ok(true);
+                    }
+                }
+            }
+            Err(BROKEN.into())
+        }
+    }
+}
+
+impl Jetson {
+    fn execute(
         &self,
-        messages: &[Message],
+        mut request: String,
+        kind: StreamKind,
         cancel: &AtomicBool,
         emit: &mut dyn FnMut(&str),
-    ) -> Result<(), Failure> {
+    ) -> Result<StreamOutcome, Failure> {
         let system = PathBuf::from(env::var_os("SystemRoot").ok_or(LOST)?);
-        let mut request = json!({"version":1,"watch":true,"messages":messages}).to_string();
         request.push('\n');
-        let probe = messages.is_empty();
-        let deadline = Instant::now() + Duration::from_secs(if probe { 12 } else { 60 });
+        let deadline = Instant::now() + Duration::from_secs(if kind == StreamKind::Probe { 12 } else { 150 });
         let mut child = Command::new(system.join(r"System32\OpenSSH\ssh.exe"))
             .creation_flags(0x08000000) // CREATE_NO_WINDOW
             .args([
@@ -107,21 +173,20 @@ impl Backend for Jetson {
         let mut input = child.stdin.take().expect("piped stdin");
         let output = child.stdout.take().expect("piped stdout");
         let (tx, rx) = mpsc::sync_channel(16);
-        // Bound both data in flight and total bytes from the device. Hold
-        // stdin open until the reader exits to signal a live client.
         let reader = thread::Builder::new()
             .name("aqua-ssh".into())
             .spawn(move || {
                 if input.write_all(request.as_bytes()).is_err() {
                     return;
                 }
-                for line in BufReader::new(output.take(256 * 1024)).lines() {
+                for line in BufReader::new(output.take(512 * 1024)).lines() {
                     let Ok(line) = line else { break };
                     if tx.send(line).is_err() {
                         break;
                     }
                 }
             });
+        let mut outcome = StreamOutcome::default();
         let result = (|| {
             let mut received = false;
             loop {
@@ -133,7 +198,7 @@ impl Backend for Jetson {
                 }
                 match rx.recv_timeout(Duration::from_millis(35)) {
                     Ok(line) => {
-                        if accept(&line, probe, emit)? {
+                        if accept(&line, kind, emit, &mut outcome)? {
                             return Ok(());
                         }
                         received = true;
@@ -151,7 +216,54 @@ impl Backend for Jetson {
         if let Ok(reader) = reader {
             let _ = reader.join();
         }
-        result
+        result.map(|()| outcome)
+    }
+}
+
+impl Backend for Jetson {
+    fn probe(&self, cancel: &AtomicBool) -> Result<ProbeMeta, Failure> {
+        let req = json!({"version":2,"op":"probe","watch":true,"messages":[]}).to_string();
+        self.execute(req, StreamKind::Probe, cancel, &mut |_| {})
+            .map(|o| o.probe)
+    }
+
+    fn run(
+        &self,
+        req: &ChatRequest,
+        cancel: &AtomicBool,
+        emit: &mut dyn FnMut(&str),
+    ) -> Result<ChatDoneMeta, Failure> {
+        let payload = json!({
+            "version": 2,
+            "op": "chat",
+            "watch": true,
+            "messages": req.messages,
+            "summary": req.summary,
+            "memories": req.memories,
+            "max_tokens": req.max_tokens,
+            "reset_cache": req.reset_cache,
+        })
+        .to_string();
+        self.execute(payload, StreamKind::Chat, cancel, emit)
+            .map(|o| o.done)
+    }
+
+    fn compact(
+        &self,
+        prior_summary: &str,
+        turns: &[CompactTurn],
+        cancel: &AtomicBool,
+    ) -> Result<String, Failure> {
+        let payload = json!({
+            "version": 2,
+            "op": "compact",
+            "watch": true,
+            "prior_summary": prior_summary,
+            "turns": turns,
+        })
+        .to_string();
+        self.execute(payload, StreamKind::Compact, cancel, &mut |_| {})
+            .map(|o| o.summary)
     }
 }
 
@@ -169,32 +281,44 @@ mod tests {
     }
 
     #[test]
-    fn only_the_expected_stream_can_finish_and_device_errors_stay_private() {
-        assert_eq!(accept(r#"{"ready":1}"#, true, &mut |_| panic!()), Ok(true));
+    fn v2_packets_stream_cleanly_and_keep_device_errors_private() {
+        let mut out = StreamOutcome::default();
+        assert_eq!(
+            accept(r#"{"ready":2,"ctx_size":16384,"persona_tokens":240}"#, StreamKind::Probe, &mut |_| panic!(), &mut out),
+            Ok(true)
+        );
+        assert_eq!(out.probe.ctx_size, Some(16384));
+        assert_eq!(out.probe.persona_tokens, Some(240));
+        assert!(accept(r#"{"ready":1}"#, StreamKind::Probe, &mut |_| panic!(), &mut out).is_err());
+
         for bad in [
-            r#"{"ready":1}"#,
+            r#"{"ready":2}"#,
             r#"{"done":false}"#,
             r#"{"error":"private"}"#,
             "private",
             r#"{"delta":"private","done":true}"#,
         ] {
-            let err = accept(bad, false, &mut |_| panic!()).unwrap_err();
+            let err = accept(bad, StreamKind::Chat, &mut |_| panic!(), &mut out).unwrap_err();
             assert!(!format!("{err:?}").contains("private"));
         }
-        assert!(matches!(
-            accept(r#"{"error":"limit"}"#, false, &mut |_| panic!()),
-            Err(Failure::Reply(_))
-        ));
+        assert_eq!(accept(r#"{"error":"upgrade"}"#, StreamKind::Chat, &mut |_| panic!(), &mut out), Err(Failure::Offline(UPGRADE)));
+        assert!(matches!(accept(r#"{"error":"limit"}"#, StreamKind::Chat, &mut |_| panic!(), &mut out), Err(Failure::Reply(_))));
+
         let mut s = String::new();
-        assert_eq!(
-            accept(r#"{"delta":"你好"}"#, false, &mut |x| s.push_str(x)),
-            Ok(false)
-        );
+        assert_eq!(accept(r#"{"delta":"你好"}"#, StreamKind::Chat, &mut |x| s.push_str(x), &mut out), Ok(false));
         assert_eq!(s, "你好");
         assert_eq!(
-            accept(r#"{"done":true}"#, false, &mut |_| panic!()),
+            accept(r#"{"done":true,"prompt_tokens":400,"cached_tokens":250}"#, StreamKind::Chat, &mut |_| panic!(), &mut out),
             Ok(true)
         );
-        assert!(accept(r#"{"done":true}"#, true, &mut |_| panic!()).is_err());
+        assert_eq!(out.done, ChatDoneMeta { prompt_tokens: Some(400), cached_tokens: Some(250) });
+
+        let mut compact_out = StreamOutcome::default();
+        assert_eq!(
+            accept(r#"{"summary":"已确认喜欢热白饭。"}"#, StreamKind::Compact, &mut |_| panic!(), &mut compact_out),
+            Ok(true)
+        );
+        assert_eq!(compact_out.summary, "已确认喜欢热白饭。");
+        assert!(accept(r#"{"summary":"   "}"#, StreamKind::Compact, &mut |_| panic!(), &mut compact_out).is_err());
     }
 }

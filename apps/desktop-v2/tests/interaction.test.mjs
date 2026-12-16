@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { corners, gesture, handleScale, previewFrame, relativePoint, silhouette } from '../src/geometry.ts'
 import { petGesture } from '../src/petGesture.ts'
 
-const sample = (x, ms, id = 1) => ({ screenX: x, screenY: 140, timeStamp: ms, pointerId: id })
+const sample = (x, ms, id = 1, y = 140) => ({ screenX: x, screenY: y, timeStamp: ms, pointerId: id })
 
 test('regular gestures separate taps, a sustained stroke and a cancelled press', () => {
   const input = petGesture(gesture())
@@ -23,6 +23,38 @@ test('regular gestures separate taps, a sustained stroke and a cancelled press',
   input.begin(sample(50,0), false, 320)
   input.cancel()
   assert.equal(input.finish(sample(50,2)), undefined)
+})
+
+test('zone-aware drag holds body after 16px, head after 40px, and respects locked state', () => {
+  const input = petGesture(gesture())
+  // Body/tail zone (>=0.45): 18px triggers hold and drop on finish
+  input.begin(sample(100, 0), false, 320, { relY: 0.7, locked: false })
+  assert.equal(input.move(sample(110, 10)), undefined)
+  assert.deepEqual(input.move(sample(118, 20)), { action: 'hold', delta: { x: 18, y: 0 } })
+  assert.deepEqual(input.move(sample(125, 30)), { action: 'move', delta: { x: 25, y: 0 } })
+  assert.equal(input.finish(sample(125, 40)), 'drop')
+
+  // Head zone (<0.45): short swipe strokes, >40px transitions to hold
+  input.begin(sample(100, 0), false, 320, { relY: 0.25, locked: false })
+  assert.equal(input.move(sample(125, 20)).action, 'stroke')
+  assert.deepEqual(input.move(sample(145, 40)), { action: 'hold', delta: { x: 45, y: 0 } })
+  assert.equal(input.finish(sample(145, 50)), 'drop')
+
+  // Locked: never triggers hold in either zone, head swipe still strokes
+  input.begin(sample(100, 0), false, 320, { relY: 0.7, locked: true })
+  assert.equal(input.move(sample(180, 20)), undefined)
+  assert.equal(input.finish(sample(180, 30)), undefined)
+
+  input.begin(sample(100, 0), false, 320, { relY: 0.2, locked: true })
+  assert.equal(input.move(sample(130, 20)).action, 'stroke')
+  assert.equal(input.move(sample(180, 40)), undefined)
+})
+
+test('silhouette threshold ignores faint ground shadow alpha when threshold is 72', () => {
+  const pixels = new Uint8ClampedArray(10 * 10 * 4)
+  pixels[(5 * 10 + 5) * 4 + 3] = 60
+  assert.ok(silhouette(pixels, 10, 10, 0, 6).length > 0)
+  assert.equal(silhouette(pixels, 10, 10, 0, 72).length, 0)
 })
 
 test('editing has one pickup, a series of absolute offsets and one drop, never chat', () => {

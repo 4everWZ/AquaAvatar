@@ -12,12 +12,25 @@
         {
           "identifier": "pet",
           "windows": ["pet-*"],
-          "permissions": ["allow-pet-action", "allow-pet-region"]
+          "permissions": [
+            "allow-pet-action",
+            "allow-pet-region",
+            "allow-pet-open-panel",
+            "allow-pet-set-pref",
+            "allow-pet-interact"
+          ]
         },
         {
           "identifier": "bubble",
           "windows": ["bubble-*"],
-          "permissions": ["allow-pet-action", "allow-chat-action", "allow-chat-draft"]
+          "permissions": [
+            "allow-pet-action",
+            "allow-pet-open-panel",
+            "allow-pet-set-pref",
+            "allow-chat-action",
+            "allow-chat-draft",
+            "allow-memory-action"
+          ]
         }
       ]
     }

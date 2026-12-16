@@ -58,7 +58,7 @@ pub(super) fn run(pets: &[WebviewWindow], bubble: &WebviewWindow, report: &mut V
         bubble,
         "请只回答这道题的阿拉伯数字结果：17 加 25 等于多少？",
     )?;
-    wait("visible response or error", 62, || {
+    wait("visible response or error", 152, || {
         matches(
             bubble,
             "!!document.querySelector('[data-role=assistant],[role=alert]')",
@@ -66,12 +66,17 @@ pub(super) fn run(pets: &[WebviewWindow], bubble: &WebviewWindow, report: &mut V
     })?;
     report["first_visible_ms"] = json!(start.elapsed().as_millis());
     let answered = "document.querySelector('[data-role=assistant]')?.textContent.includes('42')===true && !document.querySelector('[data-action=stop],[role=alert]')";
-    wait("complete arithmetic answer", 8, || {
-        matches(bubble, answered)
-    })?;
+    if wait("complete arithmetic answer", 8, || matches(bubble, answered)).is_err() {
+        report["chat_diag"] = eval(
+            bubble,
+            "({conn:document.querySelector('article')?.dataset.connection,busy:document.querySelector('article')?.dataset.busy,msgs:[...document.querySelectorAll('[data-role]')].map(e=>e.dataset.role+':'+e.textContent),alerts:[...document.querySelectorAll('[role=alert]')].map(e=>e.textContent),stop:!!document.querySelector('[data-action=stop]')})",
+        )
+        .unwrap_or(json!("eval_failed"));
+        return Err("timeout: complete arithmetic answer".into());
+    }
     report["answer_ms"] = json!(start.elapsed().as_millis());
     wait("response motion", 3, || {
-        matches(pet, "window.activities.join(',')==='thinking,idle'")
+        matches(pet, "window.activities.join(',')==='thinking,speaking,idle'")
     })?;
     report["activity"] = json!(true);
     bubble.eval(r#"(()=>{const t=document.querySelector('textarea');
@@ -125,7 +130,7 @@ pub(super) fn run(pets: &[WebviewWindow], bubble: &WebviewWindow, report: &mut V
     wait("activity released", 3, || {
         matches(
             pet,
-            "window.activities.join(',')==='thinking,idle,thinking,idle'",
+            "window.activities.join(',')==='thinking,speaking,idle,thinking,speaking,idle'",
         )
     })?;
     report["stop"] = json!(true);

@@ -168,3 +168,17 @@ test('closing a bubble discards outstanding reads without cancelling the owner�
   assert.deepEqual(changes,[])
   assert.deepEqual(calls,['state'])
 })
+
+test('preview transport increments epoch on clear and supports compact action safely', async () => {
+  const preview = chatTransport()
+  const changes = []
+  const reader = openChat(preview, state => changes.push(state))
+  await reader.start()
+  assert.equal(changes.at(-1).epoch, 0)
+  assert.equal(await reader.run('send', '你好'), true)
+  assert.equal(await reader.run('compact'), true)
+  assert.equal(await reader.run('clear'), true)
+  assert.equal(changes.at(-1).epoch, 1)
+  assert.deepEqual(changes.at(-1).messages, [])
+  reader.dispose()
+})

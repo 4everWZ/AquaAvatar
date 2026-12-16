@@ -1,0 +1,326 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashSet,
+    fs::{self, OpenOptions},
+    io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+pub const MAX_MEMORIES: usize = 30;
+const RECALL_MAX_CHARS: usize = 1800;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct MemoryEntry {
+    pub id: u64,
+    pub text: String,
+    pub created_at: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct StoredTurn {
+    pub user: String,
+    pub assistant: String,
+    #[serde(default)]
+    pub state_prefix: String,
+    #[serde(default)]
+    pub media_tags: Vec<String>,
+    pub reply_chars: usize,
+    pub truncated: bool,
+    pub completed: bool,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PersistedState {
+    pub version: u32,
+    pub epoch: u64,
+    pub summary: String,
+    pub compaction_count: u32,
+    pub last_prompt_tokens: usize,
+    pub turns: Vec<StoredTurn>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct ArchiveRow {
+    epoch: u64,
+    user: String,
+    assistant: String,
+    ts: u64,
+}
+
+pub fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[derive(Clone, Debug)]
+pub struct ChatStore {
+    root: Option<PathBuf>,
+}
+
+impl ChatStore {
+    pub fn in_memory() -> Self {
+        Self { root: None }
+    }
+
+    pub fn at_root(root: PathBuf) -> Self {
+        Self { root: Some(root) }
+    }
+
+    fn pet_dir(&self, id: usize) -> Option<PathBuf> {
+        self.root.as_ref().map(|r| r.join("pets").join(format!("pet-{id}")))
+    }
+
+    fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+        let Some(parent) = path.parent() else {
+            return Err("invalid storage path".into());
+        };
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+        if fs::rename(&tmp, path).is_err() {
+            let _ = fs::remove_file(path);
+            fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn load_state(&self, id: usize) -> Option<PersistedState> {
+        let path = self.pet_dir(id)?.join("state.json");
+        let raw = fs::read(path).ok()?;
+        let parsed: PersistedState = serde_json::from_slice(&raw).ok()?;
+        (parsed.version == 1).then_some(parsed)
+    }
+
+    pub fn save_state(&self, id: usize, state: &PersistedState) -> Result<(), String> {
+        let Some(dir) = self.pet_dir(id) else {
+            return Ok(());
+        };
+        let bytes = serde_json::to_vec(state).map_err(|e| e.to_string())?;
+        Self::atomic_write(&dir.join("state.json"), &bytes)
+    }
+
+    pub fn load_memories(&self, id: usize) -> Vec<MemoryEntry> {
+        let Some(path) = self.pet_dir(id).map(|d| d.join("memories.json")) else {
+            return Vec::new();
+        };
+        let Ok(raw) = fs::read(path) else {
+            return Vec::new();
+        };
+        let mut list: Vec<MemoryEntry> = serde_json::from_slice(&raw).unwrap_or_default();
+        list.sort_by_key(|m| m.id);
+        list.truncate(MAX_MEMORIES);
+        list
+    }
+
+    pub fn save_memories(&self, id: usize, memories: &[MemoryEntry]) -> Result<(), String> {
+        let Some(dir) = self.pet_dir(id) else {
+            return Ok(());
+        };
+        let mut sorted = memories.to_vec();
+        sorted.sort_by_key(|m| m.id);
+        sorted.truncate(MAX_MEMORIES);
+        let bytes = serde_json::to_vec(&sorted).map_err(|e| e.to_string())?;
+        Self::atomic_write(&dir.join("memories.json"), &bytes)
+    }
+
+    pub fn append_archive(&self, id: usize, epoch: u64, turns: &[StoredTurn]) -> Result<(), String> {
+        let Some(dir) = self.pet_dir(id) else {
+            return Ok(());
+        };
+        if turns.is_empty() {
+            return Ok(());
+        }
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("archive.jsonl"))
+            .map_err(|e| e.to_string())?;
+        let ts = now_unix_secs();
+        for turn in turns {
+            let row = ArchiveRow {
+                epoch,
+                user: turn.user.clone(),
+                assistant: turn.assistant.clone(),
+                ts,
+            };
+            let line = serde_json::to_string(&row).map_err(|e| e.to_string())?;
+            writeln!(file, "{line}").map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn archived_count(&self, id: usize) -> usize {
+        let Some(path) = self.pet_dir(id).map(|d| d.join("archive.jsonl")) else {
+            return 0;
+        };
+        let Ok(file) = fs::File::open(path) else {
+            return 0;
+        };
+        BufReader::new(file).lines().map_while(Result::ok).count()
+    }
+
+    pub fn clear_session(&self, id: usize) -> Result<(), String> {
+        let Some(dir) = self.pet_dir(id) else {
+            return Ok(());
+        };
+        for name in ["state.json", "state.json.tmp", "archive.jsonl"] {
+            let p = dir.join(name);
+            if p.exists() {
+                let _ = fs::remove_file(p);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn recall(&self, id: usize, query: &str, limit: usize, max_chars: usize) -> Option<String> {
+        let path = self.pet_dir(id)?.join("archive.jsonl");
+        let file = fs::File::open(path).ok()?;
+        let tokens = query_tokens(query);
+        if tokens.is_empty() {
+            return None;
+        }
+        let mut scored: Vec<(usize, usize, String)> = Vec::new();
+        for (idx, line) in BufReader::new(file).lines().map_while(Result::ok).enumerate() {
+            let Ok(row) = serde_json::from_str::<ArchiveRow>(&line) else {
+                continue;
+            };
+            let hay = format!("{} {}", row.user, row.assistant).to_lowercase();
+            let hits = tokens.iter().filter(|tok| hay.contains(tok.as_str())).count();
+            if hits > 0 {
+                scored.push((hits, idx, format!("用户: {} | Aqua: {}", row.user, row.assistant)));
+            }
+        }
+        if scored.is_empty() {
+            return None;
+        }
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        let cap = max_chars.min(RECALL_MAX_CHARS);
+        let mut out = String::new();
+        for (_, _, snippet) in scored.into_iter().take(limit.max(1)) {
+            let sep = if out.is_empty() { "" } else { " ; " };
+            let next_len = out.chars().count() + sep.len() + snippet.chars().count();
+            if next_len > cap {
+                let remain = cap.saturating_sub(out.chars().count() + sep.len());
+                if remain > 16 {
+                    out.push_str(sep);
+                    out.extend(snippet.chars().take(remain));
+                }
+                break;
+            }
+            out.push_str(sep);
+            out.push_str(&snippet);
+        }
+        (!out.is_empty()).then_some(out)
+    }
+}
+
+fn query_tokens(query: &str) -> Vec<String> {
+    let mut set = HashSet::new();
+    let non_ascii: Vec<char> = query
+        .chars()
+        .filter(|c| !c.is_ascii() && !c.is_whitespace())
+        .collect();
+    for pair in non_ascii.windows(2) {
+        let s: String = pair.iter().collect();
+        if !matches!(s.as_str(), "之前" | "上次" | "还记" | "记得" | "得吗" | "前几" | "几天") {
+            set.insert(s);
+        }
+    }
+    for word in query.split(|c: char| !c.is_ascii_alphanumeric()) {
+        if word.len() >= 2 {
+            set.insert(word.to_lowercase());
+        }
+    }
+    set.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "aqua-chat-store-{tag}-{}",
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn persists_state_memories_archive_and_recall_isolated_per_pet() {
+        let root = temp_root("isolated");
+        let store = ChatStore::at_root(root.clone());
+
+        let state = PersistedState {
+            version: 1,
+            epoch: 2,
+            summary: "讨论了热白饭".into(),
+            compaction_count: 1,
+            last_prompt_tokens: 320,
+            turns: vec![StoredTurn {
+                user: "你好".into(),
+                assistant: "我在".into(),
+                state_prefix: "[state] {}".into(),
+                media_tags: vec![],
+                reply_chars: 2,
+                truncated: false,
+                completed: true,
+            }],
+        };
+        store.save_state(1, &state).unwrap();
+        assert_eq!(store.load_state(1), Some(state));
+        assert_eq!(store.load_state(2), None);
+
+        store
+            .save_memories(
+                1,
+                &[
+                    MemoryEntry { id: 2, text: "喜欢热白饭".into(), created_at: 2 },
+                    MemoryEntry { id: 1, text: "不要加班太晚".into(), created_at: 1 },
+                ],
+            )
+            .unwrap();
+        let loaded_mem = store.load_memories(1);
+        assert_eq!(loaded_mem.iter().map(|m| m.id).collect::<Vec<_>>(), vec![1, 2]);
+        assert!(store.load_memories(2).is_empty());
+
+        store
+            .append_archive(
+                1,
+                1,
+                &[StoredTurn {
+                    user: "灯塔和鲸鱼怎么样".into(),
+                    assistant: "灯塔很亮".into(),
+                    state_prefix: String::new(),
+                    media_tags: vec![],
+                    reply_chars: 4,
+                    truncated: false,
+                    completed: true,
+                }],
+            )
+            .unwrap();
+        assert_eq!(store.archived_count(1), 1);
+        let recalled = store.recall(1, "之前聊过的灯塔", 3, 1800).unwrap();
+        assert!(recalled.contains("灯塔"));
+
+        store.clear_session(1).unwrap();
+        assert_eq!(store.load_state(1), None);
+        assert_eq!(store.archived_count(1), 0);
+        assert_eq!(store.load_memories(1).len(), 2);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn in_memory_store_is_a_clean_noop() {
+        let store = ChatStore::in_memory();
+        store.save_state(1, &PersistedState::default()).unwrap();
+        assert_eq!(store.load_state(1), None);
+        assert_eq!(store.recall(1, "灯塔", 3, 1800), None);
+    }
+}

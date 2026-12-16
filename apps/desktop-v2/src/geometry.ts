@@ -1,5 +1,5 @@
 // Generate narrow bands from the alpha channel, then dilate for hair and tail motion.
-export function silhouette(pixels: Uint8ClampedArray, width: number, height: number, pad = 2) {
+export function silhouette(pixels: Uint8ClampedArray, width: number, height: number, pad = 2, threshold = 6) {
   const rects: number[][] = []
   for (let y = 0; y < height; y++) {
     let start = -1
@@ -11,7 +11,7 @@ export function silhouette(pixels: Uint8ClampedArray, width: number, height: num
     for (let x = 0; x < width; x++) {
       let sourceY = Math.max(0, y - pad)
       const last = Math.min(height - 1, y + pad)
-      while (sourceY <= last && pixels[(sourceY * width + x) * 4 + 3] <= 6) sourceY++
+      while (sourceY <= last && pixels[(sourceY * width + x) * 4 + 3] <= threshold) sourceY++
       if (sourceY > last) continue
       if (start < 0 || x - end > 2 * pad + 1) {
         flush()
