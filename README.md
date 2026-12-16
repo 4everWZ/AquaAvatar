@@ -83,7 +83,7 @@ pnpm test
 pnpm p0 --manifest-only
 
 # Run the full asset-free Node test suite (engine, plugins, contracts, desktop-v2, jetson)
-node --test packages/engine/*.test.mjs plugins/body/*.test.mjs plugins/head/*.test.mjs plugins/behavior/*.test.mjs plugins/sprite-pet/*.test.mjs apps/desktop/tests/*.test.mjs tools/distribution/*.test.mjs tools/performance/*.test.mjs packages/contracts/*.test.mjs tools/jetson/*.test.mjs tools/jetson-vision/*.test.mjs apps/desktop-v2/tests/*.test.mjs
+node --test packages/engine/*.test.mjs plugins/body/*.test.mjs plugins/head/*.test.mjs plugins/behavior/*.test.mjs plugins/sprite-pet/*.test.mjs tools/distribution/*.test.mjs packages/contracts/*.test.mjs tools/jetson/*.test.mjs tools/jetson-vision/*.test.mjs apps/desktop-v2/tests/*.test.mjs
 
 # Run Jetson chat protocol v2 tests
 uv run --project tools/art-pipeline --locked python -B -m unittest discover -s tools/jetson-chat -v

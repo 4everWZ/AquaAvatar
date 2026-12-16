@@ -10,7 +10,7 @@
 ## 使用与模块指南
 
 - [2.0 桌宠预览（Tauri 2 + WebView2）](../apps/desktop-v2/README.md) · [Jetson 文字服务（协议 v2）](../tools/jetson-chat/README.md) · [共享运行包导出（0.3.0）](../tools/distribution/README.md)
-- [动作检视与浏览器基准](../apps/viewer/README.md) · [Agent 运行时契约 v1](../packages/contracts/README.md) · [桌面资源测量工具](../tools/performance/README.md)
+- [动作检视与浏览器基准](../apps/viewer/README.md) · [Agent 运行时契约 v1](../packages/contracts/README.md)
 
 ## 2.0 实测与验收记录
 
@@ -20,6 +20,5 @@
 
 ## 历史 v1.1 / r5 归档
 
-- [r5 Windows 桌宠](desktop.md) · [r5 陪伴与授权](companion.md) · [v1.1 实验交接（已由 handoff.md 接替）](p0-handoff.md)
 - 历史实测：[P0 基线](../evaluations/results/p0-baseline.md) · [P1 母版拆层](../evaluations/results/p1-layers.md) · [P2 与双宿主交付](../evaluations/results/p2-hosts.md) · [r5 桌面实测](../evaluations/results/desktop-r5.md)
-- 注：`archive/mature-live2d`、`archive/mature-front-rig`、`archive/mature-seven-views` 与 `archive/mature-toon3d` 为仅保留在本地的成女方向历史实验分支（未推送远端）。
+- 注：旧版 r5 Electron 宿主源码与早期 v1.1 文档（`docs/desktop.md`、`docs/companion.md`、`docs/p0-handoff.md`、`tools/performance/`）已移出主线，可通过 Git 历史 `481d0b1` 查看或恢复；`archive/mature-live2d`、`archive/mature-front-rig`、`archive/mature-seven-views` 与 `archive/mature-toon3d` 为仅保留在本地的成女方向历史实验分支（未推送远端）。

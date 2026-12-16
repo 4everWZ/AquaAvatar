@@ -14,7 +14,7 @@
 
 | 工作 | 状态与下一项验收 |
 |---|---|
-| P0-A 版本、设备 | 已保留 r5 与旧推理容器恢复信息。[实测记录](../evaluations/results/aqua-v2-p0.md)列明测试边界。 |
+| P0-A 版本、设备 | 已保留 r5 与旧推理容器恢复信息（r5 源码与早期文档归档于 Git 历史 `481d0b1`）。[实测记录](../evaluations/results/aqua-v2-p0.md)列明测试边界。 |
 | P0-B 宿主 | [alpha.4](../apps/desktop-v2/README.md)已验证多窗、轮廓、编辑和本地气泡。内存仍超目标，跨显示器和长稳待验。 |
 | P0-C 模型 | 已完成[单项视觉试验](../tools/jetson-vision/README.md)。[同一通话联合验证](../tools/jetson/README.md)缺少在板证据。 |
 | P0-D 契约 | [Agent 契约 v1](../packages/contracts/README.md)已验证合成事件和授权。真实来源与跨插件接入待验。 |

@@ -24,7 +24,7 @@ function hasValidMagic(bytes, mime) {
 export async function stageLocal({
   input = process.env.AQUA_RIG_DIR
     ? resolve(process.env.AQUA_RIG_DIR)
-    : join(project, '../../.local/desktop-release/AquaAvatar-1.1.0-win32-x64-r5/resources/app/rig-assets'),
+    : join(project, '../../.local/rig-assets'),
   spriteInput = process.env.AQUA_SPRITE_DIR
     ? resolve(process.env.AQUA_SPRITE_DIR)
     : join(project, '../../.local/sprite-pack/full'),

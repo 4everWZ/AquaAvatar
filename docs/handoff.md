@@ -1,6 +1,6 @@
 # Aqua Avatar 当前项目交接
 
-> 本文件维护 **Wave 3（3A–3C）与 Wave 4** 完成后的当前接手状态、实机基线、Wave 5（`P4`–`P9`）待闭环项与后续探索方向（仅作规划留档，暂不实施）。规范路线由 [AquaAvatar 2.0 方案](aqua-avatar-2.0.md) 维护，历次证据由 `evaluations/results/` 保留，早期 v1.1 阶段索引保留在 [p0-handoff.md](p0-handoff.md)。
+> 本文件维护 **Wave 3（3A–3C）与 Wave 4** 完成后的当前接手状态、实机基线、Wave 5（`P4`–`P9`）待闭环项与后续探索方向（仅作规划留档，暂不实施）。规范路线由 [AquaAvatar 2.0 方案](aqua-avatar-2.0.md) 维护，历次证据由 `evaluations/results/` 保留，早期 r5 / v1.1 文档与源码已收归 Git 历史 `481d0b1`。
 
 ## 当前运行基线（`2026-12-16` · Wave 3A–3C 与 Wave 4 交付）
 
@@ -71,7 +71,7 @@
 # 1. 清单、Python 协议与 Node 全仓单测
 pnpm --silent p0 --manifest-only
 uv run --project tools/art-pipeline --locked python -B -m unittest discover -s tools/jetson-chat -v
-node --test packages/engine/*.test.mjs plugins/body/*.test.mjs plugins/head/*.test.mjs plugins/behavior/*.test.mjs plugins/sprite-pet/*.test.mjs apps/desktop/tests/*.test.mjs tools/distribution/*.test.mjs tools/performance/*.test.mjs packages/contracts/*.test.mjs tools/jetson/*.test.mjs tools/jetson-vision/*.test.mjs apps/desktop-v2/tests/*.test.mjs
+node --test packages/engine/*.test.mjs plugins/body/*.test.mjs plugins/head/*.test.mjs plugins/behavior/*.test.mjs plugins/sprite-pet/*.test.mjs tools/distribution/*.test.mjs packages/contracts/*.test.mjs tools/jetson/*.test.mjs tools/jetson-vision/*.test.mjs apps/desktop-v2/tests/*.test.mjs
 
 # 2. 桌面宿主 Rust 单测（离线锁依赖）与前端单测
 $env:CARGO_HOME = Join-Path (Get-Location).Path 'apps\desktop-v2\src-tauri\.cargo-home'

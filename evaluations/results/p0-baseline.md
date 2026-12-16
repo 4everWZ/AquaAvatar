@@ -30,4 +30,4 @@ Tuber Studio 的 `evaluations/results/live2d-native-preflight-20261111.json` 记
 
 ## 待实机验收
 
-有效 DPI、HDR/VRR、可用显存和宿主的实际渲染 GPU 待测。角色尚未启动渲染。双形态切换、窗口行为、互动、两宿主加载和性能按 [后续实验交接](../../docs/p0-handoff.md) 验收。
+有效 DPI、HDR/VRR、可用显存和宿主的实际渲染 GPU 待测。角色尚未启动渲染。双形态切换、窗口行为、互动、两宿主加载和性能按原后续实验交接（`docs/p0-handoff.md`，已移出主线，可于 Git 提交 `481d0b1` 查看）验收。
