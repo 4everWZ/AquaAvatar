@@ -22,8 +22,9 @@ export function bindSpriteWalk(form, data, source, base) {
   }
   const plan = compile(clip.gait ? spriteLocomotion(form, clip, aspect) : source.plugin)
   const scale = aspect / pack.designWidth
+  const resolve = typeof base === 'function' ? base : file => base + file
   const cells = clip.frames.map(({ rect, offset, atlas }) => ({
-    rect, offset, art: base + pack.atlases[atlas].file, atlas: pack.atlases[atlas],
+    rect, offset, art: resolve(pack.atlases[atlas].file), atlas: pack.atlases[atlas],
   }))
   return {
     direction: clip.gait?.direction ?? source.direction,

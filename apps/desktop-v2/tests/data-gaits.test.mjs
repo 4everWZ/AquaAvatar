@@ -4,6 +4,8 @@ import { setImmediate } from 'node:timers/promises'
 import { createDesktopMotion } from '../src/desktopMotion.ts'
 import { aspect, bindSpriteWalk, desktopGaits } from '../src/gaits.mjs'
 import { validateSpriteManifest } from '../../../packages/engine/sprite-manifest.mjs'
+import { validateDesktopPack } from '../../../packages/contracts/desktop-pack.mjs'
+import { installedPack } from '../src/installed-pack.mjs'
 
 function tailless() {
   const frames = Array.from({ length: 16 }, (_, i) => ({
@@ -23,6 +25,61 @@ function tailless() {
     },
   }
 }
+
+function installable() {
+  const data = tailless()
+  data.character = { id: 'newcomer', displayName: '新朋友' }
+  for (const name of ['eat', 'sit', 'read', 'read_out', 'nap', 'sit_in', 'nap_in']) {
+    data.clips[name] = data.clips.idle
+  }
+  return data
+}
+
+test('installation and walking use the same verified pages and no fallback or remote sources', async () => {
+  const data = installable()
+  const files = []
+  const { options, walk, dispose } = await installedPack(data.character, (file, type) => {
+    files.push(file)
+    return new Blob([file === 'manifest.json' ? JSON.stringify(data) : file], { type })
+  }, async (url, atlas) => assert.equal(await (await fetch(url)).text(), atlas.file))
+  assert.deepEqual(files, ['manifest.json', 'fins-a.png', 'fins-b.webp'])
+  assert.deepEqual(Object.keys(options.character.forms), ['q'])
+  const manifest = await options.fetch(options.resolveResource('q', 'manifest.json'))
+  assert.deepEqual(await manifest.json(), data)
+  assert.equal(options.resolveResource('mature', 'fins-a.png'), undefined)
+  await assert.rejects(options.fetch('https://example.invalid/'))
+  assert.throws(() => options.selectPlugins({ spriteManifest: null }))
+  const steps = walk.plan(false)
+  assert.equal(steps[1].art, options.resolveResource('q', 'fins-b.webp'))
+  dispose()
+  await assert.rejects(fetch(steps[1].art))
+})
+
+test('previewable lite packs cannot take over a desktop or an existing identity', async () => {
+  const data = installable()
+  const lite = { ...data, profile: 'lite', clips: { idle: data.clips.idle } }
+  assert.equal(validateDesktopPack(lite), lite)
+  assert.throws(() => validateDesktopPack(lite, data.character))
+  for (const id of ['aqua', 'dafeiyu', 'default', 'con', 'com9', '../my', 'a/b', ' a', 'A']) {
+    assert.throws(() => validateDesktopPack({ ...data, character: { ...data.character, id } }))
+  }
+  for (const change of [
+    m => { m.character.id = 'wrong' },
+    m => { m.character.displayName = 'Forged' },
+    m => { delete m.clips.sit_in },
+    m => { delete m.clips.walk.gait },
+    m => { m.atlases.first.file = 'aux.png' },
+  ]) {
+    const bad = installable()
+    change(bad)
+    const reads = []
+    await assert.rejects(installedPack(data.character, file => {
+      reads.push(file)
+      return new Blob([JSON.stringify(bad)])
+    }, async () => {}))
+    assert.deepEqual(reads, ['manifest.json'])
+  }
+})
 
 test('16 frames in two renamed pages, on a different canvas and without tail geometry', async t => {
   const pack = tailless()
