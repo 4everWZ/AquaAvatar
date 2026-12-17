@@ -1,0 +1,277 @@
+"""Render aligned Mature 06 turnarounds and test the tail on the 05 motion."""
+
+import argparse
+import json
+import math
+from pathlib import Path
+import sys
+
+import bpy
+from mathutils import Matrix, Vector
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+OUT = ROOT / ".local/reviews/tail-06/mature"
+sys.path.insert(0, str(HERE))
+from check_mature_tail import sections, self_hits, tree, triangles  # noqa: E402
+from mature_detail import detail  # noqa: E402
+from mature_tail_study import (  # noqa: E402
+    CHAIN, END, LEAVES, camera, contact_plane, grounded_pose, key_pose, setup, vertices,
+)
+
+VIEWS = {"front": 0, "side": 90, "rear": 180, "angle": 45, "back-angle": 135}
+
+
+def prepare(width, samples, gpu):
+    from mature_fluke_06 import build
+
+    if not bpy.app.background:
+        raise RuntimeError("Use an independent Blender background process")
+    source = ROOT / ".local/source-assets/blender/Aqua_成熟版.blend"
+    bpy.ops.wm.open_mainfile(filepath=str(source), load_ui=False, use_scripts=False)
+    scene = bpy.context.scene
+    # Apply the prior look to the original model, then replace its entire tail
+    # mesh and material. The new surface has its own rest-space pigmentation.
+    rig, tail, face, basis = setup(scene, True, width, samples, original=True, gpu=gpu)
+    build(tail, CHAIN, LEAVES)
+    detail(scene, rig, basis)
+    for name in CHAIN + LEAVES:
+        bone = rig.pose.bones[name]
+        bone.matrix_basis = Matrix.Identity(4)
+        basis[name] = bone.rotation_quaternion.copy()
+    bpy.context.view_layer.update()
+    return scene, rig, tail, face, basis
+
+
+def fit_turntable(scene, center, width, height, span):
+    # One framing for the entire sweep, including the most oblique views.
+    graph = bpy.context.evaluated_depsgraph_get()
+    points = np.concatenate([vertices(obj, graph) for obj in scene.objects
+                             if obj.type == "MESH" and not obj.hide_render])
+    x, y, z = (points - np.asarray(center)).T
+    span = max(span, 2 * np.abs(z).max() / .94)
+    scene.camera.data.ortho_scale = span
+    scene.render.resolution_x = width
+    scene.render.resolution_y = min(height, int(width * span * .94 / (2 * np.hypot(x, y).max())))
+
+
+def render(scene, tail, views, width, tail_only=False, frame=None, sweep=False):
+    cam = scene.camera
+    cam.rotation_mode = "XYZ"
+    cam.data.type = "ORTHO"
+    cam.data.sensor_fit = "VERTICAL"
+    cam.data.shift_x = cam.data.shift_y = 0
+    height = width if tail_only else width * 2
+    directory = OUT / "sweep" if sweep else OUT
+    shots = ((f"{i:03d}", i) for i in range(0, 181, 5)) if sweep else ((v, VIEWS[v]) for v in views)
+    center = Vector((0, .20, .53) if tail_only else (0, .105, .826))
+    if frame is not None:
+        center.x = .11
+        directory /= f"turn-{frame:02d}"
+        if not tail_only:
+            height = round(width * 1.55)
+    hidden = []
+    if tail_only:
+        directory /= "geometry"
+        for obj in scene.objects:
+            if obj.type == "MESH" and obj != tail and not obj.hide_render:
+                hidden.append(obj)
+                obj.hide_render = True
+    try:
+        fit_turntable(scene, center, width, height, 1.14 if tail_only else 1.76)
+        directory.mkdir(parents=True, exist_ok=True)
+        for view, degrees in shots:
+            yaw = math.radians(degrees)
+            ray = Vector((math.sin(yaw), -math.cos(yaw), 0))
+            cam.location = center + ray * 4
+            cam.rotation_euler = (-ray).to_track_quat("-Z", "Y").to_euler()
+            scene.render.filepath = str(directory / (view + ".png"))
+            bpy.ops.render.render(write_still=True)
+    finally:
+        for obj in hidden:
+            obj.hide_render = False
+
+
+def keyed_poses(scene, rig, tail, face, basis):
+    # The reference pose is accessible at 0, outside playback (1..75).
+    key_pose(rig, face, 0)
+    for frame in range(1, END + 1):
+        scene.frame_set(frame)
+        _, moved = grounded_pose(rig, tail, face, frame, basis)
+        key_pose(rig, face, frame)
+        yield frame, moved
+
+
+def turn(scene, rig, tail, face, basis, motion, save):
+    contact_plane()
+    camera(scene, 32)
+    directory = OUT / "motion"
+    (directory if motion else OUT).mkdir(parents=True, exist_ok=True)
+    for frame, _ in keyed_poses(scene, rig, tail, face, basis):
+        if motion:
+            scene.render.filepath = str(directory / f"{frame:02d}.png")
+            bpy.ops.render.render(write_still=True)
+    if save:
+        scene.timeline_markers.new("Centered stand", frame=0)
+        scene.frame_set(0)
+        scene.render.filepath = "//motion/"
+        bpy.ops.wm.save_as_mainfile(filepath=str(OUT / "mature.blend"), copy=True, compress=True)
+
+
+def normals(points, faces):
+    a, b, c = points[faces].transpose(1, 0, 2)
+    vectors = np.cross(b - a, c - a)
+    return vectors / np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-15)
+
+
+def ring_axes(points):
+    from mature_fluke_06 import RING
+
+    # Last row is welded, with no independent dorsal and ventral samples.
+    start = np.arange(len(points) // RING) * RING
+    back = points[start] - points[start + RING // 2]
+    left = points[start + RING // 4] - points[start + 3 * RING // 4]
+    axes = np.stack((back, left), axis=1)
+    return axes / np.maximum(np.linalg.norm(axes, axis=2, keepdims=True), 1e-15)
+
+
+def extent(points, faces):
+    from mature_fluke_06 import RING, STEPS
+
+    ids = faces.ravel()
+    xyz = points[ids] * 1000
+    return {
+        "count": len(faces),
+        "stations": [round(int(i) // RING / STEPS, 3) for i in (ids.min(), ids.max())],
+        "low_mm": xyz.min(axis=0).round(2).tolist(),
+        "high_mm": xyz.max(axis=0).round(2).tolist(),
+    }
+
+
+def audit(scene, tail, points, reference, surfaces, frame):
+    from mature_fluke_06 import RING, STEPS
+
+    deps = bpy.context.evaluated_depsgraph_get()
+    faces = triangles(tail.evaluated_get(deps).data)
+    bvh = tree(points, faces)
+    collisions = self_hits(bvh, faces)
+    root, free = {}, {}
+    for obj in surfaces:
+        other = tree(vertices(obj, deps), triangles(obj.evaluated_get(deps).data))
+        ids = [i for i, _ in bvh.overlap(other)]
+        if not ids:
+            continue
+        hit = faces[ids]
+        outside = hit.max(axis=1) >= 4 * STEPS * RING
+        for part, selection in ((free, hit[outside]), (root, hit[~outside])):
+            if len(selection):
+                part[obj.name] = extent(points, selection)
+
+    # Use the exact same rest triangles at every pose. Blender can change
+    # the diagonal it uses to triangulate a moving quad.
+    rest_faces, rest_normals, leaf, axes = reference
+    section_cosine = (axes * ring_axes(points)).sum(axis=2)
+    station, axis = np.unravel_index(section_cosine.argmin(), section_cosine.shape)
+    current = normals(points, rest_faces)
+    cosine = (rest_normals * current).sum(axis=1)
+    reversed_faces = rest_faces[cosine <= 0]
+    vertical = rest_faces[leaf & (rest_normals[:, 2] * current[:, 2] <= 0)]
+    result = {
+        "frame": frame,
+        "width_mm": round(float(np.ptp(points[:, 0]) * 1000), 3),
+        "minimum_z_mm": round(float(points[:, 2].min() * 1000), 6),
+        "root_contacts": root,
+        "free_contacts": free,
+        "self": extent(points, faces[np.asarray(collisions)]) if collisions else None,
+        "minimum_leaf_dot": round(float(cosine[leaf].min()), 6),
+        "minimum_surface_dot": round(float(cosine.min()), 6),
+        "minimum_axis_dot": round(float(section_cosine.min()), 6),
+        "axis": ["back", "left"][axis],
+        "station": round(int(station) / STEPS, 3),
+        "over_90_degrees": extent(points, reversed_faces) if len(reversed_faces) else None,
+        "z_sign_change": extent(points, vertical) if len(vertical) else None,
+    }
+    if frame in (0, 1, 30, 44, END) or failed(result):
+        print("frame", frame, {k: v for k, v in result.items() if k != "root_contacts"}, flush=True)
+    return result
+
+
+def failed(row):
+    return bool(row["self"] or row["free_contacts"] or row["over_90_degrees"]
+                or row["minimum_axis_dot"] <= 0 or row["minimum_z_mm"] < 0)
+
+
+def check(scene, rig, tail, face, basis):
+    # The centered standing pose is sample 0. Frame 1 of the animation
+    # already has a lateral swing, so it cannot serve as the reference.
+    deps = bpy.context.evaluated_depsgraph_get()
+    points = vertices(tail, deps)
+    faces = triangles(tail.evaluated_get(deps).data)
+    rest = normals(points, faces)
+    leaf = (points[faces, 2].mean(axis=1) < .145) & (np.abs(rest[:, 2]) > .55)
+    axes = ring_axes(points)
+    if not leaf.any() or np.any(axes[:, 0, 1] <= 0) or np.any(axes[:, 1, 0] <= 0):
+        raise ValueError("Standing tail has missing leaf faces or reversed station axes")
+    reference = (faces, rest, leaf, axes)
+    surfaces = [scene.objects["Body"], scene.objects["Mature waist bow | folded silk knot"]]
+    for side in ("left", "right"):
+        for tier in ("", " | inner gathered lavender", " | outer gathered ivory"):
+            surfaces.append(scene.objects[f"Aqua | Draped skirt {side}{tier}"])
+    surfaces.extend(scene.objects["05 | Buckle " + side] for side in ("L", "R"))
+    rows = [audit(scene, tail, points, reference, surfaces, 0)]
+    for frame, moved in keyed_poses(scene, rig, tail, face, basis):
+        rows.append(audit(scene, tail, moved, reference, surfaces, frame))
+    failures = [r["frame"] for r in rows if failed(r)]
+    report = {
+        "rest_sections_mm": sections(points, faces),
+        "surface_triangles": len(faces),
+        "leaf_triangles": int(leaf.sum()),
+        "failed_samples": failures,
+        "samples": rows,
+    }
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "check.json").write_text(json.dumps(report, indent=2), encoding="utf8")
+    if failures:
+        raise ValueError(f"Inspect Mature 06 samples {failures}")
+    print("Checked centered stand and", END, "motion frames. Inspect root contacts and leaf orientation separately.")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--width", type=int)
+    parser.add_argument("--samples", type=int)
+    parser.add_argument("--gpu", action="store_true")
+    parser.add_argument("--views", nargs="+", choices=VIEWS)
+    parser.add_argument("--tail-only", action="store_true")
+    parser.add_argument("--frame", type=int, choices=range(1, END + 1))
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--sweep", action="store_true", help="37 orthographic views, 0 to 180 degrees")
+    parser.add_argument("--save", action="store_true", help="Save keyed motion as mature.blend")
+    parser.add_argument("--motion", action="store_true", help="Render the 05 look-back motion")
+    args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
+    animation = args.save or args.motion
+    if sum((bool(args.views), args.sweep, args.check, animation)) != 1:
+        parser.error("Choose --views, --sweep, --check or --motion/--save")
+    if (args.check or animation) and (args.frame or args.tail_only):
+        parser.error("Use --frame and --tail-only only with --views or --sweep")
+    if args.width is None:
+        args.width = 704 if animation else (450 if args.sweep else 480)
+    if args.samples is None:
+        args.samples = 24 if animation else 8
+    if args.width < 16 or args.samples < 1:
+        parser.error("Use positive samples and width >= 16")
+    scene, rig, tail, face, basis = prepare(args.width, args.samples, args.gpu)
+    if args.views or args.sweep:
+        if args.frame:
+            scene.frame_set(args.frame)
+            grounded_pose(rig, tail, face, args.frame, basis)
+        render(scene, tail, args.views, args.width, args.tail_only, args.frame, args.sweep)
+    elif args.check:
+        check(scene, rig, tail, face, basis)
+    else:
+        turn(scene, rig, tail, face, basis, args.motion, args.save)
+
+
+if __name__ == "__main__":
+    main()
