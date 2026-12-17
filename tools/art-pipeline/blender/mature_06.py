@@ -1,4 +1,4 @@
-"""Render aligned Mature 06 turnarounds and test the tail on the 05 motion."""
+"""Render the 07 gravity-loaded stance and the supported turn."""
 
 import argparse
 import json
@@ -12,13 +12,14 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-OUT = ROOT / ".local/reviews/tail-06/mature"
+OUT = ROOT / ".local/reviews/tail-07/mature"
 sys.path.insert(0, str(HERE))
 from check_mature_tail import sections, self_hits, tree, triangles  # noqa: E402
 from mature_detail import detail  # noqa: E402
 from mature_waist_06 import KNOT, LINING, LOOPS, SASH, STREAMERS, refit  # noqa: E402
+from tail_contact import look_back, weights  # noqa: E402
 from mature_tail_study import (  # noqa: E402
-    CHAIN, END, LEAVES, camera, contact_plane, grounded_pose, key_pose, setup, vertices,
+    CHAIN, END, LEAVES, camera, contact_plane, pose, key_pose, setup, vertices,
 )
 
 VIEWS = {"front": 0, "side": 90, "rear": 180, "angle": 45, "back-angle": 135}
@@ -114,17 +115,43 @@ def render_waist(scene, width):
         bpy.ops.render.render(write_still=True)
 
 
-def keyed_poses(scene, rig, tail, face, basis):
+def contact_keys(tail):
+    """Bake the driven bend and the passive contact reaction independently."""
+    tail.shape_key_add(name="Basis", from_mix=False)
+    coords = np.array([v.co[:] for v in tail.data.vertices])
+    masks = np.array([weights(z) for z in coords[:, 2]])
+    keys = []
+    for index, label in enumerate(("Bend", "Floor")):
+        for axis in (0, 1):
+            key = tail.shape_key_add(name=f"{label} {'XY'[axis]}", from_mix=False)
+            shifted = coords.copy()
+            shifted[:, axis] += .20 * masks[:, index]
+            key.data.foreach_set("co", shifted.astype(np.float32).ravel())
+            key.slider_min = -1.
+            keys.append(key)
+    return keys
+
+
+def keyed_poses(scene, rig, tail, face, basis, end=END):
     # The reference pose is accessible at 0, outside playback (1..75).
+    keys = contact_keys(tail)
+    for key in keys:
+        # New keys can start at full influence in the source scene.
+        key.value = 0.
+        key.keyframe_insert("value", frame=0)
     key_pose(rig, face, 0)
-    for frame in range(1, END + 1):
+    for frame, sample in enumerate(look_back(end), 1):
         scene.frame_set(frame)
-        _, moved = grounded_pose(rig, tail, face, frame, basis)
+        pose(rig, face, frame, basis, drive_tail=False)
+        for key, value in zip(keys, (*sample["target"], *sample["lag"]), strict=True):
+            key.value = value/.20
+            key.keyframe_insert("value", frame=frame)
         key_pose(rig, face, frame)
-        yield frame, moved
+        yield frame, vertices(tail, bpy.context.evaluated_depsgraph_get())
 
 
 def turn(scene, rig, tail, face, basis, motion, save):
+    rest = vertices(tail, bpy.context.evaluated_depsgraph_get())
     contact_plane()
     camera(scene, 32)
     directory = OUT / "motion"
@@ -136,6 +163,8 @@ def turn(scene, rig, tail, face, basis, motion, save):
     if save:
         scene.timeline_markers.new("Centered stand", frame=0)
         scene.frame_set(0)
+        if not np.allclose(vertices(tail, bpy.context.evaluated_depsgraph_get()), rest, rtol=0, atol=1e-5):
+            raise ValueError("Frame 0 must restore the unposed standing tail")
         scene.render.filepath = "//motion/"
         bpy.ops.wm.save_as_mainfile(filepath=str(OUT / "mature.blend"), copy=True, compress=True)
 
@@ -170,6 +199,24 @@ def extent(points, faces):
     }
 
 
+def footprint(points, faces, sides):
+    """Only complete triangles below the tolerance count towards the support."""
+    supported = (points[:, 2][faces] <= .0003001).all(axis=1)
+    result = []
+    for sign in (-1, 1):
+        # Membership follows the rest triangles even when they cross X=0.
+        pad = points[faces[supported & (sides == sign)]]
+        if not len(pad):
+            result.append({"area_mm2": 0, "depth_mm": 0})
+            continue
+        a, b, c = (1000*pad).transpose(1, 0, 2)
+        area = .5*np.abs(np.cross(b-a, c-a)[:, 2])
+        result.append({"area_mm2": round(float(area.sum()), 2),
+                       "depth_mm": round(float(1000*np.ptp(pad[:, :, 1])), 2),
+                       "center_mm": np.average((a+b+c)/3, axis=0, weights=area).round(3).tolist()})
+    return result
+
+
 def audit(scene, tail, points, reference, surfaces, frame):
     from mature_fluke_06 import RING, STEPS
 
@@ -200,7 +247,7 @@ def audit(scene, tail, points, reference, surfaces, frame):
 
     # Use the exact same rest triangles at every pose. Blender can change
     # the diagonal it uses to triangulate a moving quad.
-    rest_faces, rest_normals, leaf, axes = reference
+    rest_faces, rest_normals, leaf, axes, sides = reference
     section_cosine = (axes * ring_axes(points)).sum(axis=2)
     station, axis = np.unravel_index(section_cosine.argmin(), section_cosine.shape)
     current = normals(points, rest_faces)
@@ -209,6 +256,7 @@ def audit(scene, tail, points, reference, surfaces, frame):
     vertical = rest_faces[leaf & (rest_normals[:, 2] * current[:, 2] <= 0)]
     result = {
         "frame": frame,
+        "pads": footprint(points, rest_faces, sides),
         "width_mm": round(float(np.ptp(points[:, 0]) * 1000), 3),
         "minimum_z_mm": round(float(points[:, 2].min() * 1000), 6),
         "root_contacts": root,
@@ -237,22 +285,23 @@ def failed(row):
     for name, contact in row["root_contacts"].items():
         if name != "Body" and (not name.startswith("Aqua | Draped skirt ") or contact["low_mm"][2] < 990):
             return True
+    if any(p["area_mm2"] <= 0 or p["depth_mm"] <= 0 for p in row["pads"]):
+        return True
     return bool(row["self"] or row["lining_body_pairs"] or row["free_contacts"] or row["over_90_degrees"] or row["z_sign_change"]
                 or row["minimum_axis_dot"] <= 0 or row["minimum_z_mm"] < 0)
 
 
 def check(scene, rig, tail, face, basis):
-    # The centered standing pose is sample 0. Frame 1 of the animation
-    # already has a lateral swing, so it cannot serve as the reference.
+    # Sample 0 precedes both the attention cue and the first active key.
     deps = bpy.context.evaluated_depsgraph_get()
     points = vertices(tail, deps)
     faces = triangles(tail.evaluated_get(deps).data)
     rest = normals(points, faces)
     leaf = (points[faces, 2].mean(axis=1) < .145) & (np.abs(rest[:, 2]) > .55)
     axes = ring_axes(points)
-    if not leaf.any() or np.any(axes[:, 0, 1] <= 0) or np.any(axes[:, 1, 0] <= 0):
+    if not leaf.any() or np.any(axes[:, 0, 1:].sum(axis=1) <= 0) or np.any(axes[:, 1, 0] <= 0):
         raise ValueError("Standing tail has missing leaf faces or reversed station axes")
-    reference = (faces, rest, leaf, axes)
+    reference = (faces, rest, leaf, axes, np.sign(points[faces, 0].mean(axis=1)))
     surfaces = [scene.objects[n] for n in ("Body", KNOT, LINING, SASH, *LOOPS, *STREAMERS)]
     for side in ("left", "right"):
         for tier in ("", " | inner gathered lavender", " | outer gathered ivory"):
@@ -267,12 +316,13 @@ def check(scene, rig, tail, face, basis):
         "surface_triangles": len(faces),
         "leaf_triangles": int(leaf.sum()),
         "failed_samples": failures,
+        "drive": list(look_back(END)),
         "samples": rows,
     }
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "check.json").write_text(json.dumps(report, indent=2), encoding="utf8")
     if failures:
-        raise ValueError(f"Inspect Mature 06 samples {failures}")
+        raise ValueError(f"Inspect Mature 07 samples {failures}")
     print("Checked centered stand and", END, "motion frames. Inspect root contacts and leaf orientation separately.")
 
 
@@ -304,8 +354,8 @@ def main():
     scene, rig, tail, face, basis = prepare(args.width, args.samples, args.gpu)
     if args.views or args.sweep:
         if args.frame:
-            scene.frame_set(args.frame)
-            grounded_pose(rig, tail, face, args.frame, basis)
+            for _ in keyed_poses(scene, rig, tail, face, basis, args.frame):
+                pass
         render(scene, tail, args.views, args.width, args.tail_only, args.frame, args.sweep)
     elif args.waist:
         render_waist(scene, args.width)

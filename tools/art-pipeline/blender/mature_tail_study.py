@@ -48,7 +48,7 @@ def vertices(mesh, graph):
     return xyz.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3]
 
 
-def pose(rig, face, t, basis, stretch_adjust=0):
+def pose(rig, face, t, basis, stretch_adjust=0, *, drive_tail=True):
     bones = rig.pose.bones
     def turn(name, delta, scale=1):
         b = bones[name]
@@ -75,6 +75,9 @@ def pose(rig, face, t, basis, stretch_adjust=0):
     face["EA_happy_mouth"].value = .31+.54*look
     face["EA_aa"].value = .025+.31*wave(t,26,30,36)+.15*wave(t,35,38,43)
     face["EA_brow_happy"].value = .32*look
+
+    if not drive_tail:
+        return 0.
 
     # Each target orientation is relative to the original armature, so
     # twists do not add up down the chain. The tips follow a few beats late.

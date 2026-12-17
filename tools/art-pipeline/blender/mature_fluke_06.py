@@ -18,24 +18,24 @@ SECTIONS = (
     (.175, .913, .095, .082, .65),
     (.207, .810, .105, .105, 1.8),
     (.232, .685, .101, .122, 2.6),
-    (.242, .565, .094, .119, 3.3),
-    (.249, .474, .083, .109, 3.9),
-    (.253, .395, .068, .093, 4.35),
-    (.252, .316, .054, .074, 4.8),
-    (.248, .253, .045, .059, 5.2),
-    (.246, .207, .043, .051, 5.6),
-    (.248, .172, .049, .045, 5.9),
-    (.253, .147, .067, .039, 6.2),
-    (.263, .124, .099, .033, 6.5),
-    (.277, .104, .150, .027, 6.8),
-    (.296, .086, .196, .019, 7.0),
-    (.317, .069, .231, .011, 7.0),
-    (.338, .053, .255, .005, 7.0),
-    (.357, .039, .272, .002, 7.0),
-    (.375, .028, .284, .000, 7.0),
-    (.390, .018, .292, .000, 7.0),
-    (.401, .009, .297, .000, 7.0),
-    (.410, .000, .300, .000, 7.0),
+    (.249, .565, .095, .120, 3.3),
+    (.267, .474, .085, .113, 3.9),
+    (.287, .395, .072, .104, 4.35),
+    (.313, .316, .061, .089, 4.8),
+    (.340, .253, .054, .077, 5.2),
+    (.365, .207, .053, .070, 5.6),
+    (.390, .172, .059, .064, 5.9),
+    (.413, .147, .073, .059, 6.2),
+    (.439, .124, .105, .052, 6.5),
+    (.466, .104, .151, .041, 6.8),
+    (.497, .086, .202, .031, 7.0),
+    (.530, .069, .242, .019, 7.0),
+    (.562, .053, .270, .012, 7.0),
+    (.590, .039, .289, .006, 7.0),
+    (.612, .028, .301, .002, 7.0),
+    (.631, .018, .309, .000, 7.0),
+    (.648, .009, .314, .000, 7.0),
+    (.664, .000, .316, .000, 7.0),
 )
 SPAN = SECTIONS[-1][2]
 
@@ -59,9 +59,9 @@ def section(t):
 
 
 def edge(a):
-    # Only the cleft rises. The tips settle on the same plane as the pads.
-    notch = .061*exp(-(sqrt(a*a+.000004)-.002)/.031)*(1-smooth(a, .036, .085))
-    arch = .008*smooth(a, .184, .246)*(1-smooth(a, .246, SPAN))
+    # Keep the inner pads loaded. Roll only the outer quarter up off the floor.
+    notch = .066*exp(-(sqrt(a*a+.000004)-.002)/.031)*(1-smooth(a, .036, .085))
+    arch = .040*smooth(a, .198, .300) - .004*smooth(a, .300, SPAN)
     return .00015 + notch + arch
 
 
@@ -74,7 +74,9 @@ def point(t, angle, row=None):
     y = cy + dy*c + smooth(t, 10, 15)*sweep
     # Rotate from a vertical ellipse to a horizontal foil. The underside
     # progressively flattens across the full pad while the dorsal side arches.
-    z *= 1 + .58*smooth(t, 12, 19)*max(c, 0)*smooth(a, 0, .085)
+    z *= 1 + .95*smooth(t, 12, 18)*max(c, 0)*smooth(a, 0, .085)
+    crown = .044 * exp(-((y-.621)/.113)**2) * smooth(t, 11, 15) * (1-smooth(t, 18, 22))
+    z += crown * smooth(c, 0, .55) * smooth(a, 0, .165)
     z *= 1 - smooth(t, 12, 17)*smooth(-c, 0, .46)
     z += edge(a)*smooth(t, 11, 17.5)
     return (x, y, z), bone
@@ -204,7 +206,7 @@ def fit_skeleton(rig, chain, leaves):
             bones[name].tail = end
         for name, sign in zip(leaves, (1, -1), strict=True):
             bones[name].head = inverse @ Vector((sign*.031, SECTIONS[15][0], .085))
-            bones[name].tail = inverse @ Vector((sign*.264, SECTIONS[19][0]+.125, .022))
+            bones[name].tail = inverse @ Vector((sign*.264, SECTIONS[19][0]+.11, .052))
     finally:
         bpy.ops.object.mode_set(mode="OBJECT")
         rig.hide_set(not visible)
