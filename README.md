@@ -106,6 +106,12 @@ See [Desktop 2.0 Guide](apps/desktop-v2/README.md) for building the Tauri 2 host
 
 All original character sheets, layered `.png` exports, `.blend` project files, `.local/` sprite atlases, GGUF model weights, SSH host aliases (`aqua-jetson.json`), and unsanitized runtime logs stay strictly on your local machine — the public repository contains source code, lockfiles, tests, and sanitized evaluation reports only. Cloning runs all asset-free automated suites out of the box; rendering characters requires supplying your own authorized, rig-compatible assets.
 
+## Aqua artwork and attribution
+
+We consider it unjustified to impose noncommercial or share-alike terms on every similar work solely because someone claims to have established a character’s visual identity. Shared features such as blue ombré hair, fin-shaped ears and a navy-and-white maid dress do not establish use of a specific work. We check each asset and dependency against its source, modifications and terms, and retain the applicable credits and notices.
+
+The U.S. Copyright Office [distinguishes a character concept from its original visual expression](https://www.copyright.gov/comp3/chap900/ch900-visual-art.pdf#page=27). For [AI-assisted work](https://www.copyright.gov/newsnet/2025/1060.html), prompting alone generally does not establish human authorship of generated material. Human-authored expression, creative arrangements and modifications can qualify for protection.
+
 ## Documentation
 
 - [Documentation Index](docs/README.md) — Complete Chinese navigation across guides, specs, evaluations, and legacy r5 notes
