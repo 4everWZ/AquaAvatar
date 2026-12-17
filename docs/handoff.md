@@ -1,6 +1,6 @@
 # Aqua Avatar 主线交接
 
-**新对话先读[明确要求](requirements.md)和[执行计划](wave-5.md)。5B 先打磨两套 Blender 模型和动作。** 逐项对照[各自的立绘](pet-animation.md#双形态立绘对照)，再以原设核对尾根、尾柄、两叶和机位透视。尾鳍多视图左下角腿后尾柄偏宽，不取这一截定宽。分叉翻面直接淘汰。[Mature 生成立绘及计划](archive/mature-illustration.md)已封存，捧书构图 A 留作参考。[07 鲸尾](../tools/art-pipeline/tail-06.md)按最新反馈加厚尾根，尾叶贴地拖行，尖端轻抬。下列 04–07 试片仅供本机审看，未替换桌宠。
+**新对话先读[明确要求](requirements.md)和[执行计划](wave-5.md)。5B 先打磨两套 Blender 模型和动作。** 逐项对照[各自的立绘](pet-animation.md#双形态立绘对照)，再以原设核对尾根、尾柄、两叶和机位透视。尾鳍多视图左下角腿后尾柄偏宽，不取这一截定宽。分叉翻面直接淘汰。[Mature 生成立绘及计划](archive/mature-illustration.md)已封存，捧书构图 A 留作参考。**[07 和 08 均未通过逐图审查](../tools/art-pipeline/figure-review.md)。** 两版只作本机返工依据，未替换桌宠。优先看 08 等高五视图，复核裙长、Chibi 侧脸和 Mature 背发，再看尾柄收颈与 45°、90°、135° 的分叉，逐项回写。
 
 ## 当前可运行版本
 
@@ -21,6 +21,7 @@ Mature 临时站姿使用用户认可的透明原图，保留自然歪头。所�
 | 内容 | 相对仓库根目录 |
 |---|---|
 | 四张原始设定的本机索引 | `.local/references.json` |
+| 逐图审查 | `.local/reviews/tail-08/audit/index.html`，07 同目录结构可回看。每轮 `pnpm run art:review 版号 --init`，逐项填完后 `pnpm run art:review 版号 --accept`。 |
 | 07 鲸尾拖行、回望与推拉试验 | `.local/reviews/tail-07/index.html`，同目录 `play.html` 可推 Mature 尾鳍，`mature/mature.blend` 为回望工程，`chibi/chibi.blend` 为站姿与侧推测试。两个动作共用地面摩擦求解，离地、坐卧与道具接触待验。 |
 | 06 后腰衔接、长度和落点、五视图与动作 | `.local/reviews/tail-06/index.html`，同目录 `mature/mature.blend` 为回望工程，`chibi/chibi.blend` 为站姿工程。 |
 | 双形态 05 等高对照与动作 | `.local/reviews/mature-detail-05/index.html` |

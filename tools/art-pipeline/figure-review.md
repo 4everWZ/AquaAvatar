@@ -1,0 +1,44 @@
+# Aqua 双形态逐图审查
+
+适用于独立版 Chibi 与 Mature 的造型和动作迭代。以[要求 A1–A5](../../docs/requirements.md#3-aqua-的形象和受力)、[角色立绘](../../docs/pet-animation.md#双形态立绘对照)和[美术规范](../../docs/mature-art.md)为准。每个形态有[同一套 25 项清单](blender/art_review.py)。所有观察、取舍与未验证的范围随版号保存。
+
+## 每一版怎么做
+
+1. **先读完整原图。** 通过 `.local/references.json` 找到两张原设和两张结构图，再看 Chibi 的 `master.png`、Mature 的 `folded.png`、本机 `.local/source-assets/tail-06/` 的五视图、摆放图及反馈红框。看完一整张再看局部。用本形态原设和确认立绘辨认配件与表情，尾根、转向和落点按最新摆放与文字纠正。把冲突写进记录。不要把旧模型、拒稿或局部变体升成新标准。
+2. **等高排全身。** 同一模型、同一站姿、同一焦距输出正面、前斜侧、正侧、后斜侧、背面。另出俯看及三个腰后特写。用鞋底与估算头顶等高排图，保留呆毛、鞋跟和叶尖。先从头看到脚，查肩、腰、膝、裙边与重心，沿橙线查裙长。手绘和模型的姿势不同，头身与截面尺寸必须回到 Blender 量。若头发、相机或原设变化，先重标[对齐点](blender/figure_lineup.py)。
+3. **逐项看局部。** 打开审查页，按顺序看头脸、头发、衣饰、手脚、腰后、尾部和材质。局部图供辨认形状，用全图看比例。每项写明在哪一视角看到什么、与哪处参照有何差异、具体改动或保留意见。被头发、手或衣服挡住时换机位或临时隐藏遮挡层补看，再恢复穿着姿态。缺少证据填待补证。
+4. **单查尾部。** 从骨盆到腰结、尾柄体量与收颈、背腹分界、叶肩、中央缺口、两片尾叶、接地弧与外尖逐段追踪。对照 45°、90°、135°、180° 同尺度图，再看斜后俯角及动作镜头。正侧遮挡可能合理，换角确认其成因。翻面、拧结、额外叶片错觉或贴地段整块截平都应返修。附碰撞和接地数据，单列视觉结论。
+5. **复核动作和实际显示。** 静态过关后再补动作。原尺寸、桌面实际缩放、明暗背景、正常速度与逐帧分别看。检查头发、金线、鞋、手与道具、接触影、承重与尾鳍滞后，标记问题帧和相邻帧，检查回环。只抽看少量帧或仅做了网格检查，动作项仍待补证。
+6. **独立复核并回写。** 按 [Wave 5](../../docs/wave-5.md) 由另一名子代理对照原设和整组图复核。先纠正误判，再回到具体模型部位返工。下一版重新出图和填写，不能继承通过状态。向用户展示时同时给出失败机位和整身图。
+
+## 命令和产物
+
+在仓库根目录使用项目固定的 pnpm 和 uv 锁。两位版号示例为 08。准备好五个全身机位与本机原设后运行。初始化只创建缺少的记录。
+
+```powershell
+pnpm run art:review 08 --init
+pnpm run art:review 08
+pnpm run art:review 08 --accept
+```
+
+- 图片放在 `.local/reviews/tail-08/{mature,chibi}/`。基础文件为 `front.png`、`angle.png`、`side.png`、`back-angle.png`、`rear.png`、`hero.png`、`root-side.png`、`root-angle.png`、`root-rear.png`。现有动作序列取 Mature 回望 `motion/01…75.png` 和 Chibi 步行 `motion/00…29.png`。更换动作时同步调整[证据映射和抽帧](blender/figure_review.py)。
+- 本机打开 `.local/reviews/tail-08/audit/index.html`，切换形态或点清单定位条目。可打开完整原图与机位图。五视图、尾部四机位图、局部和动作帧只在本机使用，审查页含本机素材链接，不提交。
+- 填写 `evaluations/results/figure-08/{mature,chibi}.json` 后重跑生成命令。各项的 `decision` 为 `pass`、`revise` 或 `unseen`，分别表示符合、返工或待补证。用 `observation` 记录可见证据，`action` 记录处理。只提交脱敏文字。修改图片后重做受影响项及其关联项。
+- 普通生成允许展示返工稿。正式检查 `--accept` 会对两形态查缺项、版号、返工、待补证、缺图、动作序列、初始化占位文字和晚于记录的证据文件，有问题返回非零。修改时间只用于提醒过期，复制文件也可能触发。程序不能判断“画得像不像”，也不能证明有人逐帧看完。最终结论须有真实观察、独立复核和用户反馈支持。
+
+## 已审版本
+
+| 版本 | 记录 | 结论 |
+|---|---|---|
+| 07 | [Mature](../../evaluations/results/figure-07/mature.json) · [Chibi](../../evaluations/results/figure-07/chibi.json) | 退回。拖动与接地试验保留。两叶视觉粘连，缺俯看图。 |
+| 08 | [Mature](../../evaluations/results/figure-08/mature.json) · [Chibi](../../evaluations/results/figure-08/chibi.json) | 退回。后斜侧分叉较清楚，正侧仍有错误折面或双团。全身比例、发束和衣饰仍有差距，无本版动作成片。 |
+
+08 的[Chibi 静态工作本](chibi-08-review.md)及 Mature 的三种扇面摆位都留在本机。Mature 沿用 [07 母版与接地检查](mature-06-review.md)，主候选为 `arc`。另两种 `--form fan` 和 `--form taper` 只用于对照收颈和近远叶投影，分别位于独立目录。下面的命令重建主候选。保存的工程带回望形态键，网格检查覆盖站姿与 75 个姿态，未渲染这组动作。
+
+```powershell
+$flags = @('-b','--factory-startup','--disable-autoexec','--python-exit-code','1','--threads','3','-P','tools/art-pipeline/blender/mature_08.py','--')
+blender @flags --views front angle side back-angle rear hero --width 960 --samples 21 --gpu
+blender @flags --waist --width 1088 --samples 24 --gpu
+blender @flags --check
+blender @flags --save --width 704 --samples 24 --gpu
+```

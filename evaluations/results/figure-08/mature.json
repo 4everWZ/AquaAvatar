@@ -1,0 +1,131 @@
+{
+  "form": "mature",
+  "revision": "08",
+  "checks": {
+    "proportions": {
+      "decision": "revise",
+      "observation": "等高正面里深蓝前裙边低于参考线，白色花边压到膝下。上身和裙体占比过大，头顶与下巴仍需模型点位复量。",
+      "action": "先定头顶、下巴、腰、膝、鞋底高度，再缩短前片。不要按裙长直接推算腿长。"
+    },
+    "silhouette": {
+      "decision": "revise",
+      "observation": "前斜侧双膝并直，手臂贴胸，肘和头发重叠。交叠手立绘有换重心和一侧微曲的膝。",
+      "action": "留住中立姿作建模对照，再做同姿势承重稿。"
+    },
+    "face": {
+      "decision": "revise",
+      "observation": "正面脸缘被两条发尖切进去，下巴较尖，笑口比交叠手立绘更开。",
+      "action": "补同表情近景，先调颊线，再对嘴角。"
+    },
+    "eyes": {
+      "decision": "revise",
+      "observation": "前斜侧近眼能读出蓝虹膜，上下亮暗差偏小，远眼被整束刘海挡去一半。",
+      "action": "分开刘海与上睫线，按正头立绘校正远眼高光。"
+    },
+    "fringe": {
+      "decision": "revise",
+      "observation": "正面刘海末端集中成一个尖角。前斜侧呆毛一段细到断开。",
+      "action": "补发束宽窄变化，检查侧转时发梢的屏幕宽度。"
+    },
+    "hair": {
+      "decision": "revise",
+      "observation": "背视中部几束向外绕成空圈，发梢被分到两边，原画中线的编发和内卷层次不够。",
+      "action": "把中央长束收回背中，重排交叠次序，保留腰结的空隙。"
+    },
+    "headband": {
+      "decision": "revise",
+      "observation": "前斜侧发箍有白褶，后结与发色混合，左右小结像蓝色短棒。",
+      "action": "把结心和两翼分开塑形，提亮结边，背视再查。"
+    },
+    "ears": {
+      "decision": "revise",
+      "observation": "正侧面深蓝外鳍可辨，末端尖长，内层白褶挤成一条细线。",
+      "action": "让白褶沿扇形伸展，检查耳尖蓝白交界。"
+    },
+    "collar": {
+      "decision": "revise",
+      "observation": "正面有金框圆宝石，两侧的深色结翼被颈发压住，绣边也读不清。",
+      "action": "恢复结翼宽度，让金边随结面折转。"
+    },
+    "bodice": {
+      "decision": "revise",
+      "observation": "正面束腰金扣为两列两排，符合五视图，交叠手立绘是两列三排。前斜侧腰封较矮，前襟扣偏大。",
+      "action": "以确认立绘为准，复量束腰高度，调整金扣排数、尺寸和间距。"
+    },
+    "sleeves": {
+      "decision": "revise",
+      "observation": "前斜侧白肩边露出，泡袖外缘在头发下方不连贯。腕口白褶偏灰。",
+      "action": "先移开遮袖的外卷发，再检查泡袖体积和袖口层次。"
+    },
+    "hands": {
+      "decision": "revise",
+      "observation": "正面手位符合轻叠方向，但两排手指挤成一块，侧面指尖过直。",
+      "action": "分开前后手的指节并错开指尖，补手背近景。"
+    },
+    "apron": {
+      "decision": "revise",
+      "observation": "正面手盖住鲸徽上方。前斜侧该处白布已经露出，仍看不到喷水。围裙下缘有明显折角。",
+      "action": "检查鲸徽图案与布料贴图落位，恢复三瓣水花并校准围裙下缘。"
+    },
+    "hem": {
+      "decision": "revise",
+      "observation": "前斜侧有小结和一串叶纹，缺原设重复相扣的金环。前后裙差不足。",
+      "action": "先定前后裙长，再按裙褶铺连续绣纹。"
+    },
+    "legs": {
+      "decision": "revise",
+      "observation": "正面小腿露出偏少，膝下有明显紫色暗块，两脚间距大于五视图。",
+      "action": "修正前裙遮挡后，再校膝部过渡与站距。"
+    },
+    "shoes": {
+      "decision": "revise",
+      "observation": "后斜侧能分清鞋带和鞋跟。侧面鞋跟与前掌之间的拱洞浅，漆面发闷。",
+      "action": "按鞋特写重塑足弓，增加鞋头反光。"
+    },
+    "bow": {
+      "decision": "revise",
+      "observation": "正背结心可见，卷发遮住双环上缘。斜后可辨折层，但垂片向两侧散开。",
+      "action": "将发梢从环翼移开，增加垂片错落的折面。"
+    },
+    "root": {
+      "decision": "pass",
+      "observation": "尾根正侧在腰结下有前后体积，斜后随髋部接入裙腰，当前穿着站姿没露出断口。",
+      "action": "保留这一段的厚度，坐姿另查挤压和接缝。"
+    },
+    "opening": {
+      "decision": "revise",
+      "observation": "斜后裙口让出尾根，两侧白边在开口处突然终止，衬层的转折偏硬。",
+      "action": "让衬层沿裙口向内收，复查边角。"
+    },
+    "stem": {
+      "decision": "revise",
+      "observation": "背面中线能追到浅缺口，最窄段已露出。正侧从裙缘到踝后的内缘过直，腰部像拉尖的圆锥。",
+      "action": "保留根部体量，调整中段曲率，重新分配下垂与后伸的长度。"
+    },
+    "belly": {
+      "decision": "revise",
+      "observation": "正侧腹白从裙下直接拉成尖三角，到接叶处骤停。摆放图的腹面有先下沉再转向的弧。",
+      "action": "先改腹面轮廓，再让分色随弯曲收窄，复量骨盆至分叉的弧长。"
+    },
+    "fork": {
+      "decision": "revise",
+      "observation": "后斜侧能分别追到两片尾叶，正侧近叶被挤窄，尖端下方露出一小块亮三角。几何未翻面，视觉仍像多出一片。",
+      "action": "调整扇面转角和近叶腹侧的厚度，逐个核对前斜、正侧、后斜和俯看。"
+    },
+    "tips": {
+      "decision": "revise",
+      "observation": "背视叶尖略离地。正侧外缘亮带在转折处折回。站姿两侧支撑区前后跨度约 67、59 毫米，07 约 160 毫米。扇面已偏转，跨度只能对照轮廓。",
+      "action": "把高光贴合叶面走向，复核拖地时的接触变化。"
+    },
+    "finish": {
+      "decision": "revise",
+      "observation": "斜后和正面里白蕾丝偏灰，头发、裙子和鞋子的高光质感很接近。",
+      "action": "形体修完后再分材质调光，补实际桌面尺寸回放。"
+    },
+    "motion": {
+      "decision": "unseen",
+      "observation": "回望网格做了碰撞检查，本版没有完整渲染序列或桌面回放，也缺坐卧、持书和家具接触画面。",
+      "action": "先返修静帧，再渲染并逐帧复查回望、收势与实际缩放。"
+    }
+  }
+}
