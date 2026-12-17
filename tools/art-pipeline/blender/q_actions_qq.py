@@ -6,12 +6,15 @@ import math
 from typing import Callable
 
 import bpy
+from mathutils import Vector
 
 from q_actions_core import (
     PoseCtx,
     apply_base_pose,
     apply_secondary_motion,
     apply_skirt_drape,
+    place_feet,
+    pose_idle,
 )
 
 
@@ -150,36 +153,57 @@ def pose_nap(ctx: PoseCtx, t: float):
     ctx.clamp_floor(0.0, include_tail=True, include_body=True)
 
 
+# Two footfalls per second. Convert the original on-screen stride into the
+# local -Y path, accounting for foreshortening in the orthographic camera.
+WALK_FPS = 30
+WALK_ANGLE = 52.0
+WALK_DISTANCE = 114 / 512
+ORTHO_SCALE = 1.56
+WALK_METRES = WALK_DISTANCE * ORTHO_SCALE / math.sin(math.radians(WALK_ANGLE))
+
+
+def walk_phases(t):
+    first = (t - 7 / WALK_FPS) % 1.0
+    return {"L": first, "R": (first + 0.5) % 1.0}
+
+
+def walk_offset(phase):
+    # During stance the sole travels exactly opposite to the window. Swing
+    # returns it one full stride, with zero change of velocity at handoff.
+    swing = max(0, 2 * phase - 1)
+    step = phase - 0.25 - swing * swing * (3 - 2 * swing)
+    return WALK_METRES * step, 0.024 * math.sin(math.pi * swing) ** 2
+
+
 def pose_walk(ctx: PoseCtx, t: float):
-    ph = 2.0 * math.pi * t
-    stride = math.sin(ph)
-    pass_l, pass_r = max(0.0, math.cos(ph)), max(0.0, -math.cos(ph))
-    bob = abs(math.cos(ph))
-    apply_base_pose(ctx, arm_down=54.0, arm_fwd=10.0, elbow_bend=20.0)
-    ctx.set_hips_world(0.0, 0.0, 0.012 * bob)
-    ctx.rot_world("J_Bip_C_Hips", 2.0, 0.0, 5.0 * stride)
-    ctx.rot_world("J_Bip_C_Chest", 3.0, 0.0, -4.5 * stride)
-    ctx.rot_world("J_Bip_C_Head", -2.0, 0.0, -2.0 * stride)
-    # Opposite relaxed arm swing with bent elbows
-    ctx.rot_world("J_Bip_L_UpperArm", 14.0 * stride, -52.0, 12.0 + 16.0 * stride)
-    ctx.rot_world("J_Bip_R_UpperArm", -14.0 * stride, 52.0, -12.0 + 16.0 * stride)
-    ctx.rot_world("J_Bip_L_LowerArm", -8.0, -4.0, 22.0 + 10.0 * max(0.0, stride))
-    ctx.rot_world("J_Bip_R_LowerArm", -8.0, 4.0, -22.0 - 10.0 * max(0.0, -stride))
-    # Bouncy chibi leg stride + passing knee bend
-    lp = -22.0 * stride
-    rp = 22.0 * stride
-    ctx.rot_world("J_Bip_L_UpperLeg", lp, -4.0, 3.0)
-    ctx.rot_world("J_Bip_R_UpperLeg", rp, 4.0, -3.0)
-    ctx.rot_world("J_Bip_L_LowerLeg", 8.0 + 28.0 * pass_l, 0.0, 0.0)
-    ctx.rot_world("J_Bip_R_LowerLeg", 8.0 + 28.0 * pass_r, 0.0, 0.0)
-    ctx.rot_world("J_Bip_L_Foot", -10.0 * max(0.0, -stride), 0.0, 0.0)
-    ctx.rot_world("J_Bip_R_Foot", -10.0 * max(0.0, stride), 0.0, 0.0)
-    # Tail S-wave trailing above/near z=0
-    ctx.rot_world("J_Opt_C_FoxTail2_01", 3.0 * bob, 4.0 * stride, 7.0 * stride)
-    ctx.rot_world("J_Opt_C_FoxTail4_01", 4.0 * bob, 5.0 * math.sin(ph - 0.8), 9.0 * math.sin(ph - 0.8))
-    apply_skirt_drape(ctx, t, lp, rp, front_extra=6.0, side_flare=8.0, sway=2.5)
-    apply_secondary_motion(ctx, t, hair_amp=2.6, ear_amp=4.0, ribbon_amp=4.0)
-    ctx.clamp_floor(0.0, include_tail=True)
+    phases = walk_phases(t)
+    ph = math.tau * phases["L"]
+    stride = math.cos(ph)
+    pose_idle(ctx, 0)
+    bpy.context.view_layer.update()
+    soles = {s: ctx.p_bones["J_Bip_" + s + "_Foot"].matrix.copy() for s in phases}
+    drop = 0.021 + 0.003 * math.cos(2 * ph)
+    ctx.set_hips_world(-0.006 * math.sin(ph), 0, ctx.hips_loc_world.z - drop)
+    ctx.rot_world("J_Bip_C_Chest", 2.0, 0, stride)
+    ctx.rot_world("J_Bip_C_Head", -1.0, 0, 5.0 - 0.6 * stride)
+    ctx.rot_world("J_Bip_L_UpperArm", 7.0 * stride, -54.0, 12.0 + 7.0 * stride)
+    ctx.rot_world("J_Bip_R_UpperArm", -7.0 * stride, 54.0, -12.0 + 7.0 * stride)
+    ctx.rot_world("J_Bip_L_LowerArm", -5.0, -4.0, 22.0 + 4.0 * stride)
+    ctx.rot_world("J_Bip_R_LowerArm", -5.0, 4.0, -22.0 + 4.0 * stride)
+    apply_secondary_motion(ctx, t, hair_amp=0.8, ear_amp=1.25, ribbon_amp=1.4)
+    apply_skirt_drape(ctx, t, 0, 0, front_extra=5, side_flare=5, sway=0.7)
+    # Distribute the hip dip along the tail. Raising only the root would
+    # intersect the back of the skirt, while the flukes must skim the floor.
+    for j, fraction in ((1, 0.24), (2, 0.28), (3, 0.48)):
+        tail = f"J_Opt_C_FoxTail{j}_01"
+        ctx.p_bones[tail].location = ctx.r_rest[tail].transposed() @ Vector((0, 0, drop * fraction))
+    ctx.rot_world("J_Opt_C_FoxTail4_01", -3.5, 0, 2.2 * math.sin(ph - 0.4))
+    bpy.context.view_layer.update()
+    for side, phase in phases.items():
+        y, z = walk_offset(phase)
+        soles[side][1][3] += y - 0.014
+        soles[side][2][3] += z
+    place_feet(ctx, soles)
 
 
 def pose_sit(ctx: PoseCtx, t: float):

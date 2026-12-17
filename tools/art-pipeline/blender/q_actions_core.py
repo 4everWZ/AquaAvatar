@@ -19,6 +19,7 @@ class PoseCtx:
     def __init__(self, arm, mzk):
         self.arm = arm
         self.mzk = mzk
+        self.cleanup_index = None
         self.bones = arm.data.bones
         self.p_bones = arm.pose.bones
         self.r_rest = {b.name: b.matrix_local.to_3x3() for b in self.bones}
@@ -194,6 +195,36 @@ def apply_skirt_drape(
             fl = side_flare + sway * math.cos(phase + int(idx) * 0.5)
             ctx.rot_world(f"J_Sec_{side}_SkirtSide1_{idx}", 0.0, sgn * fl, 0.0)
             ctx.rot_world(f"J_Sec_{side}_SkirtSide2_{idx}", 0.0, sgn * fl * 0.4, 0.0)
+
+
+def place_feet(ctx: PoseCtx, soles: dict[str, Matrix], heading: float = 0):
+    """Solve each knee from its target shoe transform without dragging the pleats."""
+    # The rig parents the pleats to the thighs. Preserve their hanging pose
+    # in pelvis space or a raised knee will close the rear opening on the tail.
+    drape = {bone.name: bone.matrix.copy() for bone in ctx.p_bones
+             if "Skirt" in bone.name and bone.parent and "UpperLeg" in bone.parent.name}
+    for side, sole in soles.items():
+        prefix = "J_Bip_" + side + "_"
+        upper, lower, foot = [prefix + key for key in ("UpperLeg", "LowerLeg", "Foot")]
+        start = ctx.p_bones[upper].head.copy()
+        axis = sole.translation - start
+        a, b, d = ctx.bones[upper].length, ctx.bones[lower].length, axis.length
+        if d > a + b + 1e-5 or d <= abs(a-b):
+            raise ValueError(f"Unreachable step {side} {d} outside ({abs(a-b)}, {a+b}]")
+        axis.normalize()
+        pole = Vector((math.sin(heading), -math.cos(heading), 0))
+        pole = (pole - axis * pole.dot(axis)).normalized()
+        along = (a*a - b*b + d*d) / (2*d)
+        knee = start + along * axis + math.sqrt(max(0, a*a - along*along)) * pole
+        for name, direction in ((upper, knee - start), (lower, sole.translation - knee), (foot, None)):
+            basis = ctx._pre_rot(name)
+            target = (basis.col[1].rotation_difference(direction).to_matrix() @ basis
+                      if direction is not None else sole.to_3x3())
+            ctx.p_bones[name].rotation_quaternion = (basis.transposed() @ target).to_quaternion()
+            ctx.r_cur[name] = target
+    bpy.context.view_layer.update()
+    for name, frame in drape.items():
+        ctx.p_bones[name].matrix = frame
 
 
 def apply_secondary_motion(

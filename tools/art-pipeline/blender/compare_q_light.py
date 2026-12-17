@@ -21,7 +21,7 @@ import bpy
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from bake_sprites import (  # noqa: E402
-    CAM_TARGET, CLIPS_SPEC, FACING_ANGLES, ORTHO_SCALE, REPO_ROOT, PoseCtx,
+    CAM_TARGET, CLIPS_SPEC, clip_angle, ORTHO_SCALE, REPO_ROOT, PoseCtx,
     apply_clip_frame, configure_fast_cycles, ensure_props, ensure_shadow_plane,
     point_camera, render_file, set_shadow_visible, setup_inner_lineart_compositor,
 )
@@ -37,7 +37,7 @@ def shots(probe):
         indices = [spec["hero_idx"]] if clip == "idle" or probe else range(spec["frames"])
         for index in indices:
             yield {"clip": clip, "frame": index, "key": f"{clip}_{index:03d}",
-                   "fps": spec["fps"], "angle": FACING_ANGLES[spec["facing"]]}
+                   "fps": spec["fps"], "angle": clip_angle(spec)}
 
 
 def compare(root, takes, current):

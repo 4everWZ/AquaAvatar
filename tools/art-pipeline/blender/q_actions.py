@@ -16,7 +16,7 @@ if str(BLENDER_DIR) not in sys.path:
     sys.path.insert(0, str(BLENDER_DIR))
 
 from q_actions_core import CORE_BUILDERS, PoseCtx, ensure_props, set_prop_visible  # noqa: E402
-from q_actions_qq import QQ_BUILDERS  # noqa: E402
+from q_actions_qq import QQ_BUILDERS, WALK_ANGLE, WALK_FPS  # noqa: E402
 
 CLIPS_SPEC: dict[str, dict] = {
     "idle": {"frames": 16, "fps": 5, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "full", "faceView": "front", "hero_idx": 4},
@@ -30,7 +30,7 @@ CLIPS_SPEC: dict[str, dict] = {
     "tap_tail": {"frames": 12, "fps": 12, "loop": False, "facing": "three_quarter", "mirrorable": True, "faceOverlay": "none", "faceView": None, "hero_idx": 5},
     "drag_dangle": {"frames": 10, "fps": 12, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 2},
     "nap": {"frames": 10, "fps": 6, "loop": True, "facing": "three_quarter", "mirrorable": True, "faceOverlay": "none", "faceView": None, "hero_idx": 2},
-    "walk": {"frames": 12, "fps": 12, "loop": True, "facing": "three_quarter", "mirrorable": True, "faceOverlay": "none", "faceView": None, "hero_idx": 3},
+    "walk": {"frames": WALK_FPS, "fps": WALK_FPS, "loop": True, "facing": "three_quarter", "angle": WALK_ANGLE, "mirrorable": True, "faceOverlay": "none", "faceView": None, "hero_idx": 7},
     "sit": {"frames": 12, "fps": 8, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "full", "faceView": "front", "hero_idx": 3},
     "eat": {"frames": 12, "fps": 10, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 3},
     "read": {"frames": 12, "fps": 8, "loop": True, "facing": "three_quarter", "mirrorable": False, "faceOverlay": "full", "faceView": "reading", "hero_idx": 3},
@@ -80,6 +80,10 @@ for _tc in ("sit", "nap", "read", "eat"):
     ALL_BUILDERS[f"{_tc}_in"] = _mk_trans(_tc, True)
     ALL_BUILDERS[f"{_tc}_out"] = _mk_trans(_tc, False)
 FACING_ANGLES = {"front": 0.0, "three_quarter": 38.0, "side": 90.0, "back": 180.0}
+
+
+def clip_angle(spec):
+    return spec.get("angle", FACING_ANGLES[spec["facing"]])
 
 HERO_TILE_PY = r'''
 import json
@@ -169,6 +173,17 @@ def point_camera(cam, ang_deg: float, target=(0.0, 0.05, 0.67), ortho_scale: flo
 
 def apply_clip_frame(ctx: PoseCtx, props: dict, clip_id: str, frame_idx: int):
     spec = CLIPS_SPEC[clip_id]
+    # The master's back-of-dress cleanup uses a spatial cutoff. During a
+    # stride it would delete the stocking on whichever leg moves behind it.
+    # Evaluate that mask on the rest mesh, preserving the other clips' stack.
+    mods = ctx.mzk.modifiers
+    cleanup = mods.find("Q cleanup redundant rear dress and bow")
+    if clip_id == "walk" and cleanup > 0:
+        ctx.cleanup_index = cleanup
+        mods.move(cleanup, 0)
+    elif clip_id != "walk" and ctx.cleanup_index is not None:
+        mods.move(cleanup, ctx.cleanup_index)
+        ctx.cleanup_index = None
     n = spec["frames"]
     t = (frame_idx / float(n)) if spec["loop"] else (frame_idx / float(max(1, n - 1)))
     active_prop = "cookie" if clip_id.startswith("eat") else ("book" if clip_id.startswith("read") or clip_id == "put_book" else None)
@@ -206,7 +221,7 @@ def render_hero_gate():
         spec = CLIPS_SPEC[cid]
         idx = spec["hero_idx"]
         apply_clip_frame(ctx, props, cid, idx)
-        point_camera(sc.camera, FACING_ANGLES[spec["facing"]])
+        point_camera(sc.camera, clip_angle(spec))
         sc.render.filepath = str(raw_dir / f"hero_{cid}.png")
         bpy.ops.render.render(write_still=True)
         hero_meta.append([cid, idx, spec["facing"]])

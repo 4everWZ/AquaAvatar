@@ -243,7 +243,7 @@ def transfer_book(ctx, t, *, placing):
 
 def turn_to_idle(ctx, t, degrees):
     """Turn the actual skeleton around two planted shoes. The book stays in world space."""
-    from q_actions_core import pose_idle
+    from q_actions_core import place_feet, pose_idle
     bpy.context.view_layer.update()
     initial = {bone.name: bone.rotation_quaternion.copy() for bone in ctx.p_bones}
     initial_hips = ctx.p_bones["J_Bip_C_Hips"].head.copy()
@@ -272,32 +272,8 @@ def turn_to_idle(ctx, t, degrees):
     # bend in each knee. Avoid an arbitrary IK pole as the legs straighten.
     if t >= 1:
         return
-    # This rig parents the pleats to the thighs. Preserve their hanging pose
-    # in pelvis space or a raised knee will close the rear opening on the tail.
-    drape = {bone.name: bone.matrix.copy() for bone in ctx.p_bones
-             if "Skirt" in bone.name and bone.parent and "UpperLeg" in bone.parent.name}
     for sign, side in enumerate(("R", "L")):
         u = max(0, min(1, 2 * t - sign))
-        prefix = "J_Bip_" + side + "_"
-        upper, lower, foot = [prefix + key for key in ("UpperLeg", "LowerLeg", "Foot")]
-        sole = soles[side].lerp(turn @ soles[side], ease(u))
-        sole[2][3] += 0.024 * math.sin(math.pi * u) ** 2
-        start = ctx.p_bones[upper].head.copy()
-        axis = sole.translation - start
-        a, b, d = ctx.bones[upper].length, ctx.bones[lower].length, axis.length
-        if d > a + b + 1e-5:
-            raise ValueError(f"Unreachable turning step {side} {d} > {a+b}")
-        axis.normalize()
-        pole = Vector((math.sin(yaw * phase), -math.cos(yaw * phase), 0))
-        pole = (pole - axis * pole.dot(axis)).normalized()
-        along = (a*a - b*b + d*d) / (2*d)
-        knee = start + along * axis + math.sqrt(max(0, a*a - along*along)) * pole
-        for name, direction in ((upper, knee - start), (lower, sole.translation - knee), (foot, None)):
-            basis = ctx._pre_rot(name)
-            target = (basis.col[1].rotation_difference(direction).to_matrix() @ basis
-                      if direction is not None else sole.to_3x3())
-            ctx.p_bones[name].rotation_quaternion = (basis.transposed() @ target).to_quaternion()
-            ctx.r_cur[name] = target
-    bpy.context.view_layer.update()
-    for name, frame in drape.items():
-        ctx.p_bones[name].matrix = frame
+        soles[side] = soles[side].lerp(turn @ soles[side], ease(u))
+        soles[side][2][3] += 0.024 * math.sin(math.pi * u) ** 2
+    place_feet(ctx, soles, yaw * phase)

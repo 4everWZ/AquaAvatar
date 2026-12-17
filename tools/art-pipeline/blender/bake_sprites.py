@@ -23,10 +23,12 @@ from q_actions import (  # noqa: E402
     CLIPS_SPEC,
     FACING_ANGLES,
     apply_clip_frame,
+    clip_angle,
     configure_fast_cycles,
     point_camera,
 )
 from q_actions_core import PoseCtx, ensure_props, set_prop_visible  # noqa: E402
+from q_actions_qq import ORTHO_SCALE, WALK_DISTANCE, walk_phases  # noqa: E402
 
 OVERLAY_MATS = {
     "N00_000_00_EyeIris_00_EYE",
@@ -45,7 +47,6 @@ SKIN_MATS = {"N00_000_00_Face_00_SKIN"}
 EYEWHITE_MATS = {"N00_000_00_EyeWhite_00_EYE"}
 
 DESIGN_SIZE = 512
-ORTHO_SCALE = 1.56
 CAM_TARGET = Vector((0.0, 0.05, 0.67))
 FACE_PATCH_PX = 160
 FACE_ORTHO_SCALE = ORTHO_SCALE * (FACE_PATCH_PX / DESIGN_SIZE)
@@ -112,6 +113,18 @@ for cid, cspec in manifest["clips"].items():
         with Image.open(src) as im:
             add_graded_contour(im).resize((512, 512), Image.Resampling.LANCZOS).save(dst)
         total_frames += 1
+
+# The renderer supplies the design-space floor. Convert it with the same
+# alpha bounds the atlas packer will use, including shadows and contours.
+walk = manifest["clips"].get("walk")
+if walk and "gait" in walk:
+    sys.path.insert(0, str(Path(r"{BLENDER_DIR}").parent))
+    from pack_atlas import _tight_alpha_crop
+    for frame, step in zip(walk["frames"], walk["gait"]["samples"], strict=True):
+        with Image.open(raw_root / frame["file"]) as image:
+            _, (_, top, _, bottom) = _tight_alpha_crop(image)
+            step["floor"] = round((walk["groundY"] * image.height - top) / (bottom - top), 9)
+    (raw_root / "raw_manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 # Process face overlay patches (320 -> 160 Lanczos; eyelid skin masked by MaxFilter(5)(eyewhite) & ~bangs_mask)
 fpx = int(r"{FACE_PX}")
@@ -225,6 +238,19 @@ def world_to_norm(pt: Vector, cam) -> tuple[float, float]:
     u = 0.5 + local.x / (2.0 * half)
     v = 0.5 - local.y / (2.0 * half)
     return float(u), float(v)
+
+
+def walk_sample(arm, cam, t):
+    contacts = {}
+    for side, phase in walk_phases(t).items():
+        if phase > 0.5 + 1e-8:
+            continue
+        foot = arm.pose.bones["J_Bip_" + side + "_Foot"]
+        anchor = arm.matrix_world @ foot.head.lerp(foot.tail, 0.36)
+        anchor.z = 0.0
+        x, _ = world_to_norm(anchor, cam)
+        contacts[side] = [round(0.5 - x, 8), 0]
+    return {"travel": round(WALK_DISTANCE * t, 9), "contacts": contacts}
 
 
 def compute_head_anchor(arm, cam, head_rest_m: Matrix, head_offset_rest: Vector) -> dict[str, float]:
@@ -545,7 +571,7 @@ def bake_face_views(sc, arm, mzk, props, ctx, caches, shadow_obj, stage_dir: Pat
         pb = arm.pose.bones["J_Bip_C_Head"]
         head_cur_m = arm.matrix_world.to_3x3() @ pb.matrix.to_3x3()
         pt_head = (arm.matrix_world @ pb.head) + ((head_cur_m @ head_rest_m.transposed()) @ head_off_rest)
-        ang = FACING_ANGLES[CLIPS_SPEC[clip_ref]["facing"]]
+        ang = clip_angle(CLIPS_SPEC[clip_ref])
 
         # 1. Direct & base check at full body camera (with shadow + inner lineart compositor)
         sc.render.resolution_x = sc.render.resolution_y = 1024
@@ -713,7 +739,7 @@ def main():
         clips_meta = {}
         for cid, fidxs in gate_specs.items():
             spec = CLIPS_SPEC[cid]
-            ang = FACING_ANGLES[spec["facing"]]
+            ang = clip_angle(spec)
             hide_face = spec["faceOverlay"] != "none"
             frames_meta = []
             for fi in fidxs:
@@ -746,9 +772,10 @@ def main():
             if cid not in target_clips:
                 continue
             spec = CLIPS_SPEC[cid]
-            ang = FACING_ANGLES[spec["facing"]]
+            ang = clip_angle(spec)
             hide_face = spec["faceOverlay"] != "none"
             frames_meta = []
+            samples = []
             for fi in range(spec["frames"]):
                 apply_clip_frame(ctx, props, cid, fi)
                 set_shadow_visible(shadow_obj, cid, fi)
@@ -759,9 +786,14 @@ def main():
                 entry = {"file": rel}
                 if hide_face:
                     entry["head"] = compute_head_anchor(arm, sc.camera, head_rest_m, head_off_rest)
+                if cid == "walk":
+                    samples.append(walk_sample(arm, sc.camera, fi / spec["frames"]))
                 frames_meta.append(entry)
             c_obj = {"fps": spec["fps"], "loop": spec["loop"], "facing": spec["facing"],
                      "mirrorable": spec["mirrorable"], "faceOverlay": spec["faceOverlay"], "pivot": pivot, "frames": frames_meta}
+            if samples:
+                c_obj["groundY"] = world_to_norm(Vector((0, 0, 0)), sc.camera)[1]
+                c_obj["gait"] = {"kind": "ground", "direction": -1, "distance": WALK_DISTANCE, "samples": samples}
             if spec["faceView"]:
                 c_obj["faceView"] = spec["faceView"]
             clips_meta[cid] = c_obj
