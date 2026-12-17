@@ -1,5 +1,6 @@
 """Render a private Q 05 detail study from the local Chibi rig without modifying it."""
 from pathlib import Path
+import json
 import math
 import sys
 
@@ -229,6 +230,62 @@ def verify_saved(rest, posed, frame):
     print(f"Saved study contacts: {list(sample['contacts'])}, floor error {floor:.4f} mm")
 
 
+def walk(scene, ctx, body, arm, tail, props, caches, shadow):
+    """Render one turn without replacing the stills or opening the study copy."""
+    camera = scene.camera
+    rest = q.positions(tail.data)
+    ids = q.design_features(rest)
+    ink = next(m for m in tail.modifiers if m.type == "SOLIDIFY")
+    deform = next(m for m in tail.modifiers if m.type == "ARMATURE")
+    tailoring(body)
+    locks(body)
+    flounces(arm)
+    reports = []
+    anchors = {}
+    for i in range(q.N + 1):
+        deform.show_viewport = deform.show_render = True
+        q.put(tail.data, rest)
+        q.apply_clip_frame(ctx, props, "walk", i)
+        for name in ("sleeve ease", "curl and volume"):
+            body.data.shape_keys.key_blocks[PREFIX + name].value = 1
+        q.set_shadow_visible(shadow, "walk", i)
+        q.set_visibility_mode(body, caches, None, None, True)
+        q.point_camera(camera, q.clip_angle(q.CLIPS_SPEC["walk"]), tuple(q.CAM_TARGET), q.ORTHO_SCALE)
+        ink.show_viewport = False
+        bpy.context.view_layer.update()
+        sample = q.walk_sample(arm, camera, i / q.N)
+        posed = q.positions(tail.evaluated_get(bpy.context.evaluated_depsgraph_get()).data)
+        updated = q.glide(q.narrow_tip(posed, rest), math.tau * q.walk_phases(i / q.N)["L"])
+        ink.show_viewport = True
+        deform.show_viewport = deform.show_render = False
+        q.put(tail.data, updated)
+        anchors, floor, _ = q.verify_frame(ctx, camera, sample, i, anchors)
+        camera_at(scene, 52)
+        surface = q.Surface(tail, bpy.context.evaluated_depsgraph_get())
+        report = q.check_fork(posed, updated, surface.triangles[surface.slots == 0], ids, camera, rest)
+        contacts = {}
+        for side in sample["contacts"]:
+            bone = arm.pose.bones["J_Bip_" + side + "_Foot"]
+            marker = arm.matrix_world @ bone.head.lerp(bone.tail, 0.36)
+            marker.z = 0
+            u, v = q.screen(camera, np.array([marker]))[0]
+            contacts[side] = [float(u - sample["travel"] * q.DESIGN_SIZE), float(v)]
+        tips = [surface.points[surface.weighted_to("Q fluke." + side)] for side in ("L", "R")]
+        floor = max(float(floor), *(abs(float(points[:, 2].min())) * 1000 for points in tips))
+        report.update(index=i, contact_mm=floor, projected_foot=contacts)
+        reports.append(report)
+        print("CHECK", i, round(floor, 4), round(report["tip_depth_px"], 3), flush=True)
+        if i == 0:
+            first = updated.copy()
+        if i == q.N:
+            if not np.allclose(first, updated, atol=1e-5):
+                raise ValueError("Tail does not close")
+        else:
+            q.render_file(scene, OUT / "walk-source" / f"{i:02d}.png")
+    scene.render.use_persistent_data = False
+    (OUT / "walk-geometry.json").write_text(json.dumps(reports, indent=2), encoding="utf-8")
+
+
 def main():
     if not bpy.app.background:
         raise RuntimeError("Separate background Blender required")
@@ -256,6 +313,9 @@ def main():
     q.belly_color(tail)
     scene.render.use_persistent_data = True
     caches = q.make_mat_caches(body)
+    if "--walk" in sys.argv:
+        walk(scene, ctx, body, arm, tail, props, caches, shadow)
+        return
     i = 22
     q.apply_clip_frame(ctx, props, "walk", i)
     q.set_shadow_visible(shadow, "walk", i)

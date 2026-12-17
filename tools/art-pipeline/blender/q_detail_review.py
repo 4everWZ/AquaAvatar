@@ -1,6 +1,7 @@
 """Build the private equal-scale Q 05 study plates using the art pipeline lock."""
 from pathlib import Path
 import json
+import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -29,6 +30,35 @@ def design_fit(src, height):
     img = src.convert("RGBA")
     img = img.crop(visible_bounds(img))
     return img.resize((round(height * img.width / img.height), height), Image.Resampling.LANCZOS)
+
+
+def walk_image(i):
+    out = ROOT / "walk"
+    out.mkdir(exist_ok=True)
+    src = ROOT / "walk-source" / f"{i:02d}.png"
+    dst = out / src.name
+    with Image.open(src) as image:
+        if image.size != (1536, 1536) or image.mode != "RGBA":
+            raise ValueError(f"Expected 1536px transparent render at frame {i}")
+        frame = finish_sprite(image)
+        bounds = visible_bounds(frame)
+        if not bounds or min(bounds[:2]) <= 0 or max(bounds[2:]) >= 512:
+            raise ValueError(f"Clipped or missing silhouette at frame {i}")
+        frame.save(dst)
+    return frame
+
+
+def walk_sheet():
+    reports = json.loads((ROOT / "walk-geometry.json").read_text(encoding="utf-8"))
+    if len(reports) != 31 or [r["index"] for r in reports] != list(range(31)):
+        raise ValueError("Expected a full 30-frame walk and the closing pose")
+    sheet = Image.new("RGB", (6 * 270, 5 * 280), "#e5ebfa")
+    for i in range(30):
+        frame = Image.open(ROOT / "walk" / f"{i:02d}.png")
+        x, y = i % 6 * 270, i // 6 * 280
+        place(sheet, frame.resize((270, 270), Image.Resampling.LANCZOS), x, y)
+        caption(sheet, x + 135, y + 19, f"{i:02d}")
+    sheet.save(ROOT / "walk-sheet.png")
 
 
 def main():
@@ -95,4 +125,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if "--walk" in sys.argv:
+        for number in range(30):
+            walk_image(number)
+        walk_sheet()
+    else:
+        main()
