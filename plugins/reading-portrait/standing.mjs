@@ -15,11 +15,16 @@ export const standingSourcePlan = {
 };
 const patches = { eyes_closed: '02', eyes_half: '06', mouth_small: '04', mouth_open: '05' };
 const expressions = new Set(Object.keys(patches));
-const irises = [[583, 341], [685, 310]];
-export const standingHead = {
-  camera: { pivot: [634, 326] },
-  eyes: irises.map(([x, y]) => ({ iris: [x - 18, y - 16, 36, 32] })),
-};
+function headFromIrises(irisCenters) {
+  const [[lx, ly], [rx, ry]] = irisCenters;
+  return {
+    irisCenters,
+    camera: { pivot: [Math.round((lx + rx) / 2), Math.round((ly + ry) / 2)] },
+    eyes: irisCenters.map(([x, y]) => ({ iris: [x - 18, y - 16, 36, 32] })),
+  };
+}
+export const standingHead = headFromIrises([[583, 341], [685, 310]]);
+export const uprightStandingHead = headFromIrises([[583, 329], [687, 329]]);
 const body = { pivotX: 666, pivotY: 466, dy: 0 };
 const shape = { tail: { pelvis: [728, 1540] } };
 
@@ -52,7 +57,7 @@ function plate(layer, source, order, columns = [], rows = []) {
   return { mesh, source, topologyId: layer, layer, order };
 }
 
-function bindFigure({ positions }) {
+function bindFigure({ positions }, irises) {
   const pupils = [], curls = [];
   for (let k = 0; k < positions.length; k += 2) {
     const x = positions[k], y = positions[k + 1];
@@ -108,7 +113,7 @@ export const standingPortraitPlugin = {
     const overlays = Object.fromEntries(Object.entries(patches).map(([id, layer]) =>
       [id, plate(layer, images[layer], id.startsWith('eyes') ? 30 : 40)]));
     const moveTail = bindShaft(tail.mesh);
-    const moveFigure = bindFigure(figure.mesh);
+    const moveFigure = bindFigure(figure.mesh, rig.head?.irisCenters ?? standingHead.irisCenters);
     return {
       buildFrame(frame) {
         const pose = response(frame.pose, frame.time, frame.touch);

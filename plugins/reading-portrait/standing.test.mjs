@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dafeiyuCharacter, mountLocalDafeiyu } from '../../characters/dafeiyu/local.mjs';
+import { dafeiyuCharacter, mountLocalDafeiyu, standingMarker } from '../../characters/dafeiyu/local.mjs';
 import { PluginRegistry, PluginSession } from '../../packages/engine/plugins.mjs';
-import { standingPortraitPlugin, standingSourcePlan } from './standing.mjs';
+import { standingHead, standingPortraitPlugin, standingSourcePlan, uprightStandingHead } from './standing.mjs';
 
 const rig = dafeiyuCharacter.forms.mature;
 function setup(t) {
@@ -93,11 +93,27 @@ test('the standing face uses one local patch per feature and the visible surface
   assert.deepEqual(layers(1.2, {}, { touch }), ['01', '03', '02']);
 });
 
+test('standing markers preserve only the registered pose and align the camera with both irises', () => {
+  const marker = { format: 'aqua-standing-portrait', apiVersion: 1, pose: 'upright' };
+  assert.deepEqual(standingMarker({ ...marker, notes: 'private' }), marker);
+  for (const pose of [null, false, '', 'other']) {
+    assert.throws(() => standingMarker({ ...marker, pose }), /Unsupported standing portrait pose/);
+  }
+  assert.deepEqual(standingHead.camera.pivot, [634, 326]);
+  assert.deepEqual(uprightStandingHead.camera.pivot, [635, 329]);
+  assert.deepEqual(uprightStandingHead.eyes.map(({ iris: [x, y, w, h] }) => [x + w / 2, y + h / 2]),
+    [[583, 329], [687, 329]]);
+});
+
 test('local mounting rejects obsolete markers and loads the full mouth instead of an iris crop', async t => {
   const crops = new Map(), uploads = [];
+  let figure;
   const gl = new Proxy({}, { get: (_, key) => {
     if (key === 'getParameter') return () => 4096;
     if (key === 'texImage2D') return (...args) => uploads.push(args.at(-1).layer);
+    if (key === 'bufferSubData') return (_, offset, positions) => {
+      if (positions.length > 200) figure = positions.slice();
+    };
     return () => true;
   } });
   const canvas = {
@@ -143,4 +159,20 @@ test('local mounting rejects obsolete markers and loads the full mouth instead o
   assert.deepEqual(uploads, ['01', '03', '05', '02']);
   avatar.dispose();
   for (const { surface } of crops.values()) assert.equal(surface.width, 0);
+
+  marker.pose = 'upright';
+  const upright = await mount();
+  t.after(() => upright.dispose());
+  upright.setPose({ gazeX: 0, gazeY: 0, blink: 0 });
+  const rest = figure;
+  upright.setPose({ gazeX: 1, gazeY: 1 });
+  const moved = [0, 0];
+  for (let k = 0; k < rest.length; k += 2) {
+    if (figure[k] === rest[k] && figure[k + 1] === rest[k + 1]) continue;
+    const side = rest[k] < 635 ? 0 : 1;
+    const dx = rest[k] - [583, 687][side], dy = rest[k + 1] - 329;
+    assert.ok(Math.hypot(dx / 24, dy / 17) < 1, 'only the two horizontal irises may move');
+    moved[side]++;
+  }
+  assert.ok(moved.every(count => count > 0));
 });
