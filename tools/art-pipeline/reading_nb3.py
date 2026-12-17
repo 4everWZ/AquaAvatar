@@ -16,7 +16,10 @@ from nano_banana_layers import (
 from reading_layers import DEFAULT_OUTPUT, PORTRAIT, local_path
 from reading_scene import SCENE, COMPOSITIONS, REVISE
 
-POSE = """Create ONE exquisite full-body anime game character illustration on actual transparent
+TAIL_COLOR = ("The smooth deep royal blue back has no dorsal fin. It flows into both flukes, "
+              "fading to pale blue at the edges. The inner curve reveals a lavender-white underside.")
+
+POSE = f"""Create ONE exquisite full-body anime game character illustration on actual transparent
 alpha. Use this reference as the exact model sheet of Aqua, an adult whale maid. A new original
 sitting pose for her bedtime reading idle. Match her face and the sophisticated deep blue painterly
 art direction, bright sapphire eyes, blue ombre waves, fin ears, twin tiny blue bows, curled antenna,
@@ -51,12 +54,11 @@ farther back than her shoes. Show the shallow foreshortened crescent of the two 
 seen almost edge-on from slightly above. Keep the blue edges of both lobes flush with the floor.
 The tail should balance her figure gracefully, sturdy with a soft taper. Reduce apparent bulk
 from the example through perspective. Avoid a balloon shape or a huge upright fin. Keep a gap
-between the fluke and the shoes. Both flukes are on the same plane. Uninterrupted dark blue dorsal
-surface from the thick muscular shaft over the whole junction, smoothly spreading INTO BOTH
-flukes before grading lighter blue at their distant edges. Continuous glossy highlights. Only a
+between the fluke and the shoes. Both flukes are on the same plane. {TAIL_COLOR}
+Continuous glossy highlights. Only a
 tiny shallow notch at the center of the far trailing edge. NO central dividing line up the joint,
-no fold, no roll, no axial twist. The ivory underside is mostly hidden below the blue dorsal
-surface. No upturned fin, no mermaid split. Keep both human legs. No extra tail behind the book."""
+no fold, no roll, no axial twist. No upturned fin, no mermaid split. Keep both human legs.
+No extra tail behind the book."""
 
 ROOM = """Paint a beautiful hand-painted horizontal 16:9 anime visual novel background, an intimate
 miniature ocean-themed bedroom at dusk on a whimsical ship. No people, no characters or creatures.
@@ -87,13 +89,12 @@ Keep the entire original canvas for EACH output. Do not move or resize individua
 the occluded artwork only underneath overlaps to enable animation. Outside each part must be true
 transparency. No contact sheet, labels, combined preview, furniture or extra images."""
 
-TAIL = """Redraw the isolated whale tail from the chosen illustration. Preserve the camera
+TAIL = f"""Redraw the isolated whale tail from the chosen illustration. Preserve the camera
 perspective, seated contact points, weight, supporting surfaces and relative occlusion of the
 lobes. Keep the rounded organic taper, naturally foreshortened wherever it faces the viewer.
-The rich cobalt dorsal surface sweeps unbroken into BOTH flukes. A small shallow notch only at the
+{TAIL_COLOR} A small shallow notch only at the
 trailing edge. No pinched central fold, seam, twist, sudden underside flip or crease at the joint.
-Keep the source's luminous sapphire and periwinkle blue painterly anime style. Delicate highlights,
-pale blue belly visible on the inside of the curve, small white flecks. Keep the full silhouette,
+Keep the source's painterly anime style, delicate highlights and small white flecks. Keep the full silhouette,
 no crop, no body, no additional parts, no background or shadows. Actual transparent RGBA PNG."""
 
 EXPRESSIONS = {

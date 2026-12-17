@@ -81,6 +81,14 @@ class ReadingRequestTest(unittest.TestCase):
             self.cli("look", "--composition", "chaise", "--run")
         self.assertEqual(caught.exception.code, 2)
 
+    def test_tail_design_is_consistent_when_redrawn(self):
+        for prompt in [nb3.REVISE, *(text for _, text in nb3.COMPOSITIONS.values())]:
+            for detail in ("深宝蓝", "没有背鳍", "淡紫白", "浅蓝"):
+                self.assertEqual(prompt.count(detail), 1)
+        for stage in ("pose", "tail"):
+            for detail in ("deep royal blue", "no dorsal fin", "lavender-white", "pale blue"):
+                self.assertIn(detail, nb3.PROMPTS[stage])
+
     def test_revision_requires_matching_completed_local_scene_and_retains_its_aspect(self):
         folder = self.base / "nb3/scene-01"
         folder.mkdir(parents=True)
