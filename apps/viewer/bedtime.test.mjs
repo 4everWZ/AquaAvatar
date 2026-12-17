@@ -21,6 +21,8 @@ test('one actor and book follow the same timeline in both crops', () => {
     }
   }
   assert.equal(bookOnSofa(frameAt(start.get('close_book'))), false);
+  assert.equal(bookOnSofa(frameAt(start.get('put_book'))), false);
+  assert.equal(bookOnSofa(frameAt(start.get('stand') - 1)), false);
   assert.equal(bookOnSofa(frameAt(start.get('stand'))), true);
   assert.equal(frameAt(duration).step, steps.at(-1).id);
 });

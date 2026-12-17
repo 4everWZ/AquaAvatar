@@ -4,7 +4,7 @@ import { speechToViseme } from '../../packages/engine/sprite-manifest.mjs';
 import { behaviorPlugin } from './index.mjs';
 import bedtime from '../../packages/contracts/bedtime.json' with { type: 'json' };
 
-const TRANSITION_CLIPS = ['sit_in', 'sit_out', 'nap_in', 'nap_out', 'read_in', 'read_out', 'eat_in', 'eat_out'];
+const TRANSITION_CLIPS = ['sit_in', 'sit_out', 'nap_in', 'nap_out', 'read_in', 'read_out', 'put_book', 'eat_in', 'eat_out'];
 
 test('host timeline survives conversation, long holds, touches and re-binding either form', () => {
   const trigger = { seq: 1, at: 2, name: 'read', opts: { managed: true } };

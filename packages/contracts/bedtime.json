@@ -10,6 +10,7 @@
   "steps": [
     { "id": "read", "label": "捧书", "posture": "read", "location": "sofa", "clip": "read", "durationMs": 5200 },
     { "id": "close_book", "label": "合书", "posture": "read", "location": "sofa", "clip": "read_out", "durationMs": 900 },
+    { "id": "put_book", "label": "放书", "posture": "read", "location": "sofa", "clip": "put_book", "durationMs": 700, "optional": true },
     { "id": "stand", "label": "起身", "posture": "idle", "location": "sofa", "clip": "idle", "durationMs": 700 },
     { "id": "walk", "label": "走向床边", "posture": "walk", "location": "room", "clip": "walk", "durationMs": 2400 },
     { "id": "sit_bed", "label": "坐床沿", "posture": "sit", "location": "bedside", "clip": "sit_in", "durationMs": 800 },

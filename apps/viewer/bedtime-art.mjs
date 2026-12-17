@@ -496,7 +496,10 @@ function hand({ o, at, done, s }, x, y, index, holding) {
 // One continuous prop transform is shared across the two layers at handoff.
 const release = .82;
 function bookProgress({ step, progress }) {
-  return step === 'read' ? 0 : step === 'close_book' ? progress : 1;
+  if (step === 'read') return 0;
+  if (step === 'close_book') return progress * .42;
+  if (step === 'put_book') return mix(.42, release, progress);
+  return 1;
 }
 
 /** Only the placed book changes the room pass during this sequence. */
@@ -539,7 +542,7 @@ function book({ p, s, box, at, done, star, linear }, { x, y, width, height, fold
 
 function pose(frame) {
   const { step, progress, seconds, x, y } = frame;
-  const walk = step === 'walk', seated = step === 'read' || step === 'close_book';
+  const walk = step === 'walk', seated = step === 'read' || step === 'close_book' || step === 'put_book';
   const seat = seated ? 1 : step === 'stand' ? 1 - ease(progress, .07, .87) :
     walk ? 0 : step === 'sit_bed' ? ease(progress, .07, .87) : 1;
   const lay = step === 'nap' ? 1 : step === 'tuck_in' ? ease(progress, 0, .87) : 0;
