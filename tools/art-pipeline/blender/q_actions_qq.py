@@ -236,24 +236,20 @@ def pose_eat(ctx: PoseCtx, t: float):
     ctx.clamp_floor(0.0, include_tail=True)
 
 
-def pose_read(ctx: PoseCtx, t: float):
-    ph = 2.0 * math.pi * t
-    nod = math.sin(ph)
-    apply_base_pose(ctx, arm_down=50.0, arm_fwd=22.0, elbow_bend=44.0)
-    ctx.rot_world("J_Bip_C_Chest", 5.0, 0.0, 0.0)
-    ctx.rot_world("J_Bip_C_Head", 6.0 + 2.0 * nod, 0.0, 2.0)
+def pose_read(ctx: PoseCtx, t: float, lift: float = 1.0):
+    from q_reading import ground_reading, hold_book
+
+    nod = math.sin(2.0 * math.pi * t)
+    apply_base_pose(ctx, leg_spread=0.0)
+    ctx.rot_world("J_Bip_C_Chest", 5.0 * lift, 0.0, 0.0)
+    ctx.rot_world("J_Bip_C_Head", 4.0 + 2.0 * lift + 2.0 * nod, 0.0, 2.0)
     ctx.rot_world("J_Adj_L_FaceEye", 10.0, 0.0, 0.0)
     ctx.rot_world("J_Adj_R_FaceEye", 10.0, 0.0, 0.0)
-    # Both hands cradling centered open mini-book in front of chest
-    ctx.rot_world("J_Bip_L_UpperArm", -26.0, -42.0, 34.0)
-    ctx.rot_world("J_Bip_R_UpperArm", -26.0, 42.0, -34.0)
-    ctx.rot_world("J_Bip_L_LowerArm", -22.0, -12.0, 68.0)
-    ctx.rot_world("J_Bip_R_LowerArm", -22.0, 12.0, -68.0)
-    ctx.rot_world("J_Opt_C_FoxTail4_01", 0.0, 3.0 * nod, 4.5 * nod)
     apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=5.5, sway=1.2)
     apply_secondary_motion(ctx, t, hair_amp=1.2, ear_amp=2.0, ribbon_amp=1.8, gravity_drape=5.0)
     ctx.set_face({"Fcl_EYE_Natural": 0.4, "Fcl_MTH_Small": 0.35})
-    ctx.clamp_floor(0.0, include_tail=True)
+    ground_reading(ctx, t)
+    hold_book(ctx, nod, lift)
 
 
 def pose_sulk(ctx: PoseCtx, t: float):

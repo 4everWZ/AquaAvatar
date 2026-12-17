@@ -52,6 +52,11 @@ for _tc in ("sit", "nap", "read", "eat"):
         def _fn(ctx: PoseCtx, t: float):
             s = t * t * (3.0 - 2.0 * t)
             w = s if is_in else (1.0 - s)
+            if target_id == "read":
+                # Interpolate the prop, then solve the wrists at both contact points.
+                QQ_BUILDERS["read"](ctx, 0.0, lift=w)
+                return
+
             def snap(fn):
                 fn(ctx, 0.0)
                 bones = {pb.name: (pb.location.copy(), pb.rotation_quaternion.copy()) for pb in ctx.p_bones}

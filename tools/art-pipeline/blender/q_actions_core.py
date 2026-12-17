@@ -271,33 +271,9 @@ def ensure_props(arm) -> dict[str, bpy.types.Object]:
     else:
         props["cookie"] = bpy.data.objects["Q_Prop_Cookie"]
 
-    if "Q_Prop_Book" not in bpy.data.objects:
-        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 0))
-        book = bpy.context.active_object
-        book.name = "Q_Prop_Book"
-        book.scale = (0.15, 0.105, 0.016)
-        bpy.ops.object.transform_apply(scale=True)
-        book.data.materials.append(_cel_mat("Prop | Book Cover", (0.05, 0.11, 0.36, 1.0)))
-        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 0.006))
-        pages = bpy.context.active_object
-        pages.name = "Q_Prop_Pages"
-        pages.scale = (0.136, 0.092, 0.011)
-        bpy.ops.object.transform_apply(scale=True)
-        pages.data.materials.append(_cel_mat("Prop | Book Pages", (0.96, 0.94, 0.88, 1.0)))
-        bpy.ops.object.select_all(action="DESELECT")
-        bpy.context.view_layer.objects.active = book
-        book.select_set(True)
-        pages.select_set(True)
-        bpy.ops.object.join()
-        book.parent = arm
-        book.parent_type = "BONE"
-        book.parent_bone = "J_Bip_C_Chest"
-        # In J_Bip_C_Chest local space (X=right, Y=up, Z=back): forward=-Z, up=+Y
-        book.location = (0.0, -0.02, 0.19)
-        book.rotation_euler = (math.radians(-42.0), 0.0, 0.0)
-        props["book"] = book
-    else:
-        props["book"] = bpy.data.objects["Q_Prop_Book"]
+    from q_reading import create_book
+
+    props["book"] = bpy.data.objects.get("Q_Prop_Book") or create_book(_cel_mat)
 
     set_prop_visible(props, None)
     return props
