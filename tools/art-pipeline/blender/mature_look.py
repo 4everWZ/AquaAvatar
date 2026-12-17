@@ -73,8 +73,8 @@ def fluke_mask(x, y, z, normal):
     side = abs(x)
     leaf = smooth((.17 - z) / .075)
     # Accent strokes are attached to the rest surface, not the camera.
-    stripe = math.exp(-((side - .018 - .016 * z) / .006)**2)
-    shine = stripe * smooth((z - .19) / .18) * smooth(normal.y) * (.45 + .35 * math.cos(57 * z))
+    stripe = math.exp(-((side - .006 - .041*z + .004*math.sin(16*z)) / .004)**2)
+    shine = stripe * smooth((z - .19) / .18) * smooth(normal.y) * (.22 + .21 * math.cos(57 * z))
     wave = math.exp(-((y - .302 - .28 * side) / .009)**2)
     dashes = sum(math.exp(-((side - p) / w)**2) for p, w in
                  ((.052, .006), (.08, .012), (.104, .004), (.136, .009), (.171, .006), (.207, .013)))

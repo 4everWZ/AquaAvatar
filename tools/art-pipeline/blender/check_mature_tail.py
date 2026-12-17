@@ -97,7 +97,24 @@ def rest(tail, study):
     return result
 
 
-def inspect_frame(scene, rig, tail, face, basis, others, frame):
+def normals(points, faces):
+    a, b, c = points[faces].transpose(1, 0, 2)
+    n = np.cross(b - a, c - a)
+    return n / np.maximum(1e-10, np.linalg.norm(n, axis=1)[:, None])
+
+
+def leaf_surfaces(tail):
+    # Follow the same triangles across the shot, excluding nearly vertical rims.
+    points = np.array([list(tail.matrix_world @ u.co) for u in tail.data.vertices])
+    faces = triangles(tail.data)
+    n = normals(points, faces)
+    mask = (np.abs(n[:, 2]) > .55) & (points[faces, 2].max(axis=1) < .145)
+    if not mask.any():
+        raise ValueError("No fluke surfaces to inspect")
+    return faces[mask], n[mask]
+
+
+def inspect_frame(scene, rig, tail, face, basis, others, frame, leaves):
     scene.frame_set(frame)
     stretch, points = grounded_pose(rig, tail, face, frame, basis)
     deps = bpy.context.evaluated_depsgraph_get()
@@ -105,6 +122,8 @@ def inspect_frame(scene, rig, tail, face, basis, others, frame):
     if (len(points) - 1) // RING != (len(SECTIONS) - 1) * STEPS:
         raise ValueError("Tail station layout has changed")
     bvh = tree(points, faces)
+    surface, before = leaves
+    after = normals(points, surface)
     root, free = {}, {}
     hits = self_hits(bvh, faces)
     for obj in others:
@@ -120,6 +139,8 @@ def inspect_frame(scene, rig, tail, face, basis, others, frame):
         "frame": frame, "stretch": float(stretch),
         "width_mm": round(float(np.ptp(points[:, 0])) * 1000, 3),
         "minimum_z_mm": round(float(points[:, 2].min()) * 1000, 6),
+        "min_normal_dot": float((before * after).sum(axis=1).min()),
+        "reversed": int(np.count_nonzero(before[:, 2] * after[:, 2] <= 0)),
         "self": describe(points, faces, np.asarray(hits)) if hits else None,
         "root": root, "free": free,
     }
@@ -139,11 +160,14 @@ def main():
     for side in ("left", "right"):
         for tier in ("", " | inner gathered lavender", " | outer gathered ivory"):
             others.append(scene.objects[f"Aqua | Draped skirt {side}{tier}"])
-    frames = [inspect_frame(scene, rig, tail, face, basis, others, f) for f in range(1, END + 1)]
-    failed = [f["frame"] for f in frames if f["self"] or f["free"] or f["minimum_z_mm"] < 0]
+    leaves = leaf_surfaces(tail)
+    frames = [inspect_frame(scene, rig, tail, face, basis, others, f, leaves)
+              for f in range(1, END + 1)]
+    failed = [f["frame"] for f in frames if f["self"] or f["free"] or f["reversed"]
+              or f["minimum_z_mm"] < 0 or f["min_normal_dot"] <= 0]
     report = {
         "original": original, "study": study, "free_from_station": FREE_STATION,
-        "failed_frames": failed, "frames": frames,
+        "checked_leaf_faces": len(leaves[0]), "failed_frames": failed, "frames": frames,
     }
     output = ROOT / ".local/reviews/mature-look-04/caudal-check.json"
     output.parent.mkdir(parents=True, exist_ok=True)
