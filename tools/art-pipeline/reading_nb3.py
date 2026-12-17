@@ -4,75 +4,17 @@ import hashlib
 import json
 import logging
 from datetime import datetime, timezone
-from io import BytesIO
 from pathlib import Path
 
-from PIL import Image
-
 from nano_banana_layers import (
-    API_VERSION, MODEL, ROOT, TIMEOUT_MS, Master, PipelineError, PreflightParser, client_options,
+    API_VERSION, MODEL, ROOT, TIMEOUT_MS, PipelineError, PreflightParser, client_options,
     prepare_request, read_api_key, read_master, run_request,
 )
-from reading_layers import DEFAULT_OUTPUT, PORTRAIT, local_path
+from reading_layers import PORTRAIT, local_path
 from reading_scene import SCENE, COMPOSITIONS, REVISE
 
-TAIL_SHAPE = "The back of the tail is smooth with no dorsal fin and flows continuously into both flukes."
-
-POSE = f"""Create ONE exquisite full-body character illustration on actual transparent
-alpha. Use this reference as the exact model sheet of Aqua, an adult whale maid. A new original
-sitting pose for her bedtime reading idle. Match the reference's style,
-palette, facial features, bright sapphire eyes, blue ombre waves, fin ears, twin tiny blue bows, curled antenna,
-frilled head band, royal navy and gold dress, white apron with blue whale, brooch and Mary Janes.
-Preserve adult anatomy: 7.2 heads tall in standing equivalent, measured without the hair ornaments.
-Change the pose substantially. Show a physically convincing relaxed seated three-quarter view,
-her knees pointing diagonally toward the viewer's LEFT, rotated about 40 degrees away from frontal.
-Imagine a level sofa cushion 43 cm above the floor, seen from slightly above. Her weight settles
-well back on the cushion on her sitting bones. Torso inclines gently forward over the book,
-neck slightly bowed, shoulders lowered, relaxed elbows near waist. Let the skirt flatten and
-spread sideways on the cushion around her hips. Show the LENGTH of her nearly horizontal thighs
-from seated pelvis toward viewer's left, the dress and apron lying in soft folds over both thighs
-and knees, skirt hem falling down with gravity. Knees close, bent near a right angle, calves
-descending almost vertically. Feet below the knees, slightly staggered, full soles and heels of
-both shoes resting on the same level ground. Do not cross the legs or suspend feet in midair.
-Both hands naturally cradle a single open teal hardcover storybook with gold celestial ocean
-filigree and a tiny whale medallion, a fine ribbon bookmark and warm ivory pages, at waist level
-above her lap. Its covers face the viewer, the pages face her. Accurate delicate fingers, thumbs
-on pages. Book must be well BELOW her collar and clear of her face. Eyes OPEN and gently reading
-downward, slight closed-lip smile, serene focus, three-quarter light from a warm lamp at left and
-cool blue rim light at right. Fine strand highlights and beautifully shaded garment folds.
-All hair, head tuft, shoes and flukes fully in
-frame, a narrow transparent margin on each side. Fill the composition, no clipping. Render the
-woman, her clothes, whale tail, and book ONLY. No furniture, scenery, background, floor, ground
-shadow, glow halo, text, label, framing or watermark. One standalone transparent RGBA PNG cutout.
-
-Repose the whale tail FOR SITTING. A substantial muscular whale tail emerges low behind the
-hips under the back of the skirt. The heavy base rests ON the empty cushion on her right, curving
-forward to drape down OVER its front edge beside her knees. A single gentle gravity-led S-curve
-to the floor, no unsupported arch. The fluke lies FLAT ON THE FLOOR to viewer's right and a little
-farther back than her shoes. Show the shallow foreshortened crescent of the two broad flukes
-seen almost edge-on from slightly above. Keep the edges of both lobes flush with the floor.
-The tail should balance her figure gracefully, sturdy with a soft taper. Reduce apparent bulk
-from the example through perspective. Avoid a balloon shape or a huge upright fin. Keep a gap
-between the fluke and the shoes. Both flukes are on the same plane. {TAIL_SHAPE}
-Continuous glossy highlights. Only a
-tiny shallow notch at the center of the far trailing edge. NO central dividing line up the joint,
-no fold, no roll, no axial twist. No upturned fin, no mermaid split. Keep both human legs.
-No extra tail behind the book."""
-
-ROOM = """Create a horizontal 16:9 visual novel background, an intimate
-miniature ocean-themed bedroom at dusk on a whimsical ship. No people, no characters or creatures.
-Mostly straight-on dollhouse camera with gentle perspective. Show the entire composition wall to
-floor. IMPORTANT blocking: CENTER at 47 percent of picture width, a front-facing EMPTY low two-seat
-plush coral-pink seashell loveseat, its flat unoccupied seat cushion at 62 percent of image HEIGHT,
-its width one third of the image. Full sofa visible. Floor at 84 percent height. Keep empty
-space in front of sofa, no coffee table. LEFT third a warm reading lamp glowing on a wooden desk
-with a little stack of antique books, a cup, above it a round brass porthole revealing stars, a
-slender crescent moon, distant lights and ocean. RIGHT third a low cozy navy and sky-blue bed
-with a folded blanket and golden star embroidery, cream pillows at right, framed whale art above.
-Teal paneled walls, warm brass fixtures, a few hanging golden star garlands, soft indigo rug
-underfoot. Polished illustration, confident delicate linework, sophisticated blue and lavender
-shadows and soft pools of warm light from left. Quiet, elegant, inviting. Clear shapes even at
-small size. Keep the center calm, no visible words, no border, no labels, no watermark."""
+ATLAS = "source-assets/mature/atlas"
+QUIET_SHEET = "aqua-quiet-01.png"
 
 LAYERS = """Separate the supplied finished reading illustration into exactly FOUR transparent
 RGBA PNG images, registered to the exact same full canvas, pixel positions and scale as the source.
@@ -88,14 +30,6 @@ Keep the entire original canvas for EACH output. Do not move or resize individua
 the occluded artwork only underneath overlaps to enable animation. Outside each part must be true
 transparency. No contact sheet, labels, combined preview, furniture or extra images."""
 
-TAIL = f"""Redraw the isolated whale tail from the chosen illustration. Preserve the camera
-perspective, seated contact points, weight, supporting surfaces and relative occlusion of the
-lobes. Keep the rounded organic taper, naturally foreshortened wherever it faces the viewer.
-{TAIL_SHAPE} A small shallow notch only at the
-trailing edge. No pinched central fold, seam, twist, sudden underside flip or crease at the joint.
-Match the original illustration's style and markings. Keep the full silhouette,
-no crop, no body, no additional parts, no background or shadows. Actual transparent RGBA PNG."""
-
 EXPRESSIONS = {
     "blink": "Her eyes are gently and completely closed for a natural blink. Keep lips closed.",
     "look": "She lifts her pupils to look directly at the viewer, bright friendly eyes and closed lips.",
@@ -107,16 +41,34 @@ EDIT = """Edit the supplied full-body seated reading illustration in place. Only
 or mouth as described. Preserve the face shape, nose, head angle, body, fingers, hair, book, dress
 and tail pixel-for-pixel exactly. Identical framing and scale on the full transparent canvas.
 Return a single transparent RGBA PNG. """
-PROMPTS = {"scene": SCENE, "pose": POSE, "room": ROOM, "layers": LAYERS, "tail": TAIL,
-           **{k: EDIT + v for k, v in EXPRESSIONS.items()}}
+PROMPTS = {"scene": SCENE, "layers": LAYERS, **{k: EDIT + v for k, v in EXPRESSIONS.items()}}
 
 
-def reference_for(stage: str):
-    # No user-supplied path, P1 fallback, design sheet or unreviewed raw generation.
+def private_root() -> Path:
     root = ROOT / ".local"
     if root.resolve() != root:
         raise PipelineError("reference directory must not be aliased")
-    source = local_path(root, f"{DEFAULT_OUTPUT}/tail.png" if stage == "tail" else PORTRAIT)
+    return root
+
+
+def registered_sheet():
+    """The local atlas verifies a fixed identity sheet. It cannot select another file."""
+    root = private_root()
+    manifest = local_path(root, f"{ATLAS}/manifest.json")
+    atlas = json.loads(manifest.read_text(encoding="utf-8"))
+    matches = [sheet for sheet in atlas["sheets"] if sheet.get("file") == QUIET_SHEET]
+    if atlas.get("version") != 2 or len(matches) != 1 or not matches[0].get("sha256"):
+        raise PipelineError("the Mature atlas must register the quiet standing sheet once with its SHA-256")
+    master = read_master(local_path(root, f"{ATLAS}/{QUIET_SHEET}"))
+    if matches[0]["sha256"] != hashlib.sha256(master.data).hexdigest():
+        raise PipelineError("the quiet standing sheet does not match the Mature atlas")
+    return master
+
+
+def registered_portrait():
+    """Layers and facial edits require the registered reading artwork."""
+    root = private_root()
+    source = local_path(root, PORTRAIT)
     report = local_path(root, "reading/review/quality.json")
     record = json.loads(report.read_text(encoding="utf-8"))
     master = read_master(source)
@@ -125,30 +77,17 @@ def reference_for(stage: str):
     return master
 
 
-def scene_reference(composition: str):
-    master = reference_for("scene")
-    if composition not in ("alcove", "tide"):
-        return master
-    # Limit the model's input to identity and costume cues. No previous tail,
-    # seat or leg silhouette is included in these independent compositions.
-    w, h = master.size
-    with Image.open(BytesIO(master.data)) as image:
-        region = image.crop((w // 8, 0, 3 * w // 4, 2 * h // 5))
-        data = BytesIO()
-        region.save(data, format="PNG")
-        return Master(data.getvalue(), region.size)
-
-
 def reviewed_scene(attempt: int):
     """Only a complete scene produced from the current registered reference is eligible."""
-    root = ROOT / ".local"
+    root = private_root()
     name = f"reading/nb3/scene-{attempt:02}"
     receipt = local_path(root, f"{name}/request.json")
     data = json.loads(receipt.read_text(encoding="utf-8"))
     if data.get("revised_from") is not None or data.get("composition") not in COMPOSITIONS:
         raise PipelineError("select a first-pass illustration")
-    source = scene_reference(data["composition"])
+    source = registered_sheet()
     if (data.get("status") != "received" or data.get("stage") != "scene"
+            or data.get("prompt") != COMPOSITIONS[data["composition"]][1]
             or data.get("attempt") != attempt or data.get("requested_model") != MODEL
             or data.get("master_sha256") != hashlib.sha256(source.data).hexdigest()):
         raise PipelineError("not a completed scene for this character")
@@ -189,26 +128,17 @@ def main(argv=None) -> int:
         parser.error("composition only applies to a complete scene")
     logging.disable(logging.CRITICAL)
     try:
-        output = ROOT / ".local/reading/nb3" / f"{args.stage}-{args.attempt:02}"
+        output = private_root() / "reading/nb3" / f"{args.stage}-{args.attempt:02}"
         if output.resolve() != output or output.exists():
             raise PipelineError("output path is aliased or this attempt already exists")
         prompt = PROMPTS[args.stage]
-        master = None
-        if args.stage == "room":
-            request = {"model": MODEL, "input": [{"type": "text", "text": prompt}],
-                       "response_modalities": ["text", "image"], "generation_config": {"thinking_level": "high"},
-                       "response_format": {"type": "image", "aspect_ratio": "16:9", "image_size": "2K",
-                                           "mime_type": "image/png"},
-                       "store": False, "automatic_continuation": False}
-        elif args.stage == "scene":
+        if args.stage == "scene":
+            master = reviewed_scene(args.revise) if args.revise else registered_sheet()
             composition = None if args.revise else (args.composition or "alcove")
-            master = reviewed_scene(args.revise) if args.revise else scene_reference(composition)
             prompt, request = prepare_illustration(master, composition)
         else:
-            master = reference_for(args.stage)
+            master = registered_portrait()
             _, request = prepare_request("png", master)
-            if args.stage == "pose":
-                request["response_format"]["aspect_ratio"] = "4:5"
             request["input"][-1]["text"] = prompt
         if not args.run:
             print(f"Ready: {args.stage}, {MODEL}, 2K, {request['response_format']['aspect_ratio']}. No request sent.")
@@ -219,7 +149,7 @@ def main(argv=None) -> int:
             "schema_version": 1, "stage": args.stage, "attempt": args.attempt, "status": "started",
             "started_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "requested_model": MODEL, "api_version": API_VERSION, "sdk_version": genai.__version__,
-            "master_sha256": hashlib.sha256(master.data).hexdigest() if master else None, "prompt": prompt,
+            "master_sha256": hashlib.sha256(master.data).hexdigest(), "prompt": prompt,
             "client_max_attempts": 1, "client_timeout_ms": TIMEOUT_MS,
             "response_format": request["response_format"], "outputs": [],
         }
