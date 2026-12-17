@@ -2,7 +2,7 @@
 import { copyFile, lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dafeiyuCharacter, isStandingTail } from '../../../characters/dafeiyu/local.mjs';
+import { dafeiyuCharacter, standingMarker } from '../../../characters/dafeiyu/local.mjs';
 import { validateSpriteManifest } from '../../../packages/engine/sprite-manifest.mjs';
 import { readingRegistration, validateReadingManifest } from '../../../plugins/reading-portrait/index.mjs';
 import { roomSizeMatches } from '../src/readingScene.mjs';
@@ -142,10 +142,7 @@ export async function stageLocal({
   }
   const roomOut = join(output, 'mature', 'reading');
   const marker = join('mature', 'png', '01.reading.json');
-  const standing = await optionalJson(join(input, marker));
-  if (standing && !isStandingTail(standing)) {
-    throw new Error('Unknown standing tail version.');
-  }
+  const standing = standingMarker(await optionalJson(join(input, marker)));
   const room = await readingPack(readingInput);
 
   // Validate both forms before replacing either pack, including stale files from earlier builds.
@@ -179,7 +176,7 @@ export async function stageLocal({
     await copyFile(join(input, part), to);
   }
   await rm(join(output, marker), { force: true });
-  if (standing) await writeFile(join(output, marker), JSON.stringify({ format: standing.format, apiVersion: 1 }));
+  if (standing) await writeFile(join(output, marker), JSON.stringify(standing));
   await rm(roomOut, { recursive: true, force: true });
   if (room) {
     await mkdir(roomOut);

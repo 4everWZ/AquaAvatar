@@ -22,9 +22,9 @@ English · [简体中文](README.zh-CN.md)
 
 ## Wave 5 roadmap
 
-Wave 5 pairs **Mature** (`mature`), a painted character in a miniature home, with **Chibi** (`q`), the Blender-rendered desktop pet. Windows `2.0.0-alpha.6` shares local activity, mood, energy and bedtime plans between forms.
+Wave 5 pairs **Mature** (`mature`), a painted character in a miniature home, with **Chibi** (`q`), the Blender-rendered desktop pet. Windows `2.0.0-alpha.8` shares local activity, mood, energy and bedtime plans between forms.
 
-The [Windows reading build](evaluations/results/aqua-v2-wave5-reading.md) adds a painted Mature portrait, local eye, mouth, hair and whale-tail motion, and close and wide views of the same room. Desktop clicks pass through the room except over Aqua, visible controls and temporarily selected furniture targets. [Chibi](evaluations/results/aqua-v2-wave5-bedtime.md) completes the bedtime sequence. Mature transition drawings and Jetson activity suggestions remain open.
+The [Windows reading build](evaluations/results/aqua-v2-wave5-portraits.md) uses separate standing and seated Mature portraits, local eye, mouth, hair and whale-tail motion, and close and wide views of the same room. Desktop clicks pass through the room except over Aqua, visible controls and temporarily selected furniture targets. [Chibi](evaluations/results/aqua-v2-wave5-bedtime.md) completes the bedtime sequence. Mature transition drawings and Jetson activity suggestions remain open.
 
 [Wave 5 plan](docs/wave-5.md) · [Mature artwork and room](docs/mature-art.md) · [Autonomous routines](docs/autonomous-life.md)
 

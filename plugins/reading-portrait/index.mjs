@@ -96,7 +96,7 @@ function speechAt(time) {
   return Math.abs(Math.cos(Math.PI * phase)) * strength * (1 - smoothstep(2.22, 2.46, pause));
 }
 
-function expression(layers, time, pose, viseme) {
+export function portraitExpression(layers, time, pose, viseme) {
   const pick = (...names) => names.find(name => layers.has(name)) ?? null;
   const blink = Number.isFinite(pose.blink) ? pose.blink : (pose.still ? 0 : blinkAt(time));
   const speaking = pose.speaking || pose.activity === 'speaking';
@@ -262,7 +262,7 @@ export const readingPortraitPlugin = {
     const ids = new Set(bound.map(l => l.id));
     return {
       contributeFrame(frame) {
-        return { reading: expression(ids, frame.time, frame.pose, frame.expression?.viseme) };
+        return { reading: portraitExpression(ids, frame.time, frame.pose, frame.expression?.viseme) };
       },
       buildFrame(frame) {
         const commands = [];

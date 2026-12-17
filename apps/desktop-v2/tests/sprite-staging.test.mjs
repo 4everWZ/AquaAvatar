@@ -79,7 +79,7 @@ test('stage only registered reading files and reject broken replacements before 
   const staged = join(paths.output, 'mature/reading');
   const marker = 'mature/png/01.reading.json';
   await mkdir(source, { recursive: true });
-  const metadata = { format: 'aqua-standing-tail', apiVersion: 1 };
+  const metadata = { format: 'aqua-standing-portrait', apiVersion: 1 };
   await writeFile(join(paths.input, marker), JSON.stringify({ ...metadata, notes: 'private' }));
   const manifest = {
     format: 'aqua-reading-portrait', apiVersion: 1, width: 120, height: 180, anchor: [40, 99],
@@ -113,6 +113,10 @@ test('stage only registered reading files and reject broken replacements before 
   manifest.layers[0].file = 'Room.png';
   await writeFile(join(source, 'manifest.json'), JSON.stringify(manifest));
   await assert.rejects(stage(), /Reserved/);
+  await writeFile(join(paths.input, marker), JSON.stringify({ format: 'aqua-standing-tail', apiVersion: 1 }));
+  await assert.rejects(stageLocal(paths), /Unsupported standing portrait/);
+  assert.deepEqual(JSON.parse(await readFile(join(paths.output, marker))), metadata);
+  assert.ok(await readFile(join(staged, 'manifest.json')));
   await rm(join(paths.input, marker));
   await stageLocal(paths);
   await assert.rejects(readdir(staged), { code: 'ENOENT' });

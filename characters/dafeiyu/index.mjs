@@ -22,7 +22,7 @@ function enclosingRect(rectangles, padding = 0) {
 
 const transient = { retain: false };
 
-function sourcePlan(rig) {
+export function sourcePlan(rig) {
   const head = rig.head;
   return {
     // Pass originals to the binders once so each final material is painted directly.

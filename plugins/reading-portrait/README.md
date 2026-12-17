@@ -1,4 +1,4 @@
-# Mature 捧书立绘
+# Mature 捧书与站姿立绘
 
 `readingPortraitPlugin` 实现共享引擎的 rig v1 协议。它只持有立绘贴片、局部网格及绘制资源，活动状态和时间由宿主提供。房间、家具、投影阴影和菜单由宿主分别处理。角色画布应保持透明，以便宿主按实际轮廓做鼠标命中。
 
@@ -31,10 +31,19 @@ ctx.restore()
 
 `back_hair`、`front_hair` 和 `tail` 使用全局像素的 `path`，从固定根部向末梢排列 2–8 个关节。发束可带单个下划线后缀。长发根部上方的头发和刘海固定，发梢沿关节链滞后摇动。接地鲸尾另带 `ground`，末两个关节标记尾柄收窄处和分叉处。两叶随同一横截面运动，所有顶点高度固定，末端与尾根都保持接触。WebGL 2 不可用时降级为 Canvas 2D，保留表情切换，接地尾和包含头顶的发层保持静止。
 
-## 桌面备用站姿
+## 桌面站姿
 
-复现旧版站姿时，使用 alpha.6 的读书包，在仓库根执行 `uv run --project tools/art-pipeline --locked python -B tools/art-pipeline/standing_tail.py`。工具等比配准厚尾，写入本地 `.local/rig-assets/mature/png/01.png` 和 `01.reading.json`，拒绝覆盖没有匹配标记的已有素材。工具按成年站姿检查骨盆位置、尾长、叶展与接地。设计画布由 1024 × 1536 等比放大到 1664 × 2496，画幅内不翻转双叶。
+桌宠和检视台通过 `mountLocalDafeiyu` 读取 `mature/png/01.reading.json`。标记 `{"format":"aqua-standing-portrait","apiVersion":1}` 启用独立的 `standingPortraitPlugin`。旧版尾层标记和未知版本会被拒绝。无标记素材继续走原装配，精灵包仍优先。Tuber Studio 沿用 `mountDafeiyu`。
 
-桌面宿主仅在此包带 `aqua-standing-tail` v1 标记时选用 `standingBodyPlugin` 和原有头部插件。整套姿态共同平移以容纳完整双叶，躯干和头部不做转身。Tuber Studio 的装配和外部素材保持独立。
+六张 PNG 共享 1664 × 2496 透明画布，取材自同一张正面站姿。局部坐标由设定图的 `(x, y)` 等比映射到 `(100 + 2.7x, 2.7y - 120)`。引擎只保留注册区域，按原位置绘制。进入站姿后不再加载额外的头部插件。
 
-运行 `node --test plugins/reading-portrait/*.test.mjs` 验证插件。运行 `uv run --project tools/art-pipeline --locked python -B -m unittest discover -s tools/art-pipeline/tests -p test_standing_tail.py` 验证站姿配准及覆盖保护。
+| 文件 | 图层内容 | 保留区域 `[x, y, 宽, 高]` |
+| --- | --- | --- |
+| `01.png` | 裙后鲸尾 | `[528, 1440, 752, 992]` |
+| `03.png` | 完整主体，含头发、睁眼和合嘴 | `[176, 0, 960, 2448]` |
+| `02.png`、`06.png` | 闭眼、半闭眼 | `[464, 224, 336, 248]` |
+| `04.png`、`05.png` | 小口型、张嘴 | `[464, 224, 336, 248]` |
+
+两种立绘共用眨眼和口型选择规则。站姿的追视限于双眼，左右发梢轻摆，躯干和脚保持原位。鲸尾在主体后绘制，仅在小腿下方至分叉前的空隙中轻微横移，尾根与两片尾叶固定。触摸判定先检查前景遮挡，再判断是否点中了尾巴。
+
+运行 `node --test plugins/reading-portrait/*.test.mjs apps/desktop-v2/tests/*.test.mjs` 验证插件与本地装配。

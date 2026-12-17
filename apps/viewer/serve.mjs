@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createReadStream, existsSync } from 'node:fs';
-import { isStandingTail } from '../../characters/dafeiyu/local.mjs';
+import { standingMarker } from '../../characters/dafeiyu/local.mjs';
 import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
@@ -25,9 +25,16 @@ const routes = [
 const server = createServer(async (request, response) => {
   const path = new URL(request.url, 'http://127.0.0.1').pathname;
   if (path === '/rig-assets/' + marker && request.method === 'GET') {
-    const value = await readFile(resolve(assets, marker), 'utf8').then(JSON.parse).catch(() => null);
-    response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    response.end(JSON.stringify(isStandingTail(value) ? { format: value.format, apiVersion: 1 } : null));
+    const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+    try {
+      const value = standingMarker(JSON.parse(await readFile(resolve(assets, marker), 'utf8')));
+      if (!value) throw new Error('Invalid standing portrait marker.');
+      response.writeHead(200, headers);
+      response.end(JSON.stringify(value));
+    } catch (error) {
+      response.writeHead(error.code === 'ENOENT' ? 200 : 422, headers);
+      response.end('null');
+    }
     return;
   }
   if (path === '/' || path === '/apps/viewer/') {
@@ -49,7 +56,7 @@ const server = createServer(async (request, response) => {
       'Content-Type': type,
       'Content-Length': size,
       'X-Content-Type-Options': 'nosniff',
-      'Cache-Control': type === 'image/png' ? 'private, max-age=300' : 'no-store',
+      'Cache-Control': type === 'image/png' && !path.startsWith('/rig-assets/mature/') ? 'private, max-age=300' : 'no-store',
     });
     if (request.method === 'HEAD') response.end();
     else createReadStream(file).pipe(response);

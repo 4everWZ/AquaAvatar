@@ -4,7 +4,13 @@ Mature 是安静自主陪伴的成女形态。角色画风和配色以正式设�
 
 **先让它画出一张好看的、物理关系成立的插画，再考虑怎么把它做成桌宠。** 捧书场景先在同一张完整插画里解决人物、书、沙发、鲸尾、地毯和房间的关系。选出优先方案，等构图确认后才拆层和接入运行时。
 
-`alpha.6` 的[九层捧书立绘](../plugins/reading-portrait/README.md)已验证 [Windows 近景与全景](../evaluations/results/aqua-v2-wave5-reading.md)的技术流程，坐姿和比例仍需重画。旧版的画布、锚点与层边界仅用于复现，不能反过来规定构图。[P1 静态复装](../evaluations/results/p1-layers.md)仅供追溯。
+`alpha.8` 的[夜读和站姿](../plugins/reading-portrait/README.md)分别配准。夜读取自完整场景，站姿直接沿用角色资产图正面的遮挡和固有色。复装误差和窗口测试见[双形态实测](../evaluations/results/aqua-v2-wave5-portraits.md)。
+
+## 角色资产图
+
+八张入选资产图均只垫原始 Mature 多视图，使用 GPT Image 2.6 Sunburst，1536 × 1024，高质量。每张都从原设定开始，桌面截图、站姿成品和前一轮输出只供本地复核。沿用初版三视图的原提示词，按用途改构图和动作，省略画风标签和尾巴颜色描述。核对脸、服饰、尾根位置、背腹朝向和两只脚前后的遮挡。生成结果、参数、分图提示词与图册保存在本机 `.local/reading/a3/atlas`。原始设定另行保管。
+
+角色资产图用于核对设计。桌面站姿另从初版三视图（`aqua-model-02.png`）的正面提取，只替换局部眼嘴。鲸尾、腿和鞋共用同一变换。禁止把沙发上的尾巴放进站姿，禁止拉伸平面图模拟转身。
 
 ## 比例与尾鳍
 
@@ -24,7 +30,7 @@ Mature 是安静自主陪伴的成女形态。角色画风和配色以正式设�
 
 [首轮分镜](../packages/contracts/bedtime.json)采用 `1600×900` 画布、`1120×630` 近景裁切。沙发和床边的脚底中心分别为 `(760, 770)`、`(1190, 770)`。在[合成样片](../apps/viewer/README.md)中，合书进度到 82% 后书由房间层接手，前景被面同步扣除人物命中区域。正式图需要重新核准交接帧和支撑脚。
 
-[alpha.6 阅读镜头](../apps/desktop-v2/src/readingScene.mjs)沿用 `1600×900` 的房间坐标。后续从获选整图重新量取座面、脚底和遮挡关系，再确定取景和点击区域。两个镜头统一变换整幅人物、尾巴和投影。
+[夜读镜头](../apps/desktop-v2/src/readingScene.mjs)使用 `2496×1664` 原画坐标。两个镜头统一变换人物、尾巴和投影。普通模式只对角色和控件命中，家具模式临时开放桌上书本与靠垫。
 
 | 绘制顺序 | 素材 | 需要补全或拆开的部分 |
 |---|---|---|
@@ -53,7 +59,7 @@ Mature 是安静自主陪伴的成女形态。角色画风和配色以正式设�
 
 单垫结构图的 B2 捧书动作自然，书脊靠在膝上。双图 AB7 的尾根走向和坐垫承重更接近设定，视线略高。单垫多视图的 A2 分色清楚，同组也出现尾巴从膝间伸出、尾叶裁边的情况。双图仍可能画出背鳍。
 
-后续去掉画风标签和鲸尾颜色描述，三组各补画 3 张。沿用暖灯描述时人物仍受环境光影响。日光版便于核对服装，夜读版可试「窗外是月夜的大海，室内明亮清透」。这次单垫多视图的夜读图最接近设定，尾叶尖略翘。以上为本次目测，构图待确认，试画授权只适用于本次对照。
+后续去掉画风标签和鲸尾颜色描述，三组各补画 3 张。沿用暖灯描述时人物仍受环境光影响。单垫多视图的夜读图已选作完整场景母版。试画授权只适用于本次对照。
 
 ### 素材与费用边界
 
@@ -67,14 +73,16 @@ uv run --project tools/art-pipeline --extra layers --locked python -B tools/art-
 uv run --project tools/art-pipeline --extra layers --locked python -B tools/art-pipeline/reading_nb3.py scene --revise 11 --attempt 12
 ```
 
-### 复现 alpha.6 的独立贴片
+### 复现本机立绘
 
-已有本地制作配方和授权素材时，在仓库根目录执行以下命令。配方 `.local/reading/recipe.json` 保存私有源图名、配准矩形、蒙版、座锚、运动路径和接地点。更换母版需重新核对配方。将选定的 16∶9 背景放在 `.local/reading/mature/reading/room.png`。下例最后一行仅预检，编号占用时另选编号。
+已有本地制作配方和素材时，在仓库根目录执行以下命令。夜读由 `.local/reading/a3/recipe.json` 定义场景配准与接地点。站姿使用 `.local/standing/v2` 下的正面遮罩、尾部遮罩和表情差分。更换原画需重新核对遮挡、裁切边界和坐标。
 
 ```powershell
-uv run --project tools/art-pipeline --locked python -B tools/art-pipeline/reading_layers.py
-uv run --project tools/art-pipeline --extra layers --locked python -B tools/art-pipeline/reading_nb3.py look --attempt 2
+uv run --project tools/art-pipeline --locked python -B tools/art-pipeline/reading_layers.py --workspace reading/a3 --recipe recipe.json
+uv run --project tools/art-pipeline --locked python -B tools/art-pipeline/standing_portrait.py
 ```
+
+预览候选版时将 `AQUA_READING_DIR` 指向 `.local/reading/a3/reading`。站姿输出在 `.local/standing/v2/rig-assets/mature/png`，与同级 `q/png` 配齐后可用 `AQUA_RIG_DIR` 选择这套资源。验收后把夜读包与整套站姿包同步到默认装配目录。
 
 ## 何时动局部，何时换整张
 

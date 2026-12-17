@@ -2,17 +2,17 @@
 
 **首个交付场景是《Aqua 的睡前时光》。** 她在沙发上捧书回答你，合书走到床边，钻进被窝。切到 Chibi 后她仍在睡觉。第二天启动，作息和她能讲述的经历彼此吻合。
 
-2026-12-17 完成 **5A 共用样例和 5B 阅读技术验证**。[首轮验证](../evaluations/results/aqua-v2-wave5-bedtime.md)覆盖 Chibi 就寝流程和合成小屋。[第二轮验证](../evaluations/results/aqua-v2-wave5-reading.md)覆盖 Mature 局部动画、原位回答、房间穿透和临时家具互动。美术回到[完整阅读插画](mature-art.md)审图，先确认构图和承重关系，再拆层验证局部运动。5B 仍需验证离座、步态与支撑脚连续性，5C–5E 尚未验收。保留 [2.0 路线图](aqua-avatar-2.0.md) 中 P4–P9 的交付目标。5C 通过后再扩充几十套立绘。
+2026-12-17 完成 **5A 共用样例和 5B 阅读技术验证**。[首轮验证](../evaluations/results/aqua-v2-wave5-bedtime.md)覆盖 Chibi 就寝流程和合成小屋。[第二轮验证](../evaluations/results/aqua-v2-wave5-reading.md)覆盖 Mature 局部动画、原位回答、房间穿透和临时家具互动。[第三轮验证](../evaluations/results/aqua-v2-wave5-portraits.md)已完成整图夜读、独立站姿与 Chibi 捧书接触复查。5B 仍需验证离座、步态与支撑脚连续性，5C–5E 尚未验收。保留 [2.0 路线图](aqua-avatar-2.0.md) 中 P4–P9 的交付目标。5C 通过后再扩充几十套立绘。
 
-[共用分镜](../packages/contracts/bedtime.json)定义样片的两处锚点、七个阶段和 Chibi 片段映射。[浏览器样片](../apps/viewer/README.md)可独立回放。[桌宠 alpha.6](../apps/desktop-v2/README.md) 由本地时钟调度活动，收到渲染回报后逐步推进。样片中的阅读和睡眠时长只服务于检视。
+[共用分镜](../packages/contracts/bedtime.json)定义样片的两处锚点、七个阶段和 Chibi 片段映射。[浏览器样片](../apps/viewer/README.md)可独立回放。[桌宠 alpha.8](../apps/desktop-v2/README.md) 由本地时钟调度活动，收到渲染回报后逐步推进。样片中的阅读和睡眠时长只服务于检视。
 
 ## 从哪里开始
 
 | 已有基础 | 下一项要验证的能力 |
 |---|---|
 | [Wave 3/4 实测](../evaluations/results/aqua-v2-wave4-jetson-ctx.md)覆盖 Chibi 的 24 段动作、218 帧、面部叠片和 Jetson 文字对话 | 用已有阅读和小憩动作跑生活调度，验证同一活动能跨形态延续 |
-| [Mature 拆层实验](../evaluations/results/p1-layers.md)验证了静态复装，眼睑、侧发、尾根仍有粘连 | 按 [Mature 美术规范](mature-art.md) 先验证捧书说话，再验证连续起身、行走与入睡 |
-| [桌宠](../apps/desktop-v2/README.md) 支持生活存档及有限离线恢复，原生窗口仍按合成画面计算轮廓，[Jetson v2](../tools/jetson-chat/README.md) 提供文字流 | 分开原生画面与鼠标命中，按 [自主生活系统设计](autonomous-life.md) 接入独立于文字的活动意愿 |
+| [Mature 拆层实验](../evaluations/results/p1-layers.md)验证了静态复装，眼睑、侧发、尾根仍有粘连 | 按 [Mature 美术规范](mature-art.md) 接续合书、起身、行走与入睡 |
+| [桌宠](../apps/desktop-v2/README.md) 支持生活存档及有限离线恢复，房间按独立人物轮廓命中，[Jetson v2](../tools/jetson-chat/README.md) 提供文字流 | 按 [自主生活系统设计](autonomous-life.md) 接入独立于文字的活动意愿 |
 
 ## 两路如何汇合
 

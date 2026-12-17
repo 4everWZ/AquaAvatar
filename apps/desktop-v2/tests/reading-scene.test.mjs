@@ -1,16 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { roomCrops, roomCrop, seating, furniture, readingNook, roomPacket, paintRoom, paintReader } from '../src/readingScene.mjs'
-import { localPlugins, isStandingTail } from '../../../characters/dafeiyu/local.mjs'
-import { standingBodyPlugin } from '../../../plugins/reading-portrait/standing.mjs'
+import { localPlugins, standingMarker } from '../../../characters/dafeiyu/local.mjs'
+import { standingPortraitPlugin } from '../../../plugins/reading-portrait/standing.mjs'
 import { spritePetPlugin } from '../../../plugins/sprite-pet/index.mjs'
 import { bodyPlugin } from '../../../plugins/body/index.mjs'
 
 test('the desktop and viewer share the marked standing rig and preserve sprite precedence', () => {
-  assert.equal(isStandingTail({ format: 'aqua-standing-tail', apiVersion: 1 }), true)
-  assert.equal(isStandingTail(null), false)
-  assert.equal(isStandingTail({ format: 'aqua-standing-tail', apiVersion: 2 }), false)
-  assert.equal(localPlugins({ form: 'mature' })[0], standingBodyPlugin)
+  const marker = { format: 'aqua-standing-portrait', apiVersion: 1 }
+  assert.deepEqual(standingMarker({ ...marker, notes: 'private' }), marker)
+  assert.equal(standingMarker(null), null)
+  assert.throws(() => standingMarker({ ...marker, apiVersion: 2 }), /Unsupported/)
+  assert.throws(() => standingMarker({ ...marker, format: 'aqua-standing-tail' }), /Unsupported/)
+  assert.deepEqual(localPlugins({ form: 'mature' }), [standingPortraitPlugin])
   assert.equal(localPlugins({ form: 'q' })[0], bodyPlugin)
   assert.equal(localPlugins({ form: 'mature', spriteManifest: {} })[1], spritePetPlugin)
 })

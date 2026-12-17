@@ -689,6 +689,7 @@ P0 验证下列假设，进度与证据见文首。
 | `2.0.0-alpha.3` | 独立 AI 陪伴 |
 | `2.0.0-alpha.4` | 多 Agent 接入 |
 | `2.0.0-alpha.5` | [Wave 5 首轮本地预览](../evaluations/results/aqua-v2-wave5-bedtime.md)，含跨形态生活存档、就寝邀请和独立房间样片 |
+| `2.0.0-alpha.8` | [独立站姿、整图夜读和 Chibi 捧书](../evaluations/results/aqua-v2-wave5-portraits.md)，含 20 帧接触检查、双形态实拍和原生宽景复验 |
 | `2.0.0-alpha.6` | [Mature 阅读立绘与原生宽景](../evaluations/results/aqua-v2-wave5-reading.md)，含局部动画、接地大鲸尾、轮廓点透和临时家具选择 |
 | `2.0.0-beta.1` | 双工语音与专属音色 |
 | `2.0.0-beta.2` | 实时视觉与浏览器扩展 |

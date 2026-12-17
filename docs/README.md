@@ -20,6 +20,7 @@
 
 ## 2.0 实测与验收记录
 
+- [Wave 5 · 独立站姿、整图夜读和 Chibi 捧书接触检查](../evaluations/results/aqua-v2-wave5-portraits.md)
 - [Wave 5 · Mature 阅读立绘与 alpha.6 原生宽景](../evaluations/results/aqua-v2-wave5-reading.md)
 - [Wave 5 首轮 · 睡前样片与 alpha.5 本机验收](../evaluations/results/aqua-v2-wave5-bedtime.md)
 

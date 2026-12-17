@@ -1,6 +1,6 @@
 # Aqua Avatar 2.0 桌宠预览
 
-Windows x64 的 `2.0.0-alpha.6` 使用 Tauri 2、系统 WebView2、React 和 TypeScript。角色正式名称为 **Aqua**（「大肥鱼」为昵称，包 ID 为 `dafeiyu`）。两种形态共用本地生活状态。Chibi 采用烘焙动作。Mature 在看书时进入[正式阅读场景](../../evaluations/results/aqua-v2-wave5-reading.md)，其他姿态目前使用站姿绑定。
+Windows x64 的 `2.0.0-alpha.8` 使用 Tauri 2、系统 WebView2、React 和 TypeScript。角色正式名称为 **Aqua**（「大肥鱼」为昵称，包 ID 为 `dafeiyu`）。两种形态共用本地生活状态。Chibi 采用烘焙动作。Mature 在看书时进入[正式阅读场景](../../evaluations/results/aqua-v2-wave5-portraits.md)，其他姿态目前使用站姿绑定。
 
 ## 查看 Mature 捧书
 
@@ -30,7 +30,7 @@ Windows x64 的 `2.0.0-alpha.6` 使用 Tauri 2、系统 WebView2、React 和 Typ
 
 准备 Windows x64、WebView2、MSVC C++ 工具链、Rust、Node.js 24 与 pnpm 10.28.1。在本目录执行以下命令。`AQUA_RIG_DIR` 指向包含 `q/png`、`mature/png` 各六张授权 PNG 的目录，默认 `.local/rig-assets`。`AQUA_SPRITE_DIR` 默认为 `.local/sprite-pack/full`，两种形态可独立提供 `<form>/sprite/manifest.json` 及图集。两包都会先校验，错放或损坏会中止装配。
 
-可选的 `AQUA_READING_DIR` 默认指向 `.local/reading`。按[美术规范](../../docs/mature-art.md)准备 `mature/reading/manifest.json`、清单内 PNG 和 `mature/reading/room.png`。`01.reading.json` 在站姿尾层旁，由配准工具写入。预览导出和 `--verify-room` 需要阅读包，其他构建可省略该包。
+可选的 `AQUA_READING_DIR` 默认指向 `.local/reading`。按[美术规范](../../docs/mature-art.md)准备 `mature/reading/manifest.json`、清单内 PNG 和 `mature/reading/room.png`。`mature/png/01.reading.json` 标记原位配准的六层站姿包，须与六张 PNG 一起更新。预览导出和 `--verify-room` 需要阅读包，其他构建可省略该包。
 
 ```powershell
 pnpm install --frozen-lockfile --ignore-scripts
