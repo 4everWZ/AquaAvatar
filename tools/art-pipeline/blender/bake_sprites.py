@@ -52,40 +52,16 @@ FACE_ORTHO_SCALE = ORTHO_SCALE * (FACE_PATCH_PX / DESIGN_SIZE)
 HEAD_REST_WORLD = Vector((0.0, -0.095, 0.812))
 
 POST_BATCH_PY = r'''
-import json, math
+import json, math, sys
 from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+sys.path.insert(0, r"{BLENDER_DIR}")
+from q_contour import add_graded_contour
 
 raw_root = Path(r"{RAW_ROOT}")
 stage_dir = Path(r"{STAGE_DIR}")
 gate1_mode = int(r"{GATE1}")
-
-def add_graded_contour(im: Image.Image) -> Image.Image:
-    im = im.convert("RGBA")
-    a = im.getchannel("A")
-    # Threshold above ground shadow max alpha (<=62) so contour never outlines the soft shadow
-    a_body = a.point(lambda v: v if v > 80 else 0)
-    mask80 = a.point(lambda v: 255 if v > 80 else 0)
-    rgb = Image.composite(im.convert("RGB"), Image.new("RGB", im.size, (0, 0, 0)), mask80)
-    mr, mg, mb = (c.filter(ImageFilter.MaxFilter(5)) for c in rgb.split())
-    ring = ImageChops.subtract(a_body.filter(ImageFilter.MaxFilter(5)), a_body)
-    skin_m = ImageChops.darker(
-        Image.eval(ImageChops.subtract(mr, mb), lambda v: 255 if v > 22 else 0),
-        Image.eval(mr, lambda v: 255 if v > 190 else 0),
-    )
-    spread = ImageChops.subtract(
-        ImageChops.lighter(ImageChops.lighter(mr, mg), mb),
-        ImageChops.darker(ImageChops.darker(mr, mg), mb),
-    )
-    white_m = ImageChops.darker(
-        Image.eval(ImageChops.darker(ImageChops.darker(mr, mg), mb), lambda v: 255 if v > 155 else 0),
-        Image.eval(spread, lambda v: 255 if v < 68 else 0),
-    )
-    ink = Image.new("RGB", im.size, (18, 26, 64))
-    ink = Image.composite(Image.new("RGB", im.size, (104, 118, 174)), ink, white_m)
-    ink = Image.composite(Image.new("RGB", im.size, (118, 72, 58)), ink, skin_m)
-    outline = Image.merge("RGBA", (*ink.split(), ring.point(lambda v: min(230, v))))
-    return Image.alpha_composite(outline, im)
 
 def comp_patch(base_im: Image.Image, hd: dict, vspec: dict, brow="neutral", eye="neutral", mouth="closed", gaze=(0, 0)) -> Image.Image:
     fpx = int(r"{FACE_PX}")
@@ -733,7 +709,8 @@ def main():
     raw_manifest["face"] = bake_face_views(sc, arm, mzk, props, ctx, caches, shadow_obj, stage_dir, head_rest_m, head_off_rest)
     manifest_path.write_text(json.dumps(raw_manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    py_src = (POST_BATCH_PY.replace("{RAW_ROOT}", str(raw_root)).replace("{STAGE_DIR}", str(stage_dir))
+    py_src = (POST_BATCH_PY.replace("{BLENDER_DIR}", str(BLENDER_DIR))
+              .replace("{RAW_ROOT}", str(raw_root)).replace("{STAGE_DIR}", str(stage_dir))
               .replace("{FACE_PX}", str(FACE_PATCH_PX)).replace("{GATE1}", "1" if args.gate1 else "0"))
     subprocess.run(
         ["uv", "run", "--project", str(REPO_ROOT / "tools" / "art-pipeline"), "--locked", "--offline", "python", "-"],
