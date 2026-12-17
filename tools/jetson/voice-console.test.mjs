@@ -83,6 +83,17 @@ test('manual interruption before playback does not manufacture an assistant resp
   call.hangup();
 });
 
+test('a long call evicts complete pairs at the desktop dialogue limit', async () => {
+  const { events, call } = harness(({ onDelta }) => onDelta('好。'), pcm => pcm.length);
+  for (let i = 1; i <= 102; i++) await call.receive('第' + i + '轮');
+  const last = events.requests.at(-1);
+  assert.equal(last.length, 199);
+  assert.deepEqual(last[0], { role: 'user', text: '第3轮' });
+  assert.deepEqual(last[1], { role: 'assistant', text: '好。' });
+  assert.deepEqual(last.at(-1), { role: 'user', text: '第102轮' });
+  call.hangup();
+});
+
 test('hangup during synthesis revokes capture immediately and drops the pending output', async () => {
   const started = Promise.withResolvers(), finish = Promise.withResolvers();
   const { events, call } = harness(({ onDelta }) => onDelta('还没说。'), assert.fail, () => {

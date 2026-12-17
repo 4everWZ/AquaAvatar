@@ -3,7 +3,10 @@ import { createPlayout } from './index.mjs';
 
 // This short-lived call has no persistence, persona or direct access to a mic.
 // The authorized host owns input, speech synthesis and its playback device.
-export function createVoiceCall({ reply, output, acknowledge, onPhrase, onFrame, onClose }) {
+export function createVoiceCall({
+  reply, output, acknowledge, onPhrase, onFrame, onClose,
+  onState = () => {}, onInterrupted = () => {},
+}) {
   const messages = [];
   let closed = false, active, serial = Promise.resolve(), nextId = 0;
   const playout = createPlayout({
@@ -32,15 +35,18 @@ export function createVoiceCall({ reply, output, acknowledge, onPhrase, onFrame,
     const id = String(++nextId);
     const turn = playout.begin({ response_id: 'response-' + id, item_id: 'phrase-' + id });
     turn.append(pcm, text);
+    onState('speaking');
     const samples = await output.play(pcm, signal, position => {
-      if (closed) return;
+      if (closed || signal.aborted) return;
       turn.present(position);
       onFrame(turn.frame());
     });
     if (closed) return;
     if (signal.aborted) turn.interrupt(samples);
-    else turn.finish(samples);
-    onFrame(turn.frame());
+    else {
+      turn.finish(samples);
+      onFrame(turn.frame());
+    }
   }
 
   async function run(text, controller) {
@@ -48,9 +54,15 @@ export function createVoiceCall({ reply, output, acknowledge, onPhrase, onFrame,
     // If the user speaks again before a single phrase has played, the v2
     // request still has just one user turn and no fabricated assistant reply.
     if (messages.at(-1)?.role === 'user') messages.at(-1).text += '\n' + text;
-    else messages.push({ role: 'user', text });
+    else {
+      // Same 100-turn window as desktop text. Evict complete pairs so a
+      // long call never sends an invalid alternating dialogue to v2.
+      if (messages.length >= 200) messages.splice(0, 2);
+      messages.push({ role: 'user', text });
+    }
     const { signal } = controller;
     if (signal.aborted) return;
+    onState('thinking');
     let buffered = '', playback = Promise.resolve(), fault;
     const enqueue = phrase => {
       playback = playback.then(() => deliver(phrase, signal)).catch(error => {
@@ -80,7 +92,6 @@ export function createVoiceCall({ reply, output, acknowledge, onPhrase, onFrame,
       }
     }
     await playback;
-    if (active === controller) active = undefined;
     if (fault) throw fault;
   }
 
@@ -91,7 +102,15 @@ export function createVoiceCall({ reply, output, acknowledge, onPhrase, onFrame,
       active?.abort();
       const controller = new AbortController();
       active = controller;
-      const task = serial.then(() => run(text.trim(), controller));
+      const task = serial.then(async () => {
+        await run(text.trim(), controller);
+        if (closed) return;
+        if (active === controller) active = undefined;
+        // Wait for the device's final sample count and reset before the host
+        // acknowledges cancellation or begins playing the next answer.
+        if (controller.signal.aborted) onInterrupted();
+        if (!active) onState('listening');
+      });
       serial = task.catch(hangup);
       return task;
     },

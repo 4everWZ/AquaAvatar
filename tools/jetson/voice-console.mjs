@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline/promises';
-import { createVoiceCall } from '../../plugins/voice/call.mjs';
-import { jetson, runSpeechScript, speaker, speechWorker } from './voice-io.mjs';
+import { runSpeechScript, speechWorker } from './voice-io.mjs';
+import { createVoiceSession } from './voice-session.mjs';
 
 // Never accept consent from argv, redirected input, a saved setting or a previous call.
 export function mayListen(input, output, answer) {
@@ -15,6 +15,7 @@ async function localCheck() {
     if ((await listener.lines.next()).value !== 'prepared' || !(await listener.lines.next()).done) {
       throw new Error('Dictation initialization failed');
     }
+    if (!(await worker.request('ready')).ready) throw new Error('Speech worker unavailable');
     await worker.request('init', { dictation: true });
     const { pcm } = await worker.request('tts', { text: '明天我们一起去图书馆看书。', fixture: true });
     const { text } = await worker.request('recognize', { pcm });
@@ -30,64 +31,43 @@ async function connect(configPath) {
   if (!input.isTTY || !output.isTTY) throw new Error('An interactive terminal is required');
   const terminal = createInterface({ input, output, historySize: 0 });
   const lifetime = new AbortController();
-  let listener, worker, call;
-  function close(reason) {
-    if (lifetime.signal.aborted) return;
-    lifetime.abort();
-    listener?.child.kill();
-    worker?.cancel();
-    call?.hangup();
-    terminal.close();
-    if (reason) {
-      process.exitCode = 1;
-      console.error('设备或连接异常，通话已终止。');
-    } else console.log('已结束。');
-  }
-  terminal.on('SIGINT', () => close());
-  terminal.on('close', () => close());
-  process.once('SIGTERM', () => close());
+  let phraseCount = 0, listening = false;
+  const session = createVoiceSession({
+    configPath,
+    emit(event) {
+      if (event.type === 'error') {
+        process.exitCode = 1;
+        console.error('设备或连接异常，通话已终止。');
+      } else if (event.state === 'ended') {
+        lifetime.abort();
+        terminal.close();
+        console.log('已结束。');
+      } else if (event.state === 'listening' && !listening) {
+        listening = true;
+        console.log('正在听。说话可以打断回答，也可输入“打断”并按回车。直接按回车挂断。');
+      }
+    },
+    onPhrase(played) {
+      console.log('已播完第 ' + (++phraseCount) + ' 句，时长 ' + played + ' ms。');
+    },
+  });
+  terminal.on('SIGINT', session.stop);
+  terminal.on('close', session.stop);
+  process.once('SIGTERM', session.stop);
   try {
-    const reply = await jetson(configPath);
     console.log('Aqua 临时通话，使用 Windows 中文听写和系统音色。建议佩戴耳机，避免扬声器回声。');
     console.log('接通后本机会持续使用默认麦克风，仅将识别的文字和本次已播对话发送给已配置的 Jetson。');
     console.log('不保存录音，不读取或更新桌宠的记忆。按回车结束并停用麦克风。');
     const answer = await terminal.question('输入“接通”确认本次通话，其他输入取消。\n', { signal: lifetime.signal });
-    if (!mayListen(input, output, answer)) return;
+    if (!mayListen(input, output, answer)) return session.stop();
     terminal.on('line', value => {
-      if (value === '打断') call?.interrupt();
-      else close();
+      session.command({ type: value === '打断' ? 'interrupt' : 'stop' });
     });
-    await reply(undefined, { signal: lifetime.signal });
-    lifetime.signal.throwIfAborted();
-    listener = runSpeechScript('./windows-listener.ps1');
-    worker = speechWorker();
-    worker.onExit(() => close(new Error('Speech device lost')));
-    if ((await listener.lines.next()).value !== 'prepared') throw new Error('Listener unavailable');
-    lifetime.signal.throwIfAborted();
-    let phraseCount = 0, played = 0;
-    call = createVoiceCall({
-      reply, output: speaker(worker), onClose: close,
-      acknowledge(event) { played = event.played_ms; },
-      onFrame() {},
-      onPhrase() {
-        console.log('已播完第 ' + (++phraseCount) + ' 句，时长 ' + played + ' ms。');
-      },
-    });
-    listener.child.stdin.write('consented-one-call\n');
-    for await (const line of listener.lines) {
-      if (lifetime.signal.aborted || line === 'ended') return;
-      if (line === 'listening') {
-        console.log('正在听。说话可以打断回答，也可输入“打断”并按回车。直接按回车挂断。');
-      } else if (line.startsWith('speech:')) {
-        const text = Buffer.from(line.slice(7), 'base64').toString('utf8');
-        void call.receive(text).catch(close);
-      } else throw new Error('Unexpected listener event');
-    }
-    if (!lifetime.signal.aborted) throw new Error('Listener unavailable');
+    session.command({ type: 'start', approved: true, context: '' });
   } catch (error) {
-    close(error);
-  } finally {
-    close();
+    if (lifetime.signal.aborted) return;
+    session.stop();
+    throw error;
   }
 }
 

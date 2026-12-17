@@ -1,4 +1,4 @@
-# Local fixture worker. Only accepts in-memory PCM, never opens a microphone.
+# Local speech worker. Only accepts in-memory PCM, never opens a microphone.
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Speech
@@ -84,6 +84,7 @@ try {
         $request = ConvertFrom-Json -InputObject $line
         $reply = @{}
         switch ($request.op) {
+            'ready' { $reply.ready = $true }
             'init' {
                 if ($request.dictation) {
                     $asr.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
