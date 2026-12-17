@@ -40,19 +40,19 @@ SECTIONS = (
 SPAN = SECTIONS[-1][2]
 
 
-def section(t):
+def section(t, rows_in=SECTIONS):
     # Shape-preserving Hermite tangents keep the small waist and the tips
     # monotonic, including the transition onto the last caudal bone.
-    i = min(int(t), len(SECTIONS) - 2)
+    i = min(int(t), len(rows_in) - 2)
     u = t - i
-    rows = (SECTIONS[max(0, min(len(SECTIONS) - 1, j))] for j in range(i-1, i+3))
+    rows = (rows_in[max(0, min(len(rows_in) - 1, j))] for j in range(i-1, i+3))
 
     def slope(a, b):
         return 2*a*b/(a+b) if a*b > 0 else 0
 
     def hermite(a, b, c, d):
         left = slope(b-a, c-b)
-        right = c-b if i == len(SECTIONS)-2 and d == 0 else slope(c-b, d-c)
+        right = c-b if i == len(rows_in)-2 and d == 0 else slope(c-b, d-c)
         return b + (c-b)*u*u*(3-2*u) + u*(1-u)*((1-u)*left-u*right)
 
     return tuple(hermite(*samples) for samples in zip(*rows))
@@ -82,7 +82,7 @@ def point(t, angle, row=None):
     return (x, y, z), bone
 
 
-def pigment(t, angle, x, z):
+def pigment(t, angle, x, z, edge=edge):
     a, c = abs(x), cos(angle)
     # A slim dorsal highlight in the middle, two broken rows of glints
     # across the turn. The lower belly returns to blue at the fin root.
@@ -115,7 +115,7 @@ def pigment(t, angle, x, z):
     return blend(color, (.008, .024, .146), .90*smooth(rim, 20.25, 21.2))
 
 
-def geometry():
+def geometry(point=point, section=section, pigment=pigment):
     verts, colors, weights, faces = [], [], [], []
     last = (len(SECTIONS)-1)*STEPS
     for row in range(last+1):
@@ -143,7 +143,7 @@ def geometry():
     return verts, colors, weights, faces
 
 
-def feathering(mesh, verts):
+def feathering(mesh, verts, edge=edge):
     """Interpolate ray phase before applying the fine lines."""
     from q_illustration import mix, ramp
 
@@ -179,7 +179,7 @@ def feathering(mesh, verts):
     tree.links.new(mix(tree, contour, color, (.09, .13, .51), "MULTIPLY"), socket)
 
 
-def fit_skeleton(rig, chain, leaves):
+def fit_skeleton(rig, chain, leaves, section=section, anchors=None):
     """Keep the original bone names, parents and animation channels.
 
     Place the joints inside the swept skin instead of rotating the new
@@ -205,8 +205,10 @@ def fit_skeleton(rig, chain, leaves):
             bones[name].head = start
             bones[name].tail = end
         for name, sign in zip(leaves, (1, -1), strict=True):
-            bones[name].head = inverse @ Vector((sign*.031, SECTIONS[15][0], .085))
-            bones[name].tail = inverse @ Vector((sign*.264, SECTIONS[19][0]+.11, .052))
+            base, tip = anchors(sign) if anchors else (
+                (sign*.031, SECTIONS[15][0], .085), (sign*.264, SECTIONS[19][0]+.11, .052))
+            bones[name].head = inverse @ Vector(base)
+            bones[name].tail = inverse @ Vector(tip)
     finally:
         bpy.ops.object.mode_set(mode="OBJECT")
         rig.hide_set(not visible)

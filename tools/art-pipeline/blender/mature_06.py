@@ -25,8 +25,9 @@ from mature_tail_study import (  # noqa: E402
 VIEWS = {"front": 0, "side": 90, "rear": 180, "angle": 45, "back-angle": 135}
 
 
-def prepare(width, samples, gpu):
-    from mature_fluke_06 import build, fit_skeleton
+def prepare(width, samples, gpu, model=None):
+    if model is None:
+        import mature_fluke_06 as model
 
     if not bpy.app.background:
         raise RuntimeError("Use an independent Blender background process")
@@ -36,8 +37,8 @@ def prepare(width, samples, gpu):
     # Apply the prior look to the original model, then replace its entire tail
     # mesh and material. The new surface has its own rest-space pigmentation.
     rig, tail, face, basis = setup(scene, True, width, samples, original=True, gpu=gpu)
-    fit_skeleton(rig, CHAIN, LEAVES)
-    build(tail, CHAIN, LEAVES)
+    model.fit_skeleton(rig, CHAIN, LEAVES)
+    model.build(tail, CHAIN, LEAVES)
     detail(scene, rig, basis)
     refit(scene, rig)
     for name in CHAIN + LEAVES:
@@ -68,7 +69,8 @@ def render(scene, tail, views, width, tail_only=False, frame=None, sweep=False):
     cam.data.shift_x = cam.data.shift_y = 0
     height = width if tail_only else width * 2
     directory = OUT / "sweep" if sweep else OUT
-    shots = ((f"{i:03d}", i) for i in range(0, 181, 5)) if sweep else ((v, VIEWS[v]) for v in views)
+    shots = ((f"{i:03d}", i) for i in range(0, 181, 5)) if sweep else (
+        (v, 120 if v == "hero" else VIEWS[v]) for v in views)
     center = Vector((0, .342, .53) if tail_only else (0, .226, .826))
     if frame is not None:
         center.x = .11
@@ -87,7 +89,7 @@ def render(scene, tail, views, width, tail_only=False, frame=None, sweep=False):
         directory.mkdir(parents=True, exist_ok=True)
         for view, degrees in shots:
             yaw = math.radians(degrees)
-            ray = Vector((math.sin(yaw), -math.cos(yaw), 0))
+            ray = Vector((math.sin(yaw), -math.cos(yaw), math.tan(math.radians(8)) if view == "hero" else 0))
             cam.location = center + ray * 4
             cam.rotation_euler = (-ray).to_track_quat("-Z", "Y").to_euler()
             scene.render.filepath = str(directory / (view + ".png"))
