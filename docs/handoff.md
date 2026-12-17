@@ -1,13 +1,13 @@
 # Aqua Avatar 当前项目交接
 
-> 2026-12-17 交接。当前桌宠为 `2.0.0-alpha.9`，可导出 `0.4.0` 共享运行包，工坊仍保持已部署版本。先读 [Mature 透明小景、端正站姿与房间设置](../evaluations/results/mature-nook.md) 与[实施计划](wave-5.md)。下文 2026-12-16 的基线保留用于对照。
+> 2026-12-17 交接。当前桌宠为 `2.0.0-alpha.10`，可导出 `0.4.0` 共享运行包，工坊仍保持已部署版本。先读[双形态散步与就寝实测](../evaluations/results/mature-stroll.md)和[实施计划](wave-5.md)。下文 2026-12-16 的基线保留用于对照。
 
 ## 下一步 · 两路并行
 
 | 工作 | 先做什么 | 接手时需要留意 |
 |---|---|---|
-| 美术与动画 | 审阅 [Mature 睡前差分 V2](../evaluations/results/mature-bedtime-v2.md)，可单独循环转身、坐床沿和尾巴收上床 | 保留 V1 的 16 张关键帧，新增 18 张。运行版完整就寝仍在 Chibi |
-| AI 与生活系统 | 按 [自主生活系统设计](autonomous-life.md) 把 Jetson 的可选意愿接入同一邀请入口 | 本地调度、有限离线恢复和状态注入已接入。Jetson v2 仍只有文字，禁止解析聊天正文执行动作 |
+| 美术与动画 | 按[动画制作规范](pet-animation.md)复查支撑脚、尾叶拖行和床沿遮挡，继续完善房间内的镜头衔接 | Windows 双形态已跑通菜单散步与就寝。Mature 运行包用 18 张透明差分，完整房间仅在阅读时可选。[V2 的 34 张整图](../evaluations/results/mature-bedtime-v2.md)独立审阅 |
+| AI 与生活系统 | 按[自主生活系统设计](autonomous-life.md)接入 Jetson 的可选意愿，观察日常使用中散步的触发节奏 | 本地调度、有限离线恢复和状态注入已接入。自主散步用 Rust 合成时钟验证。Jetson v2 仍只有文字，禁止解析聊天正文执行动作 |
 
 两路共用[睡前分镜](../packages/contracts/bedtime.json)。5C 通过《Aqua 的睡前时光》后再扩大出图。保留 P4–P9 和下列未完成项目，进度按实测更新。
 

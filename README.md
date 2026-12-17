@@ -22,11 +22,13 @@ English · [简体中文](README.zh-CN.md)
 
 ## Wave 5 roadmap
 
-Wave 5 pairs **Mature** (`mature`), a painted character in a miniature home, with **Chibi** (`q`), the Blender-rendered desktop pet. Windows `2.0.0-alpha.9` shares local activity, mood, energy and bedtime plans between forms.
+Wave 5 pairs **Mature** (`mature`), a painted character, with **Chibi** (`q`), the Blender-rendered desktop pet. Windows `2.0.0-alpha.10` shares local activity, mood, energy and bedtime plans between forms.
 
-The [Windows build](evaluations/results/mature-nook.md) uses an upright standing portrait and a transparent reading nook by default. The full room is a per-pet setting. Desktop clicks pass through props except during furniture selection in the full room. [Chibi](evaluations/results/aqua-v2-wave5-bedtime.md) completes bedtime in the desktop app. The [Mature bedtime preview](evaluations/results/mature-bedtime-v2.md) plays separately.
+Both forms can [walk across the desktop and complete the bedtime routine](evaluations/results/mature-stroll.md). Try **动 → 散步** for a walk, or **动 → 看书** followed by **邀她休息** for bedtime. Windows tests covered menu-triggered walks and bedtime. Rust tests used a simulated clock to check when Aqua chooses a walk on her own.
 
-[Wave 5 plan](docs/wave-5.md) · [Mature artwork and room](docs/mature-art.md) · [Autonomous routines](docs/autonomous-life.md)
+Mature uses a [transparent reading nook](evaluations/results/mature-nook.md) by default. Each pet has an optional full room for reading. Desktop clicks pass through props except during furniture selection. The [34-frame illustrated bedtime sequence](evaluations/results/mature-bedtime-v2.md) is a separate offline preview.
+
+[Wave 5 plan](docs/wave-5.md) · [Pet animation](docs/pet-animation.md) · [Mature artwork and room](docs/mature-art.md) · [Autonomous routines](docs/autonomous-life.md)
 
 ## Current features
 

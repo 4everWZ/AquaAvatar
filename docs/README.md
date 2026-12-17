@@ -10,6 +10,7 @@
 ## Wave 5 双形态与自主生活
 
 - [实施计划与《Aqua 的睡前时光》联合验收](wave-5.md)
+- [桌宠动画制作规范](pet-animation.md)
 - [Mature 立绘与小屋美术规范](mature-art.md)
 - [自主生活系统设计](autonomous-life.md)
 
@@ -20,6 +21,7 @@
 
 ## 2.0 实测与验收记录
 
+- [Wave 5 · 双形态桌面散步与就寝](../evaluations/results/mature-stroll.md)
 - [Wave 5 · Mature 透明阅读小景与房间设置](../evaluations/results/mature-nook.md)
 - [Wave 5 · Mature 睡前差分 V2 连播记录](../evaluations/results/mature-bedtime-v2.md)
 - [Wave 5 · Mature 睡前关键帧 V1 审图记录](../evaluations/results/mature-bedtime-v1.md)

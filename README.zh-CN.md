@@ -22,11 +22,13 @@
 
 ## Wave 5 开发方向
 
-**Mature（`mature`）住在长期存在的立绘小屋里，Chibi（`q`）以 Blender 烘焙的 Q 版形象在桌面活动。** 目标是让同一只 Aqua 切换形态后延续活动、心情、精力和安排。Windows 桌宠与 Tuber Studio 继续各自保存状态。
+**Mature（`mature`）采用差分立绘，Chibi（`q`）采用 Blender 烘焙动画。** Windows 桌宠 `2.0.0-alpha.10` 的两种形态共享活动、心情、精力和就寝安排。
 
-[本地预览 `2.0.0-alpha.8`](evaluations/results/aqua-v2-wave5-portraits.md) 已接入 Mature 独立站姿和夜读立绘、眼嘴、头发和大鲸尾的局部动画，以及房间近景和全景。房间平时点透，角色与显示的控件可点击，选家具时临时开放两个目标。[Chibi](evaluations/results/aqua-v2-wave5-bedtime.md) 可沿用阅读进度，合书走向床边并入睡。Mature 离座至入睡的差分和 Jetson 活动意愿待接入。
+两种形态都能[在桌面散步并完成就寝流程](evaluations/results/mature-stroll.md)。点「动 → 散步」让 Aqua 走一段，或先点「动 → 看书」，再选「邀她休息」。Windows 实机已验证菜单散步与就寝流程。自主散步的触发条件用 Rust 模拟时钟验证。
 
-[Wave 5 实施计划](docs/wave-5.md) · [Mature 美术规范](docs/mature-art.md) · [自主生活系统设计](docs/autonomous-life.md)
+Mature 阅读时默认显示[透明小景](evaluations/results/mature-nook.md)，可按宠物手动开启完整房间。家具平时点透，临时选择时才开放目标。[34 张睡前整图连播](evaluations/results/mature-bedtime-v2.md)仍可独立离线预览。
+
+[Wave 5 实施计划](docs/wave-5.md) · [桌宠动画制作规范](docs/pet-animation.md) · [Mature 美术规范](docs/mature-art.md) · [自主生活系统设计](docs/autonomous-life.md)
 
 ## 当前能力
 
