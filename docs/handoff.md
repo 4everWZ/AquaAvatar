@@ -1,6 +1,6 @@
 # Aqua Avatar 主线交接
 
-**新对话先读[明确要求](requirements.md)和[执行计划](wave-5.md)。5B 先打磨两套 Blender 模型和动作。** 逐项对照[各自的立绘](pet-animation.md#双形态立绘对照)，再以原设核对尾根、尾柄、两叶和机位透视。尾鳍多视图左下角腿后尾柄偏宽，不取这一截定宽。分叉翻面直接淘汰。[Mature 生成立绘及计划](archive/mature-illustration.md)已封存，捧书构图 A 留作参考。**[07 和 08 均未通过逐图审查](../tools/art-pipeline/figure-review.md)。** 两版只作本机返工依据，未替换桌宠。优先看 08 等高五视图，复核裙长、Chibi 侧脸和 Mature 背发，再看尾柄收颈与 45°、90°、135° 的分叉，逐项回写。
+**5B 双形态 Blender 造型暂停，等用户提供新设定图，收到后按新图重新建模。** 先读[明确要求](requirements.md)和[执行计划](wave-5.md)。[07 和 08 已退回](../tools/art-pipeline/figure-review.md)，09 中途停止，仅在本机留档。三版都不作为新造型基准，未替换桌宠。不要为让某个角度同时看见两叶而扭转尾根或尾柄。对照新图检查全身、腰后和双叶，自己先逐格复核，已知不合格的图留在本机。[Mature 生成立绘及计划](archive/mature-illustration.md)仍封存。
 
 ## 当前可运行版本
 
