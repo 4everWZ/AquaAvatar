@@ -20,9 +20,9 @@ English · [简体中文](README.zh-CN.md)
 
 **Aqua** (大肥鱼, pack ID `dafeiyu`) is a Windows desktop companion built on a portable ESM engine. The desktop app and [Tuber Studio](https://github.com/4everWZ/Tuber_Studio) keep independent identities, credentials, memory and conversation history.
 
-## Windows 2.0.0-alpha.14
+## Windows 2.0.0-alpha.15
 
-Both forms of Aqua share their routine and can walk near the user’s chosen spot. The selected Chibi 03 bake supports looking up during a conversation, returning to the page and placing the book on a small click-through stand before walking to bed. Mature uses a hands-folded portrait, subtle eye tracking, seven walking poses and a sleeping pose.
+Both forms of Aqua share their routine and can walk near the user’s chosen spot. Open chat stays in place during a walk. The [Chibi gait](tools/art-pipeline/walk-03.md) has 30 baked poses per second. The selected Chibi 03 bake supports looking up during a conversation, returning to the page and placing the book on a small click-through stand before walking to bed. Mature uses a hands-folded portrait, subtle eye tracking, seven walking poses and a sleeping pose.
 
 Run `AquaAvatar.exe --character drop-demo` to try the [standalone sprite pack](tools/art-pipeline/drop-demo.md). The Mature reading composition is approved. Nine subsequent poses await review. Start a temporary [voice call](apps/desktop-v2/README.md) from the chat bubble. Windows speech drives Chibi’s mouth during playback. Jetson supplies text responses.
 
@@ -32,7 +32,7 @@ Run `AquaAvatar.exe --character drop-demo` to try the [standalone sprite pack](t
 
 - **Significantly Lighter Than Electron**: Moving from the r5 Electron host (`571 / 851 / 1,314 MiB` for `1 / 2 / 4` visible pets; r5 source now archived in Git history `481d0b1`) to the Wave 3/4 Tauri 2 + WebView2 host (`230.3–238.0 / 354.9–359.7 / 643.8–656.8 MiB`) cuts single- and dual-pet private memory by more than half while preserving crisp transparent windows.
 - **Dual-form ESM runtime (`0.4.0`)** supports optional, independently validated sprite packs for both forms with a layered fallback. The portable export contains 22 modules. Tuber Studio remains on its previously deployed version.
-- **Layered Desktop UX (Non-Intrusive by Default)**: Pixel-alpha click-through (`silhouette > 72` ignores ground contact shadow), `500 DIP` + 2s-idle recenter gaze, non-focus-stealing tap/stroke toasts, a debounced in-pet hover toolbar (`250 ms` show / `380 ms` hide), unlocked zone-aware left-drag, `Win+Alt+A` hotkey, and a lazy dual-mode `bubble-{id}` window (`compact` `340×176` ↔ `expanded` `380×480` with Chat / Memory / Scene tabs).
+- **Layered Desktop UX (Non-Intrusive by Default)**: Pixel-alpha click-through (`silhouette > 72` ignores ground contact shadow), `500 DIP` + 2s-idle recenter gaze, non-focus-stealing tap/stroke toasts, a debounced in-pet hover toolbar (`250 ms` show / `380 ms` hide), unlocked zone-aware left-drag, `Win+Alt+A` hotkey, and a lazy dual-mode `bubble-{id}` window (`compact` `310×154` ↔ `expanded` `380×480` with Chat / Memory / Scene tabs).
 - **KV-Cache-Friendly 32K Jetson Edge Chat**: Talks over OS OpenSSH stdio (`op: "probe" | "chat" | "compact"`) to a loopback-only `LFM3-VL-2B` server on Jetson Orin Nano 8GB (`32768` context, `--cache-ram 256`). Replaces bulky roleplay walls and blacklists with a 3-layer prompt architecture: an immutable `96`-token Layer 0 core prefix (`tools/jetson-chat/persona.txt`), a session-cached Layer 1 scene skill (`tools/jetson-chat/scenes/*.txt`), and an ephemeral Layer 2 `<runtime_directive>` computed by a deterministic orthogonal `WorldState` / `AffectBuffer` (step caps, `2s` cooldown, `0.05/min` decay, hysteresis; never exposing raw floats) and stripped from stored history, plus `85% -> 40%` two-pass epoch compaction and per-pet isolated `archive.jsonl` recall.
 - **Everything-Plugin + Strict Isolation**: Core depends only on contracts, registries, and adapters (`packages/contracts/`, `plugins/behavior/`, `plugins/body/`, `plugins/head/`, `plugins/sprite-pet/`). Single-plugin failures degrade cleanly, and private assets stay cleanly outside Git.
 
@@ -42,7 +42,7 @@ Run `AquaAvatar.exe --character drop-demo` to try the [standalone sprite pack](t
 flowchart LR
     subgraph Win["Windows Desktop Host (apps/desktop-v2 · Tauri 2)"]
         Pet["Pet Window (WebGL2 Engine 0.4.0)<br/>Hover Toolbar · Pixel Click-Through"]
-        Bubble["Lazy Dual-Mode Bubble<br/>Compact 340×176 ↔ Expanded 380×480"]
+        Bubble["Lazy Dual-Mode Bubble<br/>Compact 310×154 ↔ Expanded 380×480"]
         Rust["Rust Core<br/>WorldState · chat_store · tray · follow"]
         Pet --> Rust
         Bubble --> Rust

@@ -20,9 +20,9 @@
 
 **Aqua**（昵称「大肥鱼」，角色包 ID 为 `dafeiyu`）是基于共享 ESM 引擎的 Windows 桌面伙伴。独立桌宠与 [Tuber Studio](https://github.com/4everWZ/Tuber_Studio) 的内嵌槽位各自管理身份、凭据、记忆与对话记录。
 
-## 当前主线 · Windows 2.0.0-alpha.14
+## 当前主线 · Windows 2.0.0-alpha.15
 
-Aqua 的两种形态共享生活状态，都能在用户放置的位置附近散步。Chibi 采用 03 柔光烘焙，捧书时能抬眼回答、回到书页，合书后放到小支架再去睡。Mature 现用双手交叠的透明站姿，双眼轻微追视。散步使用七张独立步态图，就寝时走到新位置再入睡。
+Aqua 的两种形态共享生活状态，都能在用户放置的位置附近散步。散步期间聊天气泡留在原位。Chibi 采用 03 柔光烘焙，[一秒两步共 30 个姿势](tools/art-pipeline/walk-03.md)，捧书时能抬眼回答、回到书页，合书后放到小支架再去睡。Mature 现用双手交叠的透明站姿，双眼轻微追视。散步使用七张独立步态图，就寝时走到新位置再入睡。
 
 本机包可用 `AquaAvatar.exe --character drop-demo` 启动[无尾示例角色](tools/art-pipeline/drop-demo.md)。Mature 捧书构图已选定，后续关键帧待审。可在[聊天气泡](apps/desktop-v2/README.md)接通临时语音，Windows 处理听写与播报，Jetson 负责文字回答。[当前交接](docs/handoff.md) · [明确要求](docs/requirements.md) · [执行计划](docs/wave-5.md) · [动画规范](docs/pet-animation.md) · [Windows 实测](evaluations/results/mainline.md)
 
@@ -30,7 +30,7 @@ Aqua 的两种形态共享生活状态，都能在用户放置的位置附近散
 
 - **内存大幅低于 Electron 方案**：从 r5 Electron 宿主（1/2/4 宠可见内存 `571 / 851 / 1,314 MiB`；旧版源码已归档于 Git 提交 `481d0b1`）演进到 Wave 3/4 Tauri 2 + WebView2 宿主（`230.3–238.0 / 354.9–359.7 / 643.8–656.8 MiB`），单宠与双宠私有内存降低一半以上。
 - **双形态共享运行包 `0.4.0`** 包含 22 个 ESM 模块。`q` 和 `mature` 可分别装载本地图集，缺包时回到对应形态的基础图层。工坊仍使用已部署的 `0.3.0`。
-- **不打扰的桌面交互与悬浮工具栏**：像素 Alpha 点击穿透（`silhouette > 72` 自动忽略底部接触影）、`500 DIP` + 2 秒静止平滑回中追视、轻点/轻抚不抢焦点提示、悬停 `250 ms` 显隐工具栏（移出 `380 ms` 收起）、未锁定时左键分区拖拽、`Win+Alt+A` 全局呼出以及可懒加载切换的双态气泡窗（`compact` `340×176` 速聊胶囊 ↔ `expanded` `380×480` 对话/记忆/场景三标签面板）。
+- **不打扰的桌面交互与悬浮工具栏**：像素 Alpha 点击穿透（`silhouette > 72` 自动忽略底部接触影）、`500 DIP` + 2 秒静止平滑回中追视、轻点/轻抚不抢焦点提示、悬停 `250 ms` 显隐工具栏（移出 `380 ms` 收起）、未锁定时左键分区拖拽、`Win+Alt+A` 全局呼出以及可懒加载切换的双态气泡窗（`compact` `310×154` 单句气泡 ↔ `expanded` `380×480` 对话/记忆/场景三标签面板）。
 - **KV Cache 友好的 Jetson 32K 常驻聊天**：经系统 OpenSSH stdio 通道（`op: "probe" | "chat" | "compact"`）直连仅监听容器回环的 Jetson Orin Nano 8GB `LFM3-VL-2B` 服务（`32768` 上下文、`--cache-ram 256`）；以三层上下文架构替代臃肿 RP 提示词与黑名单词表——`Layer 0` 不可变 `96`-token 核心人设（`tools/jetson-chat/persona.txt`）、`Layer 1` 会话级场景技能（`tools/jetson-chat/scenes/*.txt`）及由正交确定性 `WorldState` / `AffectBuffer`（步长限制、`2s` 冷却、`0.05/min` 衰减与迟滞阈值，绝不暴露原始浮点）编译的尾部瞬态 `Layer 2` `<runtime_directive>`（发包后即从持久化历史剥离），配合 `85% -> 40%` 两轮原子压缩与按宠隔离持久化（`archive.jsonl` 召回与权威清空）。
 - **Everything-Plugin 架构与严格隐私边界**：核心只依赖共享契约与插件注册表，单插件异常独立降级；四张设定图、`.blend` 原工程、运行图层、`.local/` 图集、权重与本机 `aqua-jetson.json` 全部保留在本地，不入公开仓库。
 
@@ -40,7 +40,7 @@ Aqua 的两种形态共享生活状态，都能在用户放置的位置附近散
 flowchart LR
     subgraph Win["Windows 桌面宿主（apps/desktop-v2 · Tauri 2）"]
         Pet["桌宠主窗（WebGL2 Engine 0.4.0）<br/>悬浮工具栏 · 像素级点击穿透"]
-        Bubble["懒加载双态气泡窗<br/>Compact 340×176 ↔ Expanded 380×480"]
+        Bubble["懒加载双态气泡窗<br/>Compact 310×154 ↔ Expanded 380×480"]
         Rust["Rust 核心<br/>WorldState · chat_store · 托盘 · 追视"]
         Pet --> Rust
         Bubble --> Rust

@@ -1,6 +1,6 @@
 # Aqua Avatar 文档索引
 
-## 当前主线 · Windows alpha.14
+## 当前主线 · Windows alpha.15
 
 - [新对话从这里开始](handoff.md) · [用户明确要求与验收清单](requirements.md) · [主线实测](../evaluations/results/mainline.md)
 - [AquaAvatar 2.0 完整技术方案与实施计划](aqua-avatar-2.0.md)

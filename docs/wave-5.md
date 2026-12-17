@@ -7,7 +7,7 @@
 ## 5A 已有基础
 
 - [共用分镜](../packages/contracts/bedtime.json)定义阅读区和床边的活动顺序。[浏览器检视台](../apps/viewer/README.md)用于检查动作，实际进度由桌宠的本地时钟与渲染回报决定。
-- [桌宠 alpha.14](../apps/desktop-v2/README.md) 已有双形态短距散步、共享生活状态和有限离线推演。Chibi 能从阅读走到入睡。Mature 当前有交叠双手站姿、双眼追视、散步和安睡，就寝播放 `walk → nap`。当前包没有 Mature 阅读与房间入口。
+- [桌宠 alpha.15](../apps/desktop-v2/README.md) 已有双形态短距散步、共享生活状态和有限离线推演。Chibi 能从阅读走到入睡。[03 全身步态](../tools/art-pipeline/walk-03.md)每秒烘焙 30 帧，走动时保留聊天位置。Mature 当前有交叠双手站姿、双眼追视、散步和安睡，就寝播放 `walk → nap`。当前包没有 Mature 阅读与房间入口。
 - [Jetson 文字服务](../tools/jetson-chat/README.md)已接入对话。[后台邀请分类](../evaluations/results/jetson-invitations.md)按能力协商。已在同一模型的临时进程实测，原常驻服务继续只做文字对话。
 
 ## 5B 并行制作与验证
