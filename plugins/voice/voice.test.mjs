@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ENGINEERED, NATIVE, VoiceRegistry, createPlayout, duplexEvidence, negotiatedDuplex } from './index.mjs';
 import { createSpeechInput, classifyOverlap } from './engineered.mjs';
+import { createVoiceCall } from './call.mjs';
 
 function session(implementation_level) {
   return {
@@ -137,5 +138,97 @@ test('late recognition after hangup or a response change cannot stop a new reply
     if (revoke) input.clear();
     else active = 'new';
     assert.deepEqual(await done, { action: 'ignore' });
+  }
+});
+
+test('a late backchannel from a completed turn does not become a new request', async () => {
+  const recognition = Promise.withResolvers();
+  const input = createSpeechInput({ recognize: () => recognition.promise });
+  let active = 'speaking';
+  input.append(pcm(320));
+  const pending = input.end({ active: () => active, interrupt: assert.fail });
+  active = undefined;
+  recognition.resolve('嗯。');
+  assert.deepEqual(await pending, { action: 'ignore' });
+  // With no overlapping reply, the very same words can answer a question.
+  input.append(pcm(320));
+  assert.deepEqual(await input.end({ active: () => active, interrupt: assert.fail }),
+    { action: 'turn', text: '嗯。' });
+});
+
+function delayedOutput() {
+  const speaking = Promise.withResolvers(), reset = Promise.withResolvers();
+  const requests = [], played = [], signals = [];
+  const call = createVoiceCall({
+    reply(messages, { onDelta }) { requests.push(messages); onDelta('收到。'); },
+    output: {
+      synthesize: () => pcm(2400),
+      play(samples, signal) {
+        signals.push(signal);
+        speaking.resolve();
+        return signals.length === 1 ? reset.promise : samples.length;
+      },
+    },
+    onPhrase(text) { played.push(text); },
+    acknowledge() {}, onFrame() {}, onClose() {},
+  });
+  return { call, speaking: speaking.promise, reset: reset.resolve, requests, played, signals };
+}
+
+test('a queued recognition cancelled during device reset cannot leak into a later request', async () => {
+  for (const manual of [true, false]) {
+    const { call, speaking, reset, requests, played } = delayedOutput();
+    const first = call.receive('第一轮');
+    await speaking;
+    const queued = call.receive('取消的内容');
+    const replacement = manual ? call.interrupt() : call.receive('改到周五');
+    await call.receive('嗯嗯。');
+    assert.equal(requests.length, 1);
+    reset(1200);
+    await Promise.all([first, queued, replacement]);
+    if (manual) await call.receive('改到周五');
+    assert.deepEqual(requests, [
+      [{ role: 'user', text: '第一轮' }],
+      [{ role: 'user', text: '第一轮\n改到周五' }],
+    ]);
+    assert.deepEqual(played, ['收到。']);
+    call.hangup();
+  }
+});
+
+test('overlap belongs to speech onset and natural completion still accepts a late correction', async () => {
+  for (const words of ['嗯。', '嗯，改到周五']) {
+    const { call, speaking, reset, requests, signals } = delayedOutput();
+    const first = call.receive('第一轮');
+    await speaking;
+    const recognized = call.beginRecognition();
+    assert.equal(signals[0].aborted, false, 'speech onset alone must not cut audio');
+    reset(2400);
+    await first;
+    await recognized(words);
+    await recognized('重复结果');
+    assert.equal(requests.length, words === '嗯。' ? 1 : 2);
+    if (requests.length === 2) assert.equal(requests[1].at(-1).text, words);
+    await call.receive('嗯。');
+    assert.equal(requests.at(-1).at(-1).text, '嗯。', 'a fresh answer is not an overlap');
+    call.hangup();
+  }
+});
+
+test('rejection, newer speech, manual interruption and hangup invalidate stale recognition', async () => {
+  for (const action of ['reject', 'replace', 'interrupt', 'hangup']) {
+    const { call, speaking, reset, requests, signals } = delayedOutput();
+    const first = call.receive('第一轮');
+    await speaking;
+    const recognized = call.beginRecognition();
+    if (action === 'reject') await recognized();
+    else if (action === 'replace') call.beginRecognition();
+    else call[action]();
+    const stale = recognized('不该转送');
+    assert.equal(signals[0].aborted, action === 'interrupt' || action === 'hangup');
+    reset(2400);
+    await Promise.all([first, stale]);
+    assert.equal(requests.length, 1);
+    call.hangup();
   }
 });

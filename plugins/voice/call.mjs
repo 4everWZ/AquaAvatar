@@ -8,7 +8,7 @@ export function createVoiceCall({
   onState = () => {}, onInterrupted = () => {},
 }) {
   const messages = [];
-  let closed = false, active, serial = Promise.resolve(), nextId = 0;
+  let closed = false, active, serial = Promise.resolve(), nextId = 0, recognitionId = 0;
   const playout = createPlayout({
     acknowledge,
     commit({ text }) {
@@ -50,7 +50,10 @@ export function createVoiceCall({
   }
 
   async function run(text, controller) {
-    if (closed) return;
+    // A replacement can be cancelled while the previous device resets.
+    // Never carry a recognition that was not sent into the next request.
+    const { signal } = controller;
+    if (closed || signal.aborted) return;
     // If the user speaks again before a single phrase has played, the v2
     // request still has just one user turn and no fabricated assistant reply.
     if (messages.at(-1)?.role === 'user') messages.at(-1).text += '\n' + text;
@@ -60,8 +63,6 @@ export function createVoiceCall({
       if (messages.length >= 200) messages.splice(0, 2);
       messages.push({ role: 'user', text });
     }
-    const { signal } = controller;
-    if (signal.aborted) return;
     onState('thinking');
     let buffered = '', playback = Promise.resolve(), fault;
     const enqueue = phrase => {
@@ -95,10 +96,16 @@ export function createVoiceCall({
     if (fault) throw fault;
   }
 
-  return {
-    receive(text) {
-      if (closed || typeof text !== 'string' || !text.trim()) return Promise.resolve();
-      if (active && classifyOverlap(text) !== 'interrupt') return Promise.resolve();
+  function beginRecognition() {
+    // Remember overlap at speech onset, before the recognizer finishes.
+    // Starting to speak is not itself a request to stop playout.
+    const ticket = ++recognitionId;
+    const overlap = Boolean(active);
+    return text => {
+      if (closed || ticket !== recognitionId) return Promise.resolve();
+      recognitionId++;
+      if (typeof text !== 'string' || !text.trim()) return Promise.resolve();
+      if (overlap && classifyOverlap(text) !== 'interrupt') return Promise.resolve();
       active?.abort();
       const controller = new AbortController();
       active = controller;
@@ -113,8 +120,13 @@ export function createVoiceCall({
       });
       serial = task.catch(hangup);
       return task;
-    },
-    interrupt() { active?.abort(); },
+    };
+  }
+
+  return {
+    beginRecognition,
+    receive(text) { return beginRecognition()(text); },
+    interrupt() { recognitionId++; active?.abort(); },
     hangup,
   };
 }
