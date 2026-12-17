@@ -209,11 +209,12 @@ export function Pet() {
       requestedClip = clip
       marker.posture = next.posture
       marker.step = next.step
+      marker.book = next.book
       setPending(!!next.pending)
       syncPose()
     }, notify, () => !!pet && !failed && !switching && visible && !document.hidden
       && !inEditor && !dragging && !hostStateRef.current.locked && activity === 'idle'
-      && motion.canStroll(pet.form)) : null
+      && motion.canStroll(pet.form), () => pet?.spriteClipInfo?.('put_book')) : null
     lifeRef.current = life
 
     async function confirmForm() {

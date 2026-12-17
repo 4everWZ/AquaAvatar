@@ -35,9 +35,9 @@ export async function setRoom(packet: Uint8Array) {
   if (native) await native.invoke('pet_room', packet)
 }
 
-export const requestLife: RequestLife = async (source, value, revision, canStroll = false) => {
+export const requestLife: RequestLife = async (source, value, revision, canStroll = false, canPutBook = false) => {
   if (!native) throw new Error('生活状态需要桌面宿主')
-  return await native.invoke('pet_life', { source, value, revision, canStroll }) as LifeSnapshot
+  return await native.invoke('pet_life', { source, value, revision, canStroll, canPutBook }) as LifeSnapshot
 }
 
 let strideSequence = 0

@@ -8,17 +8,17 @@ export type LifeSnapshot = {
   step: string
   pending: 'nap' | null
   outcome: 'idle' | 'accepted' | 'deferred' | 'declined' | 'completed' | 'cancelled'
-  book: 'hand' | 'sofa'
+  book: 'hand' | 'sofa' | 'unknown'
   changed_at: number
   next_at: number
   recent_events: string[]
   save_error: boolean
 }
 
-export type SpriteFrame = { dt: number, sprite: { clip: string, ready: boolean } | null }
+export type SpriteFrame = { dt: number, sprite: { clip: string, ready: boolean, index?: number } | null }
 export type MotionFrame = { active: boolean, ready: boolean, clip: string, done: boolean, blocked: boolean }
 export type LifeCommand = 'snapshot' | 'complete' | 'invite' | 'cancel'
-export type RequestLife = (source: LifeCommand, value: string, revision: number, canStroll?: boolean) => Promise<LifeSnapshot>
+export type RequestLife = (source: LifeCommand, value: string, revision: number, canStroll?: boolean, canPutBook?: boolean) => Promise<LifeSnapshot>
 
 // Only time actually spent displaying the requested clip counts. Loading a new
 // atlas, a contact animation or a hidden webview must not fast-forward a step.
@@ -27,11 +27,14 @@ export function createLifePlayer(
   display: (state: LifeSnapshot, clip: string) => void,
   notify: (message: string) => void,
   canStroll: () => boolean = () => false,
+  putBookClip: () => { frames: number, loop: boolean } | undefined = () => undefined,
 ) {
   let state: LifeSnapshot | undefined
   let transition: typeof bedtime.steps[number] | undefined
   let played = 0
   let waiting = 0
+  let sawApproach = false
+  let replayed = false
   let inFlight: LifeCommand | undefined
   let inFlightRevision = 0
   let queued: { command: 'cancel' | 'invite', revision: number, target: 'nap' | 'read' } | undefined
@@ -40,6 +43,11 @@ export function createLifePlayer(
   let disposed = false
   let running = false
   let timer: ReturnType<typeof setTimeout> | undefined
+
+  function handoffFrames() {
+    const clip = putBookClip()
+    return clip && !clip.loop && clip.frames > 1 ? clip.frames : 0
+  }
 
   function schedule(delay?: number) {
     clearTimeout(timer)
@@ -58,6 +66,7 @@ export function createLifePlayer(
       queuedMotion = undefined
       transition = bedtime.steps.find(s => s.id === next.step)
       played = waiting = 0
+      sawApproach = replayed = false
       display(next, transition?.clip ?? next.posture)
     }
     schedule()
@@ -74,7 +83,9 @@ export function createLifePlayer(
     inFlightRevision = revision
     let synced = false
     try {
-      const next = await request(source, value, revision, source === 'snapshot' && canStroll())
+      const handoff = source === 'complete' && (value === 'close_book' || value === 'put_book')
+      const next = await request(source, value, revision, source === 'snapshot' && canStroll(),
+        handoff && handoffFrames() > 0)
       if (disposed || (state && next.revision < state.revision)) return
       accept(next)
       synced = true
@@ -125,10 +136,28 @@ export function createLifePlayer(
   function frame({ dt, sprite }: SpriteFrame) {
     // Walking is acknowledged only by the native travel result. A matching
     // sprite or the old nominal duration alone says nothing about displacement.
-    if (!running || disposed || !transition || transition.id === 'walk' || inFlight) return
+    if (!running || disposed || !state || !transition || transition.id === 'walk' || inFlight) return
+    const putting = transition.id === 'put_book'
+    const count = putting ? handoffFrames() : 0
+    // A replacement pack may no longer be able to finish an in-flight handoff.
+    if (putting && !count) return finishMotion(state.revision, 'cancel')
     const ms = Math.min(100, Math.max(0, dt * 1000))
     if (sprite?.ready && sprite.clip === transition.clip) {
-      played += ms
+      if (putting) {
+        const index = sprite.index
+        if (index == null || index < 0 || index >= count) return
+        if (index < count - 1) sawApproach = true
+        else if (!sawApproach && !replayed) {
+          // A cold atlas may arrive already on its final cell. Replay once
+          // after load so a frozen end pose alone cannot place the book.
+          replayed = true
+          display(state, transition.clip)
+          return
+        }
+        if (!sawApproach) return
+        played += ms
+        if (index !== count - 1) return
+      } else played += ms
       if (played >= transition.durationMs) void send('complete', transition.id)
     } else if (waiting < 2500) {
       waiting += ms

@@ -14,6 +14,7 @@ type Motion = {
     turn?: number | null, yaw?: number | null, pitch?: number | null }): void
   setExpression?(updates: { emotion?: string | null, viseme?: string | null } | null): void
   triggerBehavior?(name: string, opts?: Record<string, unknown>): void
+  spriteClipInfo?(name: string): { frames: number, loop: boolean } | undefined
   contact(gesture: Contact, point?: Point): void
   dispose(): void
   setForm(form: Form): Promise<boolean>

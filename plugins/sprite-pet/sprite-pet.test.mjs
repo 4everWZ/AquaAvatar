@@ -379,6 +379,12 @@ test('mountDafeiyu mounts sprite-pet on q without loading legacy 6 PNGs, uses ma
   });
 
   assert.equal(health.length, 0);
+  const info = avatar.spriteClipInfo('idle');
+  assert.deepEqual(info, { frames: manifest.clips.idle.frames.length, loop: manifest.clips.idle.loop });
+  info.frames = 0;
+  assert.ok(avatar.spriteClipInfo('idle').frames > 0);
+  assert.equal(avatar.spriteClipInfo('put_book'), undefined);
+  assert.equal(avatar.spriteClipInfo('constructor'), undefined);
   assert.deepEqual(avatar.health().map((h) => [h.id, h.state]), [['behavior', 'healthy'], ['sprite-pet', 'healthy']]);
   assert.equal(host.loadedUrls.some((u) => /\/png\/0[1-6]\.png/.test(u)), false, 'legacy 6 PNGs must not load when sprite pack succeeds');
   assert.ok(host.loadedUrls.some((u) => u.endsWith('/q/sprite/idle.webp')));
@@ -421,6 +427,7 @@ test('mountDafeiyu mounts sprite-pet on q without loading legacy 6 PNGs, uses ma
   assert.equal(frames.length, afterPause + 4);
 
   avatar.dispose();
+  assert.equal(avatar.spriteClipInfo('idle'), undefined);
 });
 
 test('mountDafeiyu falls back on absent, corrupt, failed or wrong-form sprite packs', async () => {

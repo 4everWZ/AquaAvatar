@@ -795,6 +795,14 @@ export async function mountAvatar(canvas, options = {}) {
   return {
     setForm, setPose, setActivity, setExpression, setBehaviorMode, triggerBehavior, setLookTarget, react, contact, pause, resume, seek, dispose,
     health: () => scene?.session.health() ?? [],
+    // Look up the *bound* pack, including after a form switch or fallback.
+    // Hosts only need playback metadata, never a mutable manifest or atlas.
+    spriteClipInfo(name) {
+      const clips = scene?.spriteManifest?.clips;
+      if (!clips || !Object.hasOwn(clips, name)) return undefined;
+      const clip = clips[name];
+      return { frames: clip.frames.length, loop: clip.loop };
+    },
     get form() { return scene?.form; },
     get time() { return elapsed; },
     get playing() { return active; },
