@@ -1,15 +1,15 @@
 import { dafeiyuCharacter, mountLocalDafeiyu } from '../../characters/dafeiyu/local.mjs';
 import { letterbox } from '../../packages/engine/renderer.mjs';
 
-// Match the default desktop window at 100% scale. Regions are in source
-// coordinates: both irises, fringe above the eyebrows, belt between the curls.
+// Match the default desktop window at 100% scale. The eye regions come from
+// each rig. Head and torso rectangles use that same source canvas.
 const width = 320, height = 420;
 const regions = {
   q: { head: [655, 410, 310, 180], torso: [709, 1150, 210, 120] },
-  mature: { head: [604, 211, 176, 69], torso: [630, 752, 145, 142] },
+  mature: { head: [116, 52, 144, 125], torso: [130, 215, 120, 120] },
 };
 
-function samplingPlan(form) {
+export function samplingPlan(form) {
   const rig = dafeiyuCharacter.forms[form];
   const fit = letterbox(rig.bounds, width, height);
   const [cx, cy] = rig.head.camera.pivot;
@@ -28,6 +28,12 @@ function samplingPlan(form) {
       }
     }
     offsets[name] = pixels;
+  }
+  // The folded portrait's head rectangle contains the moving eyes. Measure
+  // the rest of the face separately so gaze alone cannot count as head motion.
+  if (form === 'mature') {
+    const eyes = new Set(offsets.eyes);
+    offsets.head = offsets.head.filter(pixel => !eyes.has(pixel));
   }
   return { neutral, offsets };
 }
@@ -120,7 +126,7 @@ function compare(control, frames, rate) {
   return { onsetMs: ms(first), peak: round(peak), threshold: round(threshold), maxStep: round(Math.max(...steps)), spikesMs };
 }
 
-// Q follows in three stages. The local upright portrait follows only with
+// Q follows in three stages. The folded-hands portrait follows only with
 // her eyes. Reject even a single-frame head or torso excursion above noise.
 export function followsRegistration(run) {
   if (run.form === 'mature') {

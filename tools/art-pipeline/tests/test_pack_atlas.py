@@ -78,16 +78,14 @@ class PackAtlasTest(unittest.TestCase):
 
         # Exercise the same optional-pack discovery and JS validation as a desktop build.
         rig = self.cwd / "rig"
-        for form, size in (("q", (1752, 2336)), ("mature", (1664, 2496))):
-            layers = rig / form / "png"
-            layers.mkdir(parents=True)
-            Image.new("L", size).save(layers / "01.png")
-            layer = (layers / "01.png").read_bytes()
-            for index in range(2, 7):
-                (layers / f"0{index}.png").write_bytes(layer)
-        (rig / "mature/png/standing.json").write_text(json.dumps({
-            "format": "aqua-standing-portrait", "apiVersion": 1, "pose": "upright",
-        }), encoding="utf-8")
+        layers = rig / "q/png"
+        layers.mkdir(parents=True)
+        Image.new("L", (1752, 2336)).save(layers / "01.png")
+        layer = (layers / "01.png").read_bytes()
+        for index in range(2, 7):
+            (layers / f"0{index}.png").write_bytes(layer)
+        (rig / "mature/png").mkdir(parents=True)
+        Image.new("RGBA", (424, 956)).save(rig / "mature/png/folded.png")
         output = self.cwd / "staged"
         stage = """
             import {stageLocal} from './apps/desktop-v2/tools/stage-local.mjs';

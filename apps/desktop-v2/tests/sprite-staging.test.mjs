@@ -22,17 +22,12 @@ function makeWebpStub() {
   return buf;
 }
 
-const metadata = { format: 'aqua-standing-portrait', apiVersion: 1, pose: 'upright' };
-
 async function makeRigDir(root) {
-  for (const [form, w, h] of [['q', 1752, 2336], ['mature', 1664, 2496]]) {
-    const dir = join(root, form, 'png');
-    await mkdir(dir, { recursive: true });
-    for (let i = 1; i <= 6; i += 1) {
-      await writeFile(join(dir, `0${i}.png`), makePngHeader(w, h));
-    }
+  for (const form of ['q', 'mature']) await mkdir(join(root, form, 'png'), { recursive: true });
+  for (let i = 1; i <= 6; i += 1) {
+    await writeFile(join(root, 'q/png', `0${i}.png`), makePngHeader(1752, 2336));
   }
-  await writeFile(join(root, 'mature/png/standing.json'), JSON.stringify(metadata));
+  await writeFile(join(root, 'mature/png/folded.png'), makePngHeader(424, 956));
 }
 
 async function fixture(t) {
@@ -82,9 +77,7 @@ test('stage only registered reading files and reject broken replacements before 
   const readingInput = join(dirname(paths.input), 'reading');
   const source = join(readingInput, 'mature/reading');
   const staged = join(paths.output, 'mature/reading');
-  const marker = 'mature/png/standing.json';
   await mkdir(source, { recursive: true });
-  await writeFile(join(paths.input, marker), JSON.stringify({ ...metadata, notes: 'private' }));
   const manifest = {
     format: 'aqua-reading-portrait', apiVersion: 1, width: 120, height: 180, anchor: [40, 99],
     layers: [{ id: 'body', file: 'pose.png', rect: [11, 12, 80, 140], source: 'private' }],
@@ -97,7 +90,6 @@ test('stage only registered reading files and reject broken replacements before 
   await writeFile(join(source, 'room.png'), makePngHeader(1600, 900));
   await stage();
   assert.deepEqual((await readdir(staged)).sort(), ['manifest.json', 'pose.png', 'room.png']);
-  assert.deepEqual(JSON.parse(await readFile(join(paths.output, marker))), metadata);
   assert.doesNotMatch(await readFile(join(staged, 'manifest.json'), 'utf8'), /private/);
   await writeFile(join(source, 'pose.png'), makePngHeader(79, 140));
   await assert.rejects(stage(), /Invalid reading plate/);
@@ -117,16 +109,8 @@ test('stage only registered reading files and reject broken replacements before 
   manifest.layers[0].file = 'Room.png';
   await writeFile(join(source, 'manifest.json'), JSON.stringify(manifest));
   await assert.rejects(stage(), /Reserved/);
-  await writeFile(join(paths.input, marker), JSON.stringify({ format: 'aqua-standing-tail', apiVersion: 1 }));
-  await assert.rejects(stageLocal(paths), /Unsupported standing portrait/);
-  assert.deepEqual(JSON.parse(await readFile(join(paths.output, marker))), metadata);
-  assert.ok(await readFile(join(staged, 'manifest.json')));
-  await rm(join(paths.input, marker));
-  await assert.rejects(stageLocal(paths), /Unsupported standing portrait/);
-  await writeFile(join(paths.input, marker), JSON.stringify(metadata));
   await stageLocal(paths);
   await assert.rejects(readdir(staged), { code: 'ENOENT' });
-  assert.deepEqual(JSON.parse(await readFile(join(paths.output, marker))), metadata);
 });
 
 test('the transparent nook shares room pixels, survives preview repacking and can be removed', async t => {
@@ -173,13 +157,30 @@ test('the transparent nook shares room pixels, survives preview repacking and ca
   await assert.rejects(makePack(), /Reserved/);
 });
 
+test('staging keeps only the selected single transparent portrait', async t => {
+  const paths = await fixture(t);
+  const input = join(paths.input, 'mature/png/folded.png');
+  const output = join(paths.output, 'mature/png');
+  await mkdir(output, { recursive: true });
+  await writeFile(join(output, '01.png'), makePngHeader(1664, 2496));
+  await stageLocal(paths);
+  assert.deepEqual(await readdir(output), ['folded.png']);
+  for (const bytes of [makePngHeader(424, 956, 2), makePngHeader(1664, 2496)]) {
+    await writeFile(input, bytes);
+    await assert.rejects(stageLocal(paths), /Layer size or format/);
+  }
+  await rm(input);
+  await assert.rejects(stageLocal(paths), /Missing local layer/);
+  assert.deepEqual(await readFile(join(output, 'folded.png')), makePngHeader(424, 956));
+});
+
 test('forms can independently gain or lose their optional pack without mixing or leaving stale files', async (t) => {
   const paths = await fixture(t);
   const { spriteInput, output } = paths;
   const check = async (forms) => {
-    assert.deepEqual(await stageLocal(paths), { layerCount: 12, spriteCount: 2 * forms.length });
+    assert.deepEqual(await stageLocal(paths), { layerCount: 7, spriteCount: 2 * forms.length });
     for (const form of ['q', 'mature']) {
-      assert.equal((await readdir(join(output, form, 'png'))).length, form === 'mature' ? 7 : 6);
+      assert.equal((await readdir(join(output, form, 'png'))).length, form === 'mature' ? 1 : 6);
       const sprite = join(output, form, 'sprite');
       if (!forms.includes(form)) {
         await assert.rejects(readdir(sprite), { code: 'ENOENT' });

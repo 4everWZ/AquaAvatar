@@ -31,7 +31,7 @@ function png(width = 3, height = 4, colorType = 6) {
 }
 
 const names = motionArt.map(name => name + '.png');
-const result = { layerCount: 12, spriteCount: 0 };
+const result = { layerCount: 7, spriteCount: 0 };
 
 async function fixture(t) {
   const temporary = fileURLToPath(new URL('../../../tmp/', import.meta.url));
@@ -51,9 +51,6 @@ async function fixture(t) {
     stub.writeUInt32BE(rig.height, 20);
     for (const file of Object.values(rig.layers)) await writeFile(join(dir, file), stub);
   }
-  await writeFile(join(input, 'mature/png/standing.json'), JSON.stringify({
-    format: 'aqua-standing-portrait', apiVersion: 1, pose: 'upright',
-  }));
   const source = join(input, 'mature', 'motion');
   const staged = join(output, 'mature', 'motion');
   await mkdir(source, { recursive: true });
@@ -66,6 +63,10 @@ test('Mature motion stages only registered plates and clears stale art for old p
   await writeFile(join(source, names[0]), png(2048, 1, 4));
   await writeFile(join(source, names[1]), png(1, 2048));
   await writeFile(join(source, 'preview.png'), png());
+  for (const retired of ['sit.png', 'rest.png', 'eat.png', 'bite.png', 'turn.png']) {
+    await writeFile(join(source, retired), png());
+    assert.ok(!names.includes(retired));
+  }
   await writeFile(join(source, 'production.json'), 'private');
   assert.deepEqual(await stage(), result);
   assert.deepEqual((await readdir(staged)).sort(), [...names].sort());

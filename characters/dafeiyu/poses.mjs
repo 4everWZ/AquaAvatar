@@ -1,9 +1,9 @@
 import { walkArt } from './locomotion.mjs'
 
-// Keep the staged files and playback variants in sync.
-export const poses = {
-  sit: ['sit', 'rest'],
-  eat: ['eat', 'bite'],
-  nap: ['nap'],
+export const motionArt = [...walkArt, 'nap']
+
+// A form change preserves the activity, even when only Chibi can display it.
+export function supportsPosture(form, posture, hasReading) {
+  return form === 'q' || posture === 'idle' || posture === 'nap'
+    || posture === 'stroll' || posture === 'walk' || (posture === 'read' && hasReading)
 }
-export const motionArt = [...walkArt, ...Object.values(poses).flat()]

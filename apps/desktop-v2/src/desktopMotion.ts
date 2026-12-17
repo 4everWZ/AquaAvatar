@@ -1,19 +1,17 @@
 import type { Form } from './bridge'
 import type { LifeSnapshot, MotionFrame } from './life'
-import { aspect, poses, qScale, walkPlan } from './gaits.mjs'
+import { aspect, qScale, walkPlan } from './gaits.mjs'
 
 type Stride = (action: 'begin' | 'move' | 'end', revision: number, travel: number) => Promise<number>
 type Key = { art: string, travel: number, ms: number, x?: number, y?: number, scale?: number,
   frame?: number, floor?: number }
 type Sprite = { rect: [number, number, number, number], offset: [number, number] }
 type Take = {
-  form: Form, revision: number, clip: string, step: string, moving: boolean,
+  form: Form, revision: number, clip: string, moving: boolean,
   strip: readonly Key[], index: number, elapsed: number, direction: number, ready: boolean,
-  pending: boolean, blocked: boolean, done: boolean, live: boolean, last: string,
+  pending: boolean, blocked: boolean, done: boolean, live: boolean,
   images: Map<string, HTMLImageElement>
 }
-
-type Still = keyof typeof poses
 
 function localFile(relative: string) {
   return new URL('./rig-assets/' + relative, document.baseURI).href
@@ -75,7 +73,6 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride) {
     ctx.restore()
     holding = false
     take.ready = true
-    take.last = key.art
   }
 
   function end(take: Take) {
@@ -95,9 +92,8 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride) {
     if (current?.revision === state.revision && current.form === form) return true
     const { step, posture, revision } = state
     const moving = step === 'stroll' || step === 'walk'
-    const id = step === 'stable' || step === 'deferred' ? posture : step
-    const supported = Object.hasOwn(poses, id) && (id !== 'sit' || state.location === 'sofa')
-    if (!moving && (form !== 'mature' || (!supported && (step === 'stable' || step === 'deferred')))) {
+    const stable = step === 'stable' || step === 'deferred'
+    if (!moving && (form !== 'mature' || (stable && posture !== 'nap'))) {
       reset()
       return false
     }
@@ -108,11 +104,11 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride) {
       holding = true
     } else reset()
     const clip = moving ? 'walk' : posture
-    const take: Take = { form, revision, step: id, clip, moving, strip: [], index: 0, elapsed: 0,
+    const take: Take = { form, revision, clip, moving, strip: [], index: 0, elapsed: 0,
       direction: 0, pending: true, blocked: false, done: false, ready: false, live: false,
-      images: new Map(), last: '' }
+      images: new Map() }
     current = take
-    if (!moving && !supported) {
+    if (!moving && !stable) {
       take.blocked = true
       return true
     }
@@ -122,7 +118,7 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride) {
       take.blocked = true
       return true
     }
-    const names = plan ? new Set(plan.map(k => k.art)) : poses[id as Still]
+    const names = plan ? new Set(plan.map(k => k.art)) : [clip]
     const loads: Promise<unknown>[] = Array.from(names, async name => {
       const image = await decode(name)
       if (current === take) take.images.set(name, image)
@@ -164,7 +160,7 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride) {
     paint(take, key)
   }
 
-  function tick(take: Take, dt: number, paused: boolean, locked: boolean, lively: boolean, speaking: boolean) {
+  function tick(take: Take, dt: number, paused: boolean, locked: boolean, lively: boolean) {
     if (take.done || take.blocked || paused) return
     if (take.moving && locked) {
       take.blocked = true
@@ -172,18 +168,12 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride) {
       return
     }
     if (take.pending) return
-    const delta = Math.min(100, Math.max(0, dt * 1000))
     if (!take.moving) {
-      take.elapsed += delta
-      const names = poses[take.step as Still]
-      const second = !speaking && (take.step === 'eat' ? take.elapsed % 4150 >= 2850
-        : take.step === 'sit' && take.elapsed % 5800 >= 5520)
-      const art = names[second ? 1 : 0]
-      if (art !== take.last) paint(take, { art, travel: 0, ms: 0 })
+      if (!take.ready) paint(take, { art: take.clip, travel: 0, ms: 0 })
       return
     }
     if (!take.live) { void begin(take, lively); return }
-    take.elapsed += delta
+    take.elapsed += Math.min(100, Math.max(0, dt * 1000))
     const key = take.strip[take.index]
     if (take.elapsed < key.ms) return
     take.elapsed -= key.ms
@@ -199,10 +189,10 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride) {
     sync, reset,
     get holding() { return holding && !current?.blocked },
     canStroll(form: Form) { return !disposed && !missing.has(form) && !!walkPlan(form, false) && (form !== 'q' || !!cells) },
-    frame(dt: number, paused: boolean, locked: boolean, lively: boolean, speaking: boolean): MotionFrame {
+    frame(dt: number, paused: boolean, locked: boolean, lively: boolean): MotionFrame {
       const t = current
       if (!t) return { active: false, ready: false, done: false, clip: '', blocked: false }
-      tick(t, dt, paused, locked, lively, speaking)
+      tick(t, dt, paused, locked, lively)
       return { active: true, clip: t.clip, done: t.done, blocked: t.blocked,
         ready: t.ready || (t.blocked && t.moving && !missing.has(t.form)) }
     },

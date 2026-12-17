@@ -271,6 +271,20 @@ fn edit_check(pet: &WebviewWindow, report: &mut Value) -> Result {
     pet.eval("document.querySelector('[data-action=form]').click()")
         .map_err(message)?;
     wait("Q to mature", 5, || form(pet) == Some(json!("mature")))?;
+    if env::var_os("AQUA_VERIFY_PORTRAIT").is_some() {
+        // Read the character canvas during its draw frame. No desktop pixels.
+        pet.eval(
+            r#"requestAnimationFrame(() => requestAnimationFrame(() => {
+                window.portraitProof = document.querySelector('canvas').toDataURL('image/png')
+            }))"#,
+        )
+        .map_err(message)?;
+        wait("standing portrait drawn", 3, || {
+            eval(pet, "!!window.portraitProof").ok() == Some(json!(true))
+        })?;
+        report["portrait"] = eval(pet, "window.portraitProof")?;
+        pet.eval("delete window.portraitProof").map_err(message)?;
+    }
     pet.eval("document.querySelector('[data-action=form]').click()")
         .map_err(message)?;
     wait("mature to Q", 5, || form(pet) == Some(json!("q")))?;
@@ -420,6 +434,13 @@ fn bedtime_sequence(pet: &WebviewWindow, target: &str, report: &mut Value) -> Re
             pet,
             "!!document.querySelector('button[data-posture=read]:enabled')",
         )? == json!(!mature || chat.has_reading),
+    )?;
+    check(
+        "sit and eat menu reflect current form",
+        eval(
+            pet,
+            "document.querySelectorAll('button[data-posture=sit],button[data-posture=eat]').length",
+        )? == json!(if mature { 0 } else { 2 }),
     )?;
     pet.eval("document.querySelector('[data-action=invite]').click()")
         .map_err(message)?;

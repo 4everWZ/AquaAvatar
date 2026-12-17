@@ -27,8 +27,12 @@ function setConnection(state, text) {
 }
 
 function controlsReady(ready) {
-  for (const control of [play, timeline, byId('activity'), byId('reset'), ...sliders, ...actions]) {
+  for (const control of [play, timeline, byId('activity'), byId('reset'), ...actions]) {
     control.disabled = !ready;
+  }
+  for (const slider of sliders) {
+    const gaze = ['gazeX', 'gazeY'].includes(slider.dataset.pose);
+    slider.disabled = !ready || (controller.form === 'mature' && !gaze);
   }
 }
 

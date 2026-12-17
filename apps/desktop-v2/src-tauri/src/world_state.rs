@@ -436,7 +436,11 @@ mod tests {
         assert_eq!(ws.scene(), Scene::QuietWork);
         assert_eq!(ws.mood, "focused");
 
+        ws.set_form("q");
+        let clock = ws.clock(false);
         ws.life.act("menu", "eat", 0, clock).unwrap();
+        ws.set_form("mature");
+        assert_eq!(ws.life.posture(), "eat");
         ws.refresh_with_clock(t0 + Duration::from_secs(1), 10, 1);
         assert_eq!(ws.scene(), Scene::Rest);
 

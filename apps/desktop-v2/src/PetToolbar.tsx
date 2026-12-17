@@ -1,4 +1,5 @@
-import { openPanel, setPref, type AutonomyMode } from './bridge'
+import { openPanel, setPref, type AutonomyMode, type Form } from './bridge'
+import { supportsPosture } from './gaits.mjs'
 import type { Camera } from './reading'
 
 const POSTURES: ReadonlyArray<{ id: string; label: string }> = [
@@ -11,7 +12,7 @@ const POSTURES: ReadonlyArray<{ id: string; label: string }> = [
 ]
 
 export function PetToolbar({
-  camera, selecting, canRead, onCamera, onFurniture,
+  camera, selecting, form, hasReading, onCamera, onFurniture,
   open,
   submenu,
   locked,
@@ -31,7 +32,8 @@ export function PetToolbar({
   bridgeStyle,
 }: {
   camera: Camera
-  canRead: boolean
+  form: Form
+  hasReading: boolean
   selecting: boolean
   onCamera(): void
   onFurniture(): void
@@ -60,7 +62,7 @@ export function PetToolbar({
         onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave} aria-hidden="true" />
       <div className="pet-dock" onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>
         {submenu && <div ref={submenuRef} className="pet-submenu" role="menu" aria-label="快捷动作">
-          {POSTURES.filter(p => canRead || p.id !== 'read').map(p => <button key={p.id} type="button" role="menuitem" data-posture={p.id}
+          {POSTURES.filter(p => supportsPosture(form, p.id, hasReading)).map(p => <button key={p.id} type="button" role="menuitem" data-posture={p.id}
             onClick={() => { onPosture(p.id); onCloseAll() }}>{p.label}</button>)}
           {onInvite && <button type="button" role="menuitem" data-action="invite"
             onClick={() => { onInvite(); onCloseAll() }}>{pending ? '取消邀请' : '邀她休息'}</button>}

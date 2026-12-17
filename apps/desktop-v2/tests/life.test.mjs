@@ -4,6 +4,7 @@ import { setImmediate } from 'node:timers/promises'
 import fixture from '../../../packages/contracts/bedtime.json' with { type: 'json' }
 import { createLifePlayer } from '../src/life.ts'
 import { createDesktopMotion } from '../src/desktopMotion.ts'
+import { supportsPosture } from '../src/gaits.mjs'
 
 function snapshot(index) {
   const { id, posture, location } = fixture.steps[index]
@@ -67,7 +68,7 @@ const stroll = { ...snapshot(0), step: 'stroll', posture: 'walk', location: 'roo
 // Drive the real decoder/control flow with synthetic plates and atlas cells.
 // A two-second tick simulates a slow WebView and must never skip a key pose.
 function motionFixture(t, form, sequence) {
-  const painted = [], travel = [], commands = []
+  const loaded = [], painted = [], travel = [], commands = []
   let index = 0
   let state
   const frames = Array.from({ length: 12 }, (_, i) => ({
@@ -81,7 +82,7 @@ function motionFixture(t, form, sequence) {
   globalThis.Image = class {
     naturalWidth = 1024
     naturalHeight = 1536
-    async decode() {}
+    async decode() { loaded.push(this.src.split('/').at(-1)) }
   }
   const ctx = {
     save() {}, restore() {}, clearRect() {}, scale() {}, translate() {},
@@ -112,26 +113,42 @@ function motionFixture(t, form, sequence) {
   })
   player.visible(true)
   return {
-    painted, travel, commands, motion,
+    loaded, painted, travel, commands, motion,
     async tick(paused = false) {
       await setImmediate()
-      const frame = motion.frame(2, paused, false, false, false)
+      const frame = motion.frame(2, paused, false, false)
       if (!paused) player.motion(state.revision, 2, frame)
       return frame
     },
   }
 }
 
-test('the last Mature drawing stays visible during decode without counting as the next step', async t => {
+test('only Chibi offers sitting and snacks, and stale activities never load Mature plates', async t => {
+  const actions = ['eat', 'sit', 'nap', 'read', 'stroll', 'idle']
+  const offered = (form, reading) => actions.filter(name => supportsPosture(form, name, reading))
+  assert.deepEqual(offered('q', false), actions)
+  assert.deepEqual(offered('mature', true), ['nap', 'read', 'stroll', 'idle'])
+  assert.deepEqual(offered('mature', false), ['nap', 'stroll', 'idle'])
   const scene = motionFixture(t, 'mature', [{ ...snapshot(0), posture: 'sit' }])
+  assert.equal((await scene.tick()).active, false)
+  assert.equal(scene.motion.sync({ ...snapshot(0), revision: 2, posture: 'eat', step: 'deferred' }, 'mature'), false)
+  assert.equal((await scene.tick()).active, false)
+  assert.deepEqual(scene.loaded, [])
+  assert.deepEqual(scene.commands, [])
+})
+
+test('the last Mature drawing stays visible during decode without counting as the next step', async t => {
+  const scene = motionFixture(t, 'mature', [snapshot(6)])
   await scene.tick()
-  scene.motion.sync({ ...snapshot(0), revision: 2, posture: 'eat' }, 'mature')
+  scene.motion.sync(stroll, 'mature')
   assert.ok(scene.motion.holding)
-  assert.equal(scene.motion.frame(0.1, false, false, false, false).ready, false)
+  assert.equal(scene.motion.frame(0.1, false, false, false).ready, false)
   await setImmediate()
-  assert.ok(scene.motion.frame(0.1, false, false, false, false).ready)
+  assert.equal(scene.motion.frame(0.1, false, false, false).ready, false)
+  await setImmediate()
+  assert.ok(scene.motion.frame(0.1, false, false, false).ready)
   assert.equal(scene.motion.holding, false)
-  assert.deepEqual(scene.painted, ['sit.png', 'eat.png'])
+  assert.deepEqual(scene.painted, ['nap.png', 'settle.png'])
   assert.equal(scene.motion.sync(snapshot(2), 'q'), false)
   assert.equal(scene.motion.holding, false)
 })
@@ -158,7 +175,7 @@ test('Mature reaches nap after a real walk, without credit for paused time', asy
   assert.deepEqual([...clips], ['walk', 'nap'])
   assert.deepEqual(scene.commands, sequence.slice(0, -1).map(s => ['complete', s.step, s.revision]))
   assert.equal(scene.painted.at(-1), 'nap.png')
-  assert.equal(scene.painted.length, 16)
+  assert.equal(scene.painted.length, 14)
   assert.equal(scene.travel[0][0], 'begin')
   assert.equal(scene.travel.at(-1)[0], 'end')
 })

@@ -2,7 +2,7 @@
 import { copyFile, lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dafeiyuCharacter, standingMarker, standingRegistration } from '../../../characters/dafeiyu/local.mjs';
+import { dafeiyuCharacter } from '../../../characters/dafeiyu/local.mjs';
 import { validateSpriteManifest } from '../../../packages/engine/sprite-manifest.mjs';
 import { readingRegistration, validateReadingManifest } from '../../../plugins/reading-portrait/index.mjs';
 import { roomSizeMatches } from '../src/readingScene.mjs';
@@ -186,8 +186,6 @@ export async function stageLocal({
   }
   const roomOut = join(output, 'mature', 'reading');
   const motionOut = join(output, 'mature', 'motion');
-  const marker = join('mature', standingRegistration);
-  const standing = standingMarker(await optionalJson(join(input, marker)));
   const room = await readingPack(readingInput);
   const motion = await motionPack(input);
 
@@ -202,6 +200,7 @@ export async function stageLocal({
       if (!info?.isFile()) throw new Error('Missing local layer ' + part + '. Set AQUA_RIG_DIR.');
       const bytes = await readFile(path);
       if (bytes.length < 24 || bytes.toString('hex', 0, 8) !== PNG_MAGIC
+          || (form === 'mature' && ![4, 6].includes(bytes[25]))
           || bytes.readUInt32BE(16) !== rig.width || bytes.readUInt32BE(20) !== rig.height) {
         throw new Error('Layer size or format does not match the rig: ' + part);
       }
@@ -217,12 +216,12 @@ export async function stageLocal({
 
   await checkDirectory(roomOut);
   await checkDirectory(motionOut);
+  await rm(join(output, 'mature', 'png'), { recursive: true, force: true });
   for (const part of files) {
     const to = join(output, part);
     await mkdir(dirname(to), { recursive: true });
     await copyFile(join(input, part), to);
   }
-  await writeFile(join(output, marker), JSON.stringify(standing));
   for (const [out, pack] of [[roomOut, room], [motionOut, motion]]) {
     await rm(out, { recursive: true, force: true });
     if (!pack) continue;

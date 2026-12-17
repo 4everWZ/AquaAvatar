@@ -81,16 +81,31 @@ enum Activity {
 use Activity::*;
 
 impl Activity {
-    fn from_menu(value: &str) -> Result<Self, String> {
-        match value {
-            "idle" => Ok(Idle),
-            "sit" => Ok(Sit),
-            "read" => Ok(Read),
-            "eat" => Ok(Eat),
-            "nap" => Ok(Nap),
-            "stroll" => Ok(Stroll),
-            _ => Err("不支持的生活动作。".into()),
+    // Only filter newly selected activities. Changing form preserves the
+    // current activity, its location and its revision.
+    fn selectable(self, clock: Clock) -> bool {
+        match self {
+            Idle | Nap | Stroll => true,
+            Sit | Eat => clock.chibi,
+            Read => clock.can_read,
+            _ => false,
         }
+    }
+
+    fn from_menu(value: &str, clock: Clock) -> Result<Self, String> {
+        let activity = match value {
+            "idle" => Idle,
+            "sit" => Sit,
+            "read" => Read,
+            "eat" => Eat,
+            "nap" => Nap,
+            "stroll" => Stroll,
+            _ => return Err("不支持的生活动作。".into()),
+        };
+        if !activity.selectable(clock) {
+            return Err("当前形态未装配该动作素材。".into());
+        }
+        Ok(activity)
     }
 
     fn frame(self) -> (&'static str, &'static str, &'static str) {
@@ -443,12 +458,9 @@ impl Life {
         if source != "menu" && revision != self.revision {
             return Err("生活状态已更新，请刷新后再试。".into());
         }
-        if matches!(source, "menu" | "invite") && value == "read" && !clock.can_read {
-            return Err("当前形态未装配阅读素材。".into());
-        }
         match source {
             "menu" => {
-                let activity = Activity::from_menu(value)?;
+                let activity = Activity::from_menu(value, clock)?;
                 let outcome = if activity == Stroll {
                     Outcome::Accepted
                 } else {
@@ -457,8 +469,9 @@ impl Life {
                 self.change(activity, outcome, clock, false);
             }
             "invite" if matches!(value, "read" | "nap") && !self.bedtime_pending() => {
+                let target = Activity::from_menu(value, clock)?;
                 self.settle(clock.now);
-                self.invite(Activity::from_menu(value)?, clock);
+                self.invite(target, clock);
             }
             "complete"
                 if self.activity == Stroll
@@ -497,28 +510,29 @@ impl Life {
             return Idle;
         }
         let roll = self.draw(clock.now) % 100;
-        // Walking only borrows time from sitting. Without a reading pack,
-        // sit quietly instead of starting an unsupported reading session.
+        // Keep the walking and sleep probabilities independent of the
+        // available poses. An unavailable activity leaves Aqua idle.
         let stroll_weight = match (clock.chibi, clock.lively) {
             (true, true) => 34,
             (true, false) => 22,
             (false, true) => 28,
             (false, false) => 12,
         };
-        if clock.can_stroll == Some(true) && roll < stroll_weight {
+        let activity = if clock.can_stroll == Some(true) && roll < stroll_weight {
             Stroll
         } else if roll < if clock.lively { 38 } else { 40 } {
             Sit
         } else if roll < if clock.lively { 66 } else { 70 } {
-            if clock.can_read {
-                Read
-            } else {
-                Sit
-            }
+            Read
         } else if roll < if clock.lively { 85 } else { 90 } {
             Nap
         } else {
             Eat
+        };
+        if activity.selectable(clock) {
+            activity
+        } else {
+            Idle
         }
     }
 
@@ -696,12 +710,14 @@ mod tests {
                 can_read: false,
                 ..clock
             });
-            match idle.choose(clock) {
+            let with_reading = idle.choose(clock);
+            match with_reading {
                 Read => {
-                    assert_eq!(without_reading, Sit);
+                    assert_eq!(without_reading, Idle);
                     replaced += 1;
                 }
-                other => assert_eq!(without_reading, other),
+                Idle | Nap => assert_eq!(without_reading, with_reading),
+                other => panic!("unexpected Mature activity {other:?}"),
             }
         }
         assert!(replaced > 0);
@@ -722,7 +738,27 @@ mod tests {
     }
 
     #[test]
-    fn chibi_walks_more_often_without_changing_meals_reading_or_sleep() {
+    fn only_chibi_starts_sitting_and_eating_but_form_changes_keep_current_activity() {
+        let clock = at(100, 14);
+        let mature = Clock {
+            chibi: false,
+            ..clock
+        };
+        for value in ["sit", "eat"] {
+            let mut life = Life::new(clock.now);
+            assert!(life.act("menu", value, 0, mature).is_err());
+            life.act("menu", value, 0, clock).unwrap();
+            let before = life.snapshot();
+            assert_eq!(before.posture, value);
+            life.poll(mature);
+            assert!(life.act("menu", value, 0, mature).is_err());
+            life.poll(clock);
+            assert_eq!(life.snapshot(), before);
+        }
+    }
+
+    #[test]
+    fn chibi_walks_more_often_and_has_two_extra_daytime_activities() {
         let life = Life::new(100);
         for lively in [false, true] {
             let mut extra = 0;
@@ -737,9 +773,10 @@ mod tests {
                     ..clock
                 });
                 let chibi = life.choose(clock);
-                if mature != chibi {
-                    assert_eq!((mature, chibi), (Sit, Stroll));
-                    extra += 1;
+                match chibi {
+                    Sit | Eat => assert_eq!(mature, Idle),
+                    Stroll if mature == Idle => extra += 1,
+                    other => assert_eq!(mature, other),
                 }
             }
             assert!(extra > 0);

@@ -53,11 +53,13 @@ test('each loaded shoe stays on one desktop point through both weight transfers'
     const k = m[start + i]
     return [k.travel, k.x + k.scale * x]
   })
-  planted(spots(0, [636, 627, 609, 575, 488]))
-  planted(spots(4, [812, 842, 742, 627, 609, 575, 460]))
-  planted(spots(10, [840, 842, 742, 627, 636]))
+  assert.equal(m[0].art, 'settle')
+  assert.equal(m.at(-1).art, 'settle')
+  planted(spots(0, [627, 609, 575, 488]))
+  planted(spots(3, [812, 842, 742, 627, 609, 575, 460]))
+  planted(spots(9, [840, 842, 742, 627]))
   for (const k of m) {
-    const floor = { turn: 1475, settle: 1477, pass: 1418, reach: 1407, stride: 1382, trail: 1381, through: 1369, side: 1344 }
+    const floor = { settle: 1477, pass: 1418, reach: 1407, stride: 1382, trail: 1381, through: 1369, side: 1344 }
     assert.ok(Math.abs(k.y + k.scale * floor[k.art] - 0.934) < 1e-6)
   }
   const q = chibiSteps(true)

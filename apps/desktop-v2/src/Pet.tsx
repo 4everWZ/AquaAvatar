@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { action, initialForm, initialHostState, inHost, region, requestLife, setPref, setRoom, stride, type HostState } from './bridge'
 import { createLifePlayer, type LifeSnapshot } from './life'
 import { createDesktopMotion } from './desktopMotion'
+import { supportsPosture } from './gaits.mjs'
 import { bindCharacter, characterName, performActivity } from './character'
 import { Editor } from './Editor'
 import { silhouette } from './geometry'
@@ -195,8 +196,9 @@ export function Pet() {
       showMotion(motionActive && motion.holding, motionActive ? 'loading' : 'off')
       // The base engine provides our frame clock and fallback. It must never
       // animate a second walk behind a newly loading or interrupted stride.
-      const base = walking || motionActive ? 'idle' : requestedClip
-      const fallback = walking || motionActive ? 'idle' : state.posture
+      const idle = walking || motionActive || !supportsPosture(pet.form, state.posture, hostStateRef.current.hasReading)
+      const base = idle ? 'idle' : requestedClip
+      const fallback = idle ? 'idle' : state.posture
       pet.triggerBehavior?.(base, { managed: true, fallback })
       maskAt = -Infinity
       syncRoom()
@@ -498,7 +500,7 @@ export function Pet() {
         const previousSurface = showingMotion
         if (motionActive && state) {
           const prefs = hostStateRef.current
-          const result = motion.frame(frame.dt, paused, prefs.locked, prefs.autonomyMode === 'lively', activity === 'speaking')
+          const result = motion.frame(frame.dt, paused, prefs.locked, prefs.autonomyMode === 'lively')
           const ready = result.active && result.ready && !result.blocked
           showMotion(ready || motion.holding, ready ? result.clip : result.blocked ? 'unavailable' : 'loading')
           if (!paused && result.blocked && warned !== state.revision && (!result.ready || state.step === 'stroll')) {
@@ -566,7 +568,7 @@ export function Pet() {
       </div>}
       {!editing && <PetToolbar
         open={toolbarOpen} submenu={submenuOpen} locked={hostState.locked}
-        canRead={form === 'q' || hostState.hasReading}
+        form={form} hasReading={hostState.hasReading}
         camera={hostState.fullRoom ? camera : 'off'} selecting={selecting}
         onCamera={() => {
           setSelecting(false)

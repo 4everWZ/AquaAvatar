@@ -33,7 +33,6 @@ export function chibiSteps(lively, short = false) {
 // The original art stays rigid. The active shoe, not the picture centre,
 // determines where it is registered as the knee swings through.
 const soles = {
-  turn: [17, 1475, 636],
   settle: [21, 1477, 627],
   pass: [51, 1418, 609],
   reach: [49, 1407, 575],
@@ -63,7 +62,6 @@ export function matureSteps(lively, short = false) {
     }
     result.push({ art, x, y, scale, travel, ms: lively ? Math.round(ms * 0.86) : ms, contacts })
   }
-  pose('turn', 0, 180)
   pose('settle', 0, 155)
   for (const key of short ? ['stride'] : ['stride', 'trail']) {
     pose('pass', 0.016, 115)
@@ -73,7 +71,6 @@ export function matureSteps(lively, short = false) {
     pose('side', -0.065, 125)
     pose('settle', 0, 140)
   }
-  pose('turn', 0, 190)
   return result
 }
 

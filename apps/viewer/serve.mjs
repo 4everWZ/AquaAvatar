@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createReadStream } from 'node:fs';
-import { standingMarker, standingRegistration } from '../../characters/dafeiyu/local.mjs';
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,11 +9,10 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const args = process.argv.slice(2);
 const port = Number(args.find(argument => !argument.startsWith('--')) ?? 4186);
 const openBrowser = args.includes('--open');
-const marker = 'mature/' + standingRegistration;
 const assets = resolve(root, process.env.AQUA_ASSET_DIR || '.local/rig-assets');
 
 const routes = [
-  [/^\/rig-assets\/((?:q|mature)\/png\/0[1-6]\.png)$/, assets, 'image/png'],
+  [/^\/rig-assets\/(q\/png\/0[1-6]\.png|mature\/png\/folded\.png)$/, assets, 'image/png'],
   [/^\/(apps\/viewer\/[\w-]+\.html)$/, root, 'text/html; charset=utf-8'],
   [/^\/(apps\/viewer\/[\w-]+\.css)$/, root, 'text/css; charset=utf-8'],
   [/^\/(packages\/contracts\/bedtime\.json)$/, root, 'application/json'],
@@ -23,18 +21,6 @@ const routes = [
 
 const server = createServer(async (request, response) => {
   const path = new URL(request.url, 'http://127.0.0.1').pathname;
-  if (path === '/rig-assets/' + marker && request.method === 'GET') {
-    const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
-    try {
-      const value = standingMarker(JSON.parse(await readFile(resolve(assets, marker), 'utf8')));
-      response.writeHead(200, headers);
-      response.end(JSON.stringify(value));
-    } catch (error) {
-      response.writeHead(error.code === 'ENOENT' ? 404 : 422, headers);
-      response.end('null');
-    }
-    return;
-  }
   if (path === '/' || path === '/apps/viewer/') {
     response.writeHead(302, { Location: '/apps/viewer/index.html' });
     response.end();
