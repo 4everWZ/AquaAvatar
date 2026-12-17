@@ -7,6 +7,7 @@ import sys
 import bpy
 import bmesh
 import numpy as np
+from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import q_detail_study as d
@@ -16,13 +17,15 @@ from check_q_reading import Surface, SKIRTS, check_separation
 
 OUT = q.REPO_ROOT / ".local/reviews/tail-06/chibi"
 TAIL = "Aqua Q reference caudal skin"
+HIP = "J_Bip_C_Hips"
+ROOT_RINGS = 25
 VIEWS = {"rear": 180, "side": 90, "front": 0, "angle": 45, "back-angle": 135}
 # Central height, half-span, depth centre and radius, swept edge, outer height,
 # edge scallop weight. Symmetric transverse ribs in mm. The last rib closes the
 # dorsal and ventral sheets onto one continuous scalloped edge.
 RIBS = [
-    (494,   4, 139,   4,   0, 494, 0),
-    (486,  29, 144,  25,   0, 486, 0),
+    (494,  24, 117,  25,   0, 494, 0),
+    (486,  35, 133,  42,   0, 486, 0),
     (466,  47, 153,  51,   0, 466, 0),
     (430,  65, 166,  76,   0, 430, 0),
     (386,  78, 184,  88,   0, 386, 0),
@@ -254,12 +257,14 @@ def gusset(arm):
 
     def belt(u, v):
         t = (2*u-1)*math.pi*.58
-        depth = np.interp(v,[0, .33, .54, .76, .90, 1],[.061, .097, .126, .126, .094, .073])
-        return (.112*math.sin(t), depth*math.cos(t), .574-.100*v)
+        depth = np.interp(v, [0, .33, .54, .76, .90, 1], [.061, .097, .126, .118, .078, .052])
+        rise = .0194*math.exp(-(math.sin(t)/.56)**8)
+        depth = max(depth, .122*math.exp(-(math.sin(t)/.70)**6)*smooth(v/.57))
+        return (.112*math.sin(t), depth*math.cos(t), .574-(.100-rise)*v)
 
-    d.organza(arm, "skirt lining", "J_Bip_C_Hips", navy, 10, 88, cloth)
-    d.organza(arm, "pleated underskirt", "J_Bip_C_Hips", pearl, 5, 88, pleat)
-    d.organza(arm, "sash", "J_Bip_C_Hips", navy, 21, 54, belt)
+    d.organza(arm, "skirt lining", HIP, navy, 10, 88, cloth)
+    d.organza(arm, "pleated underskirt", HIP, pearl, 5, 88, pleat)
+    d.organza(arm, "sash", HIP, navy, 21, 54, belt)
 
 
 def check_trim(tree, deps):
@@ -290,7 +295,7 @@ def set_stride(ctx, props, body, i):
 
 
 def walk_checks(ctx, arm, props, scene, body, tail, rest, grid):
-    hip = arm.pose.bones["J_Bip_C_Hips"]
+    hip = arm.pose.bones[HIP]
     origin = hip.matrix.inverted()
     z = rest[:, 2]
     blend = smooth((z-.09)/.205)[:, None]
@@ -316,7 +321,9 @@ def walk_checks(ctx, arm, props, scene, body, tail, rest, grid):
         correction = pin - pose[grid[0]].mean(axis=0)
         pose[:, 1:] += smooth((z-.285)/.204)[:, None]*correction[1:]
         pose[:, 0] += smooth((z-.428)/.064)*correction[0]
-        q.put(tail.data, pose)
+        seat_root(body, arm, pose)
+        set_world(tail, pose)
+        gaps = clearance(body, arm, tail)
         deps = bpy.context.evaluated_depsgraph_get()
         surface = Surface(tail, deps)
         tree = surface.tree()
@@ -328,7 +335,7 @@ def walk_checks(ctx, arm, props, scene, body, tail, rest, grid):
         anchors, floor, _ = q.verify_frame(ctx, cam, q.walk_sample(arm, cam, i / q.N), i, anchors)
         d.camera_at(scene, 52)
         report = q.check_fork(rest, pose, surface.triangles, ids, cam, rest)
-        report.update(index=i, floor_mm=float(floor),
+        report.update(index=i, floor_mm=float(floor), root_clearance_mm=gaps,
                       notch_height_mm=float(pose[ids[0], 2] * 1000),
                       notch_y_mm=float(pose[ids[0], 1] * 1000),
                       tip_height_mm=[float(pose[j, 2] * 1000) for j in ids[1:]],
@@ -348,10 +355,121 @@ def walk_checks(ctx, arm, props, scene, body, tail, rest, grid):
     scene.cycles.samples = 32
     for i, pose in enumerate(poses[:-1]):
         set_stride(ctx, props, body, i)
-        q.put(tail.data, pose)
+        set_world(tail, pose)
         d.camera_at(scene, 52)
         q.render_file(scene, OUT / "motion-source" / f"{i:02d}.png")
     scene.render.use_persistent_data = False
+
+
+def anchor(tail, arm):
+    bone = arm.pose.bones[HIP]
+    constraint = tail.constraints.new("CHILD_OF")
+    constraint.name = "Q06 | pelvic attachment"
+    constraint.target = arm
+    constraint.subtarget = HIP
+    constraint.inverse_matrix = (arm.matrix_world @ bone.matrix).inverted()
+    bpy.context.view_layer.update()
+
+
+def set_world(tail, points):
+    # The bound object already follows the pelvis. Compensate that transform
+    # when writing the world-space grounded solution to the local mesh.
+    inverse = np.asarray(tail.matrix_world.inverted())
+    local = points @ inverse[:3, :3].T + inverse[:3, 3]
+    q.put(tail.data, local)
+
+
+def verify_attachment(tail, arm):
+    constraint = tail.constraints["Q06 | pelvic attachment"]
+    if constraint.target != arm or constraint.subtarget != HIP or constraint.influence != 1:
+        raise ValueError("Pelvic constraint is missing or inactive")
+    bone = arm.pose.bones[HIP]
+    before = bone.location.copy()
+    saved = arm.matrix_world @ bone.head
+    point = tail.data.vertices[SEG*14+3*SEG//4].co
+    start = tail.matrix_world @ point
+    try:
+        bone.location.x += .010
+        bpy.context.view_layer.update()
+        shift = (arm.matrix_world @ bone.head) - saved
+        offset = (tail.matrix_world @ point) - start
+        if shift.length < .0099 or (shift-offset).length > 1e-6:
+            raise ValueError("Lost pelvic tracking")
+        print("Pelvis and root translation mm", shift.length*1000, offset.length*1000)
+    finally:
+        bone.location = before
+        bpy.context.view_layer.update()
+
+
+def seat_root(body, arm, points):
+    """Shape the hidden ventral root against the evaluated back of the pelvis."""
+    skin = Surface(body, bpy.context.evaluated_depsgraph_get())
+    surface = skin.tree(skin.faces("Body_00_SKIN"))
+    hip = np.array(arm.matrix_world @ arm.pose.bones[HIP].head)
+    # The waist tie translates further than the sacrum during a stride.
+    # Recenter the buried rings without pulling on the free flukes.
+    z = points[:, 2] - hip[2]
+    cross = points[:ROOT_RINGS*SEG].reshape(ROOT_RINGS, SEG, 3)
+    shifted = cross[:, :, 0].mean(axis=1) - hip[0]
+    height = cross[:, :, 2] - hip[2]
+    cross[:, :, 0] -= shifted[:, None]*smooth((height+.045)/.03)*smooth((.042-height)/.023)
+    x = points[:, 0] - hip[0]
+    inward = -np.sin(math.tau*np.arange(len(points))/SEG)
+    span = smooth((.052-abs(x))/.033)
+    band = smooth((z+.041)/.029)*smooth((.038-z)/.026)
+    mask = span*band*smooth((inward-.15)/.31)
+    for index in np.flatnonzero(mask > 0):
+        px, py, pz = points[index]
+        hit = surface.ray_cast((px, .288, pz), (0, -1, 0), .3)[0]
+        if hit is None:
+            raise ValueError(f"Missing posterior contact {points[index]}")
+        points[index, 1] += mask[index]*(hit.y+.00065-py)
+
+    # Ray samples align individual vertices. Check between samples too, and
+    # back off only intersecting contact triangles, never the whole stock.
+    indices = np.arange(SEG * ROOT_RINGS).reshape((ROOT_RINGS, SEG))
+    a = indices[:-1, :-1].ravel()
+    triangles = np.concatenate((np.stack((a, a+SEG, a+SEG+1), axis=1),
+                                np.stack((a, a+SEG+1, a+1), axis=1)))
+    candidate = triangles[(mask[triangles] > 0).any(axis=1)]
+    for _ in range(8):
+        hull = BVHTree.FromPolygons(points[:SEG*ROOT_RINGS].tolist(), candidate.tolist(), all_triangles=True)
+        pairs = hull.overlap(surface)
+        if not pairs:
+            break
+        bad = np.unique(candidate[[face for face, _ in pairs]])
+        points[bad, 1] += .0004
+
+
+def clearance(body, arm, tail):
+    deps = bpy.context.evaluated_depsgraph_get()
+    skin = Surface(body, deps)
+    surface = skin.tree(skin.faces("Body_00_SKIN"))
+    fin = Surface(tail, deps).tree()
+    hx, _, hz = arm.matrix_world @ arm.pose.bones[HIP].head
+    samples = []
+    for z in (-.006, 0, .006):
+        for x in (-.012, 0, .012):
+            a = surface.ray_cast((hx+x, .288, hz+z), (0, -1, 0), .3)[0]
+            b = fin.ray_cast((hx+x, .005, hz+z), (0, 1, 0), .3)[0]
+            if a is None or b is None:
+                raise ValueError("Lost contact at pelvis")
+            samples.append((b.y-a.y)*1000)
+    if min(samples) <= 0 or max(samples) > 1.5:
+        raise ValueError(f"Out-of-range caudal clearance: {samples}")
+    return np.round(samples, 3).tolist()
+
+
+def root_views(scene, dst, draft=False):
+    """Render the dressed waist with identical framing from three directions."""
+    w, h, samples = scene.render.resolution_x, scene.render.resolution_y, scene.cycles.samples
+    scene.render.resolution_x, scene.render.resolution_y = (704, 528) if draft else (1152, 864)
+    scene.cycles.samples = 8 if draft else 40
+    for name, angle in (("side", 90), ("angle", 135), ("rear", 180)):
+        q.point_camera(scene.camera, angle, (0.0, .115, .418), .66)
+        bpy.context.view_layer.update()
+        q.render_file(scene, dst / ("root-" + name + ".png"))
+    scene.render.resolution_x, scene.render.resolution_y, scene.cycles.samples = w, h, samples
 
 
 def main():
@@ -364,7 +482,12 @@ def main():
         bpy.ops.wm.open_mainfile(filepath=str(OUT / "chibi.blend"))
         body = bpy.data.objects["Mzkagami | Original full body, with native vertex IDs"]
         tail = bpy.data.objects[TAIL]
+        arm = bpy.data.objects["Prefab rig | 171 ordered original bind matrices"]
+        verify_attachment(tail, arm)
         check_standing(tail, body)
+        gaps = clearance(body, arm, tail)
+        (OUT / "root-contact.json").write_text(json.dumps(gaps), encoding="utf-8")
+        print("Reopened clearance mm", gaps, flush=True)
         missing = [i.name for i in bpy.data.images if i.source == "FILE" and i.filepath
                    and not i.packed_file and not Path(bpy.path.abspath(i.filepath)).is_file()]
         if missing:
@@ -393,6 +516,12 @@ def main():
     d.flounces(arm)
     tail, rest, grid = replace_tail()
     bpy.context.view_layer.update()
+    seated = rest.copy()
+    seat_root(body, arm, seated)
+    anchor(tail, arm)
+    set_world(tail, seated)
+    verify_attachment(tail, arm)
+    print("Standing clearance mm", clearance(body, arm, tail), flush=True)
     check_standing(tail, body)
     if "--check" in sys.argv or "--motion" in sys.argv:
         walk_checks(ctx, arm, props, scene, body, tail, rest, grid)
@@ -403,6 +532,7 @@ def main():
     if draft:
         scene.render.resolution_x = scene.render.resolution_y = 704
         scene.cycles.samples = 8
+    root_views(scene, dst, draft)
     for name, angle in VIEWS.items():
         q.point_camera(scene.camera, angle, tuple(q.CAM_TARGET), q.ORTHO_SCALE)
         bpy.context.view_layer.update()
