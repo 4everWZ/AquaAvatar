@@ -1,6 +1,6 @@
 # Aqua 自主生活系统设计
 
-同一只 Aqua 只有一份生活状态。当前 [alpha.12](../evaluations/results/mainline.md) 使用[本地调度](../apps/desktop-v2/src-tauri/src/life.rs)、[渲染回报](../apps/desktop-v2/src/life.ts)和[独立存档](../apps/desktop-v2/src-tauri/src/chat_store.rs)。Chibi 阅读、坐下或吃点心时切到 Mature，生活状态保留，画面显示交叠双手站姿。切回 Chibi 后按实际进度显示。Jetson 的结构化意愿和房间换区见[执行计划](wave-5.md)。
+同一只 Aqua 只有一份生活状态。[Windows 桌宠](../evaluations/results/mainline.md)使用[本地调度](../apps/desktop-v2/src-tauri/src/life.rs)、[渲染回报](../apps/desktop-v2/src/life.ts)和[独立存档](../apps/desktop-v2/src-tauri/src/chat_store.rs)。Chibi 阅读、坐下或吃点心时切到没有对应素材的 Mature，生活状态保留，画面显示交叠双手站姿。切回 Chibi 后按实际进度显示。另见[文字邀请实测](../evaluations/results/jetson-invitations.md)与[房间换区计划](wave-5.md)。
 
 ### 当前运行规则
 
