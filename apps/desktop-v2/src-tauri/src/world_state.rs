@@ -267,7 +267,9 @@ impl WorldState {
             hour,
             within_hour,
             lively: self.body.autonomy_mode == "lively",
+            chibi: self.body.form == "q",
             busy,
+            can_stroll: None,
         }
     }
 

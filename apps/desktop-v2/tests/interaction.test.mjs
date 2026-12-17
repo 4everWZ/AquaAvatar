@@ -170,3 +170,37 @@ test('native IPC never accepts an instance ID from UI state', async () => {
     delete globalThis.location
   }
 })
+
+test('stride reports the accepted direction and ignores a move reply after the host released the anchor', async () => {
+  const calls = []
+  const move = Promise.withResolvers()
+  const dataset = {}
+  globalThis.document = { documentElement: { dataset } }
+  globalThis.window = { __TAURI__: { core: { invoke: async (name, value) => {
+    calls.push([name, value])
+    if (value.action === 'move') return move.promise
+    return value.action === 'begin' ? -1 : 0
+  } } } }
+  globalThis.location = { search: '?pet=2' }
+  try {
+    const bridge = await import('../src/bridge.ts?stride')
+    await bridge.requestLife('snapshot', '', 4, true)
+    assert.equal(await bridge.stride('begin', 5, .48), -1)
+    assert.deepEqual(dataset, { stride: 'moving', direction: '-1' })
+    const footfall = bridge.stride('move', 5, .11)
+    await bridge.stride('end', 5, 0)
+    move.resolve(-1)
+    await footfall
+    assert.deepEqual(dataset, { stride: 'idle', direction: '0' })
+    assert.deepEqual(calls, [
+      ['pet_life', { source: 'snapshot', value: '', revision: 4, canStroll: true }],
+      ['pet_stride', { action: 'begin', revision: 5, travel: .48 }],
+      ['pet_stride', { action: 'move', revision: 5, travel: .11 }],
+      ['pet_stride', { action: 'end', revision: 5, travel: 0 }],
+    ])
+  } finally {
+    delete globalThis.window
+    delete globalThis.location
+    delete globalThis.document
+  }
+})

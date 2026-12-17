@@ -3,6 +3,7 @@ import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import fixture from '../../../packages/contracts/bedtime.json' with { type: 'json' }
 import { createLifePlayer } from '../src/life.ts'
+import { createDesktopMotion } from '../src/desktopMotion.ts'
 
 function snapshot(index) {
   const { id, posture, location } = fixture.steps[index]
@@ -46,6 +47,11 @@ test('acknowledges only visible ready clips, once per revision, through nap', as
     assert.equal(calls.length, before)
     frame(step.clip)
     frame(step.clip)
+    if (step.id === 'walk') {
+      // Matching the old timed sprite must not advance a real window walk.
+      assert.equal(calls.length, before)
+      player.motion(snapshot(index).revision, .1, { active: true, ready: true, done: true, clip: step.clip })
+    }
     assert.equal(calls.length, before + 1)
     await setImmediate()
   }
@@ -53,6 +59,229 @@ test('acknowledges only visible ready clips, once per revision, through nap', as
   assert.deepEqual(notices, ['好呀，准备休息'])
   player.accept(snapshot(1))
   assert.equal(displayed.at(-1), 'nap')
+})
+
+const stride = { active: true, ready: true, clip: 'walk', done: false, blocked: false }
+const stroll = { ...snapshot(0), step: 'stroll', posture: 'walk', location: 'room', revision: 12 }
+
+// Drive the real decoder/control flow with synthetic plates and atlas cells.
+// A two-second tick simulates a slow WebView and must never skip a key pose.
+function motionFixture(t, form, sequence) {
+  const painted = [], travel = [], commands = []
+  let index = 0
+  let state
+  const frames = Array.from({ length: 12 }, (_, i) => ({
+    atlas: 'walk', rect: [i * 16, 0, 16, 16], offset: [-8, 0],
+  }))
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({
+    designWidth: 512, designHeight: 512,
+    clips: { walk: { frames } }, atlases: { walk: { file: 'walk.webp' } },
+  }) }))
+  globalThis.document = { baseURI: 'https://example.test/' }
+  globalThis.Image = class {
+    naturalWidth = 1024
+    naturalHeight = 1536
+    async decode() {}
+  }
+  const ctx = {
+    save() {}, restore() {}, clearRect() {}, scale() {}, translate() {},
+    drawImage(img, ...coords) {
+      assert.ok(coords.every(Number.isFinite))
+      painted.push(img.src.split('/').at(-1))
+    },
+  }
+  const motion = createDesktopMotion({ width: 480, height: 630, getContext: () => ctx }, async (action, revision, distance) => {
+    travel.push([action, revision, distance])
+    return -1
+  })
+  const player = createLifePlayer(async (source, step, revision) => {
+    if (source !== 'snapshot') {
+      commands.push([source, step, revision])
+      index++
+    }
+    return sequence[index]
+  }, next => {
+    state = next
+    motion.sync(state, form)
+  }, () => {}, () => motion.canStroll(form))
+  t.after(() => {
+    player.dispose()
+    motion.dispose()
+    delete globalThis.document
+    delete globalThis.Image
+  })
+  player.visible(true)
+  return {
+    painted, travel, commands, motion,
+    async tick(paused = false) {
+      await setImmediate()
+      const frame = motion.frame(2, paused, false, false, false)
+      if (!paused) player.motion(state.revision, 2, frame)
+      return frame
+    },
+  }
+}
+
+test('the last Mature drawing stays visible during decode without counting as the next step', async t => {
+  const scene = motionFixture(t, 'mature', [snapshot(1)])
+  await scene.tick()
+  scene.motion.sync(snapshot(2), 'mature')
+  assert.ok(scene.motion.holding)
+  assert.equal(scene.motion.frame(0.1, false, false, false, false).ready, false)
+  await setImmediate()
+  assert.ok(scene.motion.frame(0.1, false, false, false, false).ready)
+  assert.equal(scene.motion.holding, false)
+  assert.deepEqual(scene.painted, ['close.png', 'rise.png'])
+  assert.equal(scene.motion.sync(snapshot(2), 'q'), false)
+  assert.equal(scene.motion.holding, false)
+})
+
+test('Mature advances through every registered bedtime clip, without credit for paused time or a stalled clock', async t => {
+  const sequence = fixture.steps.slice(1).map((_, i) => snapshot(i + 1))
+  const scene = motionFixture(t, 'mature', sequence)
+  for (let i = 0; i < 20; i++) await scene.tick(true)
+  assert.deepEqual(scene.painted, [])
+  for (let i = 0; i < 8; i++) assert.equal((await scene.tick()).clip, 'read_out')
+  assert.deepEqual(scene.commands, [])
+  assert.deepEqual(scene.painted, ['close.png'])
+  const clips = new Set()
+  for (let i = 0; i < 120; i++) {
+    const frame = await scene.tick()
+    if (frame.ready) clips.add(frame.clip)
+    if (frame.ready && frame.clip === 'nap') break
+  }
+  assert.deepEqual([...clips], fixture.steps.slice(1).map(s => s.clip))
+  assert.deepEqual(scene.commands, sequence.slice(0, -1).map(s => ['complete', s.step, s.revision]))
+  assert.deepEqual(scene.painted.slice(-4), ['bed.png', 'lift.png', 'tuck.png', 'nap.png'])
+  assert.equal(scene.travel[0][0], 'begin')
+  assert.equal(scene.travel.at(-1)[0], 'end')
+})
+
+for (const form of ['q', 'mature']) {
+  test(form + ' stroll waits for native displacement, freezes when paused and finishes on the last painted step', async t => {
+    const scene = motionFixture(t, form, [stroll, { ...snapshot(0), posture: 'idle', revision: 13 }])
+    for (let i = 0; i < 8; i++) await scene.tick()
+    await setImmediate() // Paint the last move already accepted by the host.
+    const before = [scene.travel.length, scene.painted.length]
+    assert.ok(before.every(n => n > 1))
+    for (let i = 0; i < 15; i++) await scene.tick(true)
+    assert.deepEqual([scene.travel.length, scene.painted.length], before)
+    assert.deepEqual(scene.commands, [])
+    for (let i = 0; i < 100 && !scene.commands.length; i++) await scene.tick()
+    const moves = scene.travel.filter(([action]) => action === 'move').map(([, , d]) => d)
+    assert.ok(moves.length > 4 && moves.every((d, i) => d > (moves[i - 1] ?? 0)))
+    assert.deepEqual(scene.travel[0], ['begin', 12, moves.at(-1)])
+    assert.deepEqual(scene.travel.at(-1), ['end', 12, 0])
+    assert.deepEqual(scene.commands, [['complete', 'stroll', 12]])
+    assert.equal((await scene.tick()).active, false)
+  })
+}
+
+test('only the visible active revision can acknowledge a stroll, exactly once after the last step', async t => {
+  const calls = []
+  const player = createLifePlayer(async (source, value, revision, available) => {
+    calls.push([source, value, revision, available])
+    return source === 'snapshot' ? stroll : { ...snapshot(0), revision: 13 }
+  }, () => {}, () => {}, () => true)
+  t.after(() => player.dispose())
+  player.visible(true)
+  await setImmediate()
+  player.motion(11, .1, { ...stride, done: true })
+  player.motion(12, .1, { ...stride, ready: false, done: true })
+  player.motion(12, .1, { ...stride, active: false, done: true })
+  for (let n = 0; n < 80; n++) player.motion(12, .1, stride)
+  player.visible(false)
+  player.motion(12, .1, { ...stride, done: true })
+  assert.deepEqual(calls, [['snapshot', '', 0, true]])
+  player.visible(true)
+  await setImmediate()
+  for (let n = 0; n < 2; n++) player.motion(12, .1, { ...stride, done: true })
+  await setImmediate()
+  player.interrupt(12)
+  assert.deepEqual(calls.slice(1), [['snapshot', '', 12, true], ['complete', 'stroll', 12, false]])
+})
+
+test('blocked walks distinguish a skipped bedside displacement from failed art and a cancelled stroll', async t => {
+  for (const [state, ready, command] of [
+    [stroll, true, 'cancel'], [stroll, false, 'cancel'], [snapshot(3), true, 'complete'],
+    [snapshot(3), false, 'cancel'], [snapshot(1), false, 'cancel'],
+  ]) {
+    const calls = []
+    const player = createLifePlayer(async (source, value, revision) => {
+      if (source === 'snapshot') return state
+      calls.push([source, value, revision])
+      return { ...snapshot(0), revision: state.revision + 1 }
+    }, () => {}, () => {})
+    t.after(() => player.dispose())
+    player.visible(true)
+    await setImmediate()
+    player.motion(state.revision, .01, { ...stride, ready, blocked: true })
+    await setImmediate()
+    assert.deepEqual(calls, [[command, state.step, state.revision]])
+  }
+})
+
+test('a late snapshot can neither swallow an interruption nor cancel the next activity', async t => {
+  for (const replaced of [false, true]) {
+    const reply = Promise.withResolvers()
+    const calls = []
+    const player = createLifePlayer(async (source, value, revision) => {
+      if (source === 'snapshot') return reply.promise
+      calls.push([source, value, revision])
+      return { ...snapshot(0), revision: 13 }
+    }, () => {}, () => {})
+    t.after(() => player.dispose())
+    player.accept(stroll)
+    player.visible(true)
+    player.interrupt(12)
+    player.visible(false)
+    if (replaced) player.accept({ ...stroll, revision: 13 })
+    reply.resolve(stroll)
+    await setImmediate()
+    assert.deepEqual(calls, replaced ? [] : [['cancel', 'stroll', 12]])
+  }
+})
+
+test('Mature overlay clips use the same visible duration and revision checks as sprite transitions', async t => {
+  const calls = []
+  const player = createLifePlayer(async (source, value, revision) => {
+    if (source === 'snapshot') return snapshot(1)
+    calls.push([source, value, revision])
+    return snapshot(2)
+  }, () => {}, () => {})
+  t.after(() => player.dispose())
+  player.visible(true)
+  await setImmediate()
+  const close = { ...stride, clip: 'read_out' }
+  for (let i = 0; i < 10; i++) {
+    player.motion(1, .1, close)
+    player.motion(2, .1, { ...close, ready: false })
+    player.motion(2, .1, stride)
+  }
+  for (let i = 0; i < 8; i++) player.motion(2, .1, close)
+  assert.deepEqual(calls, [])
+  player.motion(2, .1, close)
+  assert.deepEqual(calls, [['complete', 'close_book', 2]])
+})
+
+test('interrupting a new stroll while a previous acknowledgement is pending still releases the new revision', async t => {
+  const reply = Promise.withResolvers()
+  const calls = []
+  const player = createLifePlayer(async (source, value, revision) => {
+    if (source === 'snapshot') return stroll
+    calls.push([source, value, revision])
+    if (source === 'complete') return reply.promise
+    return { ...snapshot(0), revision: 15 }
+  }, () => {}, () => {})
+  t.after(() => player.dispose())
+  player.visible(true)
+  await setImmediate()
+  player.motion(12, .1, { ...stride, done: true })
+  player.accept({ ...stroll, revision: 14 })
+  player.interrupt(14)
+  reply.resolve({ ...snapshot(0), revision: 13 })
+  await setImmediate()
+  assert.deepEqual(calls, [['complete', 'stroll', 12], ['cancel', 'stroll', 14]])
 })
 
 test('deferred invitation keeps book, supports cancellation and ignores stale IPC after disposal', async () => {

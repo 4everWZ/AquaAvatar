@@ -1,4 +1,4 @@
-// Only these runtime layers and validated sprite pack files may be embedded in a local build.
+// Only registered runtime layers, plates and sprite files may enter a local build.
 import { copyFile, lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,6 +6,7 @@ import { dafeiyuCharacter, standingMarker } from '../../../characters/dafeiyu/lo
 import { validateSpriteManifest } from '../../../packages/engine/sprite-manifest.mjs';
 import { readingRegistration, validateReadingManifest } from '../../../plugins/reading-portrait/index.mjs';
 import { roomSizeMatches } from '../src/readingScene.mjs';
+import { motionArt } from '../../../characters/dafeiyu/locomotion.mjs';
 
 const project = fileURLToPath(new URL('../', import.meta.url));
 const MAX_ATLAS_BYTES = 8 * 1024 * 1024;
@@ -88,19 +89,44 @@ async function optionalJson(file) {
   return raw;
 }
 
-async function readingPlate(directory, file, optional = false) {
+async function localPlate(directory, file, { optional = false, motion = false } = {}) {
   const path = join(directory, file);
   const info = await optionalInfo(path);
   if (optional && !info) return null;
-  if (!info?.isFile() || info.size < 33 || info.size > 16 * 1024 ** 2) {
-    throw new Error('Missing or unsafe reading plate: ' + file);
+  const kind = motion ? 'motion' : 'reading';
+  if (!info?.isFile() || (motion && info.nlink !== 1)
+      || info.size < 33 || info.size > (motion ? MAX_ATLAS_BYTES : 16 * 1024 ** 2)) {
+    throw new Error(`Missing or unsafe ${kind} plate: ${file}`);
   }
   const bytes = await readFile(path);
   if (!hasValidMagic(bytes, 'image/png') || bytes.readUInt32BE(8) !== 13
       || bytes.toString('ascii', 12, 16) !== 'IHDR') {
-    throw new Error('Invalid reading plate: ' + file);
+    throw new Error(`Invalid ${kind} plate: ${file}`);
   }
-  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), colorType: bytes[25] };
+  const width = bytes.readUInt32BE(16);
+  const height = bytes.readUInt32BE(20);
+  const colorType = bytes[25];
+  if (motion && (width < 1 || height < 1 || width > 2048 || height > 2048
+      || ![4, 6].includes(colorType) || ![8, 16].includes(bytes[24])
+      || bytes[26] !== 0 || bytes[27] !== 0 || bytes[28] > 1
+      || bytes.toString('hex', bytes.length - 12) !== '0000000049454e44ae426082')) {
+    throw new Error('Invalid motion plate: ' + file);
+  }
+  return { width, height, colorType };
+}
+
+async function motionPack(input) {
+  if (!input) return null;
+  const directory = join(input, 'mature', 'motion');
+  if (!await checkDirectory(directory)) return null;
+  const files = [];
+  for (const name of motionArt) {
+    if (!/^[a-z]+$/.test(name)) throw new Error('Invalid motion plate name.');
+    const file = name + '.png';
+    await localPlate(directory, file, { motion: true });
+    files.push(file);
+  }
+  return { directory, files };
 }
 
 export async function readingPack(input) {
@@ -112,11 +138,11 @@ export async function readingPack(input) {
   if (!raw) return null;
   const { apiVersion, format, width, height, anchor, layers } = validateReadingManifest(raw);
   const scene = readingRegistration(raw);
-  const room = await readingPlate(directory, 'room.png');
+  const room = await localPlate(directory, 'room.png');
   if (!roomSizeMatches(scene, room.width, room.height)) throw new Error('Invalid reading plate: room.png');
   const files = ['room.png'];
   // A second plate shares the room's pixel coordinates, even in legacy 16:9 packs.
-  const nook = await readingPlate(directory, 'nook.png', true);
+  const nook = await localPlate(directory, 'nook.png', { optional: true });
   if (nook) {
     if (nook.width !== room.width || nook.height !== room.height || ![4, 6].includes(nook.colorType)) {
       throw new Error('Invalid reading plate: nook.png must match room.png and include an alpha channel.');
@@ -127,7 +153,7 @@ export async function readingPack(input) {
     if (['room.png', 'nook.png'].includes(file.toLowerCase())) {
       throw new Error('Reserved reading plate filename.');
     }
-    const plate = await readingPlate(directory, file);
+    const plate = await localPlate(directory, file);
     if (plate.width !== rect[2] || plate.height !== rect[3]) throw new Error('Invalid reading plate: ' + file);
     files.push(file);
   }
@@ -159,9 +185,11 @@ export async function stageLocal({
     }
   }
   const roomOut = join(output, 'mature', 'reading');
+  const motionOut = join(output, 'mature', 'motion');
   const marker = join('mature', 'png', '01.reading.json');
   const standing = standingMarker(await optionalJson(join(input, marker)));
   const room = await readingPack(readingInput);
+  const motion = await motionPack(readingInput);
 
   // Validate both forms before replacing either pack, including stale files from earlier builds.
   for (const [form, rig] of Object.entries(dafeiyuCharacter.forms)) {
@@ -188,6 +216,7 @@ export async function stageLocal({
   }
 
   await checkDirectory(roomOut);
+  await checkDirectory(motionOut);
   for (const part of files) {
     const to = join(output, part);
     await mkdir(dirname(to), { recursive: true });
@@ -195,10 +224,13 @@ export async function stageLocal({
   }
   await rm(join(output, marker), { force: true });
   if (standing) await writeFile(join(output, marker), JSON.stringify(standing));
-  await rm(roomOut, { recursive: true, force: true });
+  for (const [out, pack] of [[roomOut, room], [motionOut, motion]]) {
+    await rm(out, { recursive: true, force: true });
+    if (!pack) continue;
+    await mkdir(out);
+    for (const file of pack.files) await copyFile(join(pack.directory, file), join(out, file));
+  }
   if (room) {
-    await mkdir(roomOut);
-    for (const file of room.files) await copyFile(join(room.directory, file), join(roomOut, file));
     await writeFile(join(roomOut, 'manifest.json'), JSON.stringify(room.manifest));
     console.log('Staged reading room + %d portrait layers', room.manifest.layers.length);
   }

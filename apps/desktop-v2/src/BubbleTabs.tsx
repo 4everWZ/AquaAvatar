@@ -17,6 +17,11 @@ const SCENE_LABEL: Record<string, string> = {
   rest: '休息',
 }
 
+const POSTURE_LABEL: Record<string, string> = {
+  idle: '站立', sit: '坐着', read: '看书', eat: '吃点心', nap: '睡觉', walk: '走动',
+  close_book: '合书', stand: '起身', stroll: '散步', sit_bed: '坐到床边', tuck_in: '盖被子',
+}
+
 export function MemoryTab({
   chat,
   onSnapshot,
@@ -148,7 +153,8 @@ export function SettingsTab({
       <strong>当前状态（只读）</strong>
       <dl>
         <div><dt>时段</dt><dd>{ws.weekday} · {ws.period}</dd></div>
-        <div><dt>姿态</dt><dd>{ws.posture}</dd></div>
+        <div><dt>姿态</dt><dd>{ws.life?.step === 'walk' ? '走向床边'
+          : POSTURE_LABEL[ws.life?.step ?? ''] ?? POSTURE_LABEL[ws.posture] ?? ws.posture}</dd></div>
         {ws.life && <>
           <div><dt>精力</dt><dd>{ws.life.energy} / 100</dd></div>
           <div><dt>位置</dt><dd>{({ sofa: '沙发', room: '房间', bedside: '床边', bed: '床上' } as Record<string, string>)[ws.life.location]}</dd></div>

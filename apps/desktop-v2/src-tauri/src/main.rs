@@ -7,6 +7,7 @@ mod jetson;
 mod life;
 mod region;
 mod room;
+mod stride;
 mod tray;
 mod verify;
 mod world_state;
@@ -44,6 +45,8 @@ struct Host {
     verify_jetson: bool,
     verify_life: bool,
     verify_room: bool,
+    verify_stride: bool,
+    strides: stride::Routes,
     masks: Mutex<HashMap<String, Mask>>,
     room_epoch: [AtomicU64; LIMIT],
     ready: Mutex<HashSet<String>>,
@@ -60,6 +63,7 @@ impl Host {
         let mut verify_jetson = false;
         let mut verify_life = false;
         let mut verify_room = false;
+        let mut verify_stride = false;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -74,14 +78,21 @@ impl Host {
                 "--verify" => verify = true,
                 "--verify-life" => verify_life = true,
                 "--verify-room" => verify_room = true,
+                "--verify-stride" => verify_stride = true,
                 "--verify-jetson" => verify_jetson = true,
                 _ => return Err("unknown parameter".into()),
             }
         }
-        if [verify, verify_jetson, verify_life, verify_room]
-            .into_iter()
-            .filter(|v| *v)
-            .count()
+        if [
+            verify,
+            verify_jetson,
+            verify_life,
+            verify_room,
+            verify_stride,
+        ]
+        .into_iter()
+        .filter(|v| *v)
+        .count()
             > 1
         {
             return Err("choose one verification mode".into());
@@ -89,10 +100,12 @@ impl Host {
         Ok(Self {
             interaction: Default::default(),
             count,
-            verify: verify || verify_jetson || verify_life || verify_room,
+            verify: verify || verify_jetson || verify_life || verify_room || verify_stride,
             verify_jetson,
             verify_life,
             verify_room,
+            verify_stride,
+            strides: Default::default(),
             masks: Default::default(),
             room_epoch: Default::default(),
             ready: Default::default(),
@@ -114,6 +127,7 @@ impl Host {
     pub fn set_locked(&self, id: usize, on: bool) {
         if on {
             self.locked.fetch_or(1 << id, Relaxed);
+            self.strides.stop(id);
         } else {
             self.locked.fetch_and(!(1 << id), Relaxed);
         }
@@ -406,6 +420,7 @@ fn visibility(window: &WebviewWindow, visible: bool) -> Result {
 }
 
 fn hide(pet: &WebviewWindow, id: usize) -> Result {
+    pet.state::<Host>().strides.stop(id);
     if pet.state::<Host>().interaction.editing(id) {
         edit(pet, id, false)?;
     }
@@ -457,6 +472,7 @@ fn edit(pet: &WebviewWindow, id: usize, enter: bool) -> Result {
         return Err("pet unavailable".into());
     }
     if enter {
+        host.strides.stop(id);
         let scale = pet.inner_size().map_err(message)?.width as f64
             / pet.scale_factor().map_err(message)?
             / room::base(pet)?.0
@@ -522,6 +538,7 @@ fn editor_action(window: WebviewWindow, action: String, value: f64) -> Result {
                     if !host.interaction.editing(id) && host.is_locked(id) {
                         return Err("pet position locked".into());
                     }
+                    host.strides.stop(id);
                     window.start_dragging().map_err(message)
                 }
                 "scale" => {
@@ -646,6 +663,9 @@ async fn pet_set_pref(window: WebviewWindow, key: String, value: String) -> Resu
             sync_all_pet_ui(&app);
         }
         "action" => {
+            if value == "stroll" && !stride::available(&pet, id) {
+                return Err("pet cannot move right now".into());
+            }
             let snapshot = app
                 .state::<chat::Chat>()
                 .life_action(id, "menu", &value, 0)?;
@@ -694,11 +714,15 @@ fn pet_life(
     source: String,
     value: String,
     revision: u64,
+    can_stroll: Option<bool>,
 ) -> Result<life::LifeSnapshot> {
     let id = id_of(window.label(), "pet")?;
     let chat = window.state::<chat::Chat>();
     match source.as_str() {
-        "snapshot" => Ok(chat.life_snapshot(id)),
+        "snapshot" => Ok(chat.life_snapshot_with_stroll(
+            id,
+            can_stroll.unwrap_or(false) && stride::available(&window, id),
+        )),
         "complete" | "invite" | "cancel" => chat.life_action(id, &source, &value, revision),
         _ => Err("unknown life action".into()),
     }
@@ -809,6 +833,7 @@ fn main() {
             pet_action,
             pet_region,
             room::pet_room,
+            stride::pet_stride,
             pet_open_panel,
             pet_set_pref,
             pet_interact,
@@ -883,5 +908,8 @@ mod tests {
         assert!(Host::parse(["--verify-room".into(), "--verify-jetson".into()]).is_err());
         let host = Host::parse(["--verify-room".into()]).unwrap();
         assert!(host.verify && host.verify_room && !host.verify_jetson);
+        assert!(Host::parse(["--verify-stride".into(), "--verify-room".into()]).is_err());
+        let host = Host::parse(["--verify-stride".into()]).unwrap();
+        assert!(host.verify && host.verify_stride && !host.verify_jetson);
     }
 }

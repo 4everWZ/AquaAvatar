@@ -1,10 +1,6 @@
 //! Keep a native restore and quit path even if the WebView fails to load.
 use super::{follow, Host};
-use std::{
-    mem::size_of,
-    ptr,
-    sync::atomic::Ordering::Relaxed,
-};
+use std::{mem::size_of, ptr, sync::atomic::Ordering::Relaxed};
 use tauri::{AppHandle, Manager, WebviewWindow};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
@@ -47,10 +43,15 @@ unsafe extern "system" fn moved(
         super::room::detach(hwnd);
         RemoveWindowSubclass(hwnd, Some(moved), id);
         drop(Box::from_raw(ptr));
-    } else if msg == WM_EXITSIZEMOVE {
+    } else if msg == WM_ENTERSIZEMOVE || msg == WM_EXITSIZEMOVE {
         let pet = &*ptr;
-        if super::id_of(pet.label(), "pet").is_ok() {
-            let _ = pet.eval("window.dispatchEvent(new CustomEvent('aqua:drop'))");
+        if let Ok(id) = super::id_of(pet.label(), "pet") {
+            pet.state::<Host>()
+                .strides
+                .drag(id, msg == WM_ENTERSIZEMOVE);
+            if msg == WM_EXITSIZEMOVE {
+                let _ = pet.eval("window.dispatchEvent(new CustomEvent('aqua:drop'))");
+            }
         }
     }
     let result = DefSubclassProc(hwnd, msg, w, l);

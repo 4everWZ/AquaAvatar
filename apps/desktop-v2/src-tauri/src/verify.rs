@@ -290,6 +290,8 @@ fn edit_check(pet: &WebviewWindow, report: &mut Value) -> Result {
 mod verify_chat;
 #[path = "verify_room.rs"]
 mod verify_room;
+#[path = "verify_stride.rs"]
+mod verify_stride;
 
 fn bedtime_check(pet: &WebviewWindow, report: &mut Value) -> Result {
     let chat = pet.state::<chat::Chat>();
@@ -332,6 +334,54 @@ fn bedtime_check(pet: &WebviewWindow, report: &mut Value) -> Result {
         eval(pet, read).ok() == Some(json!(true))
     })?;
     report["read_across_forms"] = json!(true);
+    bedtime_sequence(pet, "q", report)?;
+    let mature_motion = pet.app_handle().asset_resolver().iter().any(|(path, _)| {
+        path == "/rig-assets/mature/motion/settle.png"
+            || path == "/rig-assets/mature/motion/nap.png"
+    });
+    if mature_motion {
+        invoke("form", "mature")?;
+        wait("mature ready for bedtime", 5, || {
+            form(pet) == Some(json!("mature"))
+        })?;
+        invoke("action", "read")?;
+        wait("mature reading nook", 6, || {
+            eval(
+                pet,
+                "(s=>s.room==='compact' && s.clip==='read')(document.documentElement.dataset)",
+            )
+            .ok()
+                == Some(json!(true))
+        })?;
+        bedtime_sequence(pet, "mature", report)?;
+    }
+    let asleep = chat.life_snapshot(1);
+    let targets = if mature_motion {
+        ["q", "mature"]
+    } else {
+        ["mature", "q"]
+    };
+    for target in targets {
+        invoke("form", target)?;
+        wait("switch while sleeping", 5, || {
+            form(pet) == Some(json!(target))
+        })?;
+        check(
+            "shared sleep",
+            chat.life_snapshot(1).revision == asleep.revision,
+        )?;
+        if target == "q" || mature_motion {
+            wait("resume nap", 5, || {
+                eval(pet, "document.documentElement.dataset.clip==='nap'").ok() == Some(json!(true))
+            })?;
+        }
+    }
+    report["nap_across_forms"] = json!(true);
+    check("sleep confirmed", chat.life_snapshot(1).pending.is_none())
+}
+
+fn bedtime_sequence(pet: &WebviewWindow, target: &str, report: &mut Value) -> Result {
+    let chat = pet.state::<chat::Chat>();
     pet.eval("document.querySelector('canvas').dispatchEvent(new PointerEvent('pointermove',{bubbles:true}))").map_err(message)?;
     wait("toolbar", 3, || {
         eval(pet, "!!document.querySelector('[data-action=actions]')").ok() == Some(json!(true))
@@ -347,6 +397,8 @@ fn bedtime_check(pet: &WebviewWindow, report: &mut Value) -> Result {
         serde_json::from_str(include_str!("../../../../packages/contracts/bedtime.json"))
             .map_err(message)?;
     let mut clips = vec![];
+    let mut walk_start = None;
+    let mut direction = 0;
     for step in fixture["steps"]
         .as_array()
         .ok_or("missing bedtime steps")?
@@ -356,35 +408,42 @@ fn bedtime_check(pet: &WebviewWindow, report: &mut Value) -> Result {
         let clip = &step["clip"];
         // A daytime invitation waits for the local reading grace period.
         let timeout = if clip == "read_out" { 24 } else { 5 };
-        wait(&format!("render {clip}"), timeout, || {
-            eval(pet, "document.documentElement.dataset.clip")
-                .ok()
-                .as_ref()
-                == Some(clip)
+        let phase = if clip == "nap" {
+            json!("stable")
+        } else {
+            step["id"].clone()
+        };
+        wait(&format!("render {target} {clip}"), timeout, || {
+            eval(pet, &format!("(s=>s.form==='{target}'&&s.step==={phase}&&s.clip==={clip}&&s.room==='off')(document.documentElement.dataset)"))
+                .ok() == Some(json!(true))
         })?;
         let state = chat.life_snapshot(1);
         check(
             "clip agrees with local life",
             step["posture"] == state.posture && step["location"] == state.location,
         )?;
+        match clip.as_str() {
+            Some("idle") => walk_start = Some(pet.outer_position().map_err(message)?),
+            Some("walk") => direction = verify_stride::moving(pet, "walk")?,
+            Some("sit_in") => {
+                let start = walk_start.ok_or("missing standing pose")?;
+                let end = pet.outer_position().map_err(message)?;
+                let dx = end.x - start.x;
+                check(
+                    "walk to bed moved in the rendered direction",
+                    start.y == end.y && dx != 0 && dx.signum() == direction,
+                )?;
+                report[format!("{target}_bed_walk_px")] = json!(dx);
+            }
+            _ => {}
+        }
         clips.push(clip);
     }
-    report["rendered"] = json!(clips);
-    let asleep = chat.life_snapshot(1);
-    for target in ["mature", "q"] {
-        invoke("form", target)?;
-        wait("switch while sleeping", 5, || {
-            form(pet) == Some(json!(target))
-        })?;
-        check(
-            "shared sleep",
-            chat.life_snapshot(1).revision == asleep.revision,
-        )?;
-    }
-    wait("resume nap", 5, || {
-        eval(pet, "document.documentElement.dataset.clip==='nap'").ok() == Some(json!(true))
-    })?;
-    report["nap_across_forms"] = json!(true);
+    report[if target == "q" {
+        "rendered"
+    } else {
+        "mature_rendered"
+    }] = json!(clips);
     check("sleep confirmed", chat.life_snapshot(1).pending.is_none())
 }
 
@@ -419,6 +478,9 @@ fn run(app: &AppHandle, count: usize, report: &mut Value) -> Result {
     report["canvases"] = json!(canvas);
     if host.verify_room {
         return verify_room::run(pet, report);
+    }
+    if host.verify_stride {
+        return verify_stride::run(pet, report);
     }
     if host.verify_life {
         return bedtime_check(pet, report);
@@ -582,6 +644,8 @@ pub fn start(app: AppHandle) {
                         "life"
                     } else if app.state::<Host>().verify_room {
                         "room"
+                    } else if app.state::<Host>().verify_stride {
+                        "stride"
                     } else {
                         "probe"
                     };

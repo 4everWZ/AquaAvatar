@@ -34,9 +34,29 @@ export async function setRoom(packet: Uint8Array) {
   if (native) await native.invoke('pet_room', packet)
 }
 
-export const requestLife: RequestLife = async (source, value, revision) => {
+export const requestLife: RequestLife = async (source, value, revision, canStroll = false) => {
   if (!native) throw new Error('生活状态需要桌面宿主')
-  return await native.invoke('pet_life', { source, value, revision }) as LifeSnapshot
+  return await native.invoke('pet_life', { source, value, revision, canStroll }) as LifeSnapshot
+}
+
+let strideSequence = 0
+export async function stride(action: 'begin' | 'move' | 'end', revision: number, travel: number): Promise<number> {
+  if (!native) return 0
+  const sequence = ++strideSequence
+  const marker = document.documentElement.dataset
+  let direction = 0
+  try {
+    const result = await native.invoke('pet_stride', { action, revision, travel })
+    if (result === 1 || result === -1) direction = result
+    return direction
+  } finally {
+    // A late reply from a previous step cannot restart the movement indicator.
+    if (sequence === strideSequence) {
+      const moving = action !== 'end' && direction !== 0
+      marker.stride = moving ? 'moving' : 'idle'
+      marker.direction = moving ? String(direction) : '0'
+    }
+  }
 }
 
 export async function action(action: Action, value = 0) {

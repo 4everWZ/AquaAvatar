@@ -13,6 +13,9 @@ pub fn now_unix_secs() -> u64 {
 const HOUR: u64 = 3600;
 const MAX_ABSENCE: u64 = 24 * HOUR;
 const HEARTBEAT: u64 = 120;
+// A short walk normally ends on a renderer acknowledgement. If a renderer
+// disappears first, the next poll can abandon it without advancing bedtime.
+const STROLL_TIMEOUT: u64 = 15;
 const OFFLINE_GAP: u64 = 300;
 const ENERGY_UNIT: u64 = 600;
 const KEEP_EVENTS: usize = 6;
@@ -23,7 +26,10 @@ pub struct Clock {
     pub hour: u16,
     pub within_hour: u64,
     pub lively: bool,
+    pub chibi: bool,
     pub busy: bool,
+    /// Only a renderer poll can grant or withdraw permission to move.
+    pub can_stroll: Option<bool>,
 }
 
 impl Clock {
@@ -42,8 +48,9 @@ pub struct LifeSnapshot {
     pub pending: Option<String>,
     pub outcome: String,
     pub book: String,
-    /// Unix seconds. next_at is zero while waiting for a renderer acknowledgement.
     pub changed_at: u64,
+    /// Unix seconds. Bedtime waits for acknowledgement with next_at == 0.
+    /// Stroll uses next_at as a recovery deadline.
     pub next_at: u64,
     pub recent_events: Vec<String>,
     pub save_error: bool,
@@ -59,6 +66,7 @@ enum Activity {
     Nap,
     CloseBook,
     Stand,
+    Stroll,
     Walk,
     SitBed,
     TuckIn,
@@ -79,6 +87,7 @@ impl Activity {
             "read" => Ok(Read),
             "eat" => Ok(Eat),
             "nap" => Ok(Nap),
+            "stroll" => Ok(Stroll),
             _ => Err("不支持的生活动作。".into()),
         }
     }
@@ -92,6 +101,7 @@ impl Activity {
             Nap => ("stable", "nap", "bed"),
             CloseBook => ("close_book", "read", "sofa"),
             Stand => ("stand", "idle", "sofa"),
+            Stroll => ("stroll", "walk", "room"),
             Walk => ("walk", "walk", "room"),
             SitBed => ("sit_bed", "sit", "bedside"),
             TuckIn => ("tuck_in", "sit", "bed"),
@@ -116,7 +126,7 @@ impl Activity {
         match self {
             CloseBook => Read,
             Stand => SofaIdle,
-            Walk => Idle,
+            Stroll | Walk => Idle,
             SitBed => BedsideSit,
             TuckIn => BedSit,
             other => other,
@@ -132,6 +142,7 @@ impl Activity {
             Nap => "在床上睡着了",
             CloseBook => "在沙发上合书",
             Stand => "已把书放在沙发边，正在起身",
+            Stroll => "正在房间里散步",
             Walk => "正在房间里走向床边",
             SitBed => "到了床边，正在坐下",
             TuckIn => "坐在床上，正在盖被子",
@@ -224,7 +235,7 @@ impl Life {
     }
 
     pub fn reschedule(&mut self, lively: bool) {
-        if self.bedtime_pending() || self.activity == Nap {
+        if self.bedtime_pending() || matches!(self.activity, Nap | Stroll) {
             return;
         }
         self.next_at = self.changed_at.saturating_add(self.stable_duration(lively));
@@ -248,6 +259,8 @@ impl Life {
             && self.events.len() <= KEEP_EVENTS
             && self.events.iter().all(|e| e.at <= self.settled_at)
             && (self.activity.next().is_some() == (self.next_at == 0))
+            && (self.activity != Stroll
+                || self.next_at == self.changed_at.saturating_add(STROLL_TIMEOUT))
             && (self.outcome != Outcome::Deferred || matches!(self.activity, Read | Eat))
             && self.revision > 0
             && self.revision < (1 << 53)
@@ -255,6 +268,16 @@ impl Life {
 
     pub fn posture(&self) -> &'static str {
         self.activity.frame().1
+    }
+
+    pub fn stride_allowed(&self, revision: u64, now: u64) -> bool {
+        self.revision == revision
+            && matches!(self.activity, Stroll | Walk)
+            && !self.stroll_expired(now)
+    }
+
+    pub fn stroll_expired(&self, now: u64) -> bool {
+        self.activity == Stroll && !(self.changed_at..self.next_at).contains(&now)
     }
 
     fn energy(&self) -> u8 {
@@ -304,7 +327,7 @@ impl Life {
         let decision = match self.outcome {
             Outcome::Deferred => "，想稍后再睡",
             Outcome::Declined => "，刚婉拒了邀请",
-            Outcome::Cancelled => "，已取消就寝安排",
+            Outcome::Cancelled => "，已取消原来的安排",
             _ => "",
         };
         let mut text = format!(
@@ -366,6 +389,7 @@ impl Life {
         self.changed_at = now;
         self.revision += 1;
         self.next_at = match activity {
+            Stroll => now.saturating_add(STROLL_TIMEOUT),
             _ if activity.next().is_some() => 0,
             _ if outcome == Outcome::Deferred => now.saturating_add(20),
             Nap if clock.night() || self.energy() < 25 => now.saturating_add(15 * 60),
@@ -383,17 +407,24 @@ impl Life {
     }
 
     fn invite(&mut self, target: Activity, clock: Clock) {
+        // Even a declined invitation creates a fresh revision. Do not replay
+        // the previous stride from the new physical window position.
+        let on_decline = if self.activity == Stroll {
+            Idle
+        } else {
+            self.activity
+        };
         let tired = self.energy() <= 25 || clock.night();
         if target == self.activity {
             self.change(target, Outcome::Completed, clock, false);
         } else if target == Read {
             if tired || self.activity == Nap {
-                self.change(self.activity, Outcome::Declined, clock, false);
+                self.change(on_decline, Outcome::Declined, clock, false);
             } else {
                 self.change(Read, Outcome::Accepted, clock, false);
             }
         } else if !tired && self.energy() >= 90 {
-            self.change(self.activity, Outcome::Declined, clock, false);
+            self.change(on_decline, Outcome::Declined, clock, false);
         } else if self.activity == Eat || (self.activity == Read && !tired) {
             self.change(self.activity, Outcome::Deferred, clock, false);
         } else {
@@ -412,15 +443,25 @@ impl Life {
             return Err("生活状态已更新，请刷新后再试。".into());
         }
         match source {
-            "menu" => self.change(
-                Activity::from_menu(value)?,
-                Outcome::Completed,
-                clock,
-                false,
-            ),
+            "menu" => {
+                let activity = Activity::from_menu(value)?;
+                let outcome = if activity == Stroll {
+                    Outcome::Accepted
+                } else {
+                    Outcome::Completed
+                };
+                self.change(activity, outcome, clock, false);
+            }
             "invite" if matches!(value, "read" | "nap") && !self.bedtime_pending() => {
                 self.settle(clock.now);
                 self.invite(Activity::from_menu(value)?, clock);
+            }
+            "complete"
+                if self.activity == Stroll
+                    && value == self.step()
+                    && !self.stroll_expired(clock.now) =>
+            {
+                self.change(Idle, Outcome::Completed, clock, false);
             }
             "complete" if value == self.step() => {
                 let next = self.activity.next().ok_or("没有等待完成的动作。")?;
@@ -431,7 +472,10 @@ impl Life {
                 };
                 self.change(next, outcome, clock, false);
             }
-            "cancel" if self.bedtime_pending() => {
+            "cancel"
+                if (self.bedtime_pending() || self.activity == Stroll)
+                    && (value.is_empty() || value == self.step()) =>
+            {
                 self.change(self.activity.cancel(), Outcome::Cancelled, clock, false)
             }
             "autonomous" if value == self.posture() => (), // observed frame, never a new timer
@@ -445,7 +489,17 @@ impl Life {
             return Idle;
         }
         let roll = self.draw(clock.now) % 100;
-        if roll < if clock.lively { 38 } else { 40 } {
+        // Take walks only from the existing daytime sitting bucket. The
+        // reading, meal and sleep decisions are independent of capability.
+        let stroll_weight = match (clock.chibi, clock.lively) {
+            (true, true) => 34,
+            (true, false) => 22,
+            (false, true) => 28,
+            (false, false) => 12,
+        };
+        if clock.can_stroll == Some(true) && roll < stroll_weight {
+            Stroll
+        } else if roll < if clock.lively { 38 } else { 40 } {
             Sit
         } else if roll < if clock.lively { 66 } else { 70 } {
             Read
@@ -457,10 +511,16 @@ impl Life {
     }
 
     pub fn needs_recovery(&self, now: u64) -> bool {
-        now.saturating_sub(self.settled_at) >= OFFLINE_GAP
+        self.activity == Stroll || now.saturating_sub(self.settled_at) >= OFFLINE_GAP
     }
 
     pub fn poll(&mut self, clock: Clock) {
+        if self.activity == Stroll {
+            if clock.can_stroll == Some(false) || self.stroll_expired(clock.now) {
+                self.change(Idle, Outcome::Cancelled, clock, false);
+            }
+            return;
+        }
         if clock.now < self.settled_at {
             return;
         }
@@ -494,6 +554,19 @@ impl Life {
     pub fn recover(&mut self, clock: Clock) {
         if !self.needs_recovery(clock.now) {
             return;
+        }
+        // A restarted process owns a new window. Never replay an unfinished
+        // displacement. Retain the offline interval for normal sleep/wake.
+        if self.activity == Stroll {
+            if clock.now.saturating_sub(self.settled_at) < OFFLINE_GAP {
+                self.change(Idle, Outcome::Cancelled, clock, false);
+                return;
+            }
+            let stopped = Clock {
+                now: self.settled_at,
+                ..clock
+            };
+            self.change(Idle, Outcome::Cancelled, stopped, false);
         }
         // After a long restart, settle an interrupted move at the last safe
         // position. No renderer acknowledged that Aqua ever reached the bed.
@@ -543,7 +616,9 @@ mod tests {
             hour,
             within_hour: 0,
             lively: false,
+            chibi: false,
             busy: false,
+            can_stroll: None,
         }
     }
 
@@ -551,6 +626,150 @@ mod tests {
         let mut life = Life::new(clock.now);
         life.act("menu", "read", 0, clock).unwrap();
         life
+    }
+
+    #[test]
+    fn stroll_is_independent_of_the_bedtime_walk() {
+        let clock = at(100, 14);
+        let mut life = Life::new(clock.now);
+        life.act("menu", "stroll", 0, clock).unwrap();
+        let moving = life.snapshot();
+        assert_eq!(moving.step, "stroll");
+        assert_eq!(moving.location, "room");
+        assert_eq!(moving.posture, "walk");
+        assert_eq!(moving.pending, None);
+        assert!(life.directive().contains("散步"));
+        assert!(life.stride_allowed(moving.revision, clock.now));
+        assert!(!life.stride_allowed(moving.revision - 1, clock.now));
+        life.reschedule(true);
+        life.poll(at(101, 14));
+        assert_eq!(life.snapshot(), moving);
+        for source in ["complete", "cancel"] {
+            assert!(life.act(source, "walk", moving.revision, clock).is_err());
+            let mut ended = life.clone();
+            ended.act(source, "stroll", moving.revision, clock).unwrap();
+            assert_eq!(ended.activity, Idle);
+            assert_eq!(ended.snapshot().pending, None);
+            assert!(!ended.directive().contains("就寝"));
+            assert!(!ended.stride_allowed(ended.revision, clock.now));
+            assert!(ended.act(source, "stroll", moving.revision, clock).is_err());
+            assert!(ended.valid());
+        }
+        life.act("menu", "read", 0, clock).unwrap();
+        assert!(life
+            .act("complete", "stroll", moving.revision, clock)
+            .is_err());
+        assert_eq!(life.activity, Read);
+        life.act("menu", "stroll", 0, clock).unwrap();
+        life.act("invite", "nap", life.revision, clock).unwrap();
+        assert_eq!(life.activity, Walk);
+        assert!(life.stride_allowed(life.revision, clock.now));
+        assert!(life.act("cancel", "stroll", life.revision, clock).is_err());
+        assert_eq!(life.snapshot().pending.as_deref(), Some("nap"));
+        life.act("complete", "walk", life.revision, clock).unwrap();
+        assert_eq!(life.activity, SitBed);
+    }
+
+    #[test]
+    fn chibi_walks_more_often_without_changing_meals_reading_or_sleep() {
+        let life = Life::new(100);
+        for lively in [false, true] {
+            let mut extra = 0;
+            for now in 1000..1200 {
+                let clock = Clock {
+                    can_stroll: Some(true),
+                    lively,
+                    ..at(now, 14)
+                };
+                let mature = life.choose(clock);
+                let chibi = life.choose(Clock {
+                    chibi: true,
+                    ..clock
+                });
+                if mature != chibi {
+                    assert_eq!((mature, chibi), (Sit, Stroll));
+                    extra += 1;
+                }
+            }
+            assert!(extra > 0);
+        }
+    }
+
+    #[test]
+    fn only_available_daytime_idle_slots_can_become_strolls() {
+        let mut walks = [0, 0];
+        for lively in [false, true] {
+            for now in 1000..1100 {
+                let clock = Clock {
+                    can_stroll: Some(true),
+                    lively,
+                    ..at(now, 14)
+                };
+                let mut ordinary = Life::new(100);
+                ordinary.poll(Clock {
+                    can_stroll: Some(false),
+                    ..clock
+                });
+                let mut enabled = Life::new(100);
+                enabled.poll(clock);
+                if enabled.activity != Stroll {
+                    assert_eq!(enabled, ordinary);
+                    continue;
+                }
+                walks[usize::from(lively)] += 1;
+                assert_eq!(ordinary.activity, Sit);
+                assert_eq!(enabled.snapshot().pending, None);
+                let mut busy = Life::new(100);
+                busy.poll(Clock {
+                    busy: true,
+                    ..clock
+                });
+                assert_eq!(busy.activity, Idle);
+                let mut night = Life::new(100);
+                night.poll(Clock { hour: 23, ..clock });
+                assert_eq!(night.activity, Walk);
+                let mut tired = Life::new(100);
+                tired.energy_ticks = 19 * ENERGY_UNIT;
+                tired.poll(clock);
+                assert_eq!(tired.activity, Walk);
+            }
+        }
+        assert!(walks[0] > 0 && walks[1] > walks[0]);
+    }
+
+    #[test]
+    fn interrupted_strolls_cannot_replay_or_block_offline_sleep() {
+        let clock = at(22 * HOUR, 22);
+        let mut life = Life::new(clock.now);
+        life.act("menu", "stroll", 0, clock).unwrap();
+        assert!(life.valid());
+        for interrupt in [
+            Clock {
+                can_stroll: Some(false),
+                ..clock
+            },
+            Clock {
+                busy: true,
+                ..at(life.next_at, 22)
+            },
+        ] {
+            let mut stopped = life.clone();
+            stopped.poll(interrupt);
+            assert_eq!(stopped.activity, Idle);
+            assert_eq!(stopped.outcome, Outcome::Cancelled);
+            assert!(!stopped.stride_allowed(life.revision, clock.now));
+        }
+        let mut restored: Life =
+            serde_json::from_slice(&serde_json::to_vec(&life).unwrap()).unwrap();
+        restored.recover(at(clock.now + 1, 22));
+        assert_eq!(restored.activity, Idle);
+        assert!(restored.revision > life.revision);
+        let morning = at(32 * HOUR, 8);
+        life.recover(morning);
+        assert_eq!(life.activity, Idle);
+        assert_eq!(life.events.iter().filter(|e| e.offline).count(), 2);
+        assert!(life.energy() > 70);
+        assert!(life.valid());
     }
 
     #[test]

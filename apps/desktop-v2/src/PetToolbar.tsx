@@ -6,6 +6,7 @@ const POSTURES: ReadonlyArray<{ id: string; label: string }> = [
   { id: 'sit', label: '坐下' },
   { id: 'nap', label: '小憩' },
   { id: 'read', label: '看书' },
+  { id: 'stroll', label: '散步' },
   { id: 'idle', label: '站立' },
 ]
 

@@ -232,7 +232,9 @@ impl Session {
     }
 
     fn resume_if_needed(&mut self, store: &ChatStore, id: usize, clock: Clock) -> Result<(), String> {
-        if self.restore_pending && !clock.busy && self.world.life.needs_recovery(clock.now) {
+        if self.world.life.stroll_expired(clock.now)
+            || (self.restore_pending && !clock.busy && self.world.life.needs_recovery(clock.now))
+        {
             self.sync_life(store, id, clock, None)?;
         }
         Ok(())
@@ -457,14 +459,35 @@ impl Chat {
     }
 
     pub fn life_snapshot(&self, id: usize) -> LifeSnapshot {
+        self.poll_life(id, None)
+    }
+
+    pub fn life_snapshot_with_stroll(&self, id: usize, allowed: bool) -> LifeSnapshot {
+        self.poll_life(id, Some(allowed))
+    }
+
+    fn poll_life(&self, id: usize, can_stroll: Option<bool>) -> LifeSnapshot {
         let Ok(mut state) = self.state.lock() else { return Life::new(0).snapshot(); };
         let busy = state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send);
         let Some(session) = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)) else {
             return Life::new(0).snapshot();
         };
-        let clock = session.world.clock(busy);
+        let mut clock = session.world.clock(busy);
+        clock.can_stroll = can_stroll;
         let _ = session.sync_life(&self.store, id, clock, None);
         session.world.life_snapshot()
+    }
+
+    // Native frame ticks may only move the window for an already committed
+    // walking step. A position update must never advance or persist life.
+    pub fn stride_allowed(&self, id: usize, revision: u64) -> bool {
+        let Ok(state) = self.state.lock() else {
+            return false;
+        };
+        let Some(session) = id.checked_sub(1).and_then(|i| state.sessions.get(i)) else {
+            return false;
+        };
+        !session.restore_pending && session.world.life.stride_allowed(revision, now_unix_secs())
     }
 
     pub fn life_action(&self, id: usize, source: &str, value: &str, revision: u64) -> Result<LifeSnapshot, String> {
@@ -1089,6 +1112,70 @@ mod tests {
         action(&restarted, 1, "clear", "");
         assert!(store.load_state(1).is_none());
         assert_eq!(store.load_life(1).unwrap().life.snapshot(), nap);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn chat_expires_a_stroll_when_rendering_has_stopped() {
+        let chat = Chat::new(None, ChatStore::in_memory(), Arc::new(|_, _| {}));
+        let moving = {
+            let mut state = chat.state.lock().unwrap();
+            let session = &mut state.sessions[0];
+            let mut clock = session.world.clock(false);
+            clock.now -= 30;
+            session.world.life = Life::new(clock.now);
+            session
+                .sync_life(&chat.store, 1, clock, Some(("menu", "stroll", 0)))
+                .unwrap();
+            session.world.life_snapshot()
+        };
+        assert!(!chat.stride_allowed(1, moving.revision));
+        let stopped = action(&chat, 1, "state", "").world_state.life;
+        assert_eq!(stopped.posture, "idle");
+        assert_eq!(stopped.outcome, "cancelled");
+        assert!(chat
+            .life_action(1, "complete", "stroll", moving.revision)
+            .is_err());
+        assert_eq!(chat.life_snapshot(1), stopped);
+    }
+
+    #[test]
+    fn stroll_revision_isolated_per_pet_and_invalidated_on_restart() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tmp")
+            .join(format!(
+                "aqua-stroll-{}-{}",
+                std::process::id(),
+                now_unix_secs()
+            ));
+        let store = ChatStore::at_root(dir.clone());
+        let chat = Chat::new(None, store.clone(), Arc::new(|_, _| {}));
+        let moving = chat.life_action(1, "menu", "stroll", 0).unwrap();
+        assert!(chat.stride_allowed(1, moving.revision));
+        assert!(!chat.stride_allowed(2, moving.revision));
+        assert!(!chat.stride_allowed(0, moving.revision));
+        assert_eq!(chat.life_snapshot(1), moving);
+        assert_eq!(action(&chat, 1, "state", "").world_state.life, moving);
+        assert_eq!(store.load_life(1).unwrap().life.snapshot(), moving);
+        let stopped = chat.life_snapshot_with_stroll(1, false);
+        assert_eq!(stopped.posture, "idle");
+        assert!(!chat.stride_allowed(1, moving.revision));
+        assert_eq!(store.load_life(1).unwrap().life.snapshot(), stopped);
+
+        chat.set_form(1, "mature");
+        let second = chat.life_action(1, "menu", "stroll", 0).unwrap();
+        assert!(chat.stride_allowed(1, second.revision));
+        drop(chat);
+        let restarted = Chat::new(None, store.clone(), Arc::new(|_, _| {}));
+        assert!(!restarted.stride_allowed(1, second.revision));
+        let restored = restarted.life_snapshot_with_stroll(1, true);
+        assert_eq!(restored.posture, "idle");
+        assert_eq!(restored.pending, None);
+        assert!(restored.revision > second.revision);
+        assert!(restarted
+            .life_action(1, "complete", "stroll", second.revision)
+            .is_err());
+        assert_eq!(store.load_life(1).unwrap().life.snapshot(), restored);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

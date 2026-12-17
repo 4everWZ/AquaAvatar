@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { action, initialForm, initialHostState, inHost, region, requestLife, setPref, setRoom, type HostState } from './bridge'
+import { action, initialForm, initialHostState, inHost, region, requestLife, setPref, setRoom, stride, type HostState } from './bridge'
 import { createLifePlayer, type LifeSnapshot } from './life'
+import { createDesktopMotion } from './desktopMotion'
 import { bindCharacter, characterName, performActivity } from './character'
 import { Editor } from './Editor'
 import { silhouette } from './geometry'
@@ -18,6 +19,8 @@ const TOAST_TEXT: Record<string, string> = { pet: '蹭蹭~', poke: '哎呀！', 
 export function Pet() {
   const container = useRef<HTMLElement>(null)
   const ref = useRef<HTMLCanvasElement>(null)
+  const motionRef = useRef<HTMLCanvasElement>(null)
+  const [overlayReady, setOverlayReady] = useState(false)
   const portraitRef = useRef<HTMLCanvasElement>(null)
   const roomRef = useRef<ReturnType<typeof readingRoom> | null>(null)
   const targetRef = useRef<HTMLDivElement>(null)
@@ -119,7 +122,19 @@ export function Pet() {
     let formRetry: number | undefined
     let movingUntil = 0
     let activity: Activity = 'idle'
-    let posture = 'idle'
+    let state: LifeSnapshot | undefined
+    let requestedClip = 'idle'
+    let dragging = false
+    let inEditor = false
+    let motionActive = false
+    let showingMotion = false
+    let interrupted: number | undefined
+    let warned: number | undefined
+    const overlay = motionRef.current!
+    const motion = createDesktopMotion(overlay, stride)
+    marker.stride = 'idle'
+    marker.direction = '0'
+    marker.motion = 'off'
     const reader = portraitRef.current!
     const room = readingRoom(reader, signal, {
       setRoom,
@@ -146,22 +161,57 @@ export function Pet() {
 
     function syncRoom() {
       if (!inHost || !pet || failed || switching) return
-      const reading = pet.form === 'mature' && posture === 'read'
+      const reading = pet.form === 'mature' && !motionActive && state?.posture === 'read'
+        && (state.step === 'stable' || state.step === 'deferred')
       const { fullRoom } = hostStateRef.current
       if (!reading || !fullRoom) setSelecting(false)
       void room.sync(reading, fullRoom)
-      if (reading && marker.step === 'close_book') notify('请切回 Chibi 继续就寝动作')
     }
 
-    const life = inHost ? createLifePlayer(requestLife, (state, clip) => {
-      posture = state.posture
-      marker.posture = state.posture
-      marker.step = state.step
-      setPending(!!state.pending)
-      pet?.triggerBehavior?.(clip, { managed: true, fallback: state.posture })
+    function showMotion(ready: boolean, clip = 'off') {
+      if (marker.motion !== clip) marker.motion = clip
+      if (ready === showingMotion) return
+      showingMotion = ready
+      setOverlayReady(ready)
+      maskAt = -Infinity
+    }
+
+    function interruptWalk() {
+      if (!state || (state.step !== 'stroll' && state.step !== 'walk')) return
+      motion.reset()
+      motionActive = false
+      showMotion(false)
+      if (state.step === 'stroll' && interrupted !== state.revision) {
+        interrupted = state.revision
+        life?.interrupt(state.revision)
+      }
+    }
+
+    function syncPose() {
+      if (!pet || !state || signal.aborted || failed || switching) return
+      const walking = state.step === 'stroll' || state.step === 'walk'
+      if (walking && (dragging || inEditor || !visible || document.hidden)) interruptWalk()
+      else if (state.revision !== interrupted) motionActive = motion.sync(state, pet.form)
+      showMotion(motionActive && motion.holding, motionActive ? 'loading' : 'off')
+      // The base engine provides our frame clock and fallback. It must never
+      // animate a second walk behind a newly loading or interrupted stride.
+      const base = walking || motionActive ? 'idle' : requestedClip
+      const fallback = walking || motionActive ? 'idle' : state.posture
+      pet.triggerBehavior?.(base, { managed: true, fallback })
       maskAt = -Infinity
       syncRoom()
-    }, notify) : null
+    }
+
+    const life = inHost ? createLifePlayer(requestLife, (next, clip) => {
+      state = next
+      requestedClip = clip
+      marker.posture = next.posture
+      marker.step = next.step
+      setPending(!!next.pending)
+      syncPose()
+    }, notify, () => !!pet && !failed && !switching && visible && !document.hidden
+      && !inEditor && !dragging && !hostStateRef.current.locked && activity === 'idle'
+      && motion.canStroll(pet.form)) : null
     lifeRef.current = life
 
     async function confirmForm() {
@@ -189,6 +239,7 @@ export function Pet() {
       console.error(e)
       failed = true
       void room.sync(false)
+      motion.reset()
       life?.dispose()
       pet?.pause()
       updateState()
@@ -208,7 +259,7 @@ export function Pet() {
         return
       }
       const reading = room.camera !== 'off'
-      if (!force && now - maskAt < (reading ? 100 : now < movingUntil ? 135 : 350)) return
+      if (!force && now - maskAt < (showingMotion ? 65 : reading ? 100 : now < movingUntil ? 135 : 350)) return
       syncing = true
       if (recapture) maskAt = now
       try {
@@ -221,8 +272,8 @@ export function Pet() {
         }
         if (recapture) {
           ctx.clearRect(0, 0, width, height)
-          ctx.drawImage(reading ? reader : canvas, 0, 0, width, height)
-          const captured = silhouette(ctx.getImageData(0, 0, width, height).data, width, height, reading ? 0 : 8, 72)
+          ctx.drawImage(reading ? reader : showingMotion ? overlay : canvas, 0, 0, width, height)
+          const captured = silhouette(ctx.getImageData(0, 0, width, height).data, width, height, reading || showingMotion ? 0 : 8, 72)
           if (!captured.length) throw new Error('empty character')
           lastBodyRects = captured
           const maxBottom = Math.min(height, captured.reduce((m, r) => Math.max(m, r[3]), 0))
@@ -277,11 +328,13 @@ export function Pet() {
       room.visible(visible && !document.hidden)
       if (!visible || document.hidden) setSelecting(false)
       if (visible && !document.hidden) {
+        if (state?.step === 'walk' && !motionActive) syncPose()
         if (room.camera === 'off') {
           pet.resume()
           performActivity(pet, activity)
         }
       } else {
+        interruptWalk()
         pet.setLookTarget(null)
         pet.pause()
       }
@@ -293,6 +346,12 @@ export function Pet() {
       const next = target ?? (pet.form === 'q' ? 'mature' : 'q')
       if (next === pet.form) return
       switching = true
+      if (state?.step === 'stroll' || state?.step === 'walk') interruptWalk()
+      else {
+        motion.reset()
+        motionActive = false
+        showMotion(false)
+      }
       setSelecting(false)
       clearTimeout(formRetry)
       pet.contact('cancel')
@@ -312,25 +371,42 @@ export function Pet() {
         switching = false
         if (!signal.aborted) {
           setChanging(false)
-          syncRoom()
+          syncPose()
         }
       }
     }
 
     const controls = attachControls(container.current!, canvas, {
       edit(value) {
+        inEditor = value
         setEditing(value)
-        if (value) { closeToolbarNow(); setSelecting(false) }
+        if (value) { closeToolbarNow(); setSelecting(false); interruptWalk() }
+        else if (state?.step === 'walk') syncPose()
         maskAt = -Infinity
       },
       scale: setScale,
       form: () => void switchForm(),
       contact(gesture, point) {
-        if (!pet || failed || switching) return
-        if (gesture === 'hold') closeToolbarNow()
+        if (!pet || failed) return
+        if (switching) {
+          if (gesture === 'drop' || gesture === 'cancel') dragging = false
+          return
+        }
+        if (gesture === 'hold') {
+          dragging = true
+          closeToolbarNow()
+          interruptWalk()
+        } else if (gesture === 'drop' || gesture === 'cancel') {
+          const resume = dragging && state?.step === 'walk'
+          dragging = false
+          if (resume) syncPose()
+        }
         movingUntil = performance.now() + 900
-        if (room.camera !== 'off') {
-          if (gesture === 'tap' || gesture === 'stroke') controls.touched({ type: 'pet', gesture })
+        if (room.camera !== 'off' || motionActive) {
+          if (gesture === 'tap' || gesture === 'stroke') {
+            if (state?.step === 'stroll') interruptWalk()
+            controls.touched({ type: 'pet', gesture })
+          }
           return
         }
         pet.contact(gesture, point)
@@ -357,6 +433,7 @@ export function Pet() {
       const value = (e as CustomEvent<unknown>).detail
       if (typeof value !== 'string' || !ACTIVITIES.has(value as Activity)) return
       activity = value as Activity
+      if (state?.step === 'stroll' && activity !== 'idle') interruptWalk()
       room.activity(activity)
       if (pet?.playing && !failed) performActivity(pet, activity)
     }, { signal })
@@ -383,6 +460,7 @@ export function Pet() {
         const previous = hostStateRef.current
         hostStateRef.current = { ...previous, ...detail }
         setHostState(prev => ({ ...prev, ...detail }))
+        if (detail.locked && state?.step === 'stroll') interruptWalk()
         if (previous.fullRoom !== hostStateRef.current.fullRoom) syncRoom()
       }
     }, { signal })
@@ -413,11 +491,24 @@ export function Pet() {
     void bindCharacter(canvas, initialForm, {
       behaviorMode: inHost ? 'reactive' : 'quiet',
       onFrame(frame) {
-        if (!pet || !inHost || room.camera !== 'off') return
-        if (!switching && !failed) life?.frame(frame)
-        const clip = frame.sprite?.ready ? frame.sprite.clip : ''
+        if (!pet || !inHost || failed || switching || signal.aborted || room.camera !== 'off') return
+        const paused = !visible || document.hidden || inEditor || dragging
+        let clip = frame.sprite?.ready ? frame.sprite.clip : ''
+        const previousSurface = showingMotion
+        if (motionActive && state) {
+          const prefs = hostStateRef.current
+          const result = motion.frame(frame.dt, paused, prefs.locked, prefs.autonomyMode === 'lively', activity === 'speaking')
+          const ready = result.active && result.ready && !result.blocked
+          showMotion(ready || motion.holding, ready ? result.clip : result.blocked ? 'unavailable' : 'loading')
+          if (!paused && result.blocked && warned !== state.revision && (!result.ready || state.step === 'stroll')) {
+            warned = state.revision
+            notify(result.ready ? '这里不方便散步，先停一下' : '当前动作素材未就绪')
+          }
+          if (ready) clip = result.clip
+          if (!paused) life?.motion(state.revision, frame.dt, result)
+        } else if (!paused) life?.frame(frame)
         if (clip !== marker.clip) marker.clip = clip
-        void hitRegion()
+        void hitRegion(previousSurface !== showingMotion)
       },
       onInteraction: controls.touched,
       onError: fail,
@@ -434,6 +525,7 @@ export function Pet() {
     }).catch(fail)
     return () => {
       roomRef.current = null
+      motion.dispose()
       life?.dispose()
       clearTimeout(formRetry)
       lifeRef.current = null
@@ -455,9 +547,11 @@ export function Pet() {
       <button onClick={() => location.reload()}>重新加载</button>
     </section> : <>
       <canvas ref={ref} role="button" tabIndex={0} aria-keyshortcuts="Enter Space F2"
-        style={{ opacity: camera === 'off' ? 1 : 0 }}
+        style={{ opacity: camera === 'off' && !overlayReady ? 1 : 0 }}
         onPointerEnter={scheduleShow} onPointerMove={scheduleShow}
         aria-label={editing ? `拖动 ${characterName} 移动位置，拖动四角缩放，按 Esc 完成` : `${characterName}，双击或按 Enter 聊天，划过头部抚摸，右键或 F2 编辑`} />
+      <canvas ref={motionRef} data-motion="" aria-hidden="true" width={480} height={630}
+        style={{ position: 'absolute', inset: 0, pointerEvents: 'none', display: camera === 'off' && overlayReady ? 'block' : 'none' }} />
       <canvas ref={portraitRef} data-reading="" aria-hidden="true" width={1440} height={810}
         onPointerMove={scheduleShow} style={{ display: camera === 'off' ? 'none' : 'block' }} />
       {!editing && hostState.fullRoom && selecting && camera === 'wide' && <div ref={targetRef} className="room-targets">
@@ -482,7 +576,9 @@ export function Pet() {
           closeToolbarNow()
         }}
         pending={pending} onInvite={inHost ? () => void lifeRef.current?.invite() : undefined}
-        onPosture={name => void setPref('action', name).catch(() => notify('无法保存动作，已保留原进度'))}
+        onPosture={name => void setPref('action', name).catch(() => notify(name === 'stroll'
+          ? hostState.locked ? '请先解锁位置再散步' : '暂时无法散步'
+          : '无法保存动作，已保留原进度'))}
         autonomyMode={hostState.autonomyMode} toast={camera === 'off' ? toast : null}
         onToggleSubmenu={() => setSubmenuOpen(s => !s)} onCloseAll={closeToolbarNow}
         onPointerEnter={scheduleShow} onPointerLeave={scheduleHide}
