@@ -158,10 +158,10 @@ impl Activity {
         match self {
             Idle => "在房间里休息",
             Sit => "坐在沙发上",
-            Read => "在沙发上捧书阅读",
+            Read => "在沙发边捧书阅读",
             Eat => "在沙发上吃点心",
             Nap => "在床上睡着了",
-            CloseBook => "在沙发上合书",
+            CloseBook => "在沙发边合书",
             PutBook => "正准备把书放在沙发边",
             Stand => "正在沙发边起身",
             Stroll => "正在房间里散步",

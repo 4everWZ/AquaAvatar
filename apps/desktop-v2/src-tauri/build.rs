@@ -43,6 +43,7 @@ fn main() {
         "pet_interact",
         "pet_life",
         "chat_action",
+        "voice_action",
         "chat_draft",
         "memory_action",
     ]);

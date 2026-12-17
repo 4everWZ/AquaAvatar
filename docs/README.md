@@ -1,6 +1,6 @@
 # Aqua Avatar 文档索引
 
-## 当前主线 · Windows alpha.13
+## 当前主线 · Windows alpha.14
 
 - [新对话从这里开始](handoff.md) · [用户明确要求与验收清单](requirements.md) · [主线实测](../evaluations/results/mainline.md)
 - [AquaAvatar 2.0 完整技术方案与实施计划](aqua-avatar-2.0.md)
@@ -12,6 +12,7 @@
 - [Mature 立绘与小屋美术规范](mature-art.md)
 - [自主生活系统设计](autonomous-life.md)
 - [无尾角色包制作](../tools/art-pipeline/drop-demo.md) · [Chibi 光照对照](../evaluations/results/chibi-light.md) · [Jetson 文字邀请](../evaluations/results/jetson-invitations.md) · [工程全双工联测](../evaluations/results/jetson-engineered-voice.md)
+- [03 阅读和转身](../tools/art-pipeline/reading-03.md) · [阅读绘制性能](../evaluations/results/sprite-read.md)
 
 ## 使用与模块指南
 

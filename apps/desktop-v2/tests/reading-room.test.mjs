@@ -55,6 +55,7 @@ function setup(t, { nook = true, decode, commit } = {}) {
         this.url = url
         this.width = this.file === 'body.png' ? 64 : 96
         this.height = 64
+        if (this.file.startsWith('book-')) this.width = this.height = 512
         queueMicrotask(() => this.onload?.())
       }
       get src() { return this.url }
@@ -64,7 +65,7 @@ function setup(t, { nook = true, decode, commit } = {}) {
   })
   const room = readingRoom(canvas(actor), controller.signal, {
     async setRoom(packet) {
-      assert.equal(packet.length, packet[0] === 0 ? 1 : 1 + 960 * 540 * 4)
+      assert.equal(packet.length, packet[0] === 0 ? 1 : packet[0] === 3 ? 1 + 480 * 630 * 4 : 1 + 960 * 540 * 4)
       packets.push([packet[0], packet[4] ?? 0])
       await commit?.(packet[0])
     },
@@ -74,6 +75,36 @@ function setup(t, { nook = true, decode, commit } = {}) {
   })
   return { room, packets, changed, loaded, actor, marker, manifest, controller }
 }
+
+test('a staged table stays behind the actor, accepts the book once, then leaves for the walk', async t => {
+  const { room, marker, packets, loaded, changed } = setup(t)
+  await room.sync(false, false, 'stand')
+  await room.sync(false, false, 'stand')
+  assert.equal(room.bookReady, true)
+  assert.equal(marker.bookProp, 'stand')
+  await room.sync(false, false, 'rest')
+  assert.equal(room.bookReady, false)
+  assert.equal(marker.bookProp, 'rest')
+  await room.sync(false)
+  assert.equal(marker.bookProp, 'none')
+  assert.deepEqual(packets.map(p => p[0]), [3, 3, 0])
+  assert.deepEqual(loaded, ['book-stand.png', 'book-rest.png'])
+  assert.deepEqual(changed, [])
+})
+
+test('a cold prop cannot overwrite a later form while it decodes or commits', async t => {
+  let finish
+  const { room, packets, marker } = setup(t, { commit: kind => kind === 3 ? new Promise(resolve => { finish = resolve }) : null })
+  const pending = room.sync(false, false, 'stand')
+  await setImmediate()
+  assert.equal(room.bookLoading, true)
+  await room.sync(true)
+  finish()
+  await pending
+  assert.equal(room.camera, 'compact')
+  assert.equal(marker.bookProp, 'none')
+  assert.deepEqual(packets.map(p => p[0]), [3, 1])
+})
 
 test('reading defaults to a transparent nook and only an explicit preference unlocks full views', async t => {
   const { room, packets, changed, loaded, actor, marker } = setup(t)

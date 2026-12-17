@@ -306,6 +306,41 @@ mod verify_chat;
 mod verify_room;
 #[path = "verify_stride.rs"]
 mod verify_stride;
+#[path = "verify_voice.rs"]
+mod verify_voice;
+
+// Only the transparent native layer contains the table. Inspect the support
+// and the area above it separately so DOM book state alone cannot pass.
+fn check_table(pet: &WebviewWindow, expected: &str) -> Result {
+    wait("committed book prop", 2, || {
+        eval(pet, "document.documentElement.dataset.bookProp").ok() == Some(json!(expected))
+    })?;
+    let view = pet.clone();
+    let (tx, rx) = mpsc::channel();
+    pet.app_handle()
+        .run_on_main_thread(move || {
+            let result = (|| -> Result<_> {
+                let owner = view.hwnd().map_err(message)?.0 as HWND;
+                Ok((
+                    room::base(&view)?,
+                    room::backdrop_alpha(owner, 114, 377),
+                    room::backdrop_alpha(owner, 114, 345),
+                ))
+            })();
+            let _ = tx.send(result);
+        })
+        .map_err(message)?;
+    let (base, support, book) = rx.recv_timeout(Duration::from_secs(3)).map_err(message)??;
+    check("prop keeps the compact stage", base == BASE)?;
+    check(
+        "support and book match actual handoff",
+        match expected {
+            "stand" => support.is_some_and(|a| a > 200) && book == Some(0),
+            "rest" => support.is_some_and(|a| a > 200) && book.is_some_and(|a| a > 200),
+            _ => support.is_none() && book.is_none(),
+        },
+    )
+}
 
 fn bedtime_check(pet: &WebviewWindow, report: &mut Value) -> Result {
     let chat = pet.state::<chat::Chat>();
@@ -327,6 +362,16 @@ fn bedtime_check(pet: &WebviewWindow, report: &mut Value) -> Result {
         eval(pet, read).ok() == Some(json!(true))
     })?;
     let reading = chat.life_snapshot(1);
+    let props = pet.state::<Host>().character.is_none()
+        && pet
+            .app_handle()
+            .asset_resolver()
+            .iter()
+            .any(|(path, _)| path == "/rig-assets/q/props/book-stand.png");
+    if props {
+        check_table(pet, "stand")?;
+        report["table_ready"] = json!(true);
+    }
     for activity in ["thinking", "speaking", "idle"] {
         pet.eval(format!(
             "window.dispatchEvent(new CustomEvent('aqua:activity',{{detail:'{activity}'}}))"
@@ -473,6 +518,9 @@ fn bedtime_sequence(pet: &WebviewWindow, target: &str, report: &mut Value) -> Re
             })?;
             handoff = chat.life_snapshot(1).step == "put_book";
             report["book_handoff_available"] = json!(handoff);
+            if report["table_ready"] == true {
+                check("full pack requires a visible handoff", handoff)?;
+            }
             if !handoff {
                 continue;
             }
@@ -510,6 +558,17 @@ fn bedtime_sequence(pet: &WebviewWindow, target: &str, report: &mut Value) -> Re
                 && eval(pet, "document.documentElement.dataset.book")? == book
                 && json!(chat.action(1, "state", "")?)["world_state"]["life"]["book"] == book,
         )?;
+        if !mature && report["table_ready"] == true {
+            if let Some(phase) = match clip.as_str() {
+                Some("put_book") => Some("stand"),
+                Some("idle") => Some("rest"),
+                Some("walk") => Some("none"),
+                _ => None,
+            } {
+                check_table(pet, phase)?;
+                report[format!("prop_{phase}")] = json!(true);
+            }
+        }
         match clip.as_str() {
             Some("idle") => walk_start = Some(pet.outer_position().map_err(message)?),
             Some("walk") => direction = verify_stride::moving(pet, "walk")?,
@@ -564,6 +623,9 @@ fn run(app: &AppHandle, count: usize, report: &mut Value) -> Result {
         canvas.push(info);
     }
     report["canvases"] = json!(canvas);
+    if host.verify_voice {
+        return verify_voice::run(pet, report);
+    }
     if host.verify_room {
         return verify_room::run(pet, report);
     }
@@ -736,7 +798,9 @@ pub fn start(app: AppHandle) {
             fs::create_dir_all(&path)
                 .and_then(|_| {
                     let host = app.state::<Host>();
-                    let kind = if host.character.is_some() && host.verify_life {
+                    let kind = if host.verify_voice {
+                        "voice"
+                    } else if host.character.is_some() && host.verify_life {
                         "character-life"
                     } else if host.character.is_some() {
                         "character"

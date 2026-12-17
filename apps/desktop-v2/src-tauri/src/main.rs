@@ -5,12 +5,14 @@ mod chat;
 mod chat_store;
 mod follow;
 mod jetson;
+mod launch;
 mod life;
 mod region;
 mod room;
 mod stride;
 mod tray;
 mod verify;
+mod voice;
 mod world_state;
 
 use chat::ActivityPhase;
@@ -45,6 +47,7 @@ struct Host {
     count: usize,
     verify: bool,
     verify_jetson: bool,
+    verify_voice: bool,
     verify_life: bool,
     verify_room: bool,
     verify_stride: bool,
@@ -63,84 +66,6 @@ impl Host {
         self.character.as_ref().map_or("Aqua", |c| c.name.as_str())
     }
 
-    fn parse(args: impl IntoIterator<Item = String>) -> Result<Self> {
-        let mut count = 1;
-        let mut pack_id = None;
-        let mut verify = false;
-        let mut verify_jetson = false;
-        let mut verify_life = false;
-        let mut verify_room = false;
-        let mut verify_stride = false;
-        let mut args = args.into_iter();
-        while let Some(arg) = args.next() {
-            match arg.as_str() {
-                "--character" if pack_id.is_none() => {
-                    pack_id = Some(args.next().ok_or("missing character id")?);
-                }
-                "--pets" => {
-                    count = match args.next().as_deref() {
-                        Some("1") => 1,
-                        Some("2") => 2,
-                        Some("4") => 4,
-                        _ => return Err("expected --pets 1, 2 or 4".into()),
-                    }
-                }
-                "--verify" => verify = true,
-                "--verify-life" => verify_life = true,
-                "--verify-room" => verify_room = true,
-                "--verify-stride" => verify_stride = true,
-                "--verify-jetson" => verify_jetson = true,
-                _ => return Err("unknown parameter".into()),
-            }
-        }
-        if [
-            verify,
-            verify_jetson,
-            verify_life,
-            verify_room,
-            verify_stride,
-        ]
-        .into_iter()
-        .filter(|v| *v)
-        .count()
-            > 1
-        {
-            return Err("choose one verification mode".into());
-        }
-        let character = if let Some(id) = pack_id {
-            if count != 1 || verify_jetson || verify_room || verify_stride {
-                return Err(
-                    "external characters support one pet, --verify or --verify-life".into(),
-                );
-            }
-            let exe = std::env::current_exe().map_err(message)?;
-            let root = exe
-                .parent()
-                .ok_or("missing install location")?
-                .join("characters");
-            Some(character_pack::load(&root, &id)?)
-        } else {
-            None
-        };
-        Ok(Self {
-            character,
-            interaction: Default::default(),
-            count,
-            verify: verify || verify_jetson || verify_life || verify_room || verify_stride,
-            verify_jetson,
-            verify_life,
-            verify_room,
-            verify_stride,
-            strides: Default::default(),
-            masks: Default::default(),
-            room_epoch: Default::default(),
-            ready: Default::default(),
-            locked: AtomicU8::new(0),
-            autonomy_mode: AtomicU8::new(0),
-            last_active_pet: AtomicU8::new(1),
-            bubble_mode: Mutex::new(std::array::from_fn(|_| (false, "chat".to_owned()))),
-        })
-    }
     fn is_ready(&self, label: &str) -> bool {
         self.ready.lock().is_ok_and(|s| s.contains(label))
     }
@@ -199,6 +124,7 @@ fn sync_pet_ui(app: &AppHandle, id: usize) {
     let payload = json!({
         "locked": host.is_locked(id),
         "hasReading": app.state::<chat::Chat>().has_reading,
+        "hasVoice": app.state::<voice::Calls>().available(),
         "fullRoom": app.state::<room::Preferences>().full_room(id),
         "autonomyMode": if host.is_lively(id) { "lively" } else { "quiet" },
         "editing": host.interaction.editing(id),
@@ -330,6 +256,7 @@ fn create(app: &AppHandle, id: usize, bubble: Option<(bool, &str)>) -> Result<We
         .on_permission_request(|_, _| PermissionResponse::Deny)
         .on_page_load(|window, payload| {
             if matches!(payload.event(), PageLoadEvent::Started) {
+                voice::window_closed(window.app_handle(), window.label());
                 room::page_started(window);
             }
         })
@@ -400,6 +327,7 @@ fn toggle_hotkey_bubble(app: &AppHandle) {
     let id = (host.last_active_pet.load(Relaxed) as usize).clamp(1, host.count);
     if let Some(bubble) = app.get_webview_window(&format!("bubble-{id}")) {
         if bubble.is_visible().unwrap_or(false) {
+            voice::window_closed(app, bubble.label());
             let _ = bubble.destroy();
             return;
         }
@@ -453,6 +381,7 @@ fn visibility(window: &WebviewWindow, visible: bool) -> Result {
 }
 
 fn hide(pet: &WebviewWindow, id: usize) -> Result {
+    voice::window_closed(pet.app_handle(), pet.label());
     pet.state::<Host>().strides.stop(id);
     if pet.state::<Host>().interaction.editing(id) {
         edit(pet, id, false)?;
@@ -556,6 +485,7 @@ fn editor_action(window: WebviewWindow, action: String, value: f64) -> Result {
                 if !host.verify {
                     let _ = owner.set_focus();
                 }
+                voice::window_closed(window.app_handle(), window.label());
                 return window.destroy().map_err(message);
             }
             let id = id_of(window.label(), "pet")?;
@@ -614,6 +544,9 @@ fn chat_draft(window: WebviewWindow, text: Option<String>) -> Result<String> {
 #[tauri::command]
 fn chat_action(window: WebviewWindow, action: String, text: String) -> Result<chat::Snapshot> {
     let id = id_of(window.label(), "bubble")?;
+    if matches!(action.as_str(), "send" | "compact") && window.state::<voice::Calls>().active(id) {
+        return Err("请先结束本次通话。".into());
+    }
     window.state::<chat::Chat>().action(id, &action, &text)
 }
 
@@ -748,6 +681,7 @@ async fn pet_set_pref(window: WebviewWindow, key: String, value: String) -> Resu
                 return Err("invalid form value".into());
             }
             app.state::<chat::Chat>().set_form(id, &value);
+            voice::refresh(&app, id);
         }
         _ => return Err("unknown preference key".into()),
     }
@@ -755,6 +689,7 @@ async fn pet_set_pref(window: WebviewWindow, key: String, value: String) -> Resu
 }
 
 fn display_life(pet: &WebviewWindow, snapshot: life::LifeSnapshot) -> Result {
+    voice::refresh(pet.app_handle(), id_of(pet.label(), "pet")?);
     pet.eval(format!(
         "window.dispatchEvent(new CustomEvent('aqua:life',{{detail:{}}}))",
         json!(snapshot)
@@ -773,7 +708,7 @@ fn pet_life(
 ) -> Result<life::LifeSnapshot> {
     let id = id_of(window.label(), "pet")?;
     let chat = window.state::<chat::Chat>();
-    match source.as_str() {
+    let result = match source.as_str() {
         "snapshot" => Ok(chat.life_snapshot_with_stroll(
             id,
             can_stroll.unwrap_or(false) && stride::available(&window, id),
@@ -783,7 +718,11 @@ fn pet_life(
         }
         "invite" | "cancel" => chat.life_action(id, &source, &value, revision),
         _ => Err("unknown life action".into()),
+    };
+    if result.is_ok() {
+        voice::refresh(window.app_handle(), id);
     }
+    result
 }
 
 #[tauri::command]
@@ -835,7 +774,10 @@ async fn pet_action(window: WebviewWindow, action: String, value: f64) -> Result
             window.app_handle().exit(0);
             Ok(())
         }
-        (_, Some(_), "dismiss") => window.destroy().map_err(message),
+        (_, Some(_), "dismiss") => {
+            voice::window_closed(window.app_handle(), label);
+            window.destroy().map_err(message)
+        }
         _ => Err("action unavailable for this window".into()),
     }
 }
@@ -844,6 +786,7 @@ fn on_window(window: &tauri::Window, event: &WindowEvent) {
     let app = window.app_handle();
     let label = window.label();
     if matches!(event, WindowEvent::Destroyed) {
+        voice::window_closed(app, label);
         if let Ok(mut ready) = app.state::<Host>().ready.lock() {
             ready.remove(label);
         }
@@ -890,6 +833,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             pet_action,
             pet_pack,
+            voice::voice_action,
             pet_region,
             room::pet_room,
             stride::pet_stride,
@@ -904,6 +848,7 @@ fn main() {
         .on_window_event(on_window)
         .setup(|app| {
             let host = app.state::<Host>();
+            app.manage(voice::Calls::new(&host));
             let backend = if host.character.is_some() || host.verify && !host.verify_jetson {
                 None
             } else {
@@ -960,39 +905,4 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("Aqua Avatar host failed");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn reject_forged_window_labels_and_nonstandard_counts() {
-        assert_eq!(id_of("pet-2", "pet"), Ok(2));
-        for label in ["pet-0", "pet-5", "bubble-2", "pet-1x", "pet-01"] {
-            assert!(id_of(label, "pet").is_err());
-        }
-        assert!(Host::parse(["--pets".into(), "8".into()]).is_err());
-        assert!(Host::parse(["--character".into()]).is_err());
-        for args in [
-            "--character x --pets 2",
-            "--character x --verify-jetson",
-            "--character x --verify-room",
-            "--character x --character y",
-        ] {
-            let error = Host::parse(args.split_whitespace().map(String::from))
-                .err()
-                .unwrap();
-            assert!(error.contains("one pet") || error == "unknown parameter");
-        }
-        assert!(Host::parse(["--verify".into(), "--verify-jetson".into()]).is_err());
-        assert!(Host::parse(["--verify-life".into(), "--verify-jetson".into()]).is_err());
-        let host = Host::parse(["--verify-life".into()]).unwrap();
-        assert!(host.verify && host.verify_life && !host.verify_jetson);
-        assert!(Host::parse(["--verify-room".into(), "--verify-jetson".into()]).is_err());
-        let host = Host::parse(["--verify-room".into()]).unwrap();
-        assert!(host.verify && host.verify_room && !host.verify_jetson);
-        assert!(Host::parse(["--verify-stride".into(), "--verify-room".into()]).is_err());
-        let host = Host::parse(["--verify-stride".into()]).unwrap();
-        assert!(host.verify && host.verify_stride && !host.verify_jetson);
-    }
 }

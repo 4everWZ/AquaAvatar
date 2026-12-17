@@ -1,6 +1,6 @@
 [package]
 name = "aqua-avatar-p0"
-version = "2.0.0-alpha.13"
+version = "2.0.0-alpha.14"
 edition = "2021"
 publish = false
 description = "Aqua Avatar desktop host experiment"
@@ -19,6 +19,8 @@ serde_json = "1"
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_System_JobObjects",
   "Win32_Storage_FileSystem",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_ProcessStatus",

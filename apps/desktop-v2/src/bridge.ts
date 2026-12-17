@@ -10,9 +10,10 @@ export type HostState = {
   gaze: boolean
   fullRoom: boolean
   hasReading: boolean
+  hasVoice: boolean
 }
 export const initialHostState: HostState = {
-  locked: false, autonomyMode: 'quiet', editing: false, gaze: true, fullRoom: false, hasReading: false,
+  locked: false, autonomyMode: 'quiet', editing: false, gaze: true, fullRoom: false, hasReading: false, hasVoice: false,
 }
 type Action = 'ready' | 'bubble' | 'dismiss' | 'drag' | 'scale' | 'edit' | 'quit'
 type PrefKey = 'locked' | 'autonomy' | 'gaze' | 'fullRoom' | 'action' | 'visibility' | 'form' | 'form-ready'
@@ -39,6 +40,11 @@ export const initialExpanded = params.get('mode') === 'expanded'
 const rawTab = params.get('tab')
 export const initialTab: BubbleTab = rawTab === 'memory' || rawTab === 'settings' ? rawTab : 'chat'
 export const inHost = !!native
+
+export async function voiceAction(action: 'start' | 'interrupt' | 'stop') {
+  if (!native) throw Error('需要桌宠宿主')
+  await native.invoke('voice_action', { action, approved: action === 'start' })
+}
 
 export async function setRoom(packet: Uint8Array) {
   if (native) await native.invoke('pet_room', packet)

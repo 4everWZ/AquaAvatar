@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { action, initialExpanded, initialHostState, initialTab, instance, openPanel, type BubbleTab, type HostState } from './bridge'
 import { MemoryTab, SettingsTab } from './BubbleTabs'
 import { characterName } from './character'
+import { useVoice, VoicePanel } from './VoicePanel'
 import { canSend, chatTransport, initialChat, openChat, type ChatSnapshot } from './chat'
 import './bubble.css'
 
@@ -39,6 +40,7 @@ export function Bubble() {
   const [expanded, setExpanded] = useState(initialExpanded)
   const [tab, setTab] = useState<BubbleTab>(initialTab)
   const [hostState, setHostState] = useState(initialHostState)
+  const voice = useVoice()
   const session = useRef<ReturnType<typeof openChat> | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const history = useRef<HTMLDivElement>(null)
@@ -141,6 +143,7 @@ export function Bubble() {
   }
 
   const occupancy = chat.occupancy_pct ?? 0
+  if (voice.phase) return <VoicePanel voice={voice} name={characterName} />
   return <article className={`bubble chat ${expanded ? 'is-expanded' : 'is-compact'}`}
     data-connection={connection} data-busy={busy} data-mode={expanded ? 'expanded' : 'compact'}
     aria-label={`与 ${characterName}（桌宠 ${instance}）聊天`}>
@@ -150,6 +153,10 @@ export function Bubble() {
         <strong>{characterName}</strong>
         <small role="status">桌宠 {instance} · {busy ? '正在回复' : status[connection]}</small>
       </div>
+      {hostState.hasVoice && <button className="icon-button" type="button" data-action="call"
+        aria-label="语音通话" title="语音通话" disabled={busy || pending || confirming} onClick={voice.open}>
+        <Icon path="M4 2h3l1 5-2 1q1 4 6 6l1-2 5 1v3q0 2-2 2C9 18 2 11 2 4q0-2 2-2Z"/>
+      </button>}
       {expanded ? <button className="icon-button" type="button" data-action="collapse" aria-label="收起为快捷气泡"
         title="收起为快捷气泡" onClick={() => void openPanel(false, 'chat')}>
         <Icon path="M4 14h6v6M16 6h-6V0M10 10l6-6M4 16l6-6"/>

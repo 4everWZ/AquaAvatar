@@ -1,6 +1,6 @@
 # Aqua Avatar 2.0 桌宠预览
 
-Windows x64 的 `2.0.0-alpha.13` 使用 Tauri 2、系统 WebView2、React 和 TypeScript。角色正式名称为 **Aqua**（「大肥鱼」为昵称，包 ID 为 `dafeiyu`）。两种形态共用本地生活状态。Chibi 采用 Blender 烘焙动作。Mature 使用独立立绘和局部动画。见[本机验证](../../evaluations/results/mainline.md)。
+Windows x64 的 `2.0.0-alpha.14` 使用 Tauri 2、系统 WebView2、React 和 TypeScript。角色正式名称为 **Aqua**（「大肥鱼」为昵称，包 ID 为 `dafeiyu`）。两种形态共用本地生活状态。Chibi 采用 Blender 烘焙动作。Mature 使用独立立绘和局部动画。见[本机验证](../../evaluations/results/mainline.md)。
 
 ## 在桌面散步
 
@@ -8,7 +8,7 @@ Windows x64 的 `2.0.0-alpha.13` 使用 Tauri 2、系统 WebView2、React 和 Ty
 
 ## 当前动作
 
-- Chibi 可在「动 → 看书」后选择「邀她休息」，包括合书、起身、走到床边、坐下、盖被与安睡。白天邀请可能延后或被婉拒。
+- Chibi 可在「动 → 看书」后选择「邀她休息」，03 包在透明舞台上显示小书架。合书、放稳、脱手、转回正面后再走到床边，坐下、盖被和安睡。白天邀请可能延后或被婉拒。
 - Mature 的站姿是用户认可的交叠双手原图，保留原来的偏头和鲸尾位置。可散步和安睡。「邀她休息」使用短版，走到新位置后进入睡姿。当前本机包没有 Mature 阅读图，常规版隐藏看书和房间入口。
 - 右键或按 F2 进入编辑，F 切形态，Esc 退出。切换形态保留生活事实。从 Chibi 的阅读、坐下或点心动作切到 Mature 时显示交叠双手站姿。
 - 两种形态都可用「小憩」直接进入睡姿。
@@ -29,7 +29,11 @@ Windows x64 的 `2.0.0-alpha.13` 使用 Tauri 2、系统 WebView2、React 和 Ty
 
 宿主只读取登记的本机 PNG 与 WebP，每个文件至多 8 MiB，清单至多 1 MiB，图集至多 64 张，全包至多 64 MiB。禁止链接、跨目录和保留标识。启动时读取快照。未通过文件检查的包退出码为 2，后续图集解码或动作校验失败会显示加载错误。不会修改原来的包。按 `desktop-v2/characters/<id>/pets/pet-1` 隔离存档，不继承 Aqua 的人设、Jetson 接口和对话。运行中切换暂未开放。
 
-语音使用[临时通话入口](../../tools/jetson/README.md)，与桌宠并行独立运行。当前仓库内的发行目录提供「临时语音.cmd」，需要 Node 24 与本机源代码。输入「接通」才启用麦克风，回车挂断。尚未联动桌宠口型和长期记忆。
+双击 Aqua，点气泡顶部的电话，再点「接通」才开启本次麦克风。戴耳机可减少扬声器回录。Windows 在本机听写与合成，Jetson v2 接收识别文字、当前活动和本次对话上下文。可以插话改口，听写结果返回时才判定。可随时按「打断」，点「挂断」或按 Esc 结束。锁屏、隐藏角色、关闭气泡都会撤销本次通话。通话不写入文字聊天或记忆，原始音频不上传。不同实例共用一个麦克风名额。详见[语音会话](../../tools/jetson/README.md)。
+
+需要旁置 `aqua-jetson.json`、Windows 中文听写和系统音色。打包时从仓库根目录运行 `node apps/desktop-v2/tools/stage-voice.mjs <发行目录>`，它会建立独立的 `voice` 目录，带上固定版本的 Node 与许可证。目标已有该目录时拒绝覆盖。未安装组件时隐藏语音入口。
+
+在该发行目录单独运行 `AquaAvatar.exe --verify-voice`。此项会用合成问句连接 Jetson，在默认音频设备播放回答，再从气泡点击打断。它检查实际阅读眼神和口型、恢复、挂断、Esc 和文字记录隔离，将结果写入 `verification/voice-1.json`，全程不开麦。
 
 ## 用法
 
@@ -42,7 +46,7 @@ Windows x64 的 `2.0.0-alpha.13` 使用 Tauri 2、系统 WebView2、React 和 Ty
 
 ## 从源码验证
 
-准备 Windows x64、WebView2、MSVC C++ 工具链、Rust、Node.js 24 与 pnpm 10.28.1。在本目录执行以下命令。`AQUA_RIG_DIR` 指向包含 `q/png` 六张图层和 `mature/png/folded.png` 单张透明立绘 的目录，默认 `.local/rig-assets`。`AQUA_SPRITE_DIR` 默认为 `.local/sprite-pack/full`，两种形态可独立提供 `<form>/sprite/manifest.json` 及图集。两包都会先校验，错放或损坏会中止装配。
+准备 Windows x64、WebView2、MSVC C++ 工具链、Rust、Node.js 24 与 pnpm 10.28.1。在本目录执行以下命令。`AQUA_RIG_DIR` 指向包含 `q/png` 六张图层和 `mature/png/folded.png` 单张透明立绘 的目录，默认 `.local/rig-assets`。`AQUA_SPRITE_DIR` 默认为 `.local/sprite-pack-03/full`，小支架默认取同级 `props` 子目录，可用 `AQUA_PROP_DIR` 指定，两种形态可独立提供 `<form>/sprite/manifest.json` 及图集。两包都会先校验，错放或损坏会中止装配。
 
 Mature 站姿使用 424 × 956 透明 PNG，双眼局部追视。动作图随 `AQUA_RIG_DIR/mature/motion` 装配，文件取自[角色姿态](../../characters/dafeiyu/poses.mjs)和[步态](../../characters/dafeiyu/locomotion.mjs)。本机动作包包含 7 张步态和 1 张睡姿。Chibi 步态来自完整精灵包的 `walk.webp`。
 
@@ -67,7 +71,7 @@ cargo build --release --locked --offline
 
 后续阅读包单独验收。`AQUA_READING_DIR` 缺省跟随 `AQUA_RIG_DIR`，读取 `mature/reading/manifest.json` 和登记的图层。配齐阅读包后可运行 `node tools/export-reading.mjs` 和 `--verify-room --pets 1`。
 
-`--verify` 分别传入 `--pets 1`、`2`、`4` 检查窗口、编辑、轮廓、追视、悬浮栏、双态面板与释放。`--verify-life` 使用内存存档、模拟对话阶段和真实 WebView2 检查跨形态状态及就寝动作，当前 Chibi 无独立放书帧，合书后物件位置标为未知。Mature 行走后安睡。外部示例另生成 `verification/character-1.json` 和 `verification/character-life-1.json`。`--verify-stride` 检查从菜单触发散步、窗口实际位移和锁定。报告位于可执行文件旁的 `verification/life-1.json` 和 `verification/stride-1.json`。这些检查均离线运行。设置环境变量 `AQUA_VERIFY_PORTRAIT=1` 时，`--verify` 还会在本地报告的 `portrait` 字段写入切到 Mature 时角色画布的 PNG 数据网址，供原图对照。
+`--verify` 分别传入 `--pets 1`、`2`、`4` 检查窗口、编辑、轮廓、追视、悬浮栏、双态面板与释放。`--verify-life` 使用内存存档、模拟对话阶段和真实 WebView2 检查跨形态状态及就寝动作，检查 03 的独立放书帧、原生支架像素和书本位置。旧包缺少放书动作时标为未知。Mature 行走后安睡。外部示例另生成 `verification/character-1.json` 和 `verification/character-life-1.json`。`--verify-stride` 检查从菜单触发散步、窗口实际位移和锁定。报告位于可执行文件旁的 `verification/life-1.json` 和 `verification/stride-1.json`。这些检查均离线运行。设置环境变量 `AQUA_VERIFY_PORTRAIT=1` 时，`--verify` 还会在本地报告的 `portrait` 字段写入切到 Mature 时角色画布的 PNG 数据网址，供原图对照。
 
 配置了测试设备时可另行运行 `.\target\release\aqua-avatar-p0.exe --verify-jetson --pets 2` 验证流式推理、增量前缀、记忆、停止、隔离与清空。
 

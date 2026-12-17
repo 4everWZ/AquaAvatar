@@ -25,6 +25,9 @@ use windows_sys::Win32::{
 const WIDTH: usize = 960;
 const HEIGHT: usize = 540;
 const BYTES: usize = WIDTH * HEIGHT * 4;
+const PROP_WIDTH: usize = 480;
+const PROP_HEIGHT: usize = 630;
+const PROP_BYTES: usize = PROP_WIDTH * PROP_HEIGHT * 4;
 const CLOSE: (f64, f64) = (560., 315.);
 const WIDE: (f64, f64) = (800., 450.);
 
@@ -68,13 +71,24 @@ struct Image {
     bgra: Vec<u8>,
 }
 
-// A one-byte 0 tears down the room. Compact and close share size 1, wide
-// uses size 2. Both prefix a fixed-size top-down RGBA buffer.
+impl Image {
+    fn size(&self) -> (usize, usize) {
+        if self.base == BASE {
+            (PROP_WIDTH, PROP_HEIGHT)
+        } else {
+            (WIDTH, HEIGHT)
+        }
+    }
+}
+
+// Top-down RGBA. 0 clears, 1/2 show compact/wide rooms. 3 keeps the
+// actor's own frame and input region for a small transparent prop.
 fn decode(payload: &[u8]) -> Result<Option<Image>> {
     let (base, pixels) = match payload {
         [0] => return Ok(None),
         [1, pixels @ ..] if pixels.len() == BYTES => (CLOSE, pixels),
         [2, pixels @ ..] if pixels.len() == BYTES => (WIDE, pixels),
+        [3, pixels @ ..] if pixels.len() == PROP_BYTES => (BASE, pixels),
         _ => return Err("invalid room image".into()),
     };
     let mut bgra = pixels.to_vec();
@@ -98,11 +112,12 @@ fn axis(i: usize, source: usize, target: usize) -> (usize, usize, u32) {
 }
 
 fn draw(image: &Image, dest: &mut [u8], width: usize, height: usize) {
-    let xs: Vec<_> = (0..width).map(|i| axis(i, WIDTH, width)).collect();
+    let (sw, sh) = image.size();
+    let xs: Vec<_> = (0..width).map(|i| axis(i, sw, width)).collect();
     for (y, row) in dest.chunks_exact_mut(width * 4).enumerate() {
-        let (top, bottom, v) = axis(y, HEIGHT, height);
-        let a = &image.bgra[top * WIDTH * 4..][..WIDTH * 4];
-        let b = &image.bgra[bottom * WIDTH * 4..][..WIDTH * 4];
+        let (top, bottom, v) = axis(y, sh, height);
+        let a = &image.bgra[top * sw * 4..][..sw * 4];
+        let b = &image.bgra[bottom * sw * 4..][..sw * 4];
         for (pixel, &(x, next, u)) in row.chunks_exact_mut(4).zip(&xs) {
             for (i, c) in pixel.iter_mut().enumerate() {
                 let mix =
@@ -342,10 +357,12 @@ pub fn base(pet: &WebviewWindow) -> Result<(f64, f64)> {
 // Verification samples only our committed RGBA plate on the UI thread.
 // This works even when the user has other windows behind the room.
 pub(super) fn backdrop_alpha(owner: HWND, x: usize, y: usize) -> Option<u8> {
-    if x >= WIDTH || y >= HEIGHT {
-        return None;
-    }
-    PANELS.with(|map| Some(map.borrow().get(&owner)?.image.bgra[(y * WIDTH + x) * 4 + 3]))
+    PANELS.with(|map| {
+        let borrowed = map.borrow();
+        let image = &borrowed.get(&owner)?.image;
+        let (w, h) = image.size();
+        (x < w && y < h).then(|| image.bgra[(y * w + x) * 4 + 3])
+    })
 }
 
 fn change(pet: WebviewWindow, image: Option<Image>) -> Result {
@@ -374,6 +391,14 @@ fn change(pet: WebviewWindow, image: Option<Image>) -> Result {
         _ => (before.foot(), before.w as f64 / unit / previous.0),
     };
     let size = image.as_ref().map_or(BASE, |i| i.base);
+    if previous == BASE && size == BASE {
+        if let Some(image) = image {
+            let mut next = Panel::new(image, before, foot, scale)?;
+            next.sync(hwnd)?;
+            PANELS.with(|map| map.borrow_mut().insert(hwnd, next));
+        }
+        return Ok(());
+    }
     let apply = || -> Result {
         let ratio = layout_at(
             &pet,
@@ -417,8 +442,9 @@ pub fn page_started(window: WebviewWindow) {
     let app = window.app_handle().clone();
     let _ = app.run_on_main_thread(move || {
         // An initial navigation can arrive before the pet HWND is registered.
-        if PANELS.with(|panels| !panels.borrow().is_empty())
-            && base(&window).is_ok_and(|size| size != BASE)
+        if window
+            .hwnd()
+            .is_ok_and(|h| PANELS.with(|panels| panels.borrow().contains_key(&(h.0 as HWND))))
         {
             let _ = change(window, None);
         }
@@ -514,6 +540,12 @@ mod tests {
     #[test]
     fn require_exact_camera_and_byte_count() {
         assert!(decode(&[0]).unwrap().is_none());
+        let prop = decode(&vec![3; PROP_BYTES + 1]).unwrap().unwrap();
+        assert_eq!(prop.size(), (PROP_WIDTH, PROP_HEIGHT));
+        assert_eq!(prop.base, BASE);
+        let mut dest = vec![0; 4 * 320 * 420];
+        draw(&prop, &mut dest, 320, 420);
+        assert_eq!(dest.last(), Some(&3));
         for bytes in [
             vec![],
             vec![0, 1],

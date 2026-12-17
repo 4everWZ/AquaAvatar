@@ -526,6 +526,17 @@ impl Chat {
         self.poll_life(id, None)
     }
 
+    // A temporary call sees current facts but never consumes interactions,
+    // memory, text turns or a pending decision from another channel.
+    pub fn voice_context(&self, id: usize) -> Option<String> {
+        let state = self.state.lock().ok()?;
+        if state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send) {
+            return None;
+        }
+        let world = &state.sessions.get(id.checked_sub(1)?)?.world;
+        Some(world.compile_turn_directive(None, &[]))
+    }
+
     pub fn life_snapshot_with_stroll(&self, id: usize, allowed: bool) -> LifeSnapshot {
         self.poll_life(id, Some(allowed))
     }
@@ -1275,7 +1286,7 @@ mod tests {
         wait_for_slot(&chat);
         assert_eq!(chat.life_snapshot(1), reading);
         assert_eq!(chat.life_snapshot(2).posture, "idle");
-        assert!(log.lock().unwrap()[0][0].text.contains("在沙发上捧书阅读"));
+        assert!(log.lock().unwrap()[0][0].text.contains("在沙发边捧书阅读"));
         let stored = store.load_state(1).unwrap();
         assert_eq!(stored.turns[0].user, "在做什么？");
         assert_eq!(stored.turns.len(), 1);

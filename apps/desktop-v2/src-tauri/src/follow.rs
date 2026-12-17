@@ -208,6 +208,9 @@ pub fn set_pause(app: &AppHandle, reason: u8, on: bool) {
     let mask = &host.interaction.paused;
     if on {
         mask.fetch_or(reason, Relaxed);
+        if host.interaction.blocked() {
+            super::voice::revoke(app);
+        }
     } else {
         mask.fetch_and(!reason, Relaxed);
     }

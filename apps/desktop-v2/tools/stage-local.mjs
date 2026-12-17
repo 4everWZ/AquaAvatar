@@ -169,20 +169,30 @@ export async function stageLocal({
     : join(project, '../../.local/rig-assets'),
   spriteInput = process.env.AQUA_SPRITE_DIR
     ? resolve(process.env.AQUA_SPRITE_DIR)
-    : join(project, '../../.local/sprite-pack/full'),
+    : join(project, '../../.local/sprite-pack-03/full'),
+  propInput = process.env.AQUA_PROP_DIR ? resolve(process.env.AQUA_PROP_DIR) : join(spriteInput, '../props'),
   readingInput = null,
   output = join(project, 'dist/rig-assets'),
 } = {}) {
   const files = [];
   const packs = [];
   const destination = await checkDirectory(output) ? await realpath(output) : null;
-  for (const source of [input, spriteInput, readingInput].filter(Boolean)) {
+  for (const source of [input, spriteInput, readingInput, propInput].filter(Boolean)) {
     if (await checkDirectory(source) && destination) {
       const path = relative(destination, await realpath(source));
       if (!isAbsolute(path) && path.split(sep)[0] !== '..') {
         throw new Error('Inputs and staging output must be separate directories.');
       }
     }
+  }
+  const propOut = join(output, 'q', 'props');
+  await checkDirectory(join(output, 'q'));
+  await checkDirectory(propOut);
+  const props = propInput && await checkDirectory(propInput)
+    ? { directory: propInput, files: ['book-stand.png', 'book-rest.png'] } : null;
+  for (const file of props?.files ?? []) {
+    const plate = await localPlate(props.directory, file, { motion: true });
+    if (plate.width !== 512 || plate.height !== 512) throw new Error('Invalid book plate size: ' + file);
   }
   const roomOut = join(output, 'mature', 'reading');
   const motionOut = join(output, 'mature', 'motion');
@@ -222,7 +232,7 @@ export async function stageLocal({
     await mkdir(dirname(to), { recursive: true });
     await copyFile(join(input, part), to);
   }
-  for (const [out, pack] of [[roomOut, room], [motionOut, motion]]) {
+  for (const [out, pack] of [[roomOut, room], [motionOut, motion], [propOut, props]]) {
     await rm(out, { recursive: true, force: true });
     if (!pack) continue;
     await mkdir(out);

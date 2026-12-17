@@ -11,6 +11,7 @@ import type { Activity, Contact } from './petGesture'
 import { PetToolbar } from './PetToolbar'
 import { readingRoom, type Camera } from './reading'
 import { furniture } from './readingScene.mjs'
+import { voicePerformance } from './voicePerformance'
 
 type Motion = Awaited<ReturnType<typeof bindCharacter>>
 type Commands = ReturnType<typeof attachControls> & { changeForm(): Promise<void> }
@@ -157,6 +158,7 @@ export function Pet() {
       },
       rendered() { void hitRegion() },
       fault() { notify('阅读立绘未就绪，已恢复基础形态') },
+      propFault() { notify('小桌未就绪，暂停放书') },
     })
     roomRef.current = room
 
@@ -166,7 +168,11 @@ export function Pet() {
         && (state.step === 'stable' || state.step === 'deferred')
       const { fullRoom } = hostStateRef.current
       if (!reading || !fullRoom) setSelecting(false)
-      void room.sync(reading, fullRoom)
+      const withProps = !installedGaits && pet.form === 'q' && !motionActive && pet.spriteClipInfo?.('put_book')
+      const prop = !withProps || !state ? null
+        : state.posture === 'read' ? 'stand'
+          : state.location === 'sofa' && state.book === 'sofa' ? 'rest' : null
+      void room.sync(reading, fullRoom, prop)
     }
 
     function showMotion(ready: boolean, clip = 'off') {
@@ -188,7 +194,7 @@ export function Pet() {
       }
     }
 
-    function syncPose() {
+    function syncPose(replay = false) {
       if (!pet || !state || signal.aborted || failed || switching) return
       const walking = state.step === 'stroll' || state.step === 'walk'
       if (walking && (dragging || inEditor || !visible || document.hidden)) interruptWalk()
@@ -199,22 +205,22 @@ export function Pet() {
       const idle = walking || motionActive || !supportsPosture(pet.form, state.posture, hostStateRef.current.hasReading)
       const base = idle ? 'idle' : requestedClip
       const fallback = idle ? 'idle' : state.posture
-      pet.triggerBehavior?.(base, { managed: true, fallback })
+      pet.triggerBehavior?.(base, { managed: true, fallback, replay })
       maskAt = -Infinity
       syncRoom()
     }
 
-    const life = inHost ? createLifePlayer(requestLife, (next, clip) => {
+    const life = inHost ? createLifePlayer(requestLife, (next, clip, replay) => {
       state = next
       requestedClip = clip
       marker.posture = next.posture
       marker.step = next.step
       marker.book = next.book
       setPending(!!next.pending)
-      syncPose()
+      syncPose(replay)
     }, notify, () => !!pet && !failed && !switching && visible && !document.hidden
       && !inEditor && !dragging && !hostStateRef.current.locked && activity === 'idle'
-      && motion.canStroll(pet.form), () => pet?.spriteClipInfo?.('put_book')) : null
+      && motion.canStroll(pet.form), () => installedGaits || room.bookReady ? pet?.spriteClipInfo?.('put_book') : undefined) : null
     lifeRef.current = life
 
     async function confirmForm() {
@@ -423,7 +429,7 @@ export function Pet() {
         if (!pet || failed) return
         room.look(point)
         movingUntil = performance.now() + 360
-        pet.setLookTarget(point)
+        pet.setLookTarget(point, { ambient: true })
       },
       react(type: string, _gesture: Contact) {
         notify(TOAST_TEXT[type] ?? TOAST_TEXT.poke)
@@ -432,13 +438,28 @@ export function Pet() {
     }, signal)
     commands.current = { ...controls, changeForm: () => switchForm() }
 
+    const voice = voicePerformance(
+      value => {
+        activity = value
+        if (state?.step === 'stroll' && value !== 'idle') interruptWalk()
+        room.activity(value)
+        if (pet?.playing && !failed) performActivity(pet, value)
+      },
+      speech => {
+        if (!pet || failed) return
+        room.speech(speech)
+        pet.setPose({ speech })
+        marker.speech = String(speech ?? 0)
+      },
+    )
+    window.addEventListener('aqua:voice', e => {
+      voice.receive((e as CustomEvent).detail)
+      marker.voice = voice.phase
+    }, { signal })
     window.addEventListener('aqua:activity', e => {
       const value = (e as CustomEvent<unknown>).detail
       if (typeof value !== 'string' || !ACTIVITIES.has(value as Activity)) return
-      activity = value as Activity
-      if (state?.step === 'stroll' && activity !== 'idle') interruptWalk()
-      room.activity(activity)
-      if (pet?.playing && !failed) performActivity(pet, activity)
+      voice.text(value as Activity)
     }, { signal })
     window.addEventListener('aqua:expression', e => {
       if (!pet || failed) return
@@ -498,6 +519,12 @@ export function Pet() {
         if (!pet || !inHost || failed || switching || signal.aborted || room.camera !== 'off') return
         const paused = !visible || document.hidden || inEditor || dragging
         let clip = frame.sprite?.ready ? frame.sprite.clip : ''
+        const mouth = frame.sprite?.viseme ?? ''
+        const eye = frame.sprite?.eyeKey ?? ''
+        const gaze = String(frame.sprite?.gazeY ?? '')
+        if (marker.viseme !== mouth) marker.viseme = mouth
+        if (marker.eye !== eye) marker.eye = eye
+        if (marker.gazeY !== gaze) marker.gazeY = gaze
         const previousSurface = showingMotion
         if (motionActive && state) {
           const prefs = hostStateRef.current
@@ -510,7 +537,7 @@ export function Pet() {
           }
           if (ready) clip = result.clip
           if (!paused) life?.motion(state.revision, frame.dt, result)
-        } else if (!paused) life?.frame(frame)
+        } else if (!paused && !(state?.step === 'put_book' && room.bookLoading)) life?.frame(frame)
         if (clip !== marker.clip) marker.clip = clip
         void hitRegion(previousSurface !== showingMotion)
       },

@@ -20,7 +20,7 @@
 | P0-D 契约 | [Agent 契约 v1](../packages/contracts/README.md)已验证合成事件和授权。真实来源与跨插件接入待验。 |
 | P1–P2 宿主与动作 | [alpha.4 实测](../evaluations/results/aqua-v2-alpha4.md)覆盖轻量双形态与桌面交互。[Q 版精灵包 P1](../evaluations/results/aqua-q-sprite-p1.md)与 [Wave 3/4 实测](../evaluations/results/aqua-v2-wave4-jetson-ctx.md)记录了前发修复、AO、内描边、接触影、24 段动作与 218 帧（`full` 6.55 MiB、`lite` 0.89 MiB）、双宿主运行包 `0.3.0`、悬停工具栏、双态气泡与 Release 1/2/4 宠可见内存 `230.3–238.0 / 354.9–359.7 / 643.8–656.8 MiB`。原生多屏拖移与长稳待验。 |
 | P3 独立陪伴 | [Wave 3/4 实测](../evaluations/results/aqua-v2-wave4-jetson-ctx.md)记录了 Orin Nano 8GB 上 `LFM3-VL-2B` 的 `32768` 上下文、`3390 MiB` 可用内存、`85% → 40%` 两轮压缩、按宠隔离存档及双宠验证。[当前 Jetson 文字服务](../tools/jetson-chat/README.md)使用协议 `v2`。人设重构后 `WorldState` 只在本轮发送时注入，历史不保存运行指令。基于工作状态的主动问候待验。 |
-| Wave 5 近期主线 | [当前实测](../evaluations/results/mainline.md)覆盖双形态散步、Chibi 就寝、Mature 行走后安睡与无尾角色包。Mature 捧书整图待审。邀请协商与语音试验见 [Wave 5](wave-5.md)。 |
+| Wave 5 近期主线 | [当前实测](../evaluations/results/mainline.md)覆盖双形态散步、Chibi 就寝、Mature 行走后安睡与无尾角色包。Chibi 已接入 03 阅读与临时语音，Mature 后续分镜待审。邀请协商与语音实测见 [Wave 5](wave-5.md)。 |
 | P4–P9 | 保持第十二节的交付范围，按实机证据验收。 |
 
 角色正式名为 Aqua，「大肥鱼」只作昵称。内部角色包 ID 沿用 `dafeiyu`。主线采用轻量版。成女多视角 Live2D 的最后一次实验保存在本地分支 `archive/mature-live2d`（`afbf994`），后脑发量与侧转体积未通过验收。工程和样片留在本地。主线没有该实验的渲染器、依赖或切换入口。
@@ -202,7 +202,7 @@
 - 鲸尾保持连续曲率和合理折叠；正站与坐姿时尾鳍自然落于地面或侧后方，悬空拎起时自然垂坠摆动。
 - 禁止硬拉整幅 Mature 立绘转身。缺少目标角度时保留稳定姿势，不能用变形补足，也不能将降级结果当成动作通过。
 
-当前 Chibi 使用 `aqua-sprite-pack` v1。桌面 `full` 档为 512 px，16 段主体动作加 8 段过渡。轻量 `lite` 档为 256 px、6 段核心动作。缺包或包损坏时可回退到现有基础图层。Mature 高精度资源需独立验收。
+当前 Chibi 使用 `aqua-sprite-pack` v1。桌面 03 `full` 档为 512 px，25 段动作共 250 帧，含独立放书和正面收势。轻量 `lite` 档为 256 px、6 段核心动作。缺包或包损坏时可回退到现有基础图层。Mature 高精度资源需独立验收。
 
 #### 追视与动作验收
 
@@ -693,7 +693,8 @@ P0 验证下列假设，进度与证据见文首。
 | `2.0.0-alpha.4` | 多 Agent 接入 |
 | `2.0.0-alpha.5` | [Wave 5 首轮本地预览](../evaluations/results/aqua-v2-wave5-bedtime.md)，含跨形态生活存档、就寝邀请和独立房间样片 |
 | `2.0.0-alpha.12` | 双形态小范围散步、独立动作包、Mature 交叠双手站姿与 Chibi 就寝序列 |
-| `2.0.0-alpha.13` | [当前主线](handoff.md)，外部角色包、物件交接回报、文字邀请协商与独立语音试验 |
+| `2.0.0-alpha.13` | 外部角色包、物件交接回报、文字邀请协商与独立语音试验 |
+| `2.0.0-alpha.14` | [当前主线](handoff.md)，阅读抬眼、放书、气泡语音与阅读绘制优化 |
 | `2.0.0-beta.1` | 双工语音与专属音色 |
 | `2.0.0-beta.2` | 实时视觉与浏览器扩展 |
 | `2.0.0-rc.1` | 联合验收与长稳测试 |

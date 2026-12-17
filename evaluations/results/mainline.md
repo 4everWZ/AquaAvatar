@@ -1,4 +1,22 @@
-# Windows 主线验收 · 2.0.0-alpha.13
+# Windows 主线验收 · 2.0.0-alpha.14
+
+2026-12-17，Windows x64 Release。使用 03 正式图集、旁置语音运行时与隔离 WebView2 数据目录。9 组退出码均为 0。Jetson 两组用合成问句，未开麦。其余离线。
+
+| 命令参数 | 实测 |
+|---|---|
+| `--verify-voice` | 双击打开气泡，未授权的接通请求被拒。确认后 Windows 合成和识别问句，Jetson 返回文字，系统音色实播。读书时渲染 E 口型，视线纵值 −0.44，书留在手中。点打断到两个窗口都确认监听为 54 ms，稍后闭嘴，视线回到书页。挂断后文字历史不变，第二次接通期间 Esc 释放通话。 |
+| `--verify-life --pets 1` | Chibi 播放 `read_out → put_book → idle → walk → sit_in → nap_in → nap`，位移 −214 px。读取原生透明层上的支架和书两个像素，核对书在手中、放稳到沙发边、离开隐藏道具三种情况。两形态共用生活进度。Mature 播放 `walk → nap`，位移 +122 px。 |
+| `--verify-stride --pets 1` 和 `--verify --pets 1 / 2 / 4` | Chibi 往返 −214 / +214 px，Mature 右移 212 px。原版气泡随行、形态切换、轮廓、编辑、缩放与隐藏恢复通过。 |
+| `--verify-jetson --pets 2` | 实际文字服务的流式回复、停止、单实例隔离、清空通过。 |
+| `--character drop-demo --verify` 和 `--character drop-demo --verify-life` | 小水滴独立运行，往返 −278 / +278 px，放书后走到床边，无 Aqua 支架与语音入口。 |
+
+接通到首个满足讲话、抬眼、张口的抽样帧为 5.228 秒，含初始化和合成提问。打断计时含 50 ms 轮询，不含声学测量。真麦插话、扬声器回录、声学 P95、专属音色和模型原生双工仍待验证。常驻设备提供 LFM3-VL-2B 文字流。通话结束丢弃临时历史。
+
+[阅读绘制实测](sprite-read.md) · [03 动作与碰撞](../../tools/art-pipeline/reading-03.md) · [试用与本地验证](../../apps/desktop-v2/README.md)
+
+Node 251 项、美术工具 56 项、Jetson 文字协议 10 项、Rust 55 项及独立原生点透 1 项通过。Release Clippy 通过。全仓 Rust 格式检查在六份既有文件上仍有差异。
+
+## 2.0.0-alpha.13 历史记录
 
 2026-12-17，Windows x64 本机 Release，节点 `01018d8`。从[桌宠入口](../../apps/desktop-v2/README.md)构建，保留上一版可执行文件。以下 8 组均以隔离的 WebView2 数据目录和内存存档运行。Jetson 测试使用合成问题，其他 7 组离线。每组退出码为 0。
 

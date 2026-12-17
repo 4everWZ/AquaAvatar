@@ -1,0 +1,12 @@
+.bubble.call { display:flex;flex-direction:column;justify-content:center;gap:9px;padding:12px 17px;
+  border:1px solid #c7dff0;background:linear-gradient(155deg,#d9f8f5,#f6fbff 58%,#eaf3ff);border-radius:20px }
+.call-line,.call-buttons { display:flex;align-items:center;gap:9px }
+.call-line {color:#10597b}
+.call-line span {margin-left:auto;font-size:13px}
+.call p {font-size:13px;line-height:1.45;color:#435a76;margin:0;overflow:auto}
+.call-buttons {justify-content:flex-end}
+.call-buttons button {background:#fff;color:#305886;border:1px solid #c3d9eb;border-radius:20px;padding:6px 17px;font-size:14px}
+.call-buttons [data-action=consent] {background:#126d64;color:white;border-color:transparent}
+.call-buttons [data-action=hangup] {background:#b53a47;color:white;border-color:transparent}
+.call-buttons button:hover:enabled {filter:brightness(.92)}
+.call-buttons button:disabled {opacity:.55}

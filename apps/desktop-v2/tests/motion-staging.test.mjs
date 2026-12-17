@@ -58,6 +58,24 @@ async function fixture(t) {
   return { source, staged, stage: () => stageLocal({ input, spriteInput, output }) };
 }
 
+test('only the two registered square transparent book plates can reach staging', async t => {
+  const { source, staged, stage } = await fixture(t);
+  const props = join(source, '../../../props');
+  const out = join(staged, '../../q/props');
+  await mkdir(props);
+  await writeFile(join(props, 'spare.png'), png());
+  for (const name of ['stand','rest']) await writeFile(join(props, 'book-' + name + '.png'), png(512,512));
+  await stage();
+  assert.deepEqual((await readdir(out)).sort(), ['book-rest.png','book-stand.png']);
+  await writeFile(join(props, 'book-rest.png'), png(512,513));
+  await assert.rejects(stage(), /Invalid book plate size/);
+  await writeFile(join(props, 'book-rest.png'), png(512,512,2));
+  await assert.rejects(stage(), /Invalid motion plate/);
+  await rename(props, props+'-offline');
+  await stage();
+  await assert.rejects(readdir(out), { code: 'ENOENT' });
+});
+
 test('Mature motion stages only registered plates and clears stale art for old packs', async t => {
   const { source, staged, stage } = await fixture(t);
   await writeFile(join(source, names[0]), png(2048, 1, 4));
