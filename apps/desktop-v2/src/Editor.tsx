@@ -8,7 +8,7 @@ type Controls = {
   form: Form
   changing: boolean
   onScale(percent: number): void
-  onForm(): void
+  onForm?(): void
   onFinish(): void
 }
 const positions = { ne: '右上', nw: '左上', sw: '左下', se: '右下' }
@@ -44,13 +44,13 @@ export function Editor({scale, form, changing, onScale, onForm, onFinish}: Contr
       </svg>
     </button>)}
     <div className="edit-tools">
-      <button type="button" data-action="form" aria-label={`切换到${switchTo}`}
+      {onForm && <button type="button" data-action="form" aria-label={`切换到${switchTo}`}
         title={`切换到${switchTo}（F）`} disabled={changing} onClick={onForm}>
         <svg viewBox="0 0 20 20" aria-hidden="true">
           <path d="M2 6h15l-4-4M18 14H3l4 4"/>
         </svg>
         <span>{switchTo}</span>
-      </button>
+      </button>}
       <button type="button" className="percent" title="恢复原始大小（0）"
         aria-label={`当前大小 ${Math.round(scale)}%，恢复原始大小`}
         onClick={() => onScale(100)}>{Math.round(scale)}%</button>

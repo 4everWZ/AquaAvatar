@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { action, memoryAction, setPref, type HostState } from './bridge'
+import { action, installedIdentity, memoryAction, setPref, type HostState } from './bridge'
 import { defaultWorldState, type ChatSnapshot } from './chat'
 
 const MOOD_LABEL: Record<string, string> = {
@@ -126,7 +126,7 @@ export function SettingsTab({
           {hostState.gaze ? '已开启' : '已关闭'}
         </button>
       </div>
-      <div className="setting-row">
+      {!installedIdentity && <div className="setting-row">
         <span>角色形态</span>
         <div className="segmented">
           <button type="button" data-pref="form-q" aria-pressed={ws.form === 'q'}
@@ -134,7 +134,7 @@ export function SettingsTab({
           <button type="button" data-pref="form-mature" aria-pressed={ws.form === 'mature'}
             onClick={() => void setPref('form', 'mature')}>常规版</button>
         </div>
-      </div>
+      </div>}
       {hostState.hasReading && <div className="setting-row">
         <span>常规版阅读时显示完整房间</span>
         <button type="button" className="toggle-btn" data-pref="fullRoom" aria-pressed={hostState.fullRoom}

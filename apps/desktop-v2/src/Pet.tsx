@@ -3,7 +3,7 @@ import { action, initialForm, initialHostState, inHost, region, requestLife, set
 import { createLifePlayer, type LifeSnapshot } from './life'
 import { createDesktopMotion } from './desktopMotion'
 import { supportsPosture } from './gaits.mjs'
-import { bindCharacter, characterName, performActivity } from './character'
+import { bindCharacter, characterName, installedGaits, performActivity } from './character'
 import { Editor } from './Editor'
 import { silhouette } from './geometry'
 import { attachControls } from './interaction'
@@ -132,7 +132,7 @@ export function Pet() {
     let interrupted: number | undefined
     let warned: number | undefined
     const overlay = motionRef.current!
-    const motion = createDesktopMotion(overlay, stride)
+    const motion = createDesktopMotion(overlay, stride, installedGaits)
     marker.stride = 'idle'
     marker.direction = '0'
     marker.motion = 'off'
@@ -345,7 +345,7 @@ export function Pet() {
     }
 
     async function switchForm(target?: 'q' | 'mature') {
-      if (switching || !pet || failed) return
+      if (installedGaits || switching || !pet || failed) return
       const next = target ?? (pet.form === 'q' ? 'mature' : 'q')
       if (next === pet.form) return
       switching = true
@@ -591,7 +591,7 @@ export function Pet() {
         bridgeStyle={{ top: `${bridgeTop}%`, bottom: '6px' }} />}
       {editing && <Editor scale={scale} form={form} changing={changing}
         onScale={value => commands.current?.scale(value)}
-        onForm={() => void commands.current?.changeForm()}
+        onForm={installedGaits ? undefined : () => void commands.current?.changeForm()}
         onFinish={() => commands.current?.finish()} />}
     </>}
   </section>

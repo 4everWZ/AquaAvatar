@@ -1,10 +1,18 @@
 import { dafeiyuCharacter, mountLocalDafeiyu } from '../../../characters/dafeiyu/local.mjs'
-import type { AutonomyMode, Form } from './bridge'
+import { mountAvatar } from '../../../packages/engine/index.mjs'
+import { installedIdentity, isBubble, readPackFile, type AutonomyMode, type Form } from './bridge'
+import { installedPack } from './installed-pack.mjs'
 import type { Point } from './geometry'
 import type { SpriteFrame } from './life'
 import type { Activity, Contact } from './petGesture'
 
-export const characterName = dafeiyuCharacter.displayName
+export const characterName = installedIdentity?.displayName ?? dafeiyuCharacter.displayName
+const pack = installedIdentity && !isBubble ? installedPack(installedIdentity, readPackFile, undefined) : null
+export const installedGaits = pack ? [{ form: 'q', overlay: false, stable: new Map<string, string>(),
+  load: async () => (await pack).walk }] : undefined
+if (pack) window.addEventListener('pagehide', e => {
+  if (!e.persisted) void pack.then(data => data.dispose(), () => {})
+})
 
 type Motion = {
   setLookTarget(point: Point | null): void
@@ -42,9 +50,11 @@ export const bindCharacter = async (canvas: HTMLCanvasElement, form: Form, event
   behaviorMode: 'reactive' | 'quiet'
 }): Promise<Motion> => {
   const assetBase = new URL('./rig-assets/', document.baseURI)
-  return mountLocalDafeiyu(canvas, {
+  const options = {
     ...events, form, pointer: false, autoplay: true, externalLook: true,
     maxCachedAtlases: 3,
     maxTextureExtent: 1024, reuseBoundForms: false, cpuMaterials: true, assetBase,
-  }) as Promise<Motion>
+  }
+  if (pack) return mountAvatar(canvas, { ...options, ...(await pack).options }) as Promise<Motion>
+  return mountLocalDafeiyu(canvas, options) as Promise<Motion>
 }

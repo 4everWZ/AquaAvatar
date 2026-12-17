@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod character_pack;
 mod chat;
 mod chat_store;
 mod follow;
@@ -39,6 +40,7 @@ fn message(e: impl std::fmt::Display) -> String {
 }
 
 struct Host {
+    character: Option<character_pack::CharacterPack>,
     interaction: follow::Interaction,
     count: usize,
     verify: bool,
@@ -57,8 +59,13 @@ struct Host {
 }
 
 impl Host {
+    fn character_name(&self) -> &str {
+        self.character.as_ref().map_or("Aqua", |c| c.name.as_str())
+    }
+
     fn parse(args: impl IntoIterator<Item = String>) -> Result<Self> {
         let mut count = 1;
+        let mut pack_id = None;
         let mut verify = false;
         let mut verify_jetson = false;
         let mut verify_life = false;
@@ -67,6 +74,9 @@ impl Host {
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
+                "--character" if pack_id.is_none() => {
+                    pack_id = Some(args.next().ok_or("missing character id")?);
+                }
                 "--pets" => {
                     count = match args.next().as_deref() {
                         Some("1") => 1,
@@ -97,7 +107,23 @@ impl Host {
         {
             return Err("choose one verification mode".into());
         }
+        let character = if let Some(id) = pack_id {
+            if count != 1 || verify_jetson || verify_room || verify_stride {
+                return Err(
+                    "external characters support one pet, --verify or --verify-life".into(),
+                );
+            }
+            let exe = std::env::current_exe().map_err(message)?;
+            let root = exe
+                .parent()
+                .ok_or("missing install location")?
+                .join("characters");
+            Some(character_pack::load(&root, &id)?)
+        } else {
+            None
+        };
         Ok(Self {
+            character,
             interaction: Default::default(),
             count,
             verify: verify || verify_jetson || verify_life || verify_room || verify_stride,
@@ -282,10 +308,12 @@ fn create(app: &AppHandle, id: usize, bubble: Option<(bool, &str)>) -> Result<We
         let form = if id == 1 { "q" } else { "mature" };
         (format!("pet-{id}"), format!("pet={id}&form={form}"), BASE)
     };
-    let verification = app.state::<Host>().verify;
+    let host = app.state::<Host>();
+    let verification = host.verify;
+    let name = host.character_name();
     let url = WebviewUrl::App(format!("index.html?{query}").into());
     let mut builder = WebviewWindowBuilder::new(app, &label, url)
-        .title(format!("Aqua · {id}"))
+        .title(format!("{name} · {id}"))
         .inner_size(w, h)
         .visible(false)
         .focused(false)
@@ -311,6 +339,10 @@ fn create(app: &AppHandle, id: usize, bubble: Option<(bool, &str)>) -> Result<We
                 && url.port().is_none()
                 && matches!(url.path(), "/" | "/index.html")
         });
+    if let Some(pack) = &host.character {
+        let identity = json!({ "id": pack.id, "displayName": pack.name });
+        builder = builder.initialization_script(format!("window.__AQUA_CHARACTER__={identity};"));
+    }
     if verification {
         let dir = verify::folder()?.join(format!("webview-{}", std::process::id()));
         builder = builder.data_directory(dir).initialization_script(
@@ -599,6 +631,18 @@ fn memory_action(
 }
 
 #[tauri::command]
+fn pet_pack(window: WebviewWindow, file: String) -> Result<tauri::ipc::Response> {
+    id_of(window.label(), "pet")?;
+    window
+        .state::<Host>()
+        .character
+        .as_ref()
+        .and_then(|pack| pack.asset(&file))
+        .map(|bytes| tauri::ipc::Response::new(bytes.to_vec()))
+        .ok_or_else(|| "asset is not registered".to_owned())
+}
+
+#[tauri::command]
 async fn pet_open_panel(window: WebviewWindow, expanded: bool, tab: String) -> Result {
     let label = window.label();
     if let Ok(id) = id_of(label, "pet") {
@@ -622,6 +666,11 @@ async fn pet_set_pref(window: WebviewWindow, key: String, value: String) -> Resu
     let pet = app
         .get_webview_window(&format!("pet-{id}"))
         .ok_or("pet unavailable")?;
+    if host.character.is_some()
+        && (matches!(key.as_str(), "form" | "fullRoom") || key == "form-ready" && value != "q")
+    {
+        return Err("unsupported character preference".into());
+    }
     if key != "form-ready" {
         host.last_active_pet.store(id as u8, Relaxed);
     }
@@ -840,6 +889,7 @@ fn main() {
         .manage(host)
         .invoke_handler(tauri::generate_handler![
             pet_action,
+            pet_pack,
             pet_region,
             room::pet_room,
             stride::pet_stride,
@@ -854,7 +904,7 @@ fn main() {
         .on_window_event(on_window)
         .setup(|app| {
             let host = app.state::<Host>();
-            let backend = if host.verify && !host.verify_jetson {
+            let backend = if host.character.is_some() || host.verify && !host.verify_jetson {
                 None
             } else {
                 jetson::configured()
@@ -864,13 +914,13 @@ fn main() {
             } else {
                 app.path()
                     .app_local_data_dir()
-                    .map(|p| ChatStore::at_root(p.join("desktop-v2")))
+                    .map(|p| ChatStore::desktop(p, host.character.as_ref().map(|c| c.id.as_str())))
                     .unwrap_or_else(|_| ChatStore::in_memory())
             };
             app.manage(room::Preferences::new(store.clone()));
             let handle = app.handle().clone();
             // Inspect exact keys. Resolving a missing path can return index.html.
-            let has_reading = handle
+            let has_reading = host.character.is_none() && handle
                 .asset_resolver()
                 .iter()
                 .any(|(path, _)| path == "/rig-assets/mature/reading/manifest.json");
@@ -922,6 +972,18 @@ mod tests {
             assert!(id_of(label, "pet").is_err());
         }
         assert!(Host::parse(["--pets".into(), "8".into()]).is_err());
+        assert!(Host::parse(["--character".into()]).is_err());
+        for args in [
+            "--character x --pets 2",
+            "--character x --verify-jetson",
+            "--character x --verify-room",
+            "--character x --character y",
+        ] {
+            let error = Host::parse(args.split_whitespace().map(String::from))
+                .err()
+                .unwrap();
+            assert!(error.contains("one pet") || error == "unknown parameter");
+        }
         assert!(Host::parse(["--verify".into(), "--verify-jetson".into()]).is_err());
         assert!(Host::parse(["--verify-life".into(), "--verify-jetson".into()]).is_err());
         let host = Host::parse(["--verify-life".into()]).unwrap();

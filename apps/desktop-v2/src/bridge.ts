@@ -18,13 +18,22 @@ type Action = 'ready' | 'bubble' | 'dismiss' | 'drag' | 'scale' | 'edit' | 'quit
 type PrefKey = 'locked' | 'autonomy' | 'gaze' | 'fullRoom' | 'action' | 'visibility' | 'form' | 'form-ready'
 type IPC = { core: { invoke: (command: string, args: Record<string, unknown> | Uint8Array) => Promise<unknown> } }
 declare global {
-  interface Window { __TAURI__?: IPC }
+  interface Window {
+    __TAURI__?: IPC
+    __AQUA_CHARACTER__?: { id: string, displayName: string }
+  }
 }
 
 const native = window.__TAURI__?.core
 const params = new URLSearchParams(location.search)
 export const instance = params.get('bubble') || params.get('pet') || '1'
 export const isBubble = params.has('bubble')
+export const installedIdentity = window.__AQUA_CHARACTER__
+export async function readPackFile(file: string, type: string) {
+  const data = await native?.invoke('pet_pack', { file })
+  if (!(data instanceof ArrayBuffer)) throw Error('角色资源不可用')
+  return new Blob([data], { type })
+}
 export const initialForm: Form = params.get('form') === 'mature' ? 'mature' : 'q'
 export const initialExpanded = params.get('mode') === 'expanded'
 const rawTab = params.get('tab')

@@ -1,6 +1,6 @@
 # Aqua Avatar 2.0 桌宠预览
 
-Windows x64 的 `2.0.0-alpha.12` 使用 Tauri 2、系统 WebView2、React 和 TypeScript。角色正式名称为 **Aqua**（「大肥鱼」为昵称，包 ID 为 `dafeiyu`）。两种形态共用本地生活状态。Chibi 采用 Blender 烘焙动作。Mature 使用独立立绘和局部动画。见[本机验证](../../evaluations/results/mainline.md)。
+Windows x64 的 `2.0.0-alpha.13` 使用 Tauri 2、系统 WebView2、React 和 TypeScript。角色正式名称为 **Aqua**（「大肥鱼」为昵称，包 ID 为 `dafeiyu`）。两种形态共用本地生活状态。Chibi 采用 Blender 烘焙动作。Mature 使用独立立绘和局部动画。见[本机验证](../../evaluations/results/mainline.md)。
 
 ## 在桌面散步
 
@@ -13,7 +13,23 @@ Windows x64 的 `2.0.0-alpha.12` 使用 Tauri 2、系统 WebView2、React 和 Ty
 - 右键或按 F2 进入编辑，F 切形态，Esc 退出。切换形态保留生活事实。从 Chibi 的阅读、坐下或点心动作切到 Mature 时显示交叠双手站姿。
 - 两种形态都可用「小憩」直接进入睡姿。
 
-生活记录按宠物存放在应用本地数据目录的 `desktop-v2/pets/pet-<id>/life.json`。新版本与旧版本共用应用数据目录。生活事件与真实聊天分开存放，离线结算规则见[自主生活系统](../../docs/autonomous-life.md)。Jetson v2 提供文字对话，结构化活动意愿尚未接入。
+生活记录按宠物存放在应用本地数据目录的 `desktop-v2/pets/pet-<id>/life.json`。新版本与旧版本共用应用数据目录。生活事件与真实聊天分开存放，离线结算规则见[自主生活系统](../../docs/autonomous-life.md)。Jetson v2 已有文字对话，只有服务声明支持时才会协商[结构化邀请](../../evaluations/results/jetson-invitations.md)。当前常驻设备仍用旧版服务。
+
+## 试用新角色和语音
+
+在本机发行目录运行下列命令。双击本机包中的「小水滴.cmd」也可以启动示例。退出后普通启动即可回到 Aqua。
+
+```powershell
+.\AquaAvatar.exe --character drop-demo
+.\AquaAvatar.exe --character drop-demo --verify
+.\AquaAvatar.exe --character drop-demo --verify-life
+```
+
+把[独立角色包](../../tools/art-pipeline/drop-demo.md)放入可执行文件旁的 `characters/<id>/`。清单名为 `manifest.json`，身份为 `character.id` 和 `character.displayName`。当前支持单宠、单形态的 `q/full` 精灵。清单须含[共用分镜](../../packages/contracts/bedtime.json)必需动作、吃点心、坐下和[可镜像步态](../../docs/pet-animation.md#可执行的移动规范-v1)。独立 `put_book` 可选。Lite 可在[检视台](../viewer/README.md)检查，不能启动为桌宠。
+
+宿主只读取登记的本机 PNG 与 WebP，每个文件至多 8 MiB，清单至多 1 MiB，图集至多 64 张，全包至多 64 MiB。禁止链接、跨目录和保留标识。启动时读取快照。未通过文件检查的包退出码为 2，后续图集解码或动作校验失败会显示加载错误。不会修改原来的包。按 `desktop-v2/characters/<id>/pets/pet-1` 隔离存档，不继承 Aqua 的人设、Jetson 接口和对话。运行中切换暂未开放。
+
+语音使用[临时通话入口](../../tools/jetson/README.md)，与桌宠并行独立运行。当前仓库内的发行目录提供「临时语音.cmd」，需要 Node 24 与本机源代码。输入「接通」才启用麦克风，回车挂断。尚未联动桌宠口型和长期记忆。
 
 ## 用法
 
@@ -51,7 +67,7 @@ cargo build --release --locked --offline
 
 后续阅读包单独验收。`AQUA_READING_DIR` 缺省跟随 `AQUA_RIG_DIR`，读取 `mature/reading/manifest.json` 和登记的图层。配齐阅读包后可运行 `node tools/export-reading.mjs` 和 `--verify-room --pets 1`。
 
-`--verify` 分别传入 `--pets 1`、`2`、`4` 检查窗口、编辑、轮廓、追视、悬浮栏、双态面板与释放。`--verify-life` 使用内存存档、模拟对话阶段和真实 WebView2 检查跨形态状态及就寝动作，当前分别验证 Chibi 完整就寝和 Mature 行走后安睡。`--verify-stride` 检查从菜单触发散步、窗口实际位移和锁定。报告位于可执行文件旁的 `verification/life-1.json` 和 `verification/stride-1.json`。这些检查均离线运行。设置环境变量 `AQUA_VERIFY_PORTRAIT=1` 时，`--verify` 还会在本地报告的 `portrait` 字段写入切到 Mature 时角色画布的 PNG 数据网址，供原图对照。
+`--verify` 分别传入 `--pets 1`、`2`、`4` 检查窗口、编辑、轮廓、追视、悬浮栏、双态面板与释放。`--verify-life` 使用内存存档、模拟对话阶段和真实 WebView2 检查跨形态状态及就寝动作，当前 Chibi 无独立放书帧，合书后物件位置标为未知。Mature 行走后安睡。外部示例另生成 `verification/character-1.json` 和 `verification/character-life-1.json`。`--verify-stride` 检查从菜单触发散步、窗口实际位移和锁定。报告位于可执行文件旁的 `verification/life-1.json` 和 `verification/stride-1.json`。这些检查均离线运行。设置环境变量 `AQUA_VERIFY_PORTRAIT=1` 时，`--verify` 还会在本地报告的 `portrait` 字段写入切到 Mature 时角色画布的 PNG 数据网址，供原图对照。
 
 配置了测试设备时可另行运行 `.\target\release\aqua-avatar-p0.exe --verify-jetson --pets 2` 验证流式推理、增量前缀、记忆、停止、隔离与清空。
 

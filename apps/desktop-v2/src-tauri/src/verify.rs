@@ -335,6 +335,9 @@ fn bedtime_check(pet: &WebviewWindow, report: &mut Value) -> Result {
         thread::sleep(Duration::from_millis(300));
         check("read while responding", eval(pet, read)? == true)?;
     }
+    if pet.state::<Host>().character.is_some() {
+        return bedtime_sequence(pet, "q", report);
+    }
     for target in ["mature", "q"] {
         invoke("form", target)?;
         wait("switch while reading", 5, || {
@@ -564,7 +567,7 @@ fn run(app: &AppHandle, count: usize, report: &mut Value) -> Result {
     if host.verify_room {
         return verify_room::run(pet, report);
     }
-    if host.verify_stride {
+    if host.verify_stride || (host.character.is_some() && !host.verify_life) {
         return verify_stride::run(pet, report);
     }
     if host.verify_life {
@@ -732,7 +735,12 @@ pub fn start(app: AppHandle) {
         let written = folder().is_ok_and(|path| {
             fs::create_dir_all(&path)
                 .and_then(|_| {
-                    let kind = if app.state::<Host>().verify_jetson {
+                    let host = app.state::<Host>();
+                    let kind = if host.character.is_some() && host.verify_life {
+                        "character-life"
+                    } else if host.character.is_some() {
+                        "character"
+                    } else if app.state::<Host>().verify_jetson {
                         "jetson"
                     } else if app.state::<Host>().verify_life {
                         "life"

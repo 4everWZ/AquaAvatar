@@ -65,6 +65,15 @@ impl ChatStore {
         Self { root: Some(root) }
     }
 
+    // Only accept a character id already validated by character_pack::load.
+    pub fn desktop(data: PathBuf, character: Option<&str>) -> Self {
+        let base = data.join("desktop-v2");
+        Self::at_root(match character {
+            Some(id) => base.join("characters").join(id),
+            None => base,
+        })
+    }
+
     fn pet_dir(&self, id: usize) -> Option<PathBuf> {
         self.root.as_ref().map(|r| r.join("pets").join(format!("pet-{id}")))
     }
@@ -275,6 +284,27 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn installed_character_records_never_alias_the_original_or_another_pack() {
+        let root = temp_root("pack");
+        let entry = MemoryEntry {
+            id: 1,
+            text: "test".into(),
+            created_at: 1,
+        };
+        ChatStore::desktop(root.clone(), Some("drop"))
+            .save_memories(1, &[entry])
+            .unwrap();
+        let reopen = |id| ChatStore::desktop(root.clone(), id).load_memories(1);
+        assert!(reopen(None).is_empty() && reopen(Some("another")).is_empty());
+        assert_eq!(reopen(Some("drop"))[0].text, "test");
+        assert_eq!(
+            ChatStore::desktop(root.clone(), None).root,
+            Some(root.join("desktop-v2"))
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

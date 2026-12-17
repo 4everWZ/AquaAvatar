@@ -27,6 +27,12 @@ test('the viewer exposes the folded portrait and six Q layers only', async t => 
   const lines = createInterface({ input: server.stdout });
   const [line] = await once(lines, 'line', { signal: AbortSignal.timeout(5000) });
   const base = line.match(/http:\/\/127\.0\.0\.1:\d+\//)[0] + 'rig-assets/';
+  for (const path of ['packages/contracts/desktop-pack.mjs', 'packages/engine/local-sprite.mjs',
+    'plugins/reading-attention/index.mjs', 'apps/viewer/sprite-preview.mjs']) {
+    const response = await fetch(new URL('/' + path, base));
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get('content-type'), /javascript/);
+  }
   const folded = await fetch(base + 'mature/png/folded.png');
   assert.equal(folded.headers.get('content-type'), 'image/png');
   assert.equal(folded.headers.get('cache-control'), 'no-store');

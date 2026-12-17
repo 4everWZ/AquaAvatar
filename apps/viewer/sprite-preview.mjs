@@ -1,19 +1,9 @@
-import { loadImageFromSource } from '../../packages/engine/assets.mjs';
-import { mountAvatar } from '../../packages/engine/index.mjs';
+import { prepareLocalSprite } from '../../packages/engine/local-sprite.mjs';
 import { validateSpriteManifest } from '../../packages/engine/sprite-manifest.mjs';
+import { validateDesktopPack } from '../../packages/contracts/desktop-pack.mjs';
+import { mountAvatar } from '../../packages/engine/index.mjs';
 import { behaviorPlugin } from '../../plugins/behavior/index.mjs';
 import { spritePetPlugin } from '../../plugins/sprite-pet/index.mjs';
-
-async function checkAtlas(url, atlas) {
-  const image = await loadImageFromSource(url, Image, undefined, '无法解码图集 ' + atlas.file);
-  try {
-    if (image.naturalWidth !== atlas.width || image.naturalHeight !== atlas.height) {
-      throw new Error('图集尺寸与清单不一致 ' + atlas.file);
-    }
-  } finally {
-    image.removeAttribute('src');
-  }
-}
 
 // Read the candidate once, inside onFrame, before WebGL clears the back
 // buffer. A legal atlas rectangle can still be transparent or off stage.
@@ -42,7 +32,7 @@ function rootFiles(files) {
 }
 
 export function createSpritePreview(stage, {
-  mount = mountAvatar, check = checkAtlas, onFrame, onError,
+  mount = mountAvatar, check, onFrame, onError,
 } = {}) {
   let current;
   let request = 0;
@@ -50,46 +40,34 @@ export function createSpritePreview(stage, {
   async function load(files) {
     const ticket = ++request;
     const entries = rootFiles(files);
-    const json = entries.get('manifest.json');
-    const manifest = validateSpriteManifest(JSON.parse(await json.text()));
-    const { form, designWidth, designHeight, bounds } = manifest;
-    const urls = new Map();
     const canvas = stage.ownerDocument.createElement('canvas');
     canvas.dataset.loading = '';
     canvas.setAttribute('aria-label', '精灵包预览');
-    let controller, visible, failure;
+    let controller, visible, failure, resources;
     const candidate = {
-      manifest,
+      get manifest() { return resources.manifest; },
       get controller() { return controller; },
       dispose() {
         controller?.dispose();
         canvas.remove();
-        for (const url of urls.values()) URL.revokeObjectURL(url);
+        resources?.dispose();
       },
     };
     try {
-      urls.set(json.name, URL.createObjectURL(json));
-      // The runtime loads non-idle atlases lazily. Check those before
-      // replacing a working preview, without pinning every decoded image.
-      for (const atlas of Object.values(manifest.atlases)) {
-        if (ticket !== request) return;
-        const file = entries.get(atlas.file);
-        if (!file) throw new Error('缺少图集 ' + atlas.file);
-        if (!urls.has(file.name)) urls.set(file.name, URL.createObjectURL(file));
-        await check(urls.get(file.name), atlas);
-      }
+      resources = await prepareLocalSprite(name => entries.get(name), {
+        check, stale: () => ticket !== request,
+        validate: data => data?.character === undefined ? validateSpriteManifest(data) : validateDesktopPack(data),
+      });
       if (ticket !== request) return;
+      const { form } = resources.manifest;
       stage.append(canvas);
       controller = await mount(canvas, {
         character: {
           id: 'local-preview', defaultForm: form,
-          forms: { [form]: {
-            width: designWidth, height: designHeight, bounds,
-            spritePack: { manifest: json.name },
-          } },
+          forms: { [form]: resources.rig },
         },
         plugins: [behaviorPlugin, spritePetPlugin],
-        resolveResource: (key, path) => key === form ? urls.get(path) : undefined,
+        resolveResource: resources.resolveResource,
         autoplay: false, pointer: false,
         onFrame(frame) {
           if (current === candidate) onFrame?.(frame);

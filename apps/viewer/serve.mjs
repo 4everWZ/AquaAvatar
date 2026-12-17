@@ -16,7 +16,8 @@ const routes = [
   [/^\/(apps\/viewer\/[\w-]+\.html)$/, root, 'text/html; charset=utf-8'],
   [/^\/(apps\/viewer\/[\w-]+\.css)$/, root, 'text/css; charset=utf-8'],
   [/^\/(packages\/contracts\/bedtime\.json)$/, root, 'application/json'],
-  [/^\/((?:apps\/viewer|packages\/engine|plugins\/(?:body|head|behavior|sprite-pet|reading-portrait)|characters\/dafeiyu)\/[\w-]+\.mjs)$/, root, 'text/javascript; charset=utf-8'],
+  [/^\/(packages\/contracts\/desktop-pack\.mjs)$/, root, 'text/javascript; charset=utf-8'],
+  [/^\/((?:apps\/viewer|packages\/engine|plugins\/(?:body|head|behavior|sprite-pet|reading-portrait|reading-attention)|characters\/dafeiyu)\/[\w-]+\.mjs)$/, root, 'text/javascript; charset=utf-8'],
 ];
 
 const server = createServer(async (request, response) => {

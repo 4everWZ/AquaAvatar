@@ -174,6 +174,21 @@ pub fn run(pet: &WebviewWindow, report: &mut Value) -> Result {
     let bubble = pet
         .get_webview_window("bubble-1")
         .ok_or("missing quick chat")?;
+    if let Some(pack) = &host.character {
+        wait("external character in pet and local chat", 3, || {
+            eval(pet, "document.querySelector('.pet')?.getAttribute('aria-label')").ok() == Some(json!(pack.name))
+                && eval(&bubble, "document.querySelector('[data-connection=local] .identity strong')?.textContent").ok() == Some(json!(pack.name))
+        })?;
+        invoke(&bubble, "pet_pack", json!({"file":"manifest.json"}), false)?;
+        invoke(pet, "pet_pack", json!({"file":"../manifest.json"}), false)?;
+        invoke(
+            pet,
+            "pet_set_pref",
+            json!({"key":"form","value":"mature"}),
+            false,
+        )?;
+        report["isolated_character"] = json!(true);
+    }
     let before = bubble.outer_position().map_err(message)?;
     // The first desktop window starts at the right edge. A second excursion
     // with the same step plan should approach the user's original placement.
@@ -198,6 +213,19 @@ pub fn run(pet: &WebviewWindow, report: &mut Value) -> Result {
     let second = stroll(pet, 1)?;
     check("return near origin", (first + second).abs() < first.abs())?;
     report["q_displacement_px"] = json!([first, second]);
+    if host.character.is_some() {
+        invoke(
+            pet,
+            "pet_open_panel",
+            json!({"expanded":true,"tab":"settings"}),
+            true,
+        )?;
+        wait("single form settings", 8, || {
+            pet.get_webview_window("bubble-1").is_some_and(|window|
+                eval(&window, "!!document.querySelector('[data-pref=gaze]') && !document.querySelector('[data-pref=form-mature],[data-pref=fullRoom]')").ok() == Some(json!(true)))
+        })?;
+        return Ok(());
+    }
 
     pref(pet, "form", "mature")?;
     wait("mature ready", 5, || form(pet) == Some(json!("mature")))?;

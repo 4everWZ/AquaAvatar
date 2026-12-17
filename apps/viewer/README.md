@@ -10,7 +10,7 @@ node apps/viewer/serve.mjs
 
 ## 本地精灵包
 
-打开[本地精灵包](http://127.0.0.1:4186/apps/viewer/sprites.html)，直接选择一个形态的 `sprite` 目录，例如 `.local/sprite-pack/full/q/sprite`。目录第一层需有 `manifest.json` 和清单列出的全部图集。支持 `q` 和 `mature`，可省略尾部热区。选择动作可连播或暂停逐帧检视。
+打开[本地精灵包](http://127.0.0.1:4186/apps/viewer/sprites.html)，直接选择一个形态的 `sprite` 目录，例如 `.local/sprite-pack/full/q/sprite`。目录第一层需有 `manifest.json` 和清单列出的全部图集。支持 `q` 和 `mature`，可省略尾部热区。选择动作可连播或暂停逐帧检视。也可选择发行目录的 `characters/drop-demo`。声明 `character` 的包按[桌宠契约](../../packages/contracts/desktop-pack.mjs)验证，Lite 只用于预览。
 
 检视页沿用引擎的精灵清单校验与行为、渲染插件，单独检查图集尺寸和待机首帧。新包加载失败时保留原画面与播放进度。文件仅在当前页读取，刷新页面后需重选。此入口不上传、不安装，也不会替换桌宠或工坊的角色包。
 

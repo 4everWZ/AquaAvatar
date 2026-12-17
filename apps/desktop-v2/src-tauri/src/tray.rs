@@ -61,7 +61,7 @@ unsafe extern "system" fn moved(
     result
 }
 
-fn icon(hwnd: HWND) -> NOTIFYICONDATAW {
+fn icon(hwnd: HWND, name: &str) -> NOTIFYICONDATAW {
     let mut data = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd,
@@ -76,11 +76,10 @@ fn icon(hwnd: HWND) -> NOTIFYICONDATAW {
             data.hIcon = LoadIconW(ptr::null_mut(), IDI_APPLICATION);
         }
     }
-    for (dest, src) in data
-        .szTip
-        .iter_mut()
-        .zip("Aqua · 单击恢复，右键菜单".encode_utf16())
-    {
+    // Leave room for the hint and a NUL even for supplementary characters.
+    let short: String = name.chars().take(54).collect();
+    let tip = format!("{short} · 单击恢复，右键菜单");
+    for (dest, src) in data.szTip.iter_mut().zip(tip.encode_utf16()) {
         *dest = src;
     }
     data
@@ -94,7 +93,7 @@ pub fn install(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
             drop(Box::from_raw(state));
             return Err("tray callback failed".into());
         }
-        if Shell_NotifyIconW(NIM_ADD, &icon(hwnd)) == 0 {
+        if Shell_NotifyIconW(NIM_ADD, &icon(hwnd, app.state::<Host>().character_name())) == 0 {
             RemoveWindowSubclass(hwnd, Some(callback), 1);
             drop(Box::from_raw(state));
             return Err("tray icon unavailable".into());
