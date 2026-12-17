@@ -133,9 +133,70 @@ def crop_layer(image: Image.Image) -> tuple[Image.Image, list[int]]:
     return cropped, [x, y, right - x, bottom - y]
 
 
+def scene_plates(root: Path, recipe: dict, painting: Image.Image):
+    """Split a registered scene without resampling or repainting visible pixels."""
+    scene = recipe["scene"]
+    if max(painting.size) > 4096 or painting.getchannel("A").getextrema()[0] != 255:
+        raise ValueError("expected an opaque scene up to 4096 pixels per side")
+    box = rect(scene["crop"], painting.size)
+    if max(scene["crop"][2:]) > 2048 or "height" in recipe:
+        raise ValueError("a scene uses the original resolution and a portrait crop up to 2048")
+
+    def matte(name):
+        mask = source_image(root, name)
+        if mask.size != painting.size:
+            raise ValueError("all mattes must match the scene canvas")
+        return mask.convert("L")
+
+    actor = matte(scene["actor"])
+    bounds = actor.getbbox()
+    if not bounds:
+        raise ValueError("missing seated actor")
+    if not (box[0] <= bounds[0] and box[1] <= bounds[1] and
+            box[2] >= bounds[2] and box[3] >= bounds[3]):
+        raise ValueError("the portrait crop would clip the actor")
+    room = source_image(root, scene["room"])
+    if room.size != painting.size or room.getchannel("A").getextrema()[0] != 255:
+        raise ValueError("empty room must be opaque and registered to the scene")
+    # Only use inpainting under the character and its antialiased perimeter.
+    # Original contact shadows and the rest of the room remain untouched.
+    fill = actor.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(1))
+    background = Image.composite(room, painting, fill)
+    master = painting.crop(box)
+    actor = actor.crop(box)
+    master.putalpha(actor)
+    body = actor.copy()
+    parts = {}
+    for layer in recipe["layers"]:
+        name = layer["id"]
+        if not MOVING.fullmatch(name):
+            continue
+        region = matte(layer["matte"]).crop(box)
+        # Assign each edge sample to one layer only. Doubling fractional alpha
+        # would darken the static silhouette and make a seam on the book.
+        # A low-alpha fringe belongs to the moving strand, never to the stationary body.
+        selected = region.point(lambda a: 255 if a > 0 else 0)
+        part = master.copy()
+        part.putalpha(ImageChops.multiply(body, selected))
+        body.paste(0, mask=selected)
+        parts[name] = part
+    parts["body"] = master.copy()
+    parts["body"].putalpha(body)
+    registration = {"width": painting.width, "height": painting.height, "origin": list(box[:2])}
+    return master, parts, registration, background
+
+
 def assemble(root: Path, recipe: dict) -> tuple[dict, dict[str, Image.Image], Image.Image]:
+    manifest, outputs, reference, _ = assemble_pack(root, recipe)
+    return manifest, outputs, reference
+
+
+def assemble_pack(root: Path, recipe: dict):
     reference = source_image(root, recipe["master"])
-    height = recipe.get("height", 1536)
+    parts, scene, room = {}, None, None
+    if "scene" in recipe:
+        reference, parts, scene, room = scene_plates(root, recipe, reference)
+    height = reference.height if scene else recipe.get("height", 1536)
     if type(height) is not int or not 1 <= height <= 2048 or height > reference.height:
         raise ValueError("height must not upscale the master or exceed 2048")
     size = round(reference.width * height / reference.height), height
@@ -150,6 +211,8 @@ def assemble(root: Path, recipe: dict) -> tuple[dict, dict[str, Image.Image], Im
         "width": size[0], "height": size[1],
         "anchor": list(point(recipe["anchor"], size)), "layers": [],
     }
+    if scene:
+        manifest["scene"] = scene
     outputs = {}
     body_alpha = None
     if not isinstance(recipe["layers"], list) or not 1 <= len(recipe["layers"]) <= 24:
@@ -163,7 +226,7 @@ def assemble(root: Path, recipe: dict) -> tuple[dict, dict[str, Image.Image], Im
             raise ValueError("invalid reading layer name")
         if name in outputs:
             raise ValueError("duplicate reading layer name")
-        image = prepare_layer(root, spec, size)
+        image = parts[name] if name in parts else prepare_layer(root, spec, size)
         if name not in OVERLAYS and image.getchannel("A").getextrema()[0] > ALPHA_THRESHOLD:
             raise ValueError("full-canvas character layers need transparency")
         if name == "body":
@@ -197,7 +260,7 @@ def assemble(root: Path, recipe: dict) -> tuple[dict, dict[str, Image.Image], Im
         outputs[name] = cropped
     if body_alpha is None:
         raise ValueError("missing body layer")
-    return manifest, outputs, reference
+    return manifest, outputs, reference, room
 
 
 def composite(manifest: dict, images: dict, enabled=()) -> Image.Image:
@@ -215,17 +278,25 @@ def write_json(path: Path, value: dict) -> None:
 
 def build(root: Path, recipe_name="reading/recipe.json") -> dict:
     recipe = read_json(local_path(root, recipe_name), "private reading recipe")
-    manifest, images, master = assemble(root, recipe)
+    manifest, images, master, room = assemble_pack(root, recipe)
     output = local_path(root, DEFAULT_OUTPUT)
     portrait = local_path(root, PORTRAIT)
     review = local_path(root, "reading/review")
     # Resolve every destination before writing to avoid aliased files and overwriting inputs.
     files = [output / item["file"] for item in manifest["layers"]] + [output / "manifest.json", portrait]
     files += [review / name for name in ("rest.png", "reply.png", "blink.png", "quality.json")]
+    if room is not None:
+        files.extend([output / "room.png", review / "scene.png"])
     if any(path.resolve() != path or (path.exists() and path.stat().st_nlink != 1) for path in files):
         raise ValueError("invalid output destination")
     sources = {local_path(root, recipe_name), local_path(root, recipe["master"])}
+    if room is not None:
+        sources.update(local_path(root, recipe["scene"][key]) for key in ("actor", "room"))
     for layer in recipe["layers"]:
+        if room is not None and layer["id"] not in OVERLAYS:
+            if "matte" in layer:
+                sources.add(local_path(root, layer["matte"]))
+            continue
         for plate in layer.get("plates", [layer]):
             sources.add(local_path(root, plate["source"]))
     if sources.intersection(files):
@@ -247,8 +318,16 @@ def build(root: Path, recipe_name="reading/recipe.json") -> dict:
     }
     if not report["support"]["overlap_pixels"]:
         raise ValueError("no opaque overlap with the original portrait")
+    if room is not None:
+        restored = room.copy()
+        restored.alpha_composite(rest, tuple(manifest["scene"]["origin"]))
+        original = source_image(root, recipe["master"])
+        report["scene"] = compare_pixels(restored, original)
     output.mkdir(parents=True, exist_ok=True)
     review.mkdir(parents=True, exist_ok=True)
+    if room is not None:
+        room.convert("RGB").save(output / "room.png")
+        restored.save(review / "scene.png")
     for item in manifest["layers"]:
         images[item["id"]].save(output / item["file"])
     write_json(output / "manifest.json", manifest)
@@ -267,10 +346,12 @@ def build(root: Path, recipe_name="reading/recipe.json") -> dict:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--recipe", default="reading/recipe.json", help="path relative to .local")
+    parser.add_argument("--recipe", default="reading/recipe.json", help="path relative to the workspace")
+    parser.add_argument("--workspace", help="isolated build directory inside .local, including inputs")
     args = parser.parse_args(argv)
     try:
-        report = build(LOCAL, args.recipe)
+        root = local_path(LOCAL, args.workspace) if args.workspace else LOCAL
+        report = build(root, args.recipe)
     except (ConfigError, KeyError, OSError, TypeError, ValueError) as exc:
         print(f"Unable to build the local reading portrait ({type(exc).__name__}).", file=sys.stderr)
         return 1
