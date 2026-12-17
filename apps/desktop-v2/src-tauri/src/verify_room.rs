@@ -149,13 +149,28 @@ fn scene(pet: &WebviewWindow, name: &str) -> Result<HWND> {
     check_surface(hwnd)
 }
 
-fn body_and_floor(pet: &WebviewWindow) -> Result {
+fn body_and_floor(pet: &WebviewWindow, registered: bool) -> Result {
     let owner = pet.hwnd().map_err(message)?.0 as HWND;
     let witness = Witness::new()?;
     let r = rect(owner)?;
     witness.place(check_surface(owner)?, r)?;
+    // The registered wide shot has a narrow gap below the book at the viewport
+    // center. Sample the apron interior, clear of downscaled mask boundaries.
+    let (x, y) = if registered { (866, 480) } else { (760, 450) };
+    let mut hits = [false; 3];
     wait("actor intercepts, background reaches witness", 3, || {
-        root_at(r, 80, 160) == witness.0 && root_at(r, 760, 450) == owner
+        hits = [
+            root_at(r, 80, 160) == witness.0,
+            root_at(r, 240, 160) == witness.0,
+            root_at(r, x, y) == owner,
+        ];
+        hits.iter().all(|hit| *hit)
+    })
+    .map_err(|error| {
+        format!(
+            "{error} (margin through={}, room through={}, body hit={})",
+            hits[0], hits[1], hits[2]
+        )
     })
 }
 
@@ -203,22 +218,31 @@ pub fn run(pet: &WebviewWindow, report: &mut Value) -> Result {
     })?;
     pref("form", "mature")?;
     scene(pet, "close")?;
-    body_and_floor(pet)?;
+    let layout = eval(pet, "document.documentElement.dataset.roomLayout")?;
+    let registered = layout == "registered";
+    check("known reading layout", registered || layout == "legacy")?;
+    report["layout"] = layout;
+    body_and_floor(pet, registered)?;
     report["near"] = json!(true);
     reply_while_reading(pet, report)?;
     control(pet, "camera")?;
     scene(pet, "wide")?;
-    body_and_floor(pet)?;
+    body_and_floor(pet, registered)?;
     report["wide"] = json!(true);
     {
         let witness = Witness::new()?;
         let r = rect(hwnd)?;
         witness.place(check_surface(hwnd)?, r)?;
-        // Mid-shaft, right fluke and the open space between her calves and tail.
+        // Independently measured from the two compositions, in viewport units.
+        let (shaft, fluke, gap) = if registered {
+            ((1135, 617), (1090, 827), (892, 743))
+        } else {
+            ((900, 674), (931, 813), (820, 735))
+        };
         wait("whale tail silhouette and interior gap", 3, || {
-            root_at(r, 900, 674) == hwnd
-                && root_at(r, 931, 813) == hwnd
-                && root_at(r, 820, 735) == witness.0
+            root_at(r, shaft.0, shaft.1) == hwnd
+                && root_at(r, fluke.0, fluke.1) == hwnd
+                && root_at(r, gap.0, gap.1) == witness.0
         })?;
         report["tail_and_gap"] = json!(true);
     }
@@ -238,7 +262,7 @@ pub fn run(pet: &WebviewWindow, report: &mut Value) -> Result {
     })?;
     command("edit", 0)?;
     wait("room exit edit", 3, || editing(pet, false))?;
-    body_and_floor(pet)?;
+    body_and_floor(pet, registered)?;
     let plate = check_surface(hwnd)?;
     let pos = pet.outer_position().map_err(message)?;
     pet.set_position(PhysicalPosition::new(pos.x - 12, pos.y - 10))
@@ -253,14 +277,19 @@ pub fn run(pet: &WebviewWindow, report: &mut Value) -> Result {
     })?;
     pref("visibility", "true")?;
     scene(pet, "wide")?;
-    body_and_floor(pet)?;
+    body_and_floor(pet, registered)?;
     report["hide_restore"] = json!(true);
 
     let witness = Witness::new()?;
     let r = rect(hwnd)?;
     witness.place(check_surface(hwnd)?, r)?;
-    let bed = || root_at(r, 1440, 630);
-    let sofa = || root_at(r, 588, 550);
+    let (rest, books) = if registered {
+        ((1301, 479), (358, 518))
+    } else {
+        ((1440, 630), (588, 550))
+    };
+    let nap = || root_at(r, rest.0, rest.1);
+    let read = || root_at(r, books.0, books.1);
     let selecting = |on: bool| {
         ui(
             pet,
@@ -268,12 +297,12 @@ pub fn run(pet: &WebviewWindow, report: &mut Value) -> Result {
         )
     };
     wait("furniture passes by default", 3, || {
-        bed() == witness.0 && sofa() == witness.0
+        nap() == witness.0 && read() == witness.0
     })?;
     for cancel in [true, false] {
         control(pet, "furniture")?;
         wait("only enabled furniture", 3, || {
-            selecting(true) && bed() == hwnd && sofa() == hwnd && root_at(r, 80, 160) == witness.0
+            selecting(true) && nap() == hwnd && read() == hwnd && root_at(r, 240, 160) == witness.0
         })?;
         if cancel {
             pet.eval("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))")
@@ -283,7 +312,7 @@ pub fn run(pet: &WebviewWindow, report: &mut Value) -> Result {
                 .map_err(message)?;
         }
         wait("furniture immediately passes through again", 3, || {
-            selecting(false) && bed() == witness.0
+            selecting(false) && nap() == witness.0 && read() == witness.0
         })?;
     }
     wait("invitation reached life scheduler", 3, || {

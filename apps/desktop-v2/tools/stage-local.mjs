@@ -4,11 +4,17 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dafeiyuCharacter, isStandingTail } from '../../../characters/dafeiyu/local.mjs';
 import { validateSpriteManifest } from '../../../packages/engine/sprite-manifest.mjs';
-import { validateReadingManifest } from '../../../plugins/reading-portrait/index.mjs';
+import { readingRegistration, validateReadingManifest } from '../../../plugins/reading-portrait/index.mjs';
+import { roomSizeMatches } from '../src/readingScene.mjs';
 
 const project = fileURLToPath(new URL('../', import.meta.url));
 const MAX_ATLAS_BYTES = 8 * 1024 * 1024;
 const PNG_MAGIC = '89504e470d0a1a0a';
+
+export function readingDirectory() {
+  return process.env.AQUA_READING_DIR
+    ? resolve(process.env.AQUA_READING_DIR) : join(project, '../../.local/reading');
+}
 
 function hasValidMagic(bytes, mime) {
   if (mime === 'image/png') {
@@ -90,6 +96,7 @@ export async function readingPack(input) {
   const raw = await optionalJson(join(directory, 'manifest.json'));
   if (!raw) return null;
   const { apiVersion, format, width, height, anchor, layers } = validateReadingManifest(raw);
+  const scene = readingRegistration(raw);
   const files = ['room.png'];
   for (const { file, rect } of [...layers, { file: 'room.png' }]) {
     if (rect && file.toLowerCase() === 'room.png') throw new Error('Reserved reading plate filename.');
@@ -101,13 +108,13 @@ export async function readingPack(input) {
     const bytes = await readFile(path);
     const w = bytes.readUInt32BE(16), h = bytes.readUInt32BE(20);
     if (!hasValidMagic(bytes, 'image/png') || bytes.toString('ascii', 12, 16) !== 'IHDR'
-        || (rect ? w !== rect[2] || h !== rect[3] : !w || w > 4096 || w * 9 !== h * 16)) {
+        || (rect ? w !== rect[2] || h !== rect[3] : !roomSizeMatches(scene, w, h))) {
       throw new Error('Invalid reading plate: ' + file);
     }
     if (rect) files.push(file);
   }
   // Only the public playback schema goes into the executable, never production notes.
-  const manifest = { apiVersion, format, width, height, anchor,
+  const manifest = { apiVersion, format, width, height, anchor, scene,
     layers: layers.map(({ id, file, rect, path, ground }) => ({ id, file, rect, path, ground })) };
   return { directory, manifest, files };
 }
@@ -196,6 +203,5 @@ export async function stageLocal({
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await stageLocal({ readingInput: process.env.AQUA_READING_DIR
-    ? resolve(process.env.AQUA_READING_DIR) : join(project, '../../.local/reading') });
+  await stageLocal({ readingInput: readingDirectory() });
 }

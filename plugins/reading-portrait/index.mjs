@@ -8,6 +8,19 @@ const patches = new Set(['eyes_up', 'eyes_half', 'eyes_closed', 'mouth_small', '
 const animated = id => id === 'tail' || hair.test(id);
 const pixelExtent = n => Number.isInteger(n) && n > 0 && n <= 2048;
 
+// The portrait may be a native-resolution crop of a larger, already lit scene.
+// Expose only the registration used for playback, never local production notes.
+export function readingRegistration({ width, height, scene }) {
+  if (scene === undefined) return undefined;
+  const { width: w, height: h, origin } = scene ?? {};
+  if (![w, h].every(n => Number.isInteger(n) && n > 0 && n <= 4096)
+    || !Array.isArray(origin) || origin.length !== 2 || !origin.every(n => Number.isInteger(n) && n >= 0)
+    || origin[0] + width > w || origin[1] + height > h) {
+    throw new RangeError('Invalid reading scene registration.');
+  }
+  return { width: w, height: h, origin: [...origin] };
+}
+
 /** The desktop stager and browser read the same format. Paths are flat, local PNG basenames. */
 export function validateReadingManifest(raw) {
   if (raw?.format !== 'aqua-reading-portrait' || raw.apiVersion !== 1) {
@@ -19,6 +32,7 @@ export function validateReadingManifest(raw) {
   if (!pixelExtent(width) || !pixelExtent(height) || !point(anchor)) {
     throw new RangeError('Invalid reading portrait dimensions or seat anchor.');
   }
+  readingRegistration(raw);
   if (!Array.isArray(layers) || layers.length < 1 || layers.length > 24) {
     throw new RangeError('Invalid reading layer count.');
   }
@@ -324,7 +338,7 @@ export function createReadingPortrait(manifest, images) {
   let gpu = createMeshRenderer(width, height);
   let disposed = false;
   return {
-    width, height, anchor: [...anchor],
+    width, height, anchor: [...anchor], scene: readingRegistration(manifest),
     draw(ctx, pose = {}) {
       if (disposed) throw new Error('Reading portrait has been disposed.');
       const time = Number.isFinite(pose.seconds) ? Math.max(0, pose.seconds) : 0;

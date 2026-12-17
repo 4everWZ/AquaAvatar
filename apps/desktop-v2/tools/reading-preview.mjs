@@ -56,6 +56,7 @@ async function start() {
   function configure() {
     const isolated = view === 'full' || view === 'detail';
     stage.toggleAttribute('data-isolated', isolated);
+    stage.toggleAttribute('data-full-scene', !!portrait.scene && view === 'wide');
     room.canvas.hidden = isolated;
     if (isolated) {
       const ratio = stage.clientWidth / stage.clientHeight;
@@ -64,7 +65,7 @@ async function start() {
     } else {
       reader.canvas.width = room.canvas.width;
       reader.canvas.height = room.canvas.height;
-      paintRoom(room, background, view);
+      paintRoom(room, background, view, portrait);
     }
     reader.imageSmoothingQuality = 'high';
     draw();

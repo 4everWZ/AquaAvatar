@@ -101,6 +101,15 @@ test('stage only registered reading files and reject broken replacements before 
   await writeFile(join(source, 'pose.png'), makePngHeader(80, 140));
   await writeFile(join(source, 'room.png'), makePngHeader(900, 1600));
   await assert.rejects(stage(), /Invalid reading plate/);
+  const scene = { width: 2496, height: 1664, origin: [704, 64] };
+  manifest.scene = { ...scene, notes: 'private' };
+  await writeFile(join(source, 'manifest.json'), JSON.stringify(manifest));
+  await writeFile(join(source, 'room.png'), makePngHeader(1600, 900));
+  await assert.rejects(stage(), /Invalid reading plate/);
+  assert.equal(JSON.parse(await readFile(join(staged, 'manifest.json'))).scene, undefined);
+  await writeFile(join(source, 'room.png'), makePngHeader(2496, 1664));
+  await stage();
+  assert.deepEqual(JSON.parse(await readFile(join(staged, 'manifest.json'))).scene, scene);
   manifest.layers[0].file = 'Room.png';
   await writeFile(join(source, 'manifest.json'), JSON.stringify(manifest));
   await assert.rejects(stage(), /Reserved/);

@@ -85,6 +85,19 @@ test('speech and blinks replace a single face patch at a time without disturbing
   assert.deepEqual(Object.keys(rig.render(5)), ['tail', 'back_hair_l', 'body', 'front_hair_tuft']);
 });
 
+test('an optional scene registers the whole portrait inside the backdrop at integer coordinates', () => {
+  const { manifest, images } = fixture();
+  const scene = { width: 2496, height: 1664, origin: [1696, 464] };
+  for (const value of [null, {}, { ...scene, width: 4097 }, { ...scene, height: 1664.5 },
+    ...[[0], [-1, 0], [0.5, 4], [1697, 0], [0, 465], [1, 2, 3]].map(origin => ({ ...scene, origin }))]) {
+    assert.throws(() => validateReadingManifest({ ...manifest, scene: value }), /scene registration/);
+  }
+  const player = createReadingPortrait({ ...manifest, scene: { ...scene, notes: 'private' } }, images);
+  assert.deepEqual(player.scene, scene);
+  assert.notEqual(player.scene.origin, scene.origin);
+  player.dispose();
+});
+
 test('a grounded tail bends along its shaft with a fixed root, locked contacts and a single fluke plane', t => {
   const rig = mount();
   t.after(() => rig.dispose());
@@ -163,6 +176,7 @@ test('a shared cutout with long locks never shifts the crown or bangs over the e
 
 test('directory loader cancels sibling requests and releases all of its own images on failure, abort or disposal', async t => {
   const { manifest, images } = fixture();
+  manifest.scene = { width: 2496, height: 1664, origin: [704, 64] };
   let mode = 'normal';
   const active = new Set();
   const previous = globalThis.Image;
@@ -186,6 +200,7 @@ test('directory loader cancels sibling requests and releases all of its own imag
     return { ok: true, json: async () => manifest };
   });
   const player = await loadReadingPortrait(dir);
+  assert.deepEqual(player.scene, manifest.scene);
   assert.equal(active.size, manifest.layers.length);
   player.dispose();
   assert.equal(active.size, 0);

@@ -6,7 +6,7 @@ Windows x64 的 `2.0.0-alpha.6` 使用 Tauri 2、系统 WebView2、React 和 Typ
 
 1. 在桌宠上右键进入编辑，按 F 切到常规版，按 Esc 完成。悬停后点「动 → 看书」。进入沙发近景，Aqua 可以拿着书抬眼回应。
 2. 点「全景」查看整间小屋，点「近景」返回。普通模式下只有角色和显示的控件接收点击，背景、投影、腿与鲸尾间的空隙可点到下方窗口。
-3. 点「家具」临时展开全景。点沙发邀请继续阅读，点床邀请休息。选中一次、按 Esc、隐藏窗口、进入编辑或离开房间都会退出选择。已有安排可点「动 → 取消邀请」。
+3. 点「家具」临时展开全景。窗边小屋里，点左侧桌上的书邀请继续阅读，点沙发右侧的靠垫邀请休息。旧包保留沙发和床的入口。选中一次、按 Esc、隐藏窗口、进入编辑或离开房间都会退出选择。已有安排可点「动 → 取消邀请」。
 4. 离线预览文件 `reading.html` 可独立切换近景、全景、全身和特写，演示安静阅读与回应，不连接服务或改动生活进度。
 
 ## 试用睡前流程
@@ -52,7 +52,7 @@ cargo build --release --locked --offline
 
 无本地素材时可用 `pnpm run build` 验证类型检查与前端构建。实际打包运行需先用 `build:local` 再编译原生宿主。切勿将私有原画、图层或 `.local/` 图集随产物对外分发。
 
-`--verify-room` 使用交互 Windows 会话和受控的底层窗口，检查两个镜头、尾巴与轮廓空隙、原位回答、工具栏、临时家具、缩放移动、隐藏恢复和退出。报告见 `verification/room-1.json`。`node tools/export-reading.mjs` 把当前装配好的阅读资源写入仓库下的 `.local/reading/reading.html`。
+`--verify-room` 使用交互 Windows 会话和受控的底层窗口，检查两个镜头、尾巴与轮廓空隙、原位回答、工具栏、临时家具、缩放移动、隐藏恢复和退出。报告见 `verification/room-1.json`。`node tools/export-reading.mjs` 将已装配的阅读资源导出为 `AQUA_READING_DIR` 下的 `reading.html`，默认路径为 `.local/reading/reading.html`。构建与导出请使用同一目录。
 
 `--verify` 分别传入 `--pets 1`、`2`、`4` 检查窗口、编辑、轮廓、追视、悬浮栏、双态面板与释放。`--verify-life` 需要完整 Chibi 包，使用内存存档、模拟对话阶段和真实 WebView2 检查跨形态状态及就寝动作，报告位于可执行文件旁的 `verification/life-1.json`。两者均离线运行。配置了测试设备时可另行运行 `.\target\release\aqua-avatar-p0.exe --verify-jetson --pets 2` 验证流式推理、增量前缀、记忆、停止、隔离与清空。
 

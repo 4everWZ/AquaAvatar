@@ -22,6 +22,7 @@ export function Pet() {
   const roomRef = useRef<ReturnType<typeof readingRoom> | null>(null)
   const targetRef = useRef<HTMLDivElement>(null)
   const [camera, setCamera] = useState<Camera>('off')
+  const [roomTargets, setRoomTargets] = useState(furniture)
   const [selecting, setSelecting] = useState(false)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const submenuRef = useRef<HTMLDivElement>(null)
@@ -121,9 +122,10 @@ export function Pet() {
     let posture = 'idle'
     const reader = portraitRef.current!
     const room = readingRoom(reader, signal, {
-      changed(mode) {
+      changed(mode, targets) {
         if (!pet || signal.aborted || failed) return
         setCamera(mode)
+        setRoomTargets(targets)
         if (mode !== 'wide') setSelecting(false)
         if (mode !== 'off') {
           pet.pause()
@@ -457,7 +459,7 @@ export function Pet() {
       <canvas ref={portraitRef} data-reading="" aria-hidden="true" width={1440} height={810}
         onPointerMove={scheduleShow} style={{ display: camera === 'off' ? 'none' : 'block' }} />
       {!editing && selecting && camera === 'wide' && <div ref={targetRef} className="room-targets">
-        {furniture.map(({ id, label, rect: [x, y, w, h] }) => <button type="button" key={id} data-invite={id}
+        {roomTargets.map(({ id, label, rect: [x, y, w, h] }) => <button type="button" key={id} data-invite={id}
           style={{ left: x / 16 + '%', top: y / 9 + '%', width: w / 16 + '%', height: h / 9 + '%' }}
           onClick={() => {
             setSelecting(false)

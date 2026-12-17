@@ -1,5 +1,5 @@
 import { loadReadingPortrait } from '../../../plugins/reading-portrait/index.mjs'
-import { paintReader, roomPacket } from './readingScene.mjs'
+import { furniture, paintReader, readingNook, roomPacket } from './readingScene.mjs'
 import { setRoom } from './bridge'
 import type { Activity } from './petGesture'
 import type { Point } from './geometry'
@@ -10,7 +10,7 @@ type Portrait = Awaited<ReturnType<typeof loadReadingPortrait>>
 // The native surface carries only the immutable set. The transparent actor
 // surface stays in this WebView, including where the background shows through.
 export function readingRoom(canvas: HTMLCanvasElement, signal: AbortSignal, events: {
-  changed(camera: Camera): void
+  changed(camera: Camera, targets: typeof furniture): void
   rendered(): void
   fault(): void
 }) {
@@ -81,8 +81,12 @@ export function readingRoom(canvas: HTMLCanvasElement, signal: AbortSignal, even
       delete marker.reader
       delete marker.mouth
       delete marker.eyes
-    } else if (visible) frame = requestAnimationFrame(tick)
-    events.changed(current)
+      delete marker.roomLayout
+    } else {
+      marker.roomLayout = portrait?.scene ? 'registered' : 'legacy'
+      if (visible) frame = requestAnimationFrame(tick)
+    }
+    events.changed(current, portrait?.scene ? readingNook : furniture)
   }
 
   // Serialize native commits. Changing forms during decoding or while the IPC
@@ -107,7 +111,7 @@ export function readingRoom(canvas: HTMLCanvasElement, signal: AbortSignal, even
           stop()
           paint(target)
         }
-        await setRoom(roomPacket(backdrop, target, text))
+        await setRoom(roomPacket(backdrop, target, text, portrait))
         paintedNotice = text
         if (!signal.aborted && !refresh) activate(target)
       }
