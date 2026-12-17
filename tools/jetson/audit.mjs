@@ -1,4 +1,5 @@
 import { requireEvidence as check } from './realtime.mjs';
+import { negotiatedDuplex } from '../../plugins/voice/index.mjs';
 
 const delta = e => e.type === 'response.audio.delta' || e.type === 'response.output_audio.delta';
 const input = e => e.type === 'input_audio_buffer.append';
@@ -20,7 +21,8 @@ function playback(trace, start, stop, after, overlap) {
     if (delta(e)) sent += e.samples;
     if (ack(e)) {
       check(e.ms > start.ms && e.ms <= stop.ms && e.played_ms > played &&
-        natural(e.played_ms) && e.committed_ms === e.played_ms && e.played_ms <= Math.ceil(sent / 24),
+        natural(e.played_ms) && e.committed_ms === e.played_ms &&
+        e.played_ms <= Math.ceil(e.ms - start.ms) && e.played_ms <= Math.ceil(sent / 24),
       '播放回执超出 24kHz PCM 或未实际播放');
       played = e.played_ms;
     }
@@ -69,8 +71,9 @@ function evaluate({ plan, trace, samples, reviews }) {
     check(rows.every((e, i) => Number.isFinite(e.ms) && e.ms >= 0 &&
       (!i || (rows === samples ? e.ms > rows[i - 1].ms : e.ms >= rows[i - 1].ms))), '时间轴无效');
   }
-  check(trace[0].type === 'session.created' && trace[0].implementation === 'model_native_duplex' &&
-    trace[0].referenceAttached === true && trace[0].ackOnly === true, '缺少原生双工、参考音色或实播回执配置');
+  const implementation = negotiatedDuplex(trace[0].session);
+  check(trace[0].type === 'session.created' && implementation && trace[0].implementation === implementation &&
+    trace[0].referenceAttached === true && trace[0].ackOnly === true, '缺少双工协商、参考音色或实播回执配置');
   const marks = trace.slice(1).filter(e => !(input(e) || delta(e) || ack(e)));
   const order = ['ask.end', 'speaker.start', 'screen.changed', 'barge.start',
     'speaker.stop', 'barge.end', 'speaker.start', 'speaker.stop'];
@@ -119,7 +122,7 @@ function evaluate({ plan, trace, samples, reviews }) {
   if (memory.maxSwapStreak > 1) issues.push('连续采样区间发生换页，须复核');
   // A JSON file cannot attest hardware, model implementation, or the human listener.
   const status = issues.length ? 'blocked' : source === 'simulation' ? 'simulation_only' : 'review_required';
-  return { status, source, trials, firstVoiceP95Ms, silenceP95Ms, memory, issues };
+  return { status, source, implementation, trials, firstVoiceP95Ms, silenceP95Ms, memory, issues };
 }
 
 export function audit(data) {

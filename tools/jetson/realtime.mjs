@@ -1,4 +1,5 @@
 import { screen } from './challenge.mjs';
+import { duplexEvidence, negotiatedDuplex } from '../../plugins/voice/index.mjs';
 
 export function requireEvidence(test, reason) {
   if (!test) throw new Error(reason);
@@ -72,9 +73,12 @@ export function capture(plan, source) {
         configured = event.session.playback_commit_policy === 'ack_only';
       } else if (type === 'session.created') {
         requireEvidence(!sessionId && configured, '没有参考音色、实播回执或重复握手');
+        const session = duplexEvidence(event.session);
+        const implementation = negotiatedDuplex(session);
+        requireEvidence(implementation, '服务未确认双工、回执策略或 PCM 规格');
+        requireEvidence(!event.session_id || !event.session.id || event.session_id === event.session.id, '握手会话不一致');
         sessionId = event.session.id ?? event.session_id;
-        record(ms, { type, referenceAttached: true, ackOnly: true,
-          implementation: event.session.capabilities?.implementation_level });
+        record(ms, { type, referenceAttached: true, ackOnly: true, implementation, session });
       } else if (type === 'error') {
         throw new Error('实时会话返回错误');
       } else if (type === 'input_audio_buffer.append') {
@@ -84,6 +88,7 @@ export function capture(plan, source) {
         requireEvidence(!event.video_frames || (frame && event.video_frames.length === 1), '只准使用本轮模拟画面');
         record(ms, { type, frame, ...inspectPcm(event.audio) });
       } else if (type === 'response.audio.delta' || type === 'response.output_audio.delta') {
+        requireEvidence(event.sample_rate_hz === undefined || event.sample_rate_hz === 24000, '输出必须是 24kHz PCM16');
         record(ms, { type, response_id, item_id, ...inspectPcm(event.delta) });
       } else if (type === 'playback.ack') {
         record(ms, { type, response_id, item_id, played_ms: event.played_ms, committed_ms: event.committed_ms });

@@ -5,6 +5,7 @@ import { challenge, screen } from './challenge.mjs';
 import { appendAudio, capture, sessionUpdate } from './realtime.mjs';
 import { simulate } from './simulate.mjs';
 import { procSample } from './proc.mjs';
+import { ENGINEERED, NATIVE } from '../../plugins/voice/index.mjs';
 
 const plan = challenge();
 const demo = { plan, ...simulate(plan) };
@@ -25,12 +26,24 @@ test('two blind screen stimuli have different states and numbers and travel as P
 
 test('rehearsal measures playout and screen changes without retaining raw media', () => {
   const result = audit(demo);
+  assert.equal(result.implementation, NATIVE);
   assert.equal(result.status, 'simulation_only');
   assert.equal(result.firstVoiceP95Ms, 700);
   assert.equal(result.silenceP95Ms, 160);
   assert.equal(result.trials[0].visualReplyMs, 1870);
   assert.equal(result.memory.minAvailableMiB, 890);
   assert.doesNotMatch(JSON.stringify(demo.trace), /"audio"|"delta"|"ref_audio"|"video_frames"/);
+});
+
+test('engineered claims require the same reference, visual, timing and playback evidence', () => {
+  const data = { plan, ...simulate(plan, ENGINEERED) };
+  const result = audit(data);
+  assert.equal(result.status, 'simulation_only');
+  assert.equal(result.implementation, ENGINEERED);
+  assert.equal(result.silenceP95Ms, 160);
+  data.trace[0].session.capabilities.supports_audio_truncate = false;
+  assert.equal(audit(data).status, 'blocked');
+  assert.throws(() => simulate(plan, 'text_only'));
 });
 
 test('untrusted files can only qualify for review, never certify hardware', () => {
@@ -71,7 +84,10 @@ for (const [failure, change] of Object.entries({
   'voice mismatch': data => { data.reviews[1].sameVoice = false; },
   'missed correction': data => { data.reviews[1].heardCorrection = '周三'; },
   'unbounded lag': data => { data.reviews[0].noAccumulatingLag = false; },
-  'engineered duplex': data => { data.trace[0].implementation = 'engineered_duplex'; },
+  'changed implementation label': data => { data.trace[0].implementation = ENGINEERED; },
+  'missing negotiated state': data => { delete data.trace[0].session; },
+  'wrong audio sample rate': data => { data.trace[0].session.outputRate = 16000; },
+  'generated text commit': data => { data.trace[0].session.playback_commit_policy = 'generated'; },
   'missing reference': data => { delete data.trace[0].referenceAttached; },
   'visual replay': data => { data.trace.find(e => e.type === 'input_audio_buffer.append' && e.frame === 'B').frame = 'A'; },
   'single image': data => { data.trace = data.trace.filter(e => e.ms !== 2510); },

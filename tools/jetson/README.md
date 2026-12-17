@@ -1,14 +1,32 @@
 # Jetson 同一通话联合验证
 
-P0-C 用两次随机画面变化检查同一通话里的中文回答、实播插话、专属音色、画面理解和整机资源。工具只生成合成桌面并在本地核对记录。它不连接任何服务，不打开麦克风，不采集真实屏幕。
+P0-C 用两次随机画面变化检查同一通话里的中文回答、实播插话、专属音色、画面理解和整机资源。`probe.mjs` 只生成合成桌面并在本地核对记录。它不连接服务，不打开麦克风，不采集真实屏幕。另有显式调用的 Windows 工程双工联测，见[本机实测记录](../../evaluations/results/jetson-engineered-voice.md)。
+
+## Windows 合成语音和 Jetson 文字联测
+
+从仓库根目录使用 Node 24、系统 Windows PowerShell 及已安装的简体中文桌面语音包。
+
+~~~powershell
+node tools/jetson/check-voice.mjs --local
+node tools/jetson/check-voice.mjs --play .local/jetson/aqua-jetson.json
+~~~
+
+`--local` 仅在内存中合成和识别四段中文，不出声。**`--play` 会在默认输出设备播放两段中文回复**。把配置路径换成当前桌宠使用的文件。它通过与桌宠一致的固定 SSH 命令向 Jetson v2 发送合成问题、上一段实际播完的小句及更正。语音使用 Windows 系统音色，进程退出后丢弃音频与临时对话。两个命令都不开麦、不录系统输出、不改音量。
+
+联测只使用小词表和预先合成的语音。第一条回复必须能按标点拆出两段。播放第一段后，先在持续播放中识别「嗯嗯」，再识别「等一下」并重置本次播音。使用播放设备的累计采样数提交已播完的小句，未完成的小句不传入下一轮。遇到设备、识别、分句或回复错误时输出失败阶段并退出。结果 `driver_check_only` 仅表示上述链路工作，未覆盖真实话筒、自由说话、专属音色、板端语音推理或扬声器校准。
+
+[语音插件](../../plugins/voice/index.mjs)为每次通话单独建立播放状态。`VoiceRegistry` 按注册元数据和协商结果选路，`preferred` 可指定 `engineered_duplex` 或 `model_native_duplex`，默认先探测原生。仅 v2 文字服务就绪无法证明语音能力。单个探测异常不妨碍下一项。取消选择时停止探测。当前桌宠未装配此通话入口。
+
+`createPlayout` 的 `begin` 以回复和条目标识开始。每次 `append` 接受 24 kHz 单声道 PCM16。只有片段末尾能确认对应文字时才附带该句。由输出设备按累计采样数驱动 `present`、`finish` 和 `interrupt`。宿主分别提供实播回执、已播文字和停止播放回调。`frame()` 返回最近 20 毫秒的音量映射与口型。打断后显式合嘴。迟到的旧音频、旧识别与旧回执无权改变后续回复。文字模式不传语音幅度时仍可用模拟节拍。
 
 ## 离线演练
 
 从仓库根目录使用 Node 24，无额外依赖。
 
 ~~~powershell
-node --test tools/jetson/*.test.mjs
+node --test tools/jetson/*.test.mjs plugins/voice/*.test.mjs
 node tools/jetson/probe.mjs simulate
+node tools/jetson/probe.mjs simulate-engineered
 node tools/jetson/probe.mjs audit .local/jetson/<上一步的试验编号>
 node tools/jetson/probe.mjs prepare
 ~~~
@@ -26,7 +44,7 @@ node tools/jetson/probe.mjs prepare
 
 ## 采样脚本
 
-在同一台 Orin Nano 8GB 的同一条原生双工会话中完成两轮。桌面侧只处理显示、采集、播放和计时。使用获准的单人参考音，画面按 A、B 依次出现。模型只能收到图像，不提供文件名、编号、预期答案和听评表。两轮使用相同话术。
+在同一台 Orin Nano 8GB 的同一条双工会话中完成两轮。原生双工和工程双工分别记录与复核。桌面侧只处理显示、采集、播放和计时。使用获准的单人参考音，画面按 A、B 依次出现。模型只能收到图像，不提供文件名、编号、预期答案和听评表。两轮使用相同话术。
 
 1. 问「请用两句话说说明天周三的安排」。在最后一个音节标 `ask.end`。用扬声器实测或经校准的回环检测标记第一段有声输出 `speaker.start`。
 2. 在她说话期间切换合成画面，记 `screen.changed` 和 `frame`。连续发送当前画面，确保出声时与停止后都送达本轮新图。切图前不预送。
@@ -35,7 +53,7 @@ node tools/jetson/probe.mjs prepare
 
 ## 连接已授权的试验客户端
 
-这里提供协议取证函数。实际传输、采集、回环检测和设备计数器读取由试验客户端提供。适配器沿用 Omni Realtime 的 `session.update`、`session.created`、`input_audio_buffer.append`、两种音频增量和 `playback.ack`。仅协商到 `model_native_duplex` 才能继续评审。记录每次实际收发，保持同一个单调时钟，以毫秒表示。
+这里提供协议取证函数。实际传输、采集、回环检测和设备计数器读取由试验客户端提供。适配器沿用 Omni Realtime 的 `session.update`、`session.created`、`input_audio_buffer.append`、两种音频增量和 `playback.ack`。只接受经服务明确协商的 `model_native_duplex` 或 `engineered_duplex`，报告保留实际路线。还需确认可在输出时追加输入、打断和截断音频，提交策略为 `ack_only`，输入和输出分别为 16 和 24 kHz PCM16。旧记录若缺协商信息需重新采样。记录每次实际收发，保持同一个单调时钟，以毫秒表示。
 
 ~~~js
 import { appendAudio, capture, sessionUpdate } from './tools/jetson/realtime.mjs';

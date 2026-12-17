@@ -1,5 +1,6 @@
 import { screen } from './challenge.mjs';
 import { appendAudio, capture, sessionUpdate } from './realtime.mjs';
+import { NATIVE } from '../../plugins/voice/index.mjs';
 
 // Deterministic synthetic pulses exercise the protocol. No voice is synthesized.
 function pulse(ms, rate = 16000) {
@@ -16,7 +17,7 @@ function fakeWav() {
   return Buffer.concat([header, data]);
 }
 
-export function simulate(plan) {
+export function simulate(plan, implementation = NATIVE) {
   const source = 'simulation';
   const sessionId = 'simulation-' + plan.runId;
   const identity = { source, sessionId, runId: plan.runId };
@@ -25,7 +26,12 @@ export function simulate(plan) {
   wire(0, sessionUpdate(fakeWav()));
   wire(20, {
     type: 'session.created',
-    session: { id: sessionId, capabilities: { implementation_level: 'model_native_duplex' } },
+    session: {
+      id: sessionId, input_audio_format: 'pcm16', output_audio_format: 'pcm16', playback_commit_policy: 'ack_only',
+      audio: { input: { format: { rate: 16000 } }, output: { format: { rate: 24000 } } },
+      capabilities: { implementation_level: implementation, supports_input_append: true,
+        supports_barge_in: true, supports_audio_truncate: true },
+    },
   });
   const output = (ms, item, duration) => {
     wire(ms - 40, { type: 'response.output_audio.delta', ...item, delta: pulse(duration, 24000).toString('base64') });

@@ -32,7 +32,7 @@ function defaultEmotion(clip) {
 }
 
 function defaultViseme(clip, speech, time) {
-  if (Number.isFinite(speech) && speech >= 0.08) return speechToViseme(speech, time);
+  if (Number.isFinite(speech) && (clip === 'speaking' || speech >= 0.08)) return speechToViseme(speech, time);
   if (clip === 'speaking') return speechToViseme(0.42 + 0.32 * Math.abs(Math.sin(time * 9.5 + Math.sin(time * 3.1))), time);
   if (clip === 'pet_head' || clip === 'success') return 'smile';
   if (clip === 'sulk') return 'frown';

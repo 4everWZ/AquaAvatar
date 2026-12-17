@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { audit } from './audit.mjs';
 import { challenge, screen } from './challenge.mjs';
 import { simulate } from './simulate.mjs';
+import { ENGINEERED, NATIVE } from '../../plugins/voice/index.mjs';
 
 function run(command, dir) {
   if (command === 'audit' && dir) {
@@ -16,8 +17,8 @@ function run(command, dir) {
     }
     return audit(data);
   }
-  if (!['prepare', 'simulate'].includes(command) || dir) {
-    throw new Error('用法：node tools/jetson/probe.mjs prepare | simulate | audit <本地目录>');
+  if (!['prepare', 'simulate', 'simulate-engineered'].includes(command) || dir) {
+    throw new Error('用法：node tools/jetson/probe.mjs prepare | simulate | simulate-engineered | audit <本地目录>');
   }
   const plan = challenge();
   const folder = join('.local', 'jetson', plan.runId);
@@ -26,9 +27,10 @@ function run(command, dir) {
     writeFileSync(join(folder, name), data, { flag: 'wx' });
   }
   for (const t of plan.turns) save(t.id + '.png', screen(t));
-  const data = command === 'simulate' ? { plan, ...simulate(plan) } : { plan };
+  const implementation = command === 'simulate-engineered' ? ENGINEERED : NATIVE;
+  const data = command === 'prepare' ? { plan } : { plan, ...simulate(plan, implementation) };
   for (const [key, value] of Object.entries(data)) save(key + '.json', JSON.stringify(value, null, 2) + '\n');
-  return { folder, ...(command === 'simulate' ? audit(data) : { status: 'prepared' }) };
+  return { folder, ...(command === 'prepare' ? { status: 'prepared' } : audit(data)) };
 }
 
 try {

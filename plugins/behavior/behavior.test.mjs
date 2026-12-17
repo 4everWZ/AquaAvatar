@@ -227,7 +227,7 @@ test('procedural mouth viseme animates during text-streaming speaking while audi
   const plugin = behaviorPlugin.create({ spriteManifest: makeManifest() });
   const seen = new Set();
   for (let i = 0; i < 20; i += 1) {
-    const out = plugin.contributeFrame({ time: i * 0.1, pose: { activity: 'speaking', speech: 0 } });
+    const out = plugin.contributeFrame({ time: i * 0.1, pose: { activity: 'speaking' } });
     seen.add(out.behavior.viseme);
     assert.ok(['I', 'E', 'O', 'A'].includes(out.behavior.viseme));
   }
@@ -245,4 +245,18 @@ test('procedural mouth viseme animates during text-streaming speaking while audi
   });
   assert.equal(overrideOut.behavior.emotion, 'angry');
   assert.equal(overrideOut.behavior.viseme, 'cat');
+});
+
+test('audio pauses close the mouth on both forms without replacing a managed reading pose', () => {
+  for (const form of ['q', 'mature']) {
+    for (const managed of [false, true]) {
+      const plugin = behaviorPlugin.create({ spriteManifest: { ...makeManifest(), form } });
+      const behaviorTrigger = managed ? { seq: 1, at: 0, name: 'read', opts: { managed } } : null;
+      for (const [time, speech] of [0.7, 0.079, 0, 0.9].entries()) {
+        const frame = plugin.contributeFrame({ time, pose: { activity: 'speaking', speech }, behaviorTrigger });
+        assert.equal(frame.behavior.clip, managed ? 'read' : 'speaking');
+        assert.equal(frame.behavior.viseme, speechToViseme(speech, time));
+      }
+    }
+  }
 });
