@@ -10,12 +10,20 @@ P0-C 用两次随机画面变化检查同一通话里的中文回答、实播插
 
 ### 宿主接入与无麦克风验证
 
-发行包中使用独立的 Node 24 可执行文件，以下脚本保持相对目录，无需安装 npm 依赖。
+从仓库根目录用 `.node-version` 指定的 Windows x64 Node.js（当前为 24.15.0）执行以下命令。将最后一项替换为已创建的本机发行目录。
+
+~~~powershell
+node apps/desktop-v2/tools/stage-voice.mjs .local/desktop-release/AquaAvatar-2.0.0-alpha.14-win32-x64
+~~~
+
+[打包工具](../../apps/desktop-v2/tools/stage-voice.mjs) 从当前运行的 Node 目录复制 `node.exe` 和相邻的完整 `LICENSE`。它只读取本机文件，拒绝链接到其他位置的发行目录和已有的 `voice` 入口，全部文件就绪后才生成 `<发行目录>/voice/`。不下载运行时，也不复制配置。另行将已授权的 `aqua-jetson.json` 放在发行目录根部，与 `voice` 同级。
+
+以下脚本在 `voice/` 内保持相对目录，无需安装 npm 依赖。
 
 - `tools/jetson/` 下的 `voice-host.mjs`、`voice-session.mjs`、`voice-io.mjs`、`windows-speech.ps1` 和 `windows-listener.ps1`。
 - `plugins/voice/` 下的 `call.mjs`、`index.mjs` 和 `engineered.mjs`。
 
-宿主以管道启动 `node.exe tools/jetson/voice-host.mjs <aqua-jetson.json> [--fixture]`。程序、脚本和本机配置均可使用绝对路径。一次进程只负责一次通话。以 UTF-8 JSONL 通信。配置和识别结果不会经标准输出回传。
+宿主以管道启动 `voice/node.exe voice/tools/jetson/voice-host.mjs aqua-jetson.json [--fixture]`。以上路径均相对发行目录列出，宿主传入绝对路径。一次进程只负责一次通话。以 UTF-8 JSONL 通信。配置和识别结果不会经标准输出回传。
 
 | 宿主命令 | 处理 |
 | --- | --- |
