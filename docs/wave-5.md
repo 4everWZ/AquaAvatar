@@ -8,6 +8,8 @@
 
 ## 从哪里开始
 
+[Mature 睡前关键帧 V1](../evaluations/results/mature-bedtime-v1.md) 已完成首轮选图，涵盖夜读、合书、放书、起身、迈步、坐床和入被。等待构图审阅，尚未接入桌宠。验收时仍需单独检查步态连续性、床面与被褥的遮挡和实际命中。
+
 | 已有基础 | 下一项要验证的能力 |
 |---|---|
 | [Wave 3/4 实测](../evaluations/results/aqua-v2-wave4-jetson-ctx.md)覆盖 Chibi 的 24 段动作、218 帧、面部叠片和 Jetson 文字对话 | 用已有阅读和小憩动作跑生活调度，验证同一活动能跨形态延续 |

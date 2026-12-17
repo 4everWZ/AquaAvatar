@@ -10,6 +10,10 @@ node apps/viewer/serve.mjs
 
 ## 睡前时光
 
+**Mature 关键帧审阅。** 在本机打开 `.local/bedtime/mature/v1/index.html`，可用方向键逐帧查看、并排对比相邻画面或切到纵览。点击画面打开原图。阅读原画之后的每帧都附生成提示词。画面说明及待补动作见 [V1 审图记录](../../evaluations/results/mature-bedtime-v1.md)。
+
+离线模板 [keyframes.html](keyframes.html) 与本机 `frames.js` 放在同一目录。后者用 `window.AQUA_FRAMES` 提供有序数组，各项包含 `id`、`title`、`note`、相对图片路径 `file` 和可空的提示词路径 `prompt`。地址末尾加 `#sheet` 可查看四列排版。图片和分镜数据只在本机使用。
+
 打开 [15 秒分层样片](http://127.0.0.1:4186/apps/viewer/bedtime.html)。这条入口只用仓库内的合成图形和[共用分镜](../../packages/contracts/bedtime.json)，无需私有素材或 Jetson。近景和全景共用同一条时间线，拖动进度条或点动作名可逐段查看。
 
 1. 点「捧书回应」查看表情和口型，回应结束后停在阅读态。
