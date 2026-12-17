@@ -1,0 +1,540 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'">
+<title>Aqua · 推一下尾鳍</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6fb;color:#172e52;font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}
+main{max-width:1170px;margin:auto;padding:26px 22px}
+header,footer,nav,.line,.actions,.scales{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header{margin-bottom:18px}
+small{font-weight:650;letter-spacing:.17em;font-size:12px;color:#3569aa}
+h1,h2,p{margin:0}h1{font-size:28px;letter-spacing:.05em}h2{font-size:17px}
+a,button{border:1px solid #d3dfef;border-radius:9px;background:white;color:#254675;cursor:pointer;text-decoration:none;font:inherit;padding:7px 14px}
+button:hover,a:hover{border-color:#346bb8;background:#f2f6fe}
+button:focus-visible,a:focus-visible,input:focus-visible,canvas:focus-visible{outline:3px solid #69a6ff;outline-offset:2px}
+button[aria-pressed=true],#push{color:white;background:#1e509a;border-color:#1e509a}
+#push:hover{background:#124187}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px}
+.stage,aside{position:relative;overflow:hidden;border:1px solid #d9e4f1;border-radius:16px;background:white}
+.stage{min-height:510px;height:clamp(510px,72vh,730px);background:linear-gradient(#e1edff,#f2f7ff)}
+canvas{display:block;width:100%;height:100%;touch-action:none;outline-offset:-4px!important}
+nav{position:absolute;top:14px;left:14px;gap:3px;padding:4px;background:#ffffffea;border-radius:11px;box-shadow:0 3px 10px #273d5e0c}
+nav button{padding:5px 13px;background:none;font-size:14px;border:0;border-radius:7px}
+#guide{position:absolute;transform:translate(-50%,-50%);color:#234978;pointer-events:none;font-size:13px;font-weight:600;
+  border-radius:20px;white-space:nowrap;background:#fffffff0;padding:4px 12px;box-shadow:0 3px 9px #29539822}
+#guide:before{content:"";position:absolute;height:13px;bottom:100%;left:50%;border-left:1px solid #6f96c7}
+.pin{width:17px;height:17px;border-radius:50%;background:#fff;border:4px solid #3480e5;box-shadow:0 1px 8px #13468b66;
+  position:absolute;transform:translate(-50%,-50%);pointer-events:none}
+#status{display:flex;gap:8px;align-items:center;font-size:14px;color:#22538a}
+#status:before{content:"";width:8px;height:8px;background:#5e89ba;border-radius:50%}
+#status[data-motion=true]:before{background:#02a481}
+aside{display:flex;flex-direction:column;padding:22px;gap:18px}
+section{display:grid;gap:12px}
+section+section{border-top:1px solid #e1e8f4;padding-top:18px}
+p,.scales,footer{font-size:14px;color:#496182}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stats div{padding:12px;border-radius:11px;background:#f2f6fc}
+.stats span{display:block;color:#4b6791;font-size:13px}
+.stats output{font-size:23px;letter-spacing:-.02em;font-weight:650}
+output{font-variant-numeric:tabular-nums;color:#204c86}strong{font-weight:600}
+.unit{font-size:12px;color:#496182;margin-left:3px}
+input[type=range]{width:100%;margin:0;accent-color:#1e509a;cursor:pointer;height:23px}
+.scales{font-size:13px}.actions button{flex:1;padding:9px 6px}
+.presets{display:flex;gap:7px}.presets button{flex:1;padding:5px;font-size:14px}
+.hint{margin-top:auto;font-size:13px;color:#536f94}
+footer{margin:15px 1px;flex-wrap:wrap;gap:4px}
+#failure{position:absolute;inset:30% 10% auto;padding:16px;border-radius:10px;background:white;color:#86423a}
+@media(max-width:810px){
+ main{padding:14px}.wrap{grid-template-columns:1fr;gap:12px}.stage{height:clamp(405px,55vh,580px);min-height:0}
+ aside{padding:17px;gap:14px}h1{font-size:24px}header{margin-bottom:12px}a{font-size:14px;padding:6px 10px}
+ nav{top:9px;left:9px}nav button{padding:4px 10px}.hint{display:none}
+}
+</style>
+<main>
+<header>
+  <div><small>AQUA　/　MATURE　07</small><h1>推一下尾鳍</h1></div>
+  <a href="index.html">← 回到鲸尾对照</a>
+</header>
+<div class="wrap">
+  <div class="stage">
+    <canvas id="world" tabindex="0" aria-label="鲸尾 3D 模型。按住任一尾叶沿地面拖动，或按左右方向键轻推。"></canvas>
+    <nav aria-label="观察角度">
+      <button data-view="back" aria-pressed="true">斜后</button>
+      <button data-view="rear">背面</button>
+      <button data-view="side">侧面</button>
+      <button data-view="above">俯视</button>
+    </nav>
+    <span class="pin" hidden></span>
+    <div id="guide" hidden>↔ 按住尾叶拖动</div>
+    <p id="failure" hidden>此页需要 WebGL 2。请用启用图形加速的浏览器重新打开。</p>
+  </div>
+  <aside>
+    <section>
+      <div class="line"><h2>尾叶运动</h2><span id="status" role="status">静止</span></div>
+      <p>按住左叶或右叶，沿地面推开。松手后，看它滑多远，最后停在哪里。</p>
+      <div class="stats">
+        <div><span>偏离原位</span><output id="travel">0.0</output><b class="unit">cm</b></div>
+        <div><span>滑动速度</span><output id="speed">0.0</output><b class="unit">cm/s</b></div>
+      </div>
+    </section>
+    <section>
+      <div class="line"><h2><label for="friction">静摩擦系数</label></h2><output id="strength"></output></div>
+      <input id="friction" type="range" min="0" max="0.90" step="0.01" aria-label="静摩擦系数">
+      <div class="scales"><span>光滑</span><span>粗糙</span></div>
+      <div class="presets">
+        <button data-mu="0.04">低摩擦</button><button data-mu="default">标准</button><button data-mu="0.82">高摩擦</button>
+      </div>
+      <div class="scales"><span>动摩擦系数</span><output id="sliding"></output></div>
+    </section>
+    <section>
+      <div class="actions"><button id="push">轻推一次 →</button><button id="reset">回到原位</button></div>
+      <p>试试换一种摩擦，再按「轻推一次」。每次都从原位施加同样的力。</p>
+    </section>
+    <p class="hint">也可先选中模型，用 ← → 键向两边轻推。</p>
+  </aside>
+</div>
+<footer>
+  <span>独立尾部试验 · 尾根固定，双叶共用一个平面受力点。只模拟水平惯性、回弹、阻尼与摩擦。</span>
+  <span>地面每格 10 cm · 外力上限 12 N</span>
+</footer>
+</main>
+<script>
+'use strict'
+/*SOLVER*/
+const defaults = /*DEFAULTS*/
+const $ = id => document.getElementById(id)
+const canvas = $('world')
+function decode(encoded, Kind) {
+  const raw = atob(encoded)
+  const bytes = new Uint8Array(raw.length)
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+  return new Kind(bytes.buffer)
+}
+const mesh = decode('__VERTICES__', Float32Array)
+const indices = decode('__INDICES__', Uint32Array)
+const stride = 11
+const cameras = {
+  back: [28, 24], rear: [0, 15], side: [82, 17], above: [10, 67],
+}
+function meshCentre() {
+  let front=Infinity, rear=-Infinity, top=0
+  for (let i=0; i<mesh.length; i+=stride) {
+    front=Math.min(front,mesh[i+1])
+    rear=Math.max(rear,mesh[i+1])
+    top=Math.max(top,mesh[i+2])
+  }
+  return [0,(front+rear)*.5,top*.455]
+}
+const centre=meshCentre()
+const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
+const distance = 3.3
+let camera
+
+function setCamera(name) {
+  const [yaw, pitch] = cameras[name].map(t => t*Math.PI/180)
+  const x = Math.sin(yaw), y = Math.cos(yaw), z = Math.sin(pitch), c = Math.cos(pitch)
+  const width = canvas.clientWidth, height = canvas.clientHeight
+  const usable = height - (width < 680 ? 86 : 0)
+  const lens = Math.min(width / 1.03, usable / (name === 'above' ? 1.22 : 1.54))
+  camera = { right: [-y,x,0], up: [-x*z,-y*z,c], back: [x*c,y*c,z], lens, width, height, name }
+  // Allow room for a longer fin, its lift at the tips and lateral drag.
+  // Evaluate only on resize or a camera change so the framing stays fixed during play.
+  let fit=1, lowest=0
+  for (let i=0;i<mesh.length;i+=stride) {
+    const [px,py]=project([mesh[i],mesh[i+1],mesh[i+2]])
+    const extra=lens*mesh[i+3]*.10
+    const dx=Math.abs(px-width/2)+extra
+    const dy=Math.abs(py-height/2)+extra*z
+    fit=Math.min(fit,(width/2-12)/dx,(height/2-24)/dy)
+    lowest=Math.max(lowest,py-height/2)
+  }
+  camera.lens*=fit
+  camera.lowest=height/2+lowest*fit
+  document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === name))
+}
+
+// Camera coordinates in CSS pixels. Invert the projection on the picked height plane.
+function project(p) {
+  const {right, up, back, lens, width, height} = camera
+  const rel = p.map((v,i) => v-centre[i])
+  const s = lens / (1-dot(back,rel)/distance)
+  return [width*.5+s*dot(right,rel), height*.5-s*dot(up,rel)]
+}
+function plane([sx,sy], z) {
+  const {right, up, back, lens, width, height} = camera
+  const u = (sx-width*.5)/lens, v = (height*.5-sy)/lens
+  const ray = back.map((b,i) => u*right[i]+v*up[i]-distance*b)
+  // Pointer capture permits dragging past the edge and even above the horizon.
+  ray[2] = Math.min(-.02, ray[2])
+  const t = (z-centre[2]-distance*back[2])/ray[2]
+  return [0,1].map(i => centre[i]+back[i]*distance+t*ray[i])
+}
+
+function renderer() {
+  const gl = canvas.getContext('webgl2', { antialias:true, alpha:false })
+  if (!gl) throw new Error('WebGL 2 unavailable')
+  function program(vs, fs) {
+    const p = gl.createProgram()
+    for (const [kind, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+      const shader = gl.createShader(kind)
+      gl.shaderSource(shader, '#version 300 es\nprecision highp float;\n' + src)
+      gl.compileShader(shader)
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader))
+      gl.attachShader(p, shader)
+      gl.deleteShader(shader)
+    }
+    gl.linkProgram(p)
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p))
+    return p
+  }
+
+  const scene = `
+    uniform vec3 centre, rightward, up, camera;
+    uniform vec2 scale;
+    uniform float distanceToCentre;
+    vec4 project(vec3 v) {
+      vec3 q = v - centre;
+      float depth = dot(camera, q);
+      return vec4(vec2(dot(rightward,q),dot(up,q))*scale,
+                  -.18*depth, 1.-depth/distanceToCentre);
+    }`
+  const skin = `
+    layout(location=0) in vec4 rest;
+    uniform vec2 drag;
+    vec3 deform() {
+      return rest.xyz + vec3(drag * rest.w, 0.);
+    }`
+  const model = program(scene+skin+`
+    layout(location=1) in vec4 normalSlope;
+    layout(location=2) in vec3 pigment;
+    out vec3 world, normal, color;
+    void main() {
+      color = pigment;
+      normal = normalSlope.xyz;
+      normal.z -= normalSlope.w * dot(normal.xy, drag);
+      world = deform();
+      gl_Position = project(world);
+    }`, scene+`
+    in vec3 world, normal, color;
+    out vec4 frag;
+    void main() {
+      vec3 N=normalize(normal);
+      vec3 V=normalize(camera*distanceToCentre + centre-world);
+      vec3 L=normalize(vec3(.5,.58,.9));
+      float diffuse = dot(N,L);
+      float facing = clamp(dot(V,N),0.,1.);
+      float contour = smoothstep(.0,.26,facing);
+      vec3 lit = color * (.76+.36*smoothstep(-.42,.66,diffuse));
+      lit += vec3(.08,.15,.24)*pow(max(0.,dot(normalize(L+V),N)),38.);
+      lit += vec3(.04,.10,.21)*pow(1.-facing,3.)*smoothstep(.12,.48,facing);
+      lit = mix(lit*vec3(.18,.25,.49),lit,.39+.61*contour);
+      frag=vec4(pow(max(lit,vec3(0.)),vec3(1./2.2)),1.);
+    }`)
+  // Rasterise a contact shadow using precisely the same moving mesh as the colour pass.
+  const shadowUV = `vec2 uv(vec2 q){return (q-vec2(0.,.3))/1.36+.5;}`
+  const contact = program(skin+shadowUV+`
+    out float opacity;
+    void main() {
+      vec3 p = deform();
+      opacity = exp(-12.*p.z);
+      gl_Position = vec4(uv(p.xy)*2.-1.,0.,1.);
+    }`, `
+    in float opacity;
+    out vec4 frag;
+    void main(){frag=vec4(opacity);}
+  `)
+  const floor = program(scene+`
+    out vec2 xy;
+    void main() {
+      vec2 p = vec2((gl_VertexID==1)?16.:-8., (gl_VertexID==2)?16.:-8.);
+      xy=p;
+      gl_Position=project(vec3(p,0.));
+    }`, shadowUV+`
+    uniform sampler2D shadow;
+    in vec2 xy;
+    out vec4 frag;
+    void main() {
+      vec2 cell = xy*10.;
+      vec2 line=abs(fract(cell+.5)-.5)/max(fwidth(cell),vec2(.001));
+      float grid=1.-smoothstep(.1,1.,min(line.x,line.y));
+      float fade=exp(-.74*dot(xy,xy));
+      vec3 base=mix(vec3(.917,.95,.99),vec3(.977,.988,1.),fade);
+      base-=grid*fade*vec3(.115,.066,.017);
+      vec2 p=uv(xy);
+      float ao=texture(shadow,p).r*4.;
+      for(int i=0;i<8;i++){
+        float a=float(i)*.785398;
+        vec2 t=vec2(cos(a),sin(a));
+        ao+=texture(shadow,p+.006*t).r+texture(shadow,p+.018*t).r*.55;
+      }
+      frag=vec4(mix(base,vec3(.25,.37,.61),ao*.029),1.);
+    }`)
+  const vao = gl.createVertexArray()
+  gl.bindVertexArray(vao)
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer())
+  gl.bufferData(gl.ARRAY_BUFFER,mesh,gl.STATIC_DRAW)
+  for (const [slot, size, start] of [[0,4,0],[1,4,4],[2,3,8]]) {
+    gl.vertexAttribPointer(slot,size,gl.FLOAT,false,4*stride,start*4)
+    gl.enableVertexAttribArray(slot)
+  }
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer())
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,gl.STATIC_DRAW)
+  const size=256, shadows=gl.createTexture(), fbo=gl.createFramebuffer()
+  gl.bindTexture(gl.TEXTURE_2D,shadows)
+  gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,size,size)
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo)
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,shadows,0)
+  if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw new Error('Contact buffer unavailable')
+  const loc=(p,name)=>gl.getUniformLocation(p,name)
+  const use=(p)=>{
+    const {right,up,back,width,height,lens}=camera
+    gl.useProgram(p)
+    gl.uniform3fv(loc(p,'centre'),centre)
+    gl.uniform3fv(loc(p,'rightward'),right)
+    gl.uniform3fv(loc(p,'up'),up)
+    gl.uniform3fv(loc(p,'camera'),back)
+    gl.uniform2f(loc(p,'scale'),2*lens/width,2*lens/height)
+    gl.uniform1f(loc(p,'distanceToCentre'),distance)
+  }
+  return (offset)=>{
+    const dpr=Math.min(devicePixelRatio,2)
+    const width=Math.round(camera.width*dpr),height=Math.round(camera.height*dpr)
+    if(canvas.width!==width || canvas.height!==height) {
+      canvas.width=width
+      canvas.height=height
+    }
+    gl.bindVertexArray(vao)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,fbo)
+    gl.viewport(0,0,size,size)
+    gl.clearColor(0,0,0,0)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    gl.disable(gl.DEPTH_TEST)
+    gl.enable(gl.BLEND)
+    gl.blendEquation(gl.MAX)
+    gl.useProgram(contact)
+    gl.uniform2fv(loc(contact,'drag'),offset)
+    gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_INT,0)
+    gl.disable(gl.BLEND)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null)
+    gl.viewport(0,0,width,height)
+    gl.clearColor(.917,.95,.99,1)
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+    use(floor)
+    gl.drawArrays(gl.TRIANGLES,0,3)
+    gl.enable(gl.DEPTH_TEST)
+    use(model)
+    gl.uniform2fv(loc(model,'drag'),offset)
+    gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_INT,0)
+  }
+}
+
+function start() {
+  let draw = renderer()
+  let solver = new GroundDrag(defaults)
+  const friction = $('friction'), pin = document.querySelector('.pin')
+  let pending = 0, last = null, drag = null, push = null, explored = false
+  const rest = [0,0]
+  let frozen = false
+  const clip = (v, limit) => {
+    const r = Math.hypot(...v)
+    return r > limit ? v.map(n => n*limit/r) : v
+  }
+  function movingPoint(i) {
+    return [mesh[i]+mesh[i+3]*solver.offset[0], mesh[i+1]+mesh[i+3]*solver.offset[1], mesh[i+2]]
+  }
+  function pick([sx,sy]) {
+    // Dense mesh sampling with a small pointer tolerance around the actual lobes.
+    let best=-1, error=12**2
+    for (let i=0;i<mesh.length;i+=stride) {
+      if (mesh[i+3] < .999 || mesh[i+2] > .112) continue
+      const [x,y]=project(movingPoint(i))
+      const distance=(x-sx)**2+(y-sy)**2
+      if (distance<error) { best=i; error=distance }
+    }
+    return best
+  }
+  function position(label, x, y) {
+    label.style.left=x+'px'
+    label.style.top=y+'px'
+  }
+  function paint() {
+    draw(solver.offset)
+    const v=Math.hypot(...solver.velocity)
+    const dx=Math.hypot(...solver.offset)
+    const state=drag ? '拖动中' : push ? '轻推中' : v>.0005 ? '滑动中' : dx>.0005 ? '已停稳' : '静止'
+    if ($('status').textContent!==state) $('status').textContent=state
+    $('status').dataset.motion=!!drag || !!push || v>.0005
+    $('travel').value=(100*dx).toFixed(1)
+    $('speed').value=(100*v).toFixed(1)
+    $('guide').hidden=explored || camera.name==='side'
+    position($('guide'),camera.width*.5, Math.min(camera.height-22,camera.lowest+31))
+    pin.hidden=!drag
+    if (drag) position(pin,...project(movingPoint(drag.vertex)))
+  }
+  function appliedForce() {
+    if (drag) {
+      return clip(drag.goal.map((x,i) => 520*(x-solver.offset[i])-15*solver.velocity[i]),12)
+    }
+    return push ? push.force : rest
+  }
+  function advance(dt) {
+    // Bound the force, never the state. Every frame follows GroundDrag, including release.
+    while (dt>1e-9) {
+      const h=Math.min(dt,1/240,push ? push.remaining : dt)
+      const force=appliedForce()
+      if (push) {
+        push.remaining-=h
+        if (push.remaining<1e-9) push=null
+      }
+      solver.step(rest,h,force)
+      dt-=h
+    }
+  }
+  function sync() {
+    const now=performance.now()
+    if (last!==null) advance(Math.min(.15,(now-last)*.001))
+    last=now
+  }
+  function tick() {
+    pending=0
+    sync()
+    paint()
+    // Velocity can hit zero for a single substep at the turning point.
+    // Sleep only if the spring and the hand can be held by static friction.
+    const residual=appliedForce().map((n,i)=>n-solver.stiffness*solver.offset[i])
+    const balanced=solver.sticking && Math.hypot(...residual)<=solver.static*solver.mass*9.81
+    const atRest=solver.static===0 && Math.hypot(...solver.velocity,...residual)<1e-6
+    if (push || !(balanced || atRest)) schedule()
+    else last=null
+  }
+  function schedule() {
+    if (frozen || document.hidden) return
+    if (last===null) last=performance.now()
+    if (!pending) pending=requestAnimationFrame(tick)
+  }
+  function release(event) {
+    if (!drag || (event && event.pointerId!==drag.id)) return
+    sync()
+    const id=drag.id
+    drag=null
+    canvas.style.cursor='grab'
+    if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id)
+    schedule()
+  }
+  const local=e=>{
+    const bounds=canvas.getBoundingClientRect()
+    return [e.clientX-bounds.left,e.clientY-bounds.top]
+  }
+  canvas.style.cursor='grab'
+  canvas.onpointerdown=e=>{
+    if (drag || e.button!==0) return
+    const p=local(e)
+    const vertex=pick(p)
+    if (vertex<0) return
+    const z=mesh[vertex+2]
+    const start=plane(p,z)
+    explored=true
+    push=null
+    drag={id:e.pointerId,vertex,z,goal:solver.offset,origin:start.map((x,i)=>x-solver.offset[i])}
+    canvas.setPointerCapture(e.pointerId)
+    canvas.style.cursor='grabbing'
+    schedule()
+  }
+  canvas.onpointermove=e=>{
+    if (e.pointerId!==drag?.id) return
+    // A short tug can begin and end entirely between animation frames.
+    sync()
+    const goal=plane(local(e),drag.z)
+    drag.goal=clip(goal.map((n,i)=>n-drag.origin[i]),.18)
+    schedule()
+  }
+  canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=release
+  window.addEventListener('blur',()=>release())
+  document.addEventListener('visibilitychange',()=>{
+    if (document.hidden) {
+      release()
+      cancelAnimationFrame(pending)
+      last=null
+      pending=0
+    } else schedule()
+  })
+  function applyFriction() {
+    solver.static=Number(friction.value)
+    solver.kinetic=solver.static*defaults.kinetic/defaults.static
+    $('strength').value=solver.static.toFixed(2)
+    $('sliding').value=solver.kinetic.toFixed(2)
+    for (const b of document.querySelectorAll('[data-mu]')) {
+      const mu=b.dataset.mu==='default'?defaults.static:Number(b.dataset.mu)
+      b.setAttribute('aria-pressed',solver.static===mu)
+    }
+    schedule()
+  }
+  function reset() {
+    release()
+    explored=false
+    solver=new GroundDrag(defaults)
+    push=null
+    last=null
+    applyFriction()
+  }
+  function nudge(direction) {
+    reset()
+    explored=true
+    push={remaining:.17,force:camera.right.slice(0,2).map(n=>n*direction*12)}
+  }
+  $('reset').onclick=reset
+  $('push').onclick=()=>nudge(1)
+  canvas.onkeydown=e=>{
+    if (!['ArrowLeft','ArrowRight'].includes(e.key)) return
+    e.preventDefault()
+    if (!e.repeat) nudge(e.key==='ArrowLeft'?-1:1)
+  }
+  friction.value=defaults.static
+  friction.oninput=applyFriction
+  for (const b of document.querySelectorAll('[data-mu]')) b.onclick=()=>{
+    friction.value=b.dataset.mu==='default'?defaults.static:b.dataset.mu
+    applyFriction()
+  }
+  for (const b of document.querySelectorAll('[data-view]')) b.onclick=()=>{
+    release()
+    setCamera(b.dataset.view)
+    schedule()
+  }
+  canvas.addEventListener('webglcontextlost',e=>{
+    e.preventDefault()
+    frozen=true
+    release()
+    cancelAnimationFrame(pending)
+    pending=0
+    last=null
+    $('failure').hidden=false
+  })
+  canvas.addEventListener('webglcontextrestored',()=>{
+    draw=renderer()
+    frozen=false
+    $('failure').hidden=true
+    schedule()
+  })
+  setCamera('back')
+  applyFriction()
+  new ResizeObserver(()=>{
+    release()
+    setCamera(camera.name)
+    schedule()
+  }).observe(canvas)
+}
+try {
+  start()
+} catch(error) {
+  $('failure').hidden=false
+  console.error(error)
+}
+</script>
+</html>
