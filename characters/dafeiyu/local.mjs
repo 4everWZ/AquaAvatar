@@ -1,6 +1,7 @@
 import { dafeiyuCharacter as portable, sourcePlan } from './index.mjs';
 import { mountAvatar } from '../../packages/engine/index.mjs';
 import { behaviorPlugin } from '../../plugins/behavior/index.mjs';
+import { readingAttentionPlugin, supportsReadingAttention } from '../../plugins/reading-attention/index.mjs';
 import { spritePetPlugin } from '../../plugins/sprite-pet/index.mjs';
 import { bodyPlugin } from '../../plugins/body/index.mjs';
 import { headPlugin } from '../../plugins/head/index.mjs';
@@ -15,7 +16,9 @@ const mature = {
 export const dafeiyuCharacter = { ...portable, forms: { ...portable.forms, mature } };
 
 export function localPlugins({ form, spriteManifest }) {
-  if (spriteManifest) return [behaviorPlugin, spritePetPlugin];
+  if (spriteManifest) return supportsReadingAttention(spriteManifest)
+    ? [behaviorPlugin, readingAttentionPlugin, spritePetPlugin]
+    : [behaviorPlugin, spritePetPlugin];
   return form === 'mature' ? [standingPortraitPlugin] : [bodyPlugin, headPlugin];
 }
 
