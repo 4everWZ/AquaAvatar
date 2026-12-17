@@ -186,6 +186,21 @@ def setup(scene, look, width, samples, original=False, gpu=False):
     return rig,tail,keys.key_blocks,{b.name:b.rotation_quaternion.copy() for b in rig.pose.bones}
 
 
+def contact_plane():
+    from bake_sprites import ensure_shadow_plane
+    ground = ensure_shadow_plane()
+    ground.name = "Study | shoe and fluke contact"
+    ground.scale = (1.6, 1.6, 1)
+    for node in ground.active_material.node_tree.nodes:
+        if node.type == "MAP_RANGE" and node.inputs["From Max"].default_value == .5:
+            node.inputs["From Min"].default_value = .62
+            node.inputs["From Max"].default_value = .84
+        elif node.type == "AMBIENT_OCCLUSION":
+            node.samples = 20
+            node.inputs["Distance"].default_value = .145
+    return ground
+
+
 def main():
     if not bpy.app.background:
         raise RuntimeError("Use an isolated background Blender process")
@@ -217,17 +232,7 @@ def main():
     s=bpy.context.scene
     rig,tail,face,basis=setup(s,args.look,args.width,args.samples,args.original,args.gpu)
     if not args.ortho:
-        from bake_sprites import ensure_shadow_plane
-        ground = ensure_shadow_plane()
-        ground.name = "Study | shoe and fluke contact"
-        ground.scale = (1.6, 1.6, 1)
-        for node in ground.active_material.node_tree.nodes:
-            if node.type == "MAP_RANGE" and node.inputs["From Max"].default_value == .5:
-                node.inputs["From Min"].default_value = .62
-                node.inputs["From Max"].default_value = .84
-            elif node.type == "AMBIENT_OCCLUSION":
-                node.samples = 20
-                node.inputs["Distance"].default_value = .145
+        contact_plane()
     for angle in args.angles:
         cam=camera(s,angle,args.ortho)
         report=[]
