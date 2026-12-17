@@ -9,7 +9,9 @@
 
 - [实施计划与《Aqua 的睡前时光》联合验收](wave-5.md)
 - [桌宠动画制作规范](pet-animation.md)
-- [Mature 立绘与小屋美术规范](mature-art.md)
+- [Mature 模型与小屋美术规范](mature-art.md) · [生成立绘存档](archive/mature-illustration.md)
+- [05 立绘与双形态模型对照](../tools/art-pipeline/mature-detail-05.md) · [Mature 双手](../tools/art-pipeline/mature-hands.md) · [Chibi 细节](../tools/art-pipeline/chibi-detail-05.md)
+- [Mature 04 回望和尾柄截面](../tools/art-pipeline/mature-tail-04.md) · [Chibi 04 透视与尾叶](../tools/art-pipeline/tail-04.md)
 - [自主生活系统设计](autonomous-life.md)
 - [无尾角色包制作](../tools/art-pipeline/drop-demo.md) · [Chibi 光照对照](../evaluations/results/chibi-light.md) · [Jetson 文字邀请](../evaluations/results/jetson-invitations.md) · [工程全双工联测](../evaluations/results/jetson-engineered-voice.md)
 - [03 阅读和转身](../tools/art-pipeline/reading-03.md) · [阅读绘制性能](../evaluations/results/sprite-read.md)

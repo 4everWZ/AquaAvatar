@@ -2,7 +2,7 @@
 
 > [当前项目交接](handoff.md) · [Wave 5 实施计划](wave-5.md) · [Mature 美术规范](mature-art.md) · [自主生活系统](autonomous-life.md) · [Wave 3/4 实测](../evaluations/results/aqua-v2-wave4-jetson-ctx.md)
 
-**一个 Aqua，两种形态，一套持续的生活状态。** Wave 5 的目标是让 Windows 桌宠在 Mature 立绘小屋与 Chibi 桌面形态间自由切换，延续同一只 Aqua 的人格、记忆、情绪、精力、活动和安排。
+**一个 Aqua，两种形态，一套持续的生活状态。** Wave 5 的目标是让 Windows 桌宠在 Mature 小屋与 Chibi 桌面形态间自由切换，延续同一只 Aqua 的人格、记忆、情绪、精力、活动和安排。
 
 2.0 的长期目标包括实时感知、自然语音与多 Agent 协作入口。交互体验参考经典 QQ 宠物，主动陪伴参考 Dots 和 Muse。Wave 5 优先验证角色如何在同一个日常场景中自然回应、移动和延续生活。
 
@@ -20,7 +20,7 @@
 | P0-D 契约 | [Agent 契约 v1](../packages/contracts/README.md)已验证合成事件和授权。真实来源与跨插件接入待验。 |
 | P1–P2 宿主与动作 | [alpha.4 实测](../evaluations/results/aqua-v2-alpha4.md)覆盖轻量双形态与桌面交互。[Q 版精灵包 P1](../evaluations/results/aqua-q-sprite-p1.md)与 [Wave 3/4 实测](../evaluations/results/aqua-v2-wave4-jetson-ctx.md)记录了前发修复、AO、内描边、接触影、24 段动作与 218 帧（`full` 6.55 MiB、`lite` 0.89 MiB）、双宿主运行包 `0.3.0`、悬停工具栏、双态气泡与 Release 1/2/4 宠可见内存 `230.3–238.0 / 354.9–359.7 / 643.8–656.8 MiB`。原生多屏拖移与长稳待验。 |
 | P3 独立陪伴 | [Wave 3/4 实测](../evaluations/results/aqua-v2-wave4-jetson-ctx.md)记录了 Orin Nano 8GB 上 `LFM3-VL-2B` 的 `32768` 上下文、`3390 MiB` 可用内存、`85% → 40%` 两轮压缩、按宠隔离存档及双宠验证。[当前 Jetson 文字服务](../tools/jetson-chat/README.md)使用协议 `v2`。人设重构后 `WorldState` 只在本轮发送时注入，历史不保存运行指令。基于工作状态的主动问候待验。 |
-| Wave 5 近期主线 | [当前实测](../evaluations/results/mainline.md)覆盖双形态散步、Chibi 就寝、Mature 行走后安睡与无尾角色包。Chibi 已接入 03 阅读与临时语音，Mature 后续分镜待审。邀请协商与语音实测见 [Wave 5](wave-5.md)。 |
+| Wave 5 近期主线 | [当前实测](../evaluations/results/mainline.md)覆盖双形态散步、Chibi 就寝、Mature 行走后安睡与无尾角色包。Chibi 已接入 03 阅读与临时语音，两套形态新动作先做 Blender 试片。邀请协商与语音实测见 [Wave 5](wave-5.md)。 |
 | P4–P9 | 保持第十二节的交付范围，按实机证据验收。 |
 
 角色正式名为 Aqua，「大肥鱼」只作昵称。内部角色包 ID 沿用 `dafeiyu`。主线采用轻量版。成女多视角 Live2D 的最后一次实验保存在本地分支 `archive/mature-live2d`（`afbf994`），后脑发量与侧转体积未通过验收。工程和样片留在本地。主线没有该实验的渲染器、依赖或切换入口。
@@ -32,7 +32,7 @@
 | 模块 | 最终目标 |
 |---|---|
 | 桌面宿主 | React + TypeScript + Tauri 2，必要时直接使用 WebView2 |
-| 角色形象 | Chibi（`q`）用 Blender 离线烘焙，Mature（`mature`，界面称常规版）用差分立绘和局部微动 |
+| 角色形象 | Chibi（`q`）与 Mature（`mature`，界面称常规版）分别建模、绑定和离线烘焙。alpha.15 中 Mature 仍用立绘 |
 | 自主生活 | 本地调度与 Jetson AI 共同驱动，支持家具邀请、双向切形态和有限离线生活推演 |
 | 桌面交互 | 摸头、轻戳、拖动、无级缩放、贴身聊天气泡 |
 | 多角色 | 多 Avatar 同时存在，独立人格与会话 |
@@ -116,7 +116,7 @@
 | 前端 | React + TypeScript |
 | 构建 | Vite + pnpm |
 | 角色渲染 | 现有 AquaAvatar WebGL2 Engine |
-| 动画 | Mature 局部骨骼与网格、离散姿势和短序列，Chibi 预渲染图集与表情叠片 |
+| 动画 | 两种形态按片段提供预渲染动画与表情能力，Mature 现有立绘和短序列保留兼容 |
 | 本地数据 | SQLite + 系统安全存储 |
 | 设备通信 | HTTPS / WSS |
 | 浏览器扩展 | Manifest V3 |
@@ -192,7 +192,7 @@
 
 | 形态 | 制作与播放 | 验收重点 |
 |---|---|---|
-| Mature | 按角色资产图生成独立差分。高频立绘补全遮挡后拆层，局部只动眼、嘴、头发和大鲸尾。轮廓变化用独立姿势与短序列 | 检查捧书回应、转向、起身、行走与入被的连续性，详见 [Mature 美术规范](mature-art.md)和[动画制作规范](pet-animation.md) |
+| Mature | 在 Blender 里用同一具骨架制作姿势与中间动作，按镜头离线输出透明帧。捧书图只作构图参考，见[原方案存档](archive/mature-illustration.md) | 检查捧书回应、转向、起身、行走与入被的连续性，详见 [Mature 美术规范](mature-art.md)和[动画制作规范](pet-animation.md) |
 | Chibi | Blender 骨骼与物理动作离线烘焙为 WebP 图集，支持的片段叠加 `faceOverlay` | 检查步态、重心、落地、表情与刘海遮挡。球体法线投射和 MToon 硬边描边仅作画质对照实验 |
 
 继续遵守此前确定的美术约束。
@@ -206,7 +206,7 @@
 
 #### 追视与动作验收
 
-两种形态都检查短扫、持续注视、上下左右、斜向绕行、突然反向和回正。短扫允许只动眼睛。Chibi 按片段能力检查朝向、重心和头肩衔接。Mature 检查眼神、独立角度差分与遮挡，不要求连续扭头转肩。原速和逐帧检查近远眼、耳鳍、肩线、腰封、裙摆、鞋底和尾鳍，排除五官滑动、贴图拉长、颈肩断裂与滑步。
+两种形态都检查短扫、持续注视、上下左右、斜向绕行、突然反向和回正。短扫允许只动眼睛。Chibi 按片段能力检查朝向、重心和头肩衔接。Mature 按动作检查眼神、转头与肩部跟随、近远侧遮挡。现有立绘只验已提供的追视范围。原速和逐帧检查近远眼、耳鳍、肩线、腰封、裙摆、鞋底和尾鳍，排除五官滑动、贴图拉长、颈肩断裂与滑步。
 
 ### 4.3 贴身对话气泡
 
@@ -601,7 +601,7 @@ Aqua 的推理上下文中不提供操作其他 Agent 的工具。
 
 ## 十二、分阶段实施计划
 
-近期按 [Wave 5 实施计划](wave-5.md) 并行推进美术与动画、AI 与生活系统。先用《Aqua 的睡前时光》验证一次完整流程，再批量扩充立绘与活动。5A–5E 的编号独立于下表，P4–P9 保留原有交付范围。
+近期按 [Wave 5 实施计划](wave-5.md) 并行推进美术与动画、AI 与生活系统。先用《Aqua 的睡前时光》验证一次完整流程，再批量扩充动作与活动。5A–5E 的编号独立于下表，P4–P9 保留原有交付范围。
 
 | 阶段 | 工作内容 | 主要验收 |
 |---|---|---|

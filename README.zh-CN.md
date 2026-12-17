@@ -24,7 +24,7 @@
 
 Aqua 的两种形态共享生活状态，都能在用户放置的位置附近散步。散步期间聊天气泡留在原位。Chibi 采用 03 柔光烘焙，[一秒两步共 30 个姿势](tools/art-pipeline/walk-03.md)，捧书时能抬眼回答、回到书页，合书后放到小支架再去睡。Mature 现用双手交叠的透明站姿，双眼轻微追视。散步使用七张独立步态图，就寝时走到新位置再入睡。
 
-本机包可用 `AquaAvatar.exe --character drop-demo` 启动[无尾示例角色](tools/art-pipeline/drop-demo.md)。Mature 捧书构图已选定，后续关键帧待审。可在[聊天气泡](apps/desktop-v2/README.md)接通临时语音，Windows 处理听写与播报，Jetson 负责文字回答。[当前交接](docs/handoff.md) · [明确要求](docs/requirements.md) · [执行计划](docs/wave-5.md) · [动画规范](docs/pet-animation.md) · [Windows 实测](evaluations/results/mainline.md)
+本机包可用 `AquaAvatar.exe --character drop-demo` 启动[无尾示例角色](tools/art-pipeline/drop-demo.md)。两套形态的新动作都先在 Blender 里制作。可对照立绘复看 [Mature 回望](tools/art-pipeline/mature-detail-05.md)与 [Chibi 步态](tools/art-pipeline/chibi-detail-05.md)试片。[Mature 生成立绘](docs/archive/mature-illustration.md)保留作参考。可在[聊天气泡](apps/desktop-v2/README.md)接通临时语音，Windows 处理听写与播报，Jetson 负责文字回答。[当前交接](docs/handoff.md) · [明确要求](docs/requirements.md) · [执行计划](docs/wave-5.md) · [动画规范](docs/pet-animation.md) · [Windows 实测](evaluations/results/mainline.md)
 
 ## 当前能力
 

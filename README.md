@@ -24,7 +24,7 @@ English · [简体中文](README.zh-CN.md)
 
 Both forms of Aqua share their routine and can walk near the user’s chosen spot. Open chat stays in place during a walk. The [Chibi gait](tools/art-pipeline/walk-03.md) has 30 baked poses per second. The selected Chibi 03 bake supports looking up during a conversation, returning to the page and placing the book on a small click-through stand before walking to bed. Mature uses a hands-folded portrait, subtle eye tracking, seven walking poses and a sleeping pose.
 
-Run `AquaAvatar.exe --character drop-demo` to try the [standalone sprite pack](tools/art-pipeline/drop-demo.md). The Mature reading composition is approved. Nine subsequent poses await review. Start a temporary [voice call](apps/desktop-v2/README.md) from the chat bubble. Windows speech drives Chibi’s mouth during playback. Jetson supplies text responses.
+Run `AquaAvatar.exe --character drop-demo` to try the [standalone sprite pack](tools/art-pipeline/drop-demo.md). New animation studies use Blender for both forms. The [Mature turn](tools/art-pipeline/mature-detail-05.md) and [Chibi gait](tools/art-pipeline/chibi-detail-05.md) are offline previews. The [illustration workflow](docs/archive/mature-illustration.md) is archived. Start a temporary [voice call](apps/desktop-v2/README.md) from the chat bubble. Windows speech drives Chibi’s mouth during playback. Jetson supplies text responses.
 
 [Handoff](docs/handoff.md) · [Requirements](docs/requirements.md) · [Wave 5 plan](docs/wave-5.md) · [Pet animation](docs/pet-animation.md) · [Windows verification](evaluations/results/mainline.md)
 

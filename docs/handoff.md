@@ -1,6 +1,6 @@
 # Aqua Avatar 主线交接
 
-**新对话先读[明确要求](requirements.md)和[执行计划](wave-5.md)。Chibi 采用 03 柔光，Mature 捧书构图 A 已确认，下一项是审后续关键姿势。** 原始多视图和获选资产图一起核对。尾鳍分叉翻面直接淘汰。当前阶段先看构图与受力，给用户看关键帧后再补中间帧。
+**新对话先读[明确要求](requirements.md)和[执行计划](wave-5.md)。5B 先打磨两套 Blender 模型和动作。** 逐项对照[各自的立绘](pet-animation.md#双形态立绘对照)，再以原设核对尾根、尾柄、两叶和机位透视。尾鳍多视图左下角腿后尾柄偏宽，不取这一截定宽。分叉翻面直接淘汰。[Mature 生成立绘及计划](archive/mature-illustration.md)已封存，捧书构图 A 留作参考。下列 04 和 05 试片仅供本机审看，未替换桌宠。
 
 ## 当前可运行版本
 
@@ -8,8 +8,8 @@ Windows x64 `2.0.0-alpha.15`。在本机启动 `.local/desktop-release/AquaAvata
 
 | 项目 | 现有表现 | 接下来 |
 |---|---|---|
-| Mature | 交叠双手站姿、追视、散步和睡姿。 | 合书到安睡已有九张后续分镜。先统一书、床体和人物比例，再补受力过渡。 |
-| Chibi | [全身步态](../tools/art-pipeline/walk-03.md)、透明小支架、阅读抬眼、口型、合书与放书、就寝位移。 | 比较不同 DPI 下的细节和动作衔接，继续扩大可说话的姿势范围。 |
+| Mature | 交叠双手站姿、追视、散步和睡姿。 | [05 回望](../tools/art-pipeline/mature-detail-05.md)已调整双手、卷发、领饰与鞋扣。修腰部连接和肩袖，继续对照指缝与金线，试离座转身与床沿收尾的关键姿势。 |
+| Chibi | [全身步态](../tools/art-pipeline/walk-03.md)、透明小支架、阅读抬眼、口型、合书与放书、就寝位移。 | [05 细化](../tools/art-pipeline/chibi-detail-05.md)已调整鳍耳、卷发与鞋袜。复核瞳孔和裙纹，先校机位与支撑脚，再看放书转身和各 DPI 的衔接。 |
 | 共享生活 | 按实例保存活动、精力、就寝安排与已确认的书本位置。 | 已有[邀请协商](../evaluations/results/jetson-invitations.md)，设备常驻服务尚未启用。 |
 | 新宠物 | 用 `--character drop-demo` 启动无尾[小水滴](../tools/art-pipeline/drop-demo.md)，关闭后不传参数即可回到 Aqua。 | 单形态，单实例，独立存档，本地试写。后续做运行中切换和新增形态。 |
 | 工程全双工 | [气泡临时通话](../apps/desktop-v2/README.md)使用 Windows 中文听写与合成、Jetson 文字流。阅读中实播驱动口型，可点击打断。 | 真麦重叠、扬声器回声、声学延迟分布、音色与模型原生音频仍待验。 |
@@ -21,6 +21,12 @@ Mature 临时站姿使用用户认可的透明原图，保留自然歪头。所�
 | 内容 | 相对仓库根目录 |
 |---|---|
 | 四张原始设定的本机索引 | `.local/references.json` |
+| 双形态 05 等高对照与动作 | `.local/reviews/mature-detail-05/index.html` |
+| 两套模型工作本 | `.local/reviews/mature-detail-05/study/Aqua-Mature-05.blend` 和 `.local/reviews/chibi-detail-05/aqua-q05-study.blend`。后者的尾部为定格。 |
+| Q 正面母版、Mature 正头 A | `.local/source-assets/q/master.png` 和 `.local/source-assets/mature/reading-5b/aqua-neutral-a.png` |
+| Mature 04 回望、四角度原版对照、可编辑工程 | `.local/reviews/mature-tail-04/index.html`，同目录 `frames/Aqua-Mature-tail-04.blend` |
+| Chibi 04 收尖版与 03 步态对照 | `.local/reviews/chibi-tail-04/tapered/index.html` |
+| 左下角过宽标注及立绘连续性复核 | `.local/reviews/tail-audit-04/index.html` |
 | Mature 八张资产图与原提示词 | `.local/source-assets/mature/atlas/index.html`，尾部特写见 `aqua-flukes-01.png` |
 | 正头 A 与捧书整图、桌面尺寸、接触局部 | `.local/source-assets/mature/reading-5b/index.html` |
 | Mature 十张分镜 | `.local/source-assets/mature/reading-5b/keyframes.html` |
