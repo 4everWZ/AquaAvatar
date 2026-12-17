@@ -73,6 +73,8 @@
 !/apps/**/*.tsx
 !/apps/**/*.py
 !/apps/**/*.rs
+!/apps/desktop-v2/tools/isolated-qa/PrivateDesktop.cs
+!/apps/desktop-v2/tools/isolated-qa/launch.ps1
 !/apps/**/*.html
 !/apps/**/*.css
 !/apps/**/*.scss
