@@ -72,6 +72,26 @@ test('deferred invitation keeps book, supports cancellation and ignores stale IP
   assert.deepEqual(shown, ['read', 'read', 'read'])
 })
 
+test('a queued sofa invitation stays read and furniture cannot cancel a pending bedtime', async t => {
+  const calls = []
+  const answer = Promise.withResolvers()
+  const player = createLifePlayer(async (source, value) => {
+    if (source === 'snapshot') return answer.promise
+    calls.push([source, value])
+    return { ...snapshot(0), revision: 2 }
+  }, () => {}, () => {})
+  t.after(() => player.dispose())
+  player.accept(snapshot(0))
+  player.visible(true)
+  player.furniture('read')
+  answer.resolve(snapshot(0))
+  await setImmediate()
+  player.accept(snapshot(2))
+  await player.furniture('nap')
+  await player.furniture('read')
+  assert.deepEqual(calls, [['invite', 'read']])
+})
+
 test('a cancellation arriving during a completion applies to the same plan only', async t => {
   for (const overridden of [false, true]) {
     const calls = []

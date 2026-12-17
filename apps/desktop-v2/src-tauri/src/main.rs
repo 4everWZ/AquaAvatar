@@ -6,6 +6,7 @@ mod follow;
 mod jetson;
 mod life;
 mod region;
+mod room;
 mod tray;
 mod verify;
 mod world_state;
@@ -17,12 +18,12 @@ use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        atomic::{AtomicU8, Ordering::Relaxed},
+        atomic::{AtomicU64, AtomicU8, Ordering::Relaxed},
         Mutex,
     },
 };
 use tauri::{
-    webview::{NewWindowResponse, PermissionResponse},
+    webview::{NewWindowResponse, PageLoadEvent, PermissionResponse},
     AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
@@ -42,7 +43,9 @@ struct Host {
     verify: bool,
     verify_jetson: bool,
     verify_life: bool,
+    verify_room: bool,
     masks: Mutex<HashMap<String, Mask>>,
+    room_epoch: [AtomicU64; LIMIT],
     ready: Mutex<HashSet<String>>,
     locked: AtomicU8,
     autonomy_mode: AtomicU8,
@@ -56,6 +59,7 @@ impl Host {
         let mut verify = false;
         let mut verify_jetson = false;
         let mut verify_life = false;
+        let mut verify_room = false;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -69,11 +73,12 @@ impl Host {
                 }
                 "--verify" => verify = true,
                 "--verify-life" => verify_life = true,
+                "--verify-room" => verify_room = true,
                 "--verify-jetson" => verify_jetson = true,
                 _ => return Err("unknown parameter".into()),
             }
         }
-        if [verify, verify_jetson, verify_life]
+        if [verify, verify_jetson, verify_life, verify_room]
             .into_iter()
             .filter(|v| *v)
             .count()
@@ -84,10 +89,12 @@ impl Host {
         Ok(Self {
             interaction: Default::default(),
             count,
-            verify: verify || verify_jetson || verify_life,
+            verify: verify || verify_jetson || verify_life || verify_room,
             verify_jetson,
             verify_life,
+            verify_room,
             masks: Default::default(),
+            room_epoch: Default::default(),
             ready: Default::default(),
             locked: AtomicU8::new(0),
             autonomy_mode: AtomicU8::new(0),
@@ -177,6 +184,16 @@ fn layout(
     size: (f64, f64),
     pet: Option<usize>,
 ) -> Result<f64> {
+    layout_at(window, owner, size, pet, None)
+}
+
+fn layout_at(
+    window: &WebviewWindow,
+    owner: &WebviewWindow,
+    size: (f64, f64),
+    pet: Option<usize>,
+    foot: Option<(i32, i32)>,
+) -> Result<f64> {
     let monitor = owner
         .current_monitor()
         .map_err(message)?
@@ -192,7 +209,9 @@ fn layout(
         (size.1 * ratio).round() as i32,
     );
     let gap = (14. * unit).round() as i32;
-    let (x, y) = if let Some(id) = pet {
+    let (x, y) = if let Some((cx, bottom)) = foot {
+        (cx - w / 2, bottom - h)
+    } else if let Some(id) = pet {
         let count = window.state::<Host>().count;
         let dx = (w + gap).min((aw - w - gap * 2).max(0) / (count as i32 - 1).max(1));
         (x0 + aw - w - gap - (id as i32 - 1) * dx, y0 + ah - h - gap)
@@ -224,7 +243,7 @@ fn layout(
     if window.outer_position().map_err(message)? != position {
         window.set_position(position).map_err(message)?;
     }
-    Ok(size.0 * ratio / unit / BASE.0 * 100.)
+    Ok(ratio / unit)
 }
 
 fn anchor(owner: &WebviewWindow, id: usize) {
@@ -265,6 +284,11 @@ fn create(app: &AppHandle, id: usize, bubble: Option<(bool, &str)>) -> Result<We
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)
         .on_permission_request(|_, _| PermissionResponse::Deny)
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), PageLoadEvent::Started) {
+                room::page_started(window);
+            }
+        })
         .on_navigation(|url| {
             url.scheme() == "http"
                 && url.host_str() == Some("tauri.localhost")
@@ -412,13 +436,14 @@ fn resize(pet: &WebviewWindow, value: f64) -> Result {
     if !value.is_finite() || !(40.0..=220.0).contains(&value) {
         return Err("invalid scale".into());
     }
-    let actual = layout(
+    let base = room::base(pet)?;
+    let ratio = layout(
         pet,
         pet,
-        (BASE.0 * value / 100., BASE.1 * value / 100.),
+        (base.0 * value / 100., base.1 * value / 100.),
         None,
     )?;
-    scale_event(pet, actual)
+    scale_event(pet, value * ratio)
 }
 
 fn edit(pet: &WebviewWindow, id: usize, enter: bool) -> Result {
@@ -433,7 +458,7 @@ fn edit(pet: &WebviewWindow, id: usize, enter: bool) -> Result {
     if enter {
         let scale = pet.inner_size().map_err(message)?.width as f64
             / pet.scale_factor().map_err(message)?
-            / BASE.0
+            / room::base(pet)?.0
             * 100.;
         scale_event(pet, scale)?;
         region::clear(pet)?;
@@ -778,6 +803,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             pet_action,
             pet_region,
+            room::pet_room,
             pet_open_panel,
             pet_set_pref,
             pet_interact,
@@ -848,5 +874,8 @@ mod tests {
         assert!(Host::parse(["--verify-life".into(), "--verify-jetson".into()]).is_err());
         let host = Host::parse(["--verify-life".into()]).unwrap();
         assert!(host.verify && host.verify_life && !host.verify_jetson);
+        assert!(Host::parse(["--verify-room".into(), "--verify-jetson".into()]).is_err());
+        let host = Host::parse(["--verify-room".into()]).unwrap();
+        assert!(host.verify && host.verify_room && !host.verify_jetson);
     }
 }

@@ -44,6 +44,7 @@ unsafe extern "system" fn moved(
 ) -> LRESULT {
     let ptr = state as *mut WebviewWindow;
     if msg == WM_NCDESTROY {
+        super::room::detach(hwnd);
         RemoveWindowSubclass(hwnd, Some(moved), id);
         drop(Box::from_raw(ptr));
     } else if msg == WM_EXITSIZEMOVE {
@@ -52,7 +53,11 @@ unsafe extern "system" fn moved(
             let _ = pet.eval("window.dispatchEvent(new CustomEvent('aqua:drop'))");
         }
     }
-    DefSubclassProc(hwnd, msg, w, l)
+    let result = DefSubclassProc(hwnd, msg, w, l);
+    if msg == WM_WINDOWPOSCHANGED {
+        super::room::follow(hwnd);
+    }
+    result
 }
 
 fn icon(hwnd: HWND) -> NOTIFYICONDATAW {

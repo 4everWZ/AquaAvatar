@@ -89,6 +89,8 @@ test('an outward pull on any handle enlarges continuously, inward shrinks', () =
     assert.equal(handleScale(100, -dx*100, -dy*100, corner), 40)
   }
   assert.ok(handleScale(100, 0, -64, 'ne') > 100)
+  assert.equal(handleScale(80, 40, -45, 'ne', { width: 800, height: 450 }), 90)
+  assert.equal(handleScale(90, -28, 31.5, 'sw', { width: 560, height: 315 }), 100)
 })
 
 test('a tap with jitter can chat, a drag cannot turn back into a tap', () => {

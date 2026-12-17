@@ -31,7 +31,7 @@ export function createLifePlayer(
   let played = 0
   let waiting = 0
   let inFlight: LifeCommand | undefined
-  let queued: { command: 'cancel' | 'invite', revision: number } | undefined
+  let queued: { command: 'cancel' | 'invite', revision: number, target: 'nap' | 'read' } | undefined
   let refresh = false
   let disposed = false
   let running = false
@@ -73,7 +73,8 @@ export function createLifePlayer(
       synced = true
       if (source === 'invite') {
         notify(next.outcome === 'deferred' ? '等我一会儿哦' :
-          next.outcome === 'declined' ? '现在还不想睡' : '好呀，准备休息')
+          next.outcome === 'declined' ? (value === 'read' ? '想先休息一下' : '现在还不想睡') :
+            value === 'read' ? '那我接着读啦' : '好呀，准备休息')
       } else if (source === 'cancel') notify('已取消邀请')
     } catch {
       if (disposed) return
@@ -84,14 +85,14 @@ export function createLifePlayer(
     } finally {
       inFlight = undefined
       if (synced && queued && state && !disposed) {
-        const { command, revision: requested } = queued
+        const { command, revision: requested, target } = queued
         queued = undefined
         // A single acknowledgement can move the same invitation to its next
         // step. A menu override or a later invitation invalidates this click.
         if (command === 'cancel' && state.pending && state.revision <= requested + 1) {
           void send('cancel')
         } else if (command === 'invite' && state.revision === requested) {
-          void send('invite', 'nap')
+          void send('invite', target)
         } else notify('活动已经变化，请重新确认')
       }
       if (!inFlight && running && refresh && !disposed) {
@@ -101,6 +102,19 @@ export function createLifePlayer(
     }
   }
 
+  function invite(target: 'nap' | 'read', toggle = false) {
+    if (disposed) return
+    if (!state) return notify('正在同步生活进度，请稍后再试')
+    if (state.pending && !toggle) return notify('已有休息安排，可在动作菜单取消')
+    const command = state.pending ? 'cancel' : 'invite'
+    if (inFlight === 'snapshot' || inFlight === 'complete') {
+      queued = { command, revision: state.revision, target }
+      return
+    }
+    if (inFlight) return notify('正在处理邀请')
+    return send(command, command === 'cancel' ? '' : target)
+  }
+
   return {
     accept,
     visible(value: boolean) {
@@ -108,17 +122,8 @@ export function createLifePlayer(
       if (running) void send('snapshot')
       else clearTimeout(timer)
     },
-    invite() {
-      if (disposed) return
-      if (!state) return notify('正在同步生活进度，请稍后再试')
-      const command = state.pending ? 'cancel' : 'invite'
-      if (inFlight === 'snapshot' || inFlight === 'complete') {
-        queued = { command, revision: state.revision }
-        return
-      }
-      if (inFlight) return notify('正在处理邀请')
-      return send(command, command === 'cancel' ? '' : 'nap')
-    },
+    invite: () => invite('nap', true),
+    furniture: (target: 'read' | 'nap') => invite(target),
     frame({ dt, sprite }: SpriteFrame) {
       if (!running || disposed || !transition || inFlight) return
       const ms = Math.min(100, Math.max(0, dt * 1000))

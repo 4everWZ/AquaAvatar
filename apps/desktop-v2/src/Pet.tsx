@@ -7,6 +7,8 @@ import { silhouette } from './geometry'
 import { attachControls } from './interaction'
 import type { Activity, Contact } from './petGesture'
 import { PetToolbar } from './PetToolbar'
+import { readingRoom, type Camera } from './reading'
+import { furniture } from './readingScene.mjs'
 
 type Motion = Awaited<ReturnType<typeof bindCharacter>>
 type Commands = ReturnType<typeof attachControls> & { changeForm(): Promise<void> }
@@ -16,6 +18,11 @@ const TOAST_TEXT: Record<string, string> = { pet: '蹭蹭~', poke: '哎呀！', 
 export function Pet() {
   const container = useRef<HTMLElement>(null)
   const ref = useRef<HTMLCanvasElement>(null)
+  const portraitRef = useRef<HTMLCanvasElement>(null)
+  const roomRef = useRef<ReturnType<typeof readingRoom> | null>(null)
+  const targetRef = useRef<HTMLDivElement>(null)
+  const [camera, setCamera] = useState<Camera>('off')
+  const [selecting, setSelecting] = useState(false)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const submenuRef = useRef<HTMLDivElement>(null)
   const bridgeRef = useRef<HTMLDivElement>(null)
@@ -82,8 +89,11 @@ export function Pet() {
 
   useEffect(() => {
     document.documentElement.dataset.toolbar = toolbarOpen ? 'open' : 'closed'
+    document.documentElement.dataset.selecting = String(selecting)
     if (inHost) void hitRegionRef.current?.(true, false)
-  }, [toolbarOpen, submenuOpen, toast])
+  }, [toolbarOpen, submenuOpen, toast, selecting, camera, editing])
+
+  useEffect(() => { roomRef.current?.notify(toast) }, [toast])
 
   useEffect(() => {
     const canvas = ref.current!
@@ -99,6 +109,7 @@ export function Pet() {
     let ready = false
     let syncing = false
     let dirty = false
+    let recapturePending = false
     let failed = false
     let maskAt = -Infinity
     let lastMask = ''
@@ -107,13 +118,48 @@ export function Pet() {
     let formRetry: number | undefined
     let movingUntil = 0
     let activity: Activity = 'idle'
+    let posture = 'idle'
+    const reader = portraitRef.current!
+    const room = readingRoom(reader, signal, {
+      changed(mode) {
+        if (!pet || signal.aborted || failed) return
+        setCamera(mode)
+        if (mode !== 'wide') setSelecting(false)
+        if (mode !== 'off') {
+          pet.pause()
+          marker.clip = 'read'
+        } else if (visible && !document.hidden) {
+          pet.resume()
+          performActivity(pet, activity)
+        }
+        maskAt = -Infinity
+        updateState()
+        if (mode !== 'off') void hitRegion(true)
+      },
+      rendered() { void hitRegion() },
+      fault() { notify('阅读立绘未就绪，已恢复基础形态') },
+    })
+    roomRef.current = room
+
+    function syncRoom() {
+      if (!inHost || !pet || failed || switching) return
+      if (pet.form === 'mature' && posture === 'read') {
+        if (room.requested === 'off') void room.select('close')
+        if (marker.step === 'close_book') notify('请切回 Chibi 继续就寝动作')
+      } else if (room.requested !== 'off') {
+        setSelecting(false)
+        void room.select('off')
+      }
+    }
 
     const life = inHost ? createLifePlayer(requestLife, (state, clip) => {
+      posture = state.posture
       marker.posture = state.posture
       marker.step = state.step
       setPending(!!state.pending)
       pet?.triggerBehavior?.(clip, { managed: true, fallback: state.posture })
       maskAt = -Infinity
+      syncRoom()
     }, notify) : null
     lifeRef.current = life
 
@@ -134,13 +180,14 @@ export function Pet() {
       if (!pet || signal.aborted) return
       setForm(pet.form)
       marker.form = pet.form
-      marker.playing = String(pet.playing)
+      marker.playing = String(room.camera === 'off' ? pet.playing : visible && !document.hidden)
     }
 
     async function fail(e: unknown) {
       if (signal.aborted || failed) return
       console.error(e)
       failed = true
+      void room.select('off')
       life?.dispose()
       pet?.pause()
       updateState()
@@ -153,18 +200,28 @@ export function Pet() {
       const now = performance.now()
       if (signal.aborted || failed) return
       if (syncing) {
-        if (force) dirty = true
+        if (force) {
+          dirty = true
+          recapturePending ||= recapture
+        }
         return
       }
-      if (!force && now - maskAt < (now < movingUntil ? 135 : 350)) return
+      const reading = room.camera !== 'off'
+      if (!force && now - maskAt < (reading ? 100 : now < movingUntil ? 135 : 350)) return
       syncing = true
       if (recapture) maskAt = now
       try {
-        const { width, height } = mask
+        const width = reading ? 480 : 160
+        const height = reading ? 270 : 210
+        if (mask.width !== width) {
+          mask.width = width
+          mask.height = height
+          recapture = true
+        }
         if (recapture) {
           ctx.clearRect(0, 0, width, height)
-          ctx.drawImage(canvas, 0, 0, width, height)
-          const captured = silhouette(ctx.getImageData(0, 0, width, height).data, width, height, 8, 72)
+          ctx.drawImage(reading ? reader : canvas, 0, 0, width, height)
+          const captured = silhouette(ctx.getImageData(0, 0, width, height).data, width, height, reading ? 0 : 8, 72)
           if (!captured.length) throw new Error('empty character')
           lastBodyRects = captured
           const maxBottom = Math.min(height, captured.reduce((m, r) => Math.max(m, r[3]), 0))
@@ -176,7 +233,9 @@ export function Pet() {
 
         const hostRect = container.current?.getBoundingClientRect()
         if (hostRect && hostRect.width > 0 && hostRect.height > 0) {
-          for (const el of [toolbarRef.current, submenuRef.current, bridgeRef.current, toastRef.current]) {
+          const targets = targetRef.current?.querySelectorAll('button') ?? []
+          for (const el of [toolbarRef.current, submenuRef.current, reading ? null : bridgeRef.current,
+            reading ? null : toastRef.current, ...targets]) {
             if (!el) continue
             const r = el.getBoundingClientRect()
             if (r.width <= 0 || r.height <= 0) continue
@@ -188,7 +247,7 @@ export function Pet() {
           }
         }
 
-        const key = JSON.stringify(rects)
+        const key = JSON.stringify([width, height, rects])
         if (lastMask !== key) {
           await region(width, height, rects)
           lastMask = key
@@ -203,7 +262,9 @@ export function Pet() {
         syncing = false
         if (dirty && !signal.aborted && !failed) {
           dirty = false
-          void hitRegion(true, false)
+          const retry = recapturePending
+          recapturePending = false
+          void hitRegion(true, retry)
         }
       }
     }
@@ -212,9 +273,13 @@ export function Pet() {
     function syncVisibility() {
       if (!pet || failed) return
       life?.visible(visible && !document.hidden)
+      room.visible(visible && !document.hidden)
+      if (!visible || document.hidden) setSelecting(false)
       if (visible && !document.hidden) {
-        pet.resume()
-        performActivity(pet, activity)
+        if (room.camera === 'off') {
+          pet.resume()
+          performActivity(pet, activity)
+        }
       } else {
         pet.setLookTarget(null)
         pet.pause()
@@ -227,6 +292,7 @@ export function Pet() {
       const next = target ?? (pet.form === 'q' ? 'mature' : 'q')
       if (next === pet.form) return
       switching = true
+      setSelecting(false)
       clearTimeout(formRetry)
       pet.contact('cancel')
       setChanging(true)
@@ -243,14 +309,17 @@ export function Pet() {
       }
       finally {
         switching = false
-        if (!signal.aborted) setChanging(false)
+        if (!signal.aborted) {
+          setChanging(false)
+          syncRoom()
+        }
       }
     }
 
     const controls = attachControls(container.current!, canvas, {
       edit(value) {
         setEditing(value)
-        if (value) closeToolbarNow()
+        if (value) { closeToolbarNow(); setSelecting(false) }
         maskAt = -Infinity
       },
       scale: setScale,
@@ -259,6 +328,10 @@ export function Pet() {
         if (!pet || failed || switching) return
         if (gesture === 'hold') closeToolbarNow()
         movingUntil = performance.now() + 900
+        if (room.camera !== 'off') {
+          if (gesture === 'tap' || gesture === 'stroke') controls.touched({ type: 'pet', gesture })
+          return
+        }
         pet.contact(gesture, point)
       },
       visibility(value) {
@@ -268,6 +341,7 @@ export function Pet() {
       },
       look(point) {
         if (!pet || failed) return
+        room.look(point)
         movingUntil = performance.now() + 360
         pet.setLookTarget(point)
       },
@@ -282,6 +356,7 @@ export function Pet() {
       const value = (e as CustomEvent<unknown>).detail
       if (typeof value !== 'string' || !ACTIVITIES.has(value as Activity)) return
       activity = value as Activity
+      room.activity(activity)
       if (pet?.playing && !failed) performActivity(pet, activity)
     }, { signal })
     window.addEventListener('aqua:expression', e => {
@@ -289,6 +364,7 @@ export function Pet() {
       const detail = (e as CustomEvent<unknown>).detail
       if (!detail || typeof detail !== 'object') return
       const expr = detail as { emotion?: string | null; viseme?: string | null; speech?: number | null }
+      if ('viseme' in expr) room.viseme(expr.viseme)
       if ('emotion' in expr || 'viseme' in expr) {
         pet.setExpression?.({
           ...('emotion' in expr ? { emotion: expr.emotion ?? null } : {}),
@@ -296,6 +372,7 @@ export function Pet() {
         })
       }
       if ('speech' in expr && (expr.speech === null || Number.isFinite(expr.speech))) {
+        room.speech(expr.speech)
         pet.setPose({ speech: expr.speech ?? null })
       }
     }, { signal })
@@ -325,14 +402,14 @@ export function Pet() {
       if (next === 'q' || next === 'mature') void switchForm(next)
     }, { signal })
     window.addEventListener('keydown', e => {
-      if (e.key === 'Escape') closeToolbarNow()
+      if (e.key === 'Escape') { closeToolbarNow(); setSelecting(false) }
     }, { signal })
     document.addEventListener('visibilitychange', syncVisibility, { signal })
 
     void bindCharacter(canvas, initialForm, {
       behaviorMode: inHost ? 'reactive' : 'quiet',
       onFrame(frame) {
-        if (!pet || !inHost) return
+        if (!pet || !inHost || room.camera !== 'off') return
         if (!switching && !failed) life?.frame(frame)
         const clip = frame.sprite?.ready ? frame.sprite.clip : ''
         if (clip !== marker.clip) marker.clip = clip
@@ -352,6 +429,7 @@ export function Pet() {
       }
     }).catch(fail)
     return () => {
+      roomRef.current = null
       life?.dispose()
       clearTimeout(formRetry)
       lifeRef.current = null
@@ -373,13 +451,35 @@ export function Pet() {
       <button onClick={() => location.reload()}>重新加载</button>
     </section> : <>
       <canvas ref={ref} role="button" tabIndex={0} aria-keyshortcuts="Enter Space F2"
+        style={{ opacity: camera === 'off' ? 1 : 0 }}
         onPointerEnter={scheduleShow} onPointerMove={scheduleShow}
         aria-label={editing ? `拖动 ${characterName} 移动位置，拖动四角缩放，按 Esc 完成` : `${characterName}，双击或按 Enter 聊天，划过头部抚摸，右键或 F2 编辑`} />
+      <canvas ref={portraitRef} data-reading="" aria-hidden="true" width={1440} height={810}
+        onPointerMove={scheduleShow} style={{ display: camera === 'off' ? 'none' : 'block' }} />
+      {!editing && selecting && camera === 'wide' && <div ref={targetRef} className="room-targets">
+        {furniture.map(({ id, label, rect: [x, y, w, h] }) => <button type="button" key={id} data-invite={id}
+          style={{ left: x / 16 + '%', top: y / 9 + '%', width: w / 16 + '%', height: h / 9 + '%' }}
+          onClick={() => {
+            setSelecting(false)
+            closeToolbarNow()
+            void lifeRef.current?.furniture(id === 'read' ? 'read' : 'nap')
+          }}>{label}</button>)}
+      </div>}
       {!editing && <PetToolbar
         open={toolbarOpen} submenu={submenuOpen} locked={hostState.locked}
+        camera={camera} selecting={selecting}
+        onCamera={() => {
+          setSelecting(false)
+          void roomRef.current?.select(camera === 'wide' ? 'close' : 'wide')
+        }}
+        onFurniture={() => {
+          if (!selecting) void roomRef.current?.select('wide')
+          setSelecting(value => !value)
+          closeToolbarNow()
+        }}
         pending={pending} onInvite={inHost ? () => void lifeRef.current?.invite() : undefined}
         onPosture={name => void setPref('action', name).catch(() => notify('无法保存动作，已保留原进度'))}
-        autonomyMode={hostState.autonomyMode} toast={toast}
+        autonomyMode={hostState.autonomyMode} toast={camera === 'off' ? toast : null}
         onToggleSubmenu={() => setSubmenuOpen(s => !s)} onCloseAll={closeToolbarNow}
         onPointerEnter={scheduleShow} onPointerLeave={scheduleHide}
         toolbarRef={toolbarRef} submenuRef={submenuRef} bridgeRef={bridgeRef} toastRef={toastRef}

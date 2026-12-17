@@ -31,11 +31,11 @@ export const clampScale = (percent: number) => Math.max(40, Math.min(220, percen
 
 // Use the original screen coordinates throughout a drag. The native window
 // itself moves during a resize, so client coordinates would feed back into it.
-export function handleScale(percent: number, dx: number, dy: number, corner: Corner) {
+export function handleScale(percent: number, dx: number, dy: number, corner: Corner, size = base) {
   const side = corner.endsWith('e') ? 1 : -1
   const vertical = corner.startsWith('n') ? -1 : 1
-  const x = base.width / 2
-  const y = base.height
+  const x = size.width / 2
+  const y = size.height
   return clampScale(percent + 100 * (dx * side * x + dy * vertical * y) / (x * x + y * y))
 }
 

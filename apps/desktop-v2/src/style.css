@@ -8,6 +8,12 @@ button:disabled{cursor:default}
 .pet{position:relative;container-type:inline-size;isolation:isolate;user-select:none;touch-action:none}
 .desktop .pet{width:100%;height:100%}
 .pet canvas{display:block;width:100%;height:100%;touch-action:none;cursor:pointer}
+.pet canvas[data-reading]{position:absolute;inset:0;pointer-events:none}
+.room-targets{position:absolute;inset:0;pointer-events:none;z-index:3}
+.room-targets button{position:absolute;pointer-events:auto;background:#30294880;color:#fff5cf;
+  font-size:clamp(10px,2cqw,15px);font-weight:600;border:2px dashed #ffe39c;border-radius:12px;text-shadow:0 1px 3px #1c1631}
+.room-targets button:hover,.room-targets button:focus-visible{background:#442842c9;border-style:solid}
+html[data-room=close] .pet-toolbar,html[data-room=wide] .pet-toolbar{white-space:nowrap}
 .editing canvas{cursor:grab}
 .editing canvas:active{cursor:grabbing}
 .preview{

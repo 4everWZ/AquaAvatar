@@ -35,6 +35,7 @@ fn main() {
     let manifest = tauri_build::AppManifest::new().commands(&[
         "pet_action",
         "pet_region",
+        "pet_room",
         "pet_open_panel",
         "pet_set_pref",
         "pet_interact",

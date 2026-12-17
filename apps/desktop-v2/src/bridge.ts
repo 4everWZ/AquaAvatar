@@ -11,7 +11,7 @@ export type HostState = {
 }
 type Action = 'ready' | 'bubble' | 'dismiss' | 'drag' | 'scale' | 'edit' | 'quit'
 type PrefKey = 'locked' | 'autonomy' | 'gaze' | 'action' | 'visibility' | 'form' | 'form-ready'
-type IPC = { core: { invoke: (command: string, args: Record<string, unknown>) => Promise<unknown> } }
+type IPC = { core: { invoke: (command: string, args: Record<string, unknown> | Uint8Array) => Promise<unknown> } }
 declare global {
   interface Window { __TAURI__?: IPC }
 }
@@ -25,6 +25,10 @@ export const initialExpanded = params.get('mode') === 'expanded'
 const rawTab = params.get('tab')
 export const initialTab: BubbleTab = rawTab === 'memory' || rawTab === 'settings' ? rawTab : 'chat'
 export const inHost = !!native
+
+export async function setRoom(packet: Uint8Array) {
+  if (native) await native.invoke('pet_room', packet)
+}
 
 export const requestLife: RequestLife = async (source, value, revision) => {
   if (!native) throw new Error('生活状态需要桌面宿主')

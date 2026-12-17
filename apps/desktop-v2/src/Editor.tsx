@@ -14,17 +14,19 @@ type Controls = {
 const positions = { ne: '右上', nw: '左上', sw: '左下', se: '右下' }
 
 export function Editor({scale, form, changing, onScale, onForm, onFinish}: Controls) {
-  const grip = useRef<{ id: number, x: number, y: number, initial: number, corner: Corner } | null>(null)
+  const grip = useRef<{ id: number, x: number, y: number, initial: number, corner: Corner,
+    size: { width: number, height: number } } | null>(null)
   function begin(e: Pointer<HTMLButtonElement>, corner: Corner) {
     if (e.button !== 0 || !e.isPrimary) return
     e.preventDefault()
     if (e.isTrusted) e.currentTarget.setPointerCapture(e.pointerId)
-    grip.current = {id: e.pointerId, x: e.screenX, y: e.screenY, initial: scale, corner}
+    const size = { width: window.innerWidth * 100 / scale, height: window.innerHeight * 100 / scale }
+    grip.current = {id: e.pointerId, x: e.screenX, y: e.screenY, initial: scale, corner, size}
   }
   function move(e: Pointer<HTMLButtonElement>) {
     const origin = grip.current
     if (!origin || origin.id !== e.pointerId) return
-    onScale(handleScale(origin.initial, e.screenX - origin.x, e.screenY - origin.y, origin.corner))
+    onScale(handleScale(origin.initial, e.screenX - origin.x, e.screenY - origin.y, origin.corner, origin.size))
   }
   function end(e: Pointer<HTMLButtonElement>) {
     if (grip.current?.id === e.pointerId) grip.current = null

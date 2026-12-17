@@ -288,6 +288,8 @@ fn edit_check(pet: &WebviewWindow, report: &mut Value) -> Result {
 
 #[path = "verify_chat.rs"]
 mod verify_chat;
+#[path = "verify_room.rs"]
+mod verify_room;
 
 fn bedtime_check(pet: &WebviewWindow, report: &mut Value) -> Result {
     let chat = pet.state::<chat::Chat>();
@@ -415,6 +417,9 @@ fn run(app: &AppHandle, count: usize, report: &mut Value) -> Result {
         canvas.push(info);
     }
     report["canvases"] = json!(canvas);
+    if host.verify_room {
+        return verify_room::run(pet, report);
+    }
     if host.verify_life {
         return bedtime_check(pet, report);
     }
@@ -571,6 +576,8 @@ pub fn start(app: AppHandle) {
                         "jetson"
                     } else if app.state::<Host>().verify_life {
                         "life"
+                    } else if app.state::<Host>().verify_room {
+                        "room"
                     } else {
                         "probe"
                     };

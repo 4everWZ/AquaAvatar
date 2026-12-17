@@ -1,4 +1,5 @@
 import { openPanel, setPref, type AutonomyMode } from './bridge'
+import type { Camera } from './reading'
 
 const POSTURES: ReadonlyArray<{ id: string; label: string }> = [
   { id: 'eat', label: '吃点心' },
@@ -9,6 +10,7 @@ const POSTURES: ReadonlyArray<{ id: string; label: string }> = [
 ]
 
 export function PetToolbar({
+  camera, selecting, onCamera, onFurniture,
   open,
   submenu,
   locked,
@@ -27,6 +29,10 @@ export function PetToolbar({
   toastRef,
   bridgeStyle,
 }: {
+  camera: Camera
+  selecting: boolean
+  onCamera(): void
+  onFurniture(): void
   open: boolean
   submenu: boolean
   locked: boolean
@@ -58,6 +64,12 @@ export function PetToolbar({
             onClick={() => { onInvite(); onCloseAll() }}>{pending ? '取消邀请' : '邀她休息'}</button>}
         </div>}
         <div ref={toolbarRef} className="pet-toolbar" role="toolbar" aria-label="桌宠快捷栏">
+          {camera !== 'off' && <>
+            <button type="button" data-action="camera" title={camera === 'wide' ? '切回近景' : '展开全景'}
+              onClick={onCamera}>{camera === 'wide' ? '近景' : '全景'}</button>
+            <button type="button" data-action="furniture" title="临时选择家具，按 Esc 取消"
+              aria-pressed={selecting} onClick={onFurniture}>{selecting ? '取消' : '家具'}</button>
+          </>}
           <button type="button" data-action="chat" title="快捷聊天" aria-label="快捷聊天"
             onClick={() => { void openPanel(false, 'chat'); onCloseAll() }}>聊</button>
           <button type="button" data-action="actions" title="切换动作" aria-label="切换动作"
