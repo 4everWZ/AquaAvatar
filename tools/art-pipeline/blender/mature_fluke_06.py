@@ -1,4 +1,4 @@
-"""Mature 06. Loft horizontal sections through a curved peduncle into two lobes.
+"""Mature 07. Loft the weight-bearing stem into a pair of grounded lobes.
 
 World metres, +Y behind the character. Front/back width and side depth
 are independent. The shared keel closes both sides of each lobe.
@@ -13,29 +13,29 @@ STEPS = 6
 # Posterior centre, Z, half span, half depth, bone coordinate.
 # The last rings are offsets above the scalloped trailing edge.
 SECTIONS = (
-    (.005, 1.055, .044, .021, 0.0),
-    (.038, .995, .068, .043, 0.0),
-    (.146, .913, .092, .056, .65),
-    (.174, .810, .100, .078, 1.8),
-    (.196, .685, .094, .112, 2.6),
-    (.228, .565, .074, .106, 3.3),
-    (.252, .474, .055, .090, 3.9),
-    (.282, .395, .044, .075, 4.35),
-    (.318, .316, .035, .057, 4.8),
-    (.355, .253, .031, .045, 5.2),
-    (.390, .207, .033, .039, 5.6),
-    (.413, .182, .040, .037, 5.9),
-    (.434, .165, .063, .036, 6.2),
-    (.456, .150, .104, .037, 6.5),
-    (.476, .133, .156, .038, 6.8),
-    (.493, .110, .205, .038, 7.0),
-    (.509, .083, .241, .037, 7.0),
-    (.521, .055, .269, .036, 7.0),
-    (.529, .031, .289, .032, 7.0),
-    (.534, .015, .299, .025, 7.0),
-    (.537, .006, .303, .017, 7.0),
-    (.538, .0016, .305, .009, 7.0),
-    (.538, .000, .3054, .000, 7.0),
+    (.005, 1.055, .044, .022, 0.0),
+    (.064, .995, .073, .057, 0.0),
+    (.175, .913, .095, .082, .65),
+    (.207, .810, .105, .105, 1.8),
+    (.232, .685, .101, .122, 2.6),
+    (.242, .565, .094, .119, 3.3),
+    (.249, .474, .083, .109, 3.9),
+    (.253, .395, .068, .093, 4.35),
+    (.252, .316, .054, .074, 4.8),
+    (.248, .253, .045, .059, 5.2),
+    (.246, .207, .043, .051, 5.6),
+    (.248, .172, .049, .045, 5.9),
+    (.253, .147, .067, .039, 6.2),
+    (.263, .124, .099, .033, 6.5),
+    (.277, .104, .150, .027, 6.8),
+    (.296, .086, .196, .019, 7.0),
+    (.317, .069, .231, .011, 7.0),
+    (.338, .053, .255, .005, 7.0),
+    (.357, .039, .272, .002, 7.0),
+    (.375, .028, .284, .000, 7.0),
+    (.390, .018, .292, .000, 7.0),
+    (.401, .009, .297, .000, 7.0),
+    (.410, .000, .300, .000, 7.0),
 )
 SPAN = SECTIONS[-1][2]
 
@@ -59,20 +59,10 @@ def section(t):
 
 
 def edge(a):
-    # The curved inner edge of each lobe bears the weight. The tips clear
-    # the floor and taper down after the crest.
-    return (.0003 + .074*exp(-((sqrt(a*a+.000004)-.002)/.038)**1.25)
-            + .030*smooth(a, .132, .260) - .013*smooth(a, .260, SPAN))
-
-
-def inside_curve(z):
-    """Heel-facing silhouette, tangent to the stem above and the sole below."""
-    # A quadratic in sqrt(height) reaches the fork with a horizontal tangent.
-    end = edge(0)
-    u = sqrt(max(0., (z-end)/(SECTIONS[9][1]-end)))
-    y, _, _, depth, _ = SECTIONS[9]
-    run = SECTIONS[-1][0] - (y-depth)
-    return SECTIONS[-1][0] - run*u*(.65 + .35*u)
+    # Only the cleft rises. The tips settle on the same plane as the pads.
+    notch = .061*exp(-(sqrt(a*a+.000004)-.002)/.031)*(1-smooth(a, .036, .085))
+    arch = .008*smooth(a, .184, .246)*(1-smooth(a, .246, SPAN))
+    return .00015 + notch + arch
 
 
 def point(t, angle, row=None):
@@ -80,22 +70,13 @@ def point(t, angle, row=None):
     s, c = sin(angle), cos(angle)
     x = radius*s
     a = abs(x)
-    fan = smooth(t, 9, 15)
-    # Both faces sweep backwards together, with the central cleft forward
-    # of the paired blades in plan view. Do not roll one blade over the other.
-    sweep = .023*smooth(a, 0, .192) + .137*(a/SPAN)**1.65
-    y = cy + dy*c*(1 + .09*smooth(a, 0, .13)) + fan*sweep
-    # Ease the inside of the root over the rear skirt lining. Preserve
-    # the outer (dorsal) silhouette and the original profile below the knee.
-    y += .019*smooth(z, .556, .700)*(1-smooth(z, .879, .922))*max(0., -c)**2
-    scallop = max(0., 1 - z/.223)**1.55
-    if t >= 9 and c < 0:
-        fitted = inside_curve(z + edge(0)*scallop)
-        y += (fitted - (cy-dy))*c*c*exp(-(a/.058)**2)
-    # Let the underside roll into the far leaf instead of forming a point
-    # under the bright belly at three-quarter angles.
-    y += .005*smooth(t, 12, 17)*(1-smooth(t, 17, 22))*max(0., -c)**2
-    z += edge(a)*scallop
+    sweep = .018*smooth(a, 0, .192) + .133*(a/SPAN)**2.55
+    y = cy + dy*c + smooth(t, 10, 15)*sweep
+    # Rotate from a vertical ellipse to a horizontal foil. The underside
+    # progressively flattens across the full pad while the dorsal side arches.
+    z *= 1 + .58*smooth(t, 12, 19)*max(c, 0)*smooth(a, 0, .085)
+    z *= 1 - smooth(t, 12, 17)*smooth(-c, 0, .46)
+    z += edge(a)*smooth(t, 11, 17.5)
     return (x, y, z), bone
 
 
@@ -127,8 +108,9 @@ def pigment(t, angle, x, z):
     blade = blend(blade, (.009, .049, .304), .19*exp(-(a/.002)**2))
     color = blend(body, blade, fan)
     # Narrow double edge is a paint mask on the skin. No screen-space lines.
-    color = blend(color, (.78, .94, 1.), .83*exp(-((t-18.85)/.25)**2))
-    return blend(color, (.008, .024, .146), .94*smooth(t, 19.55, 21.15))
+    rim = t - .87*smooth(a, .038, .173) + .17*smooth(a, .210, SPAN)
+    color = blend(color, (.78, .94, 1.), .73*exp(-((rim-19.40)/.26)**2))
+    return blend(color, (.008, .024, .146), .90*smooth(rim, 20.25, 21.2))
 
 
 def geometry():
@@ -221,8 +203,8 @@ def fit_skeleton(rig, chain, leaves):
             bones[name].head = start
             bones[name].tail = end
         for name, sign in zip(leaves, (1, -1), strict=True):
-            bones[name].head = inverse @ Vector((sign*.031, SECTIONS[15][0], .090))
-            bones[name].tail = inverse @ Vector((sign*.264, SECTIONS[-1][0]+.131, .066))
+            bones[name].head = inverse @ Vector((sign*.031, SECTIONS[15][0], .085))
+            bones[name].tail = inverse @ Vector((sign*.264, SECTIONS[19][0]+.125, .022))
     finally:
         bpy.ops.object.mode_set(mode="OBJECT")
         rig.hide_set(not visible)
@@ -232,8 +214,8 @@ def build(tail, chain, leaves):
     data = geometry()
     mesh = bind_skin(tail, chain, leaves, data)
     feathering(mesh, data[0])
-    mesh.name = "06 | Twin swept flukes"
+    mesh.name = "07 | Grounded twin flukes"
     mat = mesh.materials[0]
-    mat.name = "06 | Cobalt and translucent blue"
+    mat.name = "07 | Cobalt and translucent blue"
     mat.pass_index = 4
     return mesh

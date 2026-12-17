@@ -1,7 +1,7 @@
-"""Exercise the swept 06 silhouette without the private scene or Blender."""
+"""Exercise the grounded 07 silhouette without the private scene or Blender."""
 
 from collections import Counter
-from math import atan2, cos, pi, sin
+from math import cos, pi, sin
 from pathlib import Path
 import sys
 import unittest
@@ -11,32 +11,58 @@ from mature_fluke_06 import RING, SECTIONS, SPAN, STEPS, edge, geometry, point  
 
 
 class SweptFlukeTests(unittest.TestCase):
-    def test_heel_side_turns_back_without_a_shelf(self):
-        # The old profile was closest to the shoes at the base of the fan.
-        # Test the actual belly including the lifted notch, not the loft table.
-        rows = range(5 * STEPS, (len(SECTIONS) - 1) * STEPS + 1)
-        path = [point(i / STEPS, pi)[0] for i in rows]
-        slopes = []
-        for (_, y, z), (_, y2, z2) in zip(path, path[1:]):
-            self.assertGreater(y2, y)
-            self.assertLess(z2, z)
-            slopes.append(atan2(y2-y, z-z2))
-        self.assertLess(max(abs(u-v) for u, v in zip(slopes, slopes[1:])), .10)
+    @classmethod
+    def setUpClass(cls):
+        cls.vertices, _, cls.weights, cls.faces = geometry()
 
-    def test_projected_shoulder_keeps_sweeping_back(self):
-        # The lower half is long enough that even at 45 degrees its leading
-        # edge flows away from the heel as the stem broadens into the fan.
-        for degrees in (45, 60, 90):
+    def test_weight_bearing_root_and_vertical_drop(self):
+        # Match the fullness at the apron opening. The former stalk was
+        # only 112 mm deep here, yet it ran too far behind the ankles.
+        for i in range(2*STEPS, 6*STEPS):
+            ring = self.vertices[i*RING:(i+1)*RING]
+            width = max(x for x, _, _ in ring)-min(x for x, _, _ in ring)
+            depth = max(y for _, y, _ in ring)-min(y for _, y, _ in ring)
+            self.assertGreater(depth, .16)
+            self.assertGreater(depth/width, .8)
+        center = [(point(i/STEPS, 0)[0][1]+point(i/STEPS, pi)[0][1])/2
+                  for i in range(5*STEPS, 12*STEPS)]
+        self.assertLess(max(center)-min(center), .035)
+        self.assertGreater(max(y for _, y, _ in self.vertices)-max(center), .25)
+
+    def test_ankle_turn_and_oblique_views(self):
+        # The heel-facing outline must turn away from the shoe at the
+        # ankle. The tips sweep farther back than the base of the fork.
+        path = [point(i/STEPS, pi)[0][1] for i in range(5*STEPS, (len(SECTIONS)-1)*STEPS+1)]
+        self.assertTrue(all(b > a for a, b in zip(path, path[1:])))
+        tip = point(len(SECTIONS)-1, pi/2)[0]
+        self.assertGreater(tip[1]-path[-1], .12)
+        for degrees in (0, 45, 90, 135, 180):
             a = degrees*pi/180
-            inner = []
-            for i in range(6 * STEPS, 16 * STEPS + 1):
-                ring = [point(i/STEPS, j*2*pi/RING)[0] for j in range(RING)]
-                inner.append(min(x*cos(a)+y*sin(a) for x, y, _ in ring))
-            turns = [v-u for u, v in zip(inner, inner[1:])]
-            self.assertTrue(all(d > 0 for d in turns))
+            projection = [x*cos(a)+y*sin(a) for x, y, z in self.vertices if z < .15]
+            self.assertGreater(max(projection)-min(projection), .30)
+            if degrees in (45, 90, 135):
+                # Neither lobe hooks back in front of the heel.
+                self.assertGreater(min(projection), .08)
+
+    def test_both_pads_and_tips_rest_on_the_floor(self):
+        self.assertGreaterEqual(min(z for _, _, z in self.vertices), 0)
+        for sign in (-1, 1):
+            tip = point(len(SECTIONS)-1, sign*pi/2)[0]
+            self.assertLessEqual(tip[2], .0003)
+            area = 0.
+            ys = []
+            for face in self.faces:
+                pad = [self.vertices[i] for i in face]
+                if any(z > .0003 or sign*x <= 0 for x, _, z in pad):
+                    continue
+                ys.extend(y for _, y, _ in pad)
+                area += .5*abs(sum(x*v-u*y for (x, y, _), (u, v, _) in zip(pad, pad[1:]+pad[:1])))
+            # Count only complete faces. A low trailing edge alone has no area.
+            self.assertGreater(area, .005)
+            self.assertGreater(max(ys)-min(ys), .09)
 
     def test_welded_symmetric_fork(self):
-        verts, _, weights, faces = geometry()
+        verts, weights, faces = self.vertices, self.weights, self.faces
         edges = Counter()
         for face in faces:
             self.assertEqual(len(face), len(set(face)))
@@ -50,10 +76,6 @@ class SweptFlukeTests(unittest.TestCase):
             lower = point(end, pi-angle)[0]
             for u, v in zip(upper, lower):
                 self.assertAlmostEqual(u, v)
-        self.assertLess(2*SECTIONS[9][2], .12*2*SPAN)
+        self.assertLess(SECTIONS[9][2], .18*SPAN)
         self.assertTrue(.10 < edge(0)/(2*SPAN) < .13)
-        # Weight on the rounded inner margins, not the extreme points.
-        contact = min(edge(SPAN*i/100) for i in range(101))
-        self.assertLess(contact, .0011)
-        self.assertGreater(edge(SPAN)-contact, .012)
-        self.assertLess(edge(SPAN), edge(.26))
+        self.assertGreater(edge(.246), edge(SPAN))

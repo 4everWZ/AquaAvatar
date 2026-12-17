@@ -1,4 +1,4 @@
-"""Fit the dress to the continuous pelvic section on the private 06 copy."""
+"""Fit the dress to the continuous pelvic section on the private 07 copy."""
 
 from math import cos, pi, sin
 
@@ -63,7 +63,11 @@ def lining(scene, rig):
             fold = cos(7*pi*v)
             x = v*(.134+.062*u)
             y = .094 - .023*u + .005*u*fold + (.075+.05*u)*smooth(abs(x), .07, .175)
-            z = .879 - u*(.298+.009*fold)
+            # Tuck the lining inside the two upper skirt seams. It must
+            # continue above the root even from the rear three-quarter view.
+            inset = 1-smooth(u, 0, .29)
+            y -= .004*inset
+            z = .879 - u*(.298+.009*fold) + .035*inset
             verts.append((x, y, z))
             if u < .9:
                 light = (.75+.25*fold)*(.52+.48*u)
@@ -119,9 +123,12 @@ def refit(scene, rig):
 
     def bow(x, y, z):
         lift = .035*smooth(z, .710, .813)*(1-smooth(z, .895, 1.025))
+        # Drape over the thick upper peduncle, easing back under the knot.
+        lift += .039*smooth(z, .65, .715)*(1-smooth(z, .885, 1.006))
+        spread = .020*(1-smooth(z, .860, .995))*(2*smooth(x, -.045, .045)-1)
         high = smooth(z, .914, 1.068)
         fold = smooth(z, .923, .987)*(1-smooth(z, 1.018, 1.059))
-        return (0, lift-.056*high*smooth(y, .120, .221)+.017*fold, -.030*high)
+        return (spread, lift-.056*high*smooth(y, .120, .221)+.017*fold, -.030*high)
 
     for name in (*LOOPS, *STREAMERS, KNOT):
         offset(scene.objects[name], bow)
