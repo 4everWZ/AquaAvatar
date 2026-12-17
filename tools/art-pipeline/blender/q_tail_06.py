@@ -80,6 +80,12 @@ def bearing(z):
     return np.where(z < 9, 9*strip**2*(2-strip), z)
 
 
+def tip_lift(x_mm, y_mm):
+    """Roll just the unsupported diagonal edge. The last loaded vertex is at 486.95 mm."""
+    outer = .75*y_mm + .25*np.abs(x_mm)
+    return 29*smooth((outer-487)/48)
+
+
 def form():
     zc, w, mid, depth, sweep, ze, rise = ribs().T[:, :, None]
     if np.any(np.diff(mid[:, 0]) <= 0):
@@ -103,6 +109,10 @@ def form():
     ridge = 16*np.exp(-((s-.415)/.34)**2) - 21*np.exp(-(s/.219)**2)
     z += smooth((mid-309)/73)*smooth((539-mid)/91)*ridge*smooth((v+.015)/.65)
     z = bearing(z - 5.6*smooth((z-160)/130))
+    curl = tip_lift(x, y)
+    if np.any((z <= .001) & (curl > 0)):
+        raise ValueError("Tip curl removed a load-bearing vertex")
+    z += curl
     rows = len(z)
     # Share the boundary vertex IDs. No seam, overlap, or separate ball joint.
     grid = np.arange(rows*SEG).reshape((rows, SEG))
@@ -119,7 +129,9 @@ def form():
 
 
 def paint(mesh, pts):
-    x, y, z = pts.T
+    x, y, raised = pts.T
+    # Keep the pale edge and streamlines on the same material points as the tip lifts.
+    z = raised - tip_lift(x*1000, y*1000)/1000
     s = np.abs(x)
     nx, ny, nz = np.array([v.normal[:] for v in mesh.vertices]).T
 
@@ -303,6 +315,9 @@ def contact_report(surface, rest):
     xyz = surface.points
     if xyz[:, 2].min() < -1.e-6:
         raise ValueError("Fluke passed through the floor")
+    tips = xyz[[rest[:, 0].argmin(), rest[:, 0].argmax()], 2] * 1000
+    if not np.all((tips >= 32) & (tips <= 37)):
+        raise ValueError(f"Unsupported tip profile changed: {tips}")
     loaded = tri[(abs(xyz[tri, 2]) < 1.e-6).all(axis=1)]
     result = []
     for sign in (1, -1):
@@ -313,7 +328,7 @@ def contact_report(surface, rest):
         areas = -np.cross(b-a, c-a)[:, 2]/2
         area = float(areas.sum()*1.e6)
         span = float(np.ptp(xyz[patch, 1])*1000)
-        if areas.min() < -1.e-10 or area < 1000 or span < 50:
+        if areas.min() < -1.e-10 or area < 25800 or span < 234:
             raise ValueError(f"Bad support {sign}: {area} mm², {span} mm, {areas.min()}")
         result.append(dict(area_mm2=area, depth_mm=span, faces=len(patch)))
     return result

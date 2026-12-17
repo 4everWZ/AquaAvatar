@@ -24,6 +24,17 @@ def convert(i):
     return result
 
 
+def projected_lift(frame):
+    # Measure the visible upturn against the planted leaf, in the 52-degree view.
+    a = frame.getchannel("A").point(lambda v: 255 if v > 95 else 0).crop((330, 414, 512, 512))
+    bounds = a.getbbox()
+    if not bounds or bounds[2] < 4:
+        raise ValueError("Missing projected tail")
+    right, floor = bounds[2:]
+    tip = a.crop((right-4, 0, right, a.height)).getbbox()
+    return floor-tip[3]
+
+
 def main(reader=convert):
     reports = json.loads((ROOT / "geometry.json").read_text(encoding="utf-8"))
     if [r["index"] for r in reports] != list(range(31)):
@@ -40,6 +51,8 @@ def main(reader=convert):
     sheet = Image.new("RGB", (6 * 260, 5 * 260), "#f8f8ff")
     for i in range(30):
         frame = reader(i)
+        if projected_lift(frame) < 5:
+            raise ValueError(f"Tip lift no longer visible in the 512 px walk at {i}")
         reduced = frame.resize((260, 260), Image.Resampling.LANCZOS)
         sheet.paste(reduced, ((i % 6) * 260, (i // 6) * 260), reduced)
     sheet.save(ROOT / "motion-sheet.png")
