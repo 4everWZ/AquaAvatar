@@ -114,6 +114,13 @@ pub(super) fn run(pets: &[WebviewWindow], bubble: &WebviewWindow, report: &mut V
         })?;
         report["isolated"] = json!(true);
     }
+    reopened
+        .eval("document.querySelector('[data-action=expand]').click()")
+        .map_err(message)?;
+    wait("complete history in expanded view", 3, || {
+        matches(&reopened,
+        "document.querySelectorAll('#messages [data-role=assistant]').length===1 && document.querySelector('textarea').value==='未发送草稿'")
+    })?;
     send(&reopened, "请分十段讲一个关于鲸鱼和灯塔的长故事。")?;
     wait("live second reply", 30, || {
         matches(&reopened,"document.querySelectorAll('[data-role=assistant]').length===2 && !!document.querySelector('[data-action=stop]')")

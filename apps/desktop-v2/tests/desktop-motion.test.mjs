@@ -154,6 +154,55 @@ test('a slow host drops only expired swing poses and preserves walking speed', a
   }
 })
 
+test('native motion presents only acknowledged pixels and releases the layer on interruption', async t => {
+  globalThis.Image = class { naturalWidth = 960; naturalHeight = 64; async decode() {} }
+  t.after(() => { delete globalThis.Image })
+  const commands = [], painted = [], prepared = []
+  const ctx = {
+    save() {}, restore() {}, scale() {}, clearRect() {},
+    drawImage(_source, sx) { prepared.push(sx) },
+  }
+  const canvas = { width: 480, height: 630, getContext: () => ctx }
+  const replies = []
+  const player = createDesktopMotion(canvas, async (op, rev, x, layer) => {
+    commands.push([op, rev, x])
+    if (op === 'move') {
+      assert.equal(layer, canvas)
+      assert.equal(prepared.length, replies.length + 1)
+      const next = Promise.withResolvers()
+      replies.push(next)
+      return next.promise
+    }
+    return -1
+  }, [sprite()], native => painted.push(native), true)
+  player.sync({ revision: 42, step: 'walk' }, 'q')
+  await setImmediate()
+  player.frame(0, false, false, false)
+  await setImmediate()
+  assert.equal(player.nativeVisible, false)
+  for (let i = 0; i < 12; i++) player.frame(1 / 60, false, false, false)
+  assert.deepEqual(commands[1], ['move', 42, 0])
+  assert.deepEqual(painted, [])
+  replies[0].resolve(-1)
+  await setImmediate()
+  assert.deepEqual(painted, [true])
+  assert.equal(player.nativeVisible, true)
+  player.sync({ revision: 42, step: 'walk' }, 'q')
+  assert.equal(player.presentedClip, 'walk')
+  assert.equal(replies.length, 1, 'first transmission does not skip visible steps')
+  assert.equal(player.nativeVisible, true)
+  player.frame(.04, false, false, false)
+  assert.equal(replies.length, 2)
+  player.reset()
+  assert.equal(player.nativeVisible, false)
+  assert.equal(player.presentedClip, undefined)
+  replies[1].resolve(-1)
+  await setImmediate()
+  assert.deepEqual(commands.map(c => c[0]), ['begin', 'move', 'move', 'end'])
+  assert.deepEqual(painted, [true])
+  player.dispose()
+})
+
 test('a pending pose cannot repaint after a lock or a change of revision', async t => {
   globalThis.Image = class { naturalWidth = 1024; naturalHeight = 1536; async decode() {} }
   t.after(() => { delete globalThis.Image })

@@ -133,7 +133,14 @@ export function Pet() {
     let interrupted: number | undefined
     let warned: number | undefined
     const overlay = motionRef.current!
-    const motion = createDesktopMotion(overlay, stride, installedGaits)
+    const motion = createDesktopMotion(overlay, stride, installedGaits, native => {
+      if (native) showMotion(true, 'walk')
+      // Stride acknowledgements arrive between animation frames. Capture
+      // the completed pose now, coalescing outstanding native updates.
+      if (showingMotion && !switching && room.camera === 'off' && performance.now() - maskAt >= 28) {
+        void hitRegion(true, true)
+      }
+    }, inHost)
     marker.stride = 'idle'
     marker.direction = '0'
     marker.motion = 'off'
@@ -176,6 +183,10 @@ export function Pet() {
     }
 
     function showMotion(ready: boolean, clip = 'off') {
+      // The canvas still drives hit tests. Expose it only for non-native
+      // plates and the last held cel after the host has released a walk.
+      const opacity = motion.nativeVisible ? '0' : '1'
+      if (overlay.style.opacity !== opacity) overlay.style.opacity = opacity
       if (marker.motion !== clip) marker.motion = clip
       if (ready === showingMotion) return
       showingMotion = ready
@@ -199,7 +210,8 @@ export function Pet() {
       const walking = state.step === 'stroll' || state.step === 'walk'
       if (walking && (dragging || inEditor || !visible || document.hidden)) interruptWalk()
       else if (state.revision !== interrupted) motionActive = motion.sync(state, pet.form)
-      showMotion(motionActive && motion.holding, motionActive ? 'loading' : 'off')
+      const presented = motion.presentedClip
+      showMotion(motionActive && (!!presented || motion.holding), motionActive ? presented ?? 'loading' : 'off')
       // The base engine provides our frame clock and fallback. It must never
       // animate a second walk behind a newly loading or interrupted stride.
       const idle = walking || motionActive || !supportsPosture(pet.form, state.posture, hostStateRef.current.hasReading)
@@ -268,7 +280,7 @@ export function Pet() {
         return
       }
       const reading = room.camera !== 'off'
-      if (!force && now - maskAt < (showingMotion ? 65 : reading ? 100 : now < movingUntil ? 135 : 350)) return
+      if (!force && (showingMotion || now - maskAt < (reading ? 100 : now < movingUntil ? 135 : 350))) return
       syncing = true
       if (recapture) maskAt = now
       try {

@@ -33,7 +33,7 @@ use tauri::{
 };
 
 const BASE: (f64, f64) = (320., 420.);
-const COMPACT: (f64, f64) = (340., 176.);
+const COMPACT: (f64, f64) = (310., 154.);
 const BUBBLE: (f64, f64) = (380., 480.);
 const LIMIT: usize = 4;
 type Result<T = ()> = std::result::Result<T, String>;
@@ -192,12 +192,35 @@ fn layout_at(
                 pos.y + old.height as i32 - h,
             )
         } else {
-            let left = pos.x - w - gap;
-            let right = pos.x + old.width as i32 + gap;
-            (
-                if left >= x0 { left } else { right },
-                pos.y + old.height as i32 - h,
-            )
+            let compact = size == COMPACT;
+            // Keep the prompt above the lane when there is headroom, so
+            // the character can walk underneath without crossing the text.
+            let height = old.height as i32;
+            let top = if compact {
+                // Use the rendered head instead of the transparent stage's
+                // top edge. Leave room for the next pose when she stands up.
+                owner
+                    .state::<Host>()
+                    .mask(owner.label())
+                    .map_or(height / 10, |mask| mask.top(height).min(height * 28 / 100))
+            } else {
+                0
+            };
+            let overhead = pos.y + top - gap - h;
+            if compact && overhead >= y0 {
+                (pos.x + (old.width as i32 - w) / 2, overhead)
+            } else {
+                let left = pos.x - w - gap;
+                let right = pos.x + old.width as i32 + gap;
+                (
+                    if left >= x0 { left } else { right },
+                    if compact {
+                        pos.y + (old.height as f64 * 0.34 - h as f64 * 0.4).round() as i32
+                    } else {
+                        pos.y + old.height as i32 - h
+                    },
+                )
+            }
         }
     };
     let target = PhysicalSize::new(w as u32, h as u32);
@@ -211,7 +234,30 @@ fn layout_at(
     if window.outer_position().map_err(message)? != position {
         window.set_position(position).map_err(message)?;
     }
+    if size == COMPACT && window.label() != owner.label() {
+        set_tip(window, owner);
+    }
     Ok(ratio / unit)
+}
+
+// Change direction only on placement or an explicit layout change. Walking
+// behind an open conversation must not flip the balloon on each step.
+fn set_tip(bubble: &WebviewWindow, pet: &WebviewWindow) {
+    if let (Ok(chat), Ok(body), Ok(size), Ok(owner)) = (
+        bubble.outer_position(),
+        pet.outer_position(),
+        bubble.outer_size(),
+        pet.outer_size(),
+    ) {
+        let side = if chat.x < body.x + owner.width as i32 && chat.x + size.width as i32 > body.x {
+            "down"
+        } else if chat.x > body.x {
+            "left"
+        } else {
+            "right"
+        };
+        let _ = bubble.eval(format!("document.documentElement.dataset.tip='{side}'"));
+    }
 }
 
 fn anchor(owner: &WebviewWindow, id: usize) {
@@ -758,6 +804,11 @@ async fn pet_action(window: WebviewWindow, action: String, value: f64) -> Result
             {
                 return window.destroy().map_err(message);
             }
+            if bubble.is_some() {
+                if let Some(owner) = window.get_webview_window(&format!("pet-{id}")) {
+                    set_tip(&window, &owner);
+                }
+            }
             window.show().map_err(message)?;
             if bubble.is_some() && !host.verify {
                 window.set_focus().map_err(message)?;
@@ -819,7 +870,14 @@ fn on_window(window: &tauri::Window, event: &WindowEvent) {
             }
             anchor(&pet, id);
         }
-        WindowEvent::Moved(_) => anchor(&pet, id),
+        WindowEvent::Moved(pos)
+            if app
+                .state::<Host>()
+                .strides
+                .follows_placement(id, pos.x, pos.y) =>
+        {
+            anchor(&pet, id);
+        }
         _ => {}
     }
 }
@@ -837,6 +895,7 @@ fn main() {
             pet_region,
             room::pet_room,
             stride::pet_stride,
+            stride::pet_stride_frame,
             pet_open_panel,
             pet_set_pref,
             pet_interact,

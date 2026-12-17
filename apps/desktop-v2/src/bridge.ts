@@ -55,14 +55,51 @@ export const requestLife: RequestLife = async (source, value, revision, canStrol
   return await native.invoke('pet_life', { source, value, revision, canStroll, canPutBook }) as LifeSnapshot
 }
 
+// Send just the visible span of each row. A 480×630 stage contains mostly
+// transparent padding. The receiver starts on a blank surface every time,
+// so even a hairline moving into an empty row cannot leave a stale pixel.
+function strideFrame(canvas: HTMLCanvasElement, revision: number, travel: number) {
+  const { width, height } = canvas
+  const pixels = canvas.getContext('2d')!.getImageData(0, 0, width, height).data
+  const rowBytes = width * 4
+  const spans = new DataView(new ArrayBuffer(4 * height))
+  let size = 16 + spans.byteLength
+  for (let y = 0; y < height; y++) {
+    const base = y * rowBytes + 3
+    let left = 0, right = width
+    while (left < width && !pixels[base + left * 4]) ++left
+    while (right > left && !pixels[base + (right - 1) * 4]) --right
+    spans.setUint16(4 * y, left, true)
+    spans.setUint16(4 * y + 2, right - left, true)
+    size += 4 * (right - left)
+  }
+  const packet = new Uint8Array(size)
+  const header = new DataView(packet.buffer)
+  header.setBigUint64(0, BigInt(revision), true)
+  header.setFloat64(8, travel, true)
+  packet.set(new Uint8Array(spans.buffer), 16)
+  let offset = 16 + spans.byteLength
+  for (let y = 0; y < height; y++) {
+    const start = y * rowBytes + 4 * spans.getUint16(4 * y, true)
+    const count = 4 * spans.getUint16(4 * y + 2, true)
+    if (count) packet.set(pixels.subarray(start, start + count), offset)
+    offset += count
+  }
+  return packet
+}
+
 let strideSequence = 0
-export async function stride(action: 'begin' | 'move' | 'end', revision: number, travel: number): Promise<number> {
+export async function stride(action: 'begin' | 'move' | 'end', revision: number, travel: number, canvas?: HTMLCanvasElement): Promise<number> {
   if (!native) return 0
   const sequence = ++strideSequence
   const marker = document.documentElement.dataset
   let direction = 0
   try {
-    const result = await native.invoke('pet_stride', { action, revision, travel })
+    let result
+    if (canvas && action === 'move') {
+      // A single native presentation owns both position and unmasked alpha.
+      result = await native.invoke('pet_stride_frame', strideFrame(canvas, revision, travel))
+    } else result = await native.invoke('pet_stride', { action, revision, travel })
     if (result === 1 || result === -1) direction = result
     return direction
   } finally {

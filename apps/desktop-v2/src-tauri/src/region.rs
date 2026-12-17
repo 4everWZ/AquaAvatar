@@ -82,6 +82,14 @@ impl Mask {
         })
     }
 
+    // The first normalized band is the highest interactive pixel. Only
+    // query this when placing chat, never on a pose update.
+    pub(super) fn top(&self, height: i32) -> i32 {
+        self.rects
+            .first()
+            .map_or(0, |rect| rect[1] * height / self.height)
+    }
+
     fn scaled(&self, w: i32, h: i32) -> Vec<RECT> {
         let x = |value| (value * w + self.width / 2) / self.width;
         let y = |value| (value * h + self.height / 2) / self.height;
@@ -171,6 +179,12 @@ mod tests {
     fn union_preserves_empty_spaces_between_padded_bands() {
         let mask = Mask::new(16, 2, vec![[1, 0, 6, 2], [5, 1, 8, 2], [10, 1, 14, 2]]).unwrap();
         assert_eq!(mask.rects, vec![[1, 0, 6, 1], [1, 1, 8, 2], [10, 1, 14, 2]]);
+    }
+    #[test]
+    fn top_tracks_the_highest_band_at_the_window_scale() {
+        let mask = Mask::new(160, 210, vec![[41, 79, 80, 135], [60, 52, 91, 79]]).unwrap();
+        assert_eq!(mask.top(630), 156);
+        assert_eq!(mask.top(420), 104);
     }
     #[test]
     fn reject_out_of_window_or_empty_regions() {

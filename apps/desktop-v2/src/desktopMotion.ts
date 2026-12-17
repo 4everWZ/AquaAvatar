@@ -2,7 +2,7 @@ import type { Form } from './bridge'
 import type { LifeSnapshot, MotionFrame } from './life'
 import { aspect, desktopGaits } from './gaits.mjs'
 
-type Stride = (action: 'begin' | 'move' | 'end', revision: number, travel: number) => Promise<number>
+type Stride = (action: 'begin' | 'move' | 'end', revision: number, travel: number, canvas?: HTMLCanvasElement) => Promise<number>
 type Key = { art: string, travel: number, ms: number, x?: number, y?: number, scale?: number,
   contacts?: Record<string, number[]>, rect?: number[], atlas?: { width: number, height: number } }
 type Walk = { direction: number, plan(lively: boolean, short?: boolean): Key[] }
@@ -38,8 +38,9 @@ function canSkipExpired(previous: Key, current: Key) {
 // Only the current posture owns decoded images. The pet's existing ticker
 // drives the overlays, so a hidden or paused window cannot accrue steps.
 export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride,
-  sources: Source[] = desktopGaits(localFile), onPaint?: () => void) {
-  const ctx = canvas.getContext('2d')!
+  sources: Source[] = desktopGaits(localFile), onPaint?: (native: boolean) => void, nativeFrames = false) {
+  const ctx = canvas.getContext('2d', { willReadFrequently: nativeFrames })!
+  ctx.imageSmoothingQuality = 'high'
   let current: Take | undefined
   let holding = false
   let disposed = false
@@ -53,7 +54,7 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride,
     }).catch(() => { walks.delete(form) }))
   }
 
-  function paint(take: Take, key: Key) {
+  function draw(take: Take, key: Key) {
     const image = take.images.get(key.art)!
     const h = canvas.height
     ctx.save()
@@ -73,9 +74,17 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride,
       ctx.drawImage(image, (aspect - w) / 2, 0.945 - height, w, height)
     }
     ctx.restore()
+  }
+
+  function present(take: Take) {
     holding = false
     take.ready = true
-    onPaint?.()
+    onPaint?.(nativeFrames && take.moving)
+  }
+
+  function paint(take: Take, key: Key) {
+    draw(take, key)
+    present(take)
   }
 
   function end(take: Take) {
@@ -151,6 +160,7 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride,
       if (current !== take || take.blocked) { end(take); return }
       if (!dir) continue
       take.direction = dir
+      if (nativeFrames) return move(take, take.strip[0])
       paint(take, take.strip[0])
       take.pending = false
       return
@@ -163,11 +173,13 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride,
   async function move(take: Take, key: Key) {
     take.pending = true
     const issuedAt = take.elapsed
-    const dir = await stride('move', take.revision, key.travel).catch(() => 0)
+    if (nativeFrames) draw(take, key)
+    const dir = await stride('move', take.revision, key.travel, nativeFrames ? canvas : undefined).catch(() => 0)
     if (current !== take || take.blocked) return
     take.pending = false
     if (dir !== take.direction) { take.blocked = true; end(take); return }
-    paint(take, key)
+    if (nativeFrames) present(take)
+    else paint(take, key)
     // A slow round trip may have spanned one or more refreshes. Submit a
     // due pose immediately, without waiting yet another refresh for dispatch.
     if (take.index + 1 === take.strip.length) take.elapsed = 0
@@ -191,7 +203,7 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride,
     } while (take.index + 1 < strip.length && take.elapsed + 1e-6 >= strip[take.index].ms &&
       canSkipExpired(strip[take.index - 1], strip[take.index]))
     const key = strip[take.index]
-    if (previous.travel !== key.travel) void move(take, key)
+    if (nativeFrames || previous.travel !== key.travel) void move(take, key)
     else {
       if (take.index + 1 === strip.length) take.elapsed = 0
       paint(take, key)
@@ -208,7 +220,9 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride,
     }
     // Decode, begin, paused and hidden time never count. Visible time during
     // an in-flight move does count, so transport latency cannot slow the gait.
-    if (take.live) take.elapsed += Math.min(100, Math.max(0, dt * 1000))
+    // The first native transfer may need to initialize a layered window.
+    // Its latency belongs to loading, not to the first planted foot.
+    if (take.live && take.ready) take.elapsed += Math.min(100, Math.max(0, dt * 1000))
     if (take.pending) return
     if (!take.moving) {
       if (!take.ready) paint(take, { art: take.clip, travel: 0, ms: 0 })
@@ -221,6 +235,8 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride,
   return {
     sync, reset,
     get holding() { return holding && !current?.blocked },
+    get presentedClip() { return current?.ready && !current.blocked ? current.clip : undefined },
+    get nativeVisible() { return !!(nativeFrames && current?.live && current.ready && !current.blocked) },
     canStroll(form: Form) { return !disposed && walks.has(form) },
     frame(dt: number, paused: boolean, locked: boolean, lively: boolean): MotionFrame {
       const t = current

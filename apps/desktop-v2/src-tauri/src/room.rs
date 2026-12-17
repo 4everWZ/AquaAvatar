@@ -66,7 +66,7 @@ impl Preferences {
     }
 }
 
-struct Image {
+pub(super) struct Image {
     base: (f64, f64),
     bgra: Vec<u8>,
 }
@@ -91,8 +91,54 @@ fn decode(payload: &[u8]) -> Result<Option<Image>> {
         [3, pixels @ ..] if pixels.len() == PROP_BYTES => (BASE, pixels),
         _ => return Err("invalid room image".into()),
     };
+    Ok(Some(from_rgba(base, pixels)))
+}
+
+// Each row describes a span of straight RGBA pixels, including possible
+// transparent holes. Never reuse the previous frame as its background.
+pub(super) fn walk_image(packet: &[u8]) -> Result<Image> {
+    let (rows, mut pixels) = packet
+        .split_at_checked(4 * PROP_HEIGHT)
+        .ok_or("missing walking rows")?;
+    if pixels.is_empty() || pixels.len() > PROP_BYTES {
+        return Err("invalid walking frame".into());
+    }
+    let mut bgra = vec![0; PROP_BYTES];
+    for (row, span) in bgra
+        .chunks_exact_mut(4 * PROP_WIDTH)
+        .zip(rows.chunks_exact(4))
+    {
+        let x = usize::from(u16::from_le_bytes([span[0], span[1]]));
+        let len = usize::from(u16::from_le_bytes([span[2], span[3]]));
+        if x + len > PROP_WIDTH {
+            return Err("walking span outside stage".into());
+        }
+        let (rgba, rest) = pixels
+            .split_at_checked(len * 4)
+            .ok_or("truncated walking row")?;
+        pixels = rest;
+        let dest = &mut row[4 * x..4 * (x + len)];
+        dest.copy_from_slice(rgba);
+        premultiply(dest);
+    }
+    if !pixels.is_empty() {
+        return Err("unexpected walking data".into());
+    }
+    Ok(Image { base: BASE, bgra })
+}
+
+fn from_rgba(base: (f64, f64), pixels: &[u8]) -> Image {
     let mut bgra = pixels.to_vec();
+    premultiply(&mut bgra);
+    Image { base, bgra }
+}
+
+fn premultiply(bgra: &mut [u8]) {
     for pixel in bgra.chunks_exact_mut(4) {
+        if pixel[3] == 0 {
+            pixel.fill(0);
+            continue;
+        }
         pixel.swap(0, 2);
         let a = u16::from(pixel[3]);
         if a != 255 {
@@ -101,7 +147,6 @@ fn decode(payload: &[u8]) -> Result<Option<Image>> {
             }
         }
     }
-    Ok(Some(Image { base, bgra }))
 }
 
 // Interpolate premultiplied pixels. GDI's halftone stretch loses alpha.
@@ -113,6 +158,10 @@ fn axis(i: usize, source: usize, target: usize) -> (usize, usize, u32) {
 
 fn draw(image: &Image, dest: &mut [u8], width: usize, height: usize) {
     let (sw, sh) = image.size();
+    if (sw, sh) == (width, height) {
+        dest.copy_from_slice(&image.bgra);
+        return;
+    }
     let xs: Vec<_> = (0..width).map(|i| axis(i, sw, width)).collect();
     for (y, row) in dest.chunks_exact_mut(width * 4).enumerate() {
         let (top, bottom, v) = axis(y, sh, height);
@@ -321,9 +370,94 @@ impl Panel {
 thread_local! {
     // The map is only used by Win32 callbacks and run_on_main_thread.
     static PANELS: RefCell<HashMap<HWND, Panel>> = RefCell::default();
+    static WALKERS: RefCell<HashMap<HWND, (u64,Panel)>> = RefCell::default();
+}
+
+// This surface owns the full antialiased silhouette. The moving WebView
+// supplies hit testing and controls only. Never move an old bitmap in response
+// to WM_MOVE. UpdateLayeredWindow commits new pixels and destination together.
+pub(super) fn walk(pet: HWND, revision: u64, image: Image) -> Result {
+    let mut current = WALKERS.with(|map| map.borrow_mut().remove(&pet));
+    let frame = Frame::read(pet)?;
+    let mut panel = match current.take() {
+        Some((previous, mut panel)) if previous == revision => {
+            panel.image = image;
+            panel
+        }
+        _ => Panel::new(image, frame, frame.foot(), 1.)?,
+    };
+    if panel.rendered.is_some() {
+        panel.paint(frame)?;
+    } else {
+        panel.sync(pet)?;
+    }
+    WALKERS.with(|map| {
+        map.borrow_mut().insert(pet, (revision, panel));
+    });
+    Ok(())
+}
+
+pub(super) fn end_walk(pet: HWND, revision: Option<u64>) {
+    let old = WALKERS.with(|map| {
+        let mut walkers = map.borrow_mut();
+        if walkers
+            .get(&pet)
+            .is_some_and(|(rev, _)| revision.is_none_or(|r| r == *rev))
+        {
+            walkers.remove(&pet)
+        } else {
+            None
+        }
+    });
+    drop(old);
+}
+
+// Verify an actual opaque part of this pose, not the center of the
+// stage. A gait may carry its body and tail to either side of center.
+pub(super) fn walk_probe(pet: HWND) -> Result<Option<(HWND, POINT)>> {
+    WALKERS.with(|map| {
+        let panels = map.borrow();
+        let Some((_, panel)) = panels.get(&pet) else {
+            return Ok(None);
+        };
+        let frame = Frame::read(pet)?;
+        let (w, h) = panel.image.size();
+        let mut widest = (0, 0, 0);
+        for (y, row) in panel
+            .image
+            .bgra
+            .chunks_exact(4 * w)
+            .enumerate()
+            .take(h * 3 / 4)
+            .skip(h / 3)
+        {
+            let mut length = 0;
+            for (x, rgba) in row.chunks_exact(4).enumerate() {
+                if rgba[3] <= 192 {
+                    length = 0;
+                    continue;
+                }
+                length += 1;
+                if length > widest.0 {
+                    widest = (length, x - length / 2, y);
+                }
+            }
+        }
+        if widest.0 == 0 {
+            return Err("empty native walk surface".into());
+        }
+        Ok(Some((
+            panel.hwnd,
+            POINT {
+                x: frame.x + frame.w * widest.1 as i32 / w as i32,
+                y: frame.y + frame.h * widest.2 as i32 / h as i32,
+            },
+        )))
+    })
 }
 
 pub fn detach(pet: HWND) {
+    end_walk(pet, None);
     PANELS.with(|map| {
         if let Ok(mut panels) = map.try_borrow_mut() {
             panels.remove(&pet);
@@ -332,6 +466,10 @@ pub fn detach(pet: HWND) {
 }
 
 pub fn follow(pet: HWND) {
+    // SAFETY: the owner's own position callback runs on the UI thread.
+    if unsafe { IsWindowVisible(pet) == 0 || IsIconic(pet) != 0 } {
+        end_walk(pet, None);
+    }
     PANELS.with(|map| {
         // SetWindowPos may synchronously notify other windows about Z-order.
         let Ok(mut panels) = map.try_borrow_mut() else {
@@ -441,6 +579,9 @@ pub fn page_started(window: WebviewWindow) {
     window.state::<Host>().room_epoch[id - 1].fetch_add(1, Ordering::SeqCst);
     let app = window.app_handle().clone();
     let _ = app.run_on_main_thread(move || {
+        if let Ok(hwnd) = window.hwnd() {
+            end_walk(hwnd.0 as HWND, None);
+        }
         // An initial navigation can arrive before the pet HWND is registered.
         if window
             .hwnd()
@@ -535,6 +676,26 @@ mod tests {
         fs::write(&first, br#"{"fullRoom":"true"}"#).unwrap();
         assert!(!Preferences::new(store).full_room(1));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stride_alpha_spans_are_lossless_and_clear_old_rows() {
+        let mut data = vec![0; 4 * PROP_HEIGHT];
+        data[4..8].copy_from_slice(&[1, 0, 3, 0]);
+        data.extend([255, 10, 0, 128, 33, 44, 55, 0, 255, 0, 0, 1]);
+        let img = walk_image(&data).unwrap();
+        let start = PROP_WIDTH * 4 + 4;
+        assert_eq!(
+            &img.bgra[start..start + 12],
+            &[0, 5, 128, 128, 0, 0, 0, 0, 0, 0, 1, 1]
+        );
+        assert!(img.bgra[..start].iter().all(|&v| v == 0));
+        assert!(img.bgra[start + 12..].iter().all(|&v| v == 0));
+        data.push(0);
+        assert!(walk_image(&data).is_err());
+        data.pop();
+        data[5] = 2;
+        assert!(walk_image(&data).is_err());
     }
 
     #[test]

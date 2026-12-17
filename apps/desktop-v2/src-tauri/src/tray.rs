@@ -44,6 +44,7 @@ unsafe extern "system" fn moved(
         RemoveWindowSubclass(hwnd, Some(moved), id);
         drop(Box::from_raw(ptr));
     } else if msg == WM_ENTERSIZEMOVE || msg == WM_EXITSIZEMOVE {
+        super::room::end_walk(hwnd, None);
         let pet = &*ptr;
         if let Ok(id) = super::id_of(pet.label(), "pet") {
             pet.state::<Host>()
@@ -93,12 +94,13 @@ pub fn install(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
             drop(Box::from_raw(state));
             return Err("tray callback failed".into());
         }
-        if Shell_NotifyIconW(NIM_ADD, &icon(hwnd, app.state::<Host>().character_name())) == 0 {
-            RemoveWindowSubclass(hwnd, Some(callback), 1);
-            drop(Box::from_raw(state));
-            return Err("tray icon unavailable".into());
-        }
+        // The probe sends our own callback and needs no Explorer tray.
         if !app.state::<Host>().verify {
+            if Shell_NotifyIconW(NIM_ADD, &icon(hwnd, app.state::<Host>().character_name())) == 0 {
+                RemoveWindowSubclass(hwnd, Some(callback), 1);
+                drop(Box::from_raw(state));
+                return Err("tray icon unavailable".into());
+            }
             if WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) == 0 {
                 follow::set_pause(app, follow::UNAVAILABLE, true);
             }
@@ -122,17 +124,17 @@ unsafe extern "system" fn callback(
         if !app.state::<Host>().verify {
             UnregisterHotKey(hwnd, HOTKEY_ID);
             WTSUnRegisterSessionNotification(hwnd);
+            Shell_NotifyIconW(
+                NIM_DELETE,
+                &NOTIFYICONDATAW {
+                    cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+                    hWnd: hwnd,
+                    uID: 1,
+                    ..Default::default()
+                },
+            );
         }
         RemoveWindowSubclass(hwnd, Some(callback), id);
-        Shell_NotifyIconW(
-            NIM_DELETE,
-            &NOTIFYICONDATAW {
-                cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-                hWnd: hwnd,
-                uID: 1,
-                ..Default::default()
-            },
-        );
         drop(Box::from_raw(state as *mut AppHandle));
     } else if msg == WM_TIMER && w == follow::TIMER {
         follow::tick(app);

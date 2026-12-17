@@ -38,6 +38,7 @@ fn main() {
         "pet_region",
         "pet_room",
         "pet_stride",
+        "pet_stride_frame",
         "pet_open_panel",
         "pet_set_pref",
         "pet_interact",

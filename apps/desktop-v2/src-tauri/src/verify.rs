@@ -735,6 +735,26 @@ fn run(app: &AppHandle, count: usize, report: &mut Value) -> Result {
     let bubble = app
         .get_webview_window("bubble-1")
         .ok_or("missing reopened bubble")?;
+    wait(
+        "restore only the latest local note in compact mode",
+        3,
+        || {
+            eval(&bubble,
+        "document.querySelector('.speech-line [data-role=user]')?.textContent.includes('测试消息')===true && !document.querySelector('#messages,[data-action=clear],[data-action=edit]')"
+    ).ok()==Some(json!(true))
+        },
+    )?;
+    bubble
+        .eval("document.querySelector('[data-action=expand]').click()")
+        .map_err(message)?;
+    wait("edit is available in expanded panel", 3, || {
+        eval(
+            &bubble,
+            "!!document.querySelector('article[data-mode=expanded] [data-action=edit]')",
+        )
+        .ok()
+            == Some(json!(true))
+    })?;
     bubble
         .eval("document.querySelector('[data-action=edit]').click()")
         .map_err(message)?;

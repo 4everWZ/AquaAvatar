@@ -6,21 +6,22 @@
     linear-gradient(174deg, #eaf4ff, #f9fcff 48%, #eff6ff);
   box-shadow: inset 0 1px 1px #ffffffed;
 }
-.chat header { gap: 5px; padding: 0 0 10px; }
+.chat header { gap: 3px; padding: 0 0 10px; }
 .chat .badge {
   width: 42px; height: 42px; margin-right: 5px;
   background: linear-gradient(155deg, #fff, #d4ebff);
   border: 1px solid #fff; border-radius: 15px;
   box-shadow: 0 3px 8px #1b4a8018;
 }
-.chat .identity { margin-right: auto; line-height: 1.45; }
-.chat .identity small { display: flex; align-items: center; gap: 5px; }
+.chat .identity { min-width: 0; margin-right: auto; line-height: 1.45; }
+.chat .identity strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat .identity small { white-space: nowrap; display: flex; align-items: center; gap: 5px; }
 .chat .identity small::before {
   content: ''; width: 7px; height: 7px; border-radius: 50%; background: #7991b1;
 }
 .chat[data-connection=ready] small::before { background: #109479; }
 .chat[data-connection=offline] small::before { background: #cc6438; }
-.chat .icon-button { background: transparent; margin: 0; }
+.chat .icon-button { width: 28px; height: 30px; background: transparent; margin: 0; }
 .chat .icon-button:hover:enabled { background: #fff; color: #144fb9; }
 .chat button:disabled { opacity: .5; }
 .chat button:focus-visible, .chat #messages:focus-visible { outline: 2px solid #2260bd; outline-offset: -2px; }
@@ -92,12 +93,6 @@
   .chat form { padding: 6px 9px; }
   .chat textarea { height: 24px; }
 }
-.bubble.is-compact { padding: 8px 10px; border-radius: 18px; }
-.bubble.is-compact header { padding-bottom: 4px; }
-.bubble.is-compact .badge { width: 30px; height: 30px; border-radius: 10px; }
-.bubble.is-compact .chat-welcome { display: none; }
-.bubble.is-compact #messages { padding: 4px 2px; gap: 6px; }
-.bubble.is-compact form { padding: 6px 8px; border-radius: 12px; }
 .bubble-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 6px; }
 .bubble-tabs { display: flex; gap: 4px; }
 .bubble-tabs button {

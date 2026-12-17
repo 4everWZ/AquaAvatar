@@ -81,20 +81,26 @@ fn root_at(r: RECT, x: i32, y: i32) -> HWND {
     unsafe { GetAncestor(WindowFromPoint(point), GA_ROOT) }
 }
 
-fn check_surface(owner: HWND) -> Result<HWND> {
-    let plate = unsafe { GetWindow(owner, GW_HWNDNEXT) };
+pub(super) fn check_layer(owner: HWND, plate: HWND) -> Result {
     let a = rect(owner)?;
     let b = rect(plate)?;
     let flags = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
     let style = unsafe { GetWindowLongPtrW(plate, GWL_EXSTYLE) } as u32;
     check(
-        "layered, non-activating room behind pet",
+        "visible click-through layer without activation",
         style & flags == flags && unsafe { IsWindowVisible(plate) } != 0,
     )?;
     check(
-        "room follows pet frame",
+        "layer follows pet frame",
         (a.left, a.right, a.top, a.bottom) == (b.left, b.right, b.top, b.bottom),
     )?;
+    Ok(())
+}
+
+fn check_surface(owner: HWND) -> Result<HWND> {
+    let plate = unsafe { GetWindow(owner, GW_HWNDNEXT) };
+    check_layer(owner, plate)?;
+    let a = rect(owner)?;
     check(
         "room aspect",
         ((a.right - a.left) * 9 - (a.bottom - a.top) * 16).abs() <= 16,

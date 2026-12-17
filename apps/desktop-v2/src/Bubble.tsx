@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { action, initialExpanded, initialHostState, initialTab, instance, openPanel, type BubbleTab, type HostState } from './bridge'
+import { action, installedIdentity, initialExpanded, initialHostState, initialTab, instance, openPanel, type BubbleTab, type HostState } from './bridge'
 import { MemoryTab, SettingsTab } from './BubbleTabs'
 import { characterName } from './character'
 import { useVoice, VoicePanel } from './VoicePanel'
 import { canSend, chatTransport, initialChat, openChat, type ChatSnapshot } from './chat'
 import './bubble.css'
+import './pet-talk.css'
 
 const transport = chatTransport(window.__TAURI__?.core)
 const drafts = new Map<string, string>()
@@ -109,7 +110,11 @@ export function Bubble() {
   useEffect(() => {
     const el = history.current
     if (el && following) el.scrollTop = el.scrollHeight
-  }, [chat, following, confirming, expanded, tab])
+  }, [chat, following, confirming, expanded, tab, voice.phase])
+
+  useEffect(() => {
+    if (!voice.phase && (tab === 'chat' || !expanded)) input.current?.focus({ preventScroll: true })
+  }, [expanded, tab, voice.phase])
 
   async function perform(command: 'send' | 'stop' | 'clear' | 'probe' | 'compact') {
     const reader = session.current
@@ -144,8 +149,70 @@ export function Bubble() {
 
   const occupancy = chat.occupancy_pct ?? 0
   if (voice.phase) return <VoicePanel voice={voice} name={characterName} />
-  return <article className={`bubble chat ${expanded ? 'is-expanded' : 'is-compact'}`}
-    data-connection={connection} data-busy={busy} data-mode={expanded ? 'expanded' : 'compact'}
+  const callButton = hostState.hasVoice && <button className="icon-button" type="button" data-action="call"
+        aria-label="语音通话" title="语音通话" disabled={busy || pending || confirming} onClick={voice.open}>
+        <Icon path="M4 2h3l1 5-2 1q1 4 6 6l1-2 5 1v3q0 2-2 2C9 18 2 11 2 4q0-2 2-2Z"/>
+      </button>
+  const composer = <form onSubmit={e => { e.preventDefault(); void perform('send') }}>
+        <textarea aria-label={local ? `${characterName} 本地试写` : `发给 ${characterName} 的消息`} rows={expanded ? 2 : 1} ref={input} maxLength={4000}
+          value={draft} onChange={e => updateDraft(e.target.value)}
+          onCompositionStart={() => { composing.current = true }}
+          onCompositionEnd={() => { composing.current = false }}
+          onKeyDown={e => {
+            if (e.key !== 'Enter' || e.shiftKey || composing.current || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+            e.preventDefault()
+            if (!e.repeat) void perform('send')
+          }}
+          placeholder={!expanded ? local ? '写下想说的话…' : `和 ${characterName} 说话…` : local ? '在这里试写…' : `和 ${characterName} 说点什么…`} />
+        {!expanded && callButton}
+        <footer>
+          {expanded && <span>{draft.length > 3600 ? `${draft.length} / 4000` : local ? '仅本地 · Shift + Enter 换行' : 'Shift + Enter 换行'}</span>}
+          {busy ? <button className="stop-chat" type="button" data-action="stop" aria-label="停止生成" disabled={pending} onClick={() => void perform('stop')}>
+            <i aria-hidden="true"/>{expanded ? '停止生成' : null}
+          </button> : <button className="submit" type="submit" data-action="send" aria-label={local ? '加入本地消息' : '发送消息'} disabled={!sendable}>
+            <Icon path="M10 16V4M4 10L10 4L16 10"/>
+          </button>}
+        </footer>
+      </form>
+
+  if (!expanded) {
+    const last = messages.at(-1)
+    const localNote = !waiting && last?.role === 'user'
+    const hint = local ? '可以在这里试写，暂时不会收到回复。'
+      : connection === 'ready' ? '想聊点什么？' : '正在连接…'
+    return <article className="pet-talk" data-connection={connection} data-busy={busy} data-mode="compact"
+      aria-label={`与 ${characterName}（桌宠 ${instance}）聊天`}>
+      <section className="speech">
+        <svg className="tip" viewBox="0 0 18 26" aria-hidden="true">
+          <path d="M0 1 Q4 11 16 16 Q12 21 0 23" />
+        </svg>
+        <header>
+          <span className="identity" title={`桌宠 ${instance} · ${status[connection]}`}>
+            {!installedIdentity && <Whale/>}<strong>{characterName}</strong>
+          </span>
+          {local && <small>本地</small>}
+          <button className="icon-button" type="button" data-action="expand" aria-label="展开聊天记录和设置"
+            title="聊天记录和设置" onClick={() => void openPanel(true, 'chat')}>
+            <Icon path="M3 4h14v10H9l-4 3v-3H3zM6 8h8M6 11h5"/>
+          </button>
+          <button className="icon-button" type="button" aria-label="关闭对话" aria-keyshortcuts="Escape"
+            title="关闭对话（Esc）" onClick={() => void action('dismiss')}><Icon path="M5 5l10 10M5 15L15 5"/></button>
+        </header>
+        {offline || error ? <div className="talk-error" role="alert">
+          <span>{error || '暂时连不上，草稿还在。'}</span>
+          {offline && <button type="button" data-action="probe" disabled={pending} onClick={() => void perform('probe')}>重连</button>}
+        </div> : <div className="speech-line" ref={history} tabIndex={0} role="log" aria-label="最近一句"
+          aria-busy={busy} onScroll={({ currentTarget: el }) => setFollowing(el.scrollHeight - el.clientHeight - el.scrollTop < 12)}>
+          {waiting ? <span role="status">想一想…</span> : last
+            ? <span data-role={last.role}>{localNote && <span className="speaker">我　</span>}{last.text}</span>
+            : <span className="greeting">{hint}</span>}
+        </div>}
+      </section>
+      {composer}
+    </article>
+  }
+  return <article className="bubble chat is-expanded"
+    data-connection={connection} data-busy={busy} data-mode="expanded"
     aria-label={`与 ${characterName}（桌宠 ${instance}）聊天`}>
     <header>
       <div className="badge"><Whale /></div>
@@ -153,17 +220,11 @@ export function Bubble() {
         <strong>{characterName}</strong>
         <small role="status">桌宠 {instance} · {busy ? '正在回复' : status[connection]}</small>
       </div>
-      {hostState.hasVoice && <button className="icon-button" type="button" data-action="call"
-        aria-label="语音通话" title="语音通话" disabled={busy || pending || confirming} onClick={voice.open}>
-        <Icon path="M4 2h3l1 5-2 1q1 4 6 6l1-2 5 1v3q0 2-2 2C9 18 2 11 2 4q0-2 2-2Z"/>
-      </button>}
-      {expanded ? <button className="icon-button" type="button" data-action="collapse" aria-label="收起为快捷气泡"
+      {callButton}
+      <button className="icon-button" type="button" data-action="collapse" aria-label="收起为快捷气泡"
         title="收起为快捷气泡" onClick={() => void openPanel(false, 'chat')}>
         <Icon path="M4 14h6v6M16 6h-6V0M10 10l6-6M4 16l6-6"/>
-      </button> : <button className="icon-button" type="button" data-action="expand" aria-label="展开完整面板"
-        title="展开完整面板" onClick={() => void openPanel(true, 'chat')}>
-        <Icon path="M4 9V4h5M16 11v5h-5M4 4l5 5M16 16l-5-5"/>
-      </button>}
+      </button>
       <button className="icon-button" type="button" data-action="clear" aria-label="清空对话" title="清空对话"
         disabled={!messages.length || pending || busy} onClick={() => setConfirming(true)}>
         <Icon path="M3 5h14M8 5V3h4v2M5 5l1 12h8l1-12M8.5 8.5v5m3-5v5"/>
@@ -178,7 +239,7 @@ export function Bubble() {
       </button>
     </header>
 
-    {expanded && <div className="bubble-bar">
+    <div className="bubble-bar">
       <div className="bubble-tabs" role="tablist" aria-label="面板标签">
         {([['chat', '对话'], ['memory', '记忆'], ['settings', '状态']] as const).map(([id, label]) =>
           <button key={id} type="button" role="tab" data-tab={id} aria-selected={tab === id}
@@ -189,7 +250,7 @@ export function Bubble() {
         {connection === 'ready' && <button type="button" data-action="compact" disabled={pending || busy || !messages.length}
           onClick={() => void perform('compact')}>压缩</button>}
       </div>
-    </div>}
+    </div>
 
     {chat.compaction_warning && <div className="tab-error" role="status">{chat.compaction_warning}</div>}
 
@@ -199,7 +260,7 @@ export function Bubble() {
       <button type="button" data-action="confirm-clear" disabled={pending} onClick={() => void perform('clear')}>清空</button>
     </div>}
 
-    {(!expanded || tab === 'chat') && <>
+    {tab === 'chat' && <>
       <div className="chat-history">
         <div id="messages" ref={history} role="log" aria-label="本次对话" aria-busy={busy} tabIndex={0}
           onScroll={({ currentTarget: el }) => setFollowing(el.scrollHeight - el.clientHeight - el.scrollTop < 24)}>
@@ -227,33 +288,14 @@ export function Bubble() {
         <span>{error || 'Jetson 暂时离线'}</span>
         {offline && <button type="button" data-action="probe" disabled={pending} onClick={() => void perform('probe')}>重新连接</button>}
       </div>}
-      {expanded && <div className="quick-chat" aria-label="插入到输入框" role="group">
+      <div className="quick-chat" aria-label="插入到输入框" role="group">
         {suggestions.map(([label, text, path]) => <button type="button" key={label} title={`插入${text}`}
           disabled={draft.length + text.length > 4000} onClick={() => insert(text)}><Icon path={path}/>{label}</button>)}
-      </div>}
-      <form onSubmit={e => { e.preventDefault(); void perform('send') }}>
-        <textarea aria-label={local ? `${characterName} 本地试写` : `发给 ${characterName} 的消息`} rows={expanded ? 2 : 1} ref={input} maxLength={4000}
-          value={draft} onChange={e => updateDraft(e.target.value)}
-          onCompositionStart={() => { composing.current = true }}
-          onCompositionEnd={() => { composing.current = false }}
-          onKeyDown={e => {
-            if (e.key !== 'Enter' || e.shiftKey || composing.current || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
-            e.preventDefault()
-            if (!e.repeat) void perform('send')
-          }}
-          placeholder={local ? '在这里试写…' : `和 ${characterName} 说点什么…`} />
-        <footer>
-          <span>{draft.length > 3600 ? `${draft.length} / 4000` : local ? '仅本地 · Shift + Enter 换行' : 'Shift + Enter 换行'}</span>
-          {busy ? <button className="stop-chat" type="button" data-action="stop" disabled={pending} onClick={() => void perform('stop')}>
-            <i aria-hidden="true"/>停止生成
-          </button> : <button className="submit" type="submit" data-action="send" aria-label={local ? '加入本地消息' : '发送消息'} disabled={!sendable}>
-            <Icon path="M10 16V4M4 10L10 4L16 10"/>
-          </button>}
-        </footer>
-      </form>
+      </div>
+      {composer}
     </>}
 
-    {expanded && tab === 'memory' && <MemoryTab chat={chat} onSnapshot={handleExternalSnapshot} />}
+    {tab === 'memory' && <MemoryTab chat={chat} onSnapshot={handleExternalSnapshot} />}
     {expanded && tab === 'settings' && <SettingsTab chat={chat} hostState={hostState} />}
   </article>
 }

@@ -230,6 +230,22 @@ test('stride reports the accepted direction and ignores a move reply after the h
       ['pet_stride', { action: 'move', revision: 5, travel: .11 }],
       ['pet_stride', { action: 'end', revision: 5, travel: 0 }],
     ])
+    const rgba = Uint8ClampedArray.of(248, 30, 80, 119, 98, 99, 100, 0)
+    const canvas = { width: 2, height: 1, getContext: () => ({
+      getImageData(...args) {
+        assert.deepEqual(args, [0, 0, 2, 1])
+        return { data: rgba }
+      },
+    }) }
+    await bridge.stride('move', 2 ** 32 + 9, .126, canvas)
+    const [command, bytes] = calls.at(-1)
+    assert.equal(command, 'pet_stride_frame')
+    const packet = new DataView(bytes.buffer)
+    assert.equal(packet.getBigUint64(0, true), 2n ** 32n + 9n)
+    assert.equal(packet.getFloat64(8, true), .126)
+    assert.equal(packet.getUint16(16, true), 0)
+    assert.equal(packet.getUint16(18, true), 1)
+    assert.deepEqual([...bytes.subarray(20)], [...rgba.subarray(0, 4)])
   } finally {
     delete globalThis.window
     delete globalThis.location
