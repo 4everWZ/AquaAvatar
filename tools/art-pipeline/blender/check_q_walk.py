@@ -24,9 +24,15 @@ def verify_frame(ctx, camera, sample, i, previous):
     tail_tree = tail.physical_tree()
     check_separation(tail_tree, body.tree(skin), "tail/skin")
     check_separation(tail_tree, body.tree(shoes), "tail/shoes")
+    parts = ("LowerArm", "Hand", "Index", "Middle", "Ring", "Little", "Thumb")
+    names = [group.name for group in body.obj.vertex_groups
+             if group.name.startswith(("J_Bip_L_", "J_Bip_R_")) and any(k in group.name for k in parts)]
+    arm_mask = body.weighted_to(*names)
+    arms = body.tree(body.triangles[arm_mask[body.triangles].all(axis=1)])
     for name in SKIRTS:
         cloth = Surface(bpy.data.objects[name], deps).physical_tree()
         check_separation(tail_tree, cloth, "tail/" + name)
+        check_separation(arms, cloth, "arm and cuff/" + name)
     limbs, anchors, heights = [], {}, []
     for side in ("L", "R"):
         bones = ("UpperLeg", "LowerLeg", "Foot", "ToeBase")
@@ -60,6 +66,19 @@ def verify_frame(ctx, camera, sample, i, previous):
     return anchors, max(heights), len(body.faces("Onepiece_00_CLOTH_01"))
 
 
+def carriage(ctx, camera):
+    def yaw(name):
+        key = "J_Bip_C_" + name
+        axis = ctx.p_bones[key].matrix.to_3x3() @ ctx.r_rest[key].transposed() @ Vector((1, 0, 0))
+        return math.degrees(math.atan2(axis.y, axis.x))
+
+    def x(name):
+        return world_to_norm(ctx.p_bones[name].head, camera)[0] * DESIGN_SIZE
+
+    hip = x("J_Bip_C_Hips")
+    return yaw("Hips"), yaw("Chest"), yaw("Head"), hip, x("J_Bip_L_Hand") - hip, x("J_Bip_R_Hand") - hip
+
+
 def main():
     if not bpy.app.background:
         raise RuntimeError("Run in an isolated Blender background process")
@@ -79,12 +98,14 @@ def main():
     first_stance = []
     original_modifiers = tuple(mod.name for mod in mesh.modifiers)
     stocking_faces = set()
+    upper_body = []
     floor_error, slip, head, path, poses = [], [], [], [], []
     for i in range(count + 1):
         apply_clip_frame(ctx, props, "walk", i)
         bpy.context.view_layer.update()
         sample = walk_sample(arm, camera, i / count)
         previous, error, stocking = verify_frame(ctx, camera, sample, i, previous)
+        upper_body.append(carriage(ctx, camera))
         if i == 0:
             initial_side = next(iter(previous))
         if initial_side in previous and len(previous[initial_side]) == i + 1:
@@ -110,6 +131,13 @@ def main():
         raise ValueError("Changed speed or stride length")
     if max(slip) > 0.5 or np.ptp(head) > 2.1:
         raise ValueError(f"Excessive drift or bob: {max(slip):.3f} / {np.ptp(head):.3f} px")
+    hip, chest, gaze, shift, left, right = np.array(upper_body[:-1]).T
+    if np.ptp(shift) < 4 or min(np.ptp(left), np.ptp(right)) < 25:
+        raise ValueError("Pelvis shift or wrist swing disappeared")
+    if np.ptp(gaze) > 4 or np.ptp(hip) < 5 or np.ptp(chest) < 5 or np.corrcoef(hip, chest)[0, 1] > -0.8:
+        raise ValueError("Expected counter-rotating shoulders and a steady head")
+    print(f"Hip and chest yaw {np.ptp(hip):.2f}/{np.ptp(chest):.2f} degrees, "
+          f"relative wrist travel {np.ptp(left):.2f}/{np.ptp(right):.2f} px")
     print(f"PASS: {count} frames plus seam, peak floor error {max(floor_error):.3f} mm, "
           f"loaded sole drift {max(slip):.3f} px, vertical head motion {np.ptp(head):.3f} px")
 

@@ -3,15 +3,19 @@
 from PIL import Image, ImageChops, ImageFilter
 
 
-def add_graded_contour(im: Image.Image) -> Image.Image:
+def add_graded_contour(im: Image.Image, *, motion=False) -> Image.Image:
     im = im.convert("RGBA")
     a = im.getchannel("A")
     # Threshold above ground shadow max alpha (<=62) so contour never outlines the soft shadow
-    a_body = a.point(lambda v: v if v > 80 else 0)
+    # Fine locks can cross the old threshold in a single subpixel step.
+    # Grow the animated contour from continuous coverage above the shadow.
+    a_body = (a.point(lambda v: max(0, (v - 62) * 255 // 193)) if motion else
+              a.point(lambda v: v if v > 80 else 0))
     mask80 = a.point(lambda v: 255 if v > 80 else 0)
     rgb = Image.composite(im.convert("RGB"), Image.new("RGB", im.size, (0, 0, 0)), mask80)
-    mr, mg, mb = (c.filter(ImageFilter.MaxFilter(5)) for c in rgb.split())
-    ring = ImageChops.subtract(a_body.filter(ImageFilter.MaxFilter(5)), a_body)
+    kernel = 7 if motion else 5
+    mr, mg, mb = (c.filter(ImageFilter.MaxFilter(kernel)) for c in rgb.split())
+    ring = ImageChops.subtract(a_body.filter(ImageFilter.MaxFilter(kernel)), a_body)
     skin_m = ImageChops.darker(
         Image.eval(ImageChops.subtract(mr, mb), lambda v: 255 if v > 22 else 0),
         Image.eval(mr, lambda v: 255 if v > 190 else 0),

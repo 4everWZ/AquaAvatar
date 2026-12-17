@@ -182,22 +182,39 @@ def pose_walk(ctx: PoseCtx, t: float):
     pose_idle(ctx, 0)
     bpy.context.view_layer.update()
     soles = {s: ctx.p_bones["J_Bip_" + s + "_Foot"].matrix.copy() for s in phases}
-    drop = 0.021 + 0.003 * math.cos(2 * ph)
-    ctx.set_hips_world(-0.006 * math.sin(ph), 0, ctx.hips_loc_world.z - drop)
-    ctx.rot_world("J_Bip_C_Chest", 2.0, 0, stride)
-    ctx.rot_world("J_Bip_C_Head", -1.0, 0, 5.0 - 0.6 * stride)
-    ctx.rot_world("J_Bip_L_UpperArm", 7.0 * stride, -54.0, 12.0 + 7.0 * stride)
-    ctx.rot_world("J_Bip_R_UpperArm", -7.0 * stride, 54.0, -12.0 + 7.0 * stride)
-    ctx.rot_world("J_Bip_L_LowerArm", -5.0, -4.0, 22.0 + 4.0 * stride)
-    ctx.rot_world("J_Bip_R_LowerArm", -5.0, 4.0, -22.0 + 4.0 * stride)
-    apply_secondary_motion(ctx, t, hair_amp=0.8, ear_amp=1.25, ribbon_amp=1.4)
-    apply_skirt_drape(ctx, t, 0, 0, front_extra=5, side_flare=5, sway=0.7)
+    # The hips sink just after contact and pass over the supporting foot.
+    # Let the chest turn opposite to the pelvis and the eyes lead the path.
+    loaded = math.sin(ph - 0.18)
+    compression = math.cos(2 * ph - 0.42)
+    drop = 0.021 + 0.003 * compression
+    ctx.set_hips_world(-0.017 * loaded, 0, ctx.hips_loc_world.z - drop)
+    ctx.rot_world("J_Bip_C_Hips", 0, 0, 5.5 * stride)
+    ctx.rot_world("J_Bip_C_Spine", 1.5, 1.2 * loaded, -5.5 * stride)
+    shoulders = -6.5 * math.cos(ph - 0.22)
+    ctx.rot_world("J_Bip_C_Chest", 2.8 + 0.85 * compression, 0.8 * loaded, shoulders)
+    ctx.rot_world("J_Bip_C_Head", -3.2 - 0.64 * math.cos(2 * ph - 0.64),
+                  -1.15 * loaded, 5.0 - shoulders + 1.2 * math.sin(ph))
+    # Rotate each hanging arm as a pendulum *after* lowering it. Combining
+    # pitch and abduction in one Euler rotation cancelled most of the swing.
+    for side, sign in (("L", -1), ("R", 1)):
+        prefix = "J_Bip_" + side + "_"
+        swing = sign * math.cos(ph - 0.24)
+        follow = sign * math.cos(ph - 0.52)
+        ctx.rot_world(prefix + "Shoulder", 0, sign * (4.0 - 2.1 * swing), -sign * 2.0)
+        # Leave room for the bell-shaped cuff at the skirt's widest pleat.
+        ctx.rot_world(prefix + "UpperArm", 0, sign * 41.0, -sign * 11.0)
+        ctx.add_world(prefix + "UpperArm", -12.5 * swing)
+        ctx.rot_world(prefix + "LowerArm", -5.0 - 4.0 * follow, sign * 4.0, -sign * (20 + 4.0 * follow))
+        ctx.rot_world(prefix + "Hand", 4.0 + 6.0 * sign * math.sin(ph - 0.45), -sign * 6, -sign * 5)
+    apply_secondary_motion(ctx, (ph - 0.28) / math.tau,
+                           hair_amp=2.6, ear_amp=3.0, ribbon_amp=4.5, gravity_drape=2.0)
+    apply_skirt_drape(ctx, t, 0, 0, front_extra=5.0 + 1.2 * compression, side_flare=6, sway=1.2)
     # Distribute the hip dip along the tail. Raising only the root would
     # intersect the back of the skirt, while the flukes must skim the floor.
     for j, fraction in ((1, 0.24), (2, 0.28), (3, 0.48)):
         tail = f"J_Opt_C_FoxTail{j}_01"
         ctx.p_bones[tail].location = ctx.r_rest[tail].transposed() @ Vector((0, 0, drop * fraction))
-    ctx.rot_world("J_Opt_C_FoxTail4_01", -3.5, 0, 2.2 * math.sin(ph - 0.4))
+    ctx.rot_world("J_Opt_C_FoxTail4_01", -3.5, 0, -4.8 * math.cos(ph - 0.74))
     bpy.context.view_layer.update()
     for side, phase in phases.items():
         y, z = walk_offset(phase)

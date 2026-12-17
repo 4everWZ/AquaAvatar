@@ -1,4 +1,4 @@
-"""Step 2B: Bake Q clips and face layers at 2× supersampling."""
+"""Bake Q clips and face layers at 2×, or 3× for the 03 walking cycle."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import math
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 import bpy
@@ -111,7 +112,9 @@ for cid, cspec in manifest["clips"].items():
             continue
         dst.parent.mkdir(parents=True, exist_ok=True)
         with Image.open(src) as im:
-            add_graded_contour(im).resize((512, 512), Image.Resampling.LANCZOS).save(dst)
+            motion = cid == "walk" and im.width == 1536
+            kernel = Image.Resampling.BICUBIC if motion else Image.Resampling.LANCZOS
+            add_graded_contour(im, motion=motion).resize((512, 512), kernel).save(dst)
         total_frames += 1
 
 # The renderer supplies the design-space floor. Convert it with the same
@@ -694,7 +697,7 @@ def main():
         from q_reading import make_stand
         stands = make_stand()
     if args.illustration:
-        from q_illustration import illustrate
+        from q_illustration import illustrate, walk_sampling
         illustrate(sc, mzk, production=True)
         sc.render.use_persistent_data = True
     if args.stage_stand:
@@ -776,19 +779,20 @@ def main():
             hide_face = spec["faceOverlay"] != "none"
             frames_meta = []
             samples = []
-            for fi in range(spec["frames"]):
-                apply_clip_frame(ctx, props, cid, fi)
-                set_shadow_visible(shadow_obj, cid, fi)
-                point_camera(sc.camera, ang, tuple(CAM_TARGET), ORTHO_SCALE)
-                set_visibility_mode(mzk, caches, non_overlay if hide_face else None, None, True)
-                rel = f"clips/{cid}/{cid}_{fi:03d}.png"
-                render_file(sc, stage_dir / rel)
-                entry = {"file": rel}
-                if hide_face:
-                    entry["head"] = compute_head_anchor(arm, sc.camera, head_rest_m, head_off_rest)
-                if cid == "walk":
-                    samples.append(walk_sample(arm, sc.camera, fi / spec["frames"]))
-                frames_meta.append(entry)
+            with walk_sampling(sc) if args.illustration and cid == "walk" else nullcontext():
+                for fi in range(spec["frames"]):
+                    apply_clip_frame(ctx, props, cid, fi)
+                    set_shadow_visible(shadow_obj, cid, fi)
+                    point_camera(sc.camera, ang, tuple(CAM_TARGET), ORTHO_SCALE)
+                    set_visibility_mode(mzk, caches, non_overlay if hide_face else None, None, True)
+                    rel = f"clips/{cid}/{cid}_{fi:03d}.png"
+                    render_file(sc, stage_dir / rel)
+                    entry = {"file": rel}
+                    if hide_face:
+                        entry["head"] = compute_head_anchor(arm, sc.camera, head_rest_m, head_off_rest)
+                    if cid == "walk":
+                        samples.append(walk_sample(arm, sc.camera, fi / spec["frames"]))
+                    frames_meta.append(entry)
             c_obj = {"fps": spec["fps"], "loop": spec["loop"], "facing": spec["facing"],
                      "mirrorable": spec["mirrorable"], "faceOverlay": spec["faceOverlay"], "pivot": pivot, "frames": frames_meta}
             if samples:

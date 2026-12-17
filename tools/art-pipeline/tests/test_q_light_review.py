@@ -22,6 +22,17 @@ class ChibiComparisonTest(unittest.TestCase):
         self.assertEqual(outlined.getpixel((18, 18)), frame.getpixel((18, 18)))
         self.assertEqual(outlined.getpixel((18, 19))[3], 0)
 
+    def test_walk_ink_grows_smoothly_across_subpixel_hair_edges(self):
+        frame = Image.new("RGBA", (12, 12))
+        ring = []
+        for alpha in range(62, 256):
+            frame.putpixel((5, 5), (8, 45, 164, alpha))
+            result = add_graded_contour(frame, motion=True)
+            ring.append(result.getpixel((8, 5))[3])
+            self.assertEqual(result.getpixel((9, 5))[3], 0)
+        self.assertEqual((ring[0], ring[-1]), (0, 230))
+        self.assertTrue(all(0 <= b - a <= 2 for a, b in zip(ring, ring[1:])))
+
     def test_rejects_changed_silhouette_and_empty_light(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
