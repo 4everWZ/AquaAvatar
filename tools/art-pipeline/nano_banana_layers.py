@@ -307,6 +307,9 @@ def save_media(output: Path, record: dict, parts, *, complete: bool) -> int:
         record["outputs"].append({
             "filename": filename, "mime_type": mime, **position, "bytes": len(data),
         })
+        # A whole painting can be sent back for revision. Pin exactly what came back.
+        if record.get("stage") == "scene":
+            record["outputs"][-1]["sha256"] = hashlib.sha256(data).hexdigest()
     record["invalid_media_parts"] = invalid_media
     if not complete:
         record["status"] = "incomplete_response"

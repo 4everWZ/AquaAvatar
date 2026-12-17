@@ -12,6 +12,7 @@ from PIL import Image
 
 with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]), *sys.path]):
     import reading_nb3 as nb3
+    import nano_banana_layers as layers
 
 
 class ReadingRequestTest(unittest.TestCase):
@@ -62,3 +63,53 @@ class ReadingRequestTest(unittest.TestCase):
         (self.base / "nb3/blink-02").mkdir(parents=True)
         self.assertEqual(self.cli("blink", "--attempt", "2", "--run"), 1)
         self.assertEqual(self.cli("blink", "--attempt", "3"), 0)
+
+    def test_whole_illustration_is_neither_a_cutout_nor_a_layer_request(self):
+        master = nb3.reference_for("scene")
+        for composition, (aspect, direction) in nb3.COMPOSITIONS.items():
+            prompt, request = nb3.prepare_illustration(master, composition)
+            self.assertIn(direction, prompt)
+            self.assertEqual(request["input"][-1]["text"], prompt)
+            self.assertEqual([item["type"] for item in request["input"]], ["image", "text"])
+            self.assertEqual(request["response_format"]["aspect_ratio"], aspect)
+            self.assertNotIn("background", request["response_format"])
+            self.assertNotIn("image_config", request["generation_config"])
+            self.assertFalse(request["store"])
+            self.assertFalse(request["automatic_continuation"])
+        self.assertEqual(self.cli("scene", "--composition", "chaise"), 0)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+            self.cli("look", "--composition", "chaise", "--run")
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_revision_requires_matching_completed_local_scene_and_retains_its_aspect(self):
+        folder = self.base / "nb3/scene-01"
+        folder.mkdir(parents=True)
+        image = folder / "01.png"
+        Image.new("RGB", (48, 32), "navy").save(image)
+        receipt = {
+            "attempt": 1, "requested_model": nb3.MODEL, "stage": "scene", "status": "received",
+            "master_sha256": hashlib.sha256(self.pose.read_bytes()).hexdigest(),
+            "composition": "shell", "outputs": [],
+        }
+        self.assertEqual(layers.save_media(folder, receipt, [({}, "image/png", image.read_bytes())],
+                                           complete=True), 0)
+        log = folder / "request.json"
+        log.write_text(json.dumps(receipt))
+        args = ["scene", "--attempt", "2", "--revise", "1"]
+        self.assertEqual(self.cli(*args), 0)
+        prompt, request = nb3.prepare_illustration(nb3.reviewed_scene(1), None)
+        self.assertEqual(prompt, nb3.REVISE)
+        self.assertEqual(request["response_format"]["aspect_ratio"], "3:2")
+        self.assertNotIn("background", request["response_format"])
+        for bad in [{"status": "started"}, {"attempt": 9}, {"stage": "pose"}, {"master_sha256": ""},
+                    {"revised_from": 3}, {"composition": "alcove"}]:
+            log.write_text(json.dumps({**receipt, **bad}))
+            self.assertEqual(self.cli(*args, "--run"), 1)
+        log.write_text(json.dumps(receipt))
+        Image.new("RGB", (48, 32), "teal").save(image)
+        self.assertEqual(self.cli(*args, "--run"), 1)
+
+    def test_fresh_seating_only_uses_the_identity_region_of_the_registered_character(self):
+        for style in ("alcove", "tide"):
+            self.assertEqual(nb3.scene_reference(style).size, (20, 19))
+        self.assertEqual(nb3.scene_reference("shell").data, self.pose.read_bytes())

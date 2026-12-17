@@ -1,16 +1,20 @@
-"""Make one registered NB3 reading plate, layer stack or expression per attempt."""
+"""Make a full reading illustration for review, or an individual production plate."""
 
 import hashlib
 import json
 import logging
 from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 
+from PIL import Image
+
 from nano_banana_layers import (
-    API_VERSION, MODEL, ROOT, TIMEOUT_MS, PipelineError, PreflightParser, client_options,
+    API_VERSION, MODEL, ROOT, TIMEOUT_MS, Master, PipelineError, PreflightParser, client_options,
     prepare_request, read_api_key, read_master, run_request,
 )
 from reading_layers import DEFAULT_OUTPUT, PORTRAIT, local_path
+from reading_scene import SCENE, COMPOSITIONS, REVISE
 
 POSE = """Create ONE exquisite full-body anime game character illustration on actual transparent
 alpha. Use this reference as the exact model sheet of Aqua, an adult whale maid. A new original
@@ -18,9 +22,16 @@ sitting pose for her bedtime reading idle. Match her face and the sophisticated 
 art direction, bright sapphire eyes, blue ombre waves, fin ears, twin tiny blue bows, curled antenna,
 frilled head band, royal navy and gold dress, white apron with blue whale, brooch and Mary Janes.
 Preserve adult anatomy: 7.2 heads tall in standing equivalent, measured without the hair ornaments.
-She is seated comfortably upright on the FRONT EDGE of an
-invisible soft sofa. Front-facing, just a little natural asymmetry. Hips firmly seated, thighs
-foreshortened, knees together, lower legs gently angled to the viewer's left, both shoes visible.
+Change the pose substantially. Show a physically convincing relaxed seated three-quarter view,
+her knees pointing diagonally toward the viewer's LEFT, rotated about 40 degrees away from frontal.
+Imagine a level sofa cushion 43 cm above the floor, seen from slightly above. Her weight settles
+well back on the cushion on her sitting bones. Torso inclines gently forward over the book,
+neck slightly bowed, shoulders lowered, relaxed elbows near waist. Let the skirt flatten and
+spread sideways on the cushion around her hips. Show the LENGTH of her nearly horizontal thighs
+from seated pelvis toward viewer's left, the dress and apron lying in soft folds over both thighs
+and knees, skirt hem falling down with gravity. Knees close, bent near a right angle, calves
+descending almost vertically. Feet below the knees, slightly staggered, full soles and heels of
+both shoes resting on the same level ground. Do not cross the legs or suspend feet in midair.
 Both hands naturally cradle a single open teal hardcover storybook with gold celestial ocean
 filigree and a tiny whale medallion, a fine ribbon bookmark and warm ivory pages, at waist level
 above her lap. Its covers face the viewer, the pages face her. Accurate delicate fingers, thumbs
@@ -28,18 +39,19 @@ on pages. Book must be well BELOW her collar and clear of her face. Eyes OPEN an
 downward, slight closed-lip smile, serene focus, three-quarter light from a warm lamp at left and
 cool blue rim light at right. Fine strand highlights and beautifully shaded garment folds.
 All hair, head tuft, shoes and flukes fully in
-frame, a narrow transparent margin on each side. Fill the 2:3 composition, no clipping. Render the
+frame, a narrow transparent margin on each side. Fill the composition, no clipping. Render the
 woman, her clothes, whale tail, and book ONLY. No furniture, scenery, background, floor, ground
 shadow, glow halo, text, label, framing or watermark. One standalone transparent RGBA PNG cutout.
 
-LOCK the reference tail's proportions. It is a massive weight-bearing whale tail
-extending from behind the pelvis. Let it descend on the viewer's right of the skirt to the floor.
-The last portion of the caudal peduncle runs vertically DOWN. It smoothly fans out to left and
-right into a single, broad, nearly symmetrical horizontal crescent fluke RESTING FLAT NEXT TO
-HER SHOES. The two tapered tips point slightly DOWN. Maintain the enormous fleshy volume and weight:
-near-root thickness 1.1 heads, fluke span 2.25 heads, base to tip 55-67% of standing height.
-Leave room to the right by positioning Aqua a little left. Both flukes are on the
-same plane, entire upper face visible. Keep the SAME uninterrupted dark sapphire blue dorsal
+Repose the whale tail FOR SITTING. A substantial muscular blue whale tail emerges low behind the
+hips under the back of the skirt. The heavy base rests ON the empty cushion on her right, curving
+forward to drape down OVER its front edge beside her knees. A single gentle gravity-led S-curve
+to the floor, no unsupported arch. The fluke lies FLAT ON THE FLOOR to viewer's right and a little
+farther back than her shoes. Show the shallow foreshortened crescent of the two broad flukes
+seen almost edge-on from slightly above. Keep the blue edges of both lobes flush with the floor.
+The tail should balance her figure gracefully, sturdy with a soft taper. Reduce apparent bulk
+from the example through perspective. Avoid a balloon shape or a huge upright fin. Keep a gap
+between the fluke and the shoes. Both flukes are on the same plane. Uninterrupted dark blue dorsal
 surface from the thick muscular shaft over the whole junction, smoothly spreading INTO BOTH
 flukes before grading lighter blue at their distant edges. Continuous glossy highlights. Only a
 tiny shallow notch at the center of the far trailing edge. NO central dividing line up the joint,
@@ -75,13 +87,9 @@ Keep the entire original canvas for EACH output. Do not move or resize individua
 the occluded artwork only underneath overlaps to enable animation. Outside each part must be true
 transparency. No contact sheet, labels, combined preview, furniture or extra images."""
 
-TAIL = """Redraw this standalone whale tail in precisely the same orientation, position and scale
-within the frame. This is an isolated PNG
-animation part. Preserve the thick and plump shaft, a great powerful weight-bearing
-cetacean tail with a very broad strong base and heavy rounded muscular volume in the middle.
-Keep its arcing centerline and keep the ends in the same locations. Preserve the fleshy midshaft
-girth and substantial neck just above the fluke. The broad horizontal flukes must retain their
-original span. Let both tips rest at the same floor level.
+TAIL = """Redraw the isolated whale tail from the chosen illustration. Preserve the camera
+perspective, seated contact points, weight, supporting surfaces and relative occlusion of the
+lobes. Keep the rounded organic taper, naturally foreshortened wherever it faces the viewer.
 The rich cobalt dorsal surface sweeps unbroken into BOTH flukes. A small shallow notch only at the
 trailing edge. No pinched central fold, seam, twist, sudden underside flip or crease at the joint.
 Keep the source's luminous sapphire and periwinkle blue painterly anime style. Delicate highlights,
@@ -99,7 +107,7 @@ EDIT = """Edit the supplied full-body seated reading illustration in place. Only
 or mouth as described. Preserve the face shape, nose, head angle, body, fingers, hair, book, dress
 and tail pixel-for-pixel exactly. Identical framing and scale on the full transparent canvas.
 Return a single transparent RGBA PNG. """
-PROMPTS = {"pose": POSE, "room": ROOM, "layers": LAYERS, "tail": TAIL,
+PROMPTS = {"scene": SCENE, "pose": POSE, "room": ROOM, "layers": LAYERS, "tail": TAIL,
            **{k: EDIT + v for k, v in EXPRESSIONS.items()}}
 
 
@@ -117,15 +125,69 @@ def reference_for(stage: str):
     return master
 
 
+def scene_reference(composition: str):
+    master = reference_for("scene")
+    if composition not in ("alcove", "tide"):
+        return master
+    # Limit the model's input to identity and costume cues. No previous tail,
+    # seat or leg silhouette is included in these independent compositions.
+    w, h = master.size
+    with Image.open(BytesIO(master.data)) as image:
+        region = image.crop((w // 8, 0, 3 * w // 4, 2 * h // 5))
+        data = BytesIO()
+        region.save(data, format="PNG")
+        return Master(data.getvalue(), region.size)
+
+
+def reviewed_scene(attempt: int):
+    """Only a complete scene produced from the current registered reference is eligible."""
+    root = ROOT / ".local"
+    name = f"reading/nb3/scene-{attempt:02}"
+    receipt = local_path(root, f"{name}/request.json")
+    data = json.loads(receipt.read_text(encoding="utf-8"))
+    if data.get("revised_from") is not None or data.get("composition") not in COMPOSITIONS:
+        raise PipelineError("select a first-pass illustration")
+    source = scene_reference(data["composition"])
+    if (data.get("status") != "received" or data.get("stage") != "scene"
+            or data.get("attempt") != attempt or data.get("requested_model") != MODEL
+            or data.get("master_sha256") != hashlib.sha256(source.data).hexdigest()):
+        raise PipelineError("not a completed scene for this character")
+    item, = data["outputs"]
+    scene = read_master(local_path(root, f"{name}/01.png"))
+    if (item.get("filename") != "01.png" or item.get("mime_type") != "image/png"
+            or item.get("bytes") != len(scene.data)
+            or item.get("sha256") != hashlib.sha256(scene.data).hexdigest()):
+        raise PipelineError("image does not match the scene receipt")
+    return scene
+
+
+def prepare_illustration(master, composition: str | None):
+    """Keep image input and model settings, omit cutout and layer instructions."""
+    _, request = prepare_request("png", master)
+    request["response_format"].pop("background", None)
+    prompt = REVISE
+    if composition:
+        aspect, direction = COMPOSITIONS[composition]
+        prompt = SCENE + "\n\n" + direction
+        request["response_format"]["aspect_ratio"] = aspect
+    request["input"][-1]["text"] = prompt
+    return prompt, request
+
+
 def main(argv=None) -> int:
     parser = PreflightParser(prog="aqua-reading-nb3", allow_abbrev=False)
     parser.add_argument("stage", choices=PROMPTS)
     parser.add_argument("--attempt", type=int, default=1)
+    scene = parser.add_mutually_exclusive_group()
+    scene.add_argument("--composition", choices=COMPOSITIONS)
+    scene.add_argument("--revise", type=int, metavar="SCENE_NUMBER")
     parser.add_argument("--credential-file", type=Path)
     parser.add_argument("--run", action="store_true")
     args = parser.parse_args(argv)
-    if args.attempt < 1:
+    if args.attempt < 1 or (args.revise is not None and args.revise < 1):
         parser.error("attempt numbers start at 1")
+    if (args.composition or args.revise) and args.stage != "scene":
+        parser.error("composition only applies to a complete scene")
     logging.disable(logging.CRITICAL)
     try:
         output = ROOT / ".local/reading/nb3" / f"{args.stage}-{args.attempt:02}"
@@ -139,12 +201,18 @@ def main(argv=None) -> int:
                        "response_format": {"type": "image", "aspect_ratio": "16:9", "image_size": "2K",
                                            "mime_type": "image/png"},
                        "store": False, "automatic_continuation": False}
+        elif args.stage == "scene":
+            composition = None if args.revise else (args.composition or "alcove")
+            master = reviewed_scene(args.revise) if args.revise else scene_reference(composition)
+            prompt, request = prepare_illustration(master, composition)
         else:
             master = reference_for(args.stage)
             _, request = prepare_request("png", master)
+            if args.stage == "pose":
+                request["response_format"]["aspect_ratio"] = "4:5"
             request["input"][-1]["text"] = prompt
         if not args.run:
-            print(f"Ready: {args.stage}, {MODEL}, 2K. No request sent.")
+            print(f"Ready: {args.stage}, {MODEL}, 2K, {request['response_format']['aspect_ratio']}. No request sent.")
             return 0
         from google import genai
 
@@ -156,6 +224,8 @@ def main(argv=None) -> int:
             "client_max_attempts": 1, "client_timeout_ms": TIMEOUT_MS,
             "response_format": request["response_format"], "outputs": [],
         }
+        if args.stage == "scene":
+            record.update(composition=composition, revised_from=args.revise)
         key = read_api_key(args.credential_file)
         with genai.Client(api_key=key, enterprise=False, http_options=client_options()) as client:
             result = run_request(client, output, record, request)
