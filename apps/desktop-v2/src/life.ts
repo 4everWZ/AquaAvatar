@@ -15,7 +15,10 @@ export type LifeSnapshot = {
   save_error: boolean
 }
 
-export type SpriteFrame = { dt: number, sprite: { clip: string, ready: boolean, index?: number } | null }
+export type SpriteFrame = {
+  dt: number
+  sprite: { clip: string, ready: boolean, index?: number, viseme?: string, eyeKey?: string, gazeY?: number } | null
+}
 export type MotionFrame = { active: boolean, ready: boolean, clip: string, done: boolean, blocked: boolean }
 export type LifeCommand = 'snapshot' | 'complete' | 'invite' | 'cancel'
 export type RequestLife = (source: LifeCommand, value: string, revision: number, canStroll?: boolean, canPutBook?: boolean) => Promise<LifeSnapshot>
@@ -24,7 +27,7 @@ export type RequestLife = (source: LifeCommand, value: string, revision: number,
 // atlas, a contact animation or a hidden webview must not fast-forward a step.
 export function createLifePlayer(
   request: RequestLife,
-  display: (state: LifeSnapshot, clip: string) => void,
+  display: (state: LifeSnapshot, clip: string, replay?: boolean) => void,
   notify: (message: string) => void,
   canStroll: () => boolean = () => false,
   putBookClip: () => { frames: number, loop: boolean } | undefined = () => undefined,
@@ -151,7 +154,7 @@ export function createLifePlayer(
           // A cold atlas may arrive already on its final cell. Replay once
           // after load so a frozen end pose alone cannot place the book.
           replayed = true
-          display(state, transition.clip)
+          display(state, transition.clip, true)
           return
         }
         if (!sawApproach) return

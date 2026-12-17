@@ -366,6 +366,134 @@ function createEngineSandbox({ manifestResponse, legacyWidth = 1752, legacyHeigh
   };
 }
 
+test('ambient tracking allows a reading gaze, while explicit look targets or manual eyes own it', async t => {
+  const manifest = makeSpriteManifest();
+  const host = createEngineSandbox({ manifestResponse: { ok: true, json: async () => manifest } });
+  let controlled;
+  const observe = { id: 'observe', create: () => ({
+    buildFrame(f) { controlled = f.gazeControlled; return []; },
+  }) };
+  const avatar = await mountDafeiyu(host.canvas, {
+    form: 'q', assetBase: '/rig-assets/', fetch: host.fetchMock, autoplay: false, externalLook: true,
+    selectPlugins: () => [behaviorPlugin, spritePetPlugin, observe],
+  });
+  t.after(() => avatar.dispose());
+  avatar.resume();
+  host.tick(0);
+  assert.equal(controlled, false);
+  const point = { x: .1, y: .3 };
+  avatar.setLookTarget(point, { ambient: true });
+  host.tick(17);
+  assert.equal(controlled, false);
+  avatar.setPose({ gazeY: 0 });
+  host.tick(17);
+  assert.equal(controlled, true);
+  avatar.setPose({ gazeY: null });
+  avatar.setLookTarget(point);
+  host.tick(17);
+  assert.equal(controlled, true);
+  avatar.setLookTarget(null);
+  host.tick(17);
+  assert.equal(controlled, false);
+});
+
+test('managed reading holds only identical pixels and still responds to touches, resize and pause', async t => {
+  const manifest = makeSpriteManifest();
+  const source = manifest.clips.speaking;
+  manifest.clips.read = { ...source, fps: 8, faceOverlay: 'none',
+    frames: [0, 1, 2].map(i => ({ ...source.frames[0], rect: [i * 220, 0, 200, 300] })) };
+  manifest.clips.pet_head = { ...source, fps: 20, loop: false, frames: [...source.frames, ...source.frames] };
+  const host = createEngineSandbox({ manifestResponse: { ok: true, json: async () => manifest } });
+  const frames = [], touches = [];
+  const avatar = await mountDafeiyu(host.canvas, {
+    form: 'q', assetBase: '/rig-assets/', fetch: host.fetchMock, autoplay: false,
+    coalesceSpriteClips: ['read'], reportSpriteFace: true,
+    onFrame: f => frames.push(f), onInteraction: hit => touches.push(hit),
+  });
+  t.after(() => avatar.dispose());
+  avatar.triggerBehavior('read', { managed: true });
+  avatar.resume();
+  host.resetDraws();
+  host.tick(0);
+  host.tick(50);
+  avatar.setPose({ speech: .8 });
+  host.tick(50);
+  assert.equal(host.drawCount, 1);
+  assert.deepEqual(frames.at(-1).sprite, { clip: 'read', index: 0, ready: true });
+  host.tick(25);
+  assert.equal(host.drawCount, 2);
+  assert.equal(frames.at(-1).dt, .125);
+  assert.equal(frames.at(-1).sprite.index, 1);
+  host.canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 500, height: 500 });
+  host.tick(10);
+  assert.equal(host.drawCount, 3);
+  assert.equal(frames.at(-1).width, 500);
+  avatar.contact('tap', { x: .5, y: .25 });
+  host.tick(10);
+  assert.equal(touches[0]?.type, 'pet');
+  host.tick(10);
+  assert.equal(frames.at(-1).sprite.clip, 'pet_head');
+  host.tick(150);
+  assert.equal(frames.at(-1).sprite.clip, 'read');
+  const time = avatar.time;
+  avatar.pause();
+  host.tick(9000);
+  avatar.resume();
+  host.tick(0);
+  assert.equal(avatar.time, time);
+  assert.equal(frames.at(-1).dt, 0);
+  avatar.seek(.125);
+  assert.equal(frames.at(-1).sprite.index, 1);
+});
+
+test('held cels keep actual face keys, gaze and sibling overlays, with a heartbeat for one-cell loops', async t => {
+  const manifest = makeSpriteManifest();
+  manifest.clips.read = manifest.clips.idle;
+  const host = createEngineSandbox({ manifestResponse: { ok: true, json: async () => manifest } });
+  const frames = [];
+  let layer = false;
+  const extra = { id: 'extra', create: () => ({
+    buildFrame: f => layer ? [{ ...f.spriteBatch.commands[0], order: 99 }] : [],
+  }) };
+  const avatar = await mountDafeiyu(host.canvas, {
+    form: 'q', assetBase: '/rig-assets/', fetch: host.fetchMock, autoplay: false,
+    selectPlugins: () => [behaviorPlugin, spritePetPlugin, extra],
+    coalesceSpriteClips: ['read'], reportSpriteFace: true, onFrame: f => frames.push(f),
+  });
+  t.after(() => avatar.dispose());
+  avatar.triggerBehavior('read', { managed: true });
+  avatar.setPose({ gazeX: 0, gazeY: .1, blink: 0, speech: 0 });
+  avatar.resume();
+  host.tick(0);
+  const start = frames.length;
+  host.tick(230);
+  assert.equal(frames.length, start);
+  host.tick(22);
+  assert.equal(frames.length, start + 1);
+  avatar.setPose({ gazeY: .1001 });
+  host.tick(16);
+  assert.equal(frames.at(-1).sprite.gazeY, .1001);
+  assert.equal(frames.at(-1).sprite.eyeKey, 'open');
+  avatar.setExpression({ viseme: 'A' });
+  host.tick(16);
+  assert.equal(frames.at(-1).sprite.viseme, 'A');
+  avatar.setExpression({ viseme: 'I' });
+  avatar.setPose({ blink: 1 });
+  host.tick(16);
+  assert.equal(frames.at(-1).sprite.viseme, 'closed', 'report the actual fallback mouth');
+  assert.equal(frames.at(-1).sprite.eyeKey, 'closed');
+  assert.ok(!('gazeY' in frames.at(-1).sprite));
+  const beforeLayer = frames.length;
+  layer = true;
+  host.tick(16);
+  host.tick(16);
+  layer = false;
+  host.tick(16);
+  host.tick(16);
+  assert.equal(frames.length, beforeLayer + 3, 'two overlay frames and one to clear it');
+  assert.ok(avatar.health().every(p => p.state === 'healthy'));
+});
+
 test('mountDafeiyu mounts sprite-pet on q without loading legacy 6 PNGs, uses manifest bounds, and supports idleFps/pause/seek', async () => {
   const manifest = makeSpriteManifest();
   const host = createEngineSandbox({

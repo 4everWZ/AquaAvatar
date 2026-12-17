@@ -70,13 +70,13 @@ test('a frozen last pose, hidden frames and unloaded cells cannot confirm a book
     if (source === 'snapshot') return snapshot('put_book')
     calls.push([source, step, rev, canPutBook])
     return snapshot('stand')
-  }, (_, clip) => displayed.push(clip), () => {}, undefined, () => ({ frames: 4, loop: false }))
+  }, (_, clip, replay) => displayed.push([clip, replay]), () => {}, undefined, () => ({ frames: 4, loop: false }))
   t.after(() => player.dispose())
   const frame = (index, ready = true, clip = 'put_book') => player.frame({ dt: .1, sprite: { index, ready, clip } })
   player.visible(true)
   await setImmediate()
   for (let i = 0; i < 30; i++) frame(3)
-  assert.deepEqual(displayed, ['put_book', 'put_book']) // one retry when the atlas arrived late
+  assert.deepEqual(displayed, [['put_book', undefined], ['put_book', true]]) // one explicit retry
   player.visible(false)
   frame(0)
   player.visible(true)
@@ -94,7 +94,7 @@ test('a frozen last pose, hidden frames and unloaded cells cannot confirm a book
   await setImmediate()
   frame(3)
   assert.deepEqual(calls, [['complete', 'put_book', snapshot('put_book').revision, true]])
-  assert.equal(displayed.at(-1), 'idle')
+  assert.deepEqual(displayed.at(-1), ['idle', undefined])
 })
 
 test('without a usable handoff the old pack skips it, and a replaced pack cancels it', async t => {

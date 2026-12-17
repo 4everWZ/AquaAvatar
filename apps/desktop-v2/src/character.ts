@@ -15,7 +15,7 @@ if (pack) window.addEventListener('pagehide', e => {
 })
 
 type Motion = {
-  setLookTarget(point: Point | null): void
+  setLookTarget(point: Point | null, options?: { ambient?: boolean }): void
   setActivity(value: Activity): void
   setBehaviorMode?(mode: AutonomyMode | 'reactive'): void
   setPose(pose: { lean?: number | null, tail?: number | null, speech?: number | null,
@@ -53,6 +53,8 @@ export const bindCharacter = async (canvas: HTMLCanvasElement, form: Form, event
   const options = {
     ...events, form, pointer: false, autoplay: true, externalLook: true,
     maxCachedAtlases: 3,
+    coalesceSpriteClips: ['read'],
+    reportSpriteFace: true,
     maxTextureExtent: 1024, reuseBoundForms: false, cpuMaterials: true, assetBase,
   }
   if (pack) return mountAvatar(canvas, { ...options, ...(await pack).options }) as Promise<Motion>

@@ -71,7 +71,7 @@ export class PluginSession {
     }
   }
 
-  render(frame, renderer) {
+  render(frame, renderer, beforeDraw) {
     for (const record of this.#records) {
       this.runIsolated(record, 'contributeFrame', () => {
         Object.assign(frame, record.instance?.contributeFrame?.(frame));
@@ -91,9 +91,13 @@ export class PluginSession {
       });
     }
     draws.sort((a, b) => a.command.order - b.command.order);
+    // A host may retain a known identical presentation. All plugins still
+    // receive the tick, including atlas requests and behavior transitions.
+    if (beforeDraw?.(draws) === false) return false;
     for (const { command, record } of draws) {
       this.runIsolated(record, 'draw', () => renderer.draw(command, frame, record.id));
     }
+    return true;
   }
 
   health() {

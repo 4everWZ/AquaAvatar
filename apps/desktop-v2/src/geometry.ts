@@ -1,7 +1,23 @@
 // Generate narrow bands from the alpha channel, then dilate for hair and tail motion.
 export function silhouette(pixels: Uint8ClampedArray, width: number, height: number, pad = 2, threshold = 6) {
   const rects: number[][] = []
+  // Keep the last opaque row (+1, so 0 means unseen) in each column.
+  // Move the bottom of the dilation window forward only once per input
+  // row. The zero-padding overlay path needs neither storage nor a pass.
+  const lastInk = pad > 0 ? new Int32Array(width) : null
+  let next = 0
   for (let y = 0; y < height; y++) {
+    if (lastInk) {
+      const bottom = Math.min(height - 1, y + pad)
+      while (next <= bottom) {
+        const base = next * width * 4 + 3
+        for (let x = 0; x < width; x++) {
+          if (pixels[base + x * 4] > threshold) lastInk[x] = next + 1
+        }
+        next++
+      }
+    }
+    const first = Math.max(0, y - pad)
     let start = -1
     let end = -1
     const flush = () => {
@@ -9,10 +25,7 @@ export function silhouette(pixels: Uint8ClampedArray, width: number, height: num
         Math.min(width, end + 1 + pad), y + 1])
     }
     for (let x = 0; x < width; x++) {
-      let sourceY = Math.max(0, y - pad)
-      const last = Math.min(height - 1, y + pad)
-      while (sourceY <= last && pixels[(sourceY * width + x) * 4 + 3] <= threshold) sourceY++
-      if (sourceY > last) continue
+      if (lastInk ? lastInk[x] <= first : pixels[(y * width + x) * 4 + 3] <= threshold) continue
       if (start < 0 || x - end > 2 * pad + 1) {
         flush()
         start = x

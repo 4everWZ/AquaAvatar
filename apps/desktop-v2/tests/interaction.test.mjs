@@ -57,6 +57,36 @@ test('silhouette threshold ignores faint ground shadow alpha when threshold is 7
   assert.equal(silhouette(pixels, 10, 10, 0, 72).length, 0)
 })
 
+test('silhouette bands agree with dilating each opaque pixel, including the first and last row', () => {
+  let seed = 123
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0)
+  const levels = [0, 6, 7, 71, 72, 73, 255]
+  for (const [width, height] of [[1, 1], [7, 21], [48, 30]]) {
+    const pixels = new Uint8ClampedArray(width * height * 4)
+    for (let i = 3; i < pixels.length; i += 4) pixels[i] = levels[random() % 95] ?? 0
+    pixels[3] = pixels[pixels.length - 1] = 255
+    for (const threshold of [6, 72]) for (const pad of [0, 1, 2, 8, 32]) {
+      const rows = Array.from({ length: height }, () => new Uint8Array(width))
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        if (pixels[(y * width + x) * 4 + 3] <= threshold) continue
+        for (let r = Math.max(0, y - pad); r <= Math.min(height - 1, y + pad); r++) {
+          rows[r].fill(1, Math.max(0, x - pad), x + pad + 1)
+        }
+      }
+      const expected = []
+      rows.forEach((row, y) => {
+        for (let x = 0; x < width;) {
+          const left = x
+          while (row[x]) x++
+          if (x > left) expected.push([left, y, x, y + 1])
+          x++
+        }
+      })
+      assert.deepEqual(silhouette(pixels, width, height, pad, threshold), expected)
+    }
+  }
+})
+
 test('editing has one pickup, a series of absolute offsets and one drop, never chat', () => {
   const input = petGesture(gesture())
   input.begin(sample(-40,0), true, 320)

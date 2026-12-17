@@ -199,6 +199,11 @@ export const behaviorPlugin = {
             // The host owns the timeline. Keep this trigger across touches and form changes.
             clearTransitions(true, time);
             oneShot = null;
+            // Explicit cold-load retry only. Reconfirming the current
+            // posture (e.g. on resize) must not restart the action.
+            if (trigger.opts.replay === true && activeClip === trigger.name && clips[activeClip]?.loop === false) {
+              activeClipStart = time;
+            }
           } else if (hasClip(mapped)) {
             const isPosture = mapped === defaultClip || SUSTAINED_POSTURES.has(mapped);
             if (isPosture && !trigger.opts?.immediate) {

@@ -186,6 +186,10 @@ export async function mountAvatar(canvas, options = {}) {
   let lastRenderTimestamp;
   let lastRenderElapsed = 0;
   let lastFrameMeta = { static: false, idleFps: null };
+  // Opt-in for stable host-owned loops. Other hosts and all transition
+  // clips retain frame-by-frame callbacks.
+  const coalesce = new Set(options.coalesceSpriteClips ?? []);
+  let presented;
 
   const sceneBounds = (s) => s.spriteManifest?.bounds ?? s.rig.bounds;
   const sceneWidth = (s) => s.spriteManifest?.designWidth ?? s.rig.width;
@@ -193,9 +197,9 @@ export async function mountAvatar(canvas, options = {}) {
 
   // A host may report points beyond its transparent window. Keep the ray
   // direction through the letterbox, including on a distant diagonal.
-  function setLookTarget(point) {
+  function setLookTarget(point, { ambient = false } = {}) {
     target = !disposed && Number.isFinite(point?.x) && Number.isFinite(point?.y)
-      ? { x: point.x, y: point.y } : undefined;
+      ? { x: point.x, y: point.y, ambient } : undefined;
     forceNextRender = true;
   }
 
@@ -243,6 +247,7 @@ export async function mountAvatar(canvas, options = {}) {
   function frameContext(dt) {
     return {
       time: elapsed, dt, pose: poseAt(elapsed), poseAt, form: scene.form, rig: scene.rig, images: scene.assets.images,
+      gazeControlled: Boolean(target && !target.ambient) || manual.gazeX != null || manual.gazeY != null,
       behaviorMode: resolvedBehaviorMode,
       expression: { ...expression },
       behaviorTrigger,
@@ -259,7 +264,7 @@ export async function mountAvatar(canvas, options = {}) {
     return [Math.max(1, Math.round(rect.width * scale)), Math.max(1, Math.round(rect.height * scale))];
   }
 
-  function render(dt) {
+  function render(dt, allowHold = false) {
     if (!scene || disposed || lost) return;
     const start = window.performance.now();
     const [width, height] = outputSize();
@@ -274,14 +279,39 @@ export async function mountAvatar(canvas, options = {}) {
         y: (hit.y * height - fit.y) / fit.scale,
       };
     }
-    renderer.begin(bounds, width, height);
-    scene.session.render(frame, renderer);
+    let presentedDt = dt;
+    const trigger = frame.behaviorTrigger;
+    if (scene.spriteManifest && trigger?.opts?.managed && coalesce.has(trigger.name)) {
+      frame.coalesceSprite = trigger.name;
+      const painted = scene.session.render(frame, renderer, draws => {
+        const batch = frame.spriteBatch;
+        // Never suppress a sibling plugin's drawing or a change in layering.
+        const key = batch && draws.length === batch.commands.length &&
+          draws.every(({ command }, i) => command === batch.commands[i]) ? batch.key : null;
+        const previous = presented;
+        const continuous = previous && key && previous.trigger === trigger && dt > 0;
+        if (continuous) presentedDt = elapsed - previous.time;
+        // Keep a heartbeat even for a single-cell loop. The browser may
+        // discard a composited WebGL buffer, so a held frame never calls
+        // onFrame or samples the canvas for an empty native hit mask.
+        if (continuous && allowHold && !hit && presentedDt < .25 &&
+            width === previous.width && height === previous.height &&
+            key.length === previous.key.length && key.every((v, i) => v === previous.key[i])) return false;
+        presented = key ? { trigger, time: elapsed, key, width, height } : undefined;
+        renderer.begin(bounds, width, height);
+      });
+      if (!painted) return;
+    } else {
+      presented = undefined;
+      renderer.begin(bounds, width, height);
+      scene.session.render(frame, renderer);
+    }
     lastFrameMeta = {
       static: Boolean(frame.spriteStatic ?? frame.behavior?.static),
       idleFps: frame.behavior?.idleFps ?? null,
     };
     if (onFrame) {
-      onFrame({ time: elapsed, dt, renderMs: window.performance.now() - start, width, height,
+      onFrame({ time: elapsed, dt: presentedDt, renderMs: window.performance.now() - start, width, height,
         form: scene.form, sprite: frame.sprite ?? null });
     }
     if (hit && pendingHit === hit) {
@@ -324,7 +354,9 @@ export async function mountAvatar(canvas, options = {}) {
     lastRenderElapsed = elapsed;
     forceNextRender = false;
     try {
-      render(renderDt);
+      // Even a forced pose update (e.g. every speech sample) can resolve
+      // to the same visible cel after plugins have processed the input.
+      render(renderDt, true);
     } catch (error) {
       pause();
       onError?.(error);
@@ -334,6 +366,7 @@ export async function mountAvatar(canvas, options = {}) {
 
   function pause() {
     active = false;
+    presented = undefined;
     lastTime = undefined;
     lastRenderTimestamp = undefined;
     releaseStandby();
@@ -600,6 +633,7 @@ export async function mountAvatar(canvas, options = {}) {
       loadAtlas,
       behaviorMode: resolvedBehaviorMode,
       maxCachedAtlases: resolvedMaxCachedAtlases,
+      reportSpriteFace: options.reportSpriteFace === true,
       random,
       releaseTexture: (pluginId, sourceKey) => renderer?.releaseSource(pluginId, sourceKey),
     }, sceneOnHealth);

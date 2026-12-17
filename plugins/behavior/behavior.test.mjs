@@ -6,6 +6,20 @@ import bedtime from '../../packages/contracts/bedtime.json' with { type: 'json' 
 
 const TRANSITION_CLIPS = ['sit_in', 'sit_out', 'nap_in', 'nap_out', 'read_in', 'read_out', 'put_book', 'eat_in', 'eat_out'];
 
+test('only an explicit new managed retry restarts the same non-looping clip', () => {
+  const plugin = behaviorPlugin.create({ spriteManifest: makeManifest() });
+  for (const [name, offset] of [['put_book', 0], ['read', 10]]) {
+    const clock = (time, seq, replay) => plugin.contributeFrame({
+      time: offset + time,
+      behaviorTrigger: { seq: offset + seq, at: offset + seq, name, opts: { managed: true, replay } },
+    }).behavior.clipTime;
+    assert.equal(clock(1, 1), 0);
+    assert.equal(clock(3, 3), 2);
+    assert.equal(clock(4, 4, true), name === 'read' ? 3 : 0);
+    assert.equal(clock(5, 4, true), name === 'read' ? 4 : 1);
+  }
+});
+
 test('host timeline survives conversation, long holds, touches and re-binding either form', () => {
   const trigger = { seq: 1, at: 2, name: 'read', opts: { managed: true } };
   for (const form of ['q', 'mature']) {

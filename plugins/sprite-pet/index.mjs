@@ -59,7 +59,7 @@ export const spritePetPlugin = {
   id: 'sprite-pet',
   domain: 'rig',
   apiVersion: 1,
-  create({ spriteManifest, initialAtlases, loadAtlas, maxCachedAtlases = 3, releaseTexture } = {}) {
+  create({ spriteManifest, initialAtlases, loadAtlas, maxCachedAtlases = 3, releaseTexture, reportSpriteFace } = {}) {
     if (!spriteManifest?.clips || !spriteManifest?.atlases) {
       throw new TypeError('sprite-pet plugin requires a valid spriteManifest.');
     }
@@ -178,7 +178,7 @@ export const spritePetPlugin = {
       };
     }
 
-    function buildFaceCommands(clip, frameSpec, pose, emotion, viseme, facing, squashX, squashY) {
+    function buildFaceCommands(clip, frameSpec, pose, emotion, viseme, facing, squashX, squashY, report) {
       if (clip.faceOverlay === 'none' || !clip.faceView || !frameSpec.head) return [];
       const faceView = manifest.face?.[clip.faceView];
       if (!faceView) return [];
@@ -242,6 +242,7 @@ export const spritePetPlugin = {
 
       const commands = [];
       const mouthKey = pickKey(faceView.mouths, [viseme, emotionMouth(emotion), 'closed', 'neutral']);
+      if (report && mouthKey) report.viseme = mouthKey;
       if (clip.faceOverlay === 'mouth-only') {
         if (mouthKey) commands.push(emitPart(faceView.mouths[mouthKey], 26));
         return commands;
@@ -259,7 +260,9 @@ export const spritePetPlugin = {
         const gx = (pose.gazeX ?? 0) * faceView.irisRange[0];
         const gy = (pose.gazeY ?? 0) * faceView.irisRange[1];
         commands.push(emitPart(faceView.iris, 20, gx, gy));
+        if (report && faceView.irisRange[1]) report.gazeY = pose.gazeY ?? 0;
       }
+      if (report && eyeKey) report.eyeKey = eyeKey;
       if (eyeKey) commands.push(emitPart(faceView.eyes[eyeKey], 22));
       const browKey = pickKey(faceView.brows, [emotion, 'neutral', 'default']);
       if (browKey) commands.push(emitPart(faceView.brows[browKey], 24));
@@ -328,14 +331,24 @@ export const spritePetPlugin = {
           frame.contact.side = nx < clip.pivot[0] ? -1 : 1;
         }
 
+        const sprite = { clip: drawClipId, index: drawIndex, ready: readyTarget };
         const commands = [
           buildBodyCommand(clip, frameSpec, frameSpec.atlas, bodyEntry.image, facing, squashX, squashY),
-          ...buildFaceCommands(clip, frameSpec, pose, emotion, viseme, facing, squashX, squashY),
+          ...buildFaceCommands(clip, frameSpec, pose, emotion, viseme, facing, squashX, squashY, reportSpriteFace && sprite),
         ];
 
         const drawKey = `${drawClipId}:${drawIndex}:${facing}:${emotion}:${viseme}:${Math.round((pose.blink ?? 0) * 20)}:${Math.round((pose.gazeX ?? 0) * 50)}:${Math.round((pose.gazeY ?? 0) * 50)}:${squashX.toFixed(3)}:${squashY.toFixed(3)}`;
         frame.spriteStatic = Boolean(behavior.static) && drawKey === prevDrawKey && readyTarget;
-        frame.sprite = { clip: drawClipId, index: drawIndex, ready: readyTarget };
+        frame.sprite = sprite;
+        if (frame.coalesceSprite === drawClipId && readyTarget && clip.loop) {
+          // Exact inputs to this batch, including any newly decoded image.
+          // The rounded idle heuristic above is unsuitable for suppressing
+          // a blink, gaze change or spoken viseme.
+          const key = [clip, drawIndex, mirror, squashX, squashY, bodyEntry.image];
+          if (clip.faceOverlay !== 'none') key.push(commands[1]?.source, emotion, viseme);
+          if (clip.faceOverlay === 'full') key.push(pose.blink, pose.gazeX, pose.gazeY);
+          frame.spriteBatch = { key, commands };
+        }
         prevDrawKey = drawKey;
         return commands;
       },
