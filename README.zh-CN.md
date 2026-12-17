@@ -20,11 +20,11 @@
 
 **Aqua**（昵称「大肥鱼」，角色包 ID 为 `dafeiyu`）是基于共享 ESM 引擎的 Windows 桌面伙伴。独立桌宠与 [Tuber Studio](https://github.com/4everWZ/Tuber_Studio) 的内嵌槽位各自管理身份、凭据、记忆与对话记录。
 
-## 当前主线 · Windows 2.0.0-alpha.12
+## 当前主线 · Windows 2.0.0-alpha.13
 
-Aqua 的两种形态共享生活状态，都能在用户放置的位置附近散步。Chibi 用 Blender 烘焙动作，保留捧书到入睡的完整流程。Mature 现用双手交叠的透明站姿，双眼轻微追视。散步使用七张独立步态图，就寝时走到新位置再入睡。
+Aqua 的两种形态共享生活状态，都能在用户放置的位置附近散步。Chibi 用 Blender 烘焙动作，可从捧书走到入睡，缺少放书帧时不猜书的位置。Mature 现用双手交叠的透明站姿，双眼轻微追视。散步使用七张独立步态图，就寝时走到新位置再入睡。
 
-下一轮从 Mature 捧书整图开始，先确认尾鳍分叉、坐姿承重和书本接触，再做透明小景与可选房间。[当前交接](docs/handoff.md) · [明确要求](docs/requirements.md) · [执行计划](docs/wave-5.md) · [动画规范](docs/pet-animation.md) · [Windows 实测](evaluations/results/mainline.md)
+本机包可用 `AquaAvatar.exe --character drop-demo` 启动[无尾示例角色](tools/art-pipeline/drop-demo.md)。Mature 捧书整图与 [Chibi 三路烘焙](evaluations/results/chibi-light.md)待审。语音使用[独立通话入口](tools/jetson/README.md)。[当前交接](docs/handoff.md) · [明确要求](docs/requirements.md) · [执行计划](docs/wave-5.md) · [动画规范](docs/pet-animation.md) · [Windows 实测](evaluations/results/mainline.md)
 
 ## 当前能力
 

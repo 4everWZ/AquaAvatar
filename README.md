@@ -20,11 +20,11 @@ English · [简体中文](README.zh-CN.md)
 
 **Aqua** (大肥鱼, pack ID `dafeiyu`) is a Windows desktop companion built on a portable ESM engine. The desktop app and [Tuber Studio](https://github.com/4everWZ/Tuber_Studio) keep independent identities, credentials, memory and conversation history.
 
-## Windows 2.0.0-alpha.12
+## Windows 2.0.0-alpha.13
 
-Both forms of Aqua share their routine and walk near the user's chosen spot. Chibi uses Blender-rendered animation and plays the full reading-to-sleep sequence. Mature currently uses the selected hands-folded portrait with subtle eye tracking, seven walking poses and a sleeping pose. Her bedtime sequence currently goes from walking to sleep.
+Both forms of Aqua share their routine and walk near the user's chosen spot. Chibi uses Blender-rendered animation and can go from reading to sleep. The current artwork lacks a visible book handoff, so its final location stays unconfirmed. Mature currently uses the selected hands-folded portrait with subtle eye tracking, seven walking poses and a sleeping pose. Her bedtime sequence currently goes from walking to sleep.
 
-The next art review starts with a full reading illustration. Check the flukes, seated weight and grip on the book before preparing the transparent nook and optional room.
+Run `AquaAvatar.exe --character drop-demo` in the local build to try the [standalone sprite pack](tools/art-pipeline/drop-demo.md). The Mature reading illustration and [Chibi lighting study](evaluations/results/chibi-light.md) await review. [Voice calls](tools/jetson/README.md) run in a separate console using Windows speech and the current Jetson text service.
 
 [Handoff](docs/handoff.md) · [Requirements](docs/requirements.md) · [Wave 5 plan](docs/wave-5.md) · [Pet animation](docs/pet-animation.md) · [Windows verification](evaluations/results/mainline.md)
 
