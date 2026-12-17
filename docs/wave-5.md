@@ -15,8 +15,8 @@
 | 并行项 | 本地可验收 | 下一步与依赖 |
 |---|---|---|
 | 1A 自主生活 | 小水滴和 Aqua 均能回报放书，Aqua 还检查原生道具层。没有有效动作或道具时保留降级路径。 | 交接前后取消和冷启动持续复测，核对下一轮回答。 |
-| 1B Chibi | 从[三路对照](../evaluations/results/chibi-light.md)选定 03。透明阅读、抬眼回应、合书、放书和两步转回正面已进本机包。[绘制开销](../evaluations/results/sprite-read.md)已测。[04 收尖步态](../tools/art-pipeline/tail-04.md)与 [05 试片](../tools/art-pipeline/chibi-detail-05.md)分开看机位和形体。[06 步行](../tools/art-pipeline/chibi-06-review.md)已调整骨盆连接、尾长和尾尖，仍需复核支撑脚。 | 以 03 作对照，检查走动、摆尾、读书与放书时两叶的透视和遮挡，再补取书入场。 |
-| 1C Mature | 在[光照对照](../tools/art-pipeline/mature-look-04.md)基础上已重建尾部，完成[04 回望试片与截面复测](../tools/art-pipeline/mature-tail-04.md)。[05 回望](../tools/art-pipeline/mature-detail-05.md)加入交叠手、袖口和服饰细节。[06 回望](../tools/art-pipeline/mature-06-review.md)已补后腰、内衬与尾根。当前桌面仍用原有立绘。 | 先查坐姿下的尾根、肩袖与手部轮廓，再试离座转身与收尾上床。 |
+| 1B Chibi | 从[三路对照](../evaluations/results/chibi-light.md)选定 03。透明阅读、抬眼回应、合书、放书和两步转回正面已进本机包。[绘制开销](../evaluations/results/sprite-read.md)已测。[04 收尖步态](../tools/art-pipeline/tail-04.md)与 [05 试片](../tools/art-pipeline/chibi-detail-05.md)分开看机位和形体。[07 步行](../tools/art-pipeline/chibi-06-review.md)已加厚尾柄，尾叶贴地拖行、末端轻抬，仍需复核支撑脚。 | 以 03 作对照，检查走动、摆尾、读书与放书时两叶的透视和遮挡，再补取书入场。 |
+| 1C Mature | 在[光照对照](../tools/art-pipeline/mature-look-04.md)基础上已重建尾部，完成[04 回望试片与截面复测](../tools/art-pipeline/mature-tail-04.md)。[05 回望](../tools/art-pipeline/mature-detail-05.md)加入交叠手、袖口和服饰细节。[07 回望](../tools/art-pipeline/mature-06-review.md)已加厚尾根、加长后弧，另有平面拖动试验。当前桌面仍用原有立绘。 | 先查坐姿下的尾根、肩袖与手部轮廓，再试离座转身与收尾上床。 |
 | 1D / 2D 语音 | [气泡通话](../apps/desktop-v2/README.md)可打断。已实测 Jetson 文字流、实播口型、阅读抬眼和恢复。 | 真麦重叠、回声和撤权复测。声学 P95 目标为短答首音 1.5 秒内、打断 250 毫秒内。模型原生路径单独测。 |
 | 2A 插件 | [无尾小水滴](../tools/art-pipeline/drop-demo.md)启动时加载，单实例，数据隔离。功能插件按能力装配。 | 验证运行时切换、升级恢复和更多形态。 |
 | 2B 意愿 | 文字和家具共用本地决定，真实服务不支持时退回本地作息。 | 升级常驻服务后再验从输入到动作、跨轮事实和拒绝误触发。 |

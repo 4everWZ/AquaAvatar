@@ -1,6 +1,6 @@
 # Aqua Avatar 主线交接
 
-**新对话先读[明确要求](requirements.md)和[执行计划](wave-5.md)。5B 先打磨两套 Blender 模型和动作。** 逐项对照[各自的立绘](pet-animation.md#双形态立绘对照)，再以原设核对尾根、尾柄、两叶和机位透视。尾鳍多视图左下角腿后尾柄偏宽，不取这一截定宽。分叉翻面直接淘汰。[Mature 生成立绘及计划](archive/mature-illustration.md)已封存，捧书构图 A 留作参考。[06 鲸尾](../tools/art-pipeline/tail-06.md)按新摆放图向后延展，补了尾根与腰后的连接。下列 04–06 试片仅供本机审看，未替换桌宠。
+**新对话先读[明确要求](requirements.md)和[执行计划](wave-5.md)。5B 先打磨两套 Blender 模型和动作。** 逐项对照[各自的立绘](pet-animation.md#双形态立绘对照)，再以原设核对尾根、尾柄、两叶和机位透视。尾鳍多视图左下角腿后尾柄偏宽，不取这一截定宽。分叉翻面直接淘汰。[Mature 生成立绘及计划](archive/mature-illustration.md)已封存，捧书构图 A 留作参考。[07 鲸尾](../tools/art-pipeline/tail-06.md)按最新反馈加厚尾根，尾叶贴地拖行，尖端轻抬。下列 04–07 试片仅供本机审看，未替换桌宠。
 
 ## 当前可运行版本
 
@@ -8,8 +8,8 @@ Windows x64 `2.0.0-alpha.15`。在本机启动 `.local/desktop-release/AquaAvata
 
 | 项目 | 现有表现 | 接下来 |
 |---|---|---|
-| Mature | 交叠双手站姿、追视、散步和睡姿。 | [05 回望](../tools/art-pipeline/mature-detail-05.md)已调整双手、卷发、领饰与鞋扣。[06 回望](../tools/art-pipeline/mature-06-review.md)已复核腰后连接，继续对照肩袖、指缝与金线，试离座转身与床沿收尾的关键姿势。 |
-| Chibi | [全身步态](../tools/art-pipeline/walk-03.md)、透明小支架、阅读抬眼、口型、合书与放书、就寝位移。 | [05 细化](../tools/art-pipeline/chibi-detail-05.md)已调整鳍耳、卷发与鞋袜。[06 步行](../tools/art-pipeline/chibi-06-review.md)调整尾根与落点。复核瞳孔和裙纹，先校机位与支撑脚，再看放书转身和各 DPI 的衔接。 |
+| Mature | 交叠双手站姿、追视、散步和睡姿。 | [05 回望](../tools/art-pipeline/mature-detail-05.md)已调整双手、卷发、领饰与鞋扣。[07 回望](../tools/art-pipeline/mature-06-review.md)已复核腰后连接、加长后的弧线与双叶接地，继续对照肩袖、指缝与金线，试离座转身与床沿收尾的关键姿势。 |
+| Chibi | [全身步态](../tools/art-pipeline/walk-03.md)、透明小支架、阅读抬眼、口型、合书与放书、就寝位移。 | [05 细化](../tools/art-pipeline/chibi-detail-05.md)已调整鳍耳、卷发与鞋袜。[07 步行](../tools/art-pipeline/chibi-06-review.md)已加上贴地拖行。复核瞳孔和裙纹，先校机位与支撑脚，再看放书转身和各 DPI 的衔接。 |
 | 共享生活 | 按实例保存活动、精力、就寝安排与已确认的书本位置。 | 已有[邀请协商](../evaluations/results/jetson-invitations.md)，设备常驻服务尚未启用。 |
 | 新宠物 | 用 `--character drop-demo` 启动无尾[小水滴](../tools/art-pipeline/drop-demo.md)，关闭后不传参数即可回到 Aqua。 | 单形态，单实例，独立存档，本地试写。后续做运行中切换和新增形态。 |
 | 工程全双工 | [气泡临时通话](../apps/desktop-v2/README.md)使用 Windows 中文听写与合成、Jetson 文字流。阅读中实播驱动口型，可点击打断。 | 真麦重叠、扬声器回声、声学延迟分布、音色与模型原生音频仍待验。 |
@@ -21,6 +21,7 @@ Mature 临时站姿使用用户认可的透明原图，保留自然歪头。所�
 | 内容 | 相对仓库根目录 |
 |---|---|
 | 四张原始设定的本机索引 | `.local/references.json` |
+| 07 鲸尾拖行、回望与推拉试验 | `.local/reviews/tail-07/index.html`，同目录 `play.html` 可推 Mature 尾鳍，`mature/mature.blend` 为回望工程，`chibi/chibi.blend` 为站姿与侧推测试。两个动作共用地面摩擦求解，离地、坐卧与道具接触待验。 |
 | 06 后腰衔接、长度和落点、五视图与动作 | `.local/reviews/tail-06/index.html`，同目录 `mature/mature.blend` 为回望工程，`chibi/chibi.blend` 为站姿工程。 |
 | 双形态 05 等高对照与动作 | `.local/reviews/mature-detail-05/index.html` |
 | 两套 05 工作本 | `.local/reviews/mature-detail-05/study/Aqua-Mature-05.blend` 和 `.local/reviews/chibi-detail-05/aqua-q05-study.blend`。后者的尾部为定格。 |
