@@ -167,8 +167,7 @@ def prepare_illustration(master, composition: str | None):
     request["response_format"].pop("background", None)
     prompt = REVISE
     if composition:
-        aspect, direction = COMPOSITIONS[composition]
-        prompt = SCENE + "\n\n" + direction
+        aspect, prompt = COMPOSITIONS[composition]
         request["response_format"]["aspect_ratio"] = aspect
     request["input"][-1]["text"] = prompt
     return prompt, request

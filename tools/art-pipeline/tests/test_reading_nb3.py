@@ -68,7 +68,7 @@ class ReadingRequestTest(unittest.TestCase):
         master = nb3.reference_for("scene")
         for composition, (aspect, direction) in nb3.COMPOSITIONS.items():
             prompt, request = nb3.prepare_illustration(master, composition)
-            self.assertIn(direction, prompt)
+            self.assertEqual(prompt, direction)
             self.assertEqual(request["input"][-1]["text"], prompt)
             self.assertEqual([item["type"] for item in request["input"]], ["image", "text"])
             self.assertEqual(request["response_format"]["aspect_ratio"], aspect)
