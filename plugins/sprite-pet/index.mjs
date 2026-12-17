@@ -169,6 +169,9 @@ export const spritePetPlugin = {
         source: image,
         sourceKey: atlasId,
         maxExtent: 2048,
+        // An atlas-wide mip grid samples identical cels differently at each
+        // packing offset. Keep the body and every facial layer on level 0.
+        atlasPadding: manifest.padding ?? 0,
         uvRegion: [0, 0, 1, 1],
         mesh: {
           positions: new Float32Array([x0, y0, x1, y0, x0, y1, x1, y1]),
@@ -231,6 +234,7 @@ export const spritePetPlugin = {
           source: faceEntry.image,
           sourceKey: faceView.atlas,
           maxExtent: 2048,
+          atlasPadding: manifest.padding ?? 0,
           uvRegion: [0, 0, 1, 1],
           mesh: {
             positions: new Float32Array([p0x, p0y, p1x, p1y, p2x, p2y, p3x, p3y]),

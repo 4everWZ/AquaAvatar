@@ -14,11 +14,27 @@ precision mediump float;
 uniform sampler2D image;
 uniform vec4 textureRegion;
 uniform float opacity;
+uniform float atlasPadding;
 in vec2 uvIn;
 out vec4 pixel;
 void main() {
   vec2 localUV = (uvIn - textureRegion.xy) / textureRegion.zw;
   if (any(lessThan(localUV, vec2(0.))) || any(greaterThan(localUV, vec2(1.)))) discard;
+  if (atlasPadding > 0.) {
+    vec2 dx = dFdx(localUV);
+    vec2 dy = dFdy(localUV);
+    vec2 size = vec2(textureSize(image, 0));
+    float span = max(length(dx * size), length(dy * size));
+    if (span > 1.1) {
+      // Four quarter-pixel samples, limited to the gutter even on tiny pets.
+      float spread = min(0.25, 0.5 * atlasPadding / span);
+      vec2 a = (dx + dy) * spread;
+      vec2 b = (dx - dy) * spread;
+      pixel = 0.25 * opacity * (textureLod(image, localUV + a, 0.) + textureLod(image, localUV - a, 0.)
+                             + textureLod(image, localUV + b, 0.) + textureLod(image, localUV - b, 0.));
+      return;
+    }
+  }
   pixel = texture(image, localUV) * opacity;
 }`;
 
@@ -91,7 +107,8 @@ export class AvatarRenderer {
     this.#createCanvas = createCanvas;
     this.#program = link(gl);
     this.#uniform = Object.fromEntries(
-      ['viewportScale', 'viewportOffset', 'textureRegion', 'opacity', 'image'].map((name) => [name, gl.getUniformLocation(this.#program, name)]),
+      ['viewportScale', 'viewportOffset', 'textureRegion', 'opacity', 'image', 'atlasPadding']
+        .map((name) => [name, gl.getUniformLocation(this.#program, name)]),
     );
     this.#position = gl.createBuffer();
     this.#uv = gl.createBuffer();
@@ -132,7 +149,8 @@ export class AvatarRenderer {
       this.#textures.set(key, entry);
     }
     gl.bindTexture(gl.TEXTURE_2D, entry.native);
-    if (entry.image === image && entry.revision === textureRevision) return entry.region;
+    const mipmaps = textureRevision == null && command.atlasPadding == null;
+    if (entry.image === image && entry.revision === textureRevision && entry.mipmaps === mipmaps) return entry.region;
 
     const region = source ? undefined : frame.rig.textureRegions?.[layer];
     const [x, y, right, bottom] = region ?? [0, 0, image.width, image.height];
@@ -154,12 +172,12 @@ export class AvatarRenderer {
       entry.width = input.width;
       entry.height = input.height;
     }
-    const staticSource = textureRevision == null;
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, staticSource ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mipmaps ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    if (staticSource) gl.generateMipmap(gl.TEXTURE_2D);
+    if (mipmaps) gl.generateMipmap(gl.TEXTURE_2D);
+    entry.mipmaps = mipmaps;
     entry.image = image;
     entry.revision = textureRevision;
     entry.region = [x / image.width, y / image.height, width / image.width, height / image.height];
@@ -226,6 +244,7 @@ export class AvatarRenderer {
     }
     const textureRegion = this.#bindTexture(command, frame, pluginId);
     gl.uniform4fv(this.#uniform.textureRegion, command.uvRegion ?? textureRegion);
+    gl.uniform1f(this.#uniform.atlasPadding, command.atlasPadding ?? 0);
     gl.uniform1f(this.#uniform.opacity, command.opacity ?? 1);
     this.#bindTopology(command.topologyId, pluginId, uvs, indices);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.#position);

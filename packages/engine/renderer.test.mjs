@@ -9,6 +9,7 @@ function recordingRenderer() {
     get(_target, name) {
       if (name === name.toUpperCase()) return name;
       if (name === 'getParameter') return () => 2048;
+      if (name === 'getUniformLocation') return (_, name) => name;
       if (name === 'getShaderParameter' || name === 'getProgramParameter') return () => true;
       return (...args) => {
         calls.push([name, ...args]);
@@ -30,6 +31,28 @@ function recordingRenderer() {
   const byName = name => calls.filter(call => call[0] === name);
   return { renderer, byName, calls, source, frame, mesh };
 }
+
+test('static atlases can sample level zero without changing other textures or bypassing the cache', () => {
+  const { renderer, byName, source, frame, mesh } = recordingRenderer();
+  const command = { source, mesh, sourceKey: 'page' };
+  const atlas = { ...command, atlasPadding: 4 };
+  const filters = () => byName('texParameteri')
+    .filter(([, , key]) => key === 'TEXTURE_MIN_FILTER').map(call => call.at(-1));
+  renderer.draw({ ...command, atlasPadding: 0 }, frame, 'test');
+  renderer.draw(atlas, frame, 'test');
+  assert.deepEqual(filters(), ['LINEAR']);
+  assert.equal(byName('generateMipmap').length, 0);
+  assert.equal(byName('texImage2D').length, 1);
+  assert.equal(byName('texSubImage2D').length, 0);
+
+  renderer.draw(command, frame, 'test');
+  renderer.draw(atlas, frame, 'test');
+  renderer.draw({ ...command, textureRevision: 0 }, frame, 'other');
+  assert.deepEqual(filters(), ['LINEAR', 'LINEAR_MIPMAP_LINEAR', 'LINEAR', 'LINEAR']);
+  assert.equal(byName('generateMipmap').length, 1);
+  assert.deepEqual(byName('uniform1f').filter(([, name]) => name === 'atlasPadding')
+    .map(call => call.at(-1)), [0, 4, 0, 4, 0]);
+});
 
 test('stable topology uploads UVs and indices once while positions and draw calls continue every frame', () => {
   const { renderer, byName, source, frame, mesh } = recordingRenderer();

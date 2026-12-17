@@ -161,6 +161,7 @@ test('faceOverlay renders iris/eyes/brows/mouths/bangs with gaze, blink, mouth-o
   });
   // body + iris + eyes + brows + mouths + bangs = 6 commands
   assert.equal(cmds.length, 6);
+  assert.ok(cmds.every(cmd => cmd.atlasPadding === manifest.padding));
   const iris = cmds[1];
   // head at (500, 220), scale 1.5, gazeX=1 * irisRange[0]=12 => +18px shift around center
   const irisCenterX = (iris.mesh.positions[0] + iris.mesh.positions[2]) / 2;
@@ -181,6 +182,7 @@ test('faceOverlay renders iris/eyes/brows/mouths/bangs with gaze, blink, mouth-o
     behavior: { clip: 'speaking', clipTime: 0, facing: 1, squashX: 1, squashY: 1, emotion: 'neutral', viseme: 'A' },
   });
   assert.equal(mouthOnly.length, 2);
+  assert.ok(mouthOnly.every(cmd => cmd.atlasPadding === manifest.padding));
 
   // Hit zones mapping (normal and mirrored)
   const headHit = { x: 500, y: 200 };
