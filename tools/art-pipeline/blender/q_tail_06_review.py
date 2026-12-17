@@ -1,4 +1,4 @@
-"""Downsample validated Q 06 motion renders and build a local inspection sheet."""
+"""Downsample validated Q 07 motion renders and build a local inspection sheet."""
 import json
 from pathlib import Path
 
@@ -6,7 +6,7 @@ from PIL import Image
 
 from q_contour import add_graded_contour
 
-ROOT = Path(__file__).resolve().parents[3] / ".local/reviews/tail-06/chibi"
+ROOT = Path(__file__).resolve().parents[3] / ".local/reviews/tail-07/chibi"
 
 
 def convert(i):
@@ -28,6 +28,15 @@ def main(reader=convert):
     reports = json.loads((ROOT / "geometry.json").read_text(encoding="utf-8"))
     if [r["index"] for r in reports] != list(range(31)):
         raise ValueError("Missing support or seam checks")
+    for r in reports:
+        if len(r["support"]) != 2 or any(p["faces"] < 1 or p["area_mm2"] <= 0 for p in r["support"]):
+            raise ValueError(f"Missing a contact patch at {r['index']}")
+        if abs(r["lateral_mm"] / 1000 - r["anchor_m"][0] - r["dx_m"]) > 1.e-6:
+            raise ValueError(f"Independent drag did not reach the split at {r['index']}")
+    if any(b["travel_m"] <= a["travel_m"] for a, b in zip(reports, reports[1:])):
+        raise ValueError("Travel must increase with each step")
+    if max(r["dy_m"]*r["px_per_m"] for r in reports) < 1:
+        raise ValueError("No visible ground drag")
     sheet = Image.new("RGB", (6 * 260, 5 * 260), "#f8f8ff")
     for i in range(30):
         frame = reader(i)

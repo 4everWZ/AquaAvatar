@@ -1,4 +1,4 @@
-"""Rebuild the 06 Chibi tail from cross-sections in an isolated Blender process."""
+"""Rebuild the 07 Chibi tail from cross-sections in an isolated Blender process."""
 from pathlib import Path
 import json
 import math
@@ -13,15 +13,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import q_detail_study as d
 import q_tail_study as q
 from q_illustration import mix, ramp
+from q_actions_qq import WALK_METRES, WALK_ANGLE
+from tail_contact import GroundDrag
 from check_q_reading import Surface, SKIRTS, check_separation
 
-OUT = q.REPO_ROOT / ".local/reviews/tail-06/chibi"
+OUT = q.REPO_ROOT / ".local/reviews/tail-07/chibi"
 TAIL = "Aqua Q reference caudal skin"
 HIP = "J_Bip_C_Hips"
 ROOT_RINGS = 25
 VIEWS = {"rear": 180, "side": 90, "front": 0, "angle": 45, "back-angle": 135}
 # Central height, half-span, depth centre and radius, swept edge, outer height,
-# edge scallop weight. Symmetric transverse ribs in mm. The last rib closes the
+# dorsal rise. Symmetric transverse ribs in mm. The last rib closes the
 # dorsal and ventral sheets onto one continuous scalloped edge.
 RIBS = [
     (494,  24, 117,  25,   0, 494, 0),
@@ -30,21 +32,21 @@ RIBS = [
     (430,  65, 166,  76,   0, 430, 0),
     (386,  78, 184,  88,   0, 386, 0),
     (344,  86, 205,  98,   0, 344, 0),
-    (302,  87, 224, 101,   0, 302, 0),
-    (264,  81, 242,  99,   0, 264, 0),
-    (223,  71, 263,  94,   0, 223, 0),
-    (181,  60, 286,  88,   0, 181, 0),
-    (154,  56, 305,  84,   0, 154, 0),
-    (137,  61, 320,  81,   3, 137, 0),
-    (123,  76, 334,  79,   9, 124, 0),
-    (111, 112, 346,  81,  18, 116, 0),
-    (102, 155, 356,  85,  32, 111, 0),
-    ( 95, 192, 365,  89,  50, 100, .05),
-    ( 86, 218, 376,  92,  65,  81, .17),
-    ( 76, 235, 388,  91,  78,  58, .40),
-    ( 65, 243, 402,  80,  86,  36, .65),
-    ( 54, 247, 415,  53,  85,  19, .88),
-    ( 49, 247, 428,   0,  78,   2, 1),
+    (302,  87, 219,  99,   0, 302, 0),
+    (263,  85, 230,  96,   0, 263, 0),
+    (223,  79, 240,  91,   0, 223, 0),
+    (181,  72, 249,  85,   0, 181, 6),
+    (151,  68, 259,  80,   0, 151, 17),
+    (126,  69, 272,  75,   0, 126, 30),
+    (105,  74, 290,  67,   1, 105, 41),
+    ( 87,  92, 311,  55,   4,  92, 49),
+    ( 72, 129, 332,  40,  11,  82, 55),
+    ( 61, 166, 355,  25,  22,  76, 60),
+    ( 55, 201, 381,  14,  33,  70, 58),
+    ( 52, 218, 413,   8,  44,  39, 55),
+    ( 48, 231, 452,   5,  56,  27, 50),
+    ( 38, 240, 494,   3,  73,  16, 39),
+    ( 37, 247, 539,   0,  92,   6, 0),
 ]
 SEG = 256
 STEPS = 5
@@ -69,17 +71,17 @@ def ribs():
 
 
 def edge_height(s):
-    return 49*np.exp(-s/.113) + 23*np.exp(-((s-.79)/.20)**2) + 6*s**8
+    return 34*np.exp(-s/.132) + 9*np.exp(-((s-.78)/.19)**2) + 3
 
 
-def arch(z, extent):
-    """Taper the lobes vertically, then turn only their outer margins upward."""
-    taper = smooth((205-z)/110)
-    return z*(1-.19*taper) + 18*extent**5*taper
+def bearing(z):
+    """Round the loaded ventral surface gently onto the floor."""
+    strip = np.clip(z / 9, 0, 1)
+    return np.where(z < 9, 9*strip**2*(2-strip), z)
 
 
 def form():
-    zc, w, mid, depth, sweep, ze, weight = ribs().T[:, :, None]
+    zc, w, mid, depth, sweep, ze, rise = ribs().T[:, :, None]
     if np.any(np.diff(mid[:, 0]) <= 0):
         raise ValueError("Centreline bends back toward the heels")
     theta = np.arange(SEG)[None, :] * math.tau / SEG
@@ -87,19 +89,20 @@ def form():
     s = abs(u)
     x = w*u
     y = mid + depth*v + sweep*s**2
-    rim = edge_height(s)
-    z = zc + (ze-zc)*s*s + weight*(rim-49+47*s*s)
-    # Relax the central ridge so the two wings read as a continuous side arc.
-    y -= 6*np.maximum(v, 0)**3*smooth((107-z)/30)*smooth((z-49)/20)
-    # Sweep the shoulders aft before the split, then float the tips above the floor.
-    y += 50*s*s*smooth((165-z)/79)
-    y += .325*depth*(1-v)*np.sin(math.pi*x/247)**2*smooth((150-z)/58)
-    y += 23*smooth((113-z)/46)*(1-s**5)
-    z += 12*(abs(x)/247)**4*smooth((151-z)/94)
-    # Lengthen below the dress opening and keep the two bearing patches.
-    y += 55*smooth((291-z)/205)
-    z = arch(z, abs(x)/247)
-    z -= z.min()
+    # Rotate the section normals from horizontal at the pelvis to vertical
+    # along the floor. The flukes spread after the suspended part turns.
+    z = zc + (ze-zc)*s*s + rise*v
+    z += smooth((mid-387)/152)*(edge_height(s)-37+31*s*s)
+    broad = smooth((mid-322)/112)
+    lobe = np.exp(-((s-.54)/.36)**2)
+    z += broad*(.36*lobe*rise*v)
+    z += smooth((mid-317)/56)*29*np.exp(-(s/.145)**2)*smooth((539-mid)/69)*np.maximum(-v, 0)
+    z -= broad*9*np.exp(-(s/.18)**2)*np.maximum(v, 0)
+    y += broad*27*np.sin(math.pi*s)
+    z += 18*np.exp(-(s/.147)**2)*smooth((mid-258)/66)*smooth((539-mid)/75)*(1-.85*smooth(v))
+    ridge = 16*np.exp(-((s-.415)/.34)**2) - 21*np.exp(-(s/.219)**2)
+    z += smooth((mid-309)/73)*smooth((539-mid)/91)*ridge*smooth((v+.015)/.65)
+    z = bearing(z - 5.6*smooth((z-160)/130))
     rows = len(z)
     # Share the boundary vertex IDs. No seam, overlap, or separate ball joint.
     grid = np.arange(rows*SEG).reshape((rows, SEG))
@@ -136,20 +139,20 @@ def paint(mesh, pts):
     flow = (.096-z)/.086 + .05*s/.245
     color = tint(color, (.115, .535, 1.), f*smooth(flow))
     color = tint(color, (.48, .85, 1.04), f*smooth((flow-.85)/.25))
-    rim = arch(edge_height(s / .247) + 12*(s/.247)**4, s/.247)
-    distance = abs(z - rim/1000)
+    rim = bearing(edge_height(s / .247))
+    distance = abs(z - rim/1000) + np.maximum(0, .538 + .092*(s/.247)**2 + .027*np.sin(math.pi*s/.247)-y)
     color = tint(color, (1.05, 1.2, 1.35), smooth((.005-distance)/.004))
     # Lines converge at the narrowest cross-section and follow the sweep.
-    arc = np.arctan2(s, .167-z) + 3.3*s
+    arc = 7.2*s / (.64 + 1.1*y)
     line = np.exp(-np.square(np.sin(arc*8.5)/.16))
-    color = tint(color, (.62, .88, 1.), f*line*smooth((.115-z)/.052)*.32)
+    color = tint(color, (.62, .88, 1.), f*line*smooth((.115-z)/.052)*.22)
     dash = np.maximum(0.0, 1 - np.abs((z-.33)/.061-np.rint((z-.33)/.061))*2.8)
     spark = smooth((dash - s/.005)*1.85)*smooth((z-.15)/.066)*smooth((.47-z)/.10)
     color = tint(color, (.23, .55, 1.), spark*.67*(ny > 0))
     colors = np.column_stack((color, np.ones(len(pts))))
-    attr = mesh.color_attributes.new("Q06 blue wash", "FLOAT_COLOR", "POINT")
+    attr = mesh.color_attributes.new("Q07 blue wash", "FLOAT_COLOR", "POINT")
     attr.data.foreach_set("color", colors.astype(np.float32).ravel())
-    mat = bpy.data.materials.new("Q06 | deep cobalt, sky and nacre")
+    mat = bpy.data.materials.new("Q07 | deep cobalt, sky and nacre")
     mat.pass_index = 6
     tree = mat.node_tree
     tree.nodes.clear()
@@ -171,10 +174,10 @@ def paint(mesh, pts):
 
 def replace_tail():
     old = bpy.data.objects[TAIL]
-    old.name = "Q06 | parked 03 tail"
+    old.name = "Q07 | parked 03 tail"
     old.hide_viewport = old.hide_render = True
     rest, faces, grid = form()
-    mesh = bpy.data.meshes.new("Q06 | continuous caudal sweep")
+    mesh = bpy.data.meshes.new("Q07 | continuous caudal sweep")
     mesh.from_pydata(rest.tolist(),[], faces)
     bm = bmesh.new()
     bm.from_mesh(mesh)
@@ -193,7 +196,7 @@ def replace_tail():
         group = obj.vertex_groups.new(name="Q fluke."+side)
         ids = np.where((rest[:, 0]*sign > 0) & (rest[:, 2] < .142))[0]
         group.add(ids.tolist(), 1.0, "REPLACE")
-    obj.vertex_groups.new(name="Q06 stock").add(np.where(rest[:, 2]>=.142)[0].tolist(), 1.0, "REPLACE")
+    obj.vertex_groups.new(name="Q07 stock").add(np.where(rest[:, 2]>=.142)[0].tolist(), 1.0, "REPLACE")
     return obj, rest, grid
 
 
@@ -228,7 +231,7 @@ def fit_dress(scene, body):
             for v in obj.data.vertices:
                 v.co.z += .011
             obj.data.update()
-    fill = bpy.data.lights.new("Q06 | back softbox", "AREA")
+    fill = bpy.data.lights.new("Q07 | back softbox", "AREA")
     fill.energy = 155
     fill.size = 2.0
     lamp = bpy.data.objects.new(fill.name, fill)
@@ -240,7 +243,7 @@ def fit_dress(scene, body):
 def gusset(arm):
     """Line the opening behind the stock with a pleated, hips-bound insert."""
     navy = d.porcelain()
-    navy.name = "Q06 | pleated navy"
+    navy.name = "Q07 | pleated navy"
     col = next(n for n in navy.node_tree.nodes if n.type == "MIX")
     col.inputs[6].default_value = (.010, .019, .080, 1)
     col.inputs[7].default_value = (.042, .075, .24, 1)
@@ -294,11 +297,60 @@ def set_stride(ctx, props, body, i):
     bpy.context.view_layer.update()
 
 
+def contact_report(surface, rest):
+    """Sum only evaluated triangles fully supported on the world XY floor."""
+    tri = surface.triangles
+    xyz = surface.points
+    if xyz[:, 2].min() < -1.e-6:
+        raise ValueError("Fluke passed through the floor")
+    loaded = tri[(abs(xyz[tri, 2]) < 1.e-6).all(axis=1)]
+    result = []
+    for sign in (1, -1):
+        patch = loaded[(sign*rest[loaded, 0] > 0).all(axis=1)]
+        if not len(patch):
+            raise ValueError("Missing load-bearing triangles")
+        a, b, c = xyz[patch].transpose(1, 0, 2)
+        areas = -np.cross(b-a, c-a)[:, 2]/2
+        area = float(areas.sum()*1.e6)
+        span = float(np.ptp(xyz[patch, 1])*1000)
+        if areas.min() < -1.e-10 or area < 1000 or span < 50:
+            raise ValueError(f"Bad support {sign}: {area} mm², {span} mm, {areas.min()}")
+        result.append(dict(area_mm2=area, depth_mm=span, faces=len(patch)))
+    return result
+
+
+def drag_weight(rest):
+    return smooth((.304-rest[:, 2])/.17)
+
+
+def dragging(ctx, arm, props, body, hip, origin):
+    # Read the actual moving pelvis throughout the clip. The lower stock is
+    # loaded by its rotating anchor, not by an authored sine on the flukes.
+    anchors = []
+    for i in range(q.N):
+        set_stride(ctx, props, body, i)
+        delta = np.array(hip.matrix @ origin)
+        anchor = (delta-np.eye(4)) @ np.array([0., .128, .29, 1.])
+        anchors.append(anchor[:2])
+    solver = GroundDrag()
+    for index in range(-4*q.N+1, q.N+1):
+        local = anchors[index % q.N]
+        velocity = (local-anchors[(index-1) % q.N])*q.N
+        velocity[1] -= WALK_METRES
+        dx, dy = solver.step(velocity, 1/q.N)
+        if index >= 0:
+            yield dict(dx_m=float(dx), dy_m=float(dy), sticking=bool(solver.sticking),
+                       travel_m=WALK_METRES*index/q.N, anchor_m=local.tolist(),
+                       velocity_m_s=[float(x) for x in solver.velocity],
+                       px_per_m=q.DESIGN_SIZE*math.sin(math.radians(WALK_ANGLE))/q.ORTHO_SCALE)
+
+
 def walk_checks(ctx, arm, props, scene, body, tail, rest, grid):
     hip = arm.pose.bones[HIP]
     origin = hip.matrix.inverted()
     z = rest[:, 2]
-    blend = smooth((z-.09)/.205)[:, None]
+    blend = drag_weight(rest)[:, None]
+    states = list(dragging(ctx, arm, props, body, hip, origin))
     poses, reports, anchors = [], [], {}
     ids = [grid[-1, SEG//4], grid[-1, 0], grid[-1, SEG//2]]
     for i in range(q.N+1):
@@ -307,11 +359,10 @@ def walk_checks(ctx, arm, props, scene, body, tail, rest, grid):
         # in the ground plane but cannot acquire roll or lift during a stride.
         delta = np.array(hip.matrix @ origin)
         stem = rest @ delta[:3,:3].T + delta[:3, 3]
-        phase = math.tau*i/q.N
+        state = states[i]
         fins = rest.copy()
-        fins[:, 0] += .009*math.sin(phase-.92)
-        fins[:, 1] += .008+.004*math.cos(2*phase-.94)
-        pose = blend*stem+(1-blend)*fins
+        fins[:, :2] += np.array(state["anchor_m"]) + [state["dx_m"], state["dy_m"]]
+        pose = (1-blend)*stem+blend*fins
         # The bow drops farther than the hip through weight transfer. Match
         # its actual bottom and ease the lateral correction only above the slit.
         knot = Surface(bpy.data.objects["Ivory bow center wrap"], bpy.context.evaluated_depsgraph_get())
@@ -335,7 +386,7 @@ def walk_checks(ctx, arm, props, scene, body, tail, rest, grid):
         anchors, floor, _ = q.verify_frame(ctx, cam, q.walk_sample(arm, cam, i / q.N), i, anchors)
         d.camera_at(scene, 52)
         report = q.check_fork(rest, pose, surface.triangles, ids, cam, rest)
-        report.update(index=i, floor_mm=float(floor), root_clearance_mm=gaps,
+        report.update(**state, support=contact_report(surface, rest), index=i, floor_mm=float(floor), root_clearance_mm=gaps,
                       notch_height_mm=float(pose[ids[0], 2] * 1000),
                       notch_y_mm=float(pose[ids[0], 1] * 1000),
                       tip_height_mm=[float(pose[j, 2] * 1000) for j in ids[1:]],
@@ -364,7 +415,7 @@ def walk_checks(ctx, arm, props, scene, body, tail, rest, grid):
 def anchor(tail, arm):
     bone = arm.pose.bones[HIP]
     constraint = tail.constraints.new("CHILD_OF")
-    constraint.name = "Q06 | pelvic attachment"
+    constraint.name = "Q07 | pelvic attachment"
     constraint.target = arm
     constraint.subtarget = HIP
     constraint.inverse_matrix = (arm.matrix_world @ bone.matrix).inverted()
@@ -380,7 +431,7 @@ def set_world(tail, points):
 
 
 def verify_attachment(tail, arm):
-    constraint = tail.constraints["Q06 | pelvic attachment"]
+    constraint = tail.constraints["Q07 | pelvic attachment"]
     if constraint.target != arm or constraint.subtarget != HIP or constraint.influence != 1:
         raise ValueError("Pelvic constraint is missing or inactive")
     bone = arm.pose.bones[HIP]
@@ -460,6 +511,58 @@ def clearance(body, arm, tail):
     return np.round(samples, 3).tolist()
 
 
+def pulse():
+    solver = GroundDrag()
+    for frame in range(61):
+        velocity = (0., -WALK_METRES if 6 <= frame < 23 else 0.)
+        force = (11. if 28 <= frame < 34 else 0., 0.)
+        x, y = solver.step(velocity, 1/30, force)
+        yield dict(frame=frame+1, dx_m=x, dy_m=y, sticking=solver.sticking,
+                   velocity_m_s=solver.velocity, target_m_s=velocity, force_N=force)
+
+
+def key_demo(scene, tail, rest, seated):
+    """Editable, planar drag axes. Keep the pelvis anchor and contact plane fixed."""
+    tail.shape_key_add(name="Basis", from_mix=False)
+    scene.render.fps = 30
+    scene.frame_start, scene.frame_end = 1, 61
+    states = list(pulse())
+    for axis, (name, span) in enumerate((("dx_m", .07), ("dy_m", .05))):
+        key = tail.shape_key_add(name="Q07 | " + name, from_mix=False)
+        key.slider_min = -1.
+        xyz = seated.copy()
+        xyz[:, axis] += span*drag_weight(rest)
+        key.data.foreach_set("co", xyz.astype(np.float32).ravel())
+        for state in states:
+            key.value = state[name]/span
+            key.keyframe_insert(data_path="value", frame=state["frame"])
+    scene.frame_set(1)
+    (OUT / "impulse.json").write_text(json.dumps(states, indent=2), encoding="utf-8")
+
+
+def verify_demo(tail, body):
+    """Read the actual driven mesh after reopening, including static friction."""
+    scene = bpy.context.scene
+    scene.frame_set(1)
+    rest = Surface(tail, bpy.context.evaluated_depsgraph_get()).points
+    states = list(pulse())
+    extreme = {max(states, key=lambda s: abs(s[k]))["frame"] for k in ("dx_m", "dy_m")}
+    for state in states:
+        scene.frame_set(state["frame"])
+        actual = Surface(tail, bpy.context.evaluated_depsgraph_get())
+        expected = rest.copy()
+        expected[:, :2] += drag_weight(rest)[:, None]*np.array([state["dx_m"], state["dy_m"]])
+        if np.max(abs(actual.points-expected)) > 1.e-6:
+            raise ValueError(f"Lost independent tail drive at frame {scene.frame_current}")
+        contact_report(actual, rest)
+        if scene.frame_current in extreme:
+            check_standing(tail, body)
+    if not states[-1]["sticking"] or states[-1]["velocity_m_s"] != (0., 0.):
+        raise ValueError("Tail failed to rest")
+    scene.frame_set(1)
+    print("Driven contact frames", len(states), "peak frames", sorted(extreme))
+
+
 def root_views(scene, dst, draft=False):
     """Render the dressed waist with identical framing from three directions."""
     w, h, samples = scene.render.resolution_x, scene.render.resolution_y, scene.cycles.samples
@@ -484,6 +587,7 @@ def main():
         tail = bpy.data.objects[TAIL]
         arm = bpy.data.objects["Prefab rig | 171 ordered original bind matrices"]
         verify_attachment(tail, arm)
+        verify_demo(tail, body)
         check_standing(tail, body)
         gaps = clearance(body, arm, tail)
         (OUT / "root-contact.json").write_text(json.dumps(gaps), encoding="utf-8")
@@ -493,7 +597,7 @@ def main():
         if missing:
             raise ValueError(f"Missing images: {missing}")
         notch = form()[2][-1, SEG//4]
-        print("Saved Chibi 06 mesh", len(tail.data.vertices), "vertices",
+        print("Saved Chibi 07 mesh", len(tail.data.vertices), "vertices",
               "notch in mm", tuple(round(x*1000, 3) for x in tail.data.vertices[notch].co), flush=True)
         return
     bpy.ops.wm.open_mainfile(filepath=str(q.REPO_ROOT / ".local/sprite-build/q/aqua_q_master.blend"))
@@ -523,6 +627,8 @@ def main():
     verify_attachment(tail, arm)
     print("Standing clearance mm", clearance(body, arm, tail), flush=True)
     check_standing(tail, body)
+    support = contact_report(Surface(tail, bpy.context.evaluated_depsgraph_get()), rest)
+    print("Standing footprint", support, flush=True)
     if "--check" in sys.argv or "--motion" in sys.argv:
         walk_checks(ctx, arm, props, scene, body, tail, rest, grid)
         return
@@ -539,6 +645,7 @@ def main():
         q.render_file(scene, dst/(name+".png"))
     scene.render.use_persistent_data = False
     if not draft:
+        key_demo(scene, tail, rest, seated)
         bpy.ops.wm.save_as_mainfile(filepath=str(OUT / "chibi.blend"), copy=True)
 
 
