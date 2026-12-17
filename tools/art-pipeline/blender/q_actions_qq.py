@@ -242,12 +242,11 @@ def pose_read(ctx: PoseCtx, t: float, lift: float = 1.0):
     nod = math.sin(2.0 * math.pi * t)
     apply_base_pose(ctx, leg_spread=0.0)
     ctx.rot_world("J_Bip_C_Chest", 5.0 * lift, 0.0, 0.0)
-    ctx.rot_world("J_Bip_C_Head", 4.0 + 2.0 * lift + 2.0 * nod, 0.0, 2.0)
+    ctx.rot_world("J_Bip_C_Head", 4.0 + 2.0 * lift + 0.6 * nod, 0.0, 2.0)
     ctx.rot_world("J_Adj_L_FaceEye", 10.0, 0.0, 0.0)
     ctx.rot_world("J_Adj_R_FaceEye", 10.0, 0.0, 0.0)
     apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=5.5, sway=1.2)
     apply_secondary_motion(ctx, t, hair_amp=1.2, ear_amp=2.0, ribbon_amp=1.8, gravity_drape=5.0)
-    ctx.set_face({"Fcl_EYE_Natural": 0.4, "Fcl_MTH_Small": 0.35})
     ground_reading(ctx, t)
     hold_book(ctx, nod, lift)
 

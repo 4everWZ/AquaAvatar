@@ -104,3 +104,26 @@ test('explicit emotions, unavailable lip tiles and baked reading frames stay unt
   }
   assert.deepEqual(session(t, attentive, 'read')(1, 'listening'), session(t, base, 'read')(1, 'listening'));
 });
+
+test('registered reading eyes follow the page, answer, and settle without taking over manual gaze', () => {
+  const spriteManifest = pack();
+  spriteManifest.clips.read = spriteManifest.clips.sit;
+  const plugin = readingAttentionPlugin.create({ spriteManifest });
+  const behavior = Object.freeze({ clip: 'read', emotion: 'neutral', viseme: 'A', clipTime: 0.83 });
+  const pose = Object.freeze({ activity: 'idle', blink: 0.45, gazeX: 0.4, gazeY: -0.7, speech: 0 });
+  const draw = (time, updates, gazeControlled = false) => plugin.contributeFrame({
+    time, pose: { ...pose, ...updates }, behavior, gazeControlled,
+    expression: { emotion: 'neutral', viseme: 'A' },
+  });
+  const reading = draw(0);
+  assert.equal(reading.pose.gazeY, 0.88);
+  assert.ok(draw(0.09, { activity: 'listening' }).pose.gazeY < 0.88);
+  const answer = draw(0.22, { activity: 'speaking', speech: 0.82 });
+  assert.ok(answer.pose.gazeY < -0.43);
+  assert.equal(answer.pose.speech, 0.82);
+  assert.equal(answer.pose.blink, 0.45);
+  assert.equal(answer.behavior, undefined);
+  assert.equal(draw(0.28, { activity: 'speaking' }, true).pose, undefined);
+  assert.ok(draw(0.35, { speech: 0.7 }).pose.gazeY < 0);
+  assert.deepEqual(draw(0.8), reading);
+});

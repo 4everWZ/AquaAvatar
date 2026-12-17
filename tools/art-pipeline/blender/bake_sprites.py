@@ -1,4 +1,4 @@
-"""Step 2B: Fast 2x supersampled batch bake of all 16 Q clips & face overlay patches."""
+"""Step 2B: Bake Q clips and face layers at 2× supersampling."""
 
 from __future__ import annotations
 
@@ -106,6 +106,8 @@ for cid, cspec in manifest["clips"].items():
         if not src.is_file():
             continue
         dst = raw_root / fr["file"]
+        if dst.is_file() and dst.stat().st_mtime_ns >= src.stat().st_mtime_ns:
+            continue
         dst.parent.mkdir(parents=True, exist_ok=True)
         with Image.open(src) as im:
             add_graded_contour(im).resize((512, 512), Image.Resampling.LANCZOS).save(dst)
@@ -118,6 +120,15 @@ for vid, vspec in manifest["face"].items():
     bm_src = stage_dir / "face" / vid / "_bangs_mask.png"
     ew_mask = Image.open(ew_src).convert("RGBA").getchannel("A").filter(ImageFilter.MaxFilter(5)).point(lambda v: 255 if v > 20 else 0)
     non_bangs = Image.open(bm_src).convert("RGBA").getchannel("A").point(lambda v: 255 - v) if bm_src.is_file() else Image.new("L", ew_mask.size, 255)
+    eye_rim = None
+    if vid == "reading":
+        # In three-quarter view the moving far iris passes behind the bangs,
+        # the near one behind a side lock. Keep only visible eye whites open.
+        iris = Image.open(stage_dir / vspec["iris"]).convert("RGBA").getchannel("A")
+        sweep = iris.filter(ImageFilter.MaxFilter(21)).point(lambda v: 255 if v > 2 else 0)
+        opening = Image.open(ew_src).convert("RGBA").getchannel("A")
+        eye_rim = Image.open(stage_dir / "face" / vid / "_occlusion.png").convert("RGBA")
+        eye_rim.putalpha(ImageChops.subtract(sweep, opening))
     for grp in ("brows", "eyes", "mouths"):
         for k, rel in vspec[grp].items():
             dst = raw_root / rel
@@ -129,6 +140,8 @@ for vid, vspec in manifest["face"].items():
                     sk = Image.open(skin_p).convert("RGBA")
                     sk.putalpha(ImageChops.darker(ImageChops.darker(sk.getchannel("A"), ew_mask), non_bangs))
                     im = Image.alpha_composite(sk, im)
+            if grp == "eyes" and eye_rim is not None:
+                im = Image.alpha_composite(eye_rim, im)
             im.resize((fpx, fpx), Image.Resampling.LANCZOS).save(dst)
     if vspec.get("iris"):
         dst = raw_root / vspec["iris"]
@@ -144,7 +157,10 @@ for vid in manifest["face"]:
     b_im = add_graded_contour(Image.open(base_p)).resize((512, 512), Image.Resampling.LANCZOS)
     d_im_c = add_graded_contour(Image.open(dir_p)).resize((512, 512), Image.Resampling.LANCZOS)
     vspec = manifest["face"][vid]
-    hd = manifest["clips"]["idle"]["frames"][0]["head"]
+    clip_ref = "read" if vid == "reading" else "idle"
+    if clip_ref not in manifest["clips"]:
+        continue
+    hd = manifest["clips"][clip_ref]["frames"][0]["head"]
     comp = comp_patch(b_im, hd, vspec)
     dp, cp = d_im_c.load(), comp.load()
     errs = [(abs(dp[x, y][0] - cp[x, y][0]) + abs(dp[x, y][1] - cp[x, y][1]) + abs(dp[x, y][2] - cp[x, y][2])) / 3.0
@@ -191,6 +207,13 @@ if gate1_mode:
     ]
     make_grid(tiles, 4, out_q / "gate1_face_composites.png")
 
+for prop in ("book-stand", "book-rest"):
+    src = stage_dir / "props" / (prop + ".png")
+    if src.is_file():
+        dst = raw_root.parent / "props" / src.name
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        with Image.open(src) as im:
+            add_graded_contour(im).resize((512, 512), Image.Resampling.LANCZOS).save(dst)
 print(f"POST_BATCH_OK frames={total_frames} composite_mae={checks}")
 '''
 
@@ -508,16 +531,21 @@ def bake_face_views(sc, arm, mzk, props, ctx, caches, shadow_obj, stage_dir: Pat
                 kb.value = 0.0
 
     used_views = {c["faceView"] for c in CLIPS_SPEC.values() if c.get("faceView")}
-    for vid, clip_ref in [(v, r) for v, r in (("front", "idle"), ("three_quarter", "walk")) if v in used_views]:
+    for vid, clip_ref in [(v, r) for v, r in (("front", "idle"), ("reading", "read")) if v in used_views]:
         vdir = stage_dir / "face" / vid
         vdir.mkdir(parents=True, exist_ok=True)
         set_visibility_mode(mzk, caches, None, None, True, gn_filter)
         apply_clip_frame(ctx, props, clip_ref, 0)
         set_prop_visible(props, None)
+        if vid == "reading":
+            for side in ("L", "R"):
+                ctx.rot_world(f"J_Adj_{side}_FaceEye")
+            clear_face_keys()
+        bpy.context.view_layer.update()
         pb = arm.pose.bones["J_Bip_C_Head"]
         head_cur_m = arm.matrix_world.to_3x3() @ pb.matrix.to_3x3()
         pt_head = (arm.matrix_world @ pb.head) + ((head_cur_m @ head_rest_m.transposed()) @ head_off_rest)
-        ang = FACING_ANGLES[vid]
+        ang = FACING_ANGLES[CLIPS_SPEC[clip_ref]["facing"]]
 
         # 1. Direct & base check at full body camera (with shadow + inner lineart compositor)
         sc.render.resolution_x = sc.render.resolution_y = 1024
@@ -528,6 +556,11 @@ def bake_face_views(sc, arm, mzk, props, ctx, caches, shadow_obj, stage_dir: Pat
         render_file(sc, vdir / "_direct_check.png")
         set_visibility_mode(mzk, caches, non_overlay, None, True, gn_filter)
         render_file(sc, vdir / "_base_check.png")
+        if vid == "reading":
+            set_shadow_visible(shadow_obj, None, 0)
+            sc.render.resolution_x = sc.render.resolution_y = FACE_PATCH_PX * 2
+            point_camera(sc.camera, ang, tuple(pt_head), FACE_ORTHO_SCALE)
+            render_file(sc, vdir / "_occlusion.png")
 
         # 2. Face patches at 320x320 (2x of 160x160) centered at pt_head (no compositor lineart on patches)
         sc.use_nodes = False
@@ -582,7 +615,7 @@ def bake_face_views(sc, arm, mzk, props, ctx, caches, shadow_obj, stage_dir: Pat
         face_meta[vid] = {
             "baseSize": [FACE_PATCH_PX, FACE_PATCH_PX],
             "anchor": [0.5, 0.5],
-            "irisRange": [3, 2],
+            "irisRange": [3, 4] if vid == "reading" else [3, 2],
             "brows": brow_rel,
             "eyes": eye_rel,
             "iris": f"face/{vid}/iris.png",
@@ -600,17 +633,25 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--benchmark", action="store_true")
     parser.add_argument("--only-face", action="store_true")
+    parser.add_argument("--illustration", action="store_true", help="Render approved 03 to its separate sprite-build-03 tree.")
+    parser.add_argument("--bodies-only", action="store_true", help="Stage raw clips now, finish later with --only-face.")
+    parser.add_argument("--stage-face", action="store_true", help="Stage facial views independently of the body batch.")
+    parser.add_argument("--reuse-face", action="store_true", help="Reuse the staged facial views when postprocessing.")
+    parser.add_argument("--stage-stand", action="store_true", help="Render standalone desk and book on the same design canvas.")
     parser.add_argument("--gate1", action="store_true")
     parser.add_argument("--clips", nargs="*", help="Optional subset of clip ids to re-render into existing raw_manifest")
     args, _ = parser.parse_known_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
 
-    out_dir = REPO_ROOT / ".local" / "sprite-build" / "q"
+    if not bpy.app.background:
+        parser.error("Run in a separate Blender background process.")
+    master = REPO_ROOT / ".local" / "sprite-build" / "q" / "aqua_q_master.blend"
+    out_dir = master.parent if not args.illustration else REPO_ROOT / ".local" / "sprite-build-03" / "q"
     raw_root = out_dir / "raw_frames"
     stage_dir = out_dir / "_bake_1024"
     raw_root.mkdir(parents=True, exist_ok=True)
     stage_dir.mkdir(parents=True, exist_ok=True)
 
-    bpy.ops.wm.open_mainfile(filepath=str(out_dir / "aqua_q_master.blend"))
+    bpy.ops.wm.open_mainfile(filepath=str(master))
     sc = bpy.context.scene
     shadow_obj = ensure_shadow_plane()
     if args.benchmark:
@@ -623,6 +664,24 @@ def main():
     mzk = bpy.data.objects["Mzkagami | Original full body, with native vertex IDs"]
     arm.animation_data_clear()
     ctx, props = PoseCtx(arm, mzk), ensure_props(arm)
+    if args.stage_stand:
+        from q_reading import make_stand
+        stands = make_stand()
+    if args.illustration:
+        from q_illustration import illustrate
+        illustrate(sc, mzk, production=True)
+        sc.render.use_persistent_data = True
+    if args.stage_stand:
+        apply_clip_frame(ctx, props, "put_book", CLIPS_SPEC["put_book"]["frames"] - 1)
+        point_camera(sc.camera, FACING_ANGLES["three_quarter"], tuple(CAM_TARGET), ORTHO_SCALE)
+        for obj in bpy.data.objects:
+            if obj.type == "MESH":
+                obj.hide_render = obj not in stands and obj != shadow_obj and obj != props["book"]
+        for name in ("book-stand", "book-rest"):
+            props["book"].hide_render = name == "book-stand"
+            render_file(sc, stage_dir / "props" / (name + ".png"))
+        sc.render.use_persistent_data = False
+        return
     caches = make_mat_caches(mzk)
     non_overlay = {ms.material.name for ms in mzk.material_slots if ms.material and ms.material.name not in OVERLAY_MATS}
 
@@ -634,6 +693,11 @@ def main():
     pivot = [0.5, round(pivot_y, 4)]
 
     manifest_path = raw_root / "raw_manifest.json"
+    if args.stage_face:
+        face = bake_face_views(sc, arm, mzk, props, ctx, caches, shadow_obj, stage_dir, head_rest_m, head_off_rest)
+        (stage_dir / "face.json").write_text(json.dumps(face), encoding="utf-8")
+        sc.render.use_persistent_data = False
+        return
     if args.gate1:
         gate_specs = {"idle": (0, 4, 8), "thinking": (3,), "speaking": (3,), "sit": (3,), "nap": (2,)}
         apply_clip_frame(ctx, props, "idle", 0)
@@ -701,12 +765,25 @@ def main():
             if spec["faceView"]:
                 c_obj["faceView"] = spec["faceView"]
             clips_meta[cid] = c_obj
-            print(f"BAKED_CLIP {cid} ({spec['frames']}f) elapsed={time.perf_counter() - t_start:.1f}s")
+            if spec.get("faceView") == "reading":
+                # This close-up was rendered through the posed camera, with
+                # the reference roll already present in every facial tile.
+                reference = frames_meta[0]["head"]["rot"]
+                for frame in frames_meta:
+                    frame["head"]["rot"] = round(frame["head"]["rot"] - reference, 5)
+            print(f"BAKED_CLIP {cid} ({spec['frames']}f) elapsed={time.perf_counter() - t_start:.1f}s", flush=True)
         raw_manifest = {"form": "q", "designWidth": DESIGN_SIZE, "designHeight": DESIGN_SIZE, "pivot": pivot,
                         "hitZones": {"head": [0.32, 0.06, 0.68, 0.48], "body": [0.30, 0.48, 0.70, 0.92], "tail": [0.24, 0.74, 0.76, 0.95]},
                         "clips": clips_meta}
 
-    raw_manifest["face"] = bake_face_views(sc, arm, mzk, props, ctx, caches, shadow_obj, stage_dir, head_rest_m, head_off_rest)
+    if args.bodies_only:
+        manifest_path.write_text(json.dumps(raw_manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        sc.render.use_persistent_data = False
+        return
+    raw_manifest["face"] = (json.loads((stage_dir / "face.json").read_text(encoding="utf-8"))
+                            if args.reuse_face else
+                            bake_face_views(sc, arm, mzk, props, ctx, caches, shadow_obj, stage_dir, head_rest_m, head_off_rest))
+    sc.render.use_persistent_data = False
     manifest_path.write_text(json.dumps(raw_manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     py_src = (POST_BATCH_PY.replace("{BLENDER_DIR}", str(BLENDER_DIR))

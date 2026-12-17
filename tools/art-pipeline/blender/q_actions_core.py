@@ -291,19 +291,15 @@ def set_prop_visible(props: dict[str, bpy.types.Object], active: str | None):
 def pose_idle(ctx: PoseCtx, t: float):
     ph = 2.0 * math.pi * t
     br = math.sin(ph)
-    sw = math.sin(ph - 0.3)
     apply_base_pose(ctx, arm_down=55.5 + 0.6 * br, arm_fwd=10.0, elbow_bend=20.0 + 0.8 * br)
     ctx.set_hips_world(0.0, 0.0, 0.0)
     ctx.rot_world("J_Bip_C_Hips", 0.0, 0.0, 0.0)
     ctx.rot_world("J_Bip_C_Chest", 0.9 * br, 0.0, 0.0)
     ctx.rot_world("J_Bip_C_Head", -0.4 * br, 0.0, 0.0)
-    # Tail base quiet; gentle tip & fluke drift
-    ctx.rot_world("J_Opt_C_FoxTail4_01", 0.0, 1.2 * sw, 2.2 * sw)
-    ctx.rot_world("Q fluke.L", 0.0, 1.8 * math.sin(ph - 1.2), 0.0)
-    ctx.rot_world("Q fluke.R", 0.0, -1.8 * math.sin(ph - 1.2), 0.0)
     apply_skirt_drape(ctx, t, 0.0, 0.0, side_flare=5.0, sway=0.5)
     apply_secondary_motion(ctx, t, hair_amp=0.65, ear_amp=1.2, ribbon_amp=1.2)
-    ctx.clamp_floor(0.0, include_tail=False)
+    from q_reading import ground_reading
+    ground_reading(ctx, t)
 
 
 def pose_thinking(ctx: PoseCtx, t: float):

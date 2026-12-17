@@ -192,7 +192,7 @@ def soft_light(sc):
     obj.rotation_euler = (Vector((0.0, 0.0, 0.72)) - obj.location).to_track_quat("-Z", "Y").to_euler()
 
 
-def illustrate(sc, mzk):
+def illustrate(sc, mzk, *, production=False):
     paint_strands(mzk.data)
     paint_flukes(bpy.data.objects["Aqua Q reference caudal skin"].data)
     hair_slots = {slot.name for slot in mzk.material_slots if slot.material and slot.material.pass_index == 2}
@@ -236,6 +236,10 @@ def illustrate(sc, mzk):
     alpha = tree.nodes.new("CompositorNodeSetAlpha")
     tree.links.new(inked, alpha.inputs["Image"])
     tree.links.new(layers.outputs["Alpha"], alpha.inputs["Alpha"])
+    if production:
+        output = next(n for n in tree.nodes if n.bl_idname == "NodeGroupOutput")
+        tree.links.new(alpha.outputs["Image"], output.inputs["Image"])
+        return
     out = tree.nodes.new("CompositorNodeOutputFile")
     out.format.media_type = "IMAGE"
     out.format.file_format = "PNG"

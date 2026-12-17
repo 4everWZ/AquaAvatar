@@ -1,4 +1,4 @@
-"""Unified 16-clip registry, dispatcher, and Step 2A Hero Gate sheet renderer."""
+"""Q clip registry, dispatcher, and Step 2A Hero Gate sheet renderer."""
 
 from __future__ import annotations
 
@@ -33,14 +33,15 @@ CLIPS_SPEC: dict[str, dict] = {
     "walk": {"frames": 12, "fps": 12, "loop": True, "facing": "three_quarter", "mirrorable": True, "faceOverlay": "none", "faceView": None, "hero_idx": 3},
     "sit": {"frames": 12, "fps": 8, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "full", "faceView": "front", "hero_idx": 3},
     "eat": {"frames": 12, "fps": 10, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 3},
-    "read": {"frames": 12, "fps": 8, "loop": True, "facing": "three_quarter", "mirrorable": True, "faceOverlay": "none", "faceView": None, "hero_idx": 3},
+    "read": {"frames": 12, "fps": 8, "loop": True, "facing": "three_quarter", "mirrorable": False, "faceOverlay": "full", "faceView": "reading", "hero_idx": 3},
     "sulk": {"frames": 10, "fps": 8, "loop": True, "facing": "front", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 2},
     "sit_in": {"frames": 4, "fps": 10, "loop": False, "facing": "front", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 2},
     "sit_out": {"frames": 4, "fps": 10, "loop": False, "facing": "front", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 1},
     "nap_in": {"frames": 4, "fps": 10, "loop": False, "facing": "three_quarter", "mirrorable": True, "faceOverlay": "none", "faceView": None, "hero_idx": 2},
     "nap_out": {"frames": 4, "fps": 10, "loop": False, "facing": "three_quarter", "mirrorable": True, "faceOverlay": "none", "faceView": None, "hero_idx": 1},
-    "read_in": {"frames": 4, "fps": 10, "loop": False, "facing": "three_quarter", "mirrorable": True, "faceOverlay": "none", "faceView": None, "hero_idx": 2},
-    "read_out": {"frames": 4, "fps": 10, "loop": False, "facing": "three_quarter", "mirrorable": True, "faceOverlay": "none", "faceView": None, "hero_idx": 1},
+    "read_in": {"frames": 4, "fps": 10, "loop": False, "facing": "three_quarter", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 2},
+    "read_out": {"frames": 8, "fps": 10, "loop": False, "facing": "three_quarter", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 4},
+    "put_book": {"frames": 28, "fps": 10, "loop": False, "facing": "three_quarter", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 11},
     "eat_in": {"frames": 4, "fps": 10, "loop": False, "facing": "front", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 2},
     "eat_out": {"frames": 4, "fps": 10, "loop": False, "facing": "front", "mirrorable": False, "faceOverlay": "none", "faceView": None, "hero_idx": 1},
 }
@@ -170,8 +171,18 @@ def apply_clip_frame(ctx: PoseCtx, props: dict, clip_id: str, frame_idx: int):
     spec = CLIPS_SPEC[clip_id]
     n = spec["frames"]
     t = (frame_idx / float(n)) if spec["loop"] else (frame_idx / float(max(1, n - 1)))
-    active_prop = "cookie" if clip_id.startswith("eat") else ("book" if clip_id.startswith("read") else None)
+    active_prop = "cookie" if clip_id.startswith("eat") else ("book" if clip_id.startswith("read") or clip_id == "put_book" else None)
     set_prop_visible(props, active_prop)
+    if clip_id in ("read_out", "put_book"):
+        from q_reading import transfer_book
+        if clip_id == "put_book":
+            transfer_book(ctx, min(1.0, frame_idx / 15), placing=True)
+            if frame_idx > 15:
+                from q_reading import turn_to_idle
+                turn_to_idle(ctx, (frame_idx - 15) / (n - 16), FACING_ANGLES[spec["facing"]])
+        else:
+            transfer_book(ctx, t, placing=False)
+        return
     ALL_BUILDERS[clip_id](ctx, t)
 
 
