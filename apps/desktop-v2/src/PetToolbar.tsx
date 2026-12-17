@@ -64,7 +64,7 @@ export function PetToolbar({
             onClick={() => { onInvite(); onCloseAll() }}>{pending ? '取消邀请' : '邀她休息'}</button>}
         </div>}
         <div ref={toolbarRef} className="pet-toolbar" role="toolbar" aria-label="桌宠快捷栏">
-          {camera !== 'off' && <>
+          {(camera === 'close' || camera === 'wide') && <>
             <button type="button" data-action="camera" title={camera === 'wide' ? '切回近景' : '展开全景'}
               onClick={onCamera}>{camera === 'wide' ? '近景' : '全景'}</button>
             <button type="button" data-action="furniture" title="临时选择家具，按 Esc 取消"

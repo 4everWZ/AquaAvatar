@@ -1,25 +1,26 @@
 import { loadReadingPortrait } from '../../../plugins/reading-portrait/index.mjs'
 import { furniture, paintReader, readingNook, roomPacket } from './readingScene.mjs'
-import { setRoom } from './bridge'
 import type { Activity } from './petGesture'
 import type { Point } from './geometry'
 
-export type Camera = 'off' | 'close' | 'wide'
+export type Camera = 'off' | 'compact' | 'close' | 'wide'
 type Portrait = Awaited<ReturnType<typeof loadReadingPortrait>>
 
 // The native surface carries only the immutable set. The transparent actor
 // surface stays in this WebView, including where the background shows through.
 export function readingRoom(canvas: HTMLCanvasElement, signal: AbortSignal, events: {
+  setRoom(packet: Uint8Array): Promise<void>
   changed(camera: Camera, targets: typeof furniture): void
   rendered(): void
-  fault(): void
+  fault(error: unknown): void
 }) {
   const ctx = canvas.getContext('2d')!
   const base = new URL('./rig-assets/mature/reading/', document.baseURI)
-  const backdrop = new Image()
+  let backdrop: HTMLImageElement | null = null
   let portrait: Portrait | undefined
   let desired: Camera = 'off'
   let current: Camera = 'off'
+  let nativeCamera: Camera = 'off'
   let updating = false
   let visible = true
   let frame = 0
@@ -60,8 +61,8 @@ export function readingRoom(canvas: HTMLCanvasElement, signal: AbortSignal, even
       try {
         paint(current)
         events.rendered()
-      } catch {
-        events.fault()
+      } catch (error) {
+        events.fault(error)
         void select('off')
         return
       }
@@ -76,51 +77,71 @@ export function readingRoom(canvas: HTMLCanvasElement, signal: AbortSignal, even
     if (current === 'off') {
       portrait?.dispose()
       portrait = undefined
-      backdrop.removeAttribute('src')
+      backdrop?.removeAttribute('src')
+      backdrop = null
       ctx.clearRect(0, 0, canvas.width, canvas.height)
       delete marker.reader
       delete marker.mouth
       delete marker.eyes
       delete marker.roomLayout
+      delete marker.roomBackdrop
     } else {
       marker.roomLayout = portrait?.scene ? 'registered' : 'legacy'
+      marker.roomBackdrop = current === 'compact' ? (backdrop ? 'nook' : 'none') : 'room'
       if (visible) frame = requestAnimationFrame(tick)
     }
     events.changed(current, portrait?.scene ? readingNook : furniture)
   }
 
-  // Serialize native commits. Changing forms during decoding or while the IPC
-  // is pending must not resurrect a room that the owner has already left.
+  // Decode only the requested plate. The default view never needs the room.
+  async function plate(target: Camera) {
+    if (target === 'off' || (target === 'compact' && !portrait?.hasNook)) return null
+    const src = new URL(target === 'compact' ? 'nook.png' : 'room.png', base).href
+    if (backdrop?.src === src) return backdrop
+    const image = new Image()
+    image.src = src
+    await image.decode()
+    return image
+  }
+
+  // Track the native surface separately: an in-flight commit may finish after
+  // the user reverted to the original camera. Repair it before updating the UI.
   async function select(camera: Camera) {
     desired = camera
     if (updating || signal.aborted) return
     updating = true
     try {
-      while (!signal.aborted && (desired !== current || (desired === 'off' ? portrait : paintedNotice !== notice))) {
-        if (desired !== 'off' && !portrait) {
-          backdrop.src = new URL('room.png', base).href
-          await backdrop.decode()
-          if (signal.aborted) break
-          portrait = await loadReadingPortrait(base, { signal })
-          if (signal.aborted) { portrait.dispose(); break }
-        }
+      while (!signal.aborted && (desired !== current || desired !== nativeCamera
+          || (desired === 'off' ? portrait : paintedNotice !== notice))) {
         const target = desired
-        const text = notice
-        const refresh = target !== 'off' && target === current
-        if (!refresh) {
-          stop()
-          paint(target)
+        try {
+          if (target !== 'off' && !portrait) {
+            portrait = await loadReadingPortrait(base, { signal })
+            if (signal.aborted) { portrait.dispose(); break }
+            if (target !== desired) continue
+          }
+          const image = await plate(target)
+          if (signal.aborted || target !== desired) continue
+          const text = notice
+          await events.setRoom(roomPacket(image, target, text, portrait))
+          nativeCamera = target
+          paintedNotice = text
+          if (signal.aborted || target !== desired) continue
+          if (target !== current || target === 'off') {
+            paint(target)
+            if (image !== backdrop) backdrop?.removeAttribute('src')
+            backdrop = image
+            activate(target)
+          }
+        } catch (error) {
+          if (signal.aborted || target !== desired) continue
+          desired = 'off'
+          await events.setRoom(new Uint8Array([0])).catch(() => {})
+          nativeCamera = 'off'
+          if (signal.aborted) break
+          activate('off')
+          events.fault(error)
         }
-        await setRoom(roomPacket(backdrop, target, text, portrait))
-        paintedNotice = text
-        if (!signal.aborted && !refresh) activate(target)
-      }
-    } catch {
-      if (!signal.aborted) {
-        desired = 'off'
-        await setRoom(new Uint8Array([0])).catch(() => {})
-        activate('off')
-        events.fault()
       }
     } finally {
       updating = false
@@ -130,14 +151,21 @@ export function readingRoom(canvas: HTMLCanvasElement, signal: AbortSignal, even
   signal.addEventListener('abort', () => {
     stop()
     portrait?.dispose()
-    backdrop.removeAttribute('src')
-    if (current !== 'off' || updating) void setRoom(new Uint8Array([0])).catch(() => {})
+    backdrop?.removeAttribute('src')
+    if (current !== 'off' || updating) void events.setRoom(new Uint8Array([0])).catch(() => {})
   }, { once: true })
 
   return {
-    select,
+    sync(reading: boolean, fullRoom = false) {
+      if (!reading) return select('off')
+      if (!fullRoom) return select('compact')
+      return select(desired === 'wide' ? 'wide' : 'close')
+    },
+    view(camera: 'close' | 'wide') {
+      // A queued toolbar click cannot undo closing the room from Settings.
+      if (desired === 'wide' || desired === 'close') return select(camera)
+    },
     get camera() { return current },
-    get requested() { return desired },
     visible(value: boolean) {
       visible = value
       stop()

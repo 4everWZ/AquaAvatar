@@ -158,6 +158,7 @@ fn sync_pet_ui(app: &AppHandle, id: usize) {
     let host = app.state::<Host>();
     let payload = json!({
         "locked": host.is_locked(id),
+        "fullRoom": app.state::<room::Preferences>().full_room(id),
         "autonomyMode": if host.is_lively(id) { "lively" } else { "quiet" },
         "editing": host.interaction.editing(id),
         "gaze": host.interaction.enabled(),
@@ -607,6 +608,10 @@ async fn pet_set_pref(window: WebviewWindow, key: String, value: String) -> Resu
         host.last_active_pet.store(id as u8, Relaxed);
     }
     match key.as_str() {
+        "fullRoom" => {
+            app.state::<room::Preferences>().set_full_room(id, &value)?;
+            sync_pet_ui(&app, id);
+        }
         "locked" => {
             let on = match value.as_str() {
                 "true" | "1" => true,
@@ -828,6 +833,7 @@ fn main() {
                     .map(|p| ChatStore::at_root(p.join("desktop-v2")))
                     .unwrap_or_else(|_| ChatStore::in_memory())
             };
+            app.manage(room::Preferences::new(store.clone()));
             let handle = app.handle().clone();
             app.manage(chat::Chat::new(
                 backend,

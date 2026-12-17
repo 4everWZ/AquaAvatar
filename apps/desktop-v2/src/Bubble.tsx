@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { action, initialExpanded, initialTab, instance, openPanel, type BubbleTab, type HostState } from './bridge'
+import { action, initialExpanded, initialHostState, initialTab, instance, openPanel, type BubbleTab, type HostState } from './bridge'
 import { MemoryTab, SettingsTab } from './BubbleTabs'
 import { characterName } from './character'
 import { canSend, chatTransport, initialChat, openChat, type ChatSnapshot } from './chat'
@@ -38,7 +38,7 @@ export function Bubble() {
   const [following, setFollowing] = useState(true)
   const [expanded, setExpanded] = useState(initialExpanded)
   const [tab, setTab] = useState<BubbleTab>(initialTab)
-  const [hostState, setHostState] = useState<HostState>({ locked: false, autonomyMode: 'quiet', editing: false, gaze: true })
+  const [hostState, setHostState] = useState(initialHostState)
   const session = useRef<ReturnType<typeof openChat> | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const history = useRef<HTMLDivElement>(null)

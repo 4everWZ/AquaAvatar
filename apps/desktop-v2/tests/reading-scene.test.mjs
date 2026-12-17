@@ -30,6 +30,7 @@ test('the sofa and the whole drawing including both flukes stay in both crops wi
     }
   }
   assert.deepEqual(furniture.map(({ id }) => id), ['read', 'nap'])
+  assert.deepEqual(roomCrop(portrait, 'compact'), roomCrops.wide)
   assert.deepEqual(roomPacket(null, 'off'), new Uint8Array([0]))
 })
 
@@ -63,11 +64,14 @@ test('registered rooms share one transform with the reader and add no second con
       this.seat = this.point(1400, 984)
     },
   }
-  for (const camera of ['close', 'wide', 'close']) {
+  for (const camera of ['compact', 'close', 'wide', 'compact']) {
     paintRoom(ctx, backdrop, camera, portrait)
-    const expected = camera === 'wide' ? [[125, 0], [1475, 900]] : [[-600, -64], [1896, 1600]]
+    const expected = camera === 'close' ? [[-600, -64], [1896, 1600]] : [[125, 0], [1475, 900]]
     assert.deepEqual(ctx.bounds, expected)
     assert.deepEqual(paintReader(ctx, portrait, camera, {}), ctx.seat)
   }
   assert.throws(() => paintRoom(ctx, { width: 1600, height: 900 }, 'wide', portrait), /dimensions/)
+  assert.throws(() => paintRoom(ctx, { width: 1600, height: 900 }, 'compact', portrait), /dimensions/)
+  paintRoom(ctx, null, 'compact', portrait)
+  assert.equal(ctx.cleared, true)
 })

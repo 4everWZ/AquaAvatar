@@ -497,6 +497,10 @@ fn run(app: &AppHandle, count: usize, report: &mut Value) -> Result {
     require_denied(&bubble, "'scale','drag','quit'")?;
     report["isolation"] = json!(true);
     report["bubble"] = json!(memory::sample()?);
+    if let Some(other) = pets.get(1) {
+        verify_room::settings_isolation(&bubble, other)?;
+        report["room_preference_isolation"] = json!(true);
+    }
     bubble
         .eval("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))")
         .map_err(message)?;

@@ -20,6 +20,8 @@ export function roomSizeMatches(scene, width, height) {
 }
 
 export function roomCrop(portrait, camera) {
+  // A transparent vignette keeps the same seat, feet and flukes as the wide view.
+  if (camera === 'compact') camera = 'wide';
   if (!portrait?.scene) return roomCrops[camera];
   const { width, height, origin } = portrait.scene;
   if (camera === 'wide') {
@@ -64,6 +66,11 @@ function paintLegacyShadows(ctx) {
 
 // Both contact shadows and the furniture stay on the native click-through surface.
 export function paintRoom(ctx, image, camera, portrait) {
+  if (camera === 'compact' && !image) {
+    // A legacy pack can show the reader alone, never an unsolicited full room.
+    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    return;
+  }
   const scene = portrait?.scene;
   if (!roomSizeMatches(scene, image.naturalWidth ?? image.width, image.naturalHeight ?? image.height)) {
     throw new RangeError('Reading room dimensions do not match the portrait.');

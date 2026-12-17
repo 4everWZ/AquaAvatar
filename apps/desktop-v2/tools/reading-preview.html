@@ -61,6 +61,7 @@
     }
     button:hover { background: #ffffff12; color: white }
     button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px }
+    nav button { gap: 0 }
     nav button[aria-pressed=true] { background: #d5f2ff1a; border-color: #bcd9e739; color: white }
     .modes button[aria-pressed=true] { background: var(--gold); color: var(--ink) }
     #pause { padding: 0 10px }
@@ -104,6 +105,9 @@
       h1 { display: none }
       nav { width: 100% }
     }
+    @media (max-width: 420px) {
+      nav button span { display: none }
+    }
     @media (max-width: 380px) {
       button { padding: 0 6px }
       .modes svg { display: none }
@@ -121,10 +125,11 @@
         <em>Aqua</em> 小屋夜读
       </h1>
       <nav aria-label="视角">
-        <button data-view="close" aria-pressed="true">房间近景</button>
-        <button data-view="wide" aria-pressed="false">房间全景</button>
-        <button data-view="full" aria-pressed="false">人物全身</button>
-        <button data-view="detail" aria-pressed="false">人物特写</button>
+        <button data-view="compact" aria-pressed="true">透明小景</button>
+        <button data-view="close" aria-pressed="false"><span>房间</span>近景</button>
+        <button data-view="wide" aria-pressed="false"><span>房间</span>全景</button>
+        <button data-view="full" aria-pressed="false"><span>人物</span>全身</button>
+        <button data-view="detail" aria-pressed="false"><span>人物</span>特写</button>
       </nav>
     </header>
     <div id="stage" role="img" aria-label="Aqua 坐着捧书">

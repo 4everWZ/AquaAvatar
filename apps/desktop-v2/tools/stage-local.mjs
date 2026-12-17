@@ -88,6 +88,21 @@ async function optionalJson(file) {
   return raw;
 }
 
+async function readingPlate(directory, file, optional = false) {
+  const path = join(directory, file);
+  const info = await optionalInfo(path);
+  if (optional && !info) return null;
+  if (!info?.isFile() || info.size < 33 || info.size > 16 * 1024 ** 2) {
+    throw new Error('Missing or unsafe reading plate: ' + file);
+  }
+  const bytes = await readFile(path);
+  if (!hasValidMagic(bytes, 'image/png') || bytes.readUInt32BE(8) !== 13
+      || bytes.toString('ascii', 12, 16) !== 'IHDR') {
+    throw new Error('Invalid reading plate: ' + file);
+  }
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), colorType: bytes[25] };
+}
+
 export async function readingPack(input) {
   if (!input) return null;
   await checkDirectory(join(input, 'mature'));
@@ -97,24 +112,27 @@ export async function readingPack(input) {
   if (!raw) return null;
   const { apiVersion, format, width, height, anchor, layers } = validateReadingManifest(raw);
   const scene = readingRegistration(raw);
+  const room = await readingPlate(directory, 'room.png');
+  if (!roomSizeMatches(scene, room.width, room.height)) throw new Error('Invalid reading plate: room.png');
   const files = ['room.png'];
-  for (const { file, rect } of [...layers, { file: 'room.png' }]) {
-    if (rect && file.toLowerCase() === 'room.png') throw new Error('Reserved reading plate filename.');
-    const path = join(directory, file);
-    const info = await optionalInfo(path);
-    if (!info?.isFile() || info.size < 33 || info.size > 16 * 1024 ** 2) {
-      throw new Error('Missing or unsafe reading plate: ' + file);
+  // A second plate shares the room's pixel coordinates, even in legacy 16:9 packs.
+  const nook = await readingPlate(directory, 'nook.png', true);
+  if (nook) {
+    if (nook.width !== room.width || nook.height !== room.height || ![4, 6].includes(nook.colorType)) {
+      throw new Error('Invalid reading plate: nook.png must match room.png and include an alpha channel.');
     }
-    const bytes = await readFile(path);
-    const w = bytes.readUInt32BE(16), h = bytes.readUInt32BE(20);
-    if (!hasValidMagic(bytes, 'image/png') || bytes.toString('ascii', 12, 16) !== 'IHDR'
-        || (rect ? w !== rect[2] || h !== rect[3] : !roomSizeMatches(scene, w, h))) {
-      throw new Error('Invalid reading plate: ' + file);
+    files.push('nook.png');
+  }
+  for (const { file, rect } of layers) {
+    if (['room.png', 'nook.png'].includes(file.toLowerCase())) {
+      throw new Error('Reserved reading plate filename.');
     }
-    if (rect) files.push(file);
+    const plate = await readingPlate(directory, file);
+    if (plate.width !== rect[2] || plate.height !== rect[3]) throw new Error('Invalid reading plate: ' + file);
+    files.push(file);
   }
   // Only the public playback schema goes into the executable, never production notes.
-  const manifest = { apiVersion, format, width, height, anchor, scene,
+  const manifest = { apiVersion, format, width, height, anchor, scene, ...(nook && { nook: 'nook.png' }),
     layers: layers.map(({ id, file, rect, path, ground }) => ({ id, file, rect, path, ground })) };
   return { directory, manifest, files };
 }

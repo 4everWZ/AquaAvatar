@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { action, initialForm, inHost, region, requestLife, setPref, type HostState } from './bridge'
+import { action, initialForm, initialHostState, inHost, region, requestLife, setPref, setRoom, type HostState } from './bridge'
 import { createLifePlayer, type LifeSnapshot } from './life'
 import { bindCharacter, characterName, performActivity } from './character'
 import { Editor } from './Editor'
@@ -39,7 +39,7 @@ export function Pet() {
   const [changing, setChanging] = useState(false)
   const [toolbarOpen, setToolbarOpen] = useState(false)
   const [submenuOpen, setSubmenuOpen] = useState(false)
-  const [hostState, setHostState] = useState<HostState>({ locked: false, autonomyMode: 'quiet', editing: false, gaze: true })
+  const [hostState, setHostState] = useState(initialHostState)
   const [toast, setToast] = useState<string | null>(null)
   const [silhouetteBottom, setSilhouetteBottom] = useState(86)
   const showTimer = useRef<number | undefined>(undefined)
@@ -92,7 +92,7 @@ export function Pet() {
     document.documentElement.dataset.toolbar = toolbarOpen ? 'open' : 'closed'
     document.documentElement.dataset.selecting = String(selecting)
     if (inHost) void hitRegionRef.current?.(true, false)
-  }, [toolbarOpen, submenuOpen, toast, selecting, camera, editing])
+  }, [toolbarOpen, submenuOpen, toast, selecting, camera, editing, hostState.fullRoom])
 
   useEffect(() => { roomRef.current?.notify(toast) }, [toast])
 
@@ -122,6 +122,7 @@ export function Pet() {
     let posture = 'idle'
     const reader = portraitRef.current!
     const room = readingRoom(reader, signal, {
+      setRoom,
       changed(mode, targets) {
         if (!pet || signal.aborted || failed) return
         setCamera(mode)
@@ -145,13 +146,11 @@ export function Pet() {
 
     function syncRoom() {
       if (!inHost || !pet || failed || switching) return
-      if (pet.form === 'mature' && posture === 'read') {
-        if (room.requested === 'off') void room.select('close')
-        if (marker.step === 'close_book') notify('请切回 Chibi 继续就寝动作')
-      } else if (room.requested !== 'off') {
-        setSelecting(false)
-        void room.select('off')
-      }
+      const reading = pet.form === 'mature' && posture === 'read'
+      const { fullRoom } = hostStateRef.current
+      if (!reading || !fullRoom) setSelecting(false)
+      void room.sync(reading, fullRoom)
+      if (reading && marker.step === 'close_book') notify('请切回 Chibi 继续就寝动作')
     }
 
     const life = inHost ? createLifePlayer(requestLife, (state, clip) => {
@@ -189,7 +188,7 @@ export function Pet() {
       if (signal.aborted || failed) return
       console.error(e)
       failed = true
-      void room.select('off')
+      void room.sync(false)
       life?.dispose()
       pet?.pause()
       updateState()
@@ -381,7 +380,10 @@ export function Pet() {
     window.addEventListener('aqua:host-state', e => {
       const detail = (e as CustomEvent<Partial<HostState>>).detail
       if (detail && typeof detail === 'object') {
+        const previous = hostStateRef.current
+        hostStateRef.current = { ...previous, ...detail }
         setHostState(prev => ({ ...prev, ...detail }))
+        if (previous.fullRoom !== hostStateRef.current.fullRoom) syncRoom()
       }
     }, { signal })
     window.addEventListener('aqua:autonomy', e => {
@@ -458,7 +460,7 @@ export function Pet() {
         aria-label={editing ? `拖动 ${characterName} 移动位置，拖动四角缩放，按 Esc 完成` : `${characterName}，双击或按 Enter 聊天，划过头部抚摸，右键或 F2 编辑`} />
       <canvas ref={portraitRef} data-reading="" aria-hidden="true" width={1440} height={810}
         onPointerMove={scheduleShow} style={{ display: camera === 'off' ? 'none' : 'block' }} />
-      {!editing && selecting && camera === 'wide' && <div ref={targetRef} className="room-targets">
+      {!editing && hostState.fullRoom && selecting && camera === 'wide' && <div ref={targetRef} className="room-targets">
         {roomTargets.map(({ id, label, rect: [x, y, w, h] }) => <button type="button" key={id} data-invite={id}
           style={{ left: x / 16 + '%', top: y / 9 + '%', width: w / 16 + '%', height: h / 9 + '%' }}
           onClick={() => {
@@ -469,13 +471,13 @@ export function Pet() {
       </div>}
       {!editing && <PetToolbar
         open={toolbarOpen} submenu={submenuOpen} locked={hostState.locked}
-        camera={camera} selecting={selecting}
+        camera={hostState.fullRoom ? camera : 'off'} selecting={selecting}
         onCamera={() => {
           setSelecting(false)
-          void roomRef.current?.select(camera === 'wide' ? 'close' : 'wide')
+          void roomRef.current?.view(camera === 'wide' ? 'close' : 'wide')
         }}
         onFurniture={() => {
-          if (!selecting) void roomRef.current?.select('wide')
+          if (!selecting) void roomRef.current?.view('wide')
           setSelecting(value => !value)
           closeToolbarNow()
         }}

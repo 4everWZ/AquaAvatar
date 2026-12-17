@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { stageLocal } from '../tools/stage-local.mjs';
+import { readingPack, stageLocal } from '../tools/stage-local.mjs';
 
-function makePngHeader(width, height) {
+function makePngHeader(width, height, colorType = 6) {
   const buf = Buffer.alloc(33);
   Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(buf, 0);
   buf.writeUInt32BE(width, 16);
   buf.writeUInt32BE(height, 20);
+  buf[24] = 8;
+  buf[25] = colorType;
   return buf;
 }
 
@@ -121,6 +123,50 @@ test('stage only registered reading files and reject broken replacements before 
   await stageLocal(paths);
   await assert.rejects(readdir(staged), { code: 'ENOENT' });
   await assert.rejects(readFile(join(paths.output, marker)), { code: 'ENOENT' });
+});
+
+test('the transparent nook shares room pixels, survives preview repacking and can be removed', async t => {
+  const paths = await fixture(t);
+  const readingInput = join(dirname(paths.input), 'reading');
+  const source = join(readingInput, 'mature/reading');
+  const staged = join(paths.output, 'mature/reading');
+  const makePack = () => stageLocal({ ...paths, readingInput });
+  const manifest = {
+    format: 'aqua-reading-portrait', apiVersion: 1, width: 120, height: 180, anchor: [40, 99],
+    layers: [{ id: 'body', file: 'pose.png', rect: [11, 12, 80, 140] }],
+  };
+  await mkdir(source, { recursive: true });
+  const save = () => writeFile(join(source, 'manifest.json'), JSON.stringify(manifest));
+  const nook = join(source, 'nook.png');
+  await save();
+  await writeFile(join(source, 'pose.png'), makePngHeader(80, 140));
+  await writeFile(join(source, 'room.png'), makePngHeader(1600, 900, 2));
+  await writeFile(nook, makePngHeader(1600, 900));
+  await makePack();
+  const pack = await readingPack(paths.output);
+  assert.equal(pack.manifest.nook, 'nook.png');
+  assert.deepEqual(pack.files.sort(), ['nook.png', 'pose.png', 'room.png']);
+  assert.equal(JSON.parse(await readFile(join(staged, 'manifest.json'))).nook, 'nook.png');
+  // A smaller plate with the same aspect ratio is still misregistered.
+  for (const broken of [makePngHeader(1280, 720), makePngHeader(1600, 900, 2), Buffer.alloc(33)]) {
+    await writeFile(nook, broken);
+    await assert.rejects(makePack(), /Invalid reading plate: nook.png/);
+    assert.deepEqual(await readFile(join(staged, 'nook.png')), makePngHeader(1600, 900));
+  }
+  manifest.scene = { width: 2496, height: 1664, origin: [704, 64] };
+  manifest.nook = 'nook.png';
+  await save();
+  await writeFile(join(source, 'room.png'), makePngHeader(2496, 1664, 2));
+  await writeFile(nook, makePngHeader(2496, 1664));
+  await makePack();
+  assert.equal((await readingPack(paths.output)).manifest.nook, 'nook.png');
+  await rm(nook);
+  await makePack();
+  assert.deepEqual((await readdir(staged)).sort(), ['manifest.json', 'pose.png', 'room.png']);
+  assert.equal(JSON.parse(await readFile(join(staged, 'manifest.json'))).nook, undefined);
+  manifest.layers[0].file = 'Nook.png';
+  await save();
+  await assert.rejects(makePack(), /Reserved/);
 });
 
 test('forms can independently gain or lose their optional pack without mixing or leaving stale files', async (t) => {

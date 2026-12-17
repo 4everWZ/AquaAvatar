@@ -8,9 +8,13 @@ export type HostState = {
   autonomyMode: AutonomyMode
   editing: boolean
   gaze: boolean
+  fullRoom: boolean
+}
+export const initialHostState: HostState = {
+  locked: false, autonomyMode: 'quiet', editing: false, gaze: true, fullRoom: false,
 }
 type Action = 'ready' | 'bubble' | 'dismiss' | 'drag' | 'scale' | 'edit' | 'quit'
-type PrefKey = 'locked' | 'autonomy' | 'gaze' | 'action' | 'visibility' | 'form' | 'form-ready'
+type PrefKey = 'locked' | 'autonomy' | 'gaze' | 'fullRoom' | 'action' | 'visibility' | 'form' | 'form-ready'
 type IPC = { core: { invoke: (command: string, args: Record<string, unknown> | Uint8Array) => Promise<unknown> } }
 declare global {
   interface Window { __TAURI__?: IPC }
@@ -63,6 +67,8 @@ export async function openPanel(expanded: boolean, tab: BubbleTab = 'chat') {
 export async function setPref(key: PrefKey, value: string) {
   if (native) {
     await native.invoke('pet_set_pref', { key, value })
+  } else if (key === 'fullRoom') {
+    window.dispatchEvent(new CustomEvent('aqua:host-state', { detail: { fullRoom: value === 'true' } }))
   } else if (key === 'autonomy') {
     window.dispatchEvent(new CustomEvent('aqua:autonomy', { detail: value }))
   } else if (key === 'action') {

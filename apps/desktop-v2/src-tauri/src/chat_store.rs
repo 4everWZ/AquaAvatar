@@ -11,6 +11,12 @@ pub use super::life::now_unix_secs;
 pub const MAX_MEMORIES: usize = 30;
 const RECALL_MAX_CHARS: usize = 1800;
 
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RoomSettings {
+    full_room: bool,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct MemoryEntry {
     pub id: u64,
@@ -77,6 +83,22 @@ impl ChatStore {
         // rename replaces the existing file on Windows. Never unlink the
         // previous good state on a sharing violation or I/O failure.
         fs::rename(&tmp, path).map_err(|e| e.to_string())
+    }
+
+    pub fn load_full_room(&self, id: usize) -> bool {
+        self.pet_dir(id)
+            .and_then(|dir| fs::read(dir.join("room.json")).ok())
+            .and_then(|bytes| serde_json::from_slice::<RoomSettings>(&bytes).ok())
+            .unwrap_or_default()
+            .full_room
+    }
+
+    pub fn save_full_room(&self, id: usize, full_room: bool) -> Result<(), String> {
+        let Some(dir) = self.pet_dir(id) else {
+            return Ok(());
+        };
+        let bytes = serde_json::to_vec(&RoomSettings { full_room }).map_err(|e| e.to_string())?;
+        Self::atomic_write(&dir.join("room.json"), &bytes)
     }
 
     pub fn load_life(&self, id: usize) -> Option<LifeRecord> {

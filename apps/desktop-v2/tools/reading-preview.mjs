@@ -17,11 +17,17 @@ async function start() {
     await image.decode();
     return image;
   }
-  const [background, ...layers] = await Promise.all([
-    decode('room.png'), ...manifest.layers.map(({ file }) => decode(file)),
+  const [background, nook, ...layers] = await Promise.all([
+    decode('room.png'), manifest.nook ? decode(manifest.nook) : null,
+    ...manifest.layers.map(({ file }) => decode(file)),
   ]);
   const portrait = createReadingPortrait(manifest, new Map(manifest.layers.map(({ id }, i) => [id, layers[i]])));
-  let view = 'close';
+  if (!nook) {
+    const compact = document.querySelector('[data-view="compact"]');
+    compact.textContent = '透明立绘';
+    compact.title = '当前素材包没有小景，透明背景下只显示 Aqua。';
+  }
+  let view = document.querySelector('[data-view][aria-pressed="true"]').dataset.view;
   let speaking = false;
   let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let frame = 0;
@@ -56,7 +62,7 @@ async function start() {
   function configure() {
     const isolated = view === 'full' || view === 'detail';
     stage.toggleAttribute('data-isolated', isolated);
-    stage.toggleAttribute('data-full-scene', !!portrait.scene && view === 'wide');
+    stage.toggleAttribute('data-full-scene', view === 'compact' || (!!portrait.scene && view === 'wide'));
     room.canvas.hidden = isolated;
     if (isolated) {
       const ratio = stage.clientWidth / stage.clientHeight;
@@ -65,7 +71,7 @@ async function start() {
     } else {
       reader.canvas.width = room.canvas.width;
       reader.canvas.height = room.canvas.height;
-      paintRoom(room, background, view, portrait);
+      paintRoom(room, view === 'compact' ? nook : background, view, portrait);
     }
     reader.imageSmoothingQuality = 'high';
     draw();

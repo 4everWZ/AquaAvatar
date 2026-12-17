@@ -1,8 +1,10 @@
 //! The WebView keeps its input region. A separate, non-activating layered
 //! window displays the room directly underneath it and never takes input.
 //! Camera changes and passive notices send pixels. Dragging only repositions the plate.
-use super::{id_of, layout_at, message, scale_event, Host, Result, WebviewWindow, BASE};
-use std::sync::atomic::Ordering;
+use super::{
+    id_of, layout_at, message, scale_event, ChatStore, Host, Result, WebviewWindow, BASE, LIMIT,
+};
+use std::sync::{atomic::Ordering, Mutex};
 use std::{cell::RefCell, collections::HashMap, mem::size_of, ptr, sync::mpsc};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::Manager;
@@ -26,13 +28,48 @@ const BYTES: usize = WIDTH * HEIGHT * 4;
 const CLOSE: (f64, f64) = (560., 315.);
 const WIDE: (f64, f64) = (800., 450.);
 
+// A presentation setting belongs to the pet, not to a particular WebView,
+// camera, form, conversation or activity.
+pub struct Preferences {
+    store: ChatStore,
+    full: [Mutex<bool>; LIMIT],
+}
+
+impl Preferences {
+    pub fn new(store: ChatStore) -> Self {
+        let full = std::array::from_fn(|i| Mutex::new(store.load_full_room(i + 1)));
+        Self { store, full }
+    }
+
+    pub fn full_room(&self, id: usize) -> bool {
+        self.full[id - 1].lock().is_ok_and(|v| *v)
+    }
+
+    pub fn set_full_room(&self, id: usize, value: &str) -> Result {
+        let enabled = match value {
+            "true" | "1" => true,
+            "false" | "0" => false,
+            _ => return Err("invalid fullRoom value".into()),
+        };
+        // Serialize changes from the pet and settings panel. Publish only
+        // after a successful atomic write so both windows keep the old value
+        // if the local profile is not writable.
+        let mut current = self.full[id - 1].lock().map_err(message)?;
+        if *current != enabled {
+            self.store.save_full_room(id, enabled)?;
+            *current = enabled;
+        }
+        Ok(())
+    }
+}
+
 struct Image {
     base: (f64, f64),
     bgra: Vec<u8>,
 }
 
-// A one-byte 0 tears down the room. 1/2 prefix a fixed-size, top-down RGBA
-// buffer. Neither a path nor arbitrary native window parameters cross IPC.
+// A one-byte 0 tears down the room. Compact and close share size 1, wide
+// uses size 2. Both prefix a fixed-size top-down RGBA buffer.
 fn decode(payload: &[u8]) -> Result<Option<Image>> {
     let (base, pixels) = match payload {
         [0] => return Ok(None),
@@ -302,6 +339,15 @@ pub fn base(pet: &WebviewWindow) -> Result<(f64, f64)> {
     Ok(PANELS.with(|map| map.borrow().get(&hwnd).map_or(BASE, |p| p.image.base)))
 }
 
+// Verification samples only our committed RGBA plate on the UI thread.
+// This works even when the user has other windows behind the room.
+pub(super) fn backdrop_alpha(owner: HWND, x: usize, y: usize) -> Option<u8> {
+    if x >= WIDTH || y >= HEIGHT {
+        return None;
+    }
+    PANELS.with(|map| Some(map.borrow().get(&owner)?.image.bgra[(y * WIDTH + x) * 4 + 3]))
+}
+
 fn change(pet: WebviewWindow, image: Option<Image>) -> Result {
     let hwnd = pet.hwnd().map_err(message)?.0 as HWND;
     let before = Frame::read(hwnd)?;
@@ -417,6 +463,53 @@ pub fn test_panel(hwnd: HWND) -> Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verification_preferences_are_isolated_and_reject_invalid_values() {
+        let store = ChatStore::in_memory();
+        let prefs = Preferences::new(store.clone());
+        assert!(!prefs.full_room(1));
+        prefs.set_full_room(1, "true").unwrap();
+        assert!(prefs.set_full_room(1, "wide").is_err());
+        assert!(prefs.full_room(1));
+        assert!(!prefs.full_room(2));
+        assert!(!Preferences::new(store).full_room(1));
+    }
+
+    #[test]
+    fn room_preference_restores_per_pet_and_rolls_back_on_write_failure() {
+        use std::{fs, time::SystemTime};
+        let stamp = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("aqua-room-{}-{stamp}", std::process::id()));
+        let store = ChatStore::at_root(root.clone());
+        let first = root.join("pets/pet-1/room.json");
+        let prefs = Preferences::new(store.clone());
+        assert!(!prefs.full_room(1));
+        assert!(!root.exists());
+        prefs.set_full_room(1, "true").unwrap();
+        store.clear_session(1).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&first).unwrap()).unwrap();
+        assert_eq!(saved["fullRoom"], true);
+        let prefs = Preferences::new(store.clone());
+        assert!(prefs.full_room(1));
+        assert!(!prefs.full_room(2));
+        let blocked = first.with_extension("json.tmp");
+        fs::create_dir(&blocked).unwrap();
+        assert!(prefs.set_full_room(1, "false").is_err());
+        assert!(prefs.full_room(1) && store.load_full_room(1));
+        fs::remove_dir(blocked).unwrap();
+        prefs.set_full_room(1, "false").unwrap();
+        prefs.set_full_room(2, "true").unwrap();
+        let restored = Preferences::new(store.clone());
+        assert!(!restored.full_room(1));
+        assert!(restored.full_room(2));
+        fs::write(&first, br#"{"fullRoom":"true"}"#).unwrap();
+        assert!(!Preferences::new(store).full_room(1));
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn require_exact_camera_and_byte_count() {

@@ -33,6 +33,9 @@ export function validateReadingManifest(raw) {
     throw new RangeError('Invalid reading portrait dimensions or seat anchor.');
   }
   readingRegistration(raw);
+  if (raw.nook !== undefined && raw.nook !== 'nook.png') {
+    throw new TypeError('Invalid reading nook filename.');
+  }
   if (!Array.isArray(layers) || layers.length < 1 || layers.length > 24) {
     throw new RangeError('Invalid reading layer count.');
   }
@@ -338,7 +341,7 @@ export function createReadingPortrait(manifest, images) {
   let gpu = createMeshRenderer(width, height);
   let disposed = false;
   return {
-    width, height, anchor: [...anchor], scene: readingRegistration(manifest),
+    width, height, anchor: [...anchor], scene: readingRegistration(manifest), hasNook: manifest.nook === 'nook.png',
     draw(ctx, pose = {}) {
       if (disposed) throw new Error('Reading portrait has been disposed.');
       const time = Number.isFinite(pose.seconds) ? Math.max(0, pose.seconds) : 0;

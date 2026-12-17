@@ -84,6 +84,16 @@ export function SettingsTab({
   hostState: HostState
 }) {
   const ws = chat.world_state ?? defaultWorldState
+  const [roomError, setRoomError] = useState(false)
+  const [savingRoom, setSavingRoom] = useState(false)
+  async function toggleRoom() {
+    setRoomError(false)
+    setSavingRoom(true)
+    try { await setPref('fullRoom', String(!hostState.fullRoom)) }
+    catch { setRoomError(true) }
+    finally { setSavingRoom(false) }
+  }
+
   return <div className="tab-pane settings-pane" role="tabpanel" aria-label="状态与设置">
     <div className="setting-group">
       <div className="setting-row">
@@ -120,6 +130,14 @@ export function SettingsTab({
             onClick={() => void setPref('form', 'mature')}>常规版</button>
         </div>
       </div>
+      <div className="setting-row">
+        <span>常规版阅读时显示完整房间</span>
+        <button type="button" className="toggle-btn" data-pref="fullRoom" aria-pressed={hostState.fullRoom}
+          aria-label="常规版阅读时显示完整房间" disabled={savingRoom} onClick={toggleRoom}>
+          {hostState.fullRoom ? '已开启' : '已关闭'}
+        </button>
+      </div>
+      {roomError && <small role="alert">未能保存房间设置，请重试。</small>}
       <div className="setting-row">
         <span>大小与位置编辑</span>
         <button type="button" className="toggle-btn" data-action="edit"
