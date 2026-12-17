@@ -1,0 +1,392 @@
+"""Rebuild the 06 Chibi tail from cross-sections in an isolated Blender process."""
+from pathlib import Path
+import json
+import math
+import sys
+
+import bpy
+import bmesh
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import q_detail_study as d
+import q_tail_study as q
+from q_illustration import mix, ramp
+from check_q_reading import Surface, SKIRTS, check_separation
+
+OUT = q.REPO_ROOT / ".local/reviews/tail-06/chibi"
+TAIL = "Aqua Q reference caudal skin"
+VIEWS = {"rear": 180, "side": 90, "front": 0, "angle": 45, "back-angle": 135}
+# Central height, half-span, depth centre and radius, swept edge, outer height,
+# edge scallop weight. Symmetric transverse ribs in mm. The last rib closes the
+# dorsal and ventral sheets onto one continuous scalloped edge.
+RIBS = [
+    (494,   4, 139,   4,   0, 494, 0),
+    (486,  29, 144,  25,   0, 486, 0),
+    (466,  47, 153,  51,   0, 466, 0),
+    (430,  65, 166,  76,   0, 430, 0),
+    (386,  78, 180,  87,   0, 386, 0),
+    (344,  84, 194,  92,   0, 344, 0),
+    (302,  80, 201,  90,   0, 302, 0),
+    (264,  67, 204,  81,   0, 264, 0),
+    (223,  52, 202,  68,   0, 223, 0),
+    (181,  41, 190,  55,   0, 181, 0),
+    (154,  41, 181,  50,   0, 154, 0),
+    (137,  49, 179,  52,   4, 137, 0),
+    (123,  68, 179,  56,  13, 124, 0),
+    (111, 112, 181,  62,  26, 111, 0),
+    (102, 155, 184,  69,  44,  99, 0),
+    ( 95, 192, 189,  76,  60,  82, .05),
+    ( 86, 218, 201,  85,  79,  60, .17),
+    ( 76, 235, 213,  90,  94,  36, .40),
+    ( 65, 243, 226,  82, 103,  16, .65),
+    ( 54, 247, 236,  53, 109,   8, .88),
+    ( 49, 247, 243,   0, 111,   2, 1),
+]
+SEG = 256
+STEPS = 5
+
+
+def smooth(x):
+    u = np.clip(x, 0, 1)
+    return u*u*(3-2*u)
+
+
+def ribs():
+    src = np.array(RIBS, dtype=float)
+    rows = []
+    for i in range(len(src)-1):
+        a, b = src[i:i+2]
+        delta = (b-src[i-1])/2 if i else b-a
+        final = (src[i+2]-a)/2 if i+2 < len(src) else b-a
+        for t in np.arange(STEPS)/STEPS:
+            rows.append(a + t*delta + t*t*(3*(b-a)-2*delta-final)
+                        + t**3*(2*(a-b)+delta+final))
+    return np.array(rows + [src[-1]])
+
+
+def edge_height(s):
+    return 49*np.exp(-s/.113) + 15*np.exp(-((s-.77)/.19)**2) + 2*s**8
+
+
+def form():
+    zc, w, mid, depth, sweep, ze, weight = ribs().T[:, :, None]
+    theta = np.arange(SEG)[None, :] * math.tau / SEG
+    u, v = np.cos(theta), np.sin(theta)
+    s = abs(u)
+    x = w*u
+    y = mid + depth*v + sweep*s**2
+    rim = edge_height(s)
+    z = zc + (ze-zc)*s*s + weight*(rim-49+47*s*s)
+    # Relax the central ridge so the two wings read as a continuous side arc.
+    y -= 23*np.maximum(v, 0)**3*smooth((107-z)/30)*smooth((z-49)/20)
+    z -= z.min()
+    rows = len(z)
+    # Share the boundary vertex IDs. No seam, overlap, or separate ball joint.
+    grid = np.arange(rows*SEG).reshape((rows, SEG))
+    grid[-1, SEG//2+1:] = grid[-1, SEG//2-1:0:-1]
+    count = (rows-1)*SEG + SEG//2 + 1
+    faces = []
+    for i in range(rows-1):
+        for j in range(SEG):
+            k = (j+1) % SEG
+            faces.append((grid[i, j], grid[i+1, j], grid[i+1, k], grid[i, k]))
+    faces.append(tuple(grid[0]))
+    xyz = np.stack([x, y, z], axis=-1).reshape(-1, 3)[:count] / 1000
+    return xyz, faces, grid
+
+
+def paint(mesh, pts):
+    x, y, z = pts.T
+    s = np.abs(x)
+    nx, ny, nz = np.array([v.normal[:] for v in mesh.vertices]).T
+
+    def tint(base, rgb, mask):
+        return base + np.clip(mask, 0, 1)[:, None]*(np.array(rgb)-base)
+
+    f = smooth((.165-z)/.090)
+    blue = np.tile((.012, .038, .42), (len(pts), 1))
+    color = tint(blue, (.020, .085, .78), .84*(1-nx**2))
+    color = tint(color, (.012, .058, .63), smooth((.32-z)/.12)*.6)
+    pale = smooth((-ny+.09)/.44)*smooth((z-.037)/.093)*smooth((.49-z)/.085)
+    pale = np.maximum(pale, smooth((-nz-.20)/.6)*f)
+    color = tint(color, (.83, .93, 1.05), pale)
+    flow = (.096-z)/.086 + .05*s/.245
+    color = tint(color, (.115, .535, 1.), f*smooth(flow))
+    color = tint(color, (.48, .85, 1.04), f*smooth((flow-.85)/.25))
+    distance = abs(z - edge_height(s / .247)/1000)
+    color = tint(color, (1.05, 1.2, 1.35), smooth((.005-distance)/.004))
+    # Lines converge at the narrowest cross-section and follow the sweep.
+    arc = np.arctan2(s, .167-z) + 3.3*s
+    line = np.exp(-np.square(np.sin(arc*8.5)/.16))
+    color = tint(color, (.62, .88, 1.), f*line*smooth((.115-z)/.052)*.32)
+    dash = np.maximum(0.0, 1 - np.abs((z-.33)/.061-np.rint((z-.33)/.061))*2.8)
+    spark = smooth((dash - s/.005)*1.85)*smooth((z-.15)/.066)*smooth((.47-z)/.10)
+    color = tint(color, (.23, .55, 1.), spark*.67*(ny > 0))
+    colors = np.column_stack((color, np.ones(len(pts))))
+    attr = mesh.color_attributes.new("Q06 blue wash", "FLOAT_COLOR", "POINT")
+    attr.data.foreach_set("color", colors.astype(np.float32).ravel())
+    mat = bpy.data.materials.new("Q06 | deep cobalt, sky and nacre")
+    mat.pass_index = 6
+    tree = mat.node_tree
+    tree.nodes.clear()
+    src = tree.nodes.new("ShaderNodeVertexColor")
+    src.layer_name = attr.name
+    n = tree.nodes.new("ShaderNodeNewGeometry")
+    dot = tree.nodes.new("ShaderNodeVectorMath")
+    dot.operation = "DOT_PRODUCT"
+    tree.links.new(n.outputs["Normal"], dot.inputs[0])
+    dot.inputs[1].default_value = (.35, .53, .84)
+    light = mix(tree, ramp(tree, dot.outputs["Value"], -.65, .86), (.61, .78, .99), (1.12, 1.09, 1.04))
+    result = mix(tree, 1, src.outputs["Color"], light, "MULTIPLY")
+    emit = tree.nodes.new("ShaderNodeEmission")
+    tree.links.new(result, emit.inputs["Color"])
+    out = tree.nodes.new("ShaderNodeOutputMaterial")
+    tree.links.new(emit.outputs[0], out.inputs[0])
+    mesh.materials.append(mat)
+
+
+def replace_tail():
+    old = bpy.data.objects[TAIL]
+    old.name = "Q06 | parked 03 tail"
+    old.hide_viewport = old.hide_render = True
+    rest, faces, grid = form()
+    mesh = bpy.data.meshes.new("Q06 | continuous caudal sweep")
+    mesh.from_pydata(rest.tolist(),[], faces)
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    if not all(e.is_manifold for e in bm.edges):
+        raise ValueError("Open tail")
+    bm.to_mesh(mesh)
+    bm.free()
+    for p in mesh.polygons:
+        p.use_smooth = True
+    mesh.update()
+    paint(mesh, rest)
+    obj = bpy.data.objects.new(TAIL, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    for side, sign in (("L", 1), ("R", -1)):
+        group = obj.vertex_groups.new(name="Q fluke."+side)
+        ids = np.where((rest[:, 0]*sign > 0) & (rest[:, 2] < .142))[0]
+        group.add(ids.tolist(), 1.0, "REPLACE")
+    obj.vertex_groups.new(name="Q06 stock").add(np.where(rest[:, 2]>=.142)[0].tolist(), 1.0, "REPLACE")
+    return obj, rest, grid
+
+
+def fit_dress(scene, body):
+    # Restore the calves. The master's rear cleanup removes only part of the stockings.
+    ng = body.modifiers["Q cleanup redundant rear dress and bow"].node_group
+    ndel = next(n for n in ng.nodes if n.type == "DELETE_GEOMETRY")
+    xyz = next(n for n in ng.nodes if n.bl_idname == "ShaderNodeSeparateXYZ")
+
+    def compare(op, val):
+        n = ng.nodes.new("FunctionNodeCompare")
+        n.operation = op
+        n.inputs["B"].default_value = val
+        ng.links.new(xyz.outputs["Z"], n.inputs["A"])
+        return n.outputs["Result"]
+
+    def combine(op, src1, src2):
+        n = ng.nodes.new("FunctionNodeBooleanMath")
+        n.operation = op
+        ng.links.new(src1, n.inputs[0])
+        ng.links.new(src2, n.inputs[1])
+        return n.outputs[0]
+
+    band = combine("AND", compare("LESS_THAN", .344), compare("GREATER_THAN", .098))
+    cloth = ng.nodes.new("GeometryNodeMaterialSelection")
+    cloth.inputs["Material"].default_value = bpy.data.materials["N00_010_01_Onepiece_00_CLOTH_01"]
+    selection = combine("OR", ndel.inputs["Selection"].links[0].from_socket,
+                     combine("AND", cloth.outputs["Selection"], band))
+    ng.links.new(selection, ndel.inputs["Selection"])
+    for obj in bpy.data.objects:
+        if obj.name.startswith(("Ivory bow center wrap", "Ivory rear satin bow loop")):
+            for v in obj.data.vertices:
+                v.co.z += .011
+            obj.data.update()
+    fill = bpy.data.lights.new("Q06 | back softbox", "AREA")
+    fill.energy = 155
+    fill.size = 2.0
+    lamp = bpy.data.objects.new(fill.name, fill)
+    scene.collection.objects.link(lamp)
+    lamp.location = (.45, 1.92, 1.55)
+    lamp.rotation_euler = (d.Vector((0, 0, .56))-lamp.location).to_track_quat("-Z", "Y").to_euler()
+
+
+def gusset(arm):
+    """Line the opening behind the stock with a pleated, hips-bound insert."""
+    navy = d.porcelain()
+    navy.name = "Q06 | pleated navy"
+    col = next(n for n in navy.node_tree.nodes if n.type == "MIX")
+    col.inputs[6].default_value = (.010, .019, .080, 1)
+    col.inputs[7].default_value = (.042, .075, .24, 1)
+    pearl = d.porcelain()
+
+    def cloth(u, v):
+        x = (2*u-1)
+        wave = math.cos(6*x*math.pi)
+        return (.176*x, .074+.041*v+.004*wave-.009*x*x, .389-.147*v+.003*wave)
+
+    def pleat(u, v):
+        x, y, z = cloth(u, 1)
+        return (x, y-.01+.008*v, z+.005-(.030+.004*math.sin(10*math.pi*u))*v)
+
+    def belt(u, v):
+        t = (2*u-1)*math.pi*.58
+        depth = np.interp(v,[0, .33, .54, .76, .90, 1],[.061, .097, .126, .126, .094, .073])
+        return (.112*math.sin(t), depth*math.cos(t), .574-.100*v)
+
+    d.organza(arm, "skirt lining", "J_Bip_C_Hips", navy, 10, 88, cloth)
+    d.organza(arm, "pleated underskirt", "J_Bip_C_Hips", pearl, 5, 88, pleat)
+    d.organza(arm, "sash", "J_Bip_C_Hips", navy, 21, 54, belt)
+
+
+def check_trim(tree, deps):
+    parts = ("Ivory rear ribbon swallowtail", "Ivory rear ribbon swallowtail.001",
+             "Ivory bow center wrap", "Q05 skirt lining", "Q05 pleated underskirt", "Q05 sash")
+    for name in parts:
+        check_separation(tree, Surface(bpy.data.objects[name], deps).physical_tree(), "tail/" + name)
+
+
+def check_standing(tail, body):
+    deps = bpy.context.evaluated_depsgraph_get()
+    tree = Surface(tail, deps).tree()
+    skin = Surface(body, deps)
+    check_separation(tree, tree, "tail self-intersection")
+    for part in ("Body_00_SKIN", "Shoes_01_CLOTH"):
+        check_separation(tree, skin.tree(skin.faces(part)), "tail/" + part)
+    for name in SKIRTS:
+        check_separation(tree, Surface(bpy.data.objects[name], deps).physical_tree(), "tail/" + name)
+    check_trim(tree, deps)
+
+
+def set_stride(ctx, props, body, i):
+    q.apply_clip_frame(ctx, props, "walk", i)
+    # The action builder initializes expression keys, including our extra fit keys.
+    for name in ("sleeve ease", "curl and volume"):
+        body.data.shape_keys.key_blocks[d.PREFIX + name].value = 1
+    bpy.context.view_layer.update()
+
+
+def walk_checks(ctx, arm, props, scene, body, tail, rest, grid):
+    hip = arm.pose.bones["J_Bip_C_Hips"]
+    origin = hip.matrix.inverted()
+    z = rest[:, 2]
+    blend = smooth((z-.09)/.205)[:, None]
+    poses, reports, anchors = [], [], {}
+    ids = [grid[-1, SEG//4], grid[-1, 0], grid[-1, SEG//2]]
+    for i in range(q.N+1):
+        set_stride(ctx, props, body, i)
+        # Keep a short trailing arc under a rotating pelvis. The edge can slide
+        # in the ground plane but cannot acquire roll or lift during a stride.
+        delta = np.array(hip.matrix @ origin)
+        stem = rest @ delta[:3,:3].T + delta[:3, 3]
+        phase = math.tau*i/q.N
+        fins = rest.copy()
+        fins[:, 0] += .009*math.sin(phase-.92)
+        fins[:, 1] += .052+.004*math.cos(2*phase-.94)
+        pose = blend*stem+(1-blend)*fins
+        # The bow drops farther than the hip through weight transfer. Match
+        # its actual bottom and ease the lateral correction only above the slit.
+        knot = Surface(bpy.data.objects["Ivory bow center wrap"], bpy.context.evaluated_depsgraph_get())
+        pin = (knot.points.min(axis=0)+knot.points.max(axis=0))/2
+        pin[2] = knot.points[:, 2].min()-.004
+        pin[1] -= .003
+        correction = pin - pose[grid[0]].mean(axis=0)
+        pose[:, 1:] += smooth((z-.285)/.204)[:, None]*correction[1:]
+        pose[:, 0] += smooth((z-.428)/.064)*correction[0]
+        q.put(tail.data, pose)
+        deps = bpy.context.evaluated_depsgraph_get()
+        surface = Surface(tail, deps)
+        tree = surface.tree()
+        check_trim(tree, deps)
+        check_separation(tree, tree, "tail self-intersection")
+        cam = scene.camera
+        q.point_camera(cam, q.clip_angle(q.CLIPS_SPEC["walk"]), tuple(q.CAM_TARGET), q.ORTHO_SCALE)
+        bpy.context.view_layer.update()
+        anchors, floor, _ = q.verify_frame(ctx, cam, q.walk_sample(arm, cam, i / q.N), i, anchors)
+        d.camera_at(scene, 52)
+        report = q.check_fork(rest, pose, surface.triangles, ids, cam, rest)
+        report.update(index=i, floor_mm=float(floor),
+                      notch_height_mm=float(pose[ids[0], 2] * 1000),
+                      lateral_mm=float(pose[ids[0], 0] * 1000))
+        reports.append(report)
+        poses.append(pose)
+        print("CHECK", i, round(report["normal_dot"], 3), round(float(floor), 4), flush=True)
+
+    if not np.allclose(poses[0], poses[-1], atol=1e-5):
+        raise ValueError("Tail does not close")
+    OUT.mkdir(exist_ok=True, parents=True)
+    (OUT / "geometry.json").write_text(json.dumps(reports, indent=2), encoding="utf-8")
+    if "--motion" not in sys.argv:
+        return
+    scene.render.use_persistent_data = True
+    scene.render.resolution_x = scene.render.resolution_y = 1152
+    scene.cycles.samples = 32
+    for i, pose in enumerate(poses[:-1]):
+        set_stride(ctx, props, body, i)
+        q.put(tail.data, pose)
+        d.camera_at(scene, 52)
+        q.render_file(scene, OUT / "motion-source" / f"{i:02d}.png")
+    scene.render.use_persistent_data = False
+
+
+def main():
+    if not bpy.app.background:
+        raise RuntimeError("Separate background Blender required")
+    args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    if len(args) != 1 or args[0] not in {"--views", "--draft", "--verify-saved", "--check", "--motion"}:
+        raise ValueError("Specify one of --views, --draft, --verify-saved, --check, --motion")
+    if "--verify-saved" in sys.argv:
+        bpy.ops.wm.open_mainfile(filepath=str(OUT / "chibi.blend"))
+        body = bpy.data.objects["Mzkagami | Original full body, with native vertex IDs"]
+        tail = bpy.data.objects[TAIL]
+        check_standing(tail, body)
+        missing = [i.name for i in bpy.data.images if i.source == "FILE" and i.filepath
+                   and not i.packed_file and not Path(bpy.path.abspath(i.filepath)).is_file()]
+        if missing:
+            raise ValueError(f"Missing images: {missing}")
+        print("Saved Chibi 06 mesh", len(tail.data.vertices), "vertices", flush=True)
+        return
+    bpy.ops.wm.open_mainfile(filepath=str(q.REPO_ROOT / ".local/sprite-build/q/aqua_q_master.blend"))
+    arm = bpy.data.objects["Prefab rig | 171 ordered original bind matrices"]
+    body = bpy.data.objects["Mzkagami | Original full body, with native vertex IDs"]
+    arm.animation_data_clear()
+    ctx = q.PoseCtx(arm, body)
+    scene = bpy.context.scene
+    props = q.ensure_props(arm)
+    shadow = q.ensure_shadow_plane()
+    q.configure_fast_cycles(scene)
+    q.setup_inner_lineart_compositor(scene)
+    q.illustrate(scene, body, production=True)
+    q.apply_clip_frame(ctx, props, "idle", 0)
+    q.set_shadow_visible(shadow, "idle", 0)
+    fit_dress(scene, body)
+    gusset(arm)
+    d.tailoring(body)
+    d.locks(body)
+    d.flounces(arm)
+    tail, rest, grid = replace_tail()
+    bpy.context.view_layer.update()
+    check_standing(tail, body)
+    if "--check" in sys.argv or "--motion" in sys.argv:
+        walk_checks(ctx, arm, props, scene, body, tail, rest, grid)
+        return
+    scene.render.use_persistent_data = True
+    draft = "--draft" in sys.argv
+    dst = OUT / "draft" if draft else OUT
+    if draft:
+        scene.render.resolution_x = scene.render.resolution_y = 704
+        scene.cycles.samples = 8
+    for name, angle in VIEWS.items():
+        q.point_camera(scene.camera, angle, tuple(q.CAM_TARGET), q.ORTHO_SCALE)
+        bpy.context.view_layer.update()
+        q.render_file(scene, dst/(name+".png"))
+    scene.render.use_persistent_data = False
+    if not draft:
+        bpy.ops.wm.save_as_mainfile(filepath=str(OUT / "chibi.blend"), copy=True)
+
+
+if __name__ == "__main__":
+    main()
