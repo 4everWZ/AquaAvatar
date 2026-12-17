@@ -1,4 +1,4 @@
-import { dafeiyuCharacter, mountDafeiyu } from '../../../characters/dafeiyu/index.mjs'
+import { dafeiyuCharacter, mountLocalDafeiyu } from '../../../characters/dafeiyu/local.mjs'
 import type { AutonomyMode, Form } from './bridge'
 import type { Point } from './geometry'
 import type { SpriteFrame } from './life'
@@ -34,14 +34,16 @@ export function performActivity(pet: Motion, value: Activity) {
   }
 }
 
-export const bindCharacter = (canvas: HTMLCanvasElement, form: Form, events: {
+export const bindCharacter = async (canvas: HTMLCanvasElement, form: Form, events: {
   onInteraction(hit: { type: string, gesture: Contact }): void
   onFrame(frame: SpriteFrame): void
   onError(error: unknown): void
   behaviorMode: 'reactive' | 'quiet'
-}): Promise<Motion> => mountDafeiyu(canvas, {
-  ...events, form, pointer: false, autoplay: true, externalLook: true,
-  maxCachedAtlases: 3,
-  maxTextureExtent: 1024, reuseBoundForms: false, cpuMaterials: true,
-  assetBase: new URL('./rig-assets/', document.baseURI),
-}) as Promise<Motion>
+}): Promise<Motion> => {
+  const assetBase = new URL('./rig-assets/', document.baseURI)
+  return mountLocalDafeiyu(canvas, {
+    ...events, form, pointer: false, autoplay: true, externalLook: true,
+    maxCachedAtlases: 3,
+    maxTextureExtent: 1024, reuseBoundForms: false, cpuMaterials: true, assetBase,
+  }) as Promise<Motion>
+}

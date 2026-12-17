@@ -1,4 +1,4 @@
-import { dafeiyuCharacter, mountDafeiyu } from '../../characters/dafeiyu/index.mjs';
+import { dafeiyuCharacter, mountLocalDafeiyu } from '../../characters/dafeiyu/local.mjs';
 import { letterbox } from '../../packages/engine/renderer.mjs';
 
 // Match the default desktop window at 100% scale. Regions are in source
@@ -48,7 +48,7 @@ async function capture(form, rate, { neutral, offsets }, direction) {
     const canvas = scope.document.createElement('canvas');
     canvas.style.cssText = 'width:' + width + 'px;height:' + height + 'px';
     scope.document.body.append(canvas);
-    avatar = await mountDafeiyu(canvas, {
+    avatar = await mountLocalDafeiyu(canvas, {
       form, assetBase: new URL('/rig-assets/', location.href), pointer: false, externalLook: true,
       pixelRatio: 1, maxTextureExtent: 1024, cpuMaterials: true, reuseBoundForms: false,
       onError(error) { throw error; },

@@ -72,6 +72,44 @@ async function makePack(root, form) {
   return manifest;
 }
 
+test('stage only registered reading files and reject broken replacements before changing the pack', async t => {
+  const paths = await fixture(t);
+  const readingInput = join(dirname(paths.input), 'reading');
+  const source = join(readingInput, 'mature/reading');
+  const staged = join(paths.output, 'mature/reading');
+  const marker = 'mature/png/01.reading.json';
+  await mkdir(source, { recursive: true });
+  const metadata = { format: 'aqua-standing-tail', apiVersion: 1 };
+  await writeFile(join(paths.input, marker), JSON.stringify({ ...metadata, notes: 'private' }));
+  const manifest = {
+    format: 'aqua-reading-portrait', apiVersion: 1, width: 120, height: 180, anchor: [40, 99],
+    layers: [{ id: 'body', file: 'pose.png', rect: [11, 12, 80, 140], source: 'private' }],
+    receipt: 'private',
+  };
+  const stage = () => stageLocal({ ...paths, readingInput });
+  await writeFile(join(source, 'manifest.json'), JSON.stringify(manifest));
+  await writeFile(join(source, 'request.json'), 'private');
+  await writeFile(join(source, 'pose.png'), makePngHeader(80, 140));
+  await writeFile(join(source, 'room.png'), makePngHeader(1600, 900));
+  await stage();
+  assert.deepEqual((await readdir(staged)).sort(), ['manifest.json', 'pose.png', 'room.png']);
+  assert.deepEqual(JSON.parse(await readFile(join(paths.output, marker))), metadata);
+  assert.doesNotMatch(await readFile(join(staged, 'manifest.json'), 'utf8'), /private/);
+  await writeFile(join(source, 'pose.png'), makePngHeader(79, 140));
+  await assert.rejects(stage(), /Invalid reading plate/);
+  assert.equal((await readFile(join(staged, 'pose.png'))).readUInt32BE(16), 80);
+  await writeFile(join(source, 'pose.png'), makePngHeader(80, 140));
+  await writeFile(join(source, 'room.png'), makePngHeader(900, 1600));
+  await assert.rejects(stage(), /Invalid reading plate/);
+  manifest.layers[0].file = 'Room.png';
+  await writeFile(join(source, 'manifest.json'), JSON.stringify(manifest));
+  await assert.rejects(stage(), /Reserved/);
+  await rm(join(paths.input, marker));
+  await stageLocal(paths);
+  await assert.rejects(readdir(staged), { code: 'ENOENT' });
+  await assert.rejects(readFile(join(paths.output, marker)), { code: 'ENOENT' });
+});
+
 test('forms can independently gain or lose their optional pack without mixing or leaving stale files', async (t) => {
   const paths = await fixture(t);
   const { spriteInput, output } = paths;

@@ -1,4 +1,4 @@
-import { mountDafeiyu } from '../../characters/dafeiyu/index.mjs';
+import { mountLocalDafeiyu } from '../../characters/dafeiyu/local.mjs';
 
 const byId = (id) => document.getElementById(id);
 const query = new URLSearchParams(location.search);
@@ -62,7 +62,7 @@ async function showForm(form) {
   if (!controller) formButtons.forEach((button) => { button.disabled = true; });
   try {
     if (!controller) {
-      controller = await mountDafeiyu(byId('avatar'), {
+      controller = await mountLocalDafeiyu(byId('avatar'), {
         form, assetBase: '/rig-assets/',
         autoplay: !reduceMotion,
         onInteraction: ({ type }) => {

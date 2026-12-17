@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
-import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { createReadStream, existsSync } from 'node:fs';
+import { isStandingTail } from '../../characters/dafeiyu/local.mjs';
+import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,18 +10,26 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const args = process.argv.slice(2);
 const port = Number(args.find(argument => !argument.startsWith('--')) ?? 4186);
 const openBrowser = args.includes('--open');
-const assets = resolve(root, process.env.AQUA_ASSET_DIR ?? '.local/p1/v1');
+const marker = 'mature/png/01.reading.json';
+const registered = existsSync(resolve(root, '.local/rig-assets', marker));
+const assets = resolve(root, process.env.AQUA_ASSET_DIR ?? (registered ? '.local/rig-assets' : '.local/p1/v1'));
 
 const routes = [
   [/^\/rig-assets\/((?:q|mature)\/png\/0[1-6]\.png)$/, assets, 'image/png'],
   [/^\/(apps\/viewer\/[\w-]+\.html)$/, root, 'text/html; charset=utf-8'],
   [/^\/(apps\/viewer\/[\w-]+\.css)$/, root, 'text/css; charset=utf-8'],
   [/^\/(packages\/contracts\/bedtime\.json)$/, root, 'application/json'],
-  [/^\/((?:apps\/viewer|packages\/engine|plugins\/(?:body|head|behavior|sprite-pet)|characters\/dafeiyu)\/[\w-]+\.mjs)$/, root, 'text/javascript; charset=utf-8'],
+  [/^\/((?:apps\/viewer|packages\/engine|plugins\/(?:body|head|behavior|sprite-pet|reading-portrait)|characters\/dafeiyu)\/[\w-]+\.mjs)$/, root, 'text/javascript; charset=utf-8'],
 ];
 
 const server = createServer(async (request, response) => {
   const path = new URL(request.url, 'http://127.0.0.1').pathname;
+  if (path === '/rig-assets/' + marker && request.method === 'GET') {
+    const value = await readFile(resolve(assets, marker), 'utf8').then(JSON.parse).catch(() => null);
+    response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    response.end(JSON.stringify(isStandingTail(value) ? { format: value.format, apiVersion: 1 } : null));
+    return;
+  }
   if (path === '/' || path === '/apps/viewer/') {
     response.writeHead(302, { Location: '/apps/viewer/index.html' });
     response.end();

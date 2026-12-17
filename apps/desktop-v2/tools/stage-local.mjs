@@ -1,9 +1,10 @@
 // Only these runtime layers and validated sprite pack files may be embedded in a local build.
-import { copyFile, lstat, mkdir, readFile, realpath, rm } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dafeiyuCharacter } from '../../../characters/dafeiyu/index.mjs';
+import { dafeiyuCharacter, isStandingTail } from '../../../characters/dafeiyu/local.mjs';
 import { validateSpriteManifest } from '../../../packages/engine/sprite-manifest.mjs';
+import { validateReadingManifest } from '../../../plugins/reading-portrait/index.mjs';
 
 const project = fileURLToPath(new URL('../', import.meta.url));
 const MAX_ATLAS_BYTES = 8 * 1024 * 1024;
@@ -72,6 +73,45 @@ async function spriteFiles(spriteInput, form, manifestFile) {
   return [manifestFile, ...Array.from(atlasFiles, file => join(dirname(manifestFile), file))];
 }
 
+async function optionalJson(file) {
+  const info = await optionalInfo(file);
+  if (!info) return null;
+  if (!info.isFile() || info.size > 65536) throw new Error('Unsafe local manifest.');
+  const raw = JSON.parse(await readFile(file, 'utf8'));
+  if (!raw || typeof raw !== 'object') throw new Error('Invalid local manifest.');
+  return raw;
+}
+
+export async function readingPack(input) {
+  if (!input) return null;
+  await checkDirectory(join(input, 'mature'));
+  const directory = join(input, 'mature', 'reading');
+  if (!await checkDirectory(directory)) return null;
+  const raw = await optionalJson(join(directory, 'manifest.json'));
+  if (!raw) return null;
+  const { apiVersion, format, width, height, anchor, layers } = validateReadingManifest(raw);
+  const files = ['room.png'];
+  for (const { file, rect } of [...layers, { file: 'room.png' }]) {
+    if (rect && file.toLowerCase() === 'room.png') throw new Error('Reserved reading plate filename.');
+    const path = join(directory, file);
+    const info = await optionalInfo(path);
+    if (!info?.isFile() || info.size < 33 || info.size > 16 * 1024 ** 2) {
+      throw new Error('Missing or unsafe reading plate: ' + file);
+    }
+    const bytes = await readFile(path);
+    const w = bytes.readUInt32BE(16), h = bytes.readUInt32BE(20);
+    if (!hasValidMagic(bytes, 'image/png') || bytes.toString('ascii', 12, 16) !== 'IHDR'
+        || (rect ? w !== rect[2] || h !== rect[3] : !w || w > 4096 || w * 9 !== h * 16)) {
+      throw new Error('Invalid reading plate: ' + file);
+    }
+    if (rect) files.push(file);
+  }
+  // Only the public playback schema goes into the executable, never production notes.
+  const manifest = { apiVersion, format, width, height, anchor,
+    layers: layers.map(({ id, file, rect, path, ground }) => ({ id, file, rect, path, ground })) };
+  return { directory, manifest, files };
+}
+
 export async function stageLocal({
   input = process.env.AQUA_RIG_DIR
     ? resolve(process.env.AQUA_RIG_DIR)
@@ -79,12 +119,13 @@ export async function stageLocal({
   spriteInput = process.env.AQUA_SPRITE_DIR
     ? resolve(process.env.AQUA_SPRITE_DIR)
     : join(project, '../../.local/sprite-pack/full'),
+  readingInput = null,
   output = join(project, 'dist/rig-assets'),
 } = {}) {
   const files = [];
   const packs = [];
   const destination = await checkDirectory(output) ? await realpath(output) : null;
-  for (const source of [input, spriteInput]) {
+  for (const source of [input, spriteInput, readingInput].filter(Boolean)) {
     if (await checkDirectory(source) && destination) {
       const path = relative(destination, await realpath(source));
       if (!isAbsolute(path) && path.split(sep)[0] !== '..') {
@@ -92,6 +133,13 @@ export async function stageLocal({
       }
     }
   }
+  const roomOut = join(output, 'mature', 'reading');
+  const marker = join('mature', 'png', '01.reading.json');
+  const standing = await optionalJson(join(input, marker));
+  if (standing && !isStandingTail(standing)) {
+    throw new Error('Unknown standing tail version.');
+  }
+  const room = await readingPack(readingInput);
 
   // Validate both forms before replacing either pack, including stale files from earlier builds.
   for (const [form, rig] of Object.entries(dafeiyuCharacter.forms)) {
@@ -117,10 +165,20 @@ export async function stageLocal({
     packs.push({ form, spriteOut, files: await spriteFiles(spriteInput, form, manifest) });
   }
 
+  await checkDirectory(roomOut);
   for (const part of files) {
     const to = join(output, part);
     await mkdir(dirname(to), { recursive: true });
     await copyFile(join(input, part), to);
+  }
+  await rm(join(output, marker), { force: true });
+  if (standing) await writeFile(join(output, marker), JSON.stringify({ format: standing.format, apiVersion: 1 }));
+  await rm(roomOut, { recursive: true, force: true });
+  if (room) {
+    await mkdir(roomOut);
+    for (const file of room.files) await copyFile(join(room.directory, file), join(roomOut, file));
+    await writeFile(join(roomOut, 'manifest.json'), JSON.stringify(room.manifest));
+    console.log('Staged reading room + %d portrait layers', room.manifest.layers.length);
   }
   let spriteCount = 0;
   for (const pack of packs) {
@@ -138,5 +196,6 @@ export async function stageLocal({
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await stageLocal();
+  await stageLocal({ readingInput: process.env.AQUA_READING_DIR
+    ? resolve(process.env.AQUA_READING_DIR) : join(project, '../../.local/reading') });
 }

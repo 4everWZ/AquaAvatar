@@ -1,4 +1,4 @@
-import { mountDafeiyu } from '../../characters/dafeiyu/index.mjs';
+import { mountLocalDafeiyu } from '../../characters/dafeiyu/local.mjs';
 
 const params = new URLSearchParams(location.search);
 const samplesNode = document.querySelector('#samples');
@@ -41,7 +41,7 @@ async function run(count, round) {
     for (let index = 0; index < count; index += 1) {
       const canvas = document.createElement('canvas');
       samplesNode.append(canvas);
-      const avatar = await mountDafeiyu(canvas, {
+      const avatar = await mountLocalDafeiyu(canvas, {
         assetBase: '/rig-assets/', form, pixelRatio: 1, pointer: false,
         onFrame: ({ dt, renderMs }) => {
           if (collect && dt > 0) {
