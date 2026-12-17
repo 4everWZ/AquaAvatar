@@ -4,13 +4,13 @@ import { aspect, desktopGaits } from './gaits.mjs'
 
 type Stride = (action: 'begin' | 'move' | 'end', revision: number, travel: number) => Promise<number>
 type Key = { art: string, travel: number, ms: number, x?: number, y?: number, scale?: number,
-  rect?: number[], atlas?: { width: number, height: number } }
+  contacts?: Record<string, number[]>, rect?: number[], atlas?: { width: number, height: number } }
 type Walk = { direction: number, plan(lively: boolean, short?: boolean): Key[] }
 type Source = { form: string, overlay: boolean, stable: Map<string, string>,
   resolved?: Walk, load?: () => Promise<Walk> }
 type Take = {
   form: Form, revision: number, clip: string, moving: boolean,
-  strip: readonly Key[], index: number, elapsed: number, direction: number, ready: boolean,
+  strip: readonly Key[], index: number, elapsed: number, direction: number, paused: boolean, ready: boolean,
   pending: boolean, blocked: boolean, done: boolean, live: boolean,
   images: Map<string, HTMLImageElement>, walk?: Walk
 }
@@ -28,10 +28,17 @@ async function decode(name: string, atlas?: Key['atlas']) {
   return image
 }
 
+// New support must be shown even if several swing poses expired in an IPC
+// round trip. Flight and free-floating clips keep their original sequence.
+function canSkipExpired(previous: Key, current: Key) {
+  const feet = Object.keys(current.contacts ?? {})
+  return feet.length > 0 && feet.every(foot => Object.hasOwn(previous.contacts ?? {}, foot))
+}
+
 // Only the current posture owns decoded images. The pet's existing ticker
 // drives the overlays, so a hidden or paused window cannot accrue steps.
 export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride,
-  sources: Source[] = desktopGaits(localFile)) {
+  sources: Source[] = desktopGaits(localFile), onPaint?: () => void) {
   const ctx = canvas.getContext('2d')!
   let current: Take | undefined
   let holding = false
@@ -68,6 +75,7 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride,
     ctx.restore()
     holding = false
     take.ready = true
+    onPaint?.()
   }
 
   function end(take: Take) {
@@ -102,7 +110,7 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride,
     } else reset()
     const clip = moving ? 'walk' : posture
     const take: Take = { form, revision, clip, moving, strip: [], index: 0, elapsed: 0,
-      direction: 0, pending: true, blocked: false, done: false, ready: false, live: false,
+      direction: 0, paused: false, pending: true, blocked: false, done: false, ready: false, live: false,
       images: new Map() }
     current = take
     if (!moving && !stable) {
@@ -151,40 +159,63 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride,
     take.blocked = true
   }
 
-  // Serialize moves. While the host is busy never display a later pose or
-  // queue interpolated positions behind it. A reply for an old take is inert.
+  // Never queue a move behind one in flight. An old revision cannot paint.
   async function move(take: Take, key: Key) {
     take.pending = true
+    const issuedAt = take.elapsed
     const dir = await stride('move', take.revision, key.travel).catch(() => 0)
     if (current !== take || take.blocked) return
     take.pending = false
     if (dir !== take.direction) { take.blocked = true; end(take); return }
     paint(take, key)
+    // A slow round trip may have spanned one or more refreshes. Submit a
+    // due pose immediately, without waiting yet another refresh for dispatch.
+    if (take.index + 1 === take.strip.length) take.elapsed = 0
+    else if (take.elapsed > issuedAt && !take.paused && current === take) advance(take)
+  }
+
+  function advance(take: Take) {
+    const strip = take.strip
+    const previous = strip[take.index]
+    if (take.elapsed + 1e-6 < previous.ms) return
+    if (take.index + 1 === strip.length) {
+      take.done = true
+      end(take)
+      return
+    }
+    // Pick the latest due cel from the same visible clock as the engine.
+    // The actual measured placement travels with that cel, never on its own.
+    do {
+      take.elapsed = Math.max(0, take.elapsed - strip[take.index].ms)
+      ++take.index
+    } while (take.index + 1 < strip.length && take.elapsed + 1e-6 >= strip[take.index].ms &&
+      canSkipExpired(strip[take.index - 1], strip[take.index]))
+    const key = strip[take.index]
+    if (previous.travel !== key.travel) void move(take, key)
+    else {
+      if (take.index + 1 === strip.length) take.elapsed = 0
+      paint(take, key)
+    }
   }
 
   function tick(take: Take, dt: number, paused: boolean, locked: boolean, lively: boolean) {
+    take.paused = paused
     if (take.done || take.blocked || paused) return
     if (take.moving && locked) {
       take.blocked = true
       end(take)
       return
     }
+    // Decode, begin, paused and hidden time never count. Visible time during
+    // an in-flight move does count, so transport latency cannot slow the gait.
+    if (take.live) take.elapsed += Math.min(100, Math.max(0, dt * 1000))
     if (take.pending) return
     if (!take.moving) {
       if (!take.ready) paint(take, { art: take.clip, travel: 0, ms: 0 })
       return
     }
     if (!take.live) { void begin(take, lively); return }
-    take.elapsed += Math.min(100, Math.max(0, dt * 1000))
-    const key = take.strip[take.index]
-    if (take.elapsed < key.ms) return
-    take.elapsed -= key.ms
-    const next = take.strip[++take.index]
-    if (!next) {
-      take.done = true
-      end(take)
-    } else if (key.travel === next.travel) paint(take, next)
-    else void move(take, next)
+    advance(take)
   }
 
   return {
