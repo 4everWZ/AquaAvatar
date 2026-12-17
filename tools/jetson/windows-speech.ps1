@@ -85,11 +85,15 @@ try {
         $reply = @{}
         switch ($request.op) {
             'init' {
-                $choices = [System.Speech.Recognition.Choices]::new([string[]] $request.phrases)
-                $builder = [System.Speech.Recognition.GrammarBuilder]::new()
-                $builder.Culture = $culture
-                $builder.Append($choices)
-                $asr.LoadGrammar([System.Speech.Recognition.Grammar]::new($builder))
+                if ($request.dictation) {
+                    $asr.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
+                } else {
+                    $choices = [System.Speech.Recognition.Choices]::new([string[]] $request.phrases)
+                    $builder = [System.Speech.Recognition.GrammarBuilder]::new()
+                    $builder.Culture = $culture
+                    $builder.Append($choices)
+                    $asr.LoadGrammar([System.Speech.Recognition.Grammar]::new($builder))
+                }
                 $reply.ready = $true
             }
             'tts' {

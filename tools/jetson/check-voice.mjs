@@ -1,10 +1,6 @@
 // Opt-in, audible engineering check. No microphone, captured desktop or raw logs.
-import { spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { jetson, speechWorker } from './voice-io.mjs';
 import { createPlayout, ENGINEERED } from '../../plugins/voice/index.mjs';
 import { createSpeechInput } from '../../plugins/voice/engineered.mjs';
 
@@ -13,61 +9,7 @@ const agree = '嗯嗯';
 const stop = '等一下';
 const correct = '改到周五';
 const phrases = [ask, agree, stop, correct, '继续说', '你在读什么书'];
-const system = join(process.env.SystemRoot ?? '', 'System32');
 let phase = 'setup';
-
-function processLines(exe, args) {
-  const child = spawn(exe, args, { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
-  const reader = createInterface({ input: child.stdout, crlfDelay: Infinity });
-  child.on('error', () => reader.close());
-  child.stdin.on('error', () => reader.close());
-  return { child, lines: reader[Symbol.asyncIterator]() };
-}
-
-function speechWorker() {
-  const exe = join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const { child, lines } = processLines(exe, [
-    '-NoProfile', '-NonInteractive', '-File', fileURLToPath(new URL('./windows-speech.ps1', import.meta.url)),
-  ]);
-  return {
-    async request(op, fields = {}) {
-      child.stdin.write(JSON.stringify({ op, ...fields }) + '\n');
-      const { value, done } = await lines.next();
-      if (done) throw new Error('Windows speech unavailable');
-      return JSON.parse(value);
-    },
-    close() { child.stdin.end(); },
-  };
-}
-
-async function jetson(configPath) {
-  const config = JSON.parse(await readFile(configPath, 'utf8'));
-  if (Object.keys(config).length !== 1 || typeof config.host !== 'string' ||
-      !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(config.host)) throw new Error('Invalid SSH alias');
-  return async function request(messages) {
-    const { child, lines } = processLines(join(system, 'OpenSSH', 'ssh.exe'), [
-      '-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes', '-oConnectTimeout=6',
-      '-oClearAllForwardings=yes', '-oForwardAgent=no', '-oForwardX11=no',
-      '-oServerAliveInterval=5', '-oServerAliveCountMax=2', config.host,
-      'docker exec -i aqua-companion python3 -u /opt/aqua/stream.py',
-    ]);
-    child.stdin.end(JSON.stringify(messages ? { version: 2, op: 'chat', messages, max_tokens: 128 }
-      : { version: 2, op: 'probe' }) + '\n');
-    let answer = '';
-    try {
-      for await (const line of lines) {
-        const event = JSON.parse(line);
-        if (!messages && event.ready === 2) return event.ready;
-        if (typeof event.delta === 'string') answer += event.delta;
-        if (event.done === true && answer.trim()) return answer.trim();
-        if (event.error) break;
-      }
-      throw new Error('Jetson protocol rejected the check');
-    } finally {
-      if (child.exitCode === null) child.kill();
-    }
-  };
-}
 
 async function check(request, service) {
   phase = 'synthesis';
