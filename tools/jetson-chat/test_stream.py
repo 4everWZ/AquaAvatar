@@ -32,6 +32,49 @@ def _sse_reply(lines):
 
 
 class ProtocolV2Test(unittest.TestCase):
+    def test_life_capability_requires_an_opt_in_and_a_complete_reply(self):
+        for enabled, stop in [(False, "stop"), (True, "length"), (True, "stop")]:
+            out = []
+            with patch("stream._read_text_or_fallback", return_value="Aqua"), patch("stream.urllib.request.build_opener") as opener:
+                client = opener.return_value
+                client.open.return_value = _sse_reply([event('{"invite": "nap"}', stop), b"data: [DONE]"])
+                relay({"version": 2, "op": "chat", "life_invites": int(enabled),
+                       "messages": [{"role": "user", "text": "你好"}]}, out.append)
+                self.assertEqual(client.open.call_count, 1)
+            self.assertEqual(out[0], {"delta": '{"invite": "nap"}'})
+            self.assertEqual(out[-1].get("life_invites"), 1 if enabled and stop == "stop" else None)
+
+    def test_invitation_uses_the_latest_utterance_and_a_separate_classifier(self):
+        positive = {"subject": "assistant", "intent": "invitation", "target": "nap"}
+        for label, stop, expected in [
+            (positive, "stop", "nap"),
+            (dict(positive, subject="together", target="read"), "stop", "read"),
+            (dict(positive, intent="negation"), "stop", "none"),
+            (dict(positive, subject="self"), "stop", "none"),
+            (dict(positive, target="stroll"), "stop", "none"),
+            (dict(positive, owner=2), "stop", "none"),
+            (positive, "length", "none"),
+        ]:
+            with patch("stream.urllib.request.build_opener") as opener:
+                client = opener.return_value
+                choice = {"finish_reason": stop, "message": {"content": json.dumps(label)}}
+                client.open.return_value = _http_reply(json.dumps({"choices": [choice]}).encode())
+                out = []
+                relay({"version": 2, "op": "invite", "text": "该休息啦", "summary": "private"}, out.append)
+                self.assertEqual(out, [{"invite": expected}])
+                body = json.loads(client.open.call_args.args[0].data)
+                self.assertIn("该休息啦", body["messages"][-1]["content"])
+                self.assertNotIn("private", str(body))
+                self.assertFalse(body["stream"])
+
+    def test_local_veto_can_only_abstain(self):
+        with patch("stream.urllib.request.build_opener") as opener:
+            for text in ("先别睡呀", "不要看书了", "晚点再去睡吧", "他说“睡觉吧”", "明天一起读书吧"):
+                out = []
+                relay({"version": 2, "op": "invite", "text": text}, out.append)
+                self.assertEqual(out, [{"invite": "none"}])
+            opener.return_value.open.assert_not_called()
+
     def test_chat_body_memories_summary_and_cache_prompt(self):
         turn = {"role": "user", "text": "你好", "image": "ignored"}
         body = request_body(

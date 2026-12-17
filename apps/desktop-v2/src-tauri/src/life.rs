@@ -300,6 +300,10 @@ impl Life {
         self.activity.frame().1
     }
 
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn stride_allowed(&self, revision: u64, now: u64) -> bool {
         self.revision == revision
             && matches!(self.activity, Stroll | Walk)
@@ -569,7 +573,8 @@ impl Life {
     }
 
     pub fn needs_recovery(&self, now: u64) -> bool {
-        self.activity == Stroll || now.saturating_sub(self.settled_at) >= OFFLINE_GAP
+        matches!(self.activity, Stroll | PutBook)
+            || now.saturating_sub(self.settled_at) >= OFFLINE_GAP
     }
 
     pub fn poll(&mut self, clock: Clock) {
@@ -611,6 +616,12 @@ impl Life {
     // produced are saved together, including when the system clock jumps.
     pub fn recover(&mut self, clock: Clock) {
         if !self.needs_recovery(clock.now) {
+            return;
+        }
+        // Replay an interrupted handoff in the new renderer, but invalidate
+        // any acknowledgement issued by the previous one.
+        if self.activity == PutBook && clock.now.saturating_sub(self.settled_at) < OFFLINE_GAP {
+            self.revision += 1;
             return;
         }
         // A restarted process owns a new window. Never replay an unfinished
@@ -715,7 +726,16 @@ mod tests {
             let saved = serde_json::to_vec(&before).unwrap();
             let mut restart: Life = serde_json::from_slice(&saved).unwrap();
             restart.recover(at(clock.now + 20, 23));
-            assert_eq!(restart, before);
+            if before.activity == PutBook {
+                assert_eq!(restart.revision, before.revision + 1);
+                assert!(restart
+                    .act("complete", "put_book", before.revision, clock)
+                    .is_err());
+                assert_eq!(restart.activity, PutBook);
+                assert_eq!(restart.snapshot().book, "hand");
+            } else {
+                assert_eq!(restart, before);
+            }
             let morning = at(32 * HOUR, 8);
             restart.recover(morning);
             assert_eq!(restart.snapshot().book, before.snapshot().book);

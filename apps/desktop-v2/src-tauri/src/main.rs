@@ -874,7 +874,8 @@ fn main() {
                 .asset_resolver()
                 .iter()
                 .any(|(path, _)| path == "/rig-assets/mature/reading/manifest.json");
-            app.manage(chat::Chat::new(
+            let life_handle = handle.clone();
+            let chat = chat::Chat::new(
                 backend,
                 store,
                 has_reading,
@@ -890,7 +891,12 @@ fn main() {
                         ));
                     }
                 }),
-            ));
+            );
+            app.manage(chat.with_life_updates(std::sync::Arc::new(move |id, state| {
+                if let Some(pet) = life_handle.get_webview_window(&format!("pet-{id}")) {
+                    let _ = display_life(&pet, state);
+                }
+            })));
             if host.verify {
                 verify::start(app.handle().clone());
             }

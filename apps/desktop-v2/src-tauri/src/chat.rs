@@ -53,7 +53,11 @@ impl From<&'static str> for Failure {
 pub struct ProbeMeta { pub ctx_size: Option<usize>, pub persona_tokens: Option<usize> }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ChatDoneMeta { pub prompt_tokens: Option<usize>, pub cached_tokens: Option<usize> }
+pub struct ChatDoneMeta {
+    pub prompt_tokens: Option<usize>,
+    pub cached_tokens: Option<usize>,
+    pub life_invites: bool,
+}
 
 #[derive(Clone, Debug)]
 pub struct ChatRequest {
@@ -69,6 +73,7 @@ pub struct ChatRequest {
 pub struct CompactTurn { pub user: String, pub assistant: String }
 
 pub trait Backend: Send + Sync {
+    fn invite(&self, _text: &str, _cancel: &AtomicBool) -> Option<String> { None }
     fn probe(&self, cancel: &AtomicBool) -> Result<ProbeMeta, Failure>;
     fn run(&self, req: &ChatRequest, cancel: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure>;
     fn compact(&self, prior_summary: &str, turns: &[CompactTurn], cancel: &AtomicBool) -> Result<String, Failure>;
@@ -333,18 +338,42 @@ struct Active {
     kind: Kind,
     cancel: Arc<AtomicBool>,
     phase: ActivityPhase,
+    life_revision: u64,
+    expires_at: Instant,
+}
+
+// Only the desktop supplies identity, lifetime and the original revision.
+// A remote model can propose a target only, never mutate the local state.
+struct PendingInvitation {
+    owner: usize,
+    revision: u64,
+    expires_at: Instant,
+    cancel: Arc<AtomicBool>,
+}
+
+impl PendingInvitation {
+    fn belongs_to(&self, id: usize, token: &Arc<AtomicBool>) -> bool {
+        self.owner == id && Arc::ptr_eq(&self.cancel, token)
+    }
 }
 
 struct State {
     sessions: [Session; PET_COUNT],
     health: Connection,
     active: Option<Active>,
+    invitation: Option<PendingInvitation>,
     ctx_size: usize,
     persona_tokens: usize,
     last_chat_pet: Option<usize>,
 }
 
 impl State {
+    fn cancel_invitation(&mut self) {
+        if let Some(invite) = self.invitation.take() {
+            invite.cancel.store(true, Ordering::Release);
+        }
+    }
+
     fn live(&self) -> Option<&Active> {
         self.active
             .as_ref()
@@ -392,6 +421,7 @@ impl State {
 }
 
 type Activity = Sender<(usize, ActivityPhase)>;
+type LifeUpdate = Arc<dyn Fn(usize, LifeSnapshot) + Send + Sync>;
 
 pub struct Chat {
     pub has_reading: bool,
@@ -399,9 +429,15 @@ pub struct Chat {
     store: ChatStore,
     state: Arc<Mutex<State>>,
     activity: Activity,
+    on_life_update: LifeUpdate,
 }
 
 impl Chat {
+    pub fn with_life_updates(mut self, callback: LifeUpdate) -> Self {
+        self.on_life_update = callback;
+        self
+    }
+
     // Only --verify-life calls this against its isolated in-memory store. Pick
     // a reproducible daytime draw, then let the normal idle poll make the choice.
     pub fn verify_daytime_draw(&self, id: usize) -> Result<(usize, LifeSnapshot), String> {
@@ -445,8 +481,9 @@ impl Chat {
             store,
             has_reading,
             activity: sender,
+            on_life_update: Arc::new(|_, _| {}),
             state: Arc::new(Mutex::new(State {
-                sessions, health, active: None,
+                sessions, health, active: None, invitation: None,
                 ctx_size: DEFAULT_CTX_SIZE, persona_tokens: DEFAULT_PERSONA_TOKENS, last_chat_pet: None,
             })),
         }
@@ -615,6 +652,9 @@ impl Chat {
         match action {
             "state" => return Ok(state.snapshot(id)),
             "stop" | "clear" => {
+                if state.invitation.as_ref().is_some_and(|i| i.owner == id) {
+                    state.cancel_invitation();
+                }
                 let mut changed = false;
                 if let Some(run) = state.live().filter(|run| run.owner == id) {
                     run.cancel.store(true, Ordering::Release);
@@ -703,6 +743,9 @@ impl Chat {
             state.last_chat_pet = Some(id);
         }
 
+        // Foreground chat always wins the device. Never queue an old proposal
+        // behind a new turn, even when the next request is for another pet.
+        state.cancel_invitation();
         let cancel = Arc::new(AtomicBool::new(false));
         let initial_phase = if kind == Kind::Send {
             let _ = self.activity.send((id, ActivityPhase::Thinking));
@@ -715,6 +758,8 @@ impl Chat {
             kind,
             cancel: Arc::clone(&cancel),
             phase: initial_phase,
+            life_revision: state.sessions[id - 1].world.life.revision(),
+            expires_at: Instant::now() + std::time::Duration::from_secs(30),
         });
         state.changed(id, before);
         let snapshot = state.snapshot(id);
@@ -725,6 +770,7 @@ impl Chat {
             store: self.store.clone(),
             cancel,
             activity: self.activity.clone(),
+            on_life_update: self.on_life_update.clone(),
         };
         let task = worker.clone();
         if thread::Builder::new()
@@ -745,6 +791,7 @@ struct Worker {
     store: ChatStore,
     cancel: Arc<AtomicBool>,
     activity: Activity,
+    on_life_update: LifeUpdate,
 }
 
 impl Worker {
@@ -862,6 +909,37 @@ impl Worker {
         }))
         .unwrap_or_else(|_| Err("Jetson 聊天发生异常。".into()));
         self.finish(outcome);
+        // The completed reply is already durable and the device slot released.
+        // Only a cooperating relay opts in. Failure here cannot undo chat.
+        if kind == Kind::Send {
+            self.resolve_invitation(id, &*backend);
+        }
+    }
+
+    fn resolve_invitation(&self, id: usize, backend: &dyn Backend) {
+        let text = {
+            let Ok(state) = self.state.lock() else { return; };
+            let Some(invite) = state.invitation.as_ref() else { return; };
+            if !invite.belongs_to(id, &self.cancel) || !self.is_live() { return; }
+            let Some(turn) = state.sessions[id - 1].turns.back() else { return; };
+            turn.user.clone()
+        };
+        let target = catch_unwind(AssertUnwindSafe(|| backend.invite(&text, &self.cancel)))
+            .ok().flatten();
+        let snapshot = {
+            let Ok(mut state) = self.state.lock() else { return; };
+            if !state.invitation.as_ref().is_some_and(|i| i.belongs_to(id, &self.cancel)) { return; }
+            let Some(invite) = state.invitation.take() else { return; };
+            let Some(target) = target else { return; };
+            if !self.is_live() || Instant::now() >= invite.expires_at { return; }
+            let s = &mut state.sessions[id - 1];
+            let clock = s.world.clock(false);
+            if s.sync_life(&self.store, id, clock, Some(("invite", &target, invite.revision))).is_err() {
+                return;
+            }
+            s.world.life_snapshot()
+        };
+        (self.on_life_update)(id, snapshot);
     }
 
     fn emit(&self, delta: &str) {
@@ -942,6 +1020,7 @@ impl Worker {
                     s.pending_directive = None;
                     s.pending_recall = None;
                 }
+                let supports_invites = done_meta.as_ref().is_some_and(|dm| dm.life_invites);
                 if let Some(dm) = done_meta {
                     if let Some(pt) = dm.prompt_tokens { s.last_prompt_tokens = pt; }
                     if let Some(ct) = dm.cached_tokens { s.last_cached_tokens = ct; }
@@ -954,6 +1033,16 @@ impl Worker {
                         else { turn.completed = true; }
                     }
                     let _ = self.store.save_state(id, &s.to_persisted());
+                    if supports_invites && err.is_none()
+                        && s.turns.back().is_some_and(|turn| turn.completed)
+                        && s.world.life.revision() == active.life_revision
+                        && Instant::now() < active.expires_at
+                    {
+                        state.invitation = Some(PendingInvitation {
+                            owner: id, revision: active.life_revision,
+                            expires_at: active.expires_at, cancel: active.cancel.clone(),
+                        });
+                    }
                 }
                 err
             }
@@ -972,6 +1061,10 @@ impl Worker {
 }
 
 #[cfg(test)]
+#[path = "chat_invite_tests.rs"]
+mod invite_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
@@ -987,7 +1080,7 @@ mod tests {
             assert!(!req.scene.is_empty());
             self.outbound_log.lock().unwrap().push(req.messages.clone());
             if !req.messages.is_empty() { emit("在的"); }
-            Ok(ChatDoneMeta { prompt_tokens: Some(120), cached_tokens: Some(80) })
+            Ok(ChatDoneMeta { prompt_tokens: Some(120), cached_tokens: Some(80), ..Default::default() })
         }
         fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> { Ok("摘要".into()) }
     }
@@ -1000,7 +1093,7 @@ mod tests {
         fn run(&self, req: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
             self.resets.lock().unwrap().push(req.reset_cache);
             emit(&"答".repeat(120));
-            Ok(ChatDoneMeta { prompt_tokens: Some(900), cached_tokens: Some(0) })
+            Ok(ChatDoneMeta { prompt_tokens: Some(900), cached_tokens: Some(0), ..Default::default() })
         }
         fn compact(&self, _: &str, turns: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> {
             assert!(turns.iter().all(|t| !t.user.contains("<runtime_directive>") && !t.user.contains("[state]")));

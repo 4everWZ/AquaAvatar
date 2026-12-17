@@ -51,6 +51,7 @@ enum StreamKind {
     Probe,
     Chat,
     Compact,
+    Invite,
 }
 
 #[derive(Default)]
@@ -58,6 +59,7 @@ struct StreamOutcome {
     probe: ProbeMeta,
     done: ChatDoneMeta,
     summary: String,
+    invite: Option<String>,
 }
 
 fn map_error(code: &str) -> Failure {
@@ -120,6 +122,7 @@ fn accept(
                     .get("cached_tokens")
                     .and_then(Value::as_u64)
                     .map(|v| v as usize);
+                outcome.done.life_invites = obj.get("life_invites").and_then(Value::as_u64) == Some(1);
                 return Ok(true);
             }
             Err(BROKEN.into())
@@ -136,6 +139,18 @@ fn accept(
             }
             Err(BROKEN.into())
         }
+        StreamKind::Invite => {
+            if obj.len() != 1 {
+                return Err(BROKEN.into());
+            }
+            let Some(value) = obj.get("invite").and_then(Value::as_str) else {
+                return Err(BROKEN.into());
+            };
+            // The local life scheduler validates the target against the
+            // current pack and activity just like a furniture invitation.
+            outcome.invite = (value != "none").then(|| value.to_string());
+            Ok(true)
+        }
     }
 }
 
@@ -149,7 +164,10 @@ impl Jetson {
     ) -> Result<StreamOutcome, Failure> {
         let system = PathBuf::from(env::var_os("SystemRoot").ok_or(LOST)?);
         request.push('\n');
-        let deadline = Instant::now() + Duration::from_secs(if kind == StreamKind::Probe { 12 } else { 150 });
+        let deadline = Instant::now() + Duration::from_secs(match kind {
+            StreamKind::Probe | StreamKind::Invite => 12,
+            _ => 150,
+        });
         let mut child = Command::new(system.join(r"System32\OpenSSH\ssh.exe"))
             .creation_flags(0x08000000) // CREATE_NO_WINDOW
             .args([
@@ -221,6 +239,12 @@ impl Jetson {
 }
 
 impl Backend for Jetson {
+    fn invite(&self, text: &str, cancel: &AtomicBool) -> Option<String> {
+        let payload = json!({"version": 2, "op": "invite", "watch": true, "text": text});
+        self.execute(payload.to_string(), StreamKind::Invite, cancel, &mut |_| {})
+            .ok().and_then(|out| out.invite)
+    }
+
     fn probe(&self, cancel: &AtomicBool) -> Result<ProbeMeta, Failure> {
         let req = json!({"version":2,"op":"probe","watch":true,"messages":[]}).to_string();
         self.execute(req, StreamKind::Probe, cancel, &mut |_| {})
@@ -236,6 +260,7 @@ impl Backend for Jetson {
         let payload = json!({
             "version": 2,
             "op": "chat",
+            "life_invites": 1,
             "watch": true,
             "scene": req.scene,
             "messages": req.messages,
@@ -282,6 +307,20 @@ mod tests {
     }
 
     #[test]
+    fn proposal_packets_are_out_of_band_and_cannot_supply_an_owner_or_revision() {
+        let mut out = StreamOutcome::default();
+        let mut parse = |line, kind| accept(line, kind, &mut |_| panic!(), &mut out);
+        assert!(parse(r#"{"done":true,"life_invites":1}"#, StreamKind::Chat).unwrap());
+        assert!(parse(r#"{"invite":"nap"}"#, StreamKind::Chat).is_err());
+        assert!(parse(r#"{"delta":"nap"}"#, StreamKind::Invite).is_err());
+        assert!(parse(r#"{"invite":"nap","owner":2}"#, StreamKind::Invite).is_err());
+        assert!(parse(r#"{"invite":"read","revision":1}"#, StreamKind::Invite).is_err());
+        assert!(parse(r#"{"invite":"read"}"#, StreamKind::Invite).unwrap());
+        assert_eq!(out.invite.as_deref(), Some("read"));
+        assert!(out.done.life_invites);
+    }
+
+    #[test]
     fn v2_packets_stream_cleanly_and_keep_device_errors_private() {
         let mut out = StreamOutcome::default();
         assert_eq!(
@@ -312,7 +351,7 @@ mod tests {
             accept(r#"{"done":true,"prompt_tokens":400,"cached_tokens":250}"#, StreamKind::Chat, &mut |_| panic!(), &mut out),
             Ok(true)
         );
-        assert_eq!(out.done, ChatDoneMeta { prompt_tokens: Some(400), cached_tokens: Some(250) });
+        assert_eq!(out.done, ChatDoneMeta { prompt_tokens: Some(400), cached_tokens: Some(250), life_invites: false });
 
         let mut compact_out = StreamOutcome::default();
         assert_eq!(

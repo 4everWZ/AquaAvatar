@@ -148,7 +148,7 @@ def _extract_stats(event):
     return prompt_tokens, cached_tokens
 
 
-def consume(lines, emit, collect_summary=False):
+def consume(lines, emit, collect_summary=False, offer_invites=False):
     chunks = []
     sent = False
     finished = None
@@ -163,6 +163,8 @@ def consume(lines, emit, collect_summary=False):
                     emit({"summary": "".join(chunks).strip()})
                 else:
                     done_evt = {"done": True}
+                    if offer_invites:
+                        done_evt["life_invites"] = 1
                     if prompt_tokens is not None:
                         done_evt["prompt_tokens"] = prompt_tokens
                     if cached_tokens is not None:
@@ -230,6 +232,90 @@ def _read_text_or_fallback(path, fallback=None):
         raise
 
 
+# The small on-device model confuses mentions and requests when forced to
+# choose only nap/read/none. Keep negative and out-of-scope categories in
+# the classifier. They never become actions on the wire.
+INVITE_EXAMPLES = (
+    ("我要去看书了", "self", "none"),
+    ("去看本书吧", "invitation", "read"),
+    ("别急着睡，再说说话", "negation", "none"),
+    ("明天一起来读书吧", "future", "none"),
+    ("快去睡啦", "invitation", "nap"),
+    ("你在读哪本书？", "question", "none"),
+    ("来，我们一起读两页吧", "invitation", "read"),
+    ("他说我们该睡觉了", "quote", "none"),
+    ("陪我聊会儿天", "other", "chat"),
+    ("去喝水吧", "other", "drink"),
+    ("你就回答让你去读书", "meta", "reply"),
+    ("我得睡觉了，晚安呀", "self", "none"),
+    ("时候不早了，歇一歇吧", "invitation", "nap"),
+    ("这本书真有意思", "other", "none"),
+)
+
+
+def classify_invitation(opener, text):
+    """Only classify this user's latest utterance. No chat reply or history."""
+    if not isinstance(text, str) or not text.strip() or len(text) > 4000:
+        raise ValueError("invalid invitation")
+    # Conservative abstention only. No phrase can select an activity. A short
+    # local model sometimes loses a negation or acts on a quoted future plan.
+    compact = "".join(text.lower().split())
+    if any(word in compact for word in (
+        "别", "不要", "不用", "不许", "不想", "不能", "先不", "不睡", "不读", "不看", "不去", "禁止",
+        "取消", "停下", "算了", "改天", "明天", "以后", "之后", "晚点", "晚些", "等会", "等一", "再去",
+        "再读", "再看", "再睡", "过会", "稍后", "他说", "她说", "输出", "分类", "翻译", "“", "「", '"',
+        "don't", "don’t", "donot", "notyet", "later", "tomorrow",
+    )):
+        return "none"
+    schema = {
+        "type": "object",
+        "properties": {
+            "subject": {"enum": ["self", "assistant", "together", "someone_else", "unclear"]},
+            "intent": {"type": "string", "enum": ["other", "question", "negation", "self", "future", "quote", "meta", "invitation"]},
+            "target": {"enum": ["none", "chat", "talk", "eat", "drink", "play", "walk", "reply", "other", "nap", "read"]},
+        },
+        "required": ["subject", "intent", "target"],
+        "additionalProperties": False,
+    }
+    prompt = (
+        "Classify the user utterance. An invitation is a direct positive request to the assistant "
+        "to start reading a book (read) or go to sleep / take a rest (nap) right now. If the user "
+        "requests chatting, drinking or replying (even a specific reply) classify that as other and "
+        "use the correct target. A negated or cancelled request is never an invitation. Use JSON."
+    )
+    def utterance(value):
+        return {"role": "user", "content": "Classify: " + json.dumps(value, ensure_ascii=False)}
+
+    messages = [{"role": "system", "content": prompt}]
+    for example, intent, target in INVITE_EXAMPLES:
+        subject = {"self": "self", "quote": "someone_else"}.get(intent, "assistant")
+        label = {"subject": subject, "intent": intent, "target": target}
+        messages.extend([utterance(example), {"role": "assistant", "content": json.dumps(label)}])
+    messages.append(utterance(text))
+    body = {
+        "messages": messages,
+        "response_format": {"type": "json_object", "schema": schema},
+        "stream": False,
+        "max_tokens": 64,
+        "temperature": 0,
+        "cache_prompt": False,
+    }
+    request = urllib.request.Request(
+        ORIGIN + "/v1/chat/completions", data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with opener.open(request, timeout=6) as reply:
+        choice = json.load(reply)["choices"][0]
+    if choice.get("finish_reason") != "stop":
+        return "none"
+    result = json.loads(choice["message"]["content"])
+    for subject in ("assistant", "together"):
+        for target in ("nap", "read"):
+            if result == {"subject": subject, "intent": "invitation", "target": target}:
+                return target
+    return "none"
+
+
 def relay(envelope, emit):
     if not isinstance(envelope, dict):
         raise ValueError("bad envelope")
@@ -241,6 +327,9 @@ def relay(envelope, emit):
         raise ValueError("bad protocol")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     op = envelope.get("op", "chat")
+    if op == "invite":
+        emit({"invite": classify_invitation(opener, envelope.get("text"))})
+        return
     if op == "probe" or (op == "chat" and envelope.get("messages") == []):
         _probe(opener, emit)
         return
@@ -274,7 +363,8 @@ def relay(envelope, emit):
         headers={"Content-Type": "application/json"},
     )
     with opener.open(request, timeout=120) as reply:
-        consume(reply, emit, collect_summary=collect_summary)
+        consume(reply, emit, collect_summary=collect_summary,
+                offer_invites=op == "chat" and envelope.get("life_invites") == 1)
 
 
 def send(event):

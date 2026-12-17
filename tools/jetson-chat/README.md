@@ -40,4 +40,10 @@ Windows 先确保所选 SSH 别名已验证主机密钥、支持非交互认证�
 - `op: "chat"`：接受 `1..201` 条交替 `user`/`assistant` 消息（单条 `<= 16384` 字符）、可选 `scene`（白名单 `chat` / `late_night` / `quiet_work` / `rest`）、可选 `memories`（`<= 30` 条、每条 `<= 256` 字符）与 `summary`（`<= 8192` 字符），按 `persona -> [当前场景] -> [已确认的长期记忆] -> [前情摘要]` 严格顺序装配单一 `system` 前缀以复用 `cache_prompt`（`reset_cache: true` 时显式关闭）。`max_tokens` 钳位至 `64..4096`（默认 `1024`）。流式输出 `{"delta": ...}`，忽略 `reasoning_content`，仅在收到 `finish_reason == "stop"` 与 `[DONE]` 时返回 `{"done": true, "prompt_tokens"?, "cached_tokens"?}`；截断或异常结束返回 `limit` / `incomplete` / `unavailable`（不透传服务端原文）。
 - `op: "compact"`：接受 `prior_summary`（`<= 8192` 字符）与 `1..200` 组 `{user, assistant}` 对话（使用 `compact.txt` 指令，`temperature=0.2`、`cache_prompt=false`、`max_tokens <= 1536`），仅在完整结束时返回 `{"summary": ...}`。
 
+### 可选的读书与休息邀请
+
+新桌宠在 `op: "chat"` 请求中附带 `life_invites: 1`。本目录新版脚本只在正常结束的 `done` 末包中回传同一标记。旧客户端不请求能力，旧脚本忽略字段，双方仍能按原协议聊天。桌宠先完成本轮文字，再通过相同的固定 SSH 命令发起独立的 `{"version":2,"op":"invite","text":"早点睡吧"}`。分类限当前用户这一句，至多 4,000 字，使用同一个容器内模型与约束输出，超时或失败不重试。不会读取助手正文、对话历史或长期记忆。
+
+回包仅有 `{"invite":"nap"}`、`{"invite":"read"}` 或 `{"invite":"none"}`。明确否定、推迟或引用等情况可提前弃权。只有模型同时判为向角色发出的当下邀请且目标受支持，才可能向[本地生活调度器](../../docs/autonomous-life.md)提议。实例、版本、有效期和动作进度都由桌宠负责。新前台请求会取消未完成的分类。
+
 从仓库根目录运行 `uv run --project tools/art-pipeline --locked python -B -m unittest discover -s tools/jetson-chat` 检查协议。
