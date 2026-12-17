@@ -28,8 +28,8 @@ export function createVoiceSession({ configPath, fixture = false, emit, onPhrase
     emit({ type: 'state', state: 'ended' });
   }
 
-  function receive(text) {
-    if (!signal.aborted) void call.receive(text).catch(() => stop('turn'));
+  function receive(text, accept = call.receive) {
+    if (!signal.aborted) void accept(text).catch(() => stop('turn'));
   }
 
   async function listen() {
@@ -37,11 +37,16 @@ export function createVoiceSession({ configPath, fixture = false, emit, onPhrase
     if ((await listener.lines.next()).value !== 'prepared') throw new Error('Listener unavailable');
     signal.throwIfAborted();
     listener.child.stdin.write('consented-one-call\n');
+    let pending;
     for await (const line of listener.lines) {
       if (signal.aborted || line === 'ended') return stop();
       if (line === 'listening') transition('listening');
-      else if (line.startsWith('speech:')) receive(Buffer.from(line.slice(7), 'base64').toString('utf8'));
-      else throw new Error('Unexpected listener event');
+      else if (line === 'onset') pending = call.beginRecognition();
+      else if (line === 'rejected') pending = undefined;
+      else if (line.startsWith('speech:')) {
+        if (pending) receive(Buffer.from(line.slice(7), 'base64').toString('utf8'), pending);
+        pending = undefined;
+      } else throw new Error('Unexpected listener event');
     }
     if (!signal.aborted) stop('listener');
   }

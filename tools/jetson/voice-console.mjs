@@ -20,6 +20,15 @@ async function localCheck() {
     const { pcm } = await worker.request('tts', { text: '明天我们一起去图书馆看书。', fixture: true });
     const { text } = await worker.request('recognize', { pcm });
     if (!text?.trim()) throw new Error('Synthetic dictation failed');
+    // Exercise the same async recognizer and onset ordering as a live call.
+    // Its synthetic branch never selects an audio input device.
+    const probe = runSpeechScript('./windows-listener.ps1');
+    probe.child.stdin.end('synthetic:' + pcm + '\n');
+    const events = [];
+    for await (const event of probe.lines) events.push(event.split(':')[0]);
+    if (events[0] !== 'prepared' || events[1] !== 'onset' || events[2] !== 'speech') {
+      throw new Error('Synthetic listener event order failed');
+    }
     console.log('中文听写已加载并识别合成语音。未打开麦克风、连接设备或播放声音。');
   } finally {
     worker.close();

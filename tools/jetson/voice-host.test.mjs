@@ -80,7 +80,7 @@ function harness({ fixture = false, waitForPermission = false, offline = false }
   return {
     observed, requests, operations, input, recognition, prepared: prepared.promise,
     send(message) { input.write(JSON.stringify(message) + '\r\n'); },
-    hear(text) { recognition.write('speech:' + Buffer.from(text).toString('base64') + '\n'); },
+    hear(text, onset = true) { recognition.write((onset ? 'onset\n' : '') + 'speech:' + Buffer.from(text).toString('base64') + '\n'); },
     until, state: expected => until(event => event.state === expected),
   };
 }
@@ -142,6 +142,30 @@ test('host interrupt waits for reset, closes the mouth and accepts another turn 
   await h.state('ended');
   assert.doesNotMatch(JSON.stringify(h.observed), /看书|走路|第一句|现在呢/);
   assert.deepEqual(h.operations.slice(-2), ['listener-stop', 'worker-stop']);
+});
+
+test('a recognition begun before manual interruption cannot create a late model turn', async () => {
+  const h = harness();
+  h.send(start);
+  await h.state('listening');
+  h.hear('你在读什么');
+  await h.until(e => e.speech > 0);
+  h.recognition.write('onset\n');
+  await new Promise(resolve => setImmediate(resolve));
+  h.send({ type: 'interrupt' });
+  await h.state('listening');
+  h.hear('上一轮迟到的文字', false);
+  h.hear('重复结果', false);
+  h.recognition.write('onset\nrejected\n');
+  h.hear('被拒绝的结果', false);
+  h.hear('换个话题');
+  await h.state('thinking');
+  await h.state('listening');
+  assert.equal(h.requests.length, 2);
+  assert.doesNotMatch(JSON.stringify(h.requests), /迟到|重复结果|被拒绝/);
+  assert.match(h.requests.at(-1).at(-1).text, /换个话题/);
+  h.send({ type: 'stop' });
+  await h.state('ended');
 });
 
 test('listener lock signal, host EOF and duplicate approval release both devices during playback', async () => {

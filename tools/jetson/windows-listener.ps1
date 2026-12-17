@@ -44,7 +44,33 @@ public static class CallListener {
             SystemEvents.PowerModeChanged += Power;
             try {
                 Console.WriteLine("prepared");
-                if (Console.ReadLine() != "consented-one-call" || Stop.WaitOne(0) || !Accessible()) return;
+                // Tag the turn at onset. A final dictation result may
+                // arrive after playback or an explicit cancellation.
+                speech.SpeechDetected += delegate {
+                    if (!Stop.WaitOne(0) && Accessible()) Console.WriteLine("onset");
+                };
+                speech.SpeechRecognitionRejected += delegate {
+                    if (!Stop.WaitOne(0)) Console.WriteLine("rejected");
+                };
+                speech.SpeechRecognized += delegate(object sender, SpeechRecognizedEventArgs e) {
+                    if (!Stop.WaitOne(0) && Accessible())
+                        Console.WriteLine("speech:" + Convert.ToBase64String(Encoding.UTF8.GetBytes(e.Result.Text)));
+                };
+                speech.RecognizeCompleted += delegate { Stop.Set(); };
+                string request = Console.ReadLine();
+                if (String.IsNullOrEmpty(request) || Stop.WaitOne(0)) return;
+                if (request.StartsWith("synthetic:", StringComparison.Ordinal)) {
+                    var format = new System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,
+                        System.Speech.AudioFormat.AudioBitsPerSample.Sixteen,
+                        System.Speech.AudioFormat.AudioChannel.Mono);
+                    using (var audio = new System.IO.MemoryStream(Convert.FromBase64String(request.Substring(10)))) {
+                        speech.SetInputToAudioStream(audio, format);
+                        speech.RecognizeAsync(RecognizeMode.Multiple);
+                        if (!Stop.WaitOne(10000)) speech.RecognizeAsyncCancel();
+                    }
+                    return;
+                }
+                if (request != "consented-one-call" || !Accessible()) return;
                 using (var owner = new Mutex(false, @"Local\AquaAvatar-Voice-Call")) {
                     if (!owner.WaitOne(0)) return;
                     try {
@@ -52,11 +78,6 @@ public static class CallListener {
                             Console.ReadLine(); // hangup command or parent EOF
                             Stop.Set();
                         });
-                        speech.SpeechRecognized += delegate(object sender, SpeechRecognizedEventArgs e) {
-                            if (!Stop.WaitOne(0) && Accessible())
-                                Console.WriteLine("speech:" + Convert.ToBase64String(Encoding.UTF8.GetBytes(e.Result.Text)));
-                        };
-                        speech.RecognizeCompleted += delegate { Stop.Set(); };
                         speech.SetInputToDefaultAudioDevice();
                         speech.RecognizeAsync(RecognizeMode.Multiple);
                         Console.WriteLine("listening");
