@@ -54,6 +54,12 @@ class GroundDrag:
         self.offset = x, y
         return self.offset
 
+
+def mature_drag():
+    """Shared tuning for the turn animation and the direct manipulation study."""
+    return GroundDrag(mass=1.35, stiffness=160, damping=16)
+
+
 def weights(z):
     """Mature rest-space bend and contact weights on one horizontal section.
 
@@ -69,7 +75,7 @@ def weights(z):
 
 def look_back(end=75):
     """Intent follows the head turn. The supported lobes can stick or slip."""
-    solver = GroundDrag(mass=1.35, stiffness=160, damping=16)
+    solver = mature_drag()
     prev = (0., 0.)
 
     def ease(start, stop):
