@@ -6,7 +6,7 @@
 
 | 工作 | 先做什么 | 接手时需要留意 |
 |---|---|---|
-| 美术与动画 | 审阅 [Mature 睡前关键帧 V1](../evaluations/results/mature-bedtime-v1.md)，重点看尾叶绕过脚跟、收上床与支撑脚换重心 | 角色资产图以原始多视图生成。场景关键帧以资产图对齐人物、以已选场景对齐空间。运行版完整就寝仍在 Chibi |
+| 美术与动画 | 审阅 [Mature 睡前差分 V2](../evaluations/results/mature-bedtime-v2.md)，可单独循环转身、坐床沿和尾巴收上床 | 保留 V1 的 16 张关键帧，新增 18 张。运行版完整就寝仍在 Chibi |
 | AI 与生活系统 | 按 [自主生活系统设计](autonomous-life.md) 把 Jetson 的可选意愿接入同一邀请入口 | 本地调度、有限离线恢复和状态注入已接入。Jetson v2 仍只有文字，禁止解析聊天正文执行动作 |
 
 两路共用[睡前分镜](../packages/contracts/bedtime.json)。5C 通过《Aqua 的睡前时光》后再扩大出图。保留 P4–P9 和下列未完成项目，进度按实测更新。

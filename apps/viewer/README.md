@@ -10,6 +10,10 @@ node apps/viewer/serve.mjs
 
 ## 睡前时光
 
+**Mature 连续播放。** 双击本机 `.local/bedtime/mature/v2/index.html`。可循环全片或单独检查转身、坐床沿、收尾上床。空格暂停和继续，左右键逐帧，进度条可拖动。`review.html` 支持并排审图与查看提示词。`Aqua-Mature-Bedtime-v2.mp4` 使用同一份时长表。见 [V2 连播记录](../../evaluations/results/mature-bedtime-v2.md)。
+
+离线模板 [bedtime-playback.html](bedtime-playback.html) 读取和关键帧页相同的 `frames.js`，额外使用每帧的正数 `durationMs` 及 `segment`（`turn`、`sit`、`tail` 或 `null`）。分段包含首尾关键帧。所有图片解码完成后才开始计时，切换画面保持原比例。
+
 **Mature 关键帧审阅。** 在本机打开 `.local/bedtime/mature/v1/index.html`，可用方向键逐帧查看、并排对比相邻画面或切到纵览。点击画面打开原图。阅读原画之后的每帧都附生成提示词。画面说明及待补动作见 [V1 审图记录](../../evaluations/results/mature-bedtime-v1.md)。
 
 离线模板 [keyframes.html](keyframes.html) 与本机 `frames.js` 放在同一目录。后者用 `window.AQUA_FRAMES` 提供有序数组，各项包含 `id`、`title`、`note`、相对图片路径 `file` 和可空的提示词路径 `prompt`。地址末尾加 `#sheet` 可查看四列排版。图片和分镜数据只在本机使用。

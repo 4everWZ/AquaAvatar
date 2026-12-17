@@ -20,6 +20,7 @@
 
 ## 2.0 实测与验收记录
 
+- [Wave 5 · Mature 睡前差分 V2 连播记录](../evaluations/results/mature-bedtime-v2.md)
 - [Wave 5 · Mature 睡前关键帧 V1 审图记录](../evaluations/results/mature-bedtime-v1.md)
 - [Wave 5 · 独立站姿、整图夜读和 Chibi 捧书接触检查](../evaluations/results/aqua-v2-wave5-portraits.md)
 - [Wave 5 · Mature 阅读立绘与 alpha.6 原生宽景](../evaluations/results/aqua-v2-wave5-reading.md)

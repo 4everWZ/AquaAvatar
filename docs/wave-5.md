@@ -8,7 +8,7 @@
 
 ## 从哪里开始
 
-[Mature 睡前关键帧 V1](../evaluations/results/mature-bedtime-v1.md) 已完成首轮选图，涵盖夜读、合书、放书、起身、迈步、坐床和入被。等待构图审阅，尚未接入桌宠。验收时仍需单独检查步态连续性、床面与被褥的遮挡和实际命中。
+[Mature 睡前关键帧 V1](../evaluations/results/mature-bedtime-v1.md) 已确认构图。[V2 连播](../evaluations/results/mature-bedtime-v2.md) 补画了转身、坐床沿和鲸尾上床三段。完整序列目前供离线审阅。接入桌宠前仍需统一各机位底图，检查步态连续性、床面与被褥的遮挡和实际命中。
 
 | 已有基础 | 下一项要验证的能力 |
 |---|---|
