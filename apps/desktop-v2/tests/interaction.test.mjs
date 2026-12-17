@@ -185,6 +185,7 @@ test('stride reports the accepted direction and ignores a move reply after the h
   try {
     const bridge = await import('../src/bridge.ts?stride')
     await bridge.requestLife('snapshot', '', 4, true)
+    await bridge.requestLife('snapshot', '', 4, false, true)
     assert.equal(await bridge.stride('begin', 5, .48), -1)
     assert.deepEqual(dataset, { stride: 'moving', direction: '-1' })
     const footfall = bridge.stride('move', 5, .11)
@@ -193,7 +194,8 @@ test('stride reports the accepted direction and ignores a move reply after the h
     await footfall
     assert.deepEqual(dataset, { stride: 'idle', direction: '0' })
     assert.deepEqual(calls, [
-      ['pet_life', { source: 'snapshot', value: '', revision: 4, canStroll: true }],
+      ['pet_life', { source: 'snapshot', value: '', revision: 4, canStroll: true, canPutBook: false }],
+      ['pet_life', { source: 'snapshot', value: '', revision: 4, canStroll: false, canPutBook: true }],
       ['pet_stride', { action: 'begin', revision: 5, travel: .48 }],
       ['pet_stride', { action: 'move', revision: 5, travel: .11 }],
       ['pet_stride', { action: 'end', revision: 5, travel: 0 }],
