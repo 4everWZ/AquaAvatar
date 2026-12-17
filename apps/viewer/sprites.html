@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src blob:; connect-src blob:; object-src 'none'; base-uri 'none'">
+  <title>Aqua · 本地精灵包</title>
+  <link rel="stylesheet" href="./viewer.css">
+  <link rel="stylesheet" href="./sprites.css">
+  <script type="module" src="./sprites.mjs"></script>
+</head>
+<body>
+  <header class="appbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">≈</span>
+      <div><span class="product">Aqua Avatar</span><h1>本地精灵包</h1></div>
+    </div>
+    <nav class="viewer-links"><a href="./index.html">返回动作检视</a></nav>
+  </header>
+  <main class="workspace">
+    <section class="preview" aria-label="精灵预览">
+      <div class="bar">
+        <button type="button" id="choose">选择精灵包目录</button>
+        <input type="file" id="directory" webkitdirectory hidden>
+        <label class="backdrop-label"><span>背景</span>
+          <select id="background">
+            <option value="deep">深色</option>
+            <option value="light">浅色</option>
+            <option value="grid">透明棋盘</option>
+          </select>
+        </label>
+      </div>
+      <div id="stage" class="stage" data-background="deep">
+        <div id="empty">
+          <strong>选择一个形态的 sprite 目录</strong>
+          <p>目录内需有 manifest.json 和对应的 PNG 或 WebP 图集。</p>
+          <p>仅在本页读取，不上传或安装素材。</p>
+        </div>
+      </div>
+      <div class="transport">
+        <button type="button" id="play" disabled>播放</button>
+        <input type="range" id="frame" min="1" max="1" step="1" value="1" aria-label="动作帧" disabled>
+        <output id="position" for="frame">—</output>
+      </div>
+    </section>
+    <aside class="inspector" aria-labelledby="heading">
+      <div class="panel-heading"><h2 id="heading">当前精灵包</h2></div>
+      <p id="info">尚未选择</p>
+      <label class="activity-label">动作<select id="clip" aria-label="动作" disabled></select></label>
+      <p id="spec"></p>
+      <output id="status" role="status" class="connection">等待选择</output>
+    </aside>
+  </main>
+</body>
+</html>

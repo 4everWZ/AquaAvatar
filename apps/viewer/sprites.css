@@ -1,0 +1,24 @@
+#empty {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: min(88%, 440px);
+  padding: 22px;
+  background: #182439eb;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  text-align: center;
+}
+#empty strong { font-size: 17px; }
+#empty p { margin: 10px 0 0; color: #c2d4ee; }
+#clip { width: 74%; }
+#position { width: auto; min-width: 7ch; }
+#info, #spec { color: var(--muted); }
+#status { border-top: 1px solid var(--line); padding-top: 14px; overflow-wrap: anywhere; }
+#status::before { flex: none; }
+#status[data-state="error"] { color: #ffc19c; }
+.stage canvas { pointer-events: none; }
+.stage canvas[data-loading] { visibility: hidden; }
+@media (min-width: 721px) {
+  .stage { min-height: 320px; }
+}
