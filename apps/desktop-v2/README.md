@@ -1,13 +1,13 @@
 # Aqua Avatar 2.0 桌宠预览
 
-Windows x64 的 `2.0.0-alpha.8` 使用 Tauri 2、系统 WebView2、React 和 TypeScript。角色正式名称为 **Aqua**（「大肥鱼」为昵称，包 ID 为 `dafeiyu`）。两种形态共用本地生活状态。Chibi 采用烘焙动作。Mature 在看书时进入[正式阅读场景](../../evaluations/results/aqua-v2-wave5-portraits.md)，其他姿态目前使用站姿绑定。
+Windows x64 的 `2.0.0-alpha.9` 使用 Tauri 2、系统 WebView2、React 和 TypeScript。角色正式名称为 **Aqua**（「大肥鱼」为昵称，包 ID 为 `dafeiyu`）。两种形态共用本地生活状态。Chibi 采用烘焙动作。Mature 使用[端正站姿和透明阅读小景](../../evaluations/results/mature-nook.md)。
 
 ## 查看 Mature 捧书
 
-1. 在桌宠上右键进入编辑，按 F 切到常规版，按 Esc 完成。悬停后点「动 → 看书」。进入沙发近景，Aqua 可以拿着书抬眼回应。
-2. 点「全景」查看整间小屋，点「近景」返回。普通模式下只有角色和显示的控件接收点击，背景、投影、腿与鲸尾间的空隙可点到下方窗口。
+1. 在桌宠上右键进入编辑，按 F 切到常规版，按 Esc 完成。悬停后点「动 → 看书」。默认显示透明小景，角色、鲸尾、沙发与茶桌完整入画。她可以拿着书抬眼回应。
+2. 在「详 → 状态」打开「常规版阅读时显示完整房间」，可切换「全景」与「近景」。设置按每只宠物保存在 `desktop-v2/pets/pet-<id>/room.json`。关闭后立即回到小景，保留阅读进度。普通模式下只有角色和显示的控件接收点击，家具、投影、腿与鲸尾间的空隙可点到下方窗口。
 3. 点「家具」临时展开全景。窗边小屋里，点左侧桌上的书邀请继续阅读，点沙发右侧的靠垫邀请休息。旧包保留沙发和床的入口。选中一次、按 Esc、隐藏窗口、进入编辑或离开房间都会退出选择。已有安排可点「动 → 取消邀请」。
-4. 离线预览文件 `reading.html` 可独立切换近景、全景、全身和特写，演示安静阅读与回应，不连接服务或改动生活进度。
+4. 离线预览文件 `reading.html` 可独立切换透明小景、近景、全景、全身和特写，演示安静阅读与回应，不连接服务或改动生活进度。
 
 ## 试用睡前流程
 
@@ -30,7 +30,7 @@ Windows x64 的 `2.0.0-alpha.8` 使用 Tauri 2、系统 WebView2、React 和 Typ
 
 准备 Windows x64、WebView2、MSVC C++ 工具链、Rust、Node.js 24 与 pnpm 10.28.1。在本目录执行以下命令。`AQUA_RIG_DIR` 指向包含 `q/png`、`mature/png` 各六张授权 PNG 的目录，默认 `.local/rig-assets`。`AQUA_SPRITE_DIR` 默认为 `.local/sprite-pack/full`，两种形态可独立提供 `<form>/sprite/manifest.json` 及图集。两包都会先校验，错放或损坏会中止装配。
 
-可选的 `AQUA_READING_DIR` 默认指向 `.local/reading`。按[美术规范](../../docs/mature-art.md)准备 `mature/reading/manifest.json`、清单内 PNG 和 `mature/reading/room.png`。`mature/png/01.reading.json` 标记原位配准的六层站姿包，须与六张 PNG 一起更新。预览导出和 `--verify-room` 需要阅读包，其他构建可省略该包。
+可选的 `AQUA_READING_DIR` 默认指向 `.local/reading`。按[美术规范](../../docs/mature-art.md)准备 `mature/reading/manifest.json`、清单内 PNG 和 `mature/reading/room.png`。同目录的 `nook.png` 与房间图等大且含透明通道。缺少小景时默认只显示透明角色。`mature/png/01.reading.json` 标记原位配准的六层站姿包，须与六张 PNG 一起更新。预览导出和 `--verify-room` 需要阅读包，其他构建可省略该包。
 
 ```powershell
 pnpm install --frozen-lockfile --ignore-scripts

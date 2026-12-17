@@ -4,7 +4,7 @@
 
 2026-12-17 完成 **5A 共用样例和 5B 阅读技术验证**。[首轮验证](../evaluations/results/aqua-v2-wave5-bedtime.md)覆盖 Chibi 就寝流程和合成小屋。[第二轮验证](../evaluations/results/aqua-v2-wave5-reading.md)覆盖 Mature 局部动画、原位回答、房间穿透和临时家具互动。[第三轮验证](../evaluations/results/aqua-v2-wave5-portraits.md)已完成整图夜读、独立站姿与 Chibi 捧书接触复查。5B 仍需验证离座、步态与支撑脚连续性，5C–5E 尚未验收。保留 [2.0 路线图](aqua-avatar-2.0.md) 中 P4–P9 的交付目标。5C 通过后再扩充几十套立绘。
 
-[共用分镜](../packages/contracts/bedtime.json)定义样片的两处锚点、七个阶段和 Chibi 片段映射。[浏览器样片](../apps/viewer/README.md)可独立回放。[桌宠 alpha.8](../apps/desktop-v2/README.md) 由本地时钟调度活动，收到渲染回报后逐步推进。样片中的阅读和睡眠时长只服务于检视。
+[共用分镜](../packages/contracts/bedtime.json)定义样片的两处锚点、七个阶段和 Chibi 片段映射。[浏览器样片](../apps/viewer/README.md)可独立回放。[桌宠 alpha.9](../apps/desktop-v2/README.md) 由本地时钟调度活动，收到渲染回报后逐步推进。样片中的阅读和睡眠时长只服务于检视。Mature 看书默认显示[透明小景](../evaluations/results/mature-nook.md)，从设置可打开完整房间。
 
 ## 从哪里开始
 

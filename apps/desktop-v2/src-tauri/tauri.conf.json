@@ -1,6 +1,6 @@
 {
   "productName": "AquaAvatar",
-  "version": "2.0.0-alpha.8",
+  "version": "2.0.0-alpha.9",
   "identifier": "app.aquaavatar.desktop.p0",
   "build": { "frontendDist": "../dist" },
   "app": {
