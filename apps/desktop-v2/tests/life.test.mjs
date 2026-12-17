@@ -6,7 +6,8 @@ import { createLifePlayer } from '../src/life.ts'
 import { createDesktopMotion } from '../src/desktopMotion.ts'
 import { supportsPosture } from '../src/gaits.mjs'
 
-function snapshot(index) {
+function snapshot(step) {
+  const index = typeof step === 'number' ? step : fixture.steps.findIndex(s => s.id === step)
   const { id, posture, location } = fixture.steps[index]
   const pending = index > 0 && index < fixture.steps.length - 1
   return {
@@ -18,22 +19,23 @@ function snapshot(index) {
 test('acknowledges only visible ready clips, once per revision, through nap', async t => {
   const displayed = [], calls = [], notices = []
   let index = 0
-  const player = createLifePlayer(async (source, value, rev) => {
+  const player = createLifePlayer(async (source, value, rev, _, canPutBook) => {
     if (source === 'snapshot') return snapshot(index)
     assert.equal(rev, index + 1)
     if (source === 'invite') assert.equal(value, 'nap')
     else {
       assert.equal(source, 'complete')
       assert.equal(value, fixture.steps[index].id)
+      assert.equal(canPutBook, value === 'close_book' || value === 'put_book')
     }
     calls.push([source, value])
     return snapshot(++index)
-  }, (s, clip) => displayed.push(clip), text => notices.push(text))
+  }, (s, clip) => displayed.push(clip), text => notices.push(text), undefined, () => ({ frames: 3, loop: false }))
   t.after(() => player.dispose())
   player.visible(true)
   await setImmediate()
   await player.invite()
-  const frame = (clip, ready = true) => player.frame({ dt: .1, sprite: { clip, ready } })
+  const frame = (clip, ready = true, index = 0) => player.frame({ dt: .1, sprite: { clip, ready, index } })
   player.visible(false)
   for (let i = 0; i < 20; i++) frame('read_out')
   player.visible(true)
@@ -46,8 +48,8 @@ test('acknowledges only visible ready clips, once per revision, through nap', as
     }
     for (let n = 100; n < step.durationMs; n += 100) frame(step.clip)
     assert.equal(calls.length, before)
-    frame(step.clip)
-    frame(step.clip)
+    frame(step.clip, true, 2)
+    frame(step.clip, true, 2)
     if (step.id === 'walk') {
       // Matching the old timed sprite must not advance a real window walk.
       assert.equal(calls.length, before)
@@ -62,6 +64,57 @@ test('acknowledges only visible ready clips, once per revision, through nap', as
   assert.equal(displayed.at(-1), 'nap')
 })
 
+test('a frozen last pose, hidden frames and unloaded cells cannot confirm a book handoff', async t => {
+  const calls = [], displayed = []
+  const player = createLifePlayer(async (source, step, rev, _, canPutBook) => {
+    if (source === 'snapshot') return snapshot('put_book')
+    calls.push([source, step, rev, canPutBook])
+    return snapshot('stand')
+  }, (_, clip) => displayed.push(clip), () => {}, undefined, () => ({ frames: 4, loop: false }))
+  t.after(() => player.dispose())
+  const frame = (index, ready = true, clip = 'put_book') => player.frame({ dt: .1, sprite: { index, ready, clip } })
+  player.visible(true)
+  await setImmediate()
+  for (let i = 0; i < 30; i++) frame(3)
+  assert.deepEqual(displayed, ['put_book', 'put_book']) // one retry when the atlas arrived late
+  player.visible(false)
+  frame(0)
+  player.visible(true)
+  await setImmediate()
+  for (let i = 0; i < 30; i++) frame(3)
+  assert.deepEqual(calls, [])
+  for (let i = 0; i < 25; i++) {
+    frame(1)
+    frame(3, false)
+    frame(3, true, 'pet_head')
+  }
+  assert.deepEqual(calls, [])
+  frame(3)
+  frame(3)
+  await setImmediate()
+  frame(3)
+  assert.deepEqual(calls, [['complete', 'put_book', snapshot('put_book').revision, true]])
+  assert.equal(displayed.at(-1), 'idle')
+})
+
+test('without a usable handoff the old pack skips it, and a replaced pack cancels it', async t => {
+  for (const info of [undefined, { frames: 1, loop: false }, { frames: 4, loop: true }]) {
+    for (const step of ['close_book', 'put_book']) {
+      const calls = []
+      const player = createLifePlayer(async (source, value, rev, _, canPutBook) => {
+        if (source === 'snapshot') return snapshot(step)
+        calls.push([source, value, rev, canPutBook])
+        return { ...snapshot('read'), revision: rev + 1 }
+      }, () => {}, () => {}, undefined, () => info)
+      t.after(() => player.dispose())
+      player.visible(true)
+      await setImmediate()
+      for (let i = 0; i < 12; i++) player.frame({ dt: .1, sprite: { clip: 'read_out', ready: true } })
+      assert.deepEqual(calls, [[step === 'close_book' ? 'complete' : 'cancel', step, snapshot(step).revision, false]])
+    }
+  }
+})
+
 const stride = { active: true, ready: true, clip: 'walk', done: false, blocked: false }
 const stroll = { ...snapshot(0), step: 'stroll', posture: 'walk', location: 'room', revision: 12 }
 
@@ -74,9 +127,13 @@ function motionFixture(t, form, sequence) {
   const frames = Array.from({ length: 12 }, (_, i) => ({
     atlas: 'walk', rect: [i * 16, 0, 16, 16], offset: [-8, 0],
   }))
+  const clip = { fps: 12, loop: true, facing: 'side', mirrorable: true, faceOverlay: 'none', pivot: [0.5, 1], frames }
   t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({
-    designWidth: 512, designHeight: 512,
-    clips: { walk: { frames } }, atlases: { walk: { file: 'walk.webp' } },
+    apiVersion: 1, format: 'aqua-sprite-pack', profile: 'full', form: 'q', defaultClip: 'idle',
+    designWidth: 512, designHeight: 512, bounds: [0, 0, 512, 512], padding: 0,
+    hitZones: { head: [0, 0, 1, .5], body: [0, .5, 1, 1], tail: [0, .5, .1, 1] },
+    clips: { idle: clip, walk: clip },
+    atlases: { walk: { file: 'walk.webp', mime: 'image/webp', width: 1024, height: 1536 } },
   }) }))
   globalThis.document = { baseURI: 'https://example.test/' }
   globalThis.Image = class {
@@ -138,7 +195,7 @@ test('only Chibi offers sitting and snacks, and stale activities never load Matu
 })
 
 test('the last Mature drawing stays visible during decode without counting as the next step', async t => {
-  const scene = motionFixture(t, 'mature', [snapshot(6)])
+  const scene = motionFixture(t, 'mature', [snapshot('nap')])
   await scene.tick()
   scene.motion.sync(stroll, 'mature')
   assert.ok(scene.motion.holding)
@@ -149,7 +206,7 @@ test('the last Mature drawing stays visible during decode without counting as th
   assert.ok(scene.motion.frame(0.1, false, false, false).ready)
   assert.equal(scene.motion.holding, false)
   assert.deepEqual(scene.painted, ['nap.png', 'settle.png'])
-  assert.equal(scene.motion.sync(snapshot(2), 'q'), false)
+  assert.equal(scene.motion.sync(snapshot('stand'), 'q'), false)
   assert.equal(scene.motion.holding, false)
 })
 
@@ -161,7 +218,7 @@ test('a transition absent from this form cancels without painting or completing 
 })
 
 test('Mature reaches nap after a real walk, without credit for paused time', async t => {
-  const sequence = [snapshot(3), snapshot(6)]
+  const sequence = [snapshot('walk'), snapshot('nap')]
   const scene = motionFixture(t, 'mature', sequence)
   for (let i = 0; i < 20; i++) await scene.tick(true)
   assert.deepEqual(scene.painted, [])
@@ -226,8 +283,8 @@ test('only the visible active revision can acknowledge a stroll, exactly once af
 
 test('blocked walks distinguish a skipped bedside displacement from failed art and a cancelled stroll', async t => {
   for (const [state, ready, command] of [
-    [stroll, true, 'cancel'], [stroll, false, 'cancel'], [snapshot(3), true, 'complete'],
-    [snapshot(3), false, 'cancel'], [snapshot(1), false, 'cancel'],
+    [stroll, true, 'cancel'], [stroll, false, 'cancel'], [snapshot('walk'), true, 'complete'],
+    [snapshot('walk'), false, 'cancel'], [snapshot(1), false, 'cancel'],
   ]) {
     const calls = []
     const player = createLifePlayer(async (source, value, revision) => {
@@ -319,7 +376,7 @@ test('deferred invitation keeps book, supports cancellation and ignores stale IP
   await player.invite()
   await player.invite()
   player.dispose()
-  player.accept(snapshot(6))
+  player.accept(snapshot('nap'))
   assert.deepEqual(calls, [['invite', 'nap', 1], ['cancel', '', 2]])
   assert.deepEqual(shown, ['read', 'read', 'read'])
 })

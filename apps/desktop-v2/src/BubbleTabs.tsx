@@ -19,7 +19,7 @@ const SCENE_LABEL: Record<string, string> = {
 
 const POSTURE_LABEL: Record<string, string> = {
   idle: '站立', sit: '坐着', read: '看书', eat: '吃点心', nap: '睡觉', walk: '走动',
-  close_book: '合书', stand: '起身', stroll: '散步', sit_bed: '坐到床边', tuck_in: '盖被子',
+  close_book: '合书', put_book: '放书', stand: '起身', stroll: '散步', sit_bed: '坐到床边', tuck_in: '盖被子',
 }
 
 export function MemoryTab({
@@ -158,6 +158,7 @@ export function SettingsTab({
         {ws.life && <>
           <div><dt>精力</dt><dd>{ws.life.energy} / 100</dd></div>
           <div><dt>位置</dt><dd>{({ sofa: '沙发', room: '房间', bedside: '床边', bed: '床上' } as Record<string, string>)[ws.life.location]}</dd></div>
+          <div><dt>书本</dt><dd>{{ hand: '手里', sofa: '沙发边', unknown: '位置未确认' }[ws.life.book]}</dd></div>
           <div><dt>生活记录</dt><dd>{ws.life.recent_events.slice(-3).join(' · ') || '暂无'}</dd></div>
           {ws.life.save_error && <div><dt>存档</dt><dd role="alert">暂未保存</dd></div>}
         </>}

@@ -670,11 +670,7 @@ async fn pet_set_pref(window: WebviewWindow, key: String, value: String) -> Resu
             let snapshot = app
                 .state::<chat::Chat>()
                 .life_action(id, "menu", &value, 0)?;
-            pet.eval(format!(
-                "window.dispatchEvent(new CustomEvent('aqua:life',{{detail:{}}}))",
-                json!(snapshot)
-            ))
-            .map_err(message)?;
+            display_life(&pet, snapshot)?;
         }
         "visibility" => {
             let on = match value.as_str() {
@@ -709,6 +705,14 @@ async fn pet_set_pref(window: WebviewWindow, key: String, value: String) -> Resu
     Ok(())
 }
 
+fn display_life(pet: &WebviewWindow, snapshot: life::LifeSnapshot) -> Result {
+    pet.eval(format!(
+        "window.dispatchEvent(new CustomEvent('aqua:life',{{detail:{}}}))",
+        json!(snapshot)
+    ))
+    .map_err(message)
+}
+
 #[tauri::command]
 fn pet_life(
     window: WebviewWindow,
@@ -716,6 +720,7 @@ fn pet_life(
     value: String,
     revision: u64,
     can_stroll: Option<bool>,
+    can_put_book: Option<bool>,
 ) -> Result<life::LifeSnapshot> {
     let id = id_of(window.label(), "pet")?;
     let chat = window.state::<chat::Chat>();
@@ -724,7 +729,10 @@ fn pet_life(
             id,
             can_stroll.unwrap_or(false) && stride::available(&window, id),
         )),
-        "complete" | "invite" | "cancel" => chat.life_action(id, &source, &value, revision),
+        "complete" => {
+            chat.renderer_action(id, &source, &value, revision, can_put_book.unwrap_or(false))
+        }
+        "invite" | "cancel" => chat.life_action(id, &source, &value, revision),
         _ => Err("unknown life action".into()),
     }
 }

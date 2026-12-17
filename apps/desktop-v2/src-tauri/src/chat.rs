@@ -402,6 +402,28 @@ pub struct Chat {
 }
 
 impl Chat {
+    // Only --verify-life calls this against its isolated in-memory store. Pick
+    // a reproducible daytime draw, then let the normal idle poll make the choice.
+    pub fn verify_daytime_draw(&self, id: usize) -> Result<(usize, LifeSnapshot), String> {
+        let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
+        let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        let mut day = session.world.clock(false);
+        day.hour = 14;
+        day.can_stroll = Some(true);
+        let mut idle = Life::new(day.now.saturating_sub(120));
+        for seed in 1..=256 {
+            idle.stagger(seed);
+            let mut trial = idle.clone();
+            trial.poll(day);
+            if trial.posture() == "read" {
+                session.world.life = idle;
+                session.sync_life(&self.store, id, day, None)?;
+                return Ok((seed, session.world.life_snapshot()));
+            }
+        }
+        Err("验证时钟没有抽到阅读。".into())
+    }
+
     pub fn new(
         backend: Option<Arc<dyn Backend>>,
         store: ChatStore,
@@ -496,10 +518,15 @@ impl Chat {
     }
 
     pub fn life_action(&self, id: usize, source: &str, value: &str, revision: u64) -> Result<LifeSnapshot, String> {
+        self.renderer_action(id, source, value, revision, false)
+    }
+
+    pub fn renderer_action(&self, id: usize, source: &str, value: &str, revision: u64, can_put_book: bool) -> Result<LifeSnapshot, String> {
         let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
         let busy = state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send);
         let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
-        let clock = session.world.clock(busy);
+        let mut clock = session.world.clock(busy);
+        clock.can_put_book = can_put_book;
         session.resume_if_needed(&self.store, id, clock)?;
         session.sync_life(&self.store, id, clock, Some((source, value, revision)))?;
         Ok(session.world.life_snapshot())

@@ -316,7 +316,13 @@ fn bedtime_check(pet: &WebviewWindow, report: &mut Value) -> Result {
         ))
         .map_err(message)
     };
-    invoke("action", "read")?;
+    let (seed, chosen) = chat.verify_daytime_draw(1)?;
+    check(
+        "idle daytime choice",
+        chosen.posture == "read" && chosen.outcome == "idle" && chosen.book == "hand",
+    )?;
+    report["daytime_draw_seed"] = json!(seed);
+    display_life(pet, chosen)?;
     wait("full Chibi read clip", 5, || {
         eval(pet, read).ok() == Some(json!(true))
     })?;
@@ -449,6 +455,7 @@ fn bedtime_sequence(pet: &WebviewWindow, target: &str, report: &mut Value) -> Re
             .map_err(message)?;
     let mut clips = vec![];
     let mut direction = 0;
+    let mut handoff = false;
     for step in fixture["steps"]
         .as_array()
         .ok_or("missing bedtime steps")?
@@ -457,6 +464,16 @@ fn bedtime_sequence(pet: &WebviewWindow, target: &str, report: &mut Value) -> Re
         .filter(|step| !mature || matches!(step["id"].as_str(), Some("walk" | "nap")))
     {
         let clip = &step["clip"];
+        if step["id"] == "put_book" && step["optional"] == true {
+            wait("full or short book sequence", 5, || {
+                matches!(chat.life_snapshot(1).step.as_str(), "put_book" | "stand")
+            })?;
+            handoff = chat.life_snapshot(1).step == "put_book";
+            report["book_handoff_available"] = json!(handoff);
+            if !handoff {
+                continue;
+            }
+        }
         // A daytime invitation waits for the local reading grace period.
         let timeout = if clip == "read_out" { 24 } else { 5 };
         let phase = if clip == "nap" {
@@ -478,6 +495,17 @@ fn bedtime_sequence(pet: &WebviewWindow, target: &str, report: &mut Value) -> Re
         check(
             "clip agrees with local life",
             step["posture"] == state.posture && step["location"] == state.location,
+        )?;
+        let book = match step["id"].as_str() {
+            Some("close_book" | "put_book") => "hand",
+            _ if handoff || mature && report["book_handoff_available"] == true => "sofa",
+            _ => "unknown",
+        };
+        check(
+            "book agrees with renderer and chat",
+            state.book == book
+                && eval(pet, "document.documentElement.dataset.book")? == book
+                && json!(chat.action(1, "state", "")?)["world_state"]["life"]["book"] == book,
         )?;
         match clip.as_str() {
             Some("idle") => walk_start = Some(pet.outer_position().map_err(message)?),

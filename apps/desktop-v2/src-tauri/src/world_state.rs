@@ -271,6 +271,7 @@ impl WorldState {
             lively: self.body.autonomy_mode == "lively",
             chibi: self.body.form == "q",
             can_read: self.body.form == "q" || self.has_reading,
+            can_put_book: false,
             busy,
             can_stroll: None,
         }

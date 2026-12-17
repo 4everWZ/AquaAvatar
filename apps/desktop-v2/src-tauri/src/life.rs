@@ -28,6 +28,8 @@ pub struct Clock {
     pub lively: bool,
     pub chibi: bool,
     pub can_read: bool,
+    // Reported by the active renderer for this acknowledgement only.
+    pub can_put_book: bool,
     pub busy: bool,
     /// Only a renderer poll can grant or withdraw permission to move.
     pub can_stroll: Option<bool>,
@@ -66,6 +68,7 @@ enum Activity {
     Eat,
     Nap,
     CloseBook,
+    PutBook,
     Stand,
     Stroll,
     Walk,
@@ -116,6 +119,7 @@ impl Activity {
             Eat => ("stable", "eat", "sofa"),
             Nap => ("stable", "nap", "bed"),
             CloseBook => ("close_book", "read", "sofa"),
+            PutBook => ("put_book", "read", "sofa"),
             Stand => ("stand", "idle", "sofa"),
             Stroll => ("stroll", "walk", "room"),
             Walk => ("walk", "walk", "room"),
@@ -129,7 +133,8 @@ impl Activity {
 
     fn next(self) -> Option<Self> {
         Some(match self {
-            CloseBook => Stand,
+            CloseBook => PutBook,
+            PutBook => Stand,
             Stand => Walk,
             Walk => SitBed,
             SitBed => TuckIn,
@@ -140,7 +145,7 @@ impl Activity {
 
     fn cancel(self) -> Self {
         match self {
-            CloseBook => Read,
+            CloseBook | PutBook => Read,
             Stand => SofaIdle,
             Stroll | Walk => Idle,
             SitBed => BedsideSit,
@@ -157,7 +162,8 @@ impl Activity {
             Eat => "在沙发上吃点心",
             Nap => "在床上睡着了",
             CloseBook => "在沙发上合书",
-            Stand => "已把书放在沙发边，正在起身",
+            PutBook => "正准备把书放在沙发边",
+            Stand => "正在沙发边起身",
             Stroll => "正在房间里散步",
             Walk => "正在房间里走向床边",
             SitBed => "到了床边，正在坐下",
@@ -207,6 +213,8 @@ impl Event {
         let source = if self.offline { "离线推演 · " } else { "" };
         let description = if self.woke_up {
             "睡醒了"
+        } else if self.activity == PutBook {
+            "已把书放在沙发边"
         } else {
             self.activity.description()
         };
@@ -226,6 +234,10 @@ pub struct Life {
     settled_at: u64,
     // Keep sub-unit precision across frequent actions and restarts.
     energy_ticks: u64,
+    // Older saves have no evidence of the handoff. Never infer one from a
+    // standing pose, a menu override or an offline sleep.
+    #[serde(default)]
+    book_on_sofa: bool,
     #[serde(default)]
     events: Vec<Event>,
 }
@@ -241,6 +253,7 @@ impl Life {
             settled_at: now,
             next_at: now.saturating_add(45 + now % 46),
             energy_ticks: 70 * ENERGY_UNIT,
+            book_on_sofa: false,
             events: Vec::new(),
         }
     }
@@ -274,6 +287,7 @@ impl Life {
             && self.changed_at <= self.settled_at
             && self.events.len() <= KEEP_EVENTS
             && self.events.iter().all(|e| e.at <= self.settled_at)
+            && !(self.book_on_sofa && self.posture() == "read")
             && (self.activity.next().is_some() == (self.next_at == 0))
             && (self.activity != Stroll
                 || self.next_at == self.changed_at.saturating_add(STROLL_TIMEOUT))
@@ -321,10 +335,12 @@ impl Life {
             step: self.step().into(),
             pending: self.bedtime_pending().then(|| "nap".into()),
             outcome: self.outcome.label().into(),
-            book: if matches!(self.activity, Read | CloseBook) {
+            book: if self.posture() == "read" {
                 "hand"
-            } else {
+            } else if self.book_on_sofa {
                 "sofa"
+            } else {
+                "unknown"
             }
             .into(),
             changed_at: self.changed_at,
@@ -350,6 +366,11 @@ impl Life {
             "当前生活: {}，{energy}{decision}",
             self.activity.description()
         );
+        if self.book_on_sofa {
+            text.push_str("，书在沙发边");
+        } else if self.posture() == "read" {
+            text.push_str("，书还在手里");
+        }
         if !self.events.is_empty() {
             let recent = &self.events[self.events.len().saturating_sub(3)..];
             let labels: Vec<_> = recent.iter().map(Event::label).collect();
@@ -385,8 +406,17 @@ impl Life {
         self.settle(clock.now);
         let now = self.settled_at;
         let woke_up = self.activity == Nap && activity != Nap;
+        let placed = self.activity == PutBook && activity == Stand;
+        let resumed = matches!(self.activity, CloseBook | PutBook) && activity == Read;
+        if activity == Read {
+            self.book_on_sofa = false;
+        } else if placed {
+            self.book_on_sofa = true;
+        }
         if activity != self.activity
-            && (matches!(activity, Read | Nap | Eat | Stand | SitBed)
+            && !resumed
+            && (matches!(activity, Read | Nap | Eat | SitBed)
+                || placed
                 || (offline && activity == Idle)
                 || woke_up)
         {
@@ -396,7 +426,7 @@ impl Life {
             self.events.push(Event {
                 at: now,
                 offline,
-                activity,
+                activity: if placed { PutBook } else { activity },
                 woke_up,
             });
         }
@@ -483,6 +513,8 @@ impl Life {
             "complete" if value == self.step() => {
                 let next = match self.activity {
                     Walk if !clock.chibi => Nap,
+                    CloseBook if clock.chibi && !clock.can_put_book => Stand,
+                    PutBook if !clock.can_put_book => return Err("当前素材无法确认放书。".into()),
                     step if clock.chibi => step.next().ok_or("没有等待完成的动作。")?,
                     _ => return Err("当前形态无法完成这段动作。".into()),
                 };
@@ -644,6 +676,7 @@ mod tests {
             lively: false,
             chibi: true,
             can_read: true,
+            can_put_book: false,
             busy: false,
             can_stroll: None,
         }
@@ -653,6 +686,69 @@ mod tests {
         let mut life = Life::new(clock.now);
         life.act("menu", "read", 0, clock).unwrap();
         life
+    }
+
+    #[test]
+    fn restart_before_and_after_placement_preserves_only_acknowledged_events() {
+        let clock = Clock {
+            can_put_book: true,
+            ..at(23 * HOUR, 23)
+        };
+        let mut life = reading(clock);
+        life.act("invite", "nap", life.revision, clock).unwrap();
+        life.act("complete", "close_book", life.revision, clock)
+            .unwrap();
+        let in_hand = life.clone();
+        assert_eq!(life.activity, PutBook);
+        let partial = Clock {
+            can_put_book: false,
+            ..clock
+        };
+        assert!(life
+            .act("complete", "put_book", life.revision, partial)
+            .is_err());
+        assert_eq!(life, in_hand);
+        life.act("complete", "put_book", life.revision, clock)
+            .unwrap();
+        assert_eq!(life.activity, Stand);
+        for before in [in_hand, life] {
+            let saved = serde_json::to_vec(&before).unwrap();
+            let mut restart: Life = serde_json::from_slice(&saved).unwrap();
+            restart.recover(at(clock.now + 20, 23));
+            assert_eq!(restart, before);
+            let morning = at(32 * HOUR, 8);
+            restart.recover(morning);
+            assert_eq!(restart.snapshot().book, before.snapshot().book);
+            assert_eq!(restart.events, before.events);
+            assert!(restart.snapshot().pending.is_none());
+            assert!(!restart.directive().contains("睡着了"));
+            assert!(restart
+                .act("complete", before.step(), before.revision, morning)
+                .is_err());
+            let once = restart.clone();
+            restart.recover(morning);
+            assert_eq!(restart, once);
+            assert!(restart.valid());
+        }
+    }
+
+    #[test]
+    fn a_legacy_stand_does_not_create_a_book_handoff() {
+        let clock = at(100, 23);
+        let mut life = reading(clock);
+        life.act("invite", "nap", life.revision, clock).unwrap();
+        life.act("complete", "close_book", life.revision, clock)
+            .unwrap();
+        let mut old = serde_json::to_value(&life).unwrap();
+        old.as_object_mut().unwrap().remove("book_on_sofa");
+        old["events"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"at": 100, "offline": false, "activity": "stand"}));
+        let restored: Life = serde_json::from_value(old).unwrap();
+        assert!(restored.valid());
+        assert_eq!(restored.snapshot().book, "unknown");
+        assert!(!restored.directive().contains("书放在沙发边"));
     }
 
     #[test]
@@ -730,7 +826,7 @@ mod tests {
             };
             life.act("invite", "nap", life.revision, clock).unwrap();
             assert_eq!(life.activity, Walk);
-            assert_eq!(life.snapshot().book, "sofa");
+            assert_eq!(life.snapshot().book, "unknown");
             life.act("complete", "walk", life.revision, clock).unwrap();
             assert_eq!(life.activity, Nap);
             assert_eq!(life.snapshot().pending, None);
@@ -865,7 +961,10 @@ mod tests {
         let fixture: serde_json::Value =
             serde_json::from_str(include_str!("../../../../packages/contracts/bedtime.json"))
                 .unwrap();
-        let clock = at(23 * HOUR, 23);
+        let clock = Clock {
+            can_put_book: true,
+            ..at(23 * HOUR, 23)
+        };
         let mut life = reading(clock);
         for row in fixture["steps"].as_array().unwrap() {
             let snapshot = life.snapshot();
@@ -877,7 +976,14 @@ mod tests {
             assert_eq!(id, row["id"].as_str().unwrap());
             assert_eq!(snapshot.posture, row["posture"]);
             assert_eq!(snapshot.location, row["location"]);
-            assert_eq!(snapshot.book == "hand", snapshot.posture == "read");
+            assert_eq!(
+                snapshot.book,
+                if snapshot.posture == "read" {
+                    "hand"
+                } else {
+                    "sofa"
+                }
+            );
             assert_eq!(life.directive().contains("睡着了"), id == "nap");
             if id == "nap" {
                 break;
@@ -894,7 +1000,7 @@ mod tests {
         assert_eq!(life.activity, Nap);
         assert_eq!(life.snapshot().pending, None);
         assert_eq!(
-            life.events.iter().filter(|e| e.activity == Stand).count(),
+            life.events.iter().filter(|e| e.activity == PutBook).count(),
             1
         );
         assert_eq!(life.events.iter().filter(|e| e.activity == Nap).count(), 1);
@@ -924,7 +1030,10 @@ mod tests {
 
     #[test]
     fn cancellation_preserves_position_and_rejects_late_completions() {
-        let clock = at(100, 23);
+        let clock = Clock {
+            can_put_book: true,
+            ..at(100, 23)
+        };
         let mut life = reading(clock);
         life.act("invite", "nap", life.revision, clock).unwrap();
         while let Some(next) = life.activity.next() {
@@ -935,6 +1044,17 @@ mod tests {
                 .unwrap();
             assert_eq!(interrupted.snapshot().location, frame.location);
             assert_eq!(interrupted.snapshot().pending, None);
+            assert_eq!(interrupted.snapshot().book, frame.book);
+            assert_eq!(interrupted.snapshot().recent_events, frame.recent_events);
+            assert_eq!(
+                interrupted.directive().contains("书在沙发边"),
+                frame.book == "sofa"
+            );
+            assert_eq!(
+                interrupted.directive().contains("书还在手里"),
+                frame.book == "hand"
+            );
+            assert!(!interrupted.directive().contains("睡着了"));
             assert!(interrupted
                 .act("complete", &frame.step, frame.revision, clock)
                 .is_err());
@@ -1042,13 +1162,7 @@ mod tests {
                 at(clock.now + 5 * HOUR, 16)
             )
             .is_err());
-        assert_eq!(
-            resumed
-                .events
-                .iter()
-                .filter(|e| e.activity == Stand)
-                .count(),
-            1
-        );
+        assert_eq!(resumed.snapshot().book, "unknown");
+        assert!(!resumed.directive().contains("书放在沙发边"));
     }
 }
