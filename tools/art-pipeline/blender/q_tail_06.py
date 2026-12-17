@@ -25,23 +25,23 @@ RIBS = [
     (486,  29, 144,  25,   0, 486, 0),
     (466,  47, 153,  51,   0, 466, 0),
     (430,  65, 166,  76,   0, 430, 0),
-    (386,  78, 180,  87,   0, 386, 0),
-    (344,  84, 194,  92,   0, 344, 0),
-    (302,  80, 201,  90,   0, 302, 0),
-    (264,  67, 204,  81,   0, 264, 0),
-    (223,  52, 202,  68,   0, 223, 0),
-    (181,  41, 190,  55,   0, 181, 0),
-    (154,  41, 181,  50,   0, 154, 0),
-    (137,  49, 179,  52,   4, 137, 0),
-    (123,  68, 179,  56,  13, 124, 0),
-    (111, 112, 181,  62,  26, 111, 0),
-    (102, 155, 184,  69,  44,  99, 0),
-    ( 95, 192, 189,  76,  60,  82, .05),
-    ( 86, 218, 201,  85,  79,  60, .17),
-    ( 76, 235, 213,  90,  94,  36, .40),
-    ( 65, 243, 226,  82, 103,  16, .65),
-    ( 54, 247, 236,  53, 109,   8, .88),
-    ( 49, 247, 243,   0, 111,   2, 1),
+    (386,  78, 184,  88,   0, 386, 0),
+    (344,  86, 205,  98,   0, 344, 0),
+    (302,  87, 224, 101,   0, 302, 0),
+    (264,  81, 242,  99,   0, 264, 0),
+    (223,  71, 263,  94,   0, 223, 0),
+    (181,  60, 286,  88,   0, 181, 0),
+    (154,  56, 305,  84,   0, 154, 0),
+    (137,  61, 320,  81,   3, 137, 0),
+    (123,  76, 334,  79,   9, 124, 0),
+    (111, 112, 346,  81,  18, 116, 0),
+    (102, 155, 356,  85,  32, 111, 0),
+    ( 95, 192, 365,  89,  50, 100, .05),
+    ( 86, 218, 376,  92,  65,  81, .17),
+    ( 76, 235, 388,  91,  78,  58, .40),
+    ( 65, 243, 402,  80,  86,  36, .65),
+    ( 54, 247, 415,  53,  85,  19, .88),
+    ( 49, 247, 428,   0,  78,   2, 1),
 ]
 SEG = 256
 STEPS = 5
@@ -66,11 +66,13 @@ def ribs():
 
 
 def edge_height(s):
-    return 49*np.exp(-s/.113) + 15*np.exp(-((s-.77)/.19)**2) + 2*s**8
+    return 49*np.exp(-s/.113) + 23*np.exp(-((s-.79)/.20)**2) + 6*s**8
 
 
 def form():
     zc, w, mid, depth, sweep, ze, weight = ribs().T[:, :, None]
+    if np.any(np.diff(mid[:, 0]) <= 0):
+        raise ValueError("Centreline bends back toward the heels")
     theta = np.arange(SEG)[None, :] * math.tau / SEG
     u, v = np.cos(theta), np.sin(theta)
     s = abs(u)
@@ -79,7 +81,12 @@ def form():
     rim = edge_height(s)
     z = zc + (ze-zc)*s*s + weight*(rim-49+47*s*s)
     # Relax the central ridge so the two wings read as a continuous side arc.
-    y -= 23*np.maximum(v, 0)**3*smooth((107-z)/30)*smooth((z-49)/20)
+    y -= 6*np.maximum(v, 0)**3*smooth((107-z)/30)*smooth((z-49)/20)
+    # Sweep the shoulders aft before the split, then float the tips above the floor.
+    y += 50*s*s*smooth((165-z)/79)
+    y += .325*depth*(1-v)*np.sin(math.pi*x/247)**2*smooth((150-z)/58)
+    y += 23*smooth((113-z)/46)*(1-s**5)
+    z += 12*(abs(x)/247)**4*smooth((151-z)/94)
     z -= z.min()
     rows = len(z)
     # Share the boundary vertex IDs. No seam, overlap, or separate ball joint.
@@ -108,13 +115,16 @@ def paint(mesh, pts):
     blue = np.tile((.012, .038, .42), (len(pts), 1))
     color = tint(blue, (.020, .085, .78), .84*(1-nx**2))
     color = tint(color, (.012, .058, .63), smooth((.32-z)/.12)*.6)
-    pale = smooth((-ny+.09)/.44)*smooth((z-.037)/.093)*smooth((.49-z)/.085)
-    pale = np.maximum(pale, smooth((-nz-.20)/.6)*f)
-    color = tint(color, (.83, .93, 1.05), pale)
+    # Paint the underside by rib angle so its white stripe does not run
+    # across the flukes when the stock bends backwards.
+    front = -np.sin(math.tau*np.arange(len(pts))/SEG)
+    pale = smooth((front-.05)/.57)*smooth((z-.066)/.12)*smooth((.49-z)/.085)
+    pale = np.maximum(pale, .45*smooth((-nz-.50)/.50)*f*smooth((front+.12)/.75))
+    color = tint(color, (.66, .77, 1.03), pale)
     flow = (.096-z)/.086 + .05*s/.245
     color = tint(color, (.115, .535, 1.), f*smooth(flow))
     color = tint(color, (.48, .85, 1.04), f*smooth((flow-.85)/.25))
-    distance = abs(z - edge_height(s / .247)/1000)
+    distance = abs(z - edge_height(s / .247)/1000 - .012*(s/.247)**4)
     color = tint(color, (1.05, 1.2, 1.35), smooth((.005-distance)/.004))
     # Lines converge at the narrowest cross-section and follow the sweep.
     arc = np.arctan2(s, .167-z) + 3.3*s
@@ -285,7 +295,7 @@ def walk_checks(ctx, arm, props, scene, body, tail, rest, grid):
         phase = math.tau*i/q.N
         fins = rest.copy()
         fins[:, 0] += .009*math.sin(phase-.92)
-        fins[:, 1] += .052+.004*math.cos(2*phase-.94)
+        fins[:, 1] += .008+.004*math.cos(2*phase-.94)
         pose = blend*stem+(1-blend)*fins
         # The bow drops farther than the hip through weight transfer. Match
         # its actual bottom and ease the lateral correction only above the slit.
