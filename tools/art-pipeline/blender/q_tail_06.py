@@ -69,6 +69,12 @@ def edge_height(s):
     return 49*np.exp(-s/.113) + 23*np.exp(-((s-.79)/.20)**2) + 6*s**8
 
 
+def arch(z, extent):
+    """Taper the lobes vertically, then turn only their outer margins upward."""
+    taper = smooth((205-z)/110)
+    return z*(1-.19*taper) + 18*extent**5*taper
+
+
 def form():
     zc, w, mid, depth, sweep, ze, weight = ribs().T[:, :, None]
     if np.any(np.diff(mid[:, 0]) <= 0):
@@ -87,6 +93,9 @@ def form():
     y += .325*depth*(1-v)*np.sin(math.pi*x/247)**2*smooth((150-z)/58)
     y += 23*smooth((113-z)/46)*(1-s**5)
     z += 12*(abs(x)/247)**4*smooth((151-z)/94)
+    # Lengthen below the dress opening and keep the two bearing patches.
+    y += 55*smooth((291-z)/205)
+    z = arch(z, abs(x)/247)
     z -= z.min()
     rows = len(z)
     # Share the boundary vertex IDs. No seam, overlap, or separate ball joint.
@@ -124,7 +133,8 @@ def paint(mesh, pts):
     flow = (.096-z)/.086 + .05*s/.245
     color = tint(color, (.115, .535, 1.), f*smooth(flow))
     color = tint(color, (.48, .85, 1.04), f*smooth((flow-.85)/.25))
-    distance = abs(z - edge_height(s / .247)/1000 - .012*(s/.247)**4)
+    rim = arch(edge_height(s / .247) + 12*(s/.247)**4, s/.247)
+    distance = abs(z - rim/1000)
     color = tint(color, (1.05, 1.2, 1.35), smooth((.005-distance)/.004))
     # Lines converge at the narrowest cross-section and follow the sweep.
     arc = np.arctan2(s, .167-z) + 3.3*s
@@ -320,6 +330,8 @@ def walk_checks(ctx, arm, props, scene, body, tail, rest, grid):
         report = q.check_fork(rest, pose, surface.triangles, ids, cam, rest)
         report.update(index=i, floor_mm=float(floor),
                       notch_height_mm=float(pose[ids[0], 2] * 1000),
+                      notch_y_mm=float(pose[ids[0], 1] * 1000),
+                      tip_height_mm=[float(pose[j, 2] * 1000) for j in ids[1:]],
                       lateral_mm=float(pose[ids[0], 0] * 1000))
         reports.append(report)
         poses.append(pose)
@@ -357,7 +369,9 @@ def main():
                    and not i.packed_file and not Path(bpy.path.abspath(i.filepath)).is_file()]
         if missing:
             raise ValueError(f"Missing images: {missing}")
-        print("Saved Chibi 06 mesh", len(tail.data.vertices), "vertices", flush=True)
+        notch = form()[2][-1, SEG//4]
+        print("Saved Chibi 06 mesh", len(tail.data.vertices), "vertices",
+              "notch in mm", tuple(round(x*1000, 3) for x in tail.data.vertices[notch].co), flush=True)
         return
     bpy.ops.wm.open_mainfile(filepath=str(q.REPO_ROOT / ".local/sprite-build/q/aqua_q_master.blend"))
     arm = bpy.data.objects["Prefab rig | 171 ordered original bind matrices"]
