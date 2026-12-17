@@ -141,8 +141,13 @@ def geometry():
 
 
 def build(tail,chain,leaves):
+    return bind_skin(tail, chain, leaves, geometry())
+
+
+def bind_skin(tail, chain, leaves, data):
+    """Bind one continuous coloured loft to the existing Mature armature."""
     import bpy
-    verts,colors,weights,faces=geometry()
+    verts,colors,weights,faces=data
     me=bpy.data.meshes.new("Mature | continuous caudal draft")
     me.from_pydata(verts,[],faces)
     me.update()

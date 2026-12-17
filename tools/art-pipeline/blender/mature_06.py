@@ -16,6 +16,7 @@ OUT = ROOT / ".local/reviews/tail-06/mature"
 sys.path.insert(0, str(HERE))
 from check_mature_tail import sections, self_hits, tree, triangles  # noqa: E402
 from mature_detail import detail  # noqa: E402
+from mature_waist_06 import KNOT, LINING, LOOPS, SASH, STREAMERS, refit  # noqa: E402
 from mature_tail_study import (  # noqa: E402
     CHAIN, END, LEAVES, camera, contact_plane, grounded_pose, key_pose, setup, vertices,
 )
@@ -24,7 +25,7 @@ VIEWS = {"front": 0, "side": 90, "rear": 180, "angle": 45, "back-angle": 135}
 
 
 def prepare(width, samples, gpu):
-    from mature_fluke_06 import build
+    from mature_fluke_06 import build, fit_skeleton
 
     if not bpy.app.background:
         raise RuntimeError("Use an independent Blender background process")
@@ -34,8 +35,10 @@ def prepare(width, samples, gpu):
     # Apply the prior look to the original model, then replace its entire tail
     # mesh and material. The new surface has its own rest-space pigmentation.
     rig, tail, face, basis = setup(scene, True, width, samples, original=True, gpu=gpu)
+    fit_skeleton(rig, CHAIN, LEAVES)
     build(tail, CHAIN, LEAVES)
     detail(scene, rig, basis)
+    refit(scene, rig)
     for name in CHAIN + LEAVES:
         bone = rig.pose.bones[name]
         bone.matrix_basis = Matrix.Identity(4)
@@ -65,7 +68,7 @@ def render(scene, tail, views, width, tail_only=False, frame=None, sweep=False):
     height = width if tail_only else width * 2
     directory = OUT / "sweep" if sweep else OUT
     shots = ((f"{i:03d}", i) for i in range(0, 181, 5)) if sweep else ((v, VIEWS[v]) for v in views)
-    center = Vector((0, .20, .53) if tail_only else (0, .105, .826))
+    center = Vector((0, .342, .53) if tail_only else (0, .226, .826))
     if frame is not None:
         center.x = .11
         directory /= f"turn-{frame:02d}"
@@ -91,6 +94,24 @@ def render(scene, tail, views, width, tail_only=False, frame=None, sweep=False):
     finally:
         for obj in hidden:
             obj.hide_render = False
+
+
+def render_waist(scene, width):
+    cam = scene.camera
+    cam.rotation_mode = "XYZ"
+    cam.data.type = "ORTHO"
+    cam.data.sensor_fit = "VERTICAL"
+    cam.data.ortho_scale = .74
+    scene.render.resolution_x = width
+    scene.render.resolution_y = 3*width//4
+    OUT.mkdir(parents=True, exist_ok=True)
+    for label, degrees in (("side", 90), ("angle", 135), ("rear", 180)):
+        yaw = math.radians(degrees)
+        ray = Vector((math.sin(yaw), -math.cos(yaw), 0))
+        cam.location = Vector((0, .113, .820)) + ray * 4
+        cam.rotation_euler = (-ray).to_track_quat("-Z", "Y").to_euler()
+        scene.render.filepath = str(OUT / f"root-{label}.png")
+        bpy.ops.render.render(write_still=True)
 
 
 def keyed_poses(scene, rig, tail, face, basis):
@@ -156,10 +177,19 @@ def audit(scene, tail, points, reference, surfaces, frame):
     faces = triangles(tail.evaluated_get(deps).data)
     bvh = tree(points, faces)
     collisions = self_hits(bvh, faces)
-    root, free = {}, {}
+    root, free, joints = {}, {}, {}
+    cloth = {}
     for obj in surfaces:
-        other = tree(vertices(obj, deps), triangles(obj.evaluated_get(deps).data))
-        ids = [i for i, _ in bvh.overlap(other)]
+        mesh = obj.evaluated_get(deps).data
+        other = tree(vertices(obj, deps), triangles(mesh))
+        if obj.name in (LINING, "Body"):
+            cloth[obj.name] = other
+        pairs = bvh.overlap(other)
+        if obj.name == "Body":
+            for _, j in pairs:
+                material = mesh.materials[mesh.loop_triangles[j].material_index].name
+                joints[material] = joints.get(material, 0) + 1
+        ids = [i for i, _ in pairs]
         if not ids:
             continue
         hit = faces[ids]
@@ -182,6 +212,8 @@ def audit(scene, tail, points, reference, surfaces, frame):
         "width_mm": round(float(np.ptp(points[:, 0]) * 1000), 3),
         "minimum_z_mm": round(float(points[:, 2].min() * 1000), 6),
         "root_contacts": root,
+        "body_seams": joints,
+        "lining_body_pairs": len(cloth[LINING].overlap(cloth["Body"])),
         "free_contacts": free,
         "self": extent(points, faces[np.asarray(collisions)]) if collisions else None,
         "minimum_leaf_dot": round(float(cosine[leaf].min()), 6),
@@ -198,7 +230,14 @@ def audit(scene, tail, points, reference, surfaces, frame):
 
 
 def failed(row):
-    return bool(row["self"] or row["free_contacts"] or row["over_90_degrees"]
+    # The master has an internal opening between the waist and upper legs.
+    # Both overlaps must stay engaged. No ribbon may cut through the tail.
+    if not {"Material_upper_body", "Aqua mature | skin below knee"} <= row["body_seams"].keys():
+        return True
+    for name, contact in row["root_contacts"].items():
+        if name != "Body" and (not name.startswith("Aqua | Draped skirt ") or contact["low_mm"][2] < 990):
+            return True
+    return bool(row["self"] or row["lining_body_pairs"] or row["free_contacts"] or row["over_90_degrees"] or row["z_sign_change"]
                 or row["minimum_axis_dot"] <= 0 or row["minimum_z_mm"] < 0)
 
 
@@ -214,7 +253,7 @@ def check(scene, rig, tail, face, basis):
     if not leaf.any() or np.any(axes[:, 0, 1] <= 0) or np.any(axes[:, 1, 0] <= 0):
         raise ValueError("Standing tail has missing leaf faces or reversed station axes")
     reference = (faces, rest, leaf, axes)
-    surfaces = [scene.objects["Body"], scene.objects["Mature waist bow | folded silk knot"]]
+    surfaces = [scene.objects[n] for n in ("Body", KNOT, LINING, SASH, *LOOPS, *STREAMERS)]
     for side in ("left", "right"):
         for tier in ("", " | inner gathered lavender", " | outer gathered ivory"):
             surfaces.append(scene.objects[f"Aqua | Draped skirt {side}{tier}"])
@@ -248,12 +287,13 @@ def main():
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--sweep", action="store_true", help="37 orthographic views, 0 to 180 degrees")
     parser.add_argument("--save", action="store_true", help="Save keyed motion as mature.blend")
+    parser.add_argument("--waist", action="store_true", help="Three dressed close-ups of the pelvic joint")
     parser.add_argument("--motion", action="store_true", help="Render the 05 look-back motion")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
     animation = args.save or args.motion
-    if sum((bool(args.views), args.sweep, args.check, animation)) != 1:
-        parser.error("Choose --views, --sweep, --check or --motion/--save")
-    if (args.check or animation) and (args.frame or args.tail_only):
+    if sum((bool(args.views), args.sweep, args.check, animation, args.waist)) != 1:
+        parser.error("Choose --views, --sweep, --check, --waist or --motion/--save")
+    if (args.check or animation or args.waist) and (args.frame or args.tail_only):
         parser.error("Use --frame and --tail-only only with --views or --sweep")
     if args.width is None:
         args.width = 704 if animation else (450 if args.sweep else 480)
@@ -267,6 +307,8 @@ def main():
             scene.frame_set(args.frame)
             grounded_pose(rig, tail, face, args.frame, basis)
         render(scene, tail, args.views, args.width, args.tail_only, args.frame, args.sweep)
+    elif args.waist:
+        render_waist(scene, args.width)
     elif args.check:
         check(scene, rig, tail, face, basis)
     else:
