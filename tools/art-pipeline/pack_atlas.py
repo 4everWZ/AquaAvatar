@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 from typing import Any
 
 from PIL import Image
@@ -205,15 +206,19 @@ def validate_manifest(data: dict[str, Any], root_dir: str | Path | None = None) 
         raise ValueError("clips must be non-empty and defaultClip must be 'idle' present in clips")
     for cid, clip in clips.items():
         _validate_clip(cid, clip, data["profile"], atlases, face)
-    if any("gait" in clip for clip in clips.values()):
-        # The runtime owns contact/loop continuity. Do not reimplement its
-        # physical constraints in Python or apply them to legacy sprite packs.
-        module = Path(__file__).resolve().parents[2] / "packages/engine/sprite-manifest.mjs"
+    desktop = "character" in data
+    if desktop or any("gait" in clip for clip in clips.values()):
+        # Keep the desktop's identity and required actions in its adapter.
+        # Both validation paths share the engine's contact and loop checks.
+        module = Path(__file__).resolve().parents[2] / "packages" / (
+            "contracts/desktop-pack.mjs" if desktop else "engine/sprite-manifest.mjs"
+        )
+        validator = "validateDesktopPack" if desktop else "validateSpriteManifest"
         check = subprocess.run(
             ["node", "--input-type=module", "-e",
              "import {readFileSync} from 'node:fs';"
-             "const {validateSpriteManifest}=await import(process.argv[1]);"
-             "validateSpriteManifest(JSON.parse(readFileSync(0,'utf8')));", module.as_uri()],
+             "const contract=await import(process.argv[1]);"
+             "contract[process.argv[2]](JSON.parse(readFileSync(0,'utf8')));", module.as_uri(), validator],
             input=json.dumps(data), capture_output=True, text=True, encoding="utf-8",
         )
         if check.returncode:
@@ -364,6 +369,31 @@ def pack_profile(
     raw_manifest = json.loads((raw_dir / "raw_manifest.json").read_text(encoding="utf-8"))
     if not isinstance(raw_manifest, dict):
         raise ValueError("raw_manifest.json must be a JSON object")
+
+    def render(destination: Path) -> dict[str, Any]:
+        return _write_profile(raw_manifest, raw_dir, destination, profile, max_atlas_size,
+                              padding, fmt, lossless, mature_full_height)
+
+    if "character" not in raw_manifest:
+        return render(out_dir)
+
+    # A rejected replacement must not have already overwritten the atlas
+    # pages referenced by the last successfully installed character.
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".pack-", dir=out_dir.parent) as staging:
+        folder = Path(staging)
+        packed = render(folder)
+        out_dir.mkdir(exist_ok=True)
+        for page in packed["atlases"].values():
+            (folder / page["file"]).replace(out_dir / page["file"])
+        (folder / "manifest.json").replace(out_dir / "manifest.json")
+        return packed
+
+
+def _write_profile(
+    raw_manifest: dict[str, Any], raw_dir: Path, out_dir: Path, profile: str,
+    max_atlas_size: int, padding: int, fmt: str, lossless: bool, mature_full_height: int | None,
+) -> dict[str, Any]:
     form = raw_manifest.get("form", "q")
     if form not in VALID_FORMS:
         raise ValueError(f"invalid form {form!r}")
@@ -449,6 +479,8 @@ def pack_profile(
     }
     if face_out:
         manifest["face"] = face_out
+    if "character" in raw_manifest:
+        manifest["character"] = raw_manifest["character"]
     validate_manifest(manifest, out_dir)
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return manifest
@@ -501,8 +533,10 @@ def write_review_html(review_path: Path, profiles: dict[str, tuple[Path, dict[st
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Pack Aqua sprite frames into WebP/PNG atlases.")
     p.add_argument("--input", required=True, type=Path)
-    p.add_argument("--output-full", type=Path)
-    p.add_argument("--output-lite", type=Path)
+    p.add_argument("--output-full", type=Path,
+                   help="Full pack directory. For external pets, use characters/<character.id>.")
+    p.add_argument("--output-lite", type=Path,
+                   help="Lightweight preview only. Not installable as a desktop pet.")
     p.add_argument("--mature-full-height", type=int, choices=MATURE_FULL_HEIGHTS,
                    help=f"Height cap in pixels for mature full only (default {MATURE_FULL_HEIGHTS[0]}). Never upscales.")
     p.add_argument("--review", type=Path)

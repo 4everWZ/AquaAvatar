@@ -72,11 +72,109 @@ class PackAtlasTest(unittest.TestCase):
         out = self.cwd / "full"
         self.assertEqual(main(["--input", str(raw), "--output-full", str(out), "--format", "png"]), 0)
         result = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+        self.assertNotIn("character", result)
         self.assertNotIn("tail", result["hitZones"])
         self.assertEqual(result["clips"]["walk"]["gait"], gait)
         result["clips"]["walk"]["gait"]["samples"].pop()
         with self.assertRaisesRegex(ValueError, "gait"):
             validate_manifest(result)
+
+    def test_external_character_survives_the_cli_and_binds_without_a_tail(self):
+        raw = self.cwd / "raw"
+        source = self._base_raw(raw)
+        identity = {"id": "mint-drop", "displayName": "薄荷水滴"}
+        source.update(character=identity, pivot=[.5, .875])
+        del source["hitZones"]["tail"]
+        for i, color in enumerate([(42, 197, 162, 255), (67, 181, 211, 255)]):
+            _draw_box((64, 64), (10, 10, 54, 56), color).save(raw / f"frames/{i}.png")
+        source["clips"] = {
+            key: {"frames": ["frames/0.png"]} for key in DESKTOP_CLIPS if key != "tap_tail"
+        }
+        source["clips"]["walk"] = {
+            "frames": ["frames/0.png", "frames/1.png"], "facing": "side",
+            "gait": {"kind": "float", "direction": 1, "distance": .25,
+                     "samples": [{"travel": 0, "floor": 1}, {"travel": .125, "floor": 1}]},
+        }
+        (raw / "raw_manifest.json").write_text(json.dumps(source), encoding="utf-8")
+        full = self.cwd / "characters" / identity["id"]
+        lite = self.cwd / "preview"
+        self.assertEqual(main([
+            "--input", str(raw), "--format", "png", "--max-atlas-size", "64",
+            "--output-full", str(full), "--output-lite", str(lite),
+        ]), 0)
+        for folder in (full, lite):
+            result = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(result["character"], identity)
+            self.assertNotIn("tail", result["hitZones"])
+            self.assertNotIn("tap_tail", result["clips"])
+            for atlas in result["atlases"].values():
+                with Image.open(folder / atlas["file"]) as image:
+                    image.load()
+                    self.assertEqual(image.size, (atlas["width"], atlas["height"]))
+            if folder == lite:
+                self.assertEqual(set(result["clips"]), set(CORE_CLIPS))
+            else:
+                self.assertEqual(result["clips"]["walk"]["gait"], source["clips"]["walk"]["gait"])
+
+        # Pillow decoded the pages above. Exercise the real desktop adapter
+        # and gait with local blobs, without a browser, network or native IPC.
+        load = """
+            import assert from 'node:assert/strict';
+            import {readFile} from 'node:fs/promises';
+            import {join} from 'node:path';
+            import {installedPack} from './apps/desktop-v2/src/installed-pack.mjs';
+            const [full, lite, identity] = process.argv.slice(1);
+            const install = root => installedPack(JSON.parse(identity),
+                async (name, type) => new Blob([await readFile(join(root, name))], {type}),
+                async url => assert.ok(url.startsWith('blob:')));
+            const bound = await install(full);
+            try {
+                const cycle = bound.walk.plan(false, true);
+                assert.equal(cycle.length, 3);
+                assert.equal(new Set(cycle.map(f => f.art)).size, 2);
+                assert.equal(bound.options.character.id, 'mint-drop');
+            } finally {
+                bound.dispose();
+            }
+            await assert.rejects(install(lite));
+        """
+        check = subprocess.run(
+            ["node", "--input-type=module", "-e", load, str(full), str(lite), json.dumps(identity)],
+            cwd=REPO, capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(check.returncode, 0, check.stderr)
+
+        # A replacement may be rejected only after its pages were encoded.
+        # The old installed character still needs to point at the old pixels.
+        source["clips"].pop("nap")
+        (raw / "raw_manifest.json").write_text(json.dumps(source), encoding="utf-8")
+        _draw_box((64, 64), (10, 10, 54, 56), (200, 30, 0, 255)).save(raw / "frames/0.png")
+        with self.assertRaisesRegex(ValueError, "nap"):
+            pack_profile(raw, full, "full", fmt="png")
+        with Image.open(full / "idle.png") as idle:
+            self.assertEqual(idle.getpixel((5, 5)), (42, 197, 162, 255))
+        self.assertIn("nap", json.loads((full / "manifest.json").read_text(encoding="utf-8"))["clips"])
+
+    def test_character_validation_is_not_bypassed_when_gait_is_missing(self):
+        raw = self.cwd / "raw"
+        source = self._base_raw(raw)
+        source.update(character={"id": "mint-drop", "displayName": "薄荷水滴"})
+        source["clips"] = {key: {"frames": ["frames/0.png"]} for key in DESKTOP_CLIPS}
+        _draw_box((512, 512), (4, 4, 36, 36)).save(raw / "frames/0.png")
+        for profile, change, error in [
+            ("full", lambda m: None, "步态"),
+            ("full", lambda m: m["clips"].pop("nap"), "nap"),
+            ("full", lambda m: m.update(character=None), "角色"),
+            ("lite", lambda m: m["character"].update(id="default"), "角色"),
+        ]:
+            with self.subTest(profile=profile, error=error):
+                broken = copy.deepcopy(source)
+                change(broken)
+                (raw / "raw_manifest.json").write_text(json.dumps(broken), encoding="utf-8")
+                out = self.cwd / profile
+                with self.assertRaisesRegex(ValueError, error):
+                    pack_profile(raw, out, profile, fmt="png")
+                self.assertFalse((out / "manifest.json").exists())
 
     def test_mature_resolutions_and_face_alignment_through_desktop_staging(self):
         raw = self.cwd / "raw"
