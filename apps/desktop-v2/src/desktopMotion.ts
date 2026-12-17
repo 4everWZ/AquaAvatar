@@ -1,51 +1,50 @@
 import type { Form } from './bridge'
 import type { LifeSnapshot, MotionFrame } from './life'
-import { aspect, qScale, walkPlan } from './gaits.mjs'
+import { aspect, desktopGaits } from './gaits.mjs'
 
 type Stride = (action: 'begin' | 'move' | 'end', revision: number, travel: number) => Promise<number>
 type Key = { art: string, travel: number, ms: number, x?: number, y?: number, scale?: number,
-  frame?: number, floor?: number }
-type Sprite = { rect: [number, number, number, number], offset: [number, number] }
+  rect?: number[], atlas?: { width: number, height: number } }
+type Walk = { direction: number, plan(lively: boolean, short?: boolean): Key[] }
+type Source = { form: string, overlay: boolean, stable: Map<string, string>,
+  resolved?: Walk, load?: () => Promise<Walk> }
 type Take = {
   form: Form, revision: number, clip: string, moving: boolean,
   strip: readonly Key[], index: number, elapsed: number, direction: number, ready: boolean,
   pending: boolean, blocked: boolean, done: boolean, live: boolean,
-  images: Map<string, HTMLImageElement>
+  images: Map<string, HTMLImageElement>, walk?: Walk
 }
 
 function localFile(relative: string) {
   return new URL('./rig-assets/' + relative, document.baseURI).href
 }
-async function decode(name: string) {
+async function decode(name: string, atlas?: Key['atlas']) {
   const image = new Image()
-  image.src = localFile(name === 'q' ? 'q/sprite/walk.webp' : 'mature/motion/' + name + '.png')
+  image.src = name
   await image.decode()
-  return image
-}
-
-// The original Q atlas is packed in area order. Only manifest order is gait order.
-async function walkCells(): Promise<Sprite[]> {
-  const response = await fetch(localFile('q/sprite/manifest.json'))
-  if (!response.ok) throw Error('No Chibi sprite pack')
-  const pack = await response.json()
-  const cells = pack.clips?.walk?.frames
-  if (pack.designWidth !== 512 || pack.designHeight !== 512 || cells?.length !== 12 ||
-    pack.atlases?.walk?.file !== 'walk.webp' || cells.some((c: { atlas: string }) => c.atlas !== 'walk')) {
-    throw Error('Unregistered Chibi gait')
+  if (atlas && (image.naturalWidth !== atlas.width || image.naturalHeight !== atlas.height)) {
+    throw Error('Walk atlas size mismatch')
   }
-  return cells
+  return image
 }
 
 // Only the current posture owns decoded images. The pet's existing ticker
 // drives the overlays, so a hidden or paused window cannot accrue steps.
-export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride) {
+export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride,
+  sources: Source[] = desktopGaits(localFile)) {
   const ctx = canvas.getContext('2d')!
   let current: Take | undefined
   let holding = false
-  let cells: Sprite[] | undefined
   let disposed = false
-  const missing = new Set<Form>()
-  const qData = walkCells().then(list => { cells = list }, () => { missing.add('q') })
+  const profiles = new Map(sources.map(source => [source.form, source]))
+  const walks = new Map<string, Walk>()
+  const loading = new Map<string, Promise<void>>()
+  for (const { form, resolved, load } of sources) {
+    if (resolved) walks.set(form, resolved)
+    else if (load) loading.set(form, load().then(walk => {
+      if (!disposed) walks.set(form, walk)
+    }).catch(() => { walks.delete(form) }))
+  }
 
   function paint(take: Take, key: Key) {
     const image = take.images.get(key.art)!
@@ -54,14 +53,10 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride) {
     ctx.clearRect(0, 0, canvas.width, h)
     ctx.scale(h, h)
     if (take.moving) {
-      const q = take.form === 'q'
-      // The Chibi cycle faces left, the drawn cycle faces right.
-      if (take.direction === (q ? 1 : -1)) { ctx.translate(aspect, 0); ctx.scale(-1, 1) }
-      if (q) {
-        const { rect, offset } = cells![key.frame!]
-        const [x, y, w, height] = rect
-        ctx.drawImage(image, x, y, w, height, aspect / 2 + offset[0] * qScale,
-          0.829 - key.floor! * qScale, w * qScale, height * qScale)
+      if (take.direction !== take.walk!.direction) { ctx.translate(aspect, 0); ctx.scale(-1, 1) }
+      if (key.rect) {
+        const [x, y, w, height] = key.rect
+        ctx.drawImage(image, x, y, w, height, key.x!, key.y!, w * key.scale!, height * key.scale!)
       } else {
         ctx.drawImage(image, key.x!, key.y!, image.naturalWidth * key.scale!, image.naturalHeight * key.scale!)
       }
@@ -93,7 +88,9 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride) {
     const { step, posture, revision } = state
     const moving = step === 'stroll' || step === 'walk'
     const stable = step === 'stable' || step === 'deferred'
-    if (!moving && (form !== 'mature' || (stable && posture !== 'nap'))) {
+    const source = profiles.get(form)
+    const plate = source?.stable.get(posture)
+    if (!moving && (!source?.overlay || (stable && !plate))) {
       reset()
       return false
     }
@@ -112,20 +109,25 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride) {
       take.blocked = true
       return true
     }
-    const plan: readonly Key[] | null = moving ? walkPlan(form, false) : null
-    if (moving && !plan) {
-      missing.add(form)
-      take.blocked = true
-      return true
+    async function prepare() {
+      if (!moving) {
+        take.images.set(clip, await decode(plate!))
+        return
+      }
+      if (loading.has(form)) await loading.get(form)
+      if (current !== take) return
+      const walk = walks.get(form)
+      if (!walk) throw Error('Missing gait')
+      take.walk = walk
+      const files = new Map(walk.plan(false).map(key => [key.art, key.atlas]))
+      await Promise.all(Array.from(files, async ([name, atlas]) => {
+        const image = await decode(name, atlas)
+        if (current === take) take.images.set(name, image)
+      }))
     }
-    const names = plan ? new Set(plan.map(k => k.art)) : [clip]
-    const loads: Promise<unknown>[] = Array.from(names, async name => {
-      const image = await decode(name)
-      if (current === take) take.images.set(name, image)
-    })
-    if (moving && form === 'q') loads.push(qData.then(() => { if (!cells) throw Error('Missing gait') }))
-    Promise.all(loads).catch(() => {
-      if (moving) missing.add(form)
+    prepare().catch(() => {
+      if (current !== take) return
+      if (moving) walks.delete(form)
       take.blocked = true
     }).finally(() => { take.pending = false })
     return true
@@ -134,7 +136,7 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride) {
   async function begin(take: Take, lively: boolean) {
     take.pending = true
     for (const short of [false, true]) {
-      take.strip = walkPlan(take.form, lively, short)
+      take.strip = take.walk!.plan(lively, short)
       const distance = take.strip.at(-1)!.travel
       const dir = await stride('begin', take.revision, distance).catch(() => 0)
       take.live = !!dir
@@ -188,13 +190,13 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride) {
   return {
     sync, reset,
     get holding() { return holding && !current?.blocked },
-    canStroll(form: Form) { return !disposed && !missing.has(form) && !!walkPlan(form, false) && (form !== 'q' || !!cells) },
+    canStroll(form: Form) { return !disposed && walks.has(form) },
     frame(dt: number, paused: boolean, locked: boolean, lively: boolean): MotionFrame {
       const t = current
       if (!t) return { active: false, ready: false, done: false, clip: '', blocked: false }
       tick(t, dt, paused, locked, lively)
       return { active: true, clip: t.clip, done: t.done, blocked: t.blocked,
-        ready: t.ready || (t.blocked && t.moving && !missing.has(t.form)) }
+        ready: t.ready || (t.blocked && t.moving && walks.has(t.form)) }
     },
     dispose() { disposed = true; reset() },
   }

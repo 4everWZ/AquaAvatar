@@ -1,3 +1,5 @@
+import { spriteCycle } from './locomotion.mjs';
+
 export const CORE_CLIPS = Object.freeze(['idle', 'thinking', 'listening', 'speaking', 'working', 'success']);
 
 export const DESKTOP_CLIPS = Object.freeze([
@@ -162,6 +164,10 @@ function validateClips(clips, defaultClip, profile, atlases, face) {
     if (!Array.isArray(clip.frames) || clip.frames.length === 0) {
       throw new RangeError(`clips.${clipId}.frames must be a non-empty array.`);
     }
+    if (clip.gait !== undefined) {
+      if (clipId !== 'walk') throw new TypeError('Only walk supports a gait.');
+      spriteCycle(clip);
+    }
     for (let i = 0; i < clip.frames.length; i += 1) {
       const frame = clip.frames[i];
       const prefix = `clips.${clipId}.frames[${i}]`;
@@ -209,6 +215,7 @@ export function validateSpriteManifest(data, expectedForm = undefined) {
 
   assertObject(data.hitZones, 'hitZones');
   for (const zone of HIT_ZONES) {
+    if (zone === 'tail' && !Object.hasOwn(data.hitZones, zone)) continue;
     const [x0, y0, x1, y1] = assertTuple(data.hitZones[zone], 4, `hitZones.${zone}`);
     if (x0 < 0 || x1 > 1 || y0 < 0 || y1 > 1 || x0 >= x1 || y0 >= y1) {
       throw new RangeError(`hitZones.${zone} must be normalized [0, 1] with x0 < x1 and y0 < y1.`);

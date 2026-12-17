@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 from typing import Any
 
@@ -96,6 +97,8 @@ def _validate_hit_zones(hit_zones: Any) -> None:
     if not isinstance(hit_zones, dict):
         raise ValueError("hitZones must be an object")
     for zone in HIT_ZONE_KEYS:
+        if zone == "tail" and zone not in hit_zones:
+            continue
         x0, y0, x1, y1 = _check_nums(hit_zones.get(zone), 4, f"hitZones.{zone}", lo=0.0, hi=1.0)
         if not (x0 < x1 and y0 < y1):
             raise ValueError(f"hitZones.{zone} must satisfy x0 < x1 and y0 < y1")
@@ -202,6 +205,19 @@ def validate_manifest(data: dict[str, Any], root_dir: str | Path | None = None) 
         raise ValueError("clips must be non-empty and defaultClip must be 'idle' present in clips")
     for cid, clip in clips.items():
         _validate_clip(cid, clip, data["profile"], atlases, face)
+    if any("gait" in clip for clip in clips.values()):
+        # The runtime owns contact/loop continuity. Do not reimplement its
+        # physical constraints in Python or apply them to legacy sprite packs.
+        module = Path(__file__).resolve().parents[2] / "packages/engine/sprite-manifest.mjs"
+        check = subprocess.run(
+            ["node", "--input-type=module", "-e",
+             "import {readFileSync} from 'node:fs';"
+             "const {validateSpriteManifest}=await import(process.argv[1]);"
+             "validateSpriteManifest(JSON.parse(readFileSync(0,'utf8')));", module.as_uri()],
+            input=json.dumps(data), capture_output=True, text=True, encoding="utf-8",
+        )
+        if check.returncode:
+            raise ValueError("invalid sprite gait or pack: " + check.stderr)
     return data
 
 
@@ -420,6 +436,8 @@ def pack_profile(
         }
         if spec.get("faceView") is not None:
             clip_entry["faceView"] = spec["faceView"]
+        if "gait" in spec:
+            clip_entry["gait"] = spec["gait"]
         clips_out[cid] = clip_entry
 
     face_out = _pack_face_views(raw_dir, out_dir, raw_manifest, scale, max_atlas_size, padding, fmt, lossless, atlases)

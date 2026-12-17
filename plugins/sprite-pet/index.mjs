@@ -31,7 +31,7 @@ function inZone(x, y, [x0, y0, x1, y1]) {
 
 function classifyHitZone(x, y, hitZones) {
   if (inZone(x, y, hitZones.head)) return 'pet';
-  if (inZone(x, y, hitZones.tail)) return 'tail';
+  if (hitZones.tail && inZone(x, y, hitZones.tail)) return 'tail';
   if (inZone(x, y, hitZones.body)) return 'poke';
   return 'poke';
 }

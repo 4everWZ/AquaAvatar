@@ -195,6 +195,11 @@ test('faceOverlay renders iris/eyes/brows/mouths/bangs with gaze, blink, mouth-o
   plugin.buildFrame({ time: 0, pose: {}, behavior: { clip: 'idle', facing: -1 }, contact: mirroredTailHit });
   assert.equal(mirroredTailHit.type, 'tail');
 
+  delete manifest.hitZones.tail;
+  const withoutTail = { x: 150, y: 750 };
+  plugin.buildFrame({ time: 0, pose: {}, behavior: { clip: 'idle', facing: 1 }, contact: withoutTail });
+  assert.equal(withoutTail.type, 'poke');
+
   const bodyHit = { x: 500, y: 600 };
   plugin.buildFrame({ time: 0, pose: {}, behavior: { clip: 'idle', facing: 1 }, contact: bodyHit });
   assert.equal(bodyHit.type, 'poke');

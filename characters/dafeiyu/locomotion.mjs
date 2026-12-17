@@ -78,3 +78,14 @@ export const gaits = Object.entries({ q: chibiSteps, mature: matureSteps }).map(
   id: 'dafeiyu.' + form, domain: 'locomotion', apiVersion: 1, kind: 'ground',
   plan: ({ lively, short }) => steps(lively, short),
 }))
+
+// Only the original Blender bake has measured soles for this fallback.
+export const motionSources = {
+  q: {
+    plugin: gaits[0], direction: -1, baseline: 0.829,
+    legacySize: [512, 512], legacyFrames: floor.length,
+  },
+  mature: {
+    plugin: gaits[1], direction: 1, plates: 'motion/', stable: ['nap'],
+  },
+}

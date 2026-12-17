@@ -56,6 +56,28 @@ class PackAtlasTest(unittest.TestCase):
             "clips": {},
         }
 
+    def test_tailless_gait_survives_crop_and_runtime_validation(self):
+        raw = self.cwd / "raw"
+        manifest = self._base_raw(raw)
+        del manifest["hitZones"]["tail"]
+        gait = {"kind": "float", "direction": -1, "distance": 0.1, "samples": [
+            {"travel": 0, "floor": 1}, {"travel": 0.05, "floor": 0.93},
+        ]}
+        manifest["clips"] = {
+            "idle": {"frames": ["frames/body.png"]},
+            "walk": {"frames": ["frames/body.png"] * 2, "gait": gait},
+        }
+        _draw_box((512, 512), (50, 100, 355, 470)).save(raw / "frames/body.png")
+        (raw / "raw_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        out = self.cwd / "full"
+        self.assertEqual(main(["--input", str(raw), "--output-full", str(out), "--format", "png"]), 0)
+        result = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+        self.assertNotIn("tail", result["hitZones"])
+        self.assertEqual(result["clips"]["walk"]["gait"], gait)
+        result["clips"]["walk"]["gait"]["samples"].pop()
+        with self.assertRaisesRegex(ValueError, "gait"):
+            validate_manifest(result)
+
     def test_mature_resolutions_and_face_alignment_through_desktop_staging(self):
         raw = self.cwd / "raw"
         manifest = self._base_raw(raw)
