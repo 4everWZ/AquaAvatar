@@ -20,15 +20,13 @@ English · [简体中文](README.zh-CN.md)
 
 **Aqua** (大肥鱼, pack ID `dafeiyu`) is a Windows desktop companion built on a portable ESM engine. The desktop app and [Tuber Studio](https://github.com/4everWZ/Tuber_Studio) keep independent identities, credentials, memory and conversation history.
 
-## Wave 5 roadmap
+## Windows 2.0.0-alpha.12
 
-Wave 5 pairs **Mature** (`mature`), a painted character, with **Chibi** (`q`), the Blender-rendered desktop pet. Windows `2.0.0-alpha.10` shares local activity, mood, energy and bedtime plans between forms.
+Both forms of Aqua share their routine and walk near the user's chosen spot. Chibi uses Blender-rendered animation and plays the full reading-to-sleep sequence. Mature currently uses the selected hands-folded portrait with subtle eye tracking, seven walking poses and a sleeping pose. Her bedtime sequence currently goes from walking to sleep.
 
-Both forms can [walk across the desktop and complete the bedtime routine](evaluations/results/mature-stroll.md). Try **动 → 散步** for a walk, or **动 → 看书** followed by **邀她休息** for bedtime. Windows tests covered menu-triggered walks and bedtime. Rust tests used a simulated clock to check when Aqua chooses a walk on her own.
+The next art review starts with a full reading illustration. Check the flukes, seated weight and grip on the book before preparing the transparent nook and optional room.
 
-Mature uses a [transparent reading nook](evaluations/results/mature-nook.md) by default. Each pet has an optional full room for reading. Desktop clicks pass through props except during furniture selection. The [34-frame illustrated bedtime sequence](evaluations/results/mature-bedtime-v2.md) is a separate offline preview.
-
-[Wave 5 plan](docs/wave-5.md) · [Pet animation](docs/pet-animation.md) · [Mature artwork and room](docs/mature-art.md) · [Autonomous routines](docs/autonomous-life.md)
+[Handoff](docs/handoff.md) · [Requirements](docs/requirements.md) · [Wave 5 plan](docs/wave-5.md) · [Pet animation](docs/pet-animation.md) · [Windows verification](evaluations/results/mainline.md)
 
 ## Current features
 

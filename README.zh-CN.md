@@ -20,15 +20,11 @@
 
 **Aqua**（昵称「大肥鱼」，角色包 ID 为 `dafeiyu`）是基于共享 ESM 引擎的 Windows 桌面伙伴。独立桌宠与 [Tuber Studio](https://github.com/4everWZ/Tuber_Studio) 的内嵌槽位各自管理身份、凭据、记忆与对话记录。
 
-## Wave 5 开发方向
+## 当前主线 · Windows 2.0.0-alpha.12
 
-**Mature（`mature`）采用差分立绘，Chibi（`q`）采用 Blender 烘焙动画。** Windows 桌宠 `2.0.0-alpha.10` 的两种形态共享活动、心情、精力和就寝安排。
+Aqua 的两种形态共享生活状态，都能在用户放置的位置附近散步。Chibi 用 Blender 烘焙动作，保留捧书到入睡的完整流程。Mature 现用双手交叠的透明站姿，双眼轻微追视。散步使用七张独立步态图，就寝时走到新位置再入睡。
 
-两种形态都能[在桌面散步并完成就寝流程](evaluations/results/mature-stroll.md)。点「动 → 散步」让 Aqua 走一段，或先点「动 → 看书」，再选「邀她休息」。Windows 实机已验证菜单散步与就寝流程。自主散步的触发条件用 Rust 模拟时钟验证。
-
-Mature 阅读时默认显示[透明小景](evaluations/results/mature-nook.md)，可按宠物手动开启完整房间。家具平时点透，临时选择时才开放目标。[34 张睡前整图连播](evaluations/results/mature-bedtime-v2.md)仍可独立离线预览。
-
-[Wave 5 实施计划](docs/wave-5.md) · [桌宠动画制作规范](docs/pet-animation.md) · [Mature 美术规范](docs/mature-art.md) · [自主生活系统设计](docs/autonomous-life.md)
+下一轮从 Mature 捧书整图开始，先确认尾鳍分叉、坐姿承重和书本接触，再做透明小景与可选房间。[当前交接](docs/handoff.md) · [明确要求](docs/requirements.md) · [执行计划](docs/wave-5.md) · [动画规范](docs/pet-animation.md) · [Windows 实测](evaluations/results/mainline.md)
 
 ## 当前能力
 

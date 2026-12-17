@@ -37,17 +37,8 @@ ctx.restore()
 
 ## 桌面站姿
 
-桌宠和检视台通过 `mountLocalDafeiyu` 读取 `mature/png/01.reading.json`。标记 `{"format":"aqua-standing-portrait","apiVersion":1}` 启用独立的 `standingPortraitPlugin`。旧版尾层标记和未知版本会被拒绝。无标记素材继续走原装配，精灵包仍优先。Tuber Studio 沿用 `mountDafeiyu`。
+桌宠和检视台通过 `mountLocalDafeiyu` 读取 `mature/png/folded.png`。原图为 424 × 956，双手交叠，头部自然侧倾。`standingPortraitPlugin` 只移动两眼虹膜内部，中心在 `(169,124)` 和 `(206,112)`。腿、鞋和鲸尾随整张原画一起绘制，保持原有比例和遮挡。
 
-六张 PNG 共享 1664 × 2496 透明画布，取材自同一张正面站姿。新标记增加 `"pose":"upright"`，双眼中心在 `(583,329)` 和 `(687,329)`。省略该字段沿用旧版眼位。引擎只保留注册区域，按原位置绘制。进入站姿后不再加载额外的头部插件。
-
-| 文件 | 图层内容 | 保留区域 `[x, y, 宽, 高]` |
-| --- | --- | --- |
-| `01.png` | 裙后鲸尾 | `[528, 1440, 752, 992]` |
-| `03.png` | 完整主体，含头发、睁眼和合嘴 | `[176, 0, 960, 2448]` |
-| `02.png`、`06.png` | 闭眼、半闭眼 | `[464, 224, 336, 248]` |
-| `04.png`、`05.png` | 小口型、张嘴 | `[464, 224, 336, 248]` |
-
-两种立绘共用眨眼和口型选择规则。站姿的追视限于双眼，左右发梢轻摆，躯干和脚保持原位。鲸尾在主体后绘制，仅在小腿下方至分叉前的空隙中轻微横移，尾根与两片尾叶固定。触摸判定先检查前景遮挡，再判断是否点中了尾巴。
+有对应形态的精灵包时优先使用精灵包。Tuber Studio 通过 `mountDafeiyu` 接入共享引擎。
 
 运行 `node --test plugins/reading-portrait/*.test.mjs apps/desktop-v2/tests/*.test.mjs` 验证插件与本地装配。

@@ -20,7 +20,7 @@
 | P0-D 契约 | [Agent 契约 v1](../packages/contracts/README.md)已验证合成事件和授权。真实来源与跨插件接入待验。 |
 | P1–P2 宿主与动作 | [alpha.4 实测](../evaluations/results/aqua-v2-alpha4.md)覆盖轻量双形态与桌面交互。[Q 版精灵包 P1](../evaluations/results/aqua-q-sprite-p1.md)与 [Wave 3/4 实测](../evaluations/results/aqua-v2-wave4-jetson-ctx.md)记录了前发修复、AO、内描边、接触影、24 段动作与 218 帧（`full` 6.55 MiB、`lite` 0.89 MiB）、双宿主运行包 `0.3.0`、悬停工具栏、双态气泡与 Release 1/2/4 宠可见内存 `230.3–238.0 / 354.9–359.7 / 643.8–656.8 MiB`。原生多屏拖移与长稳待验。 |
 | P3 独立陪伴 | [Wave 3/4 实测](../evaluations/results/aqua-v2-wave4-jetson-ctx.md)记录了 Orin Nano 8GB 上 `LFM3-VL-2B` 的 `32768` 上下文、`3390 MiB` 可用内存、`85% → 40%` 两轮压缩、按宠隔离存档及双宠验证。[当前 Jetson 文字服务](../tools/jetson-chat/README.md)使用协议 `v2`。人设重构后 `WorldState` 只在本轮发送时注入，历史不保存运行指令。基于工作状态的主动问候待验。 |
-| Wave 5 近期主线 | [双形态桌面散步与就寝](../evaluations/results/mature-stroll.md)、跨形态生活状态与有限离线推演已接入。完整小屋目前仅在 Mature 阅读时可选。《Aqua 的睡前时光》仍需验证房间内完整换区和 Jetson 活动意愿。 |
+| Wave 5 近期主线 | [当前实测](../evaluations/results/mainline.md)覆盖双形态散步、Chibi 完整就寝、Mature 行走后安睡。下一轮按[明确要求](requirements.md)重画 Mature 捧书，另一路接入 Jetson 活动意愿。 |
 | P4–P9 | 保持第十二节的交付范围，按实机证据验收。 |
 
 角色正式名为 Aqua，「大肥鱼」只作昵称。内部角色包 ID 沿用 `dafeiyu`。主线采用轻量版。成女多视角 Live2D 的最后一次实验保存在本地分支 `archive/mature-live2d`（`afbf994`），后脑发量与侧转体积未通过验收。工程和样片留在本地。主线没有该实验的渲染器、依赖或切换入口。
@@ -680,7 +680,7 @@ P0 验证下列假设，进度与证据见文首。
 
 ### 14.1 产品版本
 
-建议采用以下版本节奏。
+本机版本与后续目标如下。
 
 | 版本 | 交付内容 |
 |---|---|
@@ -690,10 +690,7 @@ P0 验证下列假设，进度与证据见文首。
 | `2.0.0-alpha.3` | 独立 AI 陪伴 |
 | `2.0.0-alpha.4` | 多 Agent 接入 |
 | `2.0.0-alpha.5` | [Wave 5 首轮本地预览](../evaluations/results/aqua-v2-wave5-bedtime.md)，含跨形态生活存档、就寝邀请和独立房间样片 |
-| `2.0.0-alpha.6` | [Mature 阅读立绘与原生宽景](../evaluations/results/aqua-v2-wave5-reading.md)，含局部动画、接地大鲸尾、轮廓点透和临时家具选择 |
-| `2.0.0-alpha.8` | [独立站姿、整图夜读和 Chibi 捧书](../evaluations/results/aqua-v2-wave5-portraits.md)，含 20 帧接触检查、双形态实拍和原生宽景复验 |
-| `2.0.0-alpha.9` | [默认透明阅读小景、端正站姿与独立房间设置](../evaluations/results/mature-nook.md) |
-| `2.0.0-alpha.10` | [双形态桌面散步与就寝](../evaluations/results/mature-stroll.md)。菜单散步和就寝用 Windows 实机验证，自主触发条件用 Rust 合成时钟验证 |
+| `2.0.0-alpha.12` | [当前主线](handoff.md)，双形态小范围散步、独立动作包、Mature 交叠双手站姿与 Chibi 就寝序列 |
 | `2.0.0-beta.1` | 双工语音与专属音色 |
 | `2.0.0-beta.2` | 实时视觉与浏览器扩展 |
 | `2.0.0-rc.1` | 联合验收与长稳测试 |
