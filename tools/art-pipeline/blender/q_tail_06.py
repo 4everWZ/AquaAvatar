@@ -57,8 +57,8 @@ def smooth(x):
     return u*u*(3-2*u)
 
 
-def ribs():
-    src = np.array(RIBS, dtype=float)
+def ribs(rows_mm=RIBS):
+    src = np.array(rows_mm, dtype=float)
     rows = []
     for i in range(len(src)-1):
         a, b = src[i:i+2]
@@ -113,6 +113,10 @@ def form():
     if np.any((z <= .001) & (curl > 0)):
         raise ValueError("Tip curl removed a load-bearing vertex")
     z += curl
+    return close_ribs(x, y, z)
+
+
+def close_ribs(x, y, z):
     rows = len(z)
     # Share the boundary vertex IDs. No seam, overlap, or separate ball joint.
     grid = np.arange(rows*SEG).reshape((rows, SEG))
@@ -161,10 +165,14 @@ def paint(mesh, pts):
     dash = np.maximum(0.0, 1 - np.abs((z-.33)/.061-np.rint((z-.33)/.061))*2.8)
     spark = smooth((dash - s/.005)*1.85)*smooth((z-.15)/.066)*smooth((.47-z)/.10)
     color = tint(color, (.23, .55, 1.), spark*.67*(ny > 0))
-    colors = np.column_stack((color, np.ones(len(pts))))
-    attr = mesh.color_attributes.new("Q07 blue wash", "FLOAT_COLOR", "POINT")
+    add_blue_material(mesh, color)
+
+
+def add_blue_material(mesh, color, name="Q07"):
+    colors = np.column_stack((color, np.ones(len(color))))
+    attr = mesh.color_attributes.new(name + " blue wash", "FLOAT_COLOR", "POINT")
     attr.data.foreach_set("color", colors.astype(np.float32).ravel())
-    mat = bpy.data.materials.new("Q07 | deep cobalt, sky and nacre")
+    mat = bpy.data.materials.new(name + " | deep cobalt, sky and nacre")
     mat.pass_index = 6
     tree = mat.node_tree
     tree.nodes.clear()
@@ -184,12 +192,12 @@ def paint(mesh, pts):
     mesh.materials.append(mat)
 
 
-def replace_tail():
+def replace_tail(shape=form, painter=paint, name="Q07"):
     old = bpy.data.objects[TAIL]
-    old.name = "Q07 | parked 03 tail"
+    old.name = name + " | parked 03 tail"
     old.hide_viewport = old.hide_render = True
-    rest, faces, grid = form()
-    mesh = bpy.data.meshes.new("Q07 | continuous caudal sweep")
+    rest, faces, grid = shape()
+    mesh = bpy.data.meshes.new(name + " | continuous caudal sweep")
     mesh.from_pydata(rest.tolist(),[], faces)
     bm = bmesh.new()
     bm.from_mesh(mesh)
@@ -201,14 +209,14 @@ def replace_tail():
     for p in mesh.polygons:
         p.use_smooth = True
     mesh.update()
-    paint(mesh, rest)
+    painter(mesh, rest)
     obj = bpy.data.objects.new(TAIL, mesh)
     bpy.context.scene.collection.objects.link(obj)
     for side, sign in (("L", 1), ("R", -1)):
         group = obj.vertex_groups.new(name="Q fluke."+side)
         ids = np.where((rest[:, 0]*sign > 0) & (rest[:, 2] < .142))[0]
         group.add(ids.tolist(), 1.0, "REPLACE")
-    obj.vertex_groups.new(name="Q07 stock").add(np.where(rest[:, 2]>=.142)[0].tolist(), 1.0, "REPLACE")
+    obj.vertex_groups.new(name=name + " stock").add(np.where(rest[:, 2]>=.142)[0].tolist(), 1.0, "REPLACE")
     return obj, rest, grid
 
 
@@ -318,6 +326,10 @@ def contact_report(surface, rest):
     tips = xyz[[rest[:, 0].argmin(), rest[:, 0].argmax()], 2] * 1000
     if not np.all((tips >= 32) & (tips <= 37)):
         raise ValueError(f"Unsupported tip profile changed: {tips}")
+    return footprint(xyz, tri, rest, 25800, 234)
+
+
+def footprint(xyz, tri, rest, min_area, min_span):
     loaded = tri[(abs(xyz[tri, 2]) < 1.e-6).all(axis=1)]
     result = []
     for sign in (1, -1):
@@ -328,7 +340,7 @@ def contact_report(surface, rest):
         areas = -np.cross(b-a, c-a)[:, 2]/2
         area = float(areas.sum()*1.e6)
         span = float(np.ptp(xyz[patch, 1])*1000)
-        if areas.min() < -1.e-10 or area < 25800 or span < 234:
+        if areas.min() < -1.e-10 or area < min_area or span < min_span:
             raise ValueError(f"Bad support {sign}: {area} mm², {span} mm, {areas.min()}")
         result.append(dict(area_mm2=area, depth_mm=span, faces=len(patch)))
     return result
@@ -590,6 +602,37 @@ def root_views(scene, dst, draft=False):
     scene.render.resolution_x, scene.render.resolution_y, scene.cycles.samples = w, h, samples
 
 
+def build_character(shape=form, painter=paint, name="Q07"):
+    bpy.ops.wm.open_mainfile(filepath=str(q.REPO_ROOT / ".local/sprite-build/q/aqua_q_master.blend"))
+    arm = bpy.data.objects["Prefab rig | 171 ordered original bind matrices"]
+    body = bpy.data.objects["Mzkagami | Original full body, with native vertex IDs"]
+    arm.animation_data_clear()
+    ctx = q.PoseCtx(arm, body)
+    scene = bpy.context.scene
+    props = q.ensure_props(arm)
+    shadow = q.ensure_shadow_plane()
+    q.configure_fast_cycles(scene)
+    q.setup_inner_lineart_compositor(scene)
+    q.illustrate(scene, body, production=True)
+    q.apply_clip_frame(ctx, props, "idle", 0)
+    q.set_shadow_visible(shadow, "idle", 0)
+    fit_dress(scene, body)
+    gusset(arm)
+    d.tailoring(body)
+    d.locks(body)
+    d.flounces(arm)
+    tail, rest, grid = replace_tail(shape, painter, name)
+    bpy.context.view_layer.update()
+    seated = rest.copy()
+    seat_root(body, arm, seated)
+    anchor(tail, arm)
+    set_world(tail, seated)
+    verify_attachment(tail, arm)
+    print("Standing clearance mm", clearance(body, arm, tail), flush=True)
+    check_standing(tail, body)
+    return scene, ctx, arm, props, body, tail, rest, grid, seated
+
+
 def main():
     if not bpy.app.background:
         raise RuntimeError("Separate background Blender required")
@@ -615,33 +658,7 @@ def main():
         print("Saved Chibi 07 mesh", len(tail.data.vertices), "vertices",
               "notch in mm", tuple(round(x*1000, 3) for x in tail.data.vertices[notch].co), flush=True)
         return
-    bpy.ops.wm.open_mainfile(filepath=str(q.REPO_ROOT / ".local/sprite-build/q/aqua_q_master.blend"))
-    arm = bpy.data.objects["Prefab rig | 171 ordered original bind matrices"]
-    body = bpy.data.objects["Mzkagami | Original full body, with native vertex IDs"]
-    arm.animation_data_clear()
-    ctx = q.PoseCtx(arm, body)
-    scene = bpy.context.scene
-    props = q.ensure_props(arm)
-    shadow = q.ensure_shadow_plane()
-    q.configure_fast_cycles(scene)
-    q.setup_inner_lineart_compositor(scene)
-    q.illustrate(scene, body, production=True)
-    q.apply_clip_frame(ctx, props, "idle", 0)
-    q.set_shadow_visible(shadow, "idle", 0)
-    fit_dress(scene, body)
-    gusset(arm)
-    d.tailoring(body)
-    d.locks(body)
-    d.flounces(arm)
-    tail, rest, grid = replace_tail()
-    bpy.context.view_layer.update()
-    seated = rest.copy()
-    seat_root(body, arm, seated)
-    anchor(tail, arm)
-    set_world(tail, seated)
-    verify_attachment(tail, arm)
-    print("Standing clearance mm", clearance(body, arm, tail), flush=True)
-    check_standing(tail, body)
+    scene, ctx, arm, props, body, tail, rest, grid, seated = build_character()
     support = contact_report(Surface(tail, bpy.context.evaluated_depsgraph_get()), rest)
     print("Standing footprint", support, flush=True)
     if "--check" in sys.argv or "--motion" in sys.argv:
