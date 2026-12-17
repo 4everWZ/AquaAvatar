@@ -2,7 +2,6 @@ import { clamp, makeGridMesh, smoothstep } from '../../packages/engine/mesh.mjs'
 import { contactType, response } from '../body/contact.mjs';
 import { portraitExpression } from './index.mjs';
 
-// In the registered full-size plates the front view is at (100 + 2.7x, 2.7y - 120).
 // Crop once in the engine, preserving the common origin and the original ink.
 const face = [464, 224, 336, 248];
 export const standingSourcePlan = {
@@ -23,7 +22,6 @@ function headFromIrises(irisCenters) {
     eyes: irisCenters.map(([x, y]) => ({ iris: [x - 18, y - 16, 36, 32] })),
   };
 }
-export const standingHead = headFromIrises([[583, 341], [685, 310]]);
 export const uprightStandingHead = headFromIrises([[583, 329], [687, 329]]);
 const body = { pivotX: 666, pivotY: 466, dy: 0 };
 const shape = { tail: { pelvis: [728, 1540] } };
@@ -113,7 +111,7 @@ export const standingPortraitPlugin = {
     const overlays = Object.fromEntries(Object.entries(patches).map(([id, layer]) =>
       [id, plate(layer, images[layer], id.startsWith('eyes') ? 30 : 40)]));
     const moveTail = bindShaft(tail.mesh);
-    const moveFigure = bindFigure(figure.mesh, rig.head?.irisCenters ?? standingHead.irisCenters);
+    const moveFigure = bindFigure(figure.mesh, uprightStandingHead.irisCenters);
     return {
       buildFrame(frame) {
         const pose = response(frame.pose, frame.time, frame.touch);

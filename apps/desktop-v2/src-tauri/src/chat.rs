@@ -171,8 +171,8 @@ struct Session {
 }
 
 impl Session {
-    fn new(id: usize, store: &ChatStore) -> Self {
-        let mut world = WorldState::new(if id == 1 { "q" } else { "mature" });
+    fn new(id: usize, store: &ChatStore, has_reading: bool) -> Self {
+        let mut world = WorldState::new(if id == 1 { "q" } else { "mature" }, has_reading);
         world.life.stagger(id);
         let record = store.load_life(id);
         let life_initialized = record.is_some();
@@ -394,6 +394,7 @@ impl State {
 type Activity = Sender<(usize, ActivityPhase)>;
 
 pub struct Chat {
+    pub has_reading: bool,
     backend: Option<Arc<dyn Backend>>,
     store: ChatStore,
     state: Arc<Mutex<State>>,
@@ -404,6 +405,7 @@ impl Chat {
     pub fn new(
         backend: Option<Arc<dyn Backend>>,
         store: ChatStore,
+        has_reading: bool,
         activity: Arc<dyn Fn(usize, ActivityPhase) + Send + Sync>,
     ) -> Self {
         let (sender, receiver) = mpsc::channel();
@@ -415,9 +417,12 @@ impl Chat {
             });
         }
         let health = if backend.is_some() { Connection::Unknown } else { Connection::Local };
-        let sessions = std::array::from_fn(|i| Session::new(i + 1, &store));
+        let sessions = std::array::from_fn(|i| Session::new(i + 1, &store, has_reading));
         Self {
-            backend, store, activity: sender,
+            backend,
+            store,
+            has_reading,
+            activity: sender,
             state: Arc::new(Mutex::new(State {
                 sessions, health, active: None,
                 ctx_size: DEFAULT_CTX_SIZE, persona_tokens: DEFAULT_PERSONA_TOKENS, last_chat_pet: None,
@@ -1005,7 +1010,16 @@ mod tests {
     fn activity_phases_emit_thinking_speaking_idle_and_probe_is_silent() {
         let (tx, rx) = mpsc::channel();
         let log = Arc::new(Mutex::new(Vec::new()));
-        let chat = Chat::new(Some(Arc::new(PhaseBackend { outbound_log: Arc::clone(&log) })), ChatStore::in_memory(), Arc::new(move |id, p| { let _ = tx.send((id, p)); }));
+        let chat = Chat::new(
+            Some(Arc::new(PhaseBackend {
+                outbound_log: Arc::clone(&log),
+            })),
+            ChatStore::in_memory(),
+            false,
+            Arc::new(move |id, p| {
+                let _ = tx.send((id, p));
+            }),
+        );
         action(&chat, 1, "probe", "");
         wait_for_slot(&chat);
         assert!(rx.try_recv().is_err());
@@ -1034,7 +1048,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("aqua-chat-unit-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let resets = Arc::new(Mutex::new(Vec::new()));
-        let chat = Chat::new(Some(Arc::new(CompactBackend { resets: Arc::clone(&resets) })), ChatStore::at_root(dir.clone()), Arc::new(|_, _| {}));
+        let chat = Chat::new(
+            Some(Arc::new(CompactBackend {
+                resets: Arc::clone(&resets),
+            })),
+            ChatStore::at_root(dir.clone()),
+            false,
+            Arc::new(|_, _| {}),
+        );
         action(&chat, 1, "probe", "");
         wait_for_slot(&chat);
 
@@ -1061,7 +1082,12 @@ mod tests {
 
     #[test]
     fn failed_compaction_keeps_turns_intact_and_trims_outbound_copy_only() {
-        let chat = Chat::new(Some(Arc::new(FailingCompactBackend)), ChatStore::in_memory(), Arc::new(|_, _| {}));
+        let chat = Chat::new(
+            Some(Arc::new(FailingCompactBackend)),
+            ChatStore::in_memory(),
+            false,
+            Arc::new(|_, _| {}),
+        );
         action(&chat, 1, "probe", "");
         wait_for_slot(&chat);
         for i in 0..6 {
@@ -1074,7 +1100,7 @@ mod tests {
 
     #[test]
     fn snapshots_preserve_base_wire_contract_and_clear_authoritatively() {
-        let chat = Chat::new(None, ChatStore::in_memory(), Arc::new(|_, _| {}));
+        let chat = Chat::new(None, ChatStore::in_memory(), false, Arc::new(|_, _| {}));
         let val = serde_json::to_value(action(&chat, 1, "send", "试写")).unwrap();
         assert_eq!((val["revision"].clone(), val["connection"].clone(), val["busy"].clone()), (serde_json::json!(1), serde_json::json!("local"), serde_json::json!(false)));
         assert_eq!(val["messages"], serde_json::json!([{ "role": "user", "text": "试写" }]));
@@ -1083,13 +1109,46 @@ mod tests {
     }
 
     #[test]
+    fn reading_support_follows_each_form_without_rewriting_existing_activity() {
+        let chat = Chat::new(None, ChatStore::in_memory(), false, Arc::new(|_, _| {}));
+        let reading = chat.life_action(1, "menu", "read", 0).unwrap();
+        assert!(chat.life_action(2, "menu", "read", 0).is_err());
+        chat.set_form(1, "mature");
+        for source in ["menu", "invite"] {
+            assert!(chat
+                .life_action(1, source, "read", reading.revision)
+                .is_err());
+            assert_eq!(chat.life_snapshot(1), reading);
+        }
+        chat.set_form(2, "q");
+        assert!(chat.life_action(2, "menu", "read", 0).is_ok());
+        chat.set_form(1, "q");
+        assert_eq!(chat.life_snapshot(1), reading);
+        let equipped = Chat::new(None, ChatStore::in_memory(), true, Arc::new(|_, _| {}));
+        equipped.set_form(1, "mature");
+        for id in [1, 2] {
+            assert_eq!(
+                equipped.life_action(id, "menu", "read", 0).unwrap().posture,
+                "read"
+            );
+        }
+    }
+
+    #[test]
     fn life_is_shared_across_forms_but_not_across_pets_or_chat_history() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tmp")
             .join(format!("aqua-life-test-{}-{}", std::process::id(), now_unix_secs()));
         let store = ChatStore::at_root(dir.clone());
         let log = Arc::new(Mutex::new(Vec::new()));
-        let backend = PhaseBackend { outbound_log: Arc::clone(&log) };
-        let chat = Chat::new(Some(Arc::new(backend)), store.clone(), Arc::new(|_, _| {}));
+        let backend = PhaseBackend {
+            outbound_log: Arc::clone(&log),
+        };
+        let chat = Chat::new(
+            Some(Arc::new(backend)),
+            store.clone(),
+            false,
+            Arc::new(|_, _| {}),
+        );
         let reading = chat.life_action(1, "menu", "read", 0).unwrap();
         chat.set_form(1, "mature");
         action(&chat, 1, "send", "在做什么？");
@@ -1105,7 +1164,7 @@ mod tests {
         let nap = chat.life_action(1, "menu", "nap", 0).unwrap();
         chat.set_form(1, "mature");
         assert_eq!(chat.life_snapshot(1), nap);
-        let restarted = Chat::new(None, store.clone(), Arc::new(|_, _| {}));
+        let restarted = Chat::new(None, store.clone(), false, Arc::new(|_, _| {}));
         assert_eq!(restarted.life_snapshot(1), nap);
         assert_eq!(restarted.life_snapshot(2).posture, "idle");
         assert_eq!(action(&restarted, 1, "state", "").messages.len(), 2);
@@ -1117,7 +1176,7 @@ mod tests {
 
     #[test]
     fn chat_expires_a_stroll_when_rendering_has_stopped() {
-        let chat = Chat::new(None, ChatStore::in_memory(), Arc::new(|_, _| {}));
+        let chat = Chat::new(None, ChatStore::in_memory(), false, Arc::new(|_, _| {}));
         let moving = {
             let mut state = chat.state.lock().unwrap();
             let session = &mut state.sessions[0];
@@ -1149,7 +1208,7 @@ mod tests {
                 now_unix_secs()
             ));
         let store = ChatStore::at_root(dir.clone());
-        let chat = Chat::new(None, store.clone(), Arc::new(|_, _| {}));
+        let chat = Chat::new(None, store.clone(), false, Arc::new(|_, _| {}));
         let moving = chat.life_action(1, "menu", "stroll", 0).unwrap();
         assert!(chat.stride_allowed(1, moving.revision));
         assert!(!chat.stride_allowed(2, moving.revision));
@@ -1166,7 +1225,7 @@ mod tests {
         let second = chat.life_action(1, "menu", "stroll", 0).unwrap();
         assert!(chat.stride_allowed(1, second.revision));
         drop(chat);
-        let restarted = Chat::new(None, store.clone(), Arc::new(|_, _| {}));
+        let restarted = Chat::new(None, store.clone(), false, Arc::new(|_, _| {}));
         assert!(!restarted.stride_allowed(1, second.revision));
         let restored = restarted.life_snapshot_with_stroll(1, true);
         assert_eq!(restored.posture, "idle");
@@ -1184,7 +1243,7 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tmp")
             .join(format!("aqua-life-write-test-{}-{}", std::process::id(), now_unix_secs()));
         let store = ChatStore::at_root(dir.clone());
-        let chat = Chat::new(None, store.clone(), Arc::new(|_, _| {}));
+        let chat = Chat::new(None, store.clone(), false, Arc::new(|_, _| {}));
         let reading = chat.life_action(1, "menu", "read", 0).unwrap();
         let blocked = dir.join("pets/pet-1/life.json.tmp");
         std::fs::create_dir(&blocked).unwrap();

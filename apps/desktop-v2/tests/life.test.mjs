@@ -123,36 +123,42 @@ function motionFixture(t, form, sequence) {
 }
 
 test('the last Mature drawing stays visible during decode without counting as the next step', async t => {
-  const scene = motionFixture(t, 'mature', [snapshot(1)])
+  const scene = motionFixture(t, 'mature', [{ ...snapshot(0), posture: 'sit' }])
   await scene.tick()
-  scene.motion.sync(snapshot(2), 'mature')
+  scene.motion.sync({ ...snapshot(0), revision: 2, posture: 'eat' }, 'mature')
   assert.ok(scene.motion.holding)
   assert.equal(scene.motion.frame(0.1, false, false, false, false).ready, false)
   await setImmediate()
   assert.ok(scene.motion.frame(0.1, false, false, false, false).ready)
   assert.equal(scene.motion.holding, false)
-  assert.deepEqual(scene.painted, ['close.png', 'rise.png'])
+  assert.deepEqual(scene.painted, ['sit.png', 'eat.png'])
   assert.equal(scene.motion.sync(snapshot(2), 'q'), false)
   assert.equal(scene.motion.holding, false)
 })
 
-test('Mature advances through every registered bedtime clip, without credit for paused time or a stalled clock', async t => {
-  const sequence = fixture.steps.slice(1).map((_, i) => snapshot(i + 1))
+test('a transition absent from this form cancels without painting or completing it', async t => {
+  const scene = motionFixture(t, 'mature', [snapshot(1), snapshot(0)])
+  assert.equal((await scene.tick()).blocked, true)
+  assert.deepEqual(scene.painted, [])
+  assert.deepEqual(scene.commands, [['cancel', 'close_book', 2]])
+})
+
+test('Mature reaches nap after a real walk, without credit for paused time', async t => {
+  const sequence = [snapshot(3), snapshot(6)]
   const scene = motionFixture(t, 'mature', sequence)
   for (let i = 0; i < 20; i++) await scene.tick(true)
   assert.deepEqual(scene.painted, [])
-  for (let i = 0; i < 8; i++) assert.equal((await scene.tick()).clip, 'read_out')
   assert.deepEqual(scene.commands, [])
-  assert.deepEqual(scene.painted, ['close.png'])
   const clips = new Set()
   for (let i = 0; i < 120; i++) {
     const frame = await scene.tick()
     if (frame.ready) clips.add(frame.clip)
     if (frame.ready && frame.clip === 'nap') break
   }
-  assert.deepEqual([...clips], fixture.steps.slice(1).map(s => s.clip))
+  assert.deepEqual([...clips], ['walk', 'nap'])
   assert.deepEqual(scene.commands, sequence.slice(0, -1).map(s => ['complete', s.step, s.revision]))
-  assert.deepEqual(scene.painted.slice(-4), ['bed.png', 'lift.png', 'tuck.png', 'nap.png'])
+  assert.equal(scene.painted.at(-1), 'nap.png')
+  assert.equal(scene.painted.length, 16)
   assert.equal(scene.travel[0][0], 'begin')
   assert.equal(scene.travel.at(-1)[0], 'end')
 })

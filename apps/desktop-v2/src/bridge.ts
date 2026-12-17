@@ -9,9 +9,10 @@ export type HostState = {
   editing: boolean
   gaze: boolean
   fullRoom: boolean
+  hasReading: boolean
 }
 export const initialHostState: HostState = {
-  locked: false, autonomyMode: 'quiet', editing: false, gaze: true, fullRoom: false,
+  locked: false, autonomyMode: 'quiet', editing: false, gaze: true, fullRoom: false, hasReading: false,
 }
 type Action = 'ready' | 'bubble' | 'dismiss' | 'drag' | 'scale' | 'edit' | 'quit'
 type PrefKey = 'locked' | 'autonomy' | 'gaze' | 'fullRoom' | 'action' | 'visibility' | 'form' | 'form-ready'

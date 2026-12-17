@@ -120,6 +120,15 @@ function compare(control, frames, rate) {
   return { onsetMs: ms(first), peak: round(peak), threshold: round(threshold), maxStep: round(Math.max(...steps)), spikesMs };
 }
 
+// Q follows in three stages. The local upright portrait follows only with
+// her eyes. Reject even a single-frame head or torso excursion above noise.
+export function followsRegistration(run) {
+  if (run.form === 'mature') {
+    return Number.isFinite(run.eyes.onsetMs) && run.head.peak < 0.5 && run.torso.peak < 0.5;
+  }
+  return run.ordered;
+}
+
 /** Real WebGL pixels on a controlled animation clock, not wall-clock latency. */
 export async function checkFollow(rate = 60) {
   if (![30, 60, 120].includes(rate)) throw new RangeError('Expected 30, 60 or 120 Hz');
@@ -133,10 +142,11 @@ export async function checkFollow(rate = 60) {
       for (const name of Object.keys(control)) run[name] = compare(control[name], frames[name], rate);
       const times = [run.eyes, run.head, run.torso].map(value => value.onsetMs);
       run.ordered = times.every(Number.isFinite) && times[0] < times[1] && times[1] < times[2];
+      run.followsRegistration = followsRegistration(run);
       runs.push(run);
     }
   }
   const ordered = runs.every(run => run.ordered);
   const spikes = runs.some(run => [run.eyes, run.head, run.torso].some(region => region.spikesMs.length));
-  return { width, height, rate, ordered, spikes, runs };
+  return { width, height, rate, ordered, spikes, runs, passed: !spikes && runs.every(run => run.followsRegistration) };
 }

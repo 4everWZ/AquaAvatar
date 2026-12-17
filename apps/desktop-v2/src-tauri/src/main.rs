@@ -172,6 +172,7 @@ fn sync_pet_ui(app: &AppHandle, id: usize) {
     let host = app.state::<Host>();
     let payload = json!({
         "locked": host.is_locked(id),
+        "hasReading": app.state::<chat::Chat>().has_reading,
         "fullRoom": app.state::<room::Preferences>().full_room(id),
         "autonomyMode": if host.is_lively(id) { "lively" } else { "quiet" },
         "editing": host.interaction.editing(id),
@@ -860,9 +861,15 @@ fn main() {
             };
             app.manage(room::Preferences::new(store.clone()));
             let handle = app.handle().clone();
+            // Inspect exact keys. Resolving a missing path can return index.html.
+            let has_reading = handle
+                .asset_resolver()
+                .iter()
+                .any(|(path, _)| path == "/rig-assets/mature/reading/manifest.json");
             app.manage(chat::Chat::new(
                 backend,
                 store,
+                has_reading,
                 std::sync::Arc::new(move |id, phase| {
                     if let Some(pet) = handle.get_webview_window(&format!("pet-{id}")) {
                         let state = match phase {

@@ -161,7 +161,7 @@ export function Pet() {
 
     function syncRoom() {
       if (!inHost || !pet || failed || switching) return
-      const reading = pet.form === 'mature' && !motionActive && state?.posture === 'read'
+      const reading = hostStateRef.current.hasReading && pet.form === 'mature' && !motionActive && state?.posture === 'read'
         && (state.step === 'stable' || state.step === 'deferred')
       const { fullRoom } = hostStateRef.current
       if (!reading || !fullRoom) setSelecting(false)
@@ -461,7 +461,8 @@ export function Pet() {
         hostStateRef.current = { ...previous, ...detail }
         setHostState(prev => ({ ...prev, ...detail }))
         if (detail.locked && state?.step === 'stroll') interruptWalk()
-        if (previous.fullRoom !== hostStateRef.current.fullRoom) syncRoom()
+        if (previous.fullRoom !== hostStateRef.current.fullRoom ||
+            previous.hasReading !== hostStateRef.current.hasReading) syncRoom()
       }
     }, { signal })
     window.addEventListener('aqua:autonomy', e => {
@@ -565,6 +566,7 @@ export function Pet() {
       </div>}
       {!editing && <PetToolbar
         open={toolbarOpen} submenu={submenuOpen} locked={hostState.locked}
+        canRead={form === 'q' || hostState.hasReading}
         camera={hostState.fullRoom ? camera : 'off'} selecting={selecting}
         onCamera={() => {
           setSelecting(false)

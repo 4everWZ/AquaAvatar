@@ -85,6 +85,9 @@ class PackAtlasTest(unittest.TestCase):
             layer = (layers / "01.png").read_bytes()
             for index in range(2, 7):
                 (layers / f"0{index}.png").write_bytes(layer)
+        (rig / "mature/png/standing.json").write_text(json.dumps({
+            "format": "aqua-standing-portrait", "apiVersion": 1, "pose": "upright",
+        }), encoding="utf-8")
         output = self.cwd / "staged"
         stage = """
             import {stageLocal} from './apps/desktop-v2/tools/stage-local.mjs';

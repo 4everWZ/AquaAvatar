@@ -164,6 +164,7 @@ pub struct LifeRecord {
 
 pub struct WorldState {
     pub body: BodyState,
+    has_reading: bool,
     pub life: Life,
     pub save_error: bool,
     pub period: String,
@@ -208,7 +209,7 @@ fn local_clock() -> (u16, u16, u64) {
 }
 
 impl WorldState {
-    pub fn new(form: &str) -> Self {
+    pub fn new(form: &str, has_reading: bool) -> Self {
         let now = Instant::now();
         let (hour, dow, _) = local_clock();
         let period = period_from_hour(hour).to_owned();
@@ -219,6 +220,7 @@ impl WorldState {
                 form: if form == "mature" { "mature" } else { "q" }.to_owned(),
                 autonomy_mode: "quiet".to_owned(),
             },
+            has_reading,
             life: Life::new(now_unix_secs()),
             save_error: false,
             period,
@@ -268,6 +270,7 @@ impl WorldState {
             within_hour,
             lively: self.body.autonomy_mode == "lively",
             chibi: self.body.form == "q",
+            can_read: self.body.form == "q" || self.has_reading,
             busy,
             can_stroll: None,
         }
@@ -385,7 +388,7 @@ mod tests {
     #[test]
     fn affect_step_cap_cooldown_hysteresis_and_decay() {
         let t0 = Instant::now();
-        let mut ws = WorldState::new("q");
+        let mut ws = WorldState::new("q", false);
         ws.refresh_with_clock(t0, 14, 3);
         assert_eq!(ws.period, "下午");
         assert_eq!(ws.scene(), Scene::Chat);
@@ -423,7 +426,7 @@ mod tests {
     #[test]
     fn scene_derivation_and_directive_compilation_stay_clean() {
         let t0 = Instant::now();
-        let mut ws = WorldState::new("mature");
+        let mut ws = WorldState::new("mature", true);
         ws.refresh_with_clock(t0, 10, 1);
         assert_eq!(ws.scene(), Scene::Chat);
 
@@ -456,12 +459,12 @@ mod tests {
     #[test]
     fn restore_migrates_optional_fields_and_decays_only_saved_affect() {
         let start = Instant::now();
-        let mut original = WorldState::new("mature");
+        let mut original = WorldState::new("mature", false);
         original.record_touch("pet", start);
         original.record_touch("pet", start + Duration::from_secs(3));
         assert_eq!(original.mood, "cheerful");
         let saved = original.life_record(100);
-        let mut restored = WorldState::new("q");
+        let mut restored = WorldState::new("q", false);
         restored.restore_life(saved.clone(), 103);
         assert_eq!(restored.mood, "cheerful");
         assert_eq!(restored.body.form, "q");

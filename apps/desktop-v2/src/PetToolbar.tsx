@@ -11,7 +11,7 @@ const POSTURES: ReadonlyArray<{ id: string; label: string }> = [
 ]
 
 export function PetToolbar({
-  camera, selecting, onCamera, onFurniture,
+  camera, selecting, canRead, onCamera, onFurniture,
   open,
   submenu,
   locked,
@@ -31,6 +31,7 @@ export function PetToolbar({
   bridgeStyle,
 }: {
   camera: Camera
+  canRead: boolean
   selecting: boolean
   onCamera(): void
   onFurniture(): void
@@ -59,7 +60,7 @@ export function PetToolbar({
         onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave} aria-hidden="true" />
       <div className="pet-dock" onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>
         {submenu && <div ref={submenuRef} className="pet-submenu" role="menu" aria-label="快捷动作">
-          {POSTURES.map(p => <button key={p.id} type="button" role="menuitem" data-posture={p.id}
+          {POSTURES.filter(p => canRead || p.id !== 'read').map(p => <button key={p.id} type="button" role="menuitem" data-posture={p.id}
             onClick={() => { onPosture(p.id); onCloseAll() }}>{p.label}</button>)}
           {onInvite && <button type="button" role="menuitem" data-action="invite"
             onClick={() => { onInvite(); onCloseAll() }}>{pending ? '取消邀请' : '邀她休息'}</button>}

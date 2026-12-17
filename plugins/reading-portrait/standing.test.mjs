@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dafeiyuCharacter, mountLocalDafeiyu, standingMarker } from '../../characters/dafeiyu/local.mjs';
 import { PluginRegistry, PluginSession } from '../../packages/engine/plugins.mjs';
-import { standingHead, standingPortraitPlugin, standingSourcePlan, uprightStandingHead } from './standing.mjs';
+import { standingPortraitPlugin, standingSourcePlan, uprightStandingHead } from './standing.mjs';
 
 const rig = dafeiyuCharacter.forms.mature;
 function setup(t) {
@@ -54,7 +54,7 @@ test('the grounded tail clears the legs and keeps both painted lobes fixed under
       for (let k = 0; k < body.length; k += 2) {
         const x = base[k], y = base[k + 1];
         const dx = Math.abs(body[k] - x), dy = Math.abs(body[k + 1] - y);
-        if (Math.hypot(x - 583, y - 341) <= 24 || Math.hypot(x - 685, y - 310) <= 24) {
+        if (Math.hypot(x - 583, y - 329) <= 24 || Math.hypot(x - 687, y - 329) <= 24) {
           maxGaze = Math.max(maxGaze, dx);
           assert.ok(dy <= 1.51);
         } else if ((x < 414 || x > 891) && y > 590 && y < 990) {
@@ -96,10 +96,11 @@ test('the standing face uses one local patch per feature and the visible surface
 test('standing markers preserve only the registered pose and align the camera with both irises', () => {
   const marker = { format: 'aqua-standing-portrait', apiVersion: 1, pose: 'upright' };
   assert.deepEqual(standingMarker({ ...marker, notes: 'private' }), marker);
-  for (const pose of [null, false, '', 'other']) {
+  assert.throws(() => standingMarker(null), /Unsupported standing portrait marker/);
+  for (const pose of [undefined, null, false, '', 'other']) {
     assert.throws(() => standingMarker({ ...marker, pose }), /Unsupported standing portrait pose/);
   }
-  assert.deepEqual(standingHead.camera.pivot, [634, 326]);
+  assert.equal(rig.head, uprightStandingHead);
   assert.deepEqual(uprightStandingHead.camera.pivot, [635, 329]);
   assert.deepEqual(uprightStandingHead.eyes.map(({ iris: [x, y, w, h] }) => [x + w / 2, y + h / 2]),
     [[583, 329], [687, 329]]);
@@ -126,7 +127,11 @@ test('local mounting rejects obsolete markers and loads the full mouth instead o
         Image: class {
           naturalWidth = rig.width;
           naturalHeight = rig.height;
-          set src(url) { this.layer = url.split('/').pop().slice(0, 2); queueMicrotask(() => this.onload()); }
+          set src(url) {
+            this.layer = String(url).split('/').pop().slice(0, 2);
+            if (String(url).endsWith('.webp')) this.naturalWidth = this.naturalHeight = 256;
+            queueMicrotask(() => this.onload());
+          }
           removeAttribute() {}
         },
       },
@@ -139,15 +144,34 @@ test('local mounting rejects obsolete markers and loads the full mouth instead o
       },
     },
   };
-  const marker = { format: 'aqua-standing-tail', apiVersion: 1 };
-  const mount = () => mountLocalDafeiyu(canvas, {
-    form: 'mature', assetBase: '/rig-assets', autoplay: false, pointer: false, maxTextureExtent: 4096,
-    fetch: async url => url === 'http://example.test/rig-assets/mature/png/01.reading.json'
-      ? { ok: true, json: () => marker } : { status: 404 },
+  let marker;
+  const sprite = {
+    format: 'aqua-sprite-pack', apiVersion: 1, profile: 'lite', form: 'q', defaultClip: 'idle',
+    designWidth: 256, designHeight: 256, bounds: [0, 0, 256, 256], padding: 4,
+    hitZones: { head: [0.2, 0.1, 0.8, 0.4], body: [0.2, 0.4, 0.8, 0.8], tail: [0.1, 0.6, 0.3, 0.9] },
+    atlases: { idle: { file: 'idle.webp', width: 256, height: 256, mime: 'image/webp' } },
+    clips: { idle: { fps: 10, loop: true, facing: 'front', mirrorable: true, faceOverlay: 'none',
+      pivot: [0.5, 1], frames: [{ atlas: 'idle', rect: [0, 0, 128, 128], offset: [-64, -128] }] } },
+  };
+  let checks = 0;
+  const mount = (form = 'mature') => mountLocalDafeiyu(canvas, {
+    form, assetBase: '/rig-assets', autoplay: false, pointer: false, maxTextureExtent: 4096,
+    fetch: async url => {
+      if (url.endsWith('/' + sprite.form + '/sprite/manifest.json')) return { ok: true, json: () => sprite };
+      if (url.endsWith('/mature/png/standing.json')) {
+        checks++;
+        if (marker) return { ok: true, json: () => marker };
+      }
+      return { status: 404 };
+    },
   });
   await assert.rejects(mount(), /Unsupported standing portrait/);
-  assert.equal(crops.size, 0);
+  marker = { format: 'aqua-standing-tail', apiVersion: 1 };
+  await assert.rejects(mount(), /Unsupported standing portrait/);
   marker.format = 'aqua-standing-portrait';
+  await assert.rejects(mount(), /Unsupported standing portrait pose/);
+  assert.equal(crops.size, 0);
+  marker.pose = 'upright';
   const avatar = await mount();
   t.after(() => avatar.dispose());
   assert.deepEqual(avatar.health().map(p => [p.id, p.state]), [['standing-portrait', 'healthy']]);
@@ -160,9 +184,16 @@ test('local mounting rejects obsolete markers and loads the full mouth instead o
   avatar.dispose();
   for (const { surface } of crops.values()) assert.equal(surface.width, 0);
 
-  marker.pose = 'upright';
-  const upright = await mount();
+  marker = undefined;
+  checks = 0;
+  const upright = await mount('q');
   t.after(() => upright.dispose());
+  assert.equal(checks, 0);
+  await assert.rejects(upright.setForm('mature'), /Unsupported standing portrait/);
+  assert.equal(upright.form, 'q');
+  marker = { format: 'aqua-standing-portrait', apiVersion: 1, pose: 'upright' };
+  assert.equal(await upright.setForm('mature'), true);
+  assert.equal(checks, 2);
   upright.setPose({ gazeX: 0, gazeY: 0, blink: 0 });
   const rest = figure;
   upright.setPose({ gazeX: 1, gazeY: 1 });
@@ -175,4 +206,15 @@ test('local mounting rejects obsolete markers and loads the full mouth instead o
     moved[side]++;
   }
   assert.ok(moved.every(count => count > 0));
+  assert.equal(await upright.setForm('q'), true);
+  assert.equal(upright.form, 'q');
+  marker = undefined;
+  await assert.rejects(upright.setForm('mature'), /Unsupported standing portrait/);
+  assert.equal(upright.form, 'q');
+  assert.equal(checks, 3);
+  sprite.form = 'mature';
+  const independent = await mount();
+  t.after(() => independent.dispose());
+  assert.ok(independent.health().some(p => p.id === 'sprite-pet' && p.state === 'healthy'));
+  assert.equal(checks, 3);
 });

@@ -1,9 +1,3 @@
-// Registered local artwork. Only these runtime plates enter the desktop build.
-export const motionArt = [
-  'turn', 'settle', 'pass', 'reach', 'stride', 'side', 'trail', 'through', 'rest',
-  'sit', 'eat', 'bite', 'close', 'rise', 'bed', 'lift', 'tuck', 'nap',
-]
-
 // All displacements and destinations are fractions of the physical window
 // height. The drawing and the native window always advance by the same sample.
 export const aspect = 480 / 630
@@ -48,6 +42,8 @@ const soles = {
   through: [136, 1369, 842],
   side: [151, 1344, 742],
 }
+
+export const walkArt = Object.keys(soles)
 
 export function matureSteps(lively, short = false) {
   const result = []

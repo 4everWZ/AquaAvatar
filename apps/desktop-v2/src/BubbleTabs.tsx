@@ -135,14 +135,14 @@ export function SettingsTab({
             onClick={() => void setPref('form', 'mature')}>常规版</button>
         </div>
       </div>
-      <div className="setting-row">
+      {hostState.hasReading && <div className="setting-row">
         <span>常规版阅读时显示完整房间</span>
         <button type="button" className="toggle-btn" data-pref="fullRoom" aria-pressed={hostState.fullRoom}
           aria-label="常规版阅读时显示完整房间" disabled={savingRoom} onClick={toggleRoom}>
           {hostState.fullRoom ? '已开启' : '已关闭'}
         </button>
-      </div>
-      {roomError && <small role="alert">未能保存房间设置，请重试。</small>}
+      </div>}
+      {roomError && hostState.hasReading && <small role="alert">未能保存房间设置，请重试。</small>}
       <div className="setting-row">
         <span>大小与位置编辑</span>
         <button type="button" className="toggle-btn" data-action="edit"

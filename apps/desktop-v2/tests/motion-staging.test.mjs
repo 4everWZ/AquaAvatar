@@ -5,7 +5,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
 import { dafeiyuCharacter } from '../../../characters/dafeiyu/local.mjs';
-import { motionArt } from '../../../characters/dafeiyu/locomotion.mjs';
+import { motionArt } from '../../../characters/dafeiyu/poses.mjs';
 import { stageLocal } from '../tools/stage-local.mjs';
 
 function png(width = 3, height = 4, colorType = 6) {
@@ -41,7 +41,6 @@ async function fixture(t) {
   assert.equal(dirname(await realpath(work)), base);
   t.after(() => rm(work, { recursive: true, force: true }));
   const input = join(work, 'rig');
-  const readingInput = join(work, 'reading');
   const spriteInput = join(work, 'sprites');
   const output = join(work, 'out');
   for (const [form, rig] of Object.entries(dafeiyuCharacter.forms)) {
@@ -52,11 +51,14 @@ async function fixture(t) {
     stub.writeUInt32BE(rig.height, 20);
     for (const file of Object.values(rig.layers)) await writeFile(join(dir, file), stub);
   }
-  const source = join(readingInput, 'mature', 'motion');
+  await writeFile(join(input, 'mature/png/standing.json'), JSON.stringify({
+    format: 'aqua-standing-portrait', apiVersion: 1, pose: 'upright',
+  }));
+  const source = join(input, 'mature', 'motion');
   const staged = join(output, 'mature', 'motion');
   await mkdir(source, { recursive: true });
   for (const file of names) await writeFile(join(source, file), png());
-  return { source, staged, stage: () => stageLocal({ input, spriteInput, readingInput, output }) };
+  return { source, staged, stage: () => stageLocal({ input, spriteInput, output }) };
 }
 
 test('Mature motion stages only registered plates and clears stale art for old packs', async t => {

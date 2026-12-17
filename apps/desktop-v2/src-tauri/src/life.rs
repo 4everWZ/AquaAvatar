@@ -27,6 +27,7 @@ pub struct Clock {
     pub within_hour: u64,
     pub lively: bool,
     pub chibi: bool,
+    pub can_read: bool,
     pub busy: bool,
     /// Only a renderer poll can grant or withdraw permission to move.
     pub can_stroll: Option<bool>,
@@ -399,8 +400,8 @@ impl Life {
 
     fn start_bedtime(&mut self, clock: Clock) {
         let step = match self.activity {
-            Read => CloseBook,
-            BedsideSit | BedSit => TuckIn,
+            Read if clock.chibi => CloseBook,
+            BedsideSit | BedSit if clock.chibi => TuckIn,
             _ => Walk,
         };
         self.change(step, Outcome::Accepted, clock, false);
@@ -425,7 +426,7 @@ impl Life {
             }
         } else if !tired && self.energy() >= 90 {
             self.change(on_decline, Outcome::Declined, clock, false);
-        } else if self.activity == Eat || (self.activity == Read && !tired) {
+        } else if self.activity == Eat || (self.activity == Read && clock.can_read && !tired) {
             self.change(self.activity, Outcome::Deferred, clock, false);
         } else {
             self.start_bedtime(clock);
@@ -441,6 +442,9 @@ impl Life {
     ) -> Result<(), String> {
         if source != "menu" && revision != self.revision {
             return Err("生活状态已更新，请刷新后再试。".into());
+        }
+        if matches!(source, "menu" | "invite") && value == "read" && !clock.can_read {
+            return Err("当前形态未装配阅读素材。".into());
         }
         match source {
             "menu" => {
@@ -464,7 +468,11 @@ impl Life {
                 self.change(Idle, Outcome::Completed, clock, false);
             }
             "complete" if value == self.step() => {
-                let next = self.activity.next().ok_or("没有等待完成的动作。")?;
+                let next = match self.activity {
+                    Walk if !clock.chibi => Nap,
+                    step if clock.chibi => step.next().ok_or("没有等待完成的动作。")?,
+                    _ => return Err("当前形态无法完成这段动作。".into()),
+                };
                 let outcome = if next == Nap {
                     Outcome::Completed
                 } else {
@@ -489,8 +497,8 @@ impl Life {
             return Idle;
         }
         let roll = self.draw(clock.now) % 100;
-        // Take walks only from the existing daytime sitting bucket. The
-        // reading, meal and sleep decisions are independent of capability.
+        // Walking only borrows time from sitting. Without a reading pack,
+        // sit quietly instead of starting an unsupported reading session.
         let stroll_weight = match (clock.chibi, clock.lively) {
             (true, true) => 34,
             (true, false) => 22,
@@ -502,7 +510,11 @@ impl Life {
         } else if roll < if clock.lively { 38 } else { 40 } {
             Sit
         } else if roll < if clock.lively { 66 } else { 70 } {
-            Read
+            if clock.can_read {
+                Read
+            } else {
+                Sit
+            }
         } else if roll < if clock.lively { 85 } else { 90 } {
             Nap
         } else {
@@ -616,7 +628,8 @@ mod tests {
             hour,
             within_hour: 0,
             lively: false,
-            chibi: false,
+            chibi: true,
+            can_read: true,
             busy: false,
             can_stroll: None,
         }
@@ -671,6 +684,44 @@ mod tests {
     }
 
     #[test]
+    fn mature_uses_available_daytime_poses_and_goes_directly_from_walk_to_sleep() {
+        let idle = Life::new(100);
+        let mut replaced = 0;
+        for now in 1000..1200 {
+            let clock = Clock {
+                chibi: false,
+                ..at(now, 14)
+            };
+            let without_reading = idle.choose(Clock {
+                can_read: false,
+                ..clock
+            });
+            match idle.choose(clock) {
+                Read => {
+                    assert_eq!(without_reading, Sit);
+                    replaced += 1;
+                }
+                other => assert_eq!(without_reading, other),
+            }
+        }
+        assert!(replaced > 0);
+        for can_read in [false, true] {
+            let mut life = reading(at(100, 23));
+            let clock = Clock {
+                chibi: false,
+                can_read,
+                ..at(100, 23)
+            };
+            life.act("invite", "nap", life.revision, clock).unwrap();
+            assert_eq!(life.activity, Walk);
+            assert_eq!(life.snapshot().book, "sofa");
+            life.act("complete", "walk", life.revision, clock).unwrap();
+            assert_eq!(life.activity, Nap);
+            assert_eq!(life.snapshot().pending, None);
+        }
+    }
+
+    #[test]
     fn chibi_walks_more_often_without_changing_meals_reading_or_sleep() {
         let life = Life::new(100);
         for lively in [false, true] {
@@ -681,11 +732,11 @@ mod tests {
                     lively,
                     ..at(now, 14)
                 };
-                let mature = life.choose(clock);
-                let chibi = life.choose(Clock {
-                    chibi: true,
+                let mature = life.choose(Clock {
+                    chibi: false,
                     ..clock
                 });
+                let chibi = life.choose(clock);
                 if mature != chibi {
                     assert_eq!((mature, chibi), (Sit, Stroll));
                     extra += 1;

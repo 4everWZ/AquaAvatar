@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
-import { createReadStream, existsSync } from 'node:fs';
-import { standingMarker } from '../../characters/dafeiyu/local.mjs';
+import { createReadStream } from 'node:fs';
+import { standingMarker, standingRegistration } from '../../characters/dafeiyu/local.mjs';
 import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
@@ -10,9 +10,8 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const args = process.argv.slice(2);
 const port = Number(args.find(argument => !argument.startsWith('--')) ?? 4186);
 const openBrowser = args.includes('--open');
-const marker = 'mature/png/01.reading.json';
-const registered = existsSync(resolve(root, '.local/rig-assets', marker));
-const assets = resolve(root, process.env.AQUA_ASSET_DIR ?? (registered ? '.local/rig-assets' : '.local/p1/v1'));
+const marker = 'mature/' + standingRegistration;
+const assets = resolve(root, process.env.AQUA_ASSET_DIR || '.local/rig-assets');
 
 const routes = [
   [/^\/rig-assets\/((?:q|mature)\/png\/0[1-6]\.png)$/, assets, 'image/png'],
@@ -28,11 +27,10 @@ const server = createServer(async (request, response) => {
     const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
     try {
       const value = standingMarker(JSON.parse(await readFile(resolve(assets, marker), 'utf8')));
-      if (!value) throw new Error('Invalid standing portrait marker.');
       response.writeHead(200, headers);
       response.end(JSON.stringify(value));
     } catch (error) {
-      response.writeHead(error.code === 'ENOENT' ? 200 : 422, headers);
+      response.writeHead(error.code === 'ENOENT' ? 404 : 422, headers);
       response.end('null');
     }
     return;

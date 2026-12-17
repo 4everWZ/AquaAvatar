@@ -22,6 +22,8 @@ function makeWebpStub() {
   return buf;
 }
 
+const metadata = { format: 'aqua-standing-portrait', apiVersion: 1, pose: 'upright' };
+
 async function makeRigDir(root) {
   for (const [form, w, h] of [['q', 1752, 2336], ['mature', 1664, 2496]]) {
     const dir = join(root, form, 'png');
@@ -30,6 +32,7 @@ async function makeRigDir(root) {
       await writeFile(join(dir, `0${i}.png`), makePngHeader(w, h));
     }
   }
+  await writeFile(join(root, 'mature/png/standing.json'), JSON.stringify(metadata));
 }
 
 async function fixture(t) {
@@ -79,9 +82,8 @@ test('stage only registered reading files and reject broken replacements before 
   const readingInput = join(dirname(paths.input), 'reading');
   const source = join(readingInput, 'mature/reading');
   const staged = join(paths.output, 'mature/reading');
-  const marker = 'mature/png/01.reading.json';
+  const marker = 'mature/png/standing.json';
   await mkdir(source, { recursive: true });
-  const metadata = { format: 'aqua-standing-portrait', apiVersion: 1 };
   await writeFile(join(paths.input, marker), JSON.stringify({ ...metadata, notes: 'private' }));
   const manifest = {
     format: 'aqua-reading-portrait', apiVersion: 1, width: 120, height: 180, anchor: [40, 99],
@@ -120,9 +122,11 @@ test('stage only registered reading files and reject broken replacements before 
   assert.deepEqual(JSON.parse(await readFile(join(paths.output, marker))), metadata);
   assert.ok(await readFile(join(staged, 'manifest.json')));
   await rm(join(paths.input, marker));
+  await assert.rejects(stageLocal(paths), /Unsupported standing portrait/);
+  await writeFile(join(paths.input, marker), JSON.stringify(metadata));
   await stageLocal(paths);
   await assert.rejects(readdir(staged), { code: 'ENOENT' });
-  await assert.rejects(readFile(join(paths.output, marker)), { code: 'ENOENT' });
+  assert.deepEqual(JSON.parse(await readFile(join(paths.output, marker))), metadata);
 });
 
 test('the transparent nook shares room pixels, survives preview repacking and can be removed', async t => {
@@ -175,7 +179,7 @@ test('forms can independently gain or lose their optional pack without mixing or
   const check = async (forms) => {
     assert.deepEqual(await stageLocal(paths), { layerCount: 12, spriteCount: 2 * forms.length });
     for (const form of ['q', 'mature']) {
-      assert.equal((await readdir(join(output, form, 'png'))).length, 6);
+      assert.equal((await readdir(join(output, form, 'png'))).length, form === 'mature' ? 7 : 6);
       const sprite = join(output, form, 'sprite');
       if (!forms.includes(form)) {
         await assert.rejects(readdir(sprite), { code: 'ENOENT' });

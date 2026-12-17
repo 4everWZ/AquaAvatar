@@ -1,7 +1,6 @@
 import type { Form } from './bridge'
 import type { LifeSnapshot, MotionFrame } from './life'
-import { aspect, qScale, walkPlan } from './gaits.mjs'
-import bedtime from '../../../packages/contracts/bedtime.json' with { type: 'json' }
+import { aspect, poses, qScale, walkPlan } from './gaits.mjs'
 
 type Stride = (action: 'begin' | 'move' | 'end', revision: number, travel: number) => Promise<number>
 type Key = { art: string, travel: number, ms: number, x?: number, y?: number, scale?: number,
@@ -14,12 +13,7 @@ type Take = {
   images: Map<string, HTMLImageElement>
 }
 
-const readingMotion = {
-  close_book: ['close'], stand: ['rise'], sit_bed: ['bed'], tuck_in: ['lift', 'tuck'],
-  bedside: ['bed'], seated_on_bed: ['tuck'],
-  nap: ['nap'], sit: ['sit', 'rest'], eat: ['eat', 'bite'],
-}
-type Still = keyof typeof readingMotion
+type Still = keyof typeof poses
 
 function localFile(relative: string) {
   return new URL('./rig-assets/' + relative, document.baseURI).href
@@ -101,10 +95,9 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride) {
     if (current?.revision === state.revision && current.form === form) return true
     const { step, posture, revision } = state
     const moving = step === 'stroll' || step === 'walk'
-    let id = step === 'stable' || step === 'deferred' ? posture : step
-    if (id === 'sit' && state.location === 'bedside') id = 'bedside'
-    if (id === 'sit' && state.location === 'bed') id = 'seated_on_bed'
-    if (!moving && (form !== 'mature' || !Object.hasOwn(readingMotion, id))) {
+    const id = step === 'stable' || step === 'deferred' ? posture : step
+    const supported = Object.hasOwn(poses, id) && (id !== 'sit' || state.location === 'sofa')
+    if (!moving && (form !== 'mature' || (!supported && (step === 'stable' || step === 'deferred')))) {
       reset()
       return false
     }
@@ -114,18 +107,22 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride) {
       end(current)
       holding = true
     } else reset()
-    const clip = moving ? 'walk' : bedtime.steps.find(s => s.id === step)?.clip ?? posture
+    const clip = moving ? 'walk' : posture
     const take: Take = { form, revision, step: id, clip, moving, strip: [], index: 0, elapsed: 0,
       direction: 0, pending: true, blocked: false, done: false, ready: false, live: false,
       images: new Map(), last: '' }
     current = take
+    if (!moving && !supported) {
+      take.blocked = true
+      return true
+    }
     const plan: readonly Key[] | null = moving ? walkPlan(form, false) : null
     if (moving && !plan) {
       missing.add(form)
       take.blocked = true
       return true
     }
-    const names = plan ? new Set(plan.map(k => k.art)) : readingMotion[id as Still]
+    const names = plan ? new Set(plan.map(k => k.art)) : poses[id as Still]
     const loads: Promise<unknown>[] = Array.from(names, async name => {
       const image = await decode(name)
       if (current === take) take.images.set(name, image)
@@ -178,10 +175,9 @@ export function createDesktopMotion(canvas: HTMLCanvasElement, stride: Stride) {
     const delta = Math.min(100, Math.max(0, dt * 1000))
     if (!take.moving) {
       take.elapsed += delta
-      const names = readingMotion[take.step as Still]
-      const second = take.step === 'tuck_in' ? take.elapsed >= 400
-        : take.step === 'eat' ? !speaking && take.elapsed % 4150 >= 2850
-        : take.step === 'sit' && !speaking && take.elapsed % 5800 >= 5520
+      const names = poses[take.step as Still]
+      const second = !speaking && (take.step === 'eat' ? take.elapsed % 4150 >= 2850
+        : take.step === 'sit' && take.elapsed % 5800 >= 5520)
       const art = names[second ? 1 : 0]
       if (art !== take.last) paint(take, { art, travel: 0, ms: 0 })
       return

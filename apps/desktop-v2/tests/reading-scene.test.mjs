@@ -7,9 +7,10 @@ import { spritePetPlugin } from '../../../plugins/sprite-pet/index.mjs'
 import { bodyPlugin } from '../../../plugins/body/index.mjs'
 
 test('the desktop and viewer share the marked standing rig and preserve sprite precedence', () => {
-  const marker = { format: 'aqua-standing-portrait', apiVersion: 1 }
+  const marker = { format: 'aqua-standing-portrait', apiVersion: 1, pose: 'upright' }
   assert.deepEqual(standingMarker({ ...marker, notes: 'private' }), marker)
-  assert.equal(standingMarker(null), null)
+  assert.throws(() => standingMarker(null), /Unsupported/)
+  assert.throws(() => standingMarker({ ...marker, pose: undefined }), /Unsupported/)
   assert.throws(() => standingMarker({ ...marker, apiVersion: 2 }), /Unsupported/)
   assert.throws(() => standingMarker({ ...marker, format: 'aqua-standing-tail' }), /Unsupported/)
   assert.deepEqual(localPlugins({ form: 'mature' }), [standingPortraitPlugin])

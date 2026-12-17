@@ -325,30 +325,46 @@ fn bedtime_check(pet: &WebviewWindow, report: &mut Value) -> Result {
             "chat agrees with rendered form",
             json!(snapshot)["world_state"]["form"] == target,
         )?;
-        check(
-            "shared activity",
-            chat.life_snapshot(1).revision == reading.revision,
-        )?;
+        check("shared activity", chat.life_snapshot(1) == reading)?;
+        if target == "mature" {
+            let expected = if chat.has_reading {
+                "s.room==='compact' && s.clip==='read'"
+            } else {
+                "s.room==='off' && s.posture==='read' && s.clip!=='read'"
+            };
+            wait("display matches Mature reading capability", 6, || {
+                eval(
+                    pet,
+                    &format!("(s=>{expected})(document.documentElement.dataset)"),
+                )
+                .ok()
+                    == Some(json!(true))
+            })?;
+        }
     }
     wait("resume read", 5, || {
         eval(pet, read).ok() == Some(json!(true))
     })?;
     report["read_across_forms"] = json!(true);
+    report["mature_reading_available"] = json!(chat.has_reading);
     bedtime_sequence(pet, "q", report)?;
-    let mature_motion = pet.app_handle().asset_resolver().iter().any(|(path, _)| {
-        path == "/rig-assets/mature/motion/settle.png"
-            || path == "/rig-assets/mature/motion/nap.png"
-    });
+    let mature_motion = pet
+        .app_handle()
+        .asset_resolver()
+        .iter()
+        .any(|(path, _)| path == "/rig-assets/mature/motion/nap.png");
     if mature_motion {
         invoke("form", "mature")?;
         wait("mature ready for bedtime", 5, || {
             form(pet) == Some(json!("mature"))
+                && eval(pet, "document.documentElement.dataset.clip==='nap'").ok()
+                    == Some(json!(true))
         })?;
-        invoke("action", "read")?;
-        wait("mature reading nook", 6, || {
+        invoke("action", "idle")?;
+        wait("mature standing", 5, || {
             eval(
                 pet,
-                "(s=>s.room==='compact' && s.clip==='read')(document.documentElement.dataset)",
+                "(s=>s.room==='off' && s.posture==='idle' && s.step==='stable')(document.documentElement.dataset)",
             )
             .ok()
                 == Some(json!(true))
@@ -382,6 +398,13 @@ fn bedtime_check(pet: &WebviewWindow, report: &mut Value) -> Result {
 
 fn bedtime_sequence(pet: &WebviewWindow, target: &str, report: &mut Value) -> Result {
     let chat = pet.state::<chat::Chat>();
+    let mature = target == "mature";
+    let revision = chat.life_snapshot(1).revision;
+    let mut walk_start = if mature {
+        Some(pet.outer_position().map_err(message)?)
+    } else {
+        None
+    };
     pet.eval("document.querySelector('canvas').dispatchEvent(new PointerEvent('pointermove',{bubbles:true}))").map_err(message)?;
     wait("toolbar", 3, || {
         eval(pet, "!!document.querySelector('[data-action=actions]')").ok() == Some(json!(true))
@@ -391,19 +414,26 @@ fn bedtime_sequence(pet: &WebviewWindow, target: &str, report: &mut Value) -> Re
     wait("invite button", 3, || {
         eval(pet, "!!document.querySelector('[data-action=invite]')").ok() == Some(json!(true))
     })?;
+    check(
+        "read menu reflects available artwork",
+        eval(
+            pet,
+            "!!document.querySelector('button[data-posture=read]:enabled')",
+        )? == json!(!mature || chat.has_reading),
+    )?;
     pet.eval("document.querySelector('[data-action=invite]').click()")
         .map_err(message)?;
     let fixture: Value =
         serde_json::from_str(include_str!("../../../../packages/contracts/bedtime.json"))
             .map_err(message)?;
     let mut clips = vec![];
-    let mut walk_start = None;
     let mut direction = 0;
     for step in fixture["steps"]
         .as_array()
         .ok_or("missing bedtime steps")?
         .iter()
         .skip(1)
+        .filter(|step| !mature || matches!(step["id"].as_str(), Some("walk" | "nap")))
     {
         let clip = &step["clip"];
         // A daytime invitation waits for the local reading grace period.
@@ -418,6 +448,12 @@ fn bedtime_sequence(pet: &WebviewWindow, target: &str, report: &mut Value) -> Re
                 .ok() == Some(json!(true))
         })?;
         let state = chat.life_snapshot(1);
+        if mature {
+            check(
+                "Mature advances only through walk and nap",
+                state.revision == revision + clips.len() as u64 + 1,
+            )?;
+        }
         check(
             "clip agrees with local life",
             step["posture"] == state.posture && step["location"] == state.location,
@@ -425,8 +461,8 @@ fn bedtime_sequence(pet: &WebviewWindow, target: &str, report: &mut Value) -> Re
         match clip.as_str() {
             Some("idle") => walk_start = Some(pet.outer_position().map_err(message)?),
             Some("walk") => direction = verify_stride::moving(pet, "walk")?,
-            Some("sit_in") => {
-                let start = walk_start.ok_or("missing standing pose")?;
+            Some("sit_in") | Some("nap") if walk_start.is_some() => {
+                let start = walk_start.take().ok_or("missing standing pose")?;
                 let end = pet.outer_position().map_err(message)?;
                 let dx = end.x - start.x;
                 check(
@@ -559,7 +595,16 @@ fn run(app: &AppHandle, count: usize, report: &mut Value) -> Result {
     require_denied(&bubble, "'scale','drag','quit'")?;
     report["isolation"] = json!(true);
     report["bubble"] = json!(memory::sample()?);
-    if let Some(other) = pets.get(1) {
+    if !app.state::<chat::Chat>().has_reading {
+        bubble
+            .eval("document.querySelector('[data-tab=settings]').click()")
+            .map_err(message)?;
+        wait("settings hide unavailable reading controls", 3, || {
+            eval(&bubble, "!!document.querySelector('[data-pref=form-q]') && !document.querySelector('[data-pref=fullRoom]')")
+                .ok() == Some(json!(true))
+        })?;
+        report["room_preference_hidden"] = json!(true);
+    } else if let Some(other) = pets.get(1) {
         verify_room::settings_isolation(&bubble, other)?;
         report["room_preference_isolation"] = json!(true);
     }

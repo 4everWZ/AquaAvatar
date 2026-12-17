@@ -205,8 +205,7 @@ fn close_settings(panel: &WebviewWindow) -> Result {
     })
 }
 
-// The normal multi-pet smoke probe can exercise both settings panels even
-// with the basic pack. It never requests the optional reading artwork.
+// The optional room setting belongs to each pet independently.
 pub(super) fn settings_isolation(first: &WebviewWindow, other_pet: &WebviewWindow) -> Result {
     settings_tab(first, false)?;
     click_room_toggle(first, true)?;
@@ -351,6 +350,10 @@ fn reply_while_reading(pet: &WebviewWindow, camera: &str, report: &mut Value) ->
 }
 
 pub fn run(pet: &WebviewWindow, report: &mut Value) -> Result {
+    check(
+        "Mature reading pack required",
+        pet.state::<chat::Chat>().has_reading,
+    )?;
     let hwnd = pet.hwnd().map_err(message)?.0 as HWND;
     let pref = |key: &str, value: &str| {
         pet.eval(format!(

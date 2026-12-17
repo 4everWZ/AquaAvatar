@@ -2,11 +2,11 @@
 import { copyFile, lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dafeiyuCharacter, standingMarker } from '../../../characters/dafeiyu/local.mjs';
+import { dafeiyuCharacter, standingMarker, standingRegistration } from '../../../characters/dafeiyu/local.mjs';
 import { validateSpriteManifest } from '../../../packages/engine/sprite-manifest.mjs';
 import { readingRegistration, validateReadingManifest } from '../../../plugins/reading-portrait/index.mjs';
 import { roomSizeMatches } from '../src/readingScene.mjs';
-import { motionArt } from '../../../characters/dafeiyu/locomotion.mjs';
+import { motionArt } from '../../../characters/dafeiyu/poses.mjs';
 
 const project = fileURLToPath(new URL('../', import.meta.url));
 const MAX_ATLAS_BYTES = 8 * 1024 * 1024;
@@ -14,7 +14,7 @@ const PNG_MAGIC = '89504e470d0a1a0a';
 
 export function readingDirectory() {
   return process.env.AQUA_READING_DIR
-    ? resolve(process.env.AQUA_READING_DIR) : join(project, '../../.local/reading');
+    ? resolve(process.env.AQUA_READING_DIR) : resolve(process.env.AQUA_RIG_DIR || join(project, '../../.local/rig-assets'));
 }
 
 function hasValidMagic(bytes, mime) {
@@ -116,7 +116,7 @@ async function localPlate(directory, file, { optional = false, motion = false } 
 }
 
 async function motionPack(input) {
-  if (!input) return null;
+  await checkDirectory(join(input, 'mature'));
   const directory = join(input, 'mature', 'motion');
   if (!await checkDirectory(directory)) return null;
   const files = [];
@@ -186,10 +186,10 @@ export async function stageLocal({
   }
   const roomOut = join(output, 'mature', 'reading');
   const motionOut = join(output, 'mature', 'motion');
-  const marker = join('mature', 'png', '01.reading.json');
+  const marker = join('mature', standingRegistration);
   const standing = standingMarker(await optionalJson(join(input, marker)));
   const room = await readingPack(readingInput);
-  const motion = await motionPack(readingInput);
+  const motion = await motionPack(input);
 
   // Validate both forms before replacing either pack, including stale files from earlier builds.
   for (const [form, rig] of Object.entries(dafeiyuCharacter.forms)) {
@@ -222,8 +222,7 @@ export async function stageLocal({
     await mkdir(dirname(to), { recursive: true });
     await copyFile(join(input, part), to);
   }
-  await rm(join(output, marker), { force: true });
-  if (standing) await writeFile(join(output, marker), JSON.stringify(standing));
+  await writeFile(join(output, marker), JSON.stringify(standing));
   for (const [out, pack] of [[roomOut, room], [motionOut, motion]]) {
     await rm(out, { recursive: true, force: true });
     if (!pack) continue;

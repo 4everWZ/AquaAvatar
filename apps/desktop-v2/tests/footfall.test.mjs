@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { aspect, chibiSteps, matureSteps, motionArt, qScale, gaits } from '../../../characters/dafeiyu/locomotion.mjs'
+import { aspect, chibiSteps, matureSteps, walkArt, qScale, gaits } from '../../../characters/dafeiyu/locomotion.mjs'
 import { createLocomotionRegistry } from '../../../packages/engine/locomotion.mjs'
 
 test('both Aqua forms register all speed and space variants without fallback', () => {
@@ -26,7 +26,7 @@ test('both gaits reserve only the distance they actually cover, at any speed', (
           assert.ok(strip[i].travel >= strip[i - 1].travel)
           if (plan === matureSteps) {
             const { art, x, y, scale } = strip[i]
-            assert.ok(motionArt.includes(art))
+            assert.ok(walkArt.includes(art))
             assert.ok(x >= 0 && x + 1024 * scale <= aspect)
             assert.ok(y + 1536 * scale <= 1.08) // transparent margin below the shoes
           }
