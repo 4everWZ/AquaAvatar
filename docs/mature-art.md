@@ -2,7 +2,15 @@
 
 Mature 是安静自主陪伴的成女形态。画面保留正式设定的厚涂质感。她能捧着书与你说话，也能合书起身，走到房间另一边。近景看得清神情，全景看得清动作与家具的关系。
 
-**当前基线**为[六层 2.5D 绑定](../characters/dafeiyu/index.mjs)。[P1 静态复装](../evaluations/results/p1-layers.md)暴露了眼睑、侧发与尾根粘连。以下规范适用于新立绘，首轮实机验证见 [Wave 5 实施计划](wave-5.md)。
+**当前阅读基线**为[九层捧书立绘](../plugins/reading-portrait/README.md)，已接入 [Windows 近景与全景](../evaluations/results/aqua-v2-wave5-reading.md)。站姿复用同一条配准后的大鲸尾。[P1 静态复装](../evaluations/results/p1-layers.md)仅供追溯。旧成女母图与尾层已淘汰，后续生成和动画禁止回用。
+
+## 比例与尾鳍
+
+四张设定图共同约束造型。Mature 的身材与尺寸取两张成女设定，站高约 165 cm、7.2 头身，头高计至头顶，排除发饰和呆毛。骨盆到尾鳍的长度约占身高 55%–67%。坐姿按大腿透视缩短核对，不能把坐姿外框当作站高。
+
+鲸尾从骨盆后方厚实地伸出，尾柄有重量，蓝色背面连续铺到两片宽阔的尾叶。浅色腹面只在弧线内侧露出，开叉处仅有浅缺口。不得在分叉处翻面、扭转或把尾叶变成两片竖鳍。先调画幅和整人位置，确保两叶和鞋跟都有余量，禁止单独缩尾。待机时固定尾根和落地点，只允许尾柄局部微摆。
+
+本轮 `1024×1536` 捧书画布上，头高约 222 px，近根宽约 250 px，叶展 497 px。站姿以等比配准保留叶展 808 px。见[站姿配准工具](../tools/art-pipeline/standing_tail.py)。
 
 ## 先定空间，再画动作
 
@@ -11,6 +19,8 @@ Mature 是安静自主陪伴的成女形态。画面保留正式设定的厚涂�
 默认近景跟随所在区域，用户可随时展开全景。两种取景使用同一套房间坐标和物件状态。切换镜头只改变取景范围，书本、角色、前景遮挡和交互区域使用相同的坐标变换。
 
 [首轮分镜](../packages/contracts/bedtime.json)采用 `1600×900` 画布、`1120×630` 近景裁切。沙发和床边的脚底中心分别为 `(760, 770)`、`(1190, 770)`。在[合成样片](../apps/viewer/README.md)中，合书进度到 82% 后书由房间层接手，前景被面同步扣除人物命中区域。正式图需要重新核准交接帧和支撑脚。
+
+[正式阅读镜头](../apps/desktop-v2/src/readingScene.mjs)沿用 `1600×900` 的房间坐标。近景裁取 `(276,297,1040,585)`，坐姿锚点 `(455,905)` 落在沙发 `(765,624)`。两个镜头统一变换整幅人物、尾巴和投影。当前家具绘在底图上，书在手中，合书之后的道具和被面遮挡尚待拆分。
 
 | 绘制顺序 | 素材 | 需要补全或拆开的部分 |
 |---|---|---|
@@ -35,7 +45,15 @@ Mature 是安静自主陪伴的成女形态。画面保留正式设定的厚涂�
 
 [设定图清单](../assets/references.json)限定本地制作参考，禁止再分发。原画、模型源文件、生成素材、凭据和原始回执留在本机。调用外部服务时仅使用明确允许该用途的输入。P1 曾用锁定的透明母版拆层，不能据此扩大原始设定图的外发范围。
 
-[现有脚本](../tools/art-pipeline/nano_banana_layers.py)用于单张母版拆层，批量姿势生成与连续性验收仍待建设。试制时区分成功、失败和计费结果未知的请求，按实际账单与合格率估算后续批次。额度不能直接换算成合格套数。
+[阅读生成入口](../tools/art-pipeline/reading_nb3.py)复用 [NB3 请求与回执](../tools/art-pipeline/nano_banana_layers.py)。每个阶段单独编号，已有目录拒绝重发。房间只发文字，其他阶段只读本地复装报告中匹配的透明立绘或尾层。仅在已获授权的本机、另选未用编号并显式添加 `--run` 时请求服务。凭据通过环境或 `--credential-file` 指定。计费以服务商账单为准。
+
+已有本地制作配方和授权素材时，在仓库根目录执行以下命令。配方 `.local/reading/recipe.json` 保存私有源图名、配准矩形、蒙版、座锚、运动路径和接地点。更换母版需重新核对配方。将选定的 16∶9 背景放在 `.local/reading/mature/reading/room.png`。下例最后一行仅预检，编号占用时另选编号。
+
+```powershell
+uv run --project tools/art-pipeline --locked python -B tools/art-pipeline/reading_layers.py
+uv run --project tools/art-pipeline --locked python -B tools/art-pipeline/standing_tail.py
+uv run --project tools/art-pipeline --extra layers --locked python -B tools/art-pipeline/reading_nb3.py look --attempt 2
+```
 
 ## 何时动局部，何时换整张
 

@@ -20,6 +20,7 @@
 
 ## 2.0 实测与验收记录
 
+- [Wave 5 · Mature 阅读立绘与 alpha.6 原生宽景](../evaluations/results/aqua-v2-wave5-reading.md)
 - [Wave 5 首轮 · 睡前样片与 alpha.5 本机验收](../evaluations/results/aqua-v2-wave5-bedtime.md)
 
 - [Wave 3/4 视觉、交互与 Jetson 32K 实测](../evaluations/results/aqua-v2-wave4-jetson-ctx.md) · [Q 版精灵包 P1 验收](../evaluations/results/aqua-q-sprite-p1.md)

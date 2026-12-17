@@ -22,9 +22,9 @@ English · [简体中文](README.zh-CN.md)
 
 ## Wave 5 roadmap
 
-Wave 5 pairs **Mature** (`mature`), a painted character in a miniature home, with **Chibi** (`q`), the Blender-rendered desktop pet. Windows `2.0.0-alpha.5` shares local activity, mood, energy and bedtime plans between forms.
+Wave 5 pairs **Mature** (`mature`), a painted character in a miniature home, with **Chibi** (`q`), the Blender-rendered desktop pet. Windows `2.0.0-alpha.6` shares local activity, mood, energy and bedtime plans between forms.
 
-In the [first local build](evaluations/results/aqua-v2-wave5-bedtime.md), Chibi can keep reading while responding, accept or defer a bedtime invitation and resume after restart. The [room preview](apps/viewer/README.md) uses synthetic artwork. The native Mature view still uses the layered rig until a painted pack is installed. Jetson activity suggestions and native wide-room input remain open.
+The [Windows reading build](evaluations/results/aqua-v2-wave5-reading.md) adds a painted Mature portrait, local eye, mouth, hair and whale-tail motion, and close and wide views of the same room. Desktop clicks pass through the room except over Aqua, visible controls and temporarily selected furniture targets. [Chibi](evaluations/results/aqua-v2-wave5-bedtime.md) completes the bedtime sequence. Mature transition drawings and Jetson activity suggestions remain open.
 
 [Wave 5 plan](docs/wave-5.md) · [Mature artwork and room](docs/mature-art.md) · [Autonomous routines](docs/autonomous-life.md)
 
@@ -91,7 +91,7 @@ pnpm test
 pnpm p0 --manifest-only
 
 # Run the full asset-free Node test suite (engine, plugins, contracts, desktop-v2, jetson)
-node --test packages/engine/*.test.mjs plugins/body/*.test.mjs plugins/head/*.test.mjs plugins/behavior/*.test.mjs plugins/sprite-pet/*.test.mjs tools/distribution/*.test.mjs packages/contracts/*.test.mjs tools/jetson/*.test.mjs tools/jetson-vision/*.test.mjs apps/desktop-v2/tests/*.test.mjs apps/viewer/*.test.mjs
+node --test packages/engine/*.test.mjs plugins/body/*.test.mjs plugins/head/*.test.mjs plugins/behavior/*.test.mjs plugins/sprite-pet/*.test.mjs plugins/reading-portrait/*.test.mjs tools/distribution/*.test.mjs packages/contracts/*.test.mjs tools/jetson/*.test.mjs tools/jetson-vision/*.test.mjs apps/desktop-v2/tests/*.test.mjs apps/viewer/*.test.mjs
 
 # Run Jetson chat protocol v2 tests
 uv run --project tools/art-pipeline --locked python -B -m unittest discover -s tools/jetson-chat -v
