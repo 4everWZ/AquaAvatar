@@ -2,7 +2,7 @@
 
 > [当前项目交接](handoff.md) · [Wave 5 实施计划](wave-5.md) · [Mature 美术规范](mature-art.md) · [自主生活系统](autonomous-life.md) · [Wave 3/4 实测](../evaluations/results/aqua-v2-wave4-jetson-ctx.md)
 
-**一个 Aqua，两种形态，一套持续的生活状态。** Wave 5 的目标是让 Windows 桌宠在 Mature 厚涂立绘小屋与 Chibi 桌面形态间自由切换，延续同一只 Aqua 的人格、记忆、情绪、精力、活动和安排。
+**一个 Aqua，两种形态，一套持续的生活状态。** Wave 5 的目标是让 Windows 桌宠在 Mature 立绘小屋与 Chibi 桌面形态间自由切换，延续同一只 Aqua 的人格、记忆、情绪、精力、活动和安排。
 
 2.0 的长期目标包括实时感知、自然语音与多 Agent 协作入口。交互体验参考经典 QQ 宠物，主动陪伴参考 Dots 和 Muse。Wave 5 优先验证角色如何在同一个日常场景中自然回应、移动和延续生活。
 
@@ -32,7 +32,7 @@
 | 模块 | 最终目标 |
 |---|---|
 | 桌面宿主 | React + TypeScript + Tauri 2，必要时直接使用 WebView2 |
-| 角色形象 | Chibi（`q`）用 Blender 离线烘焙，Mature（`mature`，界面称常规版）用厚涂差分立绘和局部微动 |
+| 角色形象 | Chibi（`q`）用 Blender 离线烘焙，Mature（`mature`，界面称常规版）用差分立绘和局部微动 |
 | 自主生活 | 本地调度与 Jetson AI 共同驱动，支持家具邀请、双向切形态和有限离线生活推演 |
 | 桌面交互 | 摸头、轻戳、拖动、无级缩放、贴身聊天气泡 |
 | 多角色 | 多 Avatar 同时存在，独立人格与会话 |

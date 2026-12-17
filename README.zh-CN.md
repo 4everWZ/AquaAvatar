@@ -22,7 +22,7 @@
 
 ## Wave 5 开发方向
 
-**Mature（`mature`）住在长期存在的厚涂立绘小屋里，Chibi（`q`）以 Blender 烘焙的 Q 版形象在桌面活动。** 目标是让同一只 Aqua 切换形态后延续活动、心情、精力和安排。Windows 桌宠与 Tuber Studio 继续各自保存状态。
+**Mature（`mature`）住在长期存在的立绘小屋里，Chibi（`q`）以 Blender 烘焙的 Q 版形象在桌面活动。** 目标是让同一只 Aqua 切换形态后延续活动、心情、精力和安排。Windows 桌宠与 Tuber Studio 继续各自保存状态。
 
 [本地预览 `2.0.0-alpha.6`](evaluations/results/aqua-v2-wave5-reading.md) 已接入 Mature 捧书立绘、眼嘴、头发和大鲸尾的局部动画，以及房间近景和全景。房间平时点透，角色与显示的控件可点击，选家具时临时开放两个目标。[Chibi](evaluations/results/aqua-v2-wave5-bedtime.md) 可沿用阅读进度，合书走向床边并入睡。Mature 离座至入睡的差分和 Jetson 活动意愿待接入。
 

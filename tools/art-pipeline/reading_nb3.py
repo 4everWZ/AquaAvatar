@@ -16,13 +16,12 @@ from nano_banana_layers import (
 from reading_layers import DEFAULT_OUTPUT, PORTRAIT, local_path
 from reading_scene import SCENE, COMPOSITIONS, REVISE
 
-TAIL_COLOR = ("The smooth deep royal blue back has no dorsal fin. It flows into both flukes, "
-              "fading to pale blue at the edges. The inner curve reveals a lavender-white underside.")
+TAIL_SHAPE = "The back of the tail is smooth with no dorsal fin and flows continuously into both flukes."
 
-POSE = f"""Create ONE exquisite full-body anime game character illustration on actual transparent
+POSE = f"""Create ONE exquisite full-body character illustration on actual transparent
 alpha. Use this reference as the exact model sheet of Aqua, an adult whale maid. A new original
-sitting pose for her bedtime reading idle. Match her face and the sophisticated deep blue painterly
-art direction, bright sapphire eyes, blue ombre waves, fin ears, twin tiny blue bows, curled antenna,
+sitting pose for her bedtime reading idle. Match the reference's style,
+palette, facial features, bright sapphire eyes, blue ombre waves, fin ears, twin tiny blue bows, curled antenna,
 frilled head band, royal navy and gold dress, white apron with blue whale, brooch and Mary Janes.
 Preserve adult anatomy: 7.2 heads tall in standing equivalent, measured without the hair ornaments.
 Change the pose substantially. Show a physically convincing relaxed seated three-quarter view,
@@ -46,21 +45,21 @@ frame, a narrow transparent margin on each side. Fill the composition, no clippi
 woman, her clothes, whale tail, and book ONLY. No furniture, scenery, background, floor, ground
 shadow, glow halo, text, label, framing or watermark. One standalone transparent RGBA PNG cutout.
 
-Repose the whale tail FOR SITTING. A substantial muscular blue whale tail emerges low behind the
+Repose the whale tail FOR SITTING. A substantial muscular whale tail emerges low behind the
 hips under the back of the skirt. The heavy base rests ON the empty cushion on her right, curving
 forward to drape down OVER its front edge beside her knees. A single gentle gravity-led S-curve
 to the floor, no unsupported arch. The fluke lies FLAT ON THE FLOOR to viewer's right and a little
 farther back than her shoes. Show the shallow foreshortened crescent of the two broad flukes
-seen almost edge-on from slightly above. Keep the blue edges of both lobes flush with the floor.
+seen almost edge-on from slightly above. Keep the edges of both lobes flush with the floor.
 The tail should balance her figure gracefully, sturdy with a soft taper. Reduce apparent bulk
 from the example through perspective. Avoid a balloon shape or a huge upright fin. Keep a gap
-between the fluke and the shoes. Both flukes are on the same plane. {TAIL_COLOR}
+between the fluke and the shoes. Both flukes are on the same plane. {TAIL_SHAPE}
 Continuous glossy highlights. Only a
 tiny shallow notch at the center of the far trailing edge. NO central dividing line up the joint,
 no fold, no roll, no axial twist. No upturned fin, no mermaid split. Keep both human legs.
 No extra tail behind the book."""
 
-ROOM = """Paint a beautiful hand-painted horizontal 16:9 anime visual novel background, an intimate
+ROOM = """Create a horizontal 16:9 visual novel background, an intimate
 miniature ocean-themed bedroom at dusk on a whimsical ship. No people, no characters or creatures.
 Mostly straight-on dollhouse camera with gentle perspective. Show the entire composition wall to
 floor. IMPORTANT blocking: CENTER at 47 percent of picture width, a front-facing EMPTY low two-seat
@@ -79,7 +78,7 @@ LAYERS = """Separate the supplied finished reading illustration into exactly FOU
 RGBA PNG images, registered to the exact same full canvas, pixel positions and scale as the source.
 Preserve all visible pixels, colors, character design, pose, shading, face, fingers and book art.
 Return four independent images in this back-to-front order:
-1. ONLY the complete blue whale tail, including flukes and its root behind the seated body.
+1. ONLY the complete whale tail, including flukes and its root behind the seated body.
 2. ONLY the long flowing hair behind the shoulders, completing the hidden locks behind the torso.
 3. The entire seated character including face with the ORIGINAL OPEN reading eyes and closed
 mouth, ears, neck, clothing, shoes, hands and open book. Remove all hair and headband, reconstruct
@@ -92,9 +91,9 @@ transparency. No contact sheet, labels, combined preview, furniture or extra ima
 TAIL = f"""Redraw the isolated whale tail from the chosen illustration. Preserve the camera
 perspective, seated contact points, weight, supporting surfaces and relative occlusion of the
 lobes. Keep the rounded organic taper, naturally foreshortened wherever it faces the viewer.
-{TAIL_COLOR} A small shallow notch only at the
+{TAIL_SHAPE} A small shallow notch only at the
 trailing edge. No pinched central fold, seam, twist, sudden underside flip or crease at the joint.
-Keep the source's painterly anime style, delicate highlights and small white flecks. Keep the full silhouette,
+Match the original illustration's style and markings. Keep the full silhouette,
 no crop, no body, no additional parts, no background or shadows. Actual transparent RGBA PNG."""
 
 EXPRESSIONS = {
