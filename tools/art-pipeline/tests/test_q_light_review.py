@@ -5,10 +5,11 @@ import sys
 import tempfile
 import unittest
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender"))
-from q_contour import add_graded_contour  # noqa: E402
+from check_q_flicker import measure  # noqa: E402
+from q_contour import add_graded_contour, finish_sprite  # noqa: E402
 from q_light_review import compare_frames  # noqa: E402
 
 
@@ -22,7 +23,7 @@ class ChibiComparisonTest(unittest.TestCase):
         self.assertEqual(outlined.getpixel((18, 18)), frame.getpixel((18, 18)))
         self.assertEqual(outlined.getpixel((18, 19))[3], 0)
 
-    def test_walk_ink_grows_smoothly_across_subpixel_hair_edges(self):
+    def test_ink_grows_smoothly_across_subpixel_hair_edges(self):
         frame = Image.new("RGBA", (12, 12))
         ring = []
         for alpha in range(62, 256):
@@ -32,6 +33,33 @@ class ChibiComparisonTest(unittest.TestCase):
             self.assertEqual(result.getpixel((9, 5))[3], 0)
         self.assertEqual((ring[0], ring[-1]), (0, 230))
         self.assertTrue(all(0 <= b - a <= 2 for a, b in zip(ring, ring[1:])))
+
+    def test_production_sprite_keeps_alpha_shadow_and_one_pixel_ink(self):
+        frame = Image.new("RGBA", (1536, 1536))
+        draw = ImageDraw.Draw(frame)
+        draw.rectangle((300, 300, 599, 599), (4, 50, 140, 255))
+        draw.rectangle((900, 300, 1199, 599), (35, 50, 90, 62))
+        sprite = finish_sprite(frame)
+        self.assertEqual(sprite.size, (512, 512))
+        alpha = sprite.getchannel("A")
+        self.assertEqual(alpha.getpixel((100, 120)), 255)
+        self.assertGreater(alpha.getpixel((99, 120)), 190)
+        self.assertLess(alpha.getpixel((98, 120)), 26)
+        self.assertEqual(alpha.getpixel((350, 120)), 62)
+        self.assertLess(alpha.getpixel((299, 120)), 10)
+        self.assertEqual(alpha.getpixel((250, 120)), 0)
+
+    def test_isolated_flash_comparison_masks_motion_and_transparency_in_both_takes(self):
+        base = Image.new("RGBA", (20, 20), (60, 60, 60, 255))
+        noisy, steady, moved = (base.copy() for _ in range(3))
+        for x in (3, 8, 13):
+            noisy.putpixel((x, 6), (68, 68, 68, 255))
+        # Ignore two apparent flashes if the other take has motion or transparency there.
+        moved.putpixel((8, 7), (70, 70, 70, 255))
+        steady.putpixel((13, 6), (60, 60, 60, 0))
+        stats = measure(((base, noisy, base), (base, steady, moved)))
+        self.assertEqual((stats["old"], stats["new"]), (1, 0))
+        self.assertEqual((stats["old2"], stats["new2"]), (64, 0))
 
     def test_rejects_changed_silhouette_and_empty_light(self):
         with tempfile.TemporaryDirectory() as tmp:

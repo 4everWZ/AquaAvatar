@@ -1,4 +1,4 @@
-"""Bake Q clips and face layers at 2×, or 3× for the 03 walking cycle."""
+"""Bake Q clips and face layers at 2× for legacy renders and 3× for 03."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import math
 import subprocess
 import sys
 import time
-from contextlib import nullcontext
 from pathlib import Path
 
 import bpy
@@ -59,7 +58,7 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 sys.path.insert(0, r"{BLENDER_DIR}")
-from q_contour import add_graded_contour
+from q_contour import finish_sprite
 
 raw_root = Path(r"{RAW_ROOT}")
 stage_dir = Path(r"{STAGE_DIR}")
@@ -112,9 +111,7 @@ for cid, cspec in manifest["clips"].items():
             continue
         dst.parent.mkdir(parents=True, exist_ok=True)
         with Image.open(src) as im:
-            motion = cid == "walk" and im.width == 1536
-            kernel = Image.Resampling.BICUBIC if motion else Image.Resampling.LANCZOS
-            add_graded_contour(im, motion=motion).resize((512, 512), kernel).save(dst)
+            finish_sprite(im).save(dst)
         total_frames += 1
 
 # The renderer supplies the design-space floor. Convert it with the same
@@ -129,22 +126,24 @@ if walk and "gait" in walk:
             step["floor"] = round((walk["groundY"] * image.height - top) / (bottom - top), 9)
     (raw_root / "raw_manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-# Process face overlay patches (320 -> 160 Lanczos; eyelid skin masked by MaxFilter(5)(eyewhite) & ~bangs_mask)
+# Keep the occlusion margin fixed in design pixels at either sampling scale.
 fpx = int(r"{FACE_PX}")
 for vid, vspec in manifest["face"].items():
     ew_src = stage_dir / "face" / vid / "_eyewhite.png"
     bm_src = stage_dir / "face" / vid / "_bangs_mask.png"
-    ew_mask = Image.open(ew_src).convert("RGBA").getchannel("A").filter(ImageFilter.MaxFilter(5)).point(lambda v: 255 if v > 20 else 0)
+    white = Image.open(ew_src).convert("RGBA").getchannel("A")
+    ratio = white.width // fpx
+    kernel = Image.Resampling.BICUBIC if ratio == 3 else Image.Resampling.LANCZOS
+    ew_mask = white.filter(ImageFilter.MaxFilter(2 * ratio + 1)).point(lambda v: 255 if v > 20 else 0)
     non_bangs = Image.open(bm_src).convert("RGBA").getchannel("A").point(lambda v: 255 - v) if bm_src.is_file() else Image.new("L", ew_mask.size, 255)
     eye_rim = None
     if vid == "reading":
         # In three-quarter view the moving far iris passes behind the bangs,
         # the near one behind a side lock. Keep only visible eye whites open.
         iris = Image.open(stage_dir / vspec["iris"]).convert("RGBA").getchannel("A")
-        sweep = iris.filter(ImageFilter.MaxFilter(21)).point(lambda v: 255 if v > 2 else 0)
-        opening = Image.open(ew_src).convert("RGBA").getchannel("A")
+        sweep = iris.filter(ImageFilter.MaxFilter(10 * ratio + 1)).point(lambda v: 255 if v > 2 else 0)
         eye_rim = Image.open(stage_dir / "face" / vid / "_occlusion.png").convert("RGBA")
-        eye_rim.putalpha(ImageChops.subtract(sweep, opening))
+        eye_rim.putalpha(ImageChops.subtract(sweep, white))
     for grp in ("brows", "eyes", "mouths"):
         for k, rel in vspec[grp].items():
             dst = raw_root / rel
@@ -158,11 +157,11 @@ for vid, vspec in manifest["face"].items():
                     im = Image.alpha_composite(sk, im)
             if grp == "eyes" and eye_rim is not None:
                 im = Image.alpha_composite(eye_rim, im)
-            im.resize((fpx, fpx), Image.Resampling.LANCZOS).save(dst)
+            im.resize((fpx, fpx), kernel).save(dst)
     if vspec.get("iris"):
         dst = raw_root / vspec["iris"]
         dst.parent.mkdir(parents=True, exist_ok=True)
-        Image.open(stage_dir / vspec["iris"]).convert("RGBA").resize((fpx, fpx), Image.Resampling.LANCZOS).save(dst)
+        Image.open(stage_dir / vspec["iris"]).convert("RGBA").resize((fpx, fpx), kernel).save(dst)
 
 checks = {}
 for vid in manifest["face"]:
@@ -170,8 +169,8 @@ for vid in manifest["face"]:
     base_p = stage_dir / "face" / vid / "_base_check.png"
     if not (dir_p.is_file() and base_p.is_file()):
         continue
-    b_im = add_graded_contour(Image.open(base_p)).resize((512, 512), Image.Resampling.LANCZOS)
-    d_im_c = add_graded_contour(Image.open(dir_p)).resize((512, 512), Image.Resampling.LANCZOS)
+    b_im = finish_sprite(Image.open(base_p))
+    d_im_c = finish_sprite(Image.open(dir_p))
     vspec = manifest["face"][vid]
     clip_ref = "read" if vid == "reading" else "idle"
     if clip_ref not in manifest["clips"]:
@@ -192,7 +191,7 @@ if gate1_mode:
     g0_row = [(f"Gate 0 {k}", Image.open(out_q / "views512" / f"after_{k}.png").convert("RGBA"))
               if (out_q / "views512" / f"after_{k}.png").is_file()
               else (f"Gate 0 {k} (missing)", Image.new("RGBA", (512, 512), (246, 249, 255, 255))) for k in vkeys]
-    g1_row = [(f"Gate 1 {k}", add_graded_contour(Image.open(gdir / f"cmp_{k}.png")).resize((512, 512), Image.Resampling.LANCZOS)) for k in vkeys]
+    g1_row = [(f"Gate 1 {k}", finish_sprite(Image.open(gdir / f"cmp_{k}.png"))) for k in vkeys]
     make_grid(g0_row + g1_row, 5, out_q / "gate1_compare.png")
 
     vs = manifest["face"]["front"]
@@ -204,7 +203,7 @@ if gate1_mode:
         return (label, im)
     idle0_b = Image.open(raw_root / manifest["clips"]["idle"]["frames"][0]["file"]).convert("RGBA")
     idle0_hd = manifest["clips"]["idle"]["frames"][0]["head"]
-    d0 = add_graded_contour(Image.open(stage_dir / "face/front/_direct_check.png")).resize((512, 512), Image.Resampling.LANCZOS)
+    d0 = finish_sprite(Image.open(stage_dir / "face/front/_direct_check.png"))
     c0 = comp_patch(idle0_b, idle0_hd, vs)
     diff8 = ImageChops.difference(d0.convert("RGB"), c0.convert("RGB")).point(lambda p: min(255, p * 8)).convert("RGBA")
     tiles = [
@@ -229,7 +228,7 @@ for prop in ("book-stand", "book-rest"):
         dst = raw_root.parent / "props" / src.name
         dst.parent.mkdir(parents=True, exist_ok=True)
         with Image.open(src) as im:
-            add_graded_contour(im).resize((512, 512), Image.Resampling.LANCZOS).save(dst)
+            finish_sprite(im).save(dst)
 print(f"POST_BATCH_OK frames={total_frames} composite_mae={checks}")
 '''
 
@@ -537,6 +536,8 @@ for s in (8, 12):
 
 
 def bake_face_views(sc, arm, mzk, props, ctx, caches, shadow_obj, stage_dir: Path, head_rest_m: Matrix, head_off_rest: Vector) -> dict:
+    full_px = sc.render.resolution_x
+    patch_px = FACE_PATCH_PX * (full_px // DESIGN_SIZE)
     face_meta = {}
     brows_map = {"neutral": {}, "joy": {"Fcl_BRW_Joy": 1.0}, "angry": {"Fcl_BRW_Angry": 1.0},
                  "sorrow": {"Fcl_BRW_Sorrow": 1.0}, "surprised": {"Fcl_BRW_Surprised": 1.0}}
@@ -577,7 +578,7 @@ def bake_face_views(sc, arm, mzk, props, ctx, caches, shadow_obj, stage_dir: Pat
         ang = clip_angle(CLIPS_SPEC[clip_ref])
 
         # 1. Direct & base check at full body camera (with shadow + inner lineart compositor)
-        sc.render.resolution_x = sc.render.resolution_y = 1024
+        sc.render.resolution_x = sc.render.resolution_y = full_px
         sc.use_nodes = True
         set_shadow_visible(shadow_obj, clip_ref, 0)
         point_camera(sc.camera, ang, tuple(CAM_TARGET), ORTHO_SCALE)
@@ -587,14 +588,14 @@ def bake_face_views(sc, arm, mzk, props, ctx, caches, shadow_obj, stage_dir: Pat
         render_file(sc, vdir / "_base_check.png")
         if vid == "reading":
             set_shadow_visible(shadow_obj, None, 0)
-            sc.render.resolution_x = sc.render.resolution_y = FACE_PATCH_PX * 2
+            sc.render.resolution_x = sc.render.resolution_y = patch_px
             point_camera(sc.camera, ang, tuple(pt_head), FACE_ORTHO_SCALE)
             render_file(sc, vdir / "_occlusion.png")
 
-        # 2. Face patches at 320x320 (2x of 160x160) centered at pt_head (no compositor lineart on patches)
+        # 2. Face patches use the same supersampling ratio as the body.
         sc.use_nodes = False
         set_shadow_visible(shadow_obj, None, 0)
-        sc.render.resolution_x = sc.render.resolution_y = FACE_PATCH_PX * 2
+        sc.render.resolution_x = sc.render.resolution_y = patch_px
         point_camera(sc.camera, ang, tuple(pt_head), FACE_ORTHO_SCALE)
 
         # EyeWhite & build-only bangs masks
@@ -654,7 +655,7 @@ def bake_face_views(sc, arm, mzk, props, ctx, caches, shadow_obj, stage_dir: Pat
 
     sc.use_nodes = True
     set_visibility_mode(mzk, caches, None, None, True, gn_filter)
-    sc.render.resolution_x = sc.render.resolution_y = 1024
+    sc.render.resolution_x = sc.render.resolution_y = full_px
     return face_meta
 
 
@@ -663,6 +664,7 @@ def main():
     parser.add_argument("--benchmark", action="store_true")
     parser.add_argument("--only-face", action="store_true")
     parser.add_argument("--illustration", action="store_true", help="Render approved 03 to its separate sprite-build-03 tree.")
+    parser.add_argument("--batch", help="Optional isolated 03 production folder suffix, e.g. fixed48.")
     parser.add_argument("--bodies-only", action="store_true", help="Stage raw clips now, finish later with --only-face.")
     parser.add_argument("--stage-face", action="store_true", help="Stage facial views independently of the body batch.")
     parser.add_argument("--reuse-face", action="store_true", help="Reuse the staged facial views when postprocessing.")
@@ -674,9 +676,12 @@ def main():
     if not bpy.app.background:
         parser.error("Run in a separate Blender background process.")
     master = REPO_ROOT / ".local" / "sprite-build" / "q" / "aqua_q_master.blend"
-    out_dir = master.parent if not args.illustration else REPO_ROOT / ".local" / "sprite-build-03" / "q"
+    if args.batch and (not args.illustration or not args.batch.isascii() or not args.batch.isalnum()):
+        parser.error("--batch requires --illustration and an alphanumeric suffix")
+    build = "sprite-build-03" + ("-" + args.batch if args.batch else "")
+    out_dir = master.parent if not args.illustration else REPO_ROOT / ".local" / build / "q"
     raw_root = out_dir / "raw_frames"
-    stage_dir = out_dir / "_bake_1024"
+    stage_dir = out_dir / ("_bake_1536" if args.illustration else "_bake_1024")
     raw_root.mkdir(parents=True, exist_ok=True)
     stage_dir.mkdir(parents=True, exist_ok=True)
 
@@ -697,7 +702,7 @@ def main():
         from q_reading import make_stand
         stands = make_stand()
     if args.illustration:
-        from q_illustration import illustrate, walk_sampling
+        from q_illustration import illustrate
         illustrate(sc, mzk, production=True)
         sc.render.use_persistent_data = True
     if args.stage_stand:
@@ -779,20 +784,19 @@ def main():
             hide_face = spec["faceOverlay"] != "none"
             frames_meta = []
             samples = []
-            with walk_sampling(sc) if args.illustration and cid == "walk" else nullcontext():
-                for fi in range(spec["frames"]):
-                    apply_clip_frame(ctx, props, cid, fi)
-                    set_shadow_visible(shadow_obj, cid, fi)
-                    point_camera(sc.camera, ang, tuple(CAM_TARGET), ORTHO_SCALE)
-                    set_visibility_mode(mzk, caches, non_overlay if hide_face else None, None, True)
-                    rel = f"clips/{cid}/{cid}_{fi:03d}.png"
-                    render_file(sc, stage_dir / rel)
-                    entry = {"file": rel}
-                    if hide_face:
-                        entry["head"] = compute_head_anchor(arm, sc.camera, head_rest_m, head_off_rest)
-                    if cid == "walk":
-                        samples.append(walk_sample(arm, sc.camera, fi / spec["frames"]))
-                    frames_meta.append(entry)
+            for fi in range(spec["frames"]):
+                apply_clip_frame(ctx, props, cid, fi)
+                set_shadow_visible(shadow_obj, cid, fi)
+                point_camera(sc.camera, ang, tuple(CAM_TARGET), ORTHO_SCALE)
+                set_visibility_mode(mzk, caches, non_overlay if hide_face else None, None, True)
+                rel = f"clips/{cid}/{cid}_{fi:03d}.png"
+                render_file(sc, stage_dir / rel)
+                entry = {"file": rel}
+                if hide_face:
+                    entry["head"] = compute_head_anchor(arm, sc.camera, head_rest_m, head_off_rest)
+                if cid == "walk":
+                    samples.append(walk_sample(arm, sc.camera, fi / spec["frames"]))
+                frames_meta.append(entry)
             c_obj = {"fps": spec["fps"], "loop": spec["loop"], "facing": spec["facing"],
                      "mirrorable": spec["mirrorable"], "faceOverlay": spec["faceOverlay"], "pivot": pivot, "frames": frames_meta}
             if samples:

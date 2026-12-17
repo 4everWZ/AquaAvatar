@@ -3,6 +3,13 @@
 from PIL import Image, ImageChops, ImageFilter
 
 
+def finish_sprite(im: Image.Image) -> Image.Image:
+    """Apply the same outline and downsampling to bodies, previews and separate props."""
+    motion = im.width == 1536
+    kernel = Image.Resampling.BICUBIC if motion else Image.Resampling.LANCZOS
+    return add_graded_contour(im, motion=motion).resize((512, 512), kernel)
+
+
 def add_graded_contour(im: Image.Image, *, motion=False) -> Image.Image:
     im = im.convert("RGBA")
     a = im.getchannel("A")

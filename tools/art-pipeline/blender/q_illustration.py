@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from contextlib import contextmanager
 
 import bpy
 from mathutils import Vector
@@ -242,6 +241,7 @@ def illustrate(sc, mzk, *, production=False):
     if production:
         output = next(n for n in tree.nodes if n.bl_idname == "NodeGroupOutput")
         tree.links.new(alpha.outputs["Image"], output.inputs["Image"])
+        configure_sampling(sc)
         return
     out = tree.nodes.new("CompositorNodeOutputFile")
     out.format.media_type = "IMAGE"
@@ -267,43 +267,26 @@ def illustrate(sc, mzk, *, production=False):
     return capture
 
 
-@contextmanager
-def walk_sampling(sc):
-    """Anti-alias the walking pass, restoring the exact settings for other clips."""
+def configure_sampling(sc):
+    """Use the same ray sequence for every body, face tile and prop in the batch."""
+    sc.cycles.use_adaptive_sampling = False
+    sc.cycles.use_animated_seed = False
+    sc.cycles.seed = 0
+    sc.cycles.samples = 48
+    sc.render.dither_intensity = 0.0
+    sc.render.filter_size = 1.9
+    sc.render.resolution_x = sc.render.resolution_y = 1536
     tree = sc.compositing_node_group
-    softbox = tree.nodes["Q softbox"].inputs["Size"]
+    tree.nodes["Q softbox"].inputs["Size"].default_value = (7.5, 7.5)
     ink = tree.nodes["Q inner ink"].inputs[0]
-    original = ink.links[0].from_socket
-    settings = (
-        (sc.cycles, "use_adaptive_sampling", False),
-        (sc.cycles, "use_animated_seed", False),
-        (sc.cycles, "samples", 48),
-        (sc.render, "dither_intensity", 0.0),
-        (sc.render, "filter_size", 1.9),
-        (sc.render, "resolution_x", 1536),
-        (sc.render, "resolution_y", 1536),
-    )
-    restore = [(obj, name, getattr(obj, name)) for obj, name, _ in settings]
-    old_size = tuple(softbox.default_value)
+    # Filter the discrete material ID and normal Sobel coverage only.
+    # The painted highlights and facial features retain their detail.
     blur = tree.nodes.new("CompositorNodeBlur")
+    blur.inputs["Size"].default_value = (1.8, 1.8)
+    tree.links.new(ink.links[0].from_socket, blur.inputs["Image"])
     strength = tree.nodes.new("ShaderNodeMath")
-    try:
-        for obj, name, value in settings:
-            setattr(obj, name, value)
-        softbox.default_value = (7.5, 7.5)
-        # The discrete material ID and normal Sobel masks have hard sample
-        # boundaries. Filter the ink coverage only, not the face or the paint.
-        blur.inputs["Size"].default_value = (1.8, 1.8)
-        tree.links.new(original, blur.inputs["Image"])
-        strength.operation = "MULTIPLY"
-        strength.inputs[1].default_value = 0.55
-        tree.links.new(blur.outputs["Image"], strength.inputs[0])
-        tree.links.new(strength.outputs[0], ink)
-        yield
-    finally:
-        tree.links.new(original, ink)
-        tree.nodes.remove(blur)
-        tree.nodes.remove(strength)
-        softbox.default_value = old_size
-        for obj, name, value in restore:
-            setattr(obj, name, value)
+    strength.operation = "MULTIPLY"
+    strength.inputs[1].default_value = 0.55
+    tree.links.new(blur.outputs["Image"], strength.inputs[0])
+    tree.links.new(strength.outputs[0], ink)
+    print(f"FIXED_SAMPLING seed={sc.cycles.seed} samples={sc.cycles.samples} width={sc.render.resolution_x}", flush=True)
