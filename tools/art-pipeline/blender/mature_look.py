@@ -13,7 +13,7 @@ ROOT = HERE.parents[2]
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from bake_sprites import setup_inner_lineart_compositor  # noqa: E402
+from model_render import setup_inner_lineart_compositor  # noqa: E402
 from q_illustration import mix, ramp  # noqa: E402
 
 TAIL = "Aqua Mature | Pelvis-to-flukes"

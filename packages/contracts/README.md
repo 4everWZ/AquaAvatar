@@ -43,3 +43,7 @@ await runtime.dispose();
 ## 验证
 
 在仓库根目录用 Node 24 执行 `node --test packages/contracts/*.test.mjs`。[测试适配器](adapter.fixture.mts) 同时用作 TypeScript 消费样例。测试只使用合成数据。
+
+## 睡前生活步骤
+
+[bedtime.json](bedtime.json) v2 保留场景位置、邀请目标和步骤的身份、姿态与地点，由[生活库](../companion/src/life.rs)验证。步骤由实际完成回报推进。v1 的 `clip`、`durationMs` 和配套播放器保存在 `archive/aqua-fixed-motion-alpha15`。此文件与 Agent API 独立版本化。

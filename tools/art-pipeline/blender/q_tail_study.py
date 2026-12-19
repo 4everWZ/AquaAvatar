@@ -12,7 +12,7 @@ import numpy as np
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bake_sprites import (
+from model_render import (
     CAM_TARGET, CLIPS_SPEC, DESIGN_SIZE, ORTHO_SCALE, REPO_ROOT, PoseCtx,
     apply_clip_frame, clip_angle, configure_fast_cycles, ensure_props, ensure_shadow_plane,
     make_mat_caches, point_camera, render_file, set_shadow_visible, set_visibility_mode,

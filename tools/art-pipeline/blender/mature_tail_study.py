@@ -190,7 +190,7 @@ def setup(scene, look, width, samples, original=False, gpu=False):
 
 
 def contact_plane():
-    from bake_sprites import ensure_shadow_plane
+    from model_render import ensure_shadow_plane
     ground = ensure_shadow_plane()
     ground.name = "Study | shoe and fluke contact"
     ground.scale = (1.6, 1.6, 1)

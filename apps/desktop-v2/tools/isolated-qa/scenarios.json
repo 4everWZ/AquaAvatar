@@ -1,9 +1,0 @@
-{
-  "probe-1": ["--verify", "--pets", "1"],
-  "probe-2": ["--verify", "--pets", "2"],
-  "probe-4": ["--verify", "--pets", "4"],
-  "stride-1": ["--verify-stride", "--pets", "1"],
-  "life-1": ["--verify-life", "--pets", "1"],
-  "character-1": ["--character", "drop-demo", "--verify"],
-  "character-life-1": ["--character", "drop-demo", "--verify-life"]
-}

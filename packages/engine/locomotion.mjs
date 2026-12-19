@@ -44,47 +44,6 @@ export function validateTravel(kind, samples) {
   return samples;
 }
 
-// Sprite authors measure horizontal motion in design widths, positive in the
-// direction of travel. Contacts are relative to the pivot. The final pose of
-// each cycle is the first cell at the next origin, including its planted feet.
-export function spriteCycle(clip) {
-  const { kind, direction, samples, distance } = clip.gait;
-  if (!clip.mirrorable || ![-1, 1].includes(direction) ||
-      !Array.isArray(samples) || samples.length !== clip.frames.length ||
-      !samples.length || samples.length > 256 || !Number.isFinite(distance) || distance <= 0) {
-    throw new TypeError('Invalid sprite gait or frame count.');
-  }
-  const cycle = samples.map(({ travel, floor, contacts }, frame) => {
-    if (!Number.isFinite(floor) || floor < 0 || floor > 1) {
-      throw new RangeError('Expected a floor fraction of the cropped cell.');
-    }
-    return { frame, travel, floor, contacts, ms: 1000 / clip.fps };
-  });
-  cycle.push({ ...cycle[0], travel: distance });
-  return validateTravel(kind, cycle);
-}
-
-export function spriteLocomotion(id, clip, scale) {
-  const cycle = spriteCycle(clip);
-  return {
-    id, domain: 'locomotion', apiVersion: 1, kind: clip.gait.kind,
-    plan({ lively, short }) {
-      const loops = short ? 1 : lively ? 3 : 2;
-      const count = clip.frames.length;
-      return Array.from({ length: loops * count + 1 }, (_, index) => {
-        const { frame, floor, contacts = {}, ms, travel } = cycle[index % count];
-        return {
-          frame, floor: floor * clip.frames[frame].rect[3],
-          travel: (Math.floor(index / count) * cycle.at(-1).travel + travel) * scale,
-          ms: lively ? ms * 0.8 : ms,
-          contacts: Object.fromEntries(Object.entries(contacts).map(([key, [x, y]]) =>
-            [key, [x * scale, y * scale]])),
-        };
-      });
-    },
-  };
-}
-
 /** Compile once at the composition root. A broken gait cannot move another pet. */
 export function createLocomotionRegistry(plugins, onError) {
   const entries = new Map();

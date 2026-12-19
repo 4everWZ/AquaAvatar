@@ -9,7 +9,7 @@ import numpy as np
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bake_sprites import (  # noqa: E402
+from model_render import (  # noqa: E402
     CAM_TARGET, DESIGN_SIZE, ORTHO_SCALE, CLIPS_SPEC, REPO_ROOT, PoseCtx,
     apply_clip_frame, clip_angle, ensure_props, point_camera, walk_sample, world_to_norm,
 )

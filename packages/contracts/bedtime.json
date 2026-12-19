@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "room": [1600, 900],
   "closeCrop": [1120, 630],
   "anchors": { "sofa": [760, 770], "bed": [1190, 770] },
@@ -8,13 +8,13 @@
     { "id": "bed", "label": "邀请休息", "invite": "nap", "rect": [1136, 525, 398, 193] }
   ],
   "steps": [
-    { "id": "read", "label": "捧书", "posture": "read", "location": "sofa", "clip": "read", "durationMs": 5200 },
-    { "id": "close_book", "label": "合书", "posture": "read", "location": "sofa", "clip": "read_out", "durationMs": 900 },
-    { "id": "put_book", "label": "放书", "posture": "read", "location": "sofa", "clip": "put_book", "durationMs": 700, "optional": true },
-    { "id": "stand", "label": "起身", "posture": "idle", "location": "sofa", "clip": "idle", "durationMs": 700 },
-    { "id": "walk", "label": "走向床边", "posture": "walk", "location": "room", "clip": "walk", "durationMs": 2400 },
-    { "id": "sit_bed", "label": "坐床沿", "posture": "sit", "location": "bedside", "clip": "sit_in", "durationMs": 800 },
-    { "id": "tuck_in", "label": "入被", "posture": "sit", "location": "bed", "clip": "nap_in", "durationMs": 1000 },
-    { "id": "nap", "label": "安睡", "posture": "nap", "location": "bed", "clip": "nap", "durationMs": 4000 }
+    { "id": "read", "label": "捧书", "posture": "read", "location": "sofa" },
+    { "id": "close_book", "label": "合书", "posture": "read", "location": "sofa" },
+    { "id": "put_book", "label": "放书", "posture": "read", "location": "sofa", "optional": true },
+    { "id": "stand", "label": "起身", "posture": "idle", "location": "sofa" },
+    { "id": "walk", "label": "走向床边", "posture": "walk", "location": "room" },
+    { "id": "sit_bed", "label": "坐床沿", "posture": "sit", "location": "bedside" },
+    { "id": "tuck_in", "label": "入被", "posture": "sit", "location": "bed" },
+    { "id": "nap", "label": "安睡", "posture": "nap", "location": "bed" }
   ]
 }

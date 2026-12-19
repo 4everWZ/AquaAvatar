@@ -20,15 +20,13 @@
 
 本机固定第 16 帧姿势，分别以种子 21、93 重渲染，合成到同一浅色底后比较两次结果。旧设置在成品尺寸的轮廓区域 RGB 差值均方根均值为 4.29，新设置为 0.89。全画面亮度差大于 8 个灰阶的像素由 755 降到 10。该对照只衡量采样引起的差异。窗口取整、缩放和实际显示节奏仍需单独观察。
 
-## 重烘与核对
+## 模型核对
 
-从仓库根运行。下面的增量命令复用已完成的 03 全量原始帧和已缓存的脸部视图。新目录首次制作时先按[完整流程](reading-03.md)渲染，无须使用增量参数。
+旧版烘焙与打包见 `archive/aqua-fixed-motion-alpha15`。
 
 ```powershell
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tools/art-pipeline/blender/check_q_walk.py
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tools/art-pipeline/blender/check_q_reading.py
-blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tools/art-pipeline/blender/bake_sprites.py -- --illustration --reuse-face --clips walk
-uv run --project tools/art-pipeline --locked --offline python -B tools/art-pipeline/pack_atlas.py --input .local/sprite-build-03/q/raw_frames --output-full .local/sprite-pack-03-candidate/full/q/sprite --lossless
 ```
 
 2026-12-17 本机复验覆盖全部 30 个姿势与下一轮第一格。地面基准误差最大 0.049 mm，支撑鞋底实测中心漂移最大 0.286 设计像素。检查左右腿鞋、尾部与鞋、皮肤、三层裙摆的指定碰撞对，并核对手指、袖口与裙摆。最终包保留 28 帧放书动作，行走仅用一张无损 WebP。全包共 25 个动作、268 帧。

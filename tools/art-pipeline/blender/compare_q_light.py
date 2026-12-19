@@ -20,7 +20,7 @@ import bpy
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from bake_sprites import (  # noqa: E402
+from model_render import (  # noqa: E402
     CAM_TARGET, CLIPS_SPEC, clip_angle, ORTHO_SCALE, REPO_ROOT, PoseCtx,
     apply_clip_frame, configure_fast_cycles, ensure_props, ensure_shadow_plane,
     point_camera, render_file, set_shadow_visible, setup_inner_lineart_compositor,

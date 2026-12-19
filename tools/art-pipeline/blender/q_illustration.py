@@ -7,7 +7,7 @@ import math
 import bpy
 from mathutils import Vector
 
-from bake_sprites import render_file, setup_inner_lineart_compositor
+from model_render import render_file, setup_inner_lineart_compositor
 from q_repair_and_npr import KEY_DIR, mat_category
 
 # Multipliers in linear space for locally painted cool shadows and warm lights.

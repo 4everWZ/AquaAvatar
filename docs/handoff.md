@@ -1,25 +1,26 @@
 # Aqua Avatar 主线交接
 
-**5B 双形态 Blender 造型暂停，等用户提供新设定图，收到后按新图重新建模。** 先读[明确要求](requirements.md)和[执行计划](wave-5.md)。[07 和 08 已退回](../tools/art-pipeline/figure-review.md)，09 中途停止，仅在本机留档。三版都不作为新造型基准，未替换桌宠。不要为让某个角度同时看见两叶而扭转尾根或尾柄。对照新图检查全身、腰后和双叶，自己先逐格复核，已知不合格的图留在本机。[Mature 生成立绘及计划](archive/mature-illustration.md)仍封存。
+**main 只收共享能力和完成验收的成果。** 当前没有可启动的桌宠。开发方向是由运动模型根据当前姿态、速度和目标直接驱动骨架。第一项验证是 Chibi 共读中途被叫住、听完、找回原行。见[明确要求](requirements.md)和[Wave 5](wave-5.md)。
 
-## 当前可运行版本
+| 本地分支 | 内容与入口 |
+|---|---|
+| `main` | [生活、对话与存档](../packages/companion/src/lib.rs)、[协议](../packages/contracts/README.md)、引擎公共模块、语音与 Jetson、建模工具和对应测试。验证方式见[根目录说明](../README.zh-CN.md)。 |
+| `experiment/aqua-nano-motion` | Chibi 共读和实时骨骼泛化实验。分支内读 `docs/reading-companion.md` 和 `tools/nano-motion/README.md`。验收前不从主干引用实验代码或权重。 |
+| `archive/aqua-fixed-motion-alpha15` | 完整保留 `20f3123` 的 Windows alpha.15 宿主、固定动作播放器、检视台、图集生产、导出器和实测。旧版用法见该分支 `apps/desktop-v2/README.md`，可用 `git show archive/aqua-fixed-motion-alpha15:docs/handoff.md` 查看历史交接。 |
 
-Windows x64 `2.0.0-alpha.15`。在本机启动 `.local/desktop-release/AquaAvatar-2.0.0-alpha.15-win32-x64/AquaAvatar.exe`。切形态用 F2、F、Esc，散步用「动 → 散步」。双击进入单句对话，点右上角的气泡图标看历史。散步和落脚不移动已打开的聊天窗，手动拖动可重新定位。[使用与构建](../apps/desktop-v2/README.md) · [实测](../evaluations/results/mainline.md)
+**不要混淆三类进度。** 12 月 17 日的 `af53322` 记录 alpha.15 实机回归。之后的模型研究没有替换运行包。12 月 18 日 `20f3123` 暂停两套造型，等用户新设定图再重建。[07、08 已退回，09 中止](../tools/art-pipeline/figure-review.md)。旧骨架可用于接触和运动试验，不能作为新造型标准。已知不合格的图和审查页留在本机。
 
-| 项目 | 现有表现 | 接下来 |
-|---|---|---|
-| Mature | 交叠双手站姿、追视、散步和睡姿。 | [05 回望](../tools/art-pipeline/mature-detail-05.md)已调整双手、卷发、领饰与鞋扣。[07 回望](../tools/art-pipeline/mature-06-review.md)已复核腰后连接、加长后的弧线与双叶接地，继续对照肩袖、指缝与金线，试离座转身与床沿收尾的关键姿势。 |
-| Chibi | [全身步态](../tools/art-pipeline/walk-03.md)、透明小支架、阅读抬眼、口型、合书与放书、就寝位移。 | [05 细化](../tools/art-pipeline/chibi-detail-05.md)已调整鳍耳、卷发与鞋袜。[07 步行](../tools/art-pipeline/chibi-06-review.md)已加上贴地拖行。复核瞳孔和裙纹，先校机位与支撑脚，再看放书转身和各 DPI 的衔接。 |
-| 共享生活 | 按实例保存活动、精力、就寝安排与已确认的书本位置。 | 已有[邀请协商](../evaluations/results/jetson-invitations.md)，设备常驻服务尚未启用。 |
-| 新宠物 | 用 `--character drop-demo` 启动无尾[小水滴](../tools/art-pipeline/drop-demo.md)，关闭后不传参数即可回到 Aqua。 | 单形态，单实例，独立存档，本地试写。后续做运行中切换和新增形态。 |
-| 工程全双工 | [气泡临时通话](../apps/desktop-v2/README.md)使用 Windows 中文听写与合成、Jetson 文字流。阅读中实播驱动口型，可点击打断。 | 真麦重叠、扬声器回声、声学延迟分布、音色与模型原生音频仍待验。 |
+## 共享底座复验
 
-Mature 临时站姿使用用户认可的透明原图，保留自然歪头。所有涉及腿、鞋、尾柄和尾叶的部分按原图整体显示。当前菜单提供站立、散步和小憩。其他宠物复用[动画规范](pet-animation.md)，按自身身体结构设计动作。
+2026-12-20，Windows 本机通过 34 项 Rust、72 项 Node、42 项美术工具和 10 项 Jetson 文字协议测试。Clippy 通过。Blender 5.3 复跑 Chibi 03 阅读相关 68 帧和步态 30 帧及首尾接续，指定接触检查通过。仅验证旧骨架的几何基准，未验证坐姿泛化或新宿主。
+
+公开清单通过。严格 P0 未通过，本机索引中的四张原图在原路径均缺失。正式造型复核前需恢复对应来源或确认新设定及其用途。
 
 ## 本机制作入口
 
 | 内容 | 相对仓库根目录 |
 |---|---|
+| Chibi 绑定与手书接触基准 | `.local/sprite-build/q/aqua_q_master.blend`，见[阅读检查](../tools/art-pipeline/reading-03.md)和[步态检查](../tools/art-pipeline/walk-03.md)。 |
 | 四张原始设定的本机索引 | `.local/references.json` |
 | 逐图审查 | `.local/reviews/tail-08/audit/index.html`，07 同目录结构可回看。每轮 `pnpm run art:review 版号 --init`，逐项填完后 `pnpm run art:review 版号 --accept`。 |
 | 07 鲸尾拖行、回望与推拉试验 | `.local/reviews/tail-07/index.html`，同目录 `play.html` 可推 Mature 尾鳍，`mature/mature.blend` 为回望工程，`chibi/chibi.blend` 为站姿与侧推测试。两个动作共用地面摩擦求解，离地、坐卧与道具接触待验。 |
@@ -32,16 +33,5 @@ Mature 临时站姿使用用户认可的透明原图，保留自然歪头。所�
 | 左下角过宽标注及立绘连续性复核 | `.local/reviews/tail-audit-04/index.html` |
 | Mature 八张资产图与原提示词 | `.local/source-assets/mature/atlas/index.html`，尾部特写见 `aqua-flukes-01.png` |
 | 正头 A 与捧书整图、桌面尺寸、接触局部 | `.local/source-assets/mature/reading-5b/index.html` |
-| Mature 十张分镜 | `.local/source-assets/mature/reading-5b/keyframes.html` |
-| Chibi 25 个动作原速、半速和逐帧对照 | `.local/reviews/chibi-fixed-03/index.html`，暂停起步。按动作查看 `sampling.txt` 中的稳定区域亮度变化。 |
-| Chibi 全身步态和气泡 | `.local/reviews/chibi-walk-03/` 下 `index.html` 单独播放，`compare.html` 双版对照，`noise.png` 比较采样差异，`chat.png` 和 `expanded.png` 使用合成对话。 |
-| Chibi 03 阅读、回应与放书 | `.local/reviews/chibi-reading-03/index.html`、`reading.png`、`gaze.png`、`motion.png` |
-| Chibi 三路烘焙与逐帧对照、坐姿对话表情 | `.local/reviews/chibi-light/index.html`、`.local/reviews/chibi-attention/sit.png` |
-| 步态与睡姿制作源 | `.local/source-assets/mature/motion` |
-| 交叠双手原图与动作运行图 | `.local/rig-assets/mature/png/folded.png`、`.local/rig-assets/mature/motion` |
-| Chibi 模型和精灵包 | `.local/source-assets/blender`、`.local/sprite-build/q/aqua_q_master.blend`、`.local/sprite-pack-03/full`、`.local/sprite-pack-03/props` |
-| Windows 站姿实机画面 | `.local/previews/standing.png` |
 
-选图按[美术规范](mature-art.md)。现有运行图只描述当前可播放的内容。新稿身份由原设定与资产图确定。模型、原画、标注、配置和生成回执留本机。
-
-[长期目标与宿主边界](aqua-avatar-2.0.md) · [自主生活](autonomous-life.md) · [文档索引](README.md)
+立绘和新设定的使用范围见[美术规范](mature-art.md)。本机素材不随分支转移或发布。旧成品仍在 `.local/desktop-release/AquaAvatar-2.0.0-alpha.15-win32-x64/AquaAvatar.exe`。

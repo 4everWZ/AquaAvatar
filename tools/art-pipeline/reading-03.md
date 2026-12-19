@@ -20,15 +20,10 @@
 
 ## 在仓库根目录复验
 
-使用本机 Blender 5.3 的独立后台进程。下例用 `--batch candidate` 隔离中间帧与图集。请为每轮独立对照选用未占用的英数后缀，并在两次烘焙中保持一致。未指定后缀时，03 原始帧写入 `.local/sprite-build-03/q/`。模型和产物都保留在本机。书架先渲染，随后由批处理统一描边和缩放。
+保留站姿接触基准。旧版烘焙与桌面部分在 `archive/aqua-fixed-motion-alpha15`。
 
 ```powershell
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tools/art-pipeline/blender/check_q_reading.py
-blender -b --factory-startup --disable-autoexec --python-exit-code 1 --threads 4 -P tools/art-pipeline/blender/bake_sprites.py -- --illustration --batch candidate --stage-stand
-blender -b --factory-startup --disable-autoexec --python-exit-code 1 --threads 4 -P tools/art-pipeline/blender/bake_sprites.py -- --illustration --batch candidate
-uv run --project tools/art-pipeline --locked --offline python -B tools/art-pipeline/pack_atlas.py --input .local/sprite-build-03-candidate/q/raw_frames --output-full .local/sprite-pack-03-candidate/full/q/sprite --lossless
-Copy-Item -LiteralPath .local/sprite-build-03-candidate/q/props -Destination .local/sprite-pack-03-candidate/props -Recurse
-node --test plugins/reading-attention/index.test.mjs
 ```
 
 2026-12-17 本机验收覆盖上表 68 帧。检查指定的书、身体、后裙、尾部、双腿、鞋和托盘碰撞对，手掌至封面最近距离 1.084–1.634 mm。支撑脚在转身时保持不动，抬脚峰值 24 mm，鞋和尾叶相对设计高度的最大误差 0.049 mm。这些值针对当前模型。其余片段不在该碰撞检查内。
