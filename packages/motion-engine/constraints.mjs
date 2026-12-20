@@ -555,7 +555,8 @@ export function createConstraintsLayer(options = {}) {
     // 6. Hair / FinEar / Skirt SpringBone secondary dynamics.
     updateSecondarySprings(q, v, dt, actualDx / dt, actualDz / dt);
 
-    // 7. Strict BlendShape clamping [0, 1].
+    // 7. Strict BlendShape clamping: facial weights in [0, 1], gaze (eyeYaw/eyePitch) signed [-1, 1]
+    //    matching packages/contracts/motion.mjs PoseFrame directly.
     const mouthGulpOpen = clamp(finiteOr(q[BLENDSHAPE_START + 0], 0), 0, 1);
     const cheekPuffChew = clamp(finiteOr(q[BLENDSHAPE_START + 1], 0), 0, 1);
     const eyePeekCurious = clamp(finiteOr(q[BLENDSHAPE_START + 2], 0), 0, 1);
@@ -564,6 +565,8 @@ export function createConstraintsLayer(options = {}) {
     const jawOpen = clamp(finiteOr(q[BLENDSHAPE_START + 5], 0), 0, 1);
     const eyeYawNorm = clamp(finiteOr(q[BLENDSHAPE_START + 6], 0.5), 0, 1);
     const eyePitchNorm = clamp(finiteOr(q[BLENDSHAPE_START + 7], 0.5), 0, 1);
+    const eyeYawSigned = clamp((eyeYawNorm - 0.5) * 2, -1, 1);
+    const eyePitchSigned = clamp((eyePitchNorm - 0.5) * 2, -1, 1);
 
     const secondary = {};
     for (let i = 0; i < SECONDARY_NAMES.length; i++) {
@@ -573,6 +576,8 @@ export function createConstraintsLayer(options = {}) {
     // Blender/Three.js-friendly joint map.
     return {
       rootPosition: [q[0], q[2], q[1]],
+      rootVelocity: [actualDx / dt, v[2], actualDz / dt],
+      dtMs: dt * 1000,
       rootYaw: q[3],
       headYaw: q[4],
       headPitch: q[5],
@@ -604,8 +609,8 @@ export function createConstraintsLayer(options = {}) {
       },
       secondary,
       gaze: {
-        yaw: (eyeYawNorm - 0.5) * 2 * MAX_GAZE_YAW,
-        pitch: (eyePitchNorm - 0.5) * 2 * MAX_GAZE_PITCH,
+        yaw: eyeYawSigned * MAX_GAZE_YAW,
+        pitch: eyePitchSigned * MAX_GAZE_PITCH,
       },
       blendShapes: {
         Mouth_Gulp_Open: mouthGulpOpen,
@@ -614,8 +619,8 @@ export function createConstraintsLayer(options = {}) {
         Eye_Happy_Arc: eyeHappyArc,
         blink,
         jawOpen,
-        eyeYaw: eyeYawNorm,
-        eyePitch: eyePitchNorm,
+        eyeYaw: eyeYawSigned,
+        eyePitch: eyePitchSigned,
       },
       travel: travelAccum,
       phase,

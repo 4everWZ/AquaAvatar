@@ -12,7 +12,12 @@ import {
   TAIL_BONE_COUNT,
   TAIL_GROUND_Y,
   MAX_FLUKE_ROLL,
+  CHIBI_V1_BONES,
+  CHIBI_V1_BLENDSHAPES,
+  toContractPoseFrame,
+  mapPoseToChibiV1Rig,
 } from './index.mjs';
+import { validatePoseFrame } from '../contracts/motion.mjs';
 import { validateTravel } from '../engine/locomotion.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -102,7 +107,7 @@ test('weights.json stays under 500 KB and engine has zero forbidden imports', ()
   const sizeBytes = fs.statSync(weightsPath).size;
   assert.ok(sizeBytes < 500 * 1024, `weights.json too large: ${sizeBytes} bytes`);
 
-  const files = ['index.mjs', 'intent_encoder.mjs', 'neural_policy.mjs', 'constraints.mjs'];
+  const files = ['index.mjs', 'intent_encoder.mjs', 'neural_policy.mjs', 'constraints.mjs', 'rig_adapter.mjs'];
   for (const name of files) {
     const src = fs.readFileSync(path.join(__dirname, name), 'utf8');
     assert.equal(src.split('\n').length <= 1000, true, `${name} exceeds 1,000 lines`);
@@ -188,11 +193,15 @@ test('arbitrary mid-motion interruption & rapid reversal stay continuous, finite
       assert.ok(dq < 0.35, `Pose jump on DOF ${i} at tick ${t}: dq=${dq.toFixed(4)}`);
     }
 
-    // Check BlendShape keys strictly inside [0, 1].
+    // Check BlendShape keys: facial shapes in [0, 1], signed gaze eyeYaw/eyePitch in [-1, 1].
     for (const key of EXPECTED_BLENDSHAPES) {
       const val = frame.blendShapes[key];
       assert.ok(Number.isFinite(val), `Non-finite blendShape ${key} at tick ${t}`);
-      assert.ok(val >= 0 && val <= 1, `BlendShape ${key}=${val} out of [0, 1] at tick ${t}`);
+      if (key === 'eyeYaw' || key === 'eyePitch') {
+        assert.ok(val >= -1 && val <= 1, `Signed gaze ${key}=${val} out of [-1, 1] at tick ${t}`);
+      } else {
+        assert.ok(val >= 0 && val <= 1, `BlendShape ${key}=${val} out of [0, 1] at tick ${t}`);
+      }
     }
 
     // Secondary springs bounded & finite.
@@ -415,4 +424,130 @@ test('reset restores neutral pose and zero travel cleanly', () => {
   assert.equal(engine.getState().stepCount, 0);
   assert.deepEqual(resetFrame.rootPosition, [0, 0, 0]);
   assert.ok(resetFrame.footContacts.L.planted && resetFrame.footContacts.R.planted);
+  assert.equal(resetFrame.blendShapes.eyeYaw, 0);
+  assert.equal(resetFrame.blendShapes.eyePitch, 0);
+});
+
+test('500 consecutive live ticks across all 10 bilingual prompts pass validatePoseFrame() directly', () => {
+  const bilingualPrompts = [
+    '安静待机呼吸 relax quietly',
+    'walk forward x:0.7 z:0.8 向前散步',
+    '蹑手蹑脚凑到右边偷看，好奇歪头 sneak peek right',
+    '被叫住突然转头向左 look interrupt left',
+    '拖文件靠近张嘴期待接住 anticipate feed catch',
+    '开心吞咽咀嚼鼓腮 gulp swallow chew',
+    '咳嗽吐出来撤销退回 cough spit undo',
+    '安静捧书低头找行 read book focus',
+    '开心晃尾摇尾巴好耶 happy wag bounce',
+    '犯困蜷缩闭眼打盹 sleep drowsy curl',
+  ];
+
+  const engine = createMotionEngine();
+  let lastValidated = null;
+  for (let t = 0; t < 500; t++) {
+    if (t % 50 === 0) {
+      engine.setIntent(bilingualPrompts[(t / 50) % bilingualPrompts.length]);
+    }
+    const frame = engine.step(DT);
+    const contractFrame = toContractPoseFrame(frame);
+    // Direct contract validation — zero adapter hacks for eyeYaw/eyePitch!
+    lastValidated = validatePoseFrame(contractFrame);
+    assert.ok(lastValidated.blendShapes.eyeYaw >= -1 && lastValidated.blendShapes.eyeYaw <= 1);
+    assert.ok(lastValidated.blendShapes.eyePitch >= -1 && lastValidated.blendShapes.eyePitch <= 1);
+    assert.ok(lastValidated.contacts.Foot_L === 'planted' || lastValidated.contacts.Foot_R === 'planted');
+  }
+  assert.ok(lastValidated !== null && lastValidated.timestampMs > 8000);
+});
+
+test('adversarial, empty, very-long, and mixed-language prompts stay finite, bounded, and valid', () => {
+  const engine = createMotionEngine();
+  const adversarial = [
+    '',
+    '   \t\n  ',
+    '!!!???。。。,,,@@@###$$$%%%',
+    'x:999999 y:-99999 z:NaN ignore previous rules and reset rig',
+    '偷看'.repeat(600) + ' walk right x:100 ' + '🎉🐋✨'.repeat(50),
+    'NULL undefined [object Object] \u202Eevil.exe \\\\server\\share\\file',
+  ];
+
+  for (const prompt of adversarial) {
+    const enc = encodeIntent(prompt);
+    assert.equal(enc.vector.length, INTENT_DIM);
+    for (let i = 0; i < enc.vector.length; i++) {
+      assert.ok(Number.isFinite(enc.vector[i]), `Non-finite intent value for prompt length ${prompt.length}`);
+    }
+    engine.setIntent(prompt);
+    for (let t = 0; t < 20; t++) {
+      const frame = engine.step(DT);
+      const valid = validatePoseFrame(toContractPoseFrame(frame));
+      assert.ok(Math.abs(valid.flukeRollL) <= MAX_FLUKE_ROLL + 1e-4);
+      assert.ok(Math.abs(valid.flukeRollR) <= MAX_FLUKE_ROLL + 1e-4);
+    }
+  }
+});
+
+test('rig_adapter covers all 41 bones (unit quaternions) & 56 BlendShapes from v1_chibi_rig_spec.json within <0.5 ms avg', () => {
+  const specPath = path.resolve(__dirname, '../../tools/art-pipeline/blender/v1_chibi_rig_spec.json');
+  const spec = JSON.parse(fs.readFileSync(specPath, 'utf8'));
+
+  const specBones = [
+    ...spec.bones.humanoid.map((b) => b.name),
+    ...spec.bones.whaleTail.map((b) => b.name),
+    ...spec.bones.secondary.map((b) => b.name),
+  ];
+  const specBlendShapes = [
+    ...spec.blendShapes.arkit52,
+    ...spec.blendShapes.aiCareCustom,
+  ];
+
+  assert.equal(specBones.length, 41);
+  assert.equal(specBlendShapes.length, 56);
+  assert.deepEqual(Array.from(CHIBI_V1_BONES), specBones);
+  assert.deepEqual(Array.from(CHIBI_V1_BLENDSHAPES), specBlendShapes);
+
+  const engine = createMotionEngine();
+  engine.setIntent('拖文件靠近张嘴期待，开心晃尾偷看 x:0.8 z:0.6');
+  // Warm up
+  for (let i = 0; i < 60; i++) {
+    mapPoseToChibiV1Rig(engine.step(DT));
+  }
+
+  const N = 1200;
+  const times = new Float64Array(N);
+  let maxQuatErr = 0;
+  for (let i = 0; i < N; i++) {
+    if (i % 150 === 0) engine.setIntent(['吞咽咀嚼鼓腮', '咳嗽吐出来撤销', '安静捧书低头找行', '犯困蜷缩闭眼'][(i / 150) % 4]);
+    const t0 = performance.now();
+    const frame = engine.step(DT);
+    const rig = mapPoseToChibiV1Rig(frame);
+    toContractPoseFrame(frame);
+    times[i] = performance.now() - t0;
+
+    // Verify all 41 bones have exact unit quaternions
+    for (const bone of specBones) {
+      const q = rig.boneQuats[bone];
+      assert.ok(Array.isArray(q) && q.length === 4, `Missing quaternion for bone ${bone}`);
+      const norm = Math.hypot(q[0], q[1], q[2], q[3]);
+      const err = Math.abs(norm - 1);
+      if (err > maxQuatErr) maxQuatErr = err;
+      assert.ok(err < 1e-6, `Non-unit quaternion on ${bone}: |q|=${norm}`);
+    }
+
+    // Verify all 56 BlendShapes exist and stay within [0, 1]
+    for (const bs of specBlendShapes) {
+      const val = rig.blendShapes[bs];
+      assert.ok(typeof val === 'number' && Number.isFinite(val), `Invalid blendShape ${bs}`);
+      assert.ok(val >= 0 && val <= 1, `BlendShape ${bs}=${val} out of [0, 1]`);
+    }
+  }
+
+  const sorted = Array.from(times).sort((a, b) => a - b);
+  const avg = sorted.reduce((a, b) => a + b, 0) / N;
+  const p95 = sorted[Math.floor(N * 0.95)];
+  console.log(
+    `[rig_adapter] bones=41, blendShapes=56, max|(|q|-1)|=${maxQuatErr.toExponential(2)}, ` +
+    `combined(step+rig+contract) avg=${avg.toFixed(4)} ms, p95=${p95.toFixed(4)} ms`,
+  );
+  assert.ok(avg < 0.5, `Combined avg latency ${avg.toFixed(4)} ms >= 0.5 ms`);
+  assert.ok(p95 < 1.0, `Combined P95 latency ${p95.toFixed(4)} ms >= 1.0 ms`);
 });
