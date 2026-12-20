@@ -13,7 +13,7 @@ from PIL import Image
 HARNESS_DIR = Path(__file__).resolve().parents[1] / "harness"
 sys.path.insert(0, str(HARNESS_DIR))
 
-from run_harness import build_alignment_sheet, build_motion_sheet, evaluate_skill_qa_gate  # noqa: E402
+from run_harness import _verify_webgl2_render, build_alignment_sheet, build_motion_sheet, evaluate_skill_qa_gate  # noqa: E402
 from tail_metrics import analyze_tail_mesh, evaluate_tail_gates  # noqa: E402
 
 
@@ -200,6 +200,45 @@ class ModelingHarnessTests(unittest.TestCase):
             out = build_motion_sheet(mdir, Path(tmp) / "motion_sheet.png", "Test", "chibi")
             self.assertIsNotNone(out)
             self.assertTrue(out.is_file())
+
+    def test_one_sided_flipped_lobe_triggers_flip_veto(self):
+        verts, tris = _make_synthetic_tail(form="chibi")
+        bad_tris = []
+        for i0, i1, i2 in tris:
+            p0, p1, p2 = verts[i0], verts[i1], verts[i2]
+            cx = (p0[0] + p1[0] + p2[0]) / 3.0
+            cz = (p0[2] + p1[2] + p2[2]) / 3.0
+            ux, uy, uz = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+            vx, vy, vz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+            nz = ux * vy - uy * vx
+            if cx < -0.04 and cz < 0.14 and nz > 0.0:
+                bad_tris.append((i0, i2, i1))
+            else:
+                bad_tris.append((i0, i1, i2))
+        metrics = analyze_tail_mesh(verts, bad_tris, "chibi")
+        gate = evaluate_tail_gates(metrics, "chibi")
+        self.assertFalse(gate["pass"])
+        self.assertGreater(metrics["dorsal_flipped_faces"], 0)
+        self.assertTrue(
+            any("fluke_flip_veto" in f for f in gate["failures"]),
+            f"Expected fluke_flip_veto on one-sided flipped lobe, got: {gate['failures']}",
+        )
+
+    def test_insufficient_sagittal_faces_fail_gate(self):
+        verts = [(0.0, 0.0, 0.0), (0.1, 0.0, 0.0), (0.0, 0.1, 0.05), (-0.1, 0.0, 0.0)]
+        tris = [(0, 1, 2), (0, 2, 3)]
+        metrics = analyze_tail_mesh(verts, tris, "chibi")
+        gate = evaluate_tail_gates(metrics, "chibi")
+        self.assertFalse(metrics["sagittal_profile_valid"])
+        self.assertFalse(gate["pass"])
+        self.assertTrue(any("sagittal_profile_insufficient" in f for f in gate["failures"]), gate["failures"])
+
+    def test_verify_webgl2_fails_when_glb_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_glb = Path(tmp) / "does_not_exist.glb"
+            res = _verify_webgl2_render(missing_glb, Path(tmp) / "renders", "chibi")
+            self.assertFalse(res["pass"])
+            self.assertEqual(res["reason"], "glb_missing")
 
 
 if __name__ == "__main__":

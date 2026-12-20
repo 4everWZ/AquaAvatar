@@ -4,22 +4,21 @@ Every milestone is scored against both **hard machine-measured gates** and **pix
 
 ## 1. Tail Anatomy & Curvature Continuity (Hard Gate G1)
 
-| Metric | Chibi Target | Mature Target | Hard Fail Condition |
+| Metric | Chibi Target | Mature Target | Hard Fail Condition (`tail_metrics.py`) |
 |---|---|---|---|
-| Dorsal junction max turn angle (`dorsal_junction_max_turn_deg`) | `<= 16°` | `<= 14°` | `> 22°` (indicates kink/bend at peduncle-to-fluke junction) |
+| Dorsal junction max turn angle (`dorsal_junction_max_turn_deg`) | `<= 16°` | `<= 14°` | `> 20°` (indicates kink/bend at peduncle-to-fluke junction) |
 | Ventral junction max turn angle (`ventral_junction_max_turn_deg`) | `<= 16°` | `<= 14°` | `> 22°` (indicates step or hoof fold) |
-| Dorsal monotonicity along trailing junction (`dorsal_rebound_mm`) | `<= 2.0 mm` | `<= 2.0 mm` | `> 4.5 mm` (indicates concave dent / lump before fluke) |
-| Left/Right fluke span asymmetry (`span_asymmetry_ratio`) | `<= 0.03` | `<= 0.03` | `> 0.06` (indicates lopsided or yawed tail) |
-| Fluke rest yaw twist (`fluke_yaw_deg`) | `<= 3.0°` | `<= 2.0°` | `> 5.0°` |
-| Minimum fluke sheet thickness (`min_fluke_thickness_mm`) | `>= 1.5 mm` (interior) | `>= 1.5 mm` (interior) | `<= 0.0 mm` (inverted/collapsed sheet) |
-| Dorsal fluke normal Z (`dorsal_min_nz`) | `> 0.10` | `> 0.10` | `<= 0.0` (180° flip veto) |
-| Ventral fluke normal Z (`ventral_max_nz`) | `< -0.10` | `< -0.10` | `>= 0.0` (180° flip veto) |
+| Dorsal monotonicity along trailing junction (`dorsal_rebound_mm`) | `<= 2.0 mm` | `<= 2.0 mm` | `> 4.0 mm` (silhouette `> 5.6 mm`; indicates concave dent / lump before fluke) |
+| Left/Right fluke span asymmetry (`span_asymmetry_ratio`) | `<= 0.03` | `<= 0.03` | `> 0.05` (indicates lopsided or yawed tail) |
+| Fluke rest yaw twist (`fluke_yaw_deg`) | `<= 3.0°` | `<= 2.0°` | `> 4.5°` |
+| Minimum fluke sheet thickness (`min_fluke_thickness_mm`) | `>= 1.5 mm` (interior) | `>= 1.5 mm` (interior) | `<= 0.5 mm` (inverted/collapsed sheet) |
+| Dorsal/ventral anti-flip (`dorsal_flipped_faces`, `ventral_flipped_faces`, per-lobe two-sided cells) | `0` flips, `>= 2` two-sided cells/lobe | `0` flips, `>= 2` two-sided cells/lobe | Any flipped two-sided/stacked column or `< 2` verified two-sided cells on either lobe (180° or one-sided flip veto) |
 | Floor contact minimum Z (`min_z_mm`) | `-0.5 .. 2.0 mm` | `-0.5 .. 2.0 mm` | `< -1.5 mm` or `> 5.0 mm` |
-| Grounded lobe pads (`grounded_pads_both_sides`) | `true` | `true` | `false` (one lobe floating or entire fluke flat-chopped) |
-| Central notch clearance (`notch_height_mm`) | `16 .. 42 mm` | `25 .. 68 mm` | `< 8 mm` (fused flat edge) |
-| Outer tip gentle arch (`tip_height_mm`) | `8 .. 32 mm` | `10 .. 45 mm` | `< 2 mm` (cut-off flat slab) or `> 60 mm` (curled vertical hook) |
-| Total fluke span (`fluke_span_mm`) | `420 .. 510 mm` | `580 .. 690 mm` | Outside morphological range |
-| Dorsal fin protrusion | `0` | `0` | Any dorsal fin |
+| Grounded lobe pads (`grounded_pads_both_sides`) | `true` (`>= 150 mm²`/side) | `true` (`>= 400 mm²`/side) | `false` (one lobe floating or entire fluke flat-chopped) |
+| Central notch clearance (`notch_height_mm`) | `16 .. 42 mm` | `25 .. 68 mm` | `< 8 mm` (Chibi) / `< 12 mm` (Mature) |
+| Outer tip gentle arch (`tip_left_z_mm`, `tip_right_z_mm`) | `2 .. 48 mm` (warning outside) | `2 .. 55 mm` (warning outside) | Visual review rejection if flat slab or curled vertical hook |
+| Total fluke span (`fluke_span_mm`) | `380 .. 540 mm` | `540 .. 720 mm` | Outside morphological range |
+| Dorsal fin protrusion | `0` | `0` | Any dorsal fin (visual G3 veto) |
 
 ## 2. Rig, Skinning & BlendShape Contract (Hard Gate G2)
 
@@ -31,7 +30,7 @@ Every milestone is scored against both **hard machine-measured gates** and **pix
   - `Cheek_Puff_Chew`: clearly visible plump bilateral cheek puff + tucked closed mouth (zero open mouth gap).
   - `Eye_Peek_Curious`: clearly widened curious gaze + gentle brow lift.
   - `Eye_Happy_Arc`: radiant closed anime crescent smiling eyes (`^ ^`), zero half-shut drowsy irises.
-  - All 4 keys must have measurable vertex displacement (`max_delta_mm >= 3.0 mm`) and rest value `0.0` in saved `.blend` / exported `.glb`.
+  - All 4 keys must have measurable vertex displacement (`max_delta_mm >= 2.5 mm` hard gate in `blender_inspect.py`, target `>= 3.0 mm`) and rest value `0.0` in saved `.blend` / exported `.glb`.
 
 ## 3. Anime-Game ("二游") Lookdev & Silhouette Standards (Visual Gate G3)
 

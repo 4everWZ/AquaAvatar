@@ -26,8 +26,8 @@ Execute every iteration through the repository harness (`tools/art-pipeline/harn
 
 ```powershell
 # 1. Run full harness on a milestone tag (builds, inspects, renders, exports GLB, runs QA + live WebGL2 + runtime tests)
-pnpm run art:harness -- --form chibi --milestone m04_polish --gpu --verify-webgl2
-pnpm run art:harness -- --form mature --milestone m05_polish --gpu --verify-webgl2
+pnpm run art:harness -- --form chibi --milestone m05_polish --gpu --verify-webgl2
+pnpm run art:harness -- --form mature --milestone m08_polish --gpu --verify-webgl2
 
 # 2. Inspect generated contact sheets, macro views, AND live WebGL2 renders in `.local/models/<form>_milestones/<milestone>/renders/`
 #    Compare side-by-side against the 4K structure & 5-view reference sheets using the rubric.
@@ -35,8 +35,8 @@ pnpm run art:harness -- --form mature --milestone m05_polish --gpu --verify-webg
 # 3. Iterate parameters/geometry/materials, save a new milestone (`m0N_...`), and re-run until ALL gates + visual checks pass.
 
 # 4. Promote the verified milestone (with continuous motion clips & live WebGL2 check) to canonical v1 outputs and current review folder
-pnpm run art:harness -- --form chibi --milestone m04_final --render-motion --verify-webgl2 --promote --review-rev 11 --gpu --run-runtime-tests
-pnpm run art:harness -- --form mature --milestone m05_final --render-motion --verify-webgl2 --promote --review-rev 11 --gpu --run-runtime-tests
+pnpm run art:harness -- --form chibi --milestone m05_final --render-motion --verify-webgl2 --promote --review-rev 11 --gpu --run-runtime-tests
+pnpm run art:harness -- --form mature --milestone m08_final --render-motion --verify-webgl2 --promote --review-rev 11 --gpu --run-runtime-tests
 ```
 
 ## Five Alignment Gates

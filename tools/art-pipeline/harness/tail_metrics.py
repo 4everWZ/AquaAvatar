@@ -125,6 +125,7 @@ def _extract_sagittal_profiles(
     v_low = [p for p in ventral_pts if p[2] <= junction_z_max]
     if len(d_low) < 12 or len(v_low) < 12:
         return {
+            "sagittal_profile_valid": False,
             "dorsal_junction_max_turn_deg": 0.0,
             "ventral_junction_max_turn_deg": 0.0,
             "dorsal_rebound_mm": 0.0,
@@ -197,6 +198,7 @@ def _extract_sagittal_profiles(
     m_deg, _ = _turn(mid_top, end_frac=0.92)
 
     return {
+        "sagittal_profile_valid": True,
         "dorsal_junction_max_turn_deg": round(max(d_deg, m_deg), 2),
         "ventral_junction_max_turn_deg": round(v_deg, 2),
         "dorsal_rebound_mm": round(_rebound_mm(mid_top), 2),
@@ -270,7 +272,6 @@ def analyze_tail_mesh(
 
     # Interior blade region: centered on the fluke's actual lateral midpoint (`fluke_mid_x`) so
     # laterally swung stress poses (`wag_L` / `wag_R`) still thoroughly verify both blades!
-    fluke_z_cap = min_z + cfg["fluke_z_max"]
     low_verts = [p for p in verts if p[2] <= fluke_z_cap]
     if low_verts:
         f_min_x = min(p[0] for p in low_verts)
@@ -289,9 +290,9 @@ def analyze_tail_mesh(
     blade_x_min = fluke_span_x * 0.14
     blade_x_max = fluke_span_x * 0.42
 
-    # Track upper/lower faces per (x,y) column on the blades to measure thickness & catch 180-deg sheet flips.
+    # Track upper/lower faces per (x,y) column on the blades to measure thickness & catch 180-deg or one-sided flips.
     cell_size = 0.016
-    blade_cells: dict[tuple[int, int], list[tuple[float, float]]] = {}
+    blade_cells: dict[tuple[int, int], list[tuple[float, float, float, float]]] = {}
     dorsal_pts: list[Point3] = []
     ventral_pts: list[Point3] = []
 
@@ -327,26 +328,53 @@ def analyze_tail_mesh(
         rel_x = abs(cx - fluke_mid_x)
         if blade_y_start <= cy <= blade_y_end and blade_x_min <= rel_x <= blade_x_max and cz <= fluke_z_cap and abs(nz_u) >= 0.45:
             key = (int(math.floor(cx / cell_size)), int(math.floor(cy / cell_size)))
-            blade_cells.setdefault(key, []).append((cz, nz_u))
+            blade_cells.setdefault(key, []).append((cx, cy, cz, nz_u))
 
     min_blade_thickness_mm = 999.0
     two_sided_cells = 0
+    left_two_sided = 0
+    right_two_sided = 0
     for samples in blade_cells.values():
-        up_faces = [s for s in samples if s[1] > 0.0]
-        dn_faces = [s for s in samples if s[1] < 0.0]
+        up_faces = [s for s in samples if s[3] > 0.0]
+        dn_faces = [s for s in samples if s[3] < 0.0]
         if not up_faces or not dn_faces:
+            # A single smooth surface with |nz| >= 0.45 has max slope tan(arccos(0.45)) ~= 1.985.
+            # Two faces in the same column with identical nz sign yet |dz| > 2.5mm and |dz| > 2.4*dxy
+            # must belong to two vertically stacked sheets where one sheet's normals are inverted!
+            if len(samples) >= 2:
+                stacked_flip = False
+                for a_i in range(len(samples)):
+                    ax, ay, az, _ = samples[a_i]
+                    for b_i in range(a_i + 1, len(samples)):
+                        bx, by, bz, _ = samples[b_i]
+                        dz = abs(az - bz)
+                        if dz > 0.0025 and dz > 2.4 * math.hypot(ax - bx, ay - by):
+                            stacked_flip = True
+                            break
+                    if stacked_flip:
+                        break
+                if stacked_flip:
+                    if not up_faces:
+                        dorsal_flipped += 1
+                    else:
+                        ventral_flipped += 1
             continue
         # In any valid two-sided column on a horizontal fluke, upward-facing dorsal faces must sit
         # strictly above downward-facing ventral faces. If inverted (180-deg flip), up sits below down.
         two_sided_cells += 1
-        mean_up_z = sum(s[0] for s in up_faces) / len(up_faces)
-        mean_dn_z = sum(s[0] for s in dn_faces) / len(dn_faces)
+        cell_mean_x = sum(s[0] for s in samples) / len(samples)
+        if cell_mean_x < fluke_mid_x:
+            left_two_sided += 1
+        else:
+            right_two_sided += 1
+        mean_up_z = sum(s[2] for s in up_faces) / len(up_faces)
+        mean_dn_z = sum(s[2] for s in dn_faces) / len(dn_faces)
         signed_thick_mm = (mean_up_z - mean_dn_z) * 1000.0
         min_blade_thickness_mm = min(min_blade_thickness_mm, signed_thick_mm)
         dorsal_checked += 1
         ventral_checked += 1
-        dorsal_nz_min = min(dorsal_nz_min, min(s[1] for s in up_faces))
-        ventral_nz_max = max(ventral_nz_max, max(s[1] for s in dn_faces))
+        dorsal_nz_min = min(dorsal_nz_min, min(s[3] for s in up_faces))
+        ventral_nz_max = max(ventral_nz_max, max(s[3] for s in dn_faces))
         if signed_thick_mm <= 0.0:
             dorsal_flipped += 1
             ventral_flipped += 1
@@ -384,6 +412,8 @@ def analyze_tail_mesh(
             and grounded_area_r_mm2 >= cfg["min_grounded_pad_mm2"]
         ),
         "blade_cells_checked": len(blade_cells),
+        "left_blade_cells_verified": left_two_sided,
+        "right_blade_cells_verified": right_two_sided,
         "dorsal_faces_checked": dorsal_checked,
         "ventral_faces_checked": ventral_checked,
         "dorsal_flipped_faces": dorsal_flipped,
@@ -403,6 +433,8 @@ def evaluate_tail_gates(metrics: dict, form: str | None = None) -> dict:
     failures: list[str] = []
     warnings: list[str] = []
 
+    if not metrics.get("sagittal_profile_valid", True):
+        failures.append("sagittal_profile_insufficient: too few dorsal/ventral faces below junction_z_max")
     if metrics["dorsal_junction_max_turn_deg"] > cfg["max_dorsal_turn_deg"]:
         failures.append(
             f"dorsal_kink: {metrics['dorsal_junction_max_turn_deg']} deg > {cfg['max_dorsal_turn_deg']} deg"
@@ -433,6 +465,10 @@ def evaluate_tail_gates(metrics: dict, form: str | None = None) -> dict:
         )
     if metrics["dorsal_faces_checked"] == 0 or metrics["ventral_faces_checked"] == 0:
         failures.append("blade_sheets_missing: unable to verify both dorsal and ventral fluke surfaces")
+    if metrics.get("left_blade_cells_verified", 2) < 2 or metrics.get("right_blade_cells_verified", 2) < 2:
+        failures.append(
+            f"one_sided_fluke_lobe: L={metrics.get('left_blade_cells_verified')} R={metrics.get('right_blade_cells_verified')}"
+        )
     if metrics["dorsal_flipped_faces"] > 0 or metrics["ventral_flipped_faces"] > 0:
         failures.append(
             f"fluke_flip_veto: dorsal_flipped={metrics['dorsal_flipped_faces']} ventral_flipped={metrics['ventral_flipped_faces']}"

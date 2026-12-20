@@ -234,6 +234,8 @@ def build_motion_sheet(motion_dir: Path, out_path: Path, title: str, form: str) 
 
 def _verify_webgl2_render(glb_path: Path, renders_dir: Path, form: str) -> dict:
     """Render live WebGL2 front & rear-3/4 screenshots via local Chrome/Edge + preview_gl.mjs."""
+    if not glb_path.is_file():
+        return {"skipped": False, "pass": False, "reason": "glb_missing"}
     browser = None
     for cand in (
         Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
@@ -242,10 +244,13 @@ def _verify_webgl2_render(glb_path: Path, renders_dir: Path, form: str) -> dict:
         if cand.is_file():
             browser = cand
             break
-    if browser is None or not glb_path.is_file():
-        return {"skipped": True, "pass": True, "reason": "browser_or_glb_missing"}
+    if browser is None:
+        return {"skipped": True, "pass": False, "reason": "browser_missing"}
 
-    rel_glb = "/" + glb_path.resolve().relative_to(REPO_ROOT.resolve()).as_posix()
+    try:
+        rel_glb = "/" + glb_path.resolve().relative_to(REPO_ROOT.resolve()).as_posix()
+    except ValueError:
+        return {"skipped": False, "pass": False, "reason": "glb_outside_repo"}
     renders_dir.mkdir(parents=True, exist_ok=True)
     helper_js = r"""
 import http from 'node:http';
@@ -268,12 +273,16 @@ try {
   const buf = await (await fetch(jobs[0][1])).arrayBuffer();
   const asset = parseGlbBrowser(buf);
   r.setAsset(asset);
-  await new Promise(res => setTimeout(res, 1500));
+  await Promise.race([r.whenTexturesReady(), new Promise(res => setTimeout(res, 10000))]);
   for (const [name, , yaw] of jobs) {
     r.render({}, yaw, false);
     await post('/save?name=' + encodeURIComponent(name), canvas.toDataURL('image/png'));
   }
-  await post('/done', JSON.stringify({ ok: true, meshes: asset.meshes.length, joints: asset.skins[0]?.joints.length ?? 0 }));
+  r.render({ blendShapes: { Mouth_Gulp_Open: 1.0, Cheek_Puff_Chew: 0.6, blink: 0.5 }, tailAngles: [0, 0, 0, 0.25, 0, 0, 0] }, 0, false);
+  const gl = canvas.getContext('webgl2');
+  const glErr = gl ? gl.getError() : -1;
+  r.dispose();
+  await post('/done', JSON.stringify({ ok: glErr === 0, glError: glErr, meshes: asset.meshes.length, joints: asset.skins[0]?.joints.length ?? 0 }));
 } catch (e) {
   await post('/done', JSON.stringify({ ok: false, error: e.message }));
 }
@@ -505,7 +514,7 @@ def run_form_milestone(
     qa_gate = evaluate_skill_qa_gate(qa_report, form)
 
     webgl2_report = {"skipped": True, "pass": True}
-    if verify_webgl2 and glb_path.is_file():
+    if verify_webgl2:
         webgl2_report = _verify_webgl2_render(glb_path, renders_dir, form)
 
     combined_pass = bool(metrics["overall_pass"] and qa_gate["pass"] and webgl2_report["pass"])
