@@ -9,6 +9,7 @@ pub mod memory_archive;
 pub mod memory_store;
 pub mod omni_router;
 pub mod policy_guard;
+pub mod runtime;
 pub mod stomach;
 pub mod undo_ledger;
 pub mod world_state;
