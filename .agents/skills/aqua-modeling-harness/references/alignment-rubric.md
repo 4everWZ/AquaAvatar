@@ -20,11 +20,11 @@ Every milestone is scored against both **hard machine-measured gates** and **pix
 | Total fluke span (`fluke_span_mm`) | `575 .. 645 mm` (skirt-anchored `~610 mm`) | `690 .. 775 mm` (skirt-anchored `~732 mm`) | Outside 4K Rear 180° local-anchor morphological range |
 | Ankle heel proximity (`ankle_ventral_y_mm`, `ankle_dorsal_y_mm`) | `58 .. 115 mm` / `120 .. 215 mm` (`z ∈ [0.14, 0.21]`) | `88 .. 148 mm` / `155 .. 248 mm` (`z ∈ [0.20, 0.30]`) | Too far behind calves/heels (diagonal ramp) or clipping legs |
 | Compact rearward reach (`max_posterior_y_mm`) | `335 .. 398 mm` (`H`-ratio calibrated) | `410 .. 488 mm` (`H`-ratio calibrated) | Excessive trailing tail length (lizard ramp) |
-| Peduncle mid width / depth & oblate `W/D` (`peduncle_mid_width_mm`, `peduncle_mid_depth_mm`, `peduncle_mid_aspect`) | `200 .. 268 mm` / `130 .. 198 mm` / `W/D >= 1.18` | `145 .. 222 mm` / `115 .. 188 mm` / `W/D >= 1.08` | Cylindrical/skinny trunk or non-oblate cross-section |
+| Peduncle mid width / depth & oblate `W/D` (`peduncle_mid_width_mm`, `peduncle_mid_depth_mm`, `peduncle_mid_aspect`) | `200 .. 268 mm` / `130 .. 198 mm` / `W/D >= 1.18` | `145 .. 222 mm` / `115 .. 188 mm` / `W/D >= 1.35` | Cylindrical/skinny trunk or non-oblate cross-section |
 | Ankle waist width (`ankle_waist_width_mm`) | `135 .. 185 mm` | `84 .. 128 mm` | Pinched or overly thick ankle junction |
 | Mid-lobe vertical thickness (`mid_lobe_thickness_mm`) | `26 .. 64 mm` | `28 .. 70 mm` | Paper-thin flat slab or bloated brick fluke |
 | Fluke dorsal mid-height (`fluke_dorsal_mid_z_mm`) | `>= 66 mm` | `>= 86 mm` | Flat fluke hidden in rear view |
-| Fluke planform & notch (`fluke_chord_over_span`, `fluke_notch_depth_over_chord`) | `0.23 .. 0.46` / `>= 0.22` | `0.23 .. 0.46` / `>= 0.20` | Stubby/ribbon fluke or shallow un-notched trailing edge |
+| Fluke planform & notch (`fluke_chord_over_span`, `fluke_notch_depth_over_chord`) | `0.23 .. 0.44` / `0.24 .. 0.60` | `0.23 .. 0.42` / `0.20 .. 0.40` | Stubby/ribbon fluke, shallow un-notched edge, or over-split V-fork (strictly follows horizontal `Structure-4K` Row 3 planform, NOT lifted-tail view) |
 | Dorsal fin protrusion | `0` | `0` | Any dorsal fin (visual G3 veto) |
 
 ## 2. Rig, Spatial Integrity, Bloomers & BlendShape Contract (Hard Gate G2)
@@ -33,7 +33,7 @@ Every milestone is scored against both **hard machine-measured gates** and **pix
 - **Skinning integrity:** `100%` of tail vertices bound to valid deform bones in the armature; every vertex weight sum within `[0.99, 1.01]`; maximum `<= 4` deform influences per vertex (WebGL2 `JOINTS_0`/`WEIGHTS_0` limit).
 - **Zero floating / interpenetrating assemblies (`g2_floating_check`):** Graph connectivity from Core body/dress/hair/tail plus direct structural-anchor seating checks on rear hair bows, ear bows, and waist bows (`<= 3.5–4.0 mm` gap limit; bows/ribbons cannot bridge hair chunks).
 - **Rear hair protrusion bounds (`g2_hair_bounds`):** Rear hair `max_y <= 268 mm` aligned to 4K Side 90° pixels (prevents protruding rear hair chunks).
-- **Under-skirt pumpkin bloomers & ruffled tail-hole collar (`g2_bloomer_check`):** Modeled per `structure-4k` Rows 2 & 4 with `0` loose vertices, valid UVs, `<= 4` normalized skin weights, ruffled collar aligned to tail root, and `0` vertices poking through outer skirt pleats or rear skirt slit.
+- **Under-skirt pumpkin bloomers & ruffled tail-hole collar (`g2_bloomer_check`):** Modeled per `structure-4k` Rows 2 & 4 with `0` loose vertices, valid UVs, `<= 4` normalized C1-blended skin weights, ruffled collar aligned to tail root (`<= 45 mm`), `tail_above_bloomer_top_mm <= 10 mm`, `0` underlying `Body` hip poke-through vertices, and `0` vertices poking through outer skirt pleats at rest OR under combined leg-stride + tail-lift dynamic stress poses.
 - **Pelvic continuity:** Tail root embeds smoothly behind the hips/skirt opening with zero visible air gap in `root-side`, `root-angle`, and `root-rear`.
 - **AI Care BlendShapes (exact names):**
   - `Mouth_Gulp_Open`: clean rounded open mouth, tongue stays cleanly inside lips.

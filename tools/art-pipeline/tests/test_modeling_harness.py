@@ -15,6 +15,7 @@ sys.path.insert(0, str(HARNESS_DIR))
 
 from audit_workbench import build_audit_workbench  # noqa: E402
 from ref_calibration import (  # noqa: E402
+    align_pair_on_canvas,
     build_svg_planform_and_cross_section,
     build_svg_rear_blueprint,
     build_svg_side_blueprint,
@@ -34,6 +35,7 @@ def _make_synthetic_tail(
     shallow_lizard: bool = False,
     non_oblate: bool = False,
     shallow_notch: bool = False,
+    deep_notch: bool = False,
     form: str = "chibi",
 ) -> tuple[list[tuple[float, float, float]], list[tuple[int, int, int]]]:
     """Generate a closed smooth parametric whale-tail mesh matching 4K pixel-calibrated J/S proportions."""
@@ -69,7 +71,7 @@ def _make_synthetic_tail(
                 half_x = ped_w * (1.0 - fan_s) + 0.305 * fan_s
                 half_d = (0.072 if not non_oblate else 0.125) * (1.0 - 0.42 * (t ** 1.1)) * (1.0 - 0.25 * fan_s) + 0.024 * fan_s * (1.0 - 0.45 * fan)
             else:
-                cy = 0.095 + 0.062 * math.sin(min(1.0, t / 0.56) * math.pi * 0.5) + 0.220 * (max(0.0, t - 0.40) / 0.60) ** 1.75
+                cy = 0.092 + 0.060 * math.sin(min(1.0, t / 0.56) * math.pi * 0.5) + 0.220 * (max(0.0, t - 0.40) / 0.60) ** 1.75
                 cz = 0.900 * ((1.0 - t) ** 1.85) + 0.026
                 ped_w = 0.106 * (0.48 + 0.52 * math.sin(min(1.0, t / 0.48) * math.pi))
                 fan = max(0.0, (t - 0.60) / 0.40)
@@ -87,7 +89,8 @@ def _make_synthetic_tail(
                 sweep = fan_s * (0.015 * scale * (1.0 - a) + 0.005 * scale * a)
             else:
                 belly = math.exp(-(((a - 0.44) / 0.30) ** 2))
-                notch_cut = 0.064 * scale * math.exp(-((a / 0.19) ** 2))
+                notch_amp = 0.064 if (form == "chibi" or deep_notch) else 0.010
+                notch_cut = notch_amp * scale * math.exp(-((a / 0.19) ** 2))
                 sweep = fan_s * ((0.052 * scale * belly + 0.024 * scale * (a ** 2.2) - notch_cut) if not shallow_lizard else (0.055 * scale * (a ** 1.6)))
             y = cy + half_d * c * (1.0 - fan_s * 0.72) + sweep
             # Smooth plump hydrofoil cross-section + arched crescent mid-lobe crest
@@ -299,6 +302,11 @@ class ModelingHarnessTests(unittest.TestCase):
         self.assertFalse(g_sh["pass"])
         self.assertTrue(any("fluke_notch_too_shallow" in f for f in g_sh["failures"]), g_sh["failures"])
 
+        v_dp, t_dp = _make_synthetic_tail(deep_notch=True, form="mature")
+        g_dp = evaluate_tail_gates(analyze_tail_mesh(v_dp, t_dp, "mature"), "mature")
+        self.assertFalse(g_dp["pass"])
+        self.assertTrue(any("fluke_notch_too_deep" in f for f in g_dp["failures"]), g_dp["failures"])
+
     def test_hybrid_anchor_calibration_svg_and_silhouette_iou(self):
         fake_ref = {
             "side": {
@@ -360,6 +368,20 @@ class ModelingHarnessTests(unittest.TestCase):
             mismatch = compute_silhouette_iou_and_diff(im_a, im_b)
             self.assertLess(mismatch["full_iou"], 0.75)
 
+            # Edge-bleed sliver from an adjacent 4K panel must be filtered out, preserving high IoU!
+            im_bleed = Image.new("RGB", (220, 200), (255, 255, 255))
+            for y in range(40, 180):
+                for x in range(60, 140):
+                    im_bleed.putpixel((x, y), (30, 80, 220))
+            for y in range(70, 110):
+                for x in range(217, 220):
+                    im_bleed.putpixel((x, y), (20, 50, 140))
+            cleaned = compute_silhouette_iou_and_diff(im_bleed, im_a)
+            self.assertGreater(cleaned["full_iou"], 0.94, f"Adjacent-panel bleed shifted IoU: {cleaned}")
+            al_ref, al_ren = align_pair_on_canvas(im_bleed, im_a, canvas_size=256)
+            self.assertEqual(al_ref.size, (256, 256))
+            self.assertEqual(al_ren.size, (256, 256))
+
     def test_build_audit_workbench_generates_html_and_svg_blueprints(self):
         with tempfile.TemporaryDirectory() as tmp:
             tpath = Path(tmp)
@@ -402,6 +424,11 @@ class ModelingHarnessTests(unittest.TestCase):
             self.assertIn("Synthetic Workbench Test", html)
             self.assertIn("Onion Opacity", html)
             self.assertIn("Red-Blue Diff", html)
+            self.assertIn("Reference Sheet Contradictions", html)
+            self.assertIn('<link rel="icon" href="data:,">', html)
+            self.assertIn("chibi_onion_ref_side.png", html)
+            self.assertIn("chibi_onion_ren_side.png", html)
+            self.assertTrue(len(res["summary"]["chibi"]["contradictions"]) >= 4)
             assets = out_html.parent / "workbench_assets"
             for svg_name in ("chibi_blueprint_side.svg", "chibi_blueprint_rear.svg", "chibi_blueprint_structure.svg"):
                 self.assertTrue((assets / svg_name).is_file(), f"Missing {svg_name}")

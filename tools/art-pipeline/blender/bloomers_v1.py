@@ -58,26 +58,26 @@ BLOOMER_SPEC = {
         "leg_l": "upper_leg.L",
         "leg_r": "upper_leg.R",
         "tail_bone": "Aqua_caudal_01",
-        # Compact Victorian bloomers seated STRICTLY inside Mature's overskirt & rear skirt lining!
-        "waist_z": 0.942,
-        "hem_z": 0.655,
-        "pelvis_cy": 0.004,
-        "waist_rx": 0.112,
-        "waist_ry": 0.076,
-        "puff_rx": 0.150,
-        "puff_ry": 0.106,
-        "puff_bias": 1.65,
+        # Full snowy Victorian bloomers seated STRICTLY outside Body hips AND inside Mature's overskirt!
+        "waist_z": 0.986,
+        "hem_z": 0.648,
+        "pelvis_cy": 0.006,
+        "waist_rx": 0.120,
+        "waist_ry": 0.078,
+        "puff_rx": 0.162,
+        "puff_ry": 0.112,
+        "puff_bias": 0.92,
         "leg_cx": 0.068,
-        "leg_rx": 0.074,
-        "leg_ry": 0.078,
-        "cuff_z_h": 0.032,
-        # Tail-hole ruffled collar hugging Mature tail root right at pelvis exit (y~0.094, z~0.864)
-        "hole_center": (0.0, 0.094, 0.864),
-        "hole_normal": (0.0, 0.76, -0.65),
-        "hole_rx": 0.104,
-        "hole_rz": 0.070,
-        "band_tube": 0.012,
-        "frill_rad": 0.019,
+        "leg_rx": 0.088,
+        "leg_ry": 0.086,
+        "cuff_z_h": 0.036,
+        # Tail-hole ruffled collar hugging Mature tail root right at pelvis exit (y~0.098, z~0.892)
+        "hole_center": (0.0, 0.098, 0.892),
+        "hole_normal": (0.0, 0.78, -0.62),
+        "hole_rx": 0.106,
+        "hole_rz": 0.072,
+        "band_tube": 0.013,
+        "frill_rad": 0.021,
         "frill_pleats": 32,
     },
 }
@@ -404,28 +404,27 @@ def _clamp_inside_outer_skirt(
     form: str,
     clearance_m: float = 0.010,
 ) -> list[tuple[float, float, float]]:
-    """Keep every front/side bloomer vertex strictly inside outer navy skirt pleat valleys."""
+    """Keep bloomer strictly inside outer navy skirt pleat valleys AND outside Mature's Body pelvis."""
     skirt_names = (
         ("Pleated navy overskirt • rear caudal opening",)
         if form == "chibi"
         else ("Aqua | Draped skirt left", "Aqua | Draped skirt right")
     )
     deps = bpy.context.evaluated_depsgraph_get()
-    chunks = []
-    for sname in skirt_names:
-        sobj = bpy.data.objects.get(sname)
-        if sobj is None or sobj.type != "MESH":
-            continue
-        ev = sobj.evaluated_get(deps)
+
+    def _eval_pts(obj) -> np.ndarray:
+        ev = obj.evaluated_get(deps)
         me = ev.to_mesh()
         try:
             co = np.empty(len(me.vertices) * 3, dtype=np.float32)
             me.vertices.foreach_get("co", co)
             pts = co.reshape((-1, 3)).astype(np.float64)
             m = np.asarray(ev.matrix_world, dtype=np.float64)
-            chunks.append(pts @ m[:3, :3].T + m[:3, 3])
+            return pts @ m[:3, :3].T + m[:3, 3]
         finally:
             ev.to_mesh_clear()
+
+    chunks = [_eval_pts(bpy.data.objects[s]) for s in skirt_names if bpy.data.objects.get(s) is not None and bpy.data.objects[s].type == "MESH"]
     if not chunks:
         return verts
     sk = np.vstack(chunks)
@@ -433,19 +432,48 @@ def _clamp_inside_outer_skirt(
     sk_r = np.hypot(sk[:, 0], sk[:, 1])
     y_front_lim = 0.085 if form == "mature" else 0.070
 
+    # For Mature, extract hip/leg/spine Body vertices so rear/side bloomer sits strictly OUTSIDE Body undergarment!
+    bp = bp_ang = bp_r = None
+    if form == "mature" and bpy.data.objects.get("Body") is not None:
+        bobj = bpy.data.objects["Body"]
+        bw = _eval_pts(bobj)
+        bvgn = {vg.index: vg.name for vg in bobj.vertex_groups}
+        ids = [
+            v.index for v in bobj.data.vertices
+            if (best := max(v.groups, key=lambda g: g.weight, default=None)) is not None
+            and any(k in bvgn.get(best.group, "").lower() for k in ("hip", "pelvis", "leg", "spine"))
+        ]
+        bp = bw[ids]
+        bp_ang = np.arctan2(bp[:, 1], bp[:, 0])
+        bp_r = np.hypot(bp[:, 0], bp[:, 1])
+
     clamped: list[tuple[float, float, float]] = []
     for vx, vy, vz in verts:
+        ang = math.atan2(vy, vx)
+        rad = math.hypot(vx, vy)
+        # 1. Push rear/side vertices cleanly outside Body hip mesh where skirt allows room
+        r_floor = 0.04
+        if bp is not None and vy >= -0.04 and rad > 0.04:
+            da_b = np.abs(np.arctan2(np.sin(bp_ang - ang), np.cos(bp_ang - ang)))
+            mb = (np.abs(bp[:, 2] - vz) < 0.022) & (da_b < 0.18)
+            if np.any(mb):
+                r_floor = float(bp_r[mb].max()) + 0.007
+        r_ceil = 9.0
         if vy < y_front_lim:
-            ang = math.atan2(vy, vx)
-            rad = math.hypot(vx, vy)
             d_ang = np.abs(np.arctan2(np.sin(sk_ang - ang), np.cos(sk_ang - ang)))
             mask = (np.abs(sk[:, 2] - vz) < 0.022) & (d_ang < 0.18)
             if np.any(mask):
-                r_lim = float(sk_r[mask].min()) - clearance_m
-                if rad > r_lim > 0.04:
-                    sc = r_lim / rad
-                    vx *= sc
-                    vy *= sc
+                eff_clear = max(clearance_m, 0.034) if (form == "chibi" and vy < -0.02 and vz < 0.39) else clearance_m
+                r_ceil = max(0.045, float(sk_r[mask].min()) - eff_clear)
+        target_r = rad
+        if target_r < r_floor:
+            target_r = min(r_floor, r_ceil) if r_ceil < 8.0 else r_floor
+        if r_ceil < 8.0 and target_r > r_ceil:
+            target_r = r_ceil
+        if rad > 1e-5 and abs(target_r - rad) > 1e-6:
+            sc = target_r / rad
+            vx *= sc
+            vy *= sc
         clamped.append((vx, vy, vz))
     return clamped
 
@@ -459,16 +487,29 @@ def build_bloomers_and_tail_hole(arm: bpy.types.Object, form: str) -> dict[str, 
 
     def _bloomer_weights(co: tuple[float, float, float]):
         t_down = max(0.0, min(1.0, (z_top - co[2]) / max(1e-4, z_top - z_bot)))
-        w_leg = 0.55 * (t_down ** 1.6)
+        # Keep upper/outer pumpkin puff hip-anchored so outer overskirt never clips during stride;
+        # couple lower thigh cuffs smoothly with C1 L/R blend across x in [-0.04, +0.04] (zero crotch tear!)
+        cuff_t = max(0.0, (t_down - 0.65) / 0.35)
+        max_leg_w = 0.09 if form == "chibi" else 0.18
+        w_leg = max_leg_w * (cuff_t ** 1.6)
         w_hip = 1.0 - w_leg
-        leg_b = leg_l if co[0] >= 0.0 else leg_r
-        return [(hip, w_hip), (leg_b, w_leg)]
+        if w_leg <= 1e-4:
+            return [(hip, 1.0)]
+        s_lr = max(0.0, min(1.0, (co[0] + 0.04) / 0.08))
+        w_l = w_leg * s_lr
+        w_r = w_leg * (1.0 - s_lr)
+        out = [(hip, w_hip)]
+        if w_l > 1e-4:
+            out.append((leg_l, w_l))
+        if w_r > 1e-4:
+            out.append((leg_r, w_r))
+        return out
 
     def _ruffle_weights(_co: tuple[float, float, float]):
         return [(hip, 0.72), (tail_b, 0.28)]
 
     bv, bf, buv = _build_bloomer_mesh_data(cfg)
-    bv = _clamp_inside_outer_skirt(bv, form, clearance_m=0.010)
+    bv = _clamp_inside_outer_skirt(bv, form, clearance_m=(0.018 if form == "chibi" else 0.010))
     rv, rf, ruv = _build_tail_hole_ruffle_data(cfg)
     b_obj = _create_skinned_obj(cfg["bloomer_name"], bv, bf, buv, mat, arm, _bloomer_weights)
     r_obj = _create_skinned_obj(cfg["ruffle_name"], rv, rf, ruv, mat, arm, _ruffle_weights)

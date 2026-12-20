@@ -19,77 +19,41 @@ from PIL import Image, ImageDraw
 # Used purely for local measurement & cropping; never published.
 SHEET_PANEL_SPECS = {
     "chibi": {
-        "3view": {
-            "file": "chibi-3view-4k.png",
-            "side": (0.047, 0.014, 0.333, 0.880),
-            "rear3q": (0.338, 0.014, 0.646, 0.880),
-            "rear": (0.672, 0.014, 0.953, 0.880),
-        },
+        "3view": {"file": "chibi-3view-4k.png", "side": (0.047, 0.014, 0.333, 0.880), "rear3q": (0.338, 0.014, 0.646, 0.880), "rear": (0.672, 0.014, 0.953, 0.880)},
         "5view": {
             "file": "chibi-5view-details-4k.png",
-            "front": (0.018, 0.048, 0.214, 0.595),
-            "angle": (0.215, 0.048, 0.415, 0.595),
-            "side": (0.400, 0.048, 0.605, 0.595),
-            "rear3q": (0.595, 0.048, 0.790, 0.595),
-            "rear": (0.785, 0.048, 0.985, 0.595),
+            "front": (0.018, 0.048, 0.214, 0.595), "angle": (0.215, 0.048, 0.415, 0.595), "side": (0.400, 0.048, 0.605, 0.595),
+            "rear3q": (0.595, 0.048, 0.790, 0.595), "rear": (0.785, 0.048, 0.985, 0.595),
             "details": {
-                "face": (0.008, 0.670, 0.205, 0.942),
-                "ears": (0.212, 0.670, 0.352, 0.942),
-                "collar": (0.359, 0.670, 0.495, 0.942),
-                "apron": (0.502, 0.670, 0.670, 0.942),
-                "tail_rear": (0.676, 0.670, 0.848, 0.942),
-                "shoes": (0.854, 0.670, 0.992, 0.942),
+                "face": (0.012, 0.674, 0.201, 0.938), "ears": (0.216, 0.674, 0.348, 0.938), "collar": (0.363, 0.674, 0.491, 0.938),
+                "apron": (0.506, 0.674, 0.666, 0.938), "tail_rear": (0.680, 0.674, 0.844, 0.938), "shoes": (0.858, 0.674, 0.988, 0.938),
             },
         },
         "structure": {
             "file": "chibi-3view-structure-4k.png",
-            "cs_upper": (0.684, 0.556, 0.834, 0.654),
-            "cs_mid": (0.854, 0.576, 0.980, 0.646),
-            "fluke_planform": (0.688, 0.665, 0.978, 0.742),
-            "bloomer_row": (0.012, 0.355, 0.988, 0.542),
-            "bloomer_hole": (0.278, 0.358, 0.456, 0.538),
-            "bloomer_tail_in": (0.504, 0.358, 0.704, 0.538),
-            "skeleton_side": (0.012, 0.555, 0.330, 0.752),
-            "muscle_side": (0.342, 0.555, 0.660, 0.752),
-            "lift_bloomer": (0.330, 0.764, 0.698, 0.986),
-            "tail_hole_macro": (0.712, 0.764, 0.986, 0.986),
+            "cs_upper": (0.684, 0.556, 0.834, 0.654), "cs_mid": (0.854, 0.576, 0.980, 0.646), "fluke_planform": (0.688, 0.665, 0.978, 0.742),
+            "bloomer_row": (0.018, 0.360, 0.982, 0.536), "bloomer_hole": (0.278, 0.362, 0.456, 0.534), "bloomer_tail_in": (0.504, 0.362, 0.704, 0.534),
+            "skeleton_side": (0.018, 0.560, 0.324, 0.746), "muscle_side": (0.348, 0.560, 0.654, 0.746),
+            "lift_bloomer": (0.336, 0.770, 0.692, 0.980), "tail_hole_macro": (0.718, 0.770, 0.980, 0.980),
         },
     },
     "mature": {
-        "3view": {
-            "file": "mature-3view-4k.png",
-            "side": (0.043, 0.008, 0.340, 0.945),
-            "rear3q": (0.348, 0.008, 0.660, 0.945),
-            "rear": (0.664, 0.008, 0.964, 0.945),
-        },
+        "3view": {"file": "mature-3view-4k.png", "side": (0.043, 0.008, 0.344, 0.945), "rear3q": (0.344, 0.008, 0.662, 0.945), "rear": (0.660, 0.008, 0.964, 0.945)},
         "5view": {
             "file": "mature-5view-details-4k.png",
-            "front": (0.025, 0.012, 0.222, 0.660),
-            "angle": (0.232, 0.012, 0.428, 0.660),
-            "side": (0.430, 0.012, 0.608, 0.660),
-            "rear3q": (0.608, 0.012, 0.790, 0.660),
-            "rear": (0.785, 0.012, 0.985, 0.660),
+            "front": (0.025, 0.012, 0.222, 0.660), "angle": (0.232, 0.012, 0.428, 0.660), "side": (0.430, 0.012, 0.608, 0.660),
+            "rear3q": (0.608, 0.012, 0.790, 0.660), "rear": (0.785, 0.012, 0.985, 0.660),
             "details": {
-                "face": (0.008, 0.695, 0.184, 0.975),
-                "ears": (0.190, 0.695, 0.332, 0.975),
-                "collar": (0.338, 0.695, 0.490, 0.975),
-                "apron": (0.496, 0.695, 0.666, 0.975),
-                "tail_rear": (0.672, 0.695, 0.834, 0.975),
-                "shoes": (0.840, 0.695, 0.992, 0.975),
+                "face": (0.012, 0.700, 0.180, 0.970), "ears": (0.194, 0.700, 0.328, 0.970), "collar": (0.342, 0.700, 0.486, 0.970),
+                "apron": (0.500, 0.700, 0.662, 0.970), "tail_rear": (0.676, 0.700, 0.830, 0.970), "shoes": (0.844, 0.700, 0.988, 0.970),
             },
         },
         "structure": {
             "file": "mature-3view-structure-4k.png",
-            "cs_upper": (0.670, 0.570, 0.822, 0.690),
-            "cs_mid": (0.824, 0.580, 0.984, 0.675),
-            "fluke_planform": (0.672, 0.680, 0.978, 0.775),
-            "bloomer_row": (0.012, 0.382, 0.988, 0.558),
-            "bloomer_hole": (0.295, 0.386, 0.468, 0.554),
-            "bloomer_tail_in": (0.540, 0.386, 0.708, 0.554),
-            "skeleton_side": (0.012, 0.568, 0.320, 0.778),
-            "muscle_side": (0.332, 0.568, 0.642, 0.778),
-            "lift_bloomer": (0.274, 0.790, 0.690, 0.986),
-            "tail_hole_macro": (0.702, 0.790, 0.986, 0.986),
+            "cs_upper": (0.670, 0.570, 0.822, 0.690), "cs_mid": (0.824, 0.580, 0.984, 0.675), "fluke_planform": (0.672, 0.680, 0.978, 0.775),
+            "bloomer_row": (0.018, 0.388, 0.982, 0.552), "bloomer_hole": (0.295, 0.390, 0.468, 0.550), "bloomer_tail_in": (0.540, 0.390, 0.708, 0.550),
+            "skeleton_side": (0.018, 0.574, 0.314, 0.772), "muscle_side": (0.338, 0.574, 0.636, 0.772),
+            "lift_bloomer": (0.280, 0.796, 0.684, 0.980), "tail_hole_macro": (0.708, 0.796, 0.980, 0.980),
         },
     },
 }
@@ -98,34 +62,20 @@ SHEET_PANEL_SPECS = {
 def _is_nonwhite(r: int, g: int, b: int) -> bool:
     return r < 242 or g < 242 or b < 242
 
-
 def _is_tail_blue(r: int, g: int, b: int) -> bool:
-    if b > r + 26 and b > 105:
-        return True
-    if b > r + 14 and b > 165 and g > 140:
-        return True
-    return False
-
+    return (b > r + 26 and b > 105) or (b > r + 14 and b > 165 and g > 140)
 
 def _is_hair_blue(r: int, g: int, b: int) -> bool:
     return b > r + 35 and b > 100 and r < 145
 
-
 def _is_skin(r: int, g: int, b: int) -> bool:
     return r > 205 and g > 155 and b > 130 and (r - b) > 18 and (r - g) > 8
-
 
 def _is_shoe_dark(r: int, g: int, b: int) -> bool:
     return b < 110 and r < 80 and g < 80 and (r + g + b) < 230
 
-
-def _is_white_cloth(r: int, g: int, b: int) -> bool:
-    return r > 205 and g > 200 and b > 215 and (b - r) < 35 and (r + g + b) < 735
-
-
 def _norm_box(w: int, h: int, bn: tuple[float, float, float, float]) -> tuple[int, int, int, int]:
     return (int(round(w * bn[0])), int(round(h * bn[1])), int(round(w * bn[2])), int(round(h * bn[3])))
-
 
 def _row_spans(px, x0: int, x1: int, y: int, pred) -> tuple[int, int, int] | None:
     xs = [x for x in range(x0, x1) if pred(*px[x, y])]
@@ -173,12 +123,42 @@ def measure_4k_reference_pack(ref_dir: Path, form: str, ruler_out_dir: Path | No
                 break
 
         if pname == "side":
-            shoe_x_max = x0 + int((x1 - x0) * 0.56)
+            # Locate calf/shin skin X span first so shoe search stays directly beneath the ankle
+            # and NEVER latches onto the dark outline at the bottom of the whale tail!
+            calf_l_xs, calf_r_xs = [], []
+            for zf in (0.12, 0.16, 0.20, 0.24):
+                yy = int(round(y_bot_approx - zf * approx_h))
+                sp = _row_spans(px3, x0, x0 + int((x1 - x0) * 0.65), yy, _is_skin)
+                if sp and sp[2] >= max(6, int(0.010 * approx_h)):
+                    calf_l_xs.append(sp[0])
+                    calf_r_xs.append(sp[1])
+            x_calf_l = min(calf_l_xs) if calf_l_xs else x0 + int((x1 - x0) * 0.18)
+            x_calf = max(calf_r_xs) if calf_r_xs else x0 + int((x1 - x0) * 0.44)
+
+            shoe_lo = max(x0, x_calf_l - int(0.18 * approx_h))
+            shoe_hi = min(x1, x_calf + int(0.018 * approx_h))
+            min_shoe_px = max(14, int(0.032 * approx_h))
+            min_shoe_w = max(24, int(0.055 * approx_h))
+            gap_break = max(16, int(0.025 * approx_h))
             shoe_rows = []
             for y in range(y_bot_approx - int(0.14 * approx_h), y_bot_approx + 1):
-                sp = _row_spans(px3, x0, shoe_x_max, y, _is_shoe_dark)
-                if sp and sp[2] >= 25:
-                    shoe_rows.append((y, sp))
+                xs_d = [x for x in range(shoe_lo, shoe_hi) if _is_shoe_dark(*px3[x, y])]
+                if len(xs_d) < min_shoe_px:
+                    continue
+                runs = []
+                rs = rp = xs_d[0]
+                rc = 1
+                for x in xs_d[1:]:
+                    if x - rp > gap_break:
+                        runs.append((rs, rp, rc))
+                        rs, rc = x, 1
+                    else:
+                        rc += 1
+                    rp = x
+                runs.append((rs, rp, rc))
+                best_run = max(runs, key=lambda r: r[2])
+                if (best_run[1] - best_run[0]) >= min_shoe_w:
+                    shoe_rows.append((y, best_run))
             if shoe_rows:
                 y_sole = shoe_rows[-1][0]
                 h_crown = max(1, y_sole - y_crown)
@@ -189,39 +169,50 @@ def measure_4k_reference_pack(ref_dir: Path, form: str, ruler_out_dir: Path | No
                 y_sole = y_bot_approx
                 h_crown = max(1, y_sole - y_crown)
                 fb_sp = row_info.get(y_sole, (x0 + (x1 - x0) // 4, x0 + (x1 - x0) // 2, 1))
-                x_toe, x_heel = fb_sp[0], min(shoe_x_max, fb_sp[1])
+                x_toe, x_heel = fb_sp[0], min(shoe_hi, fb_sp[1])
             x_mid = int(round(0.5 * (x_toe + x_heel)))
-
-            calf_xs = []
-            for zf in (0.11, 0.14, 0.18, 0.22):
-                yy = int(round(y_sole - zf * h_crown))
-                sp = _row_spans(px3, x_toe, x_heel + 60, yy, _is_skin)
-                if sp:
-                    calf_xs.append(sp[1])
-            x_calf = max(calf_xs) if calf_xs else x_heel
 
             # Hair max backward protrusion (stay strictly inside side panel left of neighbor!)
             hz0, hz1 = (0.40, 0.90) if form == "chibi" else (0.58, 0.92)
-            hair_x_lim = min(x1 - 20, x_heel + int((0.28 if form == "chibi" else 0.16) * h_crown))
+            hair_x_lim = min(x1 - 20, x_heel + int((0.28 if form == "chibi" else 0.20) * h_crown))
             hair_back_max = x_mid
             for y in range(int(y_sole - hz1 * h_crown), int(y_sole - hz0 * h_crown)):
                 sp_h = _row_spans(px3, x0, hair_x_lim, y, _is_hair_blue)
                 if sp_h and sp_h[1] > hair_back_max:
                     hair_back_max = sp_h[1]
 
-            # Stratified tail side slices (front/back relative to heel)
+            # Stratified tail side slices (front/back strictly relative to TRUE shoe heel)
             side_slices = []
             tail_max_x = x_heel
+            white_break = max(12, int(0.012 * h_crown))
             for zf in (0.01, 0.03, 0.05, 0.08, 0.12, 0.16, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45):
                 yy = int(round(y_sole - zf * h_crown))
                 if yy < y0 or yy >= y1:
                     continue
-                sx0 = x_heel - 6 if zf <= 0.09 else x_calf - 6
-                # Stop at first white gap after main blue figure so neighbor panel never leaks in
-                sx_lim = x1 - 12 if zf <= 0.14 else min(x1 - 12, x_heel + int(0.16 * h_crown))
-                xs_t = [x for x in range(sx0, sx_lim) if _is_tail_blue(*px3[x, yy])]
-                if len(xs_t) >= 8:
-                    tx0, tx1 = xs_t[0], xs_t[-1]
+                sx0 = x_heel - 4 if zf <= 0.11 else x_calf - 4
+                sx_lim = x1 - 4 if zf <= 0.15 else min(x1 - 12, x_heel + int(0.24 * h_crown))
+                # Walk right across contiguous blue/pearlescent tail body (stop on white gutter)
+                in_tail, w_gap, tx0, tx1 = False, 0, None, None
+                for x in range(max(x0, sx0), sx_lim):
+                    r, g, b = px3[x, yy]
+                    is_tb = _is_tail_blue(r, g, b)
+                    if not in_tail:
+                        if is_tb:
+                            in_tail, tx0, tx1, w_gap = True, x, x, 0
+                    elif _is_nonwhite(r, g, b) and (zf <= 0.15 or is_tb or (x - tx1) <= 10):
+                        tx1, w_gap = x, 0
+                    else:
+                        w_gap += 1
+                        if w_gap >= white_break:
+                            break
+                if tx0 is not None and tx1 is not None and (tx1 - tx0) >= 8:
+                    # Extend left slightly across pearlescent ventral belly (not skin, not bg)
+                    bx = tx0 - 1
+                    while bx > max(x0, sx0 - 12):
+                        r, g, b = px3[bx, yy]
+                        if _is_skin(r, g, b) or not _is_nonwhite(r, g, b) or b < r - 4 or (r + g + b) >= 735:
+                            break
+                        tx0, bx = bx, bx - 1
                     if zf <= 0.15 and tx1 > tail_max_x:
                         tail_max_x = tx1
                     side_slices.append({
@@ -309,23 +300,20 @@ def measure_4k_reference_pack(ref_dir: Path, form: str, ruler_out_dir: Path | No
                 if not any(_is_tail_blue(*px3[xx, y]) for xx in range(cx - 10, cx + 11)):
                     xs_b = [x for x in range(max(x0, cx - max_half), min(x1, cx + max_half)) if _is_tail_blue(*px3[x, y])]
                     return (xs_b[0], xs_b[-1]) if len(xs_b) >= 10 else None
-                lx, rx = cx, cx
-                gap = 0
-                for x in range(cx, max(x0, cx - max_half), -1):
-                    if _is_tail_blue(*px3[x, y]):
-                        lx, gap = x, 0
-                    else:
-                        gap += 1
-                        if gap > 14:
-                            break
-                gap = 0
-                for x in range(cx, min(x1, cx + max_half)):
-                    if _is_tail_blue(*px3[x, y]):
-                        rx, gap = x, 0
-                    else:
-                        gap += 1
-                        if gap > 14:
-                            break
+                lx = rx = cx
+                for step, bound, is_left in ((-1, max(x0, cx - max_half), True), (1, min(x1, cx + max_half), False)):
+                    gap = 0
+                    for x in range(cx, bound, step):
+                        if _is_tail_blue(*px3[x, y]):
+                            if is_left:
+                                lx = x
+                            else:
+                                rx = x
+                            gap = 0
+                        else:
+                            gap += 1
+                            if gap > 14:
+                                break
                 return (lx, rx) if (rx - lx) >= 10 else None
 
             rear_slices = []
@@ -520,18 +508,127 @@ def compute_hybrid_targets(ref_px: dict[str, Any], model_anchors: dict[str, floa
     }
 
 
-def _extract_foreground_mask(im: Image.Image) -> Image.Image:
-    """Return 1-bit ('L' 0/255) tight-cropped foreground mask from RGBA render or white-bg 4K crop."""
+def _largest_component_mask(mask: Image.Image) -> Image.Image:
+    """Drop isolated border bleed fragments (< 2% of main figure) via fast downscaled CC filtering."""
+    w, h = mask.size
+    if w <= 8 or h <= 8:
+        return mask
+    # Run connected-component labeling on a compact grid (max 256px) for pure-Python speed, then mask full-res
+    scale = min(1.0, 220.0 / max(w, h))
+    sw, sh = max(4, round(w * scale)), max(4, round(h * scale))
+    small = mask.resize((sw, sh), Image.Resampling.NEAREST)
+    data = small.tobytes()
+    visited = bytearray(sw * sh)
+    comps: list[tuple[int, list[int], bool]] = []
+    for idx in range(sw * sh):
+        if data[idx] <= 127 or visited[idx]:
+            continue
+        stack = [idx]
+        visited[idx] = 1
+        pts: list[int] = []
+        touches_lr = False
+        while stack:
+            cur = stack.pop()
+            pts.append(cur)
+            cx, cy = cur % sw, cur // sw
+            if cx == 0 or cx == sw - 1:
+                touches_lr = True
+            for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+                if 0 <= nx < sw and 0 <= ny < sh:
+                    ni = ny * sw + nx
+                    if data[ni] > 127 and not visited[ni]:
+                        visited[ni] = 1
+                        stack.append(ni)
+        comps.append((len(pts), pts, touches_lr))
+    if len(comps) <= 1:
+        return mask
+    comps.sort(key=lambda c: -c[0])
+    main_area = comps[0][0]
+    keep = bytearray(sw * sh)
+    for area, pts, touches_lr in comps:
+        # Always keep main figure; discard small edge-bleed slivers from adjacent reference panels
+        if area == main_area or (not touches_lr and area >= max(6, int(main_area * 0.008))) or area >= int(main_area * 0.15):
+            for p in pts:
+                keep[p] = 255
+    keep_im = Image.frombytes("L", (sw, sh), bytes(keep)).resize((w, h), Image.Resampling.NEAREST)
+    mb, kb = mask.tobytes(), keep_im.tobytes()
+    out = bytes(255 if (mb[i] > 127 and kb[i] > 127) else 0 for i in range(w * h))
+    return Image.frombytes("L", (w, h), out)
+
+
+def _extract_foreground_bbox(im: Image.Image) -> tuple[Image.Image, tuple[int, int, int, int]]:
+    """Return clean main-figure 1-bit mask ('L' 0/255) and its tight bbox on `im`."""
     rgba = im.convert("RGBA")
     alpha = rgba.getchannel("A")
     amin, _ = alpha.getextrema()
     if amin < 250:
-        mask = alpha.point(lambda a: 255 if a > 24 else 0)
+        raw_mask = alpha.point(lambda a: 255 if a > 24 else 0)
     else:
         gray = rgba.convert("L")
-        mask = gray.point(lambda v: 255 if v < 244 else 0)
-    bb = mask.getbbox()
-    return mask.crop(bb) if bb else mask
+        raw_mask = gray.point(lambda v: 255 if v < 244 else 0)
+    clean_mask = _largest_component_mask(raw_mask)
+    bb = clean_mask.getbbox() or raw_mask.getbbox() or (0, 0, im.width, im.height)
+    return clean_mask.crop(bb), bb
+
+
+def _extract_foreground_mask(im: Image.Image) -> Image.Image:
+    """Return 1-bit ('L' 0/255) tight-cropped main-figure foreground mask from RGBA render or white-bg 4K crop."""
+    cropped, _ = _extract_foreground_bbox(im)
+    return cropped
+
+
+def _mask_body_centroid_x(mask: Image.Image) -> float:
+    """Compute horizontal centroid of main body band (exclude top 14% ahoge & bottom 12% asymmetric tips)."""
+    w, h = mask.size
+    y0, y1 = int(h * 0.16), max(int(h * 0.16) + 1, int(h * 0.88))
+    data = mask.tobytes()
+    sx = cnt = 0
+    for y in range(y0, y1):
+        row = y * w
+        for x in range(w):
+            if data[row + x] > 127:
+                sx += x
+                cnt += 1
+    return (sx / cnt) if cnt > 0 else (w * 0.5)
+
+
+def align_pair_on_canvas(
+    ref_crop: Image.Image,
+    render_img: Image.Image,
+    canvas_size: int = 512,
+    pad: int = 16,
+) -> tuple[Image.Image, Image.Image]:
+    """Place tight-cropped Ref & 3D Render onto identical sole-aligned, body-centroid-aligned RGB canvases."""
+    m_ref, bb_ref = _extract_foreground_bbox(ref_crop)
+    m_ren, bb_ren = _extract_foreground_bbox(render_img)
+    bg_rgb = (248, 250, 253)
+
+    def _clean_rgb(im: Image.Image, mask: Image.Image, bb: tuple[int, int, int, int]) -> Image.Image:
+        cropped = im.convert("RGBA").crop(bb)
+        # Apply main-component mask to alpha so stray neighbor-panel pixels vanish cleanly in onion-skin too
+        base = Image.new("RGBA", cropped.size, (*bg_rgb, 255))
+        fg = cropped.copy()
+        fg.putalpha(Image.composite(cropped.getchannel("A"), Image.new("L", cropped.size, 0), mask))
+        return Image.alpha_composite(base, fg).convert("RGB")
+
+    rgb_ref = _clean_rgb(ref_crop, m_ref, bb_ref)
+    rgb_ren = _clean_rgb(render_img, m_ren, bb_ren)
+    target_h = canvas_size - pad * 2
+    cx_canvas = canvas_size * 0.5
+
+    def _fit_place(rgb: Image.Image, mask: Image.Image) -> Image.Image:
+        sc = min((canvas_size - pad * 2) / max(1, rgb.width), target_h / max(1, rgb.height))
+        nw, nh = max(1, round(rgb.width * sc)), max(1, round(rgb.height * sc))
+        res_im = rgb.resize((nw, nh), Image.Resampling.LANCZOS)
+        body_cx = _mask_body_centroid_x(mask) * sc
+        ox = int(round(cx_canvas - body_cx))
+        ox = max(2, min(canvas_size - nw - 2, ox))
+        oy = canvas_size - pad - nh
+        can = Image.new("RGB", (canvas_size, canvas_size), bg_rgb)
+        can.paste(res_im, (ox, oy))
+        return can
+
+    return _fit_place(rgb_ref, m_ref), _fit_place(rgb_ren, m_ren)
 
 
 def compute_silhouette_iou_and_diff(
@@ -541,25 +638,21 @@ def compute_silhouette_iou_and_diff(
     canvas_size: int = 384,
     lower_tail_band: float = 0.45,
 ) -> dict[str, Any]:
-    """Compute bottom-aligned equal-height full-body & lower-tail Silhouette IoU + Red-Blue Diff PNG.
-
-    Color convention on diff PNG:
-      - White: background
-      - Deep Slate / Purple: overlap (Ref AND Render)
-      - Red (#e03a4b): Reference ONLY (missing volume in 3D render)
-      - Blue (#2274e5): Render ONLY (excess/protruding volume in 3D render)
-    """
+    """Compute bottom-sole & body-centroid aligned full-body & lower-tail Silhouette IoU + Red-Blue Diff PNG."""
     m_ref = _extract_foreground_mask(ref_crop)
     m_ren = _extract_foreground_mask(render_img)
 
-    # Fit both to identical height (canvas_size - 24) and bottom-center align on the same canvas
     target_h = canvas_size - 24
+    cx_canvas = canvas_size * 0.5
+
     def _place(mask: Image.Image) -> Image.Image:
         sc = min((canvas_size - 24) / max(1, mask.width), target_h / max(1, mask.height))
         nw, nh = max(1, round(mask.width * sc)), max(1, round(mask.height * sc))
         resized = mask.resize((nw, nh), Image.Resampling.NEAREST)
+        body_cx = _mask_body_centroid_x(mask) * sc
+        ox = max(2, min(canvas_size - nw - 2, int(round(cx_canvas - body_cx))))
         can = Image.new("L", (canvas_size, canvas_size), 0)
-        can.paste(resized, ((canvas_size - nw) // 2, canvas_size - 12 - nh))
+        can.paste(resized, (ox, canvas_size - 12 - nh))
         return can
 
     c_ref = _place(m_ref)
@@ -766,8 +859,8 @@ def build_svg_rear_blueprint(
 
 
 def build_svg_planform_and_cross_section(form: str, ref_px: dict[str, Any], actual_metrics: dict[str, Any] | None = None) -> str:
-    """Generate vector schematic of Structure-4K cross-section oblateness + top-down fluke planform."""
-    w, h = 440, 260
+    """Generate vector schematic of Structure-4K cross-section oblateness + horizontal fluke planform."""
+    w, h = 440, 312
     st = ref_px["structure"]
     asp_u = float(st.get("cross_section_upper_aspect") or 1.4)
     asp_m = float(st.get("cross_section_mid_aspect") or 1.6)
@@ -775,45 +868,91 @@ def build_svg_planform_and_cross_section(form: str, ref_px: dict[str, Any], actu
     c_over_s = float(fp.get("chord_over_span") or 0.30)
     n_over_c = float(fp.get("notch_depth_over_chord") or 0.36)
 
-    # Top row: Upper & Mid Cross-sections (oblate ellipses vs actual model peduncle ratio if present)
-    rx1, ry1 = 54.0, 54.0 / max(0.8, asp_u)
-    rx2, ry2 = 46.0, 46.0 / max(0.8, asp_m)
+    # Top row: Upper & Mid Cross-sections with guaranteed vertical clearance above labels
+    cy_el = 72.0
+    rx1, ry1 = 44.0, min(36.0, 44.0 / max(0.8, asp_u))
+    rx2, ry2 = 44.0, min(34.0, 44.0 / max(0.8, asp_m))
     act_aspect_svg = ""
     if actual_metrics and actual_metrics.get("peduncle_mid_depth_mm", 0) > 1.0:
         act_asp = float(actual_metrics["peduncle_mid_width_mm"]) / float(actual_metrics["peduncle_mid_depth_mm"])
-        ry_act = 46.0 / max(0.6, act_asp)
+        ry_act = min(38.0, 44.0 / max(0.6, act_asp))
         act_aspect_svg = (
-            f'<ellipse cx="325" cy="74" rx="46" ry="{ry_act:.1f}" fill="none" stroke="#ea580c" stroke-width="2"/>'
-            f'<text x="325" y="126" text-anchor="middle" font-size="10" fill="#ea580c">3D Mid W/D={act_asp:.2f}</text>'
+            f'<ellipse cx="325" cy="{cy_el:.1f}" rx="44" ry="{ry_act:.1f}" fill="none" stroke="#ea580c" stroke-width="2"/>'
+            f'<text x="325" y="138" text-anchor="middle" font-size="10" font-weight="600" fill="#ea580c">3D Mid W/D={act_asp:.2f}</text>'
         )
 
-    # Bottom row: Stylized top-down fluke planform curve from measured structure-4k slices
-    span_px = 320.0
-    chord_px = max(48.0, min(100.0, span_px * c_over_s))
-    cx, top_y = w * 0.5, 146.0
+    # Bottom row: Horizontal top-down fluke planform (authoritative per Structure-4K Row 3 Right)
+    span_px = 310.0
+    chord_px = max(48.0, min(92.0, span_px * c_over_s))
+    cx, top_y = w * 0.5, 162.0
     notch_y = top_y + chord_px * (1.0 - n_over_c)
-    tip_y = top_y + chord_px * 0.94
+    tip_y = top_y + chord_px * 0.92
     belly_y = top_y + chord_px * 1.02
     path_d = (
-        f"M {cx - 24:.1f},{top_y:.1f} "
-        f"C {cx - 38:.1f},{top_y + chord_px*0.26:.1f} {cx - span_px*0.32:.1f},{top_y + chord_px*0.20:.1f} {cx - span_px*0.50:.1f},{tip_y:.1f} "
+        f"M {cx - 22:.1f},{top_y:.1f} "
+        f"C {cx - 36:.1f},{top_y + chord_px*0.24:.1f} {cx - span_px*0.33:.1f},{top_y + chord_px*0.18:.1f} {cx - span_px*0.50:.1f},{tip_y:.1f} "
         f"C {cx - span_px*0.36:.1f},{top_y + chord_px*0.86:.1f} {cx - span_px*0.24:.1f},{belly_y:.1f} {cx - span_px*0.14:.1f},{belly_y:.1f} "
         f"C {cx - span_px*0.05:.1f},{belly_y:.1f} {cx - 5:.1f},{notch_y + 8:.1f} {cx:.1f},{notch_y:.1f} "
         f"C {cx + 5:.1f},{notch_y + 8:.1f} {cx + span_px*0.05:.1f},{belly_y:.1f} {cx + span_px*0.14:.1f},{belly_y:.1f} "
         f"C {cx + span_px*0.24:.1f},{belly_y:.1f} {cx + span_px*0.36:.1f},{top_y + chord_px*0.86:.1f} {cx + span_px*0.50:.1f},{tip_y:.1f} "
-        f"C {cx + span_px*0.32:.1f},{top_y + chord_px*0.20:.1f} {cx + 38:.1f},{top_y + chord_px*0.26:.1f} {cx + 24:.1f},{top_y:.1f} Z"
+        f"C {cx + span_px*0.33:.1f},{top_y + chord_px*0.18:.1f} {cx + 36:.1f},{top_y + chord_px*0.24:.1f} {cx + 22:.1f},{top_y:.1f} Z"
     )
     return (
         f'<svg viewBox="0 0 {w} {h}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{escape(form)} Structure Schematic">'
         f'<rect width="{w}" height="{h}" rx="10" fill="#fbfdff" stroke="#d7e2f0"/>'
-        f'<text x="16" y="22" font-size="13" font-weight="700" fill="#16325b">{escape(form.capitalize())} Structure-4K — Cross-Sections &amp; Fluke Planform</text>'
-        f'<ellipse cx="115" cy="74" rx="{rx1:.1f}" ry="{ry1:.1f}" fill="rgba(14,165,233,0.16)" stroke="#0369a1" stroke-width="2" stroke-dasharray="5,3"/>'
-        f'<text x="115" y="114" text-anchor="middle" font-size="10" fill="#0369a1">Upper CS W/D={asp_u:.2f}</text>'
-        f'<ellipse cx="325" cy="74" rx="{rx2:.1f}" ry="{ry2:.1f}" fill="rgba(14,165,233,0.16)" stroke="#0369a1" stroke-width="2" stroke-dasharray="5,3"/>'
-        f'<text x="325" y="114" text-anchor="middle" font-size="10" fill="#0369a1">4K Mid CS W/D={asp_m:.2f}</text>'
+        f'<text x="16" y="22" font-size="13" font-weight="700" fill="#16325b">{escape(form.capitalize())} Structure-4K — Cross-Sections &amp; Horizontal Flukes</text>'
+        f'<ellipse cx="115" cy="{cy_el:.1f}" rx="{rx1:.1f}" ry="{ry1:.1f}" fill="rgba(14,165,233,0.16)" stroke="#0369a1" stroke-width="2" stroke-dasharray="5,3"/>'
+        f'<text x="115" y="124" text-anchor="middle" font-size="10" fill="#0369a1">Upper CS W/D={asp_u:.2f}</text>'
+        f'<ellipse cx="325" cy="{cy_el:.1f}" rx="{rx2:.1f}" ry="{ry2:.1f}" fill="rgba(14,165,233,0.16)" stroke="#0369a1" stroke-width="2" stroke-dasharray="5,3"/>'
+        f'<text x="325" y="124" text-anchor="middle" font-size="10" fill="#0369a1">4K Mid CS W/D={asp_m:.2f}</text>'
         + act_aspect_svg
         + f'<path d="{path_d}" fill="rgba(14,165,233,0.22)" stroke="#0369a1" stroke-width="2"/>'
         + f'<circle cx="{cx:.1f}" cy="{notch_y:.1f}" r="3.5" fill="#dc2626"/>'
-        + f'<text x="16" y="{h-10}" font-size="10" fill="#475569">Chord/Span={c_over_s:.2f} | Notch/Chord={n_over_c:.2f} | Bloomer ruffled tail-hole required (Q2)</text>'
+        + f'<text x="16" y="{h-14}" font-size="10" fill="#475569">Horizontal Fluke Planform: Chord/Span={c_over_s:.2f} | Notch/Chord={n_over_c:.2f} | Bloomer tail-hole (Q2)</text>'
         + "</svg>"
     )
+
+
+def audit_reference_contradictions(form: str, ref_px: dict[str, Any], hybrid: dict[str, Any]) -> list[dict[str, str]]:
+    """Collect explicit geometric & visual contradictions across 4K reference sheets vs 3D anchors."""
+    side = ref_px["side"]
+    rear = ref_px["rear"]
+    st = ref_px["structure"]
+    z_mid = 0.28 if form == "chibi" else 0.35
+    side_mid = min(side["side_tail_slices"], key=lambda s: abs(s["z_frac_H"] - z_mid)) if side["side_tail_slices"] else None
+    rear_mid = min(rear["rear_tail_slices"], key=lambda s: abs(s["z_frac_H"] - z_mid)) if rear["rear_tail_slices"] else None
+    wd_3view = round(rear_mid["width_H"] / side_mid["depth_H"], 2) if (side_mid and rear_mid and side_mid["depth_H"] > 0.02) else None
+    wd_struct = st.get("cross_section_mid_aspect")
+    anc = hybrid["anchors_mm"]
+    skirt_h_model = round(anc["skirt_max_w_mm"] / max(1.0, anc["crown_H_mm"]), 3)
+    skirt_h_4k = round(float(rear.get("skirt_max_w_H", 0.0)), 3)
+    notch_4k = (st.get("fluke_planform") or {}).get("notch_depth_over_chord")
+
+    items = [
+        {
+            "topic": "水平双叶外形 vs 抬尾仰视图 (Structure-4K Row 3 vs Row 4)",
+            "conflict": "Structure-4K 第 4 排中图（抬尾仰视）把尾叶画得偏窄尖且略带侧翻扭转，与第 3 排右图（水平俯视宽新月双叶）及 3view-4k 背视明显矛盾。",
+            "resolution": "严格遵从用户补充澄清：双叶形状与严格水平朝向仅以 Structure-4K 第 3 排水平俯视图为准；第 4 排仰视图仅用于灯笼裤尾孔衔接结构、腹面过渡与尾部柔韧性。",
+        },
+        {
+            "topic": "尾柄截面扁度 (3view-4k 侧/背投影 vs Structure-4K 截面图)",
+            "conflict": f"Structure-4K 截面示意图测得中段扁度 W/D={wd_struct}，但 3view-4k 正侧深度与正背宽度直接比值仅 W/D={wd_3view if wd_3view is not None else 'N/A'}（两张 4K 设定图存在明显几何自相矛盾）。",
+            "resolution": "在 3D 中采用折中扁椭圆截面（W/D≈1.45–1.60），既体现鲸尾水平肌群结构又避免背视过胖或侧视过扁。",
+        },
+        {
+            "topic": "尾巴中缝矩形强高光 (3view/5view 立绘 vs 自然光照要求)",
+            "conflict": "3view-4k 与 5view-details-4k 背视在尾背正中画有极强的矩形条状高光，属平面插画风格化处理，在 3D 旋转视角下会显假。",
+            "resolution": "遵从用户明确要求：不还原该矩形高光条，统一使用自然定向卡通光影与蓝白平滑渐变。",
+        },
+        {
+            "topic": "现有精修 .blend 躯干/裙摆比例 vs 4K 身高比 (%H vs 局部锚点)",
+            "conflict": f"现有 .blend 裙宽/身高比 = {skirt_h_model:.3f} vs 4K 背视 = {skirt_h_4k:.3f}（且 Mature 3D 站姿采用双手前叠而非 5view-4k 双臂下垂），导致按身高 %H 与按裙宽锚定得出的横向目标相差约 {abs(hybrid['targets']['fluke_span_mm']['h_mm'] - hybrid['targets']['fluke_span_mm']['anchor_mm']):.0f} mm。",
+            "resolution": "严格执行 Q1 混合锚点标定：垂直高度/后伸/间隙按 %H，尾翼展/尾柄宽/腰结等横向尺度按 .blend 局部裙宽锚定，并在上表同时披露两列数值；Front 0° 剪影 IoU 仅作评分提示。",
+        },
+        {
+            "topic": "中央缺口深度 (Structure-4K 俯视 vs 文字规范)",
+            "conflict": f"{form.capitalize()} Structure-4K 水平尾叶实测中央缺口/弦长 = {notch_4k}（Chibi 约 0.50 偏深心形，Mature 约 0.29 偏浅柔心形，与 docs/mature-art.md「浅缺口」一致）。",
+            "resolution": "双形态分别按各自 Structure-4K 水平俯视缺口比精标，不再对 Mature 套用过深的 V 型深叉。",
+        },
+    ]
+    return items

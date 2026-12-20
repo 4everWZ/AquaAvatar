@@ -11,6 +11,7 @@ Enforces Q1/Q2/Q3 guarantees:
 
 from __future__ import annotations
 
+import math
 from collections import deque
 from typing import Any
 
@@ -336,7 +337,7 @@ def check_bloomers_and_tail_hole(form: str, arm_obj, tail_verts: list[tuple[floa
     b_pts, _ = _eval_world(bloomer, deps)
     r_pts, _ = _eval_world(ruffle, deps)
     t_arr = np.asarray(tail_verts, dtype=np.float64)
-    # Ruffle ring center must encircle the upper tail root cleanly (within 35mm of tail root center)
+    # Ruffle ring center must encircle the upper tail root cleanly AND tail root must NOT poke above bloomer/ruffle!
     r_center = r_pts.mean(axis=0)
     near_t = t_arr[np.abs(t_arr[:, 2] - r_center[2]) <= 0.045]
     if len(near_t) == 0:
@@ -345,12 +346,49 @@ def check_bloomers_and_tail_hole(form: str, arm_obj, tail_verts: list[tuple[floa
         t_center_y = float(near_t[:, 1].mean())
         y_off_mm = abs(float(r_center[1]) - t_center_y) * 1000.0
         details["ruffle_to_tail_root_y_offset_mm"] = round(y_off_mm, 1)
-        if y_off_mm > 60.0:
+        if y_off_mm > 45.0:
             failures.append(f"ruffle_tail_root_misaligned:{y_off_mm:.1f}mm")
+
+    waist_cap_z = max(float(b_pts[:, 2].max()), float(r_pts[:, 2].max()))
+    tail_above_mm = max(0.0, (float(t_arr[:, 2].max()) - waist_cap_z) * 1000.0)
+    details["tail_above_bloomer_top_mm"] = round(tail_above_mm, 1)
+    if tail_above_mm > 10.0:
+        failures.append(f"tail_root_pokes_above_bloomer_waist:{tail_above_mm:.1f}mm")
+
+    # Verify Mature's underlying Body hip/pelvis undergarment does NOT poke through the rear/side bloomers!
+    if form == "mature":
+        body_obj = bpy.data.objects.get("Body")
+        if body_obj is not None:
+            bw, _ = _eval_world(body_obj, deps)
+            bvgn = {vg.index: vg.name for vg in body_obj.vertex_groups}
+            hip_leg_ids = [
+                v.index for v in body_obj.data.vertices
+                if (best := max(v.groups, key=lambda g: g.weight, default=None)) is not None
+                and any(k in bvgn.get(best.group, "").lower() for k in ("hip", "pelvis", "leg", "spine"))
+            ]
+            bp = bw[hip_leg_ids]
+            # Check rear/side hip & thigh zone behind y=-0.03 where bloomers cover Body cleanly
+            bp_zone = bp[(bp[:, 2] >= float(b_pts[:, 2].min()) + 0.025) & (bp[:, 2] <= float(b_pts[:, 2].max()) - 0.025) & (bp[:, 1] >= -0.03)]
+            bl_ang = np.arctan2(b_pts[:, 1], b_pts[:, 0])
+            bl_r = np.hypot(b_pts[:, 0], b_pts[:, 1])
+            body_poke = 0
+            for pt in bp_zone:
+                # Ignore interior of the rear tail opening where the blue tail exits
+                if pt[1] > 0.055 and abs(pt[0]) < 0.095 and abs(pt[2] - float(r_center[2])) < 0.075:
+                    continue
+                ang = float(np.arctan2(pt[1], pt[0]))
+                rad = float(np.hypot(pt[0], pt[1]))
+                d_ang = np.abs(np.arctan2(np.sin(bl_ang - ang), np.cos(bl_ang - ang)))
+                m = (np.abs(b_pts[:, 2] - pt[2]) < 0.018) & (d_ang < 0.16)
+                if np.any(m) and rad > float(bl_r[m].max()) + 0.002:
+                    body_poke += 1
+            details["body_hip_poke_verts"] = body_poke
+            if body_poke > 0:
+                failures.append(f"body_hip_pokes_through_bloomers:{body_poke}_verts")
 
     # Ensure bloomer stays strictly inside outer skirt envelope (zero lateral, rear, OR pleat-valley poke-through!)
     max_bloom_half_x = 0.235 if form == "chibi" else 0.255
-    max_bloom_rear_y = 0.160 if form == "chibi" else 0.145
+    max_bloom_rear_y = 0.160 if form == "chibi" else 0.148
     if float(np.abs(b_pts[:, 0]).max()) > max_bloom_half_x:
         failures.append(f"bloomer_too_wide_pokes_skirt:{float(np.abs(b_pts[:,0]).max())*1000.0:.1f}mm")
     if float(b_pts[:, 1].max()) > max_bloom_rear_y:
@@ -361,14 +399,18 @@ def check_bloomers_and_tail_hole(form: str, arm_obj, tail_verts: list[tuple[floa
         if form == "chibi"
         else ("Aqua | Draped skirt left", "Aqua | Draped skirt right")
     )
-    sk_chunks = [_eval_world(bpy.data.objects[s], deps)[0] for s in skirt_names if bpy.data.objects.get(s) is not None]
-    if sk_chunks:
+
+    def _count_skirt_pokes(cur_deps) -> int:
+        cur_b, _ = _eval_world(bloomer, cur_deps)
+        sk_chunks = [_eval_world(bpy.data.objects[s], cur_deps)[0] for s in skirt_names if bpy.data.objects.get(s) is not None]
+        if not sk_chunks:
+            return 0
         sk = np.vstack(sk_chunks)
         sk_ang = np.arctan2(sk[:, 1], sk[:, 0])
         sk_r = np.hypot(sk[:, 0], sk[:, 1])
         y_lim = 0.085 if form == "mature" else 0.070
-        poke_cnt = 0
-        for pt in b_pts:
+        cnt = 0
+        for pt in cur_b:
             if pt[1] >= y_lim:
                 continue
             ang = float(np.arctan2(pt[1], pt[0]))
@@ -376,41 +418,121 @@ def check_bloomers_and_tail_hole(form: str, arm_obj, tail_verts: list[tuple[floa
             d_ang = np.abs(np.arctan2(np.sin(sk_ang - ang), np.cos(sk_ang - ang)))
             m = (np.abs(sk[:, 2] - pt[2]) < 0.015) & (d_ang < 0.14)
             if np.any(m) and rad > float(sk_r[m].min()) - 0.002:
-                poke_cnt += 1
-        details["skirt_poke_verts"] = poke_cnt
-        if poke_cnt > 0:
-            failures.append(f"bloomer_pokes_outer_skirt_pleats:{poke_cnt}_verts")
+                cnt += 1
+        return cnt
+
+    poke_cnt = _count_skirt_pokes(deps)
+    details["skirt_poke_verts"] = poke_cnt
+    if poke_cnt > 0:
+        failures.append(f"bloomer_pokes_outer_skirt_pleats:{poke_cnt}_verts")
+
+    # Dynamic combined stress check: simultaneous leg stride + high tail lift must NOT poke bloomers outside skirt!
+    if arm_obj is not None:
+        if form == "chibi":
+            dyn_bones = ("J_Opt_C_FoxTail1_01", "J_Opt_C_FoxTail1_02", "J_Opt_C_FoxTail1_03", "J_Opt_C_FoxTail1_04", "J_Opt_C_FoxTail1_05")
+            leg_l_n, leg_r_n = "J_Bip_L_UpperLeg", "J_Bip_R_UpperLeg"
+        else:
+            dyn_bones = ("Aqua_caudal_01", "Aqua_caudal_02", "Aqua_caudal_03", "Aqua_caudal_04", "Aqua_caudal_05", "Aqua_caudal_06", "Aqua_caudal_07")
+            leg_l_n, leg_r_n = "upper_leg.L", "upper_leg.R"
+        saved_pose = {}
+        try:
+            for bn in (*dyn_bones, leg_l_n, leg_r_n):
+                pb = arm_obj.pose.bones.get(bn)
+                if pb is None:
+                    continue
+                saved_pose[bn] = (pb.rotation_mode, pb.rotation_quaternion.copy(), pb.rotation_euler.copy())
+                pb.rotation_mode = "XYZ"
+                if bn in dyn_bones:
+                    pb.rotation_euler.x += math.radians(11.0)
+                elif bn == leg_l_n:
+                    pb.rotation_euler.x -= math.radians(22.0)
+                elif bn == leg_r_n:
+                    pb.rotation_euler.x += math.radians(18.0)
+            bpy.context.view_layer.update()
+            dyn_poke = _count_skirt_pokes(bpy.context.evaluated_depsgraph_get())
+            details["dynamic_stride_lift_skirt_poke"] = dyn_poke
+            if dyn_poke > 0:
+                failures.append(f"bloomer_dynamic_stride_lift_skirt_poke:{dyn_poke}_verts")
+        finally:
+            for bn, (rmode, rq, re) in saved_pose.items():
+                pb = arm_obj.pose.bones.get(bn)
+                if pb is not None:
+                    pb.rotation_mode = rmode
+                    pb.rotation_quaternion = rq
+                    pb.rotation_euler = re
+            bpy.context.view_layer.update()
 
     return {"details": details, "failures": failures, "pass": len(failures) == 0}
 
 
 def extract_anchors_and_tail_slices(form: str, tail_verts: list[tuple[float, float, float]]) -> tuple[dict[str, float], list[dict[str, float]]]:
-    """Extract exact 3D body anchors (Q1) and stratified tail slices for SVG blueprints."""
+    """Extract real measured 3D body anchors (Q1) and stratified tail slices for SVG blueprints."""
     deps = bpy.context.evaluated_depsgraph_get()
     t_arr = np.asarray(tail_verts, dtype=np.float64)
 
     if form == "chibi":
-        crown_z = 1.050
-        heel_y = 0.058
+        crown_z, heel_y, head_w, skirt_w = 1.050, 0.061, 0.320, 0.550
+        body_obj = bpy.data.objects.get("Mzkagami | Original full body, with native vertex IDs")
+        if body_obj is not None:
+            ev = body_obj.evaluated_get(deps)
+            me = ev.to_mesh()
+            try:
+                co = np.empty(len(me.vertices) * 3, dtype=np.float32)
+                me.vertices.foreach_get("co", co)
+                pts = co.reshape((-1, 3)).astype(np.float64)
+                m = np.asarray(ev.matrix_world, dtype=np.float64)
+                bw = pts @ m[:3, :3].T + m[:3, 3]
+                mats = [ms.material.name if ms.material else "" for ms in body_obj.material_slots]
+                shoe_v, hair_v, face_v = set(), set(), set()
+                for p in me.polygons:
+                    mn = mats[p.material_index] if p.material_index < len(mats) else ""
+                    if "Shoes" in mn:
+                        shoe_v.update(p.vertices)
+                    elif "Hair_00_HAIR" in mn and not mn.endswith(("_HAIR_12", "_HAIR_13")):
+                        hair_v.update(p.vertices)
+                    elif "Face" in mn:
+                        face_v.update(p.vertices)
+                if shoe_v:
+                    heel_y = float(bw[sorted(shoe_v), 1].max())
+                if hair_v:
+                    hw_pts = bw[sorted(hair_v)]
+                    # Exclude curled ahoge strand rising above the hair cap (z > 1.065)
+                    crown_pts = hw_pts[hw_pts[:, 2] <= 1.065]
+                    if len(crown_pts):
+                        crown_z = float(crown_pts[:, 2].max())
+                if face_v:
+                    fw_pts = bw[sorted(face_v)]
+                    head_w = float(fw_pts[:, 0].max() - fw_pts[:, 0].min())
+            finally:
+                ev.to_mesh_clear()
         skirt_obj = bpy.data.objects.get("Pleated navy overskirt • rear caudal opening")
-        skirt_w = 0.576
         if skirt_obj:
             sw, _ = _eval_world(skirt_obj, deps)
             skirt_w = float(sw[:, 0].max() - sw[:, 0].min())
         bow_parts = [bpy.data.objects.get(n) for n in ("Ivory rear satin bow loop", "Ivory rear satin bow loop.001")]
         bow_pts = [p for o in bow_parts if o for p in [_eval_world(o, deps)[0]] if len(p)]
         bow_w_mm = round(float(np.vstack(bow_pts)[:, 0].max() - np.vstack(bow_pts)[:, 0].min()) * 1000.0, 1) if bow_pts else 0.0
-        head_w = 0.340
     else:
-        crown_z = 1.580
-        heel_y = 0.098
+        crown_z, heel_y, head_w, skirt_w = 1.581, 0.101, 0.286, 0.660
+        hair_obj = bpy.data.objects.get("Hair")
+        if hair_obj is not None:
+            hw, _ = _eval_world(hair_obj, deps)
+            if len(hw):
+                crown_z = float(hw[:, 2].max())
+                head_w = float(hw[:, 0].max() - hw[:, 0].min())
+        body_obj = bpy.data.objects.get("Body")
+        if body_obj is not None:
+            bw, _ = _eval_world(body_obj, deps)
+            b_shoe = bw[bw[:, 2] < 0.08]
+            if len(b_shoe):
+                heel_y = float(b_shoe[:, 1].max())
         sk_parts = [bpy.data.objects.get(n) for n in ("Aqua | Draped skirt left", "Aqua | Draped skirt right")]
         sk_pts = [p for o in sk_parts if o for p in [_eval_world(o, deps)[0]] if len(p)]
-        skirt_w = float(np.vstack(sk_pts)[:, 0].max() - np.vstack(sk_pts)[:, 0].min()) if sk_pts else 0.660
+        if sk_pts:
+            skirt_w = float(np.vstack(sk_pts)[:, 0].max() - np.vstack(sk_pts)[:, 0].min())
         bow_parts = [bpy.data.objects.get(n) for n in ("Spring_61_ribbon_left_loop", "Spring_62_ribbon_right_loop")]
         bow_pts = [p for o in bow_parts if o for p in [_eval_world(o, deps)[0]] if len(p)]
         bow_w_mm = round(float(np.vstack(bow_pts)[:, 0].max() - np.vstack(bow_pts)[:, 0].min()) * 1000.0, 1) if bow_pts else 0.0
-        head_w = 0.255
 
     anchors = {
         "crown_z_m": round(crown_z, 4),

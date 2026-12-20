@@ -33,24 +33,24 @@ SUB_STEPS = 6
 #   - Stations 10..17 turn smoothly at heel level into high-arched, deeply-notched twin crescent flukes
 #     (span ~ 736mm matching 1.11*skirt, compact reach max_y ~ 455mm matching 0.213*H behind heel!)
 MATURE_STATIONS: tuple[tuple[float, float, float, float, float], ...] = (
-    (0.018, 0.985, 0.044, 0.022, 0.00),
-    (0.074, 0.930, 0.078, 0.052, 0.35),
-    (0.124, 0.858, 0.104, 0.076, 0.95),
-    (0.156, 0.768, 0.112, 0.084, 1.70),
-    (0.172, 0.658, 0.106, 0.080, 2.45),
-    (0.174, 0.546, 0.096, 0.072, 3.20),
-    (0.168, 0.438, 0.080, 0.062, 3.85),
-    (0.160, 0.340, 0.064, 0.051, 4.45),
-    (0.158, 0.258, 0.052, 0.044, 5.00),
-    (0.172, 0.198, 0.056, 0.046, 5.45),
-    (0.200, 0.152, 0.086, 0.050, 5.85),
-    (0.238, 0.114, 0.154, 0.054, 6.22),
-    (0.280, 0.084, 0.236, 0.055, 6.55),
-    (0.322, 0.062, 0.304, 0.050, 6.82),
-    (0.358, 0.046, 0.350, 0.041, 7.00),
-    (0.386, 0.035, 0.372, 0.030, 7.00),
-    (0.405, 0.026, 0.374, 0.018, 7.00),
-    (0.415, 0.021, 0.366, 0.000, 7.00),
+    (0.022, 0.958, 0.044, 0.018, 0.00),
+    (0.072, 0.922, 0.080, 0.048, 0.35),
+    (0.120, 0.858, 0.104, 0.068, 0.95),
+    (0.152, 0.768, 0.110, 0.070, 1.70),
+    (0.166, 0.658, 0.102, 0.065, 2.45),
+    (0.168, 0.546, 0.094, 0.060, 3.20),
+    (0.164, 0.438, 0.078, 0.052, 3.85),
+    (0.158, 0.342, 0.062, 0.044, 4.45),
+    (0.161, 0.260, 0.051, 0.039, 5.00),
+    (0.176, 0.196, 0.058, 0.042, 5.45),
+    (0.205, 0.146, 0.096, 0.048, 5.85),
+    (0.244, 0.108, 0.172, 0.052, 6.22),
+    (0.286, 0.079, 0.252, 0.053, 6.55),
+    (0.326, 0.058, 0.314, 0.048, 6.82),
+    (0.360, 0.043, 0.354, 0.040, 7.00),
+    (0.386, 0.033, 0.372, 0.029, 7.00),
+    (0.404, 0.025, 0.373, 0.017, 7.00),
+    (0.413, 0.020, 0.365, 0.000, 7.00),
 )
 
 
@@ -129,13 +129,13 @@ def generate_mature_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], 
     dorsal_side = np.maximum(0.0, cos_a)
     local_n = rn[:, None] * cos_a * foil_profile
 
-    # Structure-4K Row 3 Right top-down crescent planform:
-    # Lush convex twin lobes peaking around u=0.44, graceful S-curve sweep into crescent tips,
-    # and a DEEP, CRISP central heart-shaped notch (notch/chord ~ 0.32-0.40!).
-    lobe_belly = np.exp(-(((u - 0.44) / 0.30) ** 2))
-    tip_sweep = _smootherstep(0.62, 1.00, u) * 0.036
-    blade_sweep = fan * (0.068 * lobe_belly + tip_sweep)
-    notch_recess = fan * 0.078 * np.exp(-((u / 0.18) ** 2))
+    # Structure-4K Row 3 Right authoritative horizontal top-down crescent planform:
+    # Broad convex leading shoulders, lush S-curved trailing bellies peaking around u=0.44,
+    # softly swept outer crescent tips, and a clean shallow-to-medium heart notch (notch/chord ~ 0.30-0.35!).
+    lobe_belly = np.exp(-(((u - 0.44) / 0.31) ** 2))
+    tip_sweep = _smootherstep(0.60, 1.00, u) * 0.034
+    blade_sweep = fan * (0.054 * lobe_belly + tip_sweep)
+    notch_recess = fan * 0.044 * np.exp(-((u / 0.16) ** 2))
     local_t = blade_sweep - notch_recess
 
     y = cy[:, None] + ny[:, None] * local_n + ty[:, None] * local_t

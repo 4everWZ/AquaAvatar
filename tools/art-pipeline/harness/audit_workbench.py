@@ -31,6 +31,8 @@ for _p in (str(HARNESS_DIR), str(BLENDER_DIR)):
 from art_review import CHECKS  # noqa: E402
 from ref_calibration import (  # noqa: E402
     SHEET_PANEL_SPECS,
+    align_pair_on_canvas,
+    audit_reference_contradictions,
     build_svg_planform_and_cross_section,
     build_svg_rear_blueprint,
     build_svg_side_blueprint,
@@ -39,33 +41,33 @@ from ref_calibration import (  # noqa: E402
     measure_4k_reference_pack,
 )
 
-# Normalized vertical crops (y0, y1) of opaque character render for 25-part detail inspection
+# Per-part crops: (chibi_ren_band, mature_ren_band, ren_stem, ref_key, chibi_ref_band, mature_ref_band)
 PART_CROP_BANDS = {
-    "proportions": ((0.00, 1.00), (0.00, 1.00), "front", "front"),
-    "silhouette": ((0.00, 1.00), (0.00, 1.00), "side", "side"),
-    "face": ((0.02, 0.44), (0.01, 0.25), "face-closeup", "face"),
-    "eyes": ((0.02, 0.44), (0.01, 0.25), "face-closeup", "face"),
-    "fringe": ((0.00, 0.36), (0.00, 0.20), "front", "face"),
-    "hair": ((0.04, 0.62), (0.02, 0.48), "rear", "rear"),
-    "headband": ((0.00, 0.35), (0.00, 0.21), "angle", "face"),
-    "ears": ((0.10, 0.44), (0.04, 0.24), "side", "ears"),
-    "collar": ((0.30, 0.54), (0.16, 0.33), "front", "collar"),
-    "bodice": ((0.34, 0.60), (0.19, 0.42), "angle", "collar"),
-    "sleeves": ((0.36, 0.68), (0.20, 0.50), "angle", "front"),
-    "hands": ((0.46, 0.72), (0.33, 0.54), "front", "front"),
-    "apron": ((0.44, 0.74), (0.34, 0.58), "front", "apron"),
-    "hem": ((0.56, 0.84), (0.48, 0.74), "angle", "apron"),
-    "legs": ((0.64, 1.00), (0.58, 1.00), "front", "front"),
-    "shoes": ((0.78, 1.00), (0.82, 1.00), "side", "shoes"),
-    "bow": ((0.00, 1.00), (0.00, 1.00), "root-rear", "tail_rear"),
-    "root": ((0.00, 1.00), (0.00, 1.00), "root-side", "skeleton_side"),
-    "opening": ((0.00, 1.00), (0.00, 1.00), "root-angle", "bloomer_tail_in"),
-    "stem": ((0.40, 1.00), (0.32, 1.00), "rear", "tail_rear"),
-    "belly": ((0.42, 1.00), (0.34, 1.00), "side", "side"),
-    "fork": ((0.00, 1.00), (0.00, 1.00), "fluke-top", "fluke_planform"),
-    "tips": ((0.00, 1.00), (0.00, 1.00), "fluke-side", "side"),
-    "finish": ((0.00, 1.00), (0.00, 1.00), "hero", "rear3q"),
-    "motion": ((0.00, 1.00), (0.00, 1.00), "pose-lift", "lift_bloomer"),
+    "proportions": ((0.00, 1.00), (0.00, 1.00), "front", "front", (0.00, 1.00), (0.00, 1.00)),
+    "silhouette": ((0.00, 1.00), (0.00, 1.00), "side", "side", (0.00, 1.00), (0.00, 1.00)),
+    "face": ((0.00, 1.00), (0.00, 1.00), "face-closeup", "face", (0.00, 1.00), (0.00, 1.00)),
+    "eyes": ((0.30, 0.78), (0.28, 0.72), "face-closeup", "face", (0.30, 0.78), (0.28, 0.72)),
+    "fringe": ((0.00, 0.36), (0.00, 0.22), "front", "face", (0.00, 0.65), (0.00, 0.65)),
+    "hair": ((0.04, 0.62), (0.02, 0.48), "rear", "rear", (0.04, 0.62), (0.02, 0.48)),
+    "headband": ((0.00, 0.35), (0.00, 0.21), "angle", "face", (0.00, 0.55), (0.00, 0.55)),
+    "ears": ((0.10, 0.44), (0.04, 0.24), "side", "ears", (0.00, 1.00), (0.00, 1.00)),
+    "collar": ((0.30, 0.54), (0.16, 0.33), "front", "collar", (0.00, 1.00), (0.00, 1.00)),
+    "bodice": ((0.34, 0.60), (0.19, 0.42), "angle", "collar", (0.00, 1.00), (0.00, 1.00)),
+    "sleeves": ((0.36, 0.68), (0.20, 0.50), "angle", "front", (0.36, 0.68), (0.20, 0.50)),
+    "hands": ((0.46, 0.72), (0.33, 0.54), "front", "front", (0.46, 0.72), (0.33, 0.54)),
+    "apron": ((0.44, 0.74), (0.34, 0.58), "front", "apron", (0.00, 1.00), (0.00, 1.00)),
+    "hem": ((0.56, 0.84), (0.48, 0.74), "angle", "apron", (0.00, 1.00), (0.00, 1.00)),
+    "legs": ((0.64, 1.00), (0.58, 1.00), "front", "front", (0.64, 1.00), (0.58, 1.00)),
+    "shoes": ((0.78, 1.00), (0.82, 1.00), "side", "shoes", (0.00, 1.00), (0.00, 1.00)),
+    "bow": ((0.00, 1.00), (0.00, 1.00), "root-rear", "tail_rear", (0.00, 0.55), (0.00, 0.50)),
+    "root": ((0.00, 1.00), (0.00, 1.00), "root-side", "skeleton_side", (0.00, 1.00), (0.00, 1.00)),
+    "opening": ((0.00, 1.00), (0.00, 1.00), "bloomer-hole", "bloomer_tail_in", (0.00, 1.00), (0.00, 1.00)),
+    "stem": ((0.40, 1.00), (0.32, 1.00), "rear", "tail_rear", (0.00, 1.00), (0.00, 1.00)),
+    "belly": ((0.42, 1.00), (0.34, 1.00), "side", "side", (0.42, 1.00), (0.34, 1.00)),
+    "fork": ((0.00, 1.00), (0.00, 1.00), "fluke-top", "fluke_planform", (0.00, 1.00), (0.00, 1.00)),
+    "tips": ((0.00, 1.00), (0.00, 1.00), "fluke-side", "side", (0.68, 1.00), (0.76, 1.00)),
+    "finish": ((0.00, 1.00), (0.00, 1.00), "hero", "rear3q", (0.00, 1.00), (0.00, 1.00)),
+    "motion": ((0.00, 1.00), (0.00, 1.00), "bloomer-lift", "lift_bloomer", (0.00, 1.00), (0.00, 1.00)),
 }
 
 
@@ -154,9 +156,7 @@ def _prepare_form_bundle(
             ref_crop = _crop_norm_img(src_im, box_n)
             ref_name = _save_fit_rgb(ref_crop, assets_dir / f"{form}_ref_{vid}.png", 520)
             ren_path = render_dir / ren_file
-            ren_name = None
-            diff_name = None
-            base_name = None
+            ren_name = diff_name = base_name = onion_ref_name = onion_ren_name = None
             iou_res = None
             if ren_path.is_file():
                 ren_fit = _crop_render_band(ren_path, 0.0, 1.0, 520)
@@ -166,46 +166,47 @@ def _prepare_form_bundle(
                     diff_p = assets_dir / f"{form}_diff_{vid}.png"
                     iou_res = compute_silhouette_iou_and_diff(ref_crop, raw_ren, out_diff_path=diff_p)
                     diff_name = diff_p.name
+                    on_ref, on_ren = align_pair_on_canvas(ref_crop, raw_ren, canvas_size=480)
+                    onion_ref_name = _save_fit_rgb(on_ref, assets_dir / f"{form}_onion_ref_{vid}.png", 480)
+                    onion_ren_name = _save_fit_rgb(on_ren, assets_dir / f"{form}_onion_ren_{vid}.png", 480)
             if baseline_render_dir and (baseline_render_dir / ren_file).is_file():
                 bfit = _crop_render_band(baseline_render_dir / ren_file, 0.0, 1.0, 520)
                 if bfit:
                     base_name = _save_fit_rgb(bfit, assets_dir / f"{form}_base_{vid}.png", 520)
             view_cards.append({
-                "id": vid,
-                "label": label,
-                "ref_img": ref_name,
-                "ren_img": ren_name,
-                "base_img": base_name,
-                "diff_img": diff_name,
+                "id": vid, "label": label, "ref_img": ref_name, "ren_img": ren_name,
+                "base_img": base_name, "diff_img": diff_name,
+                "onion_ref": onion_ref_name or ref_name, "onion_ren": onion_ren_name or ren_name,
                 "iou": iou_res,
             })
 
-        # Structure-4K plates vs new 3D macro shots (bloomers, tail-hole, fluke-top, hair-side)
+        # Structure-4K & anti-floating plates (each card gets its true matching reference & distinct 3D shot!)
+        side_crop_full = _crop_norm_img(im3, spec["3view"]["side"])
+        hair_side_ref = side_crop_full.crop((0, 0, side_crop_full.width, int(side_crop_full.height * (0.58 if form == "chibi" else 0.48))))
         struct_cards = []
-        for sid, title, ref_key, ren_candidates in (
-            ("fluke_planform", "Fluke Planform (Top-Down)", "fluke_planform", ("fluke-top.png",)),
-            ("bloomer_row", "Under-Skirt Bloomers & Tail-Hole Layering", "bloomer_row", ("bloomer-lift.png", "pose-lift.png")),
-            ("lift_bloomer", "Lifted-Tail Bloomer Articulation", "lift_bloomer", ("bloomer-lift.png", "pose-lift.png")),
-            ("tail_hole_macro", "Tail-Hole Ruffled Collar Macro", "tail_hole_macro", ("bloomer-hole.png", "root-rear.png")),
-            ("skeleton_side", "Pelvis-to-Tail Side Anatomy", "skeleton_side", ("root-side.png", "fluke-side.png")),
-            ("hair_back", "Back-of-Head Hair & Bows (Anti-Floating)", "muscle_side", ("hair-side.png", "side.png")),
+        for sid, title, ref_src_im, ren_candidates, ren_band, note in (
+            ("fluke_planform", "Fluke Planform — Authoritative Horizontal Shape", _crop_norm_img(ims, spec["structure"]["fluke_planform"]), ("fluke-top.png",), (0.0, 1.0), "双叶外形与水平朝向严格以此水平俯视图为准"),
+            ("bloomer_row", "Under-Skirt Bloomers & Tail-Hole Layering (Cutaway)", _crop_norm_img(ims, spec["structure"]["bloomer_row"]), ("bloomer-hole.png", "bloomer-lift.png"), (0.0, 1.0), "Q2 裙内南瓜灯笼裤与尾孔分层（剖视验证零穿底模）"),
+            ("lift_bloomer", "Lifted-Tail Bloomer Connection & Flexibility", _crop_norm_img(ims, spec["structure"]["lift_bloomer"]), ("bloomer-lift.png", "pose-lift.png"), (0.0, 1.0), "仅参考灯笼裤衔接、腹面过渡与柔韧性（不照搬仰视扭曲尾叶）"),
+            ("tail_hole_macro", "Tail-Hole Ruffled Collar Macro", _crop_norm_img(ims, spec["structure"]["tail_hole_macro"]), ("bloomer-hole.png", "root-rear.png"), (0.14, 0.72), "荷叶松紧环紧贴尾根、尾顶零探出腰头"),
+            ("skeleton_side", "Pelvis-to-Tail Side Anatomy", _crop_norm_img(ims, spec["structure"]["skeleton_side"]), ("root-side.png", "fluke-side.png"), (0.0, 1.0), "骨盆至尾根顺畅过渡与腰结下方严密收口"),
+            ("hair_back", "Back-of-Head Hair & Bows (Anti-Floating)", hair_side_ref, ("hair-side.png", "side.png"), (0.0, 1.0), "对照 3view-4k 侧视头背与耳结/发结（零悬空、后凸收紧）"),
         ):
-            rc = _crop_norm_img(ims, spec["structure"][ref_key])
-            r_out = _save_fit_rgb(rc, assets_dir / f"{form}_struct_ref_{sid}.png", 480)
+            r_out = _save_fit_rgb(ref_src_im, assets_dir / f"{form}_struct_ref_{sid}.png", 480)
             ren_out = None
             for cand in ren_candidates:
                 cp = render_dir / cand
                 if cp.is_file():
-                    cf = _crop_render_band(cp, 0.0, 1.0, 480)
+                    cf = _crop_render_band(cp, ren_band[0], ren_band[1], 480)
                     if cf:
                         ren_out = _save_fit_rgb(cf, assets_dir / f"{form}_struct_ren_{sid}.png", 480)
                         break
-            struct_cards.append({"id": sid, "title": title, "ref_img": r_out, "ren_img": ren_out})
+            struct_cards.append({"id": sid, "title": title, "note": note, "ref_img": r_out, "ren_img": ren_out})
 
         # Build 25-part cropped comparison gallery
         ref_lookup: dict[str, Image.Image] = {
             "front": _crop_norm_img(im5, spec["5view"]["front"]),
-            "side": _crop_norm_img(im3, spec["3view"]["side"]),
+            "side": side_crop_full,
             "rear3q": _crop_norm_img(im3, spec["3view"]["rear3q"]),
             "rear": _crop_norm_img(im3, spec["3view"]["rear"]),
             **{k: _crop_norm_img(im5, box) for k, box in spec["5view"]["details"].items()},
@@ -216,34 +217,38 @@ def _prepare_form_bundle(
         }
         part_cards = []
         for idx, (pkey, plabel, criterion, _shot) in enumerate(CHECKS, 1):
-            c_band, m_band, ren_stem, ref_key = PART_CROP_BANDS[pkey]
-            y0, y1 = c_band if form == "chibi" else m_band
+            c_ren, m_ren, ren_stem, ref_key, c_ref, m_ref = PART_CROP_BANDS[pkey]
+            ry0, ry1 = c_ren if form == "chibi" else m_ren
+            fy0, fy1 = c_ref if form == "chibi" else m_ref
             ref_src = ref_lookup[ref_key]
-            if ref_key in ("front", "side", "rear", "rear3q") and (y0 > 0.01 or y1 < 0.99):
-                ref_part = ref_src.crop((0, int(ref_src.height * y0), ref_src.width, int(ref_src.height * y1)))
+            if fy0 > 0.01 or fy1 < 0.99:
+                ref_part = ref_src.crop((0, int(ref_src.height * fy0), ref_src.width, int(ref_src.height * fy1)))
             else:
                 ref_part = ref_src
             ref_fn = _save_fit_rgb(ref_part, assets_dir / f"{form}_part_ref_{pkey}.png", 340)
-            ren_fn = None
-            base_fn = None
+            ren_fn = base_fn = None
             rp = render_dir / f"{ren_stem}.png"
+            if not rp.is_file() and pkey == "opening":
+                rp = render_dir / "root-angle.png"
+            if not rp.is_file() and pkey == "motion":
+                rp = render_dir / "pose-lift.png"
             if rp.is_file():
-                r_crop = _crop_render_band(rp, y0, y1, 340)
+                r_crop = _crop_render_band(rp, ry0, ry1, 340)
                 if r_crop:
                     ren_fn = _save_fit_rgb(r_crop, assets_dir / f"{form}_part_ren_{pkey}.png", 340)
-            if baseline_render_dir and (baseline_render_dir / f"{ren_stem}.png").is_file():
-                b_crop = _crop_render_band(baseline_render_dir / f"{ren_stem}.png", y0, y1, 340)
-                if b_crop:
-                    base_fn = _save_fit_rgb(b_crop, assets_dir / f"{form}_part_base_{pkey}.png", 340)
+            if baseline_render_dir:
+                bp = baseline_render_dir / f"{ren_stem}.png"
+                if not bp.is_file() and pkey == "opening":
+                    bp = baseline_render_dir / "root-angle.png"
+                if not bp.is_file() and pkey == "motion":
+                    bp = baseline_render_dir / "pose-lift.png"
+                if bp.is_file():
+                    b_crop = _crop_render_band(bp, ry0, ry1, 340)
+                    if b_crop:
+                        base_fn = _save_fit_rgb(b_crop, assets_dir / f"{form}_part_base_{pkey}.png", 340)
             part_cards.append({
-                "index": idx,
-                "key": pkey,
-                "label": plabel,
-                "criterion": criterion,
-                "shot": ren_stem,
-                "ref_img": ref_fn,
-                "ren_img": ren_fn,
-                "base_img": base_fn,
+                "index": idx, "key": pkey, "label": plabel, "criterion": criterion,
+                "shot": rp.stem, "ref_img": ref_fn, "ren_img": ren_fn, "base_img": base_fn,
             })
     finally:
         im3.close()
@@ -298,10 +303,12 @@ def _prepare_form_bundle(
         _row("Fluke Central Notch / Chord", "structure_4k", t["fluke_notch_depth_over_chord"]["target"], t["fluke_notch_depth_over_chord"]["target"], act_notch_ratio, "", 0.35),
     ]
 
+    contradictions = audit_reference_contradictions(form, ref_px, hybrid)
     return {
         "form": form,
         "anchors_mm": hybrid["anchors_mm"],
         "cal_rows": cal_rows,
+        "contradictions": contradictions,
         "svg_side": svg_side,
         "svg_rear": svg_rear,
         "svg_struct": svg_struct,
@@ -377,9 +384,14 @@ def _render_form_html(bundle: dict[str, Any], asset_prefix: str) -> str:
             if vc["base_img"] else ""
         )
         onion_block = (
-            f'<div class="onion-box"><img class="onion-base" src="{asset_prefix}{escape(vc["ref_img"])}" alt="ref">'
-            f'<img class="onion-top" src="{asset_prefix}{escape(vc["ren_img"])}" alt="render" style="opacity:0.5">'
-            f'<label class="onion-ctrl">Onion Opacity <input type="range" min="0" max="100" value="50" oninput="this.parentElement.previousElementSibling.style.opacity=this.value/100"></label></div>'
+            f'<div class="onion-wrap"><div class="onion-box">'
+            f'<img class="onion-base" src="{asset_prefix}{escape(vc["onion_ref"])}" alt="aligned ref">'
+            f'<img class="onion-top" src="{asset_prefix}{escape(vc["onion_ren"])}" alt="aligned render" style="opacity:0.5">'
+            f'</div><div class="onion-ctrl"><span>Onion Opacity <b class="op-val">50%</b></span>'
+            f'<input type="range" min="0" max="100" value="50" oninput="setOnion(this, this.value)">'
+            f'<button type="button" onclick="setOnion(this,0)">Ref</button>'
+            f'<button type="button" onclick="setOnion(this,50)">50%</button>'
+            f'<button type="button" onclick="setOnion(this,100)">3D</button></div></div>'
             if vc["ren_img"] else ""
         )
         diff_block = (
@@ -398,12 +410,25 @@ def _render_form_html(bundle: dict[str, Any], asset_prefix: str) -> str:
 
     # Structure-4K plates
     struct_html = "".join(
-        f'<div class="struct-card"><h4>{escape(sc["title"])}</h4><div class="pair">'
-        f'<figure><figcaption>Structure-4K</figcaption><img src="{asset_prefix}{escape(sc["ref_img"])}" loading="lazy"></figure>'
+        f'<div class="struct-card"><h4>{escape(sc["title"])}</h4>'
+        f'<p class="crit">{escape(sc.get("note", ""))}</p><div class="pair">'
+        f'<figure><figcaption>4K Reference</figcaption><img src="{asset_prefix}{escape(sc["ref_img"])}" loading="lazy"></figure>'
         f'<figure><figcaption>3D Verification Shot</figcaption>'
         + (f'<img src="{asset_prefix}{escape(sc["ren_img"])}" loading="lazy">' if sc["ren_img"] else '<div class="missing">Pending render</div>')
         + "</figure></div></div>"
         for sc in bundle["struct_cards"]
+    )
+
+    # Reference Sheet Contradictions & Authority Matrix
+    contra_rows = "".join(
+        f"<tr><td><strong>{escape(c['topic'])}</strong></td><td>{escape(c['conflict'])}</td><td>{escape(c['resolution'])}</td></tr>"
+        for c in (bundle.get("contradictions") or [])
+    )
+    contra_section = (
+        f'<section class="card"><h2>Reference Sheet Contradictions &amp; Authority Matrix (参考图矛盾显式披露)</h2>'
+        f'<table><thead><tr><th>Discrepancy Topic</th><th>Observed Conflict Across 4K Sheets / .blend</th><th>Adopted Authority &amp; Resolution</th></tr></thead>'
+        f'<tbody>{contra_rows}</tbody></table></section>'
+        if contra_rows else ""
     )
 
     # 25-Part gallery
@@ -470,6 +495,8 @@ def _render_form_html(bundle: dict[str, Any], asset_prefix: str) -> str:
     </table>
   </section>
 
+  {contra_section}
+
   {float_section}
 
   <section class="card">
@@ -515,10 +542,13 @@ th{background:#f5f8fd;color:#1e3a5f;font-weight:700}code{background:#eef4fc;padd
 figure{margin:0;background:#fff;border:1px solid #e2eaf4;border-radius:8px;padding:6px;text-align:center}
 figcaption{font-size:12px;font-weight:600;color:#475569;margin-bottom:5px}
 figure img{width:100%;height:290px;object-fit:contain;display:block;border-radius:4px}
-.onion-box{position:relative;height:290px;background:#fff;border-radius:4px;overflow:hidden}
+.onion-wrap{display:flex;flex-direction:column;gap:6px}
+.onion-box{position:relative;height:262px;background:#f8fafd;border-radius:4px;overflow:hidden}
 .onion-box img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
-.onion-ctrl{position:absolute;bottom:4px;left:6px;right:6px;background:rgba(16,38,74,.78);color:#fff;font-size:11px;padding:3px 8px;border-radius:6px;display:flex;align-items:center;gap:6px}
-.onion-ctrl input{flex:1}
+.onion-ctrl{background:#10264a;color:#fff;font-size:11px;padding:4px 7px;border-radius:6px;display:flex;align-items:center;gap:5px}
+.onion-ctrl input{flex:1;min-width:60px}
+.onion-ctrl button{border:0;border-radius:4px;padding:2px 6px;font-size:10px;font-weight:700;cursor:pointer;background:rgba(255,255,255,.18);color:#fff}
+.onion-ctrl button:hover{background:#fff;color:#10264a}
 .struct-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px}
 .struct-card{border:1px solid #e1eaf5;border-radius:10px;padding:10px;background:#fafcff}.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .pair figure img{height:220px}
@@ -577,10 +607,12 @@ def build_audit_workbench(
             "anchors_mm": bundle["anchors_mm"],
             "ious": {vc["id"]: vc["iou"] for vc in bundle["view_cards"] if vc["iou"]},
             "cal_rows": bundle["cal_rows"],
+            "contradictions": bundle["contradictions"],
         }
 
     html = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
 <title>{escape(title)}</title><style>{WORKBENCH_CSS}</style></head>
 <body>
 <header>
@@ -594,6 +626,13 @@ function switchForm(form, btn) {{
   document.querySelectorAll('.form-pane').forEach(p => p.classList.toggle('active', p.dataset.form === form));
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
+}}
+function setOnion(el, val) {{
+  const wrap = el.closest('.onion-wrap');
+  const v = Math.max(0, Math.min(100, Number(val)));
+  wrap.querySelector('.onion-top').style.opacity = v / 100;
+  wrap.querySelector('input[type="range"]').value = v;
+  wrap.querySelector('.op-val').textContent = Math.round(v) + '%';
 }}
 </script>
 </body></html>"""

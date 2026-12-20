@@ -4,13 +4,13 @@
   "checks": {
     "proportions": {
       "decision": "pass",
-      "observation": "基于 chibi-3view-4k.png / chibi-5view-details-4k.png / chibi-3view-structure-4k.png 建立混合锚点像素标定（冠顶 H=1050 mm、鞋跟后缘 58 mm、裙宽 549.7 mm）：compare_ref_sheet.png 脚底对齐四视图头身比、尾长后伸与裙摆比例吻合，min_z_mm 0.039 mm，左右接地垫 12924.1 / 12784.8 mm²。",
+      "observation": "基于 chibi-3view-4k.png / chibi-5view-details-4k.png / chibi-3view-structure-4k.png 修正真实鞋跟像素标定与实测 3D 网格锚点（冠顶 H=1064.3 mm、鞋跟后缘 61.1 mm、裙宽 549.7 mm、脸宽 320.6 mm）：compare_ref_sheet.png 脚底对齐四视图头身比、尾长与裙摆比例吻合，min_z_mm 0.039 mm，左右接地垫 11944.1 / 11808.0 mm²。",
       "action": "保留当前 4K 像素混合锚定与三点落地基准。"
     },
     "silhouette": {
       "decision": "pass",
-      "observation": "compare_ref_sheet.png 与 workbench 红蓝剪影 Diff 显示：front.png 双翼尖对称探出鞋外（Full IoU 64.6%）；side.png 后发显著收拢、尾柄陡直垂落紧贴白袜（后伸 386.72 mm / 距鞋跟 328.7 mm，较 4K %H 目标 298.9 mm 仅 +10.0%）；rear.png / back-angle.png 呈饱满梨形收腰接宽心形尾扇（Rear Full IoU 72.7%、下尾 IoU 68.0%）。",
-      "action": "保留当前收紧后的侧背廓形；侧视脚踝背缘实测 211.0 mm 略丰满于 4K 单线标定 142.5 mm，属为保证 C2 15.15° 顺滑与双面厚度所做权衡。"
+      "observation": "compare_ref_sheet.png 与 workbench 对齐红蓝 Diff 显示：front.png 双翼尖对称探出鞋外（Full IoU 60.5%）；side.png 后发收拢至 233.23 mm、尾柄陡直垂落紧贴白袜（脚踝背缘 210.84 mm vs 修正后 4K 真实鞋跟目标 223.8 mm 误差仅 -5.8%，后伸 370.66 mm / 距鞋跟 309.6 mm 紧致不拖沓）；rear.png / back-angle.png 呈饱满梨形收腰接宽心形尾扇（Rear Full IoU 71.7%、下尾 IoU 67.5%）。",
+      "action": "保留当前收紧后的侧背廓形与真实鞋跟标定基准。"
     },
     "face": {
       "decision": "pass",
@@ -94,12 +94,12 @@
     },
     "opening": {
       "decision": "pass",
-      "observation": "对照 chibi-3view-structure-4k.png 第 2/4 排完整建模裙内蓬松褶皱南瓜灯笼裤、双腿收口花边与弹性荷叶尾孔环：bloomer-hole.png 与 bloomer-lift.png 展示无空洞、无散点（loose_verts=0）、无裙面穿出（skirt_poke_verts=0）且全部顶点满足 <=3 归一化蒙皮权重，可承接抬尾与仰角特写。",
+      "observation": "对照 chibi-3view-structure-4k.png 第 2/4 排完整建模裙内蓬松褶皱南瓜灯笼裤、双腿收口花边与弹性荷叶尾孔环，并对裤裆左右腿蒙皮做 C1 平滑过渡消除步态撕裂：bloomer-hole.png 与 bloomer-lift.png 展示无空洞、无散点（loose_verts=0）、尾顶零探出腰头（0.0 mm）、静息及抬尾+跨步复合动态下均零外裙穿出（skirt_poke_verts=0，dynamic_stride_lift_skirt_poke=0）。",
       "action": "保留当前完整裙内灯笼裤与荷叶尾孔结构。"
     },
     "stem": {
       "decision": "pass",
-      "observation": "按 4K 背视分层与 structure-4k 扁椭圆截面重建尾柄：中段宽 236.0 mm（对照锚定目标 234.5 mm 误差 +0.6%）、深 155.54 mm、扁度 W/D=1.52（彻底修正 tail-12 偏圆截面），脚踝收腰宽 170.0 mm，背侧最大转折 15.15°（优于 16.0° 理想目标，0 警告）、腹侧 7.89°、背侧/轮廓反弹均为 0.0 mm。",
+      "observation": "按 4K 背视分层与 structure-4k 扁椭圆截面重建尾柄：中段宽 236.0 mm（对照锚定目标 234.5 mm 误差 +0.6%）、深 155.54 mm、扁度 W/D=1.52，脚踝收腰宽 170.0 mm，背侧最大转折进一步降至 14.33°（远优于 16.0° 理想目标，0 警告）、腹侧 8.80°、背侧/轮廓反弹均为 0.0 mm。",
       "action": "保留当前零警告的 C2 扁椭圆收腰尾柄。"
     },
     "belly": {
@@ -109,17 +109,17 @@
     },
     "fork": {
       "decision": "pass",
-      "observation": "fluke-top.png 与 fluke-rear-3q.png 双心形新月尾叶严格按 4K 标定重建：翼展 619.35 mm（对照 %H 619.4 mm / 锚定 582.4 mm 误差 +6.3%，左右偏差 0.0，偏航 0.0°）、中叶厚度 52.61 mm、背侧可见高度 82.81 mm、弦展比 0.354、深心形中央缺口比 0.469（对照 4K 0.502 误差 -6.6%），零翻面（0/0，左右各 113 个双面检验单元）；wag_L / wag_R / lift 三组应力姿态全过。",
+      "observation": "严格遵从用户补充澄清，双叶外形与严格水平朝向仅以 Structure-4K 第 3 排水平俯视图为准（不照搬第 4 排仰视图的窄尖扭转尾叶）：fluke-top.png 与 fluke-rear-3q.png 翼展 620.35 mm（对照 %H 627.8 mm / 锚定 582.4 mm 误差 +6.5%，左右偏差 0.0，偏航 0.0°）、中叶厚度 54.52 mm、背侧可见高度 87.89 mm、弦展比收紧至 0.341、心形中央缺口比 0.420（对照 4K 0.502 误差 -16.3%），零翻面（0/0，左右各 113/114 个双面检验单元）；三组应力姿态全过。",
       "action": "保留当前深缺口圆拱双叶与 <=3 权重蒙皮。"
     },
     "tips": {
       "decision": "pass",
-      "observation": "fluke-side.png 与 fluke-top.png 双叶尖柔润收拢、左右等高（tip_left/right_z_mm 18.51 mm），无尖楔或翘勾，双腹垫稳贴地面。",
+      "observation": "fluke-side.png 与 fluke-top.png 双叶尖柔润收拢、左右等高（tip_left/right_z_mm 19.93 mm），无尖楔或翘勾，双腹垫稳贴地面。",
       "action": "保留当前叶尖弧度与双垫接地。"
     },
     "finish": {
       "decision": "pass",
-      "observation": "严格遵从用户要求移除立绘式尾巴中缝矩形假高光，改用自然定向卡通光影与皇室蓝至冰蓝渐变；Cycles 20spp RGBA 与实时无头 Chrome WebGL2（webgl2-front.png / webgl2-rear3q.png，glError=0，92566 / 90023 不透明像素，151 meshes / 177 joints）观感一致无接缝黑条。",
+      "observation": "严格遵从用户要求移除立绘式尾巴中缝矩形假高光，改用自然定向卡通光影与皇室蓝至冰蓝渐变；Cycles 20spp RGBA 与实时无头 Chrome WebGL2（webgl2-front.png / webgl2-rear3q.png，glError=0，92859 / 90066 不透明像素，151 meshes / 177 joints）观感一致无接缝黑条。",
       "action": "保留当前自然光照尾翼着色与 WebGL2 核验管线。"
     },
     "motion": {

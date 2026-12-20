@@ -47,8 +47,9 @@ FORM_THRESHOLDS = {
         "max_mid_lobe_thickness_mm": 64.0,
         "min_fluke_dorsal_mid_z_mm": 66.0,
         "min_fluke_chord_over_span": 0.23,
-        "max_fluke_chord_over_span": 0.46,
-        "min_fluke_notch_over_chord": 0.22,
+        "max_fluke_chord_over_span": 0.44,
+        "min_fluke_notch_over_chord": 0.24,
+        "max_fluke_notch_over_chord": 0.60,
         "min_grounded_pad_mm2": 150.0,
         "junction_z_max": 0.28,
         "fluke_z_max": 0.14,
@@ -82,15 +83,16 @@ FORM_THRESHOLDS = {
         "max_peduncle_mid_width_mm": 222.0,
         "min_peduncle_mid_depth_mm": 115.0,
         "max_peduncle_mid_depth_mm": 188.0,
-        "min_peduncle_mid_aspect": 1.08,
+        "min_peduncle_mid_aspect": 1.35,
         "min_ankle_waist_width_mm": 84.0,
         "max_ankle_waist_width_mm": 128.0,
         "min_mid_lobe_thickness_mm": 28.0,
         "max_mid_lobe_thickness_mm": 70.0,
         "min_fluke_dorsal_mid_z_mm": 86.0,
         "min_fluke_chord_over_span": 0.23,
-        "max_fluke_chord_over_span": 0.46,
+        "max_fluke_chord_over_span": 0.42,
         "min_fluke_notch_over_chord": 0.20,
+        "max_fluke_notch_over_chord": 0.40,
         "min_grounded_pad_mm2": 400.0,
         "junction_z_max": 0.45,
         "fluke_z_max": 0.18,
@@ -666,6 +668,10 @@ def evaluate_tail_gates(metrics: dict, form: str | None = None) -> dict:
     if metrics["fluke_notch_depth_over_chord"] < cfg["min_fluke_notch_over_chord"]:
         failures.append(
             f"fluke_notch_too_shallow: {metrics['fluke_notch_depth_over_chord']} < {cfg['min_fluke_notch_over_chord']}"
+        )
+    if metrics["fluke_notch_depth_over_chord"] > cfg.get("max_fluke_notch_over_chord", 0.65):
+        failures.append(
+            f"fluke_notch_too_deep: {metrics['fluke_notch_depth_over_chord']} > {cfg['max_fluke_notch_over_chord']}"
         )
     for side, key in (("L", "tip_left_z_mm"), ("R", "tip_right_z_mm")):
         if not (cfg["min_tip_z_mm"] <= metrics[key] <= cfg["max_tip_z_mm"]):

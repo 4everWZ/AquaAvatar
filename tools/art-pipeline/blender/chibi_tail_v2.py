@@ -56,14 +56,14 @@ STATIONS: tuple[tuple[float, float, float, float, float], ...] = (
     (0.118, 0.256, 0.106, 0.071, 2.20),
     (0.123, 0.204, 0.085, 0.059, 2.85),
     (0.136, 0.158, 0.078, 0.054, 3.45),
-    (0.158, 0.120, 0.088, 0.053, 4.05),
-    (0.188, 0.092, 0.118, 0.052, 4.60),
-    (0.222, 0.072, 0.172, 0.050, 5.10),
-    (0.256, 0.056, 0.236, 0.047, 5.50),
-    (0.285, 0.044, 0.284, 0.040, 5.82),
-    (0.308, 0.034, 0.312, 0.031, 6.00),
-    (0.325, 0.025, 0.318, 0.019, 6.00),
-    (0.336, 0.020, 0.310, 0.000, 6.00),
+    (0.158, 0.120, 0.092, 0.053, 4.05),
+    (0.188, 0.092, 0.132, 0.052, 4.60),
+    (0.220, 0.072, 0.194, 0.050, 5.10),
+    (0.252, 0.056, 0.252, 0.047, 5.50),
+    (0.280, 0.044, 0.294, 0.040, 5.82),
+    (0.302, 0.034, 0.314, 0.031, 6.00),
+    (0.318, 0.025, 0.318, 0.019, 6.00),
+    (0.328, 0.020, 0.310, 0.000, 6.00),
 )
 
 
@@ -142,13 +142,13 @@ def generate_chibi_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], n
     dorsal_side = np.maximum(0.0, cos_a)
     local_n = rn[:, None] * cos_a * foil_profile
 
-    # Structure-4K Row 3 Right top-down fluke planform:
-    # Lush convex twin heart-bellies around u=0.44, gentle S-curve sweep into crescent tips,
-    # and a DEEP, CRISP central heart-shaped notch (notch/chord ~ 0.36-0.44!).
-    lobe_belly = np.exp(-(((u - 0.44) / 0.30) ** 2))
-    tip_sweep = _smootherstep(0.62, 1.00, u) * 0.028
-    blade_sweep = fan * (0.056 * lobe_belly + tip_sweep)
-    notch_recess = fan * 0.068 * np.exp(-((u / 0.18) ** 2))
+    # Structure-4K Row 3 Right authoritative horizontal top-down fluke planform:
+    # Wide convex shoulders, lush twin heart-bellies around u=0.44, softly curved crescent tips,
+    # and a crisp central heart-shaped notch (chord/span ~ 0.30-0.32, notch/chord ~ 0.45-0.50!).
+    lobe_belly = np.exp(-(((u - 0.44) / 0.31) ** 2))
+    tip_sweep = _smootherstep(0.60, 1.00, u) * 0.026
+    blade_sweep = fan * (0.048 * lobe_belly + tip_sweep)
+    notch_recess = fan * 0.062 * np.exp(-((u / 0.18) ** 2))
     local_t = blade_sweep - notch_recess
 
     y = cy[:, None] + ny[:, None] * local_n + ty[:, None] * local_t

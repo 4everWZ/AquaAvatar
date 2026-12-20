@@ -4,12 +4,12 @@
   "checks": {
     "proportions": {
       "decision": "pass",
-      "observation": "基于 mature-3view-4k.png / mature-5view-details-4k.png / mature-3view-structure-4k.png 建立混合锚点像素标定（冠顶 H=1580 mm、鞋跟后缘 98 mm、裙宽 660.3 mm）：compare_ref_sheet.png 脚底对齐四视图高挑比例吻合，min_z_mm 0.20 mm，左右接地垫 17207.9 / 17028.6 mm²。",
+      "observation": "基于 mature-3view-4k.png / mature-5view-details-4k.png / mature-3view-structure-4k.png 修正真实鞋跟像素标定与实测 3D 网格锚点（冠顶 H=1581.1 mm、鞋跟后缘 101.0 mm、裙宽 660.3 mm、头宽 286.2 mm）：compare_ref_sheet.png 脚底对齐四视图高挑比例吻合，min_z_mm 0.20 mm，左右接地垫 15713.7 / 15578.6 mm²。",
       "action": "保留当前 4K 混合锚定与稳定接地基准。"
     },
     "silhouette": {
       "decision": "pass",
-      "observation": "compare_ref_sheet.png 与 workbench 红蓝 Diff 显示全面改善：Side 90° Full IoU 由 tail-12 的 60.4% 升至 68.8%（下尾 IoU 59.8%->65.5%），尾长后伸由 583 mm 收紧至 475.61 mm（距鞋跟 377.6 mm，对照 4K 334.2 mm 误差 +13.0%），脚踝背缘由 282 mm 修正至 221.06 mm（对照 4K 222.5 mm 误差 -0.6%）；Rear 180° Full IoU 70.2%、下尾 IoU 68.5%。",
+      "observation": "compare_ref_sheet.png 与清除邻图溢边后的 workbench 红蓝 Diff 显示：尾长后伸由 tail-12 的 583 mm 收紧至 460.24 mm（距真实鞋跟 359.2 mm，对照修正后 4K 目标 381.5 mm 误差仅 -5.8%），脚踝背缘 218.66 mm（对照 4K 263.7 mm 误差 -17.1%）；Rear 180° Full IoU 70.6%、下尾 IoU 70.6%（侧视 64.0%、后斜 65.0%）。",
       "action": "保留当前 4K 像素收紧后的侧背廓形。"
     },
     "face": {
@@ -74,7 +74,7 @@
     },
     "legs": {
       "decision": "pass",
-      "observation": "front.png 与 fluke-side.png 小腿与脚踝肤色保持洁净蜜桃象牙色（无旧紫斑）；g2_leg_clearance 五层切片最小腿尾间隙 8.39 mm（>= 6.0 mm 硬门禁），无腿尾穿插。",
+      "observation": "front.png 与 fluke-side.png 小腿与脚踝肤色保持洁净蜜桃象牙色（无旧紫斑）；g2_leg_clearance 五层切片最小腿尾间隙 14.17 mm（>= 6.0 mm 硬门禁），无腿尾穿插。",
       "action": "保留当前肤色与零穿插间隙。"
     },
     "shoes": {
@@ -89,37 +89,37 @@
     },
     "root": {
       "decision": "pass",
-      "observation": "root-side.png、root-rear.png 与 bloomer-hole.png 尾根严实埋入腰结下方与裙口内衬之内，正中穿过裙内灯笼裤荷叶尾孔环（ruffle_to_tail_root_y_offset_mm 22.7 mm <= 60 mm 门禁）。",
+      "observation": "root-side.png、root-rear.png 与 bloomer-hole.png 尾根严实埋入腰结与灯笼裤腰头下方（tail_above_bloomer_top_mm=0.0 mm，彻底消除早期版本尾根探出腰头 55.9 mm 问题），正中穿过裙内荷叶尾孔环（ruffle_to_tail_root_y_offset_mm 6.6 mm <= 45 mm 门禁）。",
       "action": "保留当前尾根与荷叶尾孔对准结构。"
     },
     "opening": {
       "decision": "pass",
-      "observation": "对照 mature-3view-structure-4k.png 第 2/4 排完整构建裙内南瓜灯笼裤、双腿收口花边与弹性荷叶尾孔环（修正预摆姿骨架变换双乘问题并加外裙褶谷内钳）：bloomer-lift.png 与正常五视图零穿出（skirt_poke_verts=0，loose_verts=0，<=3 归一化蒙皮权重）；已知仅在隐藏外裙的剖视特写 bloomer-hole.png 中可见原 Body 底模深色打底贴图于外裙极深褶谷钳制处微露，外裙开启的常规/抬尾视角完全不可见。",
-      "action": "保留当前完整灯笼裤与尾孔结构；后续若做无裙换装模式再清理 Body 底模打底顶点。"
+      "observation": "对照 mature-3view-structure-4k.png 第 2/4 排完整重建裙内南瓜灯笼裤（腰头抬升至 0.986 m 并贴合 Body 外侧与外裙内侧包络）、双腿收口花边与弹性荷叶尾孔环：bloomer-hole.png 剖视呈纯白洁净南瓜裤零深色底模穿出（body_hip_poke_verts=0，tail_above_bloomer_top_mm=0.0 mm），bloomer-lift.png 与静息/跨步+抬尾复合动态均零外裙穿出（skirt_poke_verts=0，dynamic_stride_lift_skirt_poke=0，loose_verts=0，C1 平滑 <=3 归一化蒙皮权重）。",
+      "action": "保留当前零底模穿出、零外裙穿出、零尾顶探出的完整灯笼裤与荷叶尾孔结构。"
     },
     "stem": {
       "decision": "pass",
-      "observation": "按 4K 分层与 structure-4k 扁椭圆截面重建优雅长尾柄：中段宽 203.2 mm（锚定 178 mm，+14.2%）/ 深 154.59 mm、扁度 W/D=1.31（由 tail-12 反向扁平 0.91 修正），脚踝收腰由 151 mm 收细至 112.57 mm（锚定 95.5 mm，+17.9%），背侧最大转折 16.31°（<= 20.0° 硬门禁，略高于 14.0° 理想提示值）、腹侧 7.50°、反弹 0.0 mm。",
-      "action": "通过本版 G1 验收；后续精修可微调踝弯弧段将背侧转折进一步降至 <= 14.0° 并把 W/D 推近 1.6。"
+      "observation": "按 4K 背视分层与 structure-4k 扁椭圆截面精调优雅长尾柄（已在审查台显式披露 3view-4k 侧背比 0.84 与 Structure-4K 截面比 1.90 的参考图矛盾并取折中扁椭圆）：中段宽 196.67 mm（锚定 178 mm，+10.5%）/ 深 126.43 mm、扁度 W/D=1.56（满足 >=1.35 硬门禁），脚踝收腰 112.23 mm，背侧最大转折由 16.31° 降至 13.69°（优于 14.0° 理想目标，0 警告）、腹侧 8.58°、反弹 0.0 mm。",
+      "action": "保留当前零警告的 C2 扁椭圆收腰尾柄。"
     },
     "belly": {
       "decision": "pass",
-      "observation": "side.png 与 fluke-side.png 冰白浅蓝腹面紧贴小腿后侧（ankle_ventral_y_mm 112.18 mm）顺滑下垂接尾叶底面，渐变柔和无生硬截断。",
+      "observation": "side.png 与 fluke-side.png 冰白浅蓝腹面紧贴小腿后侧（ankle_ventral_y_mm 118.18 mm）顺滑下垂接尾叶底面，渐变柔和无生硬截断。",
       "action": "保留当前垂落腹面过渡。"
     },
     "fork": {
       "decision": "pass",
-      "observation": "fluke-top.png 与 fluke-rear-3q.png 双心形新月尾叶按 4K 精确重建：翼展 732.44 mm（对照 4K 裙宽锚定目标 732.1 mm 误差 +0.0%，由 tail-12 810 mm 精确收紧，左右偏差 0.0、偏航 0.0°），中叶垂直厚度 63.28 mm，背侧中叶可见高度由 77.5 mm 抬升至 97.52 mm，弦展比 0.358，深心形中央缺口比 0.452，零翻面（0/0，左右各 162 个双面检验单元）；三组应力姿态全过。",
+      "observation": "严格遵从用户补充澄清，水平双叶外形仅以 Structure-4K 第 3 排水平俯视图为准（不照搬第 4 排仰视图窄尖尾叶）：fluke-top.png 与 fluke-rear-3q.png 翼展 732.44 mm（对照 4K 裙宽锚定目标 732.9 mm 误差 -0.1%，左右偏差 0.0、偏航 0.0°），中叶厚度 63.73 mm，背侧可见高度 97.12 mm，弦展比 0.340，柔心形浅缺口比修正至 0.303（对照 Structure-4K 0.291 误差仅 +4.3%，同步符合 docs/mature-art.md「浅缺口」），零翻面（0/0，左右各 159 个双面检验单元）；三组应力姿态全过。",
       "action": "保留当前高拱深缺口双叶与 <=3 权重蒙皮。"
     },
     "tips": {
       "decision": "pass",
-      "observation": "fluke-side.png 与 fluke-top.png 双叶尖柔润收拢、左右等高（tip_left/right_z_mm 19.70 mm），双腹垫稳贴地面无翘角或悬空。",
+      "observation": "fluke-side.png 与 fluke-top.png 双叶尖柔润收拢、左右等高（tip_left/right_z_mm 19.46 mm），双腹垫稳贴地面无翘角或悬空。",
       "action": "保留当前叶尖与接地垫。"
     },
     "finish": {
       "decision": "pass",
-      "observation": "遵从用户要求完全去除立绘式尾巴中缝明显矩形高光条，采用自然定向卡通光影与皇室蓝至天蓝冰白渐变；Cycles 20spp RGBA 与实时无头 Chrome WebGL2（webgl2-front.png / webgl2-rear3q.png，glError=0，63742 / 67689 不透明像素，90 meshes / 240 joints）视觉一致。",
+      "observation": "遵从用户要求完全去除立绘式尾巴中缝明显矩形高光条，采用自然定向卡通光影与皇室蓝至天蓝冰白渐变；Cycles 20spp RGBA 与实时无头 Chrome WebGL2（webgl2-front.png / webgl2-rear3q.png，glError=0，63754 / 67457 不透明像素，90 meshes / 240 joints）视觉一致。",
       "action": "保留当前自然光照着色与 WebGL2 核验管线。"
     },
     "motion": {
