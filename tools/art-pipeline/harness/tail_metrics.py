@@ -1,0 +1,463 @@
+"""Pure-Python geometric & curvature metrics for Aqua whale-tail alignment gates.
+
+Works identically inside Blender 5.x and in standalone `uv` unit tests with zero
+third-party dependencies. Coordinates are world meters: +Z up, +Y posterior, +/-X lateral.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Iterable, Sequence
+
+Point3 = tuple[float, float, float]
+Tri = tuple[int, int, int]
+
+FORM_THRESHOLDS = {
+    "chibi": {
+        "max_dorsal_turn_deg": 20.0,
+        "target_dorsal_turn_deg": 16.0,
+        "max_ventral_turn_deg": 22.0,
+        "max_dorsal_rebound_mm": 4.0,
+        "max_span_asymmetry": 0.05,
+        "max_fluke_yaw_deg": 4.5,
+        "min_z_mm": -1.5,
+        "max_min_z_mm": 5.0,
+        "min_notch_mm": 8.0,
+        "min_tip_z_mm": 2.0,
+        "max_tip_z_mm": 48.0,
+        "min_span_mm": 380.0,
+        "max_span_mm": 540.0,
+        "min_grounded_pad_mm2": 150.0,
+        "junction_z_max": 0.28,
+        "fluke_z_max": 0.14,
+        "arc_step_m": 0.022,
+        "midline_band_m": 0.040,
+    },
+    "mature": {
+        "max_dorsal_turn_deg": 20.0,
+        "target_dorsal_turn_deg": 14.0,
+        "max_ventral_turn_deg": 22.0,
+        "max_dorsal_rebound_mm": 4.0,
+        "max_span_asymmetry": 0.05,
+        "max_fluke_yaw_deg": 4.5,
+        "min_z_mm": -1.5,
+        "max_min_z_mm": 5.0,
+        "min_notch_mm": 12.0,
+        "min_tip_z_mm": 2.0,
+        "max_tip_z_mm": 55.0,
+        "min_span_mm": 540.0,
+        "max_span_mm": 720.0,
+        "min_grounded_pad_mm2": 400.0,
+        "junction_z_max": 0.45,
+        "fluke_z_max": 0.18,
+        "arc_step_m": 0.032,
+        "midline_band_m": 0.045,
+    },
+}
+
+
+def _resample_polyline_2d(pts: Sequence[tuple[float, float]], step: float) -> list[tuple[float, float]]:
+    if len(pts) < 2:
+        return list(pts)
+    cum = [0.0]
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        cum.append(cum[-1] + math.hypot(x1 - x0, y1 - y0))
+    total = cum[-1]
+    if total < step * 2.0:
+        return list(pts)
+    n_seg = max(2, int(round(total / step)))
+    out: list[tuple[float, float]] = [pts[0]]
+    j = 0
+    for k in range(1, n_seg):
+        target = total * k / n_seg
+        while j + 1 < len(cum) - 1 and cum[j + 1] < target:
+            j += 1
+        seg_len = cum[j + 1] - cum[j]
+        t = (target - cum[j]) / seg_len if seg_len > 1e-12 else 0.0
+        x = pts[j][0] + (pts[j + 1][0] - pts[j][0]) * t
+        y = pts[j][1] + (pts[j + 1][1] - pts[j][1]) * t
+        out.append((x, y))
+    out.append(pts[-1])
+    return out
+
+
+def _max_turn_angle_deg(pts: Sequence[tuple[float, float]]) -> tuple[float, tuple[float, float] | None]:
+    if len(pts) < 3:
+        return 0.0, None
+    worst = 0.0
+    worst_pt: tuple[float, float] | None = None
+    for i in range(1, len(pts) - 1):
+        v1x, v1y = pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]
+        v2x, v2y = pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]
+        n1, n2 = math.hypot(v1x, v1y), math.hypot(v2x, v2y)
+        if n1 < 1e-9 or n2 < 1e-9:
+            continue
+        cos_a = max(-1.0, min(1.0, (v1x * v2x + v1y * v2y) / (n1 * n2)))
+        ang = math.degrees(math.acos(cos_a))
+        if ang > worst:
+            worst = ang
+            worst_pt = pts[i]
+    return worst, worst_pt
+
+
+def _smooth_curve_1d(values: Sequence[float], passes: int = 1) -> list[float]:
+    arr = list(values)
+    for _ in range(passes):
+        if len(arr) < 3:
+            break
+        nxt = [arr[0]]
+        for i in range(1, len(arr) - 1):
+            nxt.append(0.25 * arr[i - 1] + 0.5 * arr[i] + 0.25 * arr[i + 1])
+        nxt.append(arr[-1])
+        arr = nxt
+    return arr
+
+
+def _extract_sagittal_profiles(
+    dorsal_pts: Sequence[Point3],
+    ventral_pts: Sequence[Point3],
+    junction_z_max: float,
+    arc_step_m: float,
+    midline_band_m: float,
+) -> dict:
+    """Extract side-view dorsal & ventral contours along the peduncle-to-fluke transition."""
+    d_low = [p for p in dorsal_pts if p[2] <= junction_z_max]
+    v_low = [p for p in ventral_pts if p[2] <= junction_z_max]
+    if len(d_low) < 12 or len(v_low) < 12:
+        return {
+            "dorsal_junction_max_turn_deg": 0.0,
+            "ventral_junction_max_turn_deg": 0.0,
+            "dorsal_rebound_mm": 0.0,
+            "silhouette_rebound_mm": 0.0,
+            "dorsal_kink_yz_mm": None,
+            "ventral_kink_yz_mm": None,
+        }
+
+    def _bin_envelope(pts: Sequence[Point3], fn, *, start_after_ceiling: bool) -> list[tuple[float, float]]:
+        y_min = min(p[1] for p in pts)
+        y_max = max(p[1] for p in pts)
+        span_y = max(1e-6, y_max - y_min)
+        n_bins = max(16, min(48, int(round(span_y / (arc_step_m * 0.45)))))
+        bins: list[list[float]] = [[] for _ in range(n_bins)]
+        for _, y, z in pts:
+            bi = min(n_bins - 1, max(0, int((y - y_min) / span_y * n_bins)))
+            bins[bi].append(z)
+        curve = []
+        for i, zs in enumerate(bins):
+            if zs:
+                curve.append((y_min + (i + 0.5) * span_y / n_bins, fn(zs)))
+        if start_after_ceiling and len(curve) >= 5:
+            ceil_z = max(z for _, z in curve) - 0.012
+            last_ceil = max(i for i, (_, z) in enumerate(curve) if z >= ceil_z)
+            if last_ceil < len(curve) - 4:
+                curve = curve[last_ceil:]
+        return curve
+
+    sil_top = _bin_envelope(d_low, max, start_after_ceiling=True)
+    mid_d_low = [p for p in d_low if abs(p[0]) <= midline_band_m]
+    mid_top = _bin_envelope(mid_d_low if len(mid_d_low) >= 12 else d_low, max, start_after_ceiling=True)
+    sil_bot = _bin_envelope(v_low, min, start_after_ceiling=False)
+
+    # Measure concave rebound (valley followed by bump-up) on dorsal silhouette & midline.
+    # Ignore the last 12% of Y where graceful outer fluke tips are allowed to arch slightly up.
+    def _rebound_mm(curve: list[tuple[float, float]], cutoff_frac: float = 0.86) -> float:
+        if len(curve) < 4:
+            return 0.0
+        y0, y1 = curve[0][0], curve[-1][0]
+        y_cut = y0 + (y1 - y0) * cutoff_frac
+        trimmed = [p for p in curve if p[0] <= y_cut]
+        if len(trimmed) < 3:
+            trimmed = curve
+        zs = [p[1] for p in trimmed]
+        best = 0.0
+        running_min = zs[0]
+        for z in zs[1:]:
+            if z < running_min:
+                running_min = z
+            elif z - running_min > best:
+                best = z - running_min
+        return best * 1000.0
+
+    def _turn(curve: list[tuple[float, float]], end_frac: float = 0.90) -> tuple[float, list[float] | None]:
+        if len(curve) < 4:
+            return 0.0, None
+        y0, y1 = curve[0][0], curve[-1][0]
+        y_end = y0 + (y1 - y0) * end_frac
+        body = [p for p in curve if p[0] <= y_end]
+        if len(body) < 4:
+            body = curve
+        ys = [p[0] for p in body]
+        zs = _smooth_curve_1d([p[1] for p in body], passes=1)
+        resampled = _resample_polyline_2d(list(zip(ys, zs)), arc_step_m)
+        deg, pt = _max_turn_angle_deg(resampled)
+        return deg, ([round(pt[0] * 1000.0, 1), round(pt[1] * 1000.0, 1)] if pt else None)
+
+    d_deg, d_pt = _turn(sil_top, end_frac=0.92)
+    v_deg, v_pt = _turn(sil_bot, end_frac=0.88)
+    m_deg, _ = _turn(mid_top, end_frac=0.92)
+
+    return {
+        "dorsal_junction_max_turn_deg": round(max(d_deg, m_deg), 2),
+        "ventral_junction_max_turn_deg": round(v_deg, 2),
+        "dorsal_rebound_mm": round(_rebound_mm(mid_top), 2),
+        "silhouette_rebound_mm": round(_rebound_mm(sil_top), 2),
+        "dorsal_kink_yz_mm": d_pt,
+        "ventral_kink_yz_mm": v_pt,
+    }
+
+
+def analyze_tail_mesh(
+    vertices: Sequence[Point3],
+    triangles: Sequence[Tri],
+    form: str,
+) -> dict:
+    """Compute comprehensive curvature, symmetry, anti-flip, and grounding metrics."""
+    if form not in FORM_THRESHOLDS:
+        raise ValueError(f"Unsupported form: {form}")
+    if not vertices or not triangles:
+        raise ValueError("Tail mesh has no vertices or triangles")
+
+    cfg = FORM_THRESHOLDS[form]
+    verts = [(float(p[0]), float(p[1]), float(p[2])) for p in vertices]
+
+    xs = [p[0] for p in verts]
+    ys = [p[1] for p in verts]
+    zs = [p[2] for p in verts]
+
+    min_x, max_x = min(xs), max(xs)
+    min_y, max_y = min(ys), max(ys)
+    min_z, max_z = min(zs), max(zs)
+
+    left_span = abs(min_x)
+    right_span = abs(max_x)
+    total_span = max_x - min_x
+    span_asym = abs(left_span - right_span) / max(left_span, right_span, 1e-6)
+
+    # Identify extreme left & right fluke tips (outermost 3% of each side).
+    left_tip_pts = [p for p in verts if p[0] <= min_x + 0.015]
+    right_tip_pts = [p for p in verts if p[0] >= max_x - 0.015]
+    left_tip = (
+        sum(p[0] for p in left_tip_pts) / len(left_tip_pts),
+        sum(p[1] for p in left_tip_pts) / len(left_tip_pts),
+        sum(p[2] for p in left_tip_pts) / len(left_tip_pts),
+    )
+    right_tip = (
+        sum(p[0] for p in right_tip_pts) / len(right_tip_pts),
+        sum(p[1] for p in right_tip_pts) / len(right_tip_pts),
+        sum(p[2] for p in right_tip_pts) / len(right_tip_pts),
+    )
+    fluke_yaw_deg = abs(math.degrees(math.atan2(right_tip[1] - left_tip[1], max(1e-6, right_tip[0] - left_tip[0]))))
+
+    # Central notch: trailing-most point near midline (|x| <= 12 mm) below fluke_z_cap.
+    fluke_z_cap = min_z + cfg["fluke_z_max"]
+    notch_cands = [p for p in verts if abs(p[0]) <= 0.012 and p[2] <= fluke_z_cap]
+    if notch_cands:
+        notch_pt = max(notch_cands, key=lambda p: p[1])
+        notch_height_mm = notch_pt[2] * 1000.0
+    else:
+        notch_pt = (0.0, max_y, min_z)
+        notch_height_mm = 0.0
+
+    # Triangle normals, anti-flip check, and grounded support pad areas.
+    dorsal_nz_min = 1.0
+    ventral_nz_max = -1.0
+    dorsal_checked = 0
+    ventral_checked = 0
+    dorsal_flipped = 0
+    ventral_flipped = 0
+    grounded_area_l_mm2 = 0.0
+    grounded_area_r_mm2 = 0.0
+
+    # Interior blade region: centered on the fluke's actual lateral midpoint (`fluke_mid_x`) so
+    # laterally swung stress poses (`wag_L` / `wag_R`) still thoroughly verify both blades!
+    fluke_z_cap = min_z + cfg["fluke_z_max"]
+    low_verts = [p for p in verts if p[2] <= fluke_z_cap]
+    if low_verts:
+        f_min_x = min(p[0] for p in low_verts)
+        f_max_x = max(p[0] for p in low_verts)
+        fluke_mid_x = 0.5 * (f_min_x + f_max_x)
+        fluke_span_x = max(1e-6, f_max_x - f_min_x)
+        f_min_y = min(p[1] for p in low_verts)
+        f_max_y = max(p[1] for p in low_verts)
+        blade_y_start = f_min_y + (f_max_y - f_min_y) * 0.25
+        blade_y_end = f_min_y + (f_max_y - f_min_y) * 0.96
+    else:
+        fluke_mid_x = 0.5 * (min_x + max_x)
+        fluke_span_x = max(1e-6, total_span)
+        blade_y_start = min_y + (max_y - min_y) * 0.58
+        blade_y_end = min_y + (max_y - min_y) * 0.96
+    blade_x_min = fluke_span_x * 0.14
+    blade_x_max = fluke_span_x * 0.42
+
+    # Track upper/lower faces per (x,y) column on the blades to measure thickness & catch 180-deg sheet flips.
+    cell_size = 0.016
+    blade_cells: dict[tuple[int, int], list[tuple[float, float]]] = {}
+    dorsal_pts: list[Point3] = []
+    ventral_pts: list[Point3] = []
+
+    for i0, i1, i2 in triangles:
+        p0, p1, p2 = verts[i0], verts[i1], verts[i2]
+        ux, uy, uz = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+        vx, vy, vz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+        nx = uy * vz - uz * vy
+        ny = uz * vx - ux * vz
+        nz = ux * vy - uy * vx
+        n_len = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if n_len < 1e-12:
+            continue
+        ny_u = ny / n_len
+        nz_u = nz / n_len
+        cx = (p0[0] + p1[0] + p2[0]) / 3.0
+        cy = (p0[1] + p1[1] + p2[1]) / 3.0
+        cz = (p0[2] + p1[2] + p2[2]) / 3.0
+
+        if ny_u > 0.12 or nz_u > 0.25:
+            dorsal_pts.append((cx, cy, cz))
+        if ny_u < -0.12 or nz_u < -0.25:
+            ventral_pts.append((cx, cy, cz))
+
+        # Grounded support pad check (all 3 verts within 2.5 mm of ground plane, downward-facing).
+        if p0[2] <= 0.0025 and p1[2] <= 0.0025 and p2[2] <= 0.0025 and nz_u < -0.5:
+            area_mm2 = 0.5 * abs(nz) * 1e6
+            if cx < fluke_mid_x:
+                grounded_area_l_mm2 += area_mm2
+            elif cx > fluke_mid_x:
+                grounded_area_r_mm2 += area_mm2
+
+        rel_x = abs(cx - fluke_mid_x)
+        if blade_y_start <= cy <= blade_y_end and blade_x_min <= rel_x <= blade_x_max and cz <= fluke_z_cap and abs(nz_u) >= 0.45:
+            key = (int(math.floor(cx / cell_size)), int(math.floor(cy / cell_size)))
+            blade_cells.setdefault(key, []).append((cz, nz_u))
+
+    min_blade_thickness_mm = 999.0
+    two_sided_cells = 0
+    for samples in blade_cells.values():
+        up_faces = [s for s in samples if s[1] > 0.0]
+        dn_faces = [s for s in samples if s[1] < 0.0]
+        if not up_faces or not dn_faces:
+            continue
+        # In any valid two-sided column on a horizontal fluke, upward-facing dorsal faces must sit
+        # strictly above downward-facing ventral faces. If inverted (180-deg flip), up sits below down.
+        two_sided_cells += 1
+        mean_up_z = sum(s[0] for s in up_faces) / len(up_faces)
+        mean_dn_z = sum(s[0] for s in dn_faces) / len(dn_faces)
+        signed_thick_mm = (mean_up_z - mean_dn_z) * 1000.0
+        min_blade_thickness_mm = min(min_blade_thickness_mm, signed_thick_mm)
+        dorsal_checked += 1
+        ventral_checked += 1
+        dorsal_nz_min = min(dorsal_nz_min, min(s[1] for s in up_faces))
+        ventral_nz_max = max(ventral_nz_max, max(s[1] for s in dn_faces))
+        if signed_thick_mm <= 0.0:
+            dorsal_flipped += 1
+            ventral_flipped += 1
+
+    if two_sided_cells == 0 or min_blade_thickness_mm == 999.0:
+        min_blade_thickness_mm = 0.0
+
+    sagittal = _extract_sagittal_profiles(
+        dorsal_pts,
+        ventral_pts,
+        junction_z_max=min_z + cfg["junction_z_max"],
+        arc_step_m=cfg["arc_step_m"],
+        midline_band_m=cfg["midline_band_m"],
+    )
+
+    metrics = {
+        "form": form,
+        "vertex_count": len(verts),
+        "triangle_count": len(triangles),
+        "fluke_span_mm": round(total_span * 1000.0, 2),
+        "left_span_mm": round(left_span * 1000.0, 2),
+        "right_span_mm": round(right_span * 1000.0, 2),
+        "span_asymmetry_ratio": round(span_asym, 4),
+        "fluke_yaw_deg": round(fluke_yaw_deg, 2),
+        "tail_depth_y_mm": round((max_y - min_y) * 1000.0, 2),
+        "tail_height_z_mm": round((max_z - min_z) * 1000.0, 2),
+        "min_z_mm": round(min_z * 1000.0, 3),
+        "notch_height_mm": round(notch_height_mm, 2),
+        "tip_left_z_mm": round(left_tip[2] * 1000.0, 2),
+        "tip_right_z_mm": round(right_tip[2] * 1000.0, 2),
+        "grounded_area_left_mm2": round(grounded_area_l_mm2, 1),
+        "grounded_area_right_mm2": round(grounded_area_r_mm2, 1),
+        "grounded_pads_both_sides": (
+            grounded_area_l_mm2 >= cfg["min_grounded_pad_mm2"]
+            and grounded_area_r_mm2 >= cfg["min_grounded_pad_mm2"]
+        ),
+        "blade_cells_checked": len(blade_cells),
+        "dorsal_faces_checked": dorsal_checked,
+        "ventral_faces_checked": ventral_checked,
+        "dorsal_flipped_faces": dorsal_flipped,
+        "ventral_flipped_faces": ventral_flipped,
+        "dorsal_min_nz": round(dorsal_nz_min, 4) if dorsal_checked else 0.0,
+        "ventral_max_nz": round(ventral_nz_max, 4) if ventral_checked else 0.0,
+        "min_fluke_thickness_mm": round(min_blade_thickness_mm, 2),
+        **sagittal,
+    }
+    return metrics
+
+
+def evaluate_tail_gates(metrics: dict, form: str | None = None) -> dict:
+    """Evaluate hard pass/fail alignment gates against the Anime-Game modeling rubric."""
+    target_form = form or metrics["form"]
+    cfg = FORM_THRESHOLDS[target_form]
+    failures: list[str] = []
+    warnings: list[str] = []
+
+    if metrics["dorsal_junction_max_turn_deg"] > cfg["max_dorsal_turn_deg"]:
+        failures.append(
+            f"dorsal_kink: {metrics['dorsal_junction_max_turn_deg']} deg > {cfg['max_dorsal_turn_deg']} deg"
+        )
+    elif metrics["dorsal_junction_max_turn_deg"] > cfg.get("target_dorsal_turn_deg", cfg["max_dorsal_turn_deg"]):
+        warnings.append(
+            f"dorsal_turn_above_target: {metrics['dorsal_junction_max_turn_deg']} deg > {cfg['target_dorsal_turn_deg']} deg"
+        )
+    if metrics["ventral_junction_max_turn_deg"] > cfg["max_ventral_turn_deg"]:
+        failures.append(
+            f"ventral_kink: {metrics['ventral_junction_max_turn_deg']} deg > {cfg['max_ventral_turn_deg']} deg"
+        )
+    if metrics["dorsal_rebound_mm"] > cfg["max_dorsal_rebound_mm"]:
+        failures.append(
+            f"dorsal_rebound_bump: {metrics['dorsal_rebound_mm']} mm > {cfg['max_dorsal_rebound_mm']} mm"
+        )
+    if metrics["silhouette_rebound_mm"] > cfg["max_dorsal_rebound_mm"] * 1.4:
+        failures.append(
+            f"silhouette_rebound_bump: {metrics['silhouette_rebound_mm']} mm > {cfg['max_dorsal_rebound_mm'] * 1.4:.1f} mm"
+        )
+    if metrics["span_asymmetry_ratio"] > cfg["max_span_asymmetry"]:
+        failures.append(
+            f"span_asymmetry: {metrics['span_asymmetry_ratio']} > {cfg['max_span_asymmetry']}"
+        )
+    if metrics["fluke_yaw_deg"] > cfg["max_fluke_yaw_deg"]:
+        failures.append(
+            f"fluke_yaw_twist: {metrics['fluke_yaw_deg']} deg > {cfg['max_fluke_yaw_deg']} deg"
+        )
+    if metrics["dorsal_faces_checked"] == 0 or metrics["ventral_faces_checked"] == 0:
+        failures.append("blade_sheets_missing: unable to verify both dorsal and ventral fluke surfaces")
+    if metrics["dorsal_flipped_faces"] > 0 or metrics["ventral_flipped_faces"] > 0:
+        failures.append(
+            f"fluke_flip_veto: dorsal_flipped={metrics['dorsal_flipped_faces']} ventral_flipped={metrics['ventral_flipped_faces']}"
+        )
+    if metrics["min_fluke_thickness_mm"] <= 0.5:
+        failures.append(f"collapsed_fluke_sheet: min_thickness={metrics['min_fluke_thickness_mm']} mm")
+    if not (cfg["min_z_mm"] <= metrics["min_z_mm"] <= cfg["max_min_z_mm"]):
+        failures.append(f"ground_contact_z: {metrics['min_z_mm']} mm outside [{cfg['min_z_mm']}, {cfg['max_min_z_mm']}]")
+    if not metrics["grounded_pads_both_sides"]:
+        failures.append(
+            f"ungrounded_lobe_pad: L={metrics['grounded_area_left_mm2']} mm2, R={metrics['grounded_area_right_mm2']} mm2"
+        )
+    if metrics["notch_height_mm"] < cfg["min_notch_mm"]:
+        failures.append(f"flat_central_notch: {metrics['notch_height_mm']} mm < {cfg['min_notch_mm']} mm")
+    if not (cfg["min_span_mm"] <= metrics["fluke_span_mm"] <= cfg["max_span_mm"]):
+        failures.append(
+            f"fluke_span_range: {metrics['fluke_span_mm']} mm outside [{cfg['min_span_mm']}, {cfg['max_span_mm']}]"
+        )
+    for side, key in (("L", "tip_left_z_mm"), ("R", "tip_right_z_mm")):
+        if not (cfg["min_tip_z_mm"] <= metrics[key] <= cfg["max_tip_z_mm"]):
+            warnings.append(f"tip_{side}_height: {metrics[key]} mm outside ideal [{cfg['min_tip_z_mm']}, {cfg['max_tip_z_mm']}]")
+
+    return {
+        "pass": len(failures) == 0,
+        "failures": failures,
+        "warnings": warnings,
+        "thresholds": cfg,
+    }

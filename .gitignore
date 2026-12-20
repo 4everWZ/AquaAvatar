@@ -170,6 +170,14 @@
 .env*
 .env*/
 **/.*/
+# 允许仓库级公开技能说明（.agents/skills/），其余隐藏目录与 .local/ 仍严格忽略。
+!/.agents/
+!/.agents/skills/
+!/.agents/skills/**/
+!/.agents/skills/**/*.md
+!/.agents/skills/**/*.json
+!/.agents/skills/**/*.yaml
+!/.agents/skills/**/*.yml
 **/.local/
 **/node_modules/
 **/__pycache__/

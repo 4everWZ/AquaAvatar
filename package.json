@@ -7,6 +7,7 @@
     "pnpm": "10.28.1"
   },
   "scripts": {
+    "art:harness": "uv run --project tools/art-pipeline --locked --offline python -B tools/art-pipeline/harness/run_harness.py",
     "art:review": "uv run --project tools/art-pipeline --locked --offline python -B tools/art-pipeline/blender/figure_review.py",
     "p0": "uv run --project tools/art-pipeline --locked python tools/art-pipeline/preflight.py",
     "test": "uv run --project tools/art-pipeline --locked python -m unittest discover -s tools/art-pipeline/tests"

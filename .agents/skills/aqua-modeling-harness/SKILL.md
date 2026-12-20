@@ -1,0 +1,57 @@
+---
+name: aqua-modeling-harness
+description: High-standard anime-game ("二游") 3D character modeling alignment harness for Aqua Avatar (Chibi & Mature). Enforces reference-sheet alignment, C2 tail-to-fluke curvature continuity (zero kink/flip/dorsal fin), non-destructive milestone checkpoints, Blender QA/rig/export gates, multi-angle + macro + posed deformation renders, and WebGL2 runtime GLB verification.
+---
+
+# Aqua Anime-Game Modeling Alignment Harness
+
+Use this skill whenever refining, auditing, or upgrading the 3D Blender assets and GLB exports for **Aqua Chibi** or **Aqua Mature**. Treat every change as an iterative engineering + art-direction loop backed by hard geometric gates, real multi-angle Cycles renders, deformation stress tests, and runtime GLB verification.
+
+## Core Non-Negotiables
+
+1. **Pure local toolchain only.** Run local Blender 5.x (`BLENDER_EXE`), local Python/uv tools, and local skills (`blender-core`, `blender-asset-qa`, `blender-character-rigging`, `blender-export-pipelines`, `blender-stylized-npr`). Never upload private artwork or `.blend` masters to external 3D generation APIs.
+2. **Protect immutable source masters.** Never overwrite `.local/source-assets/blender/*`, `.local/sprite-build/q/aqua_q_master.blend`, or `.local/reviews/tail-08/*`. Always script reproducible upgrades into versioned milestones under `.local/models/<form>_milestones/` and promote passing builds to `.local/models/<form>_v1/`.
+3. **Full-sheet reference alignment first.** Before editing geometry or shaders, inspect the full character design sheets, 4K 3-view anatomy/structure sheets (pelvis-to-tail cross-sections, bloomer opening, skeletal curve, fluke planform), and 5-view detail sheets resolved from `.local/references.json` or local reference folders. Never rely on cropped fragments or rejected drafts.
+4. **Hard veto defects (instant rejection):**
+   - Any **kink, concave step, sharp crease, or twin-bun hoof bulge** at the peduncle-to-fluke junction.
+   - Any **180° fluke flip**, inverted dorsal/ventral normals, self-intersecting fluke sheets, or fixed rest-pose fluke yaw twist.
+   - Any **dorsal fin** on the whale tail.
+   - Any **missing textures**, unweighted tail vertices, `> 4` bone influences per vertex on WebGL2-exported skins, or broken AI Care BlendShapes.
+   - Any **muddy grey/lilac cast on snowy-white lace/bows**, Cycles noise on `Principled` bow knots mixed into `Emission` toon scenes, or EEVEE black-dot outline artifacts on fingers.
+5. **Mechanical pass never replaces visual sign-off.** Every milestone must be inspected across all 11 standard views, tail-junction macros (`fluke-side`, `fluke-top`, `fluke-rear-3q`), face close-up, AI Care 2x2 expression sheet, and posed deformation stress shots (`pose-wag-L`, `pose-wag-R`, `pose-lift`).
+
+## End-to-End Harness Workflow
+
+Execute every iteration through the repository harness (`tools/art-pipeline/harness/run_harness.py`):
+
+```powershell
+# 1. Run full harness on a milestone tag (builds, inspects, renders, exports GLB, runs QA + live WebGL2 + runtime tests)
+pnpm run art:harness -- --form chibi --milestone m04_polish --gpu --verify-webgl2
+pnpm run art:harness -- --form mature --milestone m05_polish --gpu --verify-webgl2
+
+# 2. Inspect generated contact sheets, macro views, AND live WebGL2 renders in `.local/models/<form>_milestones/<milestone>/renders/`
+#    Compare side-by-side against the 4K structure & 5-view reference sheets using the rubric.
+
+# 3. Iterate parameters/geometry/materials, save a new milestone (`m0N_...`), and re-run until ALL gates + visual checks pass.
+
+# 4. Promote the verified milestone (with continuous motion clips & live WebGL2 check) to canonical v1 outputs and current review folder
+pnpm run art:harness -- --form chibi --milestone m04_final --render-motion --verify-webgl2 --promote --review-rev 11 --gpu --run-runtime-tests
+pnpm run art:harness -- --form mature --milestone m05_final --render-motion --verify-webgl2 --promote --review-rev 11 --gpu --run-runtime-tests
+```
+
+## Five Alignment Gates
+
+| Gate | Automated Tool / Check | Failure Condition |
+|---|---|---|
+| **G1. Tail Curvature & Anti-Flip** | `tools/art-pipeline/harness/tail_metrics.py` | Dorsal/ventral junction kink angle exceeds threshold, concave dip above fluke, negative thickness, inverted dorsal/ventral normals, yaw asymmetry `> 4°`, floating or buried floor pads (`min_z`), missing central notch clearance |
+| **G2. Mesh, Material & Rig Integrity** | `blender_inspect.py` + `blender-asset-qa` (`qa_check`) + `blender-character-rigging` (`rig_check`) | Missing images, non-manifold tail skin, unweighted tail/bow vertices, `> 4` influences/vertex, missing/zeroed AI Care shape keys (`Mouth_Gulp_Open`, `Cheek_Puff_Chew`, `Eye_Peek_Curious`, `Eye_Happy_Arc`), non-zero Basis mix, or blue tail bleed-through into the white rear waist bow (`g2_bow_clearance`) |
+| **G3. Multi-Angle + Macro + Stress + Motion Renders** | Cycles GPU RGBA renders + `alignment_sheet.png` + `motion_sheet.png` | Visual discrepancy vs 4K sheets in silhouette, junction smoothness, rounded crescent fluke shape, bow shape/color, lace purity, shin-ankle seam, finger readability, expression clarity, wag/lift deformation collapse, or continuous walk/look-back motion defects |
+| **G4. GLB Round-Trip & Live WebGL2 Runtime** | `blender-export-pipelines` (`check_export --require materials uv skin morphs`) + live headless Chrome/Edge WebGL2 capture (`--verify-webgl2`) + `node --test packages/aqua-avatar-runtime/src/runtime.test.mjs` | Broken GLB structure, black UV bake seams, dropped alpha cutouts, ghost GN-deleted geometry, stray `COLOR_0` tinting, joint clamping (`> MAX_SKIN_JOINTS`), empty WebGL2 render, or `computeSkinMatrices` NaN |
+| **G5. 25-Item Figure Audit** | `tools/art-pipeline/blender/art_review.py` & `figure_review.py` | Schema violation or unresolved visual defect in `evaluations/results/figure-<rev>/{chibi,mature}.json` |
+
+## Companion References
+
+- Detailed quantitative thresholds and anime-game ("二游") visual criteria: [references/alignment-rubric.md](references/alignment-rubric.md)
+- Non-destructive milestone storage, promotion, and rollback protocol: [references/milestone-protocol.md](references/milestone-protocol.md)
+- Repository art specifications: `docs/requirements.md` (A1–A5), `docs/mature-art.md`, `tools/art-pipeline/figure-review.md`
+- Upstream Blender specialist skills: `blender-core`, `blender-asset-qa`, `blender-character-rigging`, `blender-export-pipelines`, `blender-stylized-npr`, `lida-avatar-workflow`
