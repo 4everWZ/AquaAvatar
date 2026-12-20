@@ -485,6 +485,20 @@ test('ApprovalCard confirms once via Telegram inline button & QQ reply code; rej
   assert.equal(sendCardRes.ok, true);
   assert.ok(qqSent[0].body.message.includes(`确认 ${qqIssued.code4}`));
 
+  // Mismatched code4 with matching cardId and nonce: null must be rejected without consuming the card.
+  const wrongCode = qqIssued.code4 === '0000' ? '9999' : '0000';
+  const badCodeRes = await gateway.confirmApproval({
+    channel: 'qq_onebot_v11',
+    cardId: qqIssued.card.cardId,
+    code4: wrongCode,
+    nonce: null,
+    decision: 'approve',
+    senderId: '20002',
+  });
+  assert.equal(badCodeRes.ok, false);
+  assert.equal(badCodeRes.reason, 'invalid_nonce');
+  assert.equal(executed.length, 1);
+
   const qqConfirm = await qq.processEvent({
     post_type: 'message',
     message_type: 'private',
