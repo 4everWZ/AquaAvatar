@@ -23,29 +23,47 @@ def _make_synthetic_tail(
     yaw_deg: float = 0.0,
     flip_flukes: bool = False,
     lift_z_m: float = 0.0,
+    shallow_lizard: bool = False,
     form: str = "chibi",
 ) -> tuple[list[tuple[float, float, float]], list[tuple[int, int, int]]]:
-    """Generate a closed smooth parametric whale-tail mesh with optional injected defects."""
-    scale = 1.0 if form == "chibi" else 1.45
-    n_rows = 28
+    """Generate a closed smooth parametric whale-tail mesh matching 4K J-curve proportions (or defective ramp)."""
+    scale = 1.0 if form == "chibi" else 1.44
+    n_rows = 36
     n_seg = 48
     verts: list[tuple[float, float, float]] = []
     tris: list[tuple[int, int, int]] = []
     yaw = math.radians(yaw_deg)
-    cy_pivot = 0.34 * scale
+    cy_pivot = (0.30 if not shallow_lizard else 0.40) * scale
 
     for r in range(n_rows):
         t = r / (n_rows - 1)  # 0 at pelvic root -> 1 at fluke trailing edge
-        # Smooth J-curve centerline in Y-Z
-        cy = (0.12 + 0.17 * t + 0.16 * (t ** 2.2)) * scale
-        cz = (0.45 * ((1.0 - t) ** 1.65) + 0.015) * scale
-        # Half-width X: thick root -> narrow neck around t=0.6 -> wide crescent fluke
-        half_x = (0.080 * (1.0 - 0.38 * math.sin(math.pi * min(1.0, t / 0.72)))) * scale
-        fan = max(0.0, (t - 0.56) / 0.44)
-        fan_s = fan * fan * (3.0 - 2.0 * fan)
-        half_x = half_x * (1.0 - fan_s) + (0.230 * scale) * fan_s
-        # Sagittal half-depth tapering smoothly into blade thickness
-        half_d = (0.075 * ((1.0 - t) ** 1.2) + 0.014 * (1.0 - t * 0.65)) * scale
+        if shallow_lizard:
+            # Defective tail-11-style shallow diagonal skinny ramp sticking far backward
+            cy = (0.08 + 0.46 * t) * scale
+            cz = (0.45 * ((1.0 - t) ** 1.35) + 0.012) * scale
+            half_x = (0.072 * (1.0 - 0.35 * math.sin(math.pi * min(1.0, t / 0.72)))) * scale
+            fan = max(0.0, (t - 0.62) / 0.38)
+            fan_s = fan * fan * (3.0 - 2.0 * fan)
+            half_x = half_x * (1.0 - fan_s) + (0.215 * scale) * fan_s
+            half_d = (0.068 * ((1.0 - t) ** 1.3) * (1.0 - fan_s) + 0.005 * (1.0 - t * 0.4)) * scale
+        else:
+            # Steep anime whale-tail J-curve dropping vertically behind heels then sweeping into plump wide flukes
+            if form == "chibi":
+                cy = 0.085 + 0.095 * math.sin(min(1.0, t / 0.60) * math.pi * 0.5) + 0.195 * (max(0.0, t - 0.40) / 0.60) ** 1.7
+                cz = 0.425 * ((1.0 - t) ** 1.80) + 0.026
+                ped_w = 0.112 * (0.72 + 0.28 * math.sin(min(1.0, t / 0.52) * math.pi))
+                fan = max(0.0, (t - 0.56) / 0.44)
+                fan_s = fan * fan * (3.0 - 2.0 * fan)
+                half_x = ped_w * (1.0 - fan_s) + 0.280 * fan_s
+                half_d = 0.096 * (1.0 - 0.50 * (t ** 1.15)) * (1.0 - 0.30 * fan_s) + 0.024 * fan_s * (1.0 - 0.45 * fan)
+            else:
+                cy = 0.12 + 0.10 * math.sin(min(1.0, t / 0.60) * math.pi * 0.5) + 0.305 * (max(0.0, t - 0.42) / 0.58) ** 1.65
+                cz = 0.90 * ((1.0 - t) ** 1.95) + 0.032
+                ped_w = 0.122 * (0.62 + 0.38 * math.sin(min(1.0, t / 0.48) * math.pi))
+                fan = max(0.0, (t - 0.58) / 0.42)
+                fan_s = fan * fan * (3.0 - 2.0 * fan)
+                half_x = ped_w * (1.0 - fan_s) + 0.405 * fan_s
+                half_d = 0.115 * (1.0 - 0.56 * (t ** 1.2)) * (1.0 - 0.28 * fan_s) + 0.028 * fan_s * (1.0 - 0.45 * fan)
 
         for j in range(n_seg):
             ang = 2.0 * math.pi * j / n_seg
@@ -53,12 +71,13 @@ def _make_synthetic_tail(
             x = half_x * s
             a = abs(s)
             # Swept crescent trailing edge on blades
-            sweep = fan_s * 0.055 * scale * (a ** 1.7)
-            y = cy + half_d * c * (1.0 - fan_s * 0.75) + sweep
-            # Blade vertical thickness with smooth monotonic dorsal descent & scalloped trailing notch
-            z_thick = half_d * c * (0.28 + 0.72 * fan_s)
-            notch = fan_s * 0.018 * scale * math.exp(-((a / 0.22) ** 2)) * (1.0 - max(0.0, c) * 0.8)
-            tip_arch = fan_s * 0.014 * scale * (a ** 2.4) * (1.0 - max(0.0, c) * 0.6)
+            sweep = fan_s * (0.040 if not shallow_lizard else 0.055) * scale * (a ** 1.6)
+            y = cy + half_d * c * (1.0 - fan_s * 0.72) + sweep
+            # Smooth plump hydrofoil cross-section (zero sudden step bump on dorsal crest!)
+            foil = 1.0 - fan_s * 0.28 * (a ** 1.6)
+            z_thick = half_d * c * foil * (0.35 + 0.65 * fan_s)
+            notch = fan_s * 0.016 * scale * math.exp(-((a / 0.22) ** 2)) * (1.0 - max(0.0, c) * 0.8)
+            tip_arch = fan_s * 0.006 * scale * (a ** 2.4) * (1.0 - max(0.0, c) * 0.6)
             z = cz + z_thick + notch + tip_arch
             # Smoothly seat lower belly pads onto z = 0 without creating a hard step
             pad = fan_s * math.exp(-(((a - 0.45) / 0.30) ** 2))
@@ -239,6 +258,17 @@ class ModelingHarnessTests(unittest.TestCase):
             res = _verify_webgl2_render(missing_glb, Path(tmp) / "renders", "chibi")
             self.assertFalse(res["pass"])
             self.assertEqual(res["reason"], "glb_missing")
+
+    def test_shallow_skinny_lizard_tail_fails_proportion_gates(self):
+        for form in ("chibi", "mature"):
+            with self.subTest(form=form):
+                verts, tris = _make_synthetic_tail(shallow_lizard=True, form=form)
+                metrics = analyze_tail_mesh(verts, tris, form)
+                gate = evaluate_tail_gates(metrics, form)
+                self.assertFalse(gate["pass"], f"{form} shallow lizard ramp unexpectedly passed: {metrics}")
+                joined = " ".join(gate["failures"])
+                for expected in ("ankle_heel_proximity", "posterior_reach_range", "fluke_span_range", "fluke_too_thin"):
+                    self.assertIn(expected, joined, f"{form} missing {expected} in {gate['failures']}")
 
 
 if __name__ == "__main__":

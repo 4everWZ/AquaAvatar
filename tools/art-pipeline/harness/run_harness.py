@@ -160,6 +160,119 @@ def build_alignment_sheet(render_dir: Path, out_path: Path, title: str, metrics_
     return out_path
 
 
+def resolve_ref_4k_dir() -> Path | None:
+    """Resolve local 4K reference sheet folder from parent of `.local/references.json` (no hardcoded paths)."""
+    ref_json = LOCAL_DIR / "references.json"
+    if not ref_json.is_file():
+        return None
+    try:
+        data = json.loads(ref_json.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    for val in data.values():
+        p = Path(str(val))
+        for cand in (p.parent, p.parent.parent):
+            if cand.is_dir() and (cand / "chibi-3view-4k.png").is_file() and (cand / "mature-3view-4k.png").is_file():
+                return cand
+    return None
+
+
+def _crop_norm(img: Image.Image, box_norm: tuple[float, float, float, float]) -> Image.Image:
+    w, h = img.size
+    x0, y0, x1, y1 = box_norm
+    return img.crop((int(w * x0), int(h * y0), int(w * x1), int(h * y1)))
+
+
+def _fit_on_light_bg(im: Image.Image, max_w: int, max_h: int) -> Image.Image:
+    rgba = im.convert("RGBA")
+    box = rgba.getchannel("A").point(lambda a: 255 if a > 24 else 0).getbbox()
+    if box:
+        pad = 10
+        rgba = rgba.crop((max(0, box[0] - pad), max(0, box[1] - pad), min(rgba.width, box[2] + pad), min(rgba.height, box[3] + pad)))
+    else:
+        # Trim near-white background margins on 4K reference crops so character heights match renders.
+        gray = rgba.convert("L")
+        mask = gray.point(lambda v: 255 if v < 244 else 0)
+        bbox = mask.getbbox()
+        if bbox:
+            pad = 12
+            rgba = rgba.crop((max(0, bbox[0] - pad), max(0, bbox[1] - pad), min(rgba.width, bbox[2] + pad), min(rgba.height, bbox[3] + pad)))
+    scale = min(max_w / max(1, rgba.width), max_h / max(1, rgba.height))
+    nw, nh = max(1, round(rgba.width * scale)), max(1, round(rgba.height * scale))
+    fit = rgba.resize((nw, nh), Image.Resampling.LANCZOS)
+    bg = Image.new("RGBA", fit.size, (255, 255, 255, 255))
+    return Image.alpha_composite(bg, fit).convert("RGB")
+
+
+def build_compare_ref_sheet(
+    render_dir: Path,
+    out_path: Path,
+    form: str,
+    title: str,
+    metrics_summary: str,
+    ref_dir: Path | None = None,
+) -> Path | None:
+    """Build side-by-side 4K illustration (top) vs equal-height 3D render (bottom) sheet."""
+    resolved_ref = ref_dir or resolve_ref_4k_dir()
+    if resolved_ref is None:
+        return None
+    if form == "chibi":
+        specs = [
+            ("Front 0°", "chibi-5view-details-4k.png", (0.015, 0.045, 0.215, 0.610), "front.png"),
+            ("Side 90°", "chibi-3view-4k.png", (0.040, 0.010, 0.340, 0.870), "side.png"),
+            ("Rear 3/4 135°", "chibi-3view-4k.png", (0.340, 0.010, 0.650, 0.870), "back-angle.png"),
+            ("Rear 180°", "chibi-3view-4k.png", (0.670, 0.010, 0.950, 0.870), "rear.png"),
+        ]
+    else:
+        specs = [
+            ("Front 0°", "mature-5view-details-4k.png", (0.025, 0.010, 0.220, 0.665), "front.png"),
+            ("Side 90°", "mature-3view-4k.png", (0.035, 0.005, 0.326, 0.935), "side.png"),
+            ("Rear 3/4 135°", "mature-3view-4k.png", (0.352, 0.005, 0.656, 0.935), "back-angle.png"),
+            ("Rear 180°", "mature-3view-4k.png", (0.658, 0.005, 0.960, 0.935), "rear.png"),
+        ]
+    valid = [s for s in specs if (resolved_ref / s[1]).is_file() and (render_dir / s[3]).is_file()]
+    if not valid:
+        return None
+
+    cols = len(valid)
+    tw, th = 460, 560
+    header_h = 88
+    canvas = Image.new("RGB", (cols * tw, header_h + 2 * th), "#eef3fa")
+    draw = ImageDraw.Draw(canvas)
+    f_title = _load_font(26)
+    f_sub = _load_font(15)
+    f_lbl = _load_font(18)
+    draw.rectangle((0, 0, cols * tw, header_h), fill="#152b4f")
+    draw.text((22, 14), f"{title} — 4K Reference vs Render", fill="#ffffff", font=f_title)
+    draw.text((22, 52), metrics_summary, fill="#b9d4ff", font=f_sub)
+
+    cache: dict[str, Image.Image] = {}
+    try:
+        for col, (label, ref_name, box_norm, ren_name) in enumerate(valid):
+            if ref_name not in cache:
+                cache[ref_name] = Image.open(resolved_ref / ref_name).convert("RGBA")
+            ref_crop = _crop_norm(cache[ref_name], box_norm)
+            for row, (tag, src_img) in enumerate((("REF 4K", ref_crop), ("RENDER", None))):
+                x0, y0 = col * tw, header_h + row * th
+                draw.rounded_rectangle((x0 + 8, y0 + 8, x0 + tw - 8, y0 + th - 8), radius=10, fill="#ffffff", outline="#ccd8ea", width=2)
+                draw.text((x0 + 20, y0 + 16), f"{tag}: {label}", fill="#1b355c" if row == 1 else "#0d4a8a", font=f_lbl)
+                if src_img is None:
+                    with Image.open(render_dir / ren_name) as rim:
+                        fit = _fit_on_light_bg(rim, tw - 32, th - 64)
+                else:
+                    fit = _fit_on_light_bg(src_img, tw - 32, th - 64)
+                px = x0 + (tw - fit.width) // 2
+                py = y0 + th - 18 - fit.height  # bottom-align feet for direct proportion & tail-height comparison
+                canvas.paste(fit, (px, py))
+    finally:
+        for im in cache.values():
+            im.close()
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out_path)
+    return out_path
+
+
 def evaluate_skill_qa_gate(qa_report: dict, form: str) -> dict:
     """Enforce hard pass/fail gating on blender-asset-qa, rig_check skinning, and check_export_glb."""
     if qa_report.get("skipped"):
@@ -492,10 +605,18 @@ def run_form_milestone(
         f"Stress={'PASS' if metrics['g2_stress_pass'] else 'FAIL'}"
     )
     sheet_path = None
+    compare_path = None
     if not skip_render:
         sheet_path = build_alignment_sheet(
             renders_dir,
             renders_dir / "alignment_sheet.png",
+            f"Aqua {form.capitalize()} — Milestone {milestone}",
+            summary_line,
+        )
+        compare_path = build_compare_ref_sheet(
+            renders_dir,
+            renders_dir / "compare_ref_sheet.png",
+            form,
             f"Aqua {form.capitalize()} — Milestone {milestone}",
             summary_line,
         )
@@ -582,11 +703,13 @@ def run_form_milestone(
         "g1_failures": metrics["g1_tail_gate"]["failures"],
         "g2_pass": metrics["g2_pass"],
         "g2_bow_clearance": metrics.get("g2_bow_clearance"),
+        "g2_leg_clearance": metrics.get("g2_leg_clearance"),
         "stress_pass": metrics["g2_stress_pass"],
         "qa_gate_pass": qa_gate["pass"],
         "qa_gate_failures": qa_gate["failures"],
         "webgl2_report": webgl2_report,
         "alignment_sheet": str(sheet_path.relative_to(REPO_ROOT)) if sheet_path else None,
+        "compare_ref_sheet": str(compare_path.relative_to(REPO_ROOT)) if compare_path else None,
         "motion_sheet": str(motion_sheet.relative_to(REPO_ROOT)) if motion_sheet else None,
         "skill_qa_ran": not qa_report.get("skipped", False),
         "promoted": promoted_info is not None,

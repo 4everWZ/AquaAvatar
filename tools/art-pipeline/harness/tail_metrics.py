@@ -25,8 +25,19 @@ FORM_THRESHOLDS = {
         "min_notch_mm": 8.0,
         "min_tip_z_mm": 2.0,
         "max_tip_z_mm": 48.0,
-        "min_span_mm": 380.0,
-        "max_span_mm": 540.0,
+        "min_span_mm": 500.0,
+        "max_span_mm": 620.0,
+        "ankle_z_band_m": (0.09, 0.16),
+        "min_ankle_ventral_y_mm": 68.0,
+        "max_ankle_ventral_y_mm": 138.0,
+        "min_max_posterior_y_mm": 320.0,
+        "max_max_posterior_y_mm": 440.0,
+        "peduncle_mid_z_band_m": (0.22, 0.34),
+        "min_peduncle_mid_width_mm": 195.0,
+        "min_peduncle_mid_depth_mm": 170.0,
+        "min_ankle_waist_width_mm": 132.0,
+        "min_mid_lobe_thickness_mm": 28.0,
+        "min_fluke_dorsal_mid_z_mm": 55.0,
         "min_grounded_pad_mm2": 150.0,
         "junction_z_max": 0.28,
         "fluke_z_max": 0.14,
@@ -45,8 +56,19 @@ FORM_THRESHOLDS = {
         "min_notch_mm": 12.0,
         "min_tip_z_mm": 2.0,
         "max_tip_z_mm": 55.0,
-        "min_span_mm": 540.0,
-        "max_span_mm": 720.0,
+        "min_span_mm": 740.0,
+        "max_span_mm": 880.0,
+        "ankle_z_band_m": (0.15, 0.25),
+        "min_ankle_ventral_y_mm": 108.0,
+        "max_ankle_ventral_y_mm": 185.0,
+        "min_max_posterior_y_mm": 460.0,
+        "max_max_posterior_y_mm": 610.0,
+        "peduncle_mid_z_band_m": (0.58, 0.78),
+        "min_peduncle_mid_width_mm": 220.0,
+        "min_peduncle_mid_depth_mm": 200.0,
+        "min_ankle_waist_width_mm": 112.0,
+        "min_mid_lobe_thickness_mm": 30.0,
+        "min_fluke_dorsal_mid_z_mm": 70.0,
         "min_grounded_pad_mm2": 400.0,
         "junction_z_max": 0.45,
         "fluke_z_max": 0.18,
@@ -120,7 +142,11 @@ def _extract_sagittal_profiles(
     arc_step_m: float,
     midline_band_m: float,
 ) -> dict:
-    """Extract side-view dorsal & ventral contours along the peduncle-to-fluke transition."""
+    """Extract arc-length-ordered (y, z) dorsal & ventral contours along the J-curve transition.
+
+    Uses polar rays from an exterior upper-posterior pivot so steep vertical-dropping anime
+    whale tails (and S-curves) remain strictly monotonic without collapsing z(y) vertical bins.
+    """
     d_low = [p for p in dorsal_pts if p[2] <= junction_z_max]
     v_low = [p for p in ventral_pts if p[2] <= junction_z_max]
     if len(d_low) < 12 or len(v_low) < 12:
@@ -134,42 +160,64 @@ def _extract_sagittal_profiles(
             "ventral_kink_yz_mm": None,
         }
 
-    def _bin_envelope(pts: Sequence[Point3], fn, *, start_after_ceiling: bool) -> list[tuple[float, float]]:
-        y_min = min(p[1] for p in pts)
-        y_max = max(p[1] for p in pts)
-        span_y = max(1e-6, y_max - y_min)
-        n_bins = max(16, min(48, int(round(span_y / (arc_step_m * 0.45)))))
-        bins: list[list[float]] = [[] for _ in range(n_bins)]
+    all_yz = [(p[1], p[2]) for p in d_low] + [(p[1], p[2]) for p in v_low]
+    y_max_all = max(y for y, _ in all_yz)
+    z_max_all = max(z for _, z in all_yz)
+    pivot_y = y_max_all + 0.18
+    pivot_z = z_max_all + 0.18
+
+    def _polar_envelope(pts: Sequence[Point3], *, pick_nearest: bool) -> list[tuple[float, float]]:
+        samples = []
         for _, y, z in pts:
-            bi = min(n_bins - 1, max(0, int((y - y_min) / span_y * n_bins)))
-            bins[bi].append(z)
-        curve = []
-        for i, zs in enumerate(bins):
-            if zs:
-                curve.append((y_min + (i + 0.5) * span_y / n_bins, fn(zs)))
-        if start_after_ceiling and len(curve) >= 5:
-            ceil_z = max(z for _, z in curve) - 0.012
-            last_ceil = max(i for i, (_, z) in enumerate(curve) if z >= ceil_z)
-            if last_ceil < len(curve) - 4:
-                curve = curve[last_ceil:]
+            dy = y - pivot_y
+            dz = z - pivot_z
+            ang = math.atan2(dz, dy)
+            dist = math.hypot(dy, dz)
+            samples.append((ang, dist, y, z))
+        a_min = min(s[0] for s in samples)
+        a_max = max(s[0] for s in samples)
+        span_a = max(1e-6, a_max - a_min)
+        n_bins = max(20, min(56, int(round(span_a / 0.025))))
+        bins: list[list[tuple[float, float, float]]] = [[] for _ in range(n_bins)]
+        for ang, dist, y, z in samples:
+            bi = min(n_bins - 1, max(0, int((ang - a_min) / span_a * n_bins)))
+            bins[bi].append((dist, y, z))
+        curve: list[tuple[float, float]] = []
+        for bucket in bins:
+            if not bucket:
+                continue
+            chosen = min(bucket, key=lambda t: t[0]) if pick_nearest else max(bucket, key=lambda t: t[0])
+            curve.append((chosen[1], chosen[2]))
+        # Trim the artificial top clip edge (within 35 mm of junction_z_max) so the slice boundary
+        # never mimics a geometric kink or rebound bump.
+        if len(curve) >= 10:
+            z_clip = junction_z_max - 0.035
+            first_ok = next((i for i, (_, z) in enumerate(curve) if z <= z_clip), 0)
+            if first_ok < len(curve) - 6:
+                curve = curve[first_ok:]
+        # Enforce clean outer silhouette against single-bin lateral mesh-sampling gaps (3-pt median).
+        if len(curve) >= 5:
+            cleaned = [curve[0]]
+            for i in range(1, len(curve) - 1):
+                my = sorted((curve[i - 1][0], curve[i][0], curve[i + 1][0]))[1]
+                mz = sorted((curve[i - 1][1], curve[i][1], curve[i + 1][1]))[1]
+                cleaned.append((my, mz))
+            cleaned.append(curve[-1])
+            curve = cleaned
         return curve
 
-    sil_top = _bin_envelope(d_low, max, start_after_ceiling=True)
+    sil_top = _polar_envelope(d_low, pick_nearest=True)
     mid_d_low = [p for p in d_low if abs(p[0]) <= midline_band_m]
-    mid_top = _bin_envelope(mid_d_low if len(mid_d_low) >= 12 else d_low, max, start_after_ceiling=True)
-    sil_bot = _bin_envelope(v_low, min, start_after_ceiling=False)
+    mid_top = _polar_envelope(mid_d_low if len(mid_d_low) >= 12 else d_low, pick_nearest=True)
+    sil_bot = _polar_envelope(v_low, pick_nearest=False)
 
-    # Measure concave rebound (valley followed by bump-up) on dorsal silhouette & midline.
-    # Ignore the last 12% of Y where graceful outer fluke tips are allowed to arch slightly up.
+    # Measure concave rebound (valley followed by bump-up) on the dorsal curve moving root -> tip.
+    # Ignore the last 14% of arc length (and 24% on wide silhouette where swept tips arch slightly).
     def _rebound_mm(curve: list[tuple[float, float]], cutoff_frac: float = 0.86) -> float:
         if len(curve) < 4:
             return 0.0
-        y0, y1 = curve[0][0], curve[-1][0]
-        y_cut = y0 + (y1 - y0) * cutoff_frac
-        trimmed = [p for p in curve if p[0] <= y_cut]
-        if len(trimmed) < 3:
-            trimmed = curve
-        zs = [p[1] for p in trimmed]
+        n_cut = max(3, int(round(len(curve) * cutoff_frac)))
+        zs = [p[1] for p in curve[:n_cut]]
         best = 0.0
         running_min = zs[0]
         for z in zs[1:]:
@@ -179,30 +227,30 @@ def _extract_sagittal_profiles(
                 best = z - running_min
         return best * 1000.0
 
-    def _turn(curve: list[tuple[float, float]], end_frac: float = 0.90) -> tuple[float, list[float] | None]:
-        if len(curve) < 4:
+    def _turn(curve: list[tuple[float, float]], start_frac: float = 0.08, end_frac: float = 0.90) -> tuple[float, list[float] | None]:
+        if len(curve) < 5:
             return 0.0, None
-        y0, y1 = curve[0][0], curve[-1][0]
-        y_end = y0 + (y1 - y0) * end_frac
-        body = [p for p in curve if p[0] <= y_end]
-        if len(body) < 4:
-            body = curve
-        ys = [p[0] for p in body]
+        resampled = _resample_polyline_2d(curve, arc_step_m)
+        if len(resampled) < 5:
+            return 0.0, None
+        i0 = min(len(resampled) - 3, max(0, int(round(len(resampled) * start_frac))))
+        i1 = max(i0 + 3, min(len(resampled), int(round(len(resampled) * end_frac))))
+        body = resampled[i0:i1]
+        ys = _smooth_curve_1d([p[0] for p in body], passes=1)
         zs = _smooth_curve_1d([p[1] for p in body], passes=1)
-        resampled = _resample_polyline_2d(list(zip(ys, zs)), arc_step_m)
-        deg, pt = _max_turn_angle_deg(resampled)
+        deg, pt = _max_turn_angle_deg(list(zip(ys, zs)))
         return deg, ([round(pt[0] * 1000.0, 1), round(pt[1] * 1000.0, 1)] if pt else None)
 
-    d_deg, d_pt = _turn(sil_top, end_frac=0.92)
-    v_deg, v_pt = _turn(sil_bot, end_frac=0.88)
-    m_deg, _ = _turn(mid_top, end_frac=0.92)
+    d_deg, d_pt = _turn(sil_top, start_frac=0.08, end_frac=0.90)
+    v_deg, v_pt = _turn(sil_bot, start_frac=0.08, end_frac=0.88)
+    m_deg, _ = _turn(mid_top, start_frac=0.08, end_frac=0.90)
 
     return {
         "sagittal_profile_valid": True,
         "dorsal_junction_max_turn_deg": round(max(d_deg, m_deg), 2),
         "ventral_junction_max_turn_deg": round(v_deg, 2),
-        "dorsal_rebound_mm": round(_rebound_mm(mid_top), 2),
-        "silhouette_rebound_mm": round(_rebound_mm(sil_top), 2),
+        "dorsal_rebound_mm": round(_rebound_mm(mid_top, cutoff_frac=0.86), 2),
+        "silhouette_rebound_mm": round(_rebound_mm(sil_top, cutoff_frac=0.76), 2),
         "dorsal_kink_yz_mm": d_pt,
         "ventral_kink_yz_mm": v_pt,
     }
@@ -334,6 +382,9 @@ def analyze_tail_mesh(
     two_sided_cells = 0
     left_two_sided = 0
     right_two_sided = 0
+    mid_lobe_thick_samples: list[float] = []
+    wing_lo = total_span * 0.22
+    wing_hi = total_span * 0.40
     for samples in blade_cells.values():
         up_faces = [s for s in samples if s[3] > 0.0]
         dn_faces = [s for s in samples if s[3] < 0.0]
@@ -371,6 +422,8 @@ def analyze_tail_mesh(
         mean_dn_z = sum(s[2] for s in dn_faces) / len(dn_faces)
         signed_thick_mm = (mean_up_z - mean_dn_z) * 1000.0
         min_blade_thickness_mm = min(min_blade_thickness_mm, signed_thick_mm)
+        if wing_lo <= abs(cell_mean_x - fluke_mid_x) <= wing_hi and signed_thick_mm > 0.0:
+            mid_lobe_thick_samples.append(signed_thick_mm)
         dorsal_checked += 1
         ventral_checked += 1
         dorsal_nz_min = min(dorsal_nz_min, min(s[3] for s in up_faces))
@@ -390,6 +443,36 @@ def analyze_tail_mesh(
         midline_band_m=cfg["midline_band_m"],
     )
 
+    # 4K illustration proportion metrics (heel proximity, reach, peduncle plumpness, fluke dome volume).
+    az0, az1 = cfg["ankle_z_band_m"]
+    ankle_pts = [p for p in verts if az0 <= p[2] <= az1]
+    ankle_ventral_y_mm = (min(p[1] for p in ankle_pts) * 1000.0) if ankle_pts else 0.0
+    ankle_waist_width_mm = ((max(p[0] for p in ankle_pts) - min(p[0] for p in ankle_pts)) * 1000.0) if ankle_pts else 0.0
+
+    pz0, pz1 = cfg["peduncle_mid_z_band_m"]
+    mid_ped_pts = [p for p in verts if pz0 <= p[2] <= pz1]
+    peduncle_mid_width_mm = ((max(p[0] for p in mid_ped_pts) - min(p[0] for p in mid_ped_pts)) * 1000.0) if mid_ped_pts else 0.0
+    peduncle_mid_depth_mm = ((max(p[1] for p in mid_ped_pts) - min(p[1] for p in mid_ped_pts)) * 1000.0) if mid_ped_pts else 0.0
+
+    # Pure fluke-wing band clear of peduncle waist & ramp slope (|x - mid_x| in [0.22, 0.40] * span,
+    # posterior 55% of fluke Y span, z <= fluke_z_cap).
+    mid_x = 0.5 * (min_x + max_x)
+    wing_y_min = (f_min_y + (f_max_y - f_min_y) * 0.45) if low_verts else blade_y_start
+    wing_pts = [
+        p for p in verts
+        if p[2] <= fluke_z_cap and p[1] >= wing_y_min and wing_lo <= abs(p[0] - mid_x) <= wing_hi
+    ]
+    if mid_lobe_thick_samples:
+        mid_lobe_thick_samples.sort()
+        mid_lobe_thickness_mm = mid_lobe_thick_samples[len(mid_lobe_thick_samples) // 2]
+    else:
+        mid_lobe_thickness_mm = 0.0
+    if wing_pts:
+        wing_zs = sorted(p[2] for p in wing_pts)
+        fluke_dorsal_mid_z_mm = wing_zs[int(0.95 * (len(wing_zs) - 1))] * 1000.0
+    else:
+        fluke_dorsal_mid_z_mm = 0.0
+
     metrics = {
         "form": form,
         "vertex_count": len(verts),
@@ -399,6 +482,13 @@ def analyze_tail_mesh(
         "right_span_mm": round(right_span * 1000.0, 2),
         "span_asymmetry_ratio": round(span_asym, 4),
         "fluke_yaw_deg": round(fluke_yaw_deg, 2),
+        "max_posterior_y_mm": round(max_y * 1000.0, 2),
+        "ankle_ventral_y_mm": round(ankle_ventral_y_mm, 2),
+        "ankle_waist_width_mm": round(ankle_waist_width_mm, 2),
+        "peduncle_mid_width_mm": round(peduncle_mid_width_mm, 2),
+        "peduncle_mid_depth_mm": round(peduncle_mid_depth_mm, 2),
+        "mid_lobe_thickness_mm": round(mid_lobe_thickness_mm, 2),
+        "fluke_dorsal_mid_z_mm": round(fluke_dorsal_mid_z_mm, 2),
         "tail_depth_y_mm": round((max_y - min_y) * 1000.0, 2),
         "tail_height_z_mm": round((max_z - min_z) * 1000.0, 2),
         "min_z_mm": round(min_z * 1000.0, 3),
@@ -486,6 +576,34 @@ def evaluate_tail_gates(metrics: dict, form: str | None = None) -> dict:
     if not (cfg["min_span_mm"] <= metrics["fluke_span_mm"] <= cfg["max_span_mm"]):
         failures.append(
             f"fluke_span_range: {metrics['fluke_span_mm']} mm outside [{cfg['min_span_mm']}, {cfg['max_span_mm']}]"
+        )
+    if not (cfg["min_ankle_ventral_y_mm"] <= metrics["ankle_ventral_y_mm"] <= cfg["max_ankle_ventral_y_mm"]):
+        failures.append(
+            f"ankle_heel_proximity: {metrics['ankle_ventral_y_mm']} mm outside [{cfg['min_ankle_ventral_y_mm']}, {cfg['max_ankle_ventral_y_mm']}]"
+        )
+    if not (cfg["min_max_posterior_y_mm"] <= metrics["max_posterior_y_mm"] <= cfg["max_max_posterior_y_mm"]):
+        failures.append(
+            f"posterior_reach_range: {metrics['max_posterior_y_mm']} mm outside [{cfg['min_max_posterior_y_mm']}, {cfg['max_max_posterior_y_mm']}]"
+        )
+    if metrics["peduncle_mid_width_mm"] < cfg["min_peduncle_mid_width_mm"]:
+        failures.append(
+            f"peduncle_too_narrow: {metrics['peduncle_mid_width_mm']} mm < {cfg['min_peduncle_mid_width_mm']} mm"
+        )
+    if metrics["peduncle_mid_depth_mm"] < cfg["min_peduncle_mid_depth_mm"]:
+        failures.append(
+            f"peduncle_too_shallow: {metrics['peduncle_mid_depth_mm']} mm < {cfg['min_peduncle_mid_depth_mm']} mm"
+        )
+    if metrics["ankle_waist_width_mm"] < cfg["min_ankle_waist_width_mm"]:
+        failures.append(
+            f"ankle_waist_too_thin: {metrics['ankle_waist_width_mm']} mm < {cfg['min_ankle_waist_width_mm']} mm"
+        )
+    if metrics["mid_lobe_thickness_mm"] < cfg["min_mid_lobe_thickness_mm"]:
+        failures.append(
+            f"fluke_too_thin: {metrics['mid_lobe_thickness_mm']} mm < {cfg['min_mid_lobe_thickness_mm']} mm"
+        )
+    if metrics["fluke_dorsal_mid_z_mm"] < cfg["min_fluke_dorsal_mid_z_mm"]:
+        failures.append(
+            f"fluke_too_flat: dorsal_mid_z={metrics['fluke_dorsal_mid_z_mm']} mm < {cfg['min_fluke_dorsal_mid_z_mm']} mm"
         )
     for side, key in (("L", "tip_left_z_mm"), ("R", "tip_right_z_mm")):
         if not (cfg["min_tip_z_mm"] <= metrics[key] <= cfg["max_tip_z_mm"]):

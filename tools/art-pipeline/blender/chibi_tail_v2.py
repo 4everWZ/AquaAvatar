@@ -41,27 +41,27 @@ RING_SEG = 192
 SUB_STEPS = 6
 
 # C2 centerline stations in world metres: (y, z, half_x, half_n, bone_t)
-# Tuned directly from 4K structure sheet & m03 visual review:
-#   - Root deeply seated inside pelvis & cleanly below rear skirt shelf/bow (z=0.422 -> zero blue wedge in front of bow!)
-#   - Plump, juicy Chibi peduncle staying full & rounded behind legs into the floor curve
-#   - Rounded crescent fluke planform (convex leading curve tapering smoothly into soft rounded outer tips, span ~0.468m)
+# Re-sculpted directly against chibi-3view-4k.png & chibi-5view-details-4k.png:
+#   - Root seated deeply below rear skirt shelf & white bow (z=0.422 -> 0 intrusion into bow!)
+#   - Plump, pear-shaped Chibi peduncle dropping NEARLY VERTICALLY behind socks/heels (y_heel_back=0.060m)
+#   - Compact heel-level J-turn ending at max_y ~0.39-0.42m (was 0.548m lizard ramp!)
+#   - Wide, juicy, pillowy domed twin crescent flukes (span ~0.568m) clearly framing shoes in front & rear
 STATIONS: tuple[tuple[float, float, float, float, float], ...] = (
-    (0.068, 0.422, 0.036, 0.026, 0.00),
-    (0.106, 0.408, 0.064, 0.050, 0.35),
-    (0.144, 0.378, 0.084, 0.072, 0.85),
-    (0.178, 0.334, 0.094, 0.086, 1.45),
-    (0.206, 0.282, 0.094, 0.088, 2.10),
-    (0.230, 0.228, 0.086, 0.080, 2.75),
-    (0.252, 0.176, 0.076, 0.070, 3.35),
-    (0.276, 0.130, 0.066, 0.060, 3.95),
-    (0.304, 0.092, 0.062, 0.050, 4.50),
-    (0.336, 0.064, 0.078, 0.043, 5.00),
-    (0.368, 0.045, 0.118, 0.037, 5.45),
-    (0.400, 0.032, 0.168, 0.031, 5.80),
-    (0.428, 0.023, 0.208, 0.024, 6.00),
-    (0.452, 0.017, 0.228, 0.017, 6.00),
-    (0.472, 0.014, 0.234, 0.010, 6.00),
-    (0.486, 0.012, 0.232, 0.000, 6.00),
+    (0.068, 0.422, 0.044, 0.032, 0.00),
+    (0.106, 0.402, 0.084, 0.064, 0.40),
+    (0.136, 0.362, 0.108, 0.088, 0.95),
+    (0.152, 0.312, 0.118, 0.100, 1.55),
+    (0.156, 0.258, 0.116, 0.098, 2.20),
+    (0.162, 0.204, 0.106, 0.090, 2.85),
+    (0.174, 0.156, 0.094, 0.082, 3.45),
+    (0.194, 0.120, 0.086, 0.074, 4.05),
+    (0.222, 0.095, 0.088, 0.068, 4.60),
+    (0.254, 0.072, 0.125, 0.062, 5.10),
+    (0.286, 0.055, 0.188, 0.055, 5.50),
+    (0.316, 0.042, 0.246, 0.047, 5.85),
+    (0.342, 0.032, 0.282, 0.036, 6.00),
+    (0.364, 0.025, 0.296, 0.022, 6.00),
+    (0.378, 0.022, 0.292, 0.000, 6.00),
 )
 
 
@@ -121,41 +121,40 @@ def generate_chibi_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], n
     nz = ty
 
     s_row = np.linspace(0.0, 1.0, n_rows)[:, None]
-    fan = _smootherstep(0.54, 0.88, s_row)
-    trailing = _smootherstep(0.76, 1.00, s_row)
+    fan = _smootherstep(0.48, 0.84, s_row)
+    trailing = _smootherstep(0.74, 1.00, s_row)
 
     theta = np.arange(RING_SEG)[None, :] * math.tau / RING_SEG
     sin_a = np.sin(theta)
     cos_a = np.cos(theta)
     u = np.abs(sin_a)
 
-    # Sleek rounded-tapered crescent whale tips (neither razor wedges nor blunt paddles!)
-    tip_round_x = 1.0 - 0.018 * trailing * (u ** 4.0)
+    # Convex rounded twin-petal whale fluke outer tips matching chibi-3view-4k.png
+    tip_round_x = 1.0 - 0.055 * trailing * (u ** 3.2)
     x = rx[:, None] * sin_a * tip_round_x
 
-    # Plump, juicy anime whale-fluke hydrofoil profile (robust thickness in rest & wag/lift stress poses)
-    foil_profile = 1.0 - fan * (0.30 * (u ** 1.50) + 0.15 * np.exp(-((u / 0.16) ** 2)))
+    # Plump, pillowy domed anime whale-fluke hydrofoil profile (lush height in rear & side views!)
+    foil_profile = 1.0 - fan * (0.18 * (u ** 1.75) + 0.10 * np.exp(-((u / 0.17) ** 2)))
     ventral_side = np.maximum(0.0, -cos_a)
     local_n = rn[:, None] * cos_a * foil_profile
 
-    # Organic S-curved crescent whale-fluke planform matching chibi-3view-structure-4k.png:
-    # sweeping convex leading edges curving gracefully into softly tapered crescent outer tips
-    lobe_belly = np.sin(np.clip(u, 0.0, 1.0) * math.pi * 0.56) ** 1.45
-    blade_sweep = fan * (0.070 * lobe_belly - 0.014 * (u ** 3.8))
-    notch_recess = fan * 0.050 * np.exp(-((u / 0.18) ** 2))
+    # Compact convex swept twin-petal planform matching chibi-3view-4k.png
+    lobe_belly = np.sin(np.clip(u, 0.0, 1.0) * math.pi * 0.56) ** 1.35
+    blade_sweep = fan * (0.042 * lobe_belly - 0.012 * (u ** 3.5))
+    notch_recess = fan * 0.038 * np.exp(-((u / 0.19) ** 2))
     local_t = blade_sweep - notch_recess
 
     y = cy[:, None] + ny[:, None] * local_n + ty[:, None] * local_t
     z = cz[:, None] + nz[:, None] * local_n + tz[:, None] * local_t
 
-    # Symmetric notch lift (prevents wag pinch) + soft rounded outer tip cushion (NO upward ski-tip hook!)
-    notch_lift = fan * 0.0085 * np.exp(-((u / 0.21) ** 2))
-    tip_arch = fan * 0.0028 * _smootherstep(0.65, 0.98, u) * (0.50 + 0.50 * trailing)
+    # Symmetric notch lift + gentle outer tip cushion
+    notch_lift = fan * 0.010 * np.exp(-((u / 0.22) ** 2))
+    tip_arch = fan * 0.0035 * _smootherstep(0.65, 0.98, u) * (0.50 + 0.50 * trailing)
     z = z + notch_lift + tip_arch
 
-    # Softly cushion twin rounded ventral lobe pads onto z = 0.000m (zero sharp step!)
+    # Softly cushion twin rounded ventral lobe pads onto z = 0.000m (strictly ventral so dorsal dome stays plump!)
     lobe_pad = fan * np.exp(-(((u - 0.44) / 0.30) ** 2)) * _smootherstep(0.60, 0.85, s_row)
-    pad_pull = lobe_pad * _smootherstep(0.08, 0.85, ventral_side)
+    pad_pull = lobe_pad * _smootherstep(0.35, 0.92, ventral_side)
     z = z * (1.0 - 0.96 * pad_pull)
     floor_band = np.clip(z / 0.009, 0.0, 1.0)
     z = np.where(z < 0.009, 0.009 * (floor_band ** 2) * (2.0 - floor_band), z)
@@ -272,12 +271,12 @@ def generate_chibi_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], n
     dorsal_gloss = np.exp(-((vx / 0.032) ** 2)) * _smootherstep(0.70, 0.99, cos_flat) * _smootherstep(0.18, 0.38, s_flat) * (1.0 - _smootherstep(0.64, 0.84, s_flat))
     _tint((0.34, 0.68, 1.00), dorsal_gloss * 0.22)
 
-    # Radiant sapphire -> vivid azure -> translucent ice-white swept crescent flukes
-    fluke_mask = _smootherstep(0.56, 0.86, s_flat)
-    edge_glow = _smootherstep(0.66, 0.96, s_flat) * (0.45 + 0.55 * _smootherstep(0.10, 0.90, u_flat))
-    _tint((0.12, 0.44, 0.97), fluke_mask * 0.86)
-    _tint((0.48, 0.80, 1.00), edge_glow * 0.84)
-    _tint((0.84, 0.96, 1.00), _smootherstep(0.84, 1.00, s_flat) * (0.35 + 0.65 * u_flat) * 0.78)
+    # Luminous royal-sapphire -> vivid sky-azure -> translucent ice-white twin domed wings
+    fluke_mask = _smootherstep(0.50, 0.82, s_flat)
+    edge_glow = _smootherstep(0.62, 0.95, s_flat) * (0.48 + 0.52 * _smootherstep(0.08, 0.88, u_flat))
+    _tint((0.12, 0.46, 0.98), fluke_mask * 0.88)
+    _tint((0.52, 0.84, 1.00), edge_glow * 0.86)
+    _tint((0.88, 0.97, 1.00), _smootherstep(0.82, 1.00, s_flat) * (0.40 + 0.60 * u_flat) * 0.82)
     ray_wave = np.square(np.sin(u_flat * 14.0 * math.pi))
     _tint((0.66, 0.90, 1.00), fluke_mask * _smootherstep(0.25, 0.85, cos_flat) * ray_wave * (1.0 - _smootherstep(0.88, 1.00, s_flat)) * 0.14)
     notch_accent = fluke_mask * np.exp(-((u_flat / 0.065) ** 2)) * _smootherstep(0.72, 0.96, s_flat)
@@ -390,8 +389,8 @@ def _fit_chibi_tail_skeleton(arm: bpy.types.Object, samples: np.ndarray) -> list
         for bname, sign in (("Q fluke.L", 1.0), ("Q fluke.R", -1.0)):
             eb = ebones.get(bname)
             if eb is not None:
-                eb.head = inv @ Vector((0.036 * sign, fluke_base_y, fluke_base_z))
-                eb.tail = inv @ Vector((0.205 * sign, fluke_base_y + 0.102, 0.020))
+                eb.head = inv @ Vector((0.042 * sign, fluke_base_y, fluke_base_z))
+                eb.tail = inv @ Vector((0.242 * sign, fluke_base_y + 0.076, 0.026))
                 eb.roll = 0.0
                 updated.append(bname)
     finally:

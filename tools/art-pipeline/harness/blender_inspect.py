@@ -47,8 +47,8 @@ FORM_CONFIG = {
         "full_ortho": 1.48,
         "root_target": (0.0, 0.14, 0.36),
         "root_ortho": 0.68,
-        "fluke_target": (0.0, 0.30, 0.12),
-        "fluke_ortho": 0.56,
+        "fluke_target": (0.0, 0.25, 0.10),
+        "fluke_ortho": 0.62,
         "face_target": (0.0, -0.02, 0.90),
         "face_ortho": 0.58,
     },
@@ -58,12 +58,12 @@ FORM_CONFIG = {
         "arm_name": "Aqua | Mature character rig",
         "tail_chain": [f"Aqua_caudal_{i:02d}" for i in range(1, 8)],
         "fluke_bones": ["Aqua_fluke.L", "Aqua_fluke.R"],
-        "full_target": (0.0, 0.22, 0.83),
+        "full_target": (0.0, 0.16, 0.83),
         "full_ortho": 1.82,
         "root_target": (0.0, 0.14, 0.82),
         "root_ortho": 0.74,
-        "fluke_target": (0.0, 0.44, 0.16),
-        "fluke_ortho": 0.78,
+        "fluke_target": (0.0, 0.32, 0.14),
+        "fluke_ortho": 0.90,
         "face_target": (0.0, -0.02, 1.43),
         "face_ortho": 0.36,
     },
@@ -350,6 +350,51 @@ def _render_expressions_2x2(scene, cam, face_obj, cfg: dict, out_path: Path, til
         p.unlink(missing_ok=True)
 
 
+def _check_leg_clearance(tail_verts: list[tuple[float, float, float]], form: str) -> dict:
+    """Verify zero penetration between steeper J-curve tail ventral surface and calves/socks/shoes."""
+    body_name = "Mzkagami | Original full body, with native vertex IDs" if form == "chibi" else "Body"
+    body_obj = bpy.data.objects.get(body_name)
+    if body_obj is None:
+        return {"pass": False, "error": f"body_obj_missing:{body_name}"}
+    body_verts, _ = _eval_world_mesh(body_obj)
+    if form == "chibi":
+        slices = ((0.02, 0.06), (0.06, 0.10), (0.10, 0.15))
+        x_lim = 0.12
+        min_req_mm = 5.0
+    else:
+        slices = ((0.03, 0.09), (0.09, 0.16), (0.16, 0.26), (0.26, 0.36), (0.36, 0.48))
+        x_lim = 0.14
+        min_req_mm = 6.0
+
+    slice_results = []
+    worst_mm = 999.0
+    for z0, z1 in slices:
+        leg_ys = [p[1] for p in body_verts if z0 <= p[2] < z1 and abs(p[0]) <= x_lim]
+        tail_ys = [p[1] for p in tail_verts if z0 <= p[2] < z1 and abs(p[0]) <= x_lim]
+        if not leg_ys or not tail_ys:
+            continue
+        leg_max_y = max(leg_ys)
+        tail_min_y = min(tail_ys)
+        gap_mm = (tail_min_y - leg_max_y) * 1000.0
+        worst_mm = min(worst_mm, gap_mm)
+        slice_results.append({
+            "z_band_m": [z0, z1],
+            "leg_max_y_mm": round(leg_max_y * 1000.0, 2),
+            "tail_min_y_mm": round(tail_min_y * 1000.0, 2),
+            "gap_mm": round(gap_mm, 2),
+        })
+
+    if not slice_results:
+        return {"pass": False, "error": "no_overlap_slices_found"}
+    return {
+        "body_object": body_name,
+        "min_required_gap_mm": min_req_mm,
+        "worst_gap_mm": round(worst_mm, 2),
+        "slices": slice_results,
+        "pass": worst_mm >= min_req_mm,
+    }
+
+
 def _check_bow_root_clearance(verts: list[tuple[float, float, float]], form: str) -> dict:
     """Verify zero blue tail bleed-through above/in-front-of Chibi waist bow or through Mature waist bow."""
     if form == "chibi":
@@ -513,6 +558,7 @@ def run_inspect(
     weights = _check_skin_weights(tail_obj, arm_obj)
     acc_weights = _check_accessory_skin_weights(arm_obj, form)
     bow_clear = _check_bow_root_clearance(verts, form)
+    leg_clear = _check_leg_clearance(verts, form)
     skeys = _check_shape_keys(face_obj)
     missing_imgs = _check_missing_images()
 
@@ -618,6 +664,7 @@ def run_inspect(
         and weights["pass"]
         and acc_weights["pass"]
         and bow_clear["pass"]
+        and leg_clear["pass"]
         and skeys["pass"]
         and len(missing_imgs) == 0
     )
@@ -633,6 +680,7 @@ def run_inspect(
         "g2_skin_weights": weights,
         "g2_accessory_weights": acc_weights,
         "g2_bow_clearance": bow_clear,
+        "g2_leg_clearance": leg_clear,
         "g2_shape_keys": skeys,
         "g2_missing_images": missing_imgs,
         "g2_pass": g2_pass,

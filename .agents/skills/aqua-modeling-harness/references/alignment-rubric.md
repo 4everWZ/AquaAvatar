@@ -17,7 +17,13 @@ Every milestone is scored against both **hard machine-measured gates** and **pix
 | Grounded lobe pads (`grounded_pads_both_sides`) | `true` (`>= 150 mm²`/side) | `true` (`>= 400 mm²`/side) | `false` (one lobe floating or entire fluke flat-chopped) |
 | Central notch clearance (`notch_height_mm`) | `16 .. 42 mm` | `25 .. 68 mm` | `< 8 mm` (Chibi) / `< 12 mm` (Mature) |
 | Outer tip gentle arch (`tip_left_z_mm`, `tip_right_z_mm`) | `2 .. 48 mm` (warning outside) | `2 .. 55 mm` (warning outside) | Visual review rejection if flat slab or curled vertical hook |
-| Total fluke span (`fluke_span_mm`) | `380 .. 540 mm` | `540 .. 720 mm` | Outside morphological range |
+| Total fluke span (`fluke_span_mm`) | `500 .. 620 mm` | `740 .. 880 mm` | Outside 4K illustration morphological range |
+| Ankle heel proximity (`ankle_ventral_y_mm`) | `68 .. 138 mm` (`z ∈ [0.09, 0.16]`) | `108 .. 185 mm` (`z ∈ [0.15, 0.25]`) | Too far behind calves/heels (diagonal ramp) or clipping legs |
+| Compact rearward reach (`max_posterior_y_mm`) | `320 .. 440 mm` | `460 .. 610 mm` | Excessive trailing tail length (lizard ramp) |
+| Peduncle mid width / depth (`peduncle_mid_width_mm`, `peduncle_mid_depth_mm`) | `>= 195 / >= 170 mm` (`z ∈ [0.22, 0.34]`) | `>= 220 / >= 200 mm` (`z ∈ [0.58, 0.78]`) | Skinny/under-volumed tail trunk |
+| Ankle waist width (`ankle_waist_width_mm`) | `>= 132 mm` | `>= 112 mm` | Pinched/pencil-thin ankle junction |
+| Mid-lobe vertical thickness (`mid_lobe_thickness_mm`) | `>= 28 mm` | `>= 30 mm` | Paper-thin flat slab fluke |
+| Fluke dorsal mid-height (`fluke_dorsal_mid_z_mm`) | `>= 55 mm` | `>= 70 mm` | Flat fluke hidden in rear view |
 | Dorsal fin protrusion | `0` | `0` | Any dorsal fin (visual G3 veto) |
 
 ## 2. Rig, Skinning & BlendShape Contract (Hard Gate G2)

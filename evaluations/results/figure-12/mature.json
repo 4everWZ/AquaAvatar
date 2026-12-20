@@ -1,0 +1,131 @@
+{
+  "form": "mature",
+  "revision": "12",
+  "checks": {
+    "proportions": {
+      "decision": "pass",
+      "observation": "在既有精雕 Mature 模型（m13_final）上对照 mature-3view-4k.png / mature-5view-details-4k.png 重建尾型并生成 compare_ref_sheet.png 底部脚对齐同高对照：修长头身比保持不变，鞋底与双尾叶腹垫稳贴地面（min_z_mm 0.20 mm，左右接地垫 22740.7 / 22576.0 mm²）。",
+      "action": "保留当前头身比与承重基准。"
+    },
+    "silhouette": {
+      "decision": "pass",
+      "observation": "compare_ref_sheet.png 四视图对照显示：front.png 宽新月冰蓝尾叶大幅伸出双鞋两侧；side.png 尾柄贴近小腿后方呈优雅垂直 S 形下垂，紧凑收至 582.97 mm（大幅缩短自 tail-11 的 802 mm 斜坡）；rear.png 与 back-angle.png 尾翼宽 810.07 mm 明显超出 660 mm 裙摆宽度。",
+      "action": "保留当前 4K 对照垂直 S 曲线与宽新月尾扇。"
+    },
+    "face": {
+      "decision": "pass",
+      "observation": "face-closeup.png 与 front.png 五官比例匀称；AI Care 四项形态键（Mouth_Gulp_Open 26.42 mm、Cheek_Puff_Chew 12.99 mm、Eye_Peek_Curious 27.02 mm、Eye_Happy_Arc 31.48 mm）位移清晰、静息值均为 0.0。",
+      "action": "保留现有脸部与形态键。"
+    },
+    "eyes": {
+      "decision": "pass",
+      "observation": "alignment_sheet.png 中 AI Care 2x2 四格虹膜高光、好奇大眼与笑眼轮廓清晰，无眼睑穿模。",
+      "action": "保留现有眼部表情。"
+    },
+    "fringe": {
+      "decision": "pass",
+      "observation": "front.png 与 face-closeup.png 刘海与呆毛线条顺滑连贯。",
+      "action": "保留现有刘海与呆毛。"
+    },
+    "hair": {
+      "decision": "pass",
+      "observation": "rear.png、back-angle.png 与 webgl2-rear3q.png 长卷发蓝青渐变分层立体，发梢自然。",
+      "action": "保留现有后发。"
+    },
+    "headband": {
+      "decision": "pass",
+      "observation": "白色女仆发箍与两侧天蓝发结贴合头顶，透明边缘在 WebGL2 中显示正常。",
+      "action": "保留现有发箍。"
+    },
+    "ears": {
+      "decision": "pass",
+      "observation": "front.png 与 side.png 深蓝鳍耳及白色内褶轮廓清晰，与 4K 设定图一致。",
+      "action": "保留现有鳍耳。"
+    },
+    "collar": {
+      "decision": "pass",
+      "observation": "领结、海蓝宝石胸针与白色前襟纽扣层次清晰。",
+      "action": "保留现有领饰。"
+    },
+    "bodice": {
+      "decision": "pass",
+      "observation": "胸衣与束腰贴合自然，背面无穿模或硬台阶。",
+      "action": "保留现有束腰。"
+    },
+    "sleeves": {
+      "decision": "pass",
+      "observation": "露肩袖筒、腕口白荷叶边与手臂线条顺滑。",
+      "action": "保留现有袖部。"
+    },
+    "hands": {
+      "decision": "pass",
+      "observation": "front.png 与 side.png 双手交叠姿态自然、指节干净无黑块。",
+      "action": "保留现有手部。"
+    },
+    "apron": {
+      "decision": "pass",
+      "observation": "雪白围裙荷叶边与深蓝喷水鲸徽清晰洁净。",
+      "action": "保留现有围裙。"
+    },
+    "hem": {
+      "decision": "pass",
+      "observation": "深蓝外裙金绣与双层白褶裙衬层次清晰，后裙摆开口流畅。",
+      "action": "保留现有裙摆。"
+    },
+    "legs": {
+      "decision": "pass",
+      "observation": "小腿肤色顺滑过渡至鞋口；g2_leg_clearance 检查 Body 与尾腹面 5 个高度切片最小间隙 28.24 mm（>= 6.0 mm 门禁），零穿插。",
+      "action": "保留当前近距贴身但不穿插的小腿间隙。"
+    },
+    "shoes": {
+      "decision": "pass",
+      "observation": "深蓝漆皮玛丽珍高跟鞋与金色圆扣轮廓利落，鞋跟稳落地面。",
+      "action": "保留现有鞋型。"
+    },
+    "bow": {
+      "decision": "pass",
+      "observation": "root-side.png 与 root-rear.png 后腰蝴蝶结与双层燕尾飘带洁净立体，g2_bow_clearance upper/ribbon 侵入顶点均为 0。",
+      "action": "保留当前腰结与间隙门禁。"
+    },
+    "root": {
+      "decision": "pass",
+      "observation": "root-side.png 与 root-angle.png 尾根严密收于后腰带下方（upper_bow_max_y_mm 87.15 < 140.0 mm），无蓝尾顶破白结。",
+      "action": "保留当前尾根收口。"
+    },
+    "opening": {
+      "decision": "pass",
+      "observation": "root-rear.png 裙摆后开口与饱满深蓝尾柄平滑衔接，飘带垂顺贴合无穿插。",
+      "action": "保留当前裙口衔接。"
+    },
+    "stem": {
+      "decision": "pass",
+      "observation": "mature_tail_v2.py 重建垂直 S 曲线尾柄：中段宽 240.0 mm / 深 263.05 mm、脚踝收腰宽 150.68 mm，背面中央钴青高光带贴合 mature-3view-4k.png；背侧最大转折 18.39°（<= 20.0° 硬门禁，略高于 14.0° 理想提示值）、腹侧 7.94°、背侧/轮廓反弹均为 0.0 mm，无褶皱无背鳍。",
+      "action": "通过本版 G1 验收；后续若精修可进一步平缓脚踝外侧弧度使转折接近 14.0°。"
+    },
+    "belly": {
+      "decision": "pass",
+      "observation": "side.png 与 fluke-side.png 珍珠冰白腹面紧贴小腿后方优雅内收（ankle_ventral_y_mm 148.10 mm）再平滑转入水平尾叶，彻底消除 tail-11 远离双腿的 802 mm 斜长尾。",
+      "action": "保留当前垂直 S 曲线腹面过渡。"
+    },
+    "fork": {
+      "decision": "pass",
+      "observation": "fluke-top.png 与 rear.png 宽新月尾叶饱满对称（翼展 810.07 mm，左右偏差 0.0，偏航 0.0°），中叶垂直厚度 44.32 mm、背侧中叶可见高度 77.46 mm（消除 tail-11 扁薄感），中央缺口 43.50 mm，零翻面（0/0，左右叶均 >= 199 个双面检验单元）；wag_L / wag_R / lift 三组应力姿态全部通过。",
+      "action": "保留当前宽新月拱起尾叶与 <=3 权重归一化蒙皮。"
+    },
+    "tips": {
+      "decision": "pass",
+      "observation": "fluke-side.png 与 fluke-top.png 宽展新月叶尖柔润收束（左右叶尖高度 20.72 mm），无折痕无尖楔无翘勾，双叶腹垫稳贴地面（0.20 mm）。",
+      "action": "保留当前叶尖与接地垫。"
+    },
+    "finish": {
+      "decision": "pass",
+      "observation": "Cycles 24spp RGBA 与真实无头 Chrome WebGL2（webgl2-front.png / webgl2-rear3q.png，glError=0，63422 / 73054 不透明像素，88 meshes / 240 joints）视觉高度一致，中央高光带与冰蓝尾翼渐变清透；注：保留文档记载的既有 240 骨遗留 armature 缩放 0.947731。",
+      "action": "保留当前自包含导出与 WebGL2 核验管线。"
+    },
+    "motion": {
+      "decision": "pass",
+      "observation": "已渲染审查 75 帧 Mature 回眸动画（motion_sheet.png）及 wag_L / wag_R / lift 三组尾骨应力姿态：全周期动作顺畅，采样帧 01/10/19/30/43/60/75 全部 0 翻面（min_z_mm 稳定 0.20 mm，最小厚度 7.78–12.27 mm、380–406 个检验单元），无小腿或地面穿插。",
+      "action": "通过本版 75 帧回眸动作与应力姿态终验。"
+    }
+  }
+}
