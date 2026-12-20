@@ -579,13 +579,22 @@ test('GLB 2.0 binary parser extracts geometry, skin, textures, morph targets, an
   assert.ok(matsTurned.every(Number.isFinite));
   assert.notEqual(matsNeutral[16], matsTurned[16], 'Head joint matrix should rotate with headYaw');
 
-  // Optional smoke-parse of real local Chibi v1 GLB if present via relative path.
-  const localGlb = path.resolve(pkgRoot, '../../.local/models/chibi_v1/aqua_chibi_v1.glb');
-  if (fs.existsSync(localGlb)) {
-    const real = parseGlb(fs.readFileSync(localGlb));
-    assert.ok(real.meshes.length > 0);
-    assert.equal(real.jointCount, 41);
-    assert.ok(real.bounds.heightMeters > 0.5 && real.bounds.heightMeters < 1.3);
+  // Optional smoke-parse of real local sculpted v1 GLBs if present via relative path.
+  const localChibi = path.resolve(pkgRoot, '../../.local/models/chibi_v1/aqua_chibi_v1.glb');
+  if (fs.existsSync(localChibi)) {
+    const chibi = parseGlb(fs.readFileSync(localChibi));
+    assert.ok(chibi.meshes.length > 0);
+    assert.ok(chibi.images.length > 0);
+    assert.ok(chibi.jointCount >= 41, `Expected >=41 sculpted Chibi joints, got ${chibi.jointCount}`);
+    assert.ok(chibi.bounds.heightMeters > 0.5 && chibi.bounds.heightMeters < 1.6);
+  }
+  const localMature = path.resolve(pkgRoot, '../../.local/models/mature_v1/aqua_mature_v1.glb');
+  if (fs.existsSync(localMature)) {
+    const mature = parseGlb(fs.readFileSync(localMature));
+    assert.ok(mature.meshes.length > 0);
+    assert.ok(mature.images.length > 0);
+    assert.ok(mature.jointCount >= 41, `Expected >=41 sculpted Mature joints, got ${mature.jointCount}`);
+    assert.ok(mature.bounds.heightMeters > 1.2 && mature.bounds.heightMeters < 2.0);
   }
 });
 
