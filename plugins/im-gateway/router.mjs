@@ -400,7 +400,7 @@ export function createImGateway({
     if (nonce !== null && !timingSafeMatch(record.nonce, nonce)) {
       return rejectApproval('invalid_nonce', { channel, cardId: record.card.cardId });
     }
-    if (nonce === null && !normalizedCode) {
+    if (nonce === null && (!normalizedCode || !timingSafeMatch(record.code4.toLowerCase(), normalizedCode))) {
       return rejectApproval('invalid_nonce', { channel, cardId: record.card.cardId });
     }
     if (expectedRevision !== null && expectedRevision !== record.revision) {
