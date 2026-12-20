@@ -1,0 +1,131 @@
+{
+  "form": "mature",
+  "revision": "11",
+  "checks": {
+    "proportions": {
+      "decision": "pass",
+      "observation": "基于原精雕 Mature 模型（Aqua_成熟版.blend）迭代至 m08_final，保持 7.2 头身与 1.65 m 身高基准，鞋跟、鞋底与双尾叶腹垫稳落地面（minZ +0.20 mm，左右接地垫 32568.2 / 32502.0 mm²）。",
+      "action": "保留当前精雕头身比与三点承重基准。"
+    },
+    "silhouette": {
+      "decision": "pass",
+      "observation": "front.png、side.png 与实时 WebGL2 渲染（webgl2-front.png）站姿端庄舒展，肩颈轻柔、重心稳定，长尾自腰后顺垂于小腿后方并优雅舒展落地，形成流畅 J/S 轮廓。",
+      "action": "保留当前整体站姿与尾廓。"
+    },
+    "face": {
+      "decision": "pass",
+      "observation": "face-closeup.png、front.png 与 webgl2-front.png 下颌柔和、腮红清透、浅笑自然；所有非 Basis 静止形态键已归零；GLB 烘焙修复了 bmesh.to_mesh 切错活动顶点色导致的头部发黑缺陷。",
+      "action": "保留当前脸部拓扑、归零状态与顶点色属性保真烘焙。"
+    },
+    "eyes": {
+      "decision": "pass",
+      "observation": "深蓝至青色虹膜层次与高光清晰；m08_final expressions.png 四格中 Mouth_Gulp_Open、Cheek_Puff_Chew（柔宽鼓颊零描边折痕与发丝穿插）、Eye_Peek_Curious（明亮好奇目光配挑眉微张嘴）与 Eye_Happy_Arc（自然弯月笑眼）均清晰自然。",
+      "action": "保留当前眼部与 AI Care 形态键。"
+    },
+    "fringe": {
+      "decision": "pass",
+      "observation": "刘海、鬓角碎发与加厚后的头顶弯曲呆毛完整清晰，不挡眉眼且不穿发箍。",
+      "action": "保留原有刘海与呆毛。"
+    },
+    "hair": {
+      "decision": "pass",
+      "observation": "rear.png、side.png 与 webgl2-rear3q.png 蓝青渐变长卷发与后发深蓝丝结分层精致，GLB 导出已剥离内部雕刻遮罩顶点色（COLOR_0）并完整烘焙头饰蓝缎结，消除旧版 WebGL2 绿发黑发与白化问题。",
+      "action": "保留原有精雕后发与清洁导出管线。"
+    },
+    "headband": {
+      "decision": "pass",
+      "observation": "白色荷叶边女仆发箍贴合头顶弧线，两侧天蓝小蝴蝶结位置对称清晰，在 Cycles 与 WebGL2 实时渲染中色彩一致。",
+      "action": "保留现有发箍与烘焙发结。"
+    },
+    "ears": {
+      "decision": "pass",
+      "observation": "深蓝外鳍与白色扇形内褶清晰，外伸角度与 4K 结构图一致。",
+      "action": "保留现有鳍耳。"
+    },
+    "collar": {
+      "decision": "pass",
+      "observation": "深蓝领结、金框蓝宝石胸针与白色前襟荷叶边细节精致分明。",
+      "action": "保留现有领饰。"
+    },
+    "bodice": {
+      "decision": "pass",
+      "observation": "白色前襟竖褶、深蓝束腰与双列金扣清晰对称；WebGL2 导出修复了贴花 Alpha 误判为着色器透明导致的胸口透空缺陷，实机渲染严密饱满。",
+      "action": "保留原有上衣、束腰与精准透明通道追踪。"
+    },
+    "sleeves": {
+      "decision": "pass",
+      "observation": "蓬袖、露肩细节、修长前臂袖筒及腕口白花边自然完整。",
+      "action": "保留原有袖部。"
+    },
+    "hands": {
+      "decision": "pass",
+      "observation": "front.png、side.png 与 webgl2-front.png 双手于围裙前轻叠，真实 30 根指骨微弯自然，剥离内部顶点色后消除旧版 WebGL2 右手泛红污染。",
+      "action": "保留原有精雕双手与指骨。"
+    },
+    "apron": {
+      "decision": "pass",
+      "observation": "白围裙荷叶边垂褶饱满，右下角深蓝喷水鲸徽在 Cycles 与实时 WebGL2 中均清晰可读。",
+      "action": "保留原有围裙与鲸徽。"
+    },
+    "hem": {
+      "decision": "pass",
+      "observation": "深蓝外裙金色花纹绣边、两侧小金结、白蕾丝衬裙与淡紫内衬层次分明连贯，无描边壳发黑问题。",
+      "action": "保留原有裙摆与金绣。"
+    },
+    "legs": {
+      "decision": "pass",
+      "observation": "严格由中上小腿采样柔白粉桃肤色并向下平滑净化踝部贴图至 z>=0.085，front.png、fluke-side.png 与 webgl2-front.png 双腿修长白皙、脚踝与鞋口交界洁净无斑点。",
+      "action": "保留当前净化的白皙瓷桃腿部贴图。"
+    },
+    "shoes": {
+      "decision": "pass",
+      "observation": "深蓝漆皮玛丽珍高粗跟、脚背搭带与烘焙金框蓝饰扣清晰，鞋跟鞋底稳贴地面。",
+      "action": "保留原有鞋型与金扣烘焙。"
+    },
+    "bow": {
+      "decision": "pass",
+      "observation": "腰结中心结已统一为无噪点 Toon 象牙丝绸着色并同步修复 UV 缝扩边策略（仅从 alpha>=0.98 扩边，彻底消除旧版 WebGL2 黑边缝）；root-rear.png 与 webgl2-rear3q.png 零蓝尾穿入（upper_bow_intruding_verts=0, ribbon_intruding_verts=0）。",
+      "action": "保留当前 Toon 丝绸腰结材质与零穿入间隙门禁。"
+    },
+    "root": {
+      "decision": "pass",
+      "observation": "root-side.png 与 root-rear.png 尾根前段已收拢入腰封与腰结包络内（upper_bow_max_y 75.01 mm < 140.0 mm），自腰下顺畅衔接裙口，零蓝斑穿出腰结或飘带。",
+      "action": "保留当前内收尾根衔接。"
+    },
+    "opening": {
+      "decision": "pass",
+      "observation": "root-angle.png 与 root-rear.png 裙腰开口两侧内衬遮挡完整并已完成 2D 烘焙，腰结飘带顺贴于尾柄两侧无穿进尾根。",
+      "action": "保留当前裙口与飘带遮挡层次。"
+    },
+    "stem": {
+      "decision": "pass",
+      "observation": "通过 mature_tail_v2.py 精修 C2 连续单调 Hermite J/S 尾柄与双叶，背侧最大转折降至 11.16°（优于 14° 目标与 22.55° 基线）、腹侧 8.17°、背侧反弹 0.0 mm，柔化尾背水光无硬白条与背鳍。",
+      "action": "保留当前 C2 连续长尾柄。"
+    },
+    "belly": {
+      "decision": "pass",
+      "observation": "side.png 与 fluke-side.png 珍珠冰白腹面平滑过渡至深海蓝背面，自裙摆后优雅垂落后无缝向后展开贴地。",
+      "action": "保留当前腹背过渡与曲线长度。"
+    },
+    "fork": {
+      "decision": "pass",
+      "observation": "fluke-top.png 与 fluke-rear-3q.png 两片水平新月尾叶饱满对称（翼展 640.24 mm，左右偏差 0.0，偏航 0.0°），中央浅缺口清晰（25.20 mm），最小叶片厚度 3.10 mm，背腹朝向严格连续零翻面（0/0）；wag_L / wag_R / lift 三组真实骨骼应力姿态均以叶心窗口零翻面通过（最小厚度 1.38 / 1.57 / 6.85 mm）。",
+      "action": "保留当前双叶分叉与 <=3 权重归一化蒙皮；原母版骨架对象缩放 0.947731 按 v1_mature_rig_spec.json 维持不变以防破坏 240 骨原绑定。"
+    },
+    "tips": {
+      "decision": "pass",
+      "observation": "fluke-side.png、fluke-top.png 与 rear.png 双叶外角改为柔润收尖的新月弧形（左右叶尖高度 13.70 mm），双叶腹垫光滑贴地（+0.20 mm），无悬空、穿地或尖锐楔角。",
+      "action": "保留当前柔润新月叶尖与双叶接地垫。"
+    },
+    "finish": {
+      "decision": "pass",
+      "observation": "Cycles 24spp RGBA 与真实无头 Chrome WebGL2 渲染（webgl2-front.png / webgl2-rear3q.png，240 骨 RGBA32F 纹理蒙皮、高阈值扩边烘焙、零黑缝/绿发/红手/黑头）画面高度一致，深海蓝至冰青半透渐变尾叶与淡雅放射尾纹具备二游精细度。",
+      "action": "保留当前自包含烘焙导出管线与 WebGL2 实机截图门禁。"
+    },
+    "motion": {
+      "decision": "pass",
+      "observation": "已完整渲染并审查 75 帧 Mature 回望动画序列（motion/01.png–75.png 与 motion_sheet.png）及 wag_L / wag_R / lift 三组尾骨应力姿态：转头、眨眼（帧 08）、双手轻叠与鞋跟落地全程稳定无滑步，长尾顺滑摆动且全周期稳贴地面零穿地零翻面（采样帧 01/10/19/30/43/60/75 均 minZ +0.20 mm、0 翻面、最小厚度 1.89–4.35 mm）。",
+      "action": "通过本版 75 帧静态/回望动画视觉终验。"
+    }
+  }
+}

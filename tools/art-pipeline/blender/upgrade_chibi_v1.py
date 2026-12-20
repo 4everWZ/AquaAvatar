@@ -1,19 +1,20 @@
-"""Non-destructive surgical upgrade of the existing sculpted Aqua Chibi `.blend` (`tail-08`).
+"""Non-destructive high-standard anime-game upgrade of sculpted Aqua Chibi `.blend`.
 
-NEVER modifies `.local/source-assets/blender/` or `tail-08/chibi/chibi.blend`.
-Writes upgraded `.local/models/chibi_v1/aqua_chibi_v1.blend`.
+NEVER modifies `.local/source-assets/blender/` or `.local/reviews/tail-08/chibi/chibi.blend`.
+Writes upgraded `.local/models/chibi_v1/aqua_chibi_v1.blend` (or `--out-blend` milestone).
 
-Surgical fixes (matching `evaluations/results/figure-08/chibi.json` & `v1` sheets):
-  1. Retract protruding dark triangular rear waist bustle (`Q05 sash`, `y > 0.068`).
-  2. Cleanly repaint `'Q08 blue wash'` on `Aqua Q reference caudal skin`: remove 5 pale dorsal
-     midline dots and smooth the sharp ventral white-to-blue cuff step into an organic gradient.
-  3. Round the flat-bottomed twin-bun side fluke edge gently while preserving rounded lobe
-     ground-contact pads at `z = 0.000 m` (zero 180-deg flip, zero dorsal fin).
-  4. Widen ivory rear bow swallowtail ribbons (~1.45x) and brighten dull lavender ivory tint.
-  5. Slightly relax arms outward (~9 deg) so hands/fingers show clearly in front & 3/4 views.
-  6. Add additive AI Care shape keys (`Mouth_Gulp_Open`, `Cheek_Puff_Chew`, `Eye_Peek_Curious`,
-     `Eye_Happy_Arc`) composed directly from existing sculpted 140 shape keys.
-  7. Bind `Aqua Q reference caudal skin` smoothly to real tail bones for runtime animation.
+Upgrades (aligned to 4K Chibi 3-view structure sheet & 5-view detail sheet):
+  1. Rebuilds `Aqua Q reference caudal skin` via `chibi_tail_v2.py` into a C2-smooth,
+     symmetric (0 deg yaw), zero-kink, zero-flip, zero-dorsal-fin horizontal whale tail
+     with refitted real tail + fluke bones and normalized <=3-influence WebGL2 skin weights.
+  2. Smoothly retracts protruding rear waist bustle (`Q05 sash`) into the fitted waist curve.
+  3. Rebuilds the stiff hollow rear waist bow & pinched ribbons into a plush snowy-white
+     anime maid bow with broad smoothly curving swallowtail ribbons.
+  4. Purifies white lace, petticoat tiers, socks frills, and inner ear ruffles from muddy
+     lilac-grey to crisp luminous snow-white with soft sky-periwinkle anime cel shadows.
+  5. Gently relaxes upper arms outward (~10.5 deg) so cute fingers read cleanly from front/3/4.
+  6. Adds expressive AI Care shape keys (`Mouth_Gulp_Open`, `Cheek_Puff_Chew` with sculpted
+     bilateral cheek puff, `Eye_Peek_Curious`, `Eye_Happy_Arc`), keeping expression keys at 0.
 """
 
 from __future__ import annotations
@@ -26,25 +27,24 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from mathutils import Euler, Vector
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from chibi_tail_v2 import rebuild_chibi_rear_bow, rebuild_chibi_tail_and_rig  # noqa: E402
+
+REPO_ROOT = HERE.parents[2]
 DEFAULT_SRC = REPO_ROOT / ".local" / "reviews" / "tail-08" / "chibi" / "chibi.blend"
 DEFAULT_OUT = REPO_ROOT / ".local" / "models" / "chibi_v1" / "aqua_chibi_v1.blend"
 
 BODY_NAME = "Mzkagami | Original full body, with native vertex IDs"
-TAIL_NAME = "Aqua Q reference caudal skin"
 SASH_NAME = "Q05 sash"
 ARM_NAME = "Prefab rig | 171 ordered original bind matrices"
 
 
-def _smoothstep(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
-    t = np.clip((x - e0) / (e1 - e0 + 1e-12), 0.0, 1.0)
-    return t * t * (3.0 - 2.0 * t)
-
-
 def _fix_rear_sash_bustle() -> dict:
-    """Smoothly tuck the protruding dark triangular wedge behind the waist (`Q05 sash`)."""
+    """Smoothly tuck the protruding dark vertical wedge (`Q05 sash`) flush into the waist."""
     sash = bpy.data.objects.get(SASH_NAME)
     if sash is None:
         return {"skipped": True}
@@ -52,15 +52,32 @@ def _fix_rear_sash_bustle() -> dict:
     sash.data.vertices.foreach_get("co", pts)
     pts = pts.reshape((-1, 3))
     before_max_y = float(pts[:, 1].max())
-    # Retract only the protruding rear bulge smoothly into the waist belt curve (y <= 0.072)
-    mask = pts[:, 1] > 0.056
-    excess = np.maximum(0.0, pts[:, 1] - 0.056)
-    pts[mask, 1] = 0.056 + excess[mask] * 0.22
-    # Also soften sharp rear bottom peak downward slightly so side profile stays tailored
-    rear_low = (pts[:, 1] > 0.045) & (pts[:, 2] < 0.505)
-    pts[rear_low, 2] += (0.505 - pts[rear_low, 2]) * 0.35
+    # Tuck the protruding rear slab cleanly inside the waist band (y <= 0.054) and cap upper rear corners below bow
+    mask = pts[:, 1] > 0.036
+    excess = np.maximum(0.0, pts[:, 1] - 0.036)
+    pts[mask, 1] = 0.036 + excess[mask] * 0.14
+    rear_hi = (pts[:, 1] > 0.020) & (pts[:, 2] > 0.495)
+    pts[rear_hi, 2] = 0.495 + (pts[rear_hi, 2] - 0.495) * 0.15
     sash.data.vertices.foreach_set("co", pts.ravel())
     sash.data.update()
+    # Also gently ease the flat horizontal rear-skirt top shelf so it flows cleanly under the waist bow
+    skirt = bpy.data.objects.get("Pleated navy overskirt • rear caudal opening")
+    if skirt is not None and skirt.type == "MESH":
+        s_pts = np.empty(len(skirt.data.vertices) * 3, dtype=np.float32)
+        skirt.data.vertices.foreach_get("co", s_pts)
+        s_pts = s_pts.reshape((-1, 3))
+        inv = np.asarray(skirt.matrix_world.inverted(), dtype=np.float64)
+        mw = np.asarray(skirt.matrix_world, dtype=np.float64)
+        w_pts = s_pts @ mw[:3, :3].T + mw[:3, 3]
+        shelf = (w_pts[:, 1] > 0.068) & (w_pts[:, 2] > 0.455) & (np.abs(w_pts[:, 0]) < 0.12)
+        if np.any(shelf):
+            wz = np.clip((w_pts[shelf, 2] - 0.455) / 0.042, 0.0, 1.0)
+            wy = np.clip((w_pts[shelf, 1] - 0.068) / 0.065, 0.0, 1.0)
+            w_pts[shelf, 2] -= 0.018 * wz * wy
+            w_pts[shelf, 1] -= 0.012 * wz * wy
+            new_local = w_pts @ inv[:3, :3].T + inv[:3, 3]
+            skirt.data.vertices.foreach_set("co", new_local.astype(np.float32).ravel())
+            skirt.data.update()
     return {
         "movedVerts": int(mask.sum()),
         "beforeMaxY": round(before_max_y, 4),
@@ -68,154 +85,84 @@ def _fix_rear_sash_bustle() -> dict:
     }
 
 
-def _upgrade_tail_color_and_silhouette() -> dict:
-    """Remove pale dorsal midline dots, soften ventral white-to-blue step, round flat fluke edge."""
-    tail = bpy.data.objects.get(TAIL_NAME)
-    if tail is None:
-        return {"skipped": True}
-    mesh = tail.data
-    n = len(mesh.vertices)
-    pts = np.empty(n * 3, dtype=np.float32)
-    mesh.vertices.foreach_get("co", pts)
-    pts = pts.reshape((-1, 3))
-    norms = np.empty(n * 3, dtype=np.float32)
-    mesh.vertices.foreach_get("normal", norms)
-    norms = norms.reshape((-1, 3))
+def _purify_anime_whites_and_lace() -> dict:
+    """Shift muddy purple-grey lace/petticoat/frill materials toward crisp luminous anime white."""
+    updated = []
+    # 1. Lift Q05 ivory silk (ankle sock ruffles, ear inner ruffles, underskirt) shadow tint
+    for mname in ("Q05 ivory silk", "Q05 ivory silk.001"):
+        mat = bpy.data.materials.get(mname)
+        if not mat or not mat.node_tree:
+            continue
+        for node in mat.node_tree.nodes:
+            if node.type == "MIX" and node.data_type == "RGBA":
+                node.inputs[6].default_value = (0.84, 0.88, 0.99, 1.0)
+                node.inputs[7].default_value = (1.00, 0.998, 1.00, 1.0)
+                updated.append(mname)
+                break
 
-    # --- 1. Gentle geometry polish on the flat-bottomed fluke rim (side.png) ---
-    # Keep twin rounded belly contact cushions strictly on z = 0.000m,
-    # softly lift the extreme chopped-off rear/outer edges (3-9 mm) for a plush rounded arc!
-    orig_min_z = float(pts[:, 2].min())
-    fluke_zone = _smoothstep(0.32, 0.42, pts[:, 1])
-    # Two rounded lobe belly pad centers in Q08 rotated frame (shifted slightly right)
-    pad_l = np.exp(-(((pts[:, 0] + 0.075) / 0.072) ** 2 + ((pts[:, 1] - 0.415) / 0.068) ** 2))
-    pad_r = np.exp(-(((pts[:, 0] - 0.115) / 0.072) ** 2 + ((pts[:, 1] - 0.400) / 0.068) ** 2))
-    pad_keep = np.clip(pad_l + pad_r, 0.0, 1.0)
-    # Gently round low rim vertices far from the belly pad centers upward slightly
-    low_rim = _smoothstep(0.036, 0.000, pts[:, 2]) * fluke_zone * (1.0 - pad_keep * 0.85)
-    pts[:, 2] += low_rim * 0.011
-    # Re-seat lowest lobe contact strictly to z = 0.000 m
-    new_min_z = float(pts[:, 2].min())
-    if new_min_z > 0.0:
-        shift = np.clip((0.08 - pts[:, 2]) / 0.08, 0.0, 1.0) * fluke_zone
-        pts[:, 2] = np.maximum(0.0, pts[:, 2] - new_min_z * shift)
-    # Gently trim tiny vertical flare jump where peduncle enters fluke (smooth continuous curve)
-    stem_taper = _smoothstep(0.24, 0.34, pts[:, 1]) * (1.0 - _smoothstep(0.34, 0.41, pts[:, 1]))
-    pts[:, 0] *= (1.0 - 0.045 * stem_taper * (1.0 - np.abs(norms[:, 2])))
-
-    mesh.vertices.foreach_set("co", pts.ravel())
-    mesh.update()
-
-    # --- 2. Repaint 'Q08 blue wash' smoothly: ZERO dorsal dots, ZERO harsh ventral cuff step ---
-    ca = mesh.color_attributes.get("Q08 blue wash")
-    if ca is not None and len(ca.data) == n:
-        x, y, z = pts[:, 0], pts[:, 1], pts[:, 2]
-        nx, ny, nz = norms[:, 0], norms[:, 1], norms[:, 2]
-
-        # Base rich deep-sea cobalt-sapphire
-        col = np.tile(np.array([0.015, 0.048, 0.48], dtype=np.float32), (n, 1))
-
-        def _tint(rgb: tuple[float, float, float], mask: np.ndarray) -> None:
-            m = np.clip(mask, 0.0, 1.0)[:, None].astype(np.float32)
-            col[:] += m * (np.array(rgb, dtype=np.float32)[None, :] - col)
-
-        # Rich mid-blue smooth dorsal sheen
-        _tint((0.032, 0.115, 0.78), 0.76 * (1.0 - nx * nx * 0.85))
-
-        # Smooth organic pale ice-blue ventral belly transition (eliminates harsh white cuff step!)
-        # Driven smoothly by actual downward+forward surface normal (ny < 0, nz < 0.25)
-        ventral_facing = _smoothstep(-0.08, -0.78, ny * 0.82 + nz * 0.48)
-        belly_range = _smoothstep(0.015, 0.135, z) * (1.0 - _smoothstep(0.41, 0.49, z))
-        # Feather softly into fluke base instead of stopping abruptly at z=0.12
-        _tint((0.36, 0.60, 0.96), ventral_facing * _smoothstep(0.005, 0.11, z) * 0.55)
-        _tint((0.68, 0.83, 1.00), ventral_facing * belly_range * 0.86)
-
-        # Soft luminous cerulean-aqua sweep across outer horizontal fluke wings
-        fan = _smoothstep(0.32, 0.44, y)
-        _tint((0.14, 0.40, 0.96), fan * _smoothstep(0.14, 0.015, z) * 0.88)
-        _tint((0.38, 0.66, 1.00), fan * _smoothstep(0.075, 0.004, z) * 0.80)
-        # Subtle trailing-edge translucent aqua glow
-        _tint((0.52, 0.79, 1.00), _smoothstep(0.44, 0.52, y) * 0.48)
-        # Soft lateral shade under fluke curve for 3D depth
-        _tint((0.04, 0.11, 0.58), fan * _smoothstep(0.15, -0.60, nz) * 0.42)
-
-        # NOTE: Deliberately omits the old q_tail_08.py pale midline diamond dots!
-        rgba = np.ones((n, 4), dtype=np.float32)
-        rgba[:, :3] = np.clip(col, 0.0, 1.0)
-        ca.data.foreach_set("color", rgba.ravel())
-
-    return {
-        "origMinZ": round(orig_min_z, 4),
-        "newMinZ": round(float(pts[:, 2].min()), 4),
-        "widthMeters": round(float(pts[:, 0].max() - pts[:, 0].min()), 4),
-        "lengthMeters": round(float(pts[:, 1].max() - pts[:, 1].min()), 4),
-        "colorAttrRepainted": ca is not None,
+    # 2. Lift petticoat tiers and ruffle piping from dull lavender-grey to crisp snowy ivory + soft sky tint
+    rgb_lifts = {
+        "Petticoat | warm ivory": (0.99, 0.995, 1.00),
+        "Pale lilac cloth turn 1": (0.92, 0.95, 1.00),
+        "Pale lilac cloth turn 2": (0.87, 0.91, 0.99),
+        "Q Front | ivory organza": (0.995, 0.995, 1.00),
+        "Q Front | fold shadow": (0.82, 0.87, 0.98),
     }
-
-
-def _widen_waist_bow_and_ivory() -> dict:
-    """Widen narrow rope-like rear waist bow ribbons (~1.45x) and brighten ivory tint slightly."""
-    widened = []
-    for name in ("Ivory rear ribbon swallowtail", "Ivory rear ribbon swallowtail.001"):
-        o = bpy.data.objects.get(name)
-        if o is None:
+    for mname, target_rgb in rgb_lifts.items():
+        mat = bpy.data.materials.get(mname)
+        if not mat or not mat.node_tree:
             continue
-        pts = np.empty(len(o.data.vertices) * 3, dtype=np.float32)
-        o.data.vertices.foreach_get("co", pts)
-        pts = pts.reshape((-1, 3))
-        cx = float(pts[:, 0].mean())
-        cy = float(pts[:, 1].mean())
-        side = -1.0 if cx < 0.0 else 1.0
-        # Widen each ribbon smoothly around its own lateral spine centerline, tapering near knot
-        top_fade = np.clip((0.50 - pts[:, 2]) / 0.09, 0.15, 1.0)
-        pts[:, 0] = cx + (pts[:, 0] - cx) * (1.0 + 0.45 * top_fade) + side * 0.010 * top_fade
-        pts[:, 1] = cy + (pts[:, 1] - cy) * 1.05 + 0.004 * top_fade
-        o.data.vertices.foreach_set("co", pts.ravel())
-        o.data.update()
-        widened.append(name)
-
-    # Gently lift bow loops slightly fuller
-    for name in ("Ivory rear satin bow loop", "Ivory rear satin bow loop.001"):
-        o = bpy.data.objects.get(name)
-        if o is None:
-            continue
-        pts = np.empty(len(o.data.vertices) * 3, dtype=np.float32)
-        o.data.vertices.foreach_get("co", pts)
-        pts = pts.reshape((-1, 3))
-        cz = float(pts[:, 2].mean())
-        pts[:, 2] = cz + (pts[:, 2] - cz) * 1.12
-        pts[:, 0] *= 1.10
-        o.data.vertices.foreach_set("co", pts.ravel())
-        o.data.update()
-
-    # Lift dull lavender-grey ivory material closer to clean warm snowy ivory matching v1 sheet
-    pmat = bpy.data.materials.get("Petticoat | warm ivory")
-    brightened = False
-    if pmat and pmat.use_nodes and pmat.node_tree:
-        for node in pmat.node_tree.nodes:
+        for node in mat.node_tree.nodes:
             if node.type == "RGB":
-                c = node.outputs[0].default_value
-                # Gentle clean lift toward crisp warm white without blowing out highlights
-                node.outputs[0].default_value = (
-                    min(1.0, c[0] * 1.10 + 0.06),
-                    min(1.0, c[1] * 1.12 + 0.08),
-                    min(1.0, c[2] * 1.06 + 0.04),
-                    1.0,
-                )
-                brightened = True
-    return {"widenedRibbons": widened, "ivoryBrightened": brightened}
+                node.outputs[0].default_value = (*target_rgb, 1.0)
+                updated.append(mname)
+                break
+
+    # 3. Directly brighten vertex-colored petticoat tiers toward luminous snowy anime white
+    for oname, tint_pow, bias in (
+        ("Ruffled gathered petticoat tier 1", (1.28, 1.34, 1.04), (0.14, 0.16, 0.04)),
+        ("Ruffled gathered petticoat tier 2", (1.36, 1.44, 1.05), (0.18, 0.20, 0.05)),
+    ):
+        obj = bpy.data.objects.get(oname)
+        if obj and obj.data.color_attributes:
+            for ca in obj.data.color_attributes:
+                arr = np.empty(len(ca.data) * 4, dtype=np.float32)
+                ca.data.foreach_get("color", arr)
+                rgba = arr.reshape((-1, 4))
+                for ch in range(3):
+                    rgba[:, ch] = np.clip(rgba[:, ch] * tint_pow[ch] + bias[ch], 0.0, 1.0)
+                ca.data.foreach_set("color", rgba.ravel())
+            updated.append(oname)
+
+    # 4. Gently warm/brighten white ankle stockings on Body (`Onepiece_00_CLOTH_01`)
+    sock_mat = bpy.data.materials.get("N00_010_01_Onepiece_00_CLOTH_01")
+    if sock_mat and sock_mat.node_tree:
+        nt = sock_mat.node_tree
+        emit = next((n for n in nt.nodes if n.type == "EMISSION"), None)
+        if emit and emit.inputs["Color"].is_linked:
+            src = emit.inputs["Color"].links[0].from_socket
+            lift = nt.nodes.new("ShaderNodeMix")
+            lift.data_type = "RGBA"
+            lift.blend_type = "MULTIPLY"
+            lift.clamp_result = True
+            lift.inputs[0].default_value = 1.0
+            lift.inputs[7].default_value = (1.14, 1.15, 1.04, 1.0)
+            nt.links.new(src, lift.inputs[6])
+            nt.links.new(lift.outputs[2], emit.inputs["Color"])
+            updated.append(sock_mat.name)
+
+    return {"purifiedMaterials": updated}
 
 
 def _relax_arms_outward() -> dict:
-    """Subtly relax upper arms outward (~9 deg) so cute sculpted hands separate from skirt."""
+    """Subtly relax upper arms outward (~10.5 deg) so sculpted cute hands clear the skirt cleanly."""
     arm = bpy.data.objects.get(ARM_NAME)
     if arm is None:
         return {"skipped": True}
     adjusted = []
     bpy.context.view_layer.objects.active = arm
     bpy.ops.object.mode_set(mode="POSE")
-    # In this rig's coordinate frame: L_UpperArm head is at -X, R_UpperArm head is at +X
-    for bname, deg in (("J_Bip_L_UpperArm", -9.0), ("J_Bip_R_UpperArm", 9.0)):
+    for bname, deg in (("J_Bip_L_UpperArm", -10.5), ("J_Bip_R_UpperArm", 10.5)):
         pb = arm.pose.bones.get(bname)
         if pb is not None:
             pb.rotation_mode = "XYZ"
@@ -225,54 +172,40 @@ def _relax_arms_outward() -> dict:
     return {"adjustedBones": adjusted}
 
 
-def _bind_tail_to_armature() -> dict:
-    """Bind upgraded sculpted whale tail smoothly to existing FoxTail bone chain for runtime motion."""
-    tail = bpy.data.objects.get(TAIL_NAME)
-    arm = bpy.data.objects.get(ARM_NAME)
-    if tail is None or arm is None:
-        return {"skipped": True}
-    bone_chain = [
-        "J_Opt_C_FoxTail1_01",
-        "J_Opt_C_FoxTail2_01",
-        "J_Opt_C_FoxTail3_01",
-        "J_Opt_C_FoxTail4_01",
-        "J_Opt_C_FoxTail5_01",
-        "J_Opt_C_FoxTail5_end_01",
-    ]
-    available = [b for b in bone_chain if b in arm.data.bones]
-    if not available:
-        return {"skipped": True, "reason": "no_tail_bones"}
-
-    tail.parent = arm
-    vgs = {b: tail.vertex_groups.get(b) or tail.vertex_groups.new(name=b) for b in available}
-    pts = np.array([v.co[:] for v in tail.data.vertices])
-    y_min, y_max = float(pts[:, 1].min()), float(pts[:, 1].max())
-    stations = np.linspace(y_min + 0.02, y_max - 0.04, len(available))
-    sigma = max(0.05, (y_max - y_min) / (len(available) * 1.15))
-
-    for idx, p in enumerate(pts):
-        ws = [math.exp(-(((p[1] - sy) / sigma) ** 2)) for sy in stations]
-        tot = sum(ws) + 1e-12
-        for b, w in zip(available, ws):
-            nw = w / tot
-            if nw > 1e-3:
-                vgs[b].add([idx], nw, "REPLACE")
-
-    if not any(m.type == "ARMATURE" for m in tail.modifiers):
-        mod = tail.modifiers.new(name="Tail_Armature", type="ARMATURE")
-        mod.object = arm
-    return {"boundBones": available}
-
-
 def _add_ai_care_shape_keys() -> list[str]:
-    """Compose 4 additive AI Care shape keys losslessly from existing sculpted 140 shape keys."""
+    """Compose 4 expressive additive AI Care shape keys on sculpted Chibi body."""
     body = bpy.data.objects.get(BODY_NAME)
     if body is None or not body.data.shape_keys:
         return []
     kbs = body.data.shape_keys.key_blocks
-    basis = np.empty(len(body.data.vertices) * 3, dtype=np.float32)
+    n_v = len(body.data.vertices)
+    basis = np.empty(n_v * 3, dtype=np.float32)
     kbs["Basis"].data.foreach_get("co", basis)
     basis = basis.reshape((-1, 3))
+
+    # Mask facial deltas strictly to facial/eye/mouth material slots so legacy VRoid hair/ahoge
+    # offsets in Basis never pull the ahoge through the white headband during expressions!
+    face_skin_slots = {
+        i for i, slot in enumerate(body.material_slots)
+        if slot.material and slot.material.name.endswith("Face_00_SKIN")
+    }
+    facial_all_slots = {
+        i for i, slot in enumerate(body.material_slots)
+        if slot.material and any(
+            slot.material.name.endswith(sfx)
+            for sfx in ("Face_00_SKIN", "FaceMouth_00_FACE", "EyeIris_00_EYE", "EyeHighlight_00_EYE",
+                        "EyeWhite_00_EYE", "FaceBrow_00_FACE", "FaceEyelash_00_FACE", "FaceEyeline_00_FACE")
+        )
+    }
+    is_face_skin = np.zeros(n_v, dtype=bool)
+    is_facial = np.zeros(n_v, dtype=bool)
+    for poly in body.data.polygons:
+        if poly.material_index in facial_all_slots:
+            for vi in poly.vertices:
+                is_facial[vi] = True
+                if poly.material_index in face_skin_slots:
+                    is_face_skin[vi] = True
+    facial_mask = is_facial.astype(np.float32)[:, None]
 
     def _delta(name: str) -> np.ndarray:
         kb = kbs.get(name)
@@ -280,13 +213,37 @@ def _add_ai_care_shape_keys() -> list[str]:
             return np.zeros_like(basis)
         arr = np.empty_like(basis)
         kb.data.foreach_get("co", arr.ravel())
-        return arr - basis
+        return (arr - basis) * facial_mask
+
+    # Sculpt plump, soft, ROUND bilateral cheek puff strictly BELOW the lower eyelids (z < 0.772)
+    bx, by, bz = basis[:, 0], basis[:, 1], basis[:, 2]
+    below_eye = np.clip((0.772 - bz) / 0.022, 0.0, 1.0)
+    above_chin = np.clip((bz - 0.708) / 0.022, 0.0, 1.0)
+    cheek_env = (
+        np.exp(-(((np.abs(bx) - 0.082) / 0.042) ** 2) - (((bz - 0.742) / 0.024) ** 2))
+        * np.clip((-0.015 - by) / 0.075, 0.0, 1.0)
+        * below_eye
+        * above_chin
+        * is_face_skin.astype(np.float32)
+    )
+    cheek_puff_sculpt = np.zeros_like(basis)
+    cheek_puff_sculpt[:, 0] = np.sign(bx) * 0.0155 * cheek_env
+    cheek_puff_sculpt[:, 1] = -0.0165 * cheek_env
+    cheek_puff_sculpt[:, 2] = 0.0015 * cheek_env
 
     recipes = {
-        "Mouth_Gulp_Open": [("jawOpen", 0.72), ("Fcl_MTH_O", 0.58), ("eyeWideLeft", 0.22), ("eyeWideRight", 0.22)],
-        "Cheek_Puff_Chew": [("cheekPuff", 1.00), ("mouthPucker", 0.35), ("mouthSmileLeft", 0.16), ("mouthSmileRight", 0.16)],
-        "Eye_Peek_Curious": [("eyeWideLeft", 0.62), ("eyeWideRight", 0.62), ("browInnerUp", 0.55), ("browOuterUpLeft", 0.28), ("browOuterUpRight", 0.28)],
-        "Eye_Happy_Arc": [("Fcl_EYE_Joy", 1.00), ("mouthSmileLeft", 0.48), ("mouthSmileRight", 0.48), ("Fcl_BRW_Joy", 0.28)],
+        "Mouth_Gulp_Open": [("jawOpen", 0.75), ("Fcl_MTH_O", 0.62), ("eyeWideLeft", 0.28), ("eyeWideRight", 0.28)],
+        "Cheek_Puff_Chew": [("cheekPuff", 0.55), ("mouthPucker", 0.48), ("Fcl_MTH_Small", 0.42), ("mouthSmileLeft", 0.16), ("mouthSmileRight", 0.16)],
+        "Eye_Peek_Curious": [
+            ("Fcl_EYE_Surprised", 0.65),
+            ("eyeWideLeft", 0.85),
+            ("eyeWideRight", 0.85),
+            ("Fcl_BRW_Surprised", 0.65),
+            ("browInnerUp", 0.72),
+            ("Fcl_MTH_Small", 0.45),
+            ("Fcl_MTH_O", 0.26),
+        ],
+        "Eye_Happy_Arc": [("Fcl_EYE_Joy", 1.00), ("mouthSmileLeft", 0.56), ("mouthSmileRight", 0.56), ("Fcl_BRW_Joy", 0.36)],
     }
 
     added = []
@@ -297,40 +254,51 @@ def _add_ai_care_shape_keys() -> list[str]:
         acc = np.zeros_like(basis)
         for src_name, w in terms:
             acc += _delta(src_name) * float(w)
+        if key_name == "Cheek_Puff_Chew":
+            acc += cheek_puff_sculpt
         kb = body.shape_key_add(name=key_name, from_mix=False)
         kb.data.foreach_set("co", (basis + acc).ravel())
         kb.value = 0.0
         added.append(key_name)
 
-    # Guarantee Basis active (all non-Basis keys zeroed)
+    # Guarantee all expression shape keys are zeroed at rest while preserving structural Q05 fit keys
     for kb in kbs:
-        if kb.name != "Basis":
+        if kb.name == "Basis":
+            continue
+        if kb.name.startswith("Q05 "):
+            kb.value = 1.0
+        else:
             kb.value = 0.0
     body.active_shape_key_index = 0
     return added
 
 
 def upgrade(src_blend: Path, out_blend: Path) -> dict:
-    bpy.ops.wm.open_mainfile(filepath=str(src_blend.resolve()))
+    bpy.ops.wm.open_mainfile(filepath=str(src_blend.resolve()), load_ui=False, use_scripts=False)
+    arm = bpy.data.objects.get(ARM_NAME)
+    if arm is None:
+        raise RuntimeError(f"Armature not found: {ARM_NAME}")
+
     report = {
         "source": src_blend.name,
         "blenderVersion": bpy.app.version_string,
         "sashFix": _fix_rear_sash_bustle(),
-        "tailFix": _upgrade_tail_color_and_silhouette(),
-        "bowFix": _widen_waist_bow_and_ivory(),
+        "tailRebuild": rebuild_chibi_tail_and_rig(arm),
+        "bowRebuild": rebuild_chibi_rear_bow(arm),
+        "whitesPolish": _purify_anime_whites_and_lace(),
         "armsPose": _relax_arms_outward(),
-        "tailBind": _bind_tail_to_armature(),
         "aiCareShapeKeysAdded": _add_ai_care_shape_keys(),
     }
+    bpy.context.view_layer.update()
+
     body = bpy.data.objects.get(BODY_NAME)
-    arm = bpy.data.objects.get(ARM_NAME)
     report["totalShapeKeys"] = len(body.data.shape_keys.key_blocks) - 1 if body and body.data.shape_keys else 0
-    report["totalBones"] = len(arm.data.bones) if arm else 0
+    report["totalBones"] = len(arm.data.bones)
     report["visibleMeshes"] = sum(1 for o in bpy.data.objects if o.type == "MESH" and not o.hide_render)
 
     out_blend.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(out_blend.resolve()))
-    print("UPGRADE_CHIBI_V1:", json.dumps(report, ensure_ascii=False))
+    print("UPGRADE_CHIBI_V1:", json.dumps(report, ensure_ascii=False), flush=True)
     return report
 
 

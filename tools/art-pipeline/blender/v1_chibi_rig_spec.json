@@ -236,7 +236,7 @@
   "outputs": {
     "blendPath": ".local/models/chibi_v1/aqua_chibi_v1.blend",
     "glbPath": ".local/models/chibi_v1/aqua_chibi_v1.glb",
-    "reviewDir": ".local/reviews/tail-10/chibi",
+    "reviewDir": ".local/reviews/tail-11/chibi",
     "views": [
       "front",
       "angle",
@@ -247,7 +247,8 @@
       "root-side",
       "root-angle",
       "root-rear",
-      "desktop-320"
+      "desktop-320",
+      "expressions"
     ]
   }
 }

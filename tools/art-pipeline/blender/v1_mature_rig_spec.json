@@ -234,7 +234,7 @@
   "outputs": {
     "blendPath": ".local/models/mature_v1/aqua_mature_v1.blend",
     "glbPath": ".local/models/mature_v1/aqua_mature_v1.glb",
-    "reviewDir": ".local/reviews/tail-10/mature",
+    "reviewDir": ".local/reviews/tail-11/mature",
     "views": [
       "front",
       "angle",

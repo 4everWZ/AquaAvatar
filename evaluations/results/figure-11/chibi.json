@@ -1,0 +1,131 @@
+{
+  "form": "chibi",
+  "revision": "11",
+  "checks": {
+    "proportions": {
+      "decision": "pass",
+      "observation": "基于现有精雕 Chibi 模型（tail-08/chibi）迭代至 m05_final，保持 2.5–2.7 头身比与头部占比；正面与正侧鞋底及双尾叶腹垫稳落地面（minZ +0.039 mm，左右接地垫 15740.4 / 15686.1 mm²）。",
+      "action": "保留当前精雕头身比与三点承重基准。"
+    },
+    "silhouette": {
+      "decision": "pass",
+      "observation": "双上臂外展 10.5° 后，front.png、angle.png 与实时 WebGL2 渲染（webgl2-front.png）中小手、袖口与裙身留白清晰；side.png 与 rear.png 整体 S 形尾廓饱满对称、重心稳定。",
+      "action": "保留当前站姿外轮廓。"
+    },
+    "face": {
+      "decision": "pass",
+      "observation": "face-closeup.png 与 front.png 圆脸短下巴、柔和红晕与微笑嘴型贴合 4K 设定图；AI Care 四种形态键严格限定于脸部材质槽，彻底消除原有发束/呆毛偏移伪影；Cheek_Puff_Chew 改为圆润鼓颊且无方颌感。",
+      "action": "保留当前脸部拓扑与材质。"
+    },
+    "eyes": {
+      "decision": "pass",
+      "observation": "蓝青渐变虹膜与双高光清透；expressions.png 四格中 Mouth_Gulp_Open、Cheek_Puff_Chew、Eye_Peek_Curious（大眼微挑眉配小圆嘴）与 Eye_Happy_Arc 均清晰可辨、无眼睑与脸颊穿插。",
+      "action": "保留现有眼部与 AI Care 形态键。"
+    },
+    "fringe": {
+      "decision": "pass",
+      "observation": "front.png 与 expressions.png 四格刘海、侧发与呆毛完整清晰，所有表情驱动下呆毛均不穿发箍。",
+      "action": "保留当前刘海与呆毛。"
+    },
+    "hair": {
+      "decision": "pass",
+      "observation": "rear.png、back-angle.png 与 webgl2-rear3q.png 蓝青渐变长卷发分层饱满、发梢外卷生动，已清理原隐藏发片与顶点色污染。",
+      "action": "保留原有精雕后发与洁净导出材质。"
+    },
+    "headband": {
+      "decision": "pass",
+      "observation": "白色褶边女仆发箍与两侧天蓝蝴蝶结紧贴头顶弧线，实时 WebGL2 中正确保留 PNG 透明镂空边缘、无黑框遮罩。",
+      "action": "保留现有发箍与透明通道导出规则。"
+    },
+    "ears": {
+      "decision": "pass",
+      "observation": "front.png 与 side.png 深蓝外鳍与白色扇形内褶清晰，外伸角度符合 4K 结构图。",
+      "action": "保留现有鳍耳。"
+    },
+    "collar": {
+      "decision": "pass",
+      "observation": "深蓝领结、金框蓝宝石胸针与白色前襟纽扣层次分明。",
+      "action": "保留现有领饰。"
+    },
+    "bodice": {
+      "decision": "pass",
+      "observation": "白色前襟、深蓝束腰与金扣完整；后腰原突出的深色三角裙撑（Q05 sash）与后裙顶沿平台已顺滑收进腰线，root-side.png 与 root-rear.png 无黑角或硬台阶探出。",
+      "action": "保留当前后腰收平结果。"
+    },
+    "sleeves": {
+      "decision": "pass",
+      "observation": "肩部露肩弧线、深蓝袖筒金线与提亮后的雪白腕口荷叶边清晰利落，GLB 导出已烘焙生效的 Q05 结构形态键至 Basis。",
+      "action": "保留当前袖部与烘焙导出策略。"
+    },
+    "hands": {
+      "decision": "pass",
+      "observation": "front.png、side.png 与 webgl2-front.png 小手与五指轮廓清楚，无裙摆穿插，亦修复了原 GLB 透明通道烘焙丢失导致的手部黑块问题。",
+      "action": "保留当前手部摆位与 alpha 保留烘焙流程。"
+    },
+    "apron": {
+      "decision": "pass",
+      "observation": "雪白围裙荷叶边与深蓝喷水鲸徽清晰洁净，320px 桌面尺寸与 WebGL2 实时画面均清晰可读。",
+      "action": "保留原有围裙与鲸徽。"
+    },
+    "hem": {
+      "decision": "pass",
+      "observation": "深蓝外裙立体金绣与提亮后的双层白褶裙衬分层清晰，GLB 导出已移除会罩黑裙身的旧反面描边实体化壳，边缘连贯无断纹。",
+      "action": "保留当前裙摆与清洁导出管线。"
+    },
+    "legs": {
+      "decision": "pass",
+      "observation": "双腿圆润比例协调，白袜与蓬松袜口褶边已提亮去灰紫，干净清透。",
+      "action": "保留当前腿部与袜褶。"
+    },
+    "shoes": {
+      "decision": "pass",
+      "observation": "深蓝圆头漆皮鞋、搭带与双金扣清晰，鞋底稳贴地面。",
+      "action": "保留原有鞋型。"
+    },
+    "bow": {
+      "decision": "pass",
+      "observation": "在 m04–m05 中精修紧贴后腰的雪白缎面褶皱蝴蝶结与贴尾燕尾飘带，并为五块独立部件分配互不重叠的 5 岛 UV，消除 WebGL2 烘焙条纹；root-side.png 与 root-rear.png 零蓝尾穿入（intruding_verts=0）。",
+      "action": "保留当前贴身褶皱腰结、独立 UV 岛与零穿模检查门禁。"
+    },
+    "root": {
+      "decision": "pass",
+      "observation": "root-side.png 与 root-angle.png 尾根自后裙下缘自然下探并完整藏于腰结之下（front_of_bow_max_z 453.03 mm < 468.0 mm），彻底消除腰结前方露出的蓝色三角楔块。",
+      "action": "保留当前下沉收口尾根与腰结间隙门禁。"
+    },
+    "opening": {
+      "decision": "pass",
+      "observation": "root-angle.png 与 root-rear.png 裙腰开口与尾柄贴合自然，内衬遮挡完整，两条雪白飘带顺贴于尾柄两侧外缘且无穿插；原幽灵旧狐尾片已于导出前物理剔除。",
+      "action": "保留当前裙口层次与幽灵网格清理步骤。"
+    },
+    "stem": {
+      "decision": "pass",
+      "observation": "通过 chibi_tail_v2.py 重建 C2 连续单调 Hermite 饱满尾柄与双叶，消除原 tail-10 交界 48.83° 弯折及 22.34° 偏航，现背侧最大转折 10.75°（优于 16° 目标）、腹侧 10.26°、背侧反弹 0.0 mm，柔化背光带无僵硬白条或背鳍。",
+      "action": "保留当前 C2 连续光滑尾柄。"
+    },
+    "belly": {
+      "decision": "pass",
+      "observation": "side.png 与 fluke-side.png 冰白浅蓝腹面平滑过渡至深海蓝背面，曲线自后腰自然下垂后丝滑前倾落地，比例贴合 4K 设定图。",
+      "action": "保留当前腹背渐变与曲线比例。"
+    },
+    "fork": {
+      "decision": "pass",
+      "observation": "fluke-top.png 与 fluke-rear-3q.png 两片水平新月尾叶饱满对称（翼展 460.78 mm，左右偏差 0.0，偏航 0.0°），中央浅缺口清晰（24.95 mm），最小叶片厚度 4.89 mm，背腹朝向严格连续零翻面（0/0）；左右摆尾与抬尾三组真实骨骼应力姿态均以叶心窗口零翻面通过。",
+      "action": "保留当前双叶分叉与 <=3 权重归一化蒙皮。"
+    },
+    "tips": {
+      "decision": "pass",
+      "observation": "fluke-side.png、fluke-top.png 与 rear.png 改为柔润收尖的新月鲸尾外角（左右叶尖高度 8.29 mm），既无尖锐三角楔也无翘雪板弯勾，双叶腹垫贴地（+0.039 mm）。",
+      "action": "保留当前柔润新月叶尖与接地垫。"
+    },
+    "finish": {
+      "decision": "pass",
+      "observation": "Cycles 24spp RGBA 与真实无头 Chrome WebGL2 渲染（webgl2-front.png / webgl2-rear3q.png，256 关节 RGBA32F 纹理蒙皮、独立自包含导出器零外部仓库依赖）画面高度一致，色彩清透、无黑缝/黑手/幽灵尾；320px 桌面缩略图可读性佳。",
+      "action": "保留当前自包含烘焙导出管线与 WebGL2 实机截图门禁。"
+    },
+    "motion": {
+      "decision": "pass",
+      "observation": "已完整渲染并审查 30 帧 Chibi 步行循环（motion/00.png–29.png 与 motion_sheet.png）及 wag_L / wag_R / lift 三组尾骨应力姿态：步态摆臂抬腿连贯自然，后腰蝴蝶结紧随躯干无穿模，尾叶全周期零翻面（采样帧 00/08/15/21/29 均 0 翻面、最小厚度 0.87–2.10 mm）；遗留 q_actions_qq 步行脚本的骨盆下沉会使步中尾底轻微下探 -15.26 mm，视觉上贴地连贯、无穿帮。",
+      "action": "通过本版 30 帧静态/步行视觉终验；后续接入运行期实时运动引擎时可在地面碰撞层增加 z>=0 尾底抬升约束。"
+    }
+  }
+}

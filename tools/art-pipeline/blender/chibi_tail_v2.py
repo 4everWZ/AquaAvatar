@@ -1,0 +1,778 @@
+"""Parametric C2-smooth anime-game Chibi whale tail & plush rear waist bow builder (v2.1).
+
+Modeled directly against the 4K Chibi 3-view anatomy/structure sheet and 5-view detail sheet:
+- Broad, continuous pelvic root seated watertightly BELOW the rear waist skirt ledge & bow
+  knot (zero blue tail wedge poking above or in front of the white bow!).
+- Smooth C2 monotone-Hermite spine with Frenet-aligned cross-sections (zero junction kink,
+  zero concave crease, zero dorsal fin, zero 180-deg flip, 0.0 deg rest yaw twist).
+- Plump, juicy, anime-proportioned horizontal twin crescent flukes with gracefully rounded
+  crescent outer tips (zero sharp geometric wedge points or ski-tip hooks!), twin rounded
+  floor pads at z=0.000m, and a clean shallow organic central whale notch.
+- Zero n-gons (triangulated pelvic root hub) + exact non-overlapping UVs on both tail and
+  all 5 rear-bow parts so `qa_check` passes with 0 errors and GLB baking is 100% seam-free.
+- Resets leftover idle pose offsets on tail/fluke bones and refits the real Chibi tail chain
+  (`J_Opt_C_FoxTail1_01`..`5_end_01`, `Q fluke.L`, `Q fluke.R`) with <=3-bone normalized weights.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Sequence
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Euler, Quaternion, Vector
+
+TAIL_NAME = "Aqua Q reference caudal skin"
+ARM_NAME = "Prefab rig | 171 ordered original bind matrices"
+HIP_BONE = "J_Bip_C_Hips"
+TAIL_CHAIN = (
+    "J_Opt_C_FoxTail1_01",
+    "J_Opt_C_FoxTail2_01",
+    "J_Opt_C_FoxTail3_01",
+    "J_Opt_C_FoxTail4_01",
+    "J_Opt_C_FoxTail5_01",
+    "J_Opt_C_FoxTail5_end_01",
+)
+FLUKE_BONES = ("Q fluke.L", "Q fluke.R")
+
+RING_SEG = 192
+SUB_STEPS = 6
+
+# C2 centerline stations in world metres: (y, z, half_x, half_n, bone_t)
+# Tuned directly from 4K structure sheet & m03 visual review:
+#   - Root deeply seated inside pelvis & cleanly below rear skirt shelf/bow (z=0.422 -> zero blue wedge in front of bow!)
+#   - Plump, juicy Chibi peduncle staying full & rounded behind legs into the floor curve
+#   - Rounded crescent fluke planform (convex leading curve tapering smoothly into soft rounded outer tips, span ~0.468m)
+STATIONS: tuple[tuple[float, float, float, float, float], ...] = (
+    (0.068, 0.422, 0.036, 0.026, 0.00),
+    (0.106, 0.408, 0.064, 0.050, 0.35),
+    (0.144, 0.378, 0.084, 0.072, 0.85),
+    (0.178, 0.334, 0.094, 0.086, 1.45),
+    (0.206, 0.282, 0.094, 0.088, 2.10),
+    (0.230, 0.228, 0.086, 0.080, 2.75),
+    (0.252, 0.176, 0.076, 0.070, 3.35),
+    (0.276, 0.130, 0.066, 0.060, 3.95),
+    (0.304, 0.092, 0.062, 0.050, 4.50),
+    (0.336, 0.064, 0.078, 0.043, 5.00),
+    (0.368, 0.045, 0.118, 0.037, 5.45),
+    (0.400, 0.032, 0.168, 0.031, 5.80),
+    (0.428, 0.023, 0.208, 0.024, 6.00),
+    (0.452, 0.017, 0.228, 0.017, 6.00),
+    (0.472, 0.014, 0.234, 0.010, 6.00),
+    (0.486, 0.012, 0.232, 0.000, 6.00),
+)
+
+
+def _smootherstep(edge0: float, edge1: float, x: np.ndarray | float):
+    t = np.clip((x - edge0) / (edge1 - edge0 + 1e-12), 0.0, 1.0)
+    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+
+
+def _eval_hermite_table(rows: Sequence[Sequence[float]], sub_steps: int) -> np.ndarray:
+    """Shape-preserving Fritsch-Carlson monotone cubic Hermite interpolation."""
+    pts = np.asarray(rows, dtype=np.float64)
+    n = len(pts)
+    slopes = np.zeros_like(pts)
+    diffs = pts[1:] - pts[:-1]
+    slopes[0] = diffs[0]
+    slopes[-1] = diffs[-1]
+    for i in range(1, n - 1):
+        a, b = diffs[i - 1], diffs[i]
+        same = (a * b) > 0.0
+        slopes[i] = np.where(same, 2.0 * a * b / (a + b + 1e-15), 0.0)
+
+    out = []
+    for i in range(n - 1):
+        p0, p1 = pts[i], pts[i + 1]
+        m0, m1 = slopes[i], slopes[i + 1]
+        for s in range(sub_steps):
+            u = s / sub_steps
+            u2 = u * u
+            u3 = u2 * u
+            h00 = 2.0 * u3 - 3.0 * u2 + 1.0
+            h10 = u3 - 2.0 * u2 + u
+            h01 = -2.0 * u3 + 3.0 * u2
+            h11 = u3 - u2
+            out.append(h00 * p0 + h10 * m0 + h01 * p1 + h11 * m1)
+    out.append(pts[-1])
+    return np.asarray(out, dtype=np.float64)
+
+
+def generate_chibi_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], np.ndarray, np.ndarray, np.ndarray, list]:
+    """Generate watertight C2-smooth Chibi whale tail mesh, colors, bone params, centerline & UVs."""
+    samples = _eval_hermite_table(STATIONS, SUB_STEPS)
+    n_rows = len(samples)
+    cy = samples[:, 0]
+    cz = samples[:, 1]
+    rx = samples[:, 2]
+    rn = samples[:, 3]
+    bone_t = samples[:, 4]
+
+    dy = np.gradient(cy)
+    dz = np.gradient(cz)
+    ang = np.unwrap(np.arctan2(dz, dy))
+    for _ in range(4):
+        ang[1:-1] = 0.25 * ang[:-2] + 0.5 * ang[1:-1] + 0.25 * ang[2:]
+    ty = np.cos(ang)
+    tz = np.sin(ang)
+    ny = -tz
+    nz = ty
+
+    s_row = np.linspace(0.0, 1.0, n_rows)[:, None]
+    fan = _smootherstep(0.54, 0.88, s_row)
+    trailing = _smootherstep(0.76, 1.00, s_row)
+
+    theta = np.arange(RING_SEG)[None, :] * math.tau / RING_SEG
+    sin_a = np.sin(theta)
+    cos_a = np.cos(theta)
+    u = np.abs(sin_a)
+
+    # Sleek rounded-tapered crescent whale tips (neither razor wedges nor blunt paddles!)
+    tip_round_x = 1.0 - 0.018 * trailing * (u ** 4.0)
+    x = rx[:, None] * sin_a * tip_round_x
+
+    # Plump, juicy anime whale-fluke hydrofoil profile (robust thickness in rest & wag/lift stress poses)
+    foil_profile = 1.0 - fan * (0.30 * (u ** 1.50) + 0.15 * np.exp(-((u / 0.16) ** 2)))
+    ventral_side = np.maximum(0.0, -cos_a)
+    local_n = rn[:, None] * cos_a * foil_profile
+
+    # Organic S-curved crescent whale-fluke planform matching chibi-3view-structure-4k.png:
+    # sweeping convex leading edges curving gracefully into softly tapered crescent outer tips
+    lobe_belly = np.sin(np.clip(u, 0.0, 1.0) * math.pi * 0.56) ** 1.45
+    blade_sweep = fan * (0.070 * lobe_belly - 0.014 * (u ** 3.8))
+    notch_recess = fan * 0.050 * np.exp(-((u / 0.18) ** 2))
+    local_t = blade_sweep - notch_recess
+
+    y = cy[:, None] + ny[:, None] * local_n + ty[:, None] * local_t
+    z = cz[:, None] + nz[:, None] * local_n + tz[:, None] * local_t
+
+    # Symmetric notch lift (prevents wag pinch) + soft rounded outer tip cushion (NO upward ski-tip hook!)
+    notch_lift = fan * 0.0085 * np.exp(-((u / 0.21) ** 2))
+    tip_arch = fan * 0.0028 * _smootherstep(0.65, 0.98, u) * (0.50 + 0.50 * trailing)
+    z = z + notch_lift + tip_arch
+
+    # Softly cushion twin rounded ventral lobe pads onto z = 0.000m (zero sharp step!)
+    lobe_pad = fan * np.exp(-(((u - 0.44) / 0.30) ** 2)) * _smootherstep(0.60, 0.85, s_row)
+    pad_pull = lobe_pad * _smootherstep(0.08, 0.85, ventral_side)
+    z = z * (1.0 - 0.96 * pad_pull)
+    floor_band = np.clip(z / 0.009, 0.0, 1.0)
+    z = np.where(z < 0.009, 0.009 * (floor_band ** 2) * (2.0 - floor_band), z)
+    z = np.maximum(0.0, z)
+
+    pad_mask = (lobe_pad > 0.55) & (ventral_side > 0.55) & (s_row >= 0.70) & (s_row <= 0.94)
+    if np.any(pad_mask):
+        z_pad_min = float(z[pad_mask].min())
+        if z_pad_min > 0.00015:
+            pull_all = _smootherstep(0.56, 0.85, s_row) * np.exp(-(((u - 0.44) / 0.34) ** 2)) * (0.35 + 0.65 * ventral_side)
+            z = np.maximum(0.0, z - z_pad_min * np.clip(pull_all * 1.15, 0.0, 1.0))
+
+    # Keep floor contact strictly >= 0.000m (+0.3mm safety margin)
+    z = z + 0.00032
+
+    # Welded watertight topology with triangulated pelvic root hub (ZERO n-gons!)
+    grid = np.arange(n_rows * RING_SEG).reshape((n_rows, RING_SEG))
+    keep_last = {}
+    next_id = (n_rows - 1) * RING_SEG
+    last_row_ids = np.empty(RING_SEG, dtype=np.int64)
+    last_verts_idx = []
+    for j in range(RING_SEG):
+        mirror = (RING_SEG // 2 - j) % RING_SEG
+        pair_key = (min(j, mirror), max(j, mirror))
+        if pair_key not in keep_last:
+            keep_last[pair_key] = next_id
+            last_verts_idx.append((j, mirror))
+            next_id += 1
+        last_row_ids[j] = keep_last[pair_key]
+    grid[-1] = last_row_ids
+
+    body_xyz = np.stack([x[:-1], y[:-1], z[:-1]], axis=-1).reshape((-1, 3))
+    edge_xyz = np.array(
+        [
+            0.5 * (np.array([x[-1, a], y[-1, a], z[-1, a]]) + np.array([x[-1, b], y[-1, b], z[-1, b]]))
+            for a, b in last_verts_idx
+        ],
+        dtype=np.float64,
+    )
+    verts = np.vstack([body_xyz, edge_xyz])
+    root_center = np.mean(verts[:RING_SEG], axis=0, keepdims=True)
+    hub_idx = len(verts)
+    verts = np.vstack([verts, root_center])
+
+    faces: list[tuple[int, ...]] = []
+    face_uvs: list[tuple[tuple[float, float], ...]] = []
+    for j in range(RING_SEG):
+        k = (j + 1) % RING_SEG
+        faces.append((hub_idx, int(grid[0, k]), int(grid[0, j])))
+        a0 = j * math.tau / RING_SEG
+        a1 = (j + 1) * math.tau / RING_SEG
+        face_uvs.append((
+            (0.06, 0.06),
+            (0.06 + 0.04 * math.cos(a1), 0.06 + 0.04 * math.sin(a1)),
+            (0.06 + 0.04 * math.cos(a0), 0.06 + 0.04 * math.sin(a0)),
+        ))
+    for r in range(n_rows - 1):
+        v0 = 0.04 + 0.92 * (r / (n_rows - 1))
+        v1 = 0.04 + 0.92 * ((r + 1) / (n_rows - 1))
+        for j in range(RING_SEG):
+            k = (j + 1) % RING_SEG
+            a, b, c, d = int(grid[r, j]), int(grid[r, k]), int(grid[r + 1, k]), int(grid[r + 1, j])
+            u0 = 0.14 + 0.82 * (j / RING_SEG)
+            u1 = 0.14 + 0.82 * ((j + 1) / RING_SEG)
+            if c == d:
+                if a != b and b != c and a != c:
+                    faces.append((a, b, c))
+                    face_uvs.append(((u0, v0), (u1, v0), (0.5 * (u0 + u1), v1)))
+            else:
+                faces.append((a, b, c, d))
+                face_uvs.append(((u0, v0), (u1, v0), (u1, v1), (u0, v1)))
+
+    s_flat = np.concatenate([
+        np.broadcast_to(s_row[:-1], (n_rows - 1, RING_SEG)).ravel(),
+        np.ones(len(edge_xyz), dtype=np.float64),
+        np.zeros(1, dtype=np.float64),
+    ])
+    cos_flat = np.concatenate([
+        np.broadcast_to(cos_a, (n_rows - 1, RING_SEG)).ravel(),
+        np.array([0.5 * (cos_a[0, a] + cos_a[0, b]) for a, b in last_verts_idx], dtype=np.float64),
+        np.zeros(1, dtype=np.float64),
+    ])
+    u_flat = np.concatenate([
+        np.broadcast_to(u, (n_rows - 1, RING_SEG)).ravel(),
+        np.array([u[0, a] for a, _ in last_verts_idx], dtype=np.float64),
+        np.zeros(1, dtype=np.float64),
+    ])
+    bt_flat = np.concatenate([
+        np.broadcast_to(bone_t[:-1, None], (n_rows - 1, RING_SEG)).ravel(),
+        np.full(len(edge_xyz), bone_t[-1], dtype=np.float64),
+        np.zeros(1, dtype=np.float64),
+    ])
+
+    # --- Anime-game ("二游") whale-tail pigmentation matching chibi-3view-structure-4k.png ---
+    n_v = len(verts)
+    vx, vy, vz = verts[:, 0], verts[:, 1], verts[:, 2]
+    col = np.tile(np.array([0.018, 0.056, 0.48], dtype=np.float32), (n_v, 1))
+
+    def _tint(rgb: tuple[float, float, float], mask: np.ndarray) -> None:
+        m = np.clip(mask, 0.0, 1.0)[:, None].astype(np.float32)
+        col[:] += m * (np.array(rgb, dtype=np.float32)[None, :] - col)
+
+    # Rich luminous royal-sapphire dorsal core with smooth anime curvature depth
+    _tint((0.038, 0.150, 0.85), (0.85 * (1.0 - 0.55 * u_flat * u_flat)) * (0.48 + 0.52 * np.clip(cos_flat, 0.0, 1.0)))
+    # Subtle soft occlusion shade right beneath the rear waist bow & skirt overhang
+    _tint((0.014, 0.036, 0.34), _smootherstep(0.32, 0.43, vz) * 0.55)
+
+    # Organic pearlescent ice-white / pale-lavender-sky ventral belly (smooth blend, ZERO cuff step!)
+    ventral_mask = _smootherstep(-0.04, -0.68, cos_flat) * _smootherstep(0.06, 0.22, s_flat) * (1.0 - _smootherstep(0.68, 0.94, s_flat))
+    _tint((0.36, 0.62, 0.98), _smootherstep(0.10, -0.52, cos_flat) * (1.0 - _smootherstep(0.70, 0.96, s_flat)) * 0.48)
+    _tint((0.83, 0.91, 1.00), ventral_mask * 0.90)
+
+    # Subtle natural broad anime water-sheen (soft organic luster, NO harsh vertical white tube!)
+    dorsal_gloss = np.exp(-((vx / 0.032) ** 2)) * _smootherstep(0.70, 0.99, cos_flat) * _smootherstep(0.18, 0.38, s_flat) * (1.0 - _smootherstep(0.64, 0.84, s_flat))
+    _tint((0.34, 0.68, 1.00), dorsal_gloss * 0.22)
+
+    # Radiant sapphire -> vivid azure -> translucent ice-white swept crescent flukes
+    fluke_mask = _smootherstep(0.56, 0.86, s_flat)
+    edge_glow = _smootherstep(0.66, 0.96, s_flat) * (0.45 + 0.55 * _smootherstep(0.10, 0.90, u_flat))
+    _tint((0.12, 0.44, 0.97), fluke_mask * 0.86)
+    _tint((0.48, 0.80, 1.00), edge_glow * 0.84)
+    _tint((0.84, 0.96, 1.00), _smootherstep(0.84, 1.00, s_flat) * (0.35 + 0.65 * u_flat) * 0.78)
+    ray_wave = np.square(np.sin(u_flat * 14.0 * math.pi))
+    _tint((0.66, 0.90, 1.00), fluke_mask * _smootherstep(0.25, 0.85, cos_flat) * ray_wave * (1.0 - _smootherstep(0.88, 1.00, s_flat)) * 0.14)
+    notch_accent = fluke_mask * np.exp(-((u_flat / 0.065) ** 2)) * _smootherstep(0.72, 0.96, s_flat)
+    _tint((0.025, 0.095, 0.52), notch_accent * 0.34)
+
+    fluke_flex = _smootherstep(0.58, 0.82, s_flat) * _smootherstep(0.10, 0.55, u_flat)
+    bone_params = np.column_stack([bt_flat, fluke_flex])
+    return verts, faces, np.clip(col, 0.0, 1.0), bone_params, samples, face_uvs
+
+
+def _make_tail_material(mesh: bpy.types.Mesh, vcol_name: str) -> bpy.types.Material:
+    """Create luminous anime-game sapphire-to-ice-cyan toon shader with crisp Fresnel rim."""
+    mat = bpy.data.materials.new("Q11 | sapphire silk and sky fluke")
+    mat.pass_index = 6
+    mat.cycles.emission_sampling = "NONE"
+    tree = mat.node_tree
+    tree.nodes.clear()
+
+    def _mix(fac, a, b, mode="MIX"):
+        m = tree.nodes.new("ShaderNodeMix")
+        m.data_type = "RGBA"
+        m.blend_type = mode
+        m.clamp_result = False
+        if isinstance(fac, (int, float)):
+            m.inputs[0].default_value = float(fac)
+        else:
+            tree.links.new(fac, m.inputs[0])
+        if isinstance(a, tuple):
+            m.inputs[6].default_value = (*a, 1.0)
+        else:
+            tree.links.new(a, m.inputs[6])
+        if isinstance(b, tuple):
+            m.inputs[7].default_value = (*b, 1.0)
+        else:
+            tree.links.new(b, m.inputs[7])
+        return m.outputs[2]
+
+    def _ramp(val, f0, f1, t0=0.0, t1=1.0):
+        r = tree.nodes.new("ShaderNodeMapRange")
+        r.clamp = True
+        r.interpolation_type = "SMOOTHSTEP"
+        tree.links.new(val, r.inputs["Value"])
+        r.inputs["From Min"].default_value = f0
+        r.inputs["From Max"].default_value = f1
+        r.inputs["To Min"].default_value = t0
+        r.inputs["To Max"].default_value = t1
+        return r.outputs["Result"]
+
+    vc = tree.nodes.new("ShaderNodeVertexColor")
+    vc.layer_name = vcol_name
+
+    geom = tree.nodes.new("ShaderNodeNewGeometry")
+    dot = tree.nodes.new("ShaderNodeVectorMath")
+    dot.operation = "DOT_PRODUCT"
+    tree.links.new(geom.outputs["Normal"], dot.inputs[0])
+    dot.inputs[1].default_value = Vector((-0.36, -0.52, 0.78)).normalized()
+
+    cel = _ramp(dot.outputs["Value"], -0.45, 0.65, 0.0, 1.0)
+    shaded = _mix(1.0, vc.outputs["Color"], _mix(cel, (0.64, 0.76, 0.98), (1.10, 1.08, 1.04)), "MULTIPLY")
+
+    spec = _ramp(dot.outputs["Value"], 0.80, 0.96, 0.0, 0.24)
+    shaded = _mix(spec, shaded, (0.68, 0.90, 1.0), "SCREEN")
+
+    facing = tree.nodes.new("ShaderNodeVectorMath")
+    facing.operation = "DOT_PRODUCT"
+    tree.links.new(geom.outputs["Normal"], facing.inputs[0])
+    tree.links.new(geom.outputs["Incoming"], facing.inputs[1])
+    rim_ink = _ramp(facing.outputs["Value"], 0.04, 0.25, 0.76, 0.0)
+    final_col = _mix(rim_ink, shaded, (0.014, 0.032, 0.19))
+
+    emit = tree.nodes.new("ShaderNodeEmission")
+    emit.inputs["Strength"].default_value = 1.0
+    tree.links.new(final_col, emit.inputs["Color"])
+
+    out = tree.nodes.new("ShaderNodeOutputMaterial")
+    tree.links.new(emit.outputs["Emission"], out.inputs["Surface"])
+    mesh.materials.append(mat)
+    return mat
+
+
+def _fit_chibi_tail_skeleton(arm: bpy.types.Object, samples: np.ndarray) -> list[str]:
+    """Reset stale idle pose twist and align FoxTail1..5_end + Q fluke.L/R along the C2 spine."""
+    inv = arm.matrix_world.inverted()
+    n = len(samples)
+
+    def _pt_at(frac: float) -> Vector:
+        idx = min(n - 1, max(0, int(round(frac * (n - 1)))))
+        return inv @ Vector((0.0, float(samples[idx, 0]), float(samples[idx, 1])))
+
+    fracs = (0.04, 0.19, 0.34, 0.49, 0.63, 0.76, 0.88)
+    joints = [_pt_at(f) for f in fracs]
+
+    bpy.context.view_layer.objects.active = arm
+    prev_hide = arm.hide_get()
+    arm.hide_set(False)
+    arm.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    updated = []
+    try:
+        ebones = arm.data.edit_bones
+        for i, bname in enumerate(TAIL_CHAIN):
+            eb = ebones.get(bname)
+            if eb is not None:
+                eb.head = joints[i]
+                eb.tail = joints[i + 1]
+                eb.roll = 0.0
+                updated.append(bname)
+        fluke_base_y = float(samples[int(round(0.74 * (n - 1))), 0])
+        fluke_base_z = float(samples[int(round(0.74 * (n - 1))), 1])
+        for bname, sign in (("Q fluke.L", 1.0), ("Q fluke.R", -1.0)):
+            eb = ebones.get(bname)
+            if eb is not None:
+                eb.head = inv @ Vector((0.036 * sign, fluke_base_y, fluke_base_z))
+                eb.tail = inv @ Vector((0.205 * sign, fluke_base_y + 0.102, 0.020))
+                eb.roll = 0.0
+                updated.append(bname)
+    finally:
+        bpy.ops.object.mode_set(mode="OBJECT")
+        arm.hide_set(prev_hide)
+
+    for bname in (*TAIL_CHAIN, *FLUKE_BONES):
+        pb = arm.pose.bones.get(bname)
+        if pb is not None:
+            pb.location = Vector((0.0, 0.0, 0.0))
+            pb.rotation_quaternion = Quaternion((1.0, 0.0, 0.0, 0.0))
+            pb.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
+            pb.scale = Vector((1.0, 1.0, 1.0))
+    hip_pb = arm.pose.bones.get(HIP_BONE)
+    if hip_pb is not None and abs(hip_pb.location.z) < 0.002:
+        hip_pb.location.z = 0.0
+    bpy.context.view_layer.update()
+    return updated
+
+
+def rebuild_chibi_tail_and_rig(arm: bpy.types.Object) -> dict:
+    """Replace the old kinked/twisted Q08 tail with the C2-smooth v2.1 tail and refitted rig."""
+    old = bpy.data.objects.get(TAIL_NAME)
+    if old is not None:
+        bpy.data.objects.remove(old, do_unlink=True)
+
+    verts, faces, colors, bone_params, samples, face_uvs = generate_chibi_tail_geometry()
+    fitted_bones = _fit_chibi_tail_skeleton(arm, samples)
+
+    mesh = bpy.data.meshes.new("Aqua Chibi v2 | C2 smooth whale tail")
+    mesh.from_pydata(verts.tolist(), [], faces)
+    uv_layer = mesh.uv_layers.new(name="UVMap")
+    uv_data = uv_layer.data
+    for poly, fuv in zip(mesh.polygons, face_uvs, strict=True):
+        for li, uv_pt in zip(poly.loop_indices, fuv, strict=True):
+            uv_data[li].uv = uv_pt
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    non_manifold = sum(1 for e in bm.edges if not e.is_manifold)
+    bm.to_mesh(mesh)
+    bm.free()
+    if non_manifold > 0:
+        raise RuntimeError(f"Rebuilt Chibi tail is non-manifold ({non_manifold} edges)")
+    mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
+    mesh.update()
+
+    vcol_name = "Q11 blue wash"
+    ca = mesh.color_attributes.new(name=vcol_name, type="FLOAT_COLOR", domain="POINT")
+    rgba = np.ones((len(verts), 4), dtype=np.float32)
+    rgba[:, :3] = colors
+    ca.data.foreach_set("color", rgba.ravel())
+    _make_tail_material(mesh, vcol_name)
+
+    tail = bpy.data.objects.new(TAIL_NAME, mesh)
+    bpy.context.scene.collection.objects.link(tail)
+    tail.parent = arm
+
+    chain_with_hip = [HIP_BONE, *TAIL_CHAIN]
+    vgs = {b: tail.vertex_groups.new(name=b) for b in [*chain_with_hip, *FLUKE_BONES]}
+    max_idx = len(chain_with_hip) - 1
+
+    for vi, (p, (bt, flex)) in enumerate(zip(verts, bone_params)):
+        bt_c = max(0.0, min(float(max_idx), float(bt)))
+        lo = min(max_idx - 1, int(math.floor(bt_c)))
+        u = bt_c - lo
+        fl = max(0.0, min(0.86, float(flex)))
+        w0 = (1.0 - u) * (1.0 - fl)
+        w1 = u * (1.0 - fl)
+        fluke_b = "Q fluke.L" if p[0] >= 0.0 else "Q fluke.R"
+
+        entries = [(chain_with_hip[lo], w0), (chain_with_hip[lo + 1], w1)]
+        if fl > 1e-4:
+            entries.append((fluke_b, fl))
+        entries = [(b, w) for b, w in entries if w > 1e-4]
+        tot = sum(w for _, w in entries)
+        for b, w in entries:
+            vgs[b].add([vi], w / tot, "REPLACE")
+
+    mod = tail.modifiers.new(name="Tail_Armature", type="ARMATURE")
+    mod.object = arm
+
+    return {
+        "verts": len(verts),
+        "faces": len(faces),
+        "span_mm": round(float((verts[:, 0].max() - verts[:, 0].min()) * 1000.0), 2),
+        "min_z_mm": round(float(verts[:, 2].min() * 1000.0), 3),
+        "fitted_bones": fitted_bones,
+    }
+
+
+def _make_plush_ivory_bow_material() -> bpy.types.Material:
+    """Crisp luminous snow-white satin material with soft sky-periwinkle anime cel shadows."""
+    mat = bpy.data.materials.get("Q11 | crisp snowy satin bow")
+    if mat is not None:
+        return mat
+    mat = bpy.data.materials.new("Q11 | crisp snowy satin bow")
+    mat.pass_index = 3
+    mat.cycles.emission_sampling = "NONE"
+    tree = mat.node_tree
+    tree.nodes.clear()
+
+    geom = tree.nodes.new("ShaderNodeNewGeometry")
+    dot = tree.nodes.new("ShaderNodeVectorMath")
+    dot.operation = "DOT_PRODUCT"
+    tree.links.new(geom.outputs["Normal"], dot.inputs[0])
+    dot.inputs[1].default_value = Vector((-0.34, -0.58, 0.74)).normalized()
+
+    ramp = tree.nodes.new("ShaderNodeMapRange")
+    ramp.clamp = True
+    ramp.interpolation_type = "SMOOTHSTEP"
+    tree.links.new(dot.outputs["Value"], ramp.inputs["Value"])
+    ramp.inputs["From Min"].default_value = -0.35
+    ramp.inputs["From Max"].default_value = 0.70
+
+    mix = tree.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    tree.links.new(ramp.outputs["Result"], mix.inputs[0])
+    mix.inputs[6].default_value = (0.80, 0.84, 0.98, 1.0)
+    mix.inputs[7].default_value = (1.00, 0.995, 1.00, 1.0)
+
+    facing = tree.nodes.new("ShaderNodeVectorMath")
+    facing.operation = "DOT_PRODUCT"
+    tree.links.new(geom.outputs["Normal"], facing.inputs[0])
+    tree.links.new(geom.outputs["Incoming"], facing.inputs[1])
+    rim = tree.nodes.new("ShaderNodeMapRange")
+    rim.clamp = True
+    tree.links.new(facing.outputs["Value"], rim.inputs["Value"])
+    rim.inputs["From Min"].default_value = 0.05
+    rim.inputs["From Max"].default_value = 0.24
+    rim.inputs["To Min"].default_value = 0.58
+    rim.inputs["To Max"].default_value = 0.0
+
+    edge_mix = tree.nodes.new("ShaderNodeMix")
+    edge_mix.data_type = "RGBA"
+    tree.links.new(rim.outputs["Result"], edge_mix.inputs[0])
+    tree.links.new(mix.outputs[2], edge_mix.inputs[6])
+    edge_mix.inputs[7].default_value = (0.36, 0.44, 0.72, 1.0)
+
+    emit = tree.nodes.new("ShaderNodeEmission")
+    emit.inputs["Strength"].default_value = 1.0
+    tree.links.new(edge_mix.outputs[2], emit.inputs["Color"])
+
+    out = tree.nodes.new("ShaderNodeOutputMaterial")
+    tree.links.new(emit.outputs["Emission"], out.inputs["Surface"])
+    return mat
+
+
+def _replace_mesh_data(
+    obj: bpy.types.Object,
+    verts: list[tuple[float, float, float]],
+    faces: list[tuple[int, ...]],
+    face_uvs: list[tuple[tuple[float, float], ...]],
+    mat: bpy.types.Material,
+    arm: bpy.types.Object,
+    weight_fn,
+) -> None:
+    """Replace an accessory mesh cleanly with non-overlapping per-face UVs and armature binding."""
+    old_mesh = obj.data
+    new_mesh = bpy.data.meshes.new(obj.name + "_v2")
+    new_mesh.from_pydata(verts, [], faces)
+    uv_layer = new_mesh.uv_layers.new(name="UVMap")
+    uv_data = uv_layer.data
+    for poly, fuv in zip(new_mesh.polygons, face_uvs, strict=True):
+        for li, uv_pt in zip(poly.loop_indices, fuv, strict=True):
+            uv_data[li].uv = uv_pt
+    bm = bmesh.new()
+    bm.from_mesh(new_mesh)
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    bm.to_mesh(new_mesh)
+    bm.free()
+    new_mesh.polygons.foreach_set("use_smooth", [True] * len(new_mesh.polygons))
+    new_mesh.materials.append(mat)
+    new_mesh.update()
+
+    obj.data = new_mesh
+    if old_mesh.users == 0:
+        bpy.data.meshes.remove(old_mesh)
+    obj.matrix_world = bpy.data.objects[ARM_NAME].matrix_world.copy()
+    obj.parent = arm
+    obj.modifiers.clear()
+    obj.vertex_groups.clear()
+
+    vgs: dict[str, bpy.types.VertexGroup] = {}
+    for vi, co in enumerate(verts):
+        weights = weight_fn(co)
+        tot = sum(w for _, w in weights) + 1e-12
+        for bname, w in weights:
+            if w > 1e-4:
+                vg = vgs.get(bname) or obj.vertex_groups.new(name=bname)
+                vgs[bname] = vg
+                vg.add([vi], w / tot, "REPLACE")
+
+    mod = obj.modifiers.new(name="Bow_Armature", type="ARMATURE")
+    mod.object = arm
+
+
+def _grid_uv_box(i: int, nu: int, j: int, nv: int, box: tuple[float, float, float, float]) -> tuple[float, float]:
+    u0, v0, u1, v1 = box
+    return (u0 + (u1 - u0) * (i / nu), v0 + (v1 - v0) * (j / nv))
+
+
+def rebuild_chibi_rear_bow(arm: bpy.types.Object) -> dict:
+    """Build a crisp snowy-white anime maid bow hugging the waist & tail root cleanly with zero UV overlap."""
+    mat = _make_plush_ivory_bow_material()
+    rebuilt = []
+
+    # Dedicated non-overlapping UV islands in [0, 1]^2 across all 5 bow meshes -> zero bake overlap striping!
+    uv_boxes = {
+        "knot": (0.04, 0.04, 0.24, 0.34),
+        "loop_R": (0.04, 0.40, 0.46, 0.96),
+        "loop_L": (0.52, 0.40, 0.96, 0.96),
+        "rib_R": (0.28, 0.04, 0.60, 0.34),
+        "rib_L": (0.64, 0.04, 0.96, 0.34),
+    }
+
+    # 1. Soft plush cinched center knot seated snugly against the rear waist (z=0.478, y=0.130)
+    knot = bpy.data.objects.get("Ivory bow center wrap")
+    if knot is not None:
+        nu, nv = 24, 16
+        verts, faces, fuvs = [], [], []
+        box = uv_boxes["knot"]
+        for i in range(nv + 1):
+            v = i / nv
+            ang_v = (v - 0.5) * math.pi
+            pinch = 0.80 + 0.20 * (math.sin(ang_v) ** 2)
+            for j in range(nu):
+                ang_u = j * math.tau / nu
+                cx = 0.022 * math.cos(ang_u) * pinch
+                cy = 0.132 + 0.017 * math.sin(ang_u) * math.cos(ang_v * 0.65)
+                cz = 0.478 + 0.020 * math.sin(ang_v) * (0.88 + 0.12 * math.cos(2.0 * ang_u))
+                verts.append((cx, cy, cz))
+        for i in range(nv):
+            for j in range(nu):
+                k = (j + 1) % nu
+                faces.append((i * nu + j, i * nu + k, (i + 1) * nu + k, (i + 1) * nu + j))
+                fuvs.append((
+                    _grid_uv_box(j, nu, i, nv, box),
+                    _grid_uv_box(j + 1, nu, i, nv, box),
+                    _grid_uv_box(j + 1, nu, i + 1, nv, box),
+                    _grid_uv_box(j, nu, i + 1, nv, box),
+                ))
+        top_hub = len(verts); verts.append((0.0, 0.132, 0.478 + 0.020))
+        bot_hub = len(verts); verts.append((0.0, 0.132, 0.478 - 0.020))
+        for j in range(nu):
+            k = (j + 1) % nu
+            faces.append((top_hub, k, j))
+            fuvs.append((_grid_uv_box(j, nu, 0, nv, box), _grid_uv_box(j + 1, nu, 0, nv, box), _grid_uv_box(j, nu, 1, nv, box)))
+            faces.append((bot_hub, nv * nu + j, nv * nu + k))
+            fuvs.append((_grid_uv_box(j, nu, nv, nv, box), _grid_uv_box(j, nu, nv - 1, nv, box), _grid_uv_box(j + 1, nu, nv, nv, box)))
+        _replace_mesh_data(knot, verts, faces, fuvs, mat, arm, lambda _co: [(HIP_BONE, 1.0)])
+        rebuilt.append(knot.name)
+
+    # 2. Sculpted anime folded maid bow loops hugging the rear waist (tucked neatly inside front silhouette!)
+    for name, sign, bkey in (
+        ("Ivory rear satin bow loop", -1.0, "loop_R"),
+        ("Ivory rear satin bow loop.001", 1.0, "loop_L"),
+    ):
+        obj = bpy.data.objects.get(name)
+        if obj is None:
+            continue
+        nu, nv = 28, 24
+        verts, faces, fuvs = [], [], []
+        box = uv_boxes[bkey]
+        for i in range(nu + 1):
+            t = i / nu
+            # Soft pleated fan loop tapering tightly into the center knot and rounding gently at outer edge
+            span_x = sign * (0.012 + 0.094 * math.sin(t * math.pi * 0.56))
+            center_y = 0.134 + 0.016 * math.sin(t * math.pi * 0.78) - 0.026 * (t ** 1.85)
+            center_z = 0.478 + 0.010 * math.sin(t * math.pi * 0.75) - 0.018 * (t ** 1.65)
+            flare = math.sin(t * math.pi * 0.78)
+            half_h = 0.012 + 0.032 * (flare ** 0.85) * (1.0 - 0.08 * t)
+            half_d = 0.008 + 0.015 * flare
+            # Subtle 12 deg natural cloth cant (not a flat tilted pancake!)
+            tilt = math.radians(12.0) * math.sin(t * math.pi * 0.7)
+            ct, st = math.cos(tilt), math.sin(tilt)
+            for j in range(nv):
+                a = j * math.tau / nv
+                # Deep central satin pleat crease along the mid-height of each wing
+                pleat = 1.0 - 0.36 * math.exp(-((math.sin(a) / 0.22) ** 2)) * math.sin(t * math.pi)
+                ly = half_d * math.cos(a) * pleat
+                lz = half_h * math.sin(a)
+                x = span_x
+                y = center_y + ly * ct + lz * st
+                z = center_z - ly * st + lz * ct
+                verts.append((x, y, z))
+        for i in range(nu):
+            for j in range(nv):
+                k = (j + 1) % nv
+                faces.append((i * nv + j, i * nv + k, (i + 1) * nv + k, (i + 1) * nv + j))
+                fuvs.append((
+                    _grid_uv_box(i, nu, j, nv, box),
+                    _grid_uv_box(i, nu, j + 1, nv, box),
+                    _grid_uv_box(i + 1, nu, j + 1, nv, box),
+                    _grid_uv_box(i + 1, nu, j, nv, box),
+                ))
+        h0 = len(verts); verts.append(tuple(np.mean(verts[:nv], axis=0)))
+        h1 = len(verts); verts.append(tuple(np.mean(verts[nu * nv : (nu + 1) * nv], axis=0)))
+        for j in range(nv):
+            k = (j + 1) % nv
+            faces.append((h0, k, j))
+            fuvs.append((_grid_uv_box(0, nu, j, nv, box), _grid_uv_box(0, nu, j + 1, nv, box), _grid_uv_box(1, nu, j, nv, box)))
+            faces.append((h1, nu * nv + j, nu * nv + k))
+            fuvs.append((_grid_uv_box(nu, nu, j, nv, box), _grid_uv_box(nu - 1, nu, j, nv, box), _grid_uv_box(nu, nu, j + 1, nv, box)))
+        _replace_mesh_data(obj, verts, faces, fuvs, mat, arm, lambda _co: [(HIP_BONE, 1.0)])
+        rebuilt.append(obj.name)
+
+    # 3. Gracefully draped swallowtail ribbons hugging the curved upper flanks of the skirt & tail
+    for name, sign, b_swing, b_tip, bkey in (
+        ("Ivory rear ribbon swallowtail", -1.0, "Q ribbon swing.R", "Q ribbon tip.R", "rib_R"),
+        ("Ivory rear ribbon swallowtail.001", 1.0, "Q ribbon swing.L", "Q ribbon tip.L", "rib_L"),
+    ):
+        obj = bpy.data.objects.get(name)
+        if obj is None:
+            continue
+        nu, nw = 28, 12
+        verts, faces, fuvs = [], [], []
+        box = uv_boxes[bkey]
+        thick = 0.0046
+        for i in range(nu + 1):
+            t = i / nu
+            # Drape softly along the skirt/tail flanks with snug ~8mm contour clearance (zero stiff mid-air flare!)
+            cx = sign * (0.016 + 0.106 * (t ** 0.92))
+            cy = 0.138 + 0.092 * math.sin(t * math.pi * 0.62) - 0.010 * (t ** 2.0)
+            cz = 0.468 - 0.138 * (t ** 1.08)
+            width = 0.016 + 0.032 * (t ** 0.72)
+            yaw = sign * (0.48 + 0.24 * t)
+            ax, ay = math.cos(yaw), -math.sin(yaw) * 0.52
+            nx, ny_v, nz_v = math.sin(yaw) * 0.36, 0.88, 0.30
+            nlen = math.sqrt(nx * nx + ny_v * ny_v + nz_v * nz_v)
+            nx, ny_v, nz_v = nx / nlen, ny_v / nlen, nz_v / nlen
+
+            for side_idx in range(2):
+                for j in range(nw + 1):
+                    u_pos = (j / nw) * 2.0 - 1.0
+                    if side_idx == 1:
+                        u_pos = -u_pos
+                    v_cut = (1.0 - abs(u_pos)) * 0.024 * (t ** 3.2)
+                    camber = (1.0 - u_pos * u_pos) * 0.0035 * math.sin(t * math.pi)
+                    off_n = (thick * 0.5 if side_idx == 0 else -thick * 0.5) + camber
+                    px = cx + ax * (width * u_pos) + nx * off_n
+                    py = cy + ay * (width * u_pos) + ny_v * off_n
+                    pz = cz + v_cut + nz_v * off_n
+                    verts.append((px, py, pz))
+
+        stride = 2 * (nw + 1)
+        for i in range(nu):
+            for j in range(stride):
+                k = (j + 1) % stride
+                faces.append((i * stride + j, i * stride + k, (i + 1) * stride + k, (i + 1) * stride + j))
+                fuvs.append((
+                    _grid_uv_box(i, nu, j, stride, box),
+                    _grid_uv_box(i, nu, j + 1, stride, box),
+                    _grid_uv_box(i + 1, nu, j + 1, stride, box),
+                    _grid_uv_box(i + 1, nu, j, stride, box),
+                ))
+        h0 = len(verts); verts.append(tuple(np.mean(verts[:stride], axis=0)))
+        h1 = len(verts); verts.append(tuple(np.mean(verts[nu * stride : (nu + 1) * stride], axis=0)))
+        for j in range(stride):
+            k = (j + 1) % stride
+            faces.append((h0, k, j))
+            fuvs.append((_grid_uv_box(0, nu, j, stride, box), _grid_uv_box(0, nu, j + 1, stride, box), _grid_uv_box(1, nu, j, stride, box)))
+            faces.append((h1, nu * stride + j, nu * stride + k))
+            fuvs.append((_grid_uv_box(nu, nu, j, stride, box), _grid_uv_box(nu - 1, nu, j, stride, box), _grid_uv_box(nu, nu, j + 1, stride, box)))
+
+        has_swing = b_swing in arm.data.bones
+        has_tip = b_tip in arm.data.bones
+
+        def _ribbon_weights(co, _hs=has_swing, _ht=has_tip, _bs=b_swing, _bt=b_tip):
+            t_w = max(0.0, min(1.0, (0.468 - co[2]) / 0.138))
+            if not _hs:
+                return [(HIP_BONE, 1.0)]
+            w_hip = max(0.0, 1.0 - 1.8 * t_w)
+            w_tip = max(0.0, (t_w - 0.55) / 0.45) if _ht else 0.0
+            w_sw = max(0.0, 1.0 - w_hip - w_tip)
+            out_w = [(HIP_BONE, w_hip), (_bs, w_sw)]
+            if _ht and w_tip > 1e-4:
+                out_w.append((_bt, w_tip))
+            return out_w
+
+        _replace_mesh_data(obj, verts, faces, fuvs, mat, arm, _ribbon_weights)
+        rebuilt.append(obj.name)
+
+    return {"rebuilt_parts": rebuilt}
