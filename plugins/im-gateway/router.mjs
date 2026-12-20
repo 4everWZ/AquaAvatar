@@ -22,6 +22,7 @@ export const DEFAULT_ISOLATION_TIMEOUT_MS = 15_000;
 
 const RESERVED_WIN_NAMES = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
 const SAFE_NAME_CHARS = /[^a-zA-Z0-9._\-\u4e00-\u9fff]+/g;
+const BIDI_OR_CTL_RE = /[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 const DECISION_CODE = Object.freeze({ approve: 'a', deny: 'd', spit_undo: 'u' });
 const CODE_DECISION = Object.freeze({ a: 'approve', d: 'deny', u: 'spit_undo' });
 
@@ -72,6 +73,12 @@ export function sanitizeAttachmentName(rawName) {
   for (const candidate of candidates) {
     if (candidate.includes('\0')) {
       throw new Error('Attachment name contains null byte.');
+    }
+    if (BIDI_OR_CTL_RE.test(candidate)) {
+      throw new Error('Attachment name rejected due to bidi override or control character.');
+    }
+    if (candidate.includes(':')) {
+      throw new Error('Attachment name rejected due to colon (drive prefix or NTFS alternate data stream).');
     }
     if (/^[a-zA-Z]:/.test(candidate) || candidate.startsWith('/') || candidate.startsWith('\\')) {
       throw new Error('Attachment name must not be an absolute path.');

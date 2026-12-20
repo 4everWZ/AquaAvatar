@@ -10,6 +10,11 @@ export {
   stageAttachmentToInbox,
 } from './router.mjs';
 
+export {
+  createCompanionBridge,
+  redactBridgeSecrets,
+} from './companion_bridge.mjs';
+
 export { createTelegramAdapter } from './adapters/telegram.mjs';
 export {
   TokenBucketLimiter,
