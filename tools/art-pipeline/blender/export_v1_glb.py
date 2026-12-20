@@ -223,7 +223,7 @@ def _render_views(review_dir: Path) -> list[str]:
         ("hero.png", Vector((0.0, 0.08, 0.48)), 28, 12, 1.14, 960),
         ("root-side.png", root_target, 90, 4, 0.62, 960),
         ("root-angle.png", root_target, 132, 12, 0.62, 960),
-        ("root-rear.png", root_target, 180, 10, 0.62, 960),
+        ("root-rear.png", root_target, 180, 18, 0.62, 960),
         ("desktop-320.png", full_target, 24, 6, 1.16, 320),
     ]
 
@@ -241,7 +241,7 @@ def _render_views(review_dir: Path) -> list[str]:
     expr_presets = [
         ("basis", {}),
         ("gulp", {"Mouth_Gulp_Open": 1.0, "Eye_Peek_Curious": 0.45}),
-        ("chew", {"Cheek_Puff_Chew": 1.0, "Eye_Happy_Arc": 0.55}),
+        ("chew", {"Cheek_Puff_Chew": 1.0}),
         ("happy", {"Eye_Happy_Arc": 1.0}),
     ]
     tiles = []

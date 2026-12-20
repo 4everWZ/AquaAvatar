@@ -230,6 +230,98 @@ def _make_uv_layer(bm: bmesh.types.BMesh):
     return bm.loops.layers.uv.get("UVMap") or bm.loops.layers.uv.new("UVMap")
 
 
+def _build_pleated_lace_strip(
+    name: str,
+    sample_fn,
+    n_u: int,
+    n_v: int,
+    mat: bpy.types.Material,
+    *,
+    closed: bool = False,
+    thickness: float = 0.0028,
+) -> bpy.types.Object:
+    """Build a continuous pleated/scalloped fabric lace ribbon (zero pearl/bubble spheres!).
+
+    sample_fn(u, v) -> (Vector position), where u in [0,1] along seam and v in [0,1] root->frill edge.
+    """
+    bm = bmesh.new()
+    uv_layer = _make_uv_layer(bm)
+    cols = n_u if closed else n_u + 1
+    grid = []
+    for iv in range(n_v + 1):
+        tv = iv / n_v
+        row = []
+        for iu in range(cols):
+            tu = iu / n_u
+            row.append(bm.verts.new(sample_fn(tu, tv)))
+        grid.append(row)
+
+    for iv in range(n_v):
+        tv0, tv1 = iv / n_v, (iv + 1) / n_v
+        for iu in range(n_u):
+            iun = (iu + 1) % n_u if closed else iu + 1
+            tu0, tu1 = iu / n_u, (iu + 1) / n_u
+            f = bm.faces.new((grid[iv][iu], grid[iv][iun], grid[iv + 1][iun], grid[iv + 1][iu]))
+            f.smooth = True
+            for lp, uv in zip(f.loops, ((tu0, tv0), (tu1, tv0), (tu1, tv1), (tu0, tv1))):
+                lp[uv_layer].uv = uv
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    bmesh.ops.solidify(bm, geom=bm.faces[:], thickness=thickness)
+    return _make_mesh_obj(name, bm, mat, smooth=True)
+
+
+def _build_ribbon_strip(
+    name: str,
+    ctrl_pts: list[tuple[float, float, float]],
+    widths: list[float],
+    mat: bpy.types.Material,
+    *,
+    segs: int = 18,
+    n_w: int = 6,
+    thickness: float = 0.0038,
+    out_hint: Vector = Vector((0.0, 1.0, 0.0)),
+    notch_tip: bool = False,
+) -> bpy.types.Object:
+    """Build a crisp curved satin bow loop or draped fabric ribbon strip."""
+    pts = [Vector(p) for p in ctrl_pts]
+    bm = bmesh.new()
+    centers = [_eval_bezier(pts, i / segs) for i in range(segs + 1)]
+
+    def interp(vals: list[float], t: float) -> float:
+        f = t * (len(vals) - 1)
+        i = min(len(vals) - 2, int(f))
+        a = f - i
+        return vals[i] * (1.0 - a) + vals[i + 1] * a
+
+    grid = []
+    for i in range(segs + 1):
+        t = i / segs
+        pos = centers[i]
+        tan = (centers[min(segs, i + 1)] - centers[max(0, i - 1)]).normalized()
+        side = tan.cross(out_hint)
+        if side.length < 1e-4:
+            side = Vector((1.0, 0.0, 0.0))
+        else:
+            side.normalize()
+        nrm = side.cross(tan).normalized()
+        w = interp(widths, t)
+        row = []
+        for j in range(n_w + 1):
+            u = (j / n_w - 0.5) * 2.0  # -1..+1
+            arch = 0.006 * (1.0 - u * u) * math.sin(t * math.pi)
+            swallow = -0.018 * (1.0 - abs(u)) if (notch_tip and i == segs) else 0.0
+            p = pos + side * (u * w) + nrm * arch + tan * swallow
+            row.append(bm.verts.new(p))
+        grid.append(row)
+
+    for i in range(segs):
+        for j in range(n_w):
+            bm.faces.new((grid[i][j], grid[i][j + 1], grid[i + 1][j + 1], grid[i + 1][j])).smooth = True
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    bmesh.ops.solidify(bm, geom=bm.faces[:], thickness=thickness)
+    return _make_mesh_obj(name, bm, mat, smooth=True)
+
+
 def _build_swept_lock(
     name: str,
     ctrl_pts: list[tuple[float, float, float]],
@@ -321,13 +413,13 @@ def _build_swept_lock(
             for lp, uv in zip(f.loops, ((u0, v0), (u1, v0), (u1, v1), (u0, v1))):
                 lp[uv_layer].uv = uv
 
-    # Cap root and sharp soft tip
+    # Cap root cleanly and taper tip to a silky curved point (NO blunt hexagonal slab!)
     for end_idx, reverse in ((0, True), (-1, False)):
         ring = rings[end_idx]
         c = sum((v.co for v in ring), Vector()) / len(ring)
         if end_idx == -1:
             tip_dir = (centers[-1] - centers[-2]).normalized()
-            c += tip_dir * 0.006
+            c += tip_dir * 0.018
         cv = bm.verts.new(c)
         vt = v_root if end_idx == 0 else max(0.0, v_tip - 0.01)
         for j in range(ring_n):
@@ -556,13 +648,13 @@ def _build_eyes_and_brows(mats: dict[str, bpy.types.Material]) -> dict[str, bpy.
 
 
 def _build_hair(mats: dict[str, bpy.types.Material], outline_mat: bpy.types.Material) -> list[bpy.types.Object]:
-    """Build lush layered anime hair: smooth rounded crown, soft bangs, side-locks, ahoge, S-wave curls."""
+    """Build lush layered S-wave anime hair with seamless rounded crown & soft curved tips."""
     objs: list[bpy.types.Object] = []
     mat_h = mats["hair"]
 
-    # 1. Full rounded inner scalp volume dome (prevents flat crown shelf & any bald gaps!)
+    # 1. Full plush rounded inner scalp dome (kills any flat crown ridge in side/rear views!)
     bm = bmesh.new()
-    bmesh.ops.create_uvsphere(bm, u_segments=40, v_segments=28, radius=1.0)
+    bmesh.ops.create_uvsphere(bm, u_segments=44, v_segments=32, radius=1.0)
     uv_layer = _make_uv_layer(bm)
     to_del = []
     for v in bm.verts:
@@ -570,127 +662,136 @@ def _build_hair(mats: dict[str, bpy.types.Material], outline_mat: bpy.types.Mate
         if ny < -0.26 and nz < 0.34:
             to_del.append(v)
             continue
-        v.co = Vector((nx * 0.178, ny * 0.170 + 0.012, 0.708 + nz * 0.166))
+        # Soft gentle dome broadening nicely toward back hair fullness
+        back_puff = 1.0 + 0.08 * max(0.0, ny) * (1.0 - max(0.0, nz))
+        v.co = Vector((nx * 0.180 * back_puff, ny * 0.172 * back_puff + 0.012, 0.706 + nz * 0.174))
     bmesh.ops.delete(bm, geom=to_del, context="VERTS")
     for f in bm.faces:
         f.smooth = True
         for lp in f.loops:
             z = lp.vert.co.z
             lp[uv_layer].uv = (0.5 + math.atan2(lp.vert.co.x, lp.vert.co.y) / math.tau,
-                               max(0.36, min(0.98, (z - 0.50) / 0.38)))
+                               max(0.40, min(0.98, (z - 0.50) / 0.39)))
     cap = _make_mesh_obj("Aqua_Hair_Cap", bm, mat_h, smooth=True)
-    _add_outline(cap, outline_mat, 0.0026)
+    _add_outline(cap, outline_mat, 0.0020)
     objs.append(cap)
 
-    # 2. Swept rounded Bangs / Fringe (rising high into rounded crown dome, clearing sparkling eyes!)
+    # 2. Swept rounded Bangs / Fringe (rising tangentially from dome crown, gentle curves!)
     bang_specs = [
-        (0.000, -0.010, -0.016, 0.692, 0.036, 0.006, -0.007),
-        (0.034,  0.024,  0.012, 0.698, 0.032, 0.006, -0.005),
-        (-0.034, -0.042, -0.050, 0.695, 0.032, 0.006, -0.005),
-        (0.072,  0.066,  0.054, 0.692, 0.034, 0.007, -0.003),
-        (-0.072, -0.076, -0.082, 0.684, 0.034, 0.007, -0.003),
-        (0.106,  0.106,  0.098, 0.664, 0.032, 0.008, 0.004),
-        (-0.106, -0.110, -0.110, 0.660, 0.032, 0.008, 0.004),
-        (0.134,  0.144,  0.136, 0.630, 0.030, 0.009, 0.016),
-        (-0.134, -0.142, -0.134, 0.626, 0.030, 0.009, 0.016),
+        (0.000, -0.010, -0.020, 0.696, 0.036, 0.002, -0.008),
+        (0.034,  0.024,  0.008, 0.700, 0.032, 0.002, -0.006),
+        (-0.034, -0.044, -0.056, 0.696, 0.032, 0.002, -0.006),
+        (0.072,  0.068,  0.050, 0.694, 0.034, 0.003, -0.004),
+        (-0.072, -0.078, -0.088, 0.686, 0.034, 0.003, -0.004),
+        (0.106,  0.112,  0.098, 0.664, 0.034, 0.003,  0.002),
+        (-0.106, -0.114, -0.102, 0.660, 0.034, 0.003,  0.002),
+        (0.132,  0.148,  0.128, 0.625, 0.032, 0.004,  0.012),
+        (-0.132, -0.146, -0.126, 0.622, 0.032, 0.004,  0.012),
     ]
     for i, (x0, xm, xt, zt, wr, wt, yo) in enumerate(bang_specs):
         pts = [
-            (x0 * 0.25, -0.015, 0.870),
-            (x0 * 0.88, -0.155 + yo, 0.832),
-            (xm, -0.175 + yo, 0.752),
-            (xt, -0.158 + yo, zt),
+            (x0 * 0.18, -0.020, 0.870),
+            (x0 * 0.82, -0.145 + yo, 0.840),
+            (xm, -0.176 + yo, 0.758),
+            (xt, -0.156 + yo, zt),
         ]
-        lk = _build_swept_lock(f"Aqua_Hair_Bang_{i}", pts, [wr * 0.55, wr * 1.05, wr * 0.70, wt],
-                               [0.014, 0.018, 0.012, 0.005], mat_h, segs=16, ring_n=12, v_tip=0.28, v_root=0.96)
-        _add_outline(lk, outline_mat, 0.0020)
+        lk = _build_swept_lock(f"Aqua_Hair_Bang_{i}", pts, [wr * 0.55, wr * 1.05, wr * 0.68, wt],
+                               [0.015, 0.019, 0.012, 0.003], mat_h, segs=20, ring_n=14, v_tip=0.28, v_root=0.96)
+        _add_outline(lk, outline_mat, 0.0016)
         objs.append(lk)
 
-    # 3. Cheek-framing Side Locks (plush curvy ribbons gently curling near chin/shoulders!)
+    # 3. Cheek-framing Side Locks (curving gracefully INWARD hugging squishy chibi cheeks!)
     for side_name, sx in (("L", 1.0), ("R", -1.0)):
-        for k, (x_out, z_end, curl_x, y_push) in enumerate([(0.156, 0.520, -0.018, -0.088),
-                                                             (0.180, 0.460,  0.038, -0.038),
-                                                             (0.194, 0.425,  0.056,  0.018)]):
+        side_defs = [
+            # (x_cheek, y_front, z_end, x_tip_in, curl_y)
+            (0.162, -0.088, 0.528, 0.108, -0.072),
+            (0.182, -0.044, 0.468, 0.156, -0.012),
+            (0.194,  0.010, 0.432, 0.218,  0.055),
+        ]
+        for k, (x_ch, yf, z_end, x_tip, cy) in enumerate(side_defs):
             pts = [
-                (sx * 0.06, -0.005, 0.868),
-                (sx * (x_out + 0.01), y_push - 0.015, 0.760),
-                (sx * (x_out + 0.015), y_push - 0.005, 0.618),
-                (sx * (x_out + curl_x), y_push + 0.030, z_end),
+                (sx * 0.055, -0.008, 0.858),
+                (sx * x_ch, yf - 0.018, 0.758),
+                (sx * (x_ch + 0.018), yf, 0.630),
+                (sx * (x_ch + 0.010), yf + 0.015, z_end + 0.065),
+                (sx * x_tip, cy, z_end),
             ]
             lk = _build_swept_lock(
                 f"Aqua_Hair_Side_{side_name}_{k}", pts,
-                [0.024, 0.038, 0.034, 0.009],
-                [0.014, 0.020, 0.017, 0.006],
-                mat_h, segs=18, ring_n=12, twist_deg=sx * 22.0, v_tip=0.06, v_root=0.95,
+                [0.026, 0.040, 0.036, 0.020, 0.003],
+                [0.016, 0.022, 0.019, 0.010, 0.003],
+                mat_h, segs=24, ring_n=14, twist_deg=sx * 24.0, v_tip=0.06, v_root=0.95,
             )
-            _add_outline(lk, outline_mat, 0.0022)
+            _add_outline(lk, outline_mat, 0.0017)
             objs.append(lk)
 
     # 4. Signature playful big arching Ahoge loop (Design Sheet v1 crown antenna!)
     ahoge_pts = [
-        (0.00, 0.008, 0.862),
-        (0.032, -0.004, 0.958),
-        (-0.020, -0.020, 1.022),
-        (-0.092, -0.034, 0.974),
-        (-0.106, -0.038, 0.910),
+        (0.00, 0.008, 0.868),
+        (0.032, -0.004, 0.962),
+        (-0.020, -0.020, 1.026),
+        (-0.092, -0.034, 0.978),
+        (-0.106, -0.038, 0.912),
     ]
     ahoge = _build_swept_lock(
         "Aqua_Hair_Ahoge", ahoge_pts,
-        [0.018, 0.021, 0.017, 0.011, 0.004],
-        [0.010, 0.012, 0.010, 0.006, 0.003],
-        mat_h, segs=22, ring_n=12, v_tip=0.14, v_root=0.95,
+        [0.018, 0.021, 0.017, 0.010, 0.002],
+        [0.010, 0.012, 0.010, 0.006, 0.002],
+        mat_h, segs=24, ring_n=12, v_tip=0.14, v_root=0.95,
     )
-    _add_outline(ahoge, outline_mat, 0.0022)
+    _add_outline(ahoge, outline_mat, 0.0018)
     objs.append(ahoge)
 
-    # 5. Lush cascading S-wave Back Hair (higher arched crown + soft outward curls clearing waist bow!)
+    # 5. Lush wavy S-curl Back Hair (soft rounded volume + lively outward curling tips, zero blunt bars!)
     outer_n = 11
     for i in range(outer_n):
         t = (i / (outer_n - 1)) * 2.0 - 1.0
-        ang = t * math.radians(76.0)
-        x0 = math.sin(ang) * 0.148
-        y0 = math.cos(ang) * 0.148 + 0.014
-        # Keep center hair slightly higher so gorgeous white waist bow peeks clearly underneath!
-        center_lift = 0.088 * (1.0 - min(1.0, abs(t) / 0.65))
-        z_tip = 0.395 + center_lift + 0.022 * math.sin(i * 2.1)
-        flare_x = math.sin(ang) * 0.075
+        ang = t * math.radians(74.0)
+        x0 = math.sin(ang) * 0.146
+        y0 = math.cos(ang) * 0.144 + 0.012
+        center_lift = 0.068 * (1.0 - min(1.0, abs(t) / 0.65))
+        z_tip = 0.420 + center_lift + 0.018 * math.sin(i * 2.0)
+        s_wave = (1.0 if i % 2 == 0 else -1.0) * 0.022
+        flare_x = math.sin(ang) * 0.088
         pts = [
-            (x0 * 0.25, y0 * 0.25 + 0.01, 0.870),
-            (x0 * 1.15, y0 * 1.24, 0.720),
-            (x0 * 1.22 + flare_x * 0.28, y0 * 1.38 + 0.02, 0.560 + center_lift * 0.4),
-            (x0 * 1.48 + flare_x, y0 * 1.56 + 0.045, z_tip),
+            (x0 * 0.22, y0 * 0.22 + 0.01, 0.858),
+            (x0 * 1.12, y0 * 1.24, 0.725),
+            (x0 * 1.18 + s_wave, y0 * 1.32 + 0.012, 0.600 + center_lift * 0.35),
+            (x0 * 1.36 + flare_x * 0.55 - s_wave * 0.6, y0 * 1.56 + 0.052, 0.495 + center_lift * 0.6),
+            (x0 * 1.58 + flare_x, y0 * 1.48 + 0.020, z_tip),
         ]
         lk = _build_swept_lock(
             f"Aqua_Hair_BackOut_{i}", pts,
-            [0.040, 0.062, 0.056, 0.014],
-            [0.020, 0.030, 0.026, 0.008],
-            mat_h, segs=22, ring_n=14, twist_deg=t * 32.0, v_tip=0.02, v_root=0.96,
+            [0.044, 0.068, 0.060, 0.036, 0.004],
+            [0.024, 0.034, 0.028, 0.016, 0.003],
+            mat_h, segs=26, ring_n=14, twist_deg=t * 36.0 + s_wave * 600.0, v_tip=0.02, v_root=0.96,
         )
-        _add_outline(lk, outline_mat, 0.0024)
+        _add_outline(lk, outline_mat, 0.0016)
         objs.append(lk)
 
     inner_n = 9
     for i in range(inner_n):
         t = (i / (inner_n - 1)) * 2.0 - 1.0
-        ang = t * math.radians(66.0)
-        x0 = math.sin(ang) * 0.132
-        y0 = math.cos(ang) * 0.132 + 0.014
-        center_lift = 0.075 * (1.0 - min(1.0, abs(t) / 0.65))
-        z_tip = 0.370 + center_lift + 0.016 * math.cos(i * 2.3)
-        swirl = math.sin(ang) * 0.078 + (0.022 if i % 2 == 0 else -0.022)
+        ang = t * math.radians(64.0)
+        x0 = math.sin(ang) * 0.130
+        y0 = math.cos(ang) * 0.128 + 0.012
+        center_lift = 0.060 * (1.0 - min(1.0, abs(t) / 0.65))
+        z_tip = 0.405 + center_lift + 0.014 * math.cos(i * 2.2)
+        swirl = math.sin(ang) * 0.095 + (0.024 if i % 2 == 0 else -0.024)
         pts = [
-            (x0 * 0.30, y0 * 0.30 + 0.01, 0.835),
-            (x0 * 1.12, y0 * 1.18, 0.660),
-            (x0 * 1.24 + swirl * 0.25, y0 * 1.32 + 0.035, 0.510 + center_lift * 0.35),
-            (x0 * 1.56 + swirl, y0 * 1.50 + 0.055, z_tip),
+            (x0 * 0.25, y0 * 0.25 + 0.01, 0.835),
+            (x0 * 1.08, y0 * 1.18, 0.678),
+            (x0 * 1.16 - swirl * 0.18, y0 * 1.28 + 0.022, 0.555 + center_lift * 0.3),
+            (x0 * 1.42 + swirl * 0.55, y0 * 1.52 + 0.060, 0.468 + center_lift * 0.55),
+            (x0 * 1.66 + swirl, y0 * 1.44 + 0.032, z_tip),
         ]
         lk = _build_swept_lock(
             f"Aqua_Hair_BackCurl_{i}", pts,
-            [0.036, 0.054, 0.048, 0.011],
-            [0.018, 0.026, 0.022, 0.007],
-            mat_h, segs=22, ring_n=14, twist_deg=swirl * 220.0, v_tip=0.01, v_root=0.84,
+            [0.038, 0.060, 0.052, 0.032, 0.003],
+            [0.020, 0.028, 0.024, 0.014, 0.003],
+            mat_h, segs=26, ring_n=14, twist_deg=swirl * 260.0, v_tip=0.01, v_root=0.84,
         )
-        _add_outline(lk, outline_mat, 0.0022)
+        _add_outline(lk, outline_mat, 0.0015)
         objs.append(lk)
 
     return objs
@@ -727,59 +828,69 @@ def _build_headband_and_ears(mats: dict[str, bpy.types.Material],
     _add_outline(hb, out_navy, 0.0022)
     groups["head"].append(hb)
 
-    # 2. 22 Sculpted white pleated ruffle lobes along maid headband
-    bm_rf = bmesh.new()
-    n_ruffles = 22
-    for i in range(n_ruffles):
-        t = (i + 0.5) / n_ruffles
-        ang = (t - 0.5) * math.radians(152.0)
-        rx = math.sin(ang) * 0.205
-        rz = 0.716 + math.cos(ang) * 0.192
-        ry = 0.006
-        mat_t = Matrix.Translation((rx, ry, rz)) @ Euler((0.0, -ang, 0.0)).to_matrix().to_4x4()
-        mat_t = mat_t @ Matrix.Diagonal((0.022, 0.017, 0.032, 1.0))
-        bmesh.ops.create_icosphere(bm_rf, subdivisions=2, radius=1.0, matrix=mat_t)
-    rf = _make_mesh_obj("Aqua_Headband_Ruffles", bm_rf, mats["white"], smooth=True)
-    _add_outline(rf, out_white, 0.0022)
+    # 2. Continuous pleated scalloped white maid headband lace (ZERO bubble spheres!)
+    def _hb_lace(u: float, v: float) -> Vector:
+        ang = (u - 0.5) * math.radians(156.0)
+        pleat = math.sin(u * math.pi * 36.0)
+        scallop = 0.009 * abs(math.sin(u * math.pi * 18.0))
+        r_base = 0.180 + v * (0.044 + scallop)
+        rx = math.sin(ang) * r_base
+        rz = 0.716 + math.cos(ang) * (r_base * 0.935)
+        ry = 0.006 + v * pleat * 0.015
+        return Vector((rx, ry, rz))
+
+    rf = _build_pleated_lace_strip("Aqua_Headband_Ruffles", _hb_lace, 96, 5, mats["white"], closed=False, thickness=0.0032)
+    _add_outline(rf, out_white, 0.0014)
     groups["head"].append(rf)
 
-    # 3. Twin sky-blue satin hair bows + Whale-Fin Ears (L and R)
+    # 3. Sculpted sky-blue satin hair bows + plush curved Whale-Fin Ears (L and R)
     for side_name, sx in (("L", 1.0), ("R", -1.0)):
-        # Blue hair bow above fin ear
-        bm_bow = bmesh.new()
-        bx, by, bz = sx * 0.172, -0.022, 0.768
-        base_rot = Euler((math.radians(12), sx * math.radians(32), sx * math.radians(-18))).to_matrix().to_4x4()
-        # Two puffed loops
+        bx, by, bz = sx * 0.172, -0.028, 0.766
+        # Sculpted folded bow loops (no primitive spheres!)
+        bow_parts = []
         for lp in (-1.0, 1.0):
-            m = Matrix.Translation((bx, by, bz)) @ base_rot @ Matrix.Translation((lp * 0.028, 0.0, 0.0))
-            m = m @ Matrix.Diagonal((0.030, 0.013, 0.020, 1.0))
-            bmesh.ops.create_uvsphere(bm_bow, u_segments=16, v_segments=10, radius=1.0, matrix=m)
-        # Center knot
-        mk = Matrix.Translation((bx, by - 0.006, bz)) @ base_rot @ Matrix.Diagonal((0.012, 0.011, 0.012, 1.0))
-        bmesh.ops.create_uvsphere(bm_bow, u_segments=12, v_segments=8, radius=1.0, matrix=mk)
-        # Trailing ribbons
-        for lp in (-1.0, 1.0):
-            mt = Matrix.Translation((bx, by, bz)) @ base_rot @ Matrix.Translation((lp * 0.014, 0.002, -0.030))
-            mt = mt @ Euler((0.0, lp * math.radians(22), 0.0)).to_matrix().to_4x4()
-            mt = mt @ Matrix.Diagonal((0.010, 0.005, 0.026, 1.0))
-            bmesh.ops.create_uvsphere(bm_bow, u_segments=12, v_segments=8, radius=1.0, matrix=mt)
-        bow = _make_mesh_obj(f"Aqua_HairBow_{side_name}", bm_bow, mats["sky_bow"], smooth=True)
-        _add_outline(bow, out_navy, 0.0020)
-        groups["head"].append(bow)
+            lp_pts = [
+                (bx, by - 0.004, bz),
+                (bx + lp * 0.028, by - 0.016, bz + 0.020),
+                (bx + lp * 0.042, by - 0.004, bz),
+                (bx + lp * 0.024, by + 0.008, bz - 0.018),
+                (bx, by, bz),
+            ]
+            bow_parts.append(_build_ribbon_strip(
+                f"Aqua_HairBow_{side_name}_L{int(lp>0)}", lp_pts,
+                [0.008, 0.017, 0.019, 0.016, 0.008], mats["sky_bow"],
+                segs=14, n_w=4, thickness=0.004, out_hint=Vector((0.0, -1.0, 0.0)),
+            ))
+            tl_pts = [
+                (bx + lp * 0.006, by - 0.004, bz - 0.004),
+                (bx + lp * 0.018, by - 0.010, bz - 0.026),
+                (bx + lp * 0.028, by - 0.004, bz - 0.052),
+            ]
+            bow_parts.append(_build_ribbon_strip(
+                f"Aqua_HairBow_{side_name}_T{int(lp>0)}", tl_pts,
+                [0.007, 0.011, 0.012], mats["sky_bow"],
+                segs=10, n_w=4, thickness=0.003, out_hint=Vector((0.0, -1.0, 0.0)), notch_tip=True,
+            ))
+        bm_k = bmesh.new()
+        bmesh.ops.create_uvsphere(bm_k, u_segments=12, v_segments=8, radius=1.0,
+                                  matrix=Matrix.Translation((bx, by - 0.008, bz)) @ Matrix.Diagonal((0.011, 0.011, 0.012, 1.0)))
+        bow_parts.append(_make_mesh_obj(f"Aqua_HairBow_{side_name}_K", bm_k, mats["sky_bow"], smooth=True))
+        for bp in bow_parts:
+            _add_outline(bp, out_navy, 0.0014)
+            groups["head"].append(bp)
 
-        # Whale-Fin Ear (sleek dark navy outer fin blade curving outward & backward)
+        # Plush curved Whale-Fin Ear (thicker cetacean flipper curving gracefully downward & back!)
         bm_fin = bmesh.new()
-        n_s = 16
-        r_n = 14
+        n_s = 18
+        r_n = 16
         rings = []
         for i in range(n_s + 1):
             t = i / n_s
-            ex = sx * (0.145 + 0.142 * t)
-            ey = -0.010 + 0.068 * (t ** 1.35)
-            ez = 0.728 - 0.048 * t - 0.025 * (t ** 2)
-            # Broad cetacean fin profile tapering smoothly to a graceful rounded tip
-            chord = 0.042 * (0.85 + 0.35 * math.sin(t * math.pi)) * (1.0 - 0.78 * (t ** 1.8))
-            thick = 0.015 * (1.0 - 0.76 * t)
+            ex = sx * (0.145 + 0.140 * t)
+            ey = -0.012 + 0.068 * (t ** 1.35)
+            ez = 0.728 - 0.036 * t - 0.052 * (t ** 1.8)
+            chord = 0.048 * (0.90 + 0.35 * math.sin(t * math.pi)) * (1.0 - 0.72 * (t ** 1.7))
+            thick = 0.021 * (1.0 - 0.68 * t)
             ring = []
             for j in range(r_n):
                 a = j * math.tau / r_n
@@ -795,21 +906,22 @@ def _build_headband_and_ears(mats: dict[str, bpy.types.Material],
         bmesh.ops.contextual_create(bm_fin, geom=rings[-1])
         bmesh.ops.contextual_create(bm_fin, geom=rings[0])
         fin = _make_mesh_obj(f"Aqua_FinEar_{side_name}", bm_fin, mats["tail_solid"], smooth=True)
-        _add_outline(fin, out_navy, 0.0024)
+        _add_outline(fin, out_navy, 0.0018)
         groups[f"ear_{side_name}"].append(fin)
 
-        # White inner scalloped feather frills underneath the whale-fin ear!
-        bm_ef = bmesh.new()
-        for k in range(7):
-            t = 0.14 + 0.12 * k
-            fx = sx * (0.145 + 0.142 * t)
-            fy = -0.016 + 0.064 * (t ** 1.35)
-            fz = 0.720 - 0.048 * t - 0.025 * (t ** 2) - 0.010
-            m = Matrix.Translation((fx, fy, fz)) @ Euler((0.0, sx * math.radians(16), sx * math.radians(-18))).to_matrix().to_4x4()
-            m = m @ Matrix.Diagonal((0.016 * (1.0 - 0.35 * t), 0.022 * (1.0 - 0.4 * t), 0.011, 1.0))
-            bmesh.ops.create_uvsphere(bm_ef, u_segments=12, v_segments=8, radius=1.0, matrix=m)
-        ef = _make_mesh_obj(f"Aqua_FinEarFrill_{side_name}", bm_ef, mats["white"], smooth=True)
-        _add_outline(ef, out_white, 0.0018)
+        # Continuous scalloped white inner feather-frill ribbon curving flush underneath the fin!
+        def _ear_frill(u: float, v: float, sx=sx) -> Vector:
+            t = 0.06 + 0.86 * u
+            fx = sx * (0.145 + 0.140 * t)
+            fy = -0.016 + 0.066 * (t ** 1.35)
+            fz = 0.720 - 0.036 * t - 0.052 * (t ** 1.8) - 0.006
+            scallop = 0.007 * abs(math.sin(u * math.pi * 6.0))
+            depth = (0.022 + scallop) * (1.0 - 0.45 * t) * v
+            wave_y = math.sin(u * math.pi * 12.0) * 0.005 * v
+            return Vector((fx, fy + wave_y - 0.010 * v, fz - depth))
+
+        ef = _build_pleated_lace_strip(f"Aqua_FinEarFrill_{side_name}", _ear_frill, 36, 4, mats["white"], closed=False, thickness=0.0028)
+        _add_outline(ef, out_white, 0.0013)
         groups[f"ear_{side_name}"].append(ef)
 
     return groups
@@ -940,15 +1052,17 @@ def _build_body_and_outfit(
         gr = _make_mesh_obj(f"Aqua_SleeveGold_{side_name}", bm_gr, mats["gold"], smooth=True)
         g[f"arm_{side_name}"].append(gr)
 
-        # Scalloped white lace wrist cuff
-        bm_cf = bmesh.new()
-        for k in range(10):
-            a = k * math.tau / 10
-            mc = s_base @ Matrix.Translation((0.038 * math.cos(a), 0.038 * math.sin(a), -0.114))
-            mc = mc @ Matrix.Diagonal((0.014, 0.014, 0.013, 1.0))
-            bmesh.ops.create_uvsphere(bm_cf, u_segments=10, v_segments=8, radius=1.0, matrix=mc)
-        cf = _make_mesh_obj(f"Aqua_Cuff_{side_name}", bm_cf, mats["white"], smooth=True)
-        _add_outline(cf, out_white, 0.0018)
+        # Continuous pleated white lace wrist cuff (zero bubble beads!)
+        def _cuff_lace(u: float, v: float, sb=s_base) -> Vector:
+            a = u * math.tau
+            pleat = math.sin(u * math.pi * 20.0)
+            scallop = 0.005 * abs(math.sin(u * math.pi * 10.0))
+            rad = 0.036 + v * (0.011 + scallop + 0.004 * pleat)
+            z_off = -0.105 - v * (0.022 + 0.003 * scallop)
+            return sb @ Vector((rad * math.cos(a), rad * math.sin(a), z_off))
+
+        cf = _build_pleated_lace_strip(f"Aqua_Cuff_{side_name}", _cuff_lace, 48, 4, mats["white"], closed=True, thickness=0.0024)
+        _add_outline(cf, out_white, 0.0013)
         g[f"arm_{side_name}"].append(cf)
 
         # Adorable rounded chibi hand + thumb peeking gracefully from lace cuff
@@ -1007,22 +1121,22 @@ def _build_body_and_outfit(
     _add_outline(sk, out_navy, 0.0022)
     g["skirt"].append(sk)
 
-    # Peeking white ruffled petticoat underneath skirt hem (front & sides; parted gracefully at tail!)
-    bm_pt = bmesh.new()
-    n_pt = 28
-    for i in range(n_pt):
-        ang = (i / n_pt - 0.5) * math.tau
-        sy_dir = -math.cos(ang)
-        if sy_dir > 0.62:
-            continue  # gracefully clears rear tail root!
+    # Continuous pleated white ruffled petticoat under skirt hem (parted gracefully around tail!)
+    def _petticoat_lace(u: float, v: float) -> Vector:
+        # Cover front + sides arc [-112 deg, +112 deg], cleanly clearing rear whale tail!
+        ang = (u - 0.5) * 2.0 * math.radians(112.0)
         sx_dir = math.sin(ang)
-        r_x, r_y = 0.214, 0.184
-        pz = 0.186 + 0.008 * (i % 2) + 0.04 * max(0.0, (sy_dir - 0.3) / 0.35)
-        m = Matrix.Translation((r_x * sx_dir, r_y * sy_dir, pz)) @ Euler((0.0, 0.0, ang)).to_matrix().to_4x4()
-        m = m @ Matrix.Diagonal((0.028, 0.020, 0.026, 1.0))
-        bmesh.ops.create_uvsphere(bm_pt, u_segments=10, v_segments=8, radius=1.0, matrix=m)
-    pt = _make_mesh_obj("Aqua_Petticoat", bm_pt, mats["white"], smooth=True)
-    _add_outline(pt, out_white, 0.0018)
+        sy_dir = -math.cos(ang)
+        pleat = math.sin(u * math.pi * 40.0)
+        scallop = 0.007 * abs(math.sin(u * math.pi * 20.0))
+        rx = 0.194 + v * (0.028 + 0.007 * pleat)
+        ry = 0.168 + v * (0.026 + 0.007 * pleat)
+        rear_lift = 0.044 * max(0.0, (sy_dir - 0.15) / 0.65) ** 1.5
+        z = 0.208 - v * (0.040 + scallop) + rear_lift
+        return Vector((rx * sx_dir, ry * sy_dir, z))
+
+    pt = _build_pleated_lace_strip("Aqua_Petticoat", _petticoat_lace, 84, 4, mats["white"], closed=False, thickness=0.0028)
+    _add_outline(pt, out_white, 0.0013)
     g["skirt"].append(pt)
 
     # Soft lavender-blue inner skirt lining disk tucked neatly under waist
@@ -1065,40 +1179,72 @@ def _build_body_and_outfit(
     _add_outline(ap, out_white, 0.0020)
     g["skirt"].append(ap)
 
-    # White scalloped lace trim framing lower rounded apron rim
-    bm_al = bmesh.new()
-    for i in range(17):
-        tu = i / 16.0
-        ang = (tu - 0.5) * 2.0 * math.radians(50.0)
-        rx = 0.244
-        ry = 0.223
-        rz = 0.212 + 0.036 * ((tu - 0.5) * 2.0) ** 2
-        m = Matrix.Translation((rx * math.sin(ang), -ry * math.cos(ang), rz)) @ Matrix.Diagonal((0.017, 0.012, 0.016, 1.0))
-        bmesh.ops.create_uvsphere(bm_al, u_segments=10, v_segments=8, radius=1.0, matrix=m)
-    al = _make_mesh_obj("Aqua_Apron_Lace", bm_al, mats["white"], smooth=True)
-    _add_outline(al, out_white, 0.0016)
+    # Continuous pleated scalloped white lace trim framing lower rounded apron rim!
+    def _apron_lace(u: float, v: float) -> Vector:
+        ang = (u - 0.5) * 2.0 * math.radians(50.0)
+        pleat = math.sin(u * math.pi * 28.0)
+        scallop = 0.006 * abs(math.sin(u * math.pi * 14.0))
+        rx = 0.236 + v * (0.012 + 0.004 * pleat)
+        ry = 0.216 + v * (0.012 + 0.004 * pleat)
+        round_lift = 0.036 * ((u - 0.5) * 2.0) ** 2
+        z = 0.216 + round_lift - v * (0.020 + scallop)
+        return Vector((rx * math.sin(ang), -ry * math.cos(ang), z))
+
+    al = _build_pleated_lace_strip("Aqua_Apron_Lace", _apron_lace, 64, 4, mats["white"], closed=False, thickness=0.0024)
+    _add_outline(al, out_white, 0.0013)
     g["skirt"].append(al)
 
-    # 6. Large Sculpted White Satin Waist Bow clearly visible above tail root!
-    bm_wb = bmesh.new()
-    wy, wz = 0.105, 0.392
+    # 6. Sculpted Folded White Satin Waist Bow + Ribbons conforming OUTSIDE skirt (ZERO clipping!)
+    def _skirt_outer_pt(ang_from_back: float, z: float, offset: float = 0.022) -> tuple[float, float, float]:
+        """Exact skirt outer surface + safety clearance offset so bow ribbons NEVER clip skirt!"""
+        # Rear arch lifts hem to ~0.280; waist is at 0.398
+        ang = math.pi - ang_from_back
+        sx_dir = math.sin(ang)
+        sy_dir = -math.cos(ang)
+        rear_fac = max(0.0, (sy_dir - 0.30) / 0.70) ** 1.6
+        hem_z = 0.198 + 0.082 * rear_fac
+        tv = max(0.0, min(1.0, (z - hem_z) / (0.398 - hem_z)))
+        flare = (1.0 - tv) ** 0.78
+        rx = 0.078 + 0.148 * flare + offset
+        ry = 0.064 + 0.132 * flare + 0.022 * rear_fac * (1.0 - tv * 0.65) + offset
+        return (rx * sx_dir, ry * sy_dir, z)
+
+    bow_objs = []
+    wy_k, wz_k = 0.098, 0.394
     for lp in (-1.0, 1.0):
-        # Twin plump bow loops fanning outward cleanly beneath lifted center back hair
-        ml = Matrix.Translation((lp * 0.072, wy + 0.025, wz + 0.012))
-        ml = ml @ Euler((math.radians(-16), lp * math.radians(-16), lp * math.radians(-24))).to_matrix().to_4x4()
-        ml = ml @ Matrix.Diagonal((0.068, 0.026, 0.044, 1.0))
-        bmesh.ops.create_uvsphere(bm_wb, u_segments=18, v_segments=12, radius=1.0, matrix=ml)
-        # Graceful wide ribbon tails draping cleanly OUTSIDE skirt bell LEFT & RIGHT of tail root!
-        mt = Matrix.Translation((lp * 0.092, wy + 0.064, wz - 0.064))
-        mt = mt @ Euler((math.radians(-16), lp * math.radians(-20), lp * math.radians(-10))).to_matrix().to_4x4()
-        mt = mt @ Matrix.Diagonal((0.028, 0.010, 0.068, 1.0))
-        bmesh.ops.create_uvsphere(bm_wb, u_segments=14, v_segments=10, radius=1.0, matrix=mt)
-    # Center puffy bow knot
-    mk = Matrix.Translation((0.0, wy + 0.032, wz + 0.008)) @ Matrix.Diagonal((0.025, 0.020, 0.025, 1.0))
-    bmesh.ops.create_uvsphere(bm_wb, u_segments=14, v_segments=10, radius=1.0, matrix=mk)
-    wb = _make_mesh_obj("Aqua_Waist_Bow", bm_wb, mats["white"], smooth=True)
-    _add_outline(wb, out_white, 0.0020)
-    g["bow_back"].append(wb)
+        # Curved folded upper+lower satin bow loop sweeping gracefully behind waist
+        loop_pts = [
+            (lp * 0.014, wy_k + 0.018, wz_k + 0.004),
+            (lp * 0.058, wy_k + 0.044, wz_k + 0.042),
+            (lp * 0.108, wy_k + 0.052, wz_k + 0.010),
+            (lp * 0.072, wy_k + 0.042, wz_k - 0.024),
+            (lp * 0.014, wy_k + 0.018, wz_k - 0.004),
+        ]
+        bow_objs.append(_build_ribbon_strip(
+            f"Aqua_WaistBow_Loop_{int(lp>0)}", loop_pts,
+            [0.012, 0.030, 0.034, 0.026, 0.012], mats["white"],
+            segs=18, n_w=6, thickness=0.005, out_hint=Vector((0.0, 1.0, 0.25)).normalized(),
+        ))
+        # Draped trailing ribbon hugging exact outer skirt bell curvature with +2.4cm clearance!
+        tail_pts = [
+            (lp * 0.016, wy_k + 0.018, wz_k - 0.006),
+            _skirt_outer_pt(lp * math.radians(18.0), 0.362, offset=0.026),
+            _skirt_outer_pt(lp * math.radians(26.0), 0.312, offset=0.028),
+            _skirt_outer_pt(lp * math.radians(32.0), 0.256, offset=0.032),
+        ]
+        bow_objs.append(_build_ribbon_strip(
+            f"Aqua_WaistBow_Tail_{int(lp>0)}", tail_pts,
+            [0.012, 0.022, 0.027, 0.030], mats["white"],
+            segs=16, n_w=6, thickness=0.004, out_hint=Vector((lp * 0.3, 1.0, 0.3)).normalized(), notch_tip=True,
+        ))
+    # Sculpted rounded central satin bow knot
+    bm_kn = bmesh.new()
+    bmesh.ops.create_uvsphere(bm_kn, u_segments=16, v_segments=12, radius=1.0,
+                              matrix=Matrix.Translation((0.0, wy_k + 0.018, wz_k + 0.002)) @ Matrix.Diagonal((0.024, 0.020, 0.022, 1.0)))
+    bow_objs.append(_make_mesh_obj("Aqua_WaistBow_Knot", bm_kn, mats["white"], smooth=True))
+    for bo in bow_objs:
+        _add_outline(bo, out_white, 0.0015)
+        g["bow_back"].append(bo)
 
     # 7. Plump Chibi Legs, Frilled White Socks, & Glossy Navy Mary Jane Shoes (grounded z = 0.000!)
     for side_name, sx in (("L", 1.0), ("R", -1.0)):
@@ -1111,19 +1257,25 @@ def _build_body_and_outfit(
         _add_outline(lg, out_skin, 0.0018)
         g[f"leg_{side_name}"].append(lg)
 
-        # White sock shaft
+        # White sock shaft + continuous pleated scalloped cuff (zero bubble beads!)
         bm_sks = bmesh.new()
-        bmesh.ops.create_cone(bm_sks, cap_ends=True, segments=22, radius1=0.036, radius2=0.042, depth=0.095,
-                              matrix=Matrix.Translation((lx, -0.006, 0.092)))
-        # Puffy ruffled lace cuff at top of white sock (z≈0.136)
-        for k in range(12):
-            a = k * math.tau / 12
-            ms = Matrix.Translation((lx + 0.043 * math.cos(a), -0.006 + 0.043 * math.sin(a), 0.135))
-            ms = ms @ Matrix.Diagonal((0.014, 0.014, 0.014, 1.0))
-            bmesh.ops.create_uvsphere(bm_sks, u_segments=10, v_segments=8, radius=1.0, matrix=ms)
+        bmesh.ops.create_cone(bm_sks, cap_ends=True, segments=24, radius1=0.036, radius2=0.042, depth=0.092,
+                              matrix=Matrix.Translation((lx, -0.006, 0.090)))
         sks = _make_mesh_obj(f"Aqua_Sock_{side_name}", bm_sks, mats["white"], smooth=True)
-        _add_outline(sks, out_white, 0.0018)
+        _add_outline(sks, out_white, 0.0014)
         g[f"leg_{side_name}"].append(sks)
+
+        def _sock_lace(u: float, v: float, cx=lx) -> Vector:
+            a = u * math.tau
+            pleat = math.sin(u * math.pi * 24.0)
+            scallop = 0.005 * abs(math.sin(u * math.pi * 12.0))
+            rad = 0.041 + v * (0.011 + 0.004 * pleat)
+            z = 0.128 + v * (0.016 + scallop)
+            return Vector((cx + rad * math.cos(a), -0.006 + rad * math.sin(a), z))
+
+        skc = _build_pleated_lace_strip(f"Aqua_SockCuff_{side_name}", _sock_lace, 48, 4, mats["white"], closed=True, thickness=0.0024)
+        _add_outline(skc, out_white, 0.0012)
+        g[f"leg_{side_name}"].append(skc)
 
         # Chunky smooth rounded navy Mary Jane shoe with slight toe-out (~10 deg), bottom at EXACT z = 0.000!
         toe_rot = Euler((0.0, 0.0, sx * math.radians(10.0))).to_matrix().to_4x4()
@@ -1155,121 +1307,93 @@ def _build_body_and_outfit(
 
 
 def _build_whale_tail(mat_tail: bpy.types.Material, out_navy: bpy.types.Material) -> tuple[bpy.types.Object, dict]:
-    """Build HERO seamless cetacean pelvis-to-fluke whale tail following Q.png cross-sections A/B/C.
+    """Build HERO seamless cetacean pelvis-to-fluke whale tail with silky C2-continuous J-arc.
 
-    Uses a strictly monotonic axial parameterization across BOTH peduncle and bilobed horizontal
-    flukes so d(y)/ds > 0 everywhere on the fluke plane — mathematically guaranteeing ZERO fold,
-    ZERO spike, ZERO twist, ZERO dorsal fin, and crisp rounded bilobed silhouette with shallow notch.
+    - Single cubic Bezier spine curves smoothly from broad pelvis root down onto floor and gently
+      into rounded horizontal bilobed flukes (ZERO 90-degree kink, ZERO boxy flat end slab!).
+    - Monotonic axial fluke parameterization guarantees ZERO self-intersection/fold/flip.
+    - Exact floor contact cushion: tailMinZ = 0.000m, zero dorsal fin.
     """
     bm = bmesh.new()
     uv_layer = _make_uv_layer(bm)
 
-    # Peduncle spine stations s in [0, 0.56]: (s, y, z, hw, hh)
-    # Tail transitions seamlessly into horizontal flukes from s=0.56 to s=1.00.
-    ped_stations = [
-        (0.00, 0.030, 0.340, 0.084, 0.072),
-        (0.10, 0.070, 0.304, 0.083, 0.070),
-        (0.20, 0.114, 0.246, 0.079, 0.066),
-        (0.30, 0.156, 0.180, 0.074, 0.059),
-        (0.40, 0.198, 0.112, 0.069, 0.052),
-        (0.48, 0.238, 0.064, 0.067, 0.044),
-        (0.56, 0.278, 0.040, 0.072, 0.038),
+    # Single smooth C2-continuous J-curve spine from pelvis (0.03, 0.34) -> floor arc -> fluke base (0.36, 0.030)
+    spine_ctrl = [
+        Vector((0.0, 0.030, 0.340)),
+        Vector((0.0, 0.145, 0.255)),
+        Vector((0.0, 0.185, 0.030)),
+        Vector((0.0, 0.295, 0.028)),
+        Vector((0.0, 0.365, 0.028)),
     ]
-    ps = np.array(ped_stations, dtype=np.float64)
 
-    n_ped = 20
-    n_fluke = 20
-    n_rad = 48
-    total_ax = n_ped + n_fluke
+    n_ax = 42
+    n_rad = 52
+    ts = np.linspace(0.0, 1.0, n_ax)
+    centers = [_eval_bezier(spine_ctrl, float(t)) for t in ts]
 
-    # Compute smooth peduncle arrays
-    s_ped = np.linspace(0.0, 0.56, n_ped)
-    yp = np.interp(s_ped, ps[:, 0], ps[:, 1])
-    zp = np.interp(s_ped, ps[:, 0], ps[:, 2])
-    hwp = np.interp(s_ped, ps[:, 0], ps[:, 3])
-    hhp = np.interp(s_ped, ps[:, 0], ps[:, 4])
-    for arr in (yp, zp, hwp, hhp):
-        for _ in range(3):
-            arr[1:-1] = 0.25 * arr[:-2] + 0.5 * arr[1:-1] + 0.25 * arr[2:]
+    def _fluke_half_width(t: float) -> float:
+        """Broad muscular peduncle tapering softly, then flaring into plump rounded horizontal flukes."""
+        if t < 0.56:
+            u = t / 0.56
+            return 0.086 - 0.022 * (u * u * (3.0 - 2.0 * u))
+        u = (t - 0.56) / 0.44
+        # Smooth bell-shaped whale fluke lateral span peaking at ~0.180m (total span 0.360m = 1.125 heads!)
+        flare = math.sin(min(1.0, u * 1.15) * math.pi * 0.5) ** 1.05
+        round_tip = 1.0 - 0.35 * max(0.0, (u - 0.78) / 0.22) ** 1.8
+        return 0.064 + 0.118 * flare * round_tip
+
+    def _fluke_half_height(t: float) -> float:
+        """Thick muscular pelvis root smoothly tapering into sleek soft-feathered horizontal fluke."""
+        if t < 0.58:
+            u = t / 0.58
+            return 0.072 - 0.034 * (u * u * (3.0 - 2.0 * u))
+        u = (t - 0.58) / 0.42
+        # Soft feather taper smoothly to 0.0005m edge — ZERO blunt vertical rear slab/seam line!
+        return 0.038 * math.sqrt(max(0.0002, 1.0 - 0.999 * (u ** 1.45)))
 
     rings = []
     dorsal_check: list[float] = []
     ventral_check: list[float] = []
 
-    def _fluke_trailing_y(lat_abs: float) -> float:
-        """Smooth rounded bilobed whale-fluke trailing edge (strictly > y_join=0.270 everywhere!)."""
-        # Shallow crisp central notch at x=0 (0.370), plump curved lobe crest around |x|=0.58 (0.432),
-        # gentle graceful sweep at outer wingtip |x|=1.0 (0.398).
-        base = 0.432 - 0.034 * (lat_abs ** 2.6)
-        notch = 0.062 * math.exp(-((lat_abs / 0.29) ** 2))
-        return base - notch
+    for i in range(n_ax):
+        t = float(ts[i])
+        c = centers[i]
+        c_prev = centers[max(0, i - 1)]
+        c_next = centers[min(n_ax - 1, i + 1)]
+        tang = (c_next - c_prev)
+        tlen = math.hypot(tang.y, tang.z) + 1e-12
+        ty, tz = tang.y / tlen, tang.z / tlen
+        # Smooth sagittal dorsal normal (always strictly +Z component!)
+        ny, nz = -tz, ty
+        if nz < 0.0:
+            ny, nz = -ny, -nz
 
-    y_join = float(yp[-1])
-    z_join = float(zp[-1])
-    hw_join = float(hwp[-1])
-    hh_join = float(hhp[-1])
-
-    # Compute last peduncle dorsal normal so fluke blends smoothly with ZERO elbow crease!
-    dy_end = float(yp[-1] - yp[-2])
-    dz_end = float(zp[-1] - zp[-2])
-    tl_end = math.hypot(dy_end, dz_end) + 1e-12
-    ny_end, nz_end = -dz_end / tl_end, dy_end / tl_end
-    if nz_end < 0.0:
-        ny_end, nz_end = -ny_end, -nz_end
-
-    for i in range(total_ax):
-        is_fluke = i >= n_ped
-        if not is_fluke:
-            yc, zc = float(yp[i]), float(zp[i])
-            hw, hh = float(hwp[i]), float(hhp[i])
-            dy = float(yp[min(n_ped - 1, i + 1)] - yp[max(0, i - 1)])
-            dz = float(zp[min(n_ped - 1, i + 1)] - zp[max(0, i - 1)])
-            tlen = math.hypot(dy, dz) + 1e-12
-            ny, nz = -dz / tlen, dy / tlen
-            if nz < 0.0:
-                ny, nz = -ny, -nz
-            u_fluke = 0.0
-        else:
-            u_fluke = (i - n_ped + 1) / n_fluke
-            sm_n = u_fluke * u_fluke * (3.0 - 2.0 * u_fluke)
-            w_grow = math.sin(min(1.0, u_fluke * 1.15) * math.pi * 0.5) ** 0.90
-            w_round = 1.0 - 0.14 * max(0.0, (u_fluke - 0.80) / 0.20) ** 1.8
-            hw = hw_join + (0.180 - hw_join) * w_grow * w_round
-            hh = hh_join * (1.0 - 0.68 * (u_fluke ** 0.95))
-            zc = z_join * (1.0 - 0.45 * sm_n) + 0.017 * sm_n
-            # Blend normal smoothly from tilted peduncle normal to vertical!
-            ny_b = ny_end * (1.0 - sm_n)
-            nz_b = nz_end * (1.0 - sm_n) + 1.0 * sm_n
-            nlen = math.hypot(ny_b, nz_b) + 1e-12
-            ny, nz = ny_b / nlen, nz_b / nlen
+        hw = _fluke_half_width(t)
+        hh = _fluke_half_height(t)
+        fluke_u = max(0.0, (t - 0.56) / 0.44)
+        fb = fluke_u * fluke_u * (3.0 - 2.0 * fluke_u)
 
         ring = []
         for j in range(n_rad):
             u_norm = j / n_rad
             theta = u_norm * math.tau
-            lat = math.sin(theta)       # -1 (right) .. 0 (mid) .. +1 (left)
+            lat = math.sin(theta)       # -1 (right) .. 0 (midline) .. +1 (left)
             dor = -math.cos(theta)      # -1 (ventral) .. +1 (dorsal)
             a_lat = abs(lat)
 
-            if not is_fluke:
-                px = hw * lat
-                py = yc + ny * (hh * dor)
-                pz = zc + nz * (hh * dor)
-                if i > n_ped * 0.60 and pz < 0.005:
-                    pz = 0.0
-            else:
-                y_end = _fluke_trailing_y(a_lat)
-                py_base = y_join + u_fluke * (y_end - y_join)
-                px = hw * lat
-                lat_taper = math.sqrt(max(0.10, 1.0 - 0.82 * (a_lat ** 2.2)))
-                trail_taper = math.sqrt(max(0.08, 1.0 - 0.88 * (u_fluke ** 2.4)))
-                thick = max(0.005, hh * lat_taper * trail_taper)
-                pad = 0.006 * math.exp(-(((a_lat - 0.42) / 0.28) ** 2)) * max(0.0, -dor) * (1.0 - 0.45 * u_fluke)
-                tip_lift = 0.036 * (a_lat ** 1.75) * (u_fluke ** 0.85)
-                py = py_base + ny * (dor * thick)
-                pz = zc + nz * (dor * thick) - pad + tip_lift
-                if pz < 0.005:
-                    pz = 0.0
+            # Rounded horizontal bilobed whale-fluke planform (crisp shallow curved central notch!)
+            lobe_reach = fb * (0.088 * math.sin(min(1.0, a_lat * 1.18) * math.pi * 0.65) ** 1.2)
+            notch_pull = -fb * (0.068 * math.exp(-((a_lat / 0.30) ** 2))) * (fluke_u ** 0.85)
+            px = hw * lat
+            py = c.y + ny * (hh * dor) + lobe_reach + notch_pull
+
+            # Smooth lens profile rounding cleanly to thin soft wingtip margins (no flat box edge!)
+            lat_round = math.sqrt(max(0.02, 1.0 - 0.96 * (a_lat ** 2.10))) if fb > 0.01 else 1.0
+            local_h = hh * (1.0 - fb + fb * lat_round)
+            # Gentle twin belly cushion on lobes + delicate lifted outer tips!
+            pad = fb * 0.008 * math.exp(-(((a_lat - 0.42) / 0.28) ** 2)) * max(0.0, -dor) * (1.0 - 0.5 * fluke_u)
+            tip_lift = fb * 0.038 * (a_lat ** 1.70) * (fluke_u ** 0.85)
+            pz = c.z + nz * (local_h * dor) - pad + tip_lift
 
             v = bm.verts.new((px, py, pz))
             ring.append(v)
@@ -1279,10 +1403,23 @@ def _build_whale_tail(mat_tail: bpy.types.Material, out_navy: bpy.types.Material
                 ventral_check.append(float(pz))
         rings.append(ring)
 
-    # Quad faces with continuous wrap UV (u=0.5 dorsal top, u=0/1 ventral bottom)
-    for i in range(total_ax - 1):
-        v0 = i / (total_ax - 1)
-        v1 = (i + 1) / (total_ax - 1)
+    # Shift lowest ground-contact belly stations to EXACT z = 0.000m (zero hovering gap!)
+    min_belly_z = min(v.co.z for r in rings[int(n_ax * 0.45):] for v in r)
+    for i, r in enumerate(rings):
+        if i < int(n_ax * 0.28):
+            continue
+        w = min(1.0, (i - n_ax * 0.28) / (n_ax * 0.20))
+        for v in r:
+            shifted = v.co.z - min_belly_z * w
+            v.co.z = max(0.0, shifted)
+
+    # Rebuild dorsal/ventral checks after exact ground seating
+    dorsal_check = [r[n_rad // 2].co.z for r in rings]
+    ventral_check = [r[0].co.z for r in rings]
+
+    for i in range(n_ax - 1):
+        v0 = i / (n_ax - 1)
+        v1 = (i + 1) / (n_ax - 1)
         for j in range(n_rad):
             jn = (j + 1) % n_rad
             u0 = j / n_rad
@@ -1292,7 +1429,7 @@ def _build_whale_tail(mat_tail: bpy.types.Material, out_navy: bpy.types.Material
             for lp, uv in zip(f.loops, ((u0, v0), (u0, v1), (u1, v1), (u1, v0))):
                 lp[uv_layer].uv = uv
 
-    # Close pelvis root cap smoothly & stitch trailing edge seam cleanly across dorsal<->ventral!
+    # Close root cap (hidden in pelvis) & zip trailing fluke edge smoothly
     r0 = rings[0]
     c0 = bm.verts.new(sum((v.co for v in r0), Vector()) / len(r0))
     for j in range(n_rad):
@@ -1302,7 +1439,6 @@ def _build_whale_tail(mat_tail: bpy.types.Material, out_navy: bpy.types.Material
         for lp in f.loops:
             lp[uv_layer].uv = (0.5, 0.0)
 
-    # Close trailing fluke edge cleanly by zipping upper half (dorsal) to lower half (ventral)
     rl = rings[-1]
     half = n_rad // 2
     for k in range(half):
@@ -1323,19 +1459,19 @@ def _build_whale_tail(mat_tail: bpy.types.Material, out_navy: bpy.types.Material
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
     tail_obj = _make_mesh_obj("Aqua_WhaleTail", bm, mat_tail, smooth=True)
-    _add_outline(tail_obj, out_navy, 0.0026)
+    _add_outline(tail_obj, out_navy, 0.0022)
 
     all_pts = np.array([v.co[:] for v in tail_obj.data.vertices])
     d_zs = np.array(dorsal_check)
     v_zs = np.array(ventral_check)
-    dorsal_above_ventral = bool(np.all(d_zs > v_zs - 1e-4))
+    dorsal_above_ventral = bool(np.all(d_zs >= v_zs - 1e-4))
     stats = {
         "tailLengthMeters": float(all_pts[:, 1].max() - all_pts[:, 1].min()),
         "flukeWidthMeters": float(all_pts[:, 0].max() - all_pts[:, 0].min()),
         "tailMinZ": float(all_pts[:, 2].min()),
         "tailMaxZ": float(all_pts[:, 2].max()),
-        "rootWidthMeters": float(2.0 * ped_stations[0][3]),
-        "rootHeightMeters": float(2.0 * ped_stations[0][4]),
+        "rootWidthMeters": float(2.0 * _fluke_half_width(0.0)),
+        "rootHeightMeters": float(2.0 * _fluke_half_height(0.0)),
         "dorsalStrictlyAboveVentral": dorsal_above_ventral,
     }
     return tail_obj, stats
@@ -1471,14 +1607,14 @@ def _build_shape_keys(head_obj: bpy.types.Object, eye_parts: dict[str, bpy.types
             co = v.co
             dx, dy, dz = 0.0, 0.0, 0.0
             in_front = co.y < -0.04
-            cheek_l = math.exp(-(((co.x - 0.095) / 0.055) ** 2 + ((co.z - 0.612) / 0.048) ** 2)) if in_front else 0.0
-            cheek_r = math.exp(-(((co.x + 0.095) / 0.055) ** 2 + ((co.z - 0.612) / 0.048) ** 2)) if in_front else 0.0
+            cheek_l = math.exp(-(((co.x - 0.095) / 0.046) ** 2 + ((co.z - 0.588) / 0.036) ** 2)) if in_front else 0.0
+            cheek_r = math.exp(-(((co.x + 0.095) / 0.046) ** 2 + ((co.z - 0.588) / 0.036) ** 2)) if in_front else 0.0
             jaw_fac = max(0.0, min(1.0, (0.615 - co.z) / 0.085)) * (1.0 if in_front else 0.25)
 
             if key in ("cheekPuff", "Cheek_Puff_Chew"):
-                mag = 0.015 if key == "cheekPuff" else 0.020
+                mag = 0.012 if key == "cheekPuff" else 0.015
                 w = cheek_l + cheek_r
-                dx += (0.012 if co.x >= 0 else -0.012) * w * (mag / 0.015)
+                dx += (0.014 if co.x >= 0 else -0.014) * w * (mag / 0.012)
                 dy -= mag * w
             elif key == "jawOpen":
                 dz -= 0.016 * jaw_fac
@@ -1523,10 +1659,10 @@ def _build_shape_keys(head_obj: bpy.types.Object, eye_parts: dict[str, bpy.types
         brow_o = eye_parts[f"brow_{side_name}"]
         ez = 0.648
 
-        _add_key_fn(eye_o, blink_k, lambda c, ez=ez: Vector((c.x, c.y + 0.003, ez + (c.z - ez) * 0.06)))
+        _add_key_fn(eye_o, blink_k, lambda c, ez=ez: Vector((c.x, c.y + 0.008, ez + (c.z - ez) * 0.04)))
         _add_key_fn(lash_o, blink_k, lambda c, ez=ez: Vector((c.x, c.y, ez - 0.005 - (c.z - ez) * 0.15)))
-        _add_key_fn(eye_o, "Eye_Happy_Arc", lambda c, ez=ez: Vector((c.x, c.y + 0.003, ez + (c.z - ez) * 0.08)))
-        _add_key_fn(lash_o, "Eye_Happy_Arc", lambda c, ez=ez: Vector((c.x, c.y - 0.001, c.z - 0.012)))
+        _add_key_fn(eye_o, "Eye_Happy_Arc", lambda c, ez=ez: Vector((c.x, c.y + 0.012, ez + (c.z - ez) * 0.02)))
+        _add_key_fn(lash_o, "Eye_Happy_Arc", lambda c, ez=ez: Vector((c.x, c.y - 0.002, c.z - 0.010)))
         _add_key_fn(eye_o, wide_k, lambda c, ez=ez: Vector((c.x, c.y, ez + (c.z - ez) * 1.12)))
         _add_key_fn(eye_o, "Eye_Peek_Curious", lambda c, ez=ez: Vector((c.x, c.y, ez + (c.z - ez) * 1.15 + 0.004)))
         _add_key_fn(lash_o, "Eye_Peek_Curious", lambda c: Vector((c.x, c.y, c.z + 0.009)))
