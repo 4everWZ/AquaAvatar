@@ -1,0 +1,29 @@
+{
+  "name": "@aqua-avatar/runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Lightweight embeddable 3D Aqua avatar & AquaSpace runtime with zero Tauri, Rust, or desktop OS dependencies.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./types": "./src/types.ts",
+    "./npr-shader": "./src/npr_shader.ts",
+    "./aqua-space": "./src/aqua_space.ts",
+    "./three-adapter": "./src/three_adapter.ts",
+    "./controller": "./src/avatar_controller.ts"
+  },
+  "scripts": {
+    "test": "node --test src/runtime.test.mjs"
+  },
+  "peerDependencies": {
+    "three": ">=0.160.0"
+  },
+  "peerDependenciesMeta": {
+    "three": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}
