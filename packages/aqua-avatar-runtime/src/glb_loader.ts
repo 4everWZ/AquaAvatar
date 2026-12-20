@@ -39,6 +39,7 @@ export interface GlbPrimitive {
   positions: Float32Array;
   normals: Float32Array | null;
   uvs: Float32Array | null;
+  colors: Float32Array | null;
   indices: Uint16Array | Uint32Array | null;
   joints: Uint16Array | null;
   weights: Float32Array | null;
@@ -49,6 +50,7 @@ export interface GlbMesh {
   name: string;
   primitives: GlbPrimitive[];
   targetNames: string[];
+  defaultWeights: number[];
 }
 
 export interface GlbNode {
@@ -316,6 +318,9 @@ export function parseGlb(input: ArrayBuffer | Uint8Array): ParsedGlbAsset {
     const targetNames: string[] = Array.isArray(m.extras?.targetNames)
       ? m.extras.targetNames.map(String)
       : [];
+    const defaultWeights: number[] = Array.isArray(m.weights)
+      ? m.weights.map((v: any) => (Number.isFinite(Number(v)) ? Number(v) : 0))
+      : [];
     for (const tn of targetNames) morphNameSet.add(tn);
 
     const primitives: GlbPrimitive[] = [];
@@ -338,6 +343,22 @@ export function parseGlb(input: ArrayBuffer | Uint8Array): ParsedGlbAsset {
 
       const normals = readAccessorAsFloat32(json, bin, attrs.NORMAL);
       const uvs = readAccessorAsFloat32(json, bin, attrs.TEXCOORD_0);
+      const rawColors = readAccessorAsFloat32(json, bin, attrs.COLOR_0);
+      let colors: Float32Array | null = null;
+      if (rawColors) {
+        const nv = positions.length / 3;
+        if (rawColors.length === nv * 4) {
+          colors = rawColors;
+        } else if (rawColors.length === nv * 3) {
+          colors = new Float32Array(nv * 4);
+          for (let i = 0; i < nv; i++) {
+            colors[i * 4] = rawColors[i * 3];
+            colors[i * 4 + 1] = rawColors[i * 3 + 1];
+            colors[i * 4 + 2] = rawColors[i * 3 + 2];
+            colors[i * 4 + 3] = 1;
+          }
+        }
+      }
       const indices = readAccessorAsUint(json, bin, p.indices);
       const rawJoints = readAccessorAsUint(json, bin, attrs.JOINTS_0);
       const joints = rawJoints ? Uint16Array.from(rawJoints) : null;
@@ -362,6 +383,7 @@ export function parseGlb(input: ArrayBuffer | Uint8Array): ParsedGlbAsset {
         positions,
         normals,
         uvs,
+        colors,
         indices,
         joints,
         weights,
@@ -373,6 +395,7 @@ export function parseGlb(input: ArrayBuffer | Uint8Array): ParsedGlbAsset {
       name: typeof m.name === 'string' && m.name ? m.name : `Mesh_${mi}`,
       primitives,
       targetNames,
+      defaultWeights,
     };
   });
 

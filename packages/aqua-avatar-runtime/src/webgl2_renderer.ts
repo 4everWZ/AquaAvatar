@@ -1,13 +1,14 @@
 // Pure zero-dependency WebGL2 SkinnedMesh + MorphTarget + Anime NPR renderer.
-// Renders GLB 2.0 assets (including aqua_chibi_v1.glb) with GPU linear-blend skinning,
-// Face SDF spherical-normal bias, 2-step cel ramp, angel-ring & Fresnel rim, and inverted-hull outline.
+// Renders GLB 2.0 assets (Chibi 177-bone & Mature 240-bone rigs) with RGBA32F GPU skinning
+// (up to 256 joints), Face SDF spherical-normal bias, 2-step cel ramp, angel-ring & Fresnel rim,
+// proper alpha/blend sorting, and alpha-aware inverted-hull outline.
 
 import { computeDayNightLighting } from './aqua_space.ts';
 import type { ParsedGlbAsset, GlbPrimitive } from './glb_loader.ts';
 import { compileShaderProgram, DEFAULT_AQUA_PALETTE, hexToRgbTuple } from './npr_shader.ts';
 import { clamp01, type AvatarMode, type PoseFrame } from './types.ts';
 
-export const MAX_SKIN_JOINTS = 64;
+export const MAX_SKIN_JOINTS = 256;
 
 const SKIN_NPR_VS = /* glsl */ `#version 300 es
 precision highp float;
@@ -17,10 +18,14 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUv;
 layout(location = 3) in uvec4 aJoints;
 layout(location = 4) in vec4 aWeights;
+layout(location = 5) in vec4 aColor;
 
 uniform mat4 uViewProj;
-uniform mat4 uJointMatrices[${MAX_SKIN_JOINTS}];
+uniform mat4 uModelMat;
+uniform sampler2D uJointTex;
+uniform int uJointCount;
 uniform int uUseSkinning;
+uniform int uHasColor;
 uniform float uOutlineWidth;
 uniform vec3 uHeadCenter;
 uniform float uIsFace;
@@ -28,23 +33,34 @@ uniform float uIsFace;
 out vec3 vWorldNormal;
 out vec3 vWorldPos;
 out vec2 vUv;
+out vec4 vColor;
+
+mat4 fetchJoint(uint idx) {
+  int j = int(min(idx, uint(max(0, uJointCount - 1))));
+  return mat4(
+    texelFetch(uJointTex, ivec2(0, j), 0),
+    texelFetch(uJointTex, ivec2(1, j), 0),
+    texelFetch(uJointTex, ivec2(2, j), 0),
+    texelFetch(uJointTex, ivec2(3, j), 0)
+  );
+}
 
 void main() {
-  mat4 skinMat = mat4(1.0);
-  if (uUseSkinning > 0) {
+  mat4 xform = uModelMat;
+  if (uUseSkinning > 0 && uJointCount > 0) {
     float wSum = aWeights.x + aWeights.y + aWeights.z + aWeights.w;
     if (wSum > 0.0001) {
       vec4 w = aWeights / wSum;
-      skinMat =
-        uJointMatrices[min(aJoints.x, ${MAX_SKIN_JOINTS - 1}u)] * w.x +
-        uJointMatrices[min(aJoints.y, ${MAX_SKIN_JOINTS - 1}u)] * w.y +
-        uJointMatrices[min(aJoints.z, ${MAX_SKIN_JOINTS - 1}u)] * w.z +
-        uJointMatrices[min(aJoints.w, ${MAX_SKIN_JOINTS - 1}u)] * w.w;
+      xform =
+        fetchJoint(aJoints.x) * w.x +
+        fetchJoint(aJoints.y) * w.y +
+        fetchJoint(aJoints.z) * w.z +
+        fetchJoint(aJoints.w) * w.w;
     }
   }
 
-  vec4 worldPos = skinMat * vec4(aPosition, 1.0);
-  vec3 worldN = normalize(mat3(skinMat) * aNormal);
+  vec4 worldPos = xform * vec4(aPosition, 1.0);
+  vec3 worldN = normalize(mat3(xform) * aNormal);
   if (uOutlineWidth > 0.0) {
     worldPos.xyz += worldN * uOutlineWidth;
   }
@@ -53,6 +69,7 @@ void main() {
     ? normalize(mix(worldN, normalize(worldPos.xyz - uHeadCenter), 0.72))
     : worldN;
   vUv = aUv;
+  vColor = uHasColor > 0 ? aColor : vec4(1.0);
   gl_Position = uViewProj * worldPos;
 }
 `;
@@ -63,6 +80,7 @@ precision highp float;
 in vec3 vWorldNormal;
 in vec3 vWorldPos;
 in vec2 vUv;
+in vec4 vColor;
 
 uniform vec4 uBaseColor;
 uniform sampler2D uBaseTex;
@@ -78,14 +96,14 @@ uniform vec3 uCameraPos;
 out vec4 fragColor;
 
 void main() {
+  vec4 texColor = uHasTex > 0 ? texture(uBaseTex, vUv) : vec4(1.0);
+  float alpha = texColor.a * uBaseColor.a * vColor.a;
+  if (alpha < 0.1) discard;
   if (uIsOutline > 0.5) {
     fragColor = vec4(uOutlineColor, 1.0);
     return;
   }
-  vec4 texColor = uHasTex > 0 ? texture(uBaseTex, vUv) : vec4(1.0);
-  vec3 albedo = texColor.rgb * uBaseColor.rgb;
-  float alpha = texColor.a * uBaseColor.a;
-  if (alpha < 0.1) discard;
+  vec3 albedo = texColor.rgb * uBaseColor.rgb * vColor.rgb;
 
   vec3 N = normalize(vWorldNormal);
   vec3 L = normalize(uLightDir);
@@ -108,7 +126,6 @@ void main() {
 }
 `;
 
-// Minimal column-major mat4 helpers (zero external math library).
 function mat4Identity(out: Float32Array): Float32Array {
   out.fill(0);
   out[0] = out[5] = out[10] = out[15] = 1;
@@ -224,30 +241,56 @@ function mat4LookAt(
   return out;
 }
 
-/** Pure CPU FK solver mapping PoseFrame bone rotations onto flat skin joint matrices. */
-export function computeSkinMatrices(asset: ParsedGlbAsset, pose: PoseFrame, outJoints: Float32Array): void {
+function buildPoseRotMap(pose: PoseFrame): Record<string, [number, number, number]> {
+  const head: [number, number, number] = [pose.headPitch ?? 0, pose.headYaw ?? 0, pose.headRoll ?? 0];
+  const chest: [number, number, number] = [pose.chestPitch ?? 0, pose.chestYaw ?? 0, 0];
+  const spine: [number, number, number] = [pose.spinePitch ?? 0, 0, 0];
+  const armL: [number, number, number] = [pose.armPitchL ?? 0, pose.shoulderYawL ?? 0, 0];
+  const armR: [number, number, number] = [pose.armPitchR ?? 0, pose.shoulderYawR ?? 0, 0];
+  const legL: [number, number, number] = [pose.legSwingL ?? 0, 0, 0];
+  const legR: [number, number, number] = [pose.legSwingR ?? 0, 0, 0];
+  const kneeL: [number, number, number] = [pose.kneeBendL ?? 0, 0, 0];
+  const kneeR: [number, number, number] = [pose.kneeBendR ?? 0, 0, 0];
+  const flukeL: [number, number, number] = [0, 0, pose.flukeRollL ?? 0];
+  const flukeR: [number, number, number] = [0, 0, pose.flukeRollR ?? 0];
+
+  const map: Record<string, [number, number, number]> = {
+    Head: head, J_Bip_C_Head: head, head,
+    Chest: chest, J_Bip_C_Chest: chest, chest,
+    Spine: spine, J_Bip_C_Spine: spine, spine,
+    UpperArm_L: armL, J_Bip_L_UpperArm: armL, 'upper_arm.L': armL,
+    UpperArm_R: armR, J_Bip_R_UpperArm: armR, 'upper_arm.R': armR,
+    UpperLeg_L: legL, J_Bip_L_UpperLeg: legL, 'upper_leg.L': legL,
+    UpperLeg_R: legR, J_Bip_R_UpperLeg: legR, 'upper_leg.R': legR,
+    LowerLeg_L: kneeL, J_Bip_L_LowerLeg: kneeL, 'lower_leg.L': kneeL,
+    LowerLeg_R: kneeR, J_Bip_R_LowerLeg: kneeR, 'lower_leg.R': kneeR,
+    Tail_Fluke_L: flukeL, 'Q fluke.L': flukeL, 'Aqua_fluke.L': flukeL,
+    Tail_Fluke_R: flukeR, 'Q fluke.R': flukeR, 'Aqua_fluke.R': flukeR,
+  };
+  if (pose.tailAngles) {
+    const chibiTail = [
+      'J_Opt_C_FoxTail1_01',
+      'J_Opt_C_FoxTail2_01',
+      'J_Opt_C_FoxTail3_01',
+      'J_Opt_C_FoxTail4_01',
+      'J_Opt_C_FoxTail5_01',
+      'J_Opt_C_FoxTail5_end_01',
+    ];
+    for (let i = 0; i < Math.min(7, pose.tailAngles.length); i++) {
+      const rot: [number, number, number] = [0, pose.tailAngles[i] ?? 0, 0];
+      map[`Tail_0${i + 1}`] = rot;
+      map[`Aqua_caudal_0${i + 1}`] = rot;
+      if (i < chibiTail.length) map[chibiTail[i]] = rot;
+    }
+  }
+  return map;
+}
+
+function evalNodeHierarchy(asset: ParsedGlbAsset, pose: PoseFrame): Float32Array[] {
   const n = asset.nodes.length;
   const worldMats: Float32Array[] = Array.from({ length: n }, () => mat4Identity(new Float32Array(16)));
   const local = new Float32Array(16);
-
-  const poseRot: Record<string, [number, number, number]> = {
-    Head: [pose.headPitch ?? 0, pose.headYaw ?? 0, pose.headRoll ?? 0],
-    Chest: [pose.chestPitch ?? 0, pose.chestYaw ?? 0, 0],
-    Spine: [pose.spinePitch ?? 0, 0, 0],
-    UpperArm_L: [pose.armPitchL ?? 0, pose.shoulderYawL ?? 0, 0],
-    UpperArm_R: [pose.armPitchR ?? 0, pose.shoulderYawR ?? 0, 0],
-    UpperLeg_L: [pose.legSwingL ?? 0, 0, 0],
-    UpperLeg_R: [pose.legSwingR ?? 0, 0, 0],
-    LowerLeg_L: [pose.kneeBendL ?? 0, 0, 0],
-    LowerLeg_R: [pose.kneeBendR ?? 0, 0, 0],
-    Tail_Fluke_L: [0, 0, pose.flukeRollL ?? 0],
-    Tail_Fluke_R: [0, 0, pose.flukeRollR ?? 0],
-  };
-  if (pose.tailAngles) {
-    for (let i = 0; i < Math.min(7, pose.tailAngles.length); i++) {
-      poseRot[`Tail_0${i + 1}`] = [0, pose.tailAngles[i] ?? 0, 0];
-    }
-  }
+  const poseRot = buildPoseRotMap(pose);
 
   const visited = new Uint8Array(n);
   const evalNode = (idx: number) => {
@@ -256,11 +299,12 @@ export function computeSkinMatrices(asset: ParsedGlbAsset, pose: PoseFrame, outJ
     const node = asset.nodes[idx];
     if (node.parent >= 0) evalNode(node.parent);
 
-    if (node.matrix && !poseRot[node.name]) {
+    const extra = poseRot[node.name];
+    const hasExtra = extra && (Math.abs(extra[0]) > 1e-6 || Math.abs(extra[1]) > 1e-6 || Math.abs(extra[2]) > 1e-6);
+    if (node.matrix && !hasExtra) {
       local.set(node.matrix);
     } else {
-      const extra = poseRot[node.name];
-      const q = extra
+      const q = hasExtra
         ? quatMul(node.rotation, quatFromEulerXYZ(extra[0], extra[1], extra[2]))
         : node.rotation;
       mat4FromTRS(local, node.translation, q, node.scale);
@@ -272,19 +316,28 @@ export function computeSkinMatrices(asset: ParsedGlbAsset, pose: PoseFrame, outJ
     }
   };
   for (let i = 0; i < n; i++) evalNode(i);
+  return worldMats;
+}
 
+/** Pure CPU FK solver mapping PoseFrame bone rotations onto flat skin joint matrices (supports up to MAX_SKIN_JOINTS=256). */
+export function computeSkinMatrices(asset: ParsedGlbAsset, pose: PoseFrame, outJoints: Float32Array): void {
+  const worldMats = evalNodeHierarchy(asset, pose);
+  const maxOut = Math.min(Math.floor(outJoints.length / 16), MAX_SKIN_JOINTS);
   const skin = asset.skins[0];
   if (!skin) {
-    for (let j = 0; j < MAX_SKIN_JOINTS; j++) {
+    for (let j = 0; j < maxOut; j++) {
       mat4Identity(outJoints.subarray(j * 16, (j + 1) * 16));
     }
     return;
   }
   const tmp = new Float32Array(16);
-  const limit = Math.min(skin.joints.length, MAX_SKIN_JOINTS);
+  const limit = Math.min(skin.joints.length, maxOut);
   for (let j = 0; j < limit; j++) {
     mat4Multiply(tmp, worldMats[skin.joints[j]], skin.inverseBindMatrices[j]);
     outJoints.set(tmp, j * 16);
+  }
+  for (let j = limit; j < maxOut; j++) {
+    mat4Identity(outJoints.subarray(j * 16, (j + 1) * 16));
   }
 }
 
@@ -296,9 +349,12 @@ interface GpuPrimitive {
   indexType: number;
   vertexCount: number;
   hasSkin: boolean;
+  hasColor: boolean;
+  ownerNodeIndex: number;
   materialIndex: number | null;
   isFace: boolean;
   isHair: boolean;
+  defaultWeights: number[];
   src: GlbPrimitive;
   blendedPos: Float32Array;
   lastMorphHash: string;
@@ -324,8 +380,11 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
   const loc = (name: string) => gl.getUniformLocation(program, name);
   const uniforms = {
     viewProj: loc('uViewProj'),
-    joints: loc('uJointMatrices[0]'),
+    modelMat: loc('uModelMat'),
+    jointTex: loc('uJointTex'),
+    jointCount: loc('uJointCount'),
     useSkin: loc('uUseSkinning'),
+    hasColor: loc('uHasColor'),
     outlineWidth: loc('uOutlineWidth'),
     headCenter: loc('uHeadCenter'),
     isFace: loc('uIsFace'),
@@ -350,10 +409,21 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
   let textures: (WebGLTexture | null)[] = [];
   let ownedBuffers: WebGLBuffer[] = [];
   const jointMats = new Float32Array(MAX_SKIN_JOINTS * 16);
+  const identityMat = mat4Identity(new Float32Array(16));
   const proj = new Float32Array(16);
   const view = new Float32Array(16);
   const viewProj = new Float32Array(16);
   const outlineRgb = hexToRgbTuple(DEFAULT_AQUA_PALETTE.outlineColor);
+
+  // RGBA32F joint-matrix texture: width=4 (4 columns of mat4), height=MAX_SKIN_JOINTS
+  const jointTex = gl.createTexture()!;
+  gl.bindTexture(gl.TEXTURE_2D, jointTex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  for (let j = 0; j < MAX_SKIN_JOINTS; j++) mat4Identity(jointMats.subarray(j * 16, (j + 1) * 16));
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 4, MAX_SKIN_JOINTS, 0, gl.RGBA, gl.FLOAT, jointMats);
 
   const clearGpuAssets = () => {
     for (const p of primitives) gl.deleteVertexArray(p.vao);
@@ -400,9 +470,18 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
     asset = next;
     uploadTextures(next);
 
-    for (const mesh of next.meshes) {
+    const meshOwner = new Map<number, number>();
+    for (const node of next.nodes) {
+      if (node.meshIndex !== null && !meshOwner.has(node.meshIndex)) {
+        meshOwner.set(node.meshIndex, node.index);
+      }
+    }
+
+    for (let mi = 0; mi < next.meshes.length; mi++) {
+      const mesh = next.meshes[mi];
+      const ownerNodeIndex = meshOwner.get(mi) ?? -1;
       const lower = mesh.name.toLowerCase();
-      const isFace = lower.includes('face') || lower.includes('head') && !lower.includes('headband');
+      const isFace = lower.includes('face') || (lower.includes('head') && !lower.includes('headband'));
       const isHair = lower.includes('hair') || lower.includes('bang') || lower.includes('ahoge') || lower.includes('curl');
       for (const src of mesh.primitives) {
         const vao = gl.createVertexArray()!;
@@ -433,6 +512,16 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
         gl.enableVertexAttribArray(4);
         gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 0, 0);
 
+        const hasColor = Boolean(src.colors && src.colors.length === (src.positions.length / 3) * 4);
+        if (hasColor && src.colors) {
+          makeBuffer(gl.ARRAY_BUFFER, src.colors, gl.STATIC_DRAW);
+          gl.enableVertexAttribArray(5);
+          gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 0, 0);
+        } else {
+          gl.disableVertexAttribArray(5);
+          gl.vertexAttrib4f(5, 1, 1, 1, 1);
+        }
+
         let indexBuffer: WebGLBuffer | null = null;
         let indexCount = 0;
         let indexType: number = gl.UNSIGNED_SHORT;
@@ -450,9 +539,12 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
           indexType,
           vertexCount: src.positions.length / 3,
           hasSkin: Boolean(src.joints && src.weights && next.skins.length),
+          hasColor,
+          ownerNodeIndex,
           materialIndex: src.materialIndex,
           isFace,
           isHair,
+          defaultWeights: mesh.defaultWeights,
           src,
           blendedPos,
           lastMorphHash: '',
@@ -465,14 +557,17 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
     if (!prim.src.morphTargets.length) return;
     const bs = pose.blendShapes ?? {};
     let hash = '';
-    for (const mt of prim.src.morphTargets) {
-      hash += `${clamp01(bs[mt.name]).toFixed(2)},`;
+    for (let ti = 0; ti < prim.src.morphTargets.length; ti++) {
+      const mt = prim.src.morphTargets[ti];
+      const w = bs[mt.name] !== undefined ? clamp01(bs[mt.name]) : clamp01(prim.defaultWeights[ti] ?? 0);
+      hash += `${w.toFixed(2)},`;
     }
     if (hash === prim.lastMorphHash) return;
     prim.lastMorphHash = hash;
     prim.blendedPos.set(prim.src.positions);
-    for (const mt of prim.src.morphTargets) {
-      const w = clamp01(bs[mt.name]);
+    for (let ti = 0; ti < prim.src.morphTargets.length; ti++) {
+      const mt = prim.src.morphTargets[ti];
+      const w = bs[mt.name] !== undefined ? clamp01(bs[mt.name]) : clamp01(prim.defaultWeights[ti] ?? 0);
       if (w < 0.001 || !mt.positionDeltas) continue;
       for (let i = 0; i < prim.blendedPos.length; i++) {
         prim.blendedPos[i] += mt.positionDeltas[i] * w;
@@ -510,7 +605,7 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
       }
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.DEPTH_TEST);
-      gl.enable(gl.CULL_FACE);
+      gl.depthMask(true);
 
       const h = Math.max(0.4, asset.bounds.heightMeters || 0.85);
       const dist = h * 2.55;
@@ -520,11 +615,24 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
       mat4LookAt(view, eye, target, [0, 1, 0]);
       mat4Multiply(viewProj, proj, view);
 
-      computeSkinMatrices(asset, pose, jointMats);
+      const worldMats = evalNodeHierarchy(asset, pose);
+      const skin = asset.skins[0];
+      const jCount = skin ? Math.min(skin.joints.length, MAX_SKIN_JOINTS) : 0;
+      if (skin) {
+        const tmp = new Float32Array(16);
+        for (let j = 0; j < jCount; j++) {
+          mat4Multiply(tmp, worldMats[skin.joints[j]], skin.inverseBindMatrices[j]);
+          jointMats.set(tmp, j * 16);
+        }
+      }
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, jointTex);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, Math.max(1, jCount), gl.RGBA, gl.FLOAT, jointMats);
 
       gl.useProgram(program);
       gl.uniformMatrix4fv(uniforms.viewProj, false, viewProj);
-      gl.uniformMatrix4fv(uniforms.joints, false, jointMats);
+      gl.uniform1i(uniforms.jointTex, 1);
+      gl.uniform1i(uniforms.jointCount, jCount);
       gl.uniform3f(uniforms.lightDir, light.keyPosition.x, light.keyPosition.y, light.keyPosition.z);
       gl.uniform3f(uniforms.shadowTint, 0.72, 0.78, 0.92);
       gl.uniform3f(uniforms.rimColor, 0.61, 0.91, 0.97);
@@ -532,15 +640,28 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
       gl.uniform3f(uniforms.cameraPos, eye[0], eye[1], eye[2]);
       gl.uniform3f(uniforms.headCenter, 0, h * 0.72, 0);
 
+      const opaqueQueue: GpuPrimitive[] = [];
+      const blendQueue: GpuPrimitive[] = [];
       for (const prim of primitives) {
+        const mat = prim.materialIndex !== null ? asset.materials[prim.materialIndex] : null;
+        if (mat && mat.baseColorFactor[3] < 0.05) continue;
+        if (mat?.alphaMode === 'BLEND') blendQueue.push(prim);
+        else opaqueQueue.push(prim);
+      }
+
+      const drawPrim = (prim: GpuPrimitive, isBlend: boolean) => {
         applyMorphs(prim, pose);
         const mat = prim.materialIndex !== null ? asset.materials[prim.materialIndex] : null;
         const c = mat?.baseColorFactor ?? [0.85, 0.9, 0.98, 1];
         const tex = mat?.baseColorTextureIndex !== null && mat?.baseColorTextureIndex !== undefined
           ? textures[mat.baseColorTextureIndex]
           : null;
+        const modelM = !prim.hasSkin && prim.ownerNodeIndex >= 0 ? worldMats[prim.ownerNodeIndex] : identityMat;
+
         gl.bindVertexArray(prim.vao);
+        gl.uniformMatrix4fv(uniforms.modelMat, false, modelM);
         gl.uniform1i(uniforms.useSkin, prim.hasSkin ? 1 : 0);
+        gl.uniform1i(uniforms.hasColor, prim.hasColor ? 1 : 0);
         gl.uniform1f(uniforms.isFace, prim.isFace ? 1 : 0);
         gl.uniform1f(uniforms.isHair, prim.isHair ? 1 : 0);
         gl.uniform4f(uniforms.baseColor, c[0], c[1], c[2], c[3]);
@@ -553,20 +674,39 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
           gl.uniform1i(uniforms.hasTex, 0);
         }
 
-        // Pass 1: Anime NPR surface.
-        gl.cullFace(gl.BACK);
+        if (mat?.doubleSided) gl.disable(gl.CULL_FACE);
+        else {
+          gl.enable(gl.CULL_FACE);
+          gl.cullFace(gl.BACK);
+        }
         gl.uniform1f(uniforms.isOutline, 0);
         gl.uniform1f(uniforms.outlineWidth, 0);
         if (prim.indexBuffer) gl.drawElements(gl.TRIANGLES, prim.indexCount, prim.indexType, 0);
         else gl.drawArrays(gl.TRIANGLES, 0, prim.vertexCount);
 
-        // Pass 2: Inverted-hull outline (deep navy-indigo).
-        gl.cullFace(gl.FRONT);
-        gl.uniform1f(uniforms.isOutline, 1);
-        gl.uniform1f(uniforms.outlineWidth, 0.0042);
-        if (prim.indexBuffer) gl.drawElements(gl.TRIANGLES, prim.indexCount, prim.indexType, 0);
-        else gl.drawArrays(gl.TRIANGLES, 0, prim.vertexCount);
+        if (!isBlend && mat?.alphaMode === 'OPAQUE' && !mat.doubleSided) {
+          gl.enable(gl.CULL_FACE);
+          gl.cullFace(gl.FRONT);
+          gl.uniform1f(uniforms.isOutline, 1);
+          gl.uniform1f(uniforms.outlineWidth, 0.0028);
+          if (prim.indexBuffer) gl.drawElements(gl.TRIANGLES, prim.indexCount, prim.indexType, 0);
+          else gl.drawArrays(gl.TRIANGLES, 0, prim.vertexCount);
+        }
+      };
+
+      gl.disable(gl.BLEND);
+      gl.depthMask(true);
+      for (const prim of opaqueQueue) drawPrim(prim, false);
+
+      if (blendQueue.length > 0) {
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.depthMask(false);
+        for (const prim of blendQueue) drawPrim(prim, true);
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
       }
+
       gl.bindVertexArray(null);
       return true;
     },
@@ -574,6 +714,7 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
       if (disposed) return;
       disposed = true;
       clearGpuAssets();
+      gl.deleteTexture(jointTex);
       gl.deleteProgram(program);
     },
   };

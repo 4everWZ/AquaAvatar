@@ -580,13 +580,23 @@ test('GLB 2.0 binary parser extracts geometry, skin, textures, morph targets, an
   assert.notEqual(matsNeutral[16], matsTurned[16], 'Head joint matrix should rotate with headYaw');
 
   // Optional smoke-parse of real local sculpted v1 GLBs if present via relative path.
+  assert.ok(MAX_SKIN_JOINTS >= 256, `MAX_SKIN_JOINTS must support 177/240-bone sculpted rigs, got ${MAX_SKIN_JOINTS}`);
   const localChibi = path.resolve(pkgRoot, '../../.local/models/chibi_v1/aqua_chibi_v1.glb');
   if (fs.existsSync(localChibi)) {
     const chibi = parseGlb(fs.readFileSync(localChibi));
     assert.ok(chibi.meshes.length > 0);
     assert.ok(chibi.images.length > 0);
     assert.ok(chibi.jointCount >= 41, `Expected >=41 sculpted Chibi joints, got ${chibi.jointCount}`);
+    assert.ok(chibi.jointCount <= MAX_SKIN_JOINTS, `Chibi joints (${chibi.jointCount}) must fit MAX_SKIN_JOINTS (${MAX_SKIN_JOINTS})`);
     assert.ok(chibi.bounds.heightMeters > 0.5 && chibi.bounds.heightMeters < 1.6);
+    const tailIdx = chibi.skins[0].jointNames.indexOf('J_Opt_C_FoxTail4_01');
+    assert.ok(tailIdx >= 64, `Expected Chibi tail joint index >= 64, got ${tailIdx}`);
+    const j0 = new Float32Array(MAX_SKIN_JOINTS * 16);
+    const j1 = new Float32Array(MAX_SKIN_JOINTS * 16);
+    computeSkinMatrices(chibi, { tailAngles: [0, 0, 0, 0, 0, 0, 0] }, j0);
+    computeSkinMatrices(chibi, { tailAngles: [0, 0, 0, 0.35, 0, 0, 0] }, j1);
+    assert.ok(j1.every(Number.isFinite));
+    assert.notEqual(j0[tailIdx * 16], j1[tailIdx * 16], 'Chibi tail joint >= 64 must animate cleanly');
   }
   const localMature = path.resolve(pkgRoot, '../../.local/models/mature_v1/aqua_mature_v1.glb');
   if (fs.existsSync(localMature)) {
@@ -594,7 +604,16 @@ test('GLB 2.0 binary parser extracts geometry, skin, textures, morph targets, an
     assert.ok(mature.meshes.length > 0);
     assert.ok(mature.images.length > 0);
     assert.ok(mature.jointCount >= 41, `Expected >=41 sculpted Mature joints, got ${mature.jointCount}`);
+    assert.ok(mature.jointCount <= MAX_SKIN_JOINTS, `Mature joints (${mature.jointCount}) must fit MAX_SKIN_JOINTS (${MAX_SKIN_JOINTS})`);
     assert.ok(mature.bounds.heightMeters > 1.2 && mature.bounds.heightMeters < 2.0);
+    const tailIdx = mature.skins[0].jointNames.indexOf('Aqua_caudal_04');
+    assert.ok(tailIdx >= 0, 'Mature GLB must contain Aqua_caudal_04');
+    const j0 = new Float32Array(MAX_SKIN_JOINTS * 16);
+    const j1 = new Float32Array(MAX_SKIN_JOINTS * 16);
+    computeSkinMatrices(mature, { tailAngles: [0, 0, 0, 0, 0, 0, 0] }, j0);
+    computeSkinMatrices(mature, { tailAngles: [0, 0, 0, 0.35, 0, 0, 0] }, j1);
+    assert.ok(j1.every(Number.isFinite));
+    assert.notEqual(j0[tailIdx * 16], j1[tailIdx * 16], 'Mature tail joint must animate cleanly');
   }
 });
 

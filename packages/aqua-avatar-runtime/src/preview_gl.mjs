@@ -1,10 +1,12 @@
 // Browser-native ESM WebGL2 GLB 2.0 SkinnedMesh + NPR helper for preview.html (zero bundler/TS/Tauri).
+// Supports up to 256 joints via RGBA32F DataTexture, COLOR_0, doubleSided, alphaMode (OPAQUE/MASK/BLEND),
+// default morph weights, non-skinned node transforms, and both Chibi/Mature real bone aliases.
 const GLB_MAGIC = 0x46546c67;
 const CHUNK_JSON = 0x4e4f534a;
 const CHUNK_BIN = 0x004e4942;
 const COMP_SIZE = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
 const TYPE_COMPS = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
-const MAX_JOINTS = 64;
+const MAX_JOINTS = 256;
 
 function readF32(json, bin, idx) {
   if (idx === undefined || idx < 0) return null;
@@ -78,6 +80,7 @@ export function parseGlbBrowser(buffer) {
     i, name: n.name ?? `Node_${i}`, parent: -1, children: n.children ?? [],
     t: n.translation ?? [0, 0, 0], r: n.rotation ?? [0, 0, 0, 1], s: n.scale ?? [1, 1, 1],
     m: n.matrix ? new Float32Array(n.matrix) : null,
+    mesh: typeof n.mesh === 'number' ? n.mesh : null,
   }));
   for (const n of nodes) for (const c of n.children) if (nodes[c]) nodes[c].parent = n.i;
   const images = (json.images ?? []).map((img) => {
@@ -86,8 +89,11 @@ export function parseGlbBrowser(buffer) {
   });
   const textures = (json.textures ?? []).map((t) => ({ source: t.source ?? null }));
   const materials = (json.materials ?? []).map((m) => ({
+    name: m.name ?? '',
     color: m.pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1, 1],
     tex: m.pbrMetallicRoughness?.baseColorTexture?.index ?? null,
+    alphaMode: m.alphaMode === 'MASK' || m.alphaMode === 'BLEND' ? m.alphaMode : 'OPAQUE',
+    doubleSided: Boolean(m.doubleSided),
   }));
   const skins = (json.skins ?? []).map((s) => {
     const ibmAll = readF32(json, bin, s.inverseBindMatrices);
@@ -97,54 +103,83 @@ export function parseGlbBrowser(buffer) {
     };
   });
   let minY = Infinity, maxY = -Infinity;
-  const meshes = (json.meshes ?? []).map((m) => ({
-    name: m.name ?? '',
-    primitives: (m.primitives ?? []).map((p) => {
-      const pos = readF32(json, bin, p.attributes?.POSITION);
-      if (!pos) return null;
-      for (let k = 1; k < pos.length; k += 3) { if (pos[k] < minY) minY = pos[k]; if (pos[k] > maxY) maxY = pos[k]; }
-      const j = readUint(json, bin, p.attributes?.JOINTS_0);
-      return {
-        mat: p.material ?? null, pos, nrm: readF32(json, bin, p.attributes?.NORMAL),
-        uv: readF32(json, bin, p.attributes?.TEXCOORD_0), idx: readUint(json, bin, p.indices),
-        joints: j ? Uint16Array.from(j) : null, weights: readF32(json, bin, p.attributes?.WEIGHTS_0),
-      };
-    }).filter(Boolean),
-  }));
+  const meshes = (json.meshes ?? []).map((m) => {
+    const defaultWeights = Array.isArray(m.weights) ? m.weights : [];
+    return {
+      name: m.name ?? '',
+      primitives: (m.primitives ?? []).map((p) => {
+        const pos = readF32(json, bin, p.attributes?.POSITION);
+        if (!pos) return null;
+        if (Array.isArray(p.targets) && defaultWeights.length) {
+          for (let ti = 0; ti < p.targets.length; ti++) {
+            const w = defaultWeights[ti] ?? 0;
+            if (Math.abs(w) < 1e-4) continue;
+            const d = readF32(json, bin, p.targets[ti]?.POSITION);
+            if (d) for (let k = 0; k < pos.length; k++) pos[k] += d[k] * w;
+          }
+        }
+        for (let k = 1; k < pos.length; k += 3) { if (pos[k] < minY) minY = pos[k]; if (pos[k] > maxY) maxY = pos[k]; }
+        const j = readUint(json, bin, p.attributes?.JOINTS_0);
+        const rawCol = readF32(json, bin, p.attributes?.COLOR_0);
+        let col = null;
+        if (rawCol) {
+          const nv = pos.length / 3;
+          if (rawCol.length === nv * 4) col = rawCol;
+          else if (rawCol.length === nv * 3) {
+            col = new Float32Array(nv * 4);
+            for (let k = 0; k < nv; k++) {
+              col[k * 4] = rawCol[k * 3]; col[k * 4 + 1] = rawCol[k * 3 + 1]; col[k * 4 + 2] = rawCol[k * 3 + 2]; col[k * 4 + 3] = 1;
+            }
+          }
+        }
+        return {
+          mat: p.material ?? null, pos, nrm: readF32(json, bin, p.attributes?.NORMAL),
+          uv: readF32(json, bin, p.attributes?.TEXCOORD_0), col, idx: readUint(json, bin, p.indices),
+          joints: j ? Uint16Array.from(j) : null, weights: readF32(json, bin, p.attributes?.WEIGHTS_0),
+        };
+      }).filter(Boolean),
+    };
+  });
   return { nodes, skins, images, textures, materials, meshes, height: Number.isFinite(minY) ? Math.max(0.3, maxY - minY) : 0.85 };
 }
 
 const VS = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec2 aUv;
-layout(location=3) in uvec4 aJ; layout(location=4) in vec4 aW;
-uniform mat4 uVP; uniform mat4 uJM[${MAX_JOINTS}]; uniform int uSkin; uniform float uOut;
-out vec3 vN; out vec3 vP; out vec2 vUv;
+layout(location=3) in uvec4 aJ; layout(location=4) in vec4 aW; layout(location=5) in vec4 aCol;
+uniform mat4 uVP; uniform mat4 uModel; uniform sampler2D uJTex; uniform int uJCnt; uniform int uSkin; uniform int uHasCol; uniform float uOut;
+out vec3 vN; out vec3 vP; out vec2 vUv; out vec4 vCol;
+mat4 fJ(uint idx){
+  int j = int(min(idx, uint(max(0, uJCnt - 1))));
+  return mat4(texelFetch(uJTex,ivec2(0,j),0), texelFetch(uJTex,ivec2(1,j),0), texelFetch(uJTex,ivec2(2,j),0), texelFetch(uJTex,ivec2(3,j),0));
+}
 void main(){
-  mat4 sm = mat4(1.0);
-  if(uSkin>0){ float ws=aW.x+aW.y+aW.z+aW.w; if(ws>0.0001){ vec4 w=aW/ws;
-    sm=uJM[min(aJ.x,${MAX_JOINTS-1}u)]*w.x+uJM[min(aJ.y,${MAX_JOINTS-1}u)]*w.y+uJM[min(aJ.z,${MAX_JOINTS-1}u)]*w.z+uJM[min(aJ.w,${MAX_JOINTS-1}u)]*w.w; } }
+  mat4 sm = uModel;
+  if(uSkin>0 && uJCnt>0){ float ws=aW.x+aW.y+aW.z+aW.w; if(ws>0.0001){ vec4 w=aW/ws;
+    sm = fJ(aJ.x)*w.x + fJ(aJ.y)*w.y + fJ(aJ.z)*w.z + fJ(aJ.w)*w.w; } }
   vec4 wp=sm*vec4(aPos,1.0); vec3 wn=normalize(mat3(sm)*aNrm);
   if(uOut>0.0) wp.xyz += wn*uOut;
-  vP=wp.xyz; vN=wn; vUv=aUv; gl_Position=uVP*wp;
+  vP=wp.xyz; vN=wn; vUv=aUv; vCol=uHasCol>0?aCol:vec4(1.0); gl_Position=uVP*wp;
 }`;
 const FS = `#version 300 es
 precision highp float;
-in vec3 vN; in vec3 vP; in vec2 vUv;
+in vec3 vN; in vec3 vP; in vec2 vUv; in vec4 vCol;
 uniform vec4 uCol; uniform sampler2D uTex; uniform int uHasTex;
 uniform vec3 uL; uniform vec3 uCam; uniform float uIsOut;
 out vec4 fc;
 void main(){
-  if(uIsOut>0.5){ fc=vec4(0.102,0.137,0.259,1.0); return; }
   vec4 tc=uHasTex>0?texture(uTex,vUv):vec4(1.0);
-  vec3 alb=tc.rgb*uCol.rgb; float a=tc.a*uCol.a; if(a<0.1) discard;
+  float a=tc.a*uCol.a*vCol.a; if(a<0.1) discard;
+  if(uIsOut>0.5){ fc=vec4(0.102,0.137,0.259,1.0); return; }
+  vec3 alb=tc.rgb*uCol.rgb*vCol.rgb;
   vec3 N=normalize(vN); vec3 L=normalize(uL); vec3 V=normalize(uCam-vP);
   float cel=smoothstep(0.46,0.52,dot(N,L)*0.5+0.5);
-  vec3 col=mix(alb*vec3(0.72,0.78,0.92),alb,cel);
-  col+=vec3(0.61,0.91,0.97)*smoothstep(0.5,0.85,pow(clamp(1.0-max(dot(N,V),0.0),0.0,1.0),3.0))*0.24;
+  vec3 col=mix(alb*vec3(0.76,0.82,0.94),alb,cel);
+  col+=vec3(0.61,0.91,0.97)*smoothstep(0.55,0.88,pow(clamp(1.0-max(dot(N,V),0.0),0.0,1.0),3.0))*0.20;
   fc=vec4(col,a);
 }`;
 
+function mId(o) { o.fill(0); o[0]=o[5]=o[10]=o[15]=1; return o; }
 function mMul(o, a, b) {
   for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++)
     o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
@@ -185,9 +220,17 @@ export function createBrowserGlRenderer(canvas) {
   gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
   const u = (n) => gl.getUniformLocation(prog, n);
-  const L = { vp:u('uVP'), jm:u('uJM[0]'), skin:u('uSkin'), out:u('uOut'), col:u('uCol'), tex:u('uTex'), ht:u('uHasTex'), l:u('uL'), cam:u('uCam'), iso:u('uIsOut') };
+  const L = { vp:u('uVP'), mod:u('uModel'), jtex:u('uJTex'), jcnt:u('uJCnt'), skin:u('uSkin'), hcol:u('uHasCol'), out:u('uOut'), col:u('uCol'), tex:u('uTex'), ht:u('uHasTex'), l:u('uL'), cam:u('uCam'), iso:u('uIsOut') };
   let asset = null, prims = [], texs = [], bufs = [];
-  const jm = new Float32Array(MAX_JOINTS * 16), proj = new Float32Array(16), view = new Float32Array(16), vp = new Float32Array(16);
+  const jm = new Float32Array(MAX_JOINTS * 16), idM = mId(new Float32Array(16)), proj = new Float32Array(16), view = new Float32Array(16), vp = new Float32Array(16);
+  const jTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, jTex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  for (let j = 0; j < MAX_JOINTS; j++) mId(jm.subarray(j * 16, (j + 1) * 16));
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 4, MAX_JOINTS, 0, gl.RGBA, gl.FLOAT, jm);
 
   function setAsset(next) {
     for (const p of prims) gl.deleteVertexArray(p.vao);
@@ -207,16 +250,24 @@ export function createBrowserGlRenderer(canvas) {
       }).catch(() => {});
       return tex;
     });
+    const meshOwner = new Map();
+    for (const n of next.nodes) if (n.mesh !== null && !meshOwner.has(n.mesh)) meshOwner.set(n.mesh, n.i);
     const mkBuf = (tgt, data) => { const b = gl.createBuffer(); gl.bindBuffer(tgt, b); gl.bufferData(tgt, data, gl.STATIC_DRAW); bufs.push(b); return b; };
-    for (const m of next.meshes) for (const s of m.primitives) {
-      const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-      mkBuf(gl.ARRAY_BUFFER, s.pos); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-      mkBuf(gl.ARRAY_BUFFER, s.nrm ?? new Float32Array(s.pos.length)); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
-      mkBuf(gl.ARRAY_BUFFER, s.uv ?? new Float32Array(s.pos.length / 3 * 2)); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0);
-      mkBuf(gl.ARRAY_BUFFER, s.joints ?? new Uint16Array(s.pos.length / 3 * 4)); gl.enableVertexAttribArray(3); gl.vertexAttribIPointer(3, 4, gl.UNSIGNED_SHORT, 0, 0);
-      mkBuf(gl.ARRAY_BUFFER, s.weights ?? new Float32Array(s.pos.length / 3 * 4)); gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 0, 0);
-      const ib = s.idx ? mkBuf(gl.ELEMENT_ARRAY_BUFFER, s.idx) : null;
-      prims.push({ vao, ib, cnt: s.idx ? s.idx.length : s.pos.length / 3, it: s.idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, skin: !!(s.joints && s.weights && next.skins.length), mat: s.mat });
+    for (let mi = 0; mi < next.meshes.length; mi++) {
+      const m = next.meshes[mi];
+      const owner = meshOwner.get(mi) ?? -1;
+      for (const s of m.primitives) {
+        const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+        mkBuf(gl.ARRAY_BUFFER, s.pos); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+        mkBuf(gl.ARRAY_BUFFER, s.nrm ?? new Float32Array(s.pos.length)); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+        mkBuf(gl.ARRAY_BUFFER, s.uv ?? new Float32Array(s.pos.length / 3 * 2)); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0);
+        mkBuf(gl.ARRAY_BUFFER, s.joints ?? new Uint16Array(s.pos.length / 3 * 4)); gl.enableVertexAttribArray(3); gl.vertexAttribIPointer(3, 4, gl.UNSIGNED_SHORT, 0, 0);
+        mkBuf(gl.ARRAY_BUFFER, s.weights ?? new Float32Array(s.pos.length / 3 * 4)); gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 0, 0);
+        if (s.col) { mkBuf(gl.ARRAY_BUFFER, s.col); gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 0, 0); }
+        else { gl.disableVertexAttribArray(5); gl.vertexAttrib4f(5, 1, 1, 1, 1); }
+        const ib = s.idx ? mkBuf(gl.ELEMENT_ARRAY_BUFFER, s.idx) : null;
+        prims.push({ vao, ib, cnt: s.idx ? s.idx.length : s.pos.length / 3, it: s.idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, skin: !!(s.joints && s.weights && next.skins.length), hasCol: Boolean(s.col), owner, mat: s.mat });
+      }
     }
     gl.bindVertexArray(null);
   }
@@ -229,7 +280,7 @@ export function createBrowserGlRenderer(canvas) {
       gl.clearColor(((n>>16)&255)/255, ((n>>8)&255)/255, (n&255)/255, 1);
     } else gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
+    gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
 
     const h = asset.height, dist = h * 2.45;
     const eye = [Math.sin(orbitYaw) * dist, h * 0.58, Math.cos(orbitYaw) * dist];
@@ -237,54 +288,92 @@ export function createBrowserGlRenderer(canvas) {
     mLook(view, eye, [0, h * 0.48, 0]);
     mMul(vp, proj, view);
 
+    const hd = [pose.headPitch ?? 0, pose.headYaw ?? 0, pose.headRoll ?? 0];
+    const ch = [pose.chestPitch ?? 0, pose.chestYaw ?? 0, 0];
+    const sp = [pose.spinePitch ?? 0, 0, 0];
+    const aL = [pose.armPitchL ?? 0, pose.shoulderYawL ?? 0, 0];
+    const aR = [pose.armPitchR ?? 0, pose.shoulderYawR ?? 0, 0];
+    const fL = [0, 0, Math.max(-0.45, Math.min(0.45, pose.flukeRollL ?? 0))];
+    const fR = [0, 0, Math.max(-0.45, Math.min(0.45, pose.flukeRollR ?? 0))];
     const rotMap = {
-      Head: [pose.headPitch ?? 0, pose.headYaw ?? 0, pose.headRoll ?? 0],
-      Chest: [pose.chestPitch ?? 0, pose.chestYaw ?? 0, 0],
-      Spine: [pose.spinePitch ?? 0, 0, 0],
-      UpperArm_L: [pose.armPitchL ?? 0, pose.shoulderYawL ?? 0, 0],
-      UpperArm_R: [pose.armPitchR ?? 0, pose.shoulderYawR ?? 0, 0],
-      Tail_Fluke_L: [0, 0, Math.max(-0.45, Math.min(0.45, pose.flukeRollL ?? 0))],
-      Tail_Fluke_R: [0, 0, Math.max(-0.45, Math.min(0.45, pose.flukeRollR ?? 0))],
+      Head: hd, J_Bip_C_Head: hd, head: hd,
+      Chest: ch, J_Bip_C_Chest: ch, chest: ch,
+      Spine: sp, J_Bip_C_Spine: sp, spine: sp,
+      UpperArm_L: aL, J_Bip_L_UpperArm: aL, 'upper_arm.L': aL,
+      UpperArm_R: aR, J_Bip_R_UpperArm: aR, 'upper_arm.R': aR,
+      Tail_Fluke_L: fL, 'Q fluke.L': fL, 'Aqua_fluke.L': fL,
+      Tail_Fluke_R: fR, 'Q fluke.R': fR, 'Aqua_fluke.R': fR,
     };
-    if (pose.tailAngles) for (let i = 0; i < Math.min(7, pose.tailAngles.length); i++) rotMap[`Tail_0${i+1}`] = [0, pose.tailAngles[i] ?? 0, 0];
+    const qTail = ['J_Opt_C_FoxTail1_01','J_Opt_C_FoxTail2_01','J_Opt_C_FoxTail3_01','J_Opt_C_FoxTail4_01','J_Opt_C_FoxTail5_01','J_Opt_C_FoxTail5_end_01'];
+    if (pose.tailAngles) for (let i = 0; i < Math.min(7, pose.tailAngles.length); i++) {
+      const r = [0, pose.tailAngles[i] ?? 0, 0];
+      rotMap[`Tail_0${i+1}`] = r; rotMap[`Aqua_caudal_0${i+1}`] = r;
+      if (i < qTail.length) rotMap[qTail[i]] = r;
+    }
 
-    const world = asset.nodes.map(() => new Float32Array(16));
+    const world = asset.nodes.map(() => mId(new Float32Array(16)));
     const vis = new Uint8Array(asset.nodes.length), loc = new Float32Array(16);
     const evalN = (i) => {
       if (vis[i]) return; vis[i] = 1;
       const n = asset.nodes[i];
       if (n.parent >= 0) evalN(n.parent);
       const ex = rotMap[n.name];
-      if (n.m && !ex) loc.set(n.m); else mTRS(loc, n.t, ex ? qMul(n.r, qEuler(ex[0], ex[1], ex[2])) : n.r, n.s);
+      const hasEx = ex && (Math.abs(ex[0]) > 1e-6 || Math.abs(ex[1]) > 1e-6 || Math.abs(ex[2]) > 1e-6);
+      if (n.m && !hasEx) loc.set(n.m); else mTRS(loc, n.t, hasEx ? qMul(n.r, qEuler(ex[0], ex[1], ex[2])) : n.r, n.s);
       if (n.parent >= 0) mMul(world[i], world[n.parent], loc); else world[i].set(loc);
     };
     for (let i = 0; i < asset.nodes.length; i++) evalN(i);
     const skin = asset.skins[0];
+    const jCnt = skin ? Math.min(skin.joints.length, MAX_JOINTS) : 0;
     if (skin) {
       const tmp = new Float32Array(16);
-      for (let j = 0; j < Math.min(skin.joints.length, MAX_JOINTS); j++) {
+      for (let j = 0; j < jCnt; j++) {
         mMul(tmp, world[skin.joints[j]], skin.ibms[j]);
         jm.set(tmp, j * 16);
       }
     }
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, jTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, Math.max(1, jCnt), gl.RGBA, gl.FLOAT, jm);
 
     gl.useProgram(prog);
     gl.uniformMatrix4fv(L.vp, false, vp);
-    gl.uniformMatrix4fv(L.jm, false, jm);
+    gl.uniform1i(L.jtex, 1);
+    gl.uniform1i(L.jcnt, jCnt);
     gl.uniform3f(L.l, 1.8, 2.8, 2.2);
     gl.uniform3f(L.cam, eye[0], eye[1], eye[2]);
+
+    const opaque = [], blend = [];
     for (const p of prims) {
+      const mat = p.mat !== null ? asset.materials[p.mat] : null;
+      if (mat && mat.color[3] < 0.05) continue;
+      if (mat?.alphaMode === 'BLEND') blend.push(p);
+      else opaque.push(p);
+    }
+    const drawP = (p, isBlend) => {
       const mat = p.mat !== null ? asset.materials[p.mat] : null;
       const c = mat?.color ?? [0.85, 0.9, 0.98, 1];
       const t = mat?.tex !== null && mat?.tex !== undefined ? texs[mat.tex] : null;
       gl.bindVertexArray(p.vao);
+      gl.uniformMatrix4fv(L.mod, false, !p.skin && p.owner >= 0 ? world[p.owner] : idM);
       gl.uniform1i(L.skin, p.skin ? 1 : 0);
+      gl.uniform1i(L.hcol, p.hasCol ? 1 : 0);
       gl.uniform4f(L.col, c[0], c[1], c[2], c[3]);
       if (t) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(L.tex, 0); gl.uniform1i(L.ht, 1); } else gl.uniform1i(L.ht, 0);
-      gl.cullFace(gl.BACK); gl.uniform1f(L.iso, 0); gl.uniform1f(L.out, 0);
+      if (mat?.doubleSided) gl.disable(gl.CULL_FACE); else { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); }
+      gl.uniform1f(L.iso, 0); gl.uniform1f(L.out, 0);
       if (p.ib) gl.drawElements(gl.TRIANGLES, p.cnt, p.it, 0); else gl.drawArrays(gl.TRIANGLES, 0, p.cnt);
-      gl.cullFace(gl.FRONT); gl.uniform1f(L.iso, 1); gl.uniform1f(L.out, 0.0042);
-      if (p.ib) gl.drawElements(gl.TRIANGLES, p.cnt, p.it, 0); else gl.drawArrays(gl.TRIANGLES, 0, p.cnt);
+      if (!isBlend && mat?.alphaMode === 'OPAQUE' && !mat.doubleSided) {
+        gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); gl.uniform1f(L.iso, 1); gl.uniform1f(L.out, 0.0028);
+        if (p.ib) gl.drawElements(gl.TRIANGLES, p.cnt, p.it, 0); else gl.drawArrays(gl.TRIANGLES, 0, p.cnt);
+      }
+    };
+    gl.disable(gl.BLEND); gl.depthMask(true);
+    for (const p of opaque) drawP(p, false);
+    if (blend.length) {
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+      for (const p of blend) drawP(p, true);
+      gl.depthMask(true); gl.disable(gl.BLEND);
     }
     gl.bindVertexArray(null);
     return true;
