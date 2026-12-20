@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Aqua Desktop 3D</title>
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+      color: #eef9fd;
+    }
+    .shell {
+      position: fixed;
+      inset: 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(11, 27, 50, 0.84);
+      border: 1px solid rgba(132, 221, 245, 0.34);
+      font-size: 12px;
+      pointer-events: auto;
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <div><span class="pill">Aqua Desktop 3D Shell Ready</span></div>
+    <div><span class="pill">Embed @aqua-avatar/runtime bundle in ../dist for production UI.</span></div>
+  </main>
+</body>
+</html>

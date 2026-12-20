@@ -189,6 +189,7 @@
 <body>
   <section class="stage-wrap" id="stage" aria-label="Aqua 3D preview canvas">
     <canvas id="canvas" width="900" height="620"></canvas>
+    <canvas id="glCanvas" width="900" height="620" style="display:none;position:absolute;inset:0;"></canvas>
     <div class="hud-top">
       <div class="pill"><span class="dot" id="statusDot"></span><span id="modeBadge">透明桌宠 (desktop_cutout)</span></div>
       <div class="pill" id="stomachBadge">小肚子暂存: 0</div>
@@ -234,6 +235,16 @@
     </div>
 
     <div class="group">
+      <label><span>3D GLB 模型 (WebGL2 SkinnedMesh + NPR)</span><span id="glStatus">Canvas2D fallback</span></label>
+      <div class="row">
+        <button id="loadLocalGlb" class="primary">加载 Chibi v1 GLB</button>
+        <input id="glbFileInput" type="file" accept=".glb" style="max-width:170px;font-size:11px;color:var(--muted);" />
+      </div>
+      <label><span>视角旋转 (Orbit Yaw)</span><span id="orbitVal">0°</span></label>
+      <input id="orbitSlider" type="range" min="-180" max="180" value="0" />
+    </div>
+
+    <div class="group">
       <label><span>本地时间光照 (Day / Night)</span><span id="hourValue">14:00</span></label>
       <input id="hourSlider" type="range" min="0" max="23" value="14" />
     </div>
@@ -247,7 +258,11 @@
   <script type="module">
     const stage = document.getElementById('stage');
     const canvas = document.getElementById('canvas');
+    const glCanvas = document.getElementById('glCanvas');
     const ctx = canvas.getContext('2d');
+    const glStatus = document.getElementById('glStatus');
+    const orbitSlider = document.getElementById('orbitSlider');
+    const orbitVal = document.getElementById('orbitVal');
     const modeBadge = document.getElementById('modeBadge');
     const stomachBadge = document.getElementById('stomachBadge');
     const bubble = document.getElementById('bubble');
@@ -279,7 +294,51 @@
       cursorY: 0,
       drawCount: 0,
       phase: 0,
+      orbitYaw: 0,
+      motionReady: false,
+      glReady: false,
     };
+
+    let motionEngine = null;
+    let glRenderer = null;
+    let glHelper = null;
+    let lastPose = {};
+
+    (async () => {
+      try {
+        const mod = await import('../motion-engine/index.mjs');
+        motionEngine = mod.createMotionEngine();
+        motionEngine.setIntent(state.prompt);
+        state.motionReady = true;
+      } catch {
+        // file:// or standalone copy without motion-engine falls back cleanly to inline kinematics
+      }
+      try {
+        glHelper = await import('./src/preview_gl.mjs');
+        glRenderer = glHelper.createBrowserGlRenderer(glCanvas);
+      } catch {
+        glRenderer = null;
+      }
+    })();
+
+    async function loadGlbBuffer(buffer, label) {
+      if (!glHelper || !glRenderer) {
+        glStatus.textContent = 'WebGL2 不可用';
+        return;
+      }
+      try {
+        const asset = glHelper.parseGlbBrowser(buffer);
+        glRenderer.setAsset(asset);
+        state.glReady = true;
+        canvas.style.display = 'none';
+        glCanvas.style.display = 'block';
+        glStatus.textContent = `${label} (${asset.skins[0]?.joints.length ?? 0} bones)`;
+        bubble.textContent = `已加载 3D 模型「${label}」并接入 WebGL2 NPR 渲染！`;
+      } catch (err) {
+        glStatus.textContent = 'GLB 解析失败';
+        bubble.textContent = '加载 GLB 失败：' + (err?.message || String(err));
+      }
+    }
 
     function periodFromHour(h) {
       if (h >= 5 && h <= 6) return '清晨';
@@ -301,6 +360,9 @@
 
     function applyPrompt(text) {
       state.prompt = text.trim() || '安静待机';
+      if (motionEngine) {
+        motionEngine.setIntent(state.prompt);
+      }
       if (state.prompt.includes('偷看') || state.prompt.includes('sneak')) {
         state.mood = 'peek';
         state.bookLocation = 'bookshelf';
@@ -328,6 +390,7 @@
       state.stomachItems.push({ id: String(Date.now()), name });
       state.gulpTimer = 0.9;
       state.spitTimer = 0;
+      motionEngine?.setIntent('张嘴期待接住文件并吞咽');
       stomachBadge.textContent = '小肚子暂存: ' + state.stomachItems.length;
       bubble.textContent = '啊呜—「' + name + '」先存进小肚子啦，没动原文件哦。';
     }
@@ -335,6 +398,7 @@
     function triggerSpit() {
       state.spitTimer = 0.7;
       state.gulpTimer = 0;
+      motionEngine?.setIntent('咳嗽吐出来');
       const popped = state.stomachItems.pop();
       stomachBadge.textContent = '小肚子暂存: ' + state.stomachItems.length;
       bubble.textContent = popped
@@ -697,20 +761,27 @@
         state.phase += dt;
         state.gulpTimer = Math.max(0, state.gulpTimer - dt);
         state.spitTimer = Math.max(0, state.spitTimer - dt);
-        const w = canvas.width;
-        const h = canvas.height;
-        ctx.clearRect(0, 0, w, h);
-        const light = lightingForHour(state.hour);
-        if (state.mode === 'aqua_space') {
-          drawRoom(w, h, light, state.phase);
+        if (motionEngine) {
+          lastPose = motionEngine.step(dt);
         }
-        drawAqua(w, h, state.phase);
+        const light = lightingForHour(state.hour);
+        if (state.glReady && glRenderer) {
+          glRenderer.render(lastPose, state.orbitYaw, state.mode === 'aqua_space', light.top);
+        } else {
+          const w = canvas.width;
+          const h = canvas.height;
+          ctx.clearRect(0, 0, w, h);
+          if (state.mode === 'aqua_space') {
+            drawRoom(w, h, light, state.phase);
+          }
+          drawAqua(w, h, state.phase);
+        }
         state.drawCount += 1;
       }
       metrics.innerHTML =
         'coord: meters / Y-up / Z-forward / bottom-center<br />' +
         'mode: ' + state.mode + ' | hidden: ' + state.hidden + ' | draws: ' + state.drawCount + '<br />' +
-        'tail: 7-seg + horizontal flukes (anti-flip)';
+        'motion: ' + (state.motionReady ? 'live 60Hz' : 'fallback') + ' | render: ' + (state.glReady ? 'WebGL2 GLB' : 'Canvas2D');
       requestAnimationFrame(tick);
     }
 
@@ -734,6 +805,26 @@
     document.getElementById('btnLipSync').addEventListener('click', () => {
       state.lipSyncActive = !state.lipSyncActive;
       document.getElementById('btnLipSync').textContent = state.lipSyncActive ? '停止口型' : '口型测试';
+    });
+    orbitSlider.addEventListener('input', () => {
+      const deg = Number(orbitSlider.value);
+      orbitVal.textContent = deg + '°';
+      state.orbitYaw = (deg * Math.PI) / 180;
+    });
+    document.getElementById('loadLocalGlb').addEventListener('click', async () => {
+      try {
+        const res = await fetch('../../.local/models/chibi_v1/aqua_chibi_v1.glb');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        await loadGlbBuffer(await res.arrayBuffer(), 'aqua_chibi_v1.glb');
+      } catch {
+        glStatus.textContent = '请用本地 HTTP 或选择文件';
+        bubble.textContent = '提示：通过本地 HTTP 服务打开 preview.html 或用右侧文件选择器加载 .glb。';
+      }
+    });
+    document.getElementById('glbFileInput').addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      await loadGlbBuffer(await file.arrayBuffer(), file.name);
     });
     hourSlider.addEventListener('input', () => {
       state.hour = Number(hourSlider.value);
