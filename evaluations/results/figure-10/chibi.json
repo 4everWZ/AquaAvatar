@@ -1,0 +1,131 @@
+{
+  "form": "chibi",
+  "revision": "10",
+  "checks": {
+    "proportions": {
+      "decision": "pass",
+      "observation": "直接基于现有精雕 Chibi 模型（tail-08/chibi）升级，保留原设 2.5–2.7 头身比与头部占比，正面与斜侧鞋底和尾腹均稳落地面基准。",
+      "action": "保留现有精雕比例，待后续与房间缩放联合复核。"
+    },
+    "silhouette": {
+      "decision": "pass",
+      "observation": "双手外展约 9° 后，正面与前斜侧的掌心、袖口和裙腰之间留出清晰空隙；后腰不再有深色三角凸起。",
+      "action": "保留当前放松站姿轮廓。"
+    },
+    "face": {
+      "decision": "pass",
+      "observation": "保留原有精雕圆脸、柔和下颌、红晕与浅笑表情，与 v1 设定图一致。",
+      "action": "保留原有脸部拓扑与材质。"
+    },
+    "eyes": {
+      "decision": "pass",
+      "observation": "蓝色渐变虹膜、高光与睫线完整清晰；expressions.png 四格中 Basis、Mouth_Gulp_Open、Cheek_Puff_Chew 与 Eye_Happy_Arc 均无眼皮/脸颊穿插。",
+      "action": "保留现有眼部层次，运行时复核注视偏移。"
+    },
+    "fringe": {
+      "decision": "pass",
+      "observation": "刘海、侧发与呆毛完整保留现有精雕卷曲层次，眉眼清晰可见。",
+      "action": "保留原有刘海与呆毛。"
+    },
+    "hair": {
+      "decision": "pass",
+      "observation": "背面与后斜侧蓝青渐变长卷发层次丰富，发梢向外轻卷，整体造型远优于纯程序生成方案。",
+      "action": "保留原有精雕发束。"
+    },
+    "headband": {
+      "decision": "pass",
+      "observation": "白色褶边女仆发箍与两侧天蓝蝴蝶结清晰贴合头顶弧线。",
+      "action": "保留现有发箍与发结。"
+    },
+    "ears": {
+      "decision": "pass",
+      "observation": "深蓝外鳍与白色扇形内褶清晰，正侧与正面轮廓贴合 v1 设定。",
+      "action": "保留现有鳍耳。"
+    },
+    "collar": {
+      "decision": "pass",
+      "observation": "深蓝领结、金框蓝宝石胸针与领边细节完整清晰。",
+      "action": "保留现有领饰。"
+    },
+    "bodice": {
+      "decision": "pass",
+      "observation": "白色前襟、金扣与深蓝束腰保留完好；已将后腰突出的深色三角裙撑（Q05 sash）向内收平（maxY 0.1249→0.0711），正侧腰线利落。",
+      "action": "已完成收平，无需进一步改动。"
+    },
+    "sleeves": {
+      "decision": "pass",
+      "observation": "保留原有肩部白边、袖长、金线与腕口花边，上臂外展后轮廓更舒展。",
+      "action": "保留当前袖部与摆位。"
+    },
+    "hands": {
+      "decision": "pass",
+      "observation": "正面与斜侧可见小手与五指轮廓，与裙摆间留出清晰间距。",
+      "action": "保留当前手臂外展角度。"
+    },
+    "apron": {
+      "decision": "pass",
+      "observation": "白色围裙荷叶边与深蓝喷水鲸徽清晰完整，颜色干净。",
+      "action": "保留原有围裙与鲸徽。"
+    },
+    "hem": {
+      "decision": "pass",
+      "observation": "裙摆立体金色绣纹与双层白褶裙衬分层清晰，边缘无断纹。",
+      "action": "保留原有金绣与裙衬。"
+    },
+    "legs": {
+      "decision": "pass",
+      "observation": "双腿圆润自然，白袜与蓬松袜口褶边清晰可辨。",
+      "action": "保留原有腿部与袜褶。"
+    },
+    "shoes": {
+      "decision": "pass",
+      "observation": "深蓝漆皮圆头鞋、搭带与双金扣清晰，鞋底稳贴地面。",
+      "action": "保留原有鞋型。"
+    },
+    "bow": {
+      "decision": "pass",
+      "observation": "后腰蝴蝶结与两条飘带已加宽约 1.45 倍并提亮为暖象牙白，与深蓝尾部和裙摆形成清晰对比且无穿模。",
+      "action": "已完成加宽与提亮，后续可继续观察动态跟随。"
+    },
+    "root": {
+      "decision": "pass",
+      "observation": "尾根从裙腰后方厚实连续伸出，原后腰深色三角凸起已收平，root-side.png 过渡干净无空隙。",
+      "action": "保留当前尾根过渡。"
+    },
+    "opening": {
+      "decision": "pass",
+      "observation": "裙口与尾柄贴合自然，内衬遮挡完整，腰结飘带外贴无穿插。",
+      "action": "保留现有裙口结构。"
+    },
+    "stem": {
+      "decision": "pass",
+      "observation": "已清除原 rear.png / root-rear.png 中线上的 5 颗浅色菱形接缝点，尾柄背面光滑连贯、无背鳍。",
+      "action": "已完成重绘去点。"
+    },
+    "belly": {
+      "decision": "pass",
+      "observation": "已平滑重绘浅冰蓝腹面到深海蓝背面的过渡，消除了原正侧生硬的白色袖口截断边界。",
+      "action": "已完成腹背平滑过渡。"
+    },
+    "fork": {
+      "decision": "pass",
+      "observation": "两片水平尾叶宽厚对称、中央浅缺口清晰、背腹朝向连续无翻面，与现有 Tail 骨链完成平滑蒙皮绑定。",
+      "action": "保留现有双叶分叉，待动态帧验证滞后摆动。"
+    },
+    "tips": {
+      "decision": "revise",
+      "observation": "已柔化正侧底部被截平的边缘（minZ 0.0003 m），但从极低平视角度看，两侧叶腹接地处仍有轻微双团厚感，可于后续版本微调外缘收薄。",
+      "action": "下一版微调外侧叶尖厚度与离地翘弧。"
+    },
+    "finish": {
+      "decision": "pass",
+      "observation": "整体色彩清透，象牙白提亮后与裙摆金绣和蓝青卷发协调，320px 桌面尺寸下五官、鲸徽与尾鳍均清晰可读。",
+      "action": "保留当前配色，后续在 WebGL2 NPR 管线复查。"
+    },
+    "motion": {
+      "decision": "unseen",
+      "observation": "本版完成了站姿、AI Care 四种新增形态键（Mouth_Gulp_Open、Cheek_Puff_Chew、Eye_Peek_Curious、Eye_Happy_Arc）静帧与尾骨绑定，尚未逐帧验收运行时连续动作。",
+      "action": "接入 preview.html / motion-engine 后补录连续动作与接地验收帧。"
+    }
+  }
+}
