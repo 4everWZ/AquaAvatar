@@ -1,0 +1,177 @@
+:root {
+  --aqua-ink: #1a2342;
+  --aqua-glass: rgba(11, 27, 50, 0.84);
+  --aqua-border: rgba(132, 221, 245, 0.34);
+  --aqua-accent: #58e3ff;
+  --aqua-warn: #f2be6b;
+  --aqua-text: #eef9fd;
+  --aqua-muted: #a4cfe4;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  color: var(--aqua-text);
+}
+
+.desktop-shell {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  background: transparent;
+  pointer-events: none;
+}
+
+.desktop-shell--space {
+  background: linear-gradient(160deg, #10244a 0%, #1c4775 55%, #0e2240 100%);
+  pointer-events: auto;
+}
+
+.desktop-shell--drag::after {
+  content: "";
+  position: fixed;
+  inset: 8px;
+  border-radius: 16px;
+  border: 2px dashed var(--aqua-accent);
+  pointer-events: none;
+}
+
+.avatar-stage {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.desktop-toolbar {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: auto;
+  z-index: 20;
+}
+
+.desktop-toolbar__actions {
+  display: flex;
+  gap: 6px;
+}
+
+.stomach-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--aqua-glass);
+  border: 1px solid var(--aqua-border);
+  backdrop-filter: blur(12px);
+  font-size: 12px;
+}
+
+.stomach-badge__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #5588b3;
+}
+
+.stomach-badge__dot.is-glowing {
+  background: var(--aqua-accent);
+  box-shadow: 0 0 10px var(--aqua-accent);
+}
+
+.chip {
+  border: 1px solid var(--aqua-border);
+  background: var(--aqua-glass);
+  color: var(--aqua-text);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+}
+
+.chip:hover {
+  border-color: var(--aqua-accent);
+}
+
+.chip--warn {
+  border-color: rgba(242, 190, 107, 0.55);
+  color: #ffe3ae;
+  background: rgba(96, 68, 22, 0.65);
+}
+
+.chip--paused {
+  border-color: rgba(242, 190, 107, 0.65);
+  color: #ffe3ae;
+}
+
+/* Fixed viewport coordinates: never moves or jitters while Aqua walks. */
+.quick-bubble {
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  width: min(320px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--aqua-glass);
+  border: 1px solid var(--aqua-border);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.34);
+  pointer-events: auto;
+  z-index: 20;
+}
+
+.quick-bubble__text {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--aqua-text);
+}
+
+.quick-bubble__composer {
+  display: flex;
+  gap: 6px;
+}
+
+.quick-bubble__input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--aqua-border);
+  background: rgba(7, 19, 36, 0.72);
+  color: var(--aqua-text);
+  border-radius: 9px;
+  padding: 6px 9px;
+  font-size: 12px;
+}
+
+.quick-bubble__input::placeholder {
+  color: var(--aqua-muted);
+}
+
+.quick-bubble__send {
+  border: 1px solid rgba(217, 244, 251, 0.5);
+  background: linear-gradient(135deg, #2d73b8, #4ec8e0);
+  color: #07192d;
+  font-weight: 600;
+  border-radius: 9px;
+  padding: 6px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.quick-bubble__send:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

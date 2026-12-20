@@ -1,0 +1,36 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Aqua Desktop 3D",
+  "version": "0.1.0",
+  "identifier": "local.aqua.desktop3d",
+  "build": {
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Aqua",
+        "width": 420,
+        "height": 520,
+        "minWidth": 320,
+        "minHeight": 360,
+        "resizable": true,
+        "transparent": true,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": false,
+        "shadow": false,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' http://127.0.0.1:*; object-src 'none'; base-uri 'self'"
+    },
+    "macOSPrivateApi": false
+  },
+  "bundle": {
+    "active": false,
+    "targets": []
+  }
+}

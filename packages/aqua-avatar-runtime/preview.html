@@ -1,0 +1,779 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Aqua Avatar Runtime — Standalone Preview (Zero Tauri)</title>
+  <style>
+    :root {
+      --ink: #1a2342;
+      --deep: #1d3c78;
+      --mid: #2d73b8;
+      --aqua: #6fd3e8;
+      --glass: rgba(12, 28, 54, 0.76);
+      --border: rgba(145, 224, 245, 0.28);
+      --text: #e9f7fc;
+      --muted: #9ac6df;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 20% 20%, rgba(111, 211, 232, 0.18), transparent 40%),
+        linear-gradient(160deg, #0b1930 0%, #143056 55%, #0e2240 100%);
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      gap: 16px;
+      padding: 16px;
+    }
+    .stage-wrap {
+      position: relative;
+      border-radius: 18px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      min-height: 620px;
+      display: flex;
+      align-items: stretch;
+      background-image:
+        linear-gradient(45deg, rgba(255,255,255,0.06) 25%, transparent 25%),
+        linear-gradient(-45deg, rgba(255,255,255,0.06) 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, rgba(255,255,255,0.06) 75%),
+        linear-gradient(-45deg, transparent 75%, rgba(255,255,255,0.06) 75%);
+      background-size: 28px 28px;
+      background-position: 0 0, 0 14px, 14px -14px, -14px 0;
+      background-color: #102442;
+    }
+    .stage-wrap.drag-over {
+      outline: 3px dashed #6fd3e8;
+      outline-offset: -6px;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .hud-top {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      pointer-events: none;
+      gap: 8px;
+    }
+    .pill {
+      pointer-events: auto;
+      background: var(--glass);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(10px);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #6fd3e8;
+      box-shadow: 0 0 8px #6fd3e8;
+    }
+    .dot.paused { background: #f2be6b; box-shadow: 0 0 8px #f2be6b; }
+    .bubble {
+      position: absolute;
+      left: 16px;
+      bottom: 16px;
+      max-width: 300px;
+      background: rgba(11, 27, 50, 0.88);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 14px;
+      font-size: 13px;
+      line-height: 1.45;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    }
+    .panel {
+      background: var(--glass);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      backdrop-filter: blur(14px);
+    }
+    h1 {
+      margin: 0;
+      font-size: 17px;
+      letter-spacing: 0.02em;
+    }
+    .sub {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .group {
+      border-top: 1px solid rgba(155, 233, 247, 0.14);
+      padding-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    label {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    button {
+      border: 1px solid var(--border);
+      background: rgba(45, 115, 184, 0.28);
+      color: var(--text);
+      padding: 7px 11px;
+      border-radius: 10px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 140ms ease, transform 120ms ease;
+    }
+    button:hover { background: rgba(111, 211, 232, 0.32); }
+    button:active { transform: translateY(1px); }
+    button.primary {
+      background: linear-gradient(135deg, #2d73b8, #4ec8e0);
+      border-color: rgba(217, 244, 251, 0.55);
+      color: #07192d;
+      font-weight: 600;
+    }
+    button.warn {
+      background: rgba(242, 190, 107, 0.22);
+      border-color: rgba(242, 190, 107, 0.5);
+      color: #ffe3ad;
+    }
+    input[type="text"] {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(7, 19, 36, 0.7);
+      color: var(--text);
+      font-size: 12px;
+    }
+    input[type="range"] { width: 100%; accent-color: #6fd3e8; }
+    .metrics {
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 11px;
+      color: #b7e9f7;
+      background: rgba(7, 18, 34, 0.65);
+      padding: 8px 10px;
+      border-radius: 10px;
+      line-height: 1.55;
+    }
+    @media (max-width: 900px) {
+      body { grid-template-columns: 1fr; }
+      .stage-wrap { min-height: 440px; }
+    }
+  </style>
+</head>
+<body>
+  <section class="stage-wrap" id="stage" aria-label="Aqua 3D preview canvas">
+    <canvas id="canvas" width="900" height="620"></canvas>
+    <div class="hud-top">
+      <div class="pill"><span class="dot" id="statusDot"></span><span id="modeBadge">透明桌宠 (desktop_cutout)</span></div>
+      <div class="pill" id="stomachBadge">小肚子暂存: 0</div>
+    </div>
+    <div class="bubble" id="bubble">可以把文件直接拖到画布上，或者切换「AquaSpace」看深海阁楼。</div>
+  </section>
+
+  <aside class="panel">
+    <div>
+      <h1>Aqua Avatar Runtime</h1>
+      <p class="sub">Zero-Tauri / Zero-Bundler · meters · Y-up · Z-forward · bottom-center</p>
+    </div>
+
+    <div class="group">
+      <label><span>显示模式</span><span id="periodLabel">下午 14:00</span></label>
+      <div class="row">
+        <button id="toggleMode" class="primary">切换到 AquaSpace</button>
+        <button id="togglePrivacy">隐私暂停</button>
+        <button id="toggleHidden">模拟隐藏(0帧)</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <label><span>自然语言动作指令 (Motion Prompt)</span></label>
+      <input id="promptInput" type="text" value="开心晃尾" placeholder="如：蹑手蹑脚偷看 / 安静捧书 / 咳嗽吐出来" />
+      <div class="row">
+        <button data-prompt="安静待机">待机</button>
+        <button data-prompt="蹑手蹑脚偷看">偷看</button>
+        <button data-prompt="安静捧书">捧书</button>
+        <button data-prompt="开心晃尾">晃尾</button>
+        <button data-prompt="犯困蜷缩">犯困</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <label><span>小肚子文件吞咽 / 撤销</span></label>
+      <div class="row">
+        <button id="btnGulp" class="primary">投喂并吞咽</button>
+        <button id="btnSpit" class="warn">吐出来 / 撤销</button>
+        <button id="btnLipSync">口型测试</button>
+      </div>
+      <label><span>眼神跟随鼠标</span><input id="cursorLook" type="checkbox" checked /></label>
+    </div>
+
+    <div class="group">
+      <label><span>本地时间光照 (Day / Night)</span><span id="hourValue">14:00</span></label>
+      <input id="hourSlider" type="range" min="0" max="23" value="14" />
+    </div>
+
+    <div class="metrics" id="metrics">
+      coord: meters / Y-up / Z-forward / bottom-center<br />
+      draws: 0 | tail: 7-seg + anti-flip
+    </div>
+  </aside>
+
+  <script type="module">
+    const stage = document.getElementById('stage');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const modeBadge = document.getElementById('modeBadge');
+    const stomachBadge = document.getElementById('stomachBadge');
+    const bubble = document.getElementById('bubble');
+    const periodLabel = document.getElementById('periodLabel');
+    const hourValue = document.getElementById('hourValue');
+    const hourSlider = document.getElementById('hourSlider');
+    const promptInput = document.getElementById('promptInput');
+    const cursorLook = document.getElementById('cursorLook');
+    const metrics = document.getElementById('metrics');
+    const statusDot = document.getElementById('statusDot');
+    const toggleModeBtn = document.getElementById('toggleMode');
+    const togglePrivacyBtn = document.getElementById('togglePrivacy');
+    const toggleHiddenBtn = document.getElementById('toggleHidden');
+
+    const state = {
+      mode: 'desktop_cutout',
+      hour: 14,
+      privacyPaused: false,
+      hidden: false,
+      stomachItems: [],
+      prompt: '开心晃尾',
+      mood: 'happy',
+      bookLocation: 'bookshelf',
+      dragOver: false,
+      gulpTimer: 0,
+      spitTimer: 0,
+      lipSyncActive: false,
+      cursorX: 0,
+      cursorY: 0,
+      drawCount: 0,
+      phase: 0,
+    };
+
+    function periodFromHour(h) {
+      if (h >= 5 && h <= 6) return '清晨';
+      if (h >= 7 && h <= 10) return '上午';
+      if (h >= 11 && h <= 12) return '中午';
+      if (h >= 13 && h <= 16) return '下午';
+      if (h >= 17 && h <= 18) return '傍晚';
+      if (h >= 19 && h <= 22) return '晚上';
+      return '深夜';
+    }
+
+    function lightingForHour(h) {
+      if (h >= 5 && h <= 6) return { top: '#244675', bot: '#f2b8a2', win: '#f6d2be', lamp: 0.55 };
+      if (h >= 7 && h <= 16) return { top: '#2c82c9', bot: '#9be7f5', win: '#b9f3ff', lamp: 0.15 };
+      if (h >= 17 && h <= 18) return { top: '#273a6e', bot: '#f4a28a', win: '#f7b999', lamp: 0.75 };
+      if (h >= 19 && h <= 22) return { top: '#10244a', bot: '#1f5382', win: '#4ea7d9', lamp: 1.0 };
+      return { top: '#09152d', bot: '#123156', win: '#2e6ea3', lamp: 0.9 };
+    }
+
+    function applyPrompt(text) {
+      state.prompt = text.trim() || '安静待机';
+      if (state.prompt.includes('偷看') || state.prompt.includes('sneak')) {
+        state.mood = 'peek';
+        state.bookLocation = 'bookshelf';
+        bubble.textContent = '悄悄凑过来看一眼…不会打扰你写文档的。';
+      } else if (state.prompt.includes('书') || state.prompt.includes('read')) {
+        state.mood = 'read';
+        state.bookLocation = 'hand';
+        bubble.textContent = '嗯，我捧着书在旁边安静待着。';
+      } else if (state.prompt.includes('困') || state.prompt.includes('睡') || state.prompt.includes('sleep')) {
+        state.mood = 'sleepy';
+        state.bookLocation = 'sofa';
+        bubble.textContent = '呼…有点困了，尾巴先歇一会儿。';
+      } else if (state.prompt.includes('吐') || state.prompt.includes('spit')) {
+        triggerSpit();
+      } else if (state.prompt.includes('晃') || state.prompt.includes('开心') || state.prompt.includes('happy')) {
+        state.mood = 'happy';
+        bubble.textContent = '今天心情不错，尾巴晃起来啦！';
+      } else {
+        state.mood = 'idle';
+        bubble.textContent = '在呢，随时可以叫我。';
+      }
+    }
+
+    function triggerGulp(name = 'notes.md') {
+      state.stomachItems.push({ id: String(Date.now()), name });
+      state.gulpTimer = 0.9;
+      state.spitTimer = 0;
+      stomachBadge.textContent = '小肚子暂存: ' + state.stomachItems.length;
+      bubble.textContent = '啊呜—「' + name + '」先存进小肚子啦，没动原文件哦。';
+    }
+
+    function triggerSpit() {
+      state.spitTimer = 0.7;
+      state.gulpTimer = 0;
+      const popped = state.stomachItems.pop();
+      stomachBadge.textContent = '小肚子暂存: ' + state.stomachItems.length;
+      bubble.textContent = popped
+        ? '咳咳…把「' + popped.name + '」吐出来撤销啦。'
+        : '咳咳，小肚子现在是空的哟。';
+    }
+
+    function drawRoom(w, h, light, t) {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, light.top);
+      grad.addColorStop(1, '#102646');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Ocean window
+      const wx = w * 0.31;
+      const wy = h * 0.14;
+      const ww = w * 0.38;
+      const wh = h * 0.34;
+      const wg = ctx.createLinearGradient(0, wy, 0, wy + wh);
+      wg.addColorStop(0, light.top);
+      wg.addColorStop(1, light.win);
+      ctx.fillStyle = wg;
+      ctx.beginPath();
+      ctx.roundRect(wx, wy, ww, wh, 14);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(217,244,251,0.5)';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      // Floor
+      ctx.fillStyle = '#1b3a63';
+      ctx.fillRect(0, h * 0.72, w, h * 0.28);
+
+      // Rug
+      ctx.fillStyle = '#2b6da8';
+      ctx.beginPath();
+      ctx.ellipse(w * 0.5, h * 0.84, w * 0.24, h * 0.08, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Bookshelf (left)
+      ctx.fillStyle = '#223e68';
+      ctx.fillRect(w * 0.09, h * 0.34, w * 0.15, h * 0.38);
+      ctx.fillStyle = '#5da9d9';
+      for (let r = 0; r < 3; r++) {
+        ctx.fillRect(w * 0.105, h * (0.39 + r * 0.11), w * 0.12, 8);
+      }
+
+      // Sofa
+      ctx.fillStyle = '#3d6ea3';
+      ctx.beginPath();
+      ctx.roundRect(w * 0.18, h * 0.62, w * 0.2, h * 0.14, 12);
+      ctx.fill();
+
+      // Memory diary shelf (right rear)
+      ctx.fillStyle = '#274875';
+      ctx.fillRect(w * 0.76, h * 0.38, w * 0.14, h * 0.32);
+
+      // Bed (right)
+      ctx.fillStyle = '#cbe7f3';
+      ctx.beginPath();
+      ctx.roundRect(w * 0.68, h * 0.62, w * 0.22, h * 0.15, 14);
+      ctx.fill();
+
+      // Desk lamp glow
+      const lampGrad = ctx.createRadialGradient(w * 0.82, h * 0.52, 4, w * 0.82, h * 0.52, 85);
+      lampGrad.addColorStop(0, `rgba(255,217,138,${0.45 * light.lamp})`);
+      lampGrad.addColorStop(1, 'rgba(255,217,138,0)');
+      ctx.fillStyle = lampGrad;
+      ctx.fillRect(w * 0.65, h * 0.35, 220, 220);
+
+      // Glowing stomach file-drop basket synced with stomach queue count
+      const bx = w * 0.65;
+      const by = h * 0.79;
+      const count = state.stomachItems.length;
+      if (count > 0) {
+        const pulse = 0.45 + 0.2 * Math.sin(t * 3.5);
+        const bg = ctx.createRadialGradient(bx, by, 8, bx, by, 68);
+        bg.addColorStop(0, `rgba(88,227,255,${pulse})`);
+        bg.addColorStop(1, 'rgba(88,227,255,0)');
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.arc(bx, by, 68, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = count > 0 ? '#58e3ff' : '#3e88b8';
+      ctx.beginPath();
+      ctx.roundRect(bx - 30, by - 16, 60, 28, 10);
+      ctx.fill();
+      ctx.strokeStyle = '#1a2342';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      for (let i = 0; i < Math.min(count, 4); i++) {
+        ctx.fillStyle = '#e7fbff';
+        ctx.beginPath();
+        ctx.arc(bx - 16 + i * 11, by - 20 - Math.sin(t * 4 + i) * 4, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function drawAqua(w, h, t) {
+      const cx = w * 0.5 + (state.mood === 'peek' ? Math.sin(t * 1.3) * 32 : 0);
+      const baseY = h * 0.84;
+      const bob = Math.sin(t * (state.mood === 'sleepy' ? 1.4 : 2.6)) * (state.mood === 'happy' ? 6 : 3);
+      const lookX = cursorLook.checked ? state.cursorX * 14 : 0;
+      const lookY = cursorLook.checked ? state.cursorY * 9 : 0;
+      const tailSpeed = state.mood === 'happy' ? 4.4 : state.mood === 'sleepy' ? 1.1 : 2.1;
+      const tailAmp = state.mood === 'happy' ? 22 : state.mood === 'sleepy' ? 6 : 12;
+
+      ctx.save();
+      ctx.translate(cx, baseY + bob);
+
+      // Ground shadow
+      ctx.fillStyle = 'rgba(10,20,40,0.38)';
+      ctx.beginPath();
+      ctx.ellipse(0, 6 - bob, 86, 16, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 7-segment whale tail + horizontal flukes (never inverted/flipped)
+      let tx = 26;
+      let ty = -88;
+      for (let i = 0; i < 7; i++) {
+        const u = i / 6;
+        const nextX = tx + 24 + u * 6;
+        const nextY = ty + 14 + Math.sin(t * tailSpeed - i * 0.55) * (tailAmp * (0.2 + u * 0.55));
+        const thickness = 34 * (1 - u * 0.62);
+        ctx.strokeStyle = '#1a2342';
+        ctx.lineWidth = thickness + 6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(nextX, nextY);
+        ctx.stroke();
+        const segGrad = ctx.createLinearGradient(tx, ty - thickness / 2, tx, ty + thickness / 2);
+        segGrad.addColorStop(0, '#1d3c78');
+        segGrad.addColorStop(0.65, '#46a6d8');
+        segGrad.addColorStop(1, '#dff6fc');
+        ctx.strokeStyle = segGrad;
+        ctx.lineWidth = thickness;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(nextX, nextY);
+        ctx.stroke();
+        tx = nextX;
+        ty = nextY;
+      }
+      // Horizontal flukes with gentle roll clamp
+      const flukeTilt = Math.max(-0.35, Math.min(0.35, Math.sin(t * tailSpeed - 2.8) * 0.2));
+      ctx.save();
+      ctx.translate(tx, ty);
+      ctx.rotate(flukeTilt);
+      ctx.fillStyle = '#2d73b8';
+      ctx.strokeStyle = '#1a2342';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.ellipse(-26, -6, 30, 11, -0.25, 0, Math.PI * 2);
+      ctx.ellipse(26, -6, 30, 11, 0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      // Back wavy hair gradient
+      const hairGrad = ctx.createLinearGradient(0, -320, 0, -90);
+      hairGrad.addColorStop(0, '#1d3c78');
+      hairGrad.addColorStop(0.55, '#2d73b8');
+      hairGrad.addColorStop(1, '#6fd3e8');
+      ctx.fillStyle = hairGrad;
+      ctx.strokeStyle = '#1a2342';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.ellipse(0, -205, 108, 122, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Shoes
+      ctx.fillStyle = '#1f2d56';
+      ctx.beginPath();
+      ctx.ellipse(-30, -8, 22, 12, 0, 0, Math.PI * 2);
+      ctx.ellipse(30, -8, 22, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Skirt + gold trim
+      ctx.fillStyle = '#1f2d56';
+      ctx.beginPath();
+      ctx.moveTo(-48, -148);
+      ctx.lineTo(48, -148);
+      ctx.lineTo(74, -46);
+      ctx.lineTo(-74, -46);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#e7c16c';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-69, -56);
+      ctx.lineTo(69, -56);
+      ctx.stroke();
+
+      // White apron + spouting whale emblem
+      ctx.fillStyle = '#f6fbff';
+      ctx.strokeStyle = '#1a2342';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.roundRect(-34, -144, 68, 86, 12);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#2d73b8';
+      ctx.beginPath();
+      ctx.ellipse(0, -96, 13, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#6fd3e8';
+      ctx.beginPath();
+      ctx.arc(-4, -110, 3, 0, Math.PI * 2);
+      ctx.arc(4, -112, 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Active book if reading
+      if (state.bookLocation === 'hand') {
+        ctx.fillStyle = '#f2be6b';
+        ctx.strokeStyle = '#1a2342';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.roundRect(-28, -128, 56, 38, 6);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Whale fin ears
+      ctx.fillStyle = '#2d73b8';
+      ctx.strokeStyle = '#1a2342';
+      ctx.lineWidth = 4;
+      for (const dir of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(dir * 72, -238);
+        ctx.quadraticCurveTo(dir * 130, -258, dir * 116, -210);
+        ctx.quadraticCurveTo(dir * 96, -206, dir * 74, -214);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Head (soft cel skin)
+      ctx.fillStyle = '#fff1eb';
+      ctx.strokeStyle = '#1a2342';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.ellipse(lookX * 0.35, -225 + lookY * 0.3, 82, 74, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Blush cheeks (puff slightly while chewing)
+      const puff = state.gulpTimer > 0 && state.gulpTimer <= 0.45 ? 1.4 : 1.0;
+      ctx.fillStyle = 'rgba(247, 152, 168, 0.45)';
+      ctx.beginPath();
+      ctx.ellipse(-44 + lookX * 0.5, -204 + lookY * 0.4, 15 * puff, 9 * puff, 0, 0, Math.PI * 2);
+      ctx.ellipse(44 + lookX * 0.5, -204 + lookY * 0.4, 15 * puff, 9 * puff, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Eyes
+      const blink = state.mood === 'sleepy' || Math.sin(t * 0.9) > 0.985;
+      for (const dir of [-1, 1]) {
+        const ex = dir * 32 + lookX * 0.65;
+        const ey = -222 + lookY * 0.5;
+        if (blink) {
+          ctx.strokeStyle = '#1a2342';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(ex, ey + 2, 13, 0.2, Math.PI - 0.2);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = '#1a2342';
+          ctx.beginPath();
+          ctx.ellipse(ex, ey, 16, 20, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#53c8eb';
+          ctx.beginPath();
+          ctx.ellipse(ex, ey + 5, 11, 12, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(ex - 5, ey - 7, 5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Mouth (drag-over / gulp / spit / lip-sync)
+      const lipOpen = state.lipSyncActive ? Math.abs(Math.sin(t * 14)) * 0.85 : 0;
+      const mouthOpen = Math.max(
+        state.dragOver ? 0.9 : 0,
+        state.gulpTimer > 0.45 ? 0.85 : 0,
+        state.spitTimer > 0 ? 0.8 : 0,
+        lipOpen,
+      );
+      ctx.fillStyle = '#df6b84';
+      ctx.strokeStyle = '#1a2342';
+      ctx.lineWidth = 3;
+      if (mouthOpen > 0.2) {
+        ctx.beginPath();
+        ctx.ellipse(lookX * 0.45, -186 + lookY * 0.35, 12, 6 + mouthOpen * 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(lookX * 0.45, -188 + lookY * 0.35, 9, 0.2, Math.PI - 0.2);
+        ctx.stroke();
+      }
+
+      // Bangs + angel ring highlight
+      ctx.fillStyle = hairGrad;
+      ctx.strokeStyle = '#1a2342';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.ellipse(lookX * 0.2, -268, 86, 42, 0, Math.PI, Math.PI * 2);
+      ctx.lineTo(78, -242);
+      ctx.lineTo(36, -262);
+      ctx.lineTo(0, -238);
+      ctx.lineTo(-34, -264);
+      ctx.lineTo(-78, -244);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Angel ring specular
+      ctx.strokeStyle = 'rgba(217, 244, 251, 0.85)';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.ellipse(0, -278, 52, 8, 0, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+
+      // Maid headband
+      ctx.fillStyle = '#f8fcff';
+      ctx.strokeStyle = '#1a2342';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.ellipse(0, -298, 66, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    function updateHud() {
+      const p = periodFromHour(state.hour);
+      const hh = String(state.hour).padStart(2, '0') + ':00';
+      periodLabel.textContent = p + ' ' + hh;
+      hourValue.textContent = hh;
+      modeBadge.textContent =
+        state.mode === 'desktop_cutout' ? '透明桌宠 (desktop_cutout)' : '海洋阁楼 (aqua_space)';
+      toggleModeBtn.textContent =
+        state.mode === 'desktop_cutout' ? '切换到 AquaSpace' : '切回透明桌宠';
+      statusDot.classList.toggle('paused', state.privacyPaused || state.hidden);
+    }
+
+    let lastTs = performance.now();
+    function tick(ts) {
+      const dt = Math.min(0.05, (ts - lastTs) / 1000);
+      lastTs = ts;
+      if (!state.hidden) {
+        state.phase += dt;
+        state.gulpTimer = Math.max(0, state.gulpTimer - dt);
+        state.spitTimer = Math.max(0, state.spitTimer - dt);
+        const w = canvas.width;
+        const h = canvas.height;
+        ctx.clearRect(0, 0, w, h);
+        const light = lightingForHour(state.hour);
+        if (state.mode === 'aqua_space') {
+          drawRoom(w, h, light, state.phase);
+        }
+        drawAqua(w, h, state.phase);
+        state.drawCount += 1;
+      }
+      metrics.innerHTML =
+        'coord: meters / Y-up / Z-forward / bottom-center<br />' +
+        'mode: ' + state.mode + ' | hidden: ' + state.hidden + ' | draws: ' + state.drawCount + '<br />' +
+        'tail: 7-seg + horizontal flukes (anti-flip)';
+      requestAnimationFrame(tick);
+    }
+
+    toggleModeBtn.addEventListener('click', () => {
+      state.mode = state.mode === 'desktop_cutout' ? 'aqua_space' : 'desktop_cutout';
+      updateHud();
+    });
+    togglePrivacyBtn.addEventListener('click', () => {
+      state.privacyPaused = !state.privacyPaused;
+      togglePrivacyBtn.textContent = state.privacyPaused ? '恢复陪伴' : '隐私暂停';
+      bubble.textContent = state.privacyPaused ? '隐私暂停已开启，停止主动感知。' : '已恢复陪伴模式。';
+      updateHud();
+    });
+    toggleHiddenBtn.addEventListener('click', () => {
+      state.hidden = !state.hidden;
+      toggleHiddenBtn.textContent = state.hidden ? '恢复显示' : '模拟隐藏(0帧)';
+      updateHud();
+    });
+    document.getElementById('btnGulp').addEventListener('click', () => triggerGulp('sample-note.md'));
+    document.getElementById('btnSpit').addEventListener('click', triggerSpit);
+    document.getElementById('btnLipSync').addEventListener('click', () => {
+      state.lipSyncActive = !state.lipSyncActive;
+      document.getElementById('btnLipSync').textContent = state.lipSyncActive ? '停止口型' : '口型测试';
+    });
+    hourSlider.addEventListener('input', () => {
+      state.hour = Number(hourSlider.value);
+      updateHud();
+    });
+    promptInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') applyPrompt(promptInput.value);
+    });
+    document.querySelectorAll('[data-prompt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const p = btn.getAttribute('data-prompt') || '';
+        promptInput.value = p;
+        applyPrompt(p);
+      });
+    });
+
+    stage.addEventListener('mousemove', (e) => {
+      const rect = stage.getBoundingClientRect();
+      state.cursorX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+      state.cursorY = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1;
+    });
+    stage.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      state.dragOver = true;
+      stage.classList.add('drag-over');
+    });
+    stage.addEventListener('dragleave', () => {
+      state.dragOver = false;
+      stage.classList.remove('drag-over');
+    });
+    stage.addEventListener('drop', (e) => {
+      e.preventDefault();
+      state.dragOver = false;
+      stage.classList.remove('drag-over');
+      const file = e.dataTransfer?.files?.[0];
+      triggerGulp(file?.name || 'dropped-file');
+    });
+
+    updateHud();
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
