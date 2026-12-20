@@ -76,3 +76,24 @@ export {
   type AppliedRigState,
   type ChibiFallbackPart,
 } from './avatar_controller.ts';
+
+export {
+  loadGlbFromUrl,
+  parseGlb,
+  type GlbImage,
+  type GlbMaterial,
+  type GlbMesh,
+  type GlbMorphTarget,
+  type GlbNode,
+  type GlbPrimitive,
+  type GlbSkin,
+  type GlbTexture,
+  type ParsedGlbAsset,
+} from './glb_loader.ts';
+
+export {
+  MAX_SKIN_JOINTS,
+  computeSkinMatrices,
+  createWebGl2AvatarRenderer,
+  type WebGl2AvatarRenderer,
+} from './webgl2_renderer.ts';

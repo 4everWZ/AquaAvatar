@@ -441,9 +441,12 @@ mod tests {
     #[test]
     fn stomach_ingest_plan_execute_spit_undo_and_mode_toggle() {
         let root = temp_dir("stomach");
+        let outside = temp_dir("outside");
         let src = root.join("outline.md");
         let dst = root.join("sorted_outline.md");
-        fs::write(&src, b"hello aqua").unwrap();
+        let outside_dst = outside.join("escaped.md");
+        let original_bytes = b"hello aqua bit-for-bit\n\x00\x01\xff";
+        fs::write(&src, original_bytes).unwrap();
 
         let guard = PolicyGuard::new(vec![root.clone()]).unwrap();
         let host = DesktopHostState::with_services(
@@ -469,7 +472,18 @@ mod tests {
             .unwrap();
         assert_eq!(hard_del.status, "rejected");
 
-        // Allowlisted rename executes cleanly and reverses via LIFO UndoLedger.
+        // Outside-allowlist move requires explicit confirmation (zero mutation).
+        let outside_plan = host
+            .stomach_plan_organize(StomachPlanRequest {
+                instruction: "move outside".into(),
+                ops: vec![FileOp::Move { from: src.clone(), to: outside_dst.clone() }],
+            })
+            .unwrap();
+        assert_eq!(outside_plan.status, "needs_confirmation");
+        assert!(host.stomach_execute_plan(&outside_plan.plan_id, false).is_err());
+        assert!(src.exists() && !outside_dst.exists());
+
+        // Allowlisted rename executes cleanly and reverses bit-for-bit via LIFO UndoLedger.
         let plan = host
             .stomach_plan_organize(StomachPlanRequest {
                 instruction: "rename".into(),
@@ -485,8 +499,14 @@ mod tests {
         let undone = host.stomach_spit_undo(None).unwrap();
         assert!(undone.fully_restored);
         assert!(src.exists() && !dst.exists());
+        assert_eq!(fs::read(&src).unwrap(), original_bytes);
+
+        // chat_send routes through aqua_companion::chat::Chat.
+        let snap = host.chat_send(1, "你好 Aqua".into()).unwrap();
+        assert!(snap.get("world_state").is_some());
 
         let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
     }
 
     #[test]

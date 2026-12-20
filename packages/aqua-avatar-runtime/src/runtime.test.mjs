@@ -21,14 +21,18 @@ import {
   buildChibiFallbackParts,
   clampBlendShapes,
   computeDayNightLighting,
+  computeSkinMatrices,
   createAquaSpaceManifest,
   createAquaSpaceState,
   createNprMaterialDescriptors,
+  MAX_SKIN_JOINTS,
   mountAquaAvatar,
+  parseGlb,
   periodFromHour,
   setAquaSpaceMode,
   validateSpaceItem,
 } from './index.ts';
+import { createMotionEngine } from '../../motion-engine/index.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.resolve(__dirname, '..');
@@ -449,4 +453,157 @@ test('idle auto-throttling, hidden=0-draws rule, and clean disposal', () => {
       assert.equal(afterDispose.drawn, false);
       assert.equal(afterDispose.reason, 'disposed');
     });
+});
+
+function buildSyntheticGlb() {
+  // Single triangle with POSITION, NORMAL, TEXCOORD_0, JOINTS_0, WEIGHTS_0, indices, 1 skin, 1 morph target, 1 image.
+  const pos = new Float32Array([0, 0, 0, 0.2, 0, 0, 0, 0.85, 0]);
+  const nrm = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]);
+  const uv = new Float32Array([0, 0, 1, 0, 0.5, 1]);
+  const idx = new Uint16Array([0, 1, 2]);
+  const joints = new Uint16Array([0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]);
+  const weights = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]);
+  const morphPos = new Float32Array([0, 0, 0, 0, 0.05, 0, 0, 0.02, 0]);
+  const ibms = new Float32Array([
+    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
+    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -0.4, 0, 1,
+  ]);
+  const imgBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+  const chunks = [
+    new Uint8Array(pos.buffer),
+    new Uint8Array(nrm.buffer),
+    new Uint8Array(uv.buffer),
+    new Uint8Array(idx.buffer),
+    new Uint8Array(joints.buffer),
+    new Uint8Array(weights.buffer),
+    new Uint8Array(morphPos.buffer),
+    new Uint8Array(ibms.buffer),
+    imgBytes,
+  ];
+  const views = [];
+  let cursor = 0;
+  for (const c of chunks) {
+    const pad = (4 - (c.byteLength % 4)) % 4;
+    views.push({ buffer: 0, byteOffset: cursor, byteLength: c.byteLength });
+    cursor += c.byteLength + pad;
+  }
+  const bin = new Uint8Array(cursor);
+  cursor = 0;
+  for (const c of chunks) {
+    bin.set(c, cursor);
+    cursor += c.byteLength + ((4 - (c.byteLength % 4)) % 4);
+  }
+
+  const gltf = {
+    asset: { version: '2.0' },
+    buffers: [{ byteLength: bin.byteLength }],
+    bufferViews: views,
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
+      { bufferView: 1, componentType: 5126, count: 3, type: 'VEC3' },
+      { bufferView: 2, componentType: 5126, count: 3, type: 'VEC2' },
+      { bufferView: 3, componentType: 5123, count: 3, type: 'SCALAR' },
+      { bufferView: 4, componentType: 5123, count: 3, type: 'VEC4' },
+      { bufferView: 5, componentType: 5126, count: 3, type: 'VEC4' },
+      { bufferView: 6, componentType: 5126, count: 3, type: 'VEC3' },
+      { bufferView: 7, componentType: 5126, count: 2, type: 'MAT4' },
+    ],
+    images: [{ mimeType: 'image/png', bufferView: 8, name: 'albedo' }],
+    textures: [{ source: 0 }],
+    materials: [{ name: 'aqua_mat', pbrMetallicRoughness: { baseColorFactor: [0.2, 0.5, 0.9, 1], baseColorTexture: { index: 0 } } }],
+    nodes: [
+      { name: 'Hips', children: [1], translation: [0, 0.25, 0] },
+      { name: 'Head', translation: [0, 0.4, 0] },
+      { name: 'AquaMesh', mesh: 0, skin: 0 },
+    ],
+    skins: [{ name: 'AquaRig', joints: [0, 1], inverseBindMatrices: 7 }],
+    meshes: [{
+      name: 'HeadMesh',
+      extras: { targetNames: ['Mouth_Gulp_Open'] },
+      primitives: [{
+        attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2, JOINTS_0: 4, WEIGHTS_0: 5 },
+        indices: 3,
+        material: 0,
+        targets: [{ POSITION: 6 }],
+      }],
+    }],
+  };
+
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(gltf));
+  const jsonPad = (4 - (jsonBytes.byteLength % 4)) % 4;
+  const jsonChunkLen = jsonBytes.byteLength + jsonPad;
+  const totalLen = 12 + 8 + jsonChunkLen + 8 + bin.byteLength;
+  const glb = new Uint8Array(totalLen);
+  const dv = new DataView(glb.buffer);
+  dv.setUint32(0, 0x46546c67, true);
+  dv.setUint32(4, 2, true);
+  dv.setUint32(8, totalLen, true);
+  dv.setUint32(12, jsonChunkLen, true);
+  dv.setUint32(16, 0x4e4f534a, true);
+  glb.set(jsonBytes, 20);
+  glb.fill(0x20, 20 + jsonBytes.byteLength, 20 + jsonChunkLen);
+  const binOff = 20 + jsonChunkLen;
+  dv.setUint32(binOff, bin.byteLength, true);
+  dv.setUint32(binOff + 4, 0x004e4942, true);
+  glb.set(bin, binOff + 8);
+  return glb;
+}
+
+test('GLB 2.0 binary parser extracts geometry, skin, textures, morph targets, and FK matrices', () => {
+  assert.throws(() => parseGlb(new Uint8Array(8)), RangeError);
+  const badMagic = new Uint8Array(24);
+  assert.throws(() => parseGlb(badMagic), TypeError);
+
+  const asset = parseGlb(buildSyntheticGlb());
+  assert.equal(asset.meshes.length, 1);
+  assert.equal(asset.jointCount, 2);
+  assert.equal(asset.images.length, 1);
+  assert.equal(asset.images[0].mimeType, 'image/png');
+  assert.equal(asset.morphTargetNames[0], 'Mouth_Gulp_Open');
+  assert.ok(Math.abs(asset.bounds.heightMeters - 0.85) < 1e-4);
+
+  const prim = asset.meshes[0].primitives[0];
+  assert.equal(prim.positions.length, 9);
+  assert.equal(prim.normals.length, 9);
+  assert.equal(prim.uvs.length, 6);
+  assert.equal(prim.indices.length, 3);
+  assert.equal(prim.joints.length, 12);
+  assert.equal(prim.weights.length, 12);
+  assert.equal(prim.morphTargets[0].positionDeltas.length, 9);
+
+  const matsNeutral = new Float32Array(MAX_SKIN_JOINTS * 16);
+  const matsTurned = new Float32Array(MAX_SKIN_JOINTS * 16);
+  computeSkinMatrices(asset, { headYaw: 0 }, matsNeutral);
+  computeSkinMatrices(asset, { headYaw: 0.6 }, matsTurned);
+  assert.ok(matsTurned.every(Number.isFinite));
+  assert.notEqual(matsNeutral[16], matsTurned[16], 'Head joint matrix should rotate with headYaw');
+
+  // Optional smoke-parse of real local Chibi v1 GLB if present via relative path.
+  const localGlb = path.resolve(pkgRoot, '../../.local/models/chibi_v1/aqua_chibi_v1.glb');
+  if (fs.existsSync(localGlb)) {
+    const real = parseGlb(fs.readFileSync(localGlb));
+    assert.ok(real.meshes.length > 0);
+    assert.equal(real.jointCount, 41);
+    assert.ok(real.bounds.heightMeters > 0.5 && real.bounds.heightMeters < 1.3);
+  }
+});
+
+test('real motion-engine live stepping drives AvatarController cleanly across bilingual prompts', () => {
+  const engine = createMotionEngine();
+  const controller = mountAquaAvatar(null, { mode: 'desktop_cutout' });
+  const prompts = ['蹑手蹑脚凑到右边偷看', '张嘴期待接住文件并吞咽', 'cough and spit out', '开心晃尾'];
+  for (let p = 0; p < prompts.length; p++) {
+    engine.setIntent(prompts[p]);
+    for (let t = 0; t < 30; t++) {
+      const frame = engine.step(1 / 60);
+      const rig = controller.applyPoseFrame({ ...frame, eyeEncoding: 'unit01' }, 1 / 60);
+      for (const val of Object.values(rig.blendShapes)) {
+        assert.ok(Number.isFinite(val), 'blendShape must be finite');
+      }
+      assert.ok(Math.abs(rig.flukeRollL) <= MAX_FLUKE_ROLL_RAD + 1e-6);
+      assert.ok(Math.abs(rig.flukeRollR) <= MAX_FLUKE_ROLL_RAD + 1e-6);
+    }
+  }
+  controller.dispose();
 });
