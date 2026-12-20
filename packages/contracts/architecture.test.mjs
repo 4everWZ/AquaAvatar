@@ -48,7 +48,17 @@ import { PLUGIN_HUB_VERSION } from '../engine/plugin_hub.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SOURCE_EXTS = new Set(['.mjs', '.mts', '.js', '.ts', '.tsx', '.rs', '.py']);
-const IGNORED_DIRS = new Set(['node_modules', 'target', 'dist', '.local', '__pycache__', '.venv']);
+const IGNORED_DIRS = new Set([
+  'node_modules',
+  'target',
+  'dist',
+  'build',
+  'coverage',
+  '.local',
+  '.cargo-home',
+  '__pycache__',
+  '.venv',
+]);
 const MAX_SOURCE_LINES = 1000;
 // Pre-existing files inherited from main (f23f3ee); AGENTS.md enforces <= 1,000 lines on all new L0-L4 files.
 // Caps prevent these legacy files from growing further while refactoring is tracked separately.
@@ -63,7 +73,7 @@ function collectSourceFiles(relDir) {
   const files = [];
   function walk(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (IGNORED_DIRS.has(entry.name)) continue;
+      if (entry.name.startsWith('.') || IGNORED_DIRS.has(entry.name)) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
       else if (entry.isFile() && SOURCE_EXTS.has(path.extname(entry.name))) {
