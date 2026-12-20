@@ -894,13 +894,20 @@ impl MemoryStore {
                     (ep.episode_id.clone(), ep.closed_at.is_some() && !ep.archived)
                 };
                 if should_archive {
-                    let (to_roll, remain): (Vec<_>, Vec<_>) = self
-                        .db.active_turns.drain(..).partition(|t| t.episode_id.as_deref() == Some(ep_id.as_str()));
-                    self.db.active_turns = remain;
-                    if !to_roll.is_empty() && self.archive_dir().is_some() {
-                        let _ = self.archive_turns(&to_roll)?;
+                    let to_roll: Vec<_> = self
+                        .db.active_turns
+                        .iter()
+                        .filter(|t| t.episode_id.as_deref() == Some(ep_id.as_str()))
+                        .cloned()
+                        .collect();
+                    if !to_roll.is_empty() {
+                        if self.archive_dir().is_none() {
+                            continue;
+                        }
+                        self.archive_turns(&to_roll)?;
+                        self.db.active_turns.retain(|t| t.episode_id.as_deref() != Some(ep_id.as_str()));
+                        turns_rolled_to_cold += to_roll.len();
                     }
-                    turns_rolled_to_cold += to_roll.len();
                     self.db.episodes[i].archived = true;
                     episodes_archived += 1;
                 }
