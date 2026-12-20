@@ -1,11 +1,22 @@
-//! Minimal Tauri 2 desktop pet host skeleton wiring `aqua-companion` as the single source of truth.
+//! Tauri 2 desktop pet host skeleton wiring `aqua-companion` as the single source of truth.
 //!
 //! Default build compiles offline against `aqua-companion` only (no Tauri crates required).
 //! Enable `--features desktop-tauri` to mount the full Tauri 2 transparent frameless window shell.
 
-use aqua_companion::{chat::Chat, chat_store::ChatStore};
+use aqua_companion::{
+    care_perception::{AppCategory, CareConfig, CareEvent, CarePerception, CareSignal},
+    chat::Chat,
+    chat_store::ChatStore,
+    life::now_unix_secs,
+    policy_guard::{FileOp, PolicyGuard},
+    stomach::{ExecutionReceipt, IngestSource, PlanStatus, StomachItem, StomachQueue},
+    undo_ledger::{UndoConflict, UndoLedger, UndoReport},
+};
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -15,30 +26,39 @@ pub enum HostAvatarMode {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct StomachFileInput {
-    pub id: String,
-    pub name: String,
-    pub size_bytes: Option<u64>,
-    pub preview_hash: Option<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct StomachPlanRequest {
     pub instruction: String,
-    pub target_names: Vec<String>,
+    pub ops: Vec<FileOp>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct StomachPlanResponse {
     pub plan_id: String,
-    pub status: String, // "ready_to_execute" | "needs_confirmation"
-    pub summary: String,
-    pub item_count: usize,
+    /// "ready_to_execute" | "needs_confirmation" | "rejected" | "executed"
+    pub status: String,
+    pub reasons: Vec<String>,
+    pub op_count: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct StomachExecuteResponse {
+    pub plan_id: String,
+    pub batch_id: String,
+    pub executed_count: usize,
+    pub undo_recorded: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct StomachUndoResponse {
+    pub batch_id: String,
+    pub restored_paths: Vec<PathBuf>,
+    pub conflict_count: usize,
+    pub fully_restored: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CareSignalInput {
-    pub app_category: String,
+    pub app_category: AppCategory,
     pub continuous_typing_secs: u64,
     pub dnd_active: bool,
     pub fullscreen_active: bool,
@@ -48,8 +68,9 @@ pub struct CareSignalInput {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CareSignalResponse {
     pub emit_doc_sneak: bool,
-    pub reason: String,
+    pub event: Option<String>,
     pub motion_prompt: Option<String>,
+    pub gentle_line: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -64,96 +85,198 @@ pub struct DesktopHostState {
     pub chat: Chat,
     pub mode: Mutex<HostAvatarMode>,
     pub click_through: Mutex<bool>,
-    pub stomach_queue: Mutex<Vec<StomachFileInput>>,
+    pub policy_guard: PolicyGuard,
+    pub stomach: Mutex<StomachQueue>,
+    pub undo_ledger: Mutex<UndoLedger>,
+    pub care: Mutex<CarePerception>,
+}
+
+fn map_plan_status(status: &PlanStatus) -> (&'static str, Vec<String>) {
+    match status {
+        PlanStatus::ReadyToExecute => ("ready_to_execute", Vec::new()),
+        PlanStatus::NeedsConfirmation { reasons } => ("needs_confirmation", reasons.clone()),
+        PlanStatus::Rejected { reasons } => ("rejected", reasons.clone()),
+        PlanStatus::Executed { batch_id } => ("executed", vec![batch_id.clone()]),
+    }
+}
+
+fn map_undo_report(report: UndoReport) -> StomachUndoResponse {
+    let conflicts: Vec<UndoConflict> = report.conflicts;
+    StomachUndoResponse {
+        batch_id: report.batch_id,
+        restored_paths: report.restored_in_order,
+        conflict_count: conflicts.len(),
+        fully_restored: report.fully_restored,
+    }
+}
+
+fn map_receipt(receipt: ExecutionReceipt) -> StomachExecuteResponse {
+    StomachExecuteResponse {
+        plan_id: receipt.plan_id,
+        batch_id: receipt.batch_id,
+        executed_count: receipt.executed_count,
+        undo_recorded: receipt.undo_recorded,
+    }
 }
 
 impl DesktopHostState {
     pub fn new_ephemeral() -> Self {
-        let store = ChatStore::in_memory();
+        let guard = PolicyGuard::new(Vec::new()).expect("empty allowlist policy guard is valid");
+        Self::with_services(ChatStore::in_memory(), guard, UndoLedger::in_memory())
+    }
+
+    pub fn with_services(
+        store: ChatStore,
+        policy_guard: PolicyGuard,
+        undo_ledger: UndoLedger,
+    ) -> Self {
         let chat = Chat::new(None, store, true, Arc::new(|_, _| {}));
         Self {
             chat,
             mode: Mutex::new(HostAvatarMode::DesktopCutout),
             click_through: Mutex::new(false),
-            stomach_queue: Mutex::new(Vec::new()),
+            policy_guard,
+            stomach: Mutex::new(StomachQueue::new()),
+            undo_ledger: Mutex::new(undo_ledger),
+            care: Mutex::new(CarePerception::new(CareConfig::default())),
         }
     }
 
-    /// Stage dropped file metadata only. Original files are never moved or deleted here.
-    pub fn stomach_ingest(&self, items: Vec<StomachFileInput>) -> Result<usize, String> {
-        let mut queue = self
-            .stomach_queue
+    /// Stage dropped file metadata/hash via `aqua_companion::stomach`. Never moves or deletes originals.
+    pub fn stomach_ingest(&self, paths: Vec<PathBuf>) -> Result<Vec<StomachItem>, String> {
+        let mut stomach = self
+            .stomach
             .lock()
             .map_err(|_| "无法访问小肚子暂存队列。".to_owned())?;
-        for item in items {
-            if item.id.trim().is_empty() || item.name.trim().is_empty() {
-                continue;
-            }
-            if !queue.iter().any(|existing| existing.id == item.id) {
-                queue.push(item);
-            }
-        }
-        Ok(queue.len())
+        stomach
+            .ingest(&paths, IngestSource::DesktopDrop, now_unix_secs())
+            .map_err(|e| format!("暂存文件失败: {e:?}"))
     }
 
-    /// Build a safe organization plan placeholder aligned with `aqua_companion::stomach`.
-    pub fn stomach_plan_organize(&self, req: StomachPlanRequest) -> Result<StomachPlanResponse, String> {
-        let queue = self
-            .stomach_queue
+    /// Validate proposed organization ops through `PolicyGuard` and conflict checks.
+    pub fn stomach_plan_organize(
+        &self,
+        req: StomachPlanRequest,
+    ) -> Result<StomachPlanResponse, String> {
+        let mut stomach = self
+            .stomach
             .lock()
             .map_err(|_| "无法访问小肚子暂存队列。".to_owned())?;
-        let count = queue.len();
-        let needs_confirm = req.instruction.contains("删除") || req.instruction.contains("delete");
+        let plan = stomach.plan_organize(req.instruction, req.ops, &self.policy_guard);
+        let (status, reasons) = map_plan_status(&plan.status);
         Ok(StomachPlanResponse {
-            plan_id: format!("plan-{}", count),
-            status: if needs_confirm {
-                "needs_confirmation".to_owned()
-            } else {
-                "ready_to_execute".to_owned()
-            },
-            summary: format!("待整理 {} 个文件（未改动原文件）", count),
-            item_count: count,
+            plan_id: plan.plan_id,
+            status: status.to_owned(),
+            reasons,
+            op_count: plan.ops.len(),
         })
     }
 
-    /// LIFO undo / spit-out hook ready to delegate to `aqua_companion::undo_ledger`.
-    pub fn stomach_spit_undo(&self) -> Result<Option<StomachFileInput>, String> {
-        let mut queue = self
-            .stomach_queue
+    /// Execute a validated plan atomically inside the allowlist and record in `UndoLedger`.
+    pub fn stomach_execute_plan(
+        &self,
+        plan_id: &str,
+        confirmed: bool,
+    ) -> Result<StomachExecuteResponse, String> {
+        let mut stomach = self
+            .stomach
             .lock()
             .map_err(|_| "无法访问小肚子暂存队列。".to_owned())?;
-        Ok(queue.pop())
+        let mut ledger = self
+            .undo_ledger
+            .lock()
+            .map_err(|_| "无法访问撤销账本。".to_owned())?;
+        stomach
+            .execute_plan(plan_id, confirmed, &self.policy_guard, &mut ledger, now_unix_secs())
+            .map(map_receipt)
+            .map_err(|e| format!("执行整理计划失败: {e:?}"))
     }
 
-    /// Non-intrusive care perception tick: zero screenshots, zero keystrokes, zero window titles.
-    pub fn care_tick(&self, signal: CareSignalInput) -> CareSignalResponse {
+    /// LIFO undo / spit-out via `aqua_companion::undo_ledger`. Defaults to latest un-undone batch.
+    pub fn stomach_spit_undo(&self, batch_id: Option<String>) -> Result<StomachUndoResponse, String> {
+        let mut ledger = self
+            .undo_ledger
+            .lock()
+            .map_err(|_| "无法访问撤销账本。".to_owned())?;
+        let target = match batch_id {
+            Some(id) => id,
+            None => ledger
+                .batches()
+                .iter()
+                .rev()
+                .find(|b| !b.undone)
+                .map(|b| b.batch_id.clone())
+                .ok_or_else(|| "没有可撤销的整理批次。".to_owned())?,
+        };
+        ledger
+            .spit_out_undo(&target)
+            .map(map_undo_report)
+            .map_err(|e| format!("撤销失败: {e:?}"))
+    }
+
+    /// Non-intrusive care perception tick via `aqua_companion::care_perception`.
+    pub fn care_tick(&self, signal: CareSignalInput) -> Result<CareSignalResponse, String> {
+        self.care_tick_at(signal, now_unix_secs())
+    }
+
+    pub fn care_tick_at(
+        &self,
+        signal: CareSignalInput,
+        now: u64,
+    ) -> Result<CareSignalResponse, String> {
         if signal.privacy_paused {
-            return CareSignalResponse {
+            return Ok(CareSignalResponse {
                 emit_doc_sneak: false,
-                reason: "privacy_paused".to_owned(),
+                event: Some("privacy_paused".to_owned()),
                 motion_prompt: None,
-            };
+                gentle_line: None,
+            });
         }
-        if signal.dnd_active || signal.fullscreen_active {
-            return CareSignalResponse {
-                emit_doc_sneak: false,
-                reason: "suppressed_by_focus_mode".to_owned(),
-                motion_prompt: None,
-            };
-        }
-        let writing_doc = matches!(signal.app_category.as_str(), "editor" | "document" | "notes");
-        if writing_doc && signal.continuous_typing_secs >= 600 {
-            return CareSignalResponse {
+        let mut care = self
+            .care
+            .lock()
+            .map_err(|_| "无法访问陪伴感知状态。".to_owned())?;
+        let event = care.tick(
+            CareSignal {
+                foreground_app_category: signal.app_category,
+                continuous_typing_secs: signal.continuous_typing_secs,
+                dnd_active: signal.dnd_active,
+                fullscreen_active: signal.fullscreen_active,
+            },
+            now,
+        );
+        Ok(match event {
+            Some(CareEvent::DocSneakCare { motion_prompt, gentle_line }) => CareSignalResponse {
                 emit_doc_sneak: true,
-                reason: "doc_sneak_threshold_reached".to_owned(),
-                motion_prompt: Some("蹑手蹑脚凑到右边偷看，好奇歪头".to_owned()),
-            };
-        }
-        CareSignalResponse {
-            emit_doc_sneak: false,
-            reason: "idle_watch".to_owned(),
-            motion_prompt: None,
-        }
+                event: Some("doc_sneak_care".to_owned()),
+                motion_prompt: Some(motion_prompt.to_owned()),
+                gentle_line: Some(gentle_line.to_owned()),
+            },
+            Some(CareEvent::IgnoreTimeoutRetreat { motion_prompt }) => CareSignalResponse {
+                emit_doc_sneak: false,
+                event: Some("ignore_timeout_retreat".to_owned()),
+                motion_prompt: Some(motion_prompt.to_owned()),
+                gentle_line: None,
+            },
+            Some(CareEvent::RetreatToQuiet) => CareSignalResponse {
+                emit_doc_sneak: false,
+                event: Some("retreat_to_quiet".to_owned()),
+                motion_prompt: None,
+                gentle_line: None,
+            },
+            Some(CareEvent::Acknowledged) => CareSignalResponse {
+                emit_doc_sneak: false,
+                event: Some("acknowledged".to_owned()),
+                motion_prompt: None,
+                gentle_line: None,
+            },
+            None => CareSignalResponse {
+                emit_doc_sneak: false,
+                event: None,
+                motion_prompt: None,
+                gentle_line: None,
+            },
+        })
     }
 
     pub fn chat_send(&self, pet_id: usize, text: String) -> Result<serde_json::Value, String> {
@@ -184,7 +307,7 @@ impl DesktopHostState {
             HostAvatarMode::DesktopCutout => (420, 520),
             HostAvatarMode::AquaSpace => (960, 680),
         };
-        let stomach_count = self.stomach_queue.lock().map(|q| q.len()).unwrap_or(0);
+        let stomach_count = self.stomach.lock().map(|s| s.items().len()).unwrap_or(0);
         Ok(ToggleModeResponse {
             mode: next,
             width,
@@ -202,9 +325,9 @@ mod tauri_ipc {
     #[tauri::command]
     pub fn stomach_ingest(
         state: State<'_, DesktopHostState>,
-        items: Vec<StomachFileInput>,
-    ) -> Result<usize, String> {
-        state.stomach_ingest(items)
+        paths: Vec<PathBuf>,
+    ) -> Result<Vec<StomachItem>, String> {
+        state.stomach_ingest(paths)
     }
 
     #[tauri::command]
@@ -216,17 +339,27 @@ mod tauri_ipc {
     }
 
     #[tauri::command]
+    pub fn stomach_execute_plan(
+        state: State<'_, DesktopHostState>,
+        plan_id: String,
+        confirmed: bool,
+    ) -> Result<StomachExecuteResponse, String> {
+        state.stomach_execute_plan(&plan_id, confirmed)
+    }
+
+    #[tauri::command]
     pub fn stomach_spit_undo(
         state: State<'_, DesktopHostState>,
-    ) -> Result<Option<StomachFileInput>, String> {
-        state.stomach_spit_undo()
+        batch_id: Option<String>,
+    ) -> Result<StomachUndoResponse, String> {
+        state.stomach_spit_undo(batch_id)
     }
 
     #[tauri::command]
     pub fn care_tick(
         state: State<'_, DesktopHostState>,
         signal: CareSignalInput,
-    ) -> CareSignalResponse {
+    ) -> Result<CareSignalResponse, String> {
         state.care_tick(signal)
     }
 
@@ -275,6 +408,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             tauri_ipc::stomach_ingest,
             tauri_ipc::stomach_plan_organize,
+            tauri_ipc::stomach_execute_plan,
             tauri_ipc::stomach_spit_undo,
             tauri_ipc::care_tick,
             tauri_ipc::chat_send,
@@ -295,48 +429,127 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("aqua-desktop-3d-{label}-{nonce}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     #[test]
-    fn stomach_stage_spit_and_mode_toggle_preserve_queue() {
-        let host = DesktopHostState::new_ephemeral();
-        let count = host
-            .stomach_ingest(vec![StomachFileInput {
-                id: "f1".into(),
-                name: "outline.md".into(),
-                size_bytes: Some(1024),
-                preview_hash: None,
-            }])
-            .unwrap();
-        assert_eq!(count, 1);
+    fn stomach_ingest_plan_execute_spit_undo_and_mode_toggle() {
+        let root = temp_dir("stomach");
+        let src = root.join("outline.md");
+        let dst = root.join("sorted_outline.md");
+        fs::write(&src, b"hello aqua").unwrap();
+
+        let guard = PolicyGuard::new(vec![root.clone()]).unwrap();
+        let host = DesktopHostState::with_services(
+            ChatStore::in_memory(),
+            guard,
+            UndoLedger::in_memory(),
+        );
+
+        let staged = host.stomach_ingest(vec![src.clone()]).unwrap();
+        assert_eq!(staged.len(), 1);
+        assert!(src.exists(), "ingest must never move or delete original file");
 
         let toggled = host.toggle_aqua_space().unwrap();
         assert_eq!(toggled.mode, HostAvatarMode::AquaSpace);
         assert_eq!(toggled.stomach_count, 1);
 
-        let popped = host.stomach_spit_undo().unwrap();
-        assert_eq!(popped.unwrap().name, "outline.md");
+        // Hard delete is permanently rejected by PolicyGuard.
+        let hard_del = host
+            .stomach_plan_organize(StomachPlanRequest {
+                instruction: "delete".into(),
+                ops: vec![FileOp::HardDelete { path: src.clone() }],
+            })
+            .unwrap();
+        assert_eq!(hard_del.status, "rejected");
+
+        // Allowlisted rename executes cleanly and reverses via LIFO UndoLedger.
+        let plan = host
+            .stomach_plan_organize(StomachPlanRequest {
+                instruction: "rename".into(),
+                ops: vec![FileOp::Rename { from: src.clone(), to: dst.clone() }],
+            })
+            .unwrap();
+        assert_eq!(plan.status, "ready_to_execute");
+
+        let receipt = host.stomach_execute_plan(&plan.plan_id, false).unwrap();
+        assert_eq!(receipt.executed_count, 1);
+        assert!(!src.exists() && dst.exists());
+
+        let undone = host.stomach_spit_undo(None).unwrap();
+        assert!(undone.fully_restored);
+        assert!(src.exists() && !dst.exists());
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn care_tick_respects_privacy_and_dnd() {
+    fn care_tick_delegates_to_companion_care_perception() {
         let host = DesktopHostState::new_ephemeral();
-        let paused = host.care_tick(CareSignalInput {
-            app_category: "editor".into(),
-            continuous_typing_secs: 900,
-            dnd_active: false,
-            fullscreen_active: false,
-            privacy_paused: true,
-        });
+        let paused = host
+            .care_tick_at(
+                CareSignalInput {
+                    app_category: AppCategory::Document,
+                    continuous_typing_secs: 900,
+                    dnd_active: false,
+                    fullscreen_active: false,
+                    privacy_paused: true,
+                },
+                100,
+            )
+            .unwrap();
         assert!(!paused.emit_doc_sneak);
+        assert_eq!(paused.event.as_deref(), Some("privacy_paused"));
 
-        let sneaky = host.care_tick(CareSignalInput {
-            app_category: "editor".into(),
-            continuous_typing_secs: 600,
-            dnd_active: false,
-            fullscreen_active: false,
-            privacy_paused: false,
-        });
-        assert!(sneaky.emit_doc_sneak);
-        assert!(sneaky.motion_prompt.is_some());
+        let dnd = host
+            .care_tick_at(
+                CareSignalInput {
+                    app_category: AppCategory::Document,
+                    continuous_typing_secs: 900,
+                    dnd_active: true,
+                    fullscreen_active: false,
+                    privacy_paused: false,
+                },
+                101,
+            )
+            .unwrap();
+        assert!(!dnd.emit_doc_sneak);
+
+        let sneak = host
+            .care_tick_at(
+                CareSignalInput {
+                    app_category: AppCategory::Document,
+                    continuous_typing_secs: 600,
+                    dnd_active: false,
+                    fullscreen_active: false,
+                    privacy_paused: false,
+                },
+                1_000,
+            )
+            .unwrap();
+        assert!(sneak.emit_doc_sneak);
+        assert_eq!(sneak.event.as_deref(), Some("doc_sneak_care"));
+        assert!(sneak.motion_prompt.is_some());
+
+        let retreat = host
+            .care_tick_at(
+                CareSignalInput {
+                    app_category: AppCategory::Document,
+                    continuous_typing_secs: 620,
+                    dnd_active: false,
+                    fullscreen_active: false,
+                    privacy_paused: false,
+                },
+                1_020,
+            )
+            .unwrap();
+        assert!(!retreat.emit_doc_sneak);
+        assert_eq!(retreat.event.as_deref(), Some("ignore_timeout_retreat"));
     }
 }

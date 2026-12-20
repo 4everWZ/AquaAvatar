@@ -16,7 +16,8 @@ Independent Tauri 2 desktop pet host skeleton that embeds `@aqua-avatar/runtime`
 | Command | Purpose |
 | --- | --- |
 | `stomach_ingest` | Stage dropped file metadata into the stomach holding queue (no move/delete) |
-| `stomach_plan_organize` | Validate proposed organize ops inside allowlist (`ReadyToExecute` vs `NeedsConfirmation`) |
+| `stomach_plan_organize` | Validate proposed organize ops inside allowlist (`ReadyToExecute` vs `NeedsConfirmation` vs `Rejected`) |
+| `stomach_execute_plan` | Atomically execute a validated plan inside allowlist and append to `UndoLedger` |
 | `stomach_spit_undo` | Reverse the latest holding batch or undo ledger entry in LIFO order |
 | `care_tick` | Evaluate lightweight non-intrusive care signals (respecting DND/fullscreen/privacy pause) |
 | `chat_send` | Route a chat message to `aqua_companion::chat::Chat` |
@@ -25,7 +26,12 @@ Independent Tauri 2 desktop pet host skeleton that embeds `@aqua-avatar/runtime`
 
 ## Companion Integration Status
 
-`src-tauri/src/main.rs` wires `aqua_companion::chat::Chat` and `aqua_companion::world_state::WorldState` directly as the single source of truth. The `stomach_*` and `care_tick` command handlers provide clean typed host contracts ready to delegate directly to `aqua_companion::stomach`, `aqua_companion::undo_ledger`, and `aqua_companion::care_perception` once merged onto `experiment/aqua-embodied-omni`.
+`src-tauri/src/main.rs` wires directly to `aqua_companion` as the single source of truth:
+- `aqua_companion::chat::Chat` & `aqua_companion::chat_store::ChatStore`
+- `aqua_companion::policy_guard::PolicyGuard`
+- `aqua_companion::stomach::StomachQueue`
+- `aqua_companion::undo_ledger::UndoLedger`
+- `aqua_companion::care_perception::CarePerception`
 
 ## Build & Check Notes
 
