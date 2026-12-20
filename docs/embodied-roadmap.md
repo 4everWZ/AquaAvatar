@@ -16,11 +16,11 @@
 
 ## 3. 纯本地 Blender 5.x 建模与资产导出
 
-- 参考源严格使用本机 `D:\Pictures\大肥鱼\v1\` 下四张设定图（索引记录于未跟踪的 `.local/references.json`，严禁上传至任何外部 3D 生成服务）：
-  - `q-design-sheet`: `Aqua Whale-Girl Chibi Design Sheet.png`
-  - `q-anatomy-sheet`: `Q.png`
-  - `mature-design-sheet`: `Aqua Whale-Girl Mature Character Sheet.png`
-  - `mature-anatomy-sheet`: `mature.png`
+- 参考源严格使用本机未跟踪索引 `.local/references.json` 指向的四张 `v1` 设定图（严禁上传至任何外部 3D 生成服务，也严禁在仓库公开文档中写入真实本机路径）：
+  - `q-design-sheet`（Q 版设定表）
+  - `q-anatomy-sheet`（Q 版解剖与结构表）
+  - `mature-design-sheet`（Mature 版设定表）
+  - `mature-anatomy-sheet`（Mature 版解剖与结构表）
 - 风格与管线：Blender 5.x 纯本地雕刻/曲面/细分建模 + 球体平滑面部法线 + 2-step cel ramp + 发束天使环/边缘光 + 深靛蓝反法线描边。严格执行鲸尾粗根连贯、无背鳍、**尾鳍分叉翻面直接否决**。
 - 导出产物（`.blend`、`.glb`、`.png` 审查图）仅保存在 `.local/`，不纳入 Git。
 
