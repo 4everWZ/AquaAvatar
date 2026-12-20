@@ -1,0 +1,150 @@
+{
+  "form": "mature",
+  "revision": "10",
+  "comparedAgainst": ["v1-reference-sheets", "tail-08/mature"],
+  "outputs": {
+    "blend": ".local/models/mature_v1/aqua_mature_v1.blend",
+    "glb": ".local/models/mature_v1/aqua_mature_v1.glb",
+    "reviewDir": ".local/reviews/tail-10/mature",
+    "views": [
+      "front",
+      "angle",
+      "side",
+      "back-angle",
+      "rear",
+      "hero",
+      "root-side",
+      "root-angle",
+      "root-rear",
+      "desktop-320",
+      "expressions"
+    ]
+  },
+  "checks": {
+    "proportions": {
+      "decision": "revise",
+      "observation": "保留 Sculpted 母版约 1.65 m（头高约 0.23 m，约 7.2 头身）比例；正面深蓝前裙边仍略低于五视图参考线，白色褶边近膝。未裁改既有刺绣裙片以免破坏金纹与骨重。",
+      "action": "保留现有优雅比例与刺绣完整性，后续如做换装再微调前裙高度。"
+    },
+    "silhouette": {
+      "decision": "pass",
+      "observation": "正、前斜、正侧、后斜、背面五视图轮廓完整统一；鲸尾改为自然 J 弧并去除正侧扭转，桌面 320 px 下仍清晰可读。中立交叠手站姿保留作建模对照。",
+      "action": "保留本版轮廓；后续可在运行态驱动轻重心偏摆与微曲膝。"
+    },
+    "face": {
+      "decision": "pass",
+      "observation": "100% 保留 Sculpted 母版精致脸型与颊红；新增 Mouth_Gulp_Open、Cheek_Puff_Chew、Eye_Peek_Curious、Eye_Happy_Arc 四个 AI 照顾表情并出 2x2 近景（expressions.png），修复首轮 Mouth_Gulp_Open 舌尖过伸问题，口唇自然闭合无穿模。",
+      "action": "保留现有 28 个头模 Shape Keys。"
+    },
+    "eyes": {
+      "decision": "pass",
+      "observation": "正面与前斜侧蓝虹膜高光层次清晰；前发发尖轻移后远眼可读性提升，Eye_Peek_Curious 与 Eye_Happy_Arc 表情眼型自然。",
+      "action": "继续保留现有眼部贴图与表情变形。"
+    },
+    "fringe": {
+      "decision": "pass",
+      "observation": "呆毛（Spring_35_hair_00050）加入 5.5 mm 实体加厚修改器（导出 GLB 前应用），正侧（side.png）与前斜侧不再细断或隐形，五视图均为连续圆弧。",
+      "action": "保持加厚呆毛。"
+    },
+    "hair": {
+      "decision": "pass",
+      "observation": "完整保留原版波浪卷发层次与深蓝至青蓝渐变；轻移前侧四束发梢，减少对脸颊与远眼的遮挡。",
+      "action": "保留既有 240 骨弹簧发束。"
+    },
+    "headband": {
+      "decision": "pass",
+      "observation": "白褶女仆发箍干净提亮，左右蓝小结与后结在五视图中形状清晰。",
+      "action": "维持现状。"
+    },
+    "ears": {
+      "decision": "pass",
+      "observation": "正侧与表情近景中深蓝鲸鳍耳外轮廓与内侧白褶扇面清晰完整，无穿模。",
+      "action": "维持现状。"
+    },
+    "collar": {
+      "decision": "pass",
+      "observation": "金框蓝宝石颈饰与深色结翼绣边清晰立体，未被发束遮没。",
+      "action": "维持现状。"
+    },
+    "bodice": {
+      "decision": "revise",
+      "observation": "保留原版高质量束腰与金扣，当前为两列两排（符合五视图），与交叠手立绘的两列三排仍存在既知差异。",
+      "action": "维持五视图一致，后续如需对齐立绘再单独改束腰扣排数。"
+    },
+    "sleeves": {
+      "decision": "pass",
+      "observation": "白肩边、深蓝泡袖及提亮后的腕口白褶过渡自然干净。",
+      "action": "维持现状。"
+    },
+    "hands": {
+      "decision": "pass",
+      "observation": "在保留原版自然交叠手型基础上微调指根外展与弯曲角，正面和正侧手指边界较 08 版更易区分。",
+      "action": "后续动作验证时补手背特写。"
+    },
+    "apron": {
+      "decision": "revise",
+      "observation": "白围裙褶边干净提亮，右下角深蓝鲸徽清晰保留，三瓣喷水细节在当前正面叠手位仍受遮挡/待补。",
+      "action": "后续重绘围裙贴图时补三瓣水花。"
+    },
+    "hem": {
+      "decision": "pass",
+      "observation": "100% 保留精致金线植物刺绣与双层白/淡紫褶裙，外层白边提亮后不再发灰。",
+      "action": "维持现状。"
+    },
+    "legs": {
+      "decision": "pass",
+      "observation": "较 08 版重大修复：克隆并清理小腿 UV 区域紫灰色色斑，同步收紧下缘阈值至 z>=0.125 与 1 px 外扩，避免污染鞋跟边缘；正面、前斜、正侧、后斜、背面双腿均为均匀柔和暖肤色，无紫块无鞋边渗色。",
+      "action": "维持当前干净小腿贴图。"
+    },
+    "shoes": {
+      "decision": "pass",
+      "observation": "分离 z<0.118 且低亮度深蓝鞋面到独立漆皮材质，增加高光反射，后跟边缘洁净无渗色；GLB 导出为低粗糙度（0.14）金属微光漆皮。",
+      "action": "维持现状。"
+    },
+    "bow": {
+      "decision": "pass",
+      "observation": "腰后蝴蝶结与飘带缎面大幅提亮，摆脱 08 版沉闷灰紫色；在腰结特写（root-rear/root-angle）中折面干净清晰。",
+      "action": "维持现状。"
+    },
+    "root": {
+      "decision": "pass",
+      "observation": "保留 08 版 watertight 骨盆尾根五段截面（SECTIONS[:5]），在 root-side、root-angle、root-rear 下尾根从腰结下方自然涌出，无断口无穿模。",
+      "action": "维持现状。"
+    },
+    "opening": {
+      "decision": "pass",
+      "observation": "调整后裙开口内衬外缘与下角（内收并略微上提），缓解 08 版两侧生硬钝角；尾根两侧过渡更贴合。",
+      "action": "维持现状。"
+    },
+    "stem": {
+      "decision": "pass",
+      "observation": "较 08 版重大修复：重塑 J 弧尾柄截面（y_ventral 呈 0.110 -> 0.116 -> 0.134 -> 0.172 -> 0.234 -> 0.308 -> 0.378 -> 0.427 柔和弧线），消除 08 版从裙底直拉斜坡的僵硬感，无背鳍。",
+      "action": "维持本版 J 弧截面。"
+    },
+    "belly": {
+      "decision": "pass",
+      "observation": "软化腹白分界并顺 J 弧向尾柄末端自然过渡融入天蓝色，消除 08 版锐利尖三角骤停观感。",
+      "action": "维持现状。"
+    },
+    "fork": {
+      "decision": "pass",
+      "observation": "较 08 版重大修复：移除站姿轴向扭转（twist=0.0），恢复对称水平新月尾叶；正侧（side.png）近叶被挤窄与下方亮三角错觉完全消除，零 180° 翻面，零背鳍。",
+      "action": "维持对称无扭转尾叶。"
+    },
+    "tips": {
+      "decision": "pass",
+      "observation": "双叶尖端贴地平滑展开，高光顺沿叶面弧线，不再在转折处折回。",
+      "action": "后续在运行态检查摆尾贴地接触。"
+    },
+    "finish": {
+      "decision": "pass",
+      "observation": "分层材质提亮完成：白色蕾丝与围裙洁白清透，漆皮鞋具光泽反射，小腿肌肤温润无斑，头发与鲸尾过渡通透；320 px 桌面尺寸可读性良好。",
+      "action": "维持现状。"
+    },
+    "motion": {
+      "decision": "unseen",
+      "observation": "本轮完成静态 11 视图、2x2 AI 照顾表情图及 Y-up/Z-forward GLB 导出，未渲染完整 75 帧回望动作序列与坐卧持书家具接触画面。",
+      "action": "下一轮在 WebGL2 运行态预览与 Blender 中补动作回放和接触验收。"
+    }
+  }
+}
