@@ -76,9 +76,9 @@ export function App() {
     setBubbleText(`啊呜—「${files[0].name}」先存进小肚子啦，没有改动原文件。`);
     if (invoke) {
       try {
-        await invoke('stomach_ingest', {
-          items: files.map((f) => ({ id: f.id, name: f.name, size_bytes: f.sizeBytes })),
-        });
+        // Browser drops expose File.name; native Tauri drag-drop supplies absolute paths.
+        const paths = files.map((f) => f.name);
+        await invoke('stomach_ingest', { paths });
       } catch {
         // Keep staged badge visible so the user sees the error clearly.
       }
@@ -88,10 +88,12 @@ export function App() {
   const handleSpitUndo = async () => {
     if (invoke) {
       try {
-        const popped = await invoke<StomachEntry | null>('stomach_spit_undo');
-        if (popped) {
-          setStomachItems((prev) => prev.filter((item) => item.id !== popped.id));
-          setBubbleText(`咳咳…把「${popped.name}」吐出来撤销啦。`);
+        const report = await invoke<{ restored_paths: string[]; fully_restored: boolean }>('stomach_spit_undo', {
+          batchId: null,
+        });
+        if (report?.fully_restored) {
+          setStomachItems((prev) => prev.slice(0, Math.max(0, prev.length - report.restored_paths.length)));
+          setBubbleText(`咳咳…已撤销并恢复 ${report.restored_paths.length} 个文件。`);
           return;
         }
       } catch {
@@ -116,7 +118,7 @@ export function App() {
     setDraft('');
     try {
       if (invoke) {
-        await invoke('chat_send', { pet_id: 1, text });
+        await invoke('chat_send', { petId: 1, text });
         setBubbleText(`收到：「${text}」`);
       } else {
         setBubbleText(`（离线预览）「${text}」`);
