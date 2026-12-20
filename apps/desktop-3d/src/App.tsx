@@ -89,7 +89,7 @@ export function App() {
     if (invoke) {
       try {
         const report = await invoke<{ restored_paths: string[]; fully_restored: boolean }>('stomach_spit_undo', {
-          batch_id: null,
+          batchId: null,
         });
         if (report?.fully_restored) {
           setStomachItems((prev) => prev.slice(0, Math.max(0, prev.length - report.restored_paths.length)));
@@ -118,7 +118,7 @@ export function App() {
     setDraft('');
     try {
       if (invoke) {
-        await invoke('chat_send', { pet_id: 1, text });
+        await invoke('chat_send', { petId: 1, text });
         setBubbleText(`收到：「${text}」`);
       } else {
         setBubbleText(`（离线预览）「${text}」`);
