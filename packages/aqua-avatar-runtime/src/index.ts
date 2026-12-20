@@ -95,5 +95,6 @@ export {
   MAX_SKIN_JOINTS,
   computeSkinMatrices,
   createWebGl2AvatarRenderer,
+  resolveMorphWeight,
   type WebGl2AvatarRenderer,
 } from './webgl2_renderer.ts';

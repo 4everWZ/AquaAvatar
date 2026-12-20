@@ -60,13 +60,16 @@ void main() {
   }
 
   vec4 worldPos = xform * vec4(aPosition, 1.0);
-  vec3 worldN = normalize(mat3(xform) * aNormal);
+  vec3 rawN = mat3(xform) * aNormal;
+  vec3 worldN = length(rawN) > 1e-6 ? normalize(rawN) : vec3(0.0, 1.0, 0.0);
   if (uOutlineWidth > 0.0) {
     worldPos.xyz += worldN * uOutlineWidth;
   }
   vWorldPos = worldPos.xyz;
+  vec3 faceDir = worldPos.xyz - uHeadCenter;
+  vec3 faceSphN = length(faceDir) > 1e-6 ? normalize(faceDir) : worldN;
   vWorldNormal = uIsFace > 0.5
-    ? normalize(mix(worldN, normalize(worldPos.xyz - uHeadCenter), 0.72))
+    ? normalize(mix(worldN, faceSphN, 0.72))
     : worldN;
   vUv = aUv;
   vColor = uHasColor > 0 ? aColor : vec4(1.0);
@@ -85,6 +88,8 @@ in vec4 vColor;
 uniform vec4 uBaseColor;
 uniform sampler2D uBaseTex;
 uniform int uHasTex;
+uniform int uAlphaMode;
+uniform float uAlphaCutoff;
 uniform vec3 uLightDir;
 uniform vec3 uShadowTint;
 uniform vec3 uRimColor;
@@ -98,7 +103,14 @@ out vec4 fragColor;
 void main() {
   vec4 texColor = uHasTex > 0 ? texture(uBaseTex, vUv) : vec4(1.0);
   float alpha = texColor.a * uBaseColor.a * vColor.a;
-  if (alpha < 0.1) discard;
+  if (uAlphaMode == 1) {
+    if (alpha < uAlphaCutoff) discard;
+    alpha = 1.0;
+  } else if (uAlphaMode == 2) {
+    if (alpha < 0.02) discard;
+  } else {
+    alpha = 1.0;
+  }
   if (uIsOutline > 0.5) {
     fragColor = vec4(uOutlineColor, 1.0);
     return;
@@ -286,10 +298,39 @@ function buildPoseRotMap(pose: PoseFrame): Record<string, [number, number, numbe
   return map;
 }
 
+const MORPH_ALIAS_FALLBACKS: Record<string, readonly string[]> = {
+  eyeBlinkLeft: ['blink'],
+  eyeBlinkRight: ['blink'],
+  EA_blink: ['blink'],
+  EA_blink_L: ['eyeBlinkLeft', 'blink'],
+  EA_blink_R: ['eyeBlinkRight', 'blink'],
+  EA_aa: ['jawOpen'],
+};
+
+/** Resolves a GLB morph target weight from PoseFrame blendShapes, honoring Chibi/Mature aliases. */
+export function resolveMorphWeight(
+  targetName: string,
+  blendShapes: Record<string, number> | undefined,
+  defaultWeight = 0,
+): number {
+  if (blendShapes) {
+    const direct = blendShapes[targetName];
+    if (direct !== undefined) return clamp01(direct);
+    const aliases = MORPH_ALIAS_FALLBACKS[targetName];
+    if (aliases) {
+      for (const alias of aliases) {
+        if (blendShapes[alias] !== undefined) return clamp01(blendShapes[alias]);
+      }
+    }
+  }
+  return clamp01(defaultWeight);
+}
+
 function evalNodeHierarchy(asset: ParsedGlbAsset, pose: PoseFrame): Float32Array[] {
   const n = asset.nodes.length;
   const worldMats: Float32Array[] = Array.from({ length: n }, () => mat4Identity(new Float32Array(16)));
   const local = new Float32Array(16);
+  const extraRotMat = new Float32Array(16);
   const poseRot = buildPoseRotMap(pose);
 
   const visited = new Uint8Array(n);
@@ -301,8 +342,13 @@ function evalNodeHierarchy(asset: ParsedGlbAsset, pose: PoseFrame): Float32Array
 
     const extra = poseRot[node.name];
     const hasExtra = extra && (Math.abs(extra[0]) > 1e-6 || Math.abs(extra[1]) > 1e-6 || Math.abs(extra[2]) > 1e-6);
-    if (node.matrix && !hasExtra) {
-      local.set(node.matrix);
+    if (node.matrix) {
+      if (hasExtra) {
+        mat4FromTRS(extraRotMat, [0, 0, 0], quatFromEulerXYZ(extra[0], extra[1], extra[2]), [1, 1, 1]);
+        mat4Multiply(local, node.matrix, extraRotMat);
+      } else {
+        local.set(node.matrix);
+      }
     } else {
       const q = hasExtra
         ? quatMul(node.rotation, quatFromEulerXYZ(extra[0], extra[1], extra[2]))
@@ -362,6 +408,7 @@ interface GpuPrimitive {
 
 export interface WebGl2AvatarRenderer {
   setAsset(asset: ParsedGlbAsset): void;
+  whenTexturesReady(): Promise<void>;
   setMode(mode: AvatarMode): void;
   setHour(hour: number): void;
   setHidden(hidden: boolean): void;
@@ -391,6 +438,8 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
     baseColor: loc('uBaseColor'),
     baseTex: loc('uBaseTex'),
     hasTex: loc('uHasTex'),
+    alphaMode: loc('uAlphaMode'),
+    alphaCutoff: loc('uAlphaCutoff'),
     lightDir: loc('uLightDir'),
     shadowTint: loc('uShadowTint'),
     rimColor: loc('uRimColor'),
@@ -405,6 +454,8 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
   let hour = 14;
   let hidden = false;
   let disposed = false;
+  let assetGen = 0;
+  let texturesReady: Promise<void> = Promise.resolve();
   let primitives: GpuPrimitive[] = [];
   let textures: (WebGLTexture | null)[] = [];
   let ownedBuffers: WebGLBuffer[] = [];
@@ -442,7 +493,9 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
     return buf;
   };
 
-  const uploadTextures = (next: ParsedGlbAsset) => {
+  const uploadTextures = (next: ParsedGlbAsset, gen: number) => {
+    const pending: Promise<void>[] = [];
+    gl.activeTexture(gl.TEXTURE0);
     textures = next.textures.map((t) => {
       if (t.sourceIndex === null || !next.images[t.sourceIndex]) return null;
       const img = next.images[t.sourceIndex];
@@ -453,22 +506,30 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       if (typeof createImageBitmap === 'function' && typeof Blob === 'function') {
         const blob = new Blob([img.bytes.slice()], { type: img.mimeType });
-        void createImageBitmap(blob).then((bmp) => {
-          if (disposed) return bmp.close?.();
+        const p = createImageBitmap(blob).then((bmp) => {
+          if (disposed || gen !== assetGen) {
+            bmp.close?.();
+            return;
+          }
+          gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, tex);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
           gl.generateMipmap(gl.TEXTURE_2D);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
           bmp.close?.();
         }).catch(() => {});
+        pending.push(p);
       }
       return tex;
     });
+    texturesReady = Promise.all(pending).then(() => {});
   };
 
   const setAsset = (next: ParsedGlbAsset) => {
+    const gen = ++assetGen;
     clearGpuAssets();
     asset = next;
-    uploadTextures(next);
+    uploadTextures(next, gen);
 
     const meshOwner = new Map<number, number>();
     for (const node of next.nodes) {
@@ -555,11 +616,11 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
 
   const applyMorphs = (prim: GpuPrimitive, pose: PoseFrame) => {
     if (!prim.src.morphTargets.length) return;
-    const bs = pose.blendShapes ?? {};
+    const bs = pose.blendShapes;
     let hash = '';
     for (let ti = 0; ti < prim.src.morphTargets.length; ti++) {
       const mt = prim.src.morphTargets[ti];
-      const w = bs[mt.name] !== undefined ? clamp01(bs[mt.name]) : clamp01(prim.defaultWeights[ti] ?? 0);
+      const w = resolveMorphWeight(mt.name, bs, prim.defaultWeights[ti] ?? 0);
       hash += `${w.toFixed(2)},`;
     }
     if (hash === prim.lastMorphHash) return;
@@ -567,7 +628,7 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
     prim.blendedPos.set(prim.src.positions);
     for (let ti = 0; ti < prim.src.morphTargets.length; ti++) {
       const mt = prim.src.morphTargets[ti];
-      const w = bs[mt.name] !== undefined ? clamp01(bs[mt.name]) : clamp01(prim.defaultWeights[ti] ?? 0);
+      const w = resolveMorphWeight(mt.name, bs, prim.defaultWeights[ti] ?? 0);
       if (w < 0.001 || !mt.positionDeltas) continue;
       for (let i = 0; i < prim.blendedPos.length; i++) {
         prim.blendedPos[i] += mt.positionDeltas[i] * w;
@@ -579,6 +640,9 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
 
   return {
     setAsset,
+    whenTexturesReady() {
+      return texturesReady;
+    },
     setMode(next) {
       mode = next;
     },
@@ -665,6 +729,9 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
         gl.uniform1f(uniforms.isFace, prim.isFace ? 1 : 0);
         gl.uniform1f(uniforms.isHair, prim.isHair ? 1 : 0);
         gl.uniform4f(uniforms.baseColor, c[0], c[1], c[2], c[3]);
+        const alphaModeInt = mat?.alphaMode === 'MASK' ? 1 : mat?.alphaMode === 'BLEND' ? 2 : 0;
+        gl.uniform1i(uniforms.alphaMode, alphaModeInt);
+        gl.uniform1f(uniforms.alphaCutoff, mat?.alphaCutoff ?? 0.5);
         if (tex) {
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -713,6 +780,7 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
     dispose() {
       if (disposed) return;
       disposed = true;
+      assetGen += 1;
       clearGpuAssets();
       gl.deleteTexture(jointTex);
       gl.deleteProgram(program);

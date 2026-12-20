@@ -84,6 +84,7 @@ export interface GlbMaterial {
   baseColorFactor: [number, number, number, number];
   baseColorTextureIndex: number | null;
   alphaMode: 'OPAQUE' | 'MASK' | 'BLEND';
+  alphaCutoff: number;
   doubleSided: boolean;
 }
 
@@ -103,6 +104,21 @@ export interface ParsedGlbAsset {
   bounds: { min: Vec3; max: Vec3; heightMeters: number };
 }
 
+function readComponentAsFloat(
+  dv: DataView,
+  off: number,
+  componentType: number,
+  normalized: boolean,
+): number {
+  if (componentType === 5126) return dv.getFloat32(off, true);
+  if (componentType === 5121) return normalized ? dv.getUint8(off) / 255 : dv.getUint8(off);
+  if (componentType === 5123) return normalized ? dv.getUint16(off, true) / 65535 : dv.getUint16(off, true);
+  if (componentType === 5120) return normalized ? Math.max(-1, dv.getInt8(off) / 127) : dv.getInt8(off);
+  if (componentType === 5122) return normalized ? Math.max(-1, dv.getInt16(off, true) / 32767) : dv.getInt16(off, true);
+  if (componentType === 5125) return dv.getUint32(off, true);
+  return 0;
+}
+
 function readAccessorAsFloat32(
   json: any,
   bin: Uint8Array,
@@ -110,37 +126,60 @@ function readAccessorAsFloat32(
 ): Float32Array | null {
   if (accessorIndex === undefined || accessorIndex < 0) return null;
   const acc = json.accessors?.[accessorIndex];
-  if (!acc || acc.bufferView === undefined) return null;
-  const view = json.bufferViews?.[acc.bufferView];
-  if (!view) return null;
+  if (!acc) return null;
+  const hasView = acc.bufferView !== undefined;
+  const hasSparse = Boolean(acc.sparse && acc.sparse.count > 0);
+  if (!hasView && !hasSparse) return null;
 
   const compCount = TYPE_COMPONENTS[acc.type];
   const compSize = COMPONENT_SIZE[acc.componentType];
   if (!compCount || !compSize) return null;
 
   const count = acc.count as number;
-  const baseOffset = (view.byteOffset ?? 0) + (acc.byteOffset ?? 0);
-  const stride = view.byteStride ?? compCount * compSize;
+  const normalized = Boolean(acc.normalized);
   const dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
   const out = new Float32Array(count * compCount);
 
-  for (let i = 0; i < count; i++) {
-    const row = baseOffset + i * stride;
-    for (let c = 0; c < compCount; c++) {
-      const off = row + c * compSize;
-      if (off + compSize > bin.byteLength) return out;
-      if (acc.componentType === 5126) {
-        out[i * compCount + c] = dv.getFloat32(off, true);
-      } else if (acc.componentType === 5121) {
-        out[i * compCount + c] = acc.normalized ? dv.getUint8(off) / 255 : dv.getUint8(off);
-      } else if (acc.componentType === 5123) {
-        out[i * compCount + c] = acc.normalized ? dv.getUint16(off, true) / 65535 : dv.getUint16(off, true);
-      } else if (acc.componentType === 5120) {
-        out[i * compCount + c] = acc.normalized ? Math.max(-1, dv.getInt8(off) / 127) : dv.getInt8(off);
-      } else if (acc.componentType === 5122) {
-        out[i * compCount + c] = acc.normalized ? Math.max(-1, dv.getInt16(off, true) / 32767) : dv.getInt16(off, true);
-      } else if (acc.componentType === 5125) {
-        out[i * compCount + c] = dv.getUint32(off, true);
+  if (hasView) {
+    const view = json.bufferViews?.[acc.bufferView];
+    if (!view) return null;
+    const baseOffset = (view.byteOffset ?? 0) + (acc.byteOffset ?? 0);
+    const stride = view.byteStride ?? compCount * compSize;
+    for (let i = 0; i < count; i++) {
+      const row = baseOffset + i * stride;
+      for (let c = 0; c < compCount; c++) {
+        const off = row + c * compSize;
+        if (off + compSize > bin.byteLength) return out;
+        out[i * compCount + c] = readComponentAsFloat(dv, off, acc.componentType, normalized);
+      }
+    }
+  }
+
+  if (hasSparse) {
+    const sp = acc.sparse;
+    const idxView = json.bufferViews?.[sp.indices?.bufferView];
+    const valView = json.bufferViews?.[sp.values?.bufferView];
+    const idxType = sp.indices?.componentType;
+    const idxSize = COMPONENT_SIZE[idxType];
+    if (idxView && valView && idxSize) {
+      const spCount = sp.count as number;
+      const idxBase = (idxView.byteOffset ?? 0) + (sp.indices.byteOffset ?? 0);
+      const valBase = (valView.byteOffset ?? 0) + (sp.values.byteOffset ?? 0);
+      const valStride = compCount * compSize;
+      for (let k = 0; k < spCount; k++) {
+        const iOff = idxBase + k * idxSize;
+        if (iOff + idxSize > bin.byteLength) break;
+        let targetIdx = 0;
+        if (idxType === 5121) targetIdx = dv.getUint8(iOff);
+        else if (idxType === 5123) targetIdx = dv.getUint16(iOff, true);
+        else if (idxType === 5125) targetIdx = dv.getUint32(iOff, true);
+        if (targetIdx >= count) continue;
+        const vRow = valBase + k * valStride;
+        for (let c = 0; c < compCount; c++) {
+          const vOff = vRow + c * compSize;
+          if (vOff + compSize > bin.byteLength) return out;
+          out[targetIdx * compCount + c] = readComponentAsFloat(dv, vOff, acc.componentType, normalized);
+        }
       }
     }
   }
@@ -282,6 +321,7 @@ export function parseGlb(input: ArrayBuffer | Uint8Array): ParsedGlbAsset {
       baseColorFactor: f as [number, number, number, number],
       baseColorTextureIndex: typeof pbr.baseColorTexture?.index === 'number' ? pbr.baseColorTexture.index : null,
       alphaMode: m.alphaMode === 'MASK' || m.alphaMode === 'BLEND' ? m.alphaMode : 'OPAQUE',
+      alphaCutoff: typeof m.alphaCutoff === 'number' && Number.isFinite(m.alphaCutoff) ? m.alphaCutoff : 0.5,
       doubleSided: Boolean(m.doubleSided),
     };
   });

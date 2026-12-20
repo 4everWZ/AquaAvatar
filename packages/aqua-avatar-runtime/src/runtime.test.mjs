@@ -29,9 +29,11 @@ import {
   mountAquaAvatar,
   parseGlb,
   periodFromHour,
+  resolveMorphWeight,
   setAquaSpaceMode,
   validateSpaceItem,
 } from './index.ts';
+import { parseGlbBrowser } from './preview_gl.mjs';
 import { createMotionEngine } from '../../motion-engine/index.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -469,6 +471,8 @@ function buildSyntheticGlb() {
     1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -0.4, 0, 1,
   ]);
   const imgBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const sparseIdx = new Uint16Array([1]);
+  const sparseVal = new Float32Array([0.015, -0.02, 0.005]);
 
   const chunks = [
     new Uint8Array(pos.buffer),
@@ -480,6 +484,8 @@ function buildSyntheticGlb() {
     new Uint8Array(morphPos.buffer),
     new Uint8Array(ibms.buffer),
     imgBytes,
+    new Uint8Array(sparseIdx.buffer),
+    new Uint8Array(sparseVal.buffer),
   ];
   const views = [];
   let cursor = 0;
@@ -508,24 +514,39 @@ function buildSyntheticGlb() {
       { bufferView: 5, componentType: 5126, count: 3, type: 'VEC4' },
       { bufferView: 6, componentType: 5126, count: 3, type: 'VEC3' },
       { bufferView: 7, componentType: 5126, count: 2, type: 'MAT4' },
+      {
+        componentType: 5126,
+        count: 3,
+        type: 'VEC3',
+        sparse: {
+          count: 1,
+          indices: { bufferView: 9, byteOffset: 0, componentType: 5123 },
+          values: { bufferView: 10, byteOffset: 0 },
+        },
+      },
     ],
     images: [{ mimeType: 'image/png', bufferView: 8, name: 'albedo' }],
     textures: [{ source: 0 }],
-    materials: [{ name: 'aqua_mat', pbrMetallicRoughness: { baseColorFactor: [0.2, 0.5, 0.9, 1], baseColorTexture: { index: 0 } } }],
+    materials: [{
+      name: 'aqua_mat',
+      alphaMode: 'MASK',
+      alphaCutoff: 0.45,
+      pbrMetallicRoughness: { baseColorFactor: [0.2, 0.5, 0.9, 1], baseColorTexture: { index: 0 } },
+    }],
     nodes: [
       { name: 'Hips', children: [1], translation: [0, 0.25, 0] },
-      { name: 'Head', translation: [0, 0.4, 0] },
+      { name: 'Head', matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0.4, 0, 1] },
       { name: 'AquaMesh', mesh: 0, skin: 0 },
     ],
     skins: [{ name: 'AquaRig', joints: [0, 1], inverseBindMatrices: 7 }],
     meshes: [{
       name: 'HeadMesh',
-      extras: { targetNames: ['Mouth_Gulp_Open'] },
+      extras: { targetNames: ['Mouth_Gulp_Open', 'Cheek_Puff_Chew'] },
       primitives: [{
         attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2, JOINTS_0: 4, WEIGHTS_0: 5 },
         indices: 3,
         material: 0,
-        targets: [{ POSITION: 6 }],
+        targets: [{ POSITION: 6 }, { POSITION: 8 }],
       }],
     }],
   };
@@ -552,15 +573,23 @@ function buildSyntheticGlb() {
 
 test('GLB 2.0 binary parser extracts geometry, skin, textures, morph targets, and FK matrices', () => {
   assert.throws(() => parseGlb(new Uint8Array(8)), RangeError);
+  assert.throws(() => parseGlbBrowser(new Uint8Array(8)), RangeError);
   const badMagic = new Uint8Array(24);
   assert.throws(() => parseGlb(badMagic), TypeError);
+  assert.throws(() => parseGlbBrowser(badMagic), TypeError);
 
-  const asset = parseGlb(buildSyntheticGlb());
+  const synthetic = buildSyntheticGlb();
+  const asset = parseGlb(synthetic);
+  const browserAsset = parseGlbBrowser(synthetic);
   assert.equal(asset.meshes.length, 1);
   assert.equal(asset.jointCount, 2);
   assert.equal(asset.images.length, 1);
   assert.equal(asset.images[0].mimeType, 'image/png');
+  assert.equal(asset.materials[0].alphaMode, 'MASK');
+  assert.ok(Math.abs(asset.materials[0].alphaCutoff - 0.45) < 1e-6);
+  assert.ok(Math.abs(browserAsset.materials[0].alphaCutoff - 0.45) < 1e-6);
   assert.equal(asset.morphTargetNames[0], 'Mouth_Gulp_Open');
+  assert.equal(asset.morphTargetNames[1], 'Cheek_Puff_Chew');
   assert.ok(Math.abs(asset.bounds.heightMeters - 0.85) < 1e-4);
 
   const prim = asset.meshes[0].primitives[0];
@@ -571,6 +600,17 @@ test('GLB 2.0 binary parser extracts geometry, skin, textures, morph targets, an
   assert.equal(prim.joints.length, 12);
   assert.equal(prim.weights.length, 12);
   assert.equal(prim.morphTargets[0].positionDeltas.length, 9);
+  // Sparse-only morph target accessor (bufferView omitted) must decode cleanly in both loaders.
+  const spDeltas = prim.morphTargets[1].positionDeltas;
+  const brSpDeltas = browserAsset.meshes[0].primitives[0].targets[1].posDelta;
+  assert.ok(spDeltas && Math.abs(spDeltas[3] - 0.015) < 1e-6 && Math.abs(spDeltas[4] + 0.02) < 1e-6 && spDeltas[0] === 0);
+  assert.ok(brSpDeltas && Math.abs(brSpDeltas[3] - 0.015) < 1e-6 && Math.abs(brSpDeltas[4] + 0.02) < 1e-6 && brSpDeltas[0] === 0);
+
+  // Canonical BlendShape alias resolution (blink -> eyeBlinkLeft / EA_blink_L, jawOpen -> EA_aa).
+  assert.equal(resolveMorphWeight('eyeBlinkLeft', { blink: 0.7 }), 0.7);
+  assert.equal(resolveMorphWeight('EA_blink_R', { blink: 0.6 }), 0.6);
+  assert.equal(resolveMorphWeight('EA_aa', { jawOpen: 0.8 }), 0.8);
+  assert.equal(resolveMorphWeight('EA_blink_L', { blink: 0.6, EA_blink_L: 0.2 }), 0.2);
 
   const matsNeutral = new Float32Array(MAX_SKIN_JOINTS * 16);
   const matsTurned = new Float32Array(MAX_SKIN_JOINTS * 16);
@@ -578,17 +618,61 @@ test('GLB 2.0 binary parser extracts geometry, skin, textures, morph targets, an
   computeSkinMatrices(asset, { headYaw: 0.6 }, matsTurned);
   assert.ok(matsTurned.every(Number.isFinite));
   assert.notEqual(matsNeutral[16], matsTurned[16], 'Head joint matrix should rotate with headYaw');
+  // Head node uses node.matrix with ty=0.4: applying headYaw must preserve its translation (ty stays 0.25, not -0.15).
+  assert.ok(Math.abs(matsNeutral[16 + 13] - matsTurned[16 + 13]) < 1e-5, 'node.matrix translation must survive pose rotation');
+
+  const checkFaceSparseMorphs = (parsed, browserParsed, faceMatName, formLabel) => {
+    const aiCare = ['Mouth_Gulp_Open', 'Cheek_Puff_Chew', 'Eye_Peek_Curious', 'Eye_Happy_Arc'];
+    for (const target of aiCare) {
+      let maxFace = 0;
+      let maxAll = 0;
+      for (const m of parsed.meshes) {
+        for (const pr of m.primitives) {
+          const mat = pr.materialIndex !== null ? parsed.materials[pr.materialIndex] : null;
+          const mt = pr.morphTargets.find((t) => t.name === target);
+          if (mt?.positionDeltas) {
+            for (let i = 0; i < mt.positionDeltas.length; i += 3) {
+              const d = Math.hypot(mt.positionDeltas[i], mt.positionDeltas[i + 1], mt.positionDeltas[i + 2]);
+              if (d > maxAll) maxAll = d;
+              if (mat?.name === faceMatName && d > maxFace) maxFace = d;
+            }
+          }
+        }
+      }
+      assert.ok(maxFace > 0.002, `${formLabel} ${faceMatName} sparse morph ${target} must decode >2mm delta, got ${maxFace}`);
+      assert.ok(maxAll > 0.01, `${formLabel} sparse morph ${target} must decode >10mm total delta, got ${maxAll}`);
+
+      let brMaxFace = 0;
+      for (const m of browserParsed.meshes) {
+        for (const pr of m.primitives) {
+          const mat = pr.mat !== null ? browserParsed.materials[pr.mat] : null;
+          if (!mat || mat.name !== faceMatName) continue;
+          const mt = pr.targets.find((t) => t.name === target);
+          if (mt?.posDelta) {
+            for (let i = 0; i < mt.posDelta.length; i += 3) {
+              const d = Math.hypot(mt.posDelta[i], mt.posDelta[i + 1], mt.posDelta[i + 2]);
+              if (d > brMaxFace) brMaxFace = d;
+            }
+          }
+        }
+      }
+      assert.ok(Math.abs(brMaxFace - maxFace) < 1e-5, `${formLabel} preview_gl sparse morph ${target} must match glb_loader`);
+    }
+  };
 
   // Optional smoke-parse of real local sculpted v1 GLBs if present via relative path.
   assert.ok(MAX_SKIN_JOINTS >= 256, `MAX_SKIN_JOINTS must support 177/240-bone sculpted rigs, got ${MAX_SKIN_JOINTS}`);
   const localChibi = path.resolve(pkgRoot, '../../.local/models/chibi_v1/aqua_chibi_v1.glb');
   if (fs.existsSync(localChibi)) {
-    const chibi = parseGlb(fs.readFileSync(localChibi));
+    const rawChibi = fs.readFileSync(localChibi);
+    const chibi = parseGlb(rawChibi);
+    const chibiBr = parseGlbBrowser(rawChibi);
     assert.ok(chibi.meshes.length > 0);
     assert.ok(chibi.images.length > 0);
     assert.ok(chibi.jointCount >= 41, `Expected >=41 sculpted Chibi joints, got ${chibi.jointCount}`);
     assert.ok(chibi.jointCount <= MAX_SKIN_JOINTS, `Chibi joints (${chibi.jointCount}) must fit MAX_SKIN_JOINTS (${MAX_SKIN_JOINTS})`);
     assert.ok(chibi.bounds.heightMeters > 0.5 && chibi.bounds.heightMeters < 1.6);
+    checkFaceSparseMorphs(chibi, chibiBr, 'N00_000_00_Face_00_SKIN', 'Chibi');
     const tailIdx = chibi.skins[0].jointNames.indexOf('J_Opt_C_FoxTail4_01');
     assert.ok(tailIdx >= 64, `Expected Chibi tail joint index >= 64, got ${tailIdx}`);
     const j0 = new Float32Array(MAX_SKIN_JOINTS * 16);
@@ -600,12 +684,15 @@ test('GLB 2.0 binary parser extracts geometry, skin, textures, morph targets, an
   }
   const localMature = path.resolve(pkgRoot, '../../.local/models/mature_v1/aqua_mature_v1.glb');
   if (fs.existsSync(localMature)) {
-    const mature = parseGlb(fs.readFileSync(localMature));
+    const rawMature = fs.readFileSync(localMature);
+    const mature = parseGlb(rawMature);
+    const matureBr = parseGlbBrowser(rawMature);
     assert.ok(mature.meshes.length > 0);
     assert.ok(mature.images.length > 0);
     assert.ok(mature.jointCount >= 41, `Expected >=41 sculpted Mature joints, got ${mature.jointCount}`);
     assert.ok(mature.jointCount <= MAX_SKIN_JOINTS, `Mature joints (${mature.jointCount}) must fit MAX_SKIN_JOINTS (${MAX_SKIN_JOINTS})`);
     assert.ok(mature.bounds.heightMeters > 1.2 && mature.bounds.heightMeters < 2.0);
+    checkFaceSparseMorphs(mature, matureBr, 'Material_head.001', 'Mature');
     const tailIdx = mature.skins[0].jointNames.indexOf('Aqua_caudal_04');
     assert.ok(tailIdx >= 0, 'Mature GLB must contain Aqua_caudal_04');
     const j0 = new Float32Array(MAX_SKIN_JOINTS * 16);
