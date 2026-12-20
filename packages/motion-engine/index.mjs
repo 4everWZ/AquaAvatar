@@ -11,6 +11,15 @@ import {
   TAIL_GROUND_Y,
   MAX_FLUKE_ROLL,
 } from './constraints.mjs';
+import {
+  CHIBI_V1_BONES,
+  CHIBI_V1_ARKIT52,
+  CHIBI_V1_AI_CARE_BLENDSHAPES,
+  CHIBI_V1_BLENDSHAPES,
+  eulerToQuat,
+  toContractPoseFrame,
+  mapPoseToChibiV1Rig,
+} from './rig_adapter.mjs';
 
 export {
   encodeIntent,
@@ -27,6 +36,13 @@ export {
   TAIL_BONE_COUNT,
   TAIL_GROUND_Y,
   MAX_FLUKE_ROLL,
+  CHIBI_V1_BONES,
+  CHIBI_V1_ARKIT52,
+  CHIBI_V1_AI_CARE_BLENDSHAPES,
+  CHIBI_V1_BLENDSHAPES,
+  eulerToQuat,
+  toContractPoseFrame,
+  mapPoseToChibiV1Rig,
 };
 
 const DEFAULT_DT = 1 / 60;
@@ -76,6 +92,7 @@ export function createMotionEngine(options = {}) {
   let targetZ = 0;
   let lastFrame = null;
   let stepCount = 0;
+  let timestampMs = 0;
 
   function initNeutralPose() {
     q.fill(0);
@@ -98,7 +115,9 @@ export function createMotionEngine(options = {}) {
       skillWeights: initialIntent.skillWeights,
     };
     constraints.reset(0, 0, 0);
+    timestampMs = 0;
     lastFrame = constraints.apply(q, v, phase, 0, 0, DEFAULT_DT, false);
+    lastFrame.timestampMs = timestampMs;
     stepCount = 0;
   }
 
@@ -202,7 +221,9 @@ export function createMotionEngine(options = {}) {
     if (phase < 0) phase += TWO_PI;
 
     // 4. Deterministic safety & secondary physics constraint layer.
+    timestampMs += dt * 1000;
     const frame = constraints.apply(q, v, phase, pred.rootVelX, pred.rootVelZ, dt, autoBlink);
+    frame.timestampMs = timestampMs;
     lastFrame = frame;
     stepCount++;
     return frame;
