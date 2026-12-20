@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS memories (
     last_reconsolidated_episode TEXT,
     last_reconsolidated_at      INTEGER,
     episode_id                  TEXT,
-    superseded_values_json      TEXT    NOT NULL DEFAULT '[]'
+    superseded_values_json      TEXT    NOT NULL DEFAULT '[]',
+    ngram_tokens                TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_memories_active
@@ -92,6 +93,23 @@ CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
     content_rowid='id',
     tokenize='unicode61'
 );
+
+CREATE TRIGGER IF NOT EXISTS trg_memories_fts_ai AFTER INSERT ON memories BEGIN
+    INSERT INTO memories_fts(rowid, subject, claim, space_item, ngram_tokens)
+    VALUES (new.id, new.subject, new.claim, coalesce(new.space_item, ''), new.ngram_tokens);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_memories_fts_ad AFTER DELETE ON memories BEGIN
+    INSERT INTO memories_fts(memories_fts, rowid, subject, claim, space_item, ngram_tokens)
+    VALUES ('delete', old.id, old.subject, old.claim, coalesce(old.space_item, ''), old.ngram_tokens);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_memories_fts_au AFTER UPDATE OF subject, claim, space_item, ngram_tokens ON memories BEGIN
+    INSERT INTO memories_fts(memories_fts, rowid, subject, claim, space_item, ngram_tokens)
+    VALUES ('delete', old.id, old.subject, old.claim, coalesce(old.space_item, ''), old.ngram_tokens);
+    INSERT INTO memories_fts(rowid, subject, claim, space_item, ngram_tokens)
+    VALUES (new.id, new.subject, new.claim, coalesce(new.space_item, ''), new.ngram_tokens);
+END;
 
 -- Suppression tombstones blocking re-extraction / resurrection after forget.
 CREATE TABLE IF NOT EXISTS tombstones (
