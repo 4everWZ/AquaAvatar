@@ -494,3 +494,71 @@ fn group_f_05_thirty_day_simulation_preemptible_sleep_and_bounded_hot_store() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn sleep_consolidate_preserves_active_turns_when_archive_unavailable_or_fails() {
+    // 1. In-memory store (archive_dir == None) skips rolling instead of dropping turns.
+    let mut mem_store = MemoryStore::in_memory();
+    let ep_mem = mem_store
+        .segment_turn_episode("desktop", "notes", None, 1_000, true)
+        .unwrap();
+    mem_store
+        .push_active_turn(ArchiveTurn {
+            source_id: "mem-t1".into(),
+            episode_id: Some(ep_mem),
+            scope: "owner".into(),
+            character_id: "aqua".into(),
+            user: "别丢掉这条没有冷归档的对话。".into(),
+            assistant: "不会丢，没有冷归档时先留在内存里。".into(),
+            timestamp: 1_000,
+        })
+        .unwrap();
+    let r_none = mem_store
+        .sleep_consolidate(1_000 + EPISODE_INACTIVITY_GAP_SECS + 60, 4, || false)
+        .unwrap();
+    assert_eq!(r_none.turns_rolled_to_cold, 0);
+    assert_eq!(r_none.episodes_archived, 0);
+    assert_eq!(mem_store.active_turn_count(), 1);
+
+    // 2. Real archive IO failure leaves active_turns intact and succeeds on retry.
+    let dir = temp_dir("archive-io-fail");
+    fs::create_dir_all(&dir).unwrap();
+    let blocker = dir.join("archive");
+    fs::write(&blocker, "not-a-directory").unwrap();
+
+    let mut store = MemoryStore::at_root(dir.clone()).unwrap();
+    let ep = store
+        .segment_turn_episode("desktop", "notes", None, 2_000, true)
+        .unwrap();
+    let turn = ArchiveTurn {
+        source_id: "io-t1".into(),
+        episode_id: Some(ep),
+        scope: "owner".into(),
+        character_id: "aqua".into(),
+        user: "冷归档失败时必须保留原对话。".into(),
+        assistant: "好的，写入成功前不会移除。".into(),
+        timestamp: 2_000,
+    };
+    store.push_active_turn(turn.clone()).unwrap();
+
+    let err = store
+        .sleep_consolidate(2_000 + EPISODE_INACTIVITY_GAP_SECS + 60, 4, || false)
+        .unwrap_err();
+    assert!(matches!(err, MemoryError::Io(_)));
+    assert_eq!(store.active_turn_count(), 1);
+    assert_eq!(store.archived_pointer_count(), 0);
+
+    // Unblock archive directory and retry cleanly.
+    fs::remove_file(&blocker).unwrap();
+    let r_ok = store
+        .sleep_consolidate(2_000 + EPISODE_INACTIVITY_GAP_SECS + 60, 4, || false)
+        .unwrap();
+    assert!(!r_ok.preempted);
+    assert_eq!(r_ok.turns_rolled_to_cold, 1);
+    assert_eq!(r_ok.episodes_archived, 1);
+    assert_eq!(store.active_turn_count(), 0);
+    let ptr = store.lookup_archive_by_source("io-t1").unwrap().clone();
+    assert_eq!(store.retrieve_archived(&ptr).unwrap(), turn);
+
+    let _ = fs::remove_dir_all(dir);
+}
