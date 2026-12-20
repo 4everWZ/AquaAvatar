@@ -1,0 +1,633 @@
+// Deterministic safety & physics constraint layer executed after every policy tick.
+// Guarantees:
+// 1. Hard joint angle & angular velocity limits
+// 2. Two-Bone Foot IK & zero-sliding stance contact locking (aligned with locomotion.mjs)
+// 3. 7-bone whale-tail 2nd-order inertia chain + floor plane (y >= tailGroundY)
+//    + strict axial roll/twist anti-flip constraint (zero 180° fluke flip)
+// 4. Hair / FinEar / Skirt SpringBone secondary dynamics
+// 5. All exported BlendShapes strictly clamped within [0, 1]
+
+import { POSE_DIM, BLENDSHAPE_START } from './neural_policy.mjs';
+
+export const TAIL_BONE_COUNT = 7;
+export const TAIL_GROUND_Y = 0.025; // Fluke half-thickness margin above y=0 floor (meters)
+export const MAX_TAIL_TWIST_PER_BONE = 0.09; // ~5.1 deg per segment
+export const MAX_FLUKE_ROLL = 0.40; // ~22.9 deg hard cap (nowhere near 90°/180° flip)
+export const MAX_FLUKE_ROLL_RATE = 2.0; // rad/s max roll rate
+export const MAX_FLUKE_DIFF_ROLL = 0.14; // rad max L/R differential twist
+
+// Chibi v1 proportions (meters, Y-up, Z-forward, bottom-center anchor at y=0)
+const HIP_HEIGHT = 0.28;
+const HIP_HALF_WIDTH = 0.062;
+const THIGH_LEN = 0.145;
+const SHIN_LEN = 0.145;
+const LEG_MAX_REACH = THIGH_LEN + SHIN_LEN - 0.008;
+const STRIDE_TRIGGER = 0.115;
+const SWING_DURATION = 0.22; // seconds
+
+const TAIL_ROOT_LOCAL_Y = 0.28;
+const TAIL_ROOT_LOCAL_Z = -0.065;
+const TAIL_SEG_LENGTHS = Object.freeze([0.068, 0.066, 0.062, 0.058, 0.056, 0.055, 0.055]); // 0.42m total
+const TAIL_REST_WORLD_PITCH = Object.freeze([-0.72, -0.78, -0.68, -0.52, -0.34, -0.14, 0.04]);
+const FLUKE_HALF_SPAN = 0.165;
+const FLUKE_AFT_OFFSET = 0.048;
+
+const MAX_GAZE_YAW = 0.55;
+const MAX_GAZE_PITCH = 0.42;
+
+// [minAngle, maxAngle, maxVel] for each of the 30 pose DOFs
+export const JOINT_LIMITS = Object.freeze([
+  [-4.0, 4.0, 1.2],    // 0: rootX
+  [-4.0, 4.0, 1.2],    // 1: rootZ
+  [-0.10, 0.08, 1.5],  // 2: rootY
+  [-1.35, 1.35, 4.0],  // 3: pelvisYaw
+  [-0.95, 0.95, 5.2],  // 4: headYaw
+  [-0.62, 0.72, 4.6],  // 5: headPitch
+  [-0.52, 0.52, 4.2],  // 6: headRoll
+  [-0.65, 0.65, 3.8],  // 7: chestYaw
+  [-0.40, 0.60, 3.5],  // 8: chestPitch
+  [-0.32, 0.50, 3.2],  // 9: spinePitch
+  [-0.65, 0.85, 4.2],  // 10: shoulderYawL
+  [-0.85, 0.65, 4.2],  // 11: shoulderYawR
+  [-1.55, 0.95, 5.0],  // 12: armPitchL
+  [-1.55, 0.95, 5.0],  // 13: armPitchR
+  [-0.95, 0.95, 5.2],  // 14: legSwingL
+  [-0.95, 0.95, 5.2],  // 15: legSwingR
+  [0.02, 1.65, 6.0],   // 16: kneeBendL
+  [0.02, 1.65, 6.0],   // 17: kneeBendR
+  [-0.68, 0.68, 4.0],  // 18: tailBaseYaw
+  [-0.35, 0.45, 3.0],  // 19: tailBasePitch
+  [0.0, 0.85, 3.2],    // 20: tailWaveAmp
+  [-0.28, 0.28, 2.4],  // 21: flukeTrimPitch
+  [0.0, 1.0, 8.0],     // 22: Mouth_Gulp_Open
+  [0.0, 1.0, 7.0],     // 23: Cheek_Puff_Chew
+  [0.0, 1.0, 7.0],     // 24: Eye_Peek_Curious
+  [0.0, 1.0, 7.0],     // 25: Eye_Happy_Arc
+  [0.0, 1.0, 12.0],    // 26: blink
+  [0.0, 1.0, 8.5],     // 27: jawOpen
+  [0.0, 1.0, 8.0],     // 28: eyeYawNorm
+  [0.0, 1.0, 8.0],     // 29: eyePitchNorm
+]);
+
+const SECONDARY_NAMES = Object.freeze([
+  'hairL', 'hairR', 'hairBack', 'finEarL', 'finEarR', 'skirtF', 'skirtB', 'skirtL', 'skirtR',
+]);
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function finiteOr(v, fallback = 0) {
+  return Number.isFinite(v) ? v : fallback;
+}
+
+/**
+ * Analytical 2-bone leg IK in the character's sagittal plane.
+ * Returns { swing, knee } radians.
+ */
+function solveTwoBoneLegIK(hipX, hipY, hipZ, footX, footY, footZ, rootYaw) {
+  // Vector from hip to foot expressed in character local frame (Z-forward, Y-up)
+  const dxW = footX - hipX;
+  const dzW = footZ - hipZ;
+  const sinY = Math.sin(rootYaw);
+  const cosY = Math.cos(rootYaw);
+  const localZ = dxW * sinY + dzW * cosY; // forward offset
+  const dy = footY - hipY; // negative downward
+
+  const distRaw = Math.hypot(localZ, dy);
+  const dist = clamp(distRaw, 0.06, LEG_MAX_REACH);
+
+  // Law of cosines for knee bend angle (0 = straight, >0 = bent backward)
+  const cosKnee = clamp((THIGH_LEN * THIGH_LEN + SHIN_LEN * SHIN_LEN - dist * dist) / (2 * THIGH_LEN * SHIN_LEN), -1, 1);
+  const interiorKnee = Math.acos(cosKnee);
+  const knee = clamp(Math.PI - interiorKnee, 0.02, 1.65);
+
+  // Angle of hip-to-foot vector relative to straight down (-Y)
+  const baseAngle = Math.atan2(localZ, -dy);
+  const cosAlpha = clamp((THIGH_LEN * THIGH_LEN + dist * dist - SHIN_LEN * SHIN_LEN) / (2 * THIGH_LEN * dist), -1, 1);
+  const alpha = Math.acos(cosAlpha);
+  const swing = clamp(baseAngle + alpha, -0.95, 0.95);
+
+  return { swing, knee };
+}
+
+/**
+ * Create the deterministic safety & secondary physics constraint layer.
+ * @param {{ tailGroundY?: number, maxFlukeRoll?: number }} [options]
+ */
+export function createConstraintsLayer(options = {}) {
+  const tailGroundY = Number.isFinite(options.tailGroundY) ? options.tailGroundY : TAIL_GROUND_Y;
+  const maxFlukeRoll = Number.isFinite(options.maxFlukeRoll) ? Math.min(options.maxFlukeRoll, MAX_FLUKE_ROLL) : MAX_FLUKE_ROLL;
+
+  // Foot contact state (world meters, Y-up, Z-forward).
+  const feet = {
+    L: { planted: true, x: -HIP_HALF_WIDTH, y: 0, z: 0, startX: -HIP_HALF_WIDTH, startZ: 0, targetX: -HIP_HALF_WIDTH, targetZ: 0, swingT: 0 },
+    R: { planted: true, x: HIP_HALF_WIDTH, y: 0, z: 0, startX: HIP_HALF_WIDTH, startZ: 0, targetX: HIP_HALF_WIDTH, targetZ: 0, swingT: 0 },
+  };
+  let lastFootSwap = 'R';
+
+  // 7-bone whale tail dynamic state (2nd-order oscillators).
+  const tailYaw = new Float32Array(TAIL_BONE_COUNT);
+  const tailYawV = new Float32Array(TAIL_BONE_COUNT);
+  const tailPitch = new Float32Array(TAIL_BONE_COUNT);
+  const tailPitchV = new Float32Array(TAIL_BONE_COUNT);
+  const tailRoll = new Float32Array(TAIL_BONE_COUNT);
+  const tailRollV = new Float32Array(TAIL_BONE_COUNT);
+  const tailWorldX = new Float32Array(TAIL_BONE_COUNT);
+  const tailWorldY = new Float32Array(TAIL_BONE_COUNT);
+  const tailWorldZ = new Float32Array(TAIL_BONE_COUNT);
+  const tailWorldPitch = new Float32Array(TAIL_BONE_COUNT);
+  let prevCumRoll = 0;
+  let flukeRollL = 0;
+  let flukeRollR = 0;
+  let prevRootYaw = 0;
+  let prevRootX = 0;
+  let prevRootZ = 0;
+
+  // Secondary spring-bone states (angle + velocity).
+  const secPos = new Float32Array(SECONDARY_NAMES.length);
+  const secVel = new Float32Array(SECONDARY_NAMES.length);
+
+  // Pre-allocated tail bone export records.
+  const tailBoneRecords = Array.from({ length: TAIL_BONE_COUNT }, (_, i) => ({
+    name: `Tail_0${i + 1}`,
+    pitch: 0,
+    yaw: 0,
+    roll: 0,
+    x: 0,
+    y: 0,
+    z: 0,
+  }));
+  const tailAnglesExport = new Array(TAIL_BONE_COUNT).fill(0);
+  const tailPitchExport = new Array(TAIL_BONE_COUNT).fill(0);
+  const tailRollExport = new Array(TAIL_BONE_COUNT).fill(0);
+  const flukeTips = {
+    L: { x: -FLUKE_HALF_SPAN, y: 0.09, z: -0.45, roll: 0 },
+    R: { x: FLUKE_HALF_SPAN, y: 0.09, z: -0.45, roll: 0 },
+  };
+  let travelAccum = 0;
+  let blinkTimer = 0;
+  let nextBlinkAt = 3.2;
+
+  function reset(rootX = 0, rootZ = 0, rootYaw = 0) {
+    const cosY = Math.cos(rootYaw);
+    const sinY = Math.sin(rootYaw);
+    feet.L.planted = true;
+    feet.L.x = rootX - HIP_HALF_WIDTH * cosY;
+    feet.L.z = rootZ + HIP_HALF_WIDTH * sinY;
+    feet.L.y = 0;
+    feet.L.swingT = 0;
+    feet.R.planted = true;
+    feet.R.x = rootX + HIP_HALF_WIDTH * cosY;
+    feet.R.z = rootZ - HIP_HALF_WIDTH * sinY;
+    feet.R.y = 0;
+    feet.R.swingT = 0;
+    lastFootSwap = 'R';
+
+    tailYaw.fill(0);
+    tailYawV.fill(0);
+    tailRoll.fill(0);
+    tailRollV.fill(0);
+    for (let i = 0; i < TAIL_BONE_COUNT; i++) {
+      tailPitch[i] = i === 0 ? TAIL_REST_WORLD_PITCH[0] : (TAIL_REST_WORLD_PITCH[i] - TAIL_REST_WORLD_PITCH[i - 1]);
+      tailPitchV[i] = 0;
+    }
+    prevCumRoll = 0;
+    flukeRollL = 0;
+    flukeRollR = 0;
+    prevRootYaw = rootYaw;
+    prevRootX = rootX;
+    prevRootZ = rootZ;
+    secPos.fill(0);
+    secVel.fill(0);
+    travelAccum = 0;
+    blinkTimer = 0;
+    nextBlinkAt = 3.2;
+    evaluateTailFK(rootX, 0, rootZ, rootYaw, 0);
+  }
+
+  function evaluateTailFK(rootX, rootYOffset, rootZ, rootYaw, tailBasePitchOff) {
+    const sinRoot = Math.sin(rootYaw);
+    const cosRoot = Math.cos(rootYaw);
+
+    // Tail root starts at pelvis back (-Z local)
+    let px = rootX + TAIL_ROOT_LOCAL_Z * sinRoot;
+    let py = Math.max(tailGroundY + 0.04, TAIL_ROOT_LOCAL_Y + rootYOffset);
+    let pz = rootZ + TAIL_ROOT_LOCAL_Z * cosRoot;
+
+    let cumYaw = rootYaw;
+    let cumPitch = 0;
+    let cumRoll = 0;
+
+    for (let i = 0; i < TAIL_BONE_COUNT; i++) {
+      cumYaw += tailYaw[i];
+      cumPitch += tailPitch[i] + (i === 0 ? tailBasePitchOff : 0);
+      cumPitch = clamp(cumPitch, -1.25, 0.75);
+      cumRoll += tailRoll[i];
+
+      // Enforce per-bone twist and hard cumulative anti-flip roll limits
+      if (Math.abs(cumRoll) > maxFlukeRoll) {
+        const clamped = Math.sign(cumRoll) * maxFlukeRoll;
+        tailRoll[i] -= (cumRoll - clamped);
+        tailRollV[i] *= -0.1;
+        cumRoll = clamped;
+      }
+
+      const segLen = TAIL_SEG_LENGTHS[i];
+      // Minimum pitch needed so segment tip satisfies y >= tailGroundY
+      const minSin = clamp((tailGroundY - py) / segLen, -1, 1);
+      const minPitch = Math.asin(minSin);
+      if (cumPitch < minPitch) {
+        const correction = minPitch - cumPitch;
+        tailPitch[i] += correction;
+        if (tailPitchV[i] < 0) tailPitchV[i] = 0;
+        cumPitch = minPitch;
+      }
+
+      const cp = Math.cos(cumPitch);
+      const sp = Math.sin(cumPitch);
+      // Tail points aft along (-sin(yaw), sin(pitch), -cos(yaw))
+      const dx = -Math.sin(cumYaw) * cp * segLen;
+      const dy = sp * segLen;
+      const dz = -Math.cos(cumYaw) * cp * segLen;
+
+      px += dx;
+      py += dy;
+      pz += dz;
+
+      // Exact floating-point guard on floor contact plane
+      if (py < tailGroundY) {
+        py = tailGroundY;
+        if (tailPitchV[i] < 0) tailPitchV[i] = 0;
+      }
+
+      tailWorldX[i] = px;
+      tailWorldY[i] = py;
+      tailWorldZ[i] = pz;
+      tailWorldPitch[i] = cumPitch;
+    }
+
+    // Fluke tip floor contact constraint: flatten axial roll first so neither tip clips floor
+    const endIdx = TAIL_BONE_COUNT - 1;
+    const endX = tailWorldX[endIdx];
+    const endY = tailWorldY[endIdx];
+    const endZ = tailWorldZ[endIdx];
+
+    const clearance = Math.max(0, endY - tailGroundY);
+    const maxRollForFloor = Math.asin(clamp(clearance / FLUKE_HALF_SPAN, 0, 1));
+    const safeRollLimit = Math.min(maxFlukeRoll, maxRollForFloor);
+    let safeCumRoll = clamp(cumRoll, -safeRollLimit, safeRollLimit);
+
+    // If flattening reduced roll, reflect gently into tailRoll[endIdx] and damp velocity
+    if (safeCumRoll !== cumRoll) {
+      tailRoll[endIdx] += (safeCumRoll - cumRoll);
+      tailRollV[endIdx] *= 0.15;
+    }
+
+    prevCumRoll = safeCumRoll;
+
+    // Slight symmetric wing flex keeping both flukes well below anti-flip threshold
+    const rawL = clamp(safeCumRoll + 0.025 * Math.sin(cumYaw * 2.0), -safeRollLimit, safeRollLimit);
+    const rawR = clamp(safeCumRoll - 0.025 * Math.sin(cumYaw * 2.0), -safeRollLimit, safeRollLimit);
+    if (Math.abs(rawL - rawR) > MAX_FLUKE_DIFF_ROLL) {
+      const mid = 0.5 * (rawL + rawR);
+      flukeRollL = mid + Math.sign(rawL - rawR) * (MAX_FLUKE_DIFF_ROLL * 0.5);
+      flukeRollR = mid - Math.sign(rawL - rawR) * (MAX_FLUKE_DIFF_ROLL * 0.5);
+    } else {
+      flukeRollL = rawL;
+      flukeRollR = rawR;
+    }
+
+    const sideCos = Math.cos(cumYaw);
+    const sideSin = Math.sin(cumYaw);
+    const fwdX = -Math.sin(cumYaw);
+    const fwdZ = -Math.cos(cumYaw);
+
+    const tipYL = Math.max(tailGroundY, endY + Math.sin(flukeRollL) * FLUKE_HALF_SPAN);
+    const tipYR = Math.max(tailGroundY, endY - Math.sin(flukeRollR) * FLUKE_HALF_SPAN);
+
+    flukeTips.L.x = endX - sideCos * FLUKE_HALF_SPAN * Math.cos(flukeRollL) + fwdX * FLUKE_AFT_OFFSET;
+    flukeTips.L.y = tipYL;
+    flukeTips.L.z = endZ + sideSin * FLUKE_HALF_SPAN * Math.cos(flukeRollL) + fwdZ * FLUKE_AFT_OFFSET;
+    flukeTips.L.roll = flukeRollL;
+
+    flukeTips.R.x = endX + sideCos * FLUKE_HALF_SPAN * Math.cos(flukeRollR) + fwdX * FLUKE_AFT_OFFSET;
+    flukeTips.R.y = tipYR;
+    flukeTips.R.z = endZ - sideSin * FLUKE_HALF_SPAN * Math.cos(flukeRollR) + fwdZ * FLUKE_AFT_OFFSET;
+    flukeTips.R.roll = flukeRollR;
+  }
+
+  function updateFootIK(q, rootX, rootZ, rootYaw, velX, velZ, dt) {
+    const cosY = Math.cos(rootYaw);
+    const sinY = Math.sin(rootYaw);
+    const hipLX = rootX - HIP_HALF_WIDTH * cosY;
+    const hipLZ = rootZ + HIP_HALF_WIDTH * sinY;
+    const hipRX = rootX + HIP_HALF_WIDTH * cosY;
+    const hipRZ = rootZ - HIP_HALF_WIDTH * sinY;
+    const hipY = Math.max(0.18, HIP_HEIGHT + q[2]);
+
+    const distL = Math.hypot(feet.L.x - hipLX, feet.L.z - hipLZ);
+    const distR = Math.hypot(feet.R.x - hipRX, feet.R.z - hipRZ);
+
+    // Advance active swing foot (never both in swing at once -> locomotion.mjs 'ground' invariant)
+    for (const side of ['L', 'R']) {
+      const f = feet[side];
+      if (!f.planted) {
+        f.swingT += dt / SWING_DURATION;
+        const hipX = side === 'L' ? hipLX : hipRX;
+        const hipZ = side === 'L' ? hipLZ : hipRZ;
+        // Dynamically refine landing target slightly so mid-motion reversals land cleanly under hip
+        f.targetX = hipX + clamp(velX * 0.14, -0.09, 0.09);
+        f.targetZ = hipZ + clamp(velZ * 0.14, -0.09, 0.09);
+        if (f.swingT >= 1.0) {
+          f.planted = true;
+          f.x = f.targetX;
+          f.z = f.targetZ;
+          f.y = 0;
+          f.swingT = 0;
+          lastFootSwap = side;
+        } else {
+          const u = f.swingT;
+          const s = u * u * (3 - 2 * u); // smoothstep
+          f.x = f.startX + (f.targetX - f.startX) * s;
+          f.z = f.startZ + (f.targetZ - f.startZ) * s;
+          f.y = Math.sin(u * Math.PI) * 0.032;
+        }
+      }
+    }
+
+    // Trigger new step when stretched beyond stride limit and BOTH feet are planted
+    if (feet.L.planted && feet.R.planted) {
+      const needL = distL > STRIDE_TRIGGER;
+      const needR = distR > STRIDE_TRIGGER;
+      if (needL || needR) {
+        const pick = (needL && needR)
+          ? (distL > distR ? 'L' : (distR > distL ? 'R' : (lastFootSwap === 'L' ? 'R' : 'L')))
+          : (needL ? 'L' : 'R');
+        const f = feet[pick];
+        const hipX = pick === 'L' ? hipLX : hipRX;
+        const hipZ = pick === 'L' ? hipLZ : hipRZ;
+        f.planted = false;
+        f.swingT = 0;
+        f.startX = f.x;
+        f.startZ = f.z;
+        f.targetX = hipX + clamp(velX * 0.15, -0.09, 0.09);
+        f.targetZ = hipZ + clamp(velZ * 0.15, -0.09, 0.09);
+      }
+    }
+
+    // Hard safety: ensure planted feet never drift beyond kinematic leg reach
+    const ikL = solveTwoBoneLegIK(hipLX, hipY, hipLZ, feet.L.x, feet.L.y, feet.L.z, rootYaw);
+    const ikR = solveTwoBoneLegIK(hipRX, hipY, hipRZ, feet.R.x, feet.R.y, feet.R.z, rootYaw);
+
+    q[14] = ikL.swing;
+    q[15] = ikR.swing;
+    q[16] = ikL.knee;
+    q[17] = ikR.knee;
+  }
+
+  function updateTailDynamics(q, phase, dt, rootVelX, rootVelZ) {
+    const rootX = q[0];
+    const rootZ = q[1];
+    const rootYOff = q[2];
+    const rootYaw = q[3];
+
+    const yawRate = clamp((rootYaw - prevRootYaw) / dt, -5.0, 5.0);
+    const linVelX = (rootX - prevRootX) / dt;
+    const linVelZ = (rootZ - prevRootZ) / dt;
+    const lateralInertia = clamp((linVelX * Math.cos(rootYaw) - linVelZ * Math.sin(rootYaw)) * 0.25, -0.35, 0.35);
+
+    const baseYawCmd = q[18];
+    const basePitchCmd = q[19];
+    const waveAmp = clamp(q[20], 0.0, 0.85);
+    const flukeTrim = clamp(q[21], -0.28, 0.28);
+
+    // 2nd-order inertia chain along Tail_01..Tail_07
+    const prevRollTotal = prevCumRoll;
+    for (let i = 0; i < TAIL_BONE_COUNT; i++) {
+      const t = i / (TAIL_BONE_COUNT - 1);
+      // Root stiffer, tip softer & lagging for natural hydrodynamic follow-through
+      const stiffness = 62 - t * 28;
+      const damping = 12 - t * 3.5;
+
+      const wave = Math.sin(phase - i * 0.62) * waveAmp * (0.14 + 0.16 * t);
+      const targetYaw = clamp(
+        (i === 0 ? baseYawCmd * 0.48 : 0) + wave - yawRate * (0.045 + 0.03 * t) - lateralInertia * (0.18 + 0.15 * t),
+        -0.38,
+        0.38,
+      );
+      const restLocalPitch = i === 0 ? TAIL_REST_WORLD_PITCH[0] : (TAIL_REST_WORLD_PITCH[i] - TAIL_REST_WORLD_PITCH[i - 1]);
+      const targetPitch = restLocalPitch + (i === TAIL_BONE_COUNT - 1 ? flukeTrim : basePitchCmd * 0.14);
+
+      // Gentle banking roll driven by yaw turn & wave, tightly capped per-bone
+      const targetRoll = clamp(
+        (-yawRate * 0.025 + Math.sin(phase - i * 0.55) * waveAmp * 0.05) * (0.35 + 0.65 * t),
+        -MAX_TAIL_TWIST_PER_BONE,
+        MAX_TAIL_TWIST_PER_BONE,
+      );
+
+      tailYawV[i] += (stiffness * (targetYaw - tailYaw[i]) - damping * tailYawV[i]) * dt;
+      tailYawV[i] = clamp(tailYawV[i], -3.6, 3.6);
+      tailYaw[i] = clamp(tailYaw[i] + tailYawV[i] * dt, -0.38, 0.38);
+
+      tailPitchV[i] += (stiffness * (targetPitch - tailPitch[i]) - damping * tailPitchV[i]) * dt;
+      tailPitchV[i] = clamp(tailPitchV[i], -2.8, 2.8);
+      tailPitch[i] = clamp(tailPitch[i] + tailPitchV[i] * dt, -1.0, 0.65);
+
+      tailRollV[i] += (stiffness * (targetRoll - tailRoll[i]) - (damping + 4.0) * tailRollV[i]) * dt;
+      tailRollV[i] = clamp(tailRollV[i], -1.2, 1.2);
+      const maxStepTwist = MAX_FLUKE_ROLL_RATE * dt / TAIL_BONE_COUNT;
+      const nextRoll = tailRoll[i] + clamp(tailRollV[i] * dt, -maxStepTwist, maxStepTwist);
+      tailRoll[i] = clamp(nextRoll, -MAX_TAIL_TWIST_PER_BONE, MAX_TAIL_TWIST_PER_BONE);
+    }
+
+    // Rate-limit total cumulative roll across the chain to eliminate sudden flips/sign inversions
+    let rawCumRoll = 0;
+    for (let i = 0; i < TAIL_BONE_COUNT; i++) rawCumRoll += tailRoll[i];
+    const maxDelta = MAX_FLUKE_ROLL_RATE * dt;
+    const boundedCum = clamp(rawCumRoll, prevRollTotal - maxDelta, prevRollTotal + maxDelta);
+    if (Math.abs(rawCumRoll - boundedCum) > 1e-6 && Math.abs(rawCumRoll) > 1e-6) {
+      const scale = boundedCum / rawCumRoll;
+      for (let i = 0; i < TAIL_BONE_COUNT; i++) {
+        tailRoll[i] *= scale;
+        tailRollV[i] *= 0.4;
+      }
+    }
+
+    evaluateTailFK(rootX, rootYOff, rootZ, rootYaw, 0);
+
+    prevRootYaw = rootYaw;
+    prevRootX = rootX;
+    prevRootZ = rootZ;
+
+    for (let i = 0; i < TAIL_BONE_COUNT; i++) {
+      tailAnglesExport[i] = tailYaw[i];
+      tailPitchExport[i] = tailWorldPitch[i];
+      tailRollExport[i] = tailRoll[i];
+      const rec = tailBoneRecords[i];
+      rec.pitch = tailWorldPitch[i];
+      rec.yaw = tailYaw[i];
+      rec.roll = tailRoll[i];
+      rec.x = tailWorldX[i];
+      rec.y = tailWorldY[i];
+      rec.z = tailWorldZ[i];
+    }
+  }
+
+  function updateSecondarySprings(q, v, dt, rootVelX, rootVelZ) {
+    const speed = Math.hypot(rootVelX, rootVelZ);
+    const headYawV = v[4];
+    const headRollV = v[6];
+    const headPitch = q[5];
+    const chestPitch = q[8];
+
+    // [hairL, hairR, hairBack, finEarL, finEarR, skirtF, skirtB, skirtL, skirtR]
+    const targets = [
+      clamp(-headRollV * 0.08 + speed * 0.12, -0.35, 0.35),
+      clamp(-headRollV * 0.08 - speed * 0.12, -0.35, 0.35),
+      clamp(headPitch * 0.25 + speed * 0.32, -0.25, 0.48),
+      clamp(-headYawV * 0.09 + q[25] * 0.18 + q[24] * 0.12, -0.32, 0.32),
+      clamp(headYawV * 0.09 + q[25] * 0.18 - q[24] * 0.06, -0.32, 0.32),
+      clamp(chestPitch * 0.15 + speed * 0.18, -0.22, 0.40),
+      clamp(-chestPitch * 0.12 + speed * 0.28, -0.22, 0.45),
+      clamp(headRollV * 0.04 + speed * 0.15, -0.30, 0.30),
+      clamp(-headRollV * 0.04 - speed * 0.15, -0.30, 0.30),
+    ];
+    const stiffs = [58, 58, 48, 72, 72, 62, 54, 62, 62];
+    const damps = [10, 10, 9.5, 11.5, 11.5, 10.5, 9.5, 10.5, 10.5];
+
+    for (let i = 0; i < SECONDARY_NAMES.length; i++) {
+      secVel[i] += (stiffs[i] * (targets[i] - secPos[i]) - damps[i] * secVel[i]) * dt;
+      secVel[i] = clamp(secVel[i], -4.5, 4.5);
+      secPos[i] = clamp(secPos[i] + secVel[i] * dt, -0.55, 0.55);
+    }
+  }
+
+  /**
+   * Apply joint limits, 2-bone foot IK, 7-bone whale tail physics + floor/anti-flip,
+   * secondary springs, and BlendShape clamping.
+   */
+  function apply(q, v, phase, rootVelX, rootVelZ, dt, autoBlink = true) {
+    // 1. Clamp root motion so planted foot cannot overstretch before swing triggers.
+    const rvx = finiteOr(rootVelX, 0);
+    const rvz = finiteOr(rootVelZ, 0);
+    const maxStep = 0.85 * dt;
+    const stepX = clamp(rvx * dt, -maxStep, maxStep);
+    const stepZ = clamp(rvz * dt, -maxStep, maxStep);
+
+    const prevX = q[0];
+    const prevZ = q[1];
+    q[0] = clamp(prevX + stepX, JOINT_LIMITS[0][0], JOINT_LIMITS[0][1]);
+    q[1] = clamp(prevZ + stepZ, JOINT_LIMITS[1][0], JOINT_LIMITS[1][1]);
+    const actualDx = q[0] - prevX;
+    const actualDz = q[1] - prevZ;
+    travelAccum += Math.hypot(actualDx, actualDz);
+
+    // 2. Enforce joint angle & velocity hard limits across all DOFs.
+    for (let i = 2; i < POSE_DIM; i++) {
+      const [lo, hi, maxV] = JOINT_LIMITS[i];
+      const safeV = clamp(finiteOr(v[i], 0), -maxV, maxV);
+      v[i] = safeV;
+      q[i] = clamp(finiteOr(q[i], 0), lo, hi);
+    }
+
+    // 3. Natural autonomous blink overlay (additive max into blink blendshape).
+    let autoBlinkAmt = 0;
+    if (autoBlink) {
+      blinkTimer += dt;
+      if (blinkTimer >= nextBlinkAt) {
+        const elapsed = blinkTimer - nextBlinkAt;
+        if (elapsed < 0.14) {
+          autoBlinkAmt = Math.sin((elapsed / 0.14) * Math.PI);
+        } else {
+          blinkTimer = 0;
+          nextBlinkAt = 2.8 + ((Math.sin(phase * 13.7 + q[0] * 7.1) * 0.5 + 0.5) * 2.2);
+        }
+      }
+    }
+
+    // 4. Two-Bone Foot IK & zero-sliding planted foot locking.
+    updateFootIK(q, q[0], q[1], q[3], actualDx / dt, actualDz / dt, dt);
+
+    // 5. 7-bone whale tail 2nd-order dynamics + floor contact + anti-flip hard constraint.
+    updateTailDynamics(q, phase, dt, actualDx / dt, actualDz / dt);
+
+    // 6. Hair / FinEar / Skirt SpringBone secondary dynamics.
+    updateSecondarySprings(q, v, dt, actualDx / dt, actualDz / dt);
+
+    // 7. Strict BlendShape clamping [0, 1].
+    const mouthGulpOpen = clamp(finiteOr(q[BLENDSHAPE_START + 0], 0), 0, 1);
+    const cheekPuffChew = clamp(finiteOr(q[BLENDSHAPE_START + 1], 0), 0, 1);
+    const eyePeekCurious = clamp(finiteOr(q[BLENDSHAPE_START + 2], 0), 0, 1);
+    const eyeHappyArc = clamp(finiteOr(q[BLENDSHAPE_START + 3], 0), 0, 1);
+    const blink = clamp(Math.max(finiteOr(q[BLENDSHAPE_START + 4], 0), autoBlinkAmt), 0, 1);
+    const jawOpen = clamp(finiteOr(q[BLENDSHAPE_START + 5], 0), 0, 1);
+    const eyeYawNorm = clamp(finiteOr(q[BLENDSHAPE_START + 6], 0.5), 0, 1);
+    const eyePitchNorm = clamp(finiteOr(q[BLENDSHAPE_START + 7], 0.5), 0, 1);
+
+    const secondary = {};
+    for (let i = 0; i < SECONDARY_NAMES.length; i++) {
+      secondary[SECONDARY_NAMES[i]] = secPos[i];
+    }
+
+    // Blender/Three.js-friendly joint map.
+    return {
+      rootPosition: [q[0], q[2], q[1]],
+      rootYaw: q[3],
+      headYaw: q[4],
+      headPitch: q[5],
+      headRoll: q[6],
+      chestYaw: q[7],
+      chestPitch: q[8],
+      spinePitch: q[9],
+      shoulderYawL: q[10],
+      shoulderYawR: q[11],
+      armPitchL: q[12],
+      armPitchR: q[13],
+      legSwingL: q[14],
+      legSwingR: q[15],
+      kneeBendL: q[16],
+      kneeBendR: q[17],
+      tailAngles: tailAnglesExport.slice(),
+      tailPitch: tailPitchExport.slice(),
+      tailRoll: tailRollExport.slice(),
+      tailBones: tailBoneRecords.map(b => ({ ...b })),
+      flukeRollL,
+      flukeRollR,
+      flukeTips: {
+        L: { ...flukeTips.L },
+        R: { ...flukeTips.R },
+      },
+      footContacts: {
+        L: { planted: feet.L.planted, x: feet.L.x, y: feet.L.y, z: feet.L.z },
+        R: { planted: feet.R.planted, x: feet.R.x, y: feet.R.y, z: feet.R.z },
+      },
+      secondary,
+      gaze: {
+        yaw: (eyeYawNorm - 0.5) * 2 * MAX_GAZE_YAW,
+        pitch: (eyePitchNorm - 0.5) * 2 * MAX_GAZE_PITCH,
+      },
+      blendShapes: {
+        Mouth_Gulp_Open: mouthGulpOpen,
+        Cheek_Puff_Chew: cheekPuffChew,
+        Eye_Peek_Curious: eyePeekCurious,
+        Eye_Happy_Arc: eyeHappyArc,
+        blink,
+        jawOpen,
+        eyeYaw: eyeYawNorm,
+        eyePitch: eyePitchNorm,
+      },
+      travel: travelAccum,
+      phase,
+    };
+  }
+
+  reset(0, 0, 0);
+
+  return Object.freeze({
+    apply,
+    reset,
+    tailGroundY,
+    maxFlukeRoll,
+  });
+}
