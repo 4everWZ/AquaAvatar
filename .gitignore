@@ -109,6 +109,7 @@
 !/packages/**/*.wgsl
 !/packages/**/Cargo.lock
 !/packages/**/uv.lock
+!/packages/companion/schema/*.sql
 
 !/plugins/
 !/plugins/**/
