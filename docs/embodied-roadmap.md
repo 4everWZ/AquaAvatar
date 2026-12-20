@@ -47,13 +47,31 @@
   - 企业微信（WeCom）官方互通
 - 任何具体 IM 适配器均不得被 `packages/engine/` 或 `packages/companion/src/` 直接导入。
 
-## 7. 五大上下文与记忆不变量
+## 7. 五大上下文与记忆不变量（单入口轻量化架构）
+
+全仓坚持单一 SQLite + 月度 Zstd 冷归档路线，**不引入 Neo4j 图数据库、在线 LoRA 或重型前台 Reranker**：
 
 1. **禁止固定轮数截断**：永远按模型窗口 `W` 核算预算，不使用固定 `last N turns`。
 2. **真实长上下文**：`Layer 0` 不可变核心（`<300 tokens`）→ `Layer 1` 技能与有界记忆（`DEFAULT_MEMORY_LIMIT = 100`）→ 剥离旧 `<runtime_directive>` 的历史 → `Layer 2` 临时 `<runtime_directive>`（仅离散标签）。
-3. **压缩硬预算 + 现代四柱减负**：`90% * W` 触发压缩，`floor((W - B - R) * 0.40)` 原子安装预算；准入控制与 TTL 主动清理；SQLite FTS5 CJK 2/3-gram + 实体/时间/空间物件混合按需检索；月度 Zstd/gzip 不可变冷归档 `.local/archive/YYYY-MM.jsonl.*` + SQLite `VACUUM` 维持热库 `<20 MB`。
-4. **原文可追溯**：所有记忆与摘要具备不可变 `(source_id, archive_vol, span, revision)` 溯源；摘要/模型输出不可自我晋升为 `verified`；遗忘写抑制墓碑防复活。
+3. **两阶段减负 + 现代四柱**：
+   - **L1 滞回批处理微剪枝**（`70% * W` 触发 → 批处理降至 `<=55% * W`）：零 LLM 清理过期工具输出、旧视觉帧、旧文件列表与旧 thinking 块，保留最近 `K` 组活跃/未闭合工具配对与固定活跃证据（如 `stomach` 文件）；占位 `[cleared:<kind> ref_id=<id> bytes=<n>]` 保持可追溯。
+   - **L2 压缩硬预算**：仅在 L1 后仍 `>=90% * W` 时触发原子压缩，预算 `floor((W - B - R) * 0.40)`，溢出/中断/revision 冲突即回滚。
+   - **四柱生命周期**：准入控制与 TTL 清理；按需混合检索（SQLite FTS5 CJK 2/3-gram + 实体/时间/空间物件索引 + 轻量索引表 `entity_edges`）；月度不可变冷归档 `.local/archive/YYYY-MM.jsonl.*` + SQLite `VACUUM` 维持热库 `<20 MB`。
+4. **原文可追溯、双时态与差分遗忘**：
+   - 不可变 `(source_id, archive_vol, span, revision)` 溯源；摘要/模型输出不可自我晋升为 `verified`；遗忘写抑制墓碑防复活。
+   - **双时态四时间戳**（`t_ingested`、`valid_from`、`valid_until`、`invalidated_at`）区分交易覆写/取消与自然过期；**五层级**（`pinned | trait | project | event | ephemeral`）。
+   - **FadeMem / REALM 差分遗忘 + 仅限验证再巩固**：`pinned` 永不衰减，`trait` 慢（180d）、`project` 中（30d）、`event` 到期离开活跃事实但保留历史可查、`ephemeral` 短 TTL；`strength < 0.15` 降级出热 Layer 1 或清除。**严禁回音室**：单纯检索入 prompt 绝不提升 `strength`，仅在用户复现/确认/独立佐证且满足 episode 冷却时再巩固。
+   - **Episode 切分与可抢占 Sleep-time 整合**：空闲 `>=30 min`、显式主题/任务切换或**无活跃共享任务/`stomach` 关联时**的跨渠道切换切分 `episode_id`（桌面拖入文件 5 分钟后经 QQ 整理保持连贯）。重型整合仅在空闲期执行，游标检查点、幂等且批次间可立即抢占。
 5. **权限不可扩张**：桌面、语音、IM 共用单一持久化个人 Aqua 身份，程序强制白名单、沙箱、撤销账本与主人 IM 白名单，零自我提权，与 `Tuber_Studio` 数据完全隔离。
+
+### Phase 2 验收门禁：50 例合成长程回归
+
+借鉴 LongMemEval / MemoryAgentBench 思路，Phase 2 合并前须通过 `>=50` 例合成长程测试回归，至少覆盖：
+- **偏好更新一致性**：更新偏好后绝不重复输出已被覆写的旧值；
+- **过期日程防复活**：过期的 `event` 不作为僵尸活跃事实复活，但仍可通过历史检索追溯原文；
+- **跨渠道/Episode 隔离与连续性**：无关话题按 `episode_id` 隔离并精确溯源到原始 span，同时关联同一活跃 `stomach` 任务时保持跨端连贯；
+- **防回音室**：反复纯检索不提升弱记忆 `strength`，仅验证强化可延缓衰减；
+- **30 天高频仿真**：证实经可抢占 Sleep-time 整合与冷归档后热库体积严格有界（无线性膨胀）。
 
 ## 8. 共享契约与架构守卫
 

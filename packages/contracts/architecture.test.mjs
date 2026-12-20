@@ -10,9 +10,21 @@ import {
   COMPACT_TRIGGER_RATIO,
   CONTEXT_CONTRACT_VERSION,
   DEFAULT_MEMORY_LIMIT,
+  DEMOTE_STRENGTH_THRESHOLD,
+  EPISODE_INACTIVITY_GAP_MS,
   HOT_DB_SOFT_LIMIT_BYTES,
   LAYER0_MAX_TOKENS,
+  LONG_HORIZON_MIN_CASES,
+  MEMORY_TIERS,
+  MICRO_PRUNE_TARGET_RATIO,
+  MICRO_PRUNE_TRIGGER_RATIO,
+  TIER_HALF_LIFE_DAYS,
   computeCompactionBudget,
+  decayMemoryStrength,
+  formatClearedPlaceholder,
+  shouldSegmentEpisode,
+  validateBiTemporalValidity,
+  validateEntityEdge,
   validateMemoryRecord,
   validateSourceLineage,
 } from './context.mjs';
@@ -215,12 +227,67 @@ test('contracts: context v1 constants, hard-budget compaction, lineage, and anti
   assert.equal(ARCHIVE_DIR_RELATIVE, '.local/archive');
 
   const budget = computeCompactionBudget({ windowTokens: 100000, baseTokens: 10000, reserveTokens: 5000, usedTokens: 90000 });
+  assert.equal(budget.microPruneTriggerTokens, 70000);
+  assert.equal(budget.microPruneTargetTokens, 55000);
   assert.equal(budget.triggerTokens, 90000);
   assert.equal(budget.installBudgetTokens, 34000);
+  assert.equal(budget.needsMicroPrune, true);
   assert.equal(budget.needsCompaction, true);
+  assert.equal(budget.deBloatStage, 'compact');
 
-  const under = computeCompactionBudget({ windowTokens: 100000, baseTokens: 10000, reserveTokens: 5000, usedTokens: 89999 });
+  const l1 = computeCompactionBudget({ windowTokens: 100000, baseTokens: 10000, reserveTokens: 5000, usedTokens: 70000 });
+  assert.equal(l1.needsMicroPrune, true);
+  assert.equal(l1.needsCompaction, false);
+  assert.equal(l1.deBloatStage, 'micro_prune');
+
+  const under = computeCompactionBudget({ windowTokens: 100000, baseTokens: 10000, reserveTokens: 5000, usedTokens: 69999 });
+  assert.equal(under.needsMicroPrune, false);
   assert.equal(under.needsCompaction, false);
+  assert.equal(under.deBloatStage, 'none');
+
+  assert.equal(MICRO_PRUNE_TRIGGER_RATIO, 0.7);
+  assert.equal(MICRO_PRUNE_TARGET_RATIO, 0.55);
+  assert.equal(DEMOTE_STRENGTH_THRESHOLD, 0.15);
+  assert.equal(EPISODE_INACTIVITY_GAP_MS, 30 * 60 * 1000);
+  assert.equal(LONG_HORIZON_MIN_CASES, 50);
+  assert.deepEqual(MEMORY_TIERS, ['pinned', 'trait', 'project', 'event', 'ephemeral']);
+  assert.equal(TIER_HALF_LIFE_DAYS.pinned, null);
+  assert.equal(TIER_HALF_LIFE_DAYS.trait, 180);
+  assert.equal(TIER_HALF_LIFE_DAYS.project, 30);
+
+  assert.equal(
+    formatClearedPlaceholder({ kind: 'tool_output', refId: 'tool:12', bytes: 4096 }),
+    '[cleared:tool_output ref_id=tool:12 bytes=4096]',
+  );
+  assert.throws(() => formatClearedPlaceholder({ kind: 'Bad-Kind', refId: 'tool:1', bytes: 10 }), TypeError);
+
+  const bt = validateBiTemporalValidity({ t_ingested: 100, valid_from: 100, valid_until: 500, invalidated_at: null });
+  assert.equal(Object.isFrozen(bt), true);
+  assert.throws(() => validateBiTemporalValidity({ t_ingested: 100, valid_from: 200, valid_until: 100 }), RangeError);
+
+  const edge = validateEntityEdge({
+    edge_id: 'edge:1',
+    src_entity: 'aqua',
+    relation: 'reads',
+    dst_entity: 'book:sea',
+    source_id: 'chat:conv1:12',
+    t_ingested: 100,
+    valid_from: 100,
+    valid_until: null,
+    invalidated_at: null,
+  });
+  assert.equal(Object.isFrozen(edge), true);
+
+  assert.equal(decayMemoryStrength({ tier: 'pinned', strength: 0.9, elapsedDays: 365 }), 0.9);
+  assert.ok(Math.abs(decayMemoryStrength({ tier: 'project', strength: 1.0, elapsedDays: 30 }) - 0.5) < 1e-9);
+  assert.ok(Math.abs(decayMemoryStrength({ tier: 'trait', strength: 1.0, elapsedDays: 180 }) - 0.5) < 1e-9);
+  assert.equal(decayMemoryStrength({ tier: 'event', strength: 0.8, elapsedDays: 10 }), 0.8);
+  assert.ok(decayMemoryStrength({ tier: 'ephemeral', strength: 1.0, elapsedDays: 3 }) < DEMOTE_STRENGTH_THRESHOLD);
+
+  assert.equal(shouldSegmentEpisode({ gapMs: 5 * 60 * 1000, channelChanged: true, hasSharedActiveTask: true }), false);
+  assert.equal(shouldSegmentEpisode({ gapMs: 5 * 60 * 1000, channelChanged: true, hasSharedActiveTask: false }), true);
+  assert.equal(shouldSegmentEpisode({ gapMs: 30 * 60 * 1000, hasSharedActiveTask: true }), true);
+  assert.equal(shouldSegmentEpisode({ topicChanged: true, hasSharedActiveTask: true }), true);
 
   const lineage = validateSourceLineage({
     source_id: 'chat:conv1:12',
@@ -238,9 +305,19 @@ test('contracts: context v1 constants, hard-budget compaction, lineage, and anti
     status: 'verified',
     origin: 'owner_explicit',
     text: 'Prefers concise Chinese replies.',
+    tier: 'trait',
+    strength: 0.95,
+    episode_id: 'ep:20261220:1',
+    t_ingested: 100,
+    valid_from: 100,
+    valid_until: null,
+    invalidated_at: null,
     lineage,
   });
   assert.equal(Object.isFrozen(verified), true);
+  assert.equal(verified.tier, 'trait');
+  assert.equal(verified.strength, 0.95);
+  assert.equal(verified.episode_id, 'ep:20261220:1');
   assert.throws(() => validateMemoryRecord({
     id: 'mem_bad_promo',
     status: 'verified',
