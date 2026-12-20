@@ -17,19 +17,23 @@ Every milestone is scored against both **hard machine-measured gates** and **pix
 | Grounded lobe pads (`grounded_pads_both_sides`) | `true` (`>= 150 mm²`/side) | `true` (`>= 400 mm²`/side) | `false` (one lobe floating or entire fluke flat-chopped) |
 | Central notch clearance (`notch_height_mm`) | `16 .. 42 mm` | `25 .. 68 mm` | `< 8 mm` (Chibi) / `< 12 mm` (Mature) |
 | Outer tip gentle arch (`tip_left_z_mm`, `tip_right_z_mm`) | `2 .. 48 mm` (warning outside) | `2 .. 55 mm` (warning outside) | Visual review rejection if flat slab or curled vertical hook |
-| Total fluke span (`fluke_span_mm`) | `500 .. 620 mm` | `740 .. 880 mm` | Outside 4K illustration morphological range |
-| Ankle heel proximity (`ankle_ventral_y_mm`) | `68 .. 138 mm` (`z ∈ [0.09, 0.16]`) | `108 .. 185 mm` (`z ∈ [0.15, 0.25]`) | Too far behind calves/heels (diagonal ramp) or clipping legs |
-| Compact rearward reach (`max_posterior_y_mm`) | `320 .. 440 mm` | `460 .. 610 mm` | Excessive trailing tail length (lizard ramp) |
-| Peduncle mid width / depth (`peduncle_mid_width_mm`, `peduncle_mid_depth_mm`) | `>= 195 / >= 170 mm` (`z ∈ [0.22, 0.34]`) | `>= 220 / >= 200 mm` (`z ∈ [0.58, 0.78]`) | Skinny/under-volumed tail trunk |
-| Ankle waist width (`ankle_waist_width_mm`) | `>= 132 mm` | `>= 112 mm` | Pinched/pencil-thin ankle junction |
-| Mid-lobe vertical thickness (`mid_lobe_thickness_mm`) | `>= 28 mm` | `>= 30 mm` | Paper-thin flat slab fluke |
-| Fluke dorsal mid-height (`fluke_dorsal_mid_z_mm`) | `>= 55 mm` | `>= 70 mm` | Flat fluke hidden in rear view |
+| Total fluke span (`fluke_span_mm`) | `575 .. 645 mm` (skirt-anchored `~610 mm`) | `690 .. 775 mm` (skirt-anchored `~732 mm`) | Outside 4K Rear 180° local-anchor morphological range |
+| Ankle heel proximity (`ankle_ventral_y_mm`, `ankle_dorsal_y_mm`) | `58 .. 115 mm` / `120 .. 215 mm` (`z ∈ [0.14, 0.21]`) | `88 .. 148 mm` / `155 .. 248 mm` (`z ∈ [0.20, 0.30]`) | Too far behind calves/heels (diagonal ramp) or clipping legs |
+| Compact rearward reach (`max_posterior_y_mm`) | `335 .. 398 mm` (`H`-ratio calibrated) | `410 .. 488 mm` (`H`-ratio calibrated) | Excessive trailing tail length (lizard ramp) |
+| Peduncle mid width / depth & oblate `W/D` (`peduncle_mid_width_mm`, `peduncle_mid_depth_mm`, `peduncle_mid_aspect`) | `200 .. 268 mm` / `130 .. 198 mm` / `W/D >= 1.18` | `145 .. 222 mm` / `115 .. 188 mm` / `W/D >= 1.08` | Cylindrical/skinny trunk or non-oblate cross-section |
+| Ankle waist width (`ankle_waist_width_mm`) | `135 .. 185 mm` | `84 .. 128 mm` | Pinched or overly thick ankle junction |
+| Mid-lobe vertical thickness (`mid_lobe_thickness_mm`) | `26 .. 64 mm` | `28 .. 70 mm` | Paper-thin flat slab or bloated brick fluke |
+| Fluke dorsal mid-height (`fluke_dorsal_mid_z_mm`) | `>= 66 mm` | `>= 86 mm` | Flat fluke hidden in rear view |
+| Fluke planform & notch (`fluke_chord_over_span`, `fluke_notch_depth_over_chord`) | `0.23 .. 0.46` / `>= 0.22` | `0.23 .. 0.46` / `>= 0.20` | Stubby/ribbon fluke or shallow un-notched trailing edge |
 | Dorsal fin protrusion | `0` | `0` | Any dorsal fin (visual G3 veto) |
 
-## 2. Rig, Skinning & BlendShape Contract (Hard Gate G2)
+## 2. Rig, Spatial Integrity, Bloomers & BlendShape Contract (Hard Gate G2)
 
 - **Tail manifoldness:** Tail mesh must have `0` non-manifold edges and `0` loose vertices.
 - **Skinning integrity:** `100%` of tail vertices bound to valid deform bones in the armature; every vertex weight sum within `[0.99, 1.01]`; maximum `<= 4` deform influences per vertex (WebGL2 `JOINTS_0`/`WEIGHTS_0` limit).
+- **Zero floating / interpenetrating assemblies (`g2_floating_check`):** Graph connectivity from Core body/dress/hair/tail plus direct structural-anchor seating checks on rear hair bows, ear bows, and waist bows (`<= 3.5–4.0 mm` gap limit; bows/ribbons cannot bridge hair chunks).
+- **Rear hair protrusion bounds (`g2_hair_bounds`):** Rear hair `max_y <= 268 mm` aligned to 4K Side 90° pixels (prevents protruding rear hair chunks).
+- **Under-skirt pumpkin bloomers & ruffled tail-hole collar (`g2_bloomer_check`):** Modeled per `structure-4k` Rows 2 & 4 with `0` loose vertices, valid UVs, `<= 4` normalized skin weights, ruffled collar aligned to tail root, and `0` vertices poking through outer skirt pleats or rear skirt slit.
 - **Pelvic continuity:** Tail root embeds smoothly behind the hips/skirt opening with zero visible air gap in `root-side`, `root-angle`, and `root-rear`.
 - **AI Care BlendShapes (exact names):**
   - `Mouth_Gulp_Open`: clean rounded open mouth, tongue stays cleanly inside lips.
@@ -38,11 +42,12 @@ Every milestone is scored against both **hard machine-measured gates** and **pix
   - `Eye_Happy_Arc`: radiant closed anime crescent smiling eyes (`^ ^`), zero half-shut drowsy irises.
   - All 4 keys must have measurable vertex displacement (`max_delta_mm >= 2.5 mm` hard gate in `blender_inspect.py`, target `>= 3.0 mm`) and rest value `0.0` in saved `.blend` / exported `.glb`.
 
-## 3. Anime-Game ("二游") Lookdev & Silhouette Standards (Visual Gate G3)
+## 3. Anime-Game ("二游") Lookdev, Natural Lighting & Soft IoU Workbench (Visual Gate G3)
 
-1. **White & Lace Purity:** Apron, headband frills, wrist cuffs, socks frills, petticoat tiers, and rear waist bow must read as **crisp luminous snow-white / warm ivory** with soft cool sky-periwinkle anime cel shadows — never muddy grey or heavy purple.
+1. **White & Lace Purity:** Apron, headband frills, wrist cuffs, socks frills, petticoat tiers, under-skirt bloomers, and rear waist bow must read as **crisp luminous snow-white / warm ivory** with soft cool sky-periwinkle anime cel shadows — never muddy grey or heavy purple.
 2. **Noise-Free Toon Harmony:** Every accessory material (especially waist bow knots and loops) must match the scene's clean anime cel/emission pipeline with zero raw Principled Monte Carlo grain.
-3. **Tail Material Richness:** Deep royal cobalt-sapphire dorsal -> luminous azure mid-tone -> translucent sky-cyan to ice-white swept fluke tips; smooth organic pearlescent ice-white ventral belly transition (zero harsh cuff line, zero dotted spine seam); continuous glossy water-sheen dorsal highlight + clean deep-indigo Fresnel rim.
+3. **Natural Tail Lighting & Pigment Richness:** Deep royal cobalt-sapphire dorsal -> luminous azure mid-tone -> translucent sky-cyan to ice-white swept fluke tips; smooth organic pearlescent ice-white ventral belly transition (zero harsh cuff line, zero dotted spine seam). **Do NOT paint the stylized bright vertical rectangular highlight strip down the tail center seam from the 2D illustration** — rely on normal natural directional toon shading + deep-indigo Fresnel rim.
+4. **Interactive HTML Calibration Workbench (Soft Scoring):** Full-body & lower-tail silhouette IoU and Red-Blue Diff maps are surfaced as non-blocking diagnostic scores in `.local/reviews/tail-<rev>/audit/workbench.html` alongside Q1 `%H` & local-anchor tables, SVG blueprints, onion-skin sliders, Structure-4K plates, and 25-part crops.
 4. **Silhouette & Framing Cleanliness:**
    - **Chibi:** Zero protruding rear waist bustle wedge; plush anime double-loop waist bow + broad softly curving swallowtail ribbons; arms gently relaxed outward so cute fingers read cleanly against the skirt with zero black outline dots; Cycles RGBA transparent renders.
    - **Mature:** Graceful vertical-draping S/J-curve tail close behind the calves before sweeping horizontally along the floor; seamless warm peach-ivory shin skin right down to the navy patent Mary Jane shoe collar (zero pale ankle halo); glossy dark navy patent shoes with crisp gold round buckles; continuous thickened ahoge curve; smooth rear skirt opening without jagged corners.

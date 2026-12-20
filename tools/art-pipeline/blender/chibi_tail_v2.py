@@ -41,27 +41,29 @@ RING_SEG = 192
 SUB_STEPS = 6
 
 # C2 centerline stations in world metres: (y, z, half_x, half_n, bone_t)
-# Re-sculpted directly against chibi-3view-4k.png & chibi-5view-details-4k.png:
-#   - Root seated deeply below rear skirt shelf & white bow (z=0.422 -> 0 intrusion into bow!)
-#   - Plump, pear-shaped Chibi peduncle dropping NEARLY VERTICALLY behind socks/heels (y_heel_back=0.060m)
-#   - Compact heel-level J-turn ending at max_y ~0.39-0.42m (was 0.548m lizard ramp!)
-#   - Wide, juicy, pillowy domed twin crescent flukes (span ~0.568m) clearly framing shoes in front & rear
+# Strictly 4K pixel-calibrated against chibi-3view-4k.png & chibi-3view-structure-4k.png:
+#   - Crown H = 1.050m, heel_back_y = 0.058m, skirt_w = 0.576m
+#   - Root seated watertightly inside bloomer ruffled tail-hole & below waist bow (z=0.416)
+#   - Oblate plump pear peduncle (W/D ~ 1.45) dropping vertically close behind socks/heels
+#   - Crisp hourglass ankle waist (width ~ 156mm @ z=0.17m) matching 4K Rear 180° (153mm!)
+#   - Smooth C2 heel-level J-bend into wide, arched, deeply-notched twin crescent flukes
+#     (span ~ 612mm matching 1.06*skirt, reach max_y ~ 372mm matching 0.29*H behind heel!)
 STATIONS: tuple[tuple[float, float, float, float, float], ...] = (
-    (0.068, 0.422, 0.044, 0.032, 0.00),
-    (0.106, 0.402, 0.084, 0.064, 0.40),
-    (0.136, 0.362, 0.108, 0.088, 0.95),
-    (0.152, 0.312, 0.118, 0.100, 1.55),
-    (0.156, 0.258, 0.116, 0.098, 2.20),
-    (0.162, 0.204, 0.106, 0.090, 2.85),
-    (0.174, 0.156, 0.094, 0.082, 3.45),
-    (0.194, 0.120, 0.086, 0.074, 4.05),
-    (0.222, 0.095, 0.088, 0.068, 4.60),
-    (0.254, 0.072, 0.125, 0.062, 5.10),
-    (0.286, 0.055, 0.188, 0.055, 5.50),
-    (0.316, 0.042, 0.246, 0.047, 5.85),
-    (0.342, 0.032, 0.282, 0.036, 6.00),
-    (0.364, 0.025, 0.296, 0.022, 6.00),
-    (0.378, 0.022, 0.292, 0.000, 6.00),
+    (0.068, 0.418, 0.044, 0.030, 0.00),
+    (0.094, 0.398, 0.088, 0.058, 0.40),
+    (0.110, 0.358, 0.112, 0.074, 0.95),
+    (0.117, 0.308, 0.118, 0.077, 1.55),
+    (0.118, 0.256, 0.106, 0.071, 2.20),
+    (0.123, 0.204, 0.085, 0.059, 2.85),
+    (0.136, 0.158, 0.078, 0.054, 3.45),
+    (0.158, 0.120, 0.088, 0.053, 4.05),
+    (0.188, 0.092, 0.118, 0.052, 4.60),
+    (0.222, 0.072, 0.172, 0.050, 5.10),
+    (0.256, 0.056, 0.236, 0.047, 5.50),
+    (0.285, 0.044, 0.284, 0.040, 5.82),
+    (0.308, 0.034, 0.312, 0.031, 6.00),
+    (0.325, 0.025, 0.318, 0.019, 6.00),
+    (0.336, 0.020, 0.310, 0.000, 6.00),
 )
 
 
@@ -113,7 +115,7 @@ def generate_chibi_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], n
     dy = np.gradient(cy)
     dz = np.gradient(cz)
     ang = np.unwrap(np.arctan2(dz, dy))
-    for _ in range(4):
+    for _ in range(8):
         ang[1:-1] = 0.25 * ang[:-2] + 0.5 * ang[1:-1] + 0.25 * ang[2:]
     ty = np.cos(ang)
     tz = np.sin(ang)
@@ -129,28 +131,34 @@ def generate_chibi_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], n
     cos_a = np.cos(theta)
     u = np.abs(sin_a)
 
-    # Convex rounded twin-petal whale fluke outer tips matching chibi-3view-4k.png
-    tip_round_x = 1.0 - 0.055 * trailing * (u ** 3.2)
+    # Graceful crescent whale-fluke wingtips matching chibi-3view-structure-4k.png Row 3 Right
+    tip_round_x = 1.0 - 0.032 * trailing * (u ** 3.4)
     x = rx[:, None] * sin_a * tip_round_x
 
-    # Plump, pillowy domed anime whale-fluke hydrofoil profile (lush height in rear & side views!)
-    foil_profile = 1.0 - fan * (0.18 * (u ** 1.75) + 0.10 * np.exp(-((u / 0.17) ** 2)))
+    # Sculpted domed anime whale-fluke hydrofoil: lush plump mid-lobe dome tapering cleanly to tips!
+    dome_arch = np.sin(np.clip(u, 0.0, 1.0) * math.pi * 0.72) ** 0.85
+    foil_profile = 1.0 - fan * (0.28 * (u ** 1.95) + 0.18 * np.exp(-((u / 0.15) ** 2))) + fan * 0.12 * dome_arch
     ventral_side = np.maximum(0.0, -cos_a)
+    dorsal_side = np.maximum(0.0, cos_a)
     local_n = rn[:, None] * cos_a * foil_profile
 
-    # Compact convex swept twin-petal planform matching chibi-3view-4k.png
-    lobe_belly = np.sin(np.clip(u, 0.0, 1.0) * math.pi * 0.56) ** 1.35
-    blade_sweep = fan * (0.042 * lobe_belly - 0.012 * (u ** 3.5))
-    notch_recess = fan * 0.038 * np.exp(-((u / 0.19) ** 2))
+    # Structure-4K Row 3 Right top-down fluke planform:
+    # Lush convex twin heart-bellies around u=0.44, gentle S-curve sweep into crescent tips,
+    # and a DEEP, CRISP central heart-shaped notch (notch/chord ~ 0.36-0.44!).
+    lobe_belly = np.exp(-(((u - 0.44) / 0.30) ** 2))
+    tip_sweep = _smootherstep(0.62, 1.00, u) * 0.028
+    blade_sweep = fan * (0.056 * lobe_belly + tip_sweep)
+    notch_recess = fan * 0.068 * np.exp(-((u / 0.18) ** 2))
     local_t = blade_sweep - notch_recess
 
     y = cy[:, None] + ny[:, None] * local_n + ty[:, None] * local_t
     z = cz[:, None] + nz[:, None] * local_n + tz[:, None] * local_t
 
-    # Symmetric notch lift + gentle outer tip cushion
-    notch_lift = fan * 0.010 * np.exp(-((u / 0.22) ** 2))
-    tip_arch = fan * 0.0035 * _smootherstep(0.65, 0.98, u) * (0.50 + 0.50 * trailing)
-    z = z + notch_lift + tip_arch
+    # Sculptural arched mid-lobe crest (fills Rear 180° crescent shoulder dome!) + clean notch lift + gentle tip arch
+    lobe_dome_z = fan * 0.014 * np.exp(-(((u - 0.36) / 0.28) ** 2)) * (0.35 + 0.65 * dorsal_side) * (1.0 - 0.55 * trailing)
+    notch_lift = fan * 0.012 * np.exp(-((u / 0.19) ** 2))
+    tip_arch = fan * 0.004 * _smootherstep(0.68, 0.99, u) * (0.45 + 0.55 * trailing)
+    z = z + lobe_dome_z + notch_lift + tip_arch
 
     # Softly cushion twin rounded ventral lobe pads onto z = 0.000m (strictly ventral so dorsal dome stays plump!)
     lobe_pad = fan * np.exp(-(((u - 0.44) / 0.30) ** 2)) * _smootherstep(0.60, 0.85, s_row)
@@ -267,20 +275,17 @@ def generate_chibi_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], n
     _tint((0.36, 0.62, 0.98), _smootherstep(0.10, -0.52, cos_flat) * (1.0 - _smootherstep(0.70, 0.96, s_flat)) * 0.48)
     _tint((0.83, 0.91, 1.00), ventral_mask * 0.90)
 
-    # Subtle natural broad anime water-sheen (soft organic luster, NO harsh vertical white tube!)
-    dorsal_gloss = np.exp(-((vx / 0.032) ** 2)) * _smootherstep(0.70, 0.99, cos_flat) * _smootherstep(0.18, 0.38, s_flat) * (1.0 - _smootherstep(0.64, 0.84, s_flat))
-    _tint((0.34, 0.68, 1.00), dorsal_gloss * 0.22)
-
-    # Luminous royal-sapphire -> vivid sky-azure -> translucent ice-white twin domed wings
+    # Pure natural lighting only — NO painted rectangular/vertical center highlight strip!
+    # Rich royal-sapphire -> vivid sky-azure -> translucent ice-white twin crescent wings
     fluke_mask = _smootherstep(0.50, 0.82, s_flat)
-    edge_glow = _smootherstep(0.62, 0.95, s_flat) * (0.48 + 0.52 * _smootherstep(0.08, 0.88, u_flat))
-    _tint((0.12, 0.46, 0.98), fluke_mask * 0.88)
-    _tint((0.52, 0.84, 1.00), edge_glow * 0.86)
-    _tint((0.88, 0.97, 1.00), _smootherstep(0.82, 1.00, s_flat) * (0.40 + 0.60 * u_flat) * 0.82)
+    edge_glow = _smootherstep(0.64, 0.96, s_flat) * (0.45 + 0.55 * _smootherstep(0.10, 0.90, u_flat))
+    _tint((0.09, 0.40, 0.96), fluke_mask * 0.86)
+    _tint((0.48, 0.82, 1.00), edge_glow * 0.84)
+    _tint((0.88, 0.97, 1.00), _smootherstep(0.84, 1.00, s_flat) * (0.40 + 0.60 * u_flat) * 0.82)
     ray_wave = np.square(np.sin(u_flat * 14.0 * math.pi))
-    _tint((0.66, 0.90, 1.00), fluke_mask * _smootherstep(0.25, 0.85, cos_flat) * ray_wave * (1.0 - _smootherstep(0.88, 1.00, s_flat)) * 0.14)
+    _tint((0.62, 0.88, 1.00), fluke_mask * _smootherstep(0.25, 0.85, cos_flat) * ray_wave * (1.0 - _smootherstep(0.88, 1.00, s_flat)) * 0.10)
     notch_accent = fluke_mask * np.exp(-((u_flat / 0.065) ** 2)) * _smootherstep(0.72, 0.96, s_flat)
-    _tint((0.025, 0.095, 0.52), notch_accent * 0.34)
+    _tint((0.018, 0.075, 0.46), notch_accent * 0.42)
 
     fluke_flex = _smootherstep(0.58, 0.82, s_flat) * _smootherstep(0.10, 0.55, u_flat)
     bone_params = np.column_stack([bt_flat, fluke_flex])
@@ -390,7 +395,7 @@ def _fit_chibi_tail_skeleton(arm: bpy.types.Object, samples: np.ndarray) -> list
             eb = ebones.get(bname)
             if eb is not None:
                 eb.head = inv @ Vector((0.042 * sign, fluke_base_y, fluke_base_z))
-                eb.tail = inv @ Vector((0.242 * sign, fluke_base_y + 0.076, 0.026))
+                eb.tail = inv @ Vector((0.268 * sign, fluke_base_y + 0.072, 0.028))
                 eb.roll = 0.0
                 updated.append(bname)
     finally:
@@ -607,7 +612,7 @@ def rebuild_chibi_rear_bow(arm: bpy.types.Object) -> dict:
         "rib_L": (0.64, 0.04, 0.96, 0.34),
     }
 
-    # 1. Soft plush cinched center knot seated snugly against the rear waist (z=0.478, y=0.130)
+    # 1. Crisp pillowed cinched center knot seated FLUSH against rear waist (z=0.470, y=0.106 -> gap <= 1mm!)
     knot = bpy.data.objects.get("Ivory bow center wrap")
     if knot is not None:
         nu, nv = 24, 16
@@ -616,12 +621,12 @@ def rebuild_chibi_rear_bow(arm: bpy.types.Object) -> dict:
         for i in range(nv + 1):
             v = i / nv
             ang_v = (v - 0.5) * math.pi
-            pinch = 0.80 + 0.20 * (math.sin(ang_v) ** 2)
+            pinch = 0.84 + 0.16 * (math.sin(ang_v) ** 2)
             for j in range(nu):
                 ang_u = j * math.tau / nu
-                cx = 0.022 * math.cos(ang_u) * pinch
-                cy = 0.132 + 0.017 * math.sin(ang_u) * math.cos(ang_v * 0.65)
-                cz = 0.478 + 0.020 * math.sin(ang_v) * (0.88 + 0.12 * math.cos(2.0 * ang_u))
+                cx = 0.026 * math.cos(ang_u) * pinch
+                cy = 0.106 + 0.017 * math.sin(ang_u) * math.cos(ang_v * 0.65)
+                cz = 0.470 + 0.022 * math.sin(ang_v) * (0.90 + 0.10 * math.cos(2.0 * ang_u))
                 verts.append((cx, cy, cz))
         for i in range(nv):
             for j in range(nu):
@@ -633,8 +638,8 @@ def rebuild_chibi_rear_bow(arm: bpy.types.Object) -> dict:
                     _grid_uv_box(j + 1, nu, i + 1, nv, box),
                     _grid_uv_box(j, nu, i + 1, nv, box),
                 ))
-        top_hub = len(verts); verts.append((0.0, 0.132, 0.478 + 0.020))
-        bot_hub = len(verts); verts.append((0.0, 0.132, 0.478 - 0.020))
+        top_hub = len(verts); verts.append((0.0, 0.106, 0.470 + 0.022))
+        bot_hub = len(verts); verts.append((0.0, 0.106, 0.470 - 0.022))
         for j in range(nu):
             k = (j + 1) % nu
             faces.append((top_hub, k, j))
@@ -644,7 +649,7 @@ def rebuild_chibi_rear_bow(arm: bpy.types.Object) -> dict:
         _replace_mesh_data(knot, verts, faces, fuvs, mat, arm, lambda _co: [(HIP_BONE, 1.0)])
         rebuilt.append(knot.name)
 
-    # 2. Sculpted anime folded maid bow loops hugging the rear waist (tucked neatly inside front silhouette!)
+    # 2. Wide, crisp anime maid bow loops hugging the rear waist horizontally (NO upright bunny-tail puff!)
     for name, sign, bkey in (
         ("Ivory rear satin bow loop", -1.0, "loop_R"),
         ("Ivory rear satin bow loop.001", 1.0, "loop_L"),
@@ -657,20 +662,17 @@ def rebuild_chibi_rear_bow(arm: bpy.types.Object) -> dict:
         box = uv_boxes[bkey]
         for i in range(nu + 1):
             t = i / nu
-            # Soft pleated fan loop tapering tightly into the center knot and rounding gently at outer edge
-            span_x = sign * (0.012 + 0.094 * math.sin(t * math.pi * 0.56))
-            center_y = 0.134 + 0.016 * math.sin(t * math.pi * 0.78) - 0.026 * (t ** 1.85)
-            center_z = 0.478 + 0.010 * math.sin(t * math.pi * 0.75) - 0.018 * (t ** 1.65)
-            flare = math.sin(t * math.pi * 0.78)
-            half_h = 0.012 + 0.032 * (flare ** 0.85) * (1.0 - 0.08 * t)
-            half_d = 0.008 + 0.015 * flare
-            # Subtle 12 deg natural cloth cant (not a flat tilted pancake!)
-            tilt = math.radians(12.0) * math.sin(t * math.pi * 0.7)
+            span_x = sign * (0.014 + 0.140 * math.sin(t * math.pi * 0.54))
+            center_y = 0.108 + 0.012 * math.sin(t * math.pi * 0.72) - 0.034 * (t ** 1.75)
+            center_z = 0.466 + 0.005 * math.sin(t * math.pi * 0.70) - 0.022 * (t ** 1.55)
+            flare = math.sin(t * math.pi * 0.80)
+            half_h = 0.014 + 0.036 * (flare ** 0.78) * (1.0 - 0.05 * t)
+            half_d = 0.009 + 0.014 * flare
+            tilt = math.radians(16.0) * math.sin(t * math.pi * 0.72)
             ct, st = math.cos(tilt), math.sin(tilt)
             for j in range(nv):
                 a = j * math.tau / nv
-                # Deep central satin pleat crease along the mid-height of each wing
-                pleat = 1.0 - 0.36 * math.exp(-((math.sin(a) / 0.22) ** 2)) * math.sin(t * math.pi)
+                pleat = 1.0 - 0.38 * math.exp(-((math.sin(a) / 0.22) ** 2)) * math.sin(t * math.pi)
                 ly = half_d * math.cos(a) * pleat
                 lz = half_h * math.sin(a)
                 x = span_x
@@ -698,7 +700,7 @@ def rebuild_chibi_rear_bow(arm: bpy.types.Object) -> dict:
         _replace_mesh_data(obj, verts, faces, fuvs, mat, arm, lambda _co: [(HIP_BONE, 1.0)])
         rebuilt.append(obj.name)
 
-    # 3. Gracefully draped swallowtail ribbons hugging the curved upper flanks of the skirt & tail
+    # 3. Broad crisp swallowtail ribbons draping smoothly over upper skirt & sleeker tail flanks
     for name, sign, b_swing, b_tip, bkey in (
         ("Ivory rear ribbon swallowtail", -1.0, "Q ribbon swing.R", "Q ribbon tip.R", "rib_R"),
         ("Ivory rear ribbon swallowtail.001", 1.0, "Q ribbon swing.L", "Q ribbon tip.L", "rib_L"),
@@ -712,14 +714,13 @@ def rebuild_chibi_rear_bow(arm: bpy.types.Object) -> dict:
         thick = 0.0046
         for i in range(nu + 1):
             t = i / nu
-            # Drape softly along the skirt/tail flanks with snug ~8mm contour clearance (zero stiff mid-air flare!)
-            cx = sign * (0.016 + 0.106 * (t ** 0.92))
-            cy = 0.138 + 0.092 * math.sin(t * math.pi * 0.62) - 0.010 * (t ** 2.0)
-            cz = 0.468 - 0.138 * (t ** 1.08)
-            width = 0.016 + 0.032 * (t ** 0.72)
-            yaw = sign * (0.48 + 0.24 * t)
+            cx = sign * (0.018 + 0.132 * (t ** 0.90))
+            cy = 0.116 + 0.072 * math.sin(t * math.pi * 0.58) - 0.016 * (t ** 2.0)
+            cz = 0.460 - 0.156 * (t ** 1.06)
+            width = 0.020 + 0.036 * (t ** 0.72)
+            yaw = sign * (0.42 + 0.22 * t)
             ax, ay = math.cos(yaw), -math.sin(yaw) * 0.52
-            nx, ny_v, nz_v = math.sin(yaw) * 0.36, 0.88, 0.30
+            nx, ny_v, nz_v = math.sin(yaw) * 0.34, 0.90, 0.28
             nlen = math.sqrt(nx * nx + ny_v * ny_v + nz_v * nz_v)
             nx, ny_v, nz_v = nx / nlen, ny_v / nlen, nz_v / nlen
 
@@ -728,7 +729,7 @@ def rebuild_chibi_rear_bow(arm: bpy.types.Object) -> dict:
                     u_pos = (j / nw) * 2.0 - 1.0
                     if side_idx == 1:
                         u_pos = -u_pos
-                    v_cut = (1.0 - abs(u_pos)) * 0.024 * (t ** 3.2)
+                    v_cut = (1.0 - abs(u_pos)) * 0.028 * (t ** 3.0)
                     camber = (1.0 - u_pos * u_pos) * 0.0035 * math.sin(t * math.pi)
                     off_n = (thick * 0.5 if side_idx == 0 else -thick * 0.5) + camber
                     px = cx + ax * (width * u_pos) + nx * off_n

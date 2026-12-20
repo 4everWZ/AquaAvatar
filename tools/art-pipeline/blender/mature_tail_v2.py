@@ -25,30 +25,32 @@ RING_SEG = 192
 SUB_STEPS = 6
 
 # C2 centerline stations in world metres: (y, z, half_x, half_n, bone_t)
-# Re-sculpted directly against mature-3view-4k.png & mature-5view-details-4k.png:
-#   - Stations 0..2 seat watertightly inside pelvis strictly below rear waist wrap & bow (0 bow intrusion!)
-#   - Stations 3..9 drape almost vertically in a graceful inward S-curve closely behind calves/heels
-#     (calves max_y=0.097 @ z=0.42, shin max_y=0.075 @ z=0.18, heel max_y=0.101 @ z=0.08)
-#   - Stations 10..17 turn smoothly at heel level into wide crescent flukes (span ~0.81m, reach ~0.55-0.58m!)
+# Strictly 4K pixel-calibrated against mature-3view-4k.png & mature-3view-structure-4k.png:
+#   - Crown H = 1.580m, heel_back_y = 0.098m, skirt_w = 0.660m
+#   - Stations 0..2 seat watertightly inside bloomer ruffled tail-hole & strictly below waist bow
+#   - Stations 3..9 drape vertically close behind calves/heels with oblate cross-section (W/D ~ 1.28)
+#     tapering cleanly into a sleek ankle waist (width ~ 104mm @ z=0.25m, matching 4K 96-108mm!)
+#   - Stations 10..17 turn smoothly at heel level into high-arched, deeply-notched twin crescent flukes
+#     (span ~ 736mm matching 1.11*skirt, compact reach max_y ~ 455mm matching 0.213*H behind heel!)
 MATURE_STATIONS: tuple[tuple[float, float, float, float, float], ...] = (
-    (0.015, 0.990, 0.044, 0.022, 0.00),
-    (0.078, 0.932, 0.078, 0.056, 0.35),
-    (0.145, 0.858, 0.104, 0.090, 0.95),
-    (0.194, 0.766, 0.118, 0.112, 1.70),
-    (0.222, 0.654, 0.120, 0.118, 2.45),
-    (0.228, 0.540, 0.112, 0.110, 3.20),
-    (0.222, 0.432, 0.094, 0.094, 3.85),
-    (0.214, 0.334, 0.076, 0.078, 4.45),
-    (0.210, 0.252, 0.064, 0.064, 5.00),
-    (0.220, 0.192, 0.062, 0.057, 5.45),
-    (0.248, 0.142, 0.078, 0.055, 5.85),
-    (0.288, 0.104, 0.136, 0.054, 6.22),
-    (0.338, 0.074, 0.222, 0.053, 6.55),
-    (0.392, 0.055, 0.308, 0.048, 6.82),
-    (0.442, 0.042, 0.372, 0.040, 7.00),
-    (0.484, 0.033, 0.405, 0.030, 7.00),
-    (0.514, 0.026, 0.414, 0.019, 7.00),
-    (0.530, 0.022, 0.408, 0.000, 7.00),
+    (0.018, 0.985, 0.044, 0.022, 0.00),
+    (0.074, 0.930, 0.078, 0.052, 0.35),
+    (0.124, 0.858, 0.104, 0.076, 0.95),
+    (0.156, 0.768, 0.112, 0.084, 1.70),
+    (0.172, 0.658, 0.106, 0.080, 2.45),
+    (0.174, 0.546, 0.096, 0.072, 3.20),
+    (0.168, 0.438, 0.080, 0.062, 3.85),
+    (0.160, 0.340, 0.064, 0.051, 4.45),
+    (0.158, 0.258, 0.052, 0.044, 5.00),
+    (0.172, 0.198, 0.056, 0.046, 5.45),
+    (0.200, 0.152, 0.086, 0.050, 5.85),
+    (0.238, 0.114, 0.154, 0.054, 6.22),
+    (0.280, 0.084, 0.236, 0.055, 6.55),
+    (0.322, 0.062, 0.304, 0.050, 6.82),
+    (0.358, 0.046, 0.350, 0.041, 7.00),
+    (0.386, 0.035, 0.372, 0.030, 7.00),
+    (0.405, 0.026, 0.374, 0.018, 7.00),
+    (0.415, 0.021, 0.366, 0.000, 7.00),
 )
 
 
@@ -100,7 +102,7 @@ def generate_mature_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], 
     dy = np.gradient(cy)
     dz = np.gradient(cz)
     ang = np.unwrap(np.arctan2(dz, dy))
-    for _ in range(4):
+    for _ in range(8):
         ang[1:-1] = 0.25 * ang[:-2] + 0.5 * ang[1:-1] + 0.25 * ang[2:]
     ty = np.cos(ang)
     tz = np.sin(ang)
@@ -116,28 +118,34 @@ def generate_mature_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], 
     cos_a = np.cos(theta)
     u = np.abs(sin_a)
 
-    # Graceful rounded-tapered broad crescent shoulders wider than the skirt
-    tip_round_x = 1.0 - 0.024 * trailing * (u ** 3.8)
+    # Graceful crescent outer wingtips matching mature-3view-structure-4k.png Row 3 Right
+    tip_round_x = 1.0 - 0.028 * trailing * (u ** 3.6)
     x = rx[:, None] * sin_a * tip_round_x
 
-    # Lush sculpted hydrofoil cross-section (volumetric dome in rear view & wag/lift stress poses)
-    foil_profile = 1.0 - fan * (0.20 * (u ** 1.70) + 0.10 * np.exp(-((u / 0.17) ** 2)))
+    # Sculpted domed hydrofoil cross-section: plump mid-lobe crescent arch tapering sleekly to tips!
+    dome_arch = np.sin(np.clip(u, 0.0, 1.0) * math.pi * 0.72) ** 0.85
+    foil_profile = 1.0 - fan * (0.28 * (u ** 1.90) + 0.18 * np.exp(-((u / 0.15) ** 2))) + fan * 0.14 * dome_arch
     ventral_side = np.maximum(0.0, -cos_a)
+    dorsal_side = np.maximum(0.0, cos_a)
     local_n = rn[:, None] * cos_a * foil_profile
 
-    # Convex broad crescent whale flukes matching mature-3view-4k.png
-    lobe_belly = np.sin(np.clip(u, 0.0, 1.0) * math.pi * 0.56) ** 1.38
-    blade_sweep = fan * (0.062 * lobe_belly - 0.014 * (u ** 3.6))
-    notch_recess = fan * 0.048 * np.exp(-((u / 0.18) ** 2))
+    # Structure-4K Row 3 Right top-down crescent planform:
+    # Lush convex twin lobes peaking around u=0.44, graceful S-curve sweep into crescent tips,
+    # and a DEEP, CRISP central heart-shaped notch (notch/chord ~ 0.32-0.40!).
+    lobe_belly = np.exp(-(((u - 0.44) / 0.30) ** 2))
+    tip_sweep = _smootherstep(0.62, 1.00, u) * 0.036
+    blade_sweep = fan * (0.068 * lobe_belly + tip_sweep)
+    notch_recess = fan * 0.078 * np.exp(-((u / 0.18) ** 2))
     local_t = blade_sweep - notch_recess
 
     y = cy[:, None] + ny[:, None] * local_n + ty[:, None] * local_t
     z = cz[:, None] + nz[:, None] * local_n + tz[:, None] * local_t
 
-    # Symmetric central notch lift + graceful subtle outer tip lift
-    notch_lift = fan * 0.012 * np.exp(-((u / 0.20) ** 2))
-    tip_arch = fan * 0.0045 * _smootherstep(0.65, 0.98, u) * (0.50 + 0.50 * trailing)
-    z = z + notch_lift + tip_arch
+    # High-arched crescent dorsal dome (fills Rear 180° missing RED crescent shoulders!) + crisp notch lift
+    lobe_dome_z = fan * 0.032 * np.exp(-(((u - 0.34) / 0.28) ** 2)) * (0.35 + 0.65 * dorsal_side) * (1.0 - 0.50 * trailing)
+    notch_lift = fan * 0.018 * np.exp(-((u / 0.19) ** 2))
+    tip_arch = fan * 0.006 * _smootherstep(0.68, 0.99, u) * (0.45 + 0.55 * trailing)
+    z = z + lobe_dome_z + notch_lift + tip_arch
 
     # Ground twin convex ventral cushions smoothly onto z = +0.20mm (strictly ventral so dorsal dome stays plump!)
     lobe_pad = fan * np.exp(-(((u - 0.44) / 0.29) ** 2)) * _smootherstep(0.64, 0.88, s_row)
@@ -251,24 +259,17 @@ def generate_mature_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], 
     _tint((0.36, 0.58, 0.96), _smootherstep(0.14, -0.48, cos_flat) * (1.0 - _smootherstep(0.72, 0.96, s_flat)) * 0.46)
     _tint((0.88, 0.93, 1.00), ventral_mask * 0.90)
 
-    # Glossy cobalt-azure vertical highlight ribbon along rear centerline matching mature-3view-4k.png
-    dorsal_gloss = np.exp(-((vx / 0.022) ** 2)) * _smootherstep(0.76, 0.99, cos_flat) * _smootherstep(0.14, 0.28, s_flat) * (1.0 - _smootherstep(0.66, 0.82, s_flat))
-    _tint((0.52, 0.82, 1.00), dorsal_gloss * 0.56)
-    core_spark = np.exp(-((vx / 0.008) ** 2)) * _smootherstep(0.88, 0.995, cos_flat) * _smootherstep(0.16, 0.30, s_flat) * (1.0 - _smootherstep(0.64, 0.78, s_flat))
-    _tint((0.86, 0.95, 1.00), core_spark * 0.62)
-    side_sheen = np.exp(-(((u_flat - 0.74) / 0.14) ** 2)) * _smootherstep(0.22, 0.68, s_flat) * (1.0 - _smootherstep(0.68, 0.84, s_flat))
-    _tint((0.28, 0.58, 0.98), side_sheen * 0.22)
-
-    # Radiant sapphire -> vivid azure -> translucent ice-white crescent flukes
+    # Pure natural lighting only — explicitly ZERO painted rectangular/vertical center highlight strip!
+    # Rich sapphire-cobalt -> vivid azure -> translucent ice-white crescent flukes
     fluke_mask = _smootherstep(0.50, 0.82, s_flat)
-    edge_glow = _smootherstep(0.62, 0.95, s_flat) * (0.48 + 0.52 * _smootherstep(0.08, 0.88, u_flat))
-    _tint((0.12, 0.46, 0.98), fluke_mask * 0.88)
-    _tint((0.52, 0.84, 1.00), edge_glow * 0.86)
-    _tint((0.88, 0.97, 1.00), _smootherstep(0.82, 1.00, s_flat) * (0.40 + 0.60 * u_flat) * 0.82)
+    edge_glow = _smootherstep(0.64, 0.96, s_flat) * (0.45 + 0.55 * _smootherstep(0.10, 0.90, u_flat))
+    _tint((0.09, 0.40, 0.96), fluke_mask * 0.86)
+    _tint((0.48, 0.82, 1.00), edge_glow * 0.84)
+    _tint((0.88, 0.97, 1.00), _smootherstep(0.84, 1.00, s_flat) * (0.40 + 0.60 * u_flat) * 0.82)
     ray_wave = np.square(np.sin(u_flat * 16.0 * math.pi))
-    _tint((0.66, 0.90, 1.00), fluke_mask * _smootherstep(0.22, 0.85, cos_flat) * ray_wave * (1.0 - _smootherstep(0.90, 1.00, s_flat)) * 0.16)
+    _tint((0.62, 0.88, 1.00), fluke_mask * _smootherstep(0.22, 0.85, cos_flat) * ray_wave * (1.0 - _smootherstep(0.90, 1.00, s_flat)) * 0.10)
     notch_accent = fluke_mask * np.exp(-((u_flat / 0.060) ** 2)) * _smootherstep(0.74, 0.96, s_flat)
-    _tint((0.018, 0.075, 0.46), notch_accent * 0.34)
+    _tint((0.016, 0.065, 0.42), notch_accent * 0.42)
 
     fluke_flex = _smootherstep(0.66, 0.90, s_flat) * _smootherstep(0.18, 0.65, u_flat)
     bone_params = np.column_stack([bt_flat, fluke_flex])
@@ -303,8 +304,8 @@ def fit_mature_tail_skeleton(rig: bpy.types.Object, chain: Sequence[str], leaves
         fb_z = float(samples[int(round(0.77 * (n - 1))), 1])
         for bname, sign in zip(leaves, (1.0, -1.0), strict=True):
             eb = ebones[bname]
-            eb.head = inv @ Vector((0.044 * sign, fb_y, fb_z))
-            eb.tail = inv @ Vector((0.340 * sign, fb_y + 0.098, 0.028))
+            eb.head = inv @ Vector((0.042 * sign, fb_y, fb_z))
+            eb.tail = inv @ Vector((0.318 * sign, fb_y + 0.084, 0.030))
             eb.roll = 0.0
     finally:
         bpy.ops.object.mode_set(mode="OBJECT")

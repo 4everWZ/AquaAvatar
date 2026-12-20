@@ -32,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+from bloomers_v1 import build_bloomers_and_tail_hole  # noqa: E402
 from chibi_tail_v2 import rebuild_chibi_rear_bow, rebuild_chibi_tail_and_rig  # noqa: E402
 
 REPO_ROOT = HERE.parents[2]
@@ -273,6 +274,89 @@ def _add_ai_care_shape_keys() -> list[str]:
     return added
 
 
+def _tuck_protruding_rear_hair() -> dict:
+    """Smoothly tuck Chibi's protruding back hair (372mm -> ~242mm) to match chibi-3view-4k.png Side 90°.
+
+    Applies the exact same displacement across `Basis`, mesh vertices, and every shape key
+    so facial expressions & Q05 structural keys stay 100% intact.
+    """
+    body = bpy.data.objects.get(BODY_NAME)
+    if body is None or body.type != "MESH":
+        return {"skipped": True}
+
+    mats = [ms.material.name if ms.material else "" for ms in body.material_slots]
+    rear_hair_slots = {i for i, mn in enumerate(mats) if mn in ("N00_000_Hair_00_HAIR_08", "N00_000_Hair_00_HAIR_09")}
+    n_v = len(body.data.vertices)
+    is_rear_hair = np.zeros(n_v, dtype=bool)
+    for poly in body.data.polygons:
+        if poly.material_index in rear_hair_slots:
+            for vi in poly.vertices:
+                is_rear_hair[vi] = True
+
+    kbs = body.data.shape_keys.key_blocks if body.data.shape_keys else None
+    src_co = np.empty(n_v * 3, dtype=np.float32)
+    if kbs is not None and "Basis" in kbs:
+        kbs["Basis"].data.foreach_get("co", src_co)
+    else:
+        body.data.vertices.foreach_get("co", src_co)
+    pts = src_co.reshape((-1, 3)).astype(np.float64)
+    mw = np.asarray(body.matrix_world, dtype=np.float64)
+    inv_rot = np.linalg.inv(mw[:3, :3])
+    world = pts @ mw[:3, :3].T + mw[:3, 3]
+
+    before_max_y = float(world[is_rear_hair, 1].max()) if np.any(is_rear_hair) else 0.0
+    # Smoothly compress excess rear protrusion beyond y=0.145 into [0.145, 0.244] with smooth cubic Z-fade
+    # across the upper back of the head (z in [0.84, 1.02]) so there is ZERO skull-step crease!
+    y_start = 0.145
+    y_cap = 0.244
+    mask = is_rear_hair & (world[:, 1] > y_start)
+    delta_w = np.zeros_like(world)
+    if np.any(mask):
+        wy = world[mask, 1]
+        wz = world[mask, 2]
+        zt = np.clip((1.01 - wz) / 0.18, 0.0, 1.0)
+        z_fade = zt * zt * (3.0 - 2.0 * zt)
+        excess = wy - y_start
+        span = y_cap - y_start
+        y_new = y_start + span * np.tanh(excess / 0.155)
+        z_lift = np.where((wz < 0.54) & (np.abs(world[mask, 0]) < 0.13), (0.54 - wz) * 0.28, 0.0)
+        delta_w[mask, 1] = (y_new - wy) * z_fade
+        delta_w[mask, 2] = z_lift * z_fade
+
+    # Also tuck stray legacy `Original dress under reference-fit Q skirt` edges tucked safely inside overskirt
+    old_dress_slots = {i for i, mn in enumerate(mats) if mn == "Original dress under reference-fit Q skirt"}
+    is_old_dress = np.zeros(n_v, dtype=bool)
+    for poly in body.data.polygons:
+        if poly.material_index in old_dress_slots:
+            for vi in poly.vertices:
+                is_old_dress[vi] = True
+    dress_mask = is_old_dress & (world[:, 1] > 0.08)
+    if np.any(dress_mask):
+        delta_w[dress_mask, 0] = -world[dress_mask, 0] * 0.35
+        delta_w[dress_mask, 1] = -(world[dress_mask, 1] - 0.06) * 0.65
+
+    delta_local = (delta_w @ inv_rot.T).astype(np.float32)
+
+    # Apply identically to mesh vertices AND every shape key so deltas never drift!
+    v_arr = np.empty(n_v * 3, dtype=np.float32)
+    body.data.vertices.foreach_get("co", v_arr)
+    body.data.vertices.foreach_set("co", (v_arr.reshape((-1, 3)) + delta_local).ravel())
+    if kbs is not None:
+        for kb in kbs:
+            arr = np.empty(n_v * 3, dtype=np.float32)
+            kb.data.foreach_get("co", arr)
+            kb.data.foreach_set("co", (arr.reshape((-1, 3)) + delta_local).ravel())
+    body.data.update()
+
+    after_world = world + delta_w
+    after_max_y = float(after_world[is_rear_hair, 1].max()) if np.any(is_rear_hair) else 0.0
+    return {
+        "movedHairVerts": int(mask.sum()),
+        "beforeMaxYmm": round(before_max_y * 1000.0, 2),
+        "afterMaxYmm": round(after_max_y * 1000.0, 2),
+    }
+
+
 def upgrade(src_blend: Path, out_blend: Path) -> dict:
     bpy.ops.wm.open_mainfile(filepath=str(src_blend.resolve()), load_ui=False, use_scripts=False)
     arm = bpy.data.objects.get(ARM_NAME)
@@ -283,7 +367,9 @@ def upgrade(src_blend: Path, out_blend: Path) -> dict:
         "source": src_blend.name,
         "blenderVersion": bpy.app.version_string,
         "sashFix": _fix_rear_sash_bustle(),
+        "hairTuck": _tuck_protruding_rear_hair(),
         "tailRebuild": rebuild_chibi_tail_and_rig(arm),
+        "bloomerBuild": build_bloomers_and_tail_hole(arm, "chibi"),
         "bowRebuild": rebuild_chibi_rear_bow(arm),
         "whitesPolish": _purify_anime_whites_and_lace(),
         "armsPose": _relax_arms_outward(),

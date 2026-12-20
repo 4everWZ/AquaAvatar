@@ -25,6 +25,12 @@ for p in (str(HARNESS_DIR), str(BLENDER_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+from blender_spatial_gates import (  # noqa: E402
+    check_bloomers_and_tail_hole,
+    check_floating_assemblies,
+    check_hair_bounds,
+    extract_anchors_and_tail_slices,
+)
 from tail_metrics import analyze_tail_mesh, evaluate_tail_gates  # noqa: E402
 
 AI_CARE_KEYS = ("Mouth_Gulp_Open", "Cheek_Puff_Chew", "Eye_Peek_Curious", "Eye_Happy_Arc")
@@ -561,6 +567,10 @@ def run_inspect(
     leg_clear = _check_leg_clearance(verts, form)
     skeys = _check_shape_keys(face_obj)
     missing_imgs = _check_missing_images()
+    floating = check_floating_assemblies(form)
+    hair_bounds = check_hair_bounds(form)
+    bloomer_check = check_bloomers_and_tail_hole(form, arm_obj, verts)
+    body_anchors, tail_slices = extract_anchors_and_tail_slices(form, verts)
 
     # Stress-pose deformation audit (real bone wag + lift). Require >=4 verified two-sided blade cells!
     stress_results = {}
@@ -621,11 +631,82 @@ def run_inspect(
                 ("fluke-top.png", cfg["fluke_target"], 180, 62, cfg["fluke_ortho"] * 1.12, macro_res, round(macro_res * 0.75)),
                 ("fluke-rear-3q.png", cfg["fluke_target"], 142, 18, cfg["fluke_ortho"] * 1.05, macro_res, round(macro_res * 0.75)),
                 ("face-closeup.png", cfg["face_target"], 10, 2, cfg["face_ortho"], macro_res, macro_res),
+                (
+                    "hair-side.png",
+                    (0.0, 0.08, 0.80) if form == "chibi" else (0.0, 0.10, 1.32),
+                    90,
+                    2,
+                    0.78 if form == "chibi" else 0.72,
+                    macro_res,
+                    macro_res,
+                ),
             ]
             for fname, tgt, az, el, sc, rw, rh in macros:
                 p = render_dir / fname
                 _render_shot(scene, cam, p, tgt, az, el, sc, rw, rh)
                 rendered_files.append(fname)
+
+            # Structure-4K Row 4 verification shots: lifted-tail under-skirt bloomers & ruffled tail-hole macro!
+            saved_lift = _apply_tail_stress_pose(arm_obj, cfg, "lift")
+            try:
+                _render_shot(
+                    scene,
+                    cam,
+                    render_dir / "bloomer-lift.png",
+                    (0.0, 0.12, 0.30) if form == "chibi" else (0.0, 0.14, 0.72),
+                    138,
+                    -18,
+                    0.66 if form == "chibi" else 0.84,
+                    macro_res,
+                    round(macro_res * 0.80),
+                )
+                rendered_files.append("bloomer-lift.png")
+                # Temporary cutaway of outer overskirt ONLY for anatomical tail-hole ruffle verification
+                cutaway_names = (
+                    ("Pleated navy overskirt • rear caudal opening", "Q05 skirt lining", "Q05 pleated underskirt",
+                     "Ruffled gathered petticoat tier 1", "Ruffled gathered petticoat tier 2",
+                     "Rounded ruffle piping 1", "Rounded ruffle piping 2",
+                     "Continuous hem border", "Continuous hem border.001", "Continuous hem border.002",
+                     "Ivory bow center wrap", "Ivory rear satin bow loop", "Ivory rear satin bow loop.001",
+                     "Ivory rear ribbon swallowtail", "Ivory rear ribbon swallowtail.001")
+                    if form == "chibi"
+                    else ("Aqua | Draped skirt left", "Aqua | Draped skirt right",
+                          "Aqua | Draped skirt left | inner gathered lavender", "Aqua | Draped skirt left | outer gathered ivory",
+                          "Aqua | Draped skirt right | inner gathered lavender", "Aqua | Draped skirt right | outer gathered ivory",
+                          "06 | Pleated rear lining", "06 | Rear waist wrap",
+                          "Mature waist bow | folded silk knot", "Spring_61_ribbon_left_loop",
+                          "Spring_62_ribbon_right_loop", "Spring_63_ribbon_left_tail", "Spring_64_ribbon_right_tail")
+                )
+                prev_hides = {}
+                hide_prefixes = (
+                    ("Crossed gold stems", "Fine linking arch", "Gold petal embroidery", "Tiny gold cross")
+                    if form == "chibi"
+                    else ()
+                )
+                for co in bpy.data.objects:
+                    if co.name in cutaway_names or any(co.name.startswith(pf) for pf in hide_prefixes):
+                        prev_hides[co.name] = co.hide_render
+                        co.hide_render = True
+                try:
+                    _render_shot(
+                        scene,
+                        cam,
+                        render_dir / "bloomer-hole.png",
+                        (0.0, 0.10, 0.36) if form == "chibi" else (0.0, 0.10, 0.85),
+                        152,
+                        -6,
+                        0.46 if form == "chibi" else 0.56,
+                        macro_res,
+                        round(macro_res * 0.82),
+                    )
+                    rendered_files.append("bloomer-hole.png")
+                finally:
+                    for cname, ph in prev_hides.items():
+                        co = bpy.data.objects.get(cname)
+                        if co is not None:
+                            co.hide_render = ph
+            finally:
+                _restore_pose(arm_obj, saved_lift)
 
             # Render real bone-driven stress poses for visual deformation QA.
             pose_res = max(512, round(width * 0.75))
@@ -667,6 +748,9 @@ def run_inspect(
         and leg_clear["pass"]
         and skeys["pass"]
         and len(missing_imgs) == 0
+        and floating["pass"]
+        and hair_bounds["pass"]
+        and bloomer_check["pass"]
     )
     stress_pass = all(v["pass"] for v in stress_results.values())
     motion_ok = True if motion_report is None else bool(motion_report["pass"])
@@ -674,6 +758,8 @@ def run_inspect(
         "form": form,
         "blend": blend_path.name,
         "blender_version": bpy.app.version_string,
+        "body_anchors": body_anchors,
+        "tail_slices": tail_slices,
         "g1_tail_metrics": tail_metrics,
         "g1_tail_gate": tail_gate,
         "g2_manifold": manifold,
@@ -683,6 +769,9 @@ def run_inspect(
         "g2_leg_clearance": leg_clear,
         "g2_shape_keys": skeys,
         "g2_missing_images": missing_imgs,
+        "g2_floating_check": floating,
+        "g2_hair_bounds": hair_bounds,
+        "g2_bloomer_check": bloomer_check,
         "g2_pass": g2_pass,
         "g2_stress_poses": stress_results,
         "g2_stress_pass": stress_pass,

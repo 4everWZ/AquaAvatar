@@ -13,6 +13,14 @@ from PIL import Image
 HARNESS_DIR = Path(__file__).resolve().parents[1] / "harness"
 sys.path.insert(0, str(HARNESS_DIR))
 
+from audit_workbench import build_audit_workbench  # noqa: E402
+from ref_calibration import (  # noqa: E402
+    build_svg_planform_and_cross_section,
+    build_svg_rear_blueprint,
+    build_svg_side_blueprint,
+    compute_hybrid_targets,
+    compute_silhouette_iou_and_diff,
+)
 from run_harness import _verify_webgl2_render, build_alignment_sheet, build_motion_sheet, evaluate_skill_qa_gate  # noqa: E402
 from tail_metrics import analyze_tail_mesh, evaluate_tail_gates  # noqa: E402
 
@@ -24,21 +32,23 @@ def _make_synthetic_tail(
     flip_flukes: bool = False,
     lift_z_m: float = 0.0,
     shallow_lizard: bool = False,
+    non_oblate: bool = False,
+    shallow_notch: bool = False,
     form: str = "chibi",
 ) -> tuple[list[tuple[float, float, float]], list[tuple[int, int, int]]]:
-    """Generate a closed smooth parametric whale-tail mesh matching 4K J-curve proportions (or defective ramp)."""
+    """Generate a closed smooth parametric whale-tail mesh matching 4K pixel-calibrated J/S proportions."""
     scale = 1.0 if form == "chibi" else 1.44
-    n_rows = 36
+    n_rows = 40
     n_seg = 48
     verts: list[tuple[float, float, float]] = []
     tris: list[tuple[int, int, int]] = []
     yaw = math.radians(yaw_deg)
-    cy_pivot = (0.30 if not shallow_lizard else 0.40) * scale
+    cy_pivot = (0.28 if not shallow_lizard else 0.40) * scale
 
     for r in range(n_rows):
         t = r / (n_rows - 1)  # 0 at pelvic root -> 1 at fluke trailing edge
         if shallow_lizard:
-            # Defective tail-11-style shallow diagonal skinny ramp sticking far backward
+            # Defective shallow diagonal skinny ramp sticking far backward
             cy = (0.08 + 0.46 * t) * scale
             cz = (0.45 * ((1.0 - t) ** 1.35) + 0.012) * scale
             half_x = (0.072 * (1.0 - 0.35 * math.sin(math.pi * min(1.0, t / 0.72)))) * scale
@@ -47,38 +57,46 @@ def _make_synthetic_tail(
             half_x = half_x * (1.0 - fan_s) + (0.215 * scale) * fan_s
             half_d = (0.068 * ((1.0 - t) ** 1.3) * (1.0 - fan_s) + 0.005 * (1.0 - t * 0.4)) * scale
         else:
-            # Steep anime whale-tail J-curve dropping vertically behind heels then sweeping into plump wide flukes
+            # 4K pixel-calibrated steep vertical anime whale tail with oblate peduncle, waist taper,
+            # arched crescent flukes, and crisp deep central heart notch!
             if form == "chibi":
-                cy = 0.085 + 0.095 * math.sin(min(1.0, t / 0.60) * math.pi * 0.5) + 0.195 * (max(0.0, t - 0.40) / 0.60) ** 1.7
-                cz = 0.425 * ((1.0 - t) ** 1.80) + 0.026
-                ped_w = 0.112 * (0.72 + 0.28 * math.sin(min(1.0, t / 0.52) * math.pi))
-                fan = max(0.0, (t - 0.56) / 0.44)
+                cy = 0.104 + 0.024 * math.sin(min(1.0, t / 0.56) * math.pi * 0.5) + 0.195 * (max(0.0, t - 0.38) / 0.62) ** 1.75
+                cz = 0.415 * ((1.0 - t) ** 1.65) + 0.022
+                # Plump upper belly (z~0.30, t~0.18) tapering to hourglass waist at ankle (z~0.17, t~0.44)
+                ped_w = 0.078 + 0.042 * math.exp(-(((t - 0.18) / 0.14) ** 2))
+                fan = max(0.0, (t - 0.62) / 0.38)
                 fan_s = fan * fan * (3.0 - 2.0 * fan)
-                half_x = ped_w * (1.0 - fan_s) + 0.280 * fan_s
-                half_d = 0.096 * (1.0 - 0.50 * (t ** 1.15)) * (1.0 - 0.30 * fan_s) + 0.024 * fan_s * (1.0 - 0.45 * fan)
+                half_x = ped_w * (1.0 - fan_s) + 0.305 * fan_s
+                half_d = (0.072 if not non_oblate else 0.125) * (1.0 - 0.42 * (t ** 1.1)) * (1.0 - 0.25 * fan_s) + 0.024 * fan_s * (1.0 - 0.45 * fan)
             else:
-                cy = 0.12 + 0.10 * math.sin(min(1.0, t / 0.60) * math.pi * 0.5) + 0.305 * (max(0.0, t - 0.42) / 0.58) ** 1.65
-                cz = 0.90 * ((1.0 - t) ** 1.95) + 0.032
-                ped_w = 0.122 * (0.62 + 0.38 * math.sin(min(1.0, t / 0.48) * math.pi))
-                fan = max(0.0, (t - 0.58) / 0.42)
+                cy = 0.095 + 0.062 * math.sin(min(1.0, t / 0.56) * math.pi * 0.5) + 0.220 * (max(0.0, t - 0.40) / 0.60) ** 1.75
+                cz = 0.900 * ((1.0 - t) ** 1.85) + 0.026
+                ped_w = 0.106 * (0.48 + 0.52 * math.sin(min(1.0, t / 0.48) * math.pi))
+                fan = max(0.0, (t - 0.60) / 0.40)
                 fan_s = fan * fan * (3.0 - 2.0 * fan)
-                half_x = ped_w * (1.0 - fan_s) + 0.405 * fan_s
-                half_d = 0.115 * (1.0 - 0.56 * (t ** 1.2)) * (1.0 - 0.28 * fan_s) + 0.028 * fan_s * (1.0 - 0.45 * fan)
+                half_x = ped_w * (1.0 - fan_s) + 0.368 * fan_s
+                half_d = (0.074 if not non_oblate else 0.120) * (1.0 - 0.46 * (t ** 1.15)) * (1.0 - 0.24 * fan_s) + 0.028 * fan_s * (1.0 - 0.42 * fan)
 
         for j in range(n_seg):
             ang = 2.0 * math.pi * j / n_seg
             s, c = math.sin(ang), math.cos(ang)  # s=lateral, c=+1 dorsal, c=-1 ventral
             x = half_x * s
             a = abs(s)
-            # Swept crescent trailing edge on blades
-            sweep = fan_s * (0.040 if not shallow_lizard else 0.055) * scale * (a ** 1.6)
+            # Structure-4K swept crescent trailing edge + deep central heart notch
+            if shallow_notch:
+                sweep = fan_s * (0.015 * scale * (1.0 - a) + 0.005 * scale * a)
+            else:
+                belly = math.exp(-(((a - 0.44) / 0.30) ** 2))
+                notch_cut = 0.064 * scale * math.exp(-((a / 0.19) ** 2))
+                sweep = fan_s * ((0.052 * scale * belly + 0.024 * scale * (a ** 2.2) - notch_cut) if not shallow_lizard else (0.055 * scale * (a ** 1.6)))
             y = cy + half_d * c * (1.0 - fan_s * 0.72) + sweep
-            # Smooth plump hydrofoil cross-section (zero sudden step bump on dorsal crest!)
-            foil = 1.0 - fan_s * 0.28 * (a ** 1.6)
-            z_thick = half_d * c * foil * (0.35 + 0.65 * fan_s)
-            notch = fan_s * 0.016 * scale * math.exp(-((a / 0.22) ** 2)) * (1.0 - max(0.0, c) * 0.8)
-            tip_arch = fan_s * 0.006 * scale * (a ** 2.4) * (1.0 - max(0.0, c) * 0.6)
-            z = cz + z_thick + notch + tip_arch
+            # Smooth plump hydrofoil cross-section + arched crescent mid-lobe crest
+            foil = 1.0 - fan_s * 0.26 * (a ** 1.7)
+            z_thick = half_d * c * foil * (0.40 + 0.60 * fan_s)
+            dome_z = fan_s * (0.020 if form == "chibi" else 0.036) * math.exp(-(((a - 0.36) / 0.28) ** 2)) * (0.35 + 0.65 * max(0.0, c)) * (1.0 - 0.45 * fan)
+            notch = fan_s * 0.018 * scale * math.exp(-((a / 0.20) ** 2)) * (1.0 - max(0.0, c) * 0.6)
+            tip_arch = fan_s * 0.006 * scale * (a ** 2.4) * (1.0 - max(0.0, c) * 0.5)
+            z = cz + z_thick + dome_z + notch + tip_arch
             # Smoothly seat lower belly pads onto z = 0 without creating a hard step
             pad = fan_s * math.exp(-(((a - 0.45) / 0.30) ** 2))
             v_w = max(0.0, -c)
@@ -267,8 +285,126 @@ class ModelingHarnessTests(unittest.TestCase):
                 gate = evaluate_tail_gates(metrics, form)
                 self.assertFalse(gate["pass"], f"{form} shallow lizard ramp unexpectedly passed: {metrics}")
                 joined = " ".join(gate["failures"])
-                for expected in ("ankle_heel_proximity", "posterior_reach_range", "fluke_span_range", "fluke_too_thin"):
+                for expected in ("ankle_heel_proximity", "posterior_reach_range", "fluke_span_range", "fluke_thickness_range"):
                     self.assertIn(expected, joined, f"{form} missing {expected} in {gate['failures']}")
+
+    def test_non_oblate_and_shallow_notch_fail_4k_structure_gates(self):
+        v_round, t_round = _make_synthetic_tail(non_oblate=True, form="mature")
+        g_round = evaluate_tail_gates(analyze_tail_mesh(v_round, t_round, "mature"), "mature")
+        self.assertFalse(g_round["pass"])
+        self.assertTrue(any("cross_section_not_oblate" in f for f in g_round["failures"]), g_round["failures"])
+
+        v_sh, t_sh = _make_synthetic_tail(shallow_notch=True, form="chibi")
+        g_sh = evaluate_tail_gates(analyze_tail_mesh(v_sh, t_sh, "chibi"), "chibi")
+        self.assertFalse(g_sh["pass"])
+        self.assertTrue(any("fluke_notch_too_shallow" in f for f in g_sh["failures"]), g_sh["failures"])
+
+    def test_hybrid_anchor_calibration_svg_and_silhouette_iou(self):
+        fake_ref = {
+            "side": {
+                "tail_tip_from_heel_H": 0.285,
+                "hair_back_from_heel_H": 0.170,
+                "side_tail_slices": [
+                    {"z_frac_H": 0.05, "front_from_heel_H": 0.0, "back_from_heel_H": 0.25, "depth_H": 0.25},
+                    {"z_frac_H": 0.18, "front_from_heel_H": 0.01, "back_from_heel_H": 0.08, "depth_H": 0.16},
+                    {"z_frac_H": 0.28, "front_from_heel_H": 0.00, "back_from_heel_H": 0.08, "depth_H": 0.17},
+                ],
+            },
+            "rear": {
+                "fluke_span_H": 0.59,
+                "fluke_span_over_skirt": 1.06,
+                "bow_w_H": 0.38,
+                "bow_w_over_skirt": 0.68,
+                "hair_max_w_H": 0.58,
+                "hair_w_over_head": 1.35,
+                "rear_tail_slices": [
+                    {"z_frac_H": 0.03, "width_H": 0.59, "width_over_skirt": 1.06},
+                    {"z_frac_H": 0.18, "width_H": 0.15, "width_over_skirt": 0.27},
+                    {"z_frac_H": 0.28, "width_H": 0.23, "width_over_skirt": 0.42},
+                    {"z_frac_H": 0.35, "width_H": 0.22, "width_over_skirt": 0.39},
+                ],
+            },
+            "structure": {
+                "cross_section_upper_aspect": 1.52,
+                "cross_section_mid_aspect": 1.90,
+                "fluke_planform": {"chord_over_span": 0.28, "notch_depth_over_chord": 0.45},
+            },
+        }
+        anchors = {"crown_z_m": 1.05, "heel_back_y_m": 0.058, "skirt_max_w_m": 0.576, "head_w_m": 0.34}
+        hybrid = compute_hybrid_targets(fake_ref, anchors, "chibi")
+        self.assertAlmostEqual(hybrid["targets"]["fluke_span_mm"]["anchor_mm"], 610.6, delta=0.5)
+        self.assertAlmostEqual(hybrid["targets"]["tail_reach_behind_heel_mm"]["h_mm"], 299.2, delta=0.5)
+
+        svg_s = build_svg_side_blueprint("chibi", fake_ref, hybrid)
+        svg_r = build_svg_rear_blueprint("chibi", fake_ref, hybrid)
+        svg_p = build_svg_planform_and_cross_section("chibi", fake_ref)
+        for svg in (svg_s, svg_r, svg_p):
+            self.assertIn("<svg ", svg)
+            self.assertIn("</svg>", svg)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Identical silhouettes -> IoU == 1.0; shifted silhouette -> IoU < 0.7
+            im_a = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+            for y in range(40, 180):
+                for x in range(60, 140):
+                    im_a.putpixel((x, y), (30, 80, 220, 255))
+            diff_p = Path(tmp) / "diff.png"
+            same = compute_silhouette_iou_and_diff(im_a, im_a, out_diff_path=diff_p)
+            self.assertGreater(same["full_iou"], 0.98)
+            self.assertTrue(diff_p.is_file())
+
+            im_b = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+            for y in range(40, 180):
+                for x in range(30, 190):
+                    im_b.putpixel((x, y), (30, 80, 220, 255))
+            mismatch = compute_silhouette_iou_and_diff(im_a, im_b)
+            self.assertLess(mismatch["full_iou"], 0.75)
+
+    def test_build_audit_workbench_generates_html_and_svg_blueprints(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tpath = Path(tmp)
+            ref_dir = tpath / "refs"
+            ren_dir = tpath / "renders"
+            ref_dir.mkdir()
+            ren_dir.mkdir()
+            # Synthesize minimal 4K-shaped white-background reference sheets with blue silhouette blocks
+            for fname, sz in (
+                ("chibi-3view-4k.png", (600, 340)),
+                ("chibi-5view-details-4k.png", (600, 340)),
+                ("chibi-3view-structure-4k.png", (600, 340)),
+            ):
+                im = Image.new("RGB", sz, (255, 255, 255))
+                px = im.load()
+                for y in range(40, 290):
+                    for x in range(40, 560):
+                        if (x // 180) in (0, 1, 2):
+                            cx = (x // 180) * 180 + 95
+                            if abs(x - cx) < (40 if y < 230 else 68):
+                                px[x, y] = (20, 45, 165) if y > 260 else (35, 95, 225)
+                im.save(ref_dir / fname)
+            for rname in ("front.png", "side.png", "back-angle.png", "rear.png", "fluke-top.png", "hair-side.png", "bloomer-hole.png"):
+                rim = Image.new("RGBA", (180, 180), (0, 0, 0, 0))
+                rpx = rim.load()
+                for y in range(20, 165):
+                    for x in range(55, 125):
+                        rpx[x, y] = (40, 100, 230, 255)
+                rim.save(ren_dir / rname)
+            out_html = tpath / "audit" / "workbench.html"
+            res = build_audit_workbench(
+                title="Synthetic Workbench Test",
+                out_html=out_html,
+                ref_dir=ref_dir,
+                forms_inputs={"chibi": {"render_dir": ren_dir, "metrics": {"g1_tail_gate": {"pass": True, "failures": []}, "g2_pass": True}}},
+            )
+            self.assertTrue(out_html.is_file())
+            self.assertTrue(Path(res["summary_json"]).is_file())
+            html = out_html.read_text(encoding="utf-8")
+            self.assertIn("Synthetic Workbench Test", html)
+            self.assertIn("Onion Opacity", html)
+            self.assertIn("Red-Blue Diff", html)
+            assets = out_html.parent / "workbench_assets"
+            for svg_name in ("chibi_blueprint_side.svg", "chibi_blueprint_rear.svg", "chibi_blueprint_structure.svg"):
+                self.assertTrue((assets / svg_name).is_file(), f"Missing {svg_name}")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,131 @@
+{
+  "form": "mature",
+  "revision": "13",
+  "checks": {
+    "proportions": {
+      "decision": "pass",
+      "observation": "基于 mature-3view-4k.png / mature-5view-details-4k.png / mature-3view-structure-4k.png 建立混合锚点像素标定（冠顶 H=1580 mm、鞋跟后缘 98 mm、裙宽 660.3 mm）：compare_ref_sheet.png 脚底对齐四视图高挑比例吻合，min_z_mm 0.20 mm，左右接地垫 17207.9 / 17028.6 mm²。",
+      "action": "保留当前 4K 混合锚定与稳定接地基准。"
+    },
+    "silhouette": {
+      "decision": "pass",
+      "observation": "compare_ref_sheet.png 与 workbench 红蓝 Diff 显示全面改善：Side 90° Full IoU 由 tail-12 的 60.4% 升至 68.8%（下尾 IoU 59.8%->65.5%），尾长后伸由 583 mm 收紧至 475.61 mm（距鞋跟 377.6 mm，对照 4K 334.2 mm 误差 +13.0%），脚踝背缘由 282 mm 修正至 221.06 mm（对照 4K 222.5 mm 误差 -0.6%）；Rear 180° Full IoU 70.2%、下尾 IoU 68.5%。",
+      "action": "保留当前 4K 像素收紧后的侧背廓形。"
+    },
+    "face": {
+      "decision": "pass",
+      "observation": "face-closeup.png 与 front.png 清秀五官与脸型完整保留；AI Care 四项形态键（Mouth_Gulp_Open 26.42 mm、Cheek_Puff_Chew 12.99 mm、Eye_Peek_Curious 27.02 mm、Eye_Happy_Arc 31.48 mm）静息值均为 0.0。",
+      "action": "保留当前面部拓扑与 27 个形态键。"
+    },
+    "eyes": {
+      "decision": "pass",
+      "observation": "alignment_sheet.png 中 AI Care 2x2 四格张嘴、鼓腮、好奇大眼与弯月笑眼自然清晰，无眼睑穿模。",
+      "action": "保留现有眼部与表情。"
+    },
+    "fringe": {
+      "decision": "pass",
+      "observation": "front.png 与 hair-side.png 加厚呆毛丝带在全角度连贯可见，前额刘海与耳侧发梢不穿眼颊。",
+      "action": "保留现有刘海与加厚呆毛。"
+    },
+    "hair": {
+      "decision": "pass",
+      "observation": "hair-side.png 与 side.png 修复 tail-12 全部后发悬空与过度后凸问题：后脑编发丝带结（原浮空 8.4 mm）与浮空下背卷发块 Spring_13/14、胸领发丝 Spring_47/48 全部贴实归位（g2_floating_check 90/90 网格连通，后发结距 Hair 0.11 mm），后发最大后凸由 349.9 mm 平滑收拢至 237.49 mm（对照 4K 264.7 mm 误差 -10.3%）。",
+      "action": "保留当前零悬空且贴背收拢的长卷发廓形。"
+    },
+    "headband": {
+      "decision": "pass",
+      "observation": "front.png 与 hair-side.png 白色蕾丝发箍及双侧天蓝耳结紧贴发面（左/右耳结距发面 0.13 / 0.23 mm，彻底消除 tail-12 5.4 mm 浮空）。",
+      "action": "保留当前贴合发箍与耳结。"
+    },
+    "ears": {
+      "decision": "pass",
+      "observation": "front.png 与 hair-side.png 蓝白鳍耳形态清晰对称，与耳结及侧发无悬空缝隙。",
+      "action": "保留现有鳍耳。"
+    },
+    "collar": {
+      "decision": "pass",
+      "observation": "front.png 与 face-closeup.png 颈部深蓝领结与蓝宝石胸针细节锐利。",
+      "action": "保留现有领饰。"
+    },
+    "bodice": {
+      "decision": "pass",
+      "observation": "front.png 与 angle.png 泡泡袖、白衬衫前襟、深蓝束腰与双排金扣完整清晰。",
+      "action": "保留现有上衣与束腰。"
+    },
+    "sleeves": {
+      "decision": "pass",
+      "observation": "front.png 与 angle.png 露肩荷叶边、深蓝长袖金纹与雪白袖口清晰整洁。",
+      "action": "保留现有袖部。"
+    },
+    "hands": {
+      "decision": "pass",
+      "observation": "front.png 与 angle.png 交叠双手手指分缝清晰，无黑点或粘连。",
+      "action": "保留现有手部姿态。"
+    },
+    "apron": {
+      "decision": "pass",
+      "observation": "front.png 与 side.png 雪白荷叶边围裙与深蓝喷水鲸徽清晰可读。",
+      "action": "保留现有围裙。"
+    },
+    "hem": {
+      "decision": "pass",
+      "observation": "front.png、side.png、bloomer-lift.png 与 webgl2-rear3q.png 深蓝外裙金绣及多层白裙衬完整洁净；对裙内灯笼裤实施外裙褶谷内缩钳制后，g2_bloomer_check 外裙穿出顶点数 skirt_poke_verts=0，彻底消除研发中间版左胯白色穿模斑块。",
+      "action": "保留当前外裙褶谷零穿出硬门禁与钳制。"
+    },
+    "legs": {
+      "decision": "pass",
+      "observation": "front.png 与 fluke-side.png 小腿与脚踝肤色保持洁净蜜桃象牙色（无旧紫斑）；g2_leg_clearance 五层切片最小腿尾间隙 8.39 mm（>= 6.0 mm 硬门禁），无腿尾穿插。",
+      "action": "保留当前肤色与零穿插间隙。"
+    },
+    "shoes": {
+      "decision": "pass",
+      "observation": "side.png 与 fluke-side.png 亮面深蓝漆皮玛丽珍鞋与圆金扣清晰，稳贴地面。",
+      "action": "保留现有鞋型与材质。"
+    },
+    "bow": {
+      "decision": "pass",
+      "observation": "root-side.png 与 root-rear.png 修复 tail-12 浮空 18.05 mm 的腰结心（现距后腰布仅 0.14 mm）及僵直后翘至 384 mm 的双飘带，腰结宽由 250.7 mm 适度拓宽至 307.6 mm（对照 4K 锚定 364.8 mm 误差 -15.7%），双飘带顺贴尾侧下垂，g2_bow_clearance 0 侵入顶点。",
+      "action": "保留当前贴合腰结与垂坠飘带。"
+    },
+    "root": {
+      "decision": "pass",
+      "observation": "root-side.png、root-rear.png 与 bloomer-hole.png 尾根严实埋入腰结下方与裙口内衬之内，正中穿过裙内灯笼裤荷叶尾孔环（ruffle_to_tail_root_y_offset_mm 22.7 mm <= 60 mm 门禁）。",
+      "action": "保留当前尾根与荷叶尾孔对准结构。"
+    },
+    "opening": {
+      "decision": "pass",
+      "observation": "对照 mature-3view-structure-4k.png 第 2/4 排完整构建裙内南瓜灯笼裤、双腿收口花边与弹性荷叶尾孔环（修正预摆姿骨架变换双乘问题并加外裙褶谷内钳）：bloomer-lift.png 与正常五视图零穿出（skirt_poke_verts=0，loose_verts=0，<=3 归一化蒙皮权重）；已知仅在隐藏外裙的剖视特写 bloomer-hole.png 中可见原 Body 底模深色打底贴图于外裙极深褶谷钳制处微露，外裙开启的常规/抬尾视角完全不可见。",
+      "action": "保留当前完整灯笼裤与尾孔结构；后续若做无裙换装模式再清理 Body 底模打底顶点。"
+    },
+    "stem": {
+      "decision": "pass",
+      "observation": "按 4K 分层与 structure-4k 扁椭圆截面重建优雅长尾柄：中段宽 203.2 mm（锚定 178 mm，+14.2%）/ 深 154.59 mm、扁度 W/D=1.31（由 tail-12 反向扁平 0.91 修正），脚踝收腰由 151 mm 收细至 112.57 mm（锚定 95.5 mm，+17.9%），背侧最大转折 16.31°（<= 20.0° 硬门禁，略高于 14.0° 理想提示值）、腹侧 7.50°、反弹 0.0 mm。",
+      "action": "通过本版 G1 验收；后续精修可微调踝弯弧段将背侧转折进一步降至 <= 14.0° 并把 W/D 推近 1.6。"
+    },
+    "belly": {
+      "decision": "pass",
+      "observation": "side.png 与 fluke-side.png 冰白浅蓝腹面紧贴小腿后侧（ankle_ventral_y_mm 112.18 mm）顺滑下垂接尾叶底面，渐变柔和无生硬截断。",
+      "action": "保留当前垂落腹面过渡。"
+    },
+    "fork": {
+      "decision": "pass",
+      "observation": "fluke-top.png 与 fluke-rear-3q.png 双心形新月尾叶按 4K 精确重建：翼展 732.44 mm（对照 4K 裙宽锚定目标 732.1 mm 误差 +0.0%，由 tail-12 810 mm 精确收紧，左右偏差 0.0、偏航 0.0°），中叶垂直厚度 63.28 mm，背侧中叶可见高度由 77.5 mm 抬升至 97.52 mm，弦展比 0.358，深心形中央缺口比 0.452，零翻面（0/0，左右各 162 个双面检验单元）；三组应力姿态全过。",
+      "action": "保留当前高拱深缺口双叶与 <=3 权重蒙皮。"
+    },
+    "tips": {
+      "decision": "pass",
+      "observation": "fluke-side.png 与 fluke-top.png 双叶尖柔润收拢、左右等高（tip_left/right_z_mm 19.70 mm），双腹垫稳贴地面无翘角或悬空。",
+      "action": "保留当前叶尖与接地垫。"
+    },
+    "finish": {
+      "decision": "pass",
+      "observation": "遵从用户要求完全去除立绘式尾巴中缝明显矩形高光条，采用自然定向卡通光影与皇室蓝至天蓝冰白渐变；Cycles 20spp RGBA 与实时无头 Chrome WebGL2（webgl2-front.png / webgl2-rear3q.png，glError=0，63742 / 67689 不透明像素，90 meshes / 240 joints）视觉一致。",
+      "action": "保留当前自然光照着色与 WebGL2 核验管线。"
+    },
+    "motion": {
+      "decision": "pass",
+      "observation": "motion_sheet.png 核验 75 帧 Mature 回眸动画及 wag_L / wag_R / lift 三组尾骨应力姿态：眼神眨眼、转头、长发裙摆与尾骨联动自然，采样帧 01/10/19/30/43/60/75 全部 0 翻面（最小厚度 13.65–18.04 mm、min_z 恒定 0.20 mm、317–330 检验单元），裙内灯笼裤无穿出。",
+      "action": "通过本版 75 帧完整动作与应力形变验收。"
+    }
+  }
+}

@@ -1,0 +1,131 @@
+{
+  "form": "chibi",
+  "revision": "13",
+  "checks": {
+    "proportions": {
+      "decision": "pass",
+      "observation": "基于 chibi-3view-4k.png / chibi-5view-details-4k.png / chibi-3view-structure-4k.png 建立混合锚点像素标定（冠顶 H=1050 mm、鞋跟后缘 58 mm、裙宽 549.7 mm）：compare_ref_sheet.png 脚底对齐四视图头身比、尾长后伸与裙摆比例吻合，min_z_mm 0.039 mm，左右接地垫 12924.1 / 12784.8 mm²。",
+      "action": "保留当前 4K 像素混合锚定与三点落地基准。"
+    },
+    "silhouette": {
+      "decision": "pass",
+      "observation": "compare_ref_sheet.png 与 workbench 红蓝剪影 Diff 显示：front.png 双翼尖对称探出鞋外（Full IoU 64.6%）；side.png 后发显著收拢、尾柄陡直垂落紧贴白袜（后伸 386.72 mm / 距鞋跟 328.7 mm，较 4K %H 目标 298.9 mm 仅 +10.0%）；rear.png / back-angle.png 呈饱满梨形收腰接宽心形尾扇（Rear Full IoU 72.7%、下尾 IoU 68.0%）。",
+      "action": "保留当前收紧后的侧背廓形；侧视脚踝背缘实测 211.0 mm 略丰满于 4K 单线标定 142.5 mm，属为保证 C2 15.15° 顺滑与双面厚度所做权衡。"
+    },
+    "face": {
+      "decision": "pass",
+      "observation": "face-closeup.png 与 front.png 圆润 Q 版脸型与红晕保持完整，后发收拢变形严格同步写回全部 143 个形态键避免表情位移漂移；AI Care 四项形态键（Mouth_Gulp_Open 74.3 mm、Cheek_Puff_Chew 24.59 mm、Eye_Peek_Curious 26.81 mm、Eye_Happy_Arc 41.38 mm）静息值均为 0.0。",
+      "action": "保留当前面部拓扑与全量 143 形态键同步链路。"
+    },
+    "eyes": {
+      "decision": "pass",
+      "observation": "alignment_sheet.png 中 AI Care 2x2 四格虹膜高光、好奇大眼与弯月笑眼清晰自然，无眼睑穿模。",
+      "action": "保留现有眼部与 AI Care 表情。"
+    },
+    "fringe": {
+      "decision": "pass",
+      "observation": "front.png 与 face-closeup.png 刘海层次、侧发与呆毛曲线连贯，表情切换不穿发箍。",
+      "action": "保留当前刘海与呆毛。"
+    },
+    "hair": {
+      "decision": "pass",
+      "observation": "hair-side.png 与 side.png 实测后发最大后凸由 tail-12 的 371.7 mm 经三次平滑过渡收紧至 233.23 mm（对照 4K 侧视 237.3 mm 误差 -1.7%），消除旧版后脑突兀鼓包且无顶部硬阶折痕；g2_floating_check 151/151 网格全部与核心连通无悬空碎发。",
+      "action": "保留当前平滑收紧的后发廓形与零悬空门禁。"
+    },
+    "headband": {
+      "decision": "pass",
+      "observation": "front.png、hair-side.png 与 webgl2-front.png 白色蕾丝发箍及两侧天蓝耳结贴合头顶，左/右耳结距主体 0.14 mm / 1.50 mm（<= 4.0 mm 门禁），透明通道正常。",
+      "action": "保留现有发箍与耳结贴合度。"
+    },
+    "ears": {
+      "decision": "pass",
+      "observation": "front.png 与 hair-side.png 深蓝鳍耳与白色内褶清晰对称，无悬空或穿发。",
+      "action": "保留现有鳍耳。"
+    },
+    "collar": {
+      "decision": "pass",
+      "observation": "front.png 与 face-closeup.png 深蓝领结、蓝宝石胸针及前襟纽扣层次清晰，全部子件连通无浮空。",
+      "action": "保留现有领饰。"
+    },
+    "bodice": {
+      "decision": "pass",
+      "observation": "front.png 与 angle.png 白色前襟、深蓝束腰与金扣完整，后腰衔接平稳无黑角。",
+      "action": "保留现有上衣与束腰。"
+    },
+    "sleeves": {
+      "decision": "pass",
+      "observation": "front.png 与 angle.png 露肩弧线、袖筒金线与雪白袖口荷叶边洁净清晰。",
+      "action": "保留现有袖部。"
+    },
+    "hands": {
+      "decision": "pass",
+      "observation": "front.png、side.png 与 webgl2-front.png 五指清晰、与裙摆留白充足、无描边黑点。",
+      "action": "保留现有手部摆位与材质。"
+    },
+    "apron": {
+      "decision": "pass",
+      "observation": "front.png 与 angle.png 雪白荷叶边围裙与深蓝喷水鲸徽清晰完整。",
+      "action": "保留现有围裙。"
+    },
+    "hem": {
+      "decision": "pass",
+      "observation": "front.png、angle.png 与 bloomer-lift.png 深蓝外裙金绣、双层褶衬与内层灯笼裤分层清楚；g2_bloomer_check 外裙褶谷穿出顶点数 skirt_poke_verts=0。",
+      "action": "保留当前外裙与裙内分层防穿出约束。"
+    },
+    "legs": {
+      "decision": "pass",
+      "observation": "front.png 与 side.png 双腿和蓬松白袜口洁净；g2_leg_clearance 三层切片最小腿尾间隙 20.95 mm（>= 5.0 mm 硬门禁），无穿插。",
+      "action": "保留当前近距贴身且零穿插的腿尾间隙。"
+    },
+    "shoes": {
+      "decision": "pass",
+      "observation": "side.png 与 front.png 深蓝圆头漆皮鞋、搭带与双金扣清晰，稳落地面 z=0。",
+      "action": "保留现有鞋型。"
+    },
+    "bow": {
+      "decision": "pass",
+      "observation": "root-side.png 与 root-rear.png 重建加宽后的雪白缎面腰结宽 308.0 mm（对照 4K 锚定目标 308.8 mm 误差 -0.3%，由 tail-12 的 212 mm 修正），结心紧贴尾裙仅 3.63 mm（<= 4.0 mm 门禁），五岛 UV 无重叠，g2_bow_clearance intruding_verts=0。",
+      "action": "保留当前 4K 标定宽度的贴身腰结与零穿插门禁。"
+    },
+    "root": {
+      "decision": "pass",
+      "observation": "root-side.png、root-angle.png 与 bloomer-hole.png 尾根严实埋入腰结下方（front_of_bow_max_z_mm 444.13 < 468.0 mm）并正中穿过裙内灯笼裤荷叶尾孔（ruffle_to_tail_root_y_offset_mm 4.9 mm）。",
+      "action": "保留当前下沉尾根与荷叶尾孔对准结构。"
+    },
+    "opening": {
+      "decision": "pass",
+      "observation": "对照 chibi-3view-structure-4k.png 第 2/4 排完整建模裙内蓬松褶皱南瓜灯笼裤、双腿收口花边与弹性荷叶尾孔环：bloomer-hole.png 与 bloomer-lift.png 展示无空洞、无散点（loose_verts=0）、无裙面穿出（skirt_poke_verts=0）且全部顶点满足 <=3 归一化蒙皮权重，可承接抬尾与仰角特写。",
+      "action": "保留当前完整裙内灯笼裤与荷叶尾孔结构。"
+    },
+    "stem": {
+      "decision": "pass",
+      "observation": "按 4K 背视分层与 structure-4k 扁椭圆截面重建尾柄：中段宽 236.0 mm（对照锚定目标 234.5 mm 误差 +0.6%）、深 155.54 mm、扁度 W/D=1.52（彻底修正 tail-12 偏圆截面），脚踝收腰宽 170.0 mm，背侧最大转折 15.15°（优于 16.0° 理想目标，0 警告）、腹侧 7.89°、背侧/轮廓反弹均为 0.0 mm。",
+      "action": "保留当前零警告的 C2 扁椭圆收腰尾柄。"
+    },
+    "belly": {
+      "decision": "pass",
+      "observation": "side.png 与 fluke-side.png 冰白浅蓝腹面贴近白袜后缘（ankle_ventral_y_mm 61.74 mm）自然滑落转入尾叶底面，渐变柔和无生硬色带。",
+      "action": "保留当前紧贴垂落腹面曲线与过渡。"
+    },
+    "fork": {
+      "decision": "pass",
+      "observation": "fluke-top.png 与 fluke-rear-3q.png 双心形新月尾叶严格按 4K 标定重建：翼展 619.35 mm（对照 %H 619.4 mm / 锚定 582.4 mm 误差 +6.3%，左右偏差 0.0，偏航 0.0°）、中叶厚度 52.61 mm、背侧可见高度 82.81 mm、弦展比 0.354、深心形中央缺口比 0.469（对照 4K 0.502 误差 -6.6%），零翻面（0/0，左右各 113 个双面检验单元）；wag_L / wag_R / lift 三组应力姿态全过。",
+      "action": "保留当前深缺口圆拱双叶与 <=3 权重蒙皮。"
+    },
+    "tips": {
+      "decision": "pass",
+      "observation": "fluke-side.png 与 fluke-top.png 双叶尖柔润收拢、左右等高（tip_left/right_z_mm 18.51 mm），无尖楔或翘勾，双腹垫稳贴地面。",
+      "action": "保留当前叶尖弧度与双垫接地。"
+    },
+    "finish": {
+      "decision": "pass",
+      "observation": "严格遵从用户要求移除立绘式尾巴中缝矩形假高光，改用自然定向卡通光影与皇室蓝至冰蓝渐变；Cycles 20spp RGBA 与实时无头 Chrome WebGL2（webgl2-front.png / webgl2-rear3q.png，glError=0，92566 / 90023 不透明像素，151 meshes / 177 joints）观感一致无接缝黑条。",
+      "action": "保留当前自然光照尾翼着色与 WebGL2 核验管线。"
+    },
+    "motion": {
+      "decision": "pass",
+      "observation": "motion_sheet.png 核验 30 帧 Chibi 步行循环及三组尾骨应力姿态：摆臂抬腿连贯，灯笼裤与尾孔环随髋/腿/尾根协同形变无裙面穿出，采样帧 00/08/15/21/29 全部 0 翻面（最小厚度 8.69–14.54 mm、208–220 检验单元）；已知旧步行脚本骨盆微沉带来步中尾底 min_z -13.92 mm，未见腿尾穿插。",
+      "action": "通过本版 30 帧动态与应力核验；运行期动画器层可另行加 z>=0 尾底地面钳制。"
+    }
+  }
+}

@@ -24,6 +24,10 @@ ART_DIR = HARNESS_DIR.parent
 BLENDER_DIR = ART_DIR / "blender"
 REPO_ROOT = ART_DIR.parents[1]
 LOCAL_DIR = REPO_ROOT / ".local"
+if str(HARNESS_DIR) not in sys.path:
+    sys.path.insert(0, str(HARNESS_DIR))
+
+from audit_workbench import build_audit_workbench  # noqa: E402
 
 
 def resolve_blender_exe(explicit: str | None = None) -> Path:
@@ -556,6 +560,7 @@ def run_form_milestone(
     verify_webgl2: bool,
     promote: bool,
     review_rev: str | None,
+    baseline_rev: str | None = None,
 ) -> dict:
     m_dir = LOCAL_DIR / "models" / f"{form}_milestones" / milestone
     renders_dir = m_dir / "renders"
@@ -606,6 +611,7 @@ def run_form_milestone(
     )
     sheet_path = None
     compare_path = None
+    workbench_path = None
     if not skip_render:
         sheet_path = build_alignment_sheet(
             renders_dir,
@@ -620,6 +626,22 @@ def run_form_milestone(
             f"Aqua {form.capitalize()} — Milestone {milestone}",
             summary_line,
         )
+        ref_4k = resolve_ref_4k_dir()
+        if ref_4k is not None:
+            base_dir = (LOCAL_DIR / "reviews" / f"tail-{baseline_rev}" / form) if baseline_rev else None
+            wb_res = build_audit_workbench(
+                title=f"Aqua {form.capitalize()} — {milestone} Calibration Workbench",
+                out_html=m_dir / "workbench.html",
+                ref_dir=ref_4k,
+                forms_inputs={
+                    form: {
+                        "render_dir": renders_dir,
+                        "metrics": metrics,
+                        "baseline_render_dir": base_dir if base_dir and base_dir.is_dir() else None,
+                    }
+                },
+            )
+            workbench_path = Path(wb_res["html"])
     motion_sheet = None
     if render_motion and (renders_dir / "motion").is_dir():
         motion_sheet = build_motion_sheet(
@@ -704,12 +726,16 @@ def run_form_milestone(
         "g2_pass": metrics["g2_pass"],
         "g2_bow_clearance": metrics.get("g2_bow_clearance"),
         "g2_leg_clearance": metrics.get("g2_leg_clearance"),
+        "g2_floating_pass": (metrics.get("g2_floating_check") or {}).get("pass"),
+        "g2_hair_bounds_pass": (metrics.get("g2_hair_bounds") or {}).get("pass"),
+        "g2_bloomer_pass": (metrics.get("g2_bloomer_check") or {}).get("pass"),
         "stress_pass": metrics["g2_stress_pass"],
         "qa_gate_pass": qa_gate["pass"],
         "qa_gate_failures": qa_gate["failures"],
         "webgl2_report": webgl2_report,
         "alignment_sheet": str(sheet_path.relative_to(REPO_ROOT)) if sheet_path else None,
         "compare_ref_sheet": str(compare_path.relative_to(REPO_ROOT)) if compare_path else None,
+        "workbench_html": str(workbench_path.relative_to(REPO_ROOT)) if workbench_path else None,
         "motion_sheet": str(motion_sheet.relative_to(REPO_ROOT)) if motion_sheet else None,
         "skill_qa_ran": not qa_report.get("skipped", False),
         "promoted": promoted_info is not None,
@@ -734,6 +760,7 @@ def main() -> int:
     p.add_argument("--verify-webgl2", action="store_true", help="Capture & verify live WebGL2 render of exported GLB")
     p.add_argument("--promote", action="store_true")
     p.add_argument("--review-rev", default=None, help="Copy promoted renders to .local/reviews/tail-<rev>/<form>")
+    p.add_argument("--baseline-rev", default=None, help="Optional baseline review rev (e.g. 12) for before/after workbench")
     p.add_argument("--run-runtime-tests", action="store_true")
     args = p.parse_args()
 
@@ -759,6 +786,7 @@ def main() -> int:
             verify_webgl2=args.verify_webgl2,
             promote=args.promote,
             review_rev=args.review_rev,
+            baseline_rev=args.baseline_rev,
         )
         reports.append(rep)
 

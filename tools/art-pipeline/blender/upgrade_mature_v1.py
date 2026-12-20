@@ -32,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import mature_06 as studio  # noqa: E402
+from bloomers_v1 import build_bloomers_and_tail_hole  # noqa: E402
 from glb_bake_utils import export_clean_glb  # noqa: E402
 from mature_caudal import smooth  # noqa: E402
 from mature_tail_v2 import build_mature_tail_v2  # noqa: E402
@@ -502,6 +503,152 @@ def export_glb(output_glb: Path, max_tex_size: int = 1024) -> None:
     export_clean_glb(output_glb, max_tex_size=max_tex_size, bake_q05_keys=False)
 
 
+def fix_floating_hair_bows_and_ribbons(scene) -> dict:
+    """Seat floating head/ear/waist bows flush, tuck protruding back hair & flying ribbons."""
+    from mathutils.bvhtree import BVHTree
+
+    deps = bpy.context.evaluated_depsgraph_get()
+
+    def _eval_pts_tris(obj):
+        ev = obj.evaluated_get(deps)
+        me = ev.to_mesh()
+        try:
+            me.calc_loop_triangles()
+            n = len(me.vertices)
+            co = np.empty(n * 3, dtype=np.float32)
+            me.vertices.foreach_get("co", co)
+            pts = co.reshape((-1, 3)).astype(np.float64)
+            m = np.asarray(ev.matrix_world, dtype=np.float64)
+            w = pts @ m[:3, :3].T + m[:3, 3]
+            tris = [(int(t.vertices[0]), int(t.vertices[1]), int(t.vertices[2])) for t in me.loop_triangles]
+            return w, tris
+        finally:
+            ev.to_mesh_clear()
+
+    def _shift_mesh_world(obj, d_world: Vector) -> None:
+        if obj is None or obj.type != "MESH":
+            return
+        inv3 = obj.matrix_world.to_3x3().inverted()
+        d_loc = inv3 @ d_world
+        for v in obj.data.vertices:
+            v.co += d_loc
+        obj.data.update()
+
+    # 1. Seat floating Rear Hair Bow (`M braided crown back satin | *`, was 8.4mm floating!) flush onto Hair braid
+    for obj in scene.objects:
+        if obj.type == "MESH" and obj.name.startswith("M braided crown back satin"):
+            _shift_mesh_world(obj, Vector((0.0, -0.022, -0.002)))
+
+    # 2. Seat floating Left & Right Cerulean Ear Bows (`M cerulean L/R`, were 5.4mm floating!) flush onto hair/ear root
+    for obj in scene.objects:
+        if obj.type == "MESH" and obj.name.startswith("M cerulean L"):
+            _shift_mesh_world(obj, Vector((0.016, 0.012, -0.002)))
+        elif obj.type == "MESH" and obj.name.startswith("M cerulean R"):
+            _shift_mesh_world(obj, Vector((-0.016, 0.012, -0.002)))
+
+    # 3. Seat floating lower back hair chunks (`Spring_13/14`) snugly into `Spring_40` curls above waist bow
+    for name in ("Spring_13_hair_00025", "Spring_14_hair_00026"):
+        _shift_mesh_world(scene.objects.get(name), Vector((0.0, -0.056, 0.034)))
+
+    # 4. Snap tiny floating chest/collar hair wisps (`Spring_47/48`) directly flush onto Body surface
+    body_obj = scene.objects.get("Body")
+    if body_obj is not None:
+        bw, btris = _eval_pts_tris(body_obj)
+        bvh_body = BVHTree.FromPolygons([Vector(p) for p in bw], btris)
+        for name in ("Spring_47_hair_00064", "Spring_48_hair_00065"):
+            obj = scene.objects.get(name)
+            if obj is None or obj.type != "MESH":
+                continue
+            ow, _ = _eval_pts_tris(obj)
+            best_d = 999.0
+            best_vec = Vector((0.0, 0.0, 0.0))
+            for pt in ow:
+                vp = Vector((float(pt[0]), float(pt[1]), float(pt[2])))
+                loc, _, _, d = bvh_body.find_nearest(vp)
+                if d is not None and d < best_d:
+                    best_d = float(d)
+                    best_vec = loc - vp
+            if best_d > 0.0005:
+                _shift_mesh_world(obj, best_vec)
+
+    # 5. Apply a single continuous C-infinity ambient-space tuck to ALL rear hair meshes so back hair
+    #    compresses smoothly from 350mm -> <=252mm (matching mature-3view-4k.png 233mm) with ZERO new gaps!
+    y_start = 0.155
+    y_cap = 0.252
+    span = y_cap - y_start
+    for obj in scene.objects:
+        if obj.type != "MESH" or "hair" not in obj.name.lower() or obj.name == "Spring_35_hair_00050":
+            continue
+        mw = np.asarray(obj.matrix_world, dtype=np.float64)
+        inv = np.asarray(obj.matrix_world.inverted(), dtype=np.float64)
+        n = len(obj.data.vertices)
+        co = np.empty(n * 3, dtype=np.float32)
+        obj.data.vertices.foreach_get("co", co)
+        pts = co.reshape((-1, 3)).astype(np.float64)
+        w = pts @ mw[:3, :3].T + mw[:3, 3]
+        mask = w[:, 1] > y_start
+        if np.any(mask):
+            excess = w[mask, 1] - y_start
+            w[mask, 1] = y_start + span * np.tanh(excess / 0.155)
+            new_loc = (w @ inv[:3, :3].T + inv[:3, 3]).astype(np.float32)
+            obj.data.vertices.foreach_set("co", new_loc.ravel())
+            obj.data.update()
+
+    # 6. Tuck `06 | Rear waist wrap` upper lip slightly below bow loops, widen loops gently, and
+    #    re-drape flying waist ribbons (`Spring_63/64`, was 384mm!) gracefully along the sleeker tail flanks!
+    wrap = scene.objects.get(SASH)
+    if wrap is not None and wrap.type == "MESH":
+        inv = wrap.matrix_world.inverted()
+        for v in wrap.data.vertices:
+            p = wrap.matrix_world @ v.co
+            if p.z > 1.036:
+                p.z = 1.036 + (p.z - 1.036) * 0.25
+                v.co = inv @ p
+        wrap.data.update()
+
+    for name in ("Spring_61_ribbon_left_loop", "Spring_62_ribbon_right_loop"):
+        obj = scene.objects.get(name)
+        if obj is None or obj.type != "MESH":
+            continue
+        inv = obj.matrix_world.inverted()
+        for v in obj.data.vertices:
+            p = obj.matrix_world @ v.co
+            # Keep inner knot contact pinned while gently widening outer bow silhouette toward 4K proportion
+            if abs(p.x) > 0.016:
+                p.x = math.copysign(0.016 + (abs(p.x) - 0.016) * 1.26, p.x)
+            if p.y > 0.175:
+                p.y = 0.175 + (p.y - 0.175) * 0.72
+            v.co = inv @ p
+        obj.data.update()
+
+    for name in ("Spring_63_ribbon_left_tail", "Spring_64_ribbon_right_tail"):
+        obj = scene.objects.get(name)
+        if obj is None or obj.type != "MESH":
+            continue
+        inv = obj.matrix_world.inverted()
+        for v in obj.data.vertices:
+            p = obj.matrix_world @ v.co
+            if p.y > 0.160:
+                ex = p.y - 0.160
+                p.y = 0.160 + 0.072 * math.tanh(ex / 0.145)
+                # Gently hang downward as we pull in from stiff horizontal flare
+                p.z -= 0.018 * min(1.0, ex / 0.18)
+                v.co = inv @ p
+        obj.data.update()
+
+    # 7. Seat floating `Mature waist bow | folded silk knot` (was 18.05mm floating!) flush onto wrap & loops!
+    bpy.context.view_layer.update()
+    knot = scene.objects.get("Mature waist bow | folded silk knot")
+    if knot is not None and knot.type == "MESH":
+        kw, _ = _eval_pts_tris(knot)
+        cur_ctr = Vector(kw.mean(axis=0))
+        target_ctr = Vector((0.0, 0.158, 1.021))
+        _shift_mesh_world(knot, target_ctr - cur_ctr)
+
+    bpy.context.view_layer.update()
+    return {"fixed_floating_bows_and_hair": True}
+
+
 def build_v1_scene(source_blend: Path, width: int, samples: int, gpu: bool):
     if not bpy.app.background:
         raise RuntimeError("Use an independent Blender background process")
@@ -516,7 +663,10 @@ def build_v1_scene(source_blend: Path, width: int, samples: int, gpu: bool):
         bone.matrix_basis = Matrix.Identity(4)
         basis[name] = bone.rotation_quaternion.copy()
     bpy.context.view_layer.update()
+    # Build bloomers & ruffled tail-hole AFTER final hip pose is established so inverse-LBS lands to exact mm!
+    build_bloomers_and_tail_hole(rig, "mature")
     refine_rear_lining(scene)
+    fix_floating_hair_bows_and_ribbons(scene)
     fix_shin_shoes_and_lace(scene)
     polish_ahoge_and_front_hair(scene)
     separate_hand_fingers(rig, basis)

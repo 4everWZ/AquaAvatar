@@ -1,0 +1,480 @@
+"""Parametric under-skirt pumpkin bloomers & ruffled elastic tail-hole collar (v1.1).
+
+Modeled directly against `chibi-3view-structure-4k.png` & `mature-3view-structure-4k.png`
+(Row 2 layering diagrams & Row 4 lifted-tail / tail-hole macro close-ups):
+  - Full snowy-white puffy pleated pumpkin bloomers with twin gathered thigh-hem lace cuffs
+    and a smooth oval posterior tail opening, seated strictly inside the outer overskirt.
+  - Plump gathered white elastic band + scalloped pleated lace ruffle collar snugly
+    encircling the whale tail root, so high tail-lift poses and low-angle close-ups reveal
+    anatomically complete under-skirt detailing with zero void or clipping.
+  - Zero loose vertices, inverse-pose bind calibration for pre-posed armatures (Mature),
+    non-overlapping UVs, crisp emission toon shading, and normalized <= 3-bone skin weights.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Vector
+
+BLOOMER_SPEC = {
+    "chibi": {
+        "bloomer_name": "Aqua Chibi | Under-skirt bloomers",
+        "ruffle_name": "Aqua Chibi | Tail-hole ruffle",
+        "mat_name": "Q13 | crisp snowy bloomers",
+        "hip_bone": "J_Bip_C_Hips",
+        "leg_l": "J_Bip_L_UpperLeg",
+        "leg_r": "J_Bip_R_UpperLeg",
+        "tail_bone": "J_Opt_C_FoxTail1_01",
+        "waist_z": 0.452,
+        "hem_z": 0.258,
+        "pelvis_cy": 0.015,
+        "waist_rx": 0.102,
+        "waist_ry": 0.084,
+        "puff_rx": 0.164,
+        "puff_ry": 0.122,
+        "puff_bias": 1.0,
+        "leg_cx": 0.056,
+        "leg_rx": 0.058,
+        "leg_ry": 0.060,
+        "cuff_z_h": 0.024,
+        "hole_center": (0.0, 0.095, 0.386),
+        "hole_normal": (0.0, 0.86, -0.51),
+        "hole_rx": 0.102,
+        "hole_rz": 0.068,
+        "band_tube": 0.013,
+        "frill_rad": 0.022,
+        "frill_pleats": 28,
+    },
+    "mature": {
+        "bloomer_name": "Aqua Mature | Under-skirt bloomers",
+        "ruffle_name": "Aqua Mature | Tail-hole ruffle",
+        "mat_name": "Aqua Mature v13 | Crisp snowy bloomers",
+        "hip_bone": "hips",
+        "leg_l": "upper_leg.L",
+        "leg_r": "upper_leg.R",
+        "tail_bone": "Aqua_caudal_01",
+        # Compact Victorian bloomers seated STRICTLY inside Mature's overskirt & rear skirt lining!
+        "waist_z": 0.942,
+        "hem_z": 0.655,
+        "pelvis_cy": 0.004,
+        "waist_rx": 0.112,
+        "waist_ry": 0.076,
+        "puff_rx": 0.150,
+        "puff_ry": 0.106,
+        "puff_bias": 1.65,
+        "leg_cx": 0.068,
+        "leg_rx": 0.074,
+        "leg_ry": 0.078,
+        "cuff_z_h": 0.032,
+        # Tail-hole ruffled collar hugging Mature tail root right at pelvis exit (y~0.094, z~0.864)
+        "hole_center": (0.0, 0.094, 0.864),
+        "hole_normal": (0.0, 0.76, -0.65),
+        "hole_rx": 0.104,
+        "hole_rz": 0.070,
+        "band_tube": 0.012,
+        "frill_rad": 0.019,
+        "frill_pleats": 32,
+    },
+}
+
+
+def _make_bloomer_material(mat_name: str) -> bpy.types.Material:
+    old = bpy.data.materials.get(mat_name)
+    if old is not None:
+        return old
+    mat = bpy.data.materials.new(mat_name)
+    mat.pass_index = 3
+    mat.cycles.emission_sampling = "NONE"
+    nt = mat.node_tree
+    nt.nodes.clear()
+
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    dot = nt.nodes.new("ShaderNodeVectorMath")
+    dot.operation = "DOT_PRODUCT"
+    nt.links.new(geom.outputs["Normal"], dot.inputs[0])
+    dot.inputs[1].default_value = Vector((-0.36, -0.54, 0.76)).normalized()
+
+    ramp = nt.nodes.new("ShaderNodeMapRange")
+    ramp.clamp = True
+    ramp.interpolation_type = "SMOOTHSTEP"
+    nt.links.new(dot.outputs["Value"], ramp.inputs["Value"])
+    ramp.inputs["From Min"].default_value = -0.35
+    ramp.inputs["From Max"].default_value = 0.72
+
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    nt.links.new(ramp.outputs["Result"], mix.inputs[0])
+    mix.inputs[6].default_value = (0.81, 0.84, 0.98, 1.0)
+    mix.inputs[7].default_value = (0.995, 0.995, 1.00, 1.0)
+
+    facing = nt.nodes.new("ShaderNodeVectorMath")
+    facing.operation = "DOT_PRODUCT"
+    nt.links.new(geom.outputs["Normal"], facing.inputs[0])
+    nt.links.new(geom.outputs["Incoming"], facing.inputs[1])
+    rim = nt.nodes.new("ShaderNodeMapRange")
+    rim.clamp = True
+    nt.links.new(facing.outputs["Value"], rim.inputs["Value"])
+    rim.inputs["From Min"].default_value = 0.05
+    rim.inputs["From Max"].default_value = 0.24
+    rim.inputs["To Min"].default_value = 0.52
+    rim.inputs["To Max"].default_value = 0.0
+
+    edge = nt.nodes.new("ShaderNodeMix")
+    edge.data_type = "RGBA"
+    nt.links.new(rim.outputs["Result"], edge.inputs[0])
+    nt.links.new(mix.outputs[2], edge.inputs[6])
+    edge.inputs[7].default_value = (0.38, 0.44, 0.72, 1.0)
+
+    emit = nt.nodes.new("ShaderNodeEmission")
+    emit.inputs["Strength"].default_value = 1.0
+    nt.links.new(edge.outputs[2], emit.inputs["Color"])
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    nt.links.new(emit.outputs["Emission"], out.inputs["Surface"])
+    return mat
+
+
+def _prune_unused_verts(
+    verts: list[tuple[float, float, float]],
+    faces: list[tuple[int, ...]],
+) -> tuple[list[tuple[float, float, float]], list[tuple[int, ...]]]:
+    """Compact vertices so carved holes leave ZERO loose/unreferenced vertices."""
+    used = sorted({vi for f in faces for vi in f})
+    remap = {old_i: new_i for new_i, old_i in enumerate(used)}
+    new_verts = [verts[i] for i in used]
+    new_faces = [tuple(remap[vi] for vi in f) for f in faces]
+    return new_verts, new_faces
+
+
+def _build_bloomer_mesh_data(cfg: dict[str, Any]) -> tuple[list[tuple[float, float, float]], list[tuple[int, ...]], list]:
+    """Build puffy pleated pumpkin shorts + twin ruffled thigh cuffs with smooth oval tail opening."""
+    verts: list[tuple[float, float, float]] = []
+    faces: list[tuple[int, ...]] = []
+    fuvs: list[tuple[tuple[float, float], ...]] = []
+
+    z_top = cfg["waist_z"]
+    z_bot = cfg["hem_z"]
+    cy0 = cfg["pelvis_cy"]
+    hc = cfg["hole_center"]
+    h_rx = cfg["hole_rx"] * 0.90
+    h_rz = cfg["hole_rz"] * 0.90
+
+    # 1. Main pleated puffy bloomer body (UV island [0.03..0.48, 0.04..0.96])
+    n_u, n_v = 60, 22
+    grid = np.zeros((n_v + 1, n_u), dtype=np.int64)
+    in_hole = np.zeros((n_v + 1, n_u), dtype=bool)
+    puff_bias = float(cfg.get("puff_bias", 1.0))
+    for iv in range(n_v + 1):
+        t = iv / n_v
+        z = z_top * (1.0 - t) + z_bot * t
+        t_p = t ** puff_bias
+        puff = math.sin(t_p * math.pi) ** 0.78
+        rx = cfg["waist_rx"] * (1.0 - t * 0.08) + (cfg["puff_rx"] - cfg["waist_rx"]) * puff
+        ry = cfg["waist_ry"] * (1.0 - t * 0.08) + (cfg["puff_ry"] - cfg["waist_ry"]) * puff
+        crotch_pinch = (max(0.0, (t - 0.55) / 0.45) ** 1.4)
+        for iu in range(n_u):
+            ang = iu * math.tau / n_u
+            ca, sa = math.cos(ang), math.sin(ang)
+            pleat = 1.0 + 0.036 * math.sin(ang * 14.0) * (0.35 + 0.65 * puff)
+            x = rx * ca * pleat
+            y_local = ry * sa * pleat * (1.0 - 0.30 * crotch_pinch * (sa ** 2))
+            y = cy0 + y_local
+            idx = len(verts)
+            if sa > 0.35:
+                d_hole = math.hypot((x - hc[0]) / max(1e-4, h_rx), (z - hc[2]) / max(1e-4, h_rz))
+                if d_hole < 0.88:
+                    in_hole[iv, iu] = True
+                elif d_hole < 1.08:
+                    # Smoothly conform hole-rim vertices onto the oval elastic collar ring
+                    scale = 0.96 / max(1e-4, d_hole)
+                    x = hc[0] + (x - hc[0]) * scale
+                    z = hc[2] + (z - hc[2]) * scale
+            verts.append((x, y, z))
+            grid[iv, iu] = idx
+
+    for iv in range(n_v):
+        v0 = 0.04 + 0.92 * (iv / n_v)
+        v1 = 0.04 + 0.92 * ((iv + 1) / n_v)
+        for iu in range(n_u):
+            iu2 = (iu + 1) % n_u
+            if in_hole[iv, iu] and in_hole[iv, iu2] and in_hole[iv + 1, iu2] and in_hole[iv + 1, iu]:
+                continue
+            a, b = int(grid[iv, iu]), int(grid[iv, iu2])
+            c, d = int(grid[iv + 1, iu2]), int(grid[iv + 1, iu])
+            u0 = 0.03 + 0.44 * (iu / n_u)
+            u1 = 0.03 + 0.44 * ((iu + 1) / n_u)
+            faces.append((a, b, c, d))
+            fuvs.append(((u0, v0), (u1, v0), (u1, v1), (u0, v1)))
+
+    # 2. Twin ruffled gathered elastic leg-hem cuffs (UV islands [0.52..0.96, 0.04..0.46] & [0.52..0.96, 0.52..0.96])
+    cuff_h = cfg["cuff_z_h"]
+    nu_c, nv_c = 36, 7
+    for side_idx, sign in enumerate((-1.0, 1.0)):
+        base_v = len(verts)
+        box_v0 = 0.04 if side_idx == 0 else 0.52
+        lcx = sign * cfg["leg_cx"]
+        for iv in range(nv_c + 1):
+            t = iv / nv_c
+            z = z_bot + cuff_h * 0.35 - t * cuff_h
+            flare = 1.0 + 0.22 * (t ** 1.2)
+            for iu in range(nu_c):
+                ang = iu * math.tau / nu_c
+                scallop = 1.0 + 0.092 * math.sin(ang * 12.0) * (0.25 + 0.75 * t)
+                x = lcx + cfg["leg_rx"] * flare * scallop * math.cos(ang)
+                y = cy0 + cfg["leg_ry"] * flare * scallop * math.sin(ang)
+                z_w = z + 0.004 * math.sin(ang * 12.0) * t
+                verts.append((x, y, z_w))
+        for iv in range(nv_c):
+            v0 = box_v0 + 0.42 * (iv / nv_c)
+            v1 = box_v0 + 0.42 * ((iv + 1) / nv_c)
+            for iu in range(nu_c):
+                iu2 = (iu + 1) % nu_c
+                a = base_v + iv * nu_c + iu
+                b = base_v + iv * nu_c + iu2
+                c = base_v + (iv + 1) * nu_c + iu2
+                d = base_v + (iv + 1) * nu_c + iu
+                u0 = 0.52 + 0.44 * (iu / nu_c)
+                u1 = 0.52 + 0.44 * ((iu + 1) / nu_c)
+                faces.append((a, b, c, d))
+                fuvs.append(((u0, v0), (u1, v0), (u1, v1), (u0, v1)))
+
+    verts, faces = _prune_unused_verts(verts, faces)
+    return verts, faces, fuvs
+
+
+def _build_tail_hole_ruffle_data(cfg: dict[str, Any]) -> tuple[list[tuple[float, float, float]], list[tuple[int, ...]], list]:
+    """Build plump gathered elastic band + pleated scalloped lace ruffle ring hugging the tail root."""
+    verts: list[tuple[float, float, float]] = []
+    faces: list[tuple[int, ...]] = []
+    fuvs: list[tuple[tuple[float, float], ...]] = []
+
+    cx, cy, cz = cfg["hole_center"]
+    n_vec = Vector(cfg["hole_normal"]).normalized()
+    e_x = Vector((1.0, 0.0, 0.0))
+    e_z = n_vec.cross(e_x).normalized()
+    e_x = e_z.cross(n_vec).normalized()
+
+    rx, rz = cfg["hole_rx"], cfg["hole_rz"]
+    r_tube = cfg["band_tube"]
+    pleats = cfg["frill_pleats"]
+    n_u, n_v = 72, 14
+
+    for iu in range(n_u):
+        a = iu * math.tau / n_u
+        ca, sa = math.cos(a), math.sin(a)
+        ring_p = Vector((cx, cy, cz)) + e_x * (rx * ca) + e_z * (rz * sa)
+        rad_dir = (e_x * (ca / max(1e-4, rx)) + e_z * (sa / max(1e-4, rz))).normalized()
+        gather = 1.0 + 0.16 * math.sin(a * pleats)
+        for iv in range(n_v):
+            b = iv * math.tau / n_v
+            cb, sb = math.cos(b), math.sin(b)
+            outer_flare = 1.0 + 0.42 * max(0.0, cb) * gather
+            p = ring_p + rad_dir * (r_tube * cb * outer_flare) + n_vec * (r_tube * sb * 1.15)
+            verts.append((p.x, p.y, p.z))
+
+    for iu in range(n_u):
+        iu2 = (iu + 1) % n_u
+        u0 = 0.04 + 0.44 * (iu / n_u)
+        u1 = 0.04 + 0.44 * ((iu + 1) / n_u)
+        for iv in range(n_v):
+            iv2 = (iv + 1) % n_v
+            v0 = 0.04 + 0.92 * (iv / n_v)
+            v1 = 0.04 + 0.92 * ((iv + 1) / n_v)
+            faces.append((iu * n_v + iv, iu2 * n_v + iv, iu2 * n_v + iv2, iu * n_v + iv2))
+            fuvs.append(((u0, v0), (u1, v0), (u1, v1), (u0, v1)))
+
+    base_v = len(verts)
+    nf_v = 5
+    frill_w = cfg["frill_rad"]
+    for iu in range(n_u):
+        a = iu * math.tau / n_u
+        ca, sa = math.cos(a), math.sin(a)
+        ring_p = Vector((cx, cy, cz)) + e_x * ((rx + r_tube * 0.55) * ca) + e_z * ((rz + r_tube * 0.55) * sa)
+        rad_dir = (e_x * (ca / max(1e-4, rx)) + e_z * (sa / max(1e-4, rz))).normalized()
+        wave = math.sin(a * pleats)
+        for iv in range(nf_v + 1):
+            t = iv / nf_v
+            out_d = frill_w * t * (1.0 + 0.14 * wave)
+            ax_d = -r_tube * 0.35 - 0.008 * t + 0.006 * wave * t
+            p = ring_p + rad_dir * out_d + n_vec * ax_d
+            verts.append((p.x, p.y, p.z))
+
+    for iu in range(n_u):
+        iu2 = (iu + 1) % n_u
+        u0 = 0.52 + 0.44 * (iu / n_u)
+        u1 = 0.52 + 0.44 * ((iu + 1) / n_u)
+        for iv in range(nf_v):
+            v0 = 0.04 + 0.92 * (iv / nf_v)
+            v1 = 0.04 + 0.92 * ((iv + 1) / nf_v)
+            faces.append((
+                base_v + iu * (nf_v + 1) + iv,
+                base_v + iu2 * (nf_v + 1) + iv,
+                base_v + iu2 * (nf_v + 1) + (iv + 1),
+                base_v + iu * (nf_v + 1) + (iv + 1),
+            ))
+            fuvs.append(((u0, v0), (u1, v0), (u1, v1), (u0, v1)))
+
+    return verts, faces, fuvs
+
+
+def _create_skinned_obj(
+    name: str,
+    verts_world: list[tuple[float, float, float]],
+    faces: list[tuple[int, ...]],
+    fuvs: list,
+    mat: bpy.types.Material,
+    arm: bpy.types.Object,
+    weight_fn,
+) -> bpy.types.Object:
+    old = bpy.data.objects.get(name)
+    if old is not None:
+        bpy.data.objects.remove(old, do_unlink=True)
+
+    # Precompute exact per-bone pose-to-rest deformation matrices in world space so skinned
+    # vertices authored in posed world space evaluate to EXACT target world coordinates!
+    mw = arm.matrix_world
+    mw_inv = mw.inverted()
+    valid = {b.name for b in arm.data.bones}
+    bone_pose_world = {}
+    for bname in valid:
+        pb = arm.pose.bones.get(bname)
+        if pb is not None:
+            bone_pose_world[bname] = np.asarray(mw @ pb.matrix @ pb.bone.matrix_local.inverted() @ mw_inv, dtype=np.float64)
+
+    inv_arm = np.asarray(mw_inv, dtype=np.float64)
+    local_verts = np.zeros((len(verts_world), 3), dtype=np.float64)
+    weights_per_v: list[list[tuple[str, float]]] = []
+
+    for vi, co in enumerate(verts_world):
+        ws = [(b, w) for b, w in weight_fn(co) if w > 1e-4 and b in valid]
+        if not ws:
+            ws = [(next(iter(valid)), 1.0)]
+        tot = sum(w for _, w in ws)
+        norm_ws = [(b, w / tot) for b, w in ws]
+        weights_per_v.append(norm_ws)
+        # Invert linear blend skinning matrix M = sum(w_i * M_i) so posed mesh lands exactly at `co`!
+        M = np.zeros((4, 4), dtype=np.float64)
+        for b, w in norm_ws:
+            M += w * bone_pose_world[b]
+        p_h = np.array([co[0], co[1], co[2], 1.0], dtype=np.float64)
+        rest_w = np.linalg.solve(M, p_h)[:3]
+        local_verts[vi] = rest_w @ inv_arm[:3, :3].T + inv_arm[:3, 3]
+
+    mesh = bpy.data.meshes.new(name + "_mesh")
+    mesh.from_pydata(local_verts.tolist(), [], faces)
+    uv_layer = mesh.uv_layers.new(name="UVMap")
+    uv_data = uv_layer.data
+    for poly, fuv in zip(mesh.polygons, fuvs, strict=True):
+        for li, uv_pt in zip(poly.loop_indices, fuv, strict=True):
+            uv_data[li].uv = uv_pt
+
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
+    mesh.materials.append(mat)
+    mesh.update()
+
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    obj.parent = arm
+    obj.matrix_parent_inverse.identity()
+    obj.matrix_basis.identity()
+
+    vgs: dict[str, bpy.types.VertexGroup] = {}
+    for vi, norm_ws in enumerate(weights_per_v):
+        for bname, w in norm_ws:
+            vg = vgs.get(bname) or obj.vertex_groups.new(name=bname)
+            vgs[bname] = vg
+            vg.add([vi], w, "REPLACE")
+
+    mod = obj.modifiers.new(name="Bloomer_Armature", type="ARMATURE")
+    mod.object = arm
+    return obj
+
+
+def _clamp_inside_outer_skirt(
+    verts: list[tuple[float, float, float]],
+    form: str,
+    clearance_m: float = 0.010,
+) -> list[tuple[float, float, float]]:
+    """Keep every front/side bloomer vertex strictly inside outer navy skirt pleat valleys."""
+    skirt_names = (
+        ("Pleated navy overskirt • rear caudal opening",)
+        if form == "chibi"
+        else ("Aqua | Draped skirt left", "Aqua | Draped skirt right")
+    )
+    deps = bpy.context.evaluated_depsgraph_get()
+    chunks = []
+    for sname in skirt_names:
+        sobj = bpy.data.objects.get(sname)
+        if sobj is None or sobj.type != "MESH":
+            continue
+        ev = sobj.evaluated_get(deps)
+        me = ev.to_mesh()
+        try:
+            co = np.empty(len(me.vertices) * 3, dtype=np.float32)
+            me.vertices.foreach_get("co", co)
+            pts = co.reshape((-1, 3)).astype(np.float64)
+            m = np.asarray(ev.matrix_world, dtype=np.float64)
+            chunks.append(pts @ m[:3, :3].T + m[:3, 3])
+        finally:
+            ev.to_mesh_clear()
+    if not chunks:
+        return verts
+    sk = np.vstack(chunks)
+    sk_ang = np.arctan2(sk[:, 1], sk[:, 0])
+    sk_r = np.hypot(sk[:, 0], sk[:, 1])
+    y_front_lim = 0.085 if form == "mature" else 0.070
+
+    clamped: list[tuple[float, float, float]] = []
+    for vx, vy, vz in verts:
+        if vy < y_front_lim:
+            ang = math.atan2(vy, vx)
+            rad = math.hypot(vx, vy)
+            d_ang = np.abs(np.arctan2(np.sin(sk_ang - ang), np.cos(sk_ang - ang)))
+            mask = (np.abs(sk[:, 2] - vz) < 0.022) & (d_ang < 0.18)
+            if np.any(mask):
+                r_lim = float(sk_r[mask].min()) - clearance_m
+                if rad > r_lim > 0.04:
+                    sc = r_lim / rad
+                    vx *= sc
+                    vy *= sc
+        clamped.append((vx, vy, vz))
+    return clamped
+
+
+def build_bloomers_and_tail_hole(arm: bpy.types.Object, form: str) -> dict[str, Any]:
+    """Build and skin both under-skirt bloomers and ruffled tail-hole collar for `form`."""
+    cfg = BLOOMER_SPEC[form]
+    mat = _make_bloomer_material(cfg["mat_name"])
+    hip, leg_l, leg_r, tail_b = cfg["hip_bone"], cfg["leg_l"], cfg["leg_r"], cfg["tail_bone"]
+    z_top, z_bot = cfg["waist_z"], cfg["hem_z"]
+
+    def _bloomer_weights(co: tuple[float, float, float]):
+        t_down = max(0.0, min(1.0, (z_top - co[2]) / max(1e-4, z_top - z_bot)))
+        w_leg = 0.55 * (t_down ** 1.6)
+        w_hip = 1.0 - w_leg
+        leg_b = leg_l if co[0] >= 0.0 else leg_r
+        return [(hip, w_hip), (leg_b, w_leg)]
+
+    def _ruffle_weights(_co: tuple[float, float, float]):
+        return [(hip, 0.72), (tail_b, 0.28)]
+
+    bv, bf, buv = _build_bloomer_mesh_data(cfg)
+    bv = _clamp_inside_outer_skirt(bv, form, clearance_m=0.010)
+    rv, rf, ruv = _build_tail_hole_ruffle_data(cfg)
+    b_obj = _create_skinned_obj(cfg["bloomer_name"], bv, bf, buv, mat, arm, _bloomer_weights)
+    r_obj = _create_skinned_obj(cfg["ruffle_name"], rv, rf, ruv, mat, arm, _ruffle_weights)
+    return {
+        "bloomer": b_obj.name,
+        "bloomer_verts": len(bv),
+        "ruffle": r_obj.name,
+        "ruffle_verts": len(rv),
+    }

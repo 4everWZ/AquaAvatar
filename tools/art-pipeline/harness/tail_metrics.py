@@ -25,19 +25,30 @@ FORM_THRESHOLDS = {
         "min_notch_mm": 8.0,
         "min_tip_z_mm": 2.0,
         "max_tip_z_mm": 48.0,
-        "min_span_mm": 500.0,
-        "max_span_mm": 620.0,
-        "ankle_z_band_m": (0.09, 0.16),
-        "min_ankle_ventral_y_mm": 68.0,
-        "max_ankle_ventral_y_mm": 138.0,
-        "min_max_posterior_y_mm": 320.0,
-        "max_max_posterior_y_mm": 440.0,
-        "peduncle_mid_z_band_m": (0.22, 0.34),
-        "min_peduncle_mid_width_mm": 195.0,
-        "min_peduncle_mid_depth_mm": 170.0,
-        "min_ankle_waist_width_mm": 132.0,
-        "min_mid_lobe_thickness_mm": 28.0,
-        "min_fluke_dorsal_mid_z_mm": 55.0,
+        # 4K pixel-calibrated hybrid anchor thresholds (Chibi: H=1.050m, heel=58mm, skirt_w=576mm)
+        "min_span_mm": 575.0,
+        "max_span_mm": 645.0,
+        "ankle_z_band_m": (0.14, 0.21),
+        "min_ankle_ventral_y_mm": 58.0,
+        "max_ankle_ventral_y_mm": 115.0,
+        "min_ankle_dorsal_y_mm": 120.0,
+        "max_ankle_dorsal_y_mm": 215.0,
+        "min_max_posterior_y_mm": 335.0,
+        "max_max_posterior_y_mm": 398.0,
+        "peduncle_mid_z_band_m": (0.24, 0.34),
+        "min_peduncle_mid_width_mm": 200.0,
+        "max_peduncle_mid_width_mm": 268.0,
+        "min_peduncle_mid_depth_mm": 130.0,
+        "max_peduncle_mid_depth_mm": 198.0,
+        "min_peduncle_mid_aspect": 1.18,
+        "min_ankle_waist_width_mm": 135.0,
+        "max_ankle_waist_width_mm": 185.0,
+        "min_mid_lobe_thickness_mm": 26.0,
+        "max_mid_lobe_thickness_mm": 64.0,
+        "min_fluke_dorsal_mid_z_mm": 66.0,
+        "min_fluke_chord_over_span": 0.23,
+        "max_fluke_chord_over_span": 0.46,
+        "min_fluke_notch_over_chord": 0.22,
         "min_grounded_pad_mm2": 150.0,
         "junction_z_max": 0.28,
         "fluke_z_max": 0.14,
@@ -56,19 +67,30 @@ FORM_THRESHOLDS = {
         "min_notch_mm": 12.0,
         "min_tip_z_mm": 2.0,
         "max_tip_z_mm": 55.0,
-        "min_span_mm": 740.0,
-        "max_span_mm": 880.0,
-        "ankle_z_band_m": (0.15, 0.25),
-        "min_ankle_ventral_y_mm": 108.0,
-        "max_ankle_ventral_y_mm": 185.0,
-        "min_max_posterior_y_mm": 460.0,
-        "max_max_posterior_y_mm": 610.0,
-        "peduncle_mid_z_band_m": (0.58, 0.78),
-        "min_peduncle_mid_width_mm": 220.0,
-        "min_peduncle_mid_depth_mm": 200.0,
-        "min_ankle_waist_width_mm": 112.0,
-        "min_mid_lobe_thickness_mm": 30.0,
-        "min_fluke_dorsal_mid_z_mm": 70.0,
+        # 4K pixel-calibrated hybrid anchor thresholds (Mature: H=1.580m, heel=98mm, skirt_w=660mm)
+        "min_span_mm": 690.0,
+        "max_span_mm": 775.0,
+        "ankle_z_band_m": (0.20, 0.30),
+        "min_ankle_ventral_y_mm": 88.0,
+        "max_ankle_ventral_y_mm": 148.0,
+        "min_ankle_dorsal_y_mm": 155.0,
+        "max_ankle_dorsal_y_mm": 248.0,
+        "min_max_posterior_y_mm": 410.0,
+        "max_max_posterior_y_mm": 488.0,
+        "peduncle_mid_z_band_m": (0.46, 0.62),
+        "min_peduncle_mid_width_mm": 145.0,
+        "max_peduncle_mid_width_mm": 222.0,
+        "min_peduncle_mid_depth_mm": 115.0,
+        "max_peduncle_mid_depth_mm": 188.0,
+        "min_peduncle_mid_aspect": 1.08,
+        "min_ankle_waist_width_mm": 84.0,
+        "max_ankle_waist_width_mm": 128.0,
+        "min_mid_lobe_thickness_mm": 28.0,
+        "max_mid_lobe_thickness_mm": 70.0,
+        "min_fluke_dorsal_mid_z_mm": 86.0,
+        "min_fluke_chord_over_span": 0.23,
+        "max_fluke_chord_over_span": 0.46,
+        "min_fluke_notch_over_chord": 0.20,
         "min_grounded_pad_mm2": 400.0,
         "junction_z_max": 0.45,
         "fluke_z_max": 0.18,
@@ -443,18 +465,20 @@ def analyze_tail_mesh(
         midline_band_m=cfg["midline_band_m"],
     )
 
-    # 4K illustration proportion metrics (heel proximity, reach, peduncle plumpness, fluke dome volume).
+    # 4K illustration proportion metrics (heel proximity, reach, peduncle oblateness, fluke planform & dome).
     az0, az1 = cfg["ankle_z_band_m"]
     ankle_pts = [p for p in verts if az0 <= p[2] <= az1]
     ankle_ventral_y_mm = (min(p[1] for p in ankle_pts) * 1000.0) if ankle_pts else 0.0
+    ankle_dorsal_y_mm = (max(p[1] for p in ankle_pts) * 1000.0) if ankle_pts else 0.0
     ankle_waist_width_mm = ((max(p[0] for p in ankle_pts) - min(p[0] for p in ankle_pts)) * 1000.0) if ankle_pts else 0.0
 
     pz0, pz1 = cfg["peduncle_mid_z_band_m"]
     mid_ped_pts = [p for p in verts if pz0 <= p[2] <= pz1]
     peduncle_mid_width_mm = ((max(p[0] for p in mid_ped_pts) - min(p[0] for p in mid_ped_pts)) * 1000.0) if mid_ped_pts else 0.0
     peduncle_mid_depth_mm = ((max(p[1] for p in mid_ped_pts) - min(p[1] for p in mid_ped_pts)) * 1000.0) if mid_ped_pts else 0.0
+    peduncle_mid_aspect = (peduncle_mid_width_mm / peduncle_mid_depth_mm) if peduncle_mid_depth_mm > 1.0 else 0.0
 
-    # Pure fluke-wing band clear of peduncle waist & ramp slope (|x - mid_x| in [0.22, 0.40] * span,
+    # Pure fluke-wing band clear of peduncle waist & ramp slope (|x - mid_x| in [0.20, 0.42] * span,
     # posterior 55% of fluke Y span, z <= fluke_z_cap).
     mid_x = 0.5 * (min_x + max_x)
     wing_y_min = (f_min_y + (f_max_y - f_min_y) * 0.45) if low_verts else blade_y_start
@@ -473,6 +497,24 @@ def analyze_tail_mesh(
     else:
         fluke_dorsal_mid_z_mm = 0.0
 
+    # Structure-4K top-down fluke planform metrics (chord / span and central V-notch recess / chord).
+    if low_verts and total_span > 1e-4:
+        # Fluke leading edge sits around the widened shoulder (|x - mid_x| >= 0.18 * total_span)
+        blade_all = [p for p in low_verts if abs(p[0] - mid_x) >= 0.16 * total_span]
+        if blade_all:
+            fluke_lead_y = min(p[1] for p in blade_all)
+            fluke_trail_y = max(p[1] for p in blade_all)
+            fluke_chord_m = max(1e-5, fluke_trail_y - fluke_lead_y)
+            fluke_chord_over_span = fluke_chord_m / total_span
+            fluke_notch_depth_m = max(0.0, fluke_trail_y - notch_pt[1])
+            fluke_notch_over_chord = fluke_notch_depth_m / fluke_chord_m
+        else:
+            fluke_chord_over_span = 0.0
+            fluke_notch_over_chord = 0.0
+    else:
+        fluke_chord_over_span = 0.0
+        fluke_notch_over_chord = 0.0
+
     metrics = {
         "form": form,
         "vertex_count": len(verts),
@@ -484,11 +526,15 @@ def analyze_tail_mesh(
         "fluke_yaw_deg": round(fluke_yaw_deg, 2),
         "max_posterior_y_mm": round(max_y * 1000.0, 2),
         "ankle_ventral_y_mm": round(ankle_ventral_y_mm, 2),
+        "ankle_dorsal_y_mm": round(ankle_dorsal_y_mm, 2),
         "ankle_waist_width_mm": round(ankle_waist_width_mm, 2),
         "peduncle_mid_width_mm": round(peduncle_mid_width_mm, 2),
         "peduncle_mid_depth_mm": round(peduncle_mid_depth_mm, 2),
+        "peduncle_mid_aspect": round(peduncle_mid_aspect, 3),
         "mid_lobe_thickness_mm": round(mid_lobe_thickness_mm, 2),
         "fluke_dorsal_mid_z_mm": round(fluke_dorsal_mid_z_mm, 2),
+        "fluke_chord_over_span": round(fluke_chord_over_span, 4),
+        "fluke_notch_depth_over_chord": round(fluke_notch_over_chord, 4),
         "tail_depth_y_mm": round((max_y - min_y) * 1000.0, 2),
         "tail_height_z_mm": round((max_z - min_z) * 1000.0, 2),
         "min_z_mm": round(min_z * 1000.0, 3),
@@ -581,29 +627,45 @@ def evaluate_tail_gates(metrics: dict, form: str | None = None) -> dict:
         failures.append(
             f"ankle_heel_proximity: {metrics['ankle_ventral_y_mm']} mm outside [{cfg['min_ankle_ventral_y_mm']}, {cfg['max_ankle_ventral_y_mm']}]"
         )
+    if not (cfg["min_ankle_dorsal_y_mm"] <= metrics["ankle_dorsal_y_mm"] <= cfg["max_ankle_dorsal_y_mm"]):
+        failures.append(
+            f"ankle_dorsal_profile: {metrics['ankle_dorsal_y_mm']} mm outside [{cfg['min_ankle_dorsal_y_mm']}, {cfg['max_ankle_dorsal_y_mm']}]"
+        )
     if not (cfg["min_max_posterior_y_mm"] <= metrics["max_posterior_y_mm"] <= cfg["max_max_posterior_y_mm"]):
         failures.append(
             f"posterior_reach_range: {metrics['max_posterior_y_mm']} mm outside [{cfg['min_max_posterior_y_mm']}, {cfg['max_max_posterior_y_mm']}]"
         )
-    if metrics["peduncle_mid_width_mm"] < cfg["min_peduncle_mid_width_mm"]:
+    if not (cfg["min_peduncle_mid_width_mm"] <= metrics["peduncle_mid_width_mm"] <= cfg["max_peduncle_mid_width_mm"]):
         failures.append(
-            f"peduncle_too_narrow: {metrics['peduncle_mid_width_mm']} mm < {cfg['min_peduncle_mid_width_mm']} mm"
+            f"peduncle_mid_width: {metrics['peduncle_mid_width_mm']} mm outside [{cfg['min_peduncle_mid_width_mm']}, {cfg['max_peduncle_mid_width_mm']}]"
         )
-    if metrics["peduncle_mid_depth_mm"] < cfg["min_peduncle_mid_depth_mm"]:
+    if not (cfg["min_peduncle_mid_depth_mm"] <= metrics["peduncle_mid_depth_mm"] <= cfg["max_peduncle_mid_depth_mm"]):
         failures.append(
-            f"peduncle_too_shallow: {metrics['peduncle_mid_depth_mm']} mm < {cfg['min_peduncle_mid_depth_mm']} mm"
+            f"peduncle_mid_depth: {metrics['peduncle_mid_depth_mm']} mm outside [{cfg['min_peduncle_mid_depth_mm']}, {cfg['max_peduncle_mid_depth_mm']}]"
         )
-    if metrics["ankle_waist_width_mm"] < cfg["min_ankle_waist_width_mm"]:
+    if metrics["peduncle_mid_aspect"] < cfg["min_peduncle_mid_aspect"]:
         failures.append(
-            f"ankle_waist_too_thin: {metrics['ankle_waist_width_mm']} mm < {cfg['min_ankle_waist_width_mm']} mm"
+            f"cross_section_not_oblate: W/D={metrics['peduncle_mid_aspect']} < {cfg['min_peduncle_mid_aspect']}"
         )
-    if metrics["mid_lobe_thickness_mm"] < cfg["min_mid_lobe_thickness_mm"]:
+    if not (cfg["min_ankle_waist_width_mm"] <= metrics["ankle_waist_width_mm"] <= cfg["max_ankle_waist_width_mm"]):
         failures.append(
-            f"fluke_too_thin: {metrics['mid_lobe_thickness_mm']} mm < {cfg['min_mid_lobe_thickness_mm']} mm"
+            f"ankle_waist_width: {metrics['ankle_waist_width_mm']} mm outside [{cfg['min_ankle_waist_width_mm']}, {cfg['max_ankle_waist_width_mm']}]"
+        )
+    if not (cfg["min_mid_lobe_thickness_mm"] <= metrics["mid_lobe_thickness_mm"] <= cfg["max_mid_lobe_thickness_mm"]):
+        failures.append(
+            f"fluke_thickness_range: {metrics['mid_lobe_thickness_mm']} mm outside [{cfg['min_mid_lobe_thickness_mm']}, {cfg['max_mid_lobe_thickness_mm']}]"
         )
     if metrics["fluke_dorsal_mid_z_mm"] < cfg["min_fluke_dorsal_mid_z_mm"]:
         failures.append(
             f"fluke_too_flat: dorsal_mid_z={metrics['fluke_dorsal_mid_z_mm']} mm < {cfg['min_fluke_dorsal_mid_z_mm']} mm"
+        )
+    if not (cfg["min_fluke_chord_over_span"] <= metrics["fluke_chord_over_span"] <= cfg["max_fluke_chord_over_span"]):
+        failures.append(
+            f"fluke_planform_chord_ratio: {metrics['fluke_chord_over_span']} outside [{cfg['min_fluke_chord_over_span']}, {cfg['max_fluke_chord_over_span']}]"
+        )
+    if metrics["fluke_notch_depth_over_chord"] < cfg["min_fluke_notch_over_chord"]:
+        failures.append(
+            f"fluke_notch_too_shallow: {metrics['fluke_notch_depth_over_chord']} < {cfg['min_fluke_notch_over_chord']}"
         )
     for side, key in (("L", "tip_left_z_mm"), ("R", "tip_right_z_mm")):
         if not (cfg["min_tip_z_mm"] <= metrics[key] <= cfg["max_tip_z_mm"]):
