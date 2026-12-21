@@ -53,16 +53,16 @@ STATIONS: tuple[tuple[float, float, float, float, float], ...] = (
     (0.102, 0.380, 0.106, 0.068, 0.40),
     (0.124, 0.334, 0.122, 0.090, 0.95),
     (0.138, 0.280, 0.112, 0.095, 1.55),
-    (0.153, 0.228, 0.082, 0.085, 2.20),
-    (0.165, 0.178, 0.072, 0.076, 2.85),
+    (0.153, 0.228, 0.083, 0.085, 2.20),
+    (0.165, 0.178, 0.073, 0.076, 2.85),
     (0.187, 0.138, 0.075, 0.068, 3.45),
-    (0.221, 0.108, 0.095, 0.055, 4.05),
-    (0.264, 0.088, 0.212, 0.040, 4.60),
-    (0.314, 0.073, 0.260, 0.031, 5.10),
-    (0.356, 0.057, 0.284, 0.024, 5.50),
-    (0.389, 0.041, 0.295, 0.018, 5.82),
-    (0.409, 0.024, 0.302, 0.011, 6.00),
-    (0.417, 0.011, 0.306, 0.000, 6.00),
+    (0.222, 0.108, 0.095, 0.056, 4.05),
+    (0.266, 0.089, 0.210, 0.044, 4.60),
+    (0.317, 0.077, 0.260, 0.032, 5.10),
+    (0.363, 0.062, 0.285, 0.022, 5.50),
+    (0.397, 0.041, 0.298, 0.013, 5.82),
+    (0.420, 0.020, 0.305, 0.005, 6.00),
+    (0.430, 0.007, 0.309, 0.000, 6.00),
 )
 
 
@@ -131,64 +131,74 @@ def generate_chibi_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], n
     u = np.abs(sin_a)
 
     # Sleek tapered crescent whale-fluke wingtips matching chibi-3view-structure-4k.png Row 3 Right
-    # (rx flares smoothly to the wingtip apex so leading & trailing curves converge cleanly with ZERO boxy ends!)
-    tip_round_x = 1.0 - 0.003 * trailing * (u ** 3.0)
+    # (gentle smooth outer tip rounding so leading & trailing arcs converge organically with ZERO sharp dart beak!)
+    tip_round_x = 1.0 - 0.022 * trailing * (u ** 4.0)
     x = rx[:, None] * sin_a * tip_round_x
 
-    # Smooth hydrofoil cross-section (ZERO midline crease!) + wide smooth heel-hugging ventral curve (ZERO chin overhang!)
-    dome_arch = np.sin(np.clip(u, 0.0, 1.0) * math.pi * 0.86) ** 0.85
-    foil_profile = 1.0 - fan * (0.28 * (u ** 1.85)) + fan * 0.08 * dome_arch
+    # Strictly C-infinity even midline lobe kernels (ZERO V-crease at u=|sin_a|=0!)
+    # r^2 * exp(1 - r^2) has zero odd derivatives at u=0, peaks cleanly at u=peak, and decays smoothly to u=1.
+    def _even_lobe(u_val: np.ndarray, peak: float, power: float = 1.0) -> np.ndarray:
+        r2 = (u_val / peak) ** 2
+        return (r2 * np.exp(1.0 - r2)) ** power
+
+    dome_arch = np.sin(np.clip(u, 0.0, 1.0) * math.pi * 0.88) ** 2.0
+    foil_profile = 1.0 - fan * (0.30 * (u ** 2.0)) + fan * 0.06 * dome_arch
     ventral_side = np.maximum(0.0, -cos_a)
     dorsal_side = np.maximum(0.0, cos_a)
     local_n = rn[:, None] * cos_a * foil_profile
+    # Smooth wide lower-heel ventral curve closing 1.5..8%H gap behind shoe heels (ZERO overhang shelf, >=10.5mm calf gap!)
     heel_bend = np.exp(-(((s_row - 0.63) / 0.22) ** 2)) * (ventral_side ** 1.10) * np.exp(-((u / 0.48) ** 2))
     local_n = local_n - 0.0575 * heel_bend
 
     # Structure-4K Row 3 Right strictly unimodal horizontal crescent planform:
     # Central heart-notch (u=0) -> ONE plush convex mid-lobe belly around u~0.44
     # -> smooth gentle concave sweep forward into a single sleek tapered crescent wingtip at u=1.0!
-    # Applied PURELY horizontally in +y (NEVER tz*local_t) with C2-smooth notch onset (0.50..0.85)
+    # Applied PURELY horizontally in +y (NEVER tz*local_t) with C-infinity even midline kernels
     # so ZERO vertical ridge/crease or dorsal ankle kink forms above the fork!
-    lobe_belly = np.exp(-(((u - 0.44) / 0.30) ** 2))
-    tip_s = np.clip((s_row - 0.62) / 0.38, 0.0, 1.0) ** 1.25
-    tip_sweep_fwd = _smootherstep(0.45, 1.00, u) * tip_s
-    blade_sweep = fan * (0.022 * lobe_belly) - 0.044 * tip_sweep_fwd
-    notch_env = _smootherstep(0.50, 0.85, s_row)
-    notch_recess = notch_env * 0.092 * np.exp(-((u / 0.175) ** 2))
+    lobe_belly = _even_lobe(u, 0.44, power=1.0)
+    # Level off forward tip sweep smoothly before s=0.94 so the outer wingtip never curls under itself at s->1.0!
+    tip_s = _smootherstep(0.60, 0.94, s_row)
+    tip_sweep_fwd = _smootherstep(0.46, 1.00, u) * tip_s
+    blade_sweep = fan * (0.015 * lobe_belly) - 0.044 * tip_sweep_fwd
+    notch_env = _smootherstep(0.54, 0.88, s_row)
+    notch_recess = notch_env * 0.094 * np.exp(-((u / 0.175) ** 2))
     local_t = blade_sweep - notch_recess
 
     y = cy[:, None] + ny[:, None] * local_n + local_t
     z = cz[:, None] + nz[:, None] * local_n
 
-    # Monotonic smooth ventral heel curve reaching 1.5..5%H right behind shoe heels (ZERO fold, ZERO kink, >=10mm calf gap!)
+    # Smooth monotonic ventral heel curve closing 1.5..8%H behind shoes (ZERO z-shelf overhang, >=10.5mm calf/sock gap!)
     heel_tuck = _smootherstep(0.39, 0.57, s_row) * np.exp(-(((s_row - 0.58) / 0.22) ** 2)) * (ventral_side ** 1.15) * np.exp(-((u / 0.48) ** 2))
-    y = y - 0.048 * heel_tuck
+    y = y - 0.051 * heel_tuck
 
-    # Smooth horizontal mid-lobe dome tapering cleanly into sleek horizontal wingtips (ZERO downward wingtip fang!)
-    shoulder_env = _smootherstep(0.58, 0.84, s_row) * (1.0 - 0.72 * _smootherstep(0.86, 1.00, s_row))
-    lobe_dome_z = shoulder_env * 0.030 * np.exp(-(((u - 0.52) / 0.44) ** 2)) * (0.35 + 0.65 * dorsal_side)
-    tip_camber_z = fan * 0.004 * _smootherstep(0.65, 1.00, u) * (1.0 - 0.75 * trailing)
-    z = z + lobe_dome_z - tip_camber_z
+    # Horizontal mid-lobe dome hugging 8-11%H 4K dorsal curve, tapering cleanly to 0 at s=1.00 (ZERO vertical cliff!)
+    shoulder_env = _smootherstep(0.54, 0.80, s_row) * (1.0 - _smootherstep(0.84, 1.00, s_row))
+    lobe_dome_z = shoulder_env * 0.022 * _even_lobe(u, 0.48, power=1.0) * (0.28 + 0.72 * dorsal_side)
+    # Graceful central heart-notch arch ONLY near trailing notch (s>=0.74) so lower heel stays smoothly grounded!
+    notch_arch_z = _smootherstep(0.74, 0.98, s_row) * 0.014 * np.exp(-((u / 0.17) ** 2))
+    # Subtle graceful crescent wingtip lift (sleek horizontal whale tip, ZERO downward fang or blunt cliff!)
+    tip_lift_z = fan * 0.005 * _smootherstep(0.72, 1.00, u) * _smootherstep(0.78, 1.00, s_row)
+    z = z + lobe_dome_z + notch_arch_z + tip_lift_z
 
-    # Softly cushion twin rounded ventral lobe pads onto z = 0.000m, tapering smoothly before s=1.00
-    # so the trailing edge flows out cleanly in fluke-side.png with ZERO bottom-lip pinch/hook or downward fang!
-    pad_release = 1.0 - 0.62 * _smootherstep(0.88, 1.00, s_row)
-    lobe_pad = fan * np.exp(-(((u - 0.44) / 0.34) ** 2)) * _smootherstep(0.58, 0.82, s_row) * pad_release
-    pad_pull = lobe_pad * _smootherstep(0.32, 0.90, ventral_side)
-    z = z * (1.0 - 0.96 * pad_pull)
-    floor_band = np.clip(z / 0.009, 0.0, 1.0)
-    z = np.where(z < 0.009, 0.009 * (floor_band ** 2) * (2.0 - floor_band), z)
-    z = np.maximum(0.0, z)
+    # Ground twin rounded ventral lobe cushions + smooth lower ankle floor contact (100% C-infinity even at u=0!)
+    # with minimal trailing lift so the cobalt rim forms the true lower-rear contour (ZERO hanging double-chin!).
+    pad_release = 1.0 - 0.24 * _smootherstep(0.92, 1.00, s_row)
+    pad_u = np.clip(_even_lobe(u, 0.44, power=0.85) + 0.45 * np.exp(-((u / 0.24) ** 2)) * (1.0 - _smootherstep(0.72, 0.90, s_row)), 0.0, 1.0)
+    lobe_pad = fan * pad_u * _smootherstep(0.56, 0.80, s_row) * pad_release
+    pad_pull = lobe_pad * _smootherstep(0.30, 0.88, ventral_side)
+    z = z * (1.0 - 0.97 * pad_pull)
+    r_f = 0.010
+    z = np.where(z <= -r_f, 0.0, np.where(z < r_f, ((z + r_f) ** 2) / (4.0 * r_f), z))
 
-    pad_mask = (lobe_pad > 0.45) & (ventral_side > 0.55) & (s_row >= 0.68) & (s_row <= 0.90)
+    pad_mask = (lobe_pad > 0.45) & (ventral_side > 0.55) & (s_row >= 0.68) & (s_row <= 0.92)
     if np.any(pad_mask):
         z_pad_min = float(z[pad_mask].min())
         if z_pad_min > 0.00015:
-            pull_all = _smootherstep(0.56, 0.82, s_row) * pad_release * np.exp(-(((u - 0.44) / 0.34) ** 2)) * (0.35 + 0.65 * ventral_side)
+            pull_all = _smootherstep(0.58, 0.82, s_row) * pad_release * _even_lobe(u, 0.44, power=1.0) * (0.35 + 0.65 * ventral_side)
             z = np.maximum(0.0, z - z_pad_min * np.clip(pull_all * 1.15, 0.0, 1.0))
 
-    # Keep floor contact strictly >= 0.000m (+0.3mm safety margin)
-    z = z + 0.00032
+    # Keep world floor contact strictly >= +0.20mm (compensating Chibi's -0.25mm armature root offset)
+    z = z + 0.00060
 
     # Welded watertight topology with triangulated pelvic root hub (ZERO n-gons!)
     grid = np.arange(n_rows * RING_SEG).reshape((n_rows, RING_SEG))
@@ -287,11 +297,11 @@ def generate_chibi_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], n
     # Soft occlusion shade right beneath the rear waist bow & skirt overhang
     _tint((0.005, 0.014, 0.20), _smootherstep(0.32, 0.42, vz) * 0.62)
 
-    # Continuous lush pearlescent lavender-ice ventral belly shifted forward (cos_flat in [-0.20, -0.70])
-    # so rich royal-sapphire wraps ~65-70% around the Side 90° profile!
-    belly_lon = _smootherstep(0.05, 0.18, s_flat) * (1.0 - _smootherstep(0.80, 0.99, s_flat))
-    _tint((0.46, 0.64, 0.99), _smootherstep(-0.20, -0.52, cos_flat) * belly_lon * 0.56)
-    _tint((0.90, 0.93, 1.00), _smootherstep(-0.36, -0.72, cos_flat) * belly_lon * 0.95)
+    # Continuous lush pearlescent lavender-ice ventral belly shifted forward (cos_flat in [-0.34, -0.82])
+    # so rich royal-sapphire wraps ~70-75% around the Side 90° profile matching chibi-3view-4k!
+    belly_lon = _smootherstep(0.05, 0.18, s_flat) * (1.0 - _smootherstep(0.80, 0.98, s_flat))
+    _tint((0.44, 0.62, 0.99), _smootherstep(-0.34, -0.64, cos_flat) * belly_lon * 0.52)
+    _tint((0.90, 0.93, 1.00), _smootherstep(-0.50, -0.82, cos_flat) * belly_lon * 0.95)
 
     # Luminous 二游 radial crescent gradient (NEVER flat blown-out white, ZERO painted vertical bar!):
     # Deep sapphire heart & leading arch -> jewel cerulean -> translucent sky-aqua -> soft pearlescent ice-blue
@@ -300,7 +310,7 @@ def generate_chibi_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], n
     wing_outer = _smootherstep(0.18, 0.94, u_flat)
     radial_reach = _smootherstep(0.56, 0.82, s_flat) * (0.32 + 0.68 * np.maximum(lobe_arc, wing_outer))
     aqua_band = _smootherstep(0.69, 0.91, s_flat) * (0.38 + 0.62 * np.maximum(lobe_arc, wing_outer))
-    tip_ice = _smootherstep(0.84, 0.965, s_flat) * (0.48 + 0.52 * np.maximum(lobe_arc, _smootherstep(0.14, 0.92, u_flat)))
+    tip_ice = _smootherstep(0.84, 0.96, s_flat) * (0.48 + 0.52 * np.maximum(lobe_arc, _smootherstep(0.14, 0.92, u_flat)))
     _tint((0.07, 0.43, 0.98), radial_reach * 0.92)
     _tint((0.36, 0.80, 1.00), aqua_band * 0.88)
     _tint((0.76, 0.93, 1.00), tip_ice * 0.88)
@@ -310,12 +320,12 @@ def generate_chibi_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], n
     # Ultra-subtle silky organic translucency wave (3 soft broad swells, NEVER mechanical zebra corrugation!)
     soft_shimmer = (0.5 + 0.5 * np.cos((u_flat - 0.48) * 3.2 * math.pi)) * np.exp(-(((s_flat - 0.81) / 0.11) ** 2))
     _tint((0.68, 0.91, 1.00), soft_shimmer * _smootherstep(0.20, 0.85, cos_flat) * 0.12)
-    # Crisp deep-cobalt/sapphire anime contour rim along outer trailing perimeter + subtle lip-only notch shade
-    trail_rim = _smootherstep(0.968, 0.996, s_flat) * _smootherstep(0.03, 0.16, u_flat)
-    tip_rim = _smootherstep(0.76, 0.96, s_flat) * _smootherstep(0.968, 0.998, u_flat)
-    _tint((0.03, 0.14, 0.58), np.maximum(trail_rim * 0.92, tip_rim * 0.72))
-    notch_lip = _smootherstep(0.90, 0.995, s_flat) * np.exp(-((u_flat / 0.055) ** 2))
-    _tint((0.02, 0.10, 0.46), notch_lip * 0.24)
+    # Crisp deep-cobalt/sapphire anime contour rim along entire outer trailing perimeter + tip + subtle lip-only notch
+    trail_rim = _smootherstep(0.958, 0.996, s_flat) * _smootherstep(0.02, 0.14, u_flat)
+    tip_rim = _smootherstep(0.72, 0.95, s_flat) * _smootherstep(0.955, 0.998, u_flat)
+    _tint((0.025, 0.12, 0.56), np.maximum(trail_rim * 0.94, tip_rim * 0.82))
+    notch_lip = _smootherstep(0.92, 0.996, s_flat) * np.exp(-((u_flat / 0.055) ** 2))
+    _tint((0.02, 0.10, 0.48), notch_lip * 0.24)
 
     fluke_flex = _smootherstep(0.58, 0.82, s_flat) * _smootherstep(0.10, 0.55, u_flat)
     bone_params = np.column_stack([bt_flat, fluke_flex])

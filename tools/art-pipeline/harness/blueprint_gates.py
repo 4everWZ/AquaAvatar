@@ -96,7 +96,7 @@ def evaluate_blueprint_alignment(
         if not b_ok:
             failures.append(f"blueprint_side_back_y: mean_err={mean_back_err:+.1f}mm exceeds +-28mm")
 
-    # 2b. Side 90° lower heel-front proximity (tightened so a 45–70 mm void behind heels fails G1b!)
+    # 2b. Side 90° lower heel-front proximity (tightened so a 45–70 mm void OR bloated forward pouch fails G1b!)
     heel_caps = (
         ((0.03, 42.0), (0.05, 36.0), (0.08, 34.0))
         if form == "chibi"
@@ -108,7 +108,7 @@ def evaluate_blueprint_alignment(
         if ref_f_h is not None and act_f is not None:
             ref_f = heel_mm + ref_f_h * H_mm
             gap_err = act_f - ref_f
-            ok_hf = gap_err <= cap_mm
+            ok_hf = -30.0 <= gap_err <= cap_mm
             checks.append({
                 "metric": f"side_heel_front_{int(round(zf*100))}pctH",
                 "target_mm": round(ref_f, 1),
@@ -116,9 +116,13 @@ def evaluate_blueprint_alignment(
                 "err_mm": round(gap_err, 1),
                 "pass": ok_hf,
             })
-            if not ok_hf:
+            if gap_err > cap_mm:
                 failures.append(
                     f"blueprint_side_heel_void_{int(round(zf*100))}pctH: front={act_f:.1f}mm vs 4K {ref_f:.1f}mm ({gap_err:+.1f}mm > {cap_mm:.0f}mm)"
+                )
+            elif gap_err < -30.0:
+                failures.append(
+                    f"blueprint_side_heel_pouch_{int(round(zf*100))}pctH: front={act_f:.1f}mm vs 4K {ref_f:.1f}mm ({gap_err:+.1f}mm < -30mm)"
                 )
 
     # 2c. Side 90° horizontal fluke dorsal profile (rejects steep diagonal ramp flukes!)

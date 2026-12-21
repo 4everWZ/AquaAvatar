@@ -329,6 +329,15 @@ class ModelingHarnessTests(unittest.TestCase):
                     any("fluke_trailing_scallop" in f for f in gate["failures"]),
                     f"{form} missing fluke_trailing_scallop in {gate['failures']}",
                 )
+        # One-sided molar scallop (only right blade scalloped, left blade smooth) MUST also fail!
+        v_ok, tris = _make_synthetic_tail(molar_scallop=False, form="chibi")
+        v_bad, _ = _make_synthetic_tail(molar_scallop=True, form="chibi")
+        v_one = [vb if vo[0] > 0.0 else vo for vo, vb in zip(v_ok, v_bad)]
+        m_one = analyze_tail_mesh(v_one, tris, "chibi")
+        self.assertGreater(m_one["trailing_edge_tip_rebound_mm"], 3.5)
+        g_one = evaluate_tail_gates(m_one, "chibi")
+        self.assertFalse(g_one["pass"])
+        self.assertTrue(any("fluke_trailing_scallop" in f for f in g_one["failures"]), g_one["failures"])
 
     def test_hybrid_anchor_calibration_svg_and_silhouette_iou(self):
         fake_ref = {
@@ -521,6 +530,13 @@ class ModelingHarnessTests(unittest.TestCase):
         ]
         good_res = evaluate_blueprint_alignment("mature", fake_ref, hyb, good_slices, {"max_posterior_y_mm": 483.0, "fluke_span_mm": 730.0, "fluke_chord_over_span": 0.31})
         self.assertTrue(good_res["pass"], f"Expected blueprint-aligned tail to pass G1b: {good_res['failures']}")
+
+        # A bloated forward heel-pouch protruding > 30 mm ahead of 4K front contour MUST also fail G1b!
+        pouch_slices = [dict(s) for s in good_slices]
+        pouch_slices[0]["min_y_mm"] = 95.0  # -37.6mm ahead of 4K 132.6mm at 3%H
+        pouch_res = evaluate_blueprint_alignment("mature", fake_ref, hyb, pouch_slices, {"max_posterior_y_mm": 483.0, "fluke_span_mm": 730.0, "fluke_chord_over_span": 0.31})
+        self.assertFalse(pouch_res["pass"])
+        self.assertIn("blueprint_side_heel_pouch_3pctH", " ".join(pouch_res["failures"]))
 
     def test_build_audit_workbench_generates_html_and_svg_blueprints(self):
         with tempfile.TemporaryDirectory() as tmp:
