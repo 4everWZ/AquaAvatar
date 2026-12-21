@@ -3,6 +3,7 @@ export const MOTION_CONTRACT_VERSION: 1;
 export type Vec3 = readonly [number, number, number];
 export type MotionMode = 'continuous' | 'interrupt' | 'blend';
 export type ContactState = 'planted' | 'swing' | 'floating';
+export type LocomotionState = 'ground' | 'takeoff' | 'swim' | 'landing';
 
 export interface WorldCoordinates {
   readonly unit: 'meters';
@@ -18,6 +19,7 @@ export const CANONICAL_SECONDARY_BONES: readonly string[];
 export const CANONICAL_CARE_BLENDSHAPES: readonly string[];
 export const MOTION_MODES: readonly MotionMode[];
 export const CONTACT_STATES: readonly ContactState[];
+export const LOCOMOTION_STATES: readonly LocomotionState[];
 
 export interface MotionIntentInput {
   readonly version?: 1;
@@ -26,8 +28,12 @@ export interface MotionIntentInput {
   readonly urgency?: number;
   readonly skillHint?: string;
   readonly mood?: string;
+  /** Absolute bottom-center destination, in world meters. */
   readonly spatialTarget?: Vec3;
+  /** Independent absolute point of attention, in world meters. */
   readonly gazeTarget?: Vec3;
+  /** Active fin-ear lift per side, each within [-1, 1]; optional sides default to zero. */
+  readonly finEar?: Readonly<{ left?: number; right?: number }>;
   readonly durationHintMs?: number;
 }
 
@@ -46,6 +52,11 @@ export interface PoseFrameInput {
   readonly rootVelocity: Vec3;
   readonly joints: Readonly<Record<string, number>>;
   readonly tailAngles: readonly number[];
+  /** Local pitch offsets from the seven tail bones' rest pose (radians). */
+  readonly tailLocalPitch?: readonly number[];
+  readonly secondary?: Readonly<Record<string, number>>;
+  readonly gaze?: Readonly<{ yaw: number; pitch: number }>;
+  readonly locomotion?: LocomotionState;
   readonly flukeRollL: number;
   readonly flukeRollR: number;
   readonly blendShapes: Readonly<Record<string, number>>;

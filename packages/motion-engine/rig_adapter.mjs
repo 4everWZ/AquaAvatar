@@ -99,6 +99,8 @@ export function toContractPoseFrame(frame, opts = {}) {
 
   const flukeLY = frame.flukeTips?.L?.y;
   const flukeRY = frame.flukeTips?.R?.y;
+  const airborne = frame.locomotion === 'swim' || frame.locomotion === 'landing'
+    || (frame.locomotion === 'takeoff' && frame.rootPosition?.[1] > 0);
 
   return {
     version: MOTION_CONTRACT_VERSION,
@@ -133,6 +135,10 @@ export function toContractPoseFrame(frame, opts = {}) {
       kneeBendR: finiteOr(frame.kneeBendR, 0),
     },
     tailAngles: (frame.tailAngles ?? []).slice(0, 7).map((a) => finiteOr(a, 0)),
+    ...(frame.tailLocalPitch ? { tailLocalPitch: frame.tailLocalPitch.slice(0, 7) } : {}),
+    ...(frame.secondary ? { secondary: { ...frame.secondary } } : {}),
+    ...(frame.gaze ? { gaze: { ...frame.gaze } } : {}),
+    ...(frame.locomotion ? { locomotion: frame.locomotion } : {}),
     flukeRollL: finiteOr(frame.flukeRollL, 0),
     flukeRollR: finiteOr(frame.flukeRollR, 0),
     blendShapes: {
@@ -146,8 +152,8 @@ export function toContractPoseFrame(frame, opts = {}) {
       eyePitch: clampSigned(bs.eyePitch),
     },
     contacts: {
-      Foot_L: fc.L?.planted ? 'planted' : 'swing',
-      Foot_R: fc.R?.planted ? 'planted' : 'swing',
+      Foot_L: fc.L?.planted ? 'planted' : (airborne ? 'floating' : 'swing'),
+      Foot_R: fc.R?.planted ? 'planted' : (airborne ? 'floating' : 'swing'),
       Tail_Fluke_L: Number.isFinite(flukeLY) && flukeLY <= tailFloorY + floorContactTol ? 'planted' : 'floating',
       Tail_Fluke_R: Number.isFinite(flukeRY) && flukeRY <= tailFloorY + floorContactTol ? 'planted' : 'floating',
     },
@@ -220,7 +226,7 @@ export function mapPoseToChibiV1Rig(frame) {
   const tailPitch = frame.tailPitch ?? [];
   const tailRoll = frame.tailRoll ?? [];
   for (let i = 0; i < 7; i++) {
-    const localPitch = i === 0
+    const localPitch = frame.tailLocalPitch ? finiteOr(frame.tailLocalPitch[i]) : i === 0
       ? finiteOr(tailPitch[0])
       : finiteOr(tailPitch[i]) - finiteOr(tailPitch[i - 1]);
     boneQuats[`Tail_0${i + 1}`] = eulerToQuat(localPitch, finiteOr(tailYaw[i]), finiteOr(tailRoll[i]));

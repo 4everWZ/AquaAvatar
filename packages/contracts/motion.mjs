@@ -70,6 +70,7 @@ export const CANONICAL_CARE_BLENDSHAPES = Object.freeze([
 
 export const MOTION_MODES = Object.freeze(['continuous', 'interrupt', 'blend']);
 export const CONTACT_STATES = Object.freeze(['planted', 'swing', 'floating']);
+export const LOCOMOTION_STATES = Object.freeze(['ground', 'takeoff', 'swim', 'landing']);
 
 function isFiniteVec3(value) {
   return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
@@ -121,6 +122,18 @@ export function validateMotionIntent(input) {
   const mood = input.mood === undefined ? undefined : requireNonEmptyString(input.mood, 'MotionIntent.mood');
   const spatialTarget = input.spatialTarget === undefined ? undefined : freezeVec3(input.spatialTarget, 'MotionIntent.spatialTarget');
   const gazeTarget = input.gazeTarget === undefined ? undefined : freezeVec3(input.gazeTarget, 'MotionIntent.gazeTarget');
+  let finEar;
+  if (input.finEar !== undefined) {
+    if (!isPlainObject(input.finEar)) throw new TypeError('MotionIntent.finEar must be an object.');
+    finEar = {};
+    for (const side of ['left', 'right']) {
+      if (input.finEar[side] === undefined) continue;
+      const value = requireFinite(input.finEar[side], `MotionIntent.finEar.${side}`);
+      if (Math.abs(value) > 1) throw new RangeError(`MotionIntent.finEar.${side} must be within [-1, 1].`);
+      finEar[side] = value;
+    }
+    Object.freeze(finEar);
+  }
   const durationHintMs = input.durationHintMs === undefined
     ? undefined
     : requireFinite(input.durationHintMs, 'MotionIntent.durationHintMs');
@@ -137,6 +150,7 @@ export function validateMotionIntent(input) {
     ...(mood !== undefined ? { mood } : {}),
     ...(spatialTarget !== undefined ? { spatialTarget } : {}),
     ...(gazeTarget !== undefined ? { gazeTarget } : {}),
+    ...(finEar !== undefined ? { finEar } : {}),
     ...(durationHintMs !== undefined ? { durationHintMs } : {}),
   });
 }
@@ -171,6 +185,34 @@ export function validatePoseFrame(input) {
     throw new TypeError('PoseFrame.tailAngles must be a 7-element array of finite numbers.');
   }
   const tailAngles = Object.freeze([...input.tailAngles]);
+  let tailLocalPitch;
+  if (input.tailLocalPitch !== undefined) {
+    if (!Array.isArray(input.tailLocalPitch) || input.tailLocalPitch.length !== 7 || !input.tailLocalPitch.every(Number.isFinite)) {
+      throw new TypeError('PoseFrame.tailLocalPitch must be a 7-element array of finite numbers.');
+    }
+    tailLocalPitch = Object.freeze([...input.tailLocalPitch]);
+  }
+  let secondary;
+  if (input.secondary !== undefined) {
+    if (!isPlainObject(input.secondary)) throw new TypeError('PoseFrame.secondary must be an object.');
+    secondary = {};
+    for (const [name, value] of Object.entries(input.secondary)) {
+      secondary[name] = requireFinite(value, `PoseFrame.secondary.${name}`);
+    }
+    Object.freeze(secondary);
+  }
+  let gaze;
+  if (input.gaze !== undefined) {
+    if (!isPlainObject(input.gaze)) throw new TypeError('PoseFrame.gaze must be an object.');
+    gaze = Object.freeze({
+      yaw: requireFinite(input.gaze.yaw, 'PoseFrame.gaze.yaw'),
+      pitch: requireFinite(input.gaze.pitch, 'PoseFrame.gaze.pitch'),
+    });
+  }
+  const locomotion = input.locomotion;
+  if (locomotion !== undefined && !LOCOMOTION_STATES.includes(locomotion)) {
+    throw new TypeError(`Unsupported locomotion state: ${locomotion}.`);
+  }
 
   const flukeRollL = requireFinite(input.flukeRollL, 'PoseFrame.flukeRollL');
   const flukeRollR = requireFinite(input.flukeRollR, 'PoseFrame.flukeRollR');
@@ -215,6 +257,10 @@ export function validatePoseFrame(input) {
     rootVelocity,
     joints: Object.freeze(joints),
     tailAngles,
+    ...(tailLocalPitch !== undefined ? { tailLocalPitch } : {}),
+    ...(secondary !== undefined ? { secondary } : {}),
+    ...(gaze !== undefined ? { gaze } : {}),
+    ...(locomotion !== undefined ? { locomotion } : {}),
     flukeRollL,
     flukeRollR,
     blendShapes: Object.freeze(blendShapes),

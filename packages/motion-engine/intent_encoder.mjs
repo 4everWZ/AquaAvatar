@@ -292,6 +292,9 @@ export function encodeIntent(input, options = {}) {
   const prompt = typeof input === 'string' ? input : (isObj && typeof input.prompt === 'string' ? input.prompt : '');
   const skillHint = (isObj ? input.skillHint : undefined) ?? options.skillHint;
   const explicitTarget = (isObj ? input.target : undefined) ?? options.target;
+  const explicitMood = (isObj ? input.mood : undefined) ?? options.mood;
+  const suppliedUrgency = (isObj ? input.urgency : undefined) ?? options.urgency;
+  const urgency = Number.isFinite(suppliedUrgency) ? clamp(suppliedUrgency, 0, 1) : 0.5;
 
   const lower = prompt.toLowerCase().trim();
   const scores = new Float32Array(SKILL_NAMES.length);
@@ -383,6 +386,21 @@ export function encodeIntent(input, options = {}) {
     }
   }
 
+  // Preserve skill weights; adapt existing affect descriptors for known moods.
+  const affect = Object.values(SKILL_PROTOTYPES).find(proto => proto.mood === explicitMood);
+  if (affect) {
+    for (let i = 0; i < 6; i++) {
+      vector[EXPRESSION_OFFSET + i] = vector[EXPRESSION_OFFSET + i] * 0.6 + affect.expression[i] * 0.4;
+    }
+    for (const i of [0, 4, 5]) {
+      vector[KINEMATIC_OFFSET + i] = vector[KINEMATIC_OFFSET + i] * 0.6 + affect.kinematics[i] * 0.4;
+    }
+  }
+  const intensity = 0.65 + urgency * 0.7;
+  for (const i of [0, 1, 5]) {
+    vector[KINEMATIC_OFFSET + i] = clamp(vector[KINEMATIC_OFFSET + i] * intensity, 0, 1);
+  }
+
   const [dx, dy, dz, proximity] = parseSpatialOffset(lower, explicitTarget);
   vector[SPATIAL_OFFSET + 0] = clamp(dx, -1, 1);
   vector[SPATIAL_OFFSET + 1] = clamp(dy, -1, 1);
@@ -392,13 +410,14 @@ export function encodeIntent(input, options = {}) {
   accumulateNgrams(lower, vector);
 
   const dominantSkill = SKILL_NAMES[dominantIdx];
-  const mood = SKILL_PROTOTYPES[dominantSkill].mood;
+  const mood = explicitMood ?? SKILL_PROTOTYPES[dominantSkill].mood;
 
   return {
     vector,
     skillWeights,
     dominantSkill,
     mood,
+    urgency,
     spatialOffset: [dx, dy, dz],
     confidence,
   };

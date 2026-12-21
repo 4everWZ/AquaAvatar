@@ -4,6 +4,7 @@
 
 import { encodeIntent, blendIntents, getSkillPrototypeVector, INTENT_DIM, SKILL_NAMES, SKILL_PROTOTYPES } from './intent_encoder.mjs';
 import { createNeuralPolicy, POSE_DIM, POSE_NAMES, BLENDSHAPE_START } from './neural_policy.mjs';
+import { validateMotionIntent } from '../contracts/motion.mjs';
 import {
   createConstraintsLayer,
   JOINT_LIMITS,
@@ -74,6 +75,7 @@ export function createMotionEngine(options = {}) {
 
   const q = new Float32Array(POSE_DIM);
   const v = new Float32Array(POSE_DIM);
+  const policyPose = new Float32Array(POSE_DIM);
   let phase = 0;
 
   const initialIntent = encodeIntent('idle');
@@ -83,6 +85,7 @@ export function createMotionEngine(options = {}) {
     prompt: 'idle',
     dominantSkill: initialIntent.dominantSkill,
     mood: initialIntent.mood,
+    urgency: 0.5,
     confidence: initialIntent.confidence,
     skillWeights: initialIntent.skillWeights,
   };
@@ -90,6 +93,10 @@ export function createMotionEngine(options = {}) {
   let targetX = 0;
   let targetY = 0;
   let targetZ = 0;
+  let explicitNavigation = false;
+  let gazeTarget;
+  let finEar;
+  let urgency = 0.5;
   let lastFrame = null;
   let stepCount = 0;
   let timestampMs = 0;
@@ -105,12 +112,17 @@ export function createMotionEngine(options = {}) {
     targetX = 0;
     targetY = 0;
     targetZ = 0;
+    explicitNavigation = false;
+    gazeTarget = undefined;
+    finEar = undefined;
+    urgency = 0.5;
     activeIntent.set(initialIntent.vector);
     targetIntent.set(initialIntent.vector);
     currentMeta = {
       prompt: 'idle',
       dominantSkill: initialIntent.dominantSkill,
       mood: initialIntent.mood,
+      urgency: 0.5,
       confidence: initialIntent.confidence,
       skillWeights: initialIntent.skillWeights,
     };
@@ -123,10 +135,14 @@ export function createMotionEngine(options = {}) {
 
   /**
    * Update the active motion intent from a natural-language prompt (ZH or EN),
-   * an object `{ prompt, skillHint, target }`, or a raw 36-D Float32Array vector.
+   * a MotionIntent, a legacy object `{ prompt, skillHint, target }`, or a raw 36-D Float32Array vector.
    * NEVER resets `(q, v, phase)` — smoothly blends from the current pose & velocity.
    */
   function setIntent(input, opts = {}) {
+    const structured = input && typeof input === 'object' && !(input instanceof Float32Array)
+      && ['spatialTarget', 'gazeTarget', 'urgency', 'mood', 'finEar', 'version', 'mode'].some(key => input[key] !== undefined);
+    const intent = structured ? validateMotionIntent(input) : input;
+    const legacyTarget = input?.target ?? opts.target;
     let encoded;
     if (input instanceof Float32Array && input.length === INTENT_DIM) {
       encoded = {
@@ -138,8 +154,14 @@ export function createMotionEngine(options = {}) {
         spatialOffset: [0, 0, 0],
       };
     } else {
-      encoded = encodeIntent(input, { target: opts.target, skillHint: opts.skillHint });
+      const relative = intent?.spatialTarget?.map((value, i) => value - q[[0, 2, 1][i]]);
+      const encodingInput = relative ? { ...intent, target: relative } : intent;
+      encoded = encodeIntent(encodingInput, { target: legacyTarget, skillHint: opts.skillHint, mood: opts.mood, urgency: opts.urgency });
     }
+
+    gazeTarget = intent?.gazeTarget;
+    finEar = intent?.finEar;
+    urgency = encoded.urgency ?? 0.5;
 
     targetIntent.set(encoded.vector);
     if (opts.instant === true) {
@@ -148,13 +170,16 @@ export function createMotionEngine(options = {}) {
 
     // Spatial target updates relative to current root position unless absolute:true
     const [dx, dy, dz] = encoded.spatialOffset;
-    if (opts.target && opts.absolute === true) {
+    if (intent?.spatialTarget) {
+      explicitNavigation = true;
+      setTarget(intent.spatialTarget);
+    } else if (opts.target && opts.absolute === true) {
       targetX = Array.isArray(opts.target) ? (opts.target[0] ?? q[0]) : (opts.target.x ?? q[0]);
-      targetY = Array.isArray(opts.target) ? (opts.target[1] ?? 0) : (opts.target.y ?? 0);
+      targetY = explicitNavigation ? 0 : (Array.isArray(opts.target) ? (opts.target[1] ?? 0) : (opts.target.y ?? 0));
       targetZ = Array.isArray(opts.target) ? (opts.target[2] ?? q[1]) : (opts.target.z ?? q[1]);
-    } else if (dx !== 0 || dy !== 0 || dz !== 0 || opts.target) {
+    } else if ((!explicitNavigation && (dx !== 0 || dy !== 0 || dz !== 0)) || legacyTarget) {
       targetX = clamp(q[0] + dx, -3.5, 3.5);
-      targetY = clamp(dy, -1.0, 1.0);
+      targetY = explicitNavigation ? 0 : clamp(dy, -1.0, 1.0);
       targetZ = clamp(q[1] + dz, -3.5, 3.5);
     } else {
       // No new spatial offset specified: settle around current location.
@@ -172,6 +197,7 @@ export function createMotionEngine(options = {}) {
       mood: encoded.mood,
       confidence: encoded.confidence,
       skillWeights: encoded.skillWeights,
+      urgency,
     };
 
     return currentMeta;
@@ -183,11 +209,11 @@ export function createMotionEngine(options = {}) {
   function setTarget(target) {
     if (Array.isArray(target)) {
       if (Number.isFinite(target[0])) targetX = clamp(target[0], -3.5, 3.5);
-      if (Number.isFinite(target[1])) targetY = clamp(target[1], -1.0, 1.0);
+      if (Number.isFinite(target[1])) targetY = clamp(target[1], explicitNavigation ? 0 : -1.0, 1.0);
       if (Number.isFinite(target[2])) targetZ = clamp(target[2], -3.5, 3.5);
     } else if (target && typeof target === 'object') {
       if (Number.isFinite(target.x)) targetX = clamp(target.x, -3.5, 3.5);
-      if (Number.isFinite(target.y)) targetY = clamp(target.y, -1.0, 1.0);
+      if (Number.isFinite(target.y)) targetY = clamp(target.y, explicitNavigation ? 0 : -1.0, 1.0);
       if (Number.isFinite(target.z)) targetZ = clamp(target.z, -3.5, 3.5);
     }
   }
@@ -208,11 +234,20 @@ export function createMotionEngine(options = {}) {
     // 2. Policy forward pass (Phase-Conditioned FiLM Residual MLP).
     const relX = targetX - q[0];
     const relZ = targetZ - q[1];
-    const pred = policy.forward(q, v, phase, activeIntent, relX, targetY, relZ);
+    const controlledHeight = explicitNavigation || lastFrame.locomotion !== 'ground';
+    const relY = explicitNavigation ? targetY - q[2] : targetY;
+    policyPose.set(q);
+    // New altitude and full heading are controlled externally, outside the
+    // pose ranges used by the existing ground-trained network.
+    policyPose[2] = clamp(q[2], JOINT_LIMITS[2][0], JOINT_LIMITS[2][1]);
+    policyPose[3] = clamp(Math.atan2(Math.sin(q[3]), Math.cos(q[3])), JOINT_LIMITS[3][0], JOINT_LIMITS[3][1]);
+    const pred = policy.forward(policyPose, v, phase, activeIntent, relX, relY, relZ);
 
     // 3. Semi-implicit Euler integration from current (q, v, phase).
     const accel = pred.accel;
     for (let i = 2; i < POSE_DIM; i++) {
+      if (controlledHeight && (i === 2 || i === 3 || (i >= 14 && i <= 17))) continue;
+      if (gazeTarget && [4, 5, BLENDSHAPE_START + 6, BLENDSHAPE_START + 7].includes(i)) continue;
       const nextV = clamp(v[i] + accel[i] * dt, -JOINT_LIMITS[i][2], JOINT_LIMITS[i][2]);
       v[i] = nextV;
       q[i] += nextV * dt;
@@ -222,7 +257,28 @@ export function createMotionEngine(options = {}) {
 
     // 4. Deterministic safety & secondary physics constraint layer.
     timestampMs += dt * 1000;
-    const frame = constraints.apply(q, v, phase, pred.rootVelX, pred.rootVelZ, dt, autoBlink);
+    let rootVelX = pred.rootVelX;
+    let rootVelZ = pred.rootVelZ;
+    let navHeading;
+    if (explicitNavigation) {
+      // Destination tracking and acceleration constraints are deterministic. The
+      // existing policy provides pose predictions but was not trained for flight.
+      const distance = Math.hypot(relX, relZ);
+      const maxSpeed = (q[2] > 0.05 ? 0.48 : 0.30) + urgency * 0.34;
+      navHeading = distance > 0.015 ? Math.atan2(relX, relZ) : q[3];
+      const alignment = Math.max(0.12, (1 + Math.cos(navHeading - q[3])) / 2);
+      const speed = Math.min(maxSpeed, distance * 3.0, Math.sqrt(3.0 * distance)) * alignment;
+      const modulation = q[2] > 0.05 ? 0.9 + 0.1 * Math.cos(phase) : 1;
+      rootVelX = distance > 1e-6 ? speed * relX / distance * modulation : 0;
+      rootVelZ = distance > 1e-6 ? speed * relZ / distance * modulation : 0;
+    }
+    const frame = constraints.apply(q, v, phase, rootVelX, rootVelZ, dt, autoBlink, {
+      navHeight: controlledHeight ? (explicitNavigation ? targetY : 0) : undefined,
+      navHeading,
+      gazeTarget,
+      finEar,
+      urgency,
+    });
     frame.timestampMs = timestampMs;
     lastFrame = frame;
     stepCount++;
@@ -247,6 +303,23 @@ export function createMotionEngine(options = {}) {
     return lastFrame;
   }
 
+  /** Move the externally dragged body to a new absolute root, without replaying its old path. */
+  function relocate(position) {
+    if (!Array.isArray(position) || position.length !== 3 || !position.every(Number.isFinite)) {
+      throw new TypeError('relocate requires a finite [x, y, z] position.');
+    }
+    const previousPosition = [q[0], q[2], q[1]];
+    explicitNavigation = true;
+    setTarget(position);
+    q[0] = targetX;
+    q[2] = targetY;
+    q[1] = targetZ;
+    v.fill(0);
+    lastFrame = constraints.relocate(q, v, phase, previousPosition);
+    lastFrame.timestampMs = timestampMs;
+    return lastFrame;
+  }
+
   initNeutralPose();
 
   return Object.freeze({
@@ -255,6 +328,7 @@ export function createMotionEngine(options = {}) {
     setTarget,
     getState,
     reset,
+    relocate,
     metadata: policy.metadata,
   });
 }

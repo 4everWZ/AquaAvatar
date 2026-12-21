@@ -17,11 +17,153 @@ import {
   toContractPoseFrame,
   mapPoseToChibiV1Rig,
 } from './index.mjs';
-import { validatePoseFrame } from '../contracts/motion.mjs';
+import { validateMotionIntent, validatePoseFrame } from '../contracts/motion.mjs';
 import { validateTravel } from '../engine/locomotion.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DT = 1 / 60;
+
+test('contract destinations stay absolute, gaze and active fin ears steer independently, mood and urgency drive continuous descriptors', () => {
+  const idle = createMotionEngine({ autoBlink: false });
+  idle.relocate([0.4, 0, 0.2]);
+  const target = [0.4, 0, 0.2];
+  const first = validateMotionIntent({ prompt: 'read', spatialTarget: target, gazeTarget: [-0.3, 0.5, 1.1], mood: 'happy', urgency: 0.2, finEar: { left: 1, right: -1 } });
+  idle.setIntent(first);
+  let frame;
+  for (let i = 0; i < 100; i++) frame = idle.step(DT);
+  assert.ok(vecDistance(frame.rootPosition, target) < 0.002);
+  assert.ok(frame.headYaw + frame.gaze.yaw < -0.35);
+  assert.ok(frame.secondary.finEarL - frame.secondary.finEarR > 0.4);
+  const before = frame;
+  idle.setIntent({ ...first, gazeTarget: [1.1, 0.5, 1.1], finEar: { left: -1, right: 1 } });
+  frame = idle.step(DT);
+  assert.ok(Math.abs(frame.secondary.finEarL - before.secondary.finEarL) < 0.08);
+  assert.ok(Math.abs(frame.gaze.yaw - before.gaze.yaw) < 0.12);
+  for (let i = 0; i < 100; i++) frame = idle.step(DT);
+  assert.ok(frame.headYaw + frame.gaze.yaw > 0.35);
+  assert.ok(frame.secondary.finEarR - frame.secondary.finEarL > 0.4);
+  assert.ok(vecDistance(frame.rootPosition, target) < 0.002);
+  const contract = validatePoseFrame(toContractPoseFrame(frame));
+  assert.deepEqual(contract.secondary, frame.secondary);
+  assert.deepEqual(contract.gaze, frame.gaze);
+  assert.deepEqual(contract.tailLocalPitch, frame.tailLocalPitch);
+  assert.throws(() => validateMotionIntent({ prompt: 'read', finEar: { left: 1.1 } }), RangeError);
+
+  const calm = encodeIntent({ prompt: 'walk', mood: 'calm', urgency: 0.1 });
+  const eager = encodeIntent({ prompt: 'walk', mood: 'happy', urgency: 0.9 });
+  assert.equal(calm.dominantSkill, eager.dominantSkill);
+  assert.ok(vecDistance(calm.vector, eager.vector) > 0.2);
+  const slow = createMotionEngine();
+  const fast = createMotionEngine();
+  slow.setIntent({ prompt: 'walk', spatialTarget: [0, 0, 2], urgency: 0 });
+  fast.setIntent({ prompt: 'walk', spatialTarget: [0, 0, 2], urgency: 1 });
+  for (let i = 0; i < 75; i++) {
+    slow.step(DT);
+    fast.step(DT);
+  }
+  assert.ok(fast.getState().frame.rootPosition[2] - slow.getState().frame.rootPosition[2] > 0.25);
+});
+
+test('walking, release, airborne reversal, touchdown and resumed walking retain continuous pose, speed and contact', () => {
+  const engine = createMotionEngine({ autoBlink: false });
+  const stages = new Map([
+    [0, [0.85, 0, 0.45]],
+    [100, [1.8, 0.6, 1.1]],
+    [180, [-0.9, 0.65, -0.25]],
+    [700, [-0.8, 0, 0.3]],
+    [1000, [0.3, 0, 0.15]],
+  ]);
+  const modes = new Set();
+  let previous = engine.getState().frame;
+  let previousPhase = engine.getState().phase;
+  const hoverPitches = [];
+  for (let tick = 0; tick < 1320; tick++) {
+    if (stages.has(tick)) {
+      const saved = engine.getState();
+      engine.setIntent({ prompt: 'move with tail', spatialTarget: stages.get(tick), urgency: 0.8 });
+      assert.deepEqual(engine.getState().q, saved.q);
+      assert.deepEqual(engine.getState().v, saved.v);
+      assert.equal(engine.getState().phase, previousPhase);
+      if (tick === 180) {
+        assert.equal(previous.locomotion, 'swim');
+        assert.ok(Math.hypot(...previous.rootVelocity) > 0.15);
+      }
+    }
+    const frame = engine.step(DT);
+    const contract = validatePoseFrame(toContractPoseFrame(frame));
+    modes.add(frame.locomotion);
+    assert.ok(vecDistance(previous.rootPosition, frame.rootPosition) < 0.02);
+    assert.ok(vecDistance(previous.rootVelocity, frame.rootVelocity) < 0.1);
+    assert.ok(Math.abs(previous.rootYaw - frame.rootYaw) < 0.06);
+    for (const side of ['L', 'R']) {
+      const foot = frame.footContacts[side];
+      const old = previous.footContacts[side];
+      assert.ok(foot.y >= 0);
+      if (foot.planted && old.planted) assert.deepEqual(foot, old);
+      assert.ok(Math.hypot(foot.x - old.x, foot.y - old.y, foot.z - old.z) < 0.055);
+      if (frame.locomotion === 'swim') assert.equal(contract.contacts[`Foot_${side}`], 'floating');
+    }
+    if (frame.locomotion === 'ground') assert.ok(frame.footContacts.L.planted || frame.footContacts.R.planted);
+    for (let i = 0; i < TAIL_BONE_COUNT; i++) {
+      assert.ok(frame.tailBones[i].y >= TAIL_GROUND_Y - 1e-6);
+      assert.ok(Math.abs(frame.tailLocalPitch[i] - previous.tailLocalPitch[i]) < 0.08);
+    }
+    assert.ok(Math.abs(frame.flukeRollL) <= MAX_FLUKE_ROLL);
+    assert.ok(Math.abs(frame.flukeRollR) <= MAX_FLUKE_ROLL);
+    if (tick >= 620 && tick < 700) hoverPitches.push(frame.tailLocalPitch[6]);
+    if (tick === 699 || tick === 999 || tick === 1319) {
+      const destination = stages.get(tick === 699 ? 180 : tick === 999 ? 700 : 1000);
+      assert.ok(vecDistance(frame.rootPosition, destination) < 0.01);
+      assert.ok(Math.hypot(...frame.rootVelocity) < 0.02);
+    }
+    previous = frame;
+    previousPhase = frame.phase;
+  }
+  assert.deepEqual([...modes], ['ground', 'takeoff', 'swim', 'landing']);
+  assert.ok(Math.max(...hoverPitches) - Math.min(...hoverPitches) > 0.025, 'tail should keep stroking while hovering');
+  assert.equal(previous.locomotion, 'ground');
+  assert.ok(previous.footContacts.L.planted && previous.footContacts.R.planted);
+});
+
+test('manual relocation preserves intent, phase and upper-body pose, rebases contacts and cancels old destination', () => {
+  const engine = createMotionEngine({ autoBlink: false });
+  engine.setIntent({ prompt: 'happy walk', spatialTarget: [1, 0, 1], mood: 'happy', finEar: { left: 0.8 } });
+  for (let i = 0; i < 80; i++) engine.step(DT);
+  const before = engine.getState();
+  const destination = [-0.8, 0.45, 0.25];
+  let frame = engine.relocate(destination);
+  const relocated = engine.getState();
+  assert.ok(vecDistance(frame.rootPosition, destination) < 1e-6);
+  assert.deepEqual(frame.rootVelocity, [0, 0, 0]);
+  assert.deepEqual(relocated.target, destination);
+  assert.deepEqual(relocated.intent, before.intent);
+  assert.deepEqual(relocated.meta, before.meta);
+  assert.equal(relocated.phase, before.phase);
+  assert.equal(relocated.q[4], before.q[4]);
+  assert.equal(frame.secondary.finEarL, before.frame.secondary.finEarL);
+  assert.equal(frame.travel, before.frame.travel);
+  assert.equal(frame.locomotion, 'swim');
+  assert.equal(frame.footContacts.L.planted, false);
+  for (let i = 0; i < 90; i++) frame = engine.step(DT);
+  assert.ok(vecDistance(frame.rootPosition, destination) < 0.002);
+  frame = engine.relocate([0.2, 0, -0.3]);
+  assert.equal(frame.locomotion, 'ground');
+  assert.ok(frame.footContacts.L.planted && frame.footContacts.R.planted);
+  assert.equal(frame.footContacts.L.y, 0);
+  assert.equal(frame.footContacts.R.y, 0);
+  assert.throws(() => engine.relocate([1, NaN, 0]), TypeError);
+});
+
+test('legacy attention target with positive height does not release ground contact', () => {
+  const engine = createMotionEngine();
+  engine.setIntent('look up');
+  engine.setTarget([0.4, 0.8, -0.2]);
+  for (let i = 0; i < 120; i++) {
+    const frame = engine.step(DT);
+    assert.equal(frame.locomotion, 'ground');
+    assert.ok(frame.footContacts.L.planted || frame.footContacts.R.planted);
+  }
+});
 
 const EXPECTED_BLENDSHAPES = [
   'Mouth_Gulp_Open',
