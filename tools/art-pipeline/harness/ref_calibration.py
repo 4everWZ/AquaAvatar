@@ -82,6 +82,13 @@ def _is_nonwhite(r: int, g: int, b: int) -> bool:
 def _is_tail_blue(r: int, g: int, b: int) -> bool:
     return (b > r + 26 and b > 105) or (b > r + 14 and b > 165 and g > 140)
 
+def _is_tail_core_blue(r: int, g: int, b: int) -> bool:
+    """Saturated sapphire/cerulean/sky-cyan interior (excludes warm-lavender floor shadow where r > g)."""
+    return (b > r + 68 and b > 135) or (b > r + 24 and g >= r + 4 and b > 160)
+
+def _is_outline_dark(r: int, g: int, b: int) -> bool:
+    return (r + g + b) < 290 and r < 115 and g < 120 and b < 195
+
 def _is_hair_blue(r: int, g: int, b: int) -> bool:
     return b > r + 35 and b > 100 and r < 145
 
@@ -213,38 +220,66 @@ def measure_4k_reference_pack(ref_dir: Path, form: str, ruler_out_dir: Path | No
                 yy = int(round(y_sole - zf * h_crown))
                 if yy < y0 or yy >= y1:
                     continue
-                sx0 = x_heel - 4 if zf <= 0.11 else x_calf - 4
+                sx0 = (x_heel + 3) if zf <= 0.10 else (x_calf - 4)
                 sx_lim = x1 - 4 if zf <= 0.15 else min(x1 - 12, x_heel + int(0.24 * h_crown))
-                # Collect contiguous tail runs across [sx0, sx_lim] so a tiny 2px shoe/skirt outline
-                # at sx0 never aborts the scan before reaching the main whale-tail body.
+                # Locate true saturated tail-blue core pixels (immune to lavender floor shadow & shoe heel edge),
+                # bridging bright specular highlights inside the horizontal fluke blade cleanly.
+                core_xs = [x for x in range(max(x0, sx0), sx_lim) if _is_tail_core_blue(*px3[x, yy])]
+                if not core_xs:
+                    core_xs = [x for x in range(max(x0, sx0), sx_lim) if _is_tail_blue(*px3[x, yy])]
+                if not core_xs:
+                    continue
+                bridge = max(24, int((0.065 if zf <= 0.15 else 0.014) * h_crown))
                 runs: list[tuple[int, int]] = []
-                in_tail, w_gap, tx0, tx1 = False, 0, None, None
-                for x in range(max(x0, sx0), sx_lim):
-                    r, g, b = px3[x, yy]
-                    is_tb = _is_tail_blue(r, g, b)
-                    if not in_tail:
-                        if is_tb:
-                            in_tail, tx0, tx1, w_gap = True, x, x, 0
-                    elif _is_nonwhite(r, g, b) and (zf <= 0.15 or is_tb or (x - tx1) <= 10):
-                        tx1, w_gap = x, 0
-                    else:
-                        w_gap += 1
-                        if w_gap >= white_break:
-                            if tx0 is not None and tx1 is not None and (tx1 - tx0) >= 10:
-                                runs.append((tx0, tx1))
-                            in_tail, w_gap, tx0, tx1 = False, 0, None, None
-                if in_tail and tx0 is not None and tx1 is not None and (tx1 - tx0) >= 10:
-                    runs.append((tx0, tx1))
+                rs = rp = core_xs[0]
+                for x in core_xs[1:]:
+                    if x - rp > bridge:
+                        if (rp - rs) >= 8:
+                            runs.append((rs, rp))
+                        rs = x
+                    rp = x
+                if (rp - rs) >= 8:
+                    runs.append((rs, rp))
                 if runs:
                     tx0, tx1 = max(runs, key=lambda r: r[1] - r[0])
-                    # Extend left smoothly across pearlescent lavender-white ventral belly (stopping at skin, shoe, or bg)
+                    # Include thin trailing dark contour outline (up to 12px) on dorsal/tip side
+                    rx = tx1 + 1
+                    while rx < sx_lim and rx <= tx1 + 12 and _is_nonwhite(*px3[rx, yy]) and px3[rx, yy][2] >= px3[rx, yy][0] - 2:
+                        tx1 = rx
+                        rx += 1
+                    # Extend left smoothly across pearlescent ventral belly; stop cleanly AT the ventral dark
+                    # lineart edge for zf<=0.12 (never crossing into cast floor shadow or shoe heel!) while
+                    # bridging bright warm-pearl belly sheen above 0.12 up to calf outline / skin.
                     bx = tx0 - 1
-                    min_bx = max(x0, (x_heel - 2) if zf <= 0.11 else (sx0 - 12))
-                    while bx > min_bx:
+                    min_bx = max(x0, (x_heel + 1) if zf <= 0.10 else (x_calf - 14))
+                    w_run = 0
+                    seen_outline = False
+                    w_lim = 5 if zf <= 0.12 else 22
+                    while bx >= min_bx:
                         r, g, b = px3[bx, yy]
-                        if _is_skin(r, g, b) or _is_shoe_dark(r, g, b) or (r >= 247 and g >= 247 and b >= 247) or b < r - 4:
+                        if _is_skin(r, g, b) or (zf <= 0.12 and _is_shoe_dark(r, g, b) and not seen_outline and bx < x_heel + 8):
                             break
-                        tx0, bx = bx, bx - 1
+                        if zf <= 0.12 and _is_outline_dark(r, g, b):
+                            tx0 = bx
+                            seen_outline = True
+                            w_run = 0
+                            bx -= 1
+                            continue
+                        if zf > 0.12 and (r + g + b) < 120:
+                            tx0 = bx
+                            break
+                        if seen_outline:
+                            break
+                        if r >= 247 and g >= 247 and b >= 247:
+                            w_run += 1
+                            if w_run >= w_lim:
+                                break
+                        elif b < r - 12:
+                            break
+                        else:
+                            w_run = 0
+                            tx0 = bx
+                        bx -= 1
                     if zf <= 0.15 and tx1 > tail_max_x:
                         tail_max_x = tx1
                     side_slices.append({

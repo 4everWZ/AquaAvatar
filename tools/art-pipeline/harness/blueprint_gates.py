@@ -96,26 +96,34 @@ def evaluate_blueprint_alignment(
         if not b_ok:
             failures.append(f"blueprint_side_back_y: mean_err={mean_back_err:+.1f}mm exceeds +-28mm")
 
-    # 2b. Side 90° lower heel-front proximity (tightened so a 45–70 mm void OR bloated forward pouch fails G1b!)
+    # 2b. Side 90° lower heel-front proximity (tightened so a heel void OR bloated forward pouch fails G1b!)
     heel_caps = (
-        ((0.03, 42.0), (0.05, 36.0), (0.08, 34.0))
+        ((0.03, 28.0), (0.05, 26.0), (0.08, 28.0))
         if form == "chibi"
-        else ((0.03, 38.0), (0.05, 34.0), (0.08, 34.0))
+        else ((0.03, 28.0), (0.05, 26.0), (0.08, 28.0))
     )
+    heel_abs_cap_3pct = 28.0 if form == "chibi" else 38.0
     for zf, cap_mm in heel_caps:
         ref_f_h = _interp_slice(side_slices, zf, "front_from_heel_H")
         act_f = _interp_slice(actual_slices, zf, "min_y_mm")
         if ref_f_h is not None and act_f is not None:
             ref_f = heel_mm + ref_f_h * H_mm
             gap_err = act_f - ref_f
-            ok_hf = -30.0 <= gap_err <= cap_mm
+            abs_behind_heel = act_f - heel_mm
+            abs_ok = True if zf > 0.035 else (abs_behind_heel <= heel_abs_cap_3pct)
+            ok_hf = (-30.0 <= gap_err <= cap_mm) and abs_ok
             checks.append({
                 "metric": f"side_heel_front_{int(round(zf*100))}pctH",
                 "target_mm": round(ref_f, 1),
                 "actual_mm": round(act_f, 1),
                 "err_mm": round(gap_err, 1),
+                "behind_heel_mm": round(abs_behind_heel, 1),
                 "pass": ok_hf,
             })
+            if not abs_ok:
+                failures.append(
+                    f"blueprint_side_heel_ground_{int(round(zf*100))}pctH: front={act_f:.1f}mm exceeds heel+{heel_abs_cap_3pct:.0f}mm ({heel_mm + heel_abs_cap_3pct:.1f}mm)"
+                )
             if gap_err > cap_mm:
                 failures.append(
                     f"blueprint_side_heel_void_{int(round(zf*100))}pctH: front={act_f:.1f}mm vs 4K {ref_f:.1f}mm ({gap_err:+.1f}mm > {cap_mm:.0f}mm)"
@@ -125,11 +133,11 @@ def evaluate_blueprint_alignment(
                     f"blueprint_side_heel_pouch_{int(round(zf*100))}pctH: front={act_f:.1f}mm vs 4K {ref_f:.1f}mm ({gap_err:+.1f}mm < -30mm)"
                 )
 
-    # 2c. Side 90° horizontal fluke dorsal profile (rejects steep diagonal ramp flukes!)
+    # 2c. Side 90° horizontal fluke blade reach (sampled in true 3D horizontal fluke plane, NOT 2D perspective-high 7-11%H!)
     fluke_dorsal_specs = (
-        ((0.08, -32.0, 38.0), (0.09, -34.0, 38.0))
+        ((0.03, -34.0, 38.0), (0.05, -36.0, 38.0))
         if form == "chibi"
-        else ((0.05, -32.0, 38.0), (0.07, -45.0, 38.0))
+        else ((0.015, -34.0, 38.0), (0.03, -42.0, 38.0))
     )
     for zf, lo_mm, hi_mm in fluke_dorsal_specs:
         ref_b_h = _interp_slice(side_slices, zf, "back_from_heel_H")
@@ -138,8 +146,9 @@ def evaluate_blueprint_alignment(
             ref_b = heel_mm + ref_b_h * H_mm
             err_mm = act_b - ref_b
             ok_fd = lo_mm <= err_mm <= hi_mm
+            lbl_pct = f"{zf*100:.1f}".rstrip("0").rstrip(".")
             checks.append({
-                "metric": f"side_fluke_dorsal_{int(round(zf*100))}pctH",
+                "metric": f"side_fluke_dorsal_{lbl_pct}pctH",
                 "target_mm": round(ref_b, 1),
                 "actual_mm": round(act_b, 1),
                 "err_mm": round(err_mm, 1),
@@ -147,12 +156,12 @@ def evaluate_blueprint_alignment(
             })
             if not ok_fd:
                 failures.append(
-                    f"blueprint_side_fluke_dorsal_{int(round(zf*100))}pctH: back={act_b:.1f}mm vs 4K {ref_b:.1f}mm ({err_mm:+.1f}mm outside [{lo_mm:+.0f}, {hi_mm:+.0f}]mm)"
+                    f"blueprint_side_fluke_dorsal_{lbl_pct}pctH: back={act_b:.1f}mm vs 4K {ref_b:.1f}mm ({err_mm:+.1f}mm outside [{lo_mm:+.0f}, {hi_mm:+.0f}]mm)"
                 )
 
-    # 3. Rear 180° fluke-shoulder & peduncle width profile — catches both sunken shoulders AND shrunken upper peduncle!
+    # 3. Rear 180° horizontal fluke-blade & peduncle width profile
     rear_slices = ref_px["rear"]["rear_tail_slices"]
-    sh_zs = (0.05, 0.07, 0.09, 0.11) if form == "chibi" else (0.05, 0.07, 0.09)
+    sh_zs = (0.03, 0.05) if form == "chibi" else (0.03,)
     ped_zs = (0.22, 0.30, 0.35) if form == "chibi" else (0.26, 0.35, 0.40, 0.45)
     for zf, metric_pfx, fail_pfx, lo_t, hi_t in [
         *((z, "rear_fluke_w", "blueprint_rear_fluke", -0.18, 0.22) for z in sh_zs),
@@ -164,15 +173,16 @@ def evaluate_blueprint_alignment(
             ref_w = ref_w_sk * skirt_mm
             err_p = (act_w - ref_w) / max(1.0, ref_w)
             ok_s = lo_t <= err_p <= hi_t
+            lbl_pct = f"{zf*100:.1f}".rstrip("0").rstrip(".")
             checks.append({
-                "metric": f"{metric_pfx}_{int(round(zf*100))}pctH",
+                "metric": f"{metric_pfx}_{lbl_pct}pctH",
                 "target_mm": round(ref_w, 1),
                 "actual_mm": round(act_w, 1),
                 "err_pct": round(err_p * 100.0, 1),
                 "pass": ok_s,
             })
             if not ok_s:
-                failures.append(f"{fail_pfx}_{int(round(zf*100))}pctH: {act_w:.1f}mm vs 4K {ref_w:.1f}mm ({err_p*100:+.1f}%)")
+                failures.append(f"{fail_pfx}_{lbl_pct}pctH: {act_w:.1f}mm vs 4K {ref_w:.1f}mm ({err_p*100:+.1f}%)")
 
     # 4. Rear 180° fluke span & Structure-4K horizontal fluke planform chord/span
     span_t = float(hybrid["targets"]["fluke_span_mm"]["anchor_mm"])

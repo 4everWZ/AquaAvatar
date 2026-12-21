@@ -48,6 +48,87 @@ DEFAULT_MODEL_DIR = REPO_ROOT / ".local/models/mature_v1"
 DEFAULT_REVIEW_DIR = REPO_ROOT / ".local/reviews/tail-11/mature"
 
 
+def tailor_mature_skirt(scene) -> dict:
+    """Non-destructively raise Mature's knee-length skirt hem to 4K mid-thigh (~37-39%H) and tuck the
+    rear tent flare inward so the proud upper whale-tail root S-curve emerges cleanly in Side 90°.
+
+    Applies ONE continuous C1 ambient-space field across all draped overskirt, gathered ivory/lavender
+    lace ruffle, and pleated rear lining meshes — preserving ALL live rig weights, UVs, and gold embroidery.
+    """
+    skirt_names = (
+        "Aqua | Draped skirt left",
+        "Aqua | Draped skirt right",
+        "Aqua | Draped skirt left | inner gathered lavender",
+        "Aqua | Draped skirt left | outer gathered ivory",
+        "Aqua | Draped skirt right | inner gathered lavender",
+        "Aqua | Draped skirt right | outer gathered ivory",
+        LINING,
+    )
+    z_waist = 1.042
+    z_hem_old = 0.409
+    z_span = z_waist - z_hem_old
+    moved = 0
+    for name in skirt_names:
+        obj = scene.objects.get(name)
+        if obj is None or obj.type != "MESH":
+            continue
+        mesh = obj.data
+        n_v = len(mesh.vertices)
+        if n_v == 0:
+            continue
+        mw = np.asarray(obj.matrix_world, dtype=np.float64)
+        inv = np.asarray(obj.matrix_world.inverted(), dtype=np.float64)
+        raw = np.empty(n_v * 3, dtype=np.float32)
+        mesh.vertices.foreach_get("co", raw)
+        pts = raw.reshape((-1, 3)).astype(np.float64)
+        w = pts @ mw[:3, :3].T + mw[:3, 3]
+
+        x = w[:, 0].copy()
+        y = w[:, 1].copy()
+        z = w[:, 2].copy()
+
+        # 1. Smooth C1 monotone hem lift (409mm -> 578mm = 36.6%H, navy hem -> 584..645mm, pinned at waist 1042mm)
+        t_down = np.clip((z_waist - z) / z_span, 0.0, 1.0)
+        z_new = z + 0.170 * (t_down ** 1.65)
+
+        # 2. Smooth C1 rearward tent-flare tuck ONLY for rear skirt (y > 0.085m: 343.6mm -> ~215-228mm)
+        #    leaving front apron & skirt (y <= 0.05m) 100% untouched!
+        wz_tuck = np.clip((1.015 - z) / 0.160, 0.0, 1.0)
+        wz_tuck = wz_tuck * wz_tuck * (3.0 - 2.0 * wz_tuck)
+        wy_rear = np.clip((y - 0.055) / 0.070, 0.0, 1.0)
+        wy_rear = wy_rear * wy_rear * (3.0 - 2.0 * wy_rear)
+        rear_excess = np.maximum(0.0, y - 0.085)
+        y_tucked = np.where(y > 0.085, 0.085 + 0.148 * np.tanh(rear_excess / 0.180), y)
+        # Extra clean wrap-in right along the posterior tail-exit slit (|x| < 0.165m) so the rear skirt drapes
+        # cleanly around the sides of the emerging blue tail rather than hanging behind it in Side 90°!
+        slit_x = np.exp(-((x / 0.165) ** 2))
+        slit_extra = 0.032 * slit_x * np.clip((y - 0.105) / 0.120, 0.0, 1.0) * wz_tuck
+        y_new = y + (y_tucked - y) * wz_tuck * wy_rear - slit_extra
+
+        # 3. Gentle lateral parting along lower rear tail-exit seam so the broad emerging upper tail
+        #    clears the tucked rear skirt edges cleanly in Rear 3/4 & Rear 180° (ZERO navy cloth cutting across tail!)
+        if name != LINING:
+            # Side sign from object name preserves x=0 seam continuity on front (y < 0.08) while opening rear slit
+            side_sign = -1.0 if "left" in name else 1.0
+            rear_slit = np.clip((y - 0.105) / 0.095, 0.0, 1.0) * wz_tuck
+            near_mid = np.exp(-((x / 0.150) ** 2))
+            z_tail_exit = np.clip((z_new - 0.560) / 0.140, 0.0, 1.0) * np.clip((0.970 - z_new) / 0.080, 0.0, 1.0)
+            x_new = x + side_sign * 0.042 * rear_slit * near_mid * z_tail_exit
+        else:
+            # Keep pleated rear lining cleanly tucked inside raised skirt hem & behind bloomers
+            z_new = np.maximum(z_new, 0.668)
+            x_new = x * 0.94
+
+        w_new = np.column_stack([x_new, y_new, z_new])
+        loc_new = (w_new @ inv[:3, :3].T + inv[:3, 3]).astype(np.float32)
+        mesh.vertices.foreach_set("co", loc_new.ravel())
+        mesh.update()
+        moved += n_v
+
+    bpy.context.view_layer.update()
+    return {"tailored_skirt_verts": moved}
+
+
 def refine_rear_lining(scene) -> None:
     """Tuck rear skirt opening lining inward and lift blunt lower white corners."""
     lining = scene.objects.get(LINING)
@@ -104,7 +185,7 @@ def _clean_shin_image(src_img, body_obj, slot_idx: int):
         if p.material_index != slot_idx:
             continue
         ctr = body_obj.matrix_world @ p.center
-        if not (0.085 <= ctr.z <= 0.62):
+        if not (0.085 <= ctr.z <= 0.80):
             continue
         uvs = np.array([uv_layer[li].uv[:] for li in p.loop_indices], dtype=np.float32)
         u0, u1 = max(0, int(np.floor(uvs[:, 0].min() * w)) - 1), min(w - 1, int(np.ceil(uvs[:, 0].max() * w)) + 1)
@@ -663,7 +744,9 @@ def build_v1_scene(source_blend: Path, width: int, samples: int, gpu: bool):
         bone.matrix_basis = Matrix.Identity(4)
         basis[name] = bone.rotation_quaternion.copy()
     bpy.context.view_layer.update()
-    # Build bloomers & ruffled tail-hole AFTER final hip pose is established so inverse-LBS lands to exact mm!
+    # Tailor draped skirt BEFORE building bloomers so bloomer clamping obeys the raised mid-thigh skirt cleanly!
+    tailor_mature_skirt(scene)
+    # Build bloomers & ruffled tail-hole AFTER final hip pose & skirt tailoring so inverse-LBS lands to exact mm!
     build_bloomers_and_tail_hole(rig, "mature")
     refine_rear_lining(scene)
     fix_floating_hair_bows_and_ribbons(scene)

@@ -14,9 +14,10 @@ Tri = tuple[int, int, int]
 
 FORM_THRESHOLDS = {
     "chibi": {
-        "max_dorsal_turn_deg": 20.0,
-        "target_dorsal_turn_deg": 16.0,
-        "max_ventral_turn_deg": 22.0,
+        "max_dorsal_turn_deg": 18.0,
+        "target_dorsal_turn_deg": 14.0,
+        "max_ventral_turn_deg": 20.0,
+        "max_dorsal_curvature_jump_deg": 11.0,
         "max_dorsal_rebound_mm": 4.0,
         "max_span_asymmetry": 0.05,
         "max_fluke_yaw_deg": 4.5,
@@ -25,12 +26,12 @@ FORM_THRESHOLDS = {
         "min_notch_mm": 8.0,
         "min_tip_z_mm": 2.0,
         "max_tip_z_mm": 48.0,
-        # 4K 3view-4k Side/Rear & 5view Front calibrated thresholds (Chibi: H~1.047m, heel~67mm, skirt_w~588mm)
+        # 4K 3view-4k Side/Rear & 5view Front calibrated thresholds (Chibi: H~1.06m, heel~68mm, skirt_w~565mm)
         "min_span_mm": 565.0,
         "max_span_mm": 645.0,
         "ankle_z_band_m": (0.14, 0.21),
-        "min_ankle_ventral_y_mm": 50.0,
-        "max_ankle_ventral_y_mm": 115.0,
+        "min_ankle_ventral_y_mm": 48.0,
+        "max_ankle_ventral_y_mm": 108.0,
         "min_ankle_dorsal_y_mm": 195.0,
         "max_ankle_dorsal_y_mm": 272.0,
         "min_max_posterior_y_mm": 405.0,
@@ -43,9 +44,12 @@ FORM_THRESHOLDS = {
         "min_peduncle_mid_aspect": 1.02,
         "min_ankle_waist_width_mm": 130.0,
         "max_ankle_waist_width_mm": 192.0,
-        "min_mid_lobe_thickness_mm": 26.0,
-        "max_mid_lobe_thickness_mm": 64.0,
-        "min_fluke_dorsal_mid_z_mm": 72.0,
+        "min_mid_lobe_thickness_mm": 18.0,
+        "max_mid_lobe_thickness_mm": 44.0,
+        "min_fluke_dorsal_mid_z_mm": 26.0,
+        "max_fluke_dorsal_mid_z_mm": 76.0,
+        "max_fluke_dorsal_slope_deg": 17.5,
+        "min_ankle_dorsal_tuck_mm": None,
         "min_fluke_chord_over_span": 0.22,
         "max_fluke_chord_over_span": 0.365,
         "min_fluke_notch_over_chord": 0.28,
@@ -54,13 +58,14 @@ FORM_THRESHOLDS = {
         "min_grounded_pad_mm2": 150.0,
         "junction_z_max": 0.28,
         "fluke_z_max": 0.15,
-        "arc_step_m": 0.022,
+        "arc_step_m": 0.012,
         "midline_band_m": 0.040,
     },
     "mature": {
-        "max_dorsal_turn_deg": 20.0,
-        "target_dorsal_turn_deg": 14.5,
-        "max_ventral_turn_deg": 22.0,
+        "max_dorsal_turn_deg": 18.0,
+        "target_dorsal_turn_deg": 14.0,
+        "max_ventral_turn_deg": 20.0,
+        "max_dorsal_curvature_jump_deg": 11.0,
         "max_dorsal_rebound_mm": 4.0,
         "max_span_asymmetry": 0.05,
         "max_fluke_yaw_deg": 4.5,
@@ -70,14 +75,14 @@ FORM_THRESHOLDS = {
         "min_tip_z_mm": 2.0,
         "max_tip_z_mm": 55.0,
         # 4K 3view-4k Side/Rear & 5view Front calibrated thresholds (Mature: H=1.581m, heel=101mm, skirt_w=660mm)
-        # Strictly follows 3view-4k Side depth (~193-202mm) & Rear width (~178-220mm) -> W/D ~0.95-1.10.
+        # Strictly follows 3view-4k Side S-curve depth & slender ankle neck (~126mm) + sleek horizontal flukes.
         "min_span_mm": 690.0,
         "max_span_mm": 775.0,
         "ankle_z_band_m": (0.20, 0.30),
-        "min_ankle_ventral_y_mm": 95.0,
-        "max_ankle_ventral_y_mm": 155.0,
-        "min_ankle_dorsal_y_mm": 228.0,
-        "max_ankle_dorsal_y_mm": 295.0,
+        "min_ankle_ventral_y_mm": 86.0,
+        "max_ankle_ventral_y_mm": 145.0,
+        "min_ankle_dorsal_y_mm": 205.0,
+        "max_ankle_dorsal_y_mm": 275.0,
         "min_max_posterior_y_mm": 452.0,
         "max_max_posterior_y_mm": 515.0,
         "peduncle_mid_z_band_m": (0.46, 0.62),
@@ -88,18 +93,21 @@ FORM_THRESHOLDS = {
         "min_peduncle_mid_aspect": 0.85,
         "min_ankle_waist_width_mm": 80.0,
         "max_ankle_waist_width_mm": 128.0,
-        "min_mid_lobe_thickness_mm": 28.0,
-        "max_mid_lobe_thickness_mm": 66.0,
-        "min_fluke_dorsal_mid_z_mm": 82.0,
+        "min_mid_lobe_thickness_mm": 20.0,
+        "max_mid_lobe_thickness_mm": 46.0,
+        "min_fluke_dorsal_mid_z_mm": 30.0,
+        "max_fluke_dorsal_mid_z_mm": 84.0,
+        "max_fluke_dorsal_slope_deg": 17.5,
+        "min_ankle_dorsal_tuck_mm": 40.0,
         "min_fluke_chord_over_span": 0.22,
         "max_fluke_chord_over_span": 0.365,
         "min_fluke_notch_over_chord": 0.20,
         "max_fluke_notch_over_chord": 0.40,
         "max_trailing_edge_rebound_mm": 3.5,
         "min_grounded_pad_mm2": 400.0,
-        "junction_z_max": 0.45,
+        "junction_z_max": 0.34,
         "fluke_z_max": 0.19,
-        "arc_step_m": 0.032,
+        "arc_step_m": 0.015,
         "midline_band_m": 0.045,
     },
 }
@@ -130,9 +138,12 @@ def _resample_polyline_2d(pts: Sequence[tuple[float, float]], step: float) -> li
     return out
 
 
-def _max_turn_angle_deg(pts: Sequence[tuple[float, float]]) -> tuple[float, tuple[float, float] | None]:
+def _turn_and_curvature_jump_deg(
+    pts: Sequence[tuple[float, float]],
+) -> tuple[float, tuple[float, float] | None, float]:
     if len(pts) < 3:
-        return 0.0, None
+        return 0.0, None, 0.0
+    signed_turns: list[float] = []
     worst = 0.0
     worst_pt: tuple[float, float] | None = None
     for i in range(1, len(pts) - 1):
@@ -141,12 +152,48 @@ def _max_turn_angle_deg(pts: Sequence[tuple[float, float]]) -> tuple[float, tupl
         n1, n2 = math.hypot(v1x, v1y), math.hypot(v2x, v2y)
         if n1 < 1e-9 or n2 < 1e-9:
             continue
-        cos_a = max(-1.0, min(1.0, (v1x * v2x + v1y * v2y) / (n1 * n2)))
-        ang = math.degrees(math.acos(cos_a))
+        dot = v1x * v2x + v1y * v2y
+        cross = v1x * v2y - v1y * v2x
+        signed = math.degrees(math.atan2(cross, dot))
+        signed_turns.append(signed)
+        ang = abs(signed)
         if ang > worst:
             worst = ang
             worst_pt = pts[i]
-    return worst, worst_pt
+    max_jump = 0.0
+    for a0, a1 in zip(signed_turns, signed_turns[1:]):
+        max_jump = max(max_jump, abs(a1 - a0))
+    return worst, worst_pt, max_jump
+
+
+def _fluke_dorsal_slope_deg(
+    verts: Sequence[Point3],
+    y_lo_m: float,
+    y_hi_m: float,
+    z_cap_m: float,
+) -> float:
+    """Linear-fit slope angle (degrees) of Side 90° dorsal contour over the horizontal fluke blade."""
+    if y_hi_m <= y_lo_m + 0.02:
+        return 0.0
+    n_bins = 16
+    span = y_hi_m - y_lo_m
+    bins: list[float | None] = [None] * n_bins
+    for _, y, z in verts:
+        if y_lo_m <= y <= y_hi_m and z <= z_cap_m:
+            bi = min(n_bins - 1, max(0, int((y - y_lo_m) / span * n_bins)))
+            cur = bins[bi]
+            if cur is None or z > cur:
+                bins[bi] = z
+    pts = [(y_lo_m + (i + 0.5) * (span / n_bins), z) for i, z in enumerate(bins) if z is not None]
+    if len(pts) < 3:
+        return 0.0
+    mean_y = sum(p[0] for p in pts) / len(pts)
+    mean_z = sum(p[1] for p in pts) / len(pts)
+    var_y = sum((p[0] - mean_y) ** 2 for p in pts)
+    if var_y < 1e-10:
+        return 0.0
+    cov = sum((p[0] - mean_y) * (p[1] - mean_z) for p in pts)
+    return round(abs(math.degrees(math.atan(cov / var_y))), 2)
 
 
 def _smooth_curve_1d(values: Sequence[float], passes: int = 1) -> list[float]:
@@ -181,6 +228,7 @@ def _extract_sagittal_profiles(
             "sagittal_profile_valid": False,
             "dorsal_junction_max_turn_deg": 0.0,
             "ventral_junction_max_turn_deg": 0.0,
+            "dorsal_curvature_jump_deg": 0.0,
             "dorsal_rebound_mm": 0.0,
             "silhouette_rebound_mm": 0.0,
             "dorsal_kink_yz_mm": None,
@@ -204,7 +252,7 @@ def _extract_sagittal_profiles(
         a_min = min(s[0] for s in samples)
         a_max = max(s[0] for s in samples)
         span_a = max(1e-6, a_max - a_min)
-        n_bins = max(20, min(56, int(round(span_a / 0.025))))
+        n_bins = max(24, min(56, int(round(span_a / 0.022))))
         bins: list[list[tuple[float, float, float]]] = [[] for _ in range(n_bins)]
         for ang, dist, y, z in samples:
             bi = min(n_bins - 1, max(0, int((ang - a_min) / span_a * n_bins)))
@@ -254,28 +302,31 @@ def _extract_sagittal_profiles(
                 best = z - running_min
         return best * 1000.0
 
-    def _turn(curve: list[tuple[float, float]], start_frac: float = 0.08, end_frac: float = 0.90) -> tuple[float, list[float] | None]:
+    def _turn(
+        curve: list[tuple[float, float]], start_frac: float = 0.08, end_frac: float = 0.90
+    ) -> tuple[float, list[float] | None, float]:
         if len(curve) < 5:
-            return 0.0, None
+            return 0.0, None, 0.0
         resampled = _resample_polyline_2d(curve, arc_step_m)
         if len(resampled) < 5:
-            return 0.0, None
+            return 0.0, None, 0.0
         i0 = min(len(resampled) - 3, max(0, int(round(len(resampled) * start_frac))))
         i1 = max(i0 + 3, min(len(resampled), int(round(len(resampled) * end_frac))))
         body = resampled[i0:i1]
-        ys = _smooth_curve_1d([p[0] for p in body], passes=1)
-        zs = _smooth_curve_1d([p[1] for p in body], passes=1)
-        deg, pt = _max_turn_angle_deg(list(zip(ys, zs)))
-        return deg, ([round(pt[0] * 1000.0, 1), round(pt[1] * 1000.0, 1)] if pt else None)
+        ys = _smooth_curve_1d([p[0] for p in body], passes=2)
+        zs = _smooth_curve_1d([p[1] for p in body], passes=2)
+        deg, pt, jump = _turn_and_curvature_jump_deg(list(zip(ys, zs)))
+        return deg, ([round(pt[0] * 1000.0, 1), round(pt[1] * 1000.0, 1)] if pt else None), jump
 
-    d_deg, d_pt = _turn(sil_top, start_frac=0.08, end_frac=0.90)
-    v_deg, v_pt = _turn(sil_bot, start_frac=0.08, end_frac=0.88)
-    m_deg, _ = _turn(mid_top, start_frac=0.08, end_frac=0.90)
+    d_deg, d_pt, d_jump = _turn(sil_top, start_frac=0.08, end_frac=0.90)
+    v_deg, v_pt, _ = _turn(sil_bot, start_frac=0.08, end_frac=0.88)
+    m_deg, _, m_jump = _turn(mid_top, start_frac=0.08, end_frac=0.90)
 
     return {
         "sagittal_profile_valid": True,
         "dorsal_junction_max_turn_deg": round(max(d_deg, m_deg), 2),
         "ventral_junction_max_turn_deg": round(v_deg, 2),
+        "dorsal_curvature_jump_deg": round(max(d_jump, m_jump), 2),
         "dorsal_rebound_mm": round(_rebound_mm(mid_top, cutoff_frac=0.86), 2),
         "silhouette_rebound_mm": round(_rebound_mm(sil_top, cutoff_frac=0.76), 2),
         "dorsal_kink_yz_mm": d_pt,
@@ -603,6 +654,20 @@ def analyze_tail_mesh(
                             (yv - running_min) * 1000.0,
                         )
 
+    # Side 90° doorstop/ramp slope over horizontal fluke blade: y in [ankle_back + 45 mm, max_y - 25 mm]
+    # Restricted strictly to z <= min_z + fluke_z_max so Mature's upper S-curve peduncle arch never leaks in!
+    fluke_dorsal_slope_deg = _fluke_dorsal_slope_deg(
+        verts,
+        y_lo_m=(ankle_dorsal_y_mm / 1000.0) + 0.045,
+        y_hi_m=max_y - 0.025,
+        z_cap_m=min_z + cfg["fluke_z_max"],
+    )
+
+    # Mature S-curve ankle waist tuck: back_y(35%H ≈ 0.553m) - back_y(14%H ≈ 0.221m)
+    upper_s_pts = [p[1] for p in verts if 0.525 <= p[2] <= 0.585]
+    lower_s_pts = [p[1] for p in verts if 0.195 <= p[2] <= 0.248]
+    ankle_dorsal_tuck_mm = round((max(upper_s_pts) - max(lower_s_pts)) * 1000.0, 2) if (upper_s_pts and lower_s_pts) else 0.0
+
     metrics = {
         "form": form,
         "vertex_count": len(verts),
@@ -615,12 +680,14 @@ def analyze_tail_mesh(
         "max_posterior_y_mm": round(max_y * 1000.0, 2),
         "ankle_ventral_y_mm": round(ankle_ventral_y_mm, 2),
         "ankle_dorsal_y_mm": round(ankle_dorsal_y_mm, 2),
+        "ankle_dorsal_tuck_mm": ankle_dorsal_tuck_mm,
         "ankle_waist_width_mm": round(ankle_waist_width_mm, 2),
         "peduncle_mid_width_mm": round(peduncle_mid_width_mm, 2),
         "peduncle_mid_depth_mm": round(peduncle_mid_depth_mm, 2),
         "peduncle_mid_aspect": round(peduncle_mid_aspect, 3),
         "mid_lobe_thickness_mm": round(mid_lobe_thickness_mm, 2),
         "fluke_dorsal_mid_z_mm": round(fluke_dorsal_mid_z_mm, 2),
+        "fluke_dorsal_slope_deg": fluke_dorsal_slope_deg,
         "fluke_chord_over_span": round(fluke_chord_over_span, 4),
         "fluke_notch_depth_over_chord": round(fluke_notch_over_chord, 4),
         "trailing_edge_tip_rebound_mm": round(trailing_edge_tip_rebound_mm, 2),
@@ -672,6 +739,11 @@ def evaluate_tail_gates(metrics: dict, form: str | None = None) -> dict:
     if metrics["ventral_junction_max_turn_deg"] > cfg["max_ventral_turn_deg"]:
         failures.append(
             f"ventral_kink: {metrics['ventral_junction_max_turn_deg']} deg > {cfg['max_ventral_turn_deg']} deg"
+        )
+    max_curv_jump = cfg.get("max_dorsal_curvature_jump_deg")
+    if max_curv_jump is not None and metrics.get("dorsal_curvature_jump_deg", 0.0) > max_curv_jump:
+        failures.append(
+            f"dorsal_curvature_jump: {metrics['dorsal_curvature_jump_deg']} deg > {max_curv_jump} deg"
         )
     if metrics["dorsal_rebound_mm"] > cfg["max_dorsal_rebound_mm"]:
         failures.append(
@@ -748,6 +820,21 @@ def evaluate_tail_gates(metrics: dict, form: str | None = None) -> dict:
     if metrics["fluke_dorsal_mid_z_mm"] < cfg["min_fluke_dorsal_mid_z_mm"]:
         failures.append(
             f"fluke_too_flat: dorsal_mid_z={metrics['fluke_dorsal_mid_z_mm']} mm < {cfg['min_fluke_dorsal_mid_z_mm']} mm"
+        )
+    max_fluke_z = cfg.get("max_fluke_dorsal_mid_z_mm")
+    if max_fluke_z is not None and metrics["fluke_dorsal_mid_z_mm"] > max_fluke_z:
+        failures.append(
+            f"fluke_doorstop_too_tall: dorsal_mid_z={metrics['fluke_dorsal_mid_z_mm']} mm > {max_fluke_z} mm"
+        )
+    max_slope = cfg.get("max_fluke_dorsal_slope_deg")
+    if max_slope is not None and metrics.get("fluke_dorsal_slope_deg", 0.0) > max_slope:
+        failures.append(
+            f"fluke_doorstop_slope: {metrics['fluke_dorsal_slope_deg']} deg > {max_slope} deg"
+        )
+    min_tuck = cfg.get("min_ankle_dorsal_tuck_mm")
+    if min_tuck is not None and metrics.get("ankle_dorsal_tuck_mm", 0.0) < min_tuck:
+        failures.append(
+            f"ankle_scurve_tuck_missing: {metrics.get('ankle_dorsal_tuck_mm', 0.0)} mm < {min_tuck} mm"
         )
     if not (cfg["min_fluke_chord_over_span"] <= metrics["fluke_chord_over_span"] <= cfg["max_fluke_chord_over_span"]):
         failures.append(
