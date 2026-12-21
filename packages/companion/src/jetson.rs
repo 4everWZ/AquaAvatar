@@ -21,6 +21,47 @@ const LOST: &str = "未能连接 Jetson，请检查设备和 SSH 配置。";
 const BROKEN: &str = "回复连接中断，已保留收到的内容。";
 const UPGRADE: &str = "Jetson 服务端协议版本过旧，请升级服务端。";
 const REMOTE: &str = "docker exec -i aqua-companion python3 -u /opt/aqua/stream.py";
+// One transient, constrained body-intent request to the same local llama
+// server. Older deployed conversational relays have no schema parameter.
+// Request data is sent over stdin and the process never writes to disk.
+const AUTONOMY_REMOTE: &str = r#"docker exec -i aqua-companion python3 -u -c 'import json,os,sys,threading,urllib.request
+data = sys.stdin.buffer.readline(1048576)
+def watch():
+    os.read(0,1)
+    os._exit(0)
+threading.Thread(target=watch,daemon=True).start()
+try:
+    req = urllib.request.Request("http://127.0.0.1:8080/v1/chat/completions",data=data,headers={"Content-Type":"application/json"})
+    stopped = False
+    sse_done = False
+    with urllib.request.urlopen(req,timeout=60) as response:
+        for line in response:
+            if not line.startswith(b"data:"):
+                continue
+            payload = line[5:].strip()
+            if payload == b"[DONE]":
+                sse_done = True
+                break
+            event = json.loads(payload)
+            choices = event.get("choices",[])
+            if choices:
+                choice = choices[0]
+                delta = choice.get("delta",{}).get("content")
+                finish = choice.get("finish_reason")
+                if stopped and (delta or finish is not None):
+                    raise ValueError("data after stop")
+                if delta:
+                    print(json.dumps({"delta":delta}),flush=True)
+                if finish is not None:
+                    if finish != "stop":
+                        raise ValueError("incomplete decision")
+                    stopped = True
+    if not (stopped and sse_done):
+        raise ValueError("incomplete stream")
+    print(json.dumps({"done":True,"finish_reason":"stop","sse_done":True}),flush=True)
+except Exception:
+    print(json.dumps({"error":"unavailable"}),flush=True)
+'"#;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,6 +82,10 @@ fn valid(alias: &str) -> bool {
 
 pub fn configured() -> Option<Arc<dyn Backend>> {
     let path = env::current_exe().ok()?.with_file_name("aqua-jetson.json");
+    configured_at(&path)
+}
+
+pub fn configured_at(path: &std::path::Path) -> Option<Arc<dyn Backend>> {
     let raw = fs::read(path).ok()?;
     let device: Jetson = serde_json::from_slice(&raw).ok()?;
     valid(&device.host).then(|| Arc::new(device) as Arc<dyn Backend>)
@@ -50,6 +95,7 @@ pub fn configured() -> Option<Arc<dyn Backend>> {
 enum StreamKind {
     Probe,
     Chat,
+    Autonomy,
     Compact,
     Invite,
 }
@@ -106,7 +152,7 @@ fn accept(
             }
             Err(LOST.into())
         }
-        StreamKind::Chat => {
+        StreamKind::Chat | StreamKind::Autonomy => {
             if obj.len() == 1 {
                 if let Some(text) = obj.get("delta").and_then(Value::as_str) {
                     emit(text);
@@ -114,6 +160,12 @@ fn accept(
                 }
             }
             if obj.get("done").and_then(Value::as_bool) == Some(true) && obj.get("delta").is_none() {
+                if kind == StreamKind::Autonomy
+                    && (obj.get("finish_reason").and_then(Value::as_str) != Some("stop")
+                        || obj.get("sse_done").and_then(Value::as_bool) != Some(true))
+                {
+                    return Err(BROKEN.into());
+                }
                 outcome.done.prompt_tokens = obj
                     .get("prompt_tokens")
                     .and_then(Value::as_u64)
@@ -157,6 +209,17 @@ fn accept(
 impl Jetson {
     fn execute(
         &self,
+        request: String,
+        kind: StreamKind,
+        cancel: &AtomicBool,
+        emit: &mut dyn FnMut(&str),
+    ) -> Result<StreamOutcome, Failure> {
+        self.execute_remote(REMOTE, request, kind, cancel, emit)
+    }
+
+    fn execute_remote(
+        &self,
+        remote: &str,
         mut request: String,
         kind: StreamKind,
         cancel: &AtomicBool,
@@ -181,7 +244,7 @@ impl Jetson {
                 "-oServerAliveInterval=5",
                 "-oServerAliveCountMax=2",
                 &self.host,
-                REMOTE,
+                remote,
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -262,7 +325,7 @@ impl Backend for Jetson {
             "op": "chat",
             "life_invites": 1,
             "watch": true,
-            "scene": req.scene,
+            "scene": (!req.scene.is_empty()).then_some(req.scene.as_str()),
             "messages": req.messages,
             "summary": req.summary,
             "memories": req.memories,
@@ -272,6 +335,24 @@ impl Backend for Jetson {
         .to_string();
         self.execute(payload, StreamKind::Chat, cancel, emit)
             .map(|o| o.done)
+    }
+
+    fn decide_motion(
+        &self,
+        req: &ChatRequest,
+        system: &str,
+        schema: &Value,
+        cancel: &AtomicBool,
+        emit: &mut dyn FnMut(&str),
+    ) -> Result<ChatDoneMeta, Failure> {
+        let mut messages = vec![json!({"role":"system","content":system})];
+        messages.extend(req.messages.iter().map(|message| json!({"role":message.role,"content":message.text})));
+        let payload = json!({
+            "messages": messages, "max_tokens": req.max_tokens,
+            "stream": true, "temperature": 0.7, "cache_prompt": false,
+            "response_format": {"type":"json_schema","json_schema":{"name":"AquaDecision","schema":schema,"strict":true}}
+        }).to_string();
+        self.execute_remote(AUTONOMY_REMOTE, payload, StreamKind::Autonomy, cancel, emit).map(|result| result.done)
     }
 
     fn compact(
@@ -360,5 +441,22 @@ mod tests {
         );
         assert_eq!(compact_out.summary, "已确认喜欢热白饭。");
         assert!(accept(r#"{"summary":"   "}"#, StreamKind::Compact, &mut |_| panic!(), &mut compact_out).is_err());
+    }
+
+    #[test]
+    fn autonomous_stream_requires_stop_and_sse_termination() {
+        let mut outcome = StreamOutcome::default();
+        let mut output = String::new();
+        assert_eq!(accept(r#"{"delta":"{\"action\":\"keep\"}"}"#, StreamKind::Autonomy, &mut |delta| output.push_str(delta), &mut outcome), Ok(false));
+        assert_eq!(output, r#"{"action":"keep"}"#);
+        for incomplete in [
+            r#"{"done":true}"#,
+            r#"{"done":true,"finish_reason":"stop"}"#,
+            r#"{"done":true,"finish_reason":"length","sse_done":true}"#,
+            r#"{"done":true,"finish_reason":"stop","sse_done":false}"#,
+        ] {
+            assert!(accept(incomplete, StreamKind::Autonomy, &mut |_| panic!(), &mut outcome).is_err());
+        }
+        assert_eq!(accept(r#"{"done":true,"finish_reason":"stop","sse_done":true}"#, StreamKind::Autonomy, &mut |_| panic!(), &mut outcome), Ok(true));
     }
 }

@@ -1,5 +1,6 @@
 //! Shared Windows companion domain. Each host owns its instances and storage.
 pub mod care_perception;
+pub mod autonomy;
 pub mod chat;
 pub mod chat_store;
 pub mod context_compiler;

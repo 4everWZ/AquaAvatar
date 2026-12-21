@@ -1,5 +1,99 @@
 use super::*;
 
+#[test]
+fn autonomous_receipts_match_the_navigation_arrival_tolerance() {
+    use crate::autonomy::Attention;
+    let mut life = Life::new(100);
+    let context = AutonomyContext {
+        point: [0.2, 0.8], visible: true, allow_motion: true,
+        attention: Attention::Free, fullscreen: false, category: None,
+    };
+    let decision = |point| Decision::Move(StrollGoal {
+        point, prompt: "看看".into(), urgency: 0.4, gaze: None, mood: None,
+    });
+    // A new destination already within arrival tolerance cannot represent
+    // a successfully completed, visibly different movement.
+    life.apply_autonomy(decision([0.215, 0.8]), DecisionSource::Jetson, context, at(100, 14)).unwrap();
+    assert!(life.snapshot().motion.is_none());
+    life.apply_autonomy(decision([0.0, 0.5]), DecisionSource::Jetson, context, at(100, 14)).unwrap();
+    let revision = life.revision();
+    let before = life.clone();
+    for point in [[0.021, 0.5], [0.03, 0.5], [0.015, 0.515], context.point] {
+        assert!(life.motion_receipt(revision, point, MotionOutcome::Arrived, at(101, 14)).is_err());
+        assert_eq!(life, before);
+    }
+    let boundary = [MOTION_ARRIVAL_TOLERANCE, 0.5];
+    life.motion_receipt(revision, boundary, MotionOutcome::Arrived, at(101, 14)).unwrap();
+    let record = life.snapshot().recent_motion.last().unwrap().clone();
+    assert_eq!(record.point, boundary);
+    assert_eq!(record.outcome, MotionOutcome::Arrived);
+    assert!(life.motion_receipt(revision, boundary, MotionOutcome::Arrived, at(101, 14)).is_err());
+    let after = AutonomyContext { point: boundary, ..context };
+    life.apply_autonomy(decision([0.8, 0.3]), DecisionSource::Jetson, after, at(110, 14)).unwrap();
+    let new_revision = life.revision();
+    assert!(life.motion_receipt(revision, [0.8, 0.3], MotionOutcome::Arrived, at(111, 14)).is_err());
+    life.motion_receipt(new_revision, boundary, MotionOutcome::Blocked, at(111, 14)).unwrap();
+    assert_eq!(life.snapshot().recent_motion.last().unwrap().outcome, MotionOutcome::Blocked);
+    assert!(life.valid());
+}
+
+#[test]
+fn modern_motion_does_not_require_daytime_and_unacknowledged_bedtime_releases() {
+    use crate::autonomy::Attention;
+    let clock = at(23 * HOUR, 23);
+    let mut life = Life::new(clock.now);
+    let mut context = AutonomyContext {
+        point: [0.5, 1.0], visible: true, allow_motion: true,
+        attention: Attention::Free, fullscreen: false, category: None,
+    };
+    life.autonomy_poll(context, clock);
+    assert!(life.autonomy_eligible(clock));
+    life.apply_autonomy(Decision::Move(StrollGoal {
+        point: [0.6, 0.6], prompt: "游过去".into(), urgency: 0.3,
+        gaze: None, mood: Some("curious".into()),
+    }), DecisionSource::Jetson, context, clock).unwrap();
+    assert!(life.valid());
+    let first = life.revision();
+    context.visible = false;
+    context.point = [0.55, 0.9];
+    life.autonomy_poll(context, at(clock.now + 1, 23));
+    assert!(!life.stride_allowed(first, clock.now + 1));
+    assert_eq!(life.snapshot().recent_motion.last().unwrap().outcome, MotionOutcome::Cancelled);
+    assert_eq!(life.snapshot().recent_motion.last().unwrap().point, context.point);
+    life.act("invite", "nap", life.revision(), at(clock.now + 2, 23)).unwrap();
+    assert!(life.bedtime_pending());
+    assert!(!life.autonomy_eligible(at(clock.now + 3, 23)));
+    context.visible = true;
+    life.autonomy_poll(context, at(clock.now + 2 + HANDOFF_TIMEOUT, 23));
+    assert!(!life.bedtime_pending());
+    assert_ne!(life.activity, Nap);
+    assert!(life.autonomy_eligible(at(clock.now + 2 + HANDOFF_TIMEOUT, 23)));
+    assert!(life.valid());
+}
+
+#[test]
+fn pending_reading_priority_is_released_after_unconfirmed_receipts_expire() {
+    use crate::autonomy::Attention;
+    let mut life = Life::new(100);
+    let context = AutonomyContext {
+        point: [0.5, 1.0], visible: true, allow_motion: true,
+        attention: Attention::Free, fullscreen: false, category: None,
+    };
+    life.autonomy_poll(context, at(100, 14));
+    let book = life.reading_catalog()[0].key.clone();
+    life.reading_action(&ReadingAction::Select { book }, life.revision(), at(100, 14)).unwrap();
+    assert!(!life.autonomy_eligible(at(101, 14)));
+    life.autonomy_poll(context, at(130, 14));
+    // Expired take/seat receipt cannot be credited. The reading scheduler
+    // eventually yields the paused attempt to normal life again.
+    assert!(life.read_evidence().is_empty());
+    for now in (200..=700).step_by(100) {
+        life.autonomy_poll(context, at(now, 14));
+        if life.autonomy_eligible(at(now, 14)) { return; }
+    }
+    panic!("expired reading attempt never yielded to life");
+}
+
 fn at(now: u64, hour: u16) -> Clock {
     Clock {
         now,

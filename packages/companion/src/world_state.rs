@@ -136,7 +136,7 @@ fn move_toward_zero(v: f32, step: f32) -> f32 {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorldStateSnapshot {
     pub form: String,
     pub posture: String,
@@ -257,6 +257,7 @@ impl WorldState {
         let form = if form == "mature" { "mature" } else { "q" };
         if self.body.form != form {
             self.life.reading_renderer_changed();
+            self.life.motion_renderer_changed();
             self.body.form = form.to_owned();
         }
     }

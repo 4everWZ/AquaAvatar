@@ -157,94 +157,11 @@ pub fn parse_dual_track(raw: &str) -> DualTrackResponse {
     }
 }
 
-/// An optional, non-executing proposal. No file, chat or OS command fields.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StrollGoal {
-    pub point: [f64; 2],
-    pub prompt: String,
-}
-
-pub fn propose_stroll(
-    backend: Option<&dyn crate::chat::Backend>,
-    world: &crate::world_state::WorldStateSnapshot,
-    x: f64,
-    cancel: &std::sync::atomic::AtomicBool,
-) -> Option<StrollGoal> {
-    use crate::chat::{ChatRequest, Message};
-    if cancel.load(std::sync::atomic::Ordering::Acquire) || world.life.step != "stroll" || !(0.0..=1.0).contains(&x) { return None; }
-    let Some(backend) = backend else {
-        // Without inference a committed stroll may still reach nearby free ground.
-        let direction = if x < 0.5 { 1. } else { -1. };
-        let distance = 0.16 + 0.16 * f64::from(world.life.energy.min(100)) / 100.;
-        return Some(StrollGoal { point: [x + direction * distance, 1.], prompt: "walk".into() });
-    };
-    let side = if x < 0.33 { "左侧" } else if x > 0.67 { "右侧" } else { "中部" };
-    let energy = if world.life.energy < 30 { "低" } else { "充足" };
-    let text = format!(
-        "你刚打算散步，位于工作区{side}，精力{energy}，心情{}，时段{}。自行决定是否移动和如何移动。\
-         放弃请只输出 null。移动只输出一个 JSON 对象，point 为 [横坐标,纵坐标]，均在 0 到 1 之间，\
-         左上为原点，纵坐标 1 为地面，其余为空游。prompt 为简短身体运动意图。不要台词或其他字段。",
-        world.mood, world.period
-    );
-    let req = ChatRequest {
-        messages: vec![Message { role: "user".into(), text }],
-        scene: world.scene.as_str().into(),
-        summary: None, memories: Vec::new(), max_tokens: 128, reset_cache: false,
-    };
-    let mut output = String::new();
-    backend.run(&req, cancel, &mut |chunk| output.push_str(chunk)).ok()?;
-    if cancel.load(std::sync::atomic::Ordering::Acquire) { return None; }
-    parse_goal(&output)
-}
-
-fn parse_goal(output: &str) -> Option<StrollGoal> {
-    let goal: StrollGoal = serde_json::from_str(output).ok()?;
-    (goal.point.iter().all(|n| (0.0..=1.0).contains(n))
-        && !goal.prompt.trim().is_empty() && goal.prompt.chars().count() <= 160).then_some(goal)
-}
+pub use crate::autonomy::StrollGoal;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn autonomous_goal_is_optional_and_only_controls_motion() {
-        use crate::chat::{Backend, ChatRequest, ChatDoneMeta, CompactTurn, Failure, ProbeMeta};
-        use std::sync::atomic::AtomicBool;
-        struct Model;
-        impl Backend for Model {
-            fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> { unreachable!() }
-            fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> { unreachable!() }
-            fn run(&self, req: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
-                assert!(req.memories.is_empty() && req.summary.is_none());
-                assert_eq!(req.messages.len(), 1);
-                assert!(!req.messages[0].text.contains("private-marker"));
-                emit(r#"{"point":[0.8,"#);
-                emit(r#"0.12],"prompt":"去右上方看看"}"#);
-                Ok(ChatDoneMeta::default())
-            }
-        }
-        use crate::world_state::WorldState;
-        let mut world = WorldState::new("q", true).snapshot();
-        assert!(propose_stroll(None, &world, 0.1, &Default::default()).is_none());
-        world.life.step = "stroll".into();
-        world.interactions.push("private-marker".into());
-        let proposed = propose_stroll(Some(&Model), &world, 0.25, &Default::default()).unwrap();
-        assert_eq!(proposed.point, [0.8, 0.12]);
-        assert_eq!(proposed.prompt, "去右上方看看");
-        assert!(propose_stroll(Some(&Model), &world, 0.25, &AtomicBool::new(true)).is_none());
-        for x in [0., 0.49, 0.5, 1.] {
-            let goal = propose_stroll(None, &world, x, &Default::default()).unwrap();
-            assert!((0.0..=1.).contains(&goal.point[0]));
-            assert_eq!(goal.point[1], 1.);
-        }
-        assert_eq!(parse_goal(r#"{"point":[0.2,0.6],"prompt":"浮上去"}"#).unwrap().point, [0.2,0.6]);
-        for invalid in ["null", "quiet", r#"{"point":[0,1.2],"prompt":"go"}"#,
-            r#"{"point":[0,1],"prompt":"go","file":"private"}"#, r#"{"point":[0,1],"prompt":" "}"#] {
-            assert!(parse_goal(invalid).is_none());
-        }
-    }
 
     #[test]
     fn router_prefers_local_and_never_leaks_unapproved_private_data() {

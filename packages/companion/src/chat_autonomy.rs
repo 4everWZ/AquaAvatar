@@ -1,0 +1,375 @@
+//! Coordinates decision lifetime with the same serialized Chat/Life owner.
+use super::*;
+use crate::autonomy::{self, AutonomyContext, DecisionSource, MotionOutcome};
+use std::time::Duration;
+
+pub(super) struct AutonomySession {
+    next_due: Instant,
+    context: Option<AutonomyContext>,
+    use_model: bool,
+    sequence: u64,
+    daytime_verify: bool,
+    verify_idle_seconds: Option<u64>,
+}
+
+impl AutonomySession {
+    pub(super) fn new() -> Self {
+        Self { next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None }
+    }
+
+    fn clock(&self, world: &WorldState, busy: bool) -> Clock {
+        let mut clock = world.clock(busy);
+        if self.daytime_verify { clock.hour = 14; }
+        clock
+    }
+
+    pub(super) fn dwell(&mut self) {
+        self.next_due = Instant::now() + Duration::from_secs(10);
+    }
+
+    fn motion_dwell(&mut self, lively: bool, outcome: MotionOutcome) {
+        let base = if lively { 6 } else { 12 };
+        let pause = if outcome == MotionOutcome::Blocked { 10 } else { 0 };
+        self.next_due = Instant::now() + Duration::from_secs(base + pause + self.sequence % 9);
+    }
+}
+
+pub(super) struct AutonomyRun {
+    owner: usize,
+    cancel: Arc<AtomicBool>,
+}
+
+impl State {
+    pub(super) fn cancel_autonomy_run(&mut self, owner: Option<usize>) {
+        if self.autonomy_run.as_ref().is_some_and(|run| owner.is_none_or(|id| run.owner == id)) {
+            if let Some(run) = self.autonomy_run.take() {
+                run.cancel.store(true, Ordering::Release);
+            }
+        }
+    }
+}
+
+impl Session {
+    pub(super) fn cancel_motion(&mut self, store: &ChatStore, id: usize) -> Result<(), String> {
+        let clock = self.autonomy.clock(&self.world, false);
+        let mut next = self.world.life.clone();
+        next.cancel_autonomous_motion(clock);
+        self.autonomy.dwell();
+        if next != self.world.life {
+            if let Err(error) = self.commit_life(store, id, clock, next.clone()) {
+                // Cancellation revokes local authorization even if the disk is
+                // unavailable. Recovery also stops any persisted old stroll.
+                self.world.life = next;
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Chat {
+    /// Synthetic daytime setup only for the isolated desktop verification.
+    pub fn verify_autonomy_daytime(&self, id: usize) -> Result<LifeSnapshot, String> {
+        let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
+        state.cancel_autonomy_run(Some(id));
+        let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        session.autonomy = AutonomySession::new();
+        session.autonomy.daytime_verify = true;
+        let day = session.autonomy.clock(&session.world, false);
+        let mut idle = Life::new(day.now);
+        idle.stagger(id);
+        session.commit_life(&self.store, id, day, idle)?;
+        session.world.refresh_with_clock(Instant::now(), 14, 1);
+        Ok(session.world.life_snapshot())
+    }
+
+    /// Advance the evaluation clock in an isolated verification session,
+    /// without altering the real timestamps used by renderer receipts.
+    pub fn verify_autonomy_due(&self, id: usize) -> Result<(), String> {
+        let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
+        let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        if !session.autonomy.daytime_verify { return Err("当前不是自主活动验证会话。".into()); }
+        session.autonomy.next_due = Instant::now();
+        Ok(())
+    }
+
+    pub fn verify_autonomy_idle_elapsed(&self, id: usize, seconds: u64) -> Result<(), String> {
+        let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
+        let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        if !session.autonomy.daytime_verify { return Err("当前不是自主活动验证会话。".into()); }
+        session.autonomy.verify_idle_seconds = Some(seconds);
+        Ok(())
+    }
+
+    /// Nonblocking with respect to any active model generation.
+    pub fn cancel_autonomy(&self, id: usize) -> Result<LifeSnapshot, String> {
+        let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
+        state.cancel_autonomy_run(Some(id));
+        let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        session.cancel_motion(&self.store, id)?;
+        Ok(session.world.life_snapshot())
+    }
+
+    /// A foreground caller sends a real observed position, not a requested
+    /// destination. No frame update grants new motion or fabricates arrival.
+    pub fn motion_receipt(&self, id: usize, revision: u64, point: [f64; 2], outcome: MotionOutcome) -> Result<LifeSnapshot, String> {
+        let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
+        let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        let clock = session.autonomy.clock(&session.world, false);
+        session.resume_if_needed(&self.store, id, clock)?;
+        let mut next = session.world.life.clone();
+        next.motion_receipt(revision, point, outcome, clock)?;
+        session.commit_life(&self.store, id, clock, next)?;
+        session.autonomy.motion_dwell(clock.lively, outcome);
+        let snapshot = session.world.life_snapshot();
+        state.cancel_autonomy_run(Some(id));
+        Ok(snapshot)
+    }
+
+    /// Poll the life scheduler and optionally run one bounded decision.
+    /// The host may call frequently; only an eligible, due evaluation reaches
+    /// the supplied local model backend.
+    pub fn autonomy_tick(&self, id: usize, context: AutonomyContext, use_model: bool) -> Result<LifeSnapshot, String> {
+        self.autonomy_tick_if(id, context, use_model, || true)
+    }
+
+    /// The host supplies a revocable authorization check. Run it under the
+    /// same state lock that reserves the decision, and before installing it.
+    pub fn autonomy_tick_if(&self, id: usize, context: AutonomyContext, use_model: bool, authorized: impl Fn() -> bool) -> Result<LifeSnapshot, String> {
+        if !autonomy::valid_point(context.point) { return Err("工作区位置无效。".into()); }
+        let (cancel, revision, world, seed, idle_seconds) = {
+            let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
+            let busy = state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send);
+            let foreground = state.active.is_some() || state.invitation.is_some();
+            let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+            if !authorized() {
+                return Ok(session.world.life_snapshot());
+            }
+            let changed = session.autonomy.context.is_some_and(|prior| context.changed(prior))
+                || session.autonomy.use_model != use_model;
+            session.autonomy.context = Some(context);
+            session.autonomy.use_model = use_model;
+            let clock = session.autonomy.clock(&session.world, busy);
+            session.reading_visible = false;
+            let mut next = session.world.life.clone();
+            if session.restore_pending && next.needs_recovery(clock.now) {
+                next.recover(clock);
+            }
+            next.autonomy_poll(context, clock);
+            session.commit_life(&self.store, id, clock, next)?;
+            session.reading_visible = context.visible && clock.can_read;
+            if session.autonomy.daytime_verify { session.world.refresh_with_clock(Instant::now(), 14, 1); }
+            if !context.eligible() || foreground || !session.world.life.autonomy_eligible(clock) {
+                let snapshot = session.world.life_snapshot();
+                state.cancel_autonomy_run(Some(id));
+                return Ok(snapshot);
+            }
+            let now = Instant::now();
+            // Environment change can re-evaluate an ongoing goal. At rest
+            // continue honoring the dwell period after a receipt or manual action.
+            let world = session.world.snapshot();
+            let next_due = session.autonomy.next_due;
+            if state.autonomy_run.is_some() {
+                if changed {
+                    state.cancel_autonomy_run(Some(id));
+                    state.sessions[id - 1].autonomy.next_due = now;
+                }
+                return Ok(world.life);
+            }
+            if now < next_due && !(changed && world.life.motion.is_some()) {
+                return Ok(world.life);
+            }
+            if !authorized() {
+                return Ok(world.life);
+            }
+            let session = &mut state.sessions[id - 1];
+            session.autonomy.sequence += 1;
+            let seed = session.autonomy.sequence ^ clock.now.rotate_left(7) ^ id as u64;
+            let interval = if world.life.motion.is_some() { 8 } else if world.period == "深夜" { 28 } else { 18 };
+            session.autonomy.next_due = now + Duration::from_secs(interval);
+            let token = Arc::new(AtomicBool::new(false));
+            let idle_seconds = session.autonomy.verify_idle_seconds.unwrap_or_else(|| clock.now.saturating_sub(world.life.changed_at));
+            state.autonomy_run = Some(AutonomyRun { owner: id, cancel: token.clone() });
+            (token, world.life.revision, world, seed, idle_seconds)
+        };
+        let proposed = if use_model && authorized() && !cancel.load(Ordering::Acquire) {
+            self.backend.as_deref().and_then(|backend| catch_unwind(AssertUnwindSafe(||
+                autonomy::model_decision(backend, &world, context, idle_seconds, &cancel)
+            )).ok().flatten())
+        } else { None };
+        let (decision, source) = proposed.map_or_else(
+            || (autonomy::offline_decision(&world, context, seed), DecisionSource::Offline),
+            |decision| (decision, DecisionSource::Jetson),
+        );
+        let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
+        let current = state.autonomy_run.as_ref().is_some_and(|run| Arc::ptr_eq(&run.cancel, &cancel));
+        if current { state.autonomy_run = None; }
+        let foreground = state.active.is_some() || state.invitation.is_some();
+        let session = &mut state.sessions[id - 1];
+        let clock = session.autonomy.clock(&session.world, foreground);
+        if !current || !authorized() || cancel.load(Ordering::Acquire) || foreground || session.world.life.revision() != revision {
+            return Ok(session.world.life_snapshot());
+        }
+        let latest_context = session.autonomy.context.unwrap_or(context);
+        let mut next = session.world.life.clone();
+        next.apply_autonomy(decision, source, latest_context, clock)?;
+        session.commit_life(&self.store, id, clock, next)?;
+        // During motion evaluate again sooner, including after the first goal.
+        if session.world.life.snapshot().motion.is_some() {
+            session.autonomy.next_due = Instant::now() + Duration::from_secs(8);
+        }
+        Ok(session.world.life_snapshot())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::autonomy::{Attention, DecisionSource};
+    use crate::care_perception::AppCategory;
+
+    fn context() -> AutonomyContext {
+        AutonomyContext {
+            point: [0.4, 1.0], visible: true, allow_motion: true, attention: Attention::Free,
+            fullscreen: false, category: None,
+        }
+    }
+
+    struct Model {
+        replies: Mutex<VecDeque<&'static str>>,
+        requests: Mutex<Vec<String>>,
+    }
+    impl Backend for Model {
+        fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> { Ok(ProbeMeta::default()) }
+        fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> { unreachable!() }
+        fn run(&self, req: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
+            self.requests.lock().unwrap().push(req.messages[0].text.clone());
+            emit(self.replies.lock().unwrap().pop_front().unwrap());
+            Ok(ChatDoneMeta::default())
+        }
+    }
+
+    #[test]
+    fn idle_model_initiates_holds_retargets_and_stops_without_fake_arrival() {
+        let backend = Arc::new(Model {
+            replies: Mutex::new(VecDeque::from([
+                r#"{"action":"move","point":[70,45],"prompt":"前次模型自由文本","urgency":0.4,"gaze":[80,30],"mood":"curious"}"#,
+                r#"{"action":"keep"}"#,
+                r#"{"action":"move","point":[25,80],"prompt":"掉头","urgency":0.7}"#,
+                r#"{"action":"stop"}"#,
+                r#"{"action":"move","point":[80,40],"prompt":"再看看","urgency":0.4}"#,
+            ])),
+            requests: Mutex::new(Vec::new()),
+        });
+        let chat = Chat::new(Some(backend.clone()), ChatStore::in_memory(), true, Arc::new(|_, _| {}));
+        let initial = chat.verify_autonomy_daytime(1).unwrap();
+        assert_eq!(initial.posture, "idle");
+        let mut observation = context();
+        let first = chat.autonomy_tick(1, observation, true).unwrap();
+        assert_eq!(first.motion_source, Some(DecisionSource::Jetson));
+        assert_eq!(first.motion.as_ref().unwrap().point, [0.7, 0.45]);
+        assert!(chat.stride_allowed(1, first.revision));
+        assert!(first.recent_motion.is_empty());
+        assert!(chat.renderer_action(1, "complete", "stroll", first.revision, false).is_err());
+        assert!(chat.motion_receipt(1, first.revision, observation.point, MotionOutcome::Arrived).is_err());
+        // An unchanged observation during the motion decision interval
+        // must not generate a separate request.
+        assert_eq!(chat.autonomy_tick(1, observation, true).unwrap().revision, first.revision);
+        assert_eq!(backend.requests.lock().unwrap().len(), 1);
+        observation.category = Some(AppCategory::Browser);
+        let held = chat.autonomy_tick(1, observation, true).unwrap();
+        assert_eq!(held.revision, first.revision);
+        observation.category = Some(AppCategory::Document);
+        observation.point = [0.6, 0.65];
+        let redirected = chat.autonomy_tick(1, observation, true).unwrap();
+        assert_eq!(redirected.motion.as_ref().unwrap().point, [0.25, 0.8]);
+        assert!(redirected.revision > first.revision);
+        assert!(!chat.stride_allowed(1, first.revision));
+        assert!(chat.motion_receipt(1, first.revision, [0.7, 0.45], MotionOutcome::Arrived).is_err());
+        assert_eq!(redirected.recent_motion[0].outcome, MotionOutcome::Cancelled);
+        observation.fullscreen = true;
+        let stopped = chat.autonomy_tick(1, observation, true).unwrap();
+        assert!(stopped.motion.is_none());
+        assert_eq!(stopped.recent_motion.len(), 2);
+        assert!(stopped.recent_motion.iter().all(|record| record.outcome == MotionOutcome::Cancelled));
+        {
+            let mut state = chat.state.lock().unwrap();
+            state.sessions[0].autonomy.next_due = Instant::now();
+        }
+        let next = chat.autonomy_tick(1, observation, true).unwrap();
+        let arrived = chat.motion_receipt(1, next.revision, [0.8, 0.4], MotionOutcome::Arrived).unwrap();
+        assert_eq!(arrived.recent_motion.last().unwrap().outcome, MotionOutcome::Arrived);
+        assert_eq!(arrived.recent_motion.last().unwrap().point, [0.8, 0.4]);
+        let requests = backend.requests.lock().unwrap();
+        assert!(requests[0].contains("当前位置") && requests[0].contains("idle"));
+        assert!(requests[1].contains("当前运动目标") && requests[1].contains("[70,45]"));
+        assert!(!requests[1].contains("前次模型自由文本"));
+        assert!(requests[2].contains("document") && requests[2].contains("60"));
+        assert!(requests[4].contains("cancelled"));
+    }
+
+    #[test]
+    fn revoked_host_generation_cannot_start_or_install_a_decision() {
+        struct Revoked {
+            permitted: Arc<AtomicBool>,
+            calls: std::sync::atomic::AtomicUsize,
+        }
+        impl Backend for Revoked {
+            fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> { Ok(ProbeMeta::default()) }
+            fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> { unreachable!() }
+            fn run(&self, _: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                self.permitted.store(false, Ordering::Release);
+                emit(r#"{"action":"move","point":[90,40],"prompt":"已失效"}"#);
+                Ok(ChatDoneMeta::default())
+            }
+        }
+        let permitted = Arc::new(AtomicBool::new(false));
+        let backend = Arc::new(Revoked {
+            permitted: permitted.clone(), calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let chat = Chat::new(Some(backend.clone()), ChatStore::in_memory(), true, Arc::new(|_, _| {}));
+        let initial = chat.verify_autonomy_daytime(1).unwrap();
+        let denied = chat.autonomy_tick_if(1, context(), true, || permitted.load(Ordering::Acquire)).unwrap();
+        assert_eq!(denied, initial);
+        assert_eq!(backend.calls.load(Ordering::Relaxed), 0);
+        permitted.store(true, Ordering::Release);
+        let superseded = chat.autonomy_tick_if(1, context(), true, || permitted.load(Ordering::Acquire)).unwrap();
+        assert_eq!(backend.calls.load(Ordering::Relaxed), 1);
+        assert!(superseded.motion.is_none() && superseded.last_decision.is_none());
+    }
+
+    #[test]
+    fn foreground_cancels_pending_decision_without_waiting_for_its_response() {
+        struct Delayed {
+            started: Sender<()>,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+        impl Backend for Delayed {
+            fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> { Ok(ProbeMeta::default()) }
+            fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> { unreachable!() }
+            fn run(&self, req: &ChatRequest, cancel: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
+                if req.messages[0].text.contains("这是你的当前桌面生活状态") {
+                    self.started.send(()).unwrap();
+                    self.release.lock().unwrap().recv_timeout(Duration::from_secs(3)).unwrap();
+                    assert!(cancel.load(Ordering::Acquire));
+                    emit(r#"{"action":"move","point":[95,20],"prompt":"迟到的运动"}"#);
+                } else {
+                    emit("在的");
+                }
+                Ok(ChatDoneMeta::default())
+            }
+        }
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let chat = Arc::new(Chat::new(Some(Arc::new(Delayed { started: started_tx, release: Mutex::new(release_rx) })), ChatStore::in_memory(), true, Arc::new(|_, _| {})));
+        chat.verify_autonomy_daytime(1).unwrap();
+        let worker = chat.clone();
+        let task = thread::spawn(move || worker.autonomy_tick(1, context(), true).unwrap());
+        started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        chat.action(1, "send", "你好").unwrap();
+        release_tx.send(()).unwrap();
+        assert!(task.join().unwrap().motion.is_none());
+        assert!(chat.cancel_autonomy(1).unwrap().motion.is_none());
+    }
+}

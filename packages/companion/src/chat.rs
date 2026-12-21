@@ -6,6 +6,9 @@ use super::{
     world_state::{WorldState, WorldStateSnapshot},
 };
 use serde::Serialize;
+#[path = "chat_autonomy.rs"]
+mod chat_autonomy;
+use chat_autonomy::{AutonomyRun, AutonomySession};
 use std::{
     collections::VecDeque,
     panic::{catch_unwind, AssertUnwindSafe},
@@ -81,6 +84,9 @@ pub trait Backend: Send + Sync {
     fn invite(&self, _text: &str, _cancel: &AtomicBool) -> Option<String> { None }
     fn probe(&self, cancel: &AtomicBool) -> Result<ProbeMeta, Failure>;
     fn run(&self, req: &ChatRequest, cancel: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure>;
+    fn decide_motion(&self, req: &ChatRequest, _system: &str, _schema: &serde_json::Value, cancel: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
+        self.run(req, cancel, emit)
+    }
     fn compact(&self, prior_summary: &str, turns: &[CompactTurn], cancel: &AtomicBool) -> Result<String, Failure>;
 }
 
@@ -175,6 +181,7 @@ struct Session {
     restore_pending: bool,
     // A new renderer begins hidden/unready, even when restoring a bookmark.
     reading_visible: bool,
+    autonomy: AutonomySession,
     pending_directive: Option<String>,
     pending_interactions: Vec<String>,
     pending_recall: Option<String>,
@@ -202,6 +209,7 @@ impl Session {
             last_prompt_tokens: persisted.last_prompt_tokens, last_cached_tokens: 0,
             memories, next_memory_id, world, life_initialized, restore_pending: life_initialized,
             reading_visible: false,
+            autonomy: AutonomySession::new(),
             pending_directive: None,
             pending_interactions: Vec::new(), pending_recall: None,
             reset_cache: false, archived_count: store.archived_count(id),
@@ -391,6 +399,7 @@ struct State {
     health: Connection,
     active: Option<Active>,
     invitation: Option<PendingInvitation>,
+    autonomy_run: Option<AutonomyRun>,
     ctx_size: usize,
     persona_tokens: usize,
     last_chat_pet: Option<usize>,
@@ -519,7 +528,7 @@ impl Chat {
             activity: sender,
             on_life_update: Arc::new(|_, _| {}),
             state: Arc::new(Mutex::new(State {
-                sessions, health, active: None, invitation: None,
+                sessions, health, active: None, invitation: None, autonomy_run: None,
                 ctx_size: DEFAULT_CTX_SIZE, persona_tokens: DEFAULT_PERSONA_TOKENS, last_chat_pet: None,
             })),
         }
@@ -569,7 +578,9 @@ impl Chat {
         if state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send) {
             return None;
         }
+        state.cancel_autonomy_run(None);
         let session = state.sessions.get_mut(id.checked_sub(1)?)?;
+        session.cancel_motion(&self.store, id).ok()?;
         session.pause_reading(&self.store, id).ok()?;
         let world = &session.world;
         Some(world.compile_turn_directive(None, &[]))
@@ -609,6 +620,9 @@ impl Chat {
     pub fn reading_action(&self, id: usize, action: &ReadingAction, revision: u64) -> Result<LifeSnapshot, String> {
         let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
         let busy = state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send);
+        if matches!(action, ReadingAction::Select { .. } | ReadingAction::Interrupt) {
+            state.cancel_autonomy_run(Some(id));
+        }
         let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
         let clock = session.world.clock(busy);
         if !session.reading_visible && !matches!(action, ReadingAction::GiftBook { .. } | ReadingAction::Interrupt) {
@@ -673,16 +687,23 @@ impl Chat {
     pub fn renderer_action(&self, id: usize, source: &str, value: &str, revision: u64, can_put_book: bool) -> Result<LifeSnapshot, String> {
         let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
         let busy = state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send);
+        if matches!(source, "menu" | "invite" | "cancel") {
+            state.cancel_autonomy_run(Some(id));
+        }
         let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
         let mut clock = session.world.clock(busy);
         clock.can_put_book = can_put_book;
         session.resume_if_needed(&self.store, id, clock)?;
         session.sync_life(&self.store, id, clock, Some((source, value, revision)))?;
+        if matches!(source, "menu" | "invite" | "cancel") {
+            session.autonomy.dwell();
+        }
         Ok(session.world.life_snapshot())
     }
 
     pub fn set_form(&self, id: usize, form: &str) {
         let Ok(mut state) = self.state.lock() else { return; };
+        state.cancel_autonomy_run(Some(id));
         if let Some(session) = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)) {
             let previous_form = session.world.body.form.clone();
             let previous_revision = session.world.life.revision();
@@ -830,6 +851,7 @@ impl Chat {
         if state.active.is_some() {
             return Err("Jetson 正在处理另一项请求，请稍后重试。".into());
         }
+        state.cancel_autonomy_run(None);
 
         if kind == Kind::Send {
             let trimmed = text.trim();
@@ -845,6 +867,7 @@ impl Chat {
             let s = &mut state.sessions[id - 1];
             let now = Instant::now();
             s.world.refresh_clock(now);
+            s.cancel_motion(&self.store, id)?;
             s.pause_reading(&self.store, id)?;
             let directive = s.world.compile_directive(recalled.as_deref());
             s.pending_recall = recalled;

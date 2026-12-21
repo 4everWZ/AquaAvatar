@@ -1,0 +1,296 @@
+//! Bounded decisions for desktop movement. Only Life can authorize motion.
+use crate::{care_perception::AppCategory, chat::{Backend, ChatRequest, Message}, world_state::WorldStateSnapshot};
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+const MOODS: &[&str] = &["calm", "curious", "cheerful", "focused", "playful", "sleepy", "pouty", "surprised"];
+/// Maximum Euclidean error of a confirmed arrival in normalized workspace
+/// coordinates. The native desktop navigation measures against this distance.
+pub const MOTION_ARRIVAL_TOLERANCE: f64 = 0.02;
+const AUTONOMY_SYSTEM: &str = concat!(
+    include_str!("../../../tools/jetson-chat/persona.txt"), "\n",
+    "本轮自主控制桌面身体，不面向用户说话。根据当前身体和用户情境，权衡停留、行动、继续运动或改变目标。",
+    "仅凭观察到的信息作决定，不假定看到未知物件。move 的 point 是新的最终目的地，不复写当前位置。",
+    "point 和 gaze 的每个坐标使用0到100的整数，urgency 使用0到1的数值，gaze是独立的注视目标。输出符合约束的JSON。"
+);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Attention { Free, Focused, Engaged, Unknown }
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AutonomyContext {
+    pub point: [f64; 2],
+    pub visible: bool,
+    pub allow_motion: bool,
+    pub attention: Attention,
+    pub fullscreen: bool,
+    pub category: Option<AppCategory>,
+}
+
+impl AutonomyContext {
+    pub(crate) fn eligible(self) -> bool {
+        self.visible && self.allow_motion && self.attention != Attention::Engaged
+    }
+
+    pub(crate) fn changed(self, prior: Self) -> bool {
+        self.eligible() != prior.eligible() || self.attention != prior.attention
+            || self.fullscreen != prior.fullscreen || self.category != prior.category
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StrollGoal {
+    pub point: [f64; 2],
+    pub prompt: String,
+    pub urgency: f64,
+    pub gaze: Option<[f64; 2]>,
+    pub mood: Option<String>,
+}
+
+impl StrollGoal {
+    pub(crate) fn valid(&self) -> bool {
+        valid_point(self.point) && (0.0..=1.0).contains(&self.urgency)
+            && self.gaze.is_none_or(valid_point)
+            && !self.prompt.trim().is_empty() && self.prompt.chars().count() <= 160
+            && self.mood.as_ref().is_none_or(|mood| MOODS.contains(&mood.as_str()))
+    }
+}
+
+pub(crate) fn valid_point(point: [f64; 2]) -> bool {
+    point.iter().all(|v| (0.0..=1.0).contains(v))
+}
+
+fn point_to_grid(point: [f64; 2]) -> [u8; 2] {
+    debug_assert!(valid_point(point));
+    point.map(|coord| (coord * 100.0).round() as u8)
+}
+
+fn point_from_grid(point: [u8; 2]) -> Option<[f64; 2]> {
+    point.iter().all(|coord| *coord <= 100).then(|| point.map(|coord| f64::from(coord) / 100.0))
+}
+
+pub(crate) fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MotionOutcome { Arrived, Cancelled, Blocked }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionSource { Jetson, Offline }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionAction { Keep, Stop, Move }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DecisionRecord {
+    pub source: DecisionSource,
+    pub action: DecisionAction,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MotionRecord {
+    pub point: [f64; 2],
+    pub target: [f64; 2],
+    pub outcome: MotionOutcome,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Decision { Keep, Stop, Move(StrollGoal) }
+
+impl Decision {
+    pub(crate) fn action(&self) -> DecisionAction {
+        match self { Self::Keep => DecisionAction::Keep, Self::Stop => DecisionAction::Stop, Self::Move(_) => DecisionAction::Move }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelDecision {
+    action: String,
+    point: Option<[u8; 2]>,
+    prompt: Option<String>,
+    urgency: Option<f64>,
+    gaze: Option<[u8; 2]>,
+    mood: Option<String>,
+    // Older local models sometimes append a short explanation despite the
+    // schema instructions. It conveys no authority and is never retained.
+    #[serde(rename = "reason")]
+    _reason: Option<String>,
+}
+
+fn parse_decision(output: &str) -> Option<Decision> {
+    let text = output.trim();
+    let text = text.strip_prefix("```json").and_then(|body| body.strip_suffix("```")).map(str::trim).unwrap_or(text);
+    let body: ModelDecision = serde_json::from_str(text).ok()?;
+    match body.action.as_str() {
+        // A non-moving action may carry the other known schema fields from a
+        // legacy model. They have no movement authority.
+        "keep" => Some(Decision::Keep),
+        "stop" => Some(Decision::Stop),
+        "move" => {
+            let gaze = match body.gaze {
+                Some(point) => Some(point_from_grid(point)?),
+                None => None,
+            };
+            let goal = StrollGoal {
+                point: point_from_grid(body.point?)?, prompt: body.prompt?,
+                urgency: body.urgency.unwrap_or(0.5), gaze, mood: body.mood,
+            };
+            goal.valid().then_some(Decision::Move(goal))
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn model_decision(
+    backend: &dyn Backend, world: &WorldStateSnapshot, context: AutonomyContext,
+    idle_seconds: u64, cancel: &AtomicBool,
+) -> Option<Decision> {
+    if cancel.load(Ordering::Acquire) { return None; }
+    let energy = match world.life.energy { 0..=25 => "低", 26..=75 => "平常", _ => "充足" };
+    // Only coarse permissioned observations and the actual movement geometry.
+    let current_target = world.life.motion.as_ref().filter(|motion| motion.valid()).map(|motion| {
+        serde_json::json!({"point":point_to_grid(motion.point), "gaze":motion.gaze.map(point_to_grid), "mood":motion.mood})
+    });
+    let recent_motion: Vec<_> = world.life.recent_motion.iter()
+        .filter(|record| valid_point(record.point) && valid_point(record.target))
+        .map(|record| serde_json::json!({
+            "point":point_to_grid(record.point),"target":point_to_grid(record.target),"outcome":record.outcome
+        })).collect();
+    let current_point = point_to_grid(context.point);
+    let state = serde_json::json!({
+        "形态":if world.form == "q" { "Chibi" } else { "Mature" }, "性情":if world.autonomy_mode == "lively" { "活泼" } else { "安静" }, "活动":world.posture,
+        "注意":context.attention, "精力":energy, "心情":world.mood, "时段":world.period, "当前场景":world.scene.as_str(),
+        "当前位置":{"横坐标":current_point[0],"纵坐标":current_point[1]},
+        "身体位置":if context.point[1] >= 0.95 { "地面附近" } else { "空中" },
+        "本次活动已持续秒数":idle_seconds, "上次决策":world.life.last_decision,
+        "当前运动目标":current_target,
+        "最近实际运动结果":recent_motion,
+        "全屏":context.fullscreen, "情境类别":context.category
+    });
+    let text = format!(concat!(
+        "这是你的当前桌面生活状态：{}。你在过自己的生活，本轮不是回答用户的问题。",
+        "你有自己的注意力、好奇心和活动意愿。如果闲置较久、有精力且对周围有兴趣，可以主动展开一次真实的探索，不用等人邀请；如果此刻想安静停留，也可以自主决定保持。",
+        "结合精力、身体形态和用户情境，权衡留在当前地点、继续活动、转向另一处或停下；避免重复刚完成或受阻的路线。",
+        "整个工作区坐标为0到100的整数网格，左上为原点，纵坐标100为地面；可步行、跃起、空游或返回地面，选择与你的意图相符的目标高度与注视方向。",
+        "只输出一个JSON对象，action 必须是 keep、stop 或 move。",
+        "keep 保持当前活动；stop 停止运动；这两种只输出 action 字段。",
+        "move 另含 point（自主选择的两个0到100整数坐标）、prompt（简短身体意图）、urgency（0到1）、",
+        "gaze（空值或两个0到100整数注视坐标）、mood（空值或 calm/curious/cheerful/focused/playful/sleepy/pouty/surprised）。",
+        "按照观察到的状态自己选目标和身体意图，不照搬当前坐标或刚才路线。不要台词、解释和其他字段。"
+    ), state);
+    let req = ChatRequest {
+        messages: vec![Message { role: "user".into(), text }],
+        // Conversation-scene templates encourage talking. The autonomy
+        // request supplies permissioned context itself instead.
+        scene: String::new(), summary: None, memories: Vec::new(),
+        max_tokens: 220, reset_cache: false,
+    };
+    let mut output = String::new();
+    let mut overflow = false;
+    // Explicit enumerated integers constrain the model grammar itself. Float
+    // minimum/maximum in older llama.cpp builds are not reliably enforced.
+    let coordinate = serde_json::json!({
+        "type":"array","items":{"type":"integer","enum":(0..=100).collect::<Vec<u8>>()},"minItems":2,"maxItems":2
+    });
+    let mut moods: Vec<_> = MOODS.iter().map(|m| serde_json::json!(m)).collect();
+    moods.push(serde_json::Value::Null);
+    let schema = serde_json::json!({"oneOf":[
+        {"type":"object","properties":{
+            "action":{"const":"move"}, "point":coordinate,
+            "prompt":{"type":"string"}, "urgency":{"enum":[0.0,0.15,0.35,0.6,0.85,1.0]},
+            "gaze":{"anyOf":[coordinate,{"type":"null"}]}, "mood":{"enum":moods}
+        },"required":["action","point","prompt","urgency","gaze","mood"],"additionalProperties":false},
+        {"type":"object","properties":{"action":{"enum":["keep","stop"]}},
+         "required":["action"],"additionalProperties":false}
+    ]});
+    backend.decide_motion(&req, AUTONOMY_SYSTEM, &schema, cancel, &mut |chunk| {
+        if chunk.len() <= 4096usize.saturating_sub(output.len()) {
+            output.push_str(chunk);
+        } else {
+            overflow = true;
+        }
+    }).ok()?;
+    if overflow || cancel.load(Ordering::Acquire) { return None; }
+    parse_decision(&output)
+}
+
+/// A deterministic local policy explores several two-dimensional candidates
+/// while avoiding recently visited points. It retains motion until a receipt.
+pub(crate) fn offline_decision(world: &WorldStateSnapshot, context: AutonomyContext, seed: u64) -> Decision {
+    if world.life.motion.is_some() { return Decision::Keep; }
+    if world.life.energy <= 25 || context.attention == Attention::Focused || context.fullscreen {
+        return Decision::Keep;
+    }
+    if seed.is_multiple_of(5) || world.period == "深夜" && !seed.is_multiple_of(3) { return Decision::Keep; }
+    let candidates = (0..7).map(|index| {
+        let angle = (seed as f64 * 2.399_963 + index as f64 * 2.399_963).rem_euclid(std::f64::consts::TAU);
+        let radius = if world.autonomy_mode == "lively" { 0.30 } else { 0.20 };
+        [
+            (context.point[0] + angle.cos() * radius).clamp(0.02, 0.98),
+            (context.point[1] + angle.sin() * radius).clamp(0.05, 1.0),
+        ]
+    });
+    let score = |point: [f64; 2]| {
+        let explored = world.life.recent_motion.iter()
+            .map(|record| distance(record.point, point))
+            .fold(1.0, f64::min);
+        explored + distance(context.point, point) * 0.5
+    };
+    let Some(point) = candidates.max_by(|a, b| score(*a).total_cmp(&score(*b))) else { return Decision::Keep; };
+    if distance(context.point, point) < 0.07 { return Decision::Keep; }
+    Decision::Move(StrollGoal {
+        point, prompt: if point[1] < 0.95 { "轻轻游向空闲处" } else { "慢慢走去看看" }.into(),
+        urgency: 0.35, gaze: Some(point), mood: Some("curious".into()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn accepts_only_a_complete_bounded_decision() {
+        assert_eq!(parse_decision(r#"{"action":"keep"}"#), Some(Decision::Keep));
+        assert_eq!(parse_decision(r#"{"action":"keep","reason":"保持注意"}"#), Some(Decision::Keep));
+        assert_eq!(parse_decision(r#"{"action":"keep","point":[20,100],"prompt":"保持","urgency":0.3,"gaze":null,"mood":"calm"}"#), Some(Decision::Keep));
+        assert_eq!(parse_decision(r#"{"action":"stop"}"#), Some(Decision::Stop));
+        let Some(Decision::Move(goal)) = parse_decision(r#"{"action":"move","point":[23,61],"prompt":"看看上面","urgency":0.2,"gaze":[20,50],"mood":"curious"}"#) else { panic!("valid grid move rejected"); };
+        assert_eq!(goal.point, [0.23,0.61]);
+        assert_eq!(goal.gaze, Some([0.2,0.5]));
+        for invalid in ["null", "hello", r#"{"action":"move","point":[101,0],"prompt":"走"}"#,
+            r#"{"action":"move","point":[20,50],"prompt":"走","gaze":[50,101]}"#,
+            r#"{"action":"move","point":[0.2,0.8],"prompt":"走"}"#,
+            r#"{"point":[20,80],"prompt":"走过去"}"#,
+            r#"{"action":null,"point":[20,80],"prompt":"走过去"}"#,
+            r#"{"action":"keep","command":"private"}"#, r#"{"action":"move","point":[0,0],"prompt":"走","urgency":2}"#] {
+            assert!(parse_decision(invalid).is_none());
+        }
+    }
+
+    #[test]
+    fn local_policy_explores_both_axes_and_respects_attention() {
+        let mut world = crate::world_state::WorldState::new("q", true).snapshot();
+        world.period = "下午".into();
+        let mut context = AutonomyContext {
+            point: [0.5, 0.7], visible: true, allow_motion: true,
+            attention: Attention::Free, fullscreen: false, category: None,
+        };
+        let goals: Vec<_> = (1..20).filter_map(|seed| match offline_decision(&world, context, seed) {
+            Decision::Move(goal) => Some(goal),
+            _ => None,
+        }).collect();
+        assert!(goals.iter().all(StrollGoal::valid));
+        assert!(goals.iter().any(|goal| goal.point[0] < context.point[0]));
+        assert!(goals.iter().any(|goal| goal.point[0] > context.point[0]));
+        assert!(goals.iter().any(|goal| goal.point[1] < context.point[1]));
+        assert!(goals.iter().any(|goal| goal.point[1] > context.point[1]));
+        context.attention = Attention::Focused;
+        assert_eq!(offline_decision(&world, context, 1), Decision::Keep);
+    }
+}
