@@ -11,7 +11,7 @@ struct Model {
 
 impl Backend for Model {
     fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> {
-        Ok(ProbeMeta::default())
+        Ok(ProbeMeta { ctx_size: Some(32_768), persona_tokens: Some(120) })
     }
 
     fn run(

@@ -1,5 +1,6 @@
 use super::{
     chat_store::{now_unix_secs, ChatStore, MemoryEntry, PersistedState, StoredTurn, MAX_MEMORIES},
+    context_compiler::CompactionBudget,
     life::{Clock, Life, LifeSnapshot},
     reading::{BookInfo, ReadingAction, ReadingUnit},
     world_state::{WorldState, WorldStateSnapshot},
@@ -20,10 +21,13 @@ use std::{
 const PET_COUNT: usize = 4;
 const MAX_INPUT: usize = 4_000;
 const MAX_REPLY: usize = 12_000;
-const MAX_TURNS: usize = 100;
 const MAX_MEMORY_CHARS: usize = 256;
 const DEFAULT_CTX_SIZE: usize = 32_768;
 const DEFAULT_PERSONA_TOKENS: usize = 120;
+
+fn reply_reserve(window: usize) -> usize {
+    (window / 8).clamp(64, 1024)
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ActivityPhase {
@@ -272,7 +276,6 @@ impl Session {
     }
 
     fn push(&mut self, user: String) {
-        if self.turns.len() == MAX_TURNS { self.turns.pop_front(); }
         self.turns.push_back(Turn {
             user, assistant: String::new(),
             reply_chars: 0, truncated: false, completed: false,
@@ -280,11 +283,20 @@ impl Session {
     }
 
     fn estimated_tokens(&self, persona_tokens: usize) -> usize {
-        let mem: usize = self.memories.iter().map(|m| estimate_tokens(&m.text) + 4).sum();
-        let sum = estimate_tokens(&self.summary);
-        let turns: usize = self.turns.iter().map(Turn::tokens).sum();
-        let dir = self.pending_directive.as_deref().map_or(0, estimate_tokens);
-        persona_tokens + mem + sum + turns + dir
+        self.fixed_tokens(persona_tokens, false) + estimate_tokens(&self.summary)
+            + self.turns.iter().map(Turn::tokens).sum::<usize>()
+    }
+
+    fn fixed_tokens(&self, persona_tokens: usize, has_pending: bool) -> usize {
+        persona_tokens
+            + self.memories.iter().map(|m| estimate_tokens(&m.text) + 4).sum::<usize>()
+            + self.pending_directive.as_deref().map_or(0, estimate_tokens)
+            + if has_pending { self.turns.back().map_or(0, Turn::tokens) } else { 0 }
+    }
+
+    fn compaction_budget(&self, window: usize, persona_tokens: usize, has_pending: bool) -> Result<CompactionBudget, Failure> {
+        CompactionBudget::compute(window, self.fixed_tokens(persona_tokens, has_pending), reply_reserve(window))
+            .map_err(|_| Failure::Reply("当前输入与固定上下文超出模型窗口。"))
     }
 
     fn occupancy_pct(&self, ctx_size: usize, persona_tokens: usize) -> u8 {
@@ -299,7 +311,7 @@ impl Session {
             + self.memories.iter().map(|m| estimate_tokens(&m.text) + 4).sum::<usize>()
             + estimate_tokens(&self.summary);
         let dir_tokens = self.pending_directive.as_deref().map_or(0, estimate_tokens);
-        let emergency_cap = (ctx_size * 95) / 100;
+        let emergency_cap = ctx_size.saturating_sub(reply_reserve(ctx_size));
         let mut used = base + current.map_or(0, Turn::tokens) + dir_tokens;
         let mut kept: Vec<&Turn> = current.into_iter().collect();
         for turn in iter.filter(|t| t.completed) {
@@ -324,17 +336,16 @@ impl Session {
         out
     }
 
-    fn plan_compaction(&self, keep_budget: usize, min_keep: usize, has_pending: bool) -> Option<(Vec<CompactTurn>, Vec<StoredTurn>, usize)> {
+    fn plan_compaction(&self, keep_budget: usize, has_pending: bool) -> Option<(Vec<CompactTurn>, Vec<StoredTurn>, usize)> {
         let completed_end = if has_pending { self.turns.len().saturating_sub(1) } else { self.turns.len() };
         if completed_end == 0 { return None; }
-        let (mut keep_count, mut used) = (0usize, 0usize);
-        for turn in self.turns.iter().take(completed_end).rev().filter(|t| t.completed && !t.assistant.trim().is_empty()) {
+        let (mut evict_count, mut used) = (completed_end, 0usize);
+        for (index, turn) in self.turns.iter().take(completed_end).enumerate().rev().filter(|(_, t)| t.completed && !t.assistant.trim().is_empty()) {
             let cost = turn.tokens();
-            if keep_count >= min_keep && used + cost > keep_budget { break; }
+            if used + cost > keep_budget { break; }
             used += cost;
-            keep_count += 1;
+            evict_count = index;
         }
-        let evict_count = completed_end.saturating_sub(keep_count);
         if evict_count == 0 { return None; }
         let slice: Vec<&Turn> = self.turns.iter().take(evict_count).filter(|t| t.completed && !t.assistant.trim().is_empty()).collect();
         if slice.is_empty() { return None; }
@@ -396,6 +407,13 @@ impl State {
         self.active
             .as_ref()
             .filter(|run| !run.cancel.load(Ordering::Acquire))
+    }
+
+    fn apply_probe(&mut self, pm: ProbeMeta) -> Result<(), Failure> {
+        self.ctx_size = pm.ctx_size.filter(|&v| v >= 512)
+            .ok_or(Failure::Offline("未取得模型上下文窗口。"))?;
+        if let Some(pt) = pm.persona_tokens.filter(|&v| v > 0) { self.persona_tokens = pt; }
+        Ok(())
     }
 
     fn connection(&self) -> Connection {
@@ -906,14 +924,14 @@ impl Worker {
         !self.cancel.load(Ordering::Acquire)
     }
 
-    fn run_compaction_pass(&self, id: usize, backend: &Arc<dyn Backend>, keep_budget: usize, min_keep: usize, has_pending: bool) -> Result<bool, Failure> {
-        let (epoch, prior_summary, compact_turns, stored_turns, evict_count) = {
+    fn run_compaction_pass(&self, id: usize, backend: &Arc<dyn Backend>, budget: CompactionBudget, has_pending: bool) -> Result<bool, Failure> {
+        let (epoch, revision, prior_summary, compact_turns, stored_turns, evict_count) = {
             let state = self.state.lock().map_err(|_| Failure::Offline("状态锁定失败。"))?;
             let s = &state.sessions[id - 1];
-            let Some((ct, st, ec)) = s.plan_compaction(keep_budget, min_keep, has_pending) else {
+            let Some((ct, st, ec)) = s.plan_compaction(budget.install_history_cap / 2, has_pending) else {
                 return Ok(false);
             };
-            (s.epoch, s.summary.clone(), ct, st, ec)
+            (s.epoch, s.revision, s.summary.clone(), ct, st, ec)
         };
         let new_summary = backend.compact(&prior_summary, &compact_turns, &self.cancel)?;
         if !self.is_live() {
@@ -924,13 +942,33 @@ impl Worker {
             return Ok(false);
         }
         let s = &mut state.sessions[id - 1];
-        if s.epoch != epoch {
+        if s.epoch != epoch || s.revision != revision {
             return Ok(false);
         }
-        for _ in 0..evict_count {
-            s.turns.pop_front();
+        let completed_end = s.turns.len().saturating_sub(usize::from(has_pending));
+        let retained_tokens = s.turns.iter().take(completed_end).skip(evict_count)
+            .filter(|t| t.completed).map(Turn::tokens).sum::<usize>();
+        if new_summary.trim().is_empty() || estimate_tokens(&new_summary) + retained_tokens > budget.install_history_cap {
+            return Err(Failure::Reply("压缩摘要超出安装预算，保留原始对话。"));
         }
-        let _ = self.store.append_archive(id, epoch, &stored_turns);
+        let retain = |index: usize, turn: &Turn| index >= evict_count || !turn.completed || turn.assistant.trim().is_empty();
+        let mut persisted = s.to_persisted();
+        persisted.turns = s.turns.iter().enumerate()
+            .filter(|(index, turn)| turn.completed && retain(*index, turn))
+            .map(|(_, turn)| turn.to_stored()).collect();
+        persisted.summary = new_summary.clone();
+        persisted.epoch += 1;
+        persisted.compaction_count += 1;
+        persisted.last_prompt_tokens = 0;
+        // Install only after durable source archive and replacement state.
+        self.store.install_compaction(id, epoch, &stored_turns, &persisted)
+            .map_err(|_| Failure::Offline("无法保存压缩状态。"))?;
+        let mut index = 0;
+        s.turns.retain(|turn| {
+            let keep = retain(index, turn);
+            index += 1;
+            keep
+        });
         s.archived_count += stored_turns.len();
         s.summary = new_summary;
         s.epoch += 1;
@@ -939,32 +977,20 @@ impl Worker {
         s.last_prompt_tokens = 0;
         s.compaction_warning = None;
         s.reset_cache = true;
-        let _ = self.store.save_state(id, &s.to_persisted());
         Ok(true)
     }
 
     fn maybe_compact(&self, id: usize, kind: Kind, backend: &Arc<dyn Backend>) -> Result<(), Failure> {
         let has_pending = kind == Kind::Send;
-        let (ctx_size, persona, est) = {
+        let (budget, est) = {
             let state = self.state.lock().map_err(|_| Failure::Offline("状态锁定失败。"))?;
-            (state.ctx_size, state.persona_tokens, state.sessions[id - 1].estimated_tokens(state.persona_tokens))
+            let s = &state.sessions[id - 1];
+            (s.compaction_budget(state.ctx_size, state.persona_tokens, has_pending)?,
+                s.estimated_tokens(state.persona_tokens) + reply_reserve(state.ctx_size))
         };
-        if kind != Kind::Compact && est < (ctx_size * 85) / 100 { return Ok(()); }
-        let pass1_min = if kind == Kind::Compact { 0 } else { 2 };
-        if !self.run_compaction_pass(id, backend, (ctx_size * 15) / 100, pass1_min, has_pending)? || !self.is_live() {
-            return Ok(());
-        }
-        let after = |st: &State| st.sessions[id - 1].estimated_tokens(persona);
-        let after1 = after(&*self.state.lock().map_err(|_| Failure::Offline("状态锁定失败。"))?);
-        if after1 >= (ctx_size * 40) / 100 {
-            let pass2_min = if kind == Kind::Compact { 0 } else { 1 };
-            let _ = self.run_compaction_pass(id, backend, 0, pass2_min, has_pending)?;
-            if let Ok(mut state) = self.state.lock() {
-                if after(&state) >= (ctx_size * 40) / 100 {
-                    state.sessions[id - 1].compaction_warning = Some("上下文仍较高，建议清理历史或精简记忆。".into());
-                }
-            }
-        }
+        // Plain dialogue has no tool/vision blocks eligible for L1 pruning.
+        if kind != Kind::Compact && !budget.should_compact(est) { return Ok(()); }
+        self.run_compaction_pass(id, backend, budget, has_pending)?;
         Ok(())
     }
 
@@ -972,6 +998,15 @@ impl Worker {
         let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<(Option<ProbeMeta>, Option<ChatDoneMeta>), Failure> {
             if !self.is_live() {
                 return Ok((None, None));
+            }
+            // A new host may send before its first explicit status probe.
+            let needs_probe = kind != Kind::Probe && self.state.lock()
+                .map_err(|_| Failure::Offline("状态锁定失败。"))?.health != Connection::Ready;
+            if needs_probe {
+                let pm = backend.probe(&self.cancel)?;
+                if !self.is_live() { return Ok((None, None)); }
+                let mut state = self.state.lock().map_err(|_| Failure::Offline("状态锁定失败。"))?;
+                state.apply_probe(pm)?;
             }
             match kind {
                 Kind::Probe => Ok((Some(backend.probe(&self.cancel)?), None)),
@@ -996,7 +1031,11 @@ impl Worker {
                         s.pending_directive = Some(s.world.compile_turn_directive(
                             s.pending_recall.as_deref(), &s.pending_interactions,
                         ));
-                        if compact_err && s.estimated_tokens(persona) >= (ctx_size * 95) / 100 {
+                        let reserve = reply_reserve(ctx_size);
+                        if s.fixed_tokens(persona, true) + estimate_tokens(&s.summary) + reserve >= ctx_size {
+                            return Err(Failure::Reply("当前输入、摘要与固定上下文超出模型窗口。"));
+                        }
+                        if compact_err && s.estimated_tokens(persona) + reserve >= ctx_size {
                             s.compaction_warning = Some("自动压缩失败，本次发送已临时裁剪最早历史。".into());
                         }
                         let reset_cache = std::mem::take(&mut s.reset_cache);
@@ -1005,7 +1044,7 @@ impl Worker {
                             scene: s.world.scene().as_str().to_owned(),
                             summary: (!s.summary.is_empty()).then(|| s.summary.clone()),
                             memories: s.memories.iter().map(|m| m.text.clone()).collect(),
-                            max_tokens: 1024,
+                            max_tokens: reserve,
                             reset_cache,
                         }
                     };
@@ -1119,8 +1158,7 @@ impl Worker {
             Ok((probe_meta, done_meta)) => {
                 state.health = Connection::Ready;
                 if let Some(pm) = probe_meta {
-                    if let Some(ctx) = pm.ctx_size.filter(|&v| v >= 512) { state.ctx_size = ctx; }
-                    if let Some(pt) = pm.persona_tokens.filter(|&v| v > 0) { state.persona_tokens = pt; }
+                    if state.apply_probe(pm).is_err() { state.health = Connection::Offline; }
                 }
                 let s = &mut state.sessions[id - 1];
                 if active.kind == Kind::Send {

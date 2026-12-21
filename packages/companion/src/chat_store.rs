@@ -187,6 +187,24 @@ impl ChatStore {
         Ok(())
     }
 
+    /// Called under the session lock. If installing the new state fails, trim
+    /// only the unpublished tail so a retry cannot duplicate archived turns.
+    pub(crate) fn install_compaction(&self, id: usize, epoch: u64, turns: &[StoredTurn],
+                                     state: &PersistedState) -> Result<(), String> {
+        let Some(dir) = self.pet_dir(id) else { return Ok(()); };
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let file = OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("archive.jsonl"))
+            .map_err(|e| e.to_string())?;
+        let checkpoint = file.metadata().map_err(|e| e.to_string())?.len();
+        let result = self.append_archive(id, epoch, turns)
+            .and_then(|_| file.sync_all().map_err(|e| e.to_string()))
+            .and_then(|_| self.save_state(id, state));
+        if result.is_err() {
+            file.set_len(checkpoint).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
+        }
+        result
+    }
+
     pub fn archived_count(&self, id: usize) -> usize {
         let Some(path) = self.pet_dir(id).map(|d| d.join("archive.jsonl")) else {
             return 0;
@@ -284,6 +302,26 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn failed_install_does_not_duplicate_sources_on_retry() {
+        let root = temp_root("archive-retry");
+        let store = ChatStore::at_root(root.clone());
+        let turn = StoredTurn { user: "u".into(), assistant: "a".into(), reply_chars: 1,
+                                truncated: false, completed: true };
+        let turns = std::slice::from_ref(&turn);
+        store.append_archive(1, 1, turns).unwrap();
+        let blocked = store.pet_dir(1).unwrap().join("state.json.tmp");
+        fs::create_dir(&blocked).unwrap();
+        let state = PersistedState { version: 1, epoch: 3, ..Default::default() };
+        assert!(store.install_compaction(1, 2, turns, &state).is_err());
+        assert_eq!(store.archived_count(1), 1);
+        fs::remove_dir(blocked).unwrap();
+        store.install_compaction(1, 2, turns, &state).unwrap();
+        assert_eq!(store.archived_count(1), 2);
+        assert_eq!(store.load_state(1), Some(state));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

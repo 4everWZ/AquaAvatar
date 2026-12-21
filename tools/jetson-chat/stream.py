@@ -41,7 +41,9 @@ def _clamp_max_tokens(raw, default=1024, ceiling=4096):
 
 
 def _estimate_tokens(text):
-    return max(1, (len(text) * 3 + 3) // 4) if text else 0
+    ascii_chars = sum(ch.isascii() for ch in text)
+    non_ascii_chars = len(text) - ascii_chars
+    return (non_ascii_chars * 3 + 1) // 2 + (ascii_chars + 3) // 4
 
 
 def _load_scene(scene):
@@ -77,7 +79,7 @@ def _build_system_prompt(persona, *, scene_text=None, memories=None, summary=Non
 
 
 def request_body(messages, persona, *, scene_text=None, memories=None, summary=None, max_tokens=1024, cache_prompt=True):
-    if not isinstance(messages, list) or not (1 <= len(messages) <= 201) or len(messages) % 2 == 0:
+    if not isinstance(messages, list) or not messages or len(messages) % 2 == 0:
         raise ValueError("invalid dialogue")
     system_prompt = _build_system_prompt(persona, scene_text=scene_text, memories=memories, summary=summary)
     turns = [{"role": "system", "content": system_prompt}]
@@ -104,7 +106,7 @@ def compact_body(turns, prior_summary, compact_prompt, *, max_tokens=1536):
         prior_summary = ""
     if not isinstance(prior_summary, str) or len(prior_summary) > 8192:
         raise ValueError("invalid prior_summary")
-    if not isinstance(turns, list) or not (1 <= len(turns) <= 200):
+    if not isinstance(turns, list) or not turns:
         raise ValueError("invalid turns")
     lines = []
     if prior_summary.strip():

@@ -117,9 +117,21 @@ class ProtocolV2Test(unittest.TestCase):
         with self.assertRaises(ValueError):
             compact_body([], "", "prompt")
         with self.assertRaises(ValueError):
-            compact_body([{"user": "u", "assistant": "a"}] * 201, "", "prompt")
-        with self.assertRaises(ValueError):
             compact_body([{"user": " ", "assistant": "a"}], "", "prompt")
+
+    def test_long_short_turn_history_is_not_rejected_by_message_count(self):
+        messages = [
+            {"role": role, "text": str(index)}
+            for index in range(251)
+            for role in ("user", "assistant")
+        ] + [{"role": "user", "text": "last"}]
+        body = request_body(messages, "Aqua")
+        self.assertEqual(len(body["messages"]), len(messages) + 1)
+        self.assertEqual(body["messages"][1]["content"], "0")
+        turns = [{"user": str(index), "assistant": "a"} for index in range(251)]
+        compact = compact_body(turns, "", "prompt")
+        self.assertIn("用户：0\nAqua：a", compact["messages"][-1]["content"])
+        self.assertIn("用户：250\nAqua：a", compact["messages"][-1]["content"])
 
     def test_v1_emits_upgrade_error(self):
         out = []

@@ -78,7 +78,7 @@ fn activity_phases_emit_thinking_speaking_idle_and_probe_is_silent() {
 
     action(&chat, 1, "send", "你好");
     wait_for_slot(&chat);
-    let events: Vec<_> = rx.try_iter().collect();
+    let events: Vec<_> = (0..3).map(|_| rx.recv_timeout(TIMEOUT).unwrap()).collect();
     assert_eq!(events, vec![(1, ActivityPhase::Thinking), (1, ActivityPhase::Speaking), (1, ActivityPhase::Idle)]);
     let snap = action(&chat, 1, "state", "");
     assert_eq!((snap.ctx_size, snap.prompt_tokens, snap.cached_tokens), (1024, 120, 80));
@@ -148,6 +148,83 @@ fn failed_compaction_keeps_turns_intact_and_trims_outbound_copy_only() {
     }
     let snap = action(&chat, 1, "state", "");
     assert_eq!((snap.messages.len(), snap.compaction_count), (12, 0));
+}
+
+#[test]
+fn short_history_survives_over_one_hundred_turns_under_model_window() {
+    let dir = std::env::temp_dir().join(format!("aqua-chat-long-history-{}", std::process::id()));
+    let store = ChatStore::at_root(dir.clone());
+    let mut session = Session::new(1, &store, false);
+    for i in 0..150 {
+        session.push(format!("q{i}"));
+        let turn = session.turns.back_mut().unwrap();
+        turn.assistant = format!("a{i}");
+        turn.completed = true;
+    }
+    session.push("last".into());
+    let window = 32768;
+    let budget = session.compaction_budget(window, 100, true).unwrap();
+    assert!(!budget.should_compact(session.estimated_tokens(100) + reply_reserve(window)));
+    let messages = session.build_outbound(window, 100, true);
+    assert_eq!(messages.len(), 301);
+    assert_eq!(messages[0].text, "q0");
+    store.save_state(1, &session.to_persisted()).unwrap();
+    let restored = Session::new(1, &store, false);
+    assert_eq!(restored.turns.len(), 150);
+    assert_eq!(restored.turns.front().unwrap().user, "q0");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn summary_over_install_budget_preserves_original_dialogue() {
+    struct OversizeSummary;
+    impl Backend for OversizeSummary {
+        fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> {
+            Ok(ProbeMeta { ctx_size: Some(1024), persona_tokens: Some(100) })
+        }
+        fn run(&self, _: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
+            emit("答");
+            Ok(ChatDoneMeta::default())
+        }
+        fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> {
+            Ok("文".repeat(1000))
+        }
+    }
+    let chat = Chat::new(Some(Arc::new(OversizeSummary)), ChatStore::in_memory(), false, Arc::new(|_, _| {}));
+    action(&chat, 1, "probe", "");
+    wait_for_slot(&chat);
+    for i in 0..5 {
+        action(&chat, 1, "send", &format!("第{i}轮{}", "文".repeat(120)));
+        wait_for_slot(&chat);
+    }
+    let snapshot = action(&chat, 1, "state", "");
+    assert_eq!(snapshot.messages.len(), 10);
+    assert_eq!(snapshot.compaction_count, 0);
+    assert_eq!(snapshot.archived_count, 0);
+    assert!(snapshot.summary.is_empty());
+}
+
+#[test]
+fn unavailable_archive_cannot_evict_completed_turns() {
+    let dir = std::env::temp_dir().join(format!("aqua-chat-blocked-archive-{}", std::process::id()));
+    let blocked = dir.join("pets/pet-1/archive.jsonl");
+    std::fs::create_dir_all(&blocked).unwrap();
+    let store = ChatStore::at_root(dir.clone());
+    let chat = Chat::new(
+        Some(Arc::new(CompactBackend { resets: Arc::new(Mutex::new(Vec::new())) })),
+        store.clone(), false, Arc::new(|_, _| {}),
+    );
+    action(&chat, 1, "probe", "");
+    wait_for_slot(&chat);
+    for i in 0..5 {
+        action(&chat, 1, "send", &format!("问题{i}: {}", "字".repeat(80)));
+        wait_for_slot(&chat);
+    }
+    let snap = action(&chat, 1, "state", "");
+    assert_eq!(snap.compaction_count, 0);
+    assert_eq!(snap.messages.len(), 10);
+    assert_eq!(store.load_state(1).unwrap().turns.len(), 5);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
