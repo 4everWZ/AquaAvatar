@@ -30,22 +30,22 @@ BLOOMER_SPEC = {
         "leg_l": "J_Bip_L_UpperLeg",
         "leg_r": "J_Bip_R_UpperLeg",
         "tail_bone": "J_Opt_C_FoxTail1_01",
-        "waist_z": 0.452,
-        "hem_z": 0.258,
+        "waist_z": 0.420,
+        "hem_z": 0.238,
         "pelvis_cy": 0.015,
-        "waist_rx": 0.102,
-        "waist_ry": 0.084,
-        "puff_rx": 0.164,
-        "puff_ry": 0.122,
+        "waist_rx": 0.110,
+        "waist_ry": 0.088,
+        "puff_rx": 0.174,
+        "puff_ry": 0.128,
         "puff_bias": 1.0,
-        "leg_cx": 0.056,
-        "leg_rx": 0.058,
-        "leg_ry": 0.060,
+        "leg_cx": 0.064,
+        "leg_rx": 0.066,
+        "leg_ry": 0.064,
         "cuff_z_h": 0.024,
-        "hole_center": (0.0, 0.095, 0.386),
+        "hole_center": (0.0, 0.100, 0.358),
         "hole_normal": (0.0, 0.86, -0.51),
-        "hole_rx": 0.102,
-        "hole_rz": 0.068,
+        "hole_rx": 0.114,
+        "hole_rz": 0.074,
         "band_tube": 0.013,
         "frill_rad": 0.022,
         "frill_pleats": 28,
@@ -71,13 +71,13 @@ BLOOMER_SPEC = {
         "leg_rx": 0.088,
         "leg_ry": 0.086,
         "cuff_z_h": 0.036,
-        # Tail-hole ruffled collar hugging Mature tail root right at pelvis exit (y~0.098, z~0.892)
-        "hole_center": (0.0, 0.098, 0.892),
+        # Tail-hole ruffled collar hugging Mature tail root snugly inside the rear skirt split (zero skirt poke!)
+        "hole_center": (0.0, 0.102, 0.896),
         "hole_normal": (0.0, 0.78, -0.62),
         "hole_rx": 0.106,
-        "hole_rz": 0.072,
-        "band_tube": 0.013,
-        "frill_rad": 0.021,
+        "hole_rz": 0.078,
+        "band_tube": 0.012,
+        "frill_rad": 0.016,
         "frill_pleats": 32,
     },
 }
@@ -463,7 +463,7 @@ def _clamp_inside_outer_skirt(
             d_ang = np.abs(np.arctan2(np.sin(sk_ang - ang), np.cos(sk_ang - ang)))
             mask = (np.abs(sk[:, 2] - vz) < 0.022) & (d_ang < 0.18)
             if np.any(mask):
-                eff_clear = max(clearance_m, 0.034) if (form == "chibi" and vy < -0.02 and vz < 0.39) else clearance_m
+                eff_clear = max(clearance_m, 0.034) if (form == "chibi" and vy < -0.02 and vz < 0.36) else clearance_m
                 r_ceil = max(0.045, float(sk_r[mask].min()) - eff_clear)
         target_r = rad
         if target_r < r_floor:

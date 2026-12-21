@@ -615,7 +615,7 @@ def fix_floating_hair_bows_and_ribbons(scene) -> dict:
             p = obj.matrix_world @ v.co
             # Keep inner knot contact pinned while gently widening outer bow silhouette toward 4K proportion
             if abs(p.x) > 0.016:
-                p.x = math.copysign(0.016 + (abs(p.x) - 0.016) * 1.26, p.x)
+                p.x = math.copysign(0.016 + (abs(p.x) - 0.016) * 1.38, p.x)
             if p.y > 0.175:
                 p.y = 0.175 + (p.y - 0.175) * 0.72
             v.co = inv @ p

@@ -28,6 +28,7 @@ if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 
 from audit_workbench import build_audit_workbench  # noqa: E402
+from ref_calibration import compute_hybrid_targets, evaluate_blueprint_alignment, measure_4k_reference_pack  # noqa: E402
 
 
 def resolve_blender_exe(explicit: str | None = None) -> Path:
@@ -612,6 +613,14 @@ def run_form_milestone(
     sheet_path = None
     compare_path = None
     workbench_path = None
+    ref_4k = resolve_ref_4k_dir()
+    g1b_report = {"skipped": True, "pass": True, "failures": []}
+    if ref_4k is not None and metrics.get("tail_slices") and metrics.get("body_anchors"):
+        ref_px = measure_4k_reference_pack(ref_4k, form)
+        hyb = compute_hybrid_targets(ref_px, metrics["body_anchors"], form)
+        g1b_report = evaluate_blueprint_alignment(form, ref_px, hyb, metrics["tail_slices"], g1)
+        g1b_report["skipped"] = False
+
     if not skip_render:
         sheet_path = build_alignment_sheet(
             renders_dir,
@@ -626,7 +635,6 @@ def run_form_milestone(
             f"Aqua {form.capitalize()} — Milestone {milestone}",
             summary_line,
         )
-        ref_4k = resolve_ref_4k_dir()
         if ref_4k is not None:
             base_dir = (LOCAL_DIR / "reviews" / f"tail-{baseline_rev}" / form) if baseline_rev else None
             wb_res = build_audit_workbench(
@@ -660,14 +668,14 @@ def run_form_milestone(
     if verify_webgl2:
         webgl2_report = _verify_webgl2_render(glb_path, renders_dir, form)
 
-    combined_pass = bool(metrics["overall_pass"] and qa_gate["pass"] and webgl2_report["pass"])
+    combined_pass = bool(metrics["overall_pass"] and g1b_report["pass"] and qa_gate["pass"] and webgl2_report["pass"])
 
     promoted_info = None
     if promote:
         if not combined_pass:
             raise RuntimeError(
                 f"Refusing to promote failing milestone {form}/{milestone}: "
-                f"G1={metrics['g1_tail_gate']['failures']}, G2={metrics['g2_pass']}, "
+                f"G1={metrics['g1_tail_gate']['failures']}, G1b={g1b_report['failures']}, G2={metrics['g2_pass']}, "
                 f"Stress={metrics['g2_stress_pass']}, QA={qa_gate['failures']}, WebGL2={webgl2_report}"
             )
         if not glb_path.is_file():
@@ -723,6 +731,8 @@ def run_form_milestone(
         "overall_pass": combined_pass,
         "g1_pass": metrics["g1_tail_gate"]["pass"],
         "g1_failures": metrics["g1_tail_gate"]["failures"],
+        "g1b_blueprint_pass": g1b_report["pass"],
+        "g1b_blueprint_failures": g1b_report["failures"],
         "g2_pass": metrics["g2_pass"],
         "g2_bow_clearance": metrics.get("g2_bow_clearance"),
         "g2_leg_clearance": metrics.get("g2_leg_clearance"),

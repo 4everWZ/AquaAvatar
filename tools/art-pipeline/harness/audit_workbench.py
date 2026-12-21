@@ -38,6 +38,7 @@ from ref_calibration import (  # noqa: E402
     build_svg_side_blueprint,
     compute_hybrid_targets,
     compute_silhouette_iou_and_diff,
+    evaluate_blueprint_alignment,
     measure_4k_reference_pack,
 )
 
@@ -130,6 +131,11 @@ def _prepare_form_bundle(
 
     g1 = (metrics or {}).get("g1_tail_metrics") or {}
     actual_slices = (metrics or {}).get("tail_slices") or []
+    g1b_blueprint = (
+        evaluate_blueprint_alignment(form, ref_px, hybrid, actual_slices, g1)
+        if actual_slices and g1
+        else None
+    )
     svg_side = build_svg_side_blueprint(form, ref_px, hybrid, actual_slices)
     svg_rear = build_svg_rear_blueprint(form, ref_px, hybrid, actual_slices)
     svg_struct = build_svg_planform_and_cross_section(form, ref_px, g1)
@@ -308,6 +314,7 @@ def _prepare_form_bundle(
         "form": form,
         "anchors_mm": hybrid["anchors_mm"],
         "cal_rows": cal_rows,
+        "g1b_blueprint": g1b_blueprint,
         "contradictions": contradictions,
         "svg_side": svg_side,
         "svg_rear": svg_rear,
@@ -328,6 +335,7 @@ def _render_form_html(bundle: dict[str, Any], asset_prefix: str) -> str:
     floating = m.get("g2_floating_check") or {}
     bloomer = m.get("g2_bloomer_check") or {}
     hair_b = m.get("g2_hair_bounds") or {}
+    g1b = bundle.get("g1b_blueprint") or {}
 
     def _pill(label: str, ok: Any) -> str:
         cls = "pass" if ok is True else ("fail" if ok is False else "warn")
@@ -336,6 +344,7 @@ def _render_form_html(bundle: dict[str, Any], asset_prefix: str) -> str:
 
     pills = "".join([
         _pill("G1 Curvature & 4K Tail", g1_gate.get("pass")),
+        _pill("G1b 4K Blueprint Fidelity", g1b.get("pass")),
         _pill("G2 Rig/Weights/Keys", m.get("g2_pass")),
         _pill("G2 Zero-Floating", floating.get("pass")),
         _pill("G2 Hair Bounds", hair_b.get("pass")),
@@ -344,6 +353,8 @@ def _render_form_html(bundle: dict[str, Any], asset_prefix: str) -> str:
     ])
 
     failures = list(g1_gate.get("failures") or [])
+    if g1b.get("pass") is False:
+        failures.extend(str(x) for x in (g1b.get("failures") or []))
     if floating.get("pass") is False:
         for item in (floating.get("floating_groups") or [])[:6]:
             failures.append(f"floating: {item.get('group')} gap={item.get('min_gap_mm')}mm -> {item.get('nearest_core')}")
@@ -376,7 +387,8 @@ def _render_form_html(bundle: dict[str, Any], asset_prefix: str) -> str:
         iou = vc["iou"] or {}
         iou_badge = (
             f'<span class="pill {"pass" if iou.get("status") == "good" else ("warn" if iou.get("status") == "warn" else "fail")}">'
-            f'Full IoU: {iou.get("full_iou", 0)*100:.1f}% | Lower/Tail IoU: {iou.get("lower_tail_iou", 0)*100:.1f}%</span>'
+            f'Full IoU: {iou.get("full_iou", 0)*100:.1f}% | Lower IoU: {iou.get("lower_tail_iou", 0)*100:.1f}% | '
+            f'Fluke IoU: {iou.get("fluke_zone_iou", 0)*100:.1f}% (Diff: {iou.get("fluke_zone_error", 0)*100:.1f}%)</span>'
             if iou else ""
         )
         base_block = (
@@ -605,6 +617,7 @@ def build_audit_workbench(
         )
         summary[form] = {
             "anchors_mm": bundle["anchors_mm"],
+            "g1b_blueprint": bundle["g1b_blueprint"],
             "ious": {vc["id"]: vc["iou"] for vc in bundle["view_cards"] if vc["iou"]},
             "cal_rows": bundle["cal_rows"],
             "contradictions": bundle["contradictions"],

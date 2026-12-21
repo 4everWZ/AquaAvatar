@@ -387,8 +387,8 @@ def check_bloomers_and_tail_hole(form: str, arm_obj, tail_verts: list[tuple[floa
                 failures.append(f"body_hip_pokes_through_bloomers:{body_poke}_verts")
 
     # Ensure bloomer stays strictly inside outer skirt envelope (zero lateral, rear, OR pleat-valley poke-through!)
-    max_bloom_half_x = 0.235 if form == "chibi" else 0.255
-    max_bloom_rear_y = 0.160 if form == "chibi" else 0.148
+    max_bloom_half_x = 0.255 if form == "chibi" else 0.255
+    max_bloom_rear_y = 0.172 if form == "chibi" else 0.156
     if float(np.abs(b_pts[:, 0]).max()) > max_bloom_half_x:
         failures.append(f"bloomer_too_wide_pokes_skirt:{float(np.abs(b_pts[:,0]).max())*1000.0:.1f}mm")
     if float(b_pts[:, 1].max()) > max_bloom_rear_y:
@@ -543,9 +543,9 @@ def extract_anchors_and_tail_slices(form: str, tail_verts: list[tuple[float, flo
     }
 
     slices = []
-    for frac in (0.015, 0.03, 0.05, 0.08, 0.12, 0.16, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50):
+    for frac in (0.015, 0.03, 0.05, 0.07, 0.08, 0.09, 0.11, 0.12, 0.14, 0.16, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50):
         zt = frac * crown_z
-        band = t_arr[np.abs(t_arr[:, 2] - zt) <= 0.014]
+        band = t_arr[np.abs(t_arr[:, 2] - zt) <= 0.013]
         if len(band) >= 4:
             slices.append({
                 "z_frac_H": frac,

@@ -44,6 +44,112 @@ SASH_NAME = "Q05 sash"
 ARM_NAME = "Prefab rig | 171 ordered original bind matrices"
 
 
+_CHIBI_Z_KNOTS = np.array([0.000, 0.140, 0.260, 0.440, 0.500, 0.700], dtype=np.float64)
+_CHIBI_Z_OUT = np.array([0.000, 0.130, 0.242, 0.406, 0.456, 0.630], dtype=np.float64)
+_CHIBI_SX_KNOTS = np.array([0.000, 0.140, 0.230, 0.300, 0.420, 0.560, 0.700], dtype=np.float64)
+_CHIBI_SX_OUT = np.array([1.270, 1.250, 1.010, 1.015, 1.045, 1.095, 1.145], dtype=np.float64)
+_CHIBI_SY_OUT = np.array([1.140, 1.120, 1.030, 1.035, 1.045, 1.085, 1.145], dtype=np.float64)
+_CHIBI_HEAD_SCALE = 1.145
+_CHIBI_HEAD_Z0 = 0.700
+_CHIBI_HEAD_Z0_OUT = 0.630
+_CHIBI_Y_PIVOT = 0.012
+
+
+def _warp_chibi_world(world: np.ndarray) -> np.ndarray:
+    """Smooth monotone C1/isotropic proportion warp aligning Chibi from ~3.0-head to 4K ~2.5-head.
+
+    Enlarges head isotropically (1.145x in X/Y/Z above neck z=0.70 -> zero eye/face/ear distortion),
+    compacts stretched torso, widens bell skirt toward 4K 0.56*H, and plumps chunky chibi legs/shoes.
+    """
+    out = world.copy()
+    z = world[:, 2]
+    below = z < _CHIBI_HEAD_Z0
+    z_new = np.empty_like(z)
+    if np.any(below):
+        z_new[below] = np.interp(z[below], _CHIBI_Z_KNOTS, _CHIBI_Z_OUT)
+    if np.any(~below):
+        z_new[~below] = _CHIBI_HEAD_Z0_OUT + (z[~below] - _CHIBI_HEAD_Z0) * _CHIBI_HEAD_SCALE
+    sx = np.interp(np.clip(z, 0.0, _CHIBI_HEAD_Z0), _CHIBI_SX_KNOTS, _CHIBI_SX_OUT)
+    sy = np.interp(np.clip(z, 0.0, _CHIBI_HEAD_Z0), _CHIBI_SX_KNOTS, _CHIBI_SY_OUT)
+    out[:, 0] = world[:, 0] * sx
+    out[:, 1] = _CHIBI_Y_PIVOT + (world[:, 1] - _CHIBI_Y_PIVOT) * sy
+    out[:, 2] = z_new
+    return out
+
+
+def _harmonize_chibi_proportions(arm: bpy.types.Object) -> dict:
+    """Apply the identical 4K 2.5-head proportion warp to all Chibi meshes, shape keys, bones & GN thresholds."""
+    skip_names = {
+        "Aqua Q reference caudal skin",
+        "Ivory bow center wrap",
+        "Ivory rear satin bow loop",
+        "Ivory rear satin bow loop.001",
+        "Ivory rear ribbon swallowtail",
+        "Ivory rear ribbon swallowtail.001",
+    }
+    warped_meshes = 0
+    for obj in bpy.data.objects:
+        if obj.type != "MESH" or obj.name in skip_names or "shadow" in obj.name.lower():
+            continue
+        mesh = obj.data
+        n_v = len(mesh.vertices)
+        if n_v == 0:
+            continue
+        mw = np.asarray(obj.matrix_world, dtype=np.float64)
+        inv = np.asarray(obj.matrix_world.inverted(), dtype=np.float64)
+
+        def _warp_buf(buf_flat: np.ndarray) -> np.ndarray:
+            pts = buf_flat.reshape((-1, 3)).astype(np.float64)
+            w = pts @ mw[:3, :3].T + mw[:3, 3]
+            w_new = _warp_chibi_world(w)
+            return (w_new @ inv[:3, :3].T + inv[:3, 3]).astype(np.float32).ravel()
+
+        raw = np.empty(n_v * 3, dtype=np.float32)
+        mesh.vertices.foreach_get("co", raw)
+        mesh.vertices.foreach_set("co", _warp_buf(raw))
+        if mesh.shape_keys:
+            for kb in mesh.shape_keys.key_blocks:
+                kbuf = np.empty(n_v * 3, dtype=np.float32)
+                kb.data.foreach_get("co", kbuf)
+                kb.data.foreach_set("co", _warp_buf(kbuf))
+        mesh.update()
+        warped_meshes += 1
+
+    # Sync Geometry Nodes Z-cutoff thresholds on `Q cleanup redundant rear dress and bow`
+    body = bpy.data.objects.get(BODY_NAME)
+    if body is not None:
+        gn_mod = body.modifiers.get("Q cleanup redundant rear dress and bow")
+        if gn_mod and gn_mod.node_group:
+            for node in gn_mod.node_group.nodes:
+                if node.type == "COMPARE" and node.name in ("Compare.001", "Compare.002", "Compare.003"):
+                    old_z = float(node.inputs["B"].default_value)
+                    node.inputs["B"].default_value = float(_warp_chibi_world(np.array([[0.0, 0.0, old_z]]))[0, 2])
+
+    # Apply exact same warp to every armature edit bone head & tail so rest bind & walk cycle match 100%
+    mw_a = np.asarray(arm.matrix_world, dtype=np.float64)
+    inv_a = np.asarray(arm.matrix_world.inverted(), dtype=np.float64)
+    bpy.context.view_layer.objects.active = arm
+    prev_hide = arm.hide_get()
+    arm.hide_set(False)
+    arm.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    warped_bones = 0
+    try:
+        for eb in arm.data.edit_bones:
+            pts = np.array([list(eb.head), list(eb.tail)], dtype=np.float64)
+            w = pts @ mw_a[:3, :3].T + mw_a[:3, 3]
+            w_new = _warp_chibi_world(w)
+            loc = w_new @ inv_a[:3, :3].T + inv_a[:3, 3]
+            eb.head = tuple(float(v) for v in loc[0])
+            eb.tail = tuple(float(v) for v in loc[1])
+            warped_bones += 1
+    finally:
+        bpy.ops.object.mode_set(mode="OBJECT")
+        arm.hide_set(prev_hide)
+    bpy.context.view_layer.update()
+    return {"warpedMeshes": warped_meshes, "warpedBones": warped_bones}
+
+
 def _fix_rear_sash_bustle() -> dict:
     """Smoothly tuck the protruding dark vertical wedge (`Q05 sash`) flush into the waist."""
     sash = bpy.data.objects.get(SASH_NAME)
@@ -53,12 +159,12 @@ def _fix_rear_sash_bustle() -> dict:
     sash.data.vertices.foreach_get("co", pts)
     pts = pts.reshape((-1, 3))
     before_max_y = float(pts[:, 1].max())
-    # Tuck the protruding rear slab cleanly inside the waist band (y <= 0.054) and cap upper rear corners below bow
-    mask = pts[:, 1] > 0.036
-    excess = np.maximum(0.0, pts[:, 1] - 0.036)
-    pts[mask, 1] = 0.036 + excess[mask] * 0.14
-    rear_hi = (pts[:, 1] > 0.020) & (pts[:, 2] > 0.495)
-    pts[rear_hi, 2] = 0.495 + (pts[rear_hi, 2] - 0.495) * 0.15
+    # Tuck the protruding rear slab cleanly inside the waist band (y <= 0.056) and cap upper rear corners below bow
+    mask = pts[:, 1] > 0.038
+    excess = np.maximum(0.0, pts[:, 1] - 0.038)
+    pts[mask, 1] = 0.038 + excess[mask] * 0.14
+    rear_hi = (pts[:, 1] > 0.022) & (pts[:, 2] > 0.452)
+    pts[rear_hi, 2] = 0.452 + (pts[rear_hi, 2] - 0.452) * 0.15
     sash.data.vertices.foreach_set("co", pts.ravel())
     sash.data.update()
     # Also gently ease the flat horizontal rear-skirt top shelf so it flows cleanly under the waist bow
@@ -70,11 +176,11 @@ def _fix_rear_sash_bustle() -> dict:
         inv = np.asarray(skirt.matrix_world.inverted(), dtype=np.float64)
         mw = np.asarray(skirt.matrix_world, dtype=np.float64)
         w_pts = s_pts @ mw[:3, :3].T + mw[:3, 3]
-        shelf = (w_pts[:, 1] > 0.068) & (w_pts[:, 2] > 0.455) & (np.abs(w_pts[:, 0]) < 0.12)
+        shelf = (w_pts[:, 1] > 0.070) & (w_pts[:, 2] > 0.418) & (np.abs(w_pts[:, 0]) < 0.13)
         if np.any(shelf):
-            wz = np.clip((w_pts[shelf, 2] - 0.455) / 0.042, 0.0, 1.0)
-            wy = np.clip((w_pts[shelf, 1] - 0.068) / 0.065, 0.0, 1.0)
-            w_pts[shelf, 2] -= 0.018 * wz * wy
+            wz = np.clip((w_pts[shelf, 2] - 0.418) / 0.040, 0.0, 1.0)
+            wy = np.clip((w_pts[shelf, 1] - 0.070) / 0.065, 0.0, 1.0)
+            w_pts[shelf, 2] -= 0.016 * wz * wy
             w_pts[shelf, 1] -= 0.012 * wz * wy
             new_local = w_pts @ inv[:3, :3].T + inv[:3, 3]
             skirt.data.vertices.foreach_set("co", new_local.astype(np.float32).ravel())
@@ -156,14 +262,14 @@ def _purify_anime_whites_and_lace() -> dict:
 
 
 def _relax_arms_outward() -> dict:
-    """Subtly relax upper arms outward (~10.5 deg) so sculpted cute hands clear the skirt cleanly."""
+    """Relax upper arms gently outward (~14 deg) matching 4K Chibi open cheerful arm stance."""
     arm = bpy.data.objects.get(ARM_NAME)
     if arm is None:
         return {"skipped": True}
     adjusted = []
     bpy.context.view_layer.objects.active = arm
     bpy.ops.object.mode_set(mode="POSE")
-    for bname, deg in (("J_Bip_L_UpperArm", -10.5), ("J_Bip_R_UpperArm", 10.5)):
+    for bname, deg in (("J_Bip_L_UpperArm", -14.0), ("J_Bip_R_UpperArm", 14.0)):
         pb = arm.pose.bones.get(bname)
         if pb is not None:
             pb.rotation_mode = "XYZ"
@@ -216,21 +322,21 @@ def _add_ai_care_shape_keys() -> list[str]:
         kb.data.foreach_get("co", arr.ravel())
         return (arr - basis) * facial_mask
 
-    # Sculpt plump, soft, ROUND bilateral cheek puff strictly BELOW the lower eyelids (z < 0.772)
+    # Sculpt plump, soft, ROUND bilateral cheek puff strictly BELOW harmonized lower eyelids (z < 0.712)
     bx, by, bz = basis[:, 0], basis[:, 1], basis[:, 2]
-    below_eye = np.clip((0.772 - bz) / 0.022, 0.0, 1.0)
-    above_chin = np.clip((bz - 0.708) / 0.022, 0.0, 1.0)
+    below_eye = np.clip((0.712 - bz) / 0.025, 0.0, 1.0)
+    above_chin = np.clip((bz - 0.638) / 0.025, 0.0, 1.0)
     cheek_env = (
-        np.exp(-(((np.abs(bx) - 0.082) / 0.042) ** 2) - (((bz - 0.742) / 0.024) ** 2))
-        * np.clip((-0.015 - by) / 0.075, 0.0, 1.0)
+        np.exp(-(((np.abs(bx) - 0.094) / 0.048) ** 2) - (((bz - 0.678) / 0.027) ** 2))
+        * np.clip((-0.015 - by) / 0.085, 0.0, 1.0)
         * below_eye
         * above_chin
         * is_face_skin.astype(np.float32)
     )
     cheek_puff_sculpt = np.zeros_like(basis)
-    cheek_puff_sculpt[:, 0] = np.sign(bx) * 0.0155 * cheek_env
-    cheek_puff_sculpt[:, 1] = -0.0165 * cheek_env
-    cheek_puff_sculpt[:, 2] = 0.0015 * cheek_env
+    cheek_puff_sculpt[:, 0] = np.sign(bx) * 0.0175 * cheek_env
+    cheek_puff_sculpt[:, 1] = -0.0185 * cheek_env
+    cheek_puff_sculpt[:, 2] = 0.0018 * cheek_env
 
     recipes = {
         "Mouth_Gulp_Open": [("jawOpen", 0.75), ("Fcl_MTH_O", 0.62), ("eyeWideLeft", 0.28), ("eyeWideRight", 0.28)],
@@ -307,19 +413,19 @@ def _tuck_protruding_rear_hair() -> dict:
     before_max_y = float(world[is_rear_hair, 1].max()) if np.any(is_rear_hair) else 0.0
     # Smoothly compress excess rear protrusion beyond y=0.145 into [0.145, 0.244] with smooth cubic Z-fade
     # across the upper back of the head (z in [0.84, 1.02]) so there is ZERO skull-step crease!
-    y_start = 0.145
-    y_cap = 0.244
+    y_start = 0.148
+    y_cap = 0.250
     mask = is_rear_hair & (world[:, 1] > y_start)
     delta_w = np.zeros_like(world)
     if np.any(mask):
         wy = world[mask, 1]
         wz = world[mask, 2]
-        zt = np.clip((1.01 - wz) / 0.18, 0.0, 1.0)
+        zt = np.clip((1.00 - wz) / 0.20, 0.0, 1.0)
         z_fade = zt * zt * (3.0 - 2.0 * zt)
         excess = wy - y_start
         span = y_cap - y_start
-        y_new = y_start + span * np.tanh(excess / 0.155)
-        z_lift = np.where((wz < 0.54) & (np.abs(world[mask, 0]) < 0.13), (0.54 - wz) * 0.28, 0.0)
+        y_new = y_start + span * np.tanh(excess / 0.165)
+        z_lift = np.where((wz < 0.49) & (np.abs(world[mask, 0]) < 0.14), (0.49 - wz) * 0.28, 0.0)
         delta_w[mask, 1] = (y_new - wy) * z_fade
         delta_w[mask, 2] = z_lift * z_fade
 
@@ -366,6 +472,7 @@ def upgrade(src_blend: Path, out_blend: Path) -> dict:
     report = {
         "source": src_blend.name,
         "blenderVersion": bpy.app.version_string,
+        "proportionHarmonize": _harmonize_chibi_proportions(arm),
         "sashFix": _fix_rear_sash_bustle(),
         "hairTuck": _tuck_protruding_rear_hair(),
         "tailRebuild": rebuild_chibi_tail_and_rig(arm),

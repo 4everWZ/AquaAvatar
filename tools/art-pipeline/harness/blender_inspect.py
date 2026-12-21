@@ -49,14 +49,14 @@ FORM_CONFIG = {
             "J_Opt_C_FoxTail5_end_01",
         ],
         "fluke_bones": ["Q fluke.L", "Q fluke.R"],
-        "full_target": (0.0, 0.06, 0.65),
+        "full_target": (0.0, 0.06, 0.64),
         "full_ortho": 1.48,
-        "root_target": (0.0, 0.14, 0.36),
+        "root_target": (0.0, 0.14, 0.33),
         "root_ortho": 0.68,
-        "fluke_target": (0.0, 0.25, 0.10),
-        "fluke_ortho": 0.62,
-        "face_target": (0.0, -0.02, 0.90),
-        "face_ortho": 0.58,
+        "fluke_target": (0.0, 0.27, 0.10),
+        "fluke_ortho": 0.66,
+        "face_target": (0.0, -0.02, 0.85),
+        "face_ortho": 0.64,
     },
     "mature": {
         "tail_name": "Aqua Mature | Pelvis-to-flukes",
@@ -404,13 +404,13 @@ def _check_leg_clearance(tail_verts: list[tuple[float, float, float]], form: str
 def _check_bow_root_clearance(verts: list[tuple[float, float, float]], form: str) -> dict:
     """Verify zero blue tail bleed-through above/in-front-of Chibi waist bow or through Mature waist bow."""
     if form == "chibi":
-        # Rear skirt top shelf & front of white bow knot sit at y <= 0.140, z >= 0.468
-        intruders = [p for p in verts if abs(p[0]) < 0.065 and p[1] <= 0.140 and p[2] > 0.468]
+        # Rear skirt top shelf & front of white bow knot sit at y <= 0.140, z >= 0.434 (harmonized 2.5-head Chibi)
+        intruders = [p for p in verts if abs(p[0]) < 0.065 and p[1] <= 0.140 and p[2] > 0.434]
         max_z_mm = round(max((p[2] for p in verts if abs(p[0]) < 0.065 and p[1] <= 0.140), default=0.0) * 1000.0, 2)
         return {
             "intruding_verts": len(intruders),
             "front_of_bow_max_z_mm": max_z_mm,
-            "limit_z_mm": 468.0,
+            "limit_z_mm": 434.0,
             "pass": len(intruders) == 0,
         }
     # Mature: 06 | Rear waist wrap & Spring_61/62 bow loops occupy z >= 0.990, y >= 0.142;
@@ -692,10 +692,10 @@ def run_inspect(
                         scene,
                         cam,
                         render_dir / "bloomer-hole.png",
-                        (0.0, 0.10, 0.36) if form == "chibi" else (0.0, 0.10, 0.85),
+                        (0.0, 0.10, 0.33) if form == "chibi" else (0.0, 0.10, 0.85),
                         152,
                         -6,
-                        0.46 if form == "chibi" else 0.56,
+                        0.48 if form == "chibi" else 0.58,
                         macro_res,
                         round(macro_res * 0.82),
                     )

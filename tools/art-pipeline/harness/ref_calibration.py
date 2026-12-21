@@ -15,6 +15,12 @@ from typing import Any
 
 from PIL import Image, ImageDraw
 
+from svg_blueprints import (  # noqa: F401
+    build_svg_planform_and_cross_section,
+    build_svg_rear_blueprint,
+    build_svg_side_blueprint,
+)
+
 # Verified normalized/pixel ROIs on the 6 local 4K reference sheets.
 # Used purely for local measurement & cropping; never published.
 SHEET_PANEL_SPECS = {
@@ -191,7 +197,9 @@ def measure_4k_reference_pack(ref_dir: Path, form: str, ruler_out_dir: Path | No
                     continue
                 sx0 = x_heel - 4 if zf <= 0.11 else x_calf - 4
                 sx_lim = x1 - 4 if zf <= 0.15 else min(x1 - 12, x_heel + int(0.24 * h_crown))
-                # Walk right across contiguous blue/pearlescent tail body (stop on white gutter)
+                # Collect contiguous tail runs across [sx0, sx_lim] so a tiny 2px shoe/skirt outline
+                # at sx0 never aborts the scan before reaching the main whale-tail body.
+                runs: list[tuple[int, int]] = []
                 in_tail, w_gap, tx0, tx1 = False, 0, None, None
                 for x in range(max(x0, sx0), sx_lim):
                     r, g, b = px3[x, yy]
@@ -204,8 +212,13 @@ def measure_4k_reference_pack(ref_dir: Path, form: str, ruler_out_dir: Path | No
                     else:
                         w_gap += 1
                         if w_gap >= white_break:
-                            break
-                if tx0 is not None and tx1 is not None and (tx1 - tx0) >= 8:
+                            if tx0 is not None and tx1 is not None and (tx1 - tx0) >= 10:
+                                runs.append((tx0, tx1))
+                            in_tail, w_gap, tx0, tx1 = False, 0, None, None
+                if in_tail and tx0 is not None and tx1 is not None and (tx1 - tx0) >= 10:
+                    runs.append((tx0, tx1))
+                if runs:
+                    tx0, tx1 = max(runs, key=lambda r: r[1] - r[0])
                     # Extend left slightly across pearlescent ventral belly (not skin, not bg)
                     bx = tx0 - 1
                     while bx > max(x0, sx0 - 12):
@@ -454,6 +467,7 @@ def compute_hybrid_targets(ref_px: dict[str, Any], model_anchors: dict[str, floa
 
     z_waist = 0.18 if form == "chibi" else 0.20
     z_mid = 0.28 if form == "chibi" else 0.35
+    z_mid_side = 0.20 if form == "chibi" else 0.35
     z_upper = 0.35 if form == "chibi" else 0.45
 
     fluke_span_h_mm = rear["fluke_span_H"] * H * 1000.0
@@ -478,7 +492,7 @@ def compute_hybrid_targets(ref_px: dict[str, Any], model_anchors: dict[str, floa
     tail_max_y_mm = heel_y * 1000.0 + tail_reach_behind_heel_mm
     hair_max_y_mm = heel_y * 1000.0 + side["hair_back_from_heel_H"] * H * 1000.0
     ankle_dorsal_back_mm = heel_y * 1000.0 + (_slice_at(side["side_tail_slices"], z_waist, "back_from_heel_H") or 0.06) * H * 1000.0
-    ped_depth_mm = (_slice_at(side["side_tail_slices"], z_mid, "depth_H") or 0.12) * H * 1000.0
+    ped_depth_mm = (_slice_at(side["side_tail_slices"], z_mid_side, "depth_H") or 0.12) * H * 1000.0
 
     return {
         "form": form,
@@ -492,7 +506,7 @@ def compute_hybrid_targets(ref_px: dict[str, Any], model_anchors: dict[str, floa
             "tail_reach_behind_heel_mm": {"rule": "H", "h_mm": round(tail_reach_behind_heel_mm, 1), "anchor_mm": round(tail_reach_behind_heel_mm, 1), "ratio_H": side["tail_tip_from_heel_H"]},
             "tail_max_y_mm": {"rule": "H", "h_mm": round(tail_max_y_mm, 1), "anchor_mm": round(tail_max_y_mm, 1), "ratio_H": round(tail_max_y_mm / (H * 1000.0), 4)},
             "ankle_dorsal_y_mm": {"rule": "H", "h_mm": round(ankle_dorsal_back_mm, 1), "anchor_mm": round(ankle_dorsal_back_mm, 1), "ratio_H": _slice_at(side["side_tail_slices"], z_waist, "back_from_heel_H")},
-            "peduncle_mid_depth_mm": {"rule": "H", "h_mm": round(ped_depth_mm, 1), "anchor_mm": round(ped_depth_mm, 1), "ratio_H": _slice_at(side["side_tail_slices"], z_mid, "depth_H")},
+            "peduncle_mid_depth_mm": {"rule": "H", "h_mm": round(ped_depth_mm, 1), "anchor_mm": round(ped_depth_mm, 1), "ratio_H": _slice_at(side["side_tail_slices"], z_mid_side, "depth_H")},
             "fluke_span_mm": {"rule": "anchor_skirt", "h_mm": round(fluke_span_h_mm, 1), "anchor_mm": round(fluke_span_anc_mm, 1), "ratio_H": rear["fluke_span_H"], "ratio_anchor": rear["fluke_span_over_skirt"]},
             "ankle_waist_width_mm": {"rule": "anchor_skirt", "h_mm": round(waist_h_mm, 1), "anchor_mm": round(waist_anc_mm, 1), "ratio_H": _slice_at(rear["rear_tail_slices"], z_waist, "width_H"), "ratio_anchor": _slice_at(rear["rear_tail_slices"], z_waist, "width_over_skirt")},
             "peduncle_mid_width_mm": {"rule": "anchor_skirt", "h_mm": round(mid_w_h_mm, 1), "anchor_mm": round(mid_w_anc_mm, 1), "ratio_H": _slice_at(rear["rear_tail_slices"], z_mid, "width_H"), "ratio_anchor": _slice_at(rear["rear_tail_slices"], z_mid, "width_over_skirt")},
@@ -556,8 +570,55 @@ def _largest_component_mask(mask: Image.Image) -> Image.Image:
     return Image.frombytes("L", (w, h), out)
 
 
+def _fill_interior_holes(raw_mask: Image.Image) -> Image.Image:
+    """Fill enclosed white interior clothing/face/socks via exterior border flood-fill."""
+    w, h = raw_mask.size
+    if w <= 4 or h <= 4:
+        return raw_mask
+    scale = min(1.0, 480.0 / max(w, h))
+    sw, sh = max(4, round(w * scale)), max(4, round(h * scale))
+    small = raw_mask.resize((sw, sh), Image.Resampling.NEAREST) if scale < 1.0 else raw_mask
+    data = small.tobytes()
+    ext = bytearray(sw * sh)
+    stack: list[int] = []
+    for x in range(sw):
+        if data[x] <= 127:
+            ext[x] = 1
+            stack.append(x)
+        bi = (sh - 1) * sw + x
+        if data[bi] <= 127 and not ext[bi]:
+            ext[bi] = 1
+            stack.append(bi)
+    for y in range(1, sh - 1):
+        li = y * sw
+        if data[li] <= 127 and not ext[li]:
+            ext[li] = 1
+            stack.append(li)
+        ri = li + sw - 1
+        if data[ri] <= 127 and not ext[ri]:
+            ext[ri] = 1
+            stack.append(ri)
+    while stack:
+        cur = stack.pop()
+        cx, cy = cur % sw, cur // sw
+        if cx > 0 and not ext[cur - 1] and data[cur - 1] <= 127:
+            ext[cur - 1] = 1; stack.append(cur - 1)
+        if cx + 1 < sw and not ext[cur + 1] and data[cur + 1] <= 127:
+            ext[cur + 1] = 1; stack.append(cur + 1)
+        if cy > 0 and not ext[cur - sw] and data[cur - sw] <= 127:
+            ext[cur - sw] = 1; stack.append(cur - sw)
+        if cy + 1 < sh and not ext[cur + sw] and data[cur + sw] <= 127:
+            ext[cur + sw] = 1; stack.append(cur + sw)
+    filled = Image.frombytes("L", (sw, sh), bytes(0 if e else 255 for e in ext))
+    if scale < 1.0:
+        filled_full = filled.resize((w, h), Image.Resampling.NEAREST)
+        rb, fb = raw_mask.tobytes(), filled_full.tobytes()
+        return Image.frombytes("L", (w, h), bytes(255 if (rb[i] > 127 or fb[i] > 127) else 0 for i in range(w * h)))
+    return filled
+
+
 def _extract_foreground_bbox(im: Image.Image) -> tuple[Image.Image, tuple[int, int, int, int]]:
-    """Return clean main-figure 1-bit mask ('L' 0/255) and its tight bbox on `im`."""
+    """Return clean solid main-figure 1-bit mask ('L' 0/255) and its tight bbox on `im`."""
     rgba = im.convert("RGBA")
     alpha = rgba.getchannel("A")
     amin, _ = alpha.getextrema()
@@ -565,7 +626,7 @@ def _extract_foreground_bbox(im: Image.Image) -> tuple[Image.Image, tuple[int, i
         raw_mask = alpha.point(lambda a: 255 if a > 24 else 0)
     else:
         gray = rgba.convert("L")
-        raw_mask = gray.point(lambda v: 255 if v < 244 else 0)
+        raw_mask = _fill_interior_holes(gray.point(lambda v: 255 if v < 244 else 0))
     clean_mask = _largest_component_mask(raw_mask)
     bb = clean_mask.getbbox() or raw_mask.getbbox() or (0, 0, im.width, im.height)
     return clean_mask.crop(bb), bb
@@ -577,11 +638,27 @@ def _extract_foreground_mask(im: Image.Image) -> Image.Image:
     return cropped
 
 
-def _mask_body_centroid_x(mask: Image.Image) -> float:
-    """Compute horizontal centroid of main body band (exclude top 14% ahoge & bottom 12% asymmetric tips)."""
+def _mask_crown_and_centroid(mask: Image.Image) -> tuple[int, float]:
+    """Locate true crown Y (skipping thin ahoge curls) and upper-body horizontal centroid (tail-invariant)."""
     w, h = mask.size
-    y0, y1 = int(h * 0.16), max(int(h * 0.16) + 1, int(h * 0.88))
     data = mask.tobytes()
+    # Find max width in upper/mid figure to skip thin ahoge strands (< 22% of max body width)
+    row_spans: list[int] = []
+    for y in range(h):
+        row = y * w
+        lx = rx = -1
+        for x in range(w):
+            if data[row + x] > 127:
+                if lx < 0:
+                    lx = x
+                rx = x
+        row_spans.append((rx - lx + 1) if lx >= 0 else 0)
+    max_w = max(row_spans) if row_spans else w
+    crown_y = next((y for y, sp in enumerate(row_spans) if sp >= max(4, int(max_w * 0.22))), 0)
+    body_h = max(1, h - crown_y)
+    # Upper-body band (head + torso, 12%..56% below crown) keeps Side 90° anchored to body/head, not tail reach!
+    y0 = min(h - 1, crown_y + int(body_h * 0.12))
+    y1 = max(y0 + 1, min(h, crown_y + int(body_h * 0.56)))
     sx = cnt = 0
     for y in range(y0, y1):
         row = y * w
@@ -589,7 +666,7 @@ def _mask_body_centroid_x(mask: Image.Image) -> float:
             if data[row + x] > 127:
                 sx += x
                 cnt += 1
-    return (sx / cnt) if cnt > 0 else (w * 0.5)
+    return crown_y, ((sx / cnt) if cnt > 0 else (w * 0.5))
 
 
 def align_pair_on_canvas(
@@ -598,14 +675,13 @@ def align_pair_on_canvas(
     canvas_size: int = 512,
     pad: int = 16,
 ) -> tuple[Image.Image, Image.Image]:
-    """Place tight-cropped Ref & 3D Render onto identical sole-aligned, body-centroid-aligned RGB canvases."""
+    """Place tight-cropped Ref & 3D Render onto identical sole- & crown-height aligned RGB canvases."""
     m_ref, bb_ref = _extract_foreground_bbox(ref_crop)
     m_ren, bb_ren = _extract_foreground_bbox(render_img)
     bg_rgb = (248, 250, 253)
 
     def _clean_rgb(im: Image.Image, mask: Image.Image, bb: tuple[int, int, int, int]) -> Image.Image:
         cropped = im.convert("RGBA").crop(bb)
-        # Apply main-component mask to alpha so stray neighbor-panel pixels vanish cleanly in onion-skin too
         base = Image.new("RGBA", cropped.size, (*bg_rgb, 255))
         fg = cropped.copy()
         fg.putalpha(Image.composite(cropped.getchannel("A"), Image.new("L", cropped.size, 0), mask))
@@ -613,22 +689,27 @@ def align_pair_on_canvas(
 
     rgb_ref = _clean_rgb(ref_crop, m_ref, bb_ref)
     rgb_ren = _clean_rgb(render_img, m_ren, bb_ren)
-    target_h = canvas_size - pad * 2
+    cr_ref, cx_ref = _mask_crown_and_centroid(m_ref)
+    cr_ren, cx_ren = _mask_crown_and_centroid(m_ren)
+    bh_ref = max(1, m_ref.height - cr_ref)
+    bh_ren = max(1, m_ren.height - cr_ren)
+    # Reserve top headroom for ahoge while normalizing crown-to-sole height identically across ref & 3D
+    max_ahoge = max(cr_ref / bh_ref, cr_ren / bh_ren)
+    avail_h = canvas_size - pad * 2
+    target_bh = avail_h / max(1.0, 1.0 + max_ahoge)
     cx_canvas = canvas_size * 0.5
 
-    def _fit_place(rgb: Image.Image, mask: Image.Image) -> Image.Image:
-        sc = min((canvas_size - pad * 2) / max(1, rgb.width), target_h / max(1, rgb.height))
+    def _fit_place(rgb: Image.Image, bh: int, cx_body: float) -> Image.Image:
+        sc = min((canvas_size - pad * 2) / max(1, rgb.width), target_bh / bh)
         nw, nh = max(1, round(rgb.width * sc)), max(1, round(rgb.height * sc))
         res_im = rgb.resize((nw, nh), Image.Resampling.LANCZOS)
-        body_cx = _mask_body_centroid_x(mask) * sc
-        ox = int(round(cx_canvas - body_cx))
-        ox = max(2, min(canvas_size - nw - 2, ox))
-        oy = canvas_size - pad - nh
+        ox = max(2, min(canvas_size - nw - 2, int(round(cx_canvas - cx_body * sc))))
+        oy = max(2, canvas_size - pad - nh)
         can = Image.new("RGB", (canvas_size, canvas_size), bg_rgb)
         can.paste(res_im, (ox, oy))
         return can
 
-    return _fit_place(rgb_ref, m_ref), _fit_place(rgb_ren, m_ren)
+    return _fit_place(rgb_ref, bh_ref, cx_ref), _fit_place(rgb_ren, bh_ren, cx_ren)
 
 
 def compute_silhouette_iou_and_diff(
@@ -637,60 +718,64 @@ def compute_silhouette_iou_and_diff(
     out_diff_path: Path | None = None,
     canvas_size: int = 384,
     lower_tail_band: float = 0.45,
+    fluke_band: float = 0.20,
 ) -> dict[str, Any]:
-    """Compute bottom-sole & body-centroid aligned full-body & lower-tail Silhouette IoU + Red-Blue Diff PNG."""
+    """Compute crown-to-sole & upper-body aligned full, lower-tail, and fluke-zone Silhouette IoU + Diff PNG."""
     m_ref = _extract_foreground_mask(ref_crop)
     m_ren = _extract_foreground_mask(render_img)
-
-    target_h = canvas_size - 24
+    cr_ref, cx_ref = _mask_crown_and_centroid(m_ref)
+    cr_ren, cx_ren = _mask_crown_and_centroid(m_ren)
+    bh_ref = max(1, m_ref.height - cr_ref)
+    bh_ren = max(1, m_ren.height - cr_ren)
+    max_ahoge = max(cr_ref / bh_ref, cr_ren / bh_ren)
+    avail_h = canvas_size - 24
+    target_bh = avail_h / max(1.0, 1.0 + max_ahoge)
     cx_canvas = canvas_size * 0.5
 
-    def _place(mask: Image.Image) -> Image.Image:
-        sc = min((canvas_size - 24) / max(1, mask.width), target_h / max(1, mask.height))
+    def _place(mask: Image.Image, bh: int, cx_body: float) -> Image.Image:
+        sc = min((canvas_size - 24) / max(1, mask.width), target_bh / bh)
         nw, nh = max(1, round(mask.width * sc)), max(1, round(mask.height * sc))
         resized = mask.resize((nw, nh), Image.Resampling.NEAREST)
-        body_cx = _mask_body_centroid_x(mask) * sc
-        ox = max(2, min(canvas_size - nw - 2, int(round(cx_canvas - body_cx))))
+        ox = max(2, min(canvas_size - nw - 2, int(round(cx_canvas - cx_body * sc))))
         can = Image.new("L", (canvas_size, canvas_size), 0)
-        can.paste(resized, (ox, canvas_size - 12 - nh))
+        can.paste(resized, (ox, max(2, canvas_size - 12 - nh)))
         return can
 
-    c_ref = _place(m_ref)
-    c_ren = _place(m_ren)
+    c_ref = _place(m_ref, bh_ref, cx_ref)
+    c_ren = _place(m_ren, bh_ren, cx_ren)
     b_ref = c_ref.tobytes()
     b_ren = c_ren.tobytes()
 
+    sole_y = canvas_size - 12
+    low_y0 = max(0, int(round(sole_y - target_bh * lower_tail_band)))
+    fluke_y0 = max(0, int(round(sole_y - target_bh * fluke_band)))
     inter = union = ref_only = ren_only = 0
-    low_y0 = int(canvas_size * (1.0 - lower_tail_band))
-    low_inter = low_union = 0
+    low_inter = low_union = fluke_inter = fluke_union = 0
 
     diff_rgb = bytearray(canvas_size * canvas_size * 3)
     for y in range(canvas_size):
         row = y * canvas_size
         is_low = y >= low_y0
+        is_flk = y >= fluke_y0
         for x in range(canvas_size):
             i = row + x
             r1 = b_ref[i] > 127
             r2 = b_ren[i] > 127
             o = i * 3
             if r1 and r2:
-                inter += 1
-                union += 1
-                if is_low:
-                    low_inter += 1
-                    low_union += 1
+                inter += 1; union += 1
+                if is_low: low_inter += 1; low_union += 1
+                if is_flk: fluke_inter += 1; fluke_union += 1
                 diff_rgb[o : o + 3] = b"\x58\x64\x88"  # Overlap: slate
             elif r1:
-                ref_only += 1
-                union += 1
-                if is_low:
-                    low_union += 1
+                ref_only += 1; union += 1
+                if is_low: low_union += 1
+                if is_flk: fluke_union += 1
                 diff_rgb[o : o + 3] = b"\xe5\x39\x4c"  # Ref-only: crimson red
             elif r2:
-                ren_only += 1
-                union += 1
-                if is_low:
-                    low_union += 1
+                ren_only += 1; union += 1
+                if is_low: low_union += 1
+                if is_flk: fluke_union += 1
                 diff_rgb[o : o + 3] = b"\x22\x78\xeb"  # Render-only: vivid blue
             else:
                 diff_rgb[o : o + 3] = b"\xf8\xfa\xfd"  # Clean background
@@ -700,217 +785,134 @@ def compute_silhouette_iou_and_diff(
         diff_im = Image.frombytes("RGB", (canvas_size, canvas_size), bytes(diff_rgb))
         d = ImageDraw.Draw(diff_im)
         d.line((0, low_y0, canvas_size, low_y0), fill="#9aa8bd", width=1)
+        d.line((0, fluke_y0, canvas_size, fluke_y0), fill="#0ea5e9", width=1)
         diff_im.save(out_diff_path)
 
     full_iou = inter / max(1, union)
     low_iou = low_inter / max(1, low_union)
+    fluke_iou = fluke_inter / max(1, fluke_union)
     return {
         "full_iou": round(full_iou, 4),
+        "full_error": round(1.0 - full_iou, 4),
         "lower_tail_iou": round(low_iou, 4),
+        "lower_tail_error": round(1.0 - low_iou, 4),
+        "fluke_zone_iou": round(fluke_iou, 4),
+        "fluke_zone_error": round(1.0 - fluke_iou, 4),
         "ref_only_ratio": round(ref_only / max(1, union), 4),
         "render_only_ratio": round(ren_only / max(1, union), 4),
         "status": "good" if full_iou >= 0.78 else ("warn" if full_iou >= 0.65 else "alert"),
     }
 
 
-def build_svg_side_blueprint(
+def evaluate_blueprint_alignment(
     form: str,
     ref_px: dict[str, Any],
     hybrid: dict[str, Any],
-    actual_side_slices: list[dict[str, float]] | None = None,
-) -> str:
-    """Generate clean vector SVG Side-90° calibration blueprint (4K target vs 3D actual + rulers)."""
-    H_mm = hybrid["anchors_mm"]["crown_H_mm"]
-    heel_mm = hybrid["anchors_mm"]["heel_back_y_mm"]
-    w, h = 440, 340
-    # Coordinate transform: y_world_mm in [-160, 620] -> X; z_world_mm in [-20, 0.62*H_mm] -> Y
-    y_min, y_max = -120.0, max(540.0, hybrid["targets"]["tail_max_y_mm"]["h_mm"] + 160.0)
-    z_max = H_mm * 0.56
+    actual_slices: list[dict[str, float]],
+    g1_metrics: dict[str, Any],
+) -> dict[str, Any]:
+    """Hard Gate G1b: verify the orange 3D tail slices actually obey the blue dashed 4K blueprints.
 
-    def sx(y_mm: float) -> float:
-        return 48.0 + (y_mm - y_min) / (y_max - y_min) * (w - 72.0)
+    Closes the tail-13 loophole where hardcoded thresholds passed green while Side 90° depth/reach
+    or Rear 180° fluke-shoulder curves visibly shrank inside the 4K blue target polygon.
+    """
+    H_mm = float(hybrid["anchors_mm"]["crown_H_mm"])
+    heel_mm = float(hybrid["anchors_mm"]["heel_back_y_mm"])
+    skirt_mm = float(hybrid["anchors_mm"]["skirt_max_w_mm"])
+    failures: list[str] = []
+    checks: list[dict[str, Any]] = []
 
-    def sy(z_mm: float) -> float:
-        return (h - 42.0) - (z_mm / z_max) * (h - 76.0)
+    def _interp_actual(z_frac: float, key: str) -> float | None:
+        pts = sorted((float(s["z_frac_H"]), float(s[key])) for s in actual_slices if key in s)
+        if not pts:
+            return None
+        if z_frac <= pts[0][0]:
+            return pts[0][1] if (pts[0][0] - z_frac) <= 0.03 else None
+        if z_frac >= pts[-1][0]:
+            return pts[-1][1] if (z_frac - pts[-1][0]) <= 0.03 else None
+        for (z0, v0), (z1, v1) in zip(pts, pts[1:]):
+            if z0 <= z_frac <= z1:
+                t = (z_frac - z0) / max(1e-6, z1 - z0)
+                return v0 + (v1 - v0) * t
+        return None
 
-    ref_front, ref_back = [], []
-    for s in ref_px["side"]["side_tail_slices"]:
-        z = s["z_frac_H"] * H_mm
-        if z > z_max:
-            continue
-        yf = heel_mm + s["front_from_heel_H"] * H_mm
-        yb = heel_mm + s["back_from_heel_H"] * H_mm
-        ref_front.append(f"{sx(yf):.1f},{sy(z):.1f}")
-        ref_back.append(f"{sx(yb):.1f},{sy(z):.1f}")
-    ref_poly = " ".join(ref_front + list(reversed(ref_back)))
+    def _interp_ref(slices: list[dict], z_frac: float, key: str) -> float | None:
+        pts = sorted((float(s["z_frac_H"]), float(s[key])) for s in slices if key in s)
+        if not pts:
+            return None
+        if z_frac <= pts[0][0]:
+            return pts[0][1] if (pts[0][0] - z_frac) <= 0.03 else None
+        if z_frac >= pts[-1][0]:
+            return pts[-1][1] if (z_frac - pts[-1][0]) <= 0.03 else None
+        for (z0, v0), (z1, v1) in zip(pts, pts[1:]):
+            if z0 <= z_frac <= z1:
+                t = (z_frac - z0) / max(1e-6, z1 - z0)
+                return v0 + (v1 - v0) * t
+        return None
 
-    act_poly = ""
-    if actual_side_slices:
-        af, ab = [], []
-        for s in actual_side_slices:
-            z = float(s["z_m"]) * 1000.0
-            if z > z_max:
-                continue
-            af.append(f"{sx(float(s['min_y_mm'])):.1f},{sy(z):.1f}")
-            ab.append(f"{sx(float(s['max_y_mm'])):.1f},{sy(z):.1f}")
-        if af:
-            act_poly = " ".join(af + list(reversed(ab)))
+    # 1. Side 90° posterior reach (4K tip target vs 3D max_posterior_y_mm)
+    tip_target = float(hybrid["targets"]["tail_max_y_mm"]["h_mm"])
+    tip_actual = float(g1_metrics.get("max_posterior_y_mm", 0.0))
+    tip_err_pct = (tip_actual - tip_target) / max(1.0, tip_target)
+    tip_ok = abs(tip_err_pct) <= 0.09
+    checks.append({"metric": "side_max_y_reach", "target_mm": round(tip_target, 1), "actual_mm": round(tip_actual, 1), "err_pct": round(tip_err_pct * 100.0, 1), "pass": tip_ok})
+    if not tip_ok:
+        failures.append(f"blueprint_side_reach: {tip_actual:.1f}mm vs 4K {tip_target:.1f}mm ({tip_err_pct*100:+.1f}%)")
 
-    heel_x = sx(heel_mm)
-    tip_t_x = sx(hybrid["targets"]["tail_max_y_mm"]["h_mm"])
-    floor_y = sy(0.0)
-    grid_lines = []
-    for zf in (0.1, 0.2, 0.3, 0.4, 0.5):
-        gy = sy(zf * H_mm)
-        grid_lines.append(
-            f'<line x1="44" y1="{gy:.1f}" x2="{w-18}" y2="{gy:.1f}" stroke="#e2e8f2" stroke-dasharray="3,3"/>'
-            f'<text x="40" y="{gy+4:.1f}" text-anchor="end" font-size="10" fill="#64748b">{int(zf*100)}%H</text>'
-        )
+    # 2. Side 90° peduncle thickness & dorsal contour along unobstructed vertical band
+    side_z_band = (0.16, 0.20, 0.25) if form == "chibi" else (0.16, 0.20, 0.25, 0.30, 0.35, 0.40)
+    side_slices = ref_px["side"]["side_tail_slices"]
+    depth_ratios, back_errs = [], []
+    for zf in side_z_band:
+        ref_d_h = _interp_ref(side_slices, zf, "depth_H")
+        ref_b_h = _interp_ref(side_slices, zf, "back_from_heel_H")
+        act_d = _interp_actual(zf, "depth_y_mm")
+        act_b = _interp_actual(zf, "max_y_mm")
+        if ref_d_h and act_d is not None:
+            ref_d = ref_d_h * H_mm
+            depth_ratios.append((act_d - ref_d) / max(1.0, ref_d))
+        if ref_b_h is not None and act_b is not None:
+            ref_b = heel_mm + ref_b_h * H_mm
+            back_errs.append(act_b - ref_b)
+    if depth_ratios:
+        mean_depth_err = sum(depth_ratios) / len(depth_ratios)
+        d_ok = -0.14 <= mean_depth_err <= 0.16
+        checks.append({"metric": "side_peduncle_depth_mean", "err_pct": round(mean_depth_err * 100.0, 1), "pass": d_ok})
+        if not d_ok:
+            failures.append(f"blueprint_side_depth_shrunk: mean_err={mean_depth_err*100:+.1f}% outside [-14%, +16%]")
+    if back_errs:
+        mean_back_err = sum(back_errs) / len(back_errs)
+        b_ok = abs(mean_back_err) <= 28.0
+        checks.append({"metric": "side_dorsal_back_y_mean", "err_mm": round(mean_back_err, 1), "pass": b_ok})
+        if not b_ok:
+            failures.append(f"blueprint_side_back_y: mean_err={mean_back_err:+.1f}mm exceeds +-28mm")
 
-    act_svg = (
-        f'<polygon points="{act_poly}" fill="rgba(234,88,12,0.18)" stroke="#ea580c" stroke-width="2.2"/>'
-        if act_poly else ""
-    )
-    return (
-        f'<svg viewBox="0 0 {w} {h}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{escape(form)} Side Blueprint">'
-        f'<rect width="{w}" height="{h}" rx="10" fill="#fbfdff" stroke="#d7e2f0"/>'
-        f'<text x="16" y="22" font-size="13" font-weight="700" fill="#16325b">{escape(form.capitalize())} Side 90° — 4K Target (Blue) vs 3D Actual (Orange)</text>'
-        + "".join(grid_lines)
-        + f'<line x1="44" y1="{floor_y:.1f}" x2="{w-18}" y2="{floor_y:.1f}" stroke="#334155" stroke-width="1.5"/>'
-        + f'<line x1="{heel_x:.1f}" y1="34" x2="{heel_x:.1f}" y2="{floor_y:.1f}" stroke="#dc2626" stroke-dasharray="4,3" stroke-width="1.3"/>'
-        + f'<text x="{heel_x+4:.1f}" y="46" font-size="10" fill="#dc2626">Heel y={heel_mm:.0f}mm</text>'
-        + f'<line x1="{tip_t_x:.1f}" y1="34" x2="{tip_t_x:.1f}" y2="{floor_y:.1f}" stroke="#0284c7" stroke-dasharray="4,3" stroke-width="1.3"/>'
-        + f'<text x="{tip_t_x-4:.1f}" y="58" text-anchor="end" font-size="10" fill="#0284c7">4K Tip {hybrid["targets"]["tail_max_y_mm"]["h_mm"]:.0f}mm</text>'
-        + f'<polygon points="{ref_poly}" fill="rgba(14,165,233,0.20)" stroke="#0369a1" stroke-width="2" stroke-dasharray="6,3"/>'
-        + act_svg
-        + f'<text x="{w-18}" y="{h-12}" text-anchor="end" font-size="10" fill="#475569">H={H_mm:.0f}mm | Reach={hybrid["targets"]["tail_reach_behind_heel_mm"]["h_mm"]:.0f}mm behind heel</text>'
-        + "</svg>"
-    )
+    # 3. Rear 180° fluke-shoulder width profile (5%H..11%H) — catches flat/low fluke shoulders!
+    rear_slices = ref_px["rear"]["rear_tail_slices"]
+    sh_zs = (0.05, 0.07, 0.09, 0.11) if form == "chibi" else (0.05, 0.07, 0.09)
+    sh_errs = []
+    for zf in sh_zs:
+        ref_w_sk = _interp_ref(rear_slices, zf, "width_over_skirt")
+        act_w = _interp_actual(zf, "width_x_mm")
+        if ref_w_sk and act_w is not None:
+            ref_w = ref_w_sk * skirt_mm
+            err_p = (act_w - ref_w) / max(1.0, ref_w)
+            sh_errs.append(err_p)
+            ok_s = -0.18 <= err_p <= 0.22
+            checks.append({"metric": f"rear_fluke_w_{int(round(zf*100))}pctH", "target_mm": round(ref_w, 1), "actual_mm": round(act_w, 1), "err_pct": round(err_p * 100.0, 1), "pass": ok_s})
+            if not ok_s:
+                failures.append(f"blueprint_rear_fluke_{int(round(zf*100))}pctH: {act_w:.1f}mm vs 4K {ref_w:.1f}mm ({err_p*100:+.1f}%)")
 
+    # 4. Rear 180° fluke span & upper/mid peduncle width
+    span_t = float(hybrid["targets"]["fluke_span_mm"]["anchor_mm"])
+    span_a = float(g1_metrics.get("fluke_span_mm", 0.0))
+    span_err = (span_a - span_t) / max(1.0, span_t)
+    span_ok = abs(span_err) <= 0.10
+    checks.append({"metric": "rear_fluke_span", "target_mm": round(span_t, 1), "actual_mm": round(span_a, 1), "err_pct": round(span_err * 100.0, 1), "pass": span_ok})
+    if not span_ok:
+        failures.append(f"blueprint_rear_fluke_span: {span_a:.1f}mm vs 4K {span_t:.1f}mm ({span_err*100:+.1f}%)")
 
-def build_svg_rear_blueprint(
-    form: str,
-    ref_px: dict[str, Any],
-    hybrid: dict[str, Any],
-    actual_rear_slices: list[dict[str, float]] | None = None,
-) -> str:
-    """Generate clean vector SVG Rear-180° width-profile blueprint (skirt-anchored 4K target vs 3D)."""
-    H_mm = hybrid["anchors_mm"]["crown_H_mm"]
-    skirt_mm = hybrid["anchors_mm"]["skirt_max_w_mm"]
-    w, h = 440, 340
-    half_x_max = max(440.0, hybrid["targets"]["fluke_span_mm"]["anchor_mm"] * 0.62)
-    z_max = H_mm * 0.56
-
-    def sx(x_mm: float) -> float:
-        return w * 0.5 + (x_mm / half_x_max) * (w * 0.43)
-
-    def sy(z_mm: float) -> float:
-        return (h - 42.0) - (z_mm / z_max) * (h - 76.0)
-
-    ref_l, ref_r = [], []
-    for s in ref_px["rear"]["rear_tail_slices"]:
-        z = s["z_frac_H"] * H_mm
-        if z > z_max:
-            continue
-        hw = 0.5 * s["width_over_skirt"] * skirt_mm
-        ref_l.append(f"{sx(-hw):.1f},{sy(z):.1f}")
-        ref_r.append(f"{sx(hw):.1f},{sy(z):.1f}")
-    ref_poly = " ".join(ref_l + list(reversed(ref_r)))
-
-    act_poly = ""
-    if actual_rear_slices:
-        al, ar = [], []
-        for s in actual_rear_slices:
-            z = float(s["z_m"]) * 1000.0
-            if z > z_max:
-                continue
-            hw = 0.5 * float(s["width_x_mm"])
-            al.append(f"{sx(-hw):.1f},{sy(z):.1f}")
-            ar.append(f"{sx(hw):.1f},{sy(z):.1f}")
-        if al:
-            act_poly = " ".join(al + list(reversed(ar)))
-
-    floor_y = sy(0.0)
-    sk_l, sk_r = sx(-skirt_mm * 0.5), sx(skirt_mm * 0.5)
-    grid = [
-        f'<line x1="24" y1="{sy(zf*H_mm):.1f}" x2="{w-18}" y2="{sy(zf*H_mm):.1f}" stroke="#e2e8f2" stroke-dasharray="3,3"/>'
-        f'<text x="22" y="{sy(zf*H_mm)+4:.1f}" font-size="10" fill="#64748b">{int(zf*100)}%</text>'
-        for zf in (0.1, 0.2, 0.3, 0.4, 0.5)
-    ]
-    act_svg = (
-        f'<polygon points="{act_poly}" fill="rgba(234,88,12,0.18)" stroke="#ea580c" stroke-width="2.2"/>'
-        if act_poly else ""
-    )
-    return (
-        f'<svg viewBox="0 0 {w} {h}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{escape(form)} Rear Blueprint">'
-        f'<rect width="{w}" height="{h}" rx="10" fill="#fbfdff" stroke="#d7e2f0"/>'
-        f'<text x="16" y="22" font-size="13" font-weight="700" fill="#16325b">{escape(form.capitalize())} Rear 180° — Skirt-Anchored Width Profile</text>'
-        + "".join(grid)
-        + f'<line x1="{w*0.5:.1f}" y1="34" x2="{w*0.5:.1f}" y2="{floor_y:.1f}" stroke="#cbd5e1" stroke-dasharray="4,4"/>'
-        + f'<line x1="{sk_l:.1f}" y1="42" x2="{sk_l:.1f}" y2="{floor_y:.1f}" stroke="#7c3aed" stroke-dasharray="3,3" stroke-width="1.1"/>'
-        + f'<line x1="{sk_r:.1f}" y1="42" x2="{sk_r:.1f}" y2="{floor_y:.1f}" stroke="#7c3aed" stroke-dasharray="3,3" stroke-width="1.1"/>'
-        + f'<text x="{sk_r-2:.1f}" y="48" text-anchor="end" font-size="10" fill="#7c3aed">Skirt {skirt_mm:.0f}mm</text>'
-        + f'<line x1="24" y1="{floor_y:.1f}" x2="{w-18}" y2="{floor_y:.1f}" stroke="#334155" stroke-width="1.5"/>'
-        + f'<polygon points="{ref_poly}" fill="rgba(14,165,233,0.20)" stroke="#0369a1" stroke-width="2" stroke-dasharray="6,3"/>'
-        + act_svg
-        + f'<text x="{w-18}" y="{h-12}" text-anchor="end" font-size="10" fill="#475569">4K Span: {hybrid["targets"]["fluke_span_mm"]["anchor_mm"]:.0f}mm (anchor) / {hybrid["targets"]["fluke_span_mm"]["h_mm"]:.0f}mm (H)</text>'
-        + "</svg>"
-    )
-
-
-def build_svg_planform_and_cross_section(form: str, ref_px: dict[str, Any], actual_metrics: dict[str, Any] | None = None) -> str:
-    """Generate vector schematic of Structure-4K cross-section oblateness + horizontal fluke planform."""
-    w, h = 440, 312
-    st = ref_px["structure"]
-    asp_u = float(st.get("cross_section_upper_aspect") or 1.4)
-    asp_m = float(st.get("cross_section_mid_aspect") or 1.6)
-    fp = st.get("fluke_planform") or {}
-    c_over_s = float(fp.get("chord_over_span") or 0.30)
-    n_over_c = float(fp.get("notch_depth_over_chord") or 0.36)
-
-    # Top row: Upper & Mid Cross-sections with guaranteed vertical clearance above labels
-    cy_el = 72.0
-    rx1, ry1 = 44.0, min(36.0, 44.0 / max(0.8, asp_u))
-    rx2, ry2 = 44.0, min(34.0, 44.0 / max(0.8, asp_m))
-    act_aspect_svg = ""
-    if actual_metrics and actual_metrics.get("peduncle_mid_depth_mm", 0) > 1.0:
-        act_asp = float(actual_metrics["peduncle_mid_width_mm"]) / float(actual_metrics["peduncle_mid_depth_mm"])
-        ry_act = min(38.0, 44.0 / max(0.6, act_asp))
-        act_aspect_svg = (
-            f'<ellipse cx="325" cy="{cy_el:.1f}" rx="44" ry="{ry_act:.1f}" fill="none" stroke="#ea580c" stroke-width="2"/>'
-            f'<text x="325" y="138" text-anchor="middle" font-size="10" font-weight="600" fill="#ea580c">3D Mid W/D={act_asp:.2f}</text>'
-        )
-
-    # Bottom row: Horizontal top-down fluke planform (authoritative per Structure-4K Row 3 Right)
-    span_px = 310.0
-    chord_px = max(48.0, min(92.0, span_px * c_over_s))
-    cx, top_y = w * 0.5, 162.0
-    notch_y = top_y + chord_px * (1.0 - n_over_c)
-    tip_y = top_y + chord_px * 0.92
-    belly_y = top_y + chord_px * 1.02
-    path_d = (
-        f"M {cx - 22:.1f},{top_y:.1f} "
-        f"C {cx - 36:.1f},{top_y + chord_px*0.24:.1f} {cx - span_px*0.33:.1f},{top_y + chord_px*0.18:.1f} {cx - span_px*0.50:.1f},{tip_y:.1f} "
-        f"C {cx - span_px*0.36:.1f},{top_y + chord_px*0.86:.1f} {cx - span_px*0.24:.1f},{belly_y:.1f} {cx - span_px*0.14:.1f},{belly_y:.1f} "
-        f"C {cx - span_px*0.05:.1f},{belly_y:.1f} {cx - 5:.1f},{notch_y + 8:.1f} {cx:.1f},{notch_y:.1f} "
-        f"C {cx + 5:.1f},{notch_y + 8:.1f} {cx + span_px*0.05:.1f},{belly_y:.1f} {cx + span_px*0.14:.1f},{belly_y:.1f} "
-        f"C {cx + span_px*0.24:.1f},{belly_y:.1f} {cx + span_px*0.36:.1f},{top_y + chord_px*0.86:.1f} {cx + span_px*0.50:.1f},{tip_y:.1f} "
-        f"C {cx + span_px*0.33:.1f},{top_y + chord_px*0.18:.1f} {cx + 36:.1f},{top_y + chord_px*0.24:.1f} {cx + 22:.1f},{top_y:.1f} Z"
-    )
-    return (
-        f'<svg viewBox="0 0 {w} {h}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{escape(form)} Structure Schematic">'
-        f'<rect width="{w}" height="{h}" rx="10" fill="#fbfdff" stroke="#d7e2f0"/>'
-        f'<text x="16" y="22" font-size="13" font-weight="700" fill="#16325b">{escape(form.capitalize())} Structure-4K — Cross-Sections &amp; Horizontal Flukes</text>'
-        f'<ellipse cx="115" cy="{cy_el:.1f}" rx="{rx1:.1f}" ry="{ry1:.1f}" fill="rgba(14,165,233,0.16)" stroke="#0369a1" stroke-width="2" stroke-dasharray="5,3"/>'
-        f'<text x="115" y="124" text-anchor="middle" font-size="10" fill="#0369a1">Upper CS W/D={asp_u:.2f}</text>'
-        f'<ellipse cx="325" cy="{cy_el:.1f}" rx="{rx2:.1f}" ry="{ry2:.1f}" fill="rgba(14,165,233,0.16)" stroke="#0369a1" stroke-width="2" stroke-dasharray="5,3"/>'
-        f'<text x="325" y="124" text-anchor="middle" font-size="10" fill="#0369a1">4K Mid CS W/D={asp_m:.2f}</text>'
-        + act_aspect_svg
-        + f'<path d="{path_d}" fill="rgba(14,165,233,0.22)" stroke="#0369a1" stroke-width="2"/>'
-        + f'<circle cx="{cx:.1f}" cy="{notch_y:.1f}" r="3.5" fill="#dc2626"/>'
-        + f'<text x="16" y="{h-14}" font-size="10" fill="#475569">Horizontal Fluke Planform: Chord/Span={c_over_s:.2f} | Notch/Chord={n_over_c:.2f} | Bloomer tail-hole (Q2)</text>'
-        + "</svg>"
-    )
+    return {"pass": len(failures) == 0, "failures": failures, "checks": checks}
 
 
 def audit_reference_contradictions(form: str, ref_px: dict[str, Any], hybrid: dict[str, Any]) -> list[dict[str, str]]:
@@ -918,9 +920,10 @@ def audit_reference_contradictions(form: str, ref_px: dict[str, Any], hybrid: di
     side = ref_px["side"]
     rear = ref_px["rear"]
     st = ref_px["structure"]
-    z_mid = 0.28 if form == "chibi" else 0.35
-    side_mid = min(side["side_tail_slices"], key=lambda s: abs(s["z_frac_H"] - z_mid)) if side["side_tail_slices"] else None
-    rear_mid = min(rear["rear_tail_slices"], key=lambda s: abs(s["z_frac_H"] - z_mid)) if rear["rear_tail_slices"] else None
+    z_mid_rear = 0.28 if form == "chibi" else 0.35
+    z_mid_side = 0.20 if form == "chibi" else 0.35
+    side_mid = min(side["side_tail_slices"], key=lambda s: abs(s["z_frac_H"] - z_mid_side)) if side["side_tail_slices"] else None
+    rear_mid = min(rear["rear_tail_slices"], key=lambda s: abs(s["z_frac_H"] - z_mid_rear)) if rear["rear_tail_slices"] else None
     wd_3view = round(rear_mid["width_H"] / side_mid["depth_H"], 2) if (side_mid and rear_mid and side_mid["depth_H"] > 0.02) else None
     wd_struct = st.get("cross_section_mid_aspect")
     anc = hybrid["anchors_mm"]
@@ -937,7 +940,7 @@ def audit_reference_contradictions(form: str, ref_px: dict[str, Any], hybrid: di
         {
             "topic": "尾柄截面扁度 (3view-4k 侧/背投影 vs Structure-4K 截面图)",
             "conflict": f"Structure-4K 截面示意图测得中段扁度 W/D={wd_struct}，但 3view-4k 正侧深度与正背宽度直接比值仅 W/D={wd_3view if wd_3view is not None else 'N/A'}（两张 4K 设定图存在明显几何自相矛盾）。",
-            "resolution": "在 3D 中采用折中扁椭圆截面（W/D≈1.45–1.60），既体现鲸尾水平肌群结构又避免背视过胖或侧视过扁。",
+            "resolution": "严格以 3view-4k 正侧 90° 与正背 180° 蓝色蓝图轮廓为最高几何权威（绝不再为迎合截面示意图 W/D=1.9 而压扁正侧厚度）；正侧深度与正背宽度同步贴合蓝图实测切片。",
         },
         {
             "topic": "尾巴中缝矩形强高光 (3view/5view 立绘 vs 自然光照要求)",

@@ -21,6 +21,7 @@ from ref_calibration import (  # noqa: E402
     build_svg_side_blueprint,
     compute_hybrid_targets,
     compute_silhouette_iou_and_diff,
+    evaluate_blueprint_alignment,
 )
 from run_harness import _verify_webgl2_render, build_alignment_sheet, build_motion_sheet, evaluate_skill_qa_gate  # noqa: E402
 from tail_metrics import analyze_tail_mesh, evaluate_tail_gates  # noqa: E402
@@ -59,25 +60,24 @@ def _make_synthetic_tail(
             half_x = half_x * (1.0 - fan_s) + (0.215 * scale) * fan_s
             half_d = (0.068 * ((1.0 - t) ** 1.3) * (1.0 - fan_s) + 0.005 * (1.0 - t * 0.4)) * scale
         else:
-            # 4K pixel-calibrated steep vertical anime whale tail with oblate peduncle, waist taper,
-            # arched crescent flukes, and crisp deep central heart notch!
+            # 4K 3view-4k calibrated steep vertical anime whale tail with full Side 90° depth,
+            # Rear 180° taper, tall arched crescent flukes, and clean central heart notch!
             if form == "chibi":
-                cy = 0.104 + 0.024 * math.sin(min(1.0, t / 0.56) * math.pi * 0.5) + 0.195 * (max(0.0, t - 0.38) / 0.62) ** 1.75
-                cz = 0.415 * ((1.0 - t) ** 1.65) + 0.022
-                # Plump upper belly (z~0.30, t~0.18) tapering to hourglass waist at ankle (z~0.17, t~0.44)
-                ped_w = 0.078 + 0.042 * math.exp(-(((t - 0.18) / 0.14) ** 2))
-                fan = max(0.0, (t - 0.62) / 0.38)
-                fan_s = fan * fan * (3.0 - 2.0 * fan)
-                half_x = ped_w * (1.0 - fan_s) + 0.305 * fan_s
-                half_d = (0.072 if not non_oblate else 0.125) * (1.0 - 0.42 * (t ** 1.1)) * (1.0 - 0.25 * fan_s) + 0.024 * fan_s * (1.0 - 0.45 * fan)
-            else:
-                cy = 0.092 + 0.060 * math.sin(min(1.0, t / 0.56) * math.pi * 0.5) + 0.220 * (max(0.0, t - 0.40) / 0.60) ** 1.75
-                cz = 0.900 * ((1.0 - t) ** 1.85) + 0.026
-                ped_w = 0.106 * (0.48 + 0.52 * math.sin(min(1.0, t / 0.48) * math.pi))
+                cy = 0.124 + 0.022 * math.sin(min(1.0, t / 0.56) * math.pi * 0.5) + 0.228 * (max(0.0, t - 0.36) / 0.64) ** 1.72
+                cz = 0.405 * ((1.0 - t) ** 1.60) + 0.024
+                ped_w = 0.082 + 0.044 * math.exp(-(((t - 0.18) / 0.15) ** 2))
                 fan = max(0.0, (t - 0.60) / 0.40)
                 fan_s = fan * fan * (3.0 - 2.0 * fan)
+                half_x = ped_w * (1.0 - fan_s) + 0.310 * fan_s
+                half_d = (0.096 if not non_oblate else 0.165) * (1.0 - 0.42 * (t ** 1.1)) * (1.0 - 0.28 * fan_s) + 0.024 * fan_s * (1.0 - 0.45 * fan)
+            else:
+                cy = 0.104 + 0.068 * math.sin(min(1.0, t / 0.56) * math.pi * 0.5) + 0.232 * (max(0.0, t - 0.38) / 0.62) ** 1.72
+                cz = 0.900 * ((1.0 - t) ** 1.80) + 0.026
+                ped_w = 0.106 * (0.48 + 0.52 * math.sin(min(1.0, t / 0.48) * math.pi))
+                fan = max(0.0, (t - 0.58) / 0.42)
+                fan_s = fan * fan * (3.0 - 2.0 * fan)
                 half_x = ped_w * (1.0 - fan_s) + 0.368 * fan_s
-                half_d = (0.074 if not non_oblate else 0.120) * (1.0 - 0.46 * (t ** 1.15)) * (1.0 - 0.24 * fan_s) + 0.028 * fan_s * (1.0 - 0.42 * fan)
+                half_d = (0.095 if not non_oblate else 0.165) * (1.0 - 0.46 * (t ** 1.15)) * (1.0 - 0.28 * fan_s) + 0.024 * fan_s * (1.0 - 0.42 * fan)
 
         for j in range(n_seg):
             ang = 2.0 * math.pi * j / n_seg
@@ -381,6 +381,72 @@ class ModelingHarnessTests(unittest.TestCase):
             al_ref, al_ren = align_pair_on_canvas(im_bleed, im_a, canvas_size=256)
             self.assertEqual(al_ref.size, (256, 256))
             self.assertEqual(al_ren.size, (256, 256))
+
+            # Interior white clothing (apron/face enclosed by dark lineart) MUST stay solid foreground!
+            im_white_apron = Image.new("RGB", (200, 200), (255, 255, 255))
+            for y in range(40, 180):
+                for x in range(60, 140):
+                    if y in (40, 41, 178, 179) or x in (60, 61, 138, 139):
+                        im_white_apron.putpixel((x, y), (25, 40, 120))
+            solid_check = compute_silhouette_iou_and_diff(im_white_apron, im_a)
+            self.assertGreater(solid_check["full_iou"], 0.95, f"Interior white clothes dropped as holes: {solid_check}")
+            self.assertIn("fluke_zone_iou", solid_check)
+            self.assertIn("fluke_zone_error", solid_check)
+
+    def test_blueprint_alignment_gate_rejects_shrunken_side_depth_and_low_flukes(self):
+        fake_ref = {
+            "side": {
+                "tail_tip_from_heel_H": 0.242,
+                "hair_back_from_heel_H": 0.130,
+                "side_tail_slices": [
+                    {"z_frac_H": 0.16, "front_from_heel_H": 0.01, "back_from_heel_H": 0.09, "depth_H": 0.080},
+                    {"z_frac_H": 0.25, "front_from_heel_H": 0.03, "back_from_heel_H": 0.12, "depth_H": 0.090},
+                    {"z_frac_H": 0.35, "front_from_heel_H": 0.00, "back_from_heel_H": 0.125, "depth_H": 0.122},
+                    {"z_frac_H": 0.40, "front_from_heel_H": -0.01, "back_from_heel_H": 0.120, "depth_H": 0.128},
+                ],
+            },
+            "rear": {
+                "fluke_span_H": 0.42, "fluke_span_over_skirt": 1.11,
+                "bow_w_H": 0.21, "bow_w_over_skirt": 0.55,
+                "hair_max_w_H": 0.33, "hair_w_over_head": 2.0,
+                "rear_tail_slices": [
+                    {"z_frac_H": 0.03, "width_H": 0.42, "width_over_skirt": 1.11},
+                    {"z_frac_H": 0.05, "width_H": 0.38, "width_over_skirt": 1.00},
+                    {"z_frac_H": 0.07, "width_H": 0.32, "width_over_skirt": 0.84},
+                    {"z_frac_H": 0.09, "width_H": 0.19, "width_over_skirt": 0.50},
+                ],
+            },
+            "structure": {"cross_section_mid_aspect": 1.9, "fluke_planform": {"chord_over_span": 0.30, "notch_depth_over_chord": 0.29}},
+        }
+        anchors = {"crown_z_m": 1.58, "heel_back_y_m": 0.101, "skirt_max_w_m": 0.660, "head_w_m": 0.286}
+        hyb = compute_hybrid_targets(fake_ref, anchors, "mature")
+        # Shrunken tail-13-like slices must FAIL G1b hard gate!
+        bad_slices = [
+            {"z_frac_H": 0.05, "width_x_mm": 540.0, "min_y_mm": 190.0, "max_y_mm": 440.0, "depth_y_mm": 250.0},
+            {"z_frac_H": 0.07, "width_x_mm": 400.0, "min_y_mm": 160.0, "max_y_mm": 380.0, "depth_y_mm": 220.0},
+            {"z_frac_H": 0.09, "width_x_mm": 280.0, "min_y_mm": 140.0, "max_y_mm": 300.0, "depth_y_mm": 160.0},
+            {"z_frac_H": 0.16, "width_x_mm": 102.0, "min_y_mm": 122.0, "max_y_mm": 203.0, "depth_y_mm": 81.0},
+            {"z_frac_H": 0.25, "width_x_mm": 145.0, "min_y_mm": 113.0, "max_y_mm": 211.0, "depth_y_mm": 98.0},
+            {"z_frac_H": 0.35, "width_x_mm": 191.0, "min_y_mm": 107.0, "max_y_mm": 229.0, "depth_y_mm": 122.0},
+            {"z_frac_H": 0.40, "width_x_mm": 202.0, "min_y_mm": 102.0, "max_y_mm": 231.0, "depth_y_mm": 128.0},
+        ]
+        bad_res = evaluate_blueprint_alignment("mature", fake_ref, hyb, bad_slices, {"max_posterior_y_mm": 460.0, "fluke_span_mm": 732.0})
+        self.assertFalse(bad_res["pass"])
+        joined = " ".join(bad_res["failures"])
+        self.assertIn("blueprint_side_depth_shrunk", joined)
+        self.assertIn("blueprint_rear_fluke_7pctH", joined)
+
+        good_slices = [
+            {"z_frac_H": 0.05, "width_x_mm": 655.0, "min_y_mm": 185.0, "max_y_mm": 456.0, "depth_y_mm": 271.0},
+            {"z_frac_H": 0.07, "width_x_mm": 530.0, "min_y_mm": 155.0, "max_y_mm": 410.0, "depth_y_mm": 255.0},
+            {"z_frac_H": 0.09, "width_x_mm": 350.0, "min_y_mm": 140.0, "max_y_mm": 340.0, "depth_y_mm": 200.0},
+            {"z_frac_H": 0.16, "width_x_mm": 105.0, "min_y_mm": 125.0, "max_y_mm": 255.0, "depth_y_mm": 130.0},
+            {"z_frac_H": 0.25, "width_x_mm": 135.0, "min_y_mm": 125.0, "max_y_mm": 278.0, "depth_y_mm": 153.0},
+            {"z_frac_H": 0.35, "width_x_mm": 190.0, "min_y_mm": 106.0, "max_y_mm": 298.0, "depth_y_mm": 192.0},
+            {"z_frac_H": 0.40, "width_x_mm": 224.0, "min_y_mm": 95.0, "max_y_mm": 293.0, "depth_y_mm": 198.0},
+        ]
+        good_res = evaluate_blueprint_alignment("mature", fake_ref, hyb, good_slices, {"max_posterior_y_mm": 483.0, "fluke_span_mm": 730.0})
+        self.assertTrue(good_res["pass"], f"Expected blueprint-aligned tail to pass G1b: {good_res['failures']}")
 
     def test_build_audit_workbench_generates_html_and_svg_blueprints(self):
         with tempfile.TemporaryDirectory() as tmp:

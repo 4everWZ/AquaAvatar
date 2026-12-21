@@ -17,15 +17,27 @@ Every milestone is scored against both **hard machine-measured gates** and **pix
 | Grounded lobe pads (`grounded_pads_both_sides`) | `true` (`>= 150 mm²`/side) | `true` (`>= 400 mm²`/side) | `false` (one lobe floating or entire fluke flat-chopped) |
 | Central notch clearance (`notch_height_mm`) | `16 .. 42 mm` | `25 .. 68 mm` | `< 8 mm` (Chibi) / `< 12 mm` (Mature) |
 | Outer tip gentle arch (`tip_left_z_mm`, `tip_right_z_mm`) | `2 .. 48 mm` (warning outside) | `2 .. 55 mm` (warning outside) | Visual review rejection if flat slab or curled vertical hook |
-| Total fluke span (`fluke_span_mm`) | `575 .. 645 mm` (skirt-anchored `~610 mm`) | `690 .. 775 mm` (skirt-anchored `~732 mm`) | Outside 4K Rear 180° local-anchor morphological range |
-| Ankle heel proximity (`ankle_ventral_y_mm`, `ankle_dorsal_y_mm`) | `58 .. 115 mm` / `120 .. 215 mm` (`z ∈ [0.14, 0.21]`) | `88 .. 148 mm` / `155 .. 248 mm` (`z ∈ [0.20, 0.30]`) | Too far behind calves/heels (diagonal ramp) or clipping legs |
-| Compact rearward reach (`max_posterior_y_mm`) | `335 .. 398 mm` (`H`-ratio calibrated) | `410 .. 488 mm` (`H`-ratio calibrated) | Excessive trailing tail length (lizard ramp) |
-| Peduncle mid width / depth & oblate `W/D` (`peduncle_mid_width_mm`, `peduncle_mid_depth_mm`, `peduncle_mid_aspect`) | `200 .. 268 mm` / `130 .. 198 mm` / `W/D >= 1.18` | `145 .. 222 mm` / `115 .. 188 mm` / `W/D >= 1.35` | Cylindrical/skinny trunk or non-oblate cross-section |
-| Ankle waist width (`ankle_waist_width_mm`) | `135 .. 185 mm` | `84 .. 128 mm` | Pinched or overly thick ankle junction |
-| Mid-lobe vertical thickness (`mid_lobe_thickness_mm`) | `26 .. 64 mm` | `28 .. 70 mm` | Paper-thin flat slab or bloated brick fluke |
-| Fluke dorsal mid-height (`fluke_dorsal_mid_z_mm`) | `>= 66 mm` | `>= 86 mm` | Flat fluke hidden in rear view |
-| Fluke planform & notch (`fluke_chord_over_span`, `fluke_notch_depth_over_chord`) | `0.23 .. 0.44` / `0.24 .. 0.60` | `0.23 .. 0.42` / `0.20 .. 0.40` | Stubby/ribbon fluke, shallow un-notched edge, or over-split V-fork (strictly follows horizontal `Structure-4K` Row 3 planform, NOT lifted-tail view) |
+| Total fluke span (`fluke_span_mm`) | `580 .. 655 mm` (skirt-anchored `~610 mm`) | `690 .. 775 mm` (skirt-anchored `~732 mm`) | Outside 4K Rear 180° local-anchor morphological range |
+| Ankle heel proximity (`ankle_ventral_y_mm`, `ankle_dorsal_y_mm`) | `55 .. 120 mm` / `195 .. 272 mm` (`z ∈ [0.14, 0.21]`) | `95 .. 155 mm` / `228 .. 295 mm` (`z ∈ [0.20, 0.30]`) | Too far behind calves/heels (diagonal ramp) or clipping legs |
+| Compact rearward reach (`max_posterior_y_mm`) | `400 .. 468 mm` (`H`-ratio calibrated to 4K `~443 mm`) | `452 .. 515 mm` (`H`-ratio calibrated to 4K `~488 mm`) | Excessive trailing tail length or shrunken reach vs 4K Side 90° |
+| Peduncle mid width / depth & oblate `W/D` (`peduncle_mid_width_mm`, `peduncle_mid_depth_mm`, `peduncle_mid_aspect`) | `205 .. 268 mm` / `168 .. 220 mm` / `W/D >= 1.02` | `155 .. 230 mm` / `165 .. 222 mm` / `W/D >= 0.85` | Shrunken Side 90° depth (obeys 3view-4k Side/Rear silhouettes over schematic `W/D=1.9` contradiction) |
+| Ankle waist width (`ankle_waist_width_mm`) | `135 .. 205 mm` | `84 .. 138 mm` | Pinched or overly thick ankle junction |
+| Mid-lobe vertical thickness (`mid_lobe_thickness_mm`) | `30 .. 68 mm` | `32 .. 72 mm` | Paper-thin flat slab or bloated brick fluke |
+| Fluke dorsal mid-height (`fluke_dorsal_mid_z_mm`) | `>= 82 mm` | `>= 96 mm` | Flat fluke hidden in rear/front view |
+| Fluke planform & notch (`fluke_chord_over_span`, `fluke_notch_depth_over_chord`) | `0.23 .. 0.44` / `0.28 .. 0.60` | `0.23 .. 0.42` / `0.20 .. 0.40` | Stubby/ribbon fluke, shallow un-notched edge, or over-split V-fork (strictly follows horizontal `Structure-4K` Row 3 planform, NOT lifted-tail view) |
 | Dorsal fin protrusion | `0` | `0` | Any dorsal fin (visual G3 veto) |
+
+## 1b. 4K SVG Blueprint Profile Compliance (Hard Gate G1b)
+
+Evaluated directly by `ref_calibration.evaluate_blueprint_alignment` and hard-wired into `run_harness.py`'s `combined_pass` (blocks `--promote` if the orange 3D profile visibly diverges from the blue dashed 4K silhouette curves in `workbench.html`):
+
+| Blueprint Check | Tolerance | Purpose |
+|---|---|---|
+| Side 90° posterior reach (`side_max_y_reach`) | `±9%` vs 4K Side `tail_max_y` | Prevents truncated or over-stretched tail reach |
+| Side 90° unobstructed peduncle depth (`side_peduncle_depth_mean`) | `[-14%, +16%]` (`16..25%H` Chibi, `16..40%H` Mature) | Prevents crushing Side 90° thickness to chase schematic `W/D=1.9` |
+| Side 90° dorsal back contour (`side_dorsal_back_y_mean`) | `±28 mm` vs 4K Side back curve | Keeps dorsal profile locked onto blue dashed 4K curve |
+| Rear 180° fluke shoulders (`5%..11%H` Chibi, `5%..9%H` Mature) | `[-18%, +22%]` vs skirt-anchored 4K Rear slices | Prevents flat/sunken fluke shoulders that mismatch Front 0° & Rear 180° |
+| Rear 180° fluke span (`rear_fluke_span`) | `±10%` vs skirt-anchored 4K span | Keeps full twin-fluke width locked to 4K reference |
 
 ## 2. Rig, Spatial Integrity, Bloomers & BlendShape Contract (Hard Gate G2)
 
@@ -47,8 +59,8 @@ Every milestone is scored against both **hard machine-measured gates** and **pix
 1. **White & Lace Purity:** Apron, headband frills, wrist cuffs, socks frills, petticoat tiers, under-skirt bloomers, and rear waist bow must read as **crisp luminous snow-white / warm ivory** with soft cool sky-periwinkle anime cel shadows — never muddy grey or heavy purple.
 2. **Noise-Free Toon Harmony:** Every accessory material (especially waist bow knots and loops) must match the scene's clean anime cel/emission pipeline with zero raw Principled Monte Carlo grain.
 3. **Natural Tail Lighting & Pigment Richness:** Deep royal cobalt-sapphire dorsal -> luminous azure mid-tone -> translucent sky-cyan to ice-white swept fluke tips; smooth organic pearlescent ice-white ventral belly transition (zero harsh cuff line, zero dotted spine seam). **Do NOT paint the stylized bright vertical rectangular highlight strip down the tail center seam from the 2D illustration** — rely on normal natural directional toon shading + deep-indigo Fresnel rim.
-4. **Interactive HTML Calibration Workbench (Soft Scoring):** Full-body & lower-tail silhouette IoU and Red-Blue Diff maps are surfaced as non-blocking diagnostic scores in `.local/reviews/tail-<rev>/audit/workbench.html` alongside Q1 `%H` & local-anchor tables, SVG blueprints, onion-skin sliders, Structure-4K plates, and 25-part crops.
-4. **Silhouette & Framing Cleanliness:**
+4. **Interactive HTML Calibration Workbench (Hard Blueprint Gate + Soft IoU Diagnostics):** Full-body, lower-tail, and dedicated bottom-`20%` **fluke-zone** solid-mask silhouette IoU (`1 - IoU` mismatch error) and Red-Blue Diff maps are surfaced in `.local/reviews/tail-<rev>/audit/workbench.html` alongside Q1 `%H` & local-anchor tables, Hard Gate G1b blueprint compliance pills, SVG blueprints, onion-skin sliders, Structure-4K plates, and 25-part crops.
+5. **Silhouette & Framing Cleanliness:**
    - **Chibi:** Zero protruding rear waist bustle wedge; plush anime double-loop waist bow + broad softly curving swallowtail ribbons; arms gently relaxed outward so cute fingers read cleanly against the skirt with zero black outline dots; Cycles RGBA transparent renders.
    - **Mature:** Graceful vertical-draping S/J-curve tail close behind the calves before sweeping horizontally along the floor; seamless warm peach-ivory shin skin right down to the navy patent Mary Jane shoe collar (zero pale ankle halo); glossy dark navy patent shoes with crisp gold round buckles; continuous thickened ahoge curve; smooth rear skirt opening without jagged corners.
 5. **Deformation Stress Proof:** Under `pose-wag-L`, `pose-wag-R`, and `pose-lift` (real bone rotations on the tail chain + fluke bones), the tail bends gracefully with zero kinking, zero pinch collapse, zero 180° fluke flip, and zero severe skirt/leg tear.
