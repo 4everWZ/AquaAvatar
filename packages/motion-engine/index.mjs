@@ -11,6 +11,7 @@ import {
   TAIL_BONE_COUNT,
   TAIL_GROUND_Y,
   MAX_FLUKE_ROLL,
+  tailSpan,
 } from './constraints.mjs';
 import {
   CHIBI_V1_BONES,
@@ -38,6 +39,7 @@ export {
   TAIL_BONE_COUNT,
   TAIL_GROUND_Y,
   MAX_FLUKE_ROLL,
+  tailSpan,
   CHIBI_V1_BONES,
   CHIBI_V1_ARKIT52,
   CHIBI_V1_AI_CARE_BLENDSHAPES,
@@ -123,6 +125,7 @@ export function createMotionEngine(options = {}) {
   let explicitNavigation = false;
   let gazeTarget;
   let finEar;
+  let tail;
   let urgency = 0.5;
   let lastFrame = null;
   let stepCount = 0;
@@ -142,6 +145,7 @@ export function createMotionEngine(options = {}) {
     explicitNavigation = false;
     gazeTarget = undefined;
     finEar = undefined;
+    tail = undefined;
     urgency = 0.5;
     activeIntent.set(initialIntent.vector);
     targetIntent.set(initialIntent.vector);
@@ -167,7 +171,7 @@ export function createMotionEngine(options = {}) {
    */
   function setIntent(input, opts = {}) {
     const structured = input && typeof input === 'object' && !(input instanceof Float32Array)
-      && ['spatialTarget', 'gazeTarget', 'urgency', 'mood', 'finEar', 'version', 'mode'].some(key => input[key] !== undefined);
+      && ['spatialTarget', 'gazeTarget', 'urgency', 'mood', 'finEar', 'tail', 'version', 'mode'].some(key => input[key] !== undefined);
     const intent = structured ? validateMotionIntent(input) : input;
     const legacyTarget = input?.target ?? opts.target;
     let encoded;
@@ -188,6 +192,7 @@ export function createMotionEngine(options = {}) {
 
     gazeTarget = intent?.gazeTarget;
     finEar = intent?.finEar;
+    tail = intent?.tail;
     urgency = encoded.urgency ?? 0.5;
 
     targetIntent.set(encoded.vector);
@@ -228,6 +233,22 @@ export function createMotionEngine(options = {}) {
     };
 
     return currentMeta;
+  }
+
+  /** Update the tracked point of an existing tail intent without touching the body target. */
+  function setTailTarget(target) {
+    if (!tail) return false;
+    const controls = { ...tail };
+    delete controls.target;
+    const requested = target === null ? controls : { ...controls, target };
+    tail = validateMotionIntent({ prompt: currentMeta.prompt, tail: requested }).tail;
+    return true;
+  }
+
+  /** Change only the tail's continuous intent; null releases its controls. */
+  function setTailIntent(intent) {
+    tail = intent === null ? undefined : validateMotionIntent({ prompt: 'idle', tail: intent }).tail;
+    return tail;
   }
 
   /**
@@ -314,6 +335,8 @@ export function createMotionEngine(options = {}) {
       gazeTarget,
       finEar,
       urgency,
+      tailActivity: activeIntent[15],
+      tail,
     });
     if (navigation) frame.navigation = { ...navigation };
     frame.timestampMs = timestampMs;
@@ -328,6 +351,7 @@ export function createMotionEngine(options = {}) {
       v: new Float32Array(v),
       phase,
       target: [targetX, targetY, targetZ],
+      tail,
       intent: new Float32Array(activeIntent),
       meta: { ...currentMeta },
       stepCount,
@@ -363,6 +387,8 @@ export function createMotionEngine(options = {}) {
     step,
     setIntent,
     setTarget,
+    setTailTarget,
+    setTailIntent,
     getState,
     reset,
     relocate,

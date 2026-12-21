@@ -122,6 +122,20 @@ export function validateMotionIntent(input) {
   const mood = input.mood === undefined ? undefined : requireNonEmptyString(input.mood, 'MotionIntent.mood');
   const spatialTarget = input.spatialTarget === undefined ? undefined : freezeVec3(input.spatialTarget, 'MotionIntent.spatialTarget');
   const gazeTarget = input.gazeTarget === undefined ? undefined : freezeVec3(input.gazeTarget, 'MotionIntent.gazeTarget');
+  let tail;
+  if (input.tail !== undefined) {
+    if (!isPlainObject(input.tail)) throw new TypeError('MotionIntent.tail must be an object.');
+    tail = {};
+    for (const [key, raw] of Object.entries(input.tail)) {
+      if (key === 'target') tail.target = freezeVec3(raw, 'MotionIntent.tail.target');
+      else if (['lift', 'extension', 'curl'].includes(key)) {
+        const value = requireFinite(raw, 'MotionIntent.tail.' + key);
+        if (value < (key === 'curl' ? -1 : 0) || value > 1) throw new RangeError('MotionIntent.tail.' + key);
+        tail[key] = value;
+      } else throw new TypeError('Unknown MotionIntent.tail field ' + key);
+    }
+    Object.freeze(tail);
+  }
   let finEar;
   if (input.finEar !== undefined) {
     if (!isPlainObject(input.finEar)) throw new TypeError('MotionIntent.finEar must be an object.');
@@ -151,6 +165,7 @@ export function validateMotionIntent(input) {
     ...(spatialTarget !== undefined ? { spatialTarget } : {}),
     ...(gazeTarget !== undefined ? { gazeTarget } : {}),
     ...(finEar !== undefined ? { finEar } : {}),
+    ...(tail !== undefined ? { tail } : {}),
     ...(durationHintMs !== undefined ? { durationHintMs } : {}),
   });
 }
@@ -185,12 +200,18 @@ export function validatePoseFrame(input) {
     throw new TypeError('PoseFrame.tailAngles must be a 7-element array of finite numbers.');
   }
   const tailAngles = Object.freeze([...input.tailAngles]);
-  let tailLocalPitch;
-  if (input.tailLocalPitch !== undefined) {
-    if (!Array.isArray(input.tailLocalPitch) || input.tailLocalPitch.length !== 7 || !input.tailLocalPitch.every(Number.isFinite)) {
-      throw new TypeError('PoseFrame.tailLocalPitch must be a 7-element array of finite numbers.');
+  const tailFields = {};
+  for (const key of ['tailLocalPitch', 'tailPitch', 'tailRoll']) {
+    if (input[key] === undefined) continue;
+    if (!Array.isArray(input[key]) || input[key].length !== 7 || !input[key].every(Number.isFinite)) {
+      throw new TypeError('PoseFrame.' + key + ' must be a 7-element array of finite numbers.');
     }
-    tailLocalPitch = Object.freeze([...input.tailLocalPitch]);
+    tailFields[key] = Object.freeze([...input[key]]);
+  }
+  if (input.tailShapeBlend !== undefined) {
+    const blend = requireFinite(input.tailShapeBlend, 'PoseFrame.tailShapeBlend');
+    if (blend < 0 || blend > 1) throw new RangeError('PoseFrame.tailShapeBlend');
+    tailFields.tailShapeBlend = blend;
   }
   let secondary;
   if (input.secondary !== undefined) {
@@ -257,7 +278,7 @@ export function validatePoseFrame(input) {
     rootVelocity,
     joints: Object.freeze(joints),
     tailAngles,
-    ...(tailLocalPitch !== undefined ? { tailLocalPitch } : {}),
+    ...tailFields,
     ...(secondary !== undefined ? { secondary } : {}),
     ...(gaze !== undefined ? { gaze } : {}),
     ...(locomotion !== undefined ? { locomotion } : {}),

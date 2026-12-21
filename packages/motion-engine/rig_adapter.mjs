@@ -136,6 +136,9 @@ export function toContractPoseFrame(frame, opts = {}) {
     },
     tailAngles: (frame.tailAngles ?? []).slice(0, 7).map((a) => finiteOr(a, 0)),
     ...(frame.tailLocalPitch ? { tailLocalPitch: frame.tailLocalPitch.slice(0, 7) } : {}),
+    ...(frame.tailPitch ? { tailPitch: frame.tailPitch.slice(0, 7) } : {}),
+    ...(frame.tailRoll ? { tailRoll: frame.tailRoll.slice(0, 7) } : {}),
+    ...(frame.tailShapeBlend !== undefined ? { tailShapeBlend: frame.tailShapeBlend } : {}),
     ...(frame.secondary ? { secondary: { ...frame.secondary } } : {}),
     ...(frame.gaze ? { gaze: { ...frame.gaze } } : {}),
     ...(frame.locomotion ? { locomotion: frame.locomotion } : {}),
@@ -186,8 +189,8 @@ export function mapPoseToChibiV1Rig(frame) {
   const fc = frame.footContacts ?? {};
 
   // Local leg compensation keeps planted soles parallel with ground plane (y=0).
-  const footPitchL = fc.L?.planted ? -(legSwingL - kneeBendL) : -legSwingL * 0.3;
-  const footPitchR = fc.R?.planted ? -(legSwingR - kneeBendR) : -legSwingR * 0.3;
+  const footPitchL = fc.L?.planted ? legSwingL - kneeBendL : legSwingL * 0.3;
+  const footPitchR = fc.R?.planted ? legSwingR - kneeBendR : legSwingR * 0.3;
   const toePitchL = fc.L?.planted ? 0 : Math.max(0, legSwingL * 0.28);
   const toePitchR = fc.R?.planted ? 0 : Math.max(0, legSwingR * 0.28);
 
@@ -211,12 +214,12 @@ export function mapPoseToChibiV1Rig(frame) {
     UpperArm_R: eulerToQuat(armPitchR, 0, 0.18),
     LowerArm_R: eulerToQuat(lowerArmFlexR, 0, 0),
     Hand_R: eulerToQuat(armPitchR * 0.12, 0, -0.05),
-    UpperLeg_L: eulerToQuat(legSwingL, 0, 0),
-    LowerLeg_L: eulerToQuat(-kneeBendL, 0, 0),
+    UpperLeg_L: eulerToQuat(-legSwingL, 0, 0),
+    LowerLeg_L: eulerToQuat(kneeBendL, 0, 0),
     Foot_L: eulerToQuat(footPitchL, 0, 0),
     Toes_L: eulerToQuat(toePitchL, 0, 0),
-    UpperLeg_R: eulerToQuat(legSwingR, 0, 0),
-    LowerLeg_R: eulerToQuat(-kneeBendR, 0, 0),
+    UpperLeg_R: eulerToQuat(-legSwingR, 0, 0),
+    LowerLeg_R: eulerToQuat(kneeBendR, 0, 0),
     Foot_R: eulerToQuat(footPitchR, 0, 0),
     Toes_R: eulerToQuat(toePitchR, 0, 0),
   };

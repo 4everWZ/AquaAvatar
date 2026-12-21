@@ -8,9 +8,13 @@
 // 5. All exported BlendShapes strictly clamped within [0, 1]
 
 import { POSE_DIM, BLENDSHAPE_START } from './neural_policy.mjs';
+import {
+  createTailControl, tailSpan, TAIL_GROUND_Y, TAIL_SEG_LENGTHS, TAIL_REST_WORLD_PITCH,
+  TAIL_MAX_LOCAL_YAW, TAIL_MAX_CUMULATIVE_YAW, TAIL_MIN_CUMULATIVE_PITCH, TAIL_MAX_CUMULATIVE_PITCH,
+} from './tail_control.mjs';
 
-export const TAIL_BONE_COUNT = 7;
-export const TAIL_GROUND_Y = 0.025; // Fluke half-thickness margin above y=0 floor (meters)
+export const TAIL_BONE_COUNT = TAIL_SEG_LENGTHS.length;
+export { TAIL_GROUND_Y, tailSpan };
 export const MAX_TAIL_TWIST_PER_BONE = 0.09; // ~5.1 deg per segment
 export const MAX_FLUKE_ROLL = 0.40; // ~22.9 deg hard cap (nowhere near 90°/180° flip)
 export const MAX_FLUKE_ROLL_RATE = 2.0; // rad/s max roll rate
@@ -25,10 +29,6 @@ const LEG_MAX_REACH = THIGH_LEN + SHIN_LEN - 0.008;
 const STRIDE_TRIGGER = 0.115;
 const SWING_DURATION = 0.22; // seconds
 
-const TAIL_ROOT_LOCAL_Y = 0.28;
-const TAIL_ROOT_LOCAL_Z = -0.065;
-const TAIL_SEG_LENGTHS = Object.freeze([0.068, 0.066, 0.062, 0.058, 0.056, 0.055, 0.055]); // 0.42m total
-const TAIL_REST_WORLD_PITCH = Object.freeze([-0.72, -0.78, -0.68, -0.52, -0.34, -0.14, 0.04]);
 const FLUKE_HALF_SPAN = 0.165;
 const FLUKE_AFT_OFFSET = 0.048;
 
@@ -128,6 +128,7 @@ function solveTwoBoneLegIK(hipX, hipY, hipZ, footX, footY, footZ, rootYaw) {
 export function createConstraintsLayer(options = {}) {
   const tailGroundY = Number.isFinite(options.tailGroundY) ? options.tailGroundY : TAIL_GROUND_Y;
   const maxFlukeRoll = Number.isFinite(options.maxFlukeRoll) ? Math.min(options.maxFlukeRoll, MAX_FLUKE_ROLL) : MAX_FLUKE_ROLL;
+  const tailController = createTailControl(tailGroundY);
 
   // Foot contact state (world meters, Y-up, Z-forward).
   const feet = {
@@ -136,13 +137,17 @@ export function createConstraintsLayer(options = {}) {
   };
   let lastFootSwap = 'R';
 
-  // 7-bone whale tail dynamic state (2nd-order oscillators).
+  // Local joint angles and an upstream-to-downstream motion signal.
+  // The signal transports changes along the chain before they drive the
+  // bounded springs, so distal bends follow the body rather than a clock.
   const tailYaw = new Float32Array(TAIL_BONE_COUNT);
   const tailYawV = new Float32Array(TAIL_BONE_COUNT);
   const tailPitch = new Float32Array(TAIL_BONE_COUNT);
   const tailPitchV = new Float32Array(TAIL_BONE_COUNT);
   const tailRoll = new Float32Array(TAIL_BONE_COUNT);
   const tailRollV = new Float32Array(TAIL_BONE_COUNT);
+  const tailDriveYaw = new Float32Array(TAIL_BONE_COUNT);
+  const tailDrivePitch = new Float32Array(TAIL_BONE_COUNT);
   const tailWorldX = new Float32Array(TAIL_BONE_COUNT);
   const tailWorldY = new Float32Array(TAIL_BONE_COUNT);
   const tailWorldZ = new Float32Array(TAIL_BONE_COUNT);
@@ -151,8 +156,11 @@ export function createConstraintsLayer(options = {}) {
   let flukeRollL = 0;
   let flukeRollR = 0;
   let prevRootYaw = 0;
-  let prevRootX = 0;
-  let prevRootZ = 0;
+  let prevRootYawRate = 0;
+  let prevRootY = 0;
+  let prevRootVelX = 0;
+  let prevRootVelY = 0;
+  let prevRootVelZ = 0;
 
   // Secondary spring-bone states (angle + velocity).
   const secPos = new Float32Array(SECONDARY_NAMES.length);
@@ -181,6 +189,7 @@ export function createConstraintsLayer(options = {}) {
   let nextBlinkAt = 3.2;
   let locomotion = 'ground';
   let swimBlend = 0;
+  let tailShapeBlend = 0;
 
   function reset(rootX = 0, rootZ = 0, rootYaw = 0) {
     const cosY = Math.cos(rootYaw);
@@ -201,6 +210,8 @@ export function createConstraintsLayer(options = {}) {
     tailYawV.fill(0);
     tailRoll.fill(0);
     tailRollV.fill(0);
+    tailDriveYaw.fill(0);
+    tailDrivePitch.fill(0);
     for (let i = 0; i < TAIL_BONE_COUNT; i++) {
       tailPitch[i] = i === 0 ? TAIL_REST_WORLD_PITCH[0] : (TAIL_REST_WORLD_PITCH[i] - TAIL_REST_WORLD_PITCH[i - 1]);
       tailPitchV[i] = 0;
@@ -209,8 +220,11 @@ export function createConstraintsLayer(options = {}) {
     flukeRollL = 0;
     flukeRollR = 0;
     prevRootYaw = rootYaw;
-    prevRootX = rootX;
-    prevRootZ = rootZ;
+    prevRootYawRate = 0;
+    prevRootY = 0;
+    prevRootVelX = 0;
+    prevRootVelY = 0;
+    prevRootVelZ = 0;
     secPos.fill(0);
     secVel.fill(0);
     travelAccum = 0;
@@ -218,26 +232,26 @@ export function createConstraintsLayer(options = {}) {
     nextBlinkAt = 3.2;
     locomotion = 'ground';
     swimBlend = 0;
+    tailShapeBlend = 0;
+    tailController.reset();
     evaluateTailFK(rootX, 0, rootZ, rootYaw, 0);
   }
 
   function evaluateTailFK(rootX, rootYOffset, rootZ, rootYaw, tailBasePitchOff) {
-    const sinRoot = Math.sin(rootYaw);
-    const cosRoot = Math.cos(rootYaw);
-
-    // Tail root starts at pelvis back (-Z local)
-    let px = rootX + TAIL_ROOT_LOCAL_Z * sinRoot;
-    let py = Math.max(tailGroundY + 0.04, TAIL_ROOT_LOCAL_Y + rootYOffset);
-    let pz = rootZ + TAIL_ROOT_LOCAL_Z * cosRoot;
+    const { origin } = tailSpan({ rootPosition: [rootX, rootYOffset, rootZ], rootYaw }, tailGroundY);
+    let [px, py, pz] = origin;
 
     let cumYaw = rootYaw;
     let cumPitch = 0;
     let cumRoll = 0;
 
     for (let i = 0; i < TAIL_BONE_COUNT; i++) {
-      cumYaw += tailYaw[i];
+      const nextYaw = clamp(cumYaw + tailYaw[i], rootYaw - TAIL_MAX_CUMULATIVE_YAW, rootYaw + TAIL_MAX_CUMULATIVE_YAW);
+      if (nextYaw !== cumYaw + tailYaw[i]) tailYawV[i] *= 0.2;
+      tailYaw[i] = nextYaw - cumYaw;
+      cumYaw = nextYaw;
       const previousPitch = cumPitch;
-      cumPitch = clamp(cumPitch + tailPitch[i] + (i === 0 ? tailBasePitchOff : 0), -1.25, 0.75);
+      cumPitch = clamp(cumPitch + tailPitch[i] + (i === 0 ? tailBasePitchOff : 0), TAIL_MIN_CUMULATIVE_PITCH, TAIL_MAX_CUMULATIVE_PITCH);
       tailPitch[i] = cumPitch - previousPitch - (i === 0 ? tailBasePitchOff : 0);
       cumRoll += tailRoll[i];
 
@@ -294,10 +308,14 @@ export function createConstraintsLayer(options = {}) {
     const safeRollLimit = Math.min(maxFlukeRoll, maxRollForFloor);
     let safeCumRoll = clamp(cumRoll, -safeRollLimit, safeRollLimit);
 
-    // If flattening reduced roll, reflect gently into tailRoll[endIdx] and damp velocity
+    // Distribute the floor correction along the chain, preserving per-segment
+    // twist limits instead of forcing a large counter-twist into the tip.
     if (safeCumRoll !== cumRoll) {
-      tailRoll[endIdx] += (safeCumRoll - cumRoll);
-      tailRollV[endIdx] *= 0.15;
+      const scale = Math.abs(cumRoll) > 1e-6 ? safeCumRoll / cumRoll : 0;
+      for (let i = 0; i < TAIL_BONE_COUNT; i++) {
+        tailRoll[i] *= scale;
+        tailRollV[i] *= 0.3;
+      }
     }
 
     prevCumRoll = safeCumRoll;
@@ -523,54 +541,96 @@ export function createConstraintsLayer(options = {}) {
     if (feet.L.planted && feet.R.planted) locomotion = 'ground';
   }
 
-  function updateTailDynamics(q, phase, dt, rootVelX, rootVelZ) {
+  function updateTailDynamics(q, phase, dt, rootVelX, rootVelZ, tailActivity, tailControl) {
     const rootX = q[0];
     const rootZ = q[1];
     const rootYOff = q[2];
     const rootYaw = q[3];
 
-    const yawRate = clamp((rootYaw - prevRootYaw) / dt, -5.0, 5.0);
-    const linVelX = (rootX - prevRootX) / dt;
-    const linVelZ = (rootZ - prevRootZ) / dt;
-    const lateralInertia = clamp((linVelX * Math.cos(rootYaw) - linVelZ * Math.sin(rootYaw)) * 0.25, -0.35, 0.35);
+    const yawRate = clamp(angleDelta(rootYaw, prevRootYaw) / dt, -5.0, 5.0);
+    const yawAccel = clamp((yawRate - prevRootYawRate) / dt, -20, 20);
+    const rootVelY = clamp((rootYOff - prevRootY) / dt, -2, 2);
+    const ax = clamp((rootVelX - prevRootVelX) / dt, -6, 6);
+    const az = clamp((rootVelZ - prevRootVelZ) / dt, -6, 6);
+    const ay = clamp((rootVelY - prevRootVelY) / dt, -8, 8);
+    const sinYaw = Math.sin(rootYaw);
+    const cosYaw = Math.cos(rootYaw);
+    const lateralVel = rootVelX * cosYaw - rootVelZ * sinYaw;
+    const lateralAccel = ax * cosYaw - az * sinYaw;
+    const forwardAccel = ax * sinYaw + az * cosYaw;
 
     const baseYawCmd = q[18];
     const basePitchCmd = q[19];
     const waveAmp = clamp(q[20], 0.0, 0.85);
     const flukeTrim = clamp(q[21], -0.28, 0.28);
+    const activity = clamp(finiteOr(tailActivity, waveAmp), 0, 1);
+    const control = tailController.update(q, tailControl, dt);
+    tailShapeBlend = control.shapeBlend;
+    const bodyMotion = clamp(Math.hypot(rootVelX, rootVelY, rootVelZ) / 0.7, 0, 1);
+    // The learned phase and amplitude supply strokes only as part of the
+    // current body activity, with a stronger pitch stroke while floating.
+    const stroke = Math.sin(phase) * waveAmp * (0.045 + activity * 0.16);
+    const rootYawDrive = clamp(
+      baseYawCmd * 0.72 - yawRate * 0.18 - yawAccel * 0.015
+        - lateralVel * 0.26 - lateralAccel * 0.055
+        + stroke * (0.25 + 0.75 * bodyMotion) * (1 - swimBlend * 0.5),
+      -0.72, 0.72,
+    );
+    const rootPitchDrive = clamp(
+      basePitchCmd * 0.58 + q[9] * 0.16 - forwardAccel * 0.045
+        - ay * 0.035 - rootVelY * 0.12 + stroke * (0.2 + 1.4 * swimBlend),
+      -0.36, 0.42,
+    );
+
+    // Update tip-to-root so each segment sees the previous tick's upstream
+    // signal. The distal tail retains its former direction during a reversal.
+    for (let i = TAIL_BONE_COUNT - 1; i >= 0; i--) {
+      const t = i / (TAIL_BONE_COUNT - 1);
+      const rate = i === 0 ? 18 : 13 - t * 4;
+      const alpha = 1 - Math.exp(-rate * dt);
+      tailDriveYaw[i] += ((i === 0 ? rootYawDrive : tailDriveYaw[i - 1]) - tailDriveYaw[i]) * alpha;
+      tailDrivePitch[i] += ((i === 0 ? rootPitchDrive : tailDrivePitch[i - 1]) - tailDrivePitch[i]) * alpha;
+    }
 
     // 2nd-order inertia chain along Tail_01..Tail_07
     const prevRollTotal = prevCumRoll;
+    const dynamicGain = control.dynamicGain;
     for (let i = 0; i < TAIL_BONE_COUNT; i++) {
       const t = i / (TAIL_BONE_COUNT - 1);
-      // Root stiffer, tip softer & lagging for natural hydrodynamic follow-through
-      const stiffness = 62 - t * 28;
-      const damping = 12 - t * 3.5;
-
-      const wave = Math.sin(phase - i * 0.62) * waveAmp * (0.14 + 0.16 * t) * (1 - swimBlend * 0.68);
-      const targetYaw = clamp(
-        (i === 0 ? baseYawCmd * 0.48 : 0) + wave - yawRate * (0.045 + 0.03 * t) - lateralInertia * (0.18 + 0.15 * t),
-        -0.38,
-        0.38,
-      );
+      // The tail root is stiff, the tip is softer and underdamped. Contact
+      // adds drag before the floor projection, reducing rebound into support.
+      const stiffness = 76 - t * 35;
+      const dragging = tailWorldY[i] <= tailGroundY + 0.006 ? 1 : 0;
+      const damping = 10.5 - t * 3 + dragging * 2.5;
+      const previousYawDrive = i === 0 ? 0 : tailDriveYaw[i - 1];
+      const previousPitchDrive = i === 0 ? 0 : tailDrivePitch[i - 1];
+      // Neighbor differences create local curvature where movement changes
+      // direction. Steady drive bends the whole chain gently; a reversal
+      // bends upstream and downstream in opposite directions.
+      const dynamicsYaw =
+        i === 0 ? tailDriveYaw[i] * 0.72
+          : tailDriveYaw[i] * (0.16 + 0.13 * t) + (tailDriveYaw[i] - previousYawDrive) * 0.92;
+      const targetYaw = clamp(control.yaw[i] + dynamicsYaw * dynamicGain, -TAIL_MAX_LOCAL_YAW, TAIL_MAX_LOCAL_YAW);
       const restLocalPitch = i === 0 ? TAIL_REST_WORLD_PITCH[0] : (TAIL_REST_WORLD_PITCH[i] - TAIL_REST_WORLD_PITCH[i - 1]);
-      const swimPitch = swimBlend * Math.sin(phase - i * 0.55) * (0.06 + 0.095 * t) * (0.6 + waveAmp * 0.4);
-      const targetPitch = restLocalPitch + swimPitch + (i === TAIL_BONE_COUNT - 1 ? flukeTrim : basePitchCmd * 0.14);
+      const pitchBend = i === 0 ? tailDrivePitch[i] * 0.6
+        : tailDrivePitch[i] * (0.15 + 0.12 * t) + (tailDrivePitch[i] - previousPitchDrive) * 0.86;
+      const targetPitch = (tailShapeBlend > 0.001 ? control.pitch[i] : restLocalPitch)
+        + (pitchBend + (i === TAIL_BONE_COUNT - 1 ? flukeTrim : 0)) * dynamicGain;
 
       // Gentle banking roll driven by yaw turn & wave, tightly capped per-bone
       const targetRoll = clamp(
-        (-yawRate * 0.025 + Math.sin(phase - i * 0.55) * waveAmp * 0.05) * (0.35 + 0.65 * t),
+        tailDriveYaw[i] * (0.055 + 0.04 * t) + (tailDriveYaw[i] - previousYawDrive) * 0.05,
         -MAX_TAIL_TWIST_PER_BONE,
         MAX_TAIL_TWIST_PER_BONE,
       );
 
       tailYawV[i] += (stiffness * (targetYaw - tailYaw[i]) - damping * tailYawV[i]) * dt;
-      tailYawV[i] = clamp(tailYawV[i], -3.6, 3.6);
-      tailYaw[i] = clamp(tailYaw[i] + tailYawV[i] * dt, -0.38, 0.38);
+      tailYawV[i] = clamp(tailYawV[i], -4.0, 4.0);
+      tailYaw[i] = clamp(tailYaw[i] + tailYawV[i] * dt, -TAIL_MAX_LOCAL_YAW, TAIL_MAX_LOCAL_YAW);
 
-      tailPitchV[i] += (stiffness * (targetPitch - tailPitch[i]) - damping * tailPitchV[i]) * dt;
+      tailPitchV[i] += (stiffness * (targetPitch - tailPitch[i]) - (damping + dragging * 3) * tailPitchV[i]) * dt;
       tailPitchV[i] = clamp(tailPitchV[i], -2.8, 2.8);
-      tailPitch[i] = clamp(tailPitch[i] + tailPitchV[i] * dt, -1.0, 0.65);
+      tailPitch[i] = clamp(tailPitch[i] + tailPitchV[i] * dt, -1.25, 1.25);
 
       tailRollV[i] += (stiffness * (targetRoll - tailRoll[i]) - (damping + 4.0) * tailRollV[i]) * dt;
       tailRollV[i] = clamp(tailRollV[i], -1.2, 1.2);
@@ -595,8 +655,11 @@ export function createConstraintsLayer(options = {}) {
     evaluateTailFK(rootX, rootYOff, rootZ, rootYaw, 0);
 
     prevRootYaw = rootYaw;
-    prevRootX = rootX;
-    prevRootZ = rootZ;
+    prevRootYawRate = yawRate;
+    prevRootY = rootYOff;
+    prevRootVelX = rootVelX;
+    prevRootVelY = rootVelY;
+    prevRootVelZ = rootVelZ;
 
     exportTail();
   }
@@ -732,7 +795,7 @@ export function createConstraintsLayer(options = {}) {
 
     // 5. 7-bone whale tail 2nd-order dynamics + floor contact + anti-flip hard constraint.
     swimBlend = approach(swimBlend, clamp(q[2] / 0.12, 0, 1) * (locomotion !== 'ground' ? 1 : 0), dt * 3);
-    updateTailDynamics(q, phase, dt, actualDx / dt, actualDz / dt);
+    updateTailDynamics(q, phase, dt, actualDx / dt, actualDz / dt, controls.tailActivity, controls.tail);
 
     // 6. Hair / FinEar / Skirt SpringBone secondary dynamics.
     updateSecondarySprings(q, v, dt, actualDx / dt, actualDz / dt, controls.finEar);
@@ -768,10 +831,15 @@ export function createConstraintsLayer(options = {}) {
     tailYawV.fill(0);
     tailPitchV.fill(0);
     tailRollV.fill(0);
+    tailDriveYaw.fill(0);
+    tailDrivePitch.fill(0);
     secVel.fill(0);
-    prevRootX = q[0];
-    prevRootZ = q[1];
     prevRootYaw = q[3];
+    prevRootYawRate = 0;
+    prevRootY = q[2];
+    prevRootVelX = 0;
+    prevRootVelY = 0;
+    prevRootVelZ = 0;
     swimBlend = clamp(q[2] / 0.12, 0, 1);
     evaluateTailFK(q[0], q[2], q[1], q[3], 0);
     exportTail();
@@ -821,6 +889,7 @@ export function createConstraintsLayer(options = {}) {
       tailPitch: tailPitchExport.slice(),
       tailLocalPitch: tailLocalPitchExport.slice(),
       tailRoll: tailRollExport.slice(),
+      tailShapeBlend,
       tailBones: tailBoneRecords.map(b => ({ ...b })),
       flukeRollL,
       flukeRollR,

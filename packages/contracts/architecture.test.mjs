@@ -141,6 +141,13 @@ test('contracts: motion v1 constants and validators', () => {
   assert.equal(intent.mode, 'continuous');
   assert.throws(() => validateMotionIntent({ prompt: '' }), TypeError);
   assert.throws(() => validateMotionIntent({ prompt: 'hi', urgency: 1.5 }), RangeError);
+  const tail = { target: [0.1, 0.2, -0.3], lift: 1, extension: 0, curl: -1 };
+  const directed = validateMotionIntent({ prompt: 'move', tail });
+  assert.deepEqual(directed.tail, tail);
+  assert.ok(Object.isFrozen(directed.tail) && Object.isFrozen(directed.tail.target));
+  for (const invalid of [{ lift: -1 }, { curl: 2 }, { extension: NaN }, { target: [0, 0] }, { pointer: true }]) {
+    assert.throws(() => validateMotionIntent({ prompt: 'idle', tail: invalid }));
+  }
 
   const frame = validatePoseFrame({
     timestampMs: 16.6,
@@ -156,6 +163,10 @@ test('contracts: motion v1 constants and validators', () => {
     contacts: { Foot_L: 'planted', Foot_R: 'planted' },
   });
   assert.equal(Object.isFrozen(frame), true);
+  const curved = validatePoseFrame({ ...frame, tailShapeBlend: .7, tailPitch: frame.tailAngles, tailRoll: frame.tailAngles });
+  assert.equal(curved.tailShapeBlend, .7);
+  assert.ok(Object.isFrozen(curved.tailRoll) && Object.isFrozen(curved.tailPitch));
+  assert.throws(() => validatePoseFrame({ ...frame, tailShapeBlend: -1 }), RangeError);
   assert.throws(() => validatePoseFrame({ ...frame, tailAngles: [0, 0] }), TypeError);
   assert.throws(() => validatePoseFrame({ ...frame, blendShapes: { Mouth_Gulp_Open: 1.2 } }), RangeError);
 

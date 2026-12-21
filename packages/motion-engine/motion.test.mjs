@@ -5,6 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   createMotionEngine,
+  createConstraintsLayer,
+  POSE_DIM,
+  tailSpan,
   encodeIntent,
   blendIntents,
   INTENT_DIM,
@@ -17,6 +20,7 @@ import {
   toContractPoseFrame,
   mapPoseToChibiV1Rig,
 } from './index.mjs';
+import { MAX_TAIL_TWIST_PER_BONE } from './constraints.mjs';
 import { validateMotionIntent, validatePoseFrame } from '../contracts/motion.mjs';
 import { validateTravel } from '../engine/locomotion.mjs';
 import { AUTONOMY_MOODS } from './intent_encoder.mjs';
@@ -607,6 +611,112 @@ test('7-bone whale tail: zero floor penetration and zero fluke axial flip over 1
     assert.ok(Math.abs(f.flukeRollL) <= MAX_FLUKE_ROLL + 1e-4 && Math.abs(f.flukeRollR) <= MAX_FLUKE_ROLL + 1e-4);
   }
   assert.ok(touchedCushion, 'Expected tail to contact elevated cushion floor plane');
+});
+
+test('tail curvature follows real turn and acceleration commands with causal segment lag and settling', () => {
+  const constraints = createConstraintsLayer();
+  const q = new Float32Array(POSE_DIM);
+  const v = new Float32Array(POSE_DIM);
+  // Zero phase and no wave command: only real changes in heading and
+  // velocity drive this experiment.
+  const frames = [];
+  for (let tick = 0; tick < 160; tick++) {
+    if (tick < 25) q[3] += 0.04;
+    else if (tick < 65) q[3] -= 0.045;
+    else if (tick < 80) q[3] += 0.04;
+    frames.push(constraints.apply(q, v, 0, 0, 0, DT, false));
+  }
+  assert.ok(frames[14].tailAngles[0] < -0.2);
+  assert.ok(Math.abs(frames[14].tailAngles[6]) < 0.02, 'distal tail starts later than the root');
+  assert.ok(frames[60].tailAngles[0] > 0.2 && frames[60].tailAngles[6] < -0.08,
+    'reversal produces opposite curvature along the same chain');
+  assert.ok(frames.at(-1).tailAngles.every(yaw => Math.abs(yaw) < 0.03));
+  for (const frame of frames) {
+    assert.ok(frame.tailBones.every(bone => bone.y >= TAIL_GROUND_Y - 1e-6));
+    assert.ok(frame.tailRoll.every(roll => Math.abs(roll) <= MAX_TAIL_TWIST_PER_BONE + 1e-6));
+  }
+
+  constraints.reset();
+  q.fill(0);
+  v.fill(0);
+  const translation = Array.from({ length: 150 }, (_, tick) =>
+    constraints.apply(q, v, 0, tick < 45 ? 0.5 : tick < 70 ? -0.5 : 0, 0, DT, false));
+  assert.ok(translation[20].tailAngles[0] < -0.1 && Math.abs(translation[20].tailAngles[6]) < 0.015);
+  assert.ok(translation[65].tailAngles[0] > 0.06 && translation[65].tailAngles[6] < -0.02);
+  assert.ok(translation[95].tailAngles[0] < 0 && translation[95].tailAngles[3] > 0.04,
+    'the stopping body leaves a damped rebound traveling down the tail');
+  assert.ok(translation.at(-1).tailAngles.every(yaw => Math.abs(yaw) < 0.02));
+});
+
+test('independent tail intent extends, lifts, curls toward a point, retargets and releases continuously', () => {
+  const engine = createMotionEngine({ autoBlink: false });
+  engine.setIntent({ prompt: 'idle', spatialTarget: [0, 0, 0] });
+  const run = ticks => {
+    let frame = engine.getState().frame;
+    for (let i = 0; i < ticks; i++) {
+      const next = engine.step(DT);
+      assert.ok(next.tailBones.every(bone => bone.y >= TAIL_GROUND_Y - 1e-6));
+      assert.ok(next.tailRoll.every(roll => Math.abs(roll) <= MAX_TAIL_TWIST_PER_BONE + 1e-6));
+      assert.ok(next.tailLocalPitch.every((pitch, index) => Math.abs(pitch - frame.tailLocalPitch[index]) < 0.10));
+      frame = next;
+    }
+    return frame;
+  };
+  const rest = run(150);
+  const { origin, length } = tailSpan(rest);
+  const before = engine.getState();
+  assert.equal(engine.setTailTarget([0, 1, 0]), false, 'tracking alone cannot grant a tail intent');
+  engine.setTailIntent({ extension: 1 });
+  assert.deepEqual(engine.getState().q, before.q);
+  assert.deepEqual(engine.getState().v, before.v);
+  assert.deepEqual(engine.getState().target, before.target);
+  assert.equal(engine.getState().phase, before.phase);
+  const extended = run(240);
+  assert.ok(extended.tailPitch.every(pitch => Math.abs(pitch) < 0.025));
+  const end = extended.tailBones.at(-1);
+  assert.ok(Math.abs(Math.hypot(end.x - origin[0], end.y - origin[1], end.z - origin[2]) - length) < 0.02);
+  engine.setTailIntent({ extension: 1, lift: 1 });
+  const lifted = run(240);
+  assert.ok(lifted.tailPitch.every(pitch => pitch > 0.85));
+  assert.ok(lifted.tailBones.at(-1).y - end.y > 0.28);
+  assert.ok(lifted.tailShapeBlend > 0.99);
+
+  const target = [origin[0] + 0.2, origin[1] + 0.12, origin[2] - 0.2];
+  const tipDistance = (frame, point) => {
+    const tip = frame.tailBones.at(-1);
+    return Math.hypot(tip.x - point[0], tip.y - point[1], tip.z - point[2]);
+  };
+  engine.setTailIntent({ target, curl: 0.55, lift: 0.45 });
+  const curled = run(240);
+  assert.ok(tipDistance(curled, target) < 0.13 && tipDistance(curled, target) < tipDistance(rest, target) * 0.5);
+  assert.ok(curled.tailAngles.some(yaw => yaw < -0.1) && curled.tailAngles.some(yaw => yaw > 0.03));
+  const newTarget = [origin[0] - 0.17, origin[1] + 0.11, origin[2] - 0.23];
+  const prior = engine.getState();
+  assert.equal(engine.setTailTarget(newTarget), true);
+  assert.deepEqual(engine.getState().target, prior.target);
+  assert.equal(engine.getState().phase, prior.phase);
+  const retargeted = run(240);
+  assert.ok(tipDistance(retargeted, newTarget) < 0.08);
+  // A high curl aims the last several sections around the object, leaving
+  // clearance at the center instead of aiming only the fluke endpoint there.
+  const wrapCenter = [origin[0] + 0.18, origin[1] + 0.08, origin[2] - 0.19];
+  engine.setTailIntent({ target: wrapCenter, curl: 1, lift: 0.3 });
+  const wrapped = run(240);
+  const radial = wrapped.tailBones.slice(-4).map(bone => [bone.x - wrapCenter[0], bone.y - wrapCenter[1], bone.z - wrapCenter[2]]);
+  const radii = radial.map(vector => Math.hypot(...vector));
+  assert.ok(radii.every(radius => radius > 0.035 && radius < 0.20));
+  assert.ok(radii.at(-1) > 0.08, 'the wrapped end should leave a radius around the object');
+  const dot = radial[0].reduce((sum, value, axis) => sum + value * radial.at(-1)[axis], 0);
+  assert.ok(Math.acos(Math.max(-1, Math.min(1, dot / (radii[0] * radii.at(-1))))) > 0.9);
+  for (let i = 1; i < wrapped.tailPitch.length; i++) {
+    assert.ok(Math.abs(wrapped.tailPitch[i] - wrapped.tailPitch[i - 1]) < 0.45, 'the wrapping arc should distribute pitch across segments');
+  }
+  assert.equal(engine.setTailTarget(null), true);
+  assert.equal(engine.getState().tail.target, undefined);
+  engine.setTailIntent(null);
+  const released = run(240);
+  assert.ok(released.tailShapeBlend < 0.01);
+  assert.ok(released.tailPitch.every((pitch, index) => Math.abs(pitch - rest.tailPitch[index]) < 0.05));
 });
 
 test('reset restores neutral pose and zero travel cleanly', () => {
