@@ -6,7 +6,7 @@
 
 ## 5A 共享基础
 
-- [本地生活调度](../packages/companion/src/life.rs)和[存档](../packages/companion/src/chat_store.rs)保留按实例隔离、跨形态活动、有限离线结算和放书确认。书在手里、书在沙发边和读到哪一句要分开。当前存档尚无句内书签。
+- [本地生活调度](../packages/companion/src/life.rs)和[存档](../packages/companion/src/chat_store.rs)保留按实例隔离、跨形态活动、有限离线结算和放书确认。书在手里、书在沙发边和读到哪一句要分开。已有段内字符书签，仍需接入实际书页与目光回执。
 - [Jetson 文字邀请](../evaluations/results/jetson-invitations.md)已用临时服务验证。[工程语音](../evaluations/results/jetson-engineered-voice.md)还需真麦、回声和声学时延实测。
 - 旧版 Windows alpha.15 封存在 `archive/aqua-fixed-motion-alpha15`，只用于回归对照。它的播放表现和资源数据不能证明实时骨骼可用。
 
