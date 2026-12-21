@@ -104,6 +104,34 @@ export const SKILL_PROTOTYPES = Object.freeze({
   }),
 });
 
+// Authorized desktop moods use the same continuous descriptors as the body
+// policy. They influence affect without introducing action/scene weights.
+// Kinematic order mirrors the prototypes above; only energy, tilt and tail
+// activity are applied as affect modifiers, leaving task speed unchanged.
+const AUTONOMY_AFFECTS = Object.freeze({
+  calm: SKILL_PROTOTYPES.idle,
+  curious: SKILL_PROTOTYPES.sneak_peek,
+  cheerful: Object.freeze({
+    kinematics: [0.68, 0.30, 0.0, 0.20, 0.18, 0.72],
+    expression: [0.22, 0.08, 0.15, 0.86, 0.06, 0.85],
+  }),
+  focused: SKILL_PROTOTYPES.read,
+  playful: Object.freeze({
+    kinematics: [0.94, 0.45, -0.07, 0.28, 0.55, 0.98],
+    expression: [0.25, 0.13, 0.65, 0.88, 0.02, 0.90],
+  }),
+  sleepy: SKILL_PROTOTYPES.sleep,
+  pouty: Object.freeze({
+    kinematics: [0.36, 0.12, 0.22, 0.04, -0.30, 0.22],
+    expression: [0.14, 0.52, 0.10, 0.03, 0.22, -0.72],
+  }),
+  surprised: Object.freeze({
+    kinematics: [0.86, 0.08, 0.03, -0.05, 0.38, 0.52],
+    expression: [0.74, 0.0, 0.96, 0.04, 0.0, 0.32],
+  }),
+});
+export const AUTONOMY_MOODS = Object.freeze(Object.keys(AUTONOMY_AFFECTS));
+
 const DIRECTION_RULES = Object.freeze([
   { re: /(最右边|右方|右侧|右边|往右|向右|靠右|far right|to the right|\bright\b)/i, axis: 0, sign: 1, mag: 0.7 },
   { re: /(最左边|左方|左侧|左边|往左|向左|靠左|far left|to the left|\bleft\b)/i, axis: 0, sign: -1, mag: 0.7 },
@@ -387,7 +415,9 @@ export function encodeIntent(input, options = {}) {
   }
 
   // Preserve skill weights; adapt existing affect descriptors for known moods.
-  const affect = Object.values(SKILL_PROTOTYPES).find(proto => proto.mood === explicitMood);
+  const affect = Object.hasOwn(AUTONOMY_AFFECTS, explicitMood)
+    ? AUTONOMY_AFFECTS[explicitMood]
+    : Object.values(SKILL_PROTOTYPES).find(proto => proto.mood === explicitMood);
   if (affect) {
     for (let i = 0; i < 6; i++) {
       vector[EXPRESSION_OFFSET + i] = vector[EXPRESSION_OFFSET + i] * 0.6 + affect.expression[i] * 0.4;

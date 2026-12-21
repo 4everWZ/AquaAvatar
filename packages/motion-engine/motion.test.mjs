@@ -19,9 +19,63 @@ import {
 } from './index.mjs';
 import { validateMotionIntent, validatePoseFrame } from '../contracts/motion.mjs';
 import { validateTravel } from '../engine/locomotion.mjs';
+import { AUTONOMY_MOODS } from './intent_encoder.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DT = 1 / 60;
+
+test('authorized Rust moods match continuous affect modifiers and change the actual neural pose', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../companion/src/autonomy.rs'), 'utf8');
+  const list = source.match(/const\s+MOODS\s*:\s*&\[\s*&str\s*\]\s*=\s*&\[([\s\S]*?)\]\s*;/);
+  assert.ok(list, 'Rust mood declaration could not be found');
+  const rustMoods = [...list[1].matchAll(/"([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual([...AUTONOMY_MOODS].sort(), rustMoods.sort());
+
+  const prompt = '向右移动';
+  const target = [0.73, 0, 0.81];
+  const urgency = 0.57;
+  const base = encodeIntent({ prompt, target, urgency });
+  const descriptors = new Map();
+  const traces = new Map();
+  for (const mood of AUTONOMY_MOODS) {
+    const encoded = encodeIntent({ prompt, target, urgency, mood });
+    assert.deepEqual(encoded.skillWeights, base.skillWeights);
+    assert.deepEqual(encoded.spatialOffset, base.spatialOffset);
+    assert.deepEqual(encoded.vector.slice(22), base.vector.slice(22));
+    assert.equal(encoded.vector[11], base.vector[11]);
+    descriptors.set(mood, encoded.vector);
+
+    const motion = createMotionEngine({ autoBlink: false });
+    motion.setIntent({ prompt, spatialTarget: target, urgency, mood });
+    const poses = [];
+    for (let tick = 0; tick < 120; tick++) {
+      // Compare actual exported skeletal and face channels, independently of
+      // the metadata or deterministic destination controller.
+      const pose = toContractPoseFrame(motion.step(DT));
+      poses.push([...Object.values(pose.joints), ...Object.values(pose.blendShapes), ...pose.tailLocalPitch]);
+    }
+    traces.set(mood, poses);
+  }
+
+  const cheerful = descriptors.get('cheerful');
+  const playful = descriptors.get('playful');
+  const pouty = descriptors.get('pouty');
+  const surprised = descriptors.get('surprised');
+  assert.ok(cheerful[19] > base.vector[19], 'cheerful raises the happy-eye descriptor');
+  assert.ok(playful[10] > cheerful[10] && playful[15] > cheerful[15] && playful[18] > cheerful[18]);
+  assert.ok(pouty[17] > base.vector[17] && pouty[21] < base.vector[21]);
+  assert.ok(surprised[16] > cheerful[16] && surprised[18] > cheerful[18]);
+
+  for (let a = 0; a < AUTONOMY_MOODS.length; a++) {
+    for (let b = a + 1; b < AUTONOMY_MOODS.length; b++) {
+      const left = AUTONOMY_MOODS[a];
+      const right = AUTONOMY_MOODS[b];
+      assert.ok(vecDistance(descriptors.get(left), descriptors.get(right)) > 0.10, `${left}/${right} descriptors`);
+      const largestChange = Math.max(...traces.get(left).map((pose, tick) => vecDistance(pose, traces.get(right)[tick])));
+      assert.ok(largestChange > 0.08, `${left}/${right} must produce distinguishable exported poses`);
+    }
+  }
+});
 
 test('contract destinations stay absolute, gaze and active fin ears steer independently, mood and urgency drive continuous descriptors', () => {
   const idle = createMotionEngine({ autoBlink: false });
