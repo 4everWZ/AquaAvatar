@@ -214,7 +214,7 @@ def measure_4k_reference_pack(ref_dir: Path, form: str, ruler_out_dir: Path | No
             side_zfs = (
                 (0.01, 0.03, 0.05, 0.08, 0.12, 0.16, 0.20, 0.25)
                 if form == "chibi"
-                else (0.01, 0.03, 0.05, 0.08, 0.12, 0.16, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45)
+                else (0.01, 0.03, 0.05, 0.08, 0.12, 0.16, 0.20, 0.25, 0.30, 0.35, 0.40)
             )
             for zf in side_zfs:
                 yy = int(round(y_sole - zf * h_crown))

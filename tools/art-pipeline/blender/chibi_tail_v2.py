@@ -54,17 +54,17 @@ STATIONS: tuple[tuple[float, float, float, float, float], ...] = (
     (0.104, 0.378, 0.108, 0.070, 0.40),
     (0.128, 0.330, 0.122, 0.092, 0.95),
     (0.138, 0.274, 0.114, 0.096, 1.55),
-    (0.146, 0.218, 0.088, 0.087, 2.20),
-    (0.157, 0.164, 0.074, 0.076, 2.85),
-    (0.169, 0.116, 0.074, 0.065, 3.45),
-    (0.198, 0.078, 0.082, 0.047, 4.00),
-    (0.240, 0.052, 0.118, 0.031, 4.50),
-    (0.289, 0.040, 0.218, 0.022, 4.95),
-    (0.338, 0.032, 0.278, 0.017, 5.35),
-    (0.378, 0.024, 0.298, 0.012, 5.65),
-    (0.408, 0.017, 0.306, 0.008, 5.85),
-    (0.425, 0.011, 0.308, 0.003, 6.00),
-    (0.432, 0.007, 0.306, 0.000, 6.00),
+    (0.147, 0.218, 0.088, 0.088, 2.20),
+    (0.159, 0.164, 0.074, 0.077, 2.85),
+    (0.175, 0.118, 0.074, 0.069, 3.45),
+    (0.203, 0.083, 0.085, 0.049, 4.00),
+    (0.242, 0.055, 0.124, 0.032, 4.50),
+    (0.290, 0.043, 0.220, 0.023, 4.95),
+    (0.338, 0.034, 0.278, 0.017, 5.35),
+    (0.378, 0.026, 0.298, 0.012, 5.65),
+    (0.408, 0.018, 0.306, 0.008, 5.85),
+    (0.425, 0.012, 0.307, 0.003, 6.00),
+    (0.432, 0.008, 0.304, 0.000, 6.00),
 )
 
 
@@ -133,8 +133,8 @@ def generate_chibi_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], n
     u = np.abs(sin_a)
 
     # Sleek tapered crescent whale-fluke wingtips matching chibi-3view-structure-4k.png Row 3 Right
-    # (gentle smooth outer tip rounding so leading & trailing arcs converge organically with ZERO sharp dart beak!)
-    tip_round_x = 1.0 - 0.042 * trailing * (u ** 3.4)
+    # (gentle smooth outer tip rounding with ZERO inflection pinch or duck-bill hook!)
+    tip_round_x = 1.0 - 0.024 * trailing * (u ** 3.2)
     x = rx[:, None] * sin_a * tip_round_x
 
     # Strictly C-infinity even midline lobe kernels (ZERO V-crease at u=|sin_a|=0!)
@@ -148,17 +148,18 @@ def generate_chibi_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], n
     ventral_side = np.maximum(0.0, -cos_a)
     dorsal_side = np.maximum(0.0, cos_a)
     local_n = rn[:, None] * cos_a * foil_profile
-    # Smooth monotonic ventral heel curve closing 1.5..8%H gap right behind shoe heels (ZERO pouch bulge, >=10mm leg gap!)
+    # Smooth strictly monotonic ventral heel curve hugging behind socks & shoes (ZERO 11%H S-wiggle, >=10mm leg gap!)
     heel_env = _smootherstep(0.32, 0.54, s_row) * (1.0 - _smootherstep(0.62, 0.84, s_row))
     heel_shape = (ventral_side ** 1.08) * np.exp(-((u / 0.54) ** 2))
     local_n = local_n - 0.022 * heel_env * heel_shape
 
-    # Structure-4K Row 3 Right strictly unimodal horizontal crescent planform:
+    # Structure-4K Row 3 Right strictly unimodal & convex-monotonic horizontal crescent planform:
     # Central heart-notch (u=0) -> ONE plush convex mid-lobe belly around u~0.44
-    # -> smooth gentle concave sweep forward into a single sleek tapered crescent wingtip at u=1.0!
+    # -> smooth power-arc forward sweep (nonzero slope at u=1 -> ZERO outer trailing-edge W-pinch/beak!).
     lobe_belly = _even_lobe(u, 0.44, power=1.0)
     tip_s = _smootherstep(0.60, 0.94, s_row)
-    tip_sweep_fwd = _smootherstep(0.46, 1.00, u) * tip_s
+    u_out = np.clip((u - 0.44) / 0.56, 0.0, 1.0)
+    tip_sweep_fwd = (u_out ** 1.60) * tip_s
     blade_sweep = fan * (0.015 * lobe_belly) - 0.044 * tip_sweep_fwd
     notch_env = _smootherstep(0.58, 0.90, s_row)
     notch_recess = notch_env * 0.088 * np.exp(-((u / 0.175) ** 2))
@@ -167,17 +168,17 @@ def generate_chibi_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], n
     y = cy[:, None] + ny[:, None] * local_n + local_t
     z = cz[:, None] + nz[:, None] * local_n
 
-    # Strictly monotonic ventral heel curve closing 1.5..8%H behind shoes (ZERO chin/pouch bulge, >=10mm calf/sock gap!)
-    heel_tuck = _smootherstep(0.35, 0.57, s_row) * (1.0 - _smootherstep(0.63, 0.85, s_row)) * heel_shape
-    y = y - 0.068 * heel_tuck
+    # Strictly monotonic ventral heel curve closing 1.5..8%H behind shoes (ZERO chin/pouch bulge, >=10mm leg gap!)
+    heel_tuck = _smootherstep(0.35, 0.57, s_row) * (1.0 - _smootherstep(0.64, 0.86, s_row)) * heel_shape
+    y = y - 0.077 * heel_tuck
 
-    # Subtle hydrodynamic mid-lobe camber (sleek horizontal whale fin, ZERO fat doorstop dome!)
-    shoulder_env = _smootherstep(0.56, 0.80, s_row) * (1.0 - _smootherstep(0.84, 1.00, s_row))
-    lobe_dome_z = shoulder_env * 0.010 * _even_lobe(u, 0.48, power=1.0) * (0.30 + 0.70 * dorsal_side)
+    # Graceful thin silk-wing camber (sleek ~32mm blade thickness, NEVER a fat doorstop, yet sculptural in Front 0° & Side 90°!)
+    shoulder_env = _smootherstep(0.56, 0.80, s_row) * (1.0 - _smootherstep(0.86, 1.00, s_row))
+    lobe_dome_z = shoulder_env * 0.014 * _even_lobe(u, 0.50, power=1.0) * (0.35 + 0.65 * dorsal_side)
     # Graceful central heart-notch arch ONLY near trailing notch (s>=0.72) so lower heel stays smoothly grounded!
     notch_arch_z = _smootherstep(0.72, 0.98, s_row) * 0.012 * np.exp(-((u / 0.18) ** 2))
-    # Subtle graceful silk camber along outer crescent wingtips (delicate horizontal fin tips!)
-    tip_lift_z = fan * 0.012 * _smootherstep(0.64, 1.00, u) * _smootherstep(0.68, 1.00, s_row)
+    # Subtle graceful silk camber along outer crescent wingtips (delicate flowing twin horizontal blades!)
+    tip_lift_z = fan * 0.018 * _smootherstep(0.54, 1.00, u) * _smootherstep(0.66, 1.00, s_row)
     z = z + lobe_dome_z + notch_arch_z + tip_lift_z
 
     # Ground twin rounded ventral lobe cushions + smooth lower ankle floor contact (100% C-infinity even at u=0!)
@@ -381,7 +382,14 @@ def _make_tail_material(mesh: bpy.types.Mesh, vcol_name: str) -> bpy.types.Mater
     dot.inputs[1].default_value = Vector((-0.34, 0.64, 0.69)).normalized()
 
     cel = _ramp(dot.outputs["Value"], -0.26, 0.66, 0.0, 1.0)
-    shaded = _mix(1.0, vc.outputs["Color"], _mix(cel, (0.40, 0.52, 0.92), (1.06, 1.05, 1.03)), "MULTIPLY")
+    # Protect the luminous pearlescent lavender-white ventral belly from dark rear-key cel shadow crushing
+    # (in Side 90° the front-facing belly has dot < 0; lifting shadow only on pale belly keeps sapphire rich!).
+    bw = tree.nodes.new("ShaderNodeRGBToBW")
+    tree.links.new(vc.outputs["Color"], bw.inputs["Color"])
+    pale_belly = _ramp(bw.outputs["Val"], 0.46, 0.78, 0.0, 0.78)
+    cel_col = _mix(cel, (0.40, 0.52, 0.92), (1.06, 1.05, 1.03))
+    cel_col = _mix(pale_belly, cel_col, (0.94, 0.95, 1.02))
+    shaded = _mix(1.0, vc.outputs["Color"], cel_col, "MULTIPLY")
 
     spec = _ramp(dot.outputs["Value"], 0.76, 0.97, 0.0, 0.18)
     shaded = _mix(spec, shaded, (0.48, 0.84, 1.0), "SCREEN")

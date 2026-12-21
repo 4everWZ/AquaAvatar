@@ -360,20 +360,37 @@ def check_bloomers_and_tail_hole(form: str, arm_obj, tail_verts: list[tuple[floa
     if ruffle_above_mm > 15.0:
         failures.append(f"ruffle_collar_floats_above_bloomer_waist:{ruffle_above_mm:.1f}mm")
 
-    # Verify Mature's underlying Body hip/pelvis undergarment does NOT poke through the rear/side bloomers!
+    # Verify Mature's underlying Body hip/pelvis/thigh mesh does NOT poke through the bloomers!
     if form == "mature":
         body_obj = bpy.data.objects.get("Body")
         if body_obj is not None:
-            bw, _ = _eval_world(body_obj, deps)
+            bw, btris = _eval_world(body_obj, deps)
             bvgn = {vg.index: vg.name for vg in body_obj.vertex_groups}
-            hip_leg_ids = [
+            hip_leg_set = {
                 v.index for v in body_obj.data.vertices
                 if (best := max(v.groups, key=lambda g: g.weight, default=None)) is not None
                 and any(k in bvgn.get(best.group, "").lower() for k in ("hip", "pelvis", "leg", "spine"))
-            ]
-            bp = bw[hip_leg_ids]
-            # Check rear/side hip & thigh zone behind y=-0.03 where bloomers cover Body cleanly
-            bp_zone = bp[(bp[:, 2] >= float(b_pts[:, 2].min()) + 0.025) & (bp[:, 2] <= float(b_pts[:, 2].max()) - 0.025) & (bp[:, 1] >= -0.03)]
+            }
+            # Include both vertices AND triangle centroids/edge midpoints so tall thigh quads
+            # spanning z=0.74..0.79 can never slip between Z vertex rings undetected!
+            hip_leg_ids = sorted(hip_leg_set)
+            samples = [bw[hip_leg_ids]]
+            extra_pts = []
+            for i0, i1, i2 in btris:
+                if i0 in hip_leg_set and i1 in hip_leg_set and i2 in hip_leg_set:
+                    p0, p1, p2 = bw[i0], bw[i1], bw[i2]
+                    z_hi = max(p0[2], p1[2], p2[2])
+                    z_lo = min(p0[2], p1[2], p2[2])
+                    if z_hi >= float(b_pts[:, 2].min()) and z_lo <= float(b_pts[:, 2].max()):
+                        extra_pts.append((p0 + p1 + p2) / 3.0)
+                        extra_pts.append(0.5 * (p0 + p1))
+                        extra_pts.append(0.5 * (p1 + p2))
+                        extra_pts.append(0.5 * (p2 + p0))
+            if extra_pts:
+                samples.append(np.asarray(extra_pts, dtype=np.float64))
+            bp = np.vstack(samples)
+            # Check rear & outer-side hip/thigh zone covered by bloomers (excluding very bottom hem edge)
+            bp_zone = bp[(bp[:, 2] >= float(b_pts[:, 2].min()) + 0.025) & (bp[:, 2] <= float(b_pts[:, 2].max()) - 0.025) & (bp[:, 1] >= -0.06)]
             bl_ang = np.arctan2(b_pts[:, 1], b_pts[:, 0])
             bl_r = np.hypot(b_pts[:, 0], b_pts[:, 1])
             body_poke = 0
@@ -384,7 +401,7 @@ def check_bloomers_and_tail_hole(form: str, arm_obj, tail_verts: list[tuple[floa
                 ang = float(np.arctan2(pt[1], pt[0]))
                 rad = float(np.hypot(pt[0], pt[1]))
                 d_ang = np.abs(np.arctan2(np.sin(bl_ang - ang), np.cos(bl_ang - ang)))
-                m = (np.abs(b_pts[:, 2] - pt[2]) < 0.018) & (d_ang < 0.16)
+                m = (np.abs(b_pts[:, 2] - pt[2]) < 0.012) & (d_ang < 0.16)
                 if np.any(m) and rad > float(bl_r[m].max()) + 0.002:
                     body_poke += 1
             details["body_hip_poke_verts"] = body_poke

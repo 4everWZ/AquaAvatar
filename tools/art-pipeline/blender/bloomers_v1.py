@@ -58,27 +58,28 @@ BLOOMER_SPEC = {
         "leg_l": "upper_leg.L",
         "leg_r": "upper_leg.R",
         "tail_bone": "Aqua_caudal_01",
-        # Full snowy Victorian bloomers seated STRICTLY outside Body hips AND inside Mature's tailored overskirt,
-        # reaching cleanly up to the bodice waist ribbon & tucked well above raised mid-thigh skirt hem (~580mm).
-        "waist_z": 1.016,
-        "hem_z": 0.728,
+        # Full snowy Victorian bloomers seated STRICTLY outside Body hips/thighs AND inside Mature's tailored overskirt,
+        # reaching cleanly up to the bodice waist ribbon & tucked well above raised mid-thigh skirt hem (~555-595mm).
+        "waist_z": 0.998,
+        "hem_z": 0.722,
         "pelvis_cy": 0.006,
-        "waist_rx": 0.108,
-        "waist_ry": 0.072,
-        "puff_rx": 0.172,
-        "puff_ry": 0.120,
-        "puff_bias": 1.04,
+        "waist_rx": 0.112,
+        "waist_ry": 0.074,
+        "puff_rx": 0.174,
+        "puff_ry": 0.122,
+        "puff_bias": 1.02,
         "leg_cx": 0.068,
-        "leg_rx": 0.100,
-        "leg_ry": 0.098,
-        "cuff_z_h": 0.032,
-        # Tail-hole ruffled collar hugging Mature tail root snugly inside the rear skirt split (zero skirt poke!)
-        "hole_center": (0.0, 0.102, 0.896),
-        "hole_normal": (0.0, 0.78, -0.62),
+        "leg_rx": 0.104,
+        "leg_ry": 0.100,
+        "cuff_z_h": 0.038,
+        # Tail-hole ruffled collar seated snugger/lower inside the rear skirt split so ZERO white ruffle peeks
+        # above the blue tail root under the bow knot in standing Rear 180° / Rear 3/4 / WebGL2!
+        "hole_center": (0.0, 0.096, 0.866),
+        "hole_normal": (0.0, 0.74, -0.67),
         "hole_rx": 0.106,
-        "hole_rz": 0.078,
-        "band_tube": 0.012,
-        "frill_rad": 0.016,
+        "hole_rz": 0.062,
+        "band_tube": 0.011,
+        "frill_rad": 0.014,
         "frill_pleats": 32,
     },
 }
@@ -169,13 +170,18 @@ def _build_bloomer_mesh_data(cfg: dict[str, Any]) -> tuple[list[tuple[float, flo
     grid = np.zeros((n_v + 1, n_u), dtype=np.int64)
     in_hole = np.zeros((n_v + 1, n_u), dtype=bool)
     puff_bias = float(cfg.get("puff_bias", 1.0))
+    # Lower pumpkin hem radius meets twin thigh cuffs smoothly so lower shell never pinches into thighs!
+    bot_rx_min = max(cfg["waist_rx"] * 0.92, cfg["leg_cx"] + cfg["leg_rx"] * 0.88)
+    bot_ry_min = max(cfg["waist_ry"] * 0.92, cfg["leg_ry"] * 0.96)
     for iv in range(n_v + 1):
         t = iv / n_v
         z = z_top * (1.0 - t) + z_bot * t
         t_p = t ** puff_bias
         puff = math.sin(t_p * math.pi) ** 0.78
-        rx = cfg["waist_rx"] * (1.0 - t * 0.08) + (cfg["puff_rx"] - cfg["waist_rx"]) * puff
-        ry = cfg["waist_ry"] * (1.0 - t * 0.08) + (cfg["puff_ry"] - cfg["waist_ry"]) * puff
+        base_rx = cfg["waist_rx"] * (1.0 - t * 0.08) + (bot_rx_min - cfg["waist_rx"] * 0.92) * (t ** 2.2)
+        base_ry = cfg["waist_ry"] * (1.0 - t * 0.08) + (bot_ry_min - cfg["waist_ry"] * 0.92) * (t ** 2.2)
+        rx = base_rx + max(0.0, cfg["puff_rx"] - base_rx) * puff
+        ry = base_ry + max(0.0, cfg["puff_ry"] - base_ry) * puff
         crotch_pinch = (max(0.0, (t - 0.55) / 0.45) ** 1.4)
         for iu in range(n_u):
             ang = iu * math.tau / n_u
@@ -220,8 +226,8 @@ def _build_bloomer_mesh_data(cfg: dict[str, Any]) -> tuple[list[tuple[float, flo
         lcx = sign * cfg["leg_cx"]
         for iv in range(nv_c + 1):
             t = iv / nv_c
-            z = z_bot + cuff_h * 0.35 - t * cuff_h
-            flare = 1.0 + 0.22 * (t ** 1.2)
+            z = z_bot + cuff_h * 0.55 - t * cuff_h
+            flare = 1.0 + 0.20 * (t ** 1.2)
             for iu in range(nu_c):
                 ang = iu * math.tau / nu_c
                 scallop = 1.0 + 0.092 * math.sin(ang * 12.0) * (0.25 + 0.75 * t)
@@ -433,18 +439,41 @@ def _clamp_inside_outer_skirt(
     sk_r = np.hypot(sk[:, 0], sk[:, 1])
     y_front_lim = 0.085 if form == "mature" else 0.070
 
-    # For Mature, extract hip/leg/spine Body vertices so rear/side bloomer sits strictly OUTSIDE Body undergarment!
+    # For Mature, extract hip/leg/spine Body vertices PLUS thigh triangle centroids/midpoints so
+    # tall thigh quads (spanning z=0.74..0.79) can NEVER poke through the bloomer shell!
     bp = bp_ang = bp_r = None
     if form == "mature" and bpy.data.objects.get("Body") is not None:
         bobj = bpy.data.objects["Body"]
-        bw = _eval_pts(bobj)
+        ev_b = bobj.evaluated_get(deps)
+        me_b = ev_b.to_mesh()
+        try:
+            me_b.calc_loop_triangles()
+            co_b = np.empty(len(me_b.vertices) * 3, dtype=np.float32)
+            me_b.vertices.foreach_get("co", co_b)
+            mb = np.asarray(ev_b.matrix_world, dtype=np.float64)
+            bw = co_b.reshape((-1, 3)).astype(np.float64) @ mb[:3, :3].T + mb[:3, 3]
+            btris = [(int(t.vertices[0]), int(t.vertices[1]), int(t.vertices[2])) for t in me_b.loop_triangles]
+        finally:
+            ev_b.to_mesh_clear()
         bvgn = {vg.index: vg.name for vg in bobj.vertex_groups}
-        ids = [
+        id_set = {
             v.index for v in bobj.data.vertices
             if (best := max(v.groups, key=lambda g: g.weight, default=None)) is not None
             and any(k in bvgn.get(best.group, "").lower() for k in ("hip", "pelvis", "leg", "spine"))
-        ]
-        bp = bw[ids]
+        }
+        chunks_b = [bw[sorted(id_set)]]
+        extra_b = []
+        for i0, i1, i2 in btris:
+            if i0 in id_set and i1 in id_set and i2 in id_set:
+                p0, p1, p2 = bw[i0], bw[i1], bw[i2]
+                if max(p0[2], p1[2], p2[2]) >= 0.68 and min(p0[2], p1[2], p2[2]) <= 1.03:
+                    extra_b.append((p0 + p1 + p2) / 3.0)
+                    extra_b.append(0.5 * (p0 + p1))
+                    extra_b.append(0.5 * (p1 + p2))
+                    extra_b.append(0.5 * (p2 + p0))
+        if extra_b:
+            chunks_b.append(np.asarray(extra_b, dtype=np.float64))
+        bp = np.vstack(chunks_b)
         bp_ang = np.arctan2(bp[:, 1], bp[:, 0])
         bp_r = np.hypot(bp[:, 0], bp[:, 1])
 
@@ -452,13 +481,13 @@ def _clamp_inside_outer_skirt(
     for vx, vy, vz in verts:
         ang = math.atan2(vy, vx)
         rad = math.hypot(vx, vy)
-        # 1. Push rear/side vertices cleanly outside Body hip mesh where skirt allows room
+        # 1. Push rear/side/outer-front bloomer vertices cleanly outside Body hip & thigh faces
         r_floor = 0.04
-        if bp is not None and vy >= -0.04 and rad > 0.04:
+        if bp is not None and vy >= -0.09 and rad > 0.04:
             da_b = np.abs(np.arctan2(np.sin(bp_ang - ang), np.cos(bp_ang - ang)))
-            mb = (np.abs(bp[:, 2] - vz) < 0.022) & (da_b < 0.18)
+            mb = (np.abs(bp[:, 2] - vz) < 0.028) & (da_b < 0.18)
             if np.any(mb):
-                r_floor = float(bp_r[mb].max()) + 0.007
+                r_floor = float(bp_r[mb].max()) + 0.009
         r_ceil = 9.0
         if vy < y_front_lim:
             d_ang = np.abs(np.arctan2(np.sin(sk_ang - ang), np.cos(sk_ang - ang)))

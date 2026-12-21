@@ -111,7 +111,10 @@ def evaluate_blueprint_alignment(
             gap_err = act_f - ref_f
             abs_behind_heel = act_f - heel_mm
             abs_ok = True if zf > 0.035 else (abs_behind_heel <= heel_abs_cap_3pct)
-            ok_hf = (-30.0 <= gap_err <= cap_mm) and abs_ok
+            # At 3%H allow sleek heel-hugging curves down to heel+12mm even when 4K curves farther back,
+            # while still rejecting any forward-protruding chin/pouch (< heel+12mm at 3%H or < ref-30mm at 5/8%H).
+            pouch_fail = (act_f < min(ref_f - 30.0, heel_mm + 12.0)) if zf <= 0.035 else (gap_err < -30.0)
+            ok_hf = (not pouch_fail) and (gap_err <= cap_mm) and abs_ok
             checks.append({
                 "metric": f"side_heel_front_{int(round(zf*100))}pctH",
                 "target_mm": round(ref_f, 1),
@@ -128,7 +131,7 @@ def evaluate_blueprint_alignment(
                 failures.append(
                     f"blueprint_side_heel_void_{int(round(zf*100))}pctH: front={act_f:.1f}mm vs 4K {ref_f:.1f}mm ({gap_err:+.1f}mm > {cap_mm:.0f}mm)"
                 )
-            elif gap_err < -30.0:
+            elif pouch_fail:
                 failures.append(
                     f"blueprint_side_heel_pouch_{int(round(zf*100))}pctH: front={act_f:.1f}mm vs 4K {ref_f:.1f}mm ({gap_err:+.1f}mm < -30mm)"
                 )

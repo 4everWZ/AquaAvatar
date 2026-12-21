@@ -575,12 +575,25 @@ class ModelingHarnessTests(unittest.TestCase):
         good_res = evaluate_blueprint_alignment("mature", fake_ref, hyb, good_slices, {"max_posterior_y_mm": 484.0, "fluke_span_mm": 730.0, "fluke_chord_over_span": 0.31})
         self.assertTrue(good_res["pass"], f"Expected blueprint-aligned tail to pass G1b: {good_res['failures']}")
 
-        # A bloated forward heel-pouch protruding > 30 mm ahead of 4K front contour MUST also fail G1b!
+        # A sleek heel-hugging curve (heel + 20 mm at 3%H) MUST pass (never falsely flagged as a pouch!).
+        hug_slices = [dict(s) for s in good_slices]
+        hug_slices[1]["min_y_mm"] = 121.0  # heel + 20 mm
+        hug_res = evaluate_blueprint_alignment("mature", fake_ref, hyb, hug_slices, {"max_posterior_y_mm": 484.0, "fluke_span_mm": 730.0, "fluke_chord_over_span": 0.31})
+        self.assertTrue(hug_res["pass"], f"Sleek heel-hugging 3%H curve falsely failed G1b: {hug_res['failures']}")
+
+        # A bloated forward heel-pouch protruding ahead of heel+12mm at 3%H MUST fail G1b!
         pouch_slices = [dict(s) for s in good_slices]
-        pouch_slices[1]["min_y_mm"] = 105.0  # -48mm ahead of 4K 153mm at 3%H
+        pouch_slices[1]["min_y_mm"] = 105.0  # heel + 4 mm (< heel + 12 mm and -48 mm vs 4K)
         pouch_res = evaluate_blueprint_alignment("mature", fake_ref, hyb, pouch_slices, {"max_posterior_y_mm": 484.0, "fluke_span_mm": 730.0, "fluke_chord_over_span": 0.31})
         self.assertFalse(pouch_res["pass"])
         self.assertIn("blueprint_side_heel_pouch_3pctH", " ".join(pouch_res["failures"]))
+
+    def test_fluke_dorsal_slope_rejects_wall_above_z_cap(self):
+        from tail_metrics import _fluke_dorsal_slope_deg
+
+        # A vertical wall or steep cliff sticking completely above z_cap_m MUST NOT bypass the slope gate as 0.0 deg!
+        wall_verts = [(0.0, 0.30 + i * 0.02, 0.25 + i * 0.01) for i in range(10)]
+        self.assertEqual(_fluke_dorsal_slope_deg(wall_verts, y_lo_m=0.28, y_hi_m=0.46, z_cap_m=0.19), 90.0)
 
     def test_build_audit_workbench_generates_html_and_svg_blueprints(self):
         with tempfile.TemporaryDirectory() as tmp:

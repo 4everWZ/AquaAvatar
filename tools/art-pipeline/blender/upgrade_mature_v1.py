@@ -87,37 +87,34 @@ def tailor_mature_skirt(scene) -> dict:
         y = w[:, 1].copy()
         z = w[:, 2].copy()
 
-        # 1. Smooth C1 monotone hem lift (409mm -> 578mm = 36.6%H, navy hem -> 584..645mm, pinned at waist 1042mm)
+        # 1. Smooth C1 monotone bell-cone hem lift pinned at waist (z=1.042):
+        #    Front hem lifts gently to ~548mm (~35%H matching 4K mid-thigh front hem),
+        #    while rear hem rises smoothly diagonally to ~592mm (~37.5%H) framing the emerging upper tail root!
         t_down = np.clip((z_waist - z) / z_span, 0.0, 1.0)
-        z_new = z + 0.170 * (t_down ** 1.65)
-
-        # 2. Smooth C1 rearward tent-flare tuck ONLY for rear skirt (y > 0.085m: 343.6mm -> ~215-228mm)
-        #    leaving front apron & skirt (y <= 0.05m) 100% untouched!
-        wz_tuck = np.clip((1.015 - z) / 0.160, 0.0, 1.0)
-        wz_tuck = wz_tuck * wz_tuck * (3.0 - 2.0 * wz_tuck)
-        wy_rear = np.clip((y - 0.055) / 0.070, 0.0, 1.0)
+        wy_rear = np.clip((y - 0.035) / 0.140, 0.0, 1.0)
         wy_rear = wy_rear * wy_rear * (3.0 - 2.0 * wy_rear)
-        rear_excess = np.maximum(0.0, y - 0.085)
-        y_tucked = np.where(y > 0.085, 0.085 + 0.148 * np.tanh(rear_excess / 0.180), y)
-        # Extra clean wrap-in right along the posterior tail-exit slit (|x| < 0.165m) so the rear skirt drapes
-        # cleanly around the sides of the emerging blue tail rather than hanging behind it in Side 90°!
-        slit_x = np.exp(-((x / 0.165) ** 2))
-        slit_extra = 0.032 * slit_x * np.clip((y - 0.105) / 0.120, 0.0, 1.0) * wz_tuck
-        y_new = y + (y_tucked - y) * wz_tuck * wy_rear - slit_extra
+        z_new = z + (0.138 + 0.046 * wy_rear) * (t_down ** 1.45)
 
-        # 3. Gentle lateral parting along lower rear tail-exit seam so the broad emerging upper tail
-        #    clears the tucked rear skirt edges cleanly in Rear 3/4 & Rear 180° (ZERO navy cloth cutting across tail!)
+        # 2. Strictly monotonic C1 rear tent-flare tuck starting smoothly from the waist (t_down=0):
+        #    Compresses excess rear flare (y > 0.115) smoothly so sk_back increases strictly monotonically
+        #    from 133mm at waist to ~235-240mm at hem (ZERO crumpled upper dent/reversal, front y<=0.035 untouched!)
+        rear_excess = np.maximum(0.0, y - 0.115)
+        tuck_frac = 0.50 * (t_down ** 0.85) * wy_rear
+        y_new = y - rear_excess * tuck_frac
+
+        # 3. Gentle lateral wrap ONLY around the broadest upper tail root (z in [0.74, 0.92]) so the lower
+        #    skirt panels drape snugly alongside the thighs & tail in Rear 180° (ZERO bare-thigh slit gap!).
         if name != LINING:
-            # Side sign from object name preserves x=0 seam continuity on front (y < 0.08) while opening rear slit
             side_sign = -1.0 if "left" in name else 1.0
-            rear_slit = np.clip((y - 0.105) / 0.095, 0.0, 1.0) * wz_tuck
-            near_mid = np.exp(-((x / 0.150) ** 2))
-            z_tail_exit = np.clip((z_new - 0.560) / 0.140, 0.0, 1.0) * np.clip((0.970 - z_new) / 0.080, 0.0, 1.0)
-            x_new = x + side_sign * 0.042 * rear_slit * near_mid * z_tail_exit
+            rear_slit = np.clip((y - 0.110) / 0.095, 0.0, 1.0) * wy_rear
+            near_mid = np.exp(-((x / 0.145) ** 2))
+            z_upper_root = np.clip((z_new - 0.720) / 0.080, 0.0, 1.0) * np.clip((0.955 - z_new) / 0.070, 0.0, 1.0)
+            x_new = x + side_sign * 0.012 * rear_slit * near_mid * z_upper_root
         else:
-            # Keep pleated rear lining cleanly tucked inside raised skirt hem & behind bloomers
-            z_new = np.maximum(z_new, 0.668)
-            x_new = x * 0.94
+            # Keep pleated rear lining cleanly tucked inside raised skirt hem & behind bloomers (never peeking above tail)
+            z_new = np.clip(z_new, 0.675, 0.915)
+            y_new = np.minimum(y_new, 0.138)
+            x_new = x * 0.92
 
         w_new = np.column_stack([x_new, y_new, z_new])
         loc_new = (w_new @ inv[:3, :3].T + inv[:3, 3]).astype(np.float32)
@@ -191,8 +188,12 @@ def _clean_shin_image(src_img, body_obj, slot_idx: int):
         u0, u1 = max(0, int(np.floor(uvs[:, 0].min() * w)) - 1), min(w - 1, int(np.ceil(uvs[:, 0].max() * w)) + 1)
         v0, v1 = max(0, int(np.floor(uvs[:, 1].min() * h)) - 1), min(h - 1, int(np.ceil(uvs[:, 1].max() * h)) + 1)
         patch = rgba[v0 : v1 + 1, u0 : u1 + 1]
-        # Mask ONLY bright skin texels (never dark navy shoe leather or gold buckles!).
-        is_bright = (patch[:, :, 0] > 0.44) | ((patch[:, :, 2] > 0.50) & (patch[:, :, 0] > 0.34))
+        # Below z=0.30 mask ONLY bright skin texels (never dark navy shoe leather or gold buckles!).
+        # Above z=0.30 all polygons in this slot are pure thigh/calf skin, so clean dark baked skirt-shadow streaks too!
+        if ctr.z >= 0.30:
+            is_bright = np.ones(patch.shape[:2], dtype=bool)
+        else:
+            is_bright = (patch[:, :, 0] > 0.44) | ((patch[:, :, 2] > 0.50) & (patch[:, :, 0] > 0.34))
         mask[v0 : v1 + 1, u0 : u1 + 1] |= is_bright
         # Sample target fair peach-ivory tone strictly from the upper/mid shin (never near shoe buckles!).
         if 0.28 <= ctr.z <= 0.56:
@@ -711,10 +712,13 @@ def fix_floating_hair_bows_and_ribbons(scene) -> dict:
             p = obj.matrix_world @ v.co
             if p.y > 0.160:
                 ex = p.y - 0.160
-                p.y = 0.160 + 0.072 * math.tanh(ex / 0.145)
-                # Gently hang downward as we pull in from stiff horizontal flare
-                p.z -= 0.018 * min(1.0, ex / 0.18)
-                v.co = inv @ p
+                # Drape cleanly OVER the outer flanks of the emerging upper tail (never slicing through the blue tail!)
+                p.y = 0.160 + 0.105 * math.tanh(ex / 0.155)
+                p.z -= 0.015 * min(1.0, ex / 0.18)
+            if abs(p.x) > 0.025 and p.z < 0.96:
+                t_low = min(1.0, max(0.0, (0.96 - p.z) / 0.22))
+                p.x = math.copysign(abs(p.x) + 0.024 * (t_low ** 1.15), p.x)
+            v.co = inv @ p
         obj.data.update()
 
     # 7. Seat floating `Mature waist bow | folded silk knot` (was 18.05mm floating!) flush onto wrap & loops!

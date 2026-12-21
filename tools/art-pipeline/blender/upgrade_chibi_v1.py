@@ -192,6 +192,64 @@ def _fix_rear_sash_bustle() -> dict:
     }
 
 
+def _tailor_chibi_rear_skirt_exit() -> dict:
+    """Smoothly drape Chibi's rear overskirt, petticoat tiers, piping & gold embroidery around the
+    emerging upper tail root (strictly y > 0.080m, keeping front/side 565mm bell width 100% untouched!).
+
+    Prevents the flat rear skirt/petticoat overhang (was y=223mm, z=216mm) from horizontally cutting
+    across and hiding Chibi's plump rounded upper whale-tail arch in Side 90°.
+    """
+    skirt_prefixes = (
+        "Pleated navy overskirt",
+        "Ruffled gathered petticoat",
+        "Rounded ruffle piping",
+        "Continuous hem border",
+        "Crossed gold stems",
+        "Fine linking arch",
+        "Gold petal embroidery",
+        "Tiny gold cross",
+        "Q05 pleated underskirt",
+        "Q05 skirt lining",
+    )
+    moved_objs = 0
+    moved_verts = 0
+    for obj in bpy.data.objects:
+        if obj.type != "MESH" or not any(obj.name.startswith(p) for p in skirt_prefixes):
+            continue
+        mesh = obj.data
+        n_v = len(mesh.vertices)
+        if n_v == 0:
+            continue
+        mw = np.asarray(obj.matrix_world, dtype=np.float64)
+        inv = np.asarray(obj.matrix_world.inverted(), dtype=np.float64)
+        raw = np.empty(n_v * 3, dtype=np.float32)
+        mesh.vertices.foreach_get("co", raw)
+        pts = raw.reshape((-1, 3)).astype(np.float64)
+        w = pts @ mw[:3, :3].T + mw[:3, 3]
+        y = w[:, 1]
+        z = w[:, 2]
+        mask = y > 0.075
+        if not np.any(mask):
+            continue
+        wy = np.clip((y - 0.075) / 0.125, 0.0, 1.0)
+        wy = wy * wy * (3.0 - 2.0 * wy)
+        # Keep top waist pinned (z ~ 0.455) and drape lower rear hem gently forward & slightly upward
+        wz = np.clip((0.455 - z) / 0.175, 0.0, 1.0)
+        wz = wz * wz * (3.0 - 2.0 * wz)
+        excess = np.maximum(0.0, y - 0.095)
+        y_new = y - 0.30 * excess * wy * wz
+        z_new = z + 0.028 * wy * wz
+        w[:, 1] = y_new
+        w[:, 2] = z_new
+        loc_new = (w @ inv[:3, :3].T + inv[:3, 3]).astype(np.float32)
+        mesh.vertices.foreach_set("co", loc_new.ravel())
+        mesh.update()
+        moved_objs += 1
+        moved_verts += int(mask.sum())
+    bpy.context.view_layer.update()
+    return {"tailoredSkirtObjs": moved_objs, "movedVerts": moved_verts}
+
+
 def _purify_anime_whites_and_lace() -> dict:
     """Shift muddy purple-grey lace/petticoat/frill materials toward crisp luminous anime white."""
     updated = []
@@ -474,6 +532,7 @@ def upgrade(src_blend: Path, out_blend: Path) -> dict:
         "blenderVersion": bpy.app.version_string,
         "proportionHarmonize": _harmonize_chibi_proportions(arm),
         "sashFix": _fix_rear_sash_bustle(),
+        "skirtExitTailor": _tailor_chibi_rear_skirt_exit(),
         "hairTuck": _tuck_protruding_rear_hair(),
         "tailRebuild": rebuild_chibi_tail_and_rig(arm),
         "bloomerBuild": build_bloomers_and_tail_hole(arm, "chibi"),

@@ -186,7 +186,8 @@ def _fluke_dorsal_slope_deg(
                 bins[bi] = z
     pts = [(y_lo_m + (i + 0.5) * (span / n_bins), z) for i, z in enumerate(bins) if z is not None]
     if len(pts) < 3:
-        return 0.0
+        above_cap = any(y_lo_m <= y <= y_hi_m and z > z_cap_m for _, y, z in verts)
+        return 90.0 if above_cap else 0.0
     mean_y = sum(p[0] for p in pts) / len(pts)
     mean_z = sum(p[1] for p in pts) / len(pts)
     var_y = sum((p[0] - mean_y) ** 2 for p in pts)

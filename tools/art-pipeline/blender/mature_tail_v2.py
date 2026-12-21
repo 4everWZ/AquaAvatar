@@ -35,23 +35,23 @@ SUB_STEPS = 6
 #     into razor-sleek horizontal twin crescent whale flukes (mid_lobe_thick ~30mm, slope <=14 deg,
 #     span ~732mm, reach ~486mm, notch/chord ~0.30, 0.0mm trailing scallop!)
 MATURE_STATIONS: tuple[tuple[float, float, float, float, float], ...] = (
-    (0.022, 0.958, 0.056, 0.020, 0.00),
-    (0.086, 0.916, 0.108, 0.060, 0.35),
-    (0.146, 0.840, 0.138, 0.086, 0.95),
-    (0.184, 0.736, 0.132, 0.097, 1.70),
-    (0.202, 0.628, 0.108, 0.099, 2.45),
-    (0.205, 0.530, 0.088, 0.094, 3.20),
-    (0.193, 0.436, 0.068, 0.080, 3.85),
-    (0.176, 0.344, 0.052, 0.067, 4.45),
-    (0.168, 0.250, 0.048, 0.061, 5.00),
-    (0.175, 0.162, 0.054, 0.052, 5.45),
-    (0.210, 0.096, 0.082, 0.039, 5.85),
-    (0.262, 0.058, 0.145, 0.026, 6.22),
-    (0.320, 0.043, 0.258, 0.020, 6.55),
-    (0.376, 0.034, 0.326, 0.016, 6.82),
-    (0.426, 0.025, 0.366, 0.011, 7.00),
-    (0.462, 0.016, 0.378, 0.005, 7.00),
-    (0.478, 0.009, 0.364, 0.000, 7.00),
+    (0.044, 0.980, 0.056, 0.015, 0.00),
+    (0.092, 0.930, 0.100, 0.051, 0.35),
+    (0.140, 0.842, 0.128, 0.076, 0.95),
+    (0.174, 0.736, 0.126, 0.089, 1.70),
+    (0.197, 0.626, 0.108, 0.097, 2.45),
+    (0.203, 0.526, 0.089, 0.093, 3.20),
+    (0.191, 0.430, 0.068, 0.078, 3.85),
+    (0.172, 0.336, 0.052, 0.065, 4.45),
+    (0.165, 0.244, 0.048, 0.059, 5.00),
+    (0.172, 0.158, 0.054, 0.051, 5.45),
+    (0.207, 0.096, 0.082, 0.039, 5.85),
+    (0.259, 0.060, 0.146, 0.027, 6.22),
+    (0.318, 0.046, 0.258, 0.021, 6.55),
+    (0.376, 0.036, 0.326, 0.016, 6.82),
+    (0.426, 0.026, 0.366, 0.011, 7.00),
+    (0.462, 0.017, 0.376, 0.005, 7.00),
+    (0.478, 0.010, 0.362, 0.000, 7.00),
 )
 
 
@@ -120,8 +120,8 @@ def generate_mature_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], 
     u = np.abs(sin_a)
 
     # Sleek tapered crescent outer wingtips matching mature-3view-structure-4k.png Row 3 Right
-    # (organic crescent tip convergence with ZERO blunt vertical outer corner or sharp dart beak!)
-    tip_round_x = 1.0 - 0.030 * trailing * (u ** 3.0)
+    # (organic crescent tip convergence with ZERO blunt vertical outer corner or inflection hook!)
+    tip_round_x = 1.0 - 0.024 * trailing * (u ** 3.2)
     x = rx[:, None] * sin_a * tip_round_x
 
     # Strictly C-infinity even midline lobe kernels (ZERO V-crease at u=|sin_a|=0!)
@@ -135,15 +135,16 @@ def generate_mature_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], 
     dorsal_side = np.maximum(0.0, cos_a)
     local_n = rn[:, None] * cos_a * foil_profile
     # Smooth broad monotone ventral heel curve hugging tightly behind dark Mary Jane heel onto floor
-    heel_round = _smootherstep(0.49, 0.64, s_row) * np.exp(-(((s_row - 0.675) / 0.17) ** 2)) * (ventral_side ** 1.08) * np.exp(-((u / 0.54) ** 2))
-    local_n = local_n - 0.021 * heel_round
+    heel_round = _smootherstep(0.47, 0.63, s_row) * np.exp(-(((s_row - 0.67) / 0.175) ** 2)) * (ventral_side ** 1.08) * np.exp(-((u / 0.54) ** 2))
+    local_n = local_n - 0.018 * heel_round
 
-    # Structure-4K Row 3 Right strictly unimodal horizontal crescent planform:
+    # Structure-4K Row 3 Right strictly unimodal & convex-monotonic horizontal crescent planform:
     # Central heart-notch (u=0) -> ONE plush convex mid-lobe belly around u~0.42
-    # -> smooth gentle concave sweep forward into a single sleek tapered crescent wingtip at u=1.0!
+    # -> smooth power-arc forward sweep (nonzero slope at u=1 -> ZERO outer inflection pinch!).
     lobe_belly = _even_lobe(u, 0.42, power=1.0)
     tip_s = _smootherstep(0.62, 0.94, s_row)
-    tip_sweep_fwd = _smootherstep(0.45, 1.00, u) * tip_s
+    u_out = np.clip((u - 0.44) / 0.56, 0.0, 1.0)
+    tip_sweep_fwd = (u_out ** 1.65) * tip_s
     blade_sweep = fan * (0.015 * lobe_belly) - 0.056 * tip_sweep_fwd
     notch_env = _smootherstep(0.68, 0.96, s_row)
     notch_recess = notch_env * 0.056 * np.exp(-((u / 0.17) ** 2))
@@ -152,17 +153,17 @@ def generate_mature_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], 
     y = cy[:, None] + ny[:, None] * local_n + local_t
     z = cz[:, None] + nz[:, None] * local_n
 
-    # Smooth monotone ventral heel curve closing lower 1.5..8%H gap right behind shoe heels (<= heel + 38mm, >=10mm shoe gap)
-    heel_tuck = _smootherstep(0.51, 0.65, s_row) * np.exp(-(((s_row - 0.68) / 0.18) ** 2)) * (ventral_side ** 1.08) * np.exp(-((u / 0.54) ** 2))
-    y = y - 0.048 * heel_tuck
+    # Smooth monotone ventral heel curve closing lower 1.5..8%H gap right behind shoe heels (ZERO wobble, >=10mm leg gap!)
+    heel_tuck = _smootherstep(0.50, 0.64, s_row) * np.exp(-(((s_row - 0.685) / 0.175) ** 2)) * (ventral_side ** 1.08) * np.exp(-((u / 0.54) ** 2))
+    y = y - 0.044 * heel_tuck
 
-    # Subtle hydrodynamic mid-lobe camber (sleek horizontal whale fin, ZERO thick doorstop dome!)
-    shoulder_env = _smootherstep(0.58, 0.80, s_row) * (1.0 - _smootherstep(0.84, 1.00, s_row))
-    lobe_dome_z = shoulder_env * 0.010 * _even_lobe(u, 0.48, power=1.0) * (0.30 + 0.70 * dorsal_side)
+    # Graceful thin silk-wing camber (sleek ~32mm blade thickness, NEVER a fat doorstop, yet sculptural in Front 0° & Side 90°!)
+    shoulder_env = _smootherstep(0.58, 0.80, s_row) * (1.0 - _smootherstep(0.86, 1.00, s_row))
+    lobe_dome_z = shoulder_env * 0.015 * _even_lobe(u, 0.52, power=1.0) * (0.35 + 0.65 * dorsal_side)
     # Smooth broad central heart-notch arch (matching 3view-4k Rear 180° arched notch with zero ventral step!)
     notch_arch_z = _smootherstep(0.68, 0.98, s_row) * 0.011 * np.exp(-((u / 0.23) ** 2))
-    # Subtle graceful silk camber along outer crescent wingtips (sleek flowing tips while central cushions rest flat)
-    tip_lift_z = fan * 0.014 * _smootherstep(0.64, 1.00, u) * _smootherstep(0.70, 1.00, s_row)
+    # Subtle graceful silk camber along outer crescent wingtips (flowing twin whale-fin blades while twin pads rest flat!)
+    tip_lift_z = fan * 0.022 * _smootherstep(0.54, 1.00, u) * _smootherstep(0.66, 1.00, s_row)
     z = z + lobe_dome_z + notch_arch_z + tip_lift_z
 
     # Ground twin convex ventral cushions + smooth lower ankle floor contact (100% C-infinity even at u=0!)
@@ -429,7 +430,14 @@ def build_mature_tail_v2(tail_obj: bpy.types.Object, rig: bpy.types.Object, chai
     dot.inputs[1].default_value = Vector((-0.34, 0.64, 0.69)).normalized()
 
     cel = _ramp(dot.outputs["Value"], -0.26, 0.66, 0.0, 1.0)
-    shaded = _mix(1.0, vc.outputs["Color"], _mix(cel, (0.40, 0.52, 0.92), (1.06, 1.05, 1.03)), "MULTIPLY")
+    # Protect the luminous pearlescent lavender-white ventral belly from dark rear-key cel shadow crushing
+    # (in Side 90° the front-facing belly has dot < 0; lifting shadow only on pale belly keeps sapphire rich!).
+    bw = tree.nodes.new("ShaderNodeRGBToBW")
+    tree.links.new(vc.outputs["Color"], bw.inputs["Color"])
+    pale_belly = _ramp(bw.outputs["Val"], 0.46, 0.78, 0.0, 0.78)
+    cel_col = _mix(cel, (0.40, 0.52, 0.92), (1.06, 1.05, 1.03))
+    cel_col = _mix(pale_belly, cel_col, (0.94, 0.95, 1.02))
+    shaded = _mix(1.0, vc.outputs["Color"], cel_col, "MULTIPLY")
     spec = _ramp(dot.outputs["Value"], 0.76, 0.97, 0.0, 0.18)
     shaded = _mix(spec, shaded, (0.48, 0.84, 1.0), "SCREEN")
 
