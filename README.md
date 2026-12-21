@@ -6,11 +6,12 @@ Aqua has two forms, Chibi and Mature. Both share the same daily life within one 
 
 ## Current direction
 
-A motion model will drive the skeleton directly from the current pose, velocity and target. The first [Wave 5](docs/wave-5.md) test asks Chibi to look up from a book, change direction mid-turn, listen and find the same line again.
+A motion model will drive the skeleton directly from the current pose, velocity and target. The [embodied branch](docs/embodied-roadmap.md) integrates autonomous decisions, desktop movement and both rigs alongside [Wave 5](docs/wave-5.md) reading tests.
 
 | Local branch | Scope |
 |---|---|
 | `main` | Shared modules and tests. There is currently no desktop launch target here. |
+| `experiment/aqua-embodied-omni` | Dual forms, Omni, neural motion and experimental host. Desktop acceptance pending. |
 | `experiment/aqua-nano-motion` | Real-time skeletal motion and shared reading. The new host must pass acceptance before merging. |
 | `archive/aqua-fixed-motion-alpha15` | Windows alpha.15, fixed animation playback, tools and measurements at `20f3123`. |
 
@@ -19,7 +20,7 @@ A motion model will drive the skeleton directly from the current pose, velocity 
 - [Agent contracts](packages/contracts/README.md), [plugin registry](packages/engine/plugins.mjs) and [contact checks](packages/engine/locomotion.mjs)
 - [Windows companion library](packages/companion/src/lib.rs) for activities, per-pet storage, invitations, affect and chat
 - [Jetson text](tools/jetson-chat/README.md), [voice](tools/jetson/README.md) and [vision trials](tools/jetson-vision/README.md)
-- Blender modeling, rigging and [visual review](tools/art-pipeline/figure-review.md). Both designs await new reference sheets.
+- Blender modeling, rigging and [visual review](tools/art-pipeline/figure-review.md). Both tails need a fresh visual comparison with the local reference sheets.
 
 ## Local checks
 

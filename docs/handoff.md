@@ -1,10 +1,11 @@
 # Aqua Avatar 主线交接
 
-**main 只收共享能力和完成验收的成果。** 当前没有可启动的桌宠。开发方向是由运动模型根据当前姿态、速度和目标直接驱动骨架。第一项验证是 Chibi 共读中途被叫住、听完、找回原行。见[明确要求](requirements.md)和[Wave 5](wave-5.md)。
+**main 只收共享能力和完成验收的成果。** 当前研发入口为[具身实验分支](embodied-roadmap.md)。实验宿主尚未通过实机验收。保留[明确要求](requirements.md)与 [Wave 5](wave-5.md) 阅读及就寝测试。
 
 | 本地分支 | 内容与入口 |
 |---|---|
 | `main` | [生活、对话与存档](../packages/companion/src/lib.rs)、[协议](../packages/contracts/README.md)、引擎公共模块、语音与 Jetson、建模工具和对应测试。验证方式见[根目录说明](../README.zh-CN.md)。 |
+| `experiment/aqua-embodied-omni` | 双形态第 15 版鲸尾重新对稿。桌面宿主、运动与自主判断并行研发。 |
 | `experiment/aqua-nano-motion` | Chibi 共读和实时骨骼泛化实验。分支内读 `docs/reading-companion.md` 和 `tools/nano-motion/README.md`。验收前不从主干引用实验代码或权重。 |
 | `archive/aqua-fixed-motion-alpha15` | 完整保留 `20f3123` 的 Windows alpha.15 宿主、固定动作播放器、检视台、图集生产、导出器和实测。旧版用法见该分支 `apps/desktop-v2/README.md`，可用 `git show archive/aqua-fixed-motion-alpha15:docs/handoff.md` 查看历史交接。 |
 
@@ -14,7 +15,7 @@
 
 2026-12-20，Windows 本机通过 34 项 Rust、72 项 Node、42 项美术工具和 10 项 Jetson 文字协议测试。Clippy 通过。Blender 5.3 复跑 Chibi 03 阅读相关 68 帧和步态 30 帧及首尾接续，指定接触检查通过。仅验证旧骨架的几何基准，未验证坐姿泛化或新宿主。
 
-公开清单通过。严格 P0 未通过，本机索引中的四张原图在原路径均缺失。正式造型复核前需恢复对应来源或确认新设定及其用途。
+2026-12-22 具身分支本机严格 P0 通过，四张 v1 设定图均可定位。第 15 版自评记录留作历史，按最新反馈重新审查鲸尾。
 
 ## 本机制作入口
 

@@ -1,6 +1,6 @@
 # Aqua Avatar 文档索引
 
-[主线交接与分支](handoff.md) · [明确要求](requirements.md) · [Wave 5](wave-5.md) · [2.0 长期方案](aqua-avatar-2.0.md)
+[主线交接与分支](handoff.md) · [明确要求](requirements.md) · [具身研发与验收](embodied-roadmap.md) · [Wave 5](wave-5.md) · [2.0 长期方案](aqua-avatar-2.0.md)
 
 ## 共享协议、生活和 AI
 
