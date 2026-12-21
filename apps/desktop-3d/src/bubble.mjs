@@ -1,0 +1,377 @@
+/* Thin DOM adapter for alpha.15's Bubble and BubbleTabs. Chat and memory
+   remain in the personal Chat session, preferences remain in the main window. */
+const $ = selector => document.querySelector(selector);
+const $$ = selector => Array.from(document.querySelectorAll(selector));
+const { invoke } = window.__TAURI__.core;
+const { emit, listen } = window.__TAURI__.event;
+const root = document.documentElement;
+const params = new URLSearchParams(location.search);
+let chat = { revision: -1, connection: 'unknown', busy: false, messages: [] };
+let prefs = null;
+let pending = false;
+let confirming = '';
+let expanded = params.get('mode') === 'expanded';
+let tab = params.get('tab') === 'settings' ? 'settings' : 'chat';
+let error = '';
+let timer, status;
+let refreshing = false;
+let sequence = 0;
+let draftQueue = Promise.resolve();
+let draftChanged = false;
+let composing = false;
+let following = true;
+let messageSignature, memorySignature, worldSignature;
+const draft = $('#draft');
+const messages = $('#messages');
+
+const connectionLabels = { local: '本地试写', unknown: '正在连接', connecting: '连接 Jetson', ready: 'Jetson 在线', offline: '连接中断' };
+const moodLabels = { calm: '平静', cheerful: '开心', sleepy: '困倦', pouty: '小傲娇', focused: '专注' };
+const sceneLabels = { chat: '闲聊', late_night: '深夜', quiet_work: '专注', rest: '休息' };
+const postureLabels = {
+  idle: '站立', sit: '坐着', read: '看书', eat: '吃点心', nap: '睡觉', walk: '走动',
+  close_book: '合书', put_book: '放书', stand: '起身', stroll: '散步', sit_bed: '坐到床边', tuck_in: '盖被子',
+};
+const locationLabels = { sofa: '沙发', room: '房间', bedside: '床边', bed: '床上' };
+const bookLabels = { hand: '手里', sofa: '沙发边', unknown: '位置未确认' };
+const readingLabels = { awaiting_book: '待取书', awaiting_seat: '待落座', reading: '阅读中', paused: '已暂停' };
+const setText = (selector, value) => { $(selector).textContent = value; };
+function block(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+const host = action => invoke('desktop_bubble', { action });
+const tray = action => emit('aqua:tray', action);
+const data = (action, text = null, memoryId = null) => invoke('desktop_bubble_data', { action, text, memoryId });
+const canSend = () => !pending && !chat.busy && ['ready', 'local'].includes(chat.connection)
+  && !confirming && !!draft.value.trim();
+
+function updateControls() {
+  const local = chat.connection === 'local';
+  const busy = !!chat.busy;
+  const offline = chat.connection === 'offline';
+  root.dataset.connection = chat.connection;
+  root.dataset.busy = String(busy);
+  setText('#connection', busy ? '正在回复' : connectionLabels[chat.connection] ?? '正在连接');
+  draft.placeholder = local ? '写下想说的话…' : '和 Aqua 说话…';
+  setText('#draft-note', draft.value.length > 3600 ? draft.value.length + ' / 4000' : local ? '仅本地 · Shift + Enter 换行' : 'Shift + Enter 换行');
+  $('[data-action="send"]').disabled = !canSend();
+  $('[data-action="send"]').hidden = busy;
+  $('[data-action="stop"]').hidden = !busy;
+  $('[data-action="stop"]').disabled = pending;
+  $('[data-action="clear"]').disabled = pending || busy || !chat.messages.length;
+  $('[data-action="compact-chat"]').disabled = pending || busy || !chat.messages.length || chat.connection !== 'ready';
+  $('[data-action="clear-memories"]').disabled = pending || !(chat.memories?.length);
+  $('#memory-form button').disabled = pending || !$('#memory-text').value.trim() || chat.revision < 0 || (chat.memories?.length ?? 0) >= 30;
+  $$('#memory-list button').forEach(button => { button.disabled = pending; });
+  const message = error || chat.error || (offline ? '暂时连不上，草稿还在。' : '');
+  $('#error-box').hidden = !message;
+  setText('#error', message);
+  $('[data-action="probe"]').hidden = !offline && chat.connection !== 'unknown';
+  $('[data-action="probe"]').disabled = pending;
+  $('#warning').hidden = !expanded || !chat.compaction_warning;
+  setText('#warning', chat.compaction_warning ?? '');
+  setText('#occupancy', chat.revision < 0 ? '—' : (chat.occupancy_pct ?? 0) + '%');
+  $('#occupancy').title = '上下文占用 · Epoch ' + (chat.epoch ?? 0) + ' · 缓存命中 ' + (chat.cached_tokens ?? 0);
+}
+
+function scrollLatest() {
+  messages.scrollTop = messages.scrollHeight;
+  $('#speech').scrollTop = $('#speech').scrollHeight;
+  $('#latest').hidden = true;
+}
+
+function renderHistory() {
+  const last = chat.messages.at(-1);
+  const waiting = chat.busy && last?.role !== 'assistant';
+  const signature = JSON.stringify([chat.messages, chat.busy, chat.connection]);
+  if (signature === messageSignature) return;
+  messageSignature = signature;
+  const hint = chat.connection === 'local' ? '可以在这里试写，暂时不会收到回复。'
+    : chat.connection === 'ready' ? '想聊点什么？' : '正在连接…';
+  setText('#speech', waiting ? '想一想…' : last ? (last.role === 'user' ? '我　' : '') + last.text : hint);
+  const oldTop = messages.scrollTop;
+  const nodes = [];
+  if (!chat.messages.length && !chat.busy) {
+    const welcome = block('div', 'chat-welcome');
+    welcome.append(block('strong', '', chat.connection === 'local' ? '本地试写' : '暂无对话'),
+      block('span', '', chat.connection === 'local' ? '仅保存在本地，Aqua 不会回复' : chat.connection === 'offline' ? '可以先写草稿，重连后再发送' : '输入消息开始对话'));
+    nodes.push(welcome);
+  }
+  chat.messages.forEach(({ role, text }, index) => {
+    const note = block('div', role === 'user' ? 'mine' : 'note', text);
+    note.dataset.role = role;
+    note.setAttribute('role', 'article');
+    note.setAttribute('aria-label', role === 'user' ? '我' : 'Aqua');
+    if (chat.busy && role === 'assistant' && index === chat.messages.length - 1) note.append(block('i', 'typing'));
+    nodes.push(note);
+  });
+  if (waiting) {
+    const note = block('div', 'note');
+    note.setAttribute('aria-label', '等待回复');
+    note.append(block('i', 'typing'));
+    nodes.push(note);
+  }
+  messages.replaceChildren(...nodes);
+  messages.setAttribute('aria-busy', String(!!chat.busy));
+  if (following) scrollLatest();
+  else messages.scrollTop = oldTop;
+}
+
+function renderMemory() {
+  const memories = chat.memories ?? [];
+  const signature = JSON.stringify([memories, chat.revision < 0, chat.summary, chat.epoch, chat.archived_count, chat.compaction_count]);
+  if (memorySignature === signature) return;
+  memorySignature = signature;
+  setText('#memory-count', chat.revision < 0 ? '正在读取…' : '长期记忆 ' + memories.length + ' / 30');
+  const list = memories.map(memory => {
+    const row = block('li');
+    const button = block('button', '', '删除');
+    button.type = 'button';
+    button.dataset.memoryId = memory.id;
+    button.setAttribute('aria-label', '删除记忆 ' + memory.text);
+    row.append(block('span', '', memory.text), button);
+    return row;
+  });
+  $('#memory-list').replaceChildren(...(list.length ? list : [block('li', 'memory-empty', chat.revision < 0 ? '正在读取…' : '暂无已确认的长期记忆')]));
+  setText('#summary-title', '前情摘要（Epoch ' + (chat.epoch ?? 0) + '）');
+  setText('#archive-count', '压缩 ' + (chat.compaction_count ?? 0) + ' 次 · 归档 ' + (chat.archived_count ?? 0) + ' 轮');
+  setText('#summary', chat.summary?.trim() || '当前尚无压缩摘要。');
+}
+
+function renderWorld() {
+  const world = chat.world_state;
+  if (!world) return;
+  const signature = JSON.stringify(world);
+  if (worldSignature === signature) return;
+  worldSignature = signature;
+  const life = world.life;
+  const reading = life?.reading;
+  const activity = reading && reading.phase !== 'shelved'
+    ? [reading.book?.title, readingLabels[reading.phase] ?? reading.phase].filter(Boolean).join(' · ')
+    : postureLabels[life?.step] ?? postureLabels[world.posture] ?? world.posture;
+  const facts = [
+    ['心情', moodLabels[world.mood] ?? world.mood], ['活动', activity],
+    ['精力', life?.energy != null ? life.energy + ' / 100' : '—'],
+    ['位置', locationLabels[life?.location] ?? life?.location],
+    ['时段', [world.weekday, world.period].filter(Boolean).join(' · ')],
+    ['场景', sceneLabels[world.scene] ?? world.scene], ['书本', bookLabels[life?.book] ?? life?.book],
+    ['近期互动', world.interactions?.join(' / ') || '无'],
+    ['生活记录', life?.recent_events?.slice(-3).join(' · ') || '暂无'],
+  ];
+  if (life?.save_error) facts.push(['存档', '暂未保存']);
+  $('#world-state').replaceChildren(...facts.map(([label, text]) => {
+    const row = block('div');
+    row.append(block('dt', '', label), block('dd', '', text ?? '—'));
+    return row;
+  }));
+}
+
+function renderPrefs() {
+  for (const button of $$('[data-pref]')) {
+    const key = button.dataset.pref;
+    button.disabled = !prefs || (key === 'jetson' && chat.connection === 'local');
+    if (!prefs) continue;
+    const selected = {
+      quiet: !prefs.lively, lively: prefs.lively, chibi: prefs.form === 'chibi' || prefs.form === 'q',
+      mature: prefs.form === 'mature', lock: prefs.lock, jetson: prefs.jetson, paused: prefs.paused,
+    }[key];
+    button.setAttribute('aria-pressed', String(!!selected));
+    if (key === 'lock') button.textContent = selected ? '已锁定' : '可拖动';
+    if (key === 'jetson') button.textContent = chat.connection === 'local' ? '未配置' : selected ? '已开启' : '已关闭';
+    if (key === 'paused') button.textContent = selected ? '已暂停' : '正常活动';
+  }
+}
+
+function publish(next) {
+  if (!next || next.revision < chat.revision) return;
+  chat = next;
+  renderHistory();
+  renderMemory();
+  renderWorld();
+  renderPrefs();
+  updateControls();
+  root.dataset.ready = '1';
+}
+
+function schedule() {
+  clearTimeout(timer);
+  timer = setTimeout(refresh, chat.busy || chat.connection === 'connecting' ? 140 : 1300);
+}
+
+async function refresh() {
+  if (refreshing || pending) return;
+  refreshing = true;
+  const ticket = ++sequence;
+  try {
+    const result = await invoke('desktop_status');
+    if (ticket === sequence) {
+      status = result;
+      if (error === '未取得对话状态。') error = '';
+      publish(result.chat);
+    }
+  } catch {
+    if (ticket === sequence) {
+      error = '未取得对话状态。';
+      updateControls();
+    }
+  } finally {
+    refreshing = false;
+    if (!pending) schedule();
+  }
+}
+
+function saveDraft(text) {
+  draftChanged = true;
+  draftQueue = draftQueue.catch(() => {}).then(() => data('draft', text)).catch(cause => {
+    error = String(cause);
+    updateControls();
+  });
+  return draftQueue;
+}
+
+async function perform(action, text = null, memoryId = null) {
+  if (pending || (action === 'send' && (!canSend() || composing))) return;
+  pending = true;
+  error = '';
+  ++sequence;
+  clearTimeout(timer);
+  updateControls();
+  try {
+    await draftQueue;
+    const result = action === 'send'
+      ? await invoke('chat_send', { petId: 1, text: text.trim() })
+      : await data(action, text, memoryId);
+    publish(result);
+    if (action === 'send' && !result.error) {
+      following = true;
+      if (draft.value === text) {
+        draft.value = '';
+        await saveDraft('');
+      } else await saveDraft(draft.value);
+      await tray('sent');
+    }
+    if (action === 'clear') {
+      draft.value = '';
+      await saveDraft('');
+      following = true;
+    }
+    if (action === 'memory_add') $('#memory-text').value = '';
+    if (following) scrollLatest();
+  } catch (cause) {
+    error = String(cause);
+  } finally {
+    pending = false;
+    confirmation('');
+    updateControls();
+    schedule();
+    if (!expanded || tab === 'chat') draft.focus({ preventScroll: true });
+  }
+}
+
+function confirmation(action) {
+  confirming = action;
+  $('#confirm').hidden = !confirming;
+  setText('#confirm-text', action === 'memory_clear' ? '清空长期记忆？' : '清空对话和草稿？');
+  updateControls();
+}
+
+function setView(nextExpanded, nextTab = 'chat') {
+  expanded = nextExpanded;
+  tab = nextExpanded && ['chat', 'memory', 'settings'].includes(nextTab) ? nextTab : 'chat';
+  root.dataset.mode = expanded ? 'expanded' : 'compact';
+  root.dataset.tab = tab;
+  for (const id of ['chat', 'memory', 'settings']) {
+    $('#' + id + '-pane').hidden = !expanded || tab !== id;
+    $('[data-tab="' + id + '"]').setAttribute('aria-selected', String(tab === id));
+  }
+  $('#composer').hidden = expanded && tab !== 'chat';
+  draft.rows = expanded ? 2 : 1;
+  confirmation('');
+  if (tab === 'chat') {
+    draft.focus({ preventScroll: true });
+    if (following) requestAnimationFrame(scrollLatest);
+  }
+}
+
+document.addEventListener('click', async event => {
+  const button = event.target.closest('button');
+  if (!button || button.disabled) return;
+  const { action, tab: selectedTab, tray: trayAction, pref, memoryId } = button.dataset;
+  try {
+    if (selectedTab) return setView(expanded, selectedTab);
+    if (trayAction) {
+      if (['quiet', 'lively', 'chibi', 'mature'].includes(pref) && button.getAttribute('aria-pressed') === 'true') return;
+      await tray(trayAction);
+      if (trayAction === 'edit' || trayAction === 'extras') await host('close');
+      return;
+    }
+    if (memoryId != null) return perform('memory_delete', '', Number(memoryId));
+    switch (action) {
+      case 'expand': await host('details'); break;
+      case 'collapse': await host('compact'); break;
+      case 'close': await draftQueue; await host('close'); break;
+      case 'clear': confirmation('clear'); break;
+      case 'clear-memories': confirmation('memory_clear'); break;
+      case 'cancel-clear': confirmation(''); break;
+      case 'confirm-clear': if (confirming) await perform(confirming); break;
+      case 'stop': case 'probe': await perform(action); break;
+      case 'compact-chat': await perform('compact'); break;
+    }
+  } catch (cause) {
+    error = String(cause);
+    updateControls();
+  }
+});
+
+$('#composer').addEventListener('submit', event => {
+  event.preventDefault();
+  void perform('send', draft.value);
+});
+$('#memory-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const text = $('#memory-text').value.trim();
+  if (text) void perform('memory_add', text);
+});
+$('#memory-text').addEventListener('input', updateControls);
+draft.addEventListener('input', () => { saveDraft(draft.value); updateControls(); });
+draft.addEventListener('compositionstart', () => { composing = true; });
+draft.addEventListener('compositionend', () => { composing = false; });
+draft.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.shiftKey || composing || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  if (!event.repeat) void perform('send', draft.value);
+});
+window.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || composing) return;
+  if (confirming) confirmation('');
+  else void draftQueue.then(() => host('close'));
+});
+messages.addEventListener('scroll', () => {
+  if (!expanded || tab !== 'chat') return;
+  following = messages.scrollHeight - messages.clientHeight - messages.scrollTop < 24;
+  $('#latest').hidden = following;
+});
+$('#latest').addEventListener('click', () => { following = true; scrollLatest(); });
+
+await listen('aqua:bubble-view', ({ payload }) => {
+  setView(payload.expanded, payload.tab);
+  void tray('prefs');
+  void refresh();
+});
+await listen('aqua:prefs', ({ payload }) => {
+  if (!payload || typeof payload !== 'object') return;
+  prefs = { ...prefs, ...payload };
+  renderPrefs();
+});
+window.addEventListener('focus', () => { void tray('prefs'); void refresh(); });
+setView(expanded, tab);
+renderPrefs();
+await tray('prefs');
+const [saved] = await Promise.all([data('draft').catch(() => null), refresh()]);
+if (!draftChanged && typeof saved === 'string') draft.value = saved;
+updateControls();
+if (chat.connection === 'unknown' && !chat.busy && !status?.verifying) await perform('probe');
+await host('ready');
+if (status?.verifying) await import('./check_bubble.mjs');

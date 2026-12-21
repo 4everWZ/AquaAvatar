@@ -4,20 +4,38 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Aqua</title>
+  <link rel="stylesheet" href="./apps/desktop-3d/src/pet_controls.css">
   <link rel="stylesheet" href="./apps/desktop-3d/src/desktop.css">
 </head>
 <body>
   <canvas aria-label="Aqua"></canvas>
-  <header>
-    <strong id="grip" title="拖动窗口">⠿　Aqua</strong>
-    <button id="form" disabled>切换形态</button>
-    <button id="pause" disabled>暂停</button>
-    <button id="panel" aria-expanded="false" aria-controls="controls">互动</button>
-    <button id="close" aria-label="退出 Aqua" title="退出 Aqua">×</button>
-  </header>
+  <div class="pet-dock" hidden>
+    <div id="actions" class="pet-submenu" role="menu" aria-label="快捷动作" hidden>
+      <button data-posture="eat">吃点心</button><button data-posture="sit">坐下</button>
+      <button data-posture="nap">小憩</button><button data-posture="read">看书</button>
+      <button data-posture="stroll">散步</button><button data-posture="idle">站立</button>
+      <button data-posture="invite">邀她休息</button>
+    </div>
+    <div class="pet-toolbar" role="toolbar" aria-label="桌宠快捷栏">
+      <button data-action="chat" title="快捷聊天" aria-label="快捷聊天">聊</button>
+      <button data-action="actions" title="快捷动作" aria-label="快捷动作" aria-expanded="false">动</button>
+      <button data-action="lively" title="切换活泼或安静">活</button>
+      <button data-action="lock" title="锁定位置">移</button>
+      <button data-action="details" title="完整面板" aria-label="完整面板">详</button>
+    </div>
+  </div>
+  <div class="editor" role="group" aria-label="编辑大小和位置" hidden>
+    <div class="outline"></div>
+    <div class="edit-tools">
+      <button id="form" disabled title="切形态（F）">切换形态</button>
+      <button class="percent" title="恢复原始大小（0）">100%</button>
+      <button class="done" title="完成编辑（Esc）">完成</button>
+    </div>
+  </div>
   <output id="notice" aria-live="polite">载入本机模型…</output>
   <section id="controls" hidden>
-    <div class="line"><strong>桌面目的地</strong><small id="activity"></small></div>
+    <div class="line"><strong>桌面与物品</strong><button id="pause">暂停</button><button id="panel" aria-label="收起面板">收起</button></div>
+    <div id="activity"></div>
     <button id="map" aria-label="点击选择目的地，底边为地面，上方为空游区域"><i></i></button>
     <small>点击上方区域选择位置，贴近底边可落地。</small>
     <div class="line">
@@ -26,8 +44,6 @@
       <label><input id="jetson" type="checkbox"> Jetson 自主决策</label>
     </div>
     <small id="motionStatus" role="status"></small>
-    <form id="talk"><input name="text" placeholder="和 Aqua 聊聊" maxlength="4000" required><button>发送</button></form>
-    <div id="reply"></div>
     <details>
       <summary>书架</summary>
       <div id="shelf"></div>
@@ -41,6 +57,7 @@
       <div id="items"></div>
       <button id="undo">撤销上次整理</button>
     </details>
+    <button id="close">退出 Aqua</button>
   </section>
   <script type="module" src="./apps/desktop-3d/src/desktop.mjs"></script>
 </body>

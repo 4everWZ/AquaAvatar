@@ -4,6 +4,30 @@ import fs from 'node:fs';
 import { createMotionEngine } from '../../../packages/motion-engine/index.mjs';
 import { createNavigation, toRoot } from './navigation.mjs';
 import { followLife } from './autonomous_motion.mjs';
+import { projectTailTarget } from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
+import { tailSpan } from '../../../packages/motion-engine/tail_control.mjs';
+
+test('tail tracking uses local projected reach, can be released and never redirects navigation', () => {
+  const engine = createMotionEngine();
+  engine.setIntent({ prompt: 'walk', spatialTarget: [.45,0,0] });
+  const state = engine.getState();
+  const virtual = tailSpan(state.frame);
+  const camera = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+  engine.setTailIntent({ lift: .5, extension: .4, curl: -.8 });
+  for (const length of [.46,.98]) {
+    const bind = { origin:[0,.1,0], length };
+    const point = projectTailTarget([.5 + .2*length,.45], camera, bind, virtual);
+    assert.ok(Math.abs(point[0] - virtual.origin[0] - virtual.length*.4) < 1e-6);
+    assert.ok(Math.abs(point[1] - virtual.origin[1]) < 1e-6);
+    assert.ok(engine.setTailTarget(point));
+  }
+  assert.equal(projectTailTarget(null, camera, {}, virtual), null);
+  assert.ok(engine.setTailTarget(null));
+  engine.setTailIntent(null);
+  assert.equal(engine.setTailTarget([0,0,0]), false);
+  assert.deepEqual(engine.getState().target, state.target);
+  assert.deepEqual(engine.getState().q, state.q);
+});
 
 test('life revision steers continuously, preserving intent and independent gaze', async () => {
   // Run against the trained local model when installed. The same contract

@@ -1,0 +1,49 @@
+/* desktop-v2 Editor and PetToolbar styles, 20f3123. */
+.editor,.outline{position:absolute;inset:0;pointer-events:none}
+.outline{
+  inset:11px;border-radius:17px;border:1.5px solid #548cff;
+  background:linear-gradient(140deg,#8accff14,transparent 32%,#409fff0a);
+  box-shadow:0 0 0 1px #f7fdffce,inset 0 0 0 1px #f7fdffcc;
+}
+.grip,.edit-tools{position:absolute;pointer-events:auto;touch-action:none}
+.grip{height:32px;width:32px;color:#175ccd;border-radius:12px}
+.grip svg{
+  box-sizing:content-box;width:13px;height:13px;padding:4px;fill:none;
+  stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;
+  border:1.5px solid #548cff;border-radius:8px;background:#fff;
+  box-shadow:0 1px 5px #143c7b2e;
+}
+.grip:hover svg,.grip:active svg{background:#2567d9;color:white;border-color:white}
+.ne{right:0;top:0;cursor:nesw-resize}
+.nw{left:0;top:0;cursor:nwse-resize;transform:scaleX(-1)}
+.sw{left:0;bottom:0;cursor:nesw-resize;transform:rotate(180deg)}
+.se{right:0;bottom:0;cursor:nwse-resize;transform:scaleY(-1)}
+.edit-tools{
+  left:50%;bottom:5px;transform:translateX(-50%);display:flex;align-items:center;
+  background:linear-gradient(#fff,#eef5ff);box-shadow:0 3px 10px #133b792a,inset 0 0 0 1px #fff;
+  border:1px solid #abcafa;border-radius:15px;gap:2px;padding:3px;
+  color:#254572;font-size:12px;font-weight:600;white-space:nowrap;
+}
+.edit-tools button{border-radius:10px;display:flex;gap:4px;align-items:center;justify-content:center;min-width:30px;height:30px;padding:0 8px}
+.edit-tools button:hover{background:#dbe9ff}
+.edit-tools button:disabled{color:#8a9aba}
+.edit-tools svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+.edit-tools .percent{width:52px;font-variant-numeric:tabular-nums;color:#124894;cursor:zoom-in}
+.edit-tools .done{background:linear-gradient(145deg,#357bff,#204ec5);color:#fff;box-shadow:0 1px 3px #1545c92e}
+.edit-tools .done:hover{background:#104cc2}
+.edit-tools .done:focus-visible{outline-color:#fff}
+
+.pet-dock{
+  position:absolute;left:50%;bottom:8px;transform:translateX(-50%);
+  display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;z-index:5;
+}
+.pet-toolbar,.pet-submenu{
+  pointer-events:auto;display:flex;align-items:center;gap:3px;padding:4px;
+  border-radius:999px;border:1px solid #b5d1f6cc;background:#f4f9ffeb;backdrop-filter:blur(10px);
+  box-shadow:0 6px 18px #153b742b,inset 0 1px 0 #fff;color:#1d4276;font-size:12px;font-weight:600;
+}
+.pet-toolbar button{min-width:28px;height:28px;padding:0 7px;border-radius:999px}
+.pet-toolbar button:hover,.pet-submenu button:hover{background:#dbeaff;color:#1048b8}
+.pet-toolbar button[aria-pressed=true]{background:#245ecf;color:#fff}
+.pet-submenu{border-radius:14px;padding:4px 6px;gap:2px;flex-wrap:wrap;justify-content:center;width:min(206px,94vw)}
+.pet-submenu button{padding:4px 8px;border-radius:9px;white-space:nowrap}

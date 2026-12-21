@@ -1,0 +1,41 @@
+// Loaded only by the hidden WebView on the isolated, in-memory host.
+const { core: { invoke }, event: { emit } } = window.__TAURI__;
+const $ = selector => document.querySelector(selector);
+const mode = () => document.documentElement.dataset.mode;
+async function until(name, predicate) {
+  const deadline = performance.now() + 5000;
+  while (!predicate()) {
+    if (performance.now() > deadline) throw Error(name + ' ' + $('#warning').textContent);
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+}
+async function check() {
+  const status = await invoke('desktop_status');
+  if (!status.verifying || status.liveCheck) return;
+  await until('compact layout', () => mode() === 'compact' && $('#speech').offsetHeight
+    && $('#draft').offsetHeight && $('#draft').getBoundingClientRect().bottom <= innerHeight);
+  $('[data-action=expand]').click();
+  await until('expanded layout', () => mode() === 'expanded' && $('#chat-pane').offsetHeight);
+  $('button[data-tab=memory]').click();
+  const note = '验收用临时记忆';
+  $('#memory-text').value = note;
+  $('#memory-text').dispatchEvent(new Event('input'));
+  $('#memory-form button').click();
+  await until('add memory', () => $('#memory-list').textContent.includes(note));
+  const saved = (await invoke('desktop_status')).chat.memories.find(item => item.text === note);
+  if (!saved) throw Error('missing memory on host');
+  $('#memory-list [data-memory-id="' + saved.id + '"]').click();
+  await until('remove memory', () => !$('#memory-list').textContent.includes(note));
+  if ((await invoke('desktop_status')).chat.memories.some(item => item.id === saved.id)) throw Error('stale memory on host');
+  $('button[data-tab=settings]').click();
+  const lock = $('[data-pref=lock]');
+  await until('prefs', () => !lock.disabled && lock.offsetWidth);
+  lock.click();
+  await until('bubble lock', () => lock.getAttribute('aria-pressed') === 'true');
+  await emit('aqua:bubble-check', 'locked');
+  await until('main unlock', () => lock.getAttribute('aria-pressed') === 'false');
+  $('[data-action=collapse]').click();
+  await until('collapse', () => mode() === 'compact' && $('#speech').offsetHeight);
+  await emit('aqua:bubble-check', 'done');
+}
+await check().catch(error => emit('aqua:bubble-check', String(error)));

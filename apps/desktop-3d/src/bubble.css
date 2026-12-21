@@ -1,0 +1,102 @@
+/* The compact and expanded styles retain alpha.15's independent speech/editor
+   and blue conversation card, adapted to the standalone WebView2 page. */
+:root { font: 13px/1.45 "Segoe UI", "Microsoft YaHei", sans-serif; color: #233e64; }
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
+[hidden] { display: none !important; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; background: none; }
+button:disabled { cursor: default; opacity: .55; }
+button:focus-visible, [tabindex]:focus-visible { outline: 2px solid #2260bd; outline-offset: -2px; }
+svg { display: block; }
+button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.bubble { width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden; padding: 12px 14px 14px; border: 1px solid #b4d3ec; border-radius: 23px; background: radial-gradient(ellipse at 98% -16%,#cff5f2,transparent 47%),linear-gradient(174deg,#eaf4ff,#f9fcff 48%,#eff6ff); box-shadow: inset 0 1px 1px #ffffffed; }
+.header { display: flex; align-items: center; gap: 3px; flex: none; padding-bottom: 10px; }
+.badge { width: 42px; height: 42px; margin-right: 5px; display: grid; place-items: center; color: #4288d5; border: 1px solid #fff; border-radius: 15px; background: linear-gradient(155deg,#fff,#d4ebff); box-shadow: 0 3px 8px #1b4a8018; }
+.badge svg { width: 28px; height: 28px; }
+.identity { min-width: 0; margin-right: auto; }
+.identity strong { display: block; color: #224c85; font-size: 16px; line-height: 1.35; }
+.identity small { white-space: nowrap; font-size: 11px; color: #526987; display: flex; align-items: center; gap: 5px; }
+.identity small::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #7991b1; }
+[data-connection="ready"] .identity small::before { background: #109479; }
+[data-connection="offline"] .identity small::before { background: #cc6438; }
+.icon-button { width: 28px; height: 30px; display: grid; place-items: center; flex-shrink: 0; border-radius: 50%; color: #45648c; }
+.icon-button:hover:enabled { background: #fff; color: #144fb9; }
+.bubble-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-bottom: 6px; }
+.bubble-tabs, .context-pill, .segmented { display: flex; align-items: center; gap: 4px; }
+.bubble-tabs button, .context-pill button { padding: 3px 10px; border-radius: 999px; font-size: 12px; color: #355884; background: #ffffffb0; border: 1px solid #c9ddf4; }
+.bubble-tabs button[aria-selected="true"], .segmented button[aria-pressed="true"], .toggle-btn[aria-pressed="true"] { color: white; background: #245ecf; border-color: #245ecf; }
+.context-pill { color: #47678f; font-size: 11px; white-space: nowrap; }
+.context-pill button { padding: 2px 7px; font-size: 11px; }
+.tab-pane { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 6px 2px; scrollbar-color: #abc8e6 transparent; scrollbar-width: thin; overscroll-behavior: contain; }
+.chat-pane { overflow: hidden; position: relative; padding: 0; }
+#messages { min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 9px; padding: 12px 4px; overflow: auto; scrollbar-color: #abc8e6 transparent; scrollbar-width: thin; }
+.chat-welcome { margin: auto; display: grid; justify-items: center; gap: 6px; color: #536987; text-align: center; }
+.chat-welcome svg { width: 118px; height: 52px; }
+.chat-welcome strong { font-size: 16px; color: #203f71; margin-top: 7px; }
+.note, .mine { flex: none; width: fit-content; max-width: 87%; padding: 9px 13px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; box-shadow: 0 1px 2px #11366d0c; }
+.note { color: #19365a; background: #fff; border: 1px solid #d9e8f8; border-radius: 16px 16px 16px 4px; }
+.mine { color: white; background: linear-gradient(134deg,#3270d5,#1a58c2); margin-left: auto; border-radius: 16px 16px 4px 16px; }
+.typing { display: inline-block; margin: 0 10px 2px 12px; background: #467bcb; width: 5px; height: 5px; border-radius: 50%; box-shadow: -8px 0 #96bceb,8px 0 #96bceb; }
+@media (prefers-reduced-motion: no-preference) { .typing { animation: pulse 900ms ease-in-out infinite alternate; } @keyframes pulse { to { opacity: .45; } } }
+.latest { position: absolute; bottom: 6px; right: 6px; width: 31px; height: 31px; color: #164aa4; background: #fff; border-radius: 50%; box-shadow: 0 2px 10px #133d793b; font-size: 18px; }
+.chat-error button, .clear-chat button, .stop-chat { min-height: 29px; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 0 10px; border-radius: 18px; font-size: 12px; color: #285696; background: #ffffffd9; border: 1px solid #cfdef1; white-space: nowrap; }
+.chat-error button:hover:enabled, .clear-chat button:hover:enabled, .stop-chat:hover:enabled { background: #e3efff; border-color: #97bbef; }
+.chat-error, .clear-chat, .tab-error { flex: none; display: flex; align-items: center; gap: 6px; padding: 5px 7px 5px 10px; border-radius: 12px; background: #fff1e5; color: #8b4127; font-size: 12px; }
+.chat-error span, .clear-chat span { margin-right: auto; max-height: 56px; overflow-y: auto; overflow-wrap: anywhere; }
+.clear-chat { margin: 3px 0 5px; }
+[data-action="confirm-clear"] { color: white !important; background: #ad432e !important; }
+form { border: 1px solid #c9d7ef; border-radius: 17px; background: #fff; }
+form:focus-within { border-color: #739de3; box-shadow: 0 0 0 3px #276dff0d; }
+#composer { flex: none; padding: 9px 10px 7px 13px; }
+#draft { display: block; width: 100%; min-height: 42px; padding: 0; resize: none; border: 0; outline: none; background: transparent; line-height: 1.5; }
+#draft::placeholder, #memory-text::placeholder { color: #5c6f8c; }
+footer { display: flex; align-items: center; justify-content: space-between; margin-top: 3px; min-height: 32px; gap: 4px; }
+footer > span { font-size: 11px; color: #617795; margin-right: auto; }
+.submit { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; background: #245ecf; color: white; }
+.submit:disabled { color: #6686bd; background: #e4eeff; opacity: 1; }
+.submit:enabled:hover { background: #1548b4; }
+.stop-chat i { width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
+.memory-form { flex: none; display: flex; gap: 6px; padding: 6px 8px; }
+.memory-form input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; }
+.memory-form button, .memory-meta button, .memory-list button, .toggle-btn, .segmented button { flex-shrink: 0; padding: 4px 10px; border-radius: 10px; font-size: 12px; color: #1a4ea8; background: #eef5ff; border: 1px solid #c4daf5; }
+.memory-meta { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #4c6789; }
+.memory-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.memory-list li, .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 12px; background: #fff; border: 1px solid #d7e6f7; overflow-wrap: anywhere; }
+.memory-list li > span { min-width: 0; }
+.memory-empty { color: #677f9e; justify-content: center !important; }
+.summary-card, .world-card { padding: 10px 12px; border-radius: 14px; background: #ffffffd9; border: 1px solid #cfe1f5; font-size: 12px; color: #2b476b; overflow-wrap: anywhere; }
+.summary-head { display: flex; justify-content: space-between; align-items: center; gap: 4px; margin-bottom: 4px; }
+.summary-card p { margin: 0; white-space: pre-wrap; line-height: 1.5; }
+.setting-group { display: flex; flex-direction: column; gap: 8px; }
+.world-card dl { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin: 8px 0 0; }
+.world-card { order: -1; }
+.world-card dt { font-size: 11px; color: #647c9c; }
+.world-card dd { margin: 0; font-weight: 600; }
+
+/* Compact chat is a separate near-character speech balloon. The tail on
+   the card points toward the owner only when placement changes. */
+[data-mode="expanded"] .compact-only, [data-mode="compact"] .expanded-only { display: none !important; }
+[data-mode="compact"] body { padding: 4px 16px 5px 5px; }
+[data-mode="compact"][data-tip="left"] body { padding: 4px 5px 5px 16px; }
+[data-mode="compact"][data-tip="down"] body { padding: 4px 5px 15px; }
+[data-mode="compact"][data-tip="up"] body { padding: 15px 5px 4px; }
+[data-mode="compact"] .bubble { overflow: visible; position: relative; padding: 5px 8px 6px 12px; border: 1.5px solid #577eac; border-radius: 21px; background: #fffdf7; box-shadow: inset 0 -3px #deecf9; filter: drop-shadow(0 2px 2px #112f563b); }
+[data-mode="compact"] .bubble::after { content: ""; position: absolute; background: #fffdf7; width: 15px; height: 15px; transform: rotate(-45deg); border: solid #577eac; border-width: 0 1.5px 1.5px 0; right: -9px; top: 42%; border-radius: 0 0 3px 0; z-index: -1; }
+[data-mode="compact"][data-tip="left"] .bubble::after { right: auto; left: -9px; transform: rotate(135deg); }
+[data-mode="compact"][data-tip="down"] .bubble::after { right: calc(50% - 8px); top: auto; bottom: -9px; transform: rotate(45deg); background: #deecf9; }
+[data-mode="compact"][data-tip="up"] .bubble::after { right: calc(50% - 8px); top: -9px; transform: rotate(225deg); }
+[data-mode="compact"] .header { padding: 0; min-height: 27px; gap: 1px; }
+[data-mode="compact"] .badge { width: 25px; height: 25px; border: 0; background: none; box-shadow: none; margin-right: 4px; }
+[data-mode="compact"] .badge svg { width: 23px; height: 23px; }
+[data-mode="compact"] .identity { display: flex; gap: 6px; align-items: center; }
+[data-mode="compact"] .identity strong { font-size: 14px; }
+[data-mode="compact"] .identity small { font-size: 10px; overflow: hidden; text-overflow: ellipsis; }
+.speech-line { flex: 1; min-height: 0; overflow: auto; margin: 2px 0; padding: 0 3px 2px; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; font-size: 15px; line-height: 1.5; }
+[data-mode="compact"] #composer { display: flex; align-items: center; gap: 4px; padding: 3px 5px 3px 10px; border-radius: 24px; background: #f5fbff; }
+[data-mode="compact"] #draft { flex: 1; min-width: 0; min-height: 22px; height: 22px; line-height: 22px; }
+[data-mode="compact"] footer { margin: 0; flex: none; }
+[data-mode="compact"] .stop-chat { padding: 0; width: 32px; min-height: 32px; border-radius: 50%; background: #bb485c; color: white; }
+[data-mode="compact"] .chat-error { font-size: 11px; padding: 3px 5px; }
+[data-mode="compact"] .chat-error span { max-height: 24px; }
+@media (max-width: 340px) { .bubble-tabs button { padding: 3px 7px; } }

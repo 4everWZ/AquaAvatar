@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="compact" data-tip="right">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aqua · 对话</title>
+  <link rel="stylesheet" href="./bubble.css">
+</head>
+<body>
+  <main class="bubble" aria-label="与 Aqua 聊天">
+    <header class="header">
+      <div class="badge" aria-hidden="true">
+        <svg viewBox="0 0 40 40"><path fill="currentColor" d="M3 24C3 11 19 8 25 20C28 24 31 24 32 21C28 20 27 17 27 15C30 15 32 16 33 18C34 15 36 14 39 14C39 18 37 20 35 21C34 31 27 35 17 35C8 35 3 31 3 24Z"/><path fill="#c4f3ff" d="M5 28Q17 34 29 29C23 35 9 35 5 28Z"/><circle cx="11" cy="22" r="1.8" fill="white"/><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.5" d="M14 10Q13 6 9 7M16 10Q17 4 22 5"/></svg>
+      </div>
+      <div class="identity"><strong>Aqua</strong><small id="connection" role="status">正在连接</small></div>
+      <button class="icon-button compact-only" data-action="expand" type="button" aria-label="展开聊天记录和设置" title="聊天记录和设置"><svg viewBox="0 0 20 20"><path d="M3 4h14v10H9l-4 3v-3H3zM6 8h8M6 11h5"/></svg></button>
+      <button class="icon-button expanded-only" data-action="collapse" type="button" aria-label="收起为快捷气泡" title="收起为快捷气泡"><svg viewBox="0 0 20 20"><path d="M4 14h6v6M16 6h-6V0M10 10l6-6M4 16l6-6"/></svg></button>
+      <button class="icon-button expanded-only" data-action="clear" type="button" aria-label="清空对话" title="清空对话"><svg viewBox="0 0 20 20"><path d="M3 5h14M8 5V3h4v2M5 5l1 12h8l1-12M8.5 8.5v5m3-5v5"/></svg></button>
+      <button class="icon-button expanded-only" data-tray="edit" type="button" aria-label="编辑桌宠位置和大小" title="编辑桌宠位置和大小"><svg viewBox="0 0 20 20"><path d="M3 16.8 4 12 13.7 2.3a1.4 1.4 0 0 1 2 0l2 2a1.4 1.4 0 0 1 0 2L8 16l-5 .8ZM12 4l4 4M11 17h6"/></svg></button>
+      <button class="icon-button" data-action="close" type="button" aria-label="关闭对话（Esc）" title="关闭对话（Esc）"><svg viewBox="0 0 20 20"><path d="M5 5l10 10M5 15L15 5"/></svg></button>
+    </header>
+    <div class="compact-only speech-line" id="speech" role="log" aria-label="最近一句" tabindex="0">正在连接…</div>
+    <div class="bubble-bar expanded-only">
+      <div class="bubble-tabs" role="tablist" aria-label="面板标签">
+        <button type="button" role="tab" data-tab="chat" aria-selected="true" aria-controls="chat-pane">对话</button>
+        <button type="button" role="tab" data-tab="memory" aria-selected="false" aria-controls="memory-pane">记忆</button>
+        <button type="button" role="tab" data-tab="settings" aria-selected="false" aria-controls="settings-pane">状态</button>
+      </div>
+      <div class="context-pill"><span id="occupancy" title="上下文占用">—</span><button type="button" data-action="compact-chat">压缩</button></div>
+    </div>
+    <div id="warning" class="tab-error" role="status" hidden></div>
+    <div id="confirm" class="clear-chat" role="group" aria-label="确认清空" hidden>
+      <span id="confirm-text"></span><button type="button" data-action="cancel-clear">取消</button><button type="button" data-action="confirm-clear">清空</button>
+    </div>
+    <section class="tab-pane chat-pane expanded-only" id="chat-pane" role="tabpanel" aria-label="对话">
+      <div id="messages" role="log" aria-label="对话记录" tabindex="0"></div>
+      <button type="button" id="latest" class="latest" aria-label="回到最新消息" hidden>↓</button>
+    </section>
+    <section class="tab-pane expanded-only" id="memory-pane" role="tabpanel" aria-label="长期记忆与摘要" hidden>
+      <form id="memory-form" class="memory-form"><input id="memory-text" aria-label="新增长期记忆" placeholder="添加称呼、偏好等长期记忆" maxlength="256"><button type="submit">添加</button></form>
+      <div class="memory-meta"><span id="memory-count">—</span><button type="button" data-action="clear-memories">清空记忆</button></div>
+      <ul class="memory-list" id="memory-list"></ul>
+      <section class="summary-card"><div class="summary-head"><strong id="summary-title">前情摘要</strong><small id="archive-count"></small></div><p id="summary">正在读取…</p></section>
+    </section>
+    <section class="tab-pane expanded-only" id="settings-pane" role="tabpanel" aria-label="状态与设置" hidden>
+      <div class="setting-group">
+        <div class="setting-row"><span>自主行为节奏</span><div class="segmented"><button type="button" data-pref="quiet" data-tray="lively" aria-pressed="false">安静</button><button type="button" data-pref="lively" data-tray="lively" aria-pressed="false">活泼</button></div></div>
+        <div class="setting-row"><span>桌面位置锁定</span><button type="button" class="toggle-btn" data-pref="lock" data-tray="lock" aria-pressed="false">读取中</button></div>
+        <div class="setting-row"><span>角色形态</span><div class="segmented"><button type="button" data-pref="chibi" data-tray="form" aria-pressed="false">Q 版</button><button type="button" data-pref="mature" data-tray="form" aria-pressed="false">常规版</button></div></div>
+        <div class="setting-row"><span>Jetson 自主判断</span><button type="button" class="toggle-btn" data-pref="jetson" data-tray="jetson" aria-pressed="false">读取中</button></div>
+        <div class="setting-row"><span>免打扰 · 暂停活动</span><button type="button" class="toggle-btn" data-pref="paused" data-tray="pause" aria-pressed="false">读取中</button></div>
+        <div class="setting-row"><span>位置与大小</span><button type="button" class="toggle-btn" data-tray="edit">进入编辑</button></div>
+        <div class="setting-row"><span>书架与暂存文件</span><button type="button" class="toggle-btn" data-tray="extras">打开</button></div>
+      </div>
+      <section class="world-card" id="world-card" aria-label="当前状态"><strong>当前状态</strong><dl id="world-state"><div><dt>生活状态</dt><dd>正在读取…</dd></div></dl></section>
+    </section>
+    <div class="chat-error" id="error-box" role="alert" hidden><span id="error"></span><button type="button" data-action="probe">重连</button></div>
+    <form id="composer"><textarea id="draft" aria-label="发给 Aqua 的消息" rows="1" maxlength="4000" placeholder="和 Aqua 说话…"></textarea>
+      <footer><span class="expanded-only" id="draft-note">Shift + Enter 换行</span>
+        <button class="stop-chat" type="button" data-action="stop" aria-label="停止生成" hidden><i aria-hidden="true"></i><span class="expanded-only">停止生成</span></button>
+        <button class="submit" type="submit" data-action="send" aria-label="发送消息" disabled><svg viewBox="0 0 20 20"><path d="M10 16V4M4 10L10 4L16 10"/></svg></button>
+      </footer>
+    </form>
+  </main>
+  <script type="module" src="./bubble.mjs"></script>
+</body>
+</html>

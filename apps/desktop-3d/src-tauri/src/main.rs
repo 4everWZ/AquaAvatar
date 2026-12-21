@@ -298,6 +298,12 @@ impl DesktopHostState {
 mod desktop;
 #[cfg(feature = "desktop-tauri")]
 mod workspace;
+#[cfg(feature = "desktop-tauri")]
+mod tray;
+#[cfg(feature = "desktop-tauri")]
+mod bubble;
+#[cfg(any(feature = "desktop-tauri", test))]
+mod interaction;
 
 #[cfg(feature = "desktop-tauri")]
 mod tauri_ipc {
@@ -413,7 +419,14 @@ fn main() {
             desktop::desktop_read,
             desktop::desktop_status,
             desktop::desktop_close,
+            interaction::desktop_cursor,
+            interaction::desktop_scale,
+            interaction::desktop_posture,
+            interaction::desktop_touch,
             desktop::desktop_verify,
+            desktop::desktop_pose_sheet,
+            bubble::desktop_bubble,
+            bubble::desktop_bubble_data,
             tauri_ipc::stomach_ingest,
             tauri_ipc::stomach_items,
             tauri_ipc::stomach_release,

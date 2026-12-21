@@ -105,11 +105,11 @@ pub fn observe(
 }
 
 #[cfg(feature = "desktop-tauri")]
-fn verifying() -> bool {
+pub(crate) fn verifying() -> bool {
     std::env::args().any(|a| {
         matches!(
             a.as_str(),
-            "--verify-desktop" | "--verify-jetson" | "--verify-roam"
+            "--verify-desktop" | "--verify-jetson" | "--verify-roam" | "--verify-poses"
         )
     })
 }
@@ -144,9 +144,14 @@ fn desktop_model(form: &str, packaged: Option<PathBuf>, legacy: bool) -> Result<
         return Ok(dir.join(format!("{form}.glb")));
     }
     if !legacy {
-        let study = verification_asset(form, "r17_current")?;
-        if study.is_file() {
-            return Ok(study);
+        for tag in [
+            include_str!("../../model-milestone.txt").trim(),
+            "r17_current",
+        ] {
+            let study = verification_asset(form, tag)?;
+            if study.is_file() {
+                return Ok(study);
+            }
         }
     }
     Ok(fallback)
@@ -177,9 +182,30 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         host.chat.verify_autonomy_daytime(1)?;
     }
     app.manage(host);
-    if !verifying() {
-        app.get_webview_window("main").ok_or("缺少主窗口")?.show()?;
+    if std::env::args().any(|arg| arg == "--verify-desktop") {
+        let window = app.get_webview_window("main").ok_or("缺少主窗口")?;
+        crate::tray::install(app.handle(), &window)?;
+        println!("hidden notification icon registered");
     }
+    if !verifying() {
+        let window = app.get_webview_window("main").ok_or("缺少主窗口")?;
+        if crate::tray::install(app.handle(), &window).is_err() {
+            window.set_skip_taskbar(false)?;
+        }
+        window.show()?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "desktop-tauri")]
+pub(crate) fn revoke_tray(state: &DesktopHostState) -> Result<(), String> {
+    let mut ctl = state.control.lock().map_err(|_| "无法更新桌面授权。")?;
+    state.decision_epoch.fetch_add(1, Ordering::AcqRel);
+    ctl.generation += 1;
+    ctl.visible = false;
+    ctl.allowed = false;
+    state.chat.cancel_autonomy(1)?;
+    state.chat.desktop_poll(1, false, false)?;
     Ok(())
 }
 
@@ -315,6 +341,7 @@ fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], Strin
 pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
         "verifying": verifying(), "liveCheck": live_check(), "roam": roam_check(),
+        "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
         "arrivalTolerance": aqua_companion::autonomy::MOTION_ARRIVAL_TOLERANCE,
         "chat": state.chat.action(1, "state", "")?,
     }))
@@ -363,7 +390,8 @@ pub async fn desktop_life(
         }
         Ok(serde_json::json!({
             "life": life, "catalog": state.chat.reading_catalog(1),
-            "blocked": current.blocked
+            "blocked": current.blocked,
+            "mood": state.chat.world_context(1).map(|(world, _)| world.mood)
         }))
     })
     .await
@@ -432,6 +460,26 @@ pub fn desktop_close(app: tauri::AppHandle, state: State<'_, DesktopHostState>) 
     state.decision_epoch.fetch_add(1, Ordering::AcqRel);
     let _ = state.chat.cancel_autonomy(1);
     app.exit(0);
+}
+
+#[cfg(feature = "desktop-tauri")]
+#[tauri::command]
+pub fn desktop_pose_sheet(window: Window, png: Vec<u8>) -> Result<(), String> {
+    if window.label() != "main"
+        || !std::env::args().any(|a| a == "--verify-poses")
+        || !png.starts_with(b"\x89PNG\r\n\x1a\n")
+        || png.len() > 8_000_000
+    {
+        return Err("无效的姿态核验。".into());
+    }
+    let dir = local_dir().join("reviews/runtime");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let name = format!(
+        "poses-{}-{}.png",
+        aqua_companion::life::now_unix_secs(),
+        std::process::id()
+    );
+    std::fs::write(dir.join(name), png).map_err(|e| e.to_string())
 }
 
 #[cfg(feature = "desktop-tauri")]

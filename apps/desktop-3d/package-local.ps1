@@ -13,10 +13,12 @@ if ($version -notmatch '^[0-9a-fA-F]{4,64}$') {
     throw '仓库版本格式无效。'
 }
 
+$milestone = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'model-milestone.txt')).Trim()
+if ($milestone -notmatch '^[a-zA-Z0-9_-]{1,64}$') { throw '模型里程碑格式无效。' }
 $files = @(
     @{ Source = 'apps/desktop-3d/src-tauri/target/release/aqua-desktop-3d.exe'; Target = 'Aqua.exe' }
-    @{ Source = '.local/models/chibi_milestones/r17_current/aqua_chibi_r17_current.glb'; Target = 'models/chibi.glb' }
-    @{ Source = '.local/models/mature_milestones/r17_current/aqua_mature_r17_current.glb'; Target = 'models/mature.glb' }
+    @{ Source = ".local/models/chibi_milestones/$milestone/aqua_chibi_$milestone.glb"; Target = 'models/chibi.glb' }
+    @{ Source = ".local/models/mature_milestones/$milestone/aqua_mature_$milestone.glb"; Target = 'models/mature.glb' }
     @{ Source = '.local/models/navigation-policy.json'; Target = 'models/navigation-policy.json' }
 )
 foreach ($file in $files) {

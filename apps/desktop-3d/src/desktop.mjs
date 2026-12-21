@@ -1,12 +1,19 @@
 import { createMotionEngine } from '../../../packages/motion-engine/index.mjs';
+import { tailSpan } from '../../../packages/motion-engine/tail_control.mjs';
 import { parseGlbBrowser, createBrowserGlRenderer } from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
 import { followLife } from './autonomous_motion.mjs';
+import { installControls } from './pet_controls.mjs';
 import { connectStomach } from './stomach.mjs';
 import { createNavigation, toWindow } from './navigation.mjs';
 
 const $ = selector => document.querySelector(selector);
 const invoke = window.__TAURI__.core.invoke;
-const notice = text => { $('#notice').textContent = text; };
+let toast;
+function notice(text) {
+  clearTimeout(toast);
+  $('#notice').textContent = text;
+  if (renderer && text) toast = setTimeout(() => { $('#notice').textContent = ''; }, 3500);
+}
 async function loadEngine() {
   try {
     const navigationWeights = await invoke('navigation_weights');
@@ -16,12 +23,32 @@ async function loadEngine() {
   }
 }
 const engine = await loadEngine();
-let nav;
+let nav, controls, editing = false, hidden = false;
+let currentPosture = 'idle', mood;
 let renderer, form, verifying, loading = false, paused = false, dragging = false;
 let frame = engine.getState().frame;
 let shelfVersion, currentLife, stroll = null, pollTimer, lastTime;
 let stage = 'startup';
-const active = () => renderer && !paused && !dragging && !document.hidden;
+const active = () => renderer && !paused && !dragging && !editing && !hidden && !document.hidden;
+let tailRequest, tailDeadline = 0;
+
+function applyTail(request) {
+  if (!request) {
+    if (tailRequest) engine.setTailIntent(null);
+    tailRequest = null;
+    return;
+  }
+  const { lift, extension, curl, seconds } = request;
+  if (!tailRequest) tailDeadline = performance.now() + seconds * 1000;
+  tailRequest = request;
+  engine.setTailIntent({ lift, extension, curl });
+}
+
+function trackPointer(point) {
+  if (tailRequest?.pointer && active()) {
+    engine.setTailTarget(renderer.tailTarget(point, tailSpan(frame)));
+  }
+}
 
 function render(view, canvas) {
   const scale = Math.min(devicePixelRatio, 2);
@@ -42,6 +69,7 @@ async function switchForm(next) {
     const asset = parseGlbBrowser(await invoke('avatar_asset', { form: next }));
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-label', 'Aqua');
+    canvas.tabIndex = 0;
     stage = 'render ' + next;
     view = createBrowserGlRenderer(canvas);
     view.setAsset(asset);
@@ -69,7 +97,9 @@ async function switchForm(next) {
     $('canvas').replaceWith(canvas);
     old?.dispose();
     form = next;
-    $('#form').textContent = form === 'chibi' ? '切到 Mature' : '切到 Chibi';
+    $('#form').textContent = form === 'chibi' ? '常规版' : 'Q 版';
+    if (!verifying) localStorage.setItem('aqua.form', form);
+    controls?.sync();
     notice('');
   } finally {
     view?.dispose();
@@ -79,6 +109,7 @@ async function switchForm(next) {
 
 function tick(time) {
   if (active()) {
+    if (tailRequest && time >= tailDeadline) applyTail(null);
     frame = engine.step(Math.min(0.05, (time - (lastTime ?? time - 16)) / 1000));
     render(renderer, $('canvas'));
     nav.follow(frame);
@@ -92,22 +123,17 @@ function tick(time) {
     }
     lastTime = time;
   } else lastTime = null;
-  if (!paused && !document.hidden) animation = requestAnimationFrame(tick);
+  if (active()) animation = requestAnimationFrame(tick);
 }
 
 function showChat(chat) {
-  const last = chat.messages.at(-1);
-  const offline = chat.connection === 'local';
-  $('#jetson').disabled = offline;
-  $('#talk input').placeholder = offline ? '未配置 Jetson，离线生活中' : '和 Aqua 聊聊';
-  $('#reply').textContent = chat.error || (last?.role === 'assistant' ? last.text : chat.busy ? '…' : '');
-  $('#talk button').disabled = offline || chat.busy;
-  if (chat.busy) setTimeout(() => invoke('desktop_status').then(s => showChat(s.chat))
-    .catch(() => notice('未取得对话状态。')), 350);
+  $('#jetson').disabled = chat.connection === 'local';
 }
 
 function showShelf({ catalog, life }) {
   shelfVersion = life.revision;
+  currentPosture = life.posture;
+  $('[data-posture=invite]').textContent = life.pending ? '取消邀请' : '邀她休息';
   $('#shelf').replaceChildren(...catalog.map(book => {
     const line = document.createElement('div');
     line.textContent = '《' + book.title + '》 ' + book.bookmark.through + ' / ' + book.unit_count;
@@ -128,7 +154,7 @@ function describeMotion(life, blocked) {
   const origin = last?.source === 'jetson' ? 'Jetson' : '本地';
   const label = blocked ? '免打扰' : $('#lock').checked ? '已锁定' : manual ? '手动移动'
     : life.motion ? (life.motion_source === 'jetson' ? 'Jetson' : '本地') + ' · ' + life.motion.prompt
-    : last ? origin + ' · ' + ({ keep: '保持当前活动', stop: '停下', move: '当前无移动目标' }[last.action] ?? '休息')
+    : last ? origin + ' · ' + ({ keep: '保持当前活动', stop: '停下', move: '当前无移动目标', tail: life.tail ? '调整尾姿' : '保持当前活动' }[last.action] ?? '休息')
     : '等待自主选择';
   $('#motionStatus').textContent = sourceLabel() + '　' + label;
 }
@@ -157,6 +183,10 @@ async function applyLife(result) {
   showShelf(result);
   describeMotion(life, blocked);
   if (manual || (!active() && !verifying)) return;
+  if (mood !== result.mood) {
+    mood = result.mood;
+    currentLife = null;
+  }
   if (life.motion && !blocked && !$('#lock').checked) {
     currentLife = null;
     stroll = followLife(nav, life, stroll);
@@ -166,10 +196,11 @@ async function applyLife(result) {
       await nav.sync();
     }
     if (!nav.moving() && currentLife !== life.posture) {
-      engine.setIntent({ prompt: life.posture, spatialTarget: [...engine.getState().frame.rootPosition] });
+      engine.setIntent({ prompt: life.posture, ...(mood && { mood }), spatialTarget: [...engine.getState().frame.rootPosition] });
       currentLife = life.posture;
     }
   }
+  applyTail(!blocked && !$('#lock').checked ? life.tail : null);
 }
 
 async function poll() {
@@ -215,6 +246,7 @@ async function finishMovement() {
 }
 
 async function interrupt() {
+  applyTail(null);
   const old = stroll;
   stroll = null;
   manual = false;
@@ -238,7 +270,78 @@ async function visibility() {
   }
 }
 
+const bubble = action => invoke('desktop_bubble', { action });
+const prefs = () => ({ lock: $('#lock').checked, lively: $('#lively').checked, jetson: $('#jetson').checked,
+  connected: !$('#jetson').disabled, paused, form });
+
+async function manualMove(point, prompt) {
+  if (!active() || $('#lock').checked) return;
+  await interrupt();
+  if (!active() || $('#lock').checked) return;
+  manual = true;
+  nav.move(point, { prompt });
+  currentLife = null;
+  await poll();
+}
+
+async function posture(action) {
+  if (action === 'stroll') {
+    const [x] = await invoke('window_location', { target: null });
+    return manualMove([x < .5 ? Math.min(1, x + .32) : Math.max(0, x - .32), 1], 'walk');
+  }
+  await interrupt();
+  try {
+    const life = await invoke('desktop_posture', { action });
+    currentLife = null;
+    notice(({ declined: '她暂时不想休息', deferred: '稍后再休息' })[life.outcome] ?? '');
+  } finally {
+    if (active() && await permit(true)) await poll();
+  }
+}
+
 function wire() {
+  controls = installControls({
+    verifying, prefs, bubble, posture,
+    pointer: trackPointer,
+    error: () => notice('操作未确认，请重试。'),
+    edit: async value => { editing = value; if (!verifying) await visibility(); },
+    visible: async value => {
+      if (hidden === !value) return;
+      hidden = !value;
+      if (!value) editing = false;
+      if (!verifying) await visibility();
+    },
+    sent: async () => {
+      if (!manual && active()) await visibility();
+    },
+    touch: async kind => {
+      mood = await invoke('desktop_touch', { kind });
+      if (!nav.moving()) engine.setIntent({ prompt: currentPosture, mood, spatialTarget: [...engine.getState().frame.rootPosition] });
+      if (tailRequest) applyTail(tailRequest);
+    },
+    drag: async () => {
+      if (dragging || ($('#lock').checked && !editing)) return;
+      dragging = true;
+      try {
+        await interrupt();
+        await window.__TAURI__.window.getCurrentWindow().startDragging();
+      } finally {
+        dragging = false;
+        await visibility();
+        await bubble('follow');
+      }
+    },
+    ink: (x,y) => {
+      const canvas = $('canvas');
+      const gl = canvas.getContext('webgl2');
+      const pixel = new Uint8Array(4);
+      // WebGL invalidates the drawing buffer after presentation.
+      render(renderer, canvas);
+      gl.readPixels(Math.floor(x * canvas.width), canvas.height - 1 - Math.floor(y * canvas.height),
+        1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return pixel[3] > 6;
+    },
+  });
   const files = connectStomach(window.__TAURI__, items => {
     $('#count').textContent = items.length;
     $('#items').replaceChildren(...items.map(item => {
@@ -253,7 +356,8 @@ function wire() {
     const input = $('#' + option);
     input.onchange = () => {
       if (!verifying) localStorage.setItem('aqua.' + option, String(input.checked));
-      visibility().catch(() => notice('桌面状态未同步。'));
+      controls.sync();
+      if (!verifying) visibility().catch(() => notice('桌面状态未同步。'));
     };
   }
   $('#undo').onclick = files.undo;
@@ -263,66 +367,26 @@ function wire() {
     finally { await invoke('desktop_close'); }
   };
   window.addEventListener('pagehide', () => files.dispose(), { once: true });
-  $('#panel').onclick = () => {
-    $('#controls').hidden = !$('#controls').hidden;
-    $('#panel').setAttribute('aria-expanded', String(!$('#controls').hidden));
-  };
+  window.addEventListener('resize', () => {
+    if (!active() && renderer) render(renderer, $('canvas'));
+  });
   $('#form').onclick = () => switchForm(form === 'chibi' ? 'mature' : 'chibi')
     .catch(() => notice('切换失败，已保留当前形态。'));
   $('#pause').disabled = false;
   $('#pause').onclick = () => {
     paused = !paused;
     $('#pause').textContent = paused ? '继续' : '暂停';
+    controls.sync();
     visibility().catch(() => notice('位置未同步。'));
   };
   document.addEventListener('visibilitychange', () => visibility().catch(() => notice('位置未同步。')));
-  $('#grip').onpointerdown = async event => {
-    if (event.button !== 0 || dragging) return;
-    dragging = true;
-    try {
-      await interrupt();
-      await window.__TAURI__.window.getCurrentWindow().startDragging();
-    } finally {
-      dragging = false;
-      await visibility();
-    }
-  };
   $('#map').onclick = async event => {
     if (!active() || $('#lock').checked || !event.detail) return;
     const rect = $('#map').getBoundingClientRect();
     const x = (event.clientX - rect.left) / rect.width;
     const y = (event.clientY - rect.top) / rect.height;
-    await interrupt();
-    if (!active()) return;
-    manual = true;
-    nav.move([Math.max(0, Math.min(1, x)), y > 0.9 ? 1 : Math.max(0, y)], { prompt: 'move' });
-    currentLife = null;
-    await poll();
-  };
-  $('#talk').onsubmit = async event => {
-    event.preventDefault();
-    const input = $('#talk input');
-    if ($('#talk button').disabled || !input.value.trim()) return;
-    const text = input.value;
-    $('#talk button').disabled = true;
-    let resume;
-    try {
-      if (!manual && active()) {
-        await interrupt();
-        resume = generation;
-      }
-      const chat = await invoke('chat_send', { petId: 1, text });
-      showChat(chat);
-      if (!chat.error && input.value === text) input.value = '';
-    } catch {
-      $('#talk button').disabled = false;
-      notice('消息未送达。');
-    } finally {
-      if (resume === generation && active() && !manual) {
-        try { if (await permit(true)) schedulePoll(); }
-        catch { notice('桌面状态未同步。'); }
-      }
-    }
+    $('#controls').hidden = true;
+    await manualMove([Math.max(0, Math.min(1, x)), y > 0.9 ? 1 : Math.max(0, y)], 'move');
   };
   $('#gift').onsubmit = async event => {
     event.preventDefault();
@@ -338,6 +402,111 @@ function wire() {
   };
 }
 
+async function checkBubble() {
+  let resolve, reject;
+  const done = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+  const stop = await window.__TAURI__.event.listen('aqua:bubble-check', ({ payload }) => {
+    if (payload === 'locked' && $('#lock').checked) $('[data-action=lock]').click();
+    else if (payload === 'done' && !$('#lock').checked) resolve();
+    else reject(Error('bubble ' + payload));
+  });
+  const timer = setTimeout(() => reject(Error('bubble unavailable')), 15000);
+  try {
+    $('canvas').dispatchEvent(new MouseEvent('dblclick', { bubbles:true }));
+    await done;
+  } finally {
+    clearTimeout(timer);
+    stop();
+    await bubble('close');
+  }
+}
+
+// Isolated visual review from the actual host. A captured sheet still needs inspection.
+async function capturePoses() {
+  const sheet = document.createElement('canvas');
+  const w = 352, h = Math.round(w * innerHeight / innerWidth), rowHeight = h + 24;
+  sheet.width = 6 * w;
+  sheet.height = 6 * rowHeight;
+  const ctx = sheet.getContext('2d');
+  ctx.fillStyle = '#e8eef8';
+  ctx.fillRect(0, 0, sheet.width, sheet.height);
+  ctx.fillStyle = '#234';
+  ctx.font = '15px Segoe UI';
+  for (const [row, shape] of ['chibi','mature'].entries()) {
+    if (shape !== form) await switchForm(shape);
+    const canvas = $('canvas');
+    let column = 0;
+    const draw = (label, pose, yaw = 0) => {
+      renderer.render(pose, yaw);
+      const gl = canvas.getContext('webgl2');
+      const strip = new Uint8Array(canvas.height * 4);
+      for (const edge of [0, canvas.width - 1]) {
+        gl.readPixels(edge, 0, 1, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, strip);
+        if (strip.some((value, i) => i % 4 === 3 && value > 6)) throw Error(shape + ' clipped at ' + label);
+      }
+      const x = (column % 6) * w, y = (row * 3 + Math.floor(column / 6)) * rowHeight;
+      ctx.drawImage(canvas, x, y, w, h);
+      ctx.fillText(shape + ' / ' + label, x + 16, y + h + 15);
+      column++;
+    };
+    engine.reset();
+    engine.relocate([0,0,0]);
+    const sample = (prompt, spatialTarget, count) => {
+      engine.setIntent({ prompt, spatialTarget, urgency: .8 });
+      let pose;
+      for (let i = 0; i < count; i++) pose = engine.step(1/60);
+      return pose;
+    };
+    draw('idle', sample('idle', [0,0,0], 60));
+    const bent = { legSwingL: .45, legSwingR: .45, kneeBendL: .75, kneeBendR: .75 };
+    draw('flex', bent);
+    draw('flex side', bent, 1.57);
+    draw('walk', sample('walk', [.75,0,0], 64));
+    draw('swim', sample('swim', [-.5,.65,0], 93));
+    draw('land', sample('walk', [0,0,0], 350));
+    const rear = (label, pose) => draw(label, pose, (pose.rootYaw ?? 0) + Math.PI);
+    rear('rest', sample('idle', [0,0,0], 120));
+    rear('start', sample('walk', [.9,0,0], 30));
+    rear('turn', sample('walk', [-.9,0,0], 14));
+    for (const count of [14, 20, 35]) {
+      let pose;
+      for (let i = 0; i < count; i++) pose = engine.step(1/60);
+      rear('+' + count + 'f', pose);
+    }
+    engine.reset();
+    let pose = sample('idle', [0,0,0], 100);
+    const side = label => draw(label, pose, pose.rootYaw + Math.PI / 2);
+    const advance = count => { for (let i = 0; i < count; i++) pose = engine.step(1/60); };
+    side('arc');
+    engine.setTailIntent({ extension: 1 });
+    advance(150);
+    side('straight');
+    engine.setTailIntent({ lift: .9, extension: 1 });
+    advance(120);
+    side('raise');
+    engine.setTailIntent({ lift: .5, curl: -.95 });
+    advance(100);
+    rear('curl', pose);
+    renderer.render(pose);
+    const point = [.64, .62];
+    const target = renderer.tailTarget(point, tailSpan(pose));
+    if (!target?.every(Number.isFinite)) throw Error('tail projection unavailable');
+    engine.setTailIntent({ target, curl: .8, lift: .3 });
+    advance(140);
+    draw('aim', pose);
+    ctx.beginPath();
+    ctx.arc((4 + point[0]) * w, (row * 3 + 2) * rowHeight + point[1] * h, 4, 0, Math.PI * 2);
+    ctx.strokeStyle = '#e1423e';
+    ctx.stroke();
+    engine.setTailIntent(null);
+    advance(90);
+    side('release');
+  }
+  const blob = await new Promise(resolve => sheet.toBlob(resolve, 'image/png'));
+  await invoke('desktop_pose_sheet', { png: Array.from(new Uint8Array(await blob.arrayBuffer())) });
+  await invoke('desktop_verify', { passed:true, stage:'pose sheet captured for visual review' });
+}
+
 try {
   const status = await invoke('desktop_status');
   verifying = status.verifying;
@@ -346,10 +515,16 @@ try {
     : status.chat.connection !== 'local' && localStorage.getItem('aqua.jetson') !== 'false';
   $('#lively').checked = verifying || localStorage.getItem('aqua.lively') !== 'false';
   $('#lock').checked = !verifying && localStorage.getItem('aqua.lock') === 'true';
+  showChat(status.chat);
+  const savedScale = Number(localStorage.getItem('aqua.scale'));
+  if (!verifying && savedScale >= 40 && savedScale <= 220)
+    await invoke('desktop_scale', { percent: savedScale });
   await nav.sync();
   frame = engine.getState().frame;
-  await switchForm('chibi');
-  if (status.roam) {
+  await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
+  if (status.poseCheck) {
+    await capturePoses();
+  } else if (status.roam) {
     stage = 'live autonomous session';
     wire();
     showChat(status.chat);
@@ -418,9 +593,35 @@ try {
     stage = 'wire';
     wire();
     showChat(status.chat);
+    if (!$('.pet-dock').hidden || !$('.editor').hidden || !$('#controls').hidden || $('header')) throw Error('unexpected idle UI');
+    if (!await controls.probe([.01,.01])) throw Error('transparent margin blocked');
+    if (await controls.probe([.5,.48])) throw Error('avatar not interactive');
+    await new Promise(resolve => setTimeout(resolve, 280));
+    if ($('.pet-dock').hidden) throw Error('hover unavailable');
+    if (await controls.probe([.5,.88])) throw Error('toolbar unreachable');
+    $('[data-action=actions]').click();
+    if ($('#actions').hidden) throw Error('missing action menu');
+    $('[data-action=lock]').click();
+    if (!$('#lock').checked || !$('[data-posture=stroll]').disabled) throw Error('lock not shared');
+    $('#lock').click();
+    if ($('[data-action=lock]').textContent !== '移') throw Error('unlock not shared');
+    await controls.probe(null);
+    await new Promise(resolve => setTimeout(resolve, 420));
+    if (!$('.pet-dock').hidden) throw Error('toolbar failed to close');
+    await controls.probe([.5,.48]);
+    $('canvas').dispatchEvent(new MouseEvent('contextmenu', { bubbles:true, cancelable:true }));
+    if (!controls.editing()) throw Error('edit unavailable');
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true }));
+    if (controls.editing()) throw Error('edit remained');
+    await controls.command('extras');
+    if ($('#controls').hidden || $('#jetson').disabled === status.liveCheck) throw Error('offline controls');
     $('#panel').click();
-    if ($('#controls').hidden || $('#talk button').disabled === status.liveCheck) throw Error('offline controls');
-    $('#panel').click();
+    checks.push('alpha hit, hover/leave, actions, lock, edit, escape');
+    if (!status.liveCheck) {
+      stage = 'bubble';
+      await checkBubble();
+      checks.push('compact, expanded, memory, settings sync');
+    }
     const home = await invoke('window_location', { target: null });
     const away = await invoke('window_location', { target: [home[0] < 0.5 ? 0.7 : 0.3, 0.5] });
     if (Math.abs(away[0] - home[0]) < 0.1) throw Error('no displacement');
