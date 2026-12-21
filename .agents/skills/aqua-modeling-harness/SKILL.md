@@ -49,6 +49,10 @@ pnpm run art:harness -- --form mature --milestone m08_final --render-motion --ve
 | **G4. GLB Round-Trip & Live WebGL2 Runtime** | `blender-export-pipelines` (`check_export --require materials uv skin morphs`) + live headless Chrome/Edge WebGL2 capture (`--verify-webgl2`) + `node --test packages/aqua-avatar-runtime/src/runtime.test.mjs` | Broken GLB structure, black UV bake seams, dropped alpha cutouts, ghost GN-deleted geometry, stray `COLOR_0` tinting, joint clamping (`> MAX_SKIN_JOINTS`), empty WebGL2 render, or `computeSkinMatrices` NaN |
 | **G5. 25-Item Figure Audit** | `tools/art-pipeline/blender/art_review.py` & `figure_review.py` | Schema violation or unresolved visual defect in `evaluations/results/figure-<rev>/{chibi,mature}.json` |
 
+## Verify the runtime handoff
+
+For a rig, export, or renderer change, follow the [desktop handoff](../aqua-desktop-continuity/SKILL.md) through the actual shipped GLB. Check each form's bind-space axes and mirrored joints with the same nonzero motion inputs. Compare world-space hips, knees and ankles, then inspect the skinned result in the active WebView and sibling renderer. A correct rest pose can hide lateral leg splay during ordinary flexion. If the static asset is sound, isolate retargeting and skinning before changing geometry. Track provisional assets separately from accepted art.
+
 ## Companion References
 
 - Detailed quantitative thresholds and anime-game ("二游") visual criteria: [references/alignment-rubric.md](references/alignment-rubric.md)
