@@ -58,15 +58,16 @@ BLOOMER_SPEC = {
         "leg_l": "upper_leg.L",
         "leg_r": "upper_leg.R",
         "tail_bone": "Aqua_caudal_01",
-        # Full snowy Victorian bloomers seated STRICTLY outside Body hips AND inside Mature's overskirt!
-        "waist_z": 0.986,
+        # Full snowy Victorian bloomers seated STRICTLY outside Body hips AND inside Mature's overskirt,
+        # reaching cleanly up to the bodice waist ribbon (closes hidden-skirt waist gap with zero poke!).
+        "waist_z": 1.016,
         "hem_z": 0.648,
         "pelvis_cy": 0.006,
-        "waist_rx": 0.120,
-        "waist_ry": 0.078,
+        "waist_rx": 0.108,
+        "waist_ry": 0.072,
         "puff_rx": 0.162,
         "puff_ry": 0.112,
-        "puff_bias": 0.92,
+        "puff_bias": 1.06,
         "leg_cx": 0.068,
         "leg_rx": 0.088,
         "leg_ry": 0.086,
@@ -464,7 +465,7 @@ def _clamp_inside_outer_skirt(
             mask = (np.abs(sk[:, 2] - vz) < 0.022) & (d_ang < 0.18)
             if np.any(mask):
                 eff_clear = max(clearance_m, 0.034) if (form == "chibi" and vy < -0.02 and vz < 0.36) else clearance_m
-                r_ceil = max(0.045, float(sk_r[mask].min()) - eff_clear)
+                r_ceil = max(0.024, float(sk_r[mask].min()) - eff_clear)
         target_r = rad
         if target_r < r_floor:
             target_r = min(r_floor, r_ceil) if r_ceil < 8.0 else r_floor

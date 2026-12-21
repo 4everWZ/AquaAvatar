@@ -50,6 +50,7 @@ FORM_THRESHOLDS = {
         "max_fluke_chord_over_span": 0.365,
         "min_fluke_notch_over_chord": 0.28,
         "max_fluke_notch_over_chord": 0.60,
+        "max_trailing_edge_rebound_mm": 3.5,
         "min_grounded_pad_mm2": 150.0,
         "junction_z_max": 0.28,
         "fluke_z_max": 0.15,
@@ -94,6 +95,7 @@ FORM_THRESHOLDS = {
         "max_fluke_chord_over_span": 0.365,
         "min_fluke_notch_over_chord": 0.20,
         "max_fluke_notch_over_chord": 0.40,
+        "max_trailing_edge_rebound_mm": 3.5,
         "min_grounded_pad_mm2": 400.0,
         "junction_z_max": 0.45,
         "fluke_z_max": 0.19,
@@ -531,6 +533,76 @@ def analyze_tail_mesh(
         fluke_chord_over_span = 0.0
         fluke_notch_over_chord = 0.0
 
+    # Trailing-edge monotonicity / anti-scallop check per blade:
+    # Intersect triangle edges with constant-u planes (u = 0.04..0.96 + exact tip) so even coarse meshes
+    # produce the exact continuous trailing contour y_max(u) without bin-quantization holes.
+    # After the mid-lobe belly peak (u in [0.28, 0.58]), y_max(u) must NOT dip and rebound backward
+    # near the outer tip (u > 0.70) like a molar tooth / W-scallop.
+    trailing_edge_tip_rebound_mm = 0.0
+    trailing_peak_us: list[float] = []
+    if low_verts and fluke_span_x > 1e-4:
+        half_span = 0.5 * fluke_span_x
+        n_steps = 25  # grid points u_k = k / n_steps for k = 1..25 (0.04 .. 1.00)
+        side_ymax: dict[float, list[float | None]] = {-1.0: [None] * (n_steps + 1), 1.0: [None] * (n_steps + 1)}
+        for i0, i1, i2 in triangles:
+            t_pts = (verts[i0], verts[i1], verts[i2])
+            if t_pts[0][2] > fluke_z_cap and t_pts[1][2] > fluke_z_cap and t_pts[2][2] > fluke_z_cap:
+                continue
+            for a, b in ((t_pts[0], t_pts[1]), (t_pts[1], t_pts[2]), (t_pts[2], t_pts[0])):
+                ua = (a[0] - fluke_mid_x) / half_span
+                ub = (b[0] - fluke_mid_x) / half_span
+                if ua > ub:
+                    a, b, ua, ub = b, a, ub, ua
+                du = ub - ua
+                k_lo = max(-n_steps, int(math.ceil(ua * n_steps)))
+                k_hi = min(n_steps, int(math.floor(ub * n_steps)))
+                for k in range(k_lo, k_hi + 1):
+                    if k == 0:
+                        continue
+                    uk = k / n_steps
+                    t = (uk - ua) / du if du > 1e-9 else 0.5
+                    zh = a[2] + t * (b[2] - a[2])
+                    if zh > fluke_z_cap:
+                        continue
+                    yh = a[1] + t * (b[1] - a[1])
+                    sgn = 1.0 if k > 0 else -1.0
+                    idx = abs(k)
+                    cur = side_ymax[sgn][idx]
+                    if cur is None or yh > cur:
+                        side_ymax[sgn][idx] = yh
+        # Anchor exact outermost tips (u = 1.0)
+        for p in low_verts:
+            u_abs = abs(p[0] - fluke_mid_x) / half_span
+            if u_abs >= 0.985:
+                sgn = 1.0 if p[0] >= fluke_mid_x else -1.0
+                cur = side_ymax[sgn][n_steps]
+                if cur is None or p[1] > cur:
+                    side_ymax[sgn][n_steps] = p[1]
+
+        for side_sign in (-1.0, 1.0):
+            ym = side_ymax[side_sign]
+            peak_cands = [
+                (k, ym[k])
+                for k in range(1, n_steps + 1)
+                if ym[k] is not None and 0.28 <= (k / n_steps) <= 0.58
+            ]
+            if peak_cands:
+                k_peak, y_peak = max(peak_cands, key=lambda kv: kv[1])
+                trailing_peak_us.append(k_peak / n_steps)
+                running_min = y_peak
+                for k in range(k_peak + 1, n_steps + 1):
+                    yv = ym[k]
+                    if yv is None:
+                        continue
+                    u_val = k / n_steps
+                    if yv < running_min:
+                        running_min = yv
+                    elif u_val > 0.70:
+                        trailing_edge_tip_rebound_mm = max(
+                            trailing_edge_tip_rebound_mm,
+                            (yv - running_min) * 1000.0,
+                        )
+
     metrics = {
         "form": form,
         "vertex_count": len(verts),
@@ -551,6 +623,8 @@ def analyze_tail_mesh(
         "fluke_dorsal_mid_z_mm": round(fluke_dorsal_mid_z_mm, 2),
         "fluke_chord_over_span": round(fluke_chord_over_span, 4),
         "fluke_notch_depth_over_chord": round(fluke_notch_over_chord, 4),
+        "trailing_edge_tip_rebound_mm": round(trailing_edge_tip_rebound_mm, 2),
+        "trailing_edge_peak_u": round(sum(trailing_peak_us) / len(trailing_peak_us), 3) if trailing_peak_us else 0.0,
         "tail_depth_y_mm": round((max_y - min_y) * 1000.0, 2),
         "tail_height_z_mm": round((max_z - min_z) * 1000.0, 2),
         "min_z_mm": round(min_z * 1000.0, 3),
@@ -686,6 +760,11 @@ def evaluate_tail_gates(metrics: dict, form: str | None = None) -> dict:
     if metrics["fluke_notch_depth_over_chord"] > cfg.get("max_fluke_notch_over_chord", 0.65):
         failures.append(
             f"fluke_notch_too_deep: {metrics['fluke_notch_depth_over_chord']} > {cfg['max_fluke_notch_over_chord']}"
+        )
+    max_trail_rebound = cfg.get("max_trailing_edge_rebound_mm", 3.5)
+    if metrics.get("trailing_edge_tip_rebound_mm", 0.0) > max_trail_rebound:
+        failures.append(
+            f"fluke_trailing_scallop: tip_rebound={metrics['trailing_edge_tip_rebound_mm']} mm > {max_trail_rebound} mm"
         )
     for side, key in (("L", "tip_left_z_mm"), ("R", "tip_right_z_mm")):
         if not (cfg["min_tip_z_mm"] <= metrics[key] <= cfg["max_tip_z_mm"]):

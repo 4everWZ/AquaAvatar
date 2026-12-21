@@ -16,6 +16,7 @@ from typing import Any
 from PIL import Image, ImageDraw
 
 try:
+    from .blueprint_gates import evaluate_blueprint_alignment  # noqa: F401
     from .svg_blueprints import (  # noqa: F401
         audit_reference_contradictions,
         build_svg_planform_and_cross_section,
@@ -23,6 +24,7 @@ try:
         build_svg_side_blueprint,
     )
 except ImportError:
+    from blueprint_gates import evaluate_blueprint_alignment  # noqa: F401
     from svg_blueprints import (  # noqa: F401
         audit_reference_contradictions,
         build_svg_planform_and_cross_section,
@@ -838,144 +840,3 @@ def compute_silhouette_iou_and_diff(
         "render_only_ratio": round(ren_only / max(1, union), 4),
         "status": "good" if full_iou >= 0.78 else ("warn" if full_iou >= 0.65 else "alert"),
     }
-
-
-def evaluate_blueprint_alignment(
-    form: str,
-    ref_px: dict[str, Any],
-    hybrid: dict[str, Any],
-    actual_slices: list[dict[str, float]],
-    g1_metrics: dict[str, Any],
-) -> dict[str, Any]:
-    """Hard Gate G1b: verify the orange 3D tail slices actually obey the blue dashed 4K blueprints.
-
-    Closes the tail-13 loophole where hardcoded thresholds passed green while Side 90° depth/reach
-    or Rear 180° fluke-shoulder curves visibly shrank inside the 4K blue target polygon.
-    """
-    H_mm = float(hybrid["anchors_mm"]["crown_H_mm"])
-    heel_mm = float(hybrid["anchors_mm"]["heel_back_y_mm"])
-    skirt_mm = float(hybrid["anchors_mm"]["skirt_max_w_mm"])
-    failures: list[str] = []
-    checks: list[dict[str, Any]] = []
-
-    def _interp_actual(z_frac: float, key: str) -> float | None:
-        pts = sorted((float(s["z_frac_H"]), float(s[key])) for s in actual_slices if key in s)
-        if not pts:
-            return None
-        if z_frac <= pts[0][0]:
-            return pts[0][1] if (pts[0][0] - z_frac) <= 0.03 else None
-        if z_frac >= pts[-1][0]:
-            return pts[-1][1] if (z_frac - pts[-1][0]) <= 0.03 else None
-        for (z0, v0), (z1, v1) in zip(pts, pts[1:]):
-            if z0 <= z_frac <= z1:
-                t = (z_frac - z0) / max(1e-6, z1 - z0)
-                return v0 + (v1 - v0) * t
-        return None
-
-    def _interp_ref(slices: list[dict], z_frac: float, key: str) -> float | None:
-        pts = sorted((float(s["z_frac_H"]), float(s[key])) for s in slices if key in s)
-        if not pts:
-            return None
-        if z_frac <= pts[0][0]:
-            return pts[0][1] if (pts[0][0] - z_frac) <= 0.03 else None
-        if z_frac >= pts[-1][0]:
-            return pts[-1][1] if (z_frac - pts[-1][0]) <= 0.03 else None
-        for (z0, v0), (z1, v1) in zip(pts, pts[1:]):
-            if z0 <= z_frac <= z1:
-                t = (z_frac - z0) / max(1e-6, z1 - z0)
-                return v0 + (v1 - v0) * t
-        return None
-
-    # 1. Side 90° posterior reach (4K tip target vs 3D max_posterior_y_mm)
-    tip_target = float(hybrid["targets"]["tail_max_y_mm"]["h_mm"])
-    tip_actual = float(g1_metrics.get("max_posterior_y_mm", 0.0))
-    tip_err_pct = (tip_actual - tip_target) / max(1.0, tip_target)
-    tip_ok = abs(tip_err_pct) <= 0.09
-    checks.append({"metric": "side_max_y_reach", "target_mm": round(tip_target, 1), "actual_mm": round(tip_actual, 1), "err_pct": round(tip_err_pct * 100.0, 1), "pass": tip_ok})
-    if not tip_ok:
-        failures.append(f"blueprint_side_reach: {tip_actual:.1f}mm vs 4K {tip_target:.1f}mm ({tip_err_pct*100:+.1f}%)")
-
-    # 2. Side 90° peduncle thickness & dorsal contour (both mean AND per-slice worst bounds!)
-    side_z_band = (0.16, 0.20, 0.25) if form == "chibi" else (0.16, 0.20, 0.25, 0.30, 0.35, 0.40)
-    side_slices = ref_px["side"]["side_tail_slices"]
-    depth_ratios, back_errs = [], []
-    for zf in side_z_band:
-        ref_d_h = _interp_ref(side_slices, zf, "depth_H")
-        ref_b_h = _interp_ref(side_slices, zf, "back_from_heel_H")
-        act_d = _interp_actual(zf, "depth_y_mm")
-        act_b = _interp_actual(zf, "max_y_mm")
-        if ref_d_h and act_d is not None:
-            ref_d = ref_d_h * H_mm
-            dr = (act_d - ref_d) / max(1.0, ref_d)
-            depth_ratios.append(dr)
-            if not (-0.22 <= dr <= 0.28):
-                failures.append(f"blueprint_side_depth_{int(round(zf*100))}pctH: {act_d:.1f}mm vs 4K {ref_d:.1f}mm ({dr*100:+.1f}%)")
-        if ref_b_h is not None and act_b is not None:
-            ref_b = heel_mm + ref_b_h * H_mm
-            be = act_b - ref_b
-            back_errs.append(be)
-            if abs(be) > 38.0:
-                failures.append(f"blueprint_side_back_{int(round(zf*100))}pctH: {act_b:.1f}mm vs 4K {ref_b:.1f}mm ({be:+.1f}mm)")
-    if depth_ratios:
-        mean_depth_err = sum(depth_ratios) / len(depth_ratios)
-        d_ok = -0.14 <= mean_depth_err <= 0.16
-        checks.append({"metric": "side_peduncle_depth_mean", "err_pct": round(mean_depth_err * 100.0, 1), "pass": d_ok})
-        if not d_ok:
-            failures.append(f"blueprint_side_depth_shrunk: mean_err={mean_depth_err*100:+.1f}% outside [-14%, +16%]")
-    if back_errs:
-        mean_back_err = sum(back_errs) / len(back_errs)
-        b_ok = abs(mean_back_err) <= 28.0
-        checks.append({"metric": "side_dorsal_back_y_mean", "err_mm": round(mean_back_err, 1), "pass": b_ok})
-        if not b_ok:
-            failures.append(f"blueprint_side_back_y: mean_err={mean_back_err:+.1f}mm exceeds +-28mm")
-
-    # 2b. Side 90° lower heel-bend & horizontal fluke extension (prevents giant 80-180mm void behind heel!)
-    heel_caps = ((0.03, 76.0), (0.05, 62.0), (0.08, 60.0)) if form == "chibi" else ((0.03, 82.0), (0.05, 66.0), (0.08, 66.0))
-    for zf, cap_mm in heel_caps:
-        ref_f_h = _interp_ref(side_slices, zf, "front_from_heel_H")
-        act_f = _interp_actual(zf, "min_y_mm")
-        if ref_f_h is not None and act_f is not None:
-            ref_f = heel_mm + ref_f_h * H_mm
-            gap_err = act_f - ref_f
-            ok_hf = gap_err <= cap_mm
-            checks.append({"metric": f"side_heel_front_{int(round(zf*100))}pctH", "target_mm": round(ref_f, 1), "actual_mm": round(act_f, 1), "err_mm": round(gap_err, 1), "pass": ok_hf})
-            if not ok_hf:
-                failures.append(f"blueprint_side_heel_void_{int(round(zf*100))}pctH: front={act_f:.1f}mm vs 4K {ref_f:.1f}mm ({gap_err:+.1f}mm > {cap_mm:.0f}mm)")
-
-    # 3. Rear 180° fluke-shoulder & peduncle width profile — catches both sunken shoulders AND shrunken upper peduncle!
-    rear_slices = ref_px["rear"]["rear_tail_slices"]
-    sh_zs = (0.05, 0.07, 0.09, 0.11) if form == "chibi" else (0.05, 0.07, 0.09)
-    ped_zs = (0.22, 0.30, 0.35) if form == "chibi" else (0.26, 0.35, 0.40, 0.45)
-    for zf, metric_pfx, fail_pfx, lo_t, hi_t in [
-        *((z, "rear_fluke_w", "blueprint_rear_fluke", -0.18, 0.22) for z in sh_zs),
-        *((z, "rear_peduncle_w", "blueprint_rear_peduncle", -0.18, 0.24) for z in ped_zs),
-    ]:
-        ref_w_sk = _interp_ref(rear_slices, zf, "width_over_skirt")
-        act_w = _interp_actual(zf, "width_x_mm")
-        if ref_w_sk and act_w is not None:
-            ref_w = ref_w_sk * skirt_mm
-            err_p = (act_w - ref_w) / max(1.0, ref_w)
-            ok_s = lo_t <= err_p <= hi_t
-            checks.append({"metric": f"{metric_pfx}_{int(round(zf*100))}pctH", "target_mm": round(ref_w, 1), "actual_mm": round(act_w, 1), "err_pct": round(err_p * 100.0, 1), "pass": ok_s})
-            if not ok_s:
-                failures.append(f"{fail_pfx}_{int(round(zf*100))}pctH: {act_w:.1f}mm vs 4K {ref_w:.1f}mm ({err_p*100:+.1f}%)")
-
-    # 4. Rear 180° fluke span & Structure-4K horizontal fluke planform chord/span
-    span_t = float(hybrid["targets"]["fluke_span_mm"]["anchor_mm"])
-    span_a = float(g1_metrics.get("fluke_span_mm", 0.0))
-    span_err = (span_a - span_t) / max(1.0, span_t)
-    span_ok = abs(span_err) <= 0.10
-    checks.append({"metric": "rear_fluke_span", "target_mm": round(span_t, 1), "actual_mm": round(span_a, 1), "err_pct": round(span_err * 100.0, 1), "pass": span_ok})
-    if not span_ok:
-        failures.append(f"blueprint_rear_fluke_span: {span_a:.1f}mm vs 4K {span_t:.1f}mm ({span_err*100:+.1f}%)")
-
-    cs_t = (ref_px.get("structure", {}).get("fluke_planform") or {}).get("chord_over_span")
-    cs_a = g1_metrics.get("fluke_chord_over_span")
-    if isinstance(cs_t, (int, float)) and isinstance(cs_a, (int, float)) and cs_t > 0.05 and cs_a > 0.05:
-        cs_err = (cs_a - cs_t) / cs_t
-        cs_ok = -0.22 <= cs_err <= 0.28
-        checks.append({"metric": "planform_chord_over_span", "target": round(cs_t, 3), "actual": round(cs_a, 3), "err_pct": round(cs_err * 100.0, 1), "pass": cs_ok})
-        if not cs_ok:
-            failures.append(f"blueprint_planform_chord_span: {cs_a:.3f} vs 4K {cs_t:.3f} ({cs_err*100:+.1f}%)")
-
-    return {"pass": len(failures) == 0, "failures": failures, "checks": checks}

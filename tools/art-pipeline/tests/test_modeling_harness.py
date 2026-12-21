@@ -37,6 +37,7 @@ def _make_synthetic_tail(
     non_oblate: bool = False,
     shallow_notch: bool = False,
     deep_notch: bool = False,
+    molar_scallop: bool = False,
     form: str = "chibi",
 ) -> tuple[list[tuple[float, float, float]], list[tuple[int, int, int]]]:
     """Generate a closed smooth parametric whale-tail mesh matching 4K pixel-calibrated J/S proportions."""
@@ -91,7 +92,16 @@ def _make_synthetic_tail(
                 belly = math.exp(-(((a - 0.44) / 0.30) ** 2))
                 notch_amp = 0.064 if (form == "chibi" or deep_notch) else 0.010
                 notch_cut = notch_amp * scale * math.exp(-((a / 0.19) ** 2))
-                sweep = fan_s * ((0.052 * scale * belly + 0.024 * scale * (a ** 2.2) - notch_cut) if not shallow_lizard else (0.055 * scale * (a ** 1.6)))
+                if molar_scallop:
+                    # Inject defective molar-tooth / W-scallop dent at u~0.76 + rear horn at u=1.0
+                    dent = 0.016 * scale * math.exp(-(((a - 0.76) / 0.11) ** 2))
+                    horn = 0.028 * scale * (max(0.0, (a - 0.68) / 0.32) ** 2)
+                    sweep = fan_s * (0.044 * scale * belly - dent + horn - notch_cut)
+                elif shallow_lizard:
+                    sweep = fan_s * (0.055 * scale * (a ** 1.6))
+                else:
+                    tip_fwd = 0.022 * scale * (max(0.0, (a - 0.46) / 0.54) ** 2)
+                    sweep = fan_s * (0.052 * scale * belly - tip_fwd - notch_cut)
             y = cy + half_d * c * (1.0 - fan_s * 0.72) + sweep
             # Smooth plump hydrofoil cross-section + arched crescent mid-lobe crest
             foil = 1.0 - fan_s * 0.26 * (a ** 1.7)
@@ -307,6 +317,19 @@ class ModelingHarnessTests(unittest.TestCase):
         self.assertFalse(g_dp["pass"])
         self.assertTrue(any("fluke_notch_too_deep" in f for f in g_dp["failures"]), g_dp["failures"])
 
+    def test_molar_scalloped_trailing_edge_fails_gate(self):
+        for form in ("chibi", "mature"):
+            with self.subTest(form=form):
+                verts, tris = _make_synthetic_tail(molar_scallop=True, form=form)
+                metrics = analyze_tail_mesh(verts, tris, form)
+                self.assertGreater(metrics["trailing_edge_tip_rebound_mm"], 3.5)
+                gate = evaluate_tail_gates(metrics, form)
+                self.assertFalse(gate["pass"])
+                self.assertTrue(
+                    any("fluke_trailing_scallop" in f for f in gate["failures"]),
+                    f"{form} missing fluke_trailing_scallop in {gate['failures']}",
+                )
+
     def test_hybrid_anchor_calibration_svg_and_silhouette_iou(self):
         fake_ref = {
             "side": {
@@ -454,14 +477,42 @@ class ModelingHarnessTests(unittest.TestCase):
         bad_res = evaluate_blueprint_alignment("mature", fake_ref, hyb, bad_slices, {"max_posterior_y_mm": 460.0, "fluke_span_mm": 732.0, "fluke_chord_over_span": 0.42})
         self.assertFalse(bad_res["pass"])
         joined = " ".join(bad_res["failures"])
-        for expected in ("blueprint_side_depth_shrunk", "blueprint_rear_fluke_7pctH", "blueprint_side_heel_void_5pctH", "blueprint_rear_peduncle_40pctH", "blueprint_planform_chord_span"):
+        for expected in (
+            "blueprint_side_depth_shrunk",
+            "blueprint_rear_fluke_7pctH",
+            "blueprint_side_heel_void_3pctH",
+            "blueprint_side_heel_void_5pctH",
+            "blueprint_side_fluke_dorsal_5pctH",
+            "blueprint_side_fluke_dorsal_7pctH",
+            "blueprint_rear_peduncle_40pctH",
+            "blueprint_planform_chord_span",
+        ):
             self.assertIn(expected, joined, f"Missing {expected} in {bad_res['failures']}")
 
+        # A 50mm heel void or steep diagonal ramp fluke MUST fail tightened G1b even when other metrics pass!
+        ramp_slices = [
+            {"z_frac_H": 0.03, "width_x_mm": 725.0, "min_y_mm": 185.0, "max_y_mm": 475.0, "depth_y_mm": 290.0},
+            {"z_frac_H": 0.05, "width_x_mm": 655.0, "min_y_mm": 158.0, "max_y_mm": 438.0, "depth_y_mm": 280.0},
+            {"z_frac_H": 0.07, "width_x_mm": 530.0, "min_y_mm": 146.0, "max_y_mm": 385.0, "depth_y_mm": 239.0},
+            {"z_frac_H": 0.09, "width_x_mm": 350.0, "min_y_mm": 135.0, "max_y_mm": 335.0, "depth_y_mm": 200.0},
+            {"z_frac_H": 0.16, "width_x_mm": 105.0, "min_y_mm": 122.0, "max_y_mm": 255.0, "depth_y_mm": 133.0},
+            {"z_frac_H": 0.25, "width_x_mm": 115.0, "min_y_mm": 120.0, "max_y_mm": 278.0, "depth_y_mm": 158.0},
+            {"z_frac_H": 0.35, "width_x_mm": 182.0, "min_y_mm": 106.0, "max_y_mm": 298.0, "depth_y_mm": 192.0},
+            {"z_frac_H": 0.40, "width_x_mm": 218.0, "min_y_mm": 95.0, "max_y_mm": 293.0, "depth_y_mm": 198.0},
+            {"z_frac_H": 0.45, "width_x_mm": 264.0, "min_y_mm": 85.0, "max_y_mm": 284.0, "depth_y_mm": 199.0},
+        ]
+        ramp_res = evaluate_blueprint_alignment("mature", fake_ref, hyb, ramp_slices, {"max_posterior_y_mm": 483.0, "fluke_span_mm": 730.0, "fluke_chord_over_span": 0.31})
+        self.assertFalse(ramp_res["pass"])
+        ramp_joined = " ".join(ramp_res["failures"])
+        self.assertIn("blueprint_side_heel_void_3pctH", ramp_joined)
+        self.assertIn("blueprint_side_fluke_dorsal_5pctH", ramp_joined)
+        self.assertIn("blueprint_side_fluke_dorsal_7pctH", ramp_joined)
+
         good_slices = [
-            {"z_frac_H": 0.03, "width_x_mm": 725.0, "min_y_mm": 175.0, "max_y_mm": 475.0, "depth_y_mm": 300.0},
-            {"z_frac_H": 0.05, "width_x_mm": 655.0, "min_y_mm": 158.0, "max_y_mm": 460.0, "depth_y_mm": 302.0},
-            {"z_frac_H": 0.07, "width_x_mm": 530.0, "min_y_mm": 146.0, "max_y_mm": 410.0, "depth_y_mm": 264.0},
-            {"z_frac_H": 0.09, "width_x_mm": 350.0, "min_y_mm": 135.0, "max_y_mm": 340.0, "depth_y_mm": 205.0},
+            {"z_frac_H": 0.03, "width_x_mm": 725.0, "min_y_mm": 162.0, "max_y_mm": 480.0, "depth_y_mm": 318.0},
+            {"z_frac_H": 0.05, "width_x_mm": 655.0, "min_y_mm": 144.0, "max_y_mm": 470.0, "depth_y_mm": 326.0},
+            {"z_frac_H": 0.07, "width_x_mm": 530.0, "min_y_mm": 132.0, "max_y_mm": 442.0, "depth_y_mm": 310.0},
+            {"z_frac_H": 0.09, "width_x_mm": 350.0, "min_y_mm": 124.0, "max_y_mm": 355.0, "depth_y_mm": 231.0},
             {"z_frac_H": 0.16, "width_x_mm": 105.0, "min_y_mm": 122.0, "max_y_mm": 255.0, "depth_y_mm": 133.0},
             {"z_frac_H": 0.25, "width_x_mm": 115.0, "min_y_mm": 120.0, "max_y_mm": 278.0, "depth_y_mm": 158.0},
             {"z_frac_H": 0.35, "width_x_mm": 182.0, "min_y_mm": 106.0, "max_y_mm": 298.0, "depth_y_mm": 192.0},
