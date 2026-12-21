@@ -98,6 +98,8 @@ pub struct MotionRecord {
     pub point: [f64; 2],
     pub target: [f64; 2],
     pub outcome: MotionOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -150,10 +152,11 @@ fn parse_decision(output: &str) -> Option<Decision> {
 
 pub(crate) fn model_decision(
     backend: &dyn Backend, world: &WorldStateSnapshot, context: AutonomyContext,
-    idle_seconds: u64, cancel: &AtomicBool,
+    residence_seconds: u64, now: u64, cancel: &AtomicBool,
 ) -> Option<Decision> {
     if cancel.load(Ordering::Acquire) { return None; }
-    let energy = match world.life.energy { 0..=25 => "低", 26..=75 => "平常", _ => "充足" };
+    let energy = match world.life.energy { 0..=25 => "低", 26..=50 => "平常", _ => "充足" };
+    let moving = world.life.motion.is_some();
     // Only coarse permissioned observations and the actual movement geometry.
     let current_target = world.life.motion.as_ref().filter(|motion| motion.valid()).map(|motion| {
         serde_json::json!({"point":point_to_grid(motion.point), "gaze":motion.gaze.map(point_to_grid), "mood":motion.mood})
@@ -161,30 +164,39 @@ pub(crate) fn model_decision(
     let recent_motion: Vec<_> = world.life.recent_motion.iter()
         .filter(|record| valid_point(record.point) && valid_point(record.target))
         .map(|record| serde_json::json!({
-            "point":point_to_grid(record.point),"target":point_to_grid(record.target),"outcome":record.outcome
+            "point":point_to_grid(record.point),"target":point_to_grid(record.target),"outcome":record.outcome,
+            "距今秒数":record.at.and_then(|at| now.checked_sub(at))
         })).collect();
+    let latest_exploration = world.life.recent_motion.iter().rev()
+        .find(|record| record.outcome == MotionOutcome::Arrived);
     let current_point = point_to_grid(context.point);
     let state = serde_json::json!({
         "形态":if world.form == "q" { "Chibi" } else { "Mature" }, "性情":if world.autonomy_mode == "lively" { "活泼" } else { "安静" }, "活动":world.posture,
         "注意":context.attention, "精力":energy, "心情":world.mood, "时段":world.period, "当前场景":world.scene.as_str(),
         "当前位置":{"横坐标":current_point[0],"纵坐标":current_point[1]},
         "身体位置":if context.point[1] >= 0.95 { "地面附近" } else { "空中" },
-        "本次活动已持续秒数":idle_seconds, "上次决策":world.life.last_decision,
+        "连续驻留秒数":residence_seconds, "当前移动已持续秒数":moving.then(|| now.saturating_sub(world.life.changed_at)),
+        "上次决策":world.life.last_decision,
         "当前运动目标":current_target,
         "最近实际运动结果":recent_motion,
+        "最近记录中已有完成探索":latest_exploration.is_some(),
+        "距最近完成探索秒数":latest_exploration.and_then(|record| record.at).and_then(|at| now.checked_sub(at)),
         "全屏":context.fullscreen, "情境类别":context.category
     });
     let text = format!(concat!(
         "这是你的当前桌面生活状态：{}。你在过自己的生活，本轮不是回答用户的问题。",
         "你有自己的注意力、好奇心和活动意愿。如果闲置较久、有精力且对周围有兴趣，可以主动展开一次真实的探索，不用等人邀请；如果此刻想安静停留，也可以自主决定保持。",
-        "结合精力、身体形态和用户情境，权衡留在当前地点、继续活动、转向另一处或停下；避免重复刚完成或受阻的路线。",
+        "时段只提供环境节奏，夜里仍可根据真实精力自主安静活动或休息。结合连续驻留时间和已确认的探索，考虑是否有新的行动意愿，避免重复刚完成或受阻的路线。",
         "整个工作区坐标为0到100的整数网格，左上为原点，纵坐标100为地面；可步行、跃起、空游或返回地面，选择与你的意图相符的目标高度与注视方向。",
-        "只输出一个JSON对象，action 必须是 keep、stop 或 move。",
-        "keep 保持当前活动；stop 停止运动；这两种只输出 action 字段。",
+        "只输出一个JSON对象。{}。",
         "move 另含 point（自主选择的两个0到100整数坐标）、prompt（简短身体意图）、urgency（0到1）、",
         "gaze（空值或两个0到100整数注视坐标）、mood（空值或 calm/curious/cheerful/focused/playful/sleepy/pouty/surprised）。",
-        "按照观察到的状态自己选目标和身体意图，不照搬当前坐标或刚才路线。不要台词、解释和其他字段。"
-    ), state);
+        "按照观察到的状态自己选目标和身体意图；move 的目标必须离开当前点（网格欧氏距离大于2），无实际位移意愿时选择 keep。不要台词、解释和其他字段。"
+    ), state, if moving {
+        "action 可为 keep（继续当前运动）、stop（结束当前运动）或 move（主动改向）；keep 和 stop 只输出 action 字段"
+    } else {
+        "action 可为 keep（保持当前活动）或 move（发起一段自主移动）；keep 只输出 action 字段"
+    });
     let req = ChatRequest {
         messages: vec![Message { role: "user".into(), text }],
         // Conversation-scene templates encourage talking. The autonomy
@@ -201,13 +213,14 @@ pub(crate) fn model_decision(
     });
     let mut moods: Vec<_> = MOODS.iter().map(|m| serde_json::json!(m)).collect();
     moods.push(serde_json::Value::Null);
+    let stationary_actions = if moving { vec!["keep", "stop"] } else { vec!["keep"] };
     let schema = serde_json::json!({"oneOf":[
         {"type":"object","properties":{
             "action":{"const":"move"}, "point":coordinate,
             "prompt":{"type":"string"}, "urgency":{"enum":[0.0,0.15,0.35,0.6,0.85,1.0]},
             "gaze":{"anyOf":[coordinate,{"type":"null"}]}, "mood":{"enum":moods}
         },"required":["action","point","prompt","urgency","gaze","mood"],"additionalProperties":false},
-        {"type":"object","properties":{"action":{"enum":["keep","stop"]}},
+        {"type":"object","properties":{"action":{"enum":stationary_actions}},
          "required":["action"],"additionalProperties":false}
     ]});
     backend.decide_motion(&req, AUTONOMY_SYSTEM, &schema, cancel, &mut |chunk| {
@@ -218,7 +231,7 @@ pub(crate) fn model_decision(
         }
     }).ok()?;
     if overflow || cancel.load(Ordering::Acquire) { return None; }
-    parse_decision(&output)
+    parse_decision(&output).filter(|decision| moving || *decision != Decision::Stop)
 }
 
 /// A deterministic local policy explores several two-dimensional candidates
@@ -254,6 +267,38 @@ pub(crate) fn offline_decision(world: &WorldStateSnapshot, context: AutonomyCont
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn model_schema_exposes_stop_only_during_motion() {
+        use crate::chat::{ChatDoneMeta, CompactTurn, Failure, ProbeMeta};
+        use std::sync::Mutex;
+        struct StopModel(Mutex<Vec<serde_json::Value>>);
+        impl Backend for StopModel {
+            fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> { unreachable!() }
+            fn run(&self, _: &ChatRequest, _: &AtomicBool, _: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> { unreachable!() }
+            fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> { unreachable!() }
+            fn decide_motion(&self, _: &ChatRequest, _: &str, schema: &serde_json::Value, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
+                self.0.lock().unwrap().push(schema.clone());
+                emit(r#"{"action":"stop"}"#);
+                Ok(ChatDoneMeta::default())
+            }
+        }
+        let model = StopModel(Mutex::new(Vec::new()));
+        let mut world = crate::world_state::WorldState::new("q", true).snapshot();
+        let context = AutonomyContext {
+            point: [0.5, 1.0], visible: true, allow_motion: true,
+            attention: Attention::Free, fullscreen: false, category: None,
+        };
+        let cancel = AtomicBool::new(false);
+        assert_eq!(model_decision(&model, &world, context, 90, 100, &cancel), None);
+        world.life.motion = Some(StrollGoal {
+            point: [0.9,0.4], prompt: "看看".into(), urgency: 0.5, gaze: None, mood: None,
+        });
+        assert_eq!(model_decision(&model, &world, context, 0, 100, &cancel), Some(Decision::Stop));
+        let schemas = model.0.lock().unwrap();
+        assert_eq!(schemas[0]["oneOf"][1]["properties"]["action"]["enum"], serde_json::json!(["keep"]));
+        assert_eq!(schemas[1]["oneOf"][1]["properties"]["action"]["enum"], serde_json::json!(["keep","stop"]));
+    }
+
     #[test]
     fn accepts_only_a_complete_bounded_decision() {
         assert_eq!(parse_decision(r#"{"action":"keep"}"#), Some(Decision::Keep));

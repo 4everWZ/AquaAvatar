@@ -38,6 +38,30 @@ fn autonomous_receipts_match_the_navigation_arrival_tolerance() {
 }
 
 #[test]
+fn stationary_life_rejects_stop_but_sitting_can_decide_to_move() {
+    use crate::autonomy::Attention;
+    let clock = at(100, 4);
+    let mut life = Life::new(clock.now);
+    let context = AutonomyContext {
+        point: [0.5, 1.0], visible: true, allow_motion: true,
+        attention: Attention::Free, fullscreen: false, category: None,
+    };
+    let before = life.clone();
+    assert!(life.apply_autonomy(Decision::Stop, DecisionSource::Jetson, context, clock).is_err());
+    assert_eq!(life, before);
+    life.act("menu", "sit", 0, clock).unwrap();
+    assert!(life.autonomy_eligible(clock));
+    life.apply_autonomy(Decision::Keep, DecisionSource::Jetson, context, clock).unwrap();
+    assert_eq!(life.activity, Sit);
+    life.apply_autonomy(Decision::Move(StrollGoal {
+        point: [0.9, 0.4], prompt: "活动一下".into(), urgency: 0.5, gaze: None, mood: None,
+    }), DecisionSource::Jetson, context, clock).unwrap();
+    assert_eq!(life.activity, Stroll);
+    life.apply_autonomy(Decision::Stop, DecisionSource::Jetson, context, clock).unwrap();
+    assert_eq!(life.activity, Idle);
+}
+
+#[test]
 fn modern_motion_does_not_require_daytime_and_unacknowledged_bedtime_releases() {
     use crate::autonomy::Attention;
     let clock = at(23 * HOUR, 23);

@@ -326,7 +326,8 @@ impl Life {
             && self.motion.as_ref().is_none_or(|goal| self.activity == Stroll && goal.valid())
             && self.motion.is_some() == self.motion_source.is_some()
             && self.recent_motion.len() <= KEEP_MOTION_RESULTS
-            && self.recent_motion.iter().all(|record| valid_point(record.point) && valid_point(record.target))
+            && self.recent_motion.iter().all(|record| valid_point(record.point) && valid_point(record.target)
+                && record.at.is_none_or(|at| at <= self.settled_at))
             && (self.outcome != Outcome::Deferred || matches!(self.activity, Read | Eat))
             && self.revision > 0
             && self.revision < (1 << 53)
@@ -352,7 +353,7 @@ impl Life {
         self.activity == Stroll && !(self.changed_at..self.next_at).contains(&now)
     }
 
-    fn energy(&self) -> u8 {
+    pub(crate) fn energy(&self) -> u8 {
         ((self.energy_ticks + ENERGY_UNIT / 2) / ENERGY_UNIT) as u8
     }
 
@@ -514,7 +515,7 @@ impl Life {
             return;
         }
         if self.motion.is_some() && (!context.eligible() || clock.busy || self.energy() <= 20 || self.stroll_expired(clock.now)) {
-            self.record_motion(context.point, MotionOutcome::Cancelled);
+            self.record_motion(context.point, MotionOutcome::Cancelled, clock.now);
             self.change(Idle, Outcome::Cancelled, clock, false);
         }
         self.prepare_reading_poll(context.visible, &mut clock);
@@ -524,19 +525,26 @@ impl Life {
     pub(crate) fn autonomy_eligible(&self, clock: Clock) -> bool {
         !clock.busy && self.energy() > 20
             && !self.bedtime_pending()
-            && (self.activity == Idle && !self.reading.as_ref().is_some_and(ReadingState::active)
+            && (self.autonomy_stationary() && !self.reading.as_ref().is_some_and(ReadingState::active)
                 || self.activity == Stroll && self.motion.is_some())
+    }
+
+    pub(crate) fn autonomy_stationary(&self) -> bool {
+        matches!(self.activity, Idle | Sit | SofaIdle) && self.motion.is_none()
     }
 
     pub(crate) fn apply_autonomy(&mut self, decision: Decision, source: DecisionSource, context: AutonomyContext, clock: Clock) -> Result<(), String> {
         if !context.eligible() || !self.autonomy_eligible(clock) {
             return Err("当前活动不允许自主移动。".into());
         }
+        if decision.action() == crate::autonomy::DecisionAction::Stop && self.motion.is_none() {
+            return Err("当前没有等待停止的自主运动。".into());
+        }
         self.last_decision = Some(DecisionRecord { source, action: decision.action() });
         match decision {
             Decision::Keep => (),
             Decision::Stop => {
-                self.record_motion(context.point, MotionOutcome::Cancelled);
+                self.record_motion(context.point, MotionOutcome::Cancelled, clock.now);
                 self.cancel_autonomous_motion(clock);
             }
             Decision::Move(goal) if goal.valid() && distance(goal.point, context.point) > MOTION_ARRIVAL_TOLERANCE => {
@@ -555,7 +563,7 @@ impl Life {
                         return Ok(());
                     }
                     if new_target && self.motion.is_some() {
-                        self.record_motion(context.point, MotionOutcome::Cancelled);
+                        self.record_motion(context.point, MotionOutcome::Cancelled, clock.now);
                     }
                     self.change(Stroll, Outcome::Accepted, clock, false);
                     self.motion = Some(goal);
@@ -568,13 +576,13 @@ impl Life {
         Ok(())
     }
 
-    fn record_motion(&mut self, point: [f64; 2], outcome: MotionOutcome) {
+    fn record_motion(&mut self, point: [f64; 2], outcome: MotionOutcome, now: u64) {
         if let Some(goal) = &self.motion {
             if valid_point(point) {
                 if self.recent_motion.len() == KEEP_MOTION_RESULTS {
                     self.recent_motion.remove(0);
                 }
-                self.recent_motion.push(MotionRecord { point, target: goal.point, outcome });
+                self.recent_motion.push(MotionRecord { point, target: goal.point, outcome, at: Some(now) });
             }
         }
     }
@@ -585,7 +593,7 @@ impl Life {
             || outcome == MotionOutcome::Arrived && distance(goal.point, point) > MOTION_ARRIVAL_TOLERANCE {
             return Err("运动回执与当前目标不匹配。".into());
         }
-        self.record_motion(point, outcome);
+        self.record_motion(point, outcome, clock.now);
         self.change(Idle, if outcome == MotionOutcome::Arrived { Outcome::Completed } else { Outcome::Cancelled }, clock, false);
         Ok(())
     }

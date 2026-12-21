@@ -10,11 +10,12 @@ pub(super) struct AutonomySession {
     sequence: u64,
     daytime_verify: bool,
     verify_idle_seconds: Option<u64>,
+    residence: Option<(Instant, [f64; 2])>,
 }
 
 impl AutonomySession {
     pub(super) fn new() -> Self {
-        Self { next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None }
+        Self { next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None, residence: None }
     }
 
     fn clock(&self, world: &WorldState, busy: bool) -> Clock {
@@ -31,6 +32,17 @@ impl AutonomySession {
         let base = if lively { 6 } else { 12 };
         let pause = if outcome == MotionOutcome::Blocked { 10 } else { 0 };
         self.next_due = Instant::now() + Duration::from_secs(base + pause + self.sequence % 9);
+    }
+
+    fn observe_residence(&mut self, now: Instant, context: AutonomyContext, stationary: bool) -> u64 {
+        if !context.visible || !stationary {
+            self.residence = None;
+            return 0;
+        }
+        if self.residence.is_none_or(|(_, anchor)| autonomy::distance(anchor, context.point) > autonomy::MOTION_ARRIVAL_TOLERANCE) {
+            self.residence = Some((now, context.point));
+        }
+        self.residence.map_or(0, |(since, _)| now.saturating_duration_since(since).as_secs())
     }
 }
 
@@ -55,6 +67,7 @@ impl Session {
         let mut next = self.world.life.clone();
         next.cancel_autonomous_motion(clock);
         self.autonomy.dwell();
+        self.autonomy.residence = None;
         if next != self.world.life {
             if let Err(error) = self.commit_life(store, id, clock, next.clone()) {
                 // Cancellation revokes local authorization even if the disk is
@@ -121,6 +134,7 @@ impl Chat {
         next.motion_receipt(revision, point, outcome, clock)?;
         session.commit_life(&self.store, id, clock, next)?;
         session.autonomy.motion_dwell(clock.lively, outcome);
+        session.autonomy.residence = Some((Instant::now(), point));
         let snapshot = session.world.life_snapshot();
         state.cancel_autonomy_run(Some(id));
         Ok(snapshot)
@@ -137,7 +151,7 @@ impl Chat {
     /// same state lock that reserves the decision, and before installing it.
     pub fn autonomy_tick_if(&self, id: usize, context: AutonomyContext, use_model: bool, authorized: impl Fn() -> bool) -> Result<LifeSnapshot, String> {
         if !autonomy::valid_point(context.point) { return Err("工作区位置无效。".into()); }
-        let (cancel, revision, world, seed, idle_seconds) = {
+        let (cancel, revision, world, seed, residence_seconds, observed_at) = {
             let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
             let busy = state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send);
             let foreground = state.active.is_some() || state.invitation.is_some();
@@ -159,12 +173,17 @@ impl Chat {
             session.commit_life(&self.store, id, clock, next)?;
             session.reading_visible = context.visible && clock.can_read;
             if session.autonomy.daytime_verify { session.world.refresh_with_clock(Instant::now(), 14, 1); }
+            let now = Instant::now();
+            let stationary = session.world.life.autonomy_stationary();
+            let observed_residence = session.autonomy.observe_residence(now, context, stationary);
+            let residence_seconds = if stationary {
+                session.autonomy.verify_idle_seconds.unwrap_or(observed_residence)
+            } else { 0 };
             if !context.eligible() || foreground || !session.world.life.autonomy_eligible(clock) {
                 let snapshot = session.world.life_snapshot();
                 state.cancel_autonomy_run(Some(id));
                 return Ok(snapshot);
             }
-            let now = Instant::now();
             // Environment change can re-evaluate an ongoing goal. At rest
             // continue honoring the dwell period after a receipt or manual action.
             let world = session.world.snapshot();
@@ -188,13 +207,12 @@ impl Chat {
             let interval = if world.life.motion.is_some() { 8 } else if world.period == "深夜" { 28 } else { 18 };
             session.autonomy.next_due = now + Duration::from_secs(interval);
             let token = Arc::new(AtomicBool::new(false));
-            let idle_seconds = session.autonomy.verify_idle_seconds.unwrap_or_else(|| clock.now.saturating_sub(world.life.changed_at));
             state.autonomy_run = Some(AutonomyRun { owner: id, cancel: token.clone() });
-            (token, world.life.revision, world, seed, idle_seconds)
+            (token, world.life.revision, world, seed, residence_seconds, clock.now)
         };
         let proposed = if use_model && authorized() && !cancel.load(Ordering::Acquire) {
             self.backend.as_deref().and_then(|backend| catch_unwind(AssertUnwindSafe(||
-                autonomy::model_decision(backend, &world, context, idle_seconds, &cancel)
+                autonomy::model_decision(backend, &world, context, residence_seconds, observed_at, &cancel)
             )).ok().flatten())
         } else { None };
         let (decision, source) = proposed.map_or_else(
@@ -216,6 +234,7 @@ impl Chat {
         session.commit_life(&self.store, id, clock, next)?;
         // During motion evaluate again sooner, including after the first goal.
         if session.world.life.snapshot().motion.is_some() {
+            session.autonomy.residence = None;
             session.autonomy.next_due = Instant::now() + Duration::from_secs(8);
         }
         Ok(session.world.life_snapshot())
@@ -258,6 +277,7 @@ mod tests {
                 r#"{"action":"move","point":[25,80],"prompt":"掉头","urgency":0.7}"#,
                 r#"{"action":"stop"}"#,
                 r#"{"action":"move","point":[80,40],"prompt":"再看看","urgency":0.4}"#,
+                r#"{"action":"keep"}"#,
             ])),
             requests: Mutex::new(Vec::new()),
         });
@@ -300,12 +320,44 @@ mod tests {
         let arrived = chat.motion_receipt(1, next.revision, [0.8, 0.4], MotionOutcome::Arrived).unwrap();
         assert_eq!(arrived.recent_motion.last().unwrap().outcome, MotionOutcome::Arrived);
         assert_eq!(arrived.recent_motion.last().unwrap().point, [0.8, 0.4]);
+        {
+            let mut state = chat.state.lock().unwrap();
+            state.sessions[0].autonomy.next_due = Instant::now();
+        }
+        observation.point = [0.8, 0.4];
+        chat.autonomy_tick(1, observation, true).unwrap();
         let requests = backend.requests.lock().unwrap();
         assert!(requests[0].contains("当前位置") && requests[0].contains("idle"));
         assert!(requests[1].contains("当前运动目标") && requests[1].contains("[70,45]"));
         assert!(!requests[1].contains("前次模型自由文本"));
         assert!(requests[2].contains("document") && requests[2].contains("60"));
         assert!(requests[4].contains("cancelled"));
+        assert!(requests[5].contains(r#""最近记录中已有完成探索":true"#));
+        assert!(requests[5].contains(r#""距最近完成探索秒数":"#));
+    }
+
+    #[test]
+    fn measured_residence_survives_idle_and_sit_and_resets_on_displacement() {
+        let mut session = AutonomySession::new();
+        let mut world = WorldState::new("q", true);
+        let mut observation = context();
+        let start = Instant::now();
+        let clock = world.clock(false);
+        assert_eq!(session.observe_residence(start, observation, world.life.autonomy_stationary()), 0);
+        world.life.act("menu", "sit", 0, clock).unwrap();
+        assert!(world.life.autonomy_eligible(world.clock(false)));
+        assert_eq!(session.observe_residence(start + Duration::from_secs(30), observation, world.life.autonomy_stationary()), 30);
+        world.life.act("menu", "idle", 0, clock).unwrap();
+        assert_eq!(session.observe_residence(start + Duration::from_secs(60), observation, world.life.autonomy_stationary()), 60);
+        observation.point = [0.65, 0.8];
+        assert_eq!(session.observe_residence(start + Duration::from_secs(65), observation, true), 0);
+        assert_eq!(session.observe_residence(start + Duration::from_secs(75), observation, true), 10);
+        observation.visible = false;
+        assert_eq!(session.observe_residence(start + Duration::from_secs(80), observation, true), 0);
+        observation.visible = true;
+        assert_eq!(session.observe_residence(start + Duration::from_secs(100), observation, true), 0);
+        assert_eq!(session.observe_residence(start + Duration::from_secs(110), observation, false), 0);
+        assert_eq!(session.observe_residence(start + Duration::from_secs(130), observation, true), 0);
     }
 
     #[test]

@@ -29,13 +29,13 @@ impl Scene {
         }
     }
 
-    pub fn derive(period: &str, posture: &str) -> Self {
+    pub fn derive(period: &str, posture: &str, energy: u8) -> Self {
         if matches!(posture, "nap" | "eat") {
             Self::Rest
-        } else if period == "深夜" {
-            Self::LateNight
         } else if matches!(posture, "read" | "working" | "thinking") {
             Self::QuietWork
+        } else if period == "深夜" && energy <= 40 {
+            Self::LateNight
         } else {
             Self::Chat
         }
@@ -102,7 +102,10 @@ impl AffectBuffer {
         true
     }
 
-    fn resolve_mood(&self, current_mood: &str, scene: Scene, posture: &str) -> &'static str {
+    fn resolve_mood(&self, current_mood: &str, scene: Scene, posture: &str, energy: u8) -> &'static str {
+        if posture == "nap" {
+            return "sleepy";
+        }
         if current_mood == "pouty" {
             if self.annoyance > 0.20 {
                 return "pouty";
@@ -116,7 +119,7 @@ impl AffectBuffer {
         if self.valence >= 0.35 {
             return "cheerful";
         }
-        if scene == Scene::LateNight || posture == "nap" {
+        if energy <= 25 || scene == Scene::LateNight {
             return "sleepy";
         }
         if scene == Scene::QuietWork {
@@ -213,15 +216,15 @@ impl WorldState {
         let now = Instant::now();
         let (hour, dow, _) = local_clock();
         let period = period_from_hour(hour).to_owned();
-        let scene = Scene::derive(&period, "idle");
-        let mood = if scene == Scene::LateNight { "sleepy" } else { "calm" }.to_owned();
+        let life = Life::new(now_unix_secs());
+        let mood = "calm".to_owned();
         Self {
             body: BodyState {
                 form: if form == "mature" { "mature" } else { "q" }.to_owned(),
                 autonomy_mode: "quiet".to_owned(),
             },
             has_reading,
-            life: Life::new(now_unix_secs()),
+            life,
             save_error: false,
             period,
             weekday: weekday_name(dow).to_owned(),
@@ -233,12 +236,12 @@ impl WorldState {
     }
 
     pub fn scene(&self) -> Scene {
-        Scene::derive(&self.period, self.life.posture())
+        Scene::derive(&self.period, self.life.posture(), self.life.energy())
     }
 
     fn sync_mood(&mut self) {
         let scene = self.scene();
-        self.mood = self.affect.resolve_mood(&self.mood, scene, self.life.posture()).to_owned();
+        self.mood = self.affect.resolve_mood(&self.mood, scene, self.life.posture(), self.life.energy()).to_owned();
     }
 
     pub fn refresh_clock(&mut self, now: Instant) {
@@ -423,10 +426,13 @@ mod tests {
         assert_ne!(ws.mood, "pouty");
         assert_eq!(ws.mood, "calm");
 
-        // Late night clock shifts Scene and sleepy mood.
+        // Night alone describes the time. The rested body stays awake.
         ws.refresh_with_clock(t0 + Duration::from_secs(6 + 600), 23, 3);
-        assert_eq!(ws.scene(), Scene::LateNight);
-        assert_eq!(ws.mood, "sleepy");
+        assert_eq!(ws.period, "深夜");
+        assert_eq!(ws.scene(), Scene::Chat);
+        assert_eq!(ws.mood, "calm");
+        assert_eq!(Scene::derive("深夜", "idle", 35), Scene::LateNight);
+        assert_eq!(Scene::derive("深夜", "read", 70), Scene::QuietWork);
     }
 
     #[test]
