@@ -53,6 +53,8 @@ pnpm run art:harness -- --form mature --milestone m08_final --render-motion --ve
 
 For a rig, export, or renderer change, follow the [desktop handoff](../aqua-desktop-continuity/SKILL.md) through the actual shipped GLB. Check each form's bind-space axes and mirrored joints with the same nonzero motion inputs. Compare world-space hips, knees and ankles, then inspect the skinned result in the active WebView and sibling renderer. A correct rest pose can hide lateral leg splay during ordinary flexion. If the static asset is sound, isolate retargeting and skinning before changing geometry. Track provisional assets separately from accepted art.
 
+For the whale tail, trace the pelvis, shaft, fork and both blades in the same sequence. Compare a relaxed standing arc with a horizontal extension, lift, reversal, approach around a reachable point and release. Check the side silhouette during extension for a baked heel, a crease, a pinched belly or a hinge that stays fixed at ankle height. Measure per-segment turning angles, the skinned surface and blade normals. The long bone axis often twists the tail instead of bending it. Compare a small equal-angle probe on the two axes before reweighting. Exercise the actual package with `--verify-poses` and check the canvas edges. Keep failed images local.
+
 ## Companion References
 
 - Detailed quantitative thresholds and anime-game ("二游") visual criteria: [references/alignment-rubric.md](references/alignment-rubric.md)

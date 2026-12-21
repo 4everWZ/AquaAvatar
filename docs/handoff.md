@@ -5,7 +5,7 @@
 | 本地分支 | 内容与入口 |
 |---|---|
 | `main` | [生活、对话与存档](../packages/companion/src/lib.rs)、[协议](../packages/contracts/README.md)、引擎公共模块、语音与 Jetson、建模工具和对应测试。验证方式见[根目录说明](../README.zh-CN.md)。 |
-| `experiment/aqua-embodied-omni` | [Windows 本机入口](../apps/desktop-3d/README.md)已在真实 WebView2 验证双向切形态、窗口导航和书架。双形态暂用第 17 版，保留 v1 回退。 |
+| `experiment/aqua-embodied-omni` | [Windows 本机入口](../apps/desktop-3d/README.md)已有悬停栏、托盘、独立气泡、双向切形态、窗口导航和书架。双形态暂用第 18 版，保留 r17 和 v1 回退。 |
 | `experiment/aqua-nano-motion` | Chibi 共读和实时骨骼泛化实验。分支内读 `docs/reading-companion.md` 和 `tools/nano-motion/README.md`。验收前不从主干引用实验代码或权重。 |
 | `archive/aqua-fixed-motion-alpha15` | 完整保留 `20f3123` 的 Windows alpha.15 宿主、固定动作播放器、检视台、图集生产、导出器和实测。旧版用法见该分支 `apps/desktop-v2/README.md`，可用 `git show archive/aqua-fixed-motion-alpha15:docs/handoff.md` 查看历史交接。 |
 
@@ -13,7 +13,7 @@
 
 ## 当前联调顺序
 
-2026-12-22 的本机包对应 `5534b25`。在 `.local/deliveries/5534b25/` 双击 `Aqua.exe`。重建方法见[宿主说明](../apps/desktop-3d/README.md)，验证范围见[自主移动实测](../evaluations/results/desktop-autonomy.md)。
+2026-12-22 的本机联调包对应 `8120af2`。在 `.local/deliveries/8120af2/` 双击 `Aqua.exe`。旧包 `5534b25` 存在腿骨横展、尾柄刚直和常驻工具栏问题，保留用于回退与对比。重建方法见[宿主说明](../apps/desktop-3d/README.md)，验证范围见[自主移动实测](../evaluations/results/desktop-autonomy.md)。
 
 先按[具身路线图](embodied-roadmap.md)检查真实入口。Jetson 自主选点、神经导航、运动中换形和实测回执已有本机试验。继续观察长时自主活动，补齐取书与坐稳的真实接触。不要用合成回执自动完成生活动作。保留 Blender 工程，鲸尾精修后置。只有本机返工仍无法解决时再比较 Colab 开源模型生成的候选。
 
