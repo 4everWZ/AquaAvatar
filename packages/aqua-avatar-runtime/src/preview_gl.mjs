@@ -1,7 +1,23 @@
 // Browser-native ESM WebGL2 GLB 2.0 SkinnedMesh + MorphTarget + NPR helper for preview.html (zero bundler/TS/Tauri).
 // Supports up to 256 joints via RGBA32F DataTexture, glTF 2.0 sparse accessors, runtime BlendShapes + aliases,
 // COLOR_0, doubleSided, alphaMode (OPAQUE/MASK/BLEND) + alphaCutoff, non-skinned node transforms, and Chibi/Mature rigs.
-import { buildPoseRotMap } from './pose_rotations.mjs';
+import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples } from './pose_rotations.mjs';
+
+// A 2-D target does not specify depth. Intersect its camera ray with a plane
+// behind the avatar, then scale the displacement by the rig's actual reach.
+// The solver handles unreachable targets without stretching the model.
+export function projectTailTarget(point, vp, model, solver) {
+  if (!point || !model?.length || !solver?.length || !vp) return null;
+  const u = 2 * point[0] - 1, v = 1 - 2 * point[1];
+  const z = model.origin[2] - model.length * .36;
+  const row = (i, ndc) => [0, 4, 8, 12].map(k => vp[k + i] - ndc * vp[k + 3]);
+  const [a, b, c, d] = row(0, u), [e, f, g, h] = row(1, v);
+  const det = a * f - b * e;
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-8) return null;
+  const r = -c * z - d, s = -g * z - h;
+  const hit = [(r * f - b * s) / det, (a * s - e * r) / det, z];
+  return hit.map((value, i) => solver.origin[i] + (value - model.origin[i]) * solver.length / model.length);
+}
 
 const GLB_MAGIC = 0x46546c67;
 const CHUNK_JSON = 0x4e4f534a;
@@ -264,21 +280,6 @@ function mMul(o, a, b) {
   for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++)
     o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
 }
-function mTRS(o, t, q, s) {
-  const [x,y,z,w]=q, x2=x+x,y2=y+y,z2=z+z, xx=x*x2,xy=x*y2,xz=x*z2,yy=y*y2,yz=y*z2,zz=z*z2,wx=w*x2,wy=w*y2,wz=w*z2;
-  o[0]=(1-(yy+zz))*s[0]; o[1]=(xy+wz)*s[0]; o[2]=(xz-wy)*s[0]; o[3]=0;
-  o[4]=(xy-wz)*s[1]; o[5]=(1-(xx+zz))*s[1]; o[6]=(yz+wx)*s[1]; o[7]=0;
-  o[8]=(xz+wy)*s[2]; o[9]=(yz-wx)*s[2]; o[10]=(1-(xx+yy))*s[2]; o[11]=0;
-  o[12]=t[0]; o[13]=t[1]; o[14]=t[2]; o[15]=1;
-}
-function qEuler(x, y, z) {
-  const cx=Math.cos(x/2),sx=Math.sin(x/2),cy=Math.cos(y/2),sy=Math.sin(y/2),cz=Math.cos(z/2),sz=Math.sin(z/2);
-  return [sx*cy*cz+cx*sy*sz, cx*sy*cz-sx*cy*sz, cx*cy*sz+sx*sy*cz, cx*cy*cz-sx*sy*sz];
-}
-function qMul(a, b) {
-  return [a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1], a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],
-    a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3], a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]];
-}
 function mPersp(o, fov, aspect, n, f) {
   const t = 1/Math.tan(fov/2); o.fill(0); o[0]=t/aspect; o[5]=t; o[10]=(f+n)/(n-f); o[11]=-1; o[14]=2*f*n/(n-f);
 }
@@ -305,6 +306,7 @@ export function createBrowserGlRenderer(canvas) {
     col:u('uCol'), tex:u('uTex'), ht:u('uHasTex'), am:u('uAMode'), ac:u('uACut'), l:u('uL'), cam:u('uCam'), iso:u('uIsOut'),
   };
   let asset = null, prims = [], texs = [], bufs = [], assetGen = 0, disposed = false;
+  let posedWorld;
   let readyPromise = Promise.resolve();
   const jm = new Float32Array(MAX_JOINTS * 16), idM = mId(new Float32Array(16)), proj = new Float32Array(16), view = new Float32Array(16), vp = new Float32Array(16);
   const jTex = gl.createTexture();
@@ -324,10 +326,12 @@ export function createBrowserGlRenderer(canvas) {
   }
 
   function setAsset(next) {
+    posedWorld = null;
     if (disposed) return;
     const gen = ++assetGen;
     clearGpu();
     asset = next;
+    prepareTailFloorSamples(next);
     const pending = [];
     gl.activeTexture(gl.TEXTURE0);
     texs = next.textures.map((t) => {
@@ -416,22 +420,8 @@ export function createBrowserGlRenderer(canvas) {
     mLook(view, eye, [0, h * 0.48, 0]);
     mMul(vp, proj, view);
 
-    const rotMap = buildPoseRotMap(pose);
-    const world = asset.nodes.map(() => mId(new Float32Array(16)));
-    const vis = new Uint8Array(asset.nodes.length), loc = new Float32Array(16), exM = new Float32Array(16);
-    const evalN = (i) => {
-      if (vis[i]) return; vis[i] = 1;
-      const n = asset.nodes[i];
-      if (n.parent >= 0) evalN(n.parent);
-      const ex = rotMap[n.name];
-      const hasEx = ex && (Math.abs(ex[0]) > 1e-6 || Math.abs(ex[1]) > 1e-6 || Math.abs(ex[2]) > 1e-6);
-      if (n.m) {
-        if (hasEx) { mTRS(exM, [0, 0, 0], qEuler(ex[0], ex[1], ex[2]), [1, 1, 1]); mMul(loc, n.m, exM); }
-        else loc.set(n.m);
-      } else mTRS(loc, n.t, hasEx ? qMul(n.r, qEuler(ex[0], ex[1], ex[2])) : n.r, n.s);
-      if (n.parent >= 0) mMul(world[i], world[n.parent], loc); else world[i].set(loc);
-    };
-    for (let i = 0; i < asset.nodes.length; i++) evalN(i);
+    const world = evaluatePoseWorldMatrices(asset.nodes, pose);
+    posedWorld = world;
     const skin = asset.skins[0];
     const jCnt = skin ? Math.min(skin.joints.length, MAX_JOINTS) : 0;
     if (skin) {
@@ -501,5 +491,9 @@ export function createBrowserGlRenderer(canvas) {
     gl.deleteProgram(prog);
   }
 
-  return { setAsset, whenTexturesReady: () => readyPromise, render, dispose };
+  function tailTarget(point, solver) {
+    if (disposed || !posedWorld || !point) return null;
+    return projectTailTarget(point, vp, getTailSpan(asset.nodes, posedWorld), solver);
+  }
+  return { setAsset, whenTexturesReady: () => readyPromise, render, tailTarget, dispose };
 }

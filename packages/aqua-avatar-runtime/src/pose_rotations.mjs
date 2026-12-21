@@ -1,5 +1,6 @@
-// Local deltas in radians relative to the imported bind pose. The motion
-// controller's world pitch includes the sculpted rest bend; never apply it twice.
+// Humanoid deltas in model axes, followed by logical tail motion channels.
+// The controller's world tail pitch includes the sculpted rest bend; never
+// apply it twice.
 const finite = value => Number.isFinite(value) ? value : 0;
 const limit = (value, max) => Math.max(-max, Math.min(max, finite(value)));
 
@@ -18,9 +19,11 @@ export function poseRotations(pose) {
     put('UpperArm_' + side, pose['armPitch' + side], pose['shoulderYaw' + side], 0);
     const hip = finite(pose['legSwing' + side]);
     const knee = finite(pose['kneeBend' + side]);
-    put('UpperLeg_' + side, hip, 0, 0);
-    put('LowerLeg_' + side, -knee, 0, 0);
-    put('Foot_' + side, pose.footContacts?.[side]?.planted ? knee - hip : -hip * 0.3, 0, 0);
+    // IK swing is positive toward +Z. Right-handed X rotation of a downward
+    // leg points toward -Z, so flexion requires the opposite pitch sign.
+    put('UpperLeg_' + side, -hip, 0, 0);
+    put('LowerLeg_' + side, knee, 0, 0);
+    put('Foot_' + side, pose.footContacts?.[side]?.planted ? hip - knee : hip * 0.3, 0, 0);
     put('Tail_Fluke_' + side, 0, 0, limit(pose['flukeRoll' + side], 0.45));
   }
   for (let i = 0; i < 7; i++) {
@@ -62,4 +65,566 @@ export function buildPoseRotMap(pose) {
     for (const alias of names) map[alias] = map[name];
   }
   return map;
+}
+
+// Resolve actual imported bind axes. Blender bone rolls and the exported
+// GLB rest orientation vary between models; a local X-axis is frequently
+// diagonal to the model's sagittal plane.
+const bindCache = new WeakMap();
+const canonicalNames = new Map();
+for (const [name, names] of Object.entries(aliases)) {
+  canonicalNames.set(name, name);
+  for (const alias of names) canonicalNames.set(alias, name);
+}
+
+function quatMul(a, b) {
+  return [
+    a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+  ];
+}
+
+function quatEuler(x, y, z) {
+  const cx = Math.cos(x / 2), sx = Math.sin(x / 2);
+  const cy = Math.cos(y / 2), sy = Math.sin(y / 2);
+  const cz = Math.cos(z / 2), sz = Math.sin(z / 2);
+  return [sx*cy*cz + cx*sy*sz, cx*sy*cz - sx*cy*sz, cx*cy*sz + sx*sy*cz, cx*cy*cz - sx*sy*sz];
+}
+
+function quatInverse(q) {
+  return [-q[0], -q[1], -q[2], q[3]];
+}
+
+function quatAxisAngle(axis, angle) {
+  if (Math.hypot(...axis) < 1e-8) return [0, 0, 0, 1];
+  const half = angle / 2;
+  return [...axis.map(value => value * Math.sin(half)), Math.cos(half)];
+}
+
+function rotateVector(q, v) {
+  return quatMul(quatMul(q, [...v, 0]), quatInverse(q)).slice(0, 3);
+}
+
+function matrixMultiply(out, a, b) {
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    out[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+  }
+}
+
+function matrixTRS(out, t, q, s) {
+  const [x, y, z, w] = q, x2 = x+x, y2 = y+y, z2 = z+z;
+  const xx = x*x2, xy = x*y2, xz = x*z2, yy = y*y2, yz = y*z2, zz = z*z2;
+  const wx = w*x2, wy = w*y2, wz = w*z2;
+  out[0]=(1-yy-zz)*s[0]; out[1]=(xy+wz)*s[0]; out[2]=(xz-wy)*s[0]; out[3]=0;
+  out[4]=(xy-wz)*s[1]; out[5]=(1-xx-zz)*s[1]; out[6]=(yz+wx)*s[1]; out[7]=0;
+  out[8]=(xz+wy)*s[2]; out[9]=(yz-wx)*s[2]; out[10]=(1-xx-yy)*s[2]; out[11]=0;
+  out[12]=t[0]; out[13]=t[1]; out[14]=t[2]; out[15]=1;
+}
+
+const dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
+const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
+const unit = a => a.map(value => value / (Math.hypot(...a) || 1));
+
+function bindRotation(m) {
+  // Extract an orthonormal proper rotation from the bind transform, including
+  // uniform model scaling. glTF matrix nodes may include a reflected scale.
+  const a = [m[0], m[1], m[2]], b = [m[4], m[5], m[6]], c = [m[8], m[9], m[10]];
+  const scales = [Math.hypot(...a), Math.hypot(...b), Math.hypot(...c)];
+  if (scales.some(s => s < 1e-8)) return { q: [0, 0, 0, 1], scales };
+  if (dot(cross(a, b), c) < 0) scales[0] *= -1;
+  const x = a.map(value => value / scales[0]);
+  const z = unit(cross(x, b));
+  const y = cross(z, x);
+  const trace = x[0] + y[1] + z[2];
+  let q;
+  if (trace > 0) {
+    const s = 2 * Math.sqrt(trace + 1);
+    q = [(y[2]-z[1])/s, (z[0]-x[2])/s, (x[1]-y[0])/s, s/4];
+  } else if (x[0] >= y[1] && x[0] >= z[2]) {
+    const s = 2 * Math.sqrt(1 + x[0] - y[1] - z[2]);
+    q = [s/4, (y[0]+x[1])/s, (z[0]+x[2])/s, (y[2]-z[1])/s];
+  } else if (y[1] >= z[2]) {
+    const s = 2 * Math.sqrt(1 + y[1] - x[0] - z[2]);
+    q = [(y[0]+x[1])/s, s/4, (z[1]+y[2])/s, (z[0]-x[2])/s];
+  } else {
+    const s = 2 * Math.sqrt(1 + z[2] - x[0] - y[1]);
+    q = [(z[0]+x[2])/s, (z[1]+y[2])/s, s/4, (x[1]-y[0])/s];
+  }
+  return { q: unit(q), scales };
+}
+
+const LEG_CHANNEL = /^(UpperLeg|LowerLeg|Foot)_[LR]$/;
+const TAIL_SEGMENT = /^Tail_0[1-7]$/;
+const FLUKE_CHANNEL = /^Tail_Fluke_[LR]$/;
+const BIND_LOCAL_CHANNEL = /^Tail_/;
+
+// The fitted dresses have different clearance around the knees. These
+// envelopes apply to imported clothing rigs only. The controller continues
+// solving its own destination, contact and neural state without modification.
+const GARMENT_ENVELOPES = {
+  layered: { knee: .58, kneeGain: .5, stride: .30, strideResponse: .36, hip: .34, spine: .08, chest: .10, head: .26 },
+  short: { knee: .90, kneeGain: .7, stride: .38, strideResponse: .40, hip: .55, spine: .11, chest: .15, head: .31 },
+};
+const soften = (value, maximum) => maximum * Math.tanh(finite(value) / maximum);
+
+function garmentPose(pose, envelope) {
+  if (!envelope) return pose;
+  const display = {
+    ...pose,
+    spinePitch: soften(pose.spinePitch, envelope.spine),
+    chestPitch: soften(pose.chestPitch, envelope.chest),
+    headPitch: soften(pose.headPitch, envelope.head),
+  };
+  for (const side of ['L', 'R']) {
+    const swing = finite(pose['legSwing' + side]);
+    const knee = Math.max(0, finite(pose['kneeBend' + side]));
+    // IK uses swing = directional stride + half the knee bend. Limit the
+    // compression independently so a soft knee never flattens the stride.
+    const step = envelope.stride * Math.tanh((swing - knee / 2) / envelope.strideResponse);
+    const bend = soften(knee * envelope.kneeGain, envelope.knee);
+    display['kneeBend' + side] = bend;
+    display['legSwing' + side] = soften(step + bend / 2, envelope.hip);
+  }
+  return display;
+}
+
+function rejectAlong(vector, axis) {
+  const projection = dot(vector, axis);
+  return vector.map((value, i) => value - projection * axis[i]);
+}
+
+function directionFrame(pitch, yaw) {
+  const cp = Math.cos(pitch);
+  const tangent = [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
+  const lateral = [Math.cos(yaw), 0, -Math.sin(yaw)];
+  const normal = cross(lateral, tangent);
+  const matrix = new Float32Array([...lateral, 0, ...tangent, 0, ...normal, 0, 0, 0, 0, 1]);
+  return { tangent, q: bindRotation(matrix).q };
+}
+
+function smoothRestCurve(samples) {
+  // Fit an angular curve over measured arc length, retaining both the
+  // pelvis connection and terminal direction. This spreads abrupt changes
+  // in baked segment angles without replacing the sculpted rest profile.
+  let pitches = samples.map(sample => sample.restPitch);
+  const originalDrop = samples.reduce((sum, sample) => sum + sample.length * Math.sin(sample.restPitch), 0);
+  const arcLength = samples.reduce((sum, sample) => sum + sample.length, 0);
+  const tallDrop = arcLength > 0 && Math.abs(originalDrop) / arcLength > .85;
+  for (let pass = 0; pass < (tallDrop ? 10 : 4); pass++) {
+    pitches = pitches.map((value, i) => {
+      if (i === 0 || i === pitches.length - 1) return value;
+      const position = samples[i].arc;
+      const previous = samples[i-1].arc;
+      const next = samples[i+1].arc;
+      const fraction = (position - previous) / Math.max(1e-6, next - previous);
+      return .45 * value + .55 * (pitches[i-1] * (1-fraction) + pitches[i+1] * fraction);
+    });
+  }
+  // Match the measured vertical drop so smoothing doesn't lift a heavy tail
+  // off the floor. Apply the correction smoothly, away from both endpoints.
+  const weights = samples.map(sample => Math.sin(Math.PI * sample.arc));
+  let correction = 0;
+  for (let iteration = 0; iteration < 5; iteration++) {
+    let height = 0, derivative = 0;
+    for (const [i, sample] of samples.entries()) {
+      const angle = pitches[i] + correction * weights[i];
+      height += sample.length * Math.sin(angle);
+      derivative += sample.length * Math.cos(angle) * weights[i];
+    }
+    if (Math.abs(derivative) < 1e-6) break;
+    correction = limit(correction + (originalDrop - height) / derivative, tallDrop ? .24 : .18);
+  }
+  return pitches.map((pitch, i) => pitch + correction * weights[i]);
+}
+
+function tailBindAxes(world, entries, nodes, indexes) {
+  let distance = 0;
+  const samples = [];
+  for (const [segment, index] of indexes.entries()) {
+    const current = world[index];
+    const bind = bindRotation(current).q;
+    const nextIndex = indexes[segment + 1];
+    // The end segment may have flukes at the same pivot. Use its exported
+    // longitudinal axis when no following shaft joint can define a tangent.
+    const offset = nextIndex === undefined ? null : [12, 13, 14].map(axis => world[nextIndex][axis] - current[axis]);
+    const length = offset ? Math.hypot(...offset) : 0;
+    const tangent = nextIndex === undefined || length < 1e-8
+      ? rotateVector(bind, [0, 1, 0])
+      : unit(offset);
+    // Preserve forward-pointing sections of the rest J-curve as pitch beyond
+    // vertical rather than an incorrect 180-degree yaw reversal.
+    const horizontal = Math.hypot(tangent[0], tangent[2]);
+    const backward = tangent[2] <= 0;
+    const restPitch = Math.atan2(tangent[1], backward ? horizontal : -horizontal);
+    const restYaw = backward ? Math.atan2(-tangent[0], -tangent[2]) : Math.atan2(tangent[0], tangent[2]);
+    const restFrame = directionFrame(restPitch, restYaw);
+    const inverse = quatInverse(bind);
+    entries[index].tail = {
+      segment, tangent, length, distance, restPitch, restYaw,
+      frameToBind: quatMul(quatInverse(restFrame.q), bind),
+      rollAxis: rotateVector(inverse, tangent),
+    };
+    samples.push(entries[index].tail);
+    distance += length;
+  }
+  for (const sample of samples) sample.arc = distance > 1e-8 ? sample.distance / distance : 0;
+  const smoothed = smoothRestCurve(samples);
+  const floorMargin = Math.max(0, Math.min(.04, ...indexes.map(index => world[index][13])));
+  for (const [i, sample] of samples.entries()) {
+    sample.smoothPitch = smoothed[i];
+    sample.floorMargin = floorMargin;
+  }
+  for (const [index, entry] of entries.entries()) {
+    if (!FLUKE_CHANNEL.test(entry.channel)) continue;
+    const parent = nodes[index].parent;
+    const tangent = entries[parent]?.tail?.tangent;
+    if (!tangent) continue;
+    const bind = bindRotation(world[index]).q;
+    const span = rotateVector(bind, [0, 1, 0]);
+    // A single aft-facing hinge gives opposite local-X signs on the mirrored
+    // leaves. Determine physical left/right from their actual pivot positions.
+    const hinge = unit(rejectAlong(tangent, span));
+    entry.fluke = {
+      side: world[index][12] < world[parent][12] ? 'L' : 'R',
+      axis: rotateVector(quatInverse(bind), hinge),
+    };
+  }
+}
+
+function cumulativeProfile(values, maximum) {
+  let sum = 0;
+  return Array.from(values ?? [], value => {
+    sum += limit(value, maximum);
+    return sum;
+  });
+}
+
+function sampleCurve(values, fraction) {
+  if (!values.length) return 0;
+  const index = fraction * (values.length - 1);
+  const a = Math.floor(index);
+  const b = Math.min(values.length - 1, a + 1);
+  return finite(values[a]) * (1 - (index-a)) + finite(values[b]) * (index-a);
+}
+
+function smoothDirections(values) {
+  return values.map((value, i) => i === 0 || i === values.length - 1
+    ? value
+    : .64 * value + .18 * (values[i-1] + values[i+1]));
+}
+
+function tailPoseProfiles(pose) {
+  const pitch = cumulativeProfile(pose.tailLocalPitch, Math.PI);
+  const yaw = cumulativeProfile(pose.tailAngles, Math.PI / 2);
+  const roll = cumulativeProfile(pose.tailRoll, .09).map(value => limit(value, .4));
+  const absolutePitch = pose.tailPitch?.length ? Array.from(pose.tailPitch, finite) : [];
+  return {
+    pitch: smoothDirections(pitch), yaw: smoothDirections(yaw), roll,
+    absolutePitch: smoothDirections(absolutePitch),
+    blend: absolutePitch.length ? Math.max(0, Math.min(1, finite(pose.tailShapeBlend))) : 0,
+    active: Boolean(pitch.length || yaw.length || roll.length || absolutePitch.length),
+    grounded: pose.locomotion === 'ground' || pose.locomotion === 'run'
+      || (pose.locomotion === 'landing' && finite(pose.rootPosition?.[1]) < .015),
+  };
+}
+
+function tailLocalOrientation(entry, parentWorld, profiles, rootYaw, groundLift = 0) {
+  const { arc, smoothPitch, restYaw, length, floorMargin, frameToBind, rollAxis } = entry.tail;
+  const relative = smoothPitch + sampleCurve(profiles.pitch, arc);
+  const absolute = sampleCurve(profiles.absolutePitch, arc);
+  // Spread a ground-contact correction along the shaft, keeping its pelvis
+  // seam anchored and avoiding an isolated bend at the terminal joint.
+  let pitch = relative + (absolute - relative) * profiles.blend + groundLift * arc * (2 - arc);
+  // The tail remains embedded at its pelvis seam. A large upward turn is
+  // taken progressively through the first third of the actual arc instead
+  // of folding the skin tightly at its root.
+  pitch -= Math.max(0, pitch - .42) * Math.max(0, 1 - arc / .34);
+  const yaw = rootYaw + restYaw * (1 - profiles.blend) + sampleCurve(profiles.yaw, arc);
+  const roll = sampleCurve(profiles.roll, arc);
+  if (profiles.grounded && parentWorld && length > 1e-6) {
+    const t = entry.t;
+    const y = parentWorld[1]*t[0] + parentWorld[5]*t[1] + parentWorld[9]*t[2] + parentWorld[13];
+    const minSin = Math.max(-1, Math.min(1, (floorMargin-y) / length));
+    if (Math.sin(pitch) < minSin) {
+      pitch = Math.asin(minSin);
+    }
+  }
+  const frame = directionFrame(pitch, yaw);
+  const worldQ = quatMul(frame.q, quatMul(frameToBind, quatAxisAngle(rollAxis, roll)));
+  return parentWorld ? quatMul(quatInverse(bindRotation(parentWorld).q), worldQ) : worldQ;
+}
+
+function prepareBind(nodes) {
+  const world = new Array(nodes.length);
+  const entries = nodes.map(node => {
+    const matrix = node.matrix ?? node.m;
+    let rest, t, r, s;
+    if (matrix) {
+      rest = matrix;
+      t = [matrix[12], matrix[13], matrix[14]];
+      const parts = bindRotation(matrix);
+      r = parts.q;
+      s = parts.scales;
+    } else {
+      t = node.translation ?? node.t;
+      r = node.rotation ?? node.r;
+      s = node.scale ?? node.s;
+      rest = new Float32Array(16);
+      matrixTRS(rest, t, r, s);
+    }
+    return { rest, t, r, s, channel: canonicalNames.get(node.name) };
+  });
+  const evalBind = i => {
+    if (world[i]) return;
+    const parent = nodes[i].parent;
+    world[i] = new Float32Array(16);
+    if (parent >= 0) {
+      evalBind(parent);
+      matrixMultiply(world[i], world[parent], entries[i].rest);
+    } else world[i].set(entries[i].rest);
+  };
+  for (let i = 0; i < nodes.length; i++) evalBind(i);
+
+  // Feet.L in the controller denotes the model's negative-X support. Some
+  // exporters name this side R, so map channels by measured bind positions.
+  const left = entries.findIndex(entry => entry.channel === 'UpperLeg_L');
+  const right = entries.findIndex(entry => entry.channel === 'UpperLeg_R');
+  const hips = entries.findIndex(entry => entry.channel === 'Hips');
+  const swap = left >= 0 && right >= 0 && world[left][12] > world[right][12];
+  const layered = nodes.some(node => /^DS_skirtFold_/.test(node.name));
+  const short = !layered && nodes.some(node => /^J_Sec_[LR]_Skirt/.test(node.name));
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    // The outer and gathered inner front panels are actually weighted to
+    // these fold roots and skirt chains. Lift each panel about its own bind
+    // pivot as the corresponding leg comes forward.
+    if (layered && hips >= 0) {
+      const frontFold = /^DS_skirtFold_(?:[LR]_Upper|C_UpperL)$/.test(nodes[i].name);
+      const frontChain = /^DS_skirt_\d+_01$/.test(nodes[i].name) && world[i][14] > world[hips][14] + .04;
+      if (frontFold || frontChain) {
+        const dx = world[i][12] - world[hips][12];
+        entry.channel = dx < -.02 ? 'SkirtFront_L' : dx > .02 ? 'SkirtFront_R' : 'SkirtFront_C';
+      }
+    }
+    if (entry.channel && !BIND_LOCAL_CHANNEL.test(entry.channel)) {
+      entry.bind = bindRotation(world[i]).q;
+      entry.inverseBind = quatInverse(entry.bind);
+    }
+    if (swap && LEG_CHANNEL.test(entry.channel)) {
+      entry.channel = entry.channel.slice(0, -1) + (entry.channel.endsWith('L') ? 'R' : 'L');
+    }
+  }
+  const shaft = entries.flatMap((entry, index) => TAIL_SEGMENT.test(entry.channel) ? [index] : [])
+    .sort((a, b) => entries[a].channel.localeCompare(entries[b].channel));
+  tailBindAxes(world, entries, nodes, shaft);
+  const affected = entries.flatMap((entry, index) => {
+    let ancestor = index;
+    while (ancestor >= 0) {
+      if (entries[ancestor].tail || entries[ancestor].fluke) return [index];
+      ancestor = nodes[ancestor].parent;
+    }
+    return [];
+  });
+  return {
+    entries, shaft, affected,
+    envelope: layered ? GARMENT_ENVELOPES.layered : short ? GARMENT_ENVELOPES.short : undefined,
+    layered,
+  };
+}
+
+/** Measured shaft span in the current model-space matrices. */
+export function getTailSpan(nodes, world) {
+  let bind = bindCache.get(nodes);
+  if (!bind) {
+    bind = prepareBind(nodes);
+    bindCache.set(nodes, bind);
+  }
+  const shaft = bind.shaft;
+  if (!shaft.length) return null;
+  let length = 0;
+  const position = index => Array.from(world[index].slice(12, 15));
+  let previous = position(shaft[0]);
+  for (const index of shaft.slice(1)) {
+    const next = position(index);
+    length += Math.hypot(...next.map((value, axis) => value - previous[axis]));
+    previous = next;
+  }
+  return { origin: position(shaft[0]), length };
+}
+
+function skinnedPoint(influences, world) {
+  const point = [0, 0, 0];
+  for (const [index, x, y, z, weight] of influences) {
+    const m = world[index];
+    for (let axis = 0; axis < 3; axis++) {
+      point[axis] += m[axis]*x + m[4+axis]*y + m[8+axis]*z + m[12+axis]*weight;
+    }
+  }
+  return point;
+}
+
+/** Cache actual weighted tail skin support samples at GLB load, shared by
+ * both renderers. Compact cells keep per-frame ground correction bounded. */
+export function prepareTailFloorSamples(asset) {
+  const { nodes, skins, meshes } = asset;
+  let bind = bindCache.get(nodes);
+  if (!bind) {
+    bind = prepareBind(nodes);
+    bindCache.set(nodes, bind);
+  }
+  if (bind.floorSamples) return;
+  bind.floorSamples = [];
+  const skin = skins[0];
+  if (!skin || !bind.shaft.length) return;
+  const rest = evaluatePoseWorldMatrices(nodes, {});
+  const span = getTailSpan(nodes, rest);
+  const cell = Math.max(.005, span.length / 15);
+  const inverseBinds = skin.inverseBindMatrices ?? skin.ibms;
+  const tailMask = skin.joints.map(index => Boolean(bind.entries[index].tail || bind.entries[index].fluke));
+  const cells = new Map();
+  let minimum = Infinity;
+  for (const mesh of meshes) for (const primitive of mesh.primitives) {
+    const positions = primitive.positions ?? primitive.pos;
+    if (!positions || !primitive.joints || !primitive.weights) continue;
+    for (let vertex = 0; vertex < positions.length / 3; vertex++) {
+      let total = 0, tail = 0;
+      for (let channel = 0; channel < 4; channel++) {
+        const offset = vertex*4 + channel;
+        const weight = primitive.weights[offset];
+        total += weight;
+        if (tailMask[primitive.joints[offset]]) tail += weight;
+      }
+      if (total < 1e-6 || tail / total < .8) continue;
+      const x = positions[vertex*3], y = positions[vertex*3+1], z = positions[vertex*3+2];
+      const influences = [];
+      for (let channel = 0; channel < 4; channel++) {
+        const offset = vertex*4 + channel;
+        const joint = primitive.joints[offset];
+        const weight = primitive.weights[offset] / total;
+        if (weight <= 0 || !inverseBinds[joint]) continue;
+        const m = inverseBinds[joint];
+        influences.push([skin.joints[joint],
+          weight * (m[0]*x + m[4]*y + m[8]*z + m[12]),
+          weight * (m[1]*x + m[5]*y + m[9]*z + m[13]),
+          weight * (m[2]*x + m[6]*y + m[10]*z + m[14]), weight]);
+      }
+      const point = skinnedPoint(influences, rest);
+      minimum = Math.min(minimum, point[1]);
+      const key = point.map(value => Math.floor(value / cell)).join(',');
+      const previous = cells.get(key);
+      if (!previous || point[1] < previous.y) cells.set(key, { y: point[1], influences });
+    }
+  }
+  bind.floorSamples = [...cells.values()].map(sample => sample.influences);
+  bind.skinFloor = Math.min(0, minimum) + Math.min(.008, cell * .12);
+}
+
+function minimumSkinY(samples, world) {
+  let minimum = Infinity;
+  for (const sample of samples) {
+    let y = 0;
+    for (const [index, x, localY, z, weight] of sample) {
+      const m = world[index];
+      y += m[1]*x + m[5]*localY + m[9]*z + m[13]*weight;
+    }
+    minimum = Math.min(minimum, y);
+  }
+  return minimum;
+}
+
+/** Evaluate the imported rig in model space, shared by both GLB renderers. */
+export function evaluatePoseWorldMatrices(nodes, pose) {
+  let bind = bindCache.get(nodes);
+  if (!bind) {
+    bind = prepareBind(nodes);
+    bindCache.set(nodes, bind);
+  }
+  const { entries, envelope, layered } = bind;
+  const display = garmentPose(pose, envelope);
+  const rotations = poseRotations(display);
+  if (layered) {
+    const secondary = Math.max(0, finite(pose.secondary?.skirtF));
+    const lift = side => Math.min(.13, .32 * Math.max(0, finite(display['legSwing' + side])) + .10 * secondary);
+    const left = lift('L'), right = lift('R');
+    rotations.SkirtFront_L = [-left, 0, 0];
+    rotations.SkirtFront_R = [-right, 0, 0];
+    rotations.SkirtFront_C = [-.8 * Math.max(left, right), 0, 0];
+  }
+  const tail = tailPoseProfiles(pose);
+  const inheritedRoll = tail.roll.at(-1) ?? 0;
+  const evaluate = (groundLift, baseline) => {
+    const world = baseline ? baseline.slice() : new Array(nodes.length);
+    if (baseline) for (const index of bind.affected) world[index] = undefined;
+    const local = new Float32Array(16);
+    const evalNode = i => {
+      if (world[i]) return;
+      const parent = nodes[i].parent;
+      if (parent >= 0) evalNode(parent);
+      const entry = entries[i];
+      const angles = rotations[entry.channel];
+      let matrix = entry.rest;
+      let delta;
+      if (entry.tail && tail.active) {
+        // Solve each actual segment orientation from the continuous arc-length
+        // curve, then express it in its animated parent's basis.
+        const q = tailLocalOrientation(entry, parent >= 0 ? world[parent] : null, tail, finite(pose.rootYaw), groundLift);
+        matrixTRS(local, entry.t, q, entry.s);
+        matrix = local;
+      } else if (entry.fluke) {
+        // The frame's fluke roll includes the already-inherited shaft roll.
+        // Apply only the residual leaf flex, avoiding double-counted twist.
+        const requested = pose['flukeRoll' + entry.fluke.side];
+        const flex = Number.isFinite(requested) ? limit(requested - inheritedRoll, .14) : 0;
+        if (Math.abs(flex) > 1e-6) delta = quatAxisAngle(entry.fluke.axis, flex);
+      } else if (angles?.some(value => Math.abs(value) > 1e-6)) {
+        const [x, y, z] = angles;
+        delta = quatEuler(x, y, entry.channel?.startsWith('FinEar_') ? -z : z);
+        // Express the model-space motion in the actual bone's bind basis.
+        if (entry.bind) delta = quatMul(entry.inverseBind, quatMul(delta, entry.bind));
+      }
+      if (delta) {
+        matrixTRS(local, entry.t, quatMul(entry.r, delta), entry.s);
+        matrix = local;
+      }
+      const result = new Float32Array(16);
+      if (parent >= 0) matrixMultiply(result, world[parent], matrix);
+      else result.set(matrix);
+      world[i] = result;
+    };
+    if (baseline) {
+      for (const index of bind.affected) evalNode(index);
+    } else {
+      for (let i = 0; i < nodes.length; i++) evalNode(i);
+    }
+    return world;
+  };
+  const initial = evaluate(0);
+  if (!tail.active || !tail.grounded || !bind.floorSamples?.length) return initial;
+  let lowLift = 0;
+  let lowY = minimumSkinY(bind.floorSamples, initial);
+  if (lowY >= bind.skinFloor) return initial;
+
+  // Solve the visible skin clearance, not just the joint centers. The
+  // correction is confined to the shaft and its descendants.
+  let highLift = .55;
+  let highWorld = evaluate(highLift, initial);
+  let highY = minimumSkinY(bind.floorSamples, highWorld);
+  if (highY < bind.skinFloor) return highY > lowY ? highWorld : initial;
+  for (let iteration = 0; iteration < 5; iteration++) {
+    const fraction = Math.max(.05, Math.min(.95, (bind.skinFloor - lowY) / (highY - lowY)));
+    const lift = lowLift + (highLift-lowLift) * fraction;
+    const world = evaluate(lift, initial);
+    const y = minimumSkinY(bind.floorSamples, world);
+    if (y >= bind.skinFloor) {
+      highLift = lift;
+      highY = y;
+      highWorld = world;
+    } else {
+      lowLift = lift;
+      lowY = y;
+    }
+  }
+  return highWorld;
 }

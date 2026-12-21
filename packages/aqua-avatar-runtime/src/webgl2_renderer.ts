@@ -3,7 +3,7 @@
 // (up to 256 joints), Face SDF spherical-normal bias, 2-step cel ramp, angel-ring & Fresnel rim,
 // proper alpha/blend sorting, and alpha-aware inverted-hull outline.
 
-import { buildPoseRotMap } from './pose_rotations.mjs';
+import { evaluatePoseWorldMatrices, prepareTailFloorSamples } from './pose_rotations.mjs';
 import { computeDayNightLighting } from './aqua_space.ts';
 import type { ParsedGlbAsset, GlbPrimitive } from './glb_loader.ts';
 import { compileShaderProgram, DEFAULT_AQUA_PALETTE, hexToRgbTuple } from './npr_shader.ts';
@@ -159,63 +159,6 @@ function mat4Multiply(out: Float32Array, a: Float32Array, b: Float32Array): Floa
   return out;
 }
 
-function quatFromEulerXYZ(x: number, y: number, z: number): [number, number, number, number] {
-  const cx = Math.cos(x * 0.5);
-  const sx = Math.sin(x * 0.5);
-  const cy = Math.cos(y * 0.5);
-  const sy = Math.sin(y * 0.5);
-  const cz = Math.cos(z * 0.5);
-  const sz = Math.sin(z * 0.5);
-  return [
-    sx * cy * cz + cx * sy * sz,
-    cx * sy * cz - sx * cy * sz,
-    cx * cy * sz + sx * sy * cz,
-    cx * cy * cz - sx * sy * sz,
-  ];
-}
-
-function quatMul(
-  a: [number, number, number, number],
-  b: [number, number, number, number],
-): [number, number, number, number] {
-  return [
-    a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
-    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
-    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
-    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
-  ];
-}
-
-function mat4FromTRS(
-  out: Float32Array,
-  t: [number, number, number],
-  q: [number, number, number, number],
-  s: [number, number, number],
-): Float32Array {
-  const [x, y, z, w] = q;
-  const x2 = x + x, y2 = y + y, z2 = z + z;
-  const xx = x * x2, xy = x * y2, xz = x * z2;
-  const yy = y * y2, yz = y * z2, zz = z * z2;
-  const wx = w * x2, wy = w * y2, wz = w * z2;
-  out[0] = (1 - (yy + zz)) * s[0];
-  out[1] = (xy + wz) * s[0];
-  out[2] = (xz - wy) * s[0];
-  out[3] = 0;
-  out[4] = (xy - wz) * s[1];
-  out[5] = (1 - (xx + zz)) * s[1];
-  out[6] = (yz + wx) * s[1];
-  out[7] = 0;
-  out[8] = (xz + wy) * s[2];
-  out[9] = (yz - wx) * s[2];
-  out[10] = (1 - (xx + yy)) * s[2];
-  out[11] = 0;
-  out[12] = t[0];
-  out[13] = t[1];
-  out[14] = t[2];
-  out[15] = 1;
-  return out;
-}
-
 function mat4Perspective(out: Float32Array, fovRad: number, aspect: number, near: number, far: number): Float32Array {
   const f = 1 / Math.tan(fovRad * 0.5);
   out.fill(0);
@@ -283,42 +226,8 @@ export function resolveMorphWeight(
 }
 
 function evalNodeHierarchy(asset: ParsedGlbAsset, pose: PoseFrame): Float32Array[] {
-  const n = asset.nodes.length;
-  const worldMats: Float32Array[] = Array.from({ length: n }, () => mat4Identity(new Float32Array(16)));
-  const local = new Float32Array(16);
-  const extraRotMat = new Float32Array(16);
-  const poseRot = buildPoseRotMap(pose);
-
-  const visited = new Uint8Array(n);
-  const evalNode = (idx: number) => {
-    if (visited[idx]) return;
-    visited[idx] = 1;
-    const node = asset.nodes[idx];
-    if (node.parent >= 0) evalNode(node.parent);
-
-    const extra = poseRot[node.name];
-    const hasExtra = extra && (Math.abs(extra[0]) > 1e-6 || Math.abs(extra[1]) > 1e-6 || Math.abs(extra[2]) > 1e-6);
-    if (node.matrix) {
-      if (hasExtra) {
-        mat4FromTRS(extraRotMat, [0, 0, 0], quatFromEulerXYZ(extra[0], extra[1], extra[2]), [1, 1, 1]);
-        mat4Multiply(local, node.matrix, extraRotMat);
-      } else {
-        local.set(node.matrix);
-      }
-    } else {
-      const q = hasExtra
-        ? quatMul(node.rotation, quatFromEulerXYZ(extra[0], extra[1], extra[2]))
-        : node.rotation;
-      mat4FromTRS(local, node.translation, q, node.scale);
-    }
-    if (node.parent >= 0) {
-      mat4Multiply(worldMats[idx], worldMats[node.parent], local);
-    } else {
-      worldMats[idx].set(local);
-    }
-  };
-  for (let i = 0; i < n; i++) evalNode(i);
-  return worldMats;
+  prepareTailFloorSamples(asset);
+  return evaluatePoseWorldMatrices(asset.nodes, pose);
 }
 
 /** Pure CPU FK solver mapping PoseFrame bone rotations onto flat skin joint matrices (supports up to MAX_SKIN_JOINTS=256). */
