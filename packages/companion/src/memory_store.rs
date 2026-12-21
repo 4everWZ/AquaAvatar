@@ -663,11 +663,12 @@ impl MemoryStore {
         Ok(episode_id)
     }
 
-    // A restart may resume the same episode. Its hot turns retain their source IDs.
+    // A restart can resume an episode with turns in either tier.
     pub(crate) fn next_turn_source(&self, episode: &str) -> String {
         let prefix = format!("{episode}-t");
-        let last = self.db.active_turns.iter()
-            .filter_map(|turn| turn.source_id.strip_prefix(&prefix)?.parse::<u64>().ok())
+        let last = self.db.active_turns.iter().map(|turn| &turn.source_id)
+            .chain(self.db.archive_index.iter().map(|(source, _)| source))
+            .filter_map(|source| source.strip_prefix(&prefix)?.parse::<u64>().ok())
             .max().unwrap_or(0);
         format!("{prefix}{}", last + 1)
     }
@@ -972,33 +973,7 @@ pub fn effective_strength(rec: &MemoryRecord, now: u64) -> f32 {
     (rec.strength as f64 * (0.5f64).powf(dt / half_life as f64)) as f32
 }
 
-fn should_promote(rec: &MemoryRecord, latest_kind: EvidenceKind, latest_confidence: f32) -> bool {
-    if latest_kind.is_model_derived() { return false; }
-    (latest_kind == EvidenceKind::OwnerStatement && latest_confidence >= EXPLICIT_PROMOTE_CONFIDENCE)
-        || rec.non_model_source_ids.len() >= PROMOTE_MIN_DISTINCT_SOURCES
-}
-
-fn normalized_claim_hash(scope: MemoryScope, char_id: &str, subject: &str, claim: &str) -> String {
-    let norm = format!(
-        "{}|{}|{}|{}",
-        scope.as_str(),
-        char_id.trim().to_lowercase(),
-        subject.trim().to_lowercase(),
-        claim.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
-    );
-    format!("{:016x}", fnv1a_64(norm.as_bytes()))
-}
-
-fn is_noise_chatter(claim: &str) -> bool {
-    let norm = claim.trim().trim_matches(|c: char| "。！!？?,.，、~～ ".contains(c)).to_lowercase();
-    matches!(
-        norm.as_str(),
-        "" | "嗯" | "哦" | "啊" | "好" | "好的" | "收到" | "谢谢" | "哈哈" | "哈哈哈" | "在吗" | "ok" | "okay" | "hi" | "hello" | "lol"
-    ) || norm.chars().count() < 2
-}
-
-fn contains_credential(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    lower.contains("sk-") || lower.contains("bearer ") || lower.contains("api_key=")
-        || lower.contains("apikey=") || lower.contains("password=") || lower.contains("secret_key=")
-}
+#[cfg(test)]
+mod source_tests;
+mod admission;
+use admission::{contains_credential, is_noise_chatter, normalized_claim_hash, should_promote};
