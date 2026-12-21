@@ -8,7 +8,7 @@ Modeled directly against the 4K Mature 3-view anatomy/structure sheet and 5-view
 - Graceful organic S-curved crescent whale flukes matching mature-3view-structure-4k.png
   (convex leading sweep, rounded-tapered crescent tips — zero sharp geometric wedge points).
 - Zero n-gons (triangulated pelvic cap), exact non-overlapping UVMap, and refitted
-  `Aqua_caudal_01..07` + `Aqua_fluke.L/R` with <=3-influence normalized skinning.
+  `Aqua_caudal_01..07` + `Aqua_fluke.L/R` with <=4-influence normalized skinning.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ import numpy as np
 from mathutils import Vector
 
 from fluke_relief import round_flukes
+from caudal_arc import JOINTS, arc_weights, fit_arc
 
 RING_SEG = 192
 SUB_STEPS = 6
@@ -320,7 +321,7 @@ def generate_mature_tail_geometry(*, rounded=False) -> tuple[np.ndarray, list[tu
     return verts, faces, np.clip(col, 0.0, 1.0), bone_params, samples, face_uvs
 
 
-def fit_mature_tail_skeleton(rig: bpy.types.Object, chain: Sequence[str], leaves: Sequence[str], samples: np.ndarray) -> None:
+def fit_mature_tail_skeleton(rig: bpy.types.Object, chain: Sequence[str], leaves: Sequence[str], samples: np.ndarray, *, flexible=False) -> None:
     """Align `Aqua_caudal_01..07` + `Aqua_fluke.L/R` smoothly inside the new S/J-curve tail."""
     inv = rig.matrix_world.inverted()
     n = len(samples)
@@ -331,6 +332,8 @@ def fit_mature_tail_skeleton(rig: bpy.types.Object, chain: Sequence[str], leaves
 
     fracs = (0.04, 0.16, 0.28, 0.40, 0.51, 0.62, 0.72, 0.84)
     joints = [_pt_at(f) for f in fracs]
+    if flexible:
+        joints = [inv @ Vector((0, y, z)) for y, z in JOINTS["mature"]]
 
     bpy.context.view_layer.objects.active = rig
     prev_hide = rig.hide_get()
@@ -356,10 +359,12 @@ def fit_mature_tail_skeleton(rig: bpy.types.Object, chain: Sequence[str], leaves
         rig.hide_set(prev_hide)
 
 
-def build_mature_tail_v2(tail_obj: bpy.types.Object, rig: bpy.types.Object, chain: Sequence[str], leaves: Sequence[str], *, rounded=False) -> bpy.types.Mesh:
+def build_mature_tail_v2(tail_obj: bpy.types.Object, rig: bpy.types.Object, chain: Sequence[str], leaves: Sequence[str], *, rounded=False, flexible=False) -> bpy.types.Mesh:
     """Build, shade, and bind the C2-smooth Mature v2.1 whale tail onto `tail_obj`."""
     verts, faces, colors, bone_params, samples, face_uvs = generate_mature_tail_geometry(rounded=rounded)
-    fit_mature_tail_skeleton(rig, chain, leaves, samples)
+    if flexible:
+        fit_arc("mature", verts, bone_params)
+    fit_mature_tail_skeleton(rig, chain, leaves, samples, flexible=flexible)
 
     inv = np.asarray(tail_obj.matrix_world.inverted(), dtype=np.float64)
     local_verts = verts @ inv[:3, :3].T + inv[:3, 3]
@@ -478,7 +483,9 @@ def build_mature_tail_v2(tail_obj: bpy.types.Object, rig: bpy.types.Object, chai
         w1 = u * (1.0 - fl)
         fluke_b = leaves[0] if p[0] >= 0.0 else leaves[1]
         entries = [(chain_with_hip[lo], w0), (chain_with_hip[lo + 1], w1)]
-        if fl > 1e-4:
+        if flexible:
+            entries = arc_weights(chain_with_hip, bt_c, fluke_b, fl)
+        elif fl > 1e-4:
             entries.append((fluke_b, fl))
         entries = [(b, w) for b, w in entries if w > 1e-4]
         tot = sum(w for _, w in entries)

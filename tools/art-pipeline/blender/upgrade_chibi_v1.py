@@ -521,7 +521,7 @@ def _tuck_protruding_rear_hair() -> dict:
     }
 
 
-def upgrade(src_blend: Path, out_blend: Path, *, rounded=False) -> dict:
+def upgrade(src_blend: Path, out_blend: Path, *, rounded=False, flexible=False) -> dict:
     bpy.ops.wm.open_mainfile(filepath=str(src_blend.resolve()), load_ui=False, use_scripts=False)
     arm = bpy.data.objects.get(ARM_NAME)
     if arm is None:
@@ -534,7 +534,7 @@ def upgrade(src_blend: Path, out_blend: Path, *, rounded=False) -> dict:
         "sashFix": _fix_rear_sash_bustle(),
         "skirtExitTailor": _tailor_chibi_rear_skirt_exit(),
         "hairTuck": _tuck_protruding_rear_hair(),
-        "tailRebuild": rebuild_chibi_tail_and_rig(arm, rounded=rounded),
+        "tailRebuild": rebuild_chibi_tail_and_rig(arm, rounded=rounded, flexible=flexible),
         "bloomerBuild": build_bloomers_and_tail_hole(arm, "chibi"),
         "bowRebuild": rebuild_chibi_rear_bow(arm),
         "whitesPolish": _purify_anime_whites_and_lace(),
@@ -562,7 +562,9 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--src-blend", type=Path, default=DEFAULT_SRC)
     p.add_argument("--out-blend", type=Path, default=DEFAULT_OUT)
     p.add_argument("--rounded-flukes", action="store_true")
+    p.add_argument("--flexible-tail", action="store_true")
     args = p.parse_args(argv)
+    args.rounded_flukes |= args.flexible_tail
     if args.rounded_flukes and args.out_blend.resolve() == DEFAULT_OUT.resolve():
         p.error("--rounded-flukes requires a separate --out-blend")
     return args
@@ -570,4 +572,4 @@ def _parse_args() -> argparse.Namespace:
 
 if __name__ == "__main__":
     args = _parse_args()
-    upgrade(args.src_blend, args.out_blend, rounded=args.rounded_flukes)
+    upgrade(args.src_blend, args.out_blend, rounded=args.rounded_flukes, flexible=args.flexible_tail)

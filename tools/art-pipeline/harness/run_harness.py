@@ -508,10 +508,12 @@ def _run_skill_qa(blender_exe: Path, blend_path: Path, glb_path: Path | None, fo
     return results
 
 
-def _build_form(blender_exe: Path, form: str, out_blend: Path, out_glb: Path, review_dir: Path, width: int, samples: int, gpu: bool, *, rounded=False) -> dict:
+def _build_form(blender_exe: Path, form: str, out_blend: Path, out_glb: Path, review_dir: Path, width: int, samples: int, gpu: bool, *, rounded=False, flexible=False) -> dict:
     """Run the form's reproducible non-destructive build & GLB export pipeline."""
     base_flags = [str(blender_exe), "-b", "--factory-startup", "--disable-autoexec", "--python-exit-code", "1"]
     profile_args = ["--rounded-flukes"] if rounded else []
+    if flexible:
+        profile_args.append("--flexible-tail")
     if form == "chibi":
         proc1 = _run([
             *base_flags, "-P", str(BLENDER_DIR / "upgrade_chibi_v1.py"), "--",
@@ -566,6 +568,7 @@ def run_form_milestone(
     review_rev: str | None,
     baseline_rev: str | None = None,
     rounded: bool = False,
+    flexible: bool = False,
 ) -> dict:
     m_dir = LOCAL_DIR / "models" / f"{form}_milestones" / milestone
     renders_dir = m_dir / "renders"
@@ -578,8 +581,9 @@ def run_form_milestone(
     build_log: dict = {"skipped": True}
     if not skip_build and inspect_existing is None:
         m_dir.mkdir(parents=True, exist_ok=True)
-        build_log = _build_form(blender_exe, form, blend_path, glb_path, renders_dir, width, samples, gpu, rounded=rounded)
+        build_log = _build_form(blender_exe, form, blend_path, glb_path, renders_dir, width, samples, gpu, rounded=rounded, flexible=flexible)
         build_log["rounded_flukes"] = rounded
+        build_log["flexible_tail"] = flexible
     else:
         if not blend_path.is_file():
             raise FileNotFoundError(f"Milestone .blend does not exist (use without --skip-build): {blend_path}")
@@ -777,6 +781,7 @@ def main() -> int:
     p.add_argument("--samples", type=int, default=20)
     p.add_argument("--gpu", action="store_true")
     p.add_argument("--rounded-flukes", action="store_true", help="Build the experimental arched fluke profile")
+    p.add_argument("--flexible-tail", action="store_true", help="Use the r18 arc and projected skin weights")
     p.add_argument("--skip-build", action="store_true")
     p.add_argument("--skip-render", action="store_true")
     p.add_argument("--render-motion", action="store_true", help="Render 30f Chibi walk / 75f Mature look-back motion clip")
@@ -811,7 +816,8 @@ def main() -> int:
             promote=args.promote,
             review_rev=args.review_rev,
             baseline_rev=args.baseline_rev,
-            rounded=args.rounded_flukes,
+            rounded=args.rounded_flukes or args.flexible_tail,
+            flexible=args.flexible_tail,
         )
         reports.append(rep)
 

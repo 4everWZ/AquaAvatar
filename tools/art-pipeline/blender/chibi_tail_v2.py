@@ -11,7 +11,7 @@ Modeled directly against the 4K Chibi 3-view anatomy/structure sheet and 5-view 
 - Zero n-gons (triangulated pelvic root hub) + exact non-overlapping UVs on both tail and
   all 5 rear-bow parts so `qa_check` passes with 0 errors and GLB baking is 100% seam-free.
 - Resets leftover idle pose offsets on tail/fluke bones and refits the real Chibi tail chain
-  (`J_Opt_C_FoxTail1_01`..`5_end_01`, `Q fluke.L`, `Q fluke.R`) with <=3-bone normalized weights.
+  (`J_Opt_C_FoxTail1_01`..`5_end_01`, `Q fluke.L`, `Q fluke.R`) with <=4-bone normalized weights.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ import numpy as np
 from mathutils import Euler, Quaternion, Vector
 
 from fluke_relief import round_flukes
+from caudal_arc import JOINTS, arc_weights, fit_arc
 
 TAIL_NAME = "Aqua Q reference caudal skin"
 ARM_NAME = "Prefab rig | 171 ordered original bind matrices"
@@ -416,7 +417,7 @@ def _make_tail_material(mesh: bpy.types.Mesh, vcol_name: str) -> bpy.types.Mater
     return mat
 
 
-def _fit_chibi_tail_skeleton(arm: bpy.types.Object, samples: np.ndarray) -> list[str]:
+def _fit_chibi_tail_skeleton(arm: bpy.types.Object, samples: np.ndarray, *, flexible=False) -> list[str]:
     """Reset stale idle pose twist and align FoxTail1..5_end + Q fluke.L/R along the C2 spine."""
     inv = arm.matrix_world.inverted()
     n = len(samples)
@@ -427,6 +428,8 @@ def _fit_chibi_tail_skeleton(arm: bpy.types.Object, samples: np.ndarray) -> list
 
     fracs = (0.04, 0.18, 0.31, 0.44, 0.56, 0.68, 0.82)
     joints = [_pt_at(f) for f in fracs]
+    if flexible:
+        joints = [inv @ Vector((0, y, z)) for y, z in JOINTS["chibi"]]
 
     bpy.context.view_layer.objects.active = arm
     prev_hide = arm.hide_get()
@@ -470,14 +473,16 @@ def _fit_chibi_tail_skeleton(arm: bpy.types.Object, samples: np.ndarray) -> list
     return updated
 
 
-def rebuild_chibi_tail_and_rig(arm: bpy.types.Object, *, rounded=False) -> dict:
+def rebuild_chibi_tail_and_rig(arm: bpy.types.Object, *, rounded=False, flexible=False) -> dict:
     """Replace the old kinked/twisted Q08 tail with the C2-smooth v2.1 tail and refitted rig."""
     old = bpy.data.objects.get(TAIL_NAME)
     if old is not None:
         bpy.data.objects.remove(old, do_unlink=True)
 
     verts, faces, colors, bone_params, samples, face_uvs = generate_chibi_tail_geometry(rounded=rounded)
-    fitted_bones = _fit_chibi_tail_skeleton(arm, samples)
+    if flexible:
+        fit_arc("chibi", verts, bone_params)
+    fitted_bones = _fit_chibi_tail_skeleton(arm, samples, flexible=flexible)
 
     mesh = bpy.data.meshes.new("Aqua Chibi v2 | C2 smooth whale tail")
     if rounded:
@@ -524,7 +529,9 @@ def rebuild_chibi_tail_and_rig(arm: bpy.types.Object, *, rounded=False) -> dict:
         fluke_b = "Q fluke.L" if p[0] >= 0.0 else "Q fluke.R"
 
         entries = [(chain_with_hip[lo], w0), (chain_with_hip[lo + 1], w1)]
-        if fl > 1e-4:
+        if flexible:
+            entries = arc_weights(chain_with_hip, bt_c, fluke_b, fl)
+        elif fl > 1e-4:
             entries.append((fluke_b, fl))
         entries = [(b, w) for b, w in entries if w > 1e-4]
         tot = sum(w for _, w in entries)

@@ -1,0 +1,131 @@
+{
+  "form": "mature",
+  "revision": "18",
+  "checks": {
+    "proportions": {
+      "decision": "revise",
+      "observation": "正面等高图里双腿近乎平行，裙摆露腿量比交腿立绘大。",
+      "action": "保留现有身体，复查同姿态头身比例。"
+    },
+    "silhouette": {
+      "decision": "revise",
+      "observation": "42° 双手在围裙前重叠，肩背较直，立绘重心偏向单腿。",
+      "action": "保留中立站姿比较尾柄，另验重心变化。"
+    },
+    "face": {
+      "decision": "revise",
+      "observation": "正面嘴角微翘，五官对称，立绘带侧倾和更明显笑意。",
+      "action": "保留笑眼与张口形态，默认神情待核。"
+    },
+    "eyes": {
+      "decision": "revise",
+      "observation": "面部近景虹膜从紫到亮青渐变，白色高光较大，内眉藏在刘海下。",
+      "action": "复核高光和睫毛细节。"
+    },
+    "fringe": {
+      "decision": "revise",
+      "observation": "42° 刘海中束分叉靠近眉间，呆毛向前绕出较大的弧。",
+      "action": "另对照立绘复查发束长度。"
+    },
+    "hair": {
+      "decision": "revise",
+      "observation": "135° 蓝青卷发垂到腰结，后脑发束比原设更密。",
+      "action": "另查卷发透空和尾根遮挡。"
+    },
+    "headband": {
+      "decision": "revise",
+      "observation": "正面白褶清楚，蓝色发结在两侧，个别褶瓣呈灰紫。",
+      "action": "深浅背景下再看白褶颜色。"
+    },
+    "ears": {
+      "decision": "unseen",
+      "observation": "42° 可见蓝白鳍缘，后部被卷发挡住；模型未检出独立鳍耳控制。",
+      "action": "补独立鳍耳绑定后复查受力。"
+    },
+    "collar": {
+      "decision": "revise",
+      "observation": "正面领口能辨认青蓝宝石与金边，侧面领结下片被发束盖住。",
+      "action": "核对领结下片绣线。"
+    },
+    "bodice": {
+      "decision": "revise",
+      "observation": "正面白襟和双排金扣可辨，侧面束腰布片较平。",
+      "action": "暂保留束腰，另核衣料褶纹。"
+    },
+    "sleeves": {
+      "decision": "revise",
+      "observation": "前斜侧肩袖分层清楚，腕口褶边颜色比立绘深。",
+      "action": "后续复核袖口亮度和宽度。"
+    },
+    "hands": {
+      "decision": "unseen",
+      "observation": "正面右手遮住另一手部分手指，侧面能看出交叠但难辨指缝。",
+      "action": "分开双手补查指间相交。"
+    },
+    "apron": {
+      "decision": "revise",
+      "observation": "正面鲸徽被手盖住一部分，42° 可见鲸尾，围裙竖褶较浅。",
+      "action": "另验抬手后图案位置。"
+    },
+    "hem": {
+      "decision": "revise",
+      "observation": "正面金绣较细，侧面白色下摆近单层折边，原设层次更清楚。",
+      "action": "保留裙长，另查衬裙层次。"
+    },
+    "legs": {
+      "decision": "unseen",
+      "observation": "正面鞋带以上双腿接近平行，回望时膝上仍被裙边挡住。",
+      "action": "补查屈膝和抬腿时裙内净空。"
+    },
+    "shoes": {
+      "decision": "revise",
+      "observation": "侧视有方跟和一字扣，鞋面高光较弱，鞋头偏长。",
+      "action": "保持原鞋跟坐标作尾腹对照。"
+    },
+    "bow": {
+      "decision": "revise",
+      "observation": "背面两条白色长带位于尾根两侧，结心大半被卷发遮住。",
+      "action": "保留腰结定位，另查发尾避让。"
+    },
+    "root": {
+      "decision": "unseen",
+      "observation": "后斜侧可见尾根从腰结下方伸出，宿主抬高时髋部被发丝挡住。",
+      "action": "保留七节主骨，补查大角度时根部与衣料接触。"
+    },
+    "opening": {
+      "decision": "unseen",
+      "observation": "仰视图能见白色衬边，开口下缘被蓝色尾柄挡住。",
+      "action": "补看完整开口周边和尾根内侧。"
+    },
+    "stem": {
+      "decision": "revise",
+      "observation": "90° 大腿后方有弧度，尾柄收窄后仍集中在踝后转弯。宿主可整体拉平和抬升。",
+      "action": "下移段间转角的集中程度，重配枢轴和蒙皮。水平展开最小三角面积比从 53.73% 升至 60.88%。"
+    },
+    "belly": {
+      "decision": "revise",
+      "observation": "正侧腹线圆滑贴近鞋后，运行时拉平后叶前可见小凸台，抬升时仍有局部厚度差。",
+      "action": "调整背腹弧面并分开投影权重，后续在展开姿势下复看。"
+    },
+    "fork": {
+      "decision": "revise",
+      "observation": "俯视双叶连续，背视缺口高 47.14 毫米，下缘仍见蓝色腹面。侧视两叶叠合，后斜近叶偏方。",
+      "action": "保留分叉与双侧叶骨，回看缺口下缘厚度。"
+    },
+    "tips": {
+      "decision": "revise",
+      "observation": "42° 外尖贴地，90° 叶尖叠在一起，后斜侧近叶有平直段。站姿最低点 0.28 毫米。",
+      "action": "保留落点，后续衡量近叶边缘曲率。"
+    },
+    "finish": {
+      "decision": "revise",
+      "observation": "WebGL2 后斜侧叶肩浅蓝区域较大，蓝背往亮青的过渡比原图平。",
+      "action": "保持本轮材质不动，后续复看光照下的深浅变化。"
+    },
+    "motion": {
+      "decision": "unseen",
+      "observation": "01–75 帧回望下半身逐帧核对，31–44 帧叶尖摆幅小。无翻面和下部腿尾相交，最薄双面采样 1.42 毫米。",
+      "action": "宿主稳定帧可举起、横展、回落和向目标弯曲。包裹未闭合，正常速度、全路径和遮挡面仍待验收。"
+    }
+  }
+}

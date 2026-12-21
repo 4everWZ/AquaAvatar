@@ -60,6 +60,23 @@ $env:PYTHONUTF8 = "1"
 pnpm run art:harness --form both --milestone r17_current_recheck --rounded-flukes --gpu --baseline-rev 16 --width 896 --samples 16 --render-motion --verify-webgl2 --run-runtime-tests
 ```
 
+## 18 双形态伸直和圆弧试验
+
+最新纠正要求尾柄能整段伸展、抬高和环绕目标。图中踝后弧线描述贴地姿势，不能把这一转角固定在所有动作里。本轮保留 17 的站姿基准及原版文件。`--flexible-tail` 以圆肩版为基础，调整尾背和尾腹的切线、下段枢轴和权重。保留 Chibi 六节、Mature 七节及每侧一片尾叶。每个顶点最多受三节主链和一片尾叶影响。GLB 仍以贴地姿势绑定，运行时按导入的关节轴展开。旧参数 `--rounded-flukes` 可复查第 17 版。
+
+第一稿 `r18_arc` 的踝后腹缘偏后，Chibi 还有 18.44° 背弧转角，未进入逐图审查。候选 `r18_flow` 收回腹缘并延长弧面过渡，沿用 17 的全部检查。按第 17 版设置环境变量，在新里程碑下重建和对比。
+
+```powershell
+pnpm run art:harness --form both --milestone r18_flow_recheck --flexible-tail --gpu --baseline-rev 17 --width 896 --samples 16 --render-motion --verify-webgl2 --run-runtime-tests
+node tools/art-pipeline/harness/tail_extension.mjs r17_current r18_flow_recheck
+```
+
+第二条命令在实际 GLB 蒙皮上测后向水平和圆弧。分别用 `tailShapeBlend=1`、`tailPitch=[0]` 和 `tailPitch=[0.4-Math.PI/2,0]`，圆弧沿骨链长度插值。统计相对绑定姿势面积不足三成的三角面、相对随骨转动法线偏转超过 90° 的面和最小面积比。这是两种姿势的诊断，不能替代碰撞、翻面和视觉检查。
+
+水平时 Chibi 小于三成的面从 322 降到 0，最小面积比从 18.56% 升到 50.04%，Mature 从 53.73% 升到 60.88%。圆弧试姿 Chibi 最小面积比从 43.47% 降到 32.87%，Mature 从 61.39% 升到 65.56%。两姿势均未检出相对反转。Blender 双摆、抬尾和 105 帧步行与回望检查通过。桌面端另查静止、伸直、抬升、卷曲与回落的稳定帧，抬升时改由前段逐渐传递转角，减轻短尾腰后的挤压。
+
+独立复核确认两形态能拉平和举起，未见尾叉翻面。站姿正侧 Chibi 腹侧凸起，Mature 弯曲仍集中在尾柄末段，两形态双尖重合。拉平后靠近尾叶的腹面仍有局部凸起。指向目标的弯曲还未构成完整包裹。保留为本机工程候选，未替换正式版。
+
 ## 已审版本
 
 09 在试模阶段暂停，未进入逐图验收。等待新设定图，重建时从新图取形。
@@ -70,6 +87,7 @@ pnpm run art:harness --form both --milestone r17_current_recheck --rounded-fluke
 | 08 | [Mature](../../evaluations/results/figure-08/mature.json) · [Chibi](../../evaluations/results/figure-08/chibi.json) | 退回。后斜侧分叉较清楚，正侧仍有错误折面或双团。全身比例、发束和衣饰仍有差距，无本版动作成片。 |
 | 16 | [Mature](../../evaluations/results/figure-16/mature.json) · [Chibi](../../evaluations/results/figure-16/chibi.json) | 退回。独立复核确认后视叶肩较饱满，中央缺口露地，二重描边已消失。正侧叶背末段陡降，Chibi 白腹偏方，Mature 叶面过白。未做本版连续动作。 |
 | 17 | [Mature](../../evaluations/results/figure-17/mature.json) · [Chibi](../../evaluations/results/figure-17/chibi.json) | 暂用于联调，美术退回。独立复核见正侧叶肩先平后陡、双尖叠成靴头，后斜近叶偏方，Mature 缺口下仍见蓝腹。105 帧未检出翻面和下部腿尾相交，未验正常速度。Mature 对照拼图裁掉部分叶缘，本轮另看完整 4K 原图。 |
+| 18 | [Mature](../../evaluations/results/figure-18/mature.json) · [Chibi](../../evaluations/results/figure-18/chibi.json) | 工程候选，美术退回。能伸展和抬升，静置和拉平后仍有局部凸起。正常速度与完整环绕动作待验。 |
 
 08 的[Chibi 静态工作本](chibi-08-review.md)及 Mature 的三种扇面摆位都留在本机。Mature 沿用 [07 母版与接地检查](mature-06-review.md)，主候选为 `arc`。另两种 `--form fan` 和 `--form taper` 只用于对照收颈和近远叶投影，分别位于独立目录。下面的命令重建主候选。保存的工程带回望形态键，网格检查覆盖站姿与 75 个姿态，未渲染这组动作。
 
