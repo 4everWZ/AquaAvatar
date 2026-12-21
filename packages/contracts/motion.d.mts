@@ -3,7 +3,7 @@ export const MOTION_CONTRACT_VERSION: 1;
 export type Vec3 = readonly [number, number, number];
 export type MotionMode = 'continuous' | 'interrupt' | 'blend';
 export type ContactState = 'planted' | 'swing' | 'floating';
-export type LocomotionState = 'ground' | 'takeoff' | 'swim' | 'landing';
+export type LocomotionState = 'ground' | 'run' | 'takeoff' | 'swim' | 'landing';
 
 export interface WorldCoordinates {
   readonly unit: 'meters';

@@ -214,3 +214,83 @@ export function createNeuralPolicy(weights = defaultWeights) {
     }),
   });
 }
+
+/** Locomotor policy trained independently on randomized destination and contact states. */
+export function createNavigationPolicy(weights) {
+  if (!weights || weights.version !== 1 || weights.architecture !== 'navigation_mlp') {
+    throw new TypeError('Explicit navigation requires trained navigation policy weights.');
+  }
+  const inputDim = 18;
+  const outputDim = 10;
+  const hiddenDim = weights.hiddenDim;
+  if (!Number.isInteger(hiddenDim) || hiddenDim < 1 || hiddenDim > 128) {
+    throw new TypeError('Invalid navigation policy hidden dimension.');
+  }
+  const w1 = toF32(weights.W1, inputDim * hiddenDim, 'navigation.W1');
+  const b1 = toF32(weights.b1, hiddenDim, 'navigation.b1');
+  const w2 = toF32(weights.W2, hiddenDim * hiddenDim, 'navigation.W2');
+  const b2 = toF32(weights.b2, hiddenDim, 'navigation.b2');
+  const w3 = toF32(weights.W3, hiddenDim * outputDim, 'navigation.W3');
+  const b3 = toF32(weights.b3, outputDim, 'navigation.b3');
+  const outScale = toF32(weights.outScale, outputDim, 'navigation.outScale');
+  const h1 = new Float32Array(hiddenDim);
+  const h2 = new Float32Array(hiddenDim);
+  const output = new Float32Array(outputDim);
+
+  function layer(input, weights, bias, result, activate) {
+    result.set(bias);
+    for (let i = 0; i < input.length; i++) {
+      for (let j = 0; j < result.length; j++) {
+        result[j] += input[i] * weights[i * result.length + j];
+      }
+    }
+    if (activate) {
+      for (let j = 0; j < result.length; j++) result[j] = Math.tanh(result[j]);
+    }
+  }
+
+  function forward(q, v, phase, intent, relative, destinationHeight, urgency, feet) {
+    const [dx, dy, dz] = relative;
+    const distance = Math.hypot(dx, dz);
+    const targetHeading = distance > 1e-6 ? Math.atan2(dx, dz) : q[3];
+    const headingError = Math.atan2(Math.sin(targetHeading - q[3]), Math.cos(targetHeading - q[3]));
+    const sin = Math.sin(q[3]);
+    const cos = Math.cos(q[3]);
+    const input = [
+      Math.tanh(distance), headingError / Math.PI, Math.cos(headingError),
+      v[0] * cos - v[1] * sin, v[0] * sin + v[1] * cos, v[2],
+      v[3] / 3, clamp(q[2], 0, 1), dy, destinationHeight, urgency,
+      clamp(intent[10], 0, 1), clamp(intent[11], 0, 1), clamp(intent[15], 0, 1), Math.sin(phase), Math.cos(phase),
+      Number(feet.L.planted), Number(feet.R.planted),
+    ];
+    layer(input, w1, b1, h1, true);
+    layer(h1, w2, b2, h2, true);
+    layer(h2, w3, b3, output, false);
+    for (let i = 0; i < outputDim; i++) output[i] *= outScale[i];
+
+    // Scale NN commands down within a distance-dependent braking envelope.
+    // No target-following movement is generated when the network outputs zero.
+    const progress = clamp(output[0], 0, Math.min(.82, distance * 4));
+    const lateral = clamp(output[1], -progress * .4, progress * .4);
+    const ux = distance > 1e-6 ? dx / distance : 0;
+    const uz = distance > 1e-6 ? dz / distance : 0;
+    const turnLimit = Math.min(3, Math.abs(headingError) * 5);
+    return {
+      rootVelX: progress * ux + lateral * uz,
+      rootVelZ: progress * uz - lateral * ux,
+      rootVelY: Math.sign(dy) * clamp(output[2], 0, Math.min(.76, Math.abs(dy) * 4.5)),
+      yawRate: distance >= .015 ? clamp(output[3], -turnLimit, turnLimit) : 0,
+      omega: clamp(output[4], 2, 12),
+      strideTrigger: clamp(output[5], .045, .085),
+      swingDuration: clamp(output[6], .10, .27),
+      footLift: clamp(output[7], .02, .075),
+      swimTuck: clamp(output[8], 0, .08),
+      flightOverlap: clamp(output[9], 0, .07),
+    };
+  }
+
+  return Object.freeze({ forward, metadata: Object.freeze({
+    architecture: weights.architecture, version: weights.version,
+    trainingMetrics: weights.metrics ?? null,
+  }) });
+}

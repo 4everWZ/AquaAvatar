@@ -607,7 +607,7 @@ def train(out_path: Path, epochs: int = 45, samples: int = 18000, batch_size: in
 
 
 def main() -> None:
-    default_out = Path(__file__).resolve().parents[2] / "packages" / "motion-engine" / "weights.json"
+    default_out = Path(__file__).resolve().parents[2] / ".local" / "models" / "body-policy.json"
     parser = argparse.ArgumentParser(description="Train Aqua's lightweight Phase-Conditioned FiLM motion policy.")
     parser.add_argument("--out", type=Path, default=default_out, help="Output JSON weights path")
     parser.add_argument("--epochs", type=int, default=45, help="Training epochs")

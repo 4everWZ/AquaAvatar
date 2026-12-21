@@ -333,7 +333,7 @@ export function createConstraintsLayer(options = {}) {
     flukeTips.R.roll = flukeRollR;
   }
 
-  function updateFootIK(q, rootX, rootZ, rootYaw, velX, velZ, dt, navigating = false) {
+  function updateFootIK(q, v, rootX, rootZ, rootYaw, velX, velZ, dt, navigation) {
     const cosY = Math.cos(rootYaw);
     const sinY = Math.sin(rootYaw);
     const hipLX = rootX - HIP_HALF_WIDTH * cosY;
@@ -344,39 +344,52 @@ export function createConstraintsLayer(options = {}) {
 
     const distL = Math.hypot(feet.L.x - hipLX, feet.L.z - hipLZ);
     const distR = Math.hypot(feet.R.x - hipRX, feet.R.z - hipRZ);
+    const learned = navigation?.source === 'neural';
+    const leadTime = learned ? navigation.swingDuration * 0.5 : 0.14;
 
-    // Advance active swing foot (never both in swing at once -> locomotion.mjs 'ground' invariant)
+    // Advance active swing feet. Walking retains a planted foot; a learned
+    // fast gait may briefly overlap the two swings and enter flight.
     for (const side of ['L', 'R']) {
       const f = feet[side];
       if (!f.planted) {
-        f.swingT += dt / (navigating ? 0.17 : SWING_DURATION);
+        f.swingT += dt / (navigation?.swingDuration ?? SWING_DURATION);
         const hipX = side === 'L' ? hipLX : hipRX;
         const hipZ = side === 'L' ? hipLZ : hipRZ;
         // Dynamically refine landing target slightly so mid-motion reversals land cleanly under hip
-        f.targetX = hipX + clamp(velX * 0.14, -0.09, 0.09);
-        f.targetZ = hipZ + clamp(velZ * 0.14, -0.09, 0.09);
-        if (f.swingT >= 1.0) {
+        f.targetX = hipX + clamp(velX * leadTime, -0.09, 0.09);
+        f.targetZ = hipZ + clamp(velZ * leadTime, -0.09, 0.09);
+        const u = Math.min(1, f.swingT);
+        const s = u * u * (3 - 2 * u);
+        const x = f.startX + (f.targetX - f.startX) * s;
+        const z = f.startZ + (f.targetZ - f.startZ) * s;
+        const y = Math.sin(u * Math.PI) * (navigation?.footLift ?? 0.032);
+        const delta = Math.hypot(x - f.x, y - f.y, z - f.z);
+        const rate = learned && delta > 2.9 * dt ? 2.9 * dt / delta : 1;
+        f.x += (x - f.x) * rate;
+        f.z += (z - f.z) * rate;
+        f.y += (y - f.y) * rate;
+        if (f.swingT >= 1.0 && rate === 1) {
           f.planted = true;
           f.x = f.targetX;
           f.z = f.targetZ;
           f.y = 0;
           f.swingT = 0;
           lastFootSwap = side;
-        } else {
-          const u = f.swingT;
-          const s = u * u * (3 - 2 * u); // smoothstep
-          f.x = f.startX + (f.targetX - f.startX) * s;
-          f.z = f.startZ + (f.targetZ - f.startZ) * s;
-          f.y = Math.sin(u * Math.PI) * 0.032;
         }
       }
     }
 
-    // Trigger new step when stretched beyond stride limit and BOTH feet are planted
-    if (feet.L.planted && feet.R.planted) {
-      const trigger = navigating ? 0.065 : STRIDE_TRIGGER;
-      const needL = distL > trigger;
-      const needR = distR > trigger;
+    // The trained overlap command requests flight during a fast gait. Release
+    // the remaining support only when the other foot is close to touchdown,
+    // never during a standing turn or while walking slowly.
+    const speed = Math.hypot(velX, velZ);
+    const swing = !feet.L.planted ? feet.L : !feet.R.planted ? feet.R : undefined;
+    const overlap = learned && speed > .64 && navigation.flightOverlap > .018
+      && swing && (1 - swing.swingT) * navigation.swingDuration <= navigation.flightOverlap;
+    if ((feet.L.planted && feet.R.planted) || (overlap && (feet.L.planted || feet.R.planted))) {
+      const trigger = navigation?.strideTrigger ?? STRIDE_TRIGGER;
+      const needL = feet.L.planted && distL > trigger;
+      const needR = feet.R.planted && distR > trigger;
       if (needL || needR) {
         const pick = (needL && needR)
           ? (distL > distR ? 'L' : (distR > distL ? 'R' : (lastFootSwap === 'L' ? 'R' : 'L')))
@@ -388,34 +401,75 @@ export function createConstraintsLayer(options = {}) {
         f.swingT = 0;
         f.startX = f.x;
         f.startZ = f.z;
-        f.targetX = hipX + clamp(velX * 0.15, -0.09, 0.09);
-        f.targetZ = hipZ + clamp(velZ * 0.15, -0.09, 0.09);
+        f.targetX = hipX + clamp(velX * leadTime, -0.09, 0.09);
+        f.targetZ = hipZ + clamp(velZ * leadTime, -0.09, 0.09);
       }
+    }
+    if (locomotion === 'ground' || locomotion === 'run') {
+      locomotion = feet.L.planted || feet.R.planted ? 'ground' : 'run';
     }
 
     // Hard safety: ensure planted feet never drift beyond kinematic leg reach
     const ikL = solveTwoBoneLegIK(hipLX, hipY, hipLZ, feet.L.x, feet.L.y, feet.L.z, rootYaw);
     const ikR = solveTwoBoneLegIK(hipRX, hipY, hipRZ, feet.R.x, feet.R.y, feet.R.z, rootYaw);
 
-    q[14] = ikL.swing;
-    q[15] = ikR.swing;
-    q[16] = ikL.knee;
-    q[17] = ikR.knee;
+    for (const [index, angle] of [ikL.swing, ikR.swing, ikL.knee, ikR.knee].entries()) {
+      const i = 14 + index;
+      if (learned) v[i] = clamp((angle - q[i]) / dt, -JOINT_LIMITS[i][2], JOINT_LIMITS[i][2]);
+      q[i] = angle;
+    }
   }
 
-  // The untrained policy remains a pose source. A bounded altitude servo and
-  // explicit release/landing contacts handle the new continuous swim envelope.
-  function updateAltitude(q, v, dt, navHeight, speed, urgency) {
+  // Learned vertical command, acceleration and floor constraints. On the
+  // floor, hip compression keeps the support legs inside their reach.
+  function updateAltitude(q, v, dt, navHeight, speed, navigation) {
     const previousY = q[2];
     const rising = navHeight > 0;
     if (!rising && locomotion === 'takeoff' && previousY <= 0) locomotion = 'ground';
-    const targetY = rising ? navHeight : (locomotion === 'ground' ? -Math.min(0.035, speed * 0.09) : 0);
+    const terrestrial = locomotion === 'ground' || locomotion === 'run';
+    const learned = navigation?.source === 'neural';
+    const supportCompression = learned
+      ? Math.min(.075, speed * .125 + Math.abs(v[3]) * .008)
+      : Math.min(.035, speed * .09);
+    let targetY = rising ? navHeight : (terrestrial ? -supportCompression : 0);
+    let supportHeight = 1;
+    if (learned && !rising && terrestrial) {
+      // Anticipate support-leg extension about 50ms ahead before
+      // commanding a vertical push, preserving continuous root velocity.
+      const yaw = q[3] + v[3] * .05;
+      const reach = THIGH_LEN + SHIN_LEN - .005;
+      for (const side of ['L', 'R']) {
+        const foot = feet[side];
+        if (!foot.planted) continue;
+        const offset = side === 'L' ? -HIP_HALF_WIDTH : HIP_HALF_WIDTH;
+        const horizontal = Math.hypot(
+          foot.x - (q[0] + v[0] * .05 + offset * Math.cos(yaw)),
+          foot.z - (q[1] + v[1] * .05 - offset * Math.sin(yaw)),
+        );
+        const maxHeight = foot.y - HIP_HEIGHT + Math.sqrt(Math.max(0, reach * reach - horizontal * horizontal));
+        supportHeight = Math.min(supportHeight, maxHeight);
+      }
+      targetY = Math.min(targetY, supportHeight);
+    }
     const error = targetY - previousY;
-    const maxSpeed = 0.42 + urgency * 0.28;
-    const desired = Math.sign(error) * Math.min(maxSpeed, Math.abs(error) * 4, Math.sqrt(3 * Math.abs(error)));
-    v[2] = approach(v[2], desired, MAX_ROOT_ACCEL * dt);
+    const desired = !rising && terrestrial
+      ? clamp(error * 4, -.2, .2)
+      : clamp(finiteOr(navigation?.rootVelY, 0), -.76, .76);
+    const swing = !feet.L.planted ? feet.L : !feet.R.planted ? feet.R : undefined;
+    const preparingFlight = learned && speed > .64 && navigation.flightOverlap > .018
+      && swing && (1 - swing.swingT) * navigation.swingDuration <= navigation.flightOverlap + .035;
+    if (!rising && locomotion === 'run') {
+      // While neither foot is planted the center of mass is ballistic. Its
+      // velocity is inherited from the support-driven takeoff.
+      v[2] -= 9.81 * dt;
+    } else if (!rising && terrestrial && preparingFlight) {
+      const push = Math.min(9.81 * navigation.flightOverlap / 2, (supportHeight - previousY) * 6);
+      v[2] = approach(v[2], clamp(push, -.3, .35), 6.5 * dt);
+    } else {
+      v[2] = approach(v[2], desired, MAX_ROOT_ACCEL * dt);
+    }
     let nextY = clamp(previousY + v[2] * dt, JOINT_LIMITS[2][0], 1.0);
-    if (!rising && locomotion !== 'ground') {
+    if (!rising && !terrestrial) {
       nextY = Math.max(0, nextY);
       if (nextY < 0.001 && Math.abs(v[2]) < 0.025) nextY = 0;
     }
@@ -423,12 +477,12 @@ export function createConstraintsLayer(options = {}) {
     v[2] = (q[2] - previousY) / dt;
     if (rising) {
       locomotion = q[2] >= Math.min(0.09, navHeight * 0.9) ? 'swim' : 'takeoff';
-    } else if (locomotion !== 'ground') {
+    } else if (!terrestrial) {
       locomotion = 'landing';
     }
   }
 
-  function updateSwimFeet(q, v, phase, dt) {
+  function updateSwimFeet(q, v, dt, navigation) {
     const rootX = q[0];
     const rootZ = q[1];
     const rootYaw = q[3];
@@ -444,12 +498,13 @@ export function createConstraintsLayer(options = {}) {
       const hipZ = rootZ - offset * sinY;
       // Release from the current contact, keeping feet continuous through the
       // transition. Legs tuck with tail motion and extend as the floor approaches.
-      const aft = (-0.035 + Math.sin(phase + index * Math.PI) * 0.016) * tuck;
+      const learnedTuck = navigation?.swimTuck ?? 0.035;
+      const aft = -learnedTuck * tuck * (index === 0 ? .85 : 1.15);
       if (!(locomotion === 'landing' && q[2] === 0 && f.planted)) {
         f.planted = false;
         f.x = approach(f.x, hipX + aft * sinY, 1.35 * dt);
         f.z = approach(f.z, hipZ + aft * cosY, 1.35 * dt);
-        f.y = Math.max(0, hipY - LEG_MAX_REACH, approach(f.y, q[2] + 0.035 * tuck, 1.25 * dt));
+        f.y = Math.max(0, hipY - LEG_MAX_REACH, approach(f.y, q[2] + learnedTuck * tuck, 1.25 * dt));
       }
       const angles = solveTwoBoneLegIK(hipX, hipY, hipZ, f.x, f.y, f.z, rootYaw);
       const oldSwing = q[14 + index];
@@ -636,17 +691,16 @@ export function createConstraintsLayer(options = {}) {
     travelAccum += Math.hypot(actualDx, actualDz);
 
     const navigating = controls.navHeight !== undefined;
-    if (navigating) updateAltitude(q, v, dt, controls.navHeight, Math.hypot(v[0], v[1]), controls.urgency ?? 0.5);
-    if (controls.navHeading !== undefined) {
-      const error = angleDelta(controls.navHeading, q[3]);
-      const desired = clamp(error * 5, -3.0, 3.0);
+    if (navigating) updateAltitude(q, v, dt, controls.navHeight, Math.hypot(v[0], v[1]), controls.navigation);
+    if (controls.navigation) {
+      const desired = clamp(controls.navigation.yawRate, -3.0, 3.0);
       v[3] = approach(v[3], desired, 10 * dt);
       q[3] += v[3] * dt;
     }
 
     // 2. Enforce joint angle & velocity hard limits across all DOFs.
     for (let i = 2; i < POSE_DIM; i++) {
-      if ((i === 2 && navigating) || (i === 3 && controls.navHeading !== undefined)) continue;
+      if ((i === 2 && navigating) || (i === 3 && controls.navigation)) continue;
       const [lo, hi, maxV] = JOINT_LIMITS[i];
       const safeV = clamp(finiteOr(v[i], 0), -maxV, maxV);
       v[i] = safeV;
@@ -670,10 +724,10 @@ export function createConstraintsLayer(options = {}) {
     }
 
     // 4. Two-Bone Foot IK & zero-sliding planted foot locking.
-    if (locomotion === 'ground' || (locomotion === 'takeoff' && q[2] <= 0)) {
-      updateFootIK(q, q[0], q[1], q[3], actualDx / dt, actualDz / dt, dt, navigating);
+    if (locomotion === 'ground' || locomotion === 'run' || (locomotion === 'takeoff' && q[2] <= 0)) {
+      updateFootIK(q, v, q[0], q[1], q[3], actualDx / dt, actualDz / dt, dt, controls.navigation);
     } else {
-      updateSwimFeet(q, v, phase, dt);
+      updateSwimFeet(q, v, dt, controls.navigation);
     }
 
     // 5. 7-bone whale tail 2nd-order dynamics + floor contact + anti-flip hard constraint.

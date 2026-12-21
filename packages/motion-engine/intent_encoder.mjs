@@ -43,8 +43,8 @@ export const SKILL_PROTOTYPES = Object.freeze({
     kinematics: [0.65, 0.85, 0.0, 0.18, 0.0, 0.55],
     expression: [0.0, 0.0, 0.1, 0.2, 0.0, 0.3],
     mood: 'active',
-    zh: ['走', '散步', '迈步', '走过去', '走过来', '移动', '踱步', '溜达', '前行', '靠近', '退后'],
-    en: ['walk', 'stroll', 'step', 'move', 'pace', 'wander', 'stride', 'approach', 'go to'],
+    zh: ['走', '散步', '迈步', '走过去', '走过来', '移动', '踱步', '溜达', '前行', '靠近', '退后', '跑步', '奔跑', '小跑', '快跑'],
+    en: ['walk', 'stroll', 'step', 'move', 'pace', 'wander', 'stride', 'approach', 'go to', 'run', 'jog', 'sprint'],
   }),
   sneak_peek: Object.freeze({
     kinematics: [0.42, 0.35, 0.45, 0.65, 0.85, 0.38],

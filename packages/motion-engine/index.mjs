@@ -3,7 +3,7 @@
 // World convention: meters, Y-up, Z-forward, bottom-center anchor.
 
 import { encodeIntent, blendIntents, getSkillPrototypeVector, INTENT_DIM, SKILL_NAMES, SKILL_PROTOTYPES } from './intent_encoder.mjs';
-import { createNeuralPolicy, POSE_DIM, POSE_NAMES, BLENDSHAPE_START } from './neural_policy.mjs';
+import { createNeuralPolicy, createNavigationPolicy, POSE_DIM, POSE_NAMES, BLENDSHAPE_START } from './neural_policy.mjs';
 import { validateMotionIntent } from '../contracts/motion.mjs';
 import {
   createConstraintsLayer,
@@ -30,6 +30,7 @@ export {
   SKILL_NAMES,
   SKILL_PROTOTYPES,
   createNeuralPolicy,
+  createNavigationPolicy,
   POSE_DIM,
   POSE_NAMES,
   createConstraintsLayer,
@@ -55,17 +56,43 @@ function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+// Keep the existing controller available for a clean checkout or unavailable
+// local model. Its source is explicit in metadata and each navigation frame.
+function fallbackNavigation(q, relative, urgency, phase, omega) {
+  const [dx, dy, dz] = relative;
+  const distance = Math.hypot(dx, dz);
+  const heading = distance > .015 ? Math.atan2(dx, dz) : q[3];
+  const angle = Math.atan2(Math.sin(heading - q[3]), Math.cos(heading - q[3]));
+  const maxSpeed = (q[2] > .05 ? .48 : .30) + urgency * .34;
+  const alignment = Math.max(.12, (1 + Math.cos(angle)) / 2);
+  const modulation = q[2] > .05 ? .9 + .1 * Math.cos(phase) : 1;
+  const speed = Math.min(maxSpeed, distance * 3, Math.sqrt(3 * distance)) * alignment * modulation;
+  return {
+    source: 'fallback',
+    rootVelX: distance > 1e-6 ? speed * dx / distance : 0,
+    rootVelZ: distance > 1e-6 ? speed * dz / distance : 0,
+    rootVelY: Math.sign(dy) * Math.min(.42 + urgency * .28, Math.abs(dy) * 4, Math.sqrt(3 * Math.abs(dy))),
+    yawRate: clamp(angle * 5, -3, 3),
+    omega, strideTrigger: .065, swingDuration: .17, footLift: .032, swimTuck: .035,
+    flightOverlap: 0,
+  };
+}
+
 /**
  * Create a continuous 60Hz real-time neural motion engine instance.
  *
  * @param {object} [options]
  * @param {object} [options.weights] Custom policy weights JSON (defaults to trained weights.json).
+ * @param {object} [options.navigationWeights] Locally trained navigation weights JSON.
  * @param {number} [options.tailGroundY] Whale-tail floor plane height in meters (default 0.025).
  * @param {number} [options.intentSmoothMs] Exponential intent blending time constant in ms (default 95).
  * @param {boolean} [options.autoBlink] Enable autonomous natural blink overlay (default true).
+ * @param {boolean} [options.navigationPolicyEnabled] Diagnostic ablation of learned navigation commands.
  */
 export function createMotionEngine(options = {}) {
   const policy = createNeuralPolicy(options.weights);
+  const navigationWeights = options.navigationWeights ?? options.weights?.navigation;
+  const navigationPolicy = navigationWeights ? createNavigationPolicy(navigationWeights) : undefined;
   const constraints = createConstraintsLayer({
     tailGroundY: options.tailGroundY,
     maxFlukeRoll: options.maxFlukeRoll,
@@ -237,11 +264,33 @@ export function createMotionEngine(options = {}) {
     const controlledHeight = explicitNavigation || lastFrame.locomotion !== 'ground';
     const relY = explicitNavigation ? targetY - q[2] : targetY;
     policyPose.set(q);
-    // New altitude and full heading are controlled externally, outside the
-    // pose ranges used by the existing ground-trained network.
+    // The body policy retains the original ground pose range. The navigation
+    // network receives the unwrapped heading and actual height and contacts.
     policyPose[2] = clamp(q[2], JOINT_LIMITS[2][0], JOINT_LIMITS[2][1]);
     policyPose[3] = clamp(Math.atan2(Math.sin(q[3]), Math.cos(q[3])), JOINT_LIMITS[3][0], JOINT_LIMITS[3][1]);
     const pred = policy.forward(policyPose, v, phase, activeIntent, relX, relY, relZ);
+    const relative = [relX, (explicitNavigation ? targetY : 0) - q[2], relZ];
+    const navigation = controlledHeight
+      ? navigationPolicy
+        ? { source: 'neural', ...navigationPolicy.forward(q, v, phase, activeIntent, relative,
+          explicitNavigation ? targetY : 0, urgency, lastFrame.footContacts) }
+        : fallbackNavigation(q, relative, urgency, phase, pred.omega)
+      : undefined;
+    // Diagnostic ablation: remove this network's locomotor commands and retain
+    // the original body policy and contact safety layer.
+    if (navigation && options.navigationPolicyEnabled === false) {
+      navigation.source = 'ablated';
+      navigation.rootVelX = 0;
+      navigation.rootVelY = 0;
+      navigation.rootVelZ = 0;
+      navigation.yawRate = 0;
+      navigation.omega = pred.omega;
+      navigation.strideTrigger = .115;
+      navigation.swingDuration = .22;
+      navigation.footLift = .032;
+      navigation.swimTuck = 0;
+      navigation.flightOverlap = 0;
+    }
 
     // 3. Semi-implicit Euler integration from current (q, v, phase).
     const accel = pred.accel;
@@ -252,33 +301,21 @@ export function createMotionEngine(options = {}) {
       v[i] = nextV;
       q[i] += nextV * dt;
     }
-    phase = (phase + pred.omega * dt) % TWO_PI;
+    phase = (phase + (navigation?.omega ?? pred.omega) * dt) % TWO_PI;
     if (phase < 0) phase += TWO_PI;
 
     // 4. Deterministic safety & secondary physics constraint layer.
     timestampMs += dt * 1000;
-    let rootVelX = pred.rootVelX;
-    let rootVelZ = pred.rootVelZ;
-    let navHeading;
-    if (explicitNavigation) {
-      // Destination tracking and acceleration constraints are deterministic. The
-      // existing policy provides pose predictions but was not trained for flight.
-      const distance = Math.hypot(relX, relZ);
-      const maxSpeed = (q[2] > 0.05 ? 0.48 : 0.30) + urgency * 0.34;
-      navHeading = distance > 0.015 ? Math.atan2(relX, relZ) : q[3];
-      const alignment = Math.max(0.12, (1 + Math.cos(navHeading - q[3])) / 2);
-      const speed = Math.min(maxSpeed, distance * 3.0, Math.sqrt(3.0 * distance)) * alignment;
-      const modulation = q[2] > 0.05 ? 0.9 + 0.1 * Math.cos(phase) : 1;
-      rootVelX = distance > 1e-6 ? speed * relX / distance * modulation : 0;
-      rootVelZ = distance > 1e-6 ? speed * relZ / distance * modulation : 0;
-    }
+    const rootVelX = navigation?.rootVelX ?? pred.rootVelX;
+    const rootVelZ = navigation?.rootVelZ ?? pred.rootVelZ;
     const frame = constraints.apply(q, v, phase, rootVelX, rootVelZ, dt, autoBlink, {
       navHeight: controlledHeight ? (explicitNavigation ? targetY : 0) : undefined,
-      navHeading,
+      navigation,
       gazeTarget,
       finEar,
       urgency,
     });
+    if (navigation) frame.navigation = { ...navigation };
     frame.timestampMs = timestampMs;
     lastFrame = frame;
     stepCount++;
@@ -329,6 +366,12 @@ export function createMotionEngine(options = {}) {
     getState,
     reset,
     relocate,
-    metadata: policy.metadata,
+    metadata: Object.freeze({ ...policy.metadata,
+      navigation: options.navigationPolicyEnabled === false
+        ? Object.freeze({ source: 'ablated' })
+        : navigationPolicy
+          ? Object.freeze({ source: 'neural', ...navigationPolicy.metadata })
+          : Object.freeze({ source: 'fallback' }),
+    }),
   });
 }

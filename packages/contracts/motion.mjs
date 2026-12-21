@@ -70,7 +70,7 @@ export const CANONICAL_CARE_BLENDSHAPES = Object.freeze([
 
 export const MOTION_MODES = Object.freeze(['continuous', 'interrupt', 'blend']);
 export const CONTACT_STATES = Object.freeze(['planted', 'swing', 'floating']);
-export const LOCOMOTION_STATES = Object.freeze(['ground', 'takeoff', 'swim', 'landing']);
+export const LOCOMOTION_STATES = Object.freeze(['ground', 'run', 'takeoff', 'swim', 'landing']);
 
 function isFiniteVec3(value) {
   return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);

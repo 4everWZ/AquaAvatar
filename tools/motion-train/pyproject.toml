@@ -1,0 +1,6 @@
+[project]
+name = "aqua-avatar-motion-train"
+version = "0.1.0"
+description = "Synthetic offline skeletal and navigation policy training"
+requires-python = ">=3.11"
+dependencies = ["numpy==2.4.6"]
