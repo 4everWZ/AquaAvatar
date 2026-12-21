@@ -3,6 +3,7 @@
 // (up to 256 joints), Face SDF spherical-normal bias, 2-step cel ramp, angel-ring & Fresnel rim,
 // proper alpha/blend sorting, and alpha-aware inverted-hull outline.
 
+import { buildPoseRotMap } from './pose_rotations.mjs';
 import { computeDayNightLighting } from './aqua_space.ts';
 import type { ParsedGlbAsset, GlbPrimitive } from './glb_loader.ts';
 import { compileShaderProgram, DEFAULT_AQUA_PALETTE, hexToRgbTuple } from './npr_shader.ts';
@@ -251,51 +252,6 @@ function mat4LookAt(
   out[14] = -(zx * eye[0] + zy * eye[1] + zz * eye[2]);
   out[15] = 1;
   return out;
-}
-
-function buildPoseRotMap(pose: PoseFrame): Record<string, [number, number, number]> {
-  const head: [number, number, number] = [pose.headPitch ?? 0, pose.headYaw ?? 0, pose.headRoll ?? 0];
-  const chest: [number, number, number] = [pose.chestPitch ?? 0, pose.chestYaw ?? 0, 0];
-  const spine: [number, number, number] = [pose.spinePitch ?? 0, 0, 0];
-  const armL: [number, number, number] = [pose.armPitchL ?? 0, pose.shoulderYawL ?? 0, 0];
-  const armR: [number, number, number] = [pose.armPitchR ?? 0, pose.shoulderYawR ?? 0, 0];
-  const legL: [number, number, number] = [pose.legSwingL ?? 0, 0, 0];
-  const legR: [number, number, number] = [pose.legSwingR ?? 0, 0, 0];
-  const kneeL: [number, number, number] = [pose.kneeBendL ?? 0, 0, 0];
-  const kneeR: [number, number, number] = [pose.kneeBendR ?? 0, 0, 0];
-  const flukeL: [number, number, number] = [0, 0, pose.flukeRollL ?? 0];
-  const flukeR: [number, number, number] = [0, 0, pose.flukeRollR ?? 0];
-
-  const map: Record<string, [number, number, number]> = {
-    Head: head, J_Bip_C_Head: head, head,
-    Chest: chest, J_Bip_C_Chest: chest, chest,
-    Spine: spine, J_Bip_C_Spine: spine, spine,
-    UpperArm_L: armL, J_Bip_L_UpperArm: armL, 'upper_arm.L': armL,
-    UpperArm_R: armR, J_Bip_R_UpperArm: armR, 'upper_arm.R': armR,
-    UpperLeg_L: legL, J_Bip_L_UpperLeg: legL, 'upper_leg.L': legL,
-    UpperLeg_R: legR, J_Bip_R_UpperLeg: legR, 'upper_leg.R': legR,
-    LowerLeg_L: kneeL, J_Bip_L_LowerLeg: kneeL, 'lower_leg.L': kneeL,
-    LowerLeg_R: kneeR, J_Bip_R_LowerLeg: kneeR, 'lower_leg.R': kneeR,
-    Tail_Fluke_L: flukeL, 'Q fluke.L': flukeL, 'Aqua_fluke.L': flukeL,
-    Tail_Fluke_R: flukeR, 'Q fluke.R': flukeR, 'Aqua_fluke.R': flukeR,
-  };
-  if (pose.tailAngles) {
-    const chibiTail = [
-      'J_Opt_C_FoxTail1_01',
-      'J_Opt_C_FoxTail2_01',
-      'J_Opt_C_FoxTail3_01',
-      'J_Opt_C_FoxTail4_01',
-      'J_Opt_C_FoxTail5_01',
-      'J_Opt_C_FoxTail5_end_01',
-    ];
-    for (let i = 0; i < Math.min(7, pose.tailAngles.length); i++) {
-      const rot: [number, number, number] = [0, pose.tailAngles[i] ?? 0, 0];
-      map[`Tail_0${i + 1}`] = rot;
-      map[`Aqua_caudal_0${i + 1}`] = rot;
-      if (i < chibiTail.length) map[chibiTail[i]] = rot;
-    }
-  }
-  return map;
 }
 
 const MORPH_ALIAS_FALLBACKS: Record<string, readonly string[]> = {

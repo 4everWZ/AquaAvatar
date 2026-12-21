@@ -33,6 +33,7 @@ import {
   setAquaSpaceMode,
   validateSpaceItem,
 } from './index.ts';
+import { buildPoseRotMap } from './pose_rotations.mjs';
 import { parseGlbBrowser } from './preview_gl.mjs';
 import { createMotionEngine } from '../../motion-engine/index.mjs';
 
@@ -679,6 +680,18 @@ test('GLB 2.0 binary parser extracts geometry, skin, textures, morph targets, an
     assert.ok(chibi.jointCount <= MAX_SKIN_JOINTS, `Chibi joints (${chibi.jointCount}) must fit MAX_SKIN_JOINTS (${MAX_SKIN_JOINTS})`);
     assert.ok(chibi.bounds.heightMeters > 0.5 && chibi.bounds.heightMeters < 1.6);
     checkFaceSparseMorphs(chibi, chibiBr, 'N00_000_00_Face_00_SKIN', 'Chibi');
+    for (const [side, alias] of [['L','J_Opt_L_CatEar1_02'], ['R','J_Opt_R_CatEar1_01']]) {
+      const idx = chibi.skins[0].jointNames.indexOf(alias);
+      assert.ok(idx >= 0, alias);
+      const idle = new Float32Array(MAX_SKIN_JOINTS * 16);
+      const moved = new Float32Array(idle.length);
+      computeSkinMatrices(chibi, {}, idle);
+      computeSkinMatrices(chibi, { secondary: { ['finEar' + side]: 0.18 } }, moved);
+      const matrix = (arr, i) => arr.slice(i * 16, i * 16 + 16);
+      assert.notDeepEqual(matrix(idle, idx), matrix(moved, idx));
+      const other = chibi.skins[0].jointNames.indexOf(side === 'L' ? 'J_Opt_R_CatEar1_01' : 'J_Opt_L_CatEar1_02');
+      assert.deepEqual(matrix(idle, other), matrix(moved, other));
+    }
     const tailIdx = chibi.skins[0].jointNames.indexOf('J_Opt_C_FoxTail4_01');
     assert.ok(tailIdx >= 64, `Expected Chibi tail joint index >= 64, got ${tailIdx}`);
     const j0 = new Float32Array(MAX_SKIN_JOINTS * 16);
@@ -727,4 +740,23 @@ test('real motion-engine live stepping drives AvatarController cleanly across bi
     }
   }
   controller.dispose();
+});
+test('host, GLB and preview share eye, fin, relative tail and root channels', () => {
+  const avatar = mountAquaAvatar(null);
+  const pose = {
+    rootPosition: [1.2, 0.3, -0.1], gaze: { yaw: -0.22, pitch: 0.12 },
+    tailPitch: [-0.72], tailLocalPitch: [0.04], tailRoll: [-0.02],
+    secondary: { finEarL: 0.1, finEarR: 0.27 },
+  };
+  const rig = avatar.applyPoseFrame(pose);
+  const map = buildPoseRotMap(pose);
+  assert.deepEqual(rig.rootOffset, { x: 1.2, y: 0.3, z: -0.1 });
+  assert.deepEqual(map['eye.L'], [0.12, -0.22, 0]);
+  assert.equal(rig.bones.Eye_L.y, map.J_Adj_L_FaceEye[1]);
+  assert.equal(rig.bones.FinEar_R.z, -0.27);
+  assert.equal(map.J_Opt_R_CatEar1_01[2], rig.bones.FinEar_R.z);
+  assert.deepEqual(map.Aqua_caudal_01, [0.04, 0, -0.02]);
+  assert.deepEqual(map.J_Opt_C_FoxTail1_01, map.Aqua_caudal_01);
+  assert.equal(rig.bones.Tail_01.x, 0.04);
+  avatar.dispose();
 });

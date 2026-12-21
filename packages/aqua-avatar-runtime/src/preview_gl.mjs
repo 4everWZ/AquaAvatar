@@ -1,6 +1,8 @@
 // Browser-native ESM WebGL2 GLB 2.0 SkinnedMesh + MorphTarget + NPR helper for preview.html (zero bundler/TS/Tauri).
 // Supports up to 256 joints via RGBA32F DataTexture, glTF 2.0 sparse accessors, runtime BlendShapes + aliases,
 // COLOR_0, doubleSided, alphaMode (OPAQUE/MASK/BLEND) + alphaCutoff, non-skinned node transforms, and Chibi/Mature rigs.
+import { buildPoseRotMap } from './pose_rotations.mjs';
+
 const GLB_MAGIC = 0x46546c67;
 const CHUNK_JSON = 0x4e4f534a;
 const CHUNK_BIN = 0x004e4942;
@@ -414,35 +416,7 @@ export function createBrowserGlRenderer(canvas) {
     mLook(view, eye, [0, h * 0.48, 0]);
     mMul(vp, proj, view);
 
-    const hd = [pose.headPitch ?? 0, pose.headYaw ?? 0, pose.headRoll ?? 0];
-    const ch = [pose.chestPitch ?? 0, pose.chestYaw ?? 0, 0];
-    const sp = [pose.spinePitch ?? 0, 0, 0];
-    const aL = [pose.armPitchL ?? 0, pose.shoulderYawL ?? 0, 0];
-    const aR = [pose.armPitchR ?? 0, pose.shoulderYawR ?? 0, 0];
-    const lL = [pose.legSwingL ?? 0, 0, 0], lR = [pose.legSwingR ?? 0, 0, 0];
-    const kL = [pose.kneeBendL ?? 0, 0, 0], kR = [pose.kneeBendR ?? 0, 0, 0];
-    const fL = [0, 0, Math.max(-0.45, Math.min(0.45, pose.flukeRollL ?? 0))];
-    const fR = [0, 0, Math.max(-0.45, Math.min(0.45, pose.flukeRollR ?? 0))];
-    const rotMap = {
-      Head: hd, J_Bip_C_Head: hd, head: hd,
-      Chest: ch, J_Bip_C_Chest: ch, chest: ch,
-      Spine: sp, J_Bip_C_Spine: sp, spine: sp,
-      UpperArm_L: aL, J_Bip_L_UpperArm: aL, 'upper_arm.L': aL,
-      UpperArm_R: aR, J_Bip_R_UpperArm: aR, 'upper_arm.R': aR,
-      UpperLeg_L: lL, J_Bip_L_UpperLeg: lL, 'upper_leg.L': lL,
-      UpperLeg_R: lR, J_Bip_R_UpperLeg: lR, 'upper_leg.R': lR,
-      LowerLeg_L: kL, J_Bip_L_LowerLeg: kL, 'lower_leg.L': kL,
-      LowerLeg_R: kR, J_Bip_R_LowerLeg: kR, 'lower_leg.R': kR,
-      Tail_Fluke_L: fL, 'Q fluke.L': fL, 'Aqua_fluke.L': fL,
-      Tail_Fluke_R: fR, 'Q fluke.R': fR, 'Aqua_fluke.R': fR,
-    };
-    const qTail = ['J_Opt_C_FoxTail1_01','J_Opt_C_FoxTail2_01','J_Opt_C_FoxTail3_01','J_Opt_C_FoxTail4_01','J_Opt_C_FoxTail5_01','J_Opt_C_FoxTail5_end_01'];
-    if (pose.tailAngles) for (let i = 0; i < Math.min(7, pose.tailAngles.length); i++) {
-      const r = [0, pose.tailAngles[i] ?? 0, 0];
-      rotMap[`Tail_0${i+1}`] = r; rotMap[`Aqua_caudal_0${i+1}`] = r;
-      if (i < qTail.length) rotMap[qTail[i]] = r;
-    }
-
+    const rotMap = buildPoseRotMap(pose);
     const world = asset.nodes.map(() => mId(new Float32Array(16)));
     const vis = new Uint8Array(asset.nodes.length), loc = new Float32Array(16), exM = new Float32Array(16);
     const evalN = (i) => {

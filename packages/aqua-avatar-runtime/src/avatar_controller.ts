@@ -1,6 +1,7 @@
 // Lightweight, zero-Tauri AvatarController binding 60Hz motion-engine PoseFrame
 // to either an injected GLB/VRM handle or the articulated procedural Chibi Aqua fallback.
 
+import { poseRotations } from './pose_rotations.mjs';
 import {
   createAquaSpaceManifest,
   createAquaSpaceState,
@@ -413,22 +414,13 @@ export class AvatarController {
     const flukeRollL = clampSigned(pose.flukeRollL ?? 0, MAX_FLUKE_ROLL_RAD);
     const flukeRollR = clampSigned(pose.flukeRollR ?? 0, MAX_FLUKE_ROLL_RAD);
 
-    const bones: Record<string, { x: number; y: number; z: number }> = {
-      Head: { x: headPitch, y: headYaw, z: headRoll },
-      Chest: { x: pose.chestPitch ?? 0, y: pose.chestYaw ?? 0, z: 0 },
-      Spine: { x: pose.spinePitch ?? 0, y: 0, z: 0 },
-      UpperArm_L: { x: pose.armPitchL ?? 0, y: pose.shoulderYawL ?? 0, z: 0 },
-      UpperArm_R: { x: pose.armPitchR ?? 0, y: pose.shoulderYawR ?? 0, z: 0 },
-      UpperLeg_L: { x: pose.legSwingL ?? 0, y: 0, z: 0 },
-      UpperLeg_R: { x: pose.legSwingR ?? 0, y: 0, z: 0 },
-      LowerLeg_L: { x: pose.kneeBendL ?? 0, y: 0, z: 0 },
-      LowerLeg_R: { x: pose.kneeBendR ?? 0, y: 0, z: 0 },
-      Tail_Fluke_L: { x: 0, y: 0, z: flukeRollL },
-      Tail_Fluke_R: { x: 0, y: 0, z: flukeRollR },
-    };
-    for (let i = 0; i < TAIL_SEGMENT_COUNT; i++) {
-      bones[`Tail_0${i + 1}`] = { x: 0, y: tailAngles[i], z: 0 };
-    }
+    const rotations = poseRotations({
+      ...pose, headPitch, headYaw, headRoll, tailAngles, flukeRollL, flukeRollR,
+      gaze: { yaw: blendShapes.eyeYaw, pitch: blendShapes.eyePitch },
+    });
+    const bones = Object.fromEntries(
+      Object.entries(rotations).map(([name, [x, y, z]]) => [name, { x, y, z }]),
+    );
 
     if (this.model.bones) {
       for (const [name, rot] of Object.entries(bones)) {
@@ -451,9 +443,9 @@ export class AvatarController {
       flukeRollL,
       flukeRollR,
       rootOffset: {
-        x: pose.rootOffset?.x ?? 0,
-        y: Math.max(0, pose.rootOffset?.y ?? 0),
-        z: pose.rootOffset?.z ?? 0,
+        x: pose.rootOffset?.x ?? pose.rootPosition?.[0] ?? 0,
+        y: Math.max(0, pose.rootOffset?.y ?? pose.rootPosition?.[1] ?? 0),
+        z: pose.rootOffset?.z ?? pose.rootPosition?.[2] ?? 0,
       },
     };
     this.dirty = true;

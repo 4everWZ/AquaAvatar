@@ -124,6 +124,12 @@ export interface PoseFrame {
   timestampMs?: number;
   phase?: number;
   rootOffset?: Vec3;
+  rootPosition?: readonly [number, number, number];
+  rootYaw?: number;
+  secondary?: { finEarL?: number; finEarR?: number };
+  footContacts?: { L?: { planted: boolean }; R?: { planted: boolean } };
+  tailLocalPitch?: readonly number[];
+  tailRoll?: readonly number[];
   headYaw?: number;
   headPitch?: number;
   headRoll?: number;
