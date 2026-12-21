@@ -9,9 +9,11 @@ const MOODS: &[&str] = &["calm", "curious", "cheerful", "focused", "playful", "s
 pub const MOTION_ARRIVAL_TOLERANCE: f64 = 0.02;
 const AUTONOMY_SYSTEM: &str = concat!(
     include_str!("../../../tools/jetson-chat/persona.txt"), "\n",
-    "本轮自主控制桌面身体，不面向用户说话。根据当前身体和用户情境，权衡停留、行动、继续运动或改变目标。",
-    "仅凭观察到的信息作决定，不假定看到未知物件。move 的 point 是新的最终目的地，不复写当前位置。",
-    "point 和 gaze 的每个坐标使用0到100的整数，urgency 使用0到1的数值，gaze是独立的注视目标。输出符合约束的JSON。"
+    "你在自主控制桌面身体。按自己的活动愿望、当前精力、驻留时长和已确认的探索重新决定下一步，顾及用户专注与需要的休息。",
+    "时段反映生活节奏，夜间也可按真实精力选择活动。只依据观察到的信息；避免重复刚完成或受阻的路线。",
+    "工作区横纵坐标均为0到100的整数，左上为原点，纵坐标100为地面。move 的 point 是与当前点距离大于2的新目的地。",
+    "prompt 是简短身体意图，urgency 为0到1的数值，gaze 可为空或提供独立的整数注视坐标，mood 可为空或使用 calm/curious/cheerful/focused/playful/sleepy/pouty/surprised。",
+    "只输出符合约束的JSON身体意图。"
 );
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -157,6 +159,7 @@ pub(crate) fn model_decision(
     if cancel.load(Ordering::Acquire) { return None; }
     let energy = match world.life.energy { 0..=25 => "低", 26..=50 => "平常", _ => "充足" };
     let moving = world.life.motion.is_some();
+    let lively = world.autonomy_mode == "lively";
     // Only coarse permissioned observations and the actual movement geometry.
     let current_target = world.life.motion.as_ref().filter(|motion| motion.valid()).map(|motion| {
         serde_json::json!({"point":point_to_grid(motion.point), "gaze":motion.gaze.map(point_to_grid), "mood":motion.mood})
@@ -171,32 +174,30 @@ pub(crate) fn model_decision(
         .find(|record| record.outcome == MotionOutcome::Arrived);
     let current_point = point_to_grid(context.point);
     let state = serde_json::json!({
-        "形态":if world.form == "q" { "Chibi" } else { "Mature" }, "性情":if world.autonomy_mode == "lively" { "活泼" } else { "安静" }, "活动":world.posture,
+        "形态":if world.form == "q" { "Chibi" } else { "Mature" }, "活动方式":if lively { "活跃" } else { "安静" }, "活动":world.posture,
         "注意":context.attention, "精力":energy, "心情":world.mood, "时段":world.period, "当前场景":world.scene.as_str(),
         "当前位置":{"横坐标":current_point[0],"纵坐标":current_point[1]},
         "身体位置":if context.point[1] >= 0.95 { "地面附近" } else { "空中" },
         "连续驻留秒数":residence_seconds, "当前移动已持续秒数":moving.then(|| now.saturating_sub(world.life.changed_at)),
-        "上次决策":world.life.last_decision,
         "当前运动目标":current_target,
         "最近实际运动结果":recent_motion,
         "最近记录中已有完成探索":latest_exploration.is_some(),
         "距最近完成探索秒数":latest_exploration.and_then(|record| record.at).and_then(|at| now.checked_sub(at)),
         "全屏":context.fullscreen, "情境类别":context.category
     });
-    let text = format!(concat!(
-        "这是你的当前桌面生活状态：{}。你在过自己的生活，本轮不是回答用户的问题。",
-        "你有自己的注意力、好奇心和活动意愿。如果闲置较久、有精力且对周围有兴趣，可以主动展开一次真实的探索，不用等人邀请；如果此刻想安静停留，也可以自主决定保持。",
-        "时段只提供环境节奏，夜里仍可根据真实精力自主安静活动或休息。结合连续驻留时间和已确认的探索，考虑是否有新的行动意愿，避免重复刚完成或受阻的路线。",
-        "整个工作区坐标为0到100的整数网格，左上为原点，纵坐标100为地面；可步行、跃起、空游或返回地面，选择与你的意图相符的目标高度与注视方向。",
-        "只输出一个JSON对象。{}。",
-        "move 另含 point（自主选择的两个0到100整数坐标）、prompt（简短身体意图）、urgency（0到1）、",
-        "gaze（空值或两个0到100整数注视坐标）、mood（空值或 calm/curious/cheerful/focused/playful/sleepy/pouty/surprised）。",
-        "按照观察到的状态自己选目标和身体意图；move 的目标必须离开当前点（网格欧氏距离大于2），无实际位移意愿时选择 keep。不要台词、解释和其他字段。"
-    ), state, if moving {
-        "action 可为 keep（继续当前运动）、stop（结束当前运动）或 move（主动改向）；keep 和 stop 只输出 action 字段"
+    let preference = if lively {
+        "现在是活跃模式，你有自由探索桌面的活动愿望。好奇时可以在工作区到处走、跑、跃起或游动，自主挑选新的方向和感兴趣的目的地；需要停留、专注陪伴或休息时也可以保持。"
     } else {
-        "action 可为 keep（保持当前活动）或 move（发起一段自主移动）；keep 只输出 action 字段"
-    });
+        "现在是安静模式，你可以按自己的节奏保持当前活动；有探索意愿且精力、环境适合时，也可以自行发起移动。"
+    };
+    let actions = if moving {
+        "move 选择新目标，keep 继续当前运动，stop 结束当前运动。"
+    } else if lively {
+        "move 开始自主探索，keep 表达此刻保持当前活动的选择。"
+    } else {
+        "keep 保持当前活动，move 发起自主移动。"
+    };
+    let text = format!("这是你的当前桌面生活状态：{state}。{preference}{actions}");
     let req = ChatRequest {
         messages: vec![Message { role: "user".into(), text }],
         // Conversation-scene templates encourage talking. The autonomy
@@ -267,6 +268,43 @@ pub(crate) fn offline_decision(world: &WorldStateSnapshot, context: AutonomyCont
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn activity_preference_shapes_prompt_without_overriding_a_keep_decision() {
+        use crate::chat::{ChatDoneMeta, CompactTurn, Failure, ProbeMeta};
+        use std::sync::Mutex;
+        struct KeepModel(Mutex<Vec<String>>);
+        impl Backend for KeepModel {
+            fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> { unreachable!() }
+            fn run(&self, req: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
+                self.0.lock().unwrap().push(req.messages[0].text.clone());
+                emit(r#"{"action":"keep"}"#);
+                Ok(ChatDoneMeta::default())
+            }
+            fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> { unreachable!() }
+        }
+        let model = KeepModel(Mutex::new(Vec::new()));
+        let mut world = crate::world_state::WorldState::new("q", true).snapshot();
+        world.life.last_decision = Some(DecisionRecord { source: DecisionSource::Jetson, action: DecisionAction::Keep });
+        world.autonomy_mode = "lively".into();
+        world.period = "深夜".into();
+        world.life.energy = 35;
+        let context = AutonomyContext {
+            point: [0.5, 1.0], visible: true, allow_motion: true,
+            attention: Attention::Focused, fullscreen: false, category: Some(AppCategory::Document),
+        };
+        let cancel = AtomicBool::new(false);
+        assert_eq!(model_decision(&model, &world, context, 90, 100, &cancel), Some(Decision::Keep));
+        world.autonomy_mode = "quiet".into();
+        assert_eq!(model_decision(&model, &world, context, 90, 100, &cancel), Some(Decision::Keep));
+        let prompts = model.0.lock().unwrap();
+        assert!(prompts[0].contains("自由探索桌面") && prompts[0].contains("走、跑、跃起或游动"));
+        assert!(prompts[0].contains("自主挑选新的方向") && prompts[0].contains(r#""活动方式":"活跃""#));
+        assert!(prompts[0].contains(r#""注意":"focused""#) && prompts[0].contains(r#""时段":"深夜""#));
+        assert!(prompts[0].contains("需要停留、专注陪伴或休息时也可以保持"));
+        assert!(prompts[1].contains("安静模式") && !prompts[1].contains("自由探索桌面"));
+        assert!(prompts.iter().all(|prompt| !prompt.contains("上次决策")));
+    }
+
     #[test]
     fn model_schema_exposes_stop_only_during_motion() {
         use crate::chat::{ChatDoneMeta, CompactTurn, Failure, ProbeMeta};
