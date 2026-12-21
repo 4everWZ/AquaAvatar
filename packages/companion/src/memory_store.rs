@@ -663,6 +663,15 @@ impl MemoryStore {
         Ok(episode_id)
     }
 
+    // A restart may resume the same episode. Its hot turns retain their source IDs.
+    pub(crate) fn next_turn_source(&self, episode: &str) -> String {
+        let prefix = format!("{episode}-t");
+        let last = self.db.active_turns.iter()
+            .filter_map(|turn| turn.source_id.strip_prefix(&prefix)?.parse::<u64>().ok())
+            .max().unwrap_or(0);
+        format!("{prefix}{}", last + 1)
+    }
+
     pub fn push_active_turn(&mut self, turn: ArchiveTurn) -> Result<(), MemoryError> {
         self.db.active_turns.push(turn);
         self.save_hot()

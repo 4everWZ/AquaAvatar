@@ -9,7 +9,7 @@ Independent Tauri 2 desktop pet host skeleton that embeds `@aqua-avatar/runtime`
 - **Native file drag-and-drop -> 小肚子 (`stomach`)**: Dragging files onto Aqua triggers drag-over anticipation in `@aqua-avatar/runtime` and invokes `stomach_ingest` (metadata/hash preview only — original files are never moved or deleted until an explicit plan executes). Users can click **吐出来 / 撤销** at any time to invoke `stomach_spit_undo`.
 - **Fixed-coordinate quick chat bubble**: `src/QuickBubble.tsx` anchors to a fixed viewport corner and does **not** jitter or drift while Aqua walks around the desktop or room.
 - **`AquaSpace` expand toggle**: `toggle_aqua_space` switches the host window mode between `desktop_cutout` (compact transparent cutout) and `aqua_space` (cozy ocean loft room), preserving posture, book location, privacy pause, and stomach queue state.
-- **Privacy pause**: Pauses passive `care_tick` perception (`DocSneakCare` uses lightweight category/typing duration/DND/fullscreen signals only — zero silent screenshots or keystroke logging).
+- **Privacy pause** cancels the current observation. `care_tick` reports only changes in app category, sustained typing and fullscreen status. It never prescribes speech or an action.
 
 ## IPC Commands (`src-tauri/src/main.rs`)
 
@@ -19,7 +19,7 @@ Independent Tauri 2 desktop pet host skeleton that embeds `@aqua-avatar/runtime`
 | `stomach_plan_organize` | Validate proposed organize ops inside allowlist (`ReadyToExecute` vs `NeedsConfirmation` vs `Rejected`) |
 | `stomach_execute_plan` | Atomically execute a validated plan inside allowlist and append to `UndoLedger` |
 | `stomach_spit_undo` | Reverse the latest holding batch or undo ledger entry in LIFO order |
-| `care_tick` | Evaluate lightweight non-intrusive care signals (respecting DND/fullscreen/privacy pause) |
+| `care_tick` | Return null for unchanged context, or a revision and context. A null context invalidates the previous observation on DND or privacy pause. |
 | `chat_send` | Route a chat message to `aqua_companion::chat::Chat` |
 | `set_click_through` | Toggle cursor event passthrough on the transparent Tauri window |
 | `toggle_aqua_space` | Switch between `desktop_cutout` and `aqua_space` preserving live state |

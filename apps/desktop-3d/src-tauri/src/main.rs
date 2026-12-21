@@ -65,13 +65,7 @@ pub struct CareSignalInput {
     pub privacy_paused: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct CareSignalResponse {
-    pub emit_doc_sneak: bool,
-    pub event: Option<String>,
-    pub motion_prompt: Option<String>,
-    pub gentle_line: Option<String>,
-}
+pub type CareSignalResponse = Option<CareEvent>;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ToggleModeResponse {
@@ -224,19 +218,14 @@ impl DesktopHostState {
         signal: CareSignalInput,
         now: u64,
     ) -> Result<CareSignalResponse, String> {
-        if signal.privacy_paused {
-            return Ok(CareSignalResponse {
-                emit_doc_sneak: false,
-                event: Some("privacy_paused".to_owned()),
-                motion_prompt: None,
-                gentle_line: None,
-            });
-        }
         let mut care = self
             .care
             .lock()
             .map_err(|_| "无法访问陪伴感知状态。".to_owned())?;
-        let event = care.tick(
+        if signal.privacy_paused {
+            return Ok(care.pause());
+        }
+        Ok(care.tick(
             CareSignal {
                 foreground_app_category: signal.app_category,
                 continuous_typing_secs: signal.continuous_typing_secs,
@@ -244,39 +233,7 @@ impl DesktopHostState {
                 fullscreen_active: signal.fullscreen_active,
             },
             now,
-        );
-        Ok(match event {
-            Some(CareEvent::DocSneakCare { motion_prompt, gentle_line }) => CareSignalResponse {
-                emit_doc_sneak: true,
-                event: Some("doc_sneak_care".to_owned()),
-                motion_prompt: Some(motion_prompt.to_owned()),
-                gentle_line: Some(gentle_line.to_owned()),
-            },
-            Some(CareEvent::IgnoreTimeoutRetreat { motion_prompt }) => CareSignalResponse {
-                emit_doc_sneak: false,
-                event: Some("ignore_timeout_retreat".to_owned()),
-                motion_prompt: Some(motion_prompt.to_owned()),
-                gentle_line: None,
-            },
-            Some(CareEvent::RetreatToQuiet) => CareSignalResponse {
-                emit_doc_sneak: false,
-                event: Some("retreat_to_quiet".to_owned()),
-                motion_prompt: None,
-                gentle_line: None,
-            },
-            Some(CareEvent::Acknowledged) => CareSignalResponse {
-                emit_doc_sneak: false,
-                event: Some("acknowledged".to_owned()),
-                motion_prompt: None,
-                gentle_line: None,
-            },
-            None => CareSignalResponse {
-                emit_doc_sneak: false,
-                event: None,
-                motion_prompt: None,
-                gentle_line: None,
-            },
-        })
+        ))
     }
 
     pub fn chat_send(&self, pet_id: usize, text: String) -> Result<serde_json::Value, String> {
@@ -512,64 +469,25 @@ mod tests {
     #[test]
     fn care_tick_delegates_to_companion_care_perception() {
         let host = DesktopHostState::new_ephemeral();
-        let paused = host
-            .care_tick_at(
-                CareSignalInput {
-                    app_category: AppCategory::Document,
-                    continuous_typing_secs: 900,
-                    dnd_active: false,
-                    fullscreen_active: false,
-                    privacy_paused: true,
-                },
-                100,
-            )
-            .unwrap();
-        assert!(!paused.emit_doc_sneak);
-        assert_eq!(paused.event.as_deref(), Some("privacy_paused"));
-
-        let dnd = host
-            .care_tick_at(
-                CareSignalInput {
-                    app_category: AppCategory::Document,
-                    continuous_typing_secs: 900,
-                    dnd_active: true,
-                    fullscreen_active: false,
-                    privacy_paused: false,
-                },
-                101,
-            )
-            .unwrap();
-        assert!(!dnd.emit_doc_sneak);
-
-        let sneak = host
-            .care_tick_at(
-                CareSignalInput {
-                    app_category: AppCategory::Document,
-                    continuous_typing_secs: 600,
-                    dnd_active: false,
-                    fullscreen_active: false,
-                    privacy_paused: false,
-                },
-                1_000,
-            )
-            .unwrap();
-        assert!(sneak.emit_doc_sneak);
-        assert_eq!(sneak.event.as_deref(), Some("doc_sneak_care"));
-        assert!(sneak.motion_prompt.is_some());
-
-        let retreat = host
-            .care_tick_at(
-                CareSignalInput {
-                    app_category: AppCategory::Document,
-                    continuous_typing_secs: 620,
-                    dnd_active: false,
-                    fullscreen_active: false,
-                    privacy_paused: false,
-                },
-                1_020,
-            )
-            .unwrap();
-        assert!(!retreat.emit_doc_sneak);
-        assert_eq!(retreat.event.as_deref(), Some("ignore_timeout_retreat"));
+        let signal = CareSignalInput {
+            app_category: AppCategory::Media,
+            continuous_typing_secs: 0,
+            dnd_active: false,
+            fullscreen_active: true,
+            privacy_paused: false,
+        };
+        let first = host.care_tick_at(signal.clone(), 100).unwrap().unwrap();
+        assert!(first.context.unwrap().fullscreen);
+        assert_eq!(host.care_tick_at(signal.clone(), 110).unwrap(), None);
+        let paused = host.care_tick_at(CareSignalInput {
+            privacy_paused: true, ..signal.clone()
+        }, 111).unwrap().unwrap();
+        assert_eq!(paused.context, None);
+        assert!(paused.revision > first.revision);
+        let resumed = host.care_tick_at(signal.clone(), 112).unwrap().unwrap();
+        assert!(resumed.revision > paused.revision);
+        assert!(host.care_tick_at(CareSignalInput {
+            dnd_active: true, ..signal
+        }, 113).unwrap().unwrap().context.is_none());
     }
 }

@@ -21,7 +21,7 @@ use crate::{
         SleepConsolidationReport,
     },
     omni_router::{
-        offline_fallback_response, parse_dual_track, select_route, CareActionHint,
+        parse_dual_track, select_route, CareActionHint,
         DualTrackResponse, RouteDecision, RouteRequest,
     },
     policy_guard::{FileOp, GuardError, PolicyGuard},
@@ -63,7 +63,7 @@ pub struct IngestOutcome {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TurnOutcome {
-    pub episode_id: String,
+    pub episode_id: Option<String>,
     pub route: RouteDecision,
     pub response: DualTrackResponse,
     pub recalled: Vec<RetrievalHit>,
@@ -117,7 +117,6 @@ pub struct CompanionRuntime {
     pub stomach: StomachQueue,
     pub undo_ledger: UndoLedger,
     pub care: CarePerception,
-    turn_seq: u64,
 }
 
 impl CompanionRuntime {
@@ -142,7 +141,6 @@ impl CompanionRuntime {
             stomach: StomachQueue::new(),
             undo_ledger,
             care: CarePerception::new(config.care),
-            turn_seq: 0,
         })
     }
 
@@ -174,7 +172,8 @@ impl CompanionRuntime {
     }
 
     /// Routes a Desktop or IM turn through episode segmentation, hybrid recall,
-    /// local-first Omni router, dual-track parser, and active turn log.
+    /// local-first Omni router and actual delivery. The host returns the number
+    /// of Unicode scalar values delivered before cancellation (zero for silence).
     #[allow(clippy::too_many_arguments)]
     pub fn handle_turn(
         &mut self,
@@ -185,7 +184,19 @@ impl CompanionRuntime {
         route_req: &RouteRequest,
         timestamp: u64,
         explicit_boundary: bool,
+        deliver: impl FnOnce(&DualTrackResponse) -> usize,
     ) -> Result<TurnOutcome, RuntimeError> {
+        let route = select_route(route_req);
+        let response = match (route.target, raw_model_reply) {
+            (crate::omni_router::BackendTarget::OfflineFallback, _) | (_, None) => DualTrackResponse::silent(),
+            (_, Some(raw)) => parse_dual_track(raw),
+        };
+        let delivered = deliver(&response);
+        let assistant: String = response.speech_text.chars().take(delivered).collect();
+        // An autonomous gesture is not a conversation or an episode boundary.
+        if user_text.trim().is_empty() && assistant.is_empty() {
+            return Ok(TurnOutcome { episode_id: None, route, response, recalled: Vec::new() });
+        }
         let active_task = (!self.stomach.items().is_empty()).then_some(SHARED_STOMACH_TASK_KEY);
         let episode_id = self.memory.segment_turn_episode(
             channel,
@@ -210,28 +221,18 @@ impl CompanionRuntime {
             },
             timestamp,
         );
-        let route = select_route(route_req);
-        let response = match (route.target, raw_model_reply) {
-            (crate::omni_router::BackendTarget::OfflineFallback, _) => {
-                offline_fallback_response(route.privacy_blocked_escalation)
-            }
-            (_, Some(raw)) => parse_dual_track(raw),
-            (_, None) => offline_fallback_response(route.privacy_blocked_escalation),
-        };
-
-        self.turn_seq += 1;
-        let source_id = format!("{episode_id}-t{}", self.turn_seq);
+        let source_id = self.memory.next_turn_source(&episode_id);
         self.memory.push_active_turn(ArchiveTurn {
             source_id,
             episode_id: Some(episode_id.clone()),
             scope: MemoryScope::Owner.as_str().to_owned(),
             character_id: self.character_id.clone(),
             user: user_text.to_owned(),
-            assistant: response.speech_text.clone(),
+            assistant,
             timestamp,
         })?;
 
-        Ok(TurnOutcome { episode_id, route, response, recalled })
+        Ok(TurnOutcome { episode_id: Some(episode_id), route, response, recalled })
     }
 
     /// Validates an organize plan against `PolicyGuard`. Auto-executes ONLY pure

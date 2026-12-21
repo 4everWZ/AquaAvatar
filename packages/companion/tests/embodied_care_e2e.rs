@@ -12,7 +12,7 @@
 //!    retrieves Episode A's exact original quote.
 
 use aqua_companion::{
-    care_perception::{AppCategory, CareEvent, CareSignal},
+    care_perception::{AppCategory, CareSignal},
     memory_store::EPISODE_INACTIVITY_GAP_SECS,
     omni_router::{CareActionHint, RouteRequest},
     policy_guard::FileOp,
@@ -91,14 +91,14 @@ fn full_cross_channel_embodied_care_stomach_spit_undo_and_cold_archive_e2e() {
     let t_qq = t0 + 300;
     let org_prompt = "把刚才桌面吃掉的3个文件按项目改名归类";
     let raw_reply = r#"{
-        "speech_text": "好呀，我把三个文件按项目放进子文件夹啦～",
+        "speech_text": "可以按项目分开，先看看整理清单。",
         "motion_prompt": "开心晃尾并递出整理清单",
         "care_action": "hold_stomach"
     }"#;
     let org_turn = rt
-        .handle_turn("qq", "organize_files", org_prompt, Some(raw_reply), &local_route(org_prompt), t_qq, false)
+        .handle_turn("qq", "organize_files", org_prompt, Some(raw_reply), &local_route(org_prompt), t_qq, false, |reply| reply.speech_text.chars().count())
         .unwrap();
-    assert_eq!(org_turn.episode_id, ep_a, "active stomach items must keep Desktop -> QQ linked in Episode A");
+    assert_eq!(org_turn.episode_id.as_ref(), Some(&ep_a), "active stomach items must keep Desktop -> QQ linked in Episode A");
     assert_eq!(org_turn.response.care_action, Some(CareActionHint::HoldStomach));
     assert_eq!(org_turn.response.motion_prompt.as_deref(), Some("开心晃尾并递出整理清单"));
 
@@ -161,7 +161,7 @@ fn full_cross_channel_embodied_care_stomach_spit_undo_and_cold_archive_e2e() {
     assert!(del_res.receipt.is_none());
     assert!(f2.exists());
 
-    // Doc-sneak care triggers after 600s typing when not DND/fullscreen.
+    // A typing observation describes context without choosing a reaction.
     let care_ev = rt.care_tick(
         CareSignal {
             foreground_app_category: AppCategory::Document,
@@ -171,7 +171,7 @@ fn full_cross_channel_embodied_care_stomach_spit_undo_and_cold_archive_e2e() {
         },
         t_qq + 20,
     );
-    assert!(matches!(care_ev, Some(CareEvent::DocSneakCare { .. })));
+    assert!(care_ev.unwrap().context.unwrap().sustained_typing);
 
     // 5. 35 min later, unrelated Telegram topic cleanly segments into Episode B.
     let t_tg = t_qq + EPISODE_INACTIVITY_GAP_SECS + 300;
@@ -184,9 +184,10 @@ fn full_cross_channel_embodied_care_stomach_spit_undo_and_cold_archive_e2e() {
             &local_route("晚饭想吃点清淡的海带汤"),
             t_tg,
             false,
+            |reply| reply.speech_text.chars().count(),
         )
         .unwrap();
-    assert_ne!(tg_turn.episode_id, ep_a);
+    assert_ne!(tg_turn.episode_id.as_ref(), Some(&ep_a));
 
     // Sleep consolidation rolls Episode A into compressed AQZ1 cold archive.
     let sleep = rt.sleep_consolidate(t_tg + 60, 4, || false).unwrap();
@@ -206,4 +207,36 @@ fn full_cross_channel_embodied_care_stomach_spit_undo_and_cold_archive_e2e() {
     let _ = fs::remove_dir_all(workspace);
     let _ = fs::remove_dir_all(outside);
     let _ = fs::remove_dir_all(data_root);
+}
+
+#[test]
+fn autonomous_motion_and_partial_delivery_survive_archive_without_phantom_speech() {
+    let root = temp_dir("quiet");
+    let mut config = RuntimeConfig::in_memory(vec![root.clone()]);
+    config.data_root = Some(root.clone());
+    let mut rt = CompanionRuntime::new(config.clone()).unwrap();
+    let turn = rt.handle_turn("desktop", "book", "哪一行？", Some("这里，后面还没读"),
+        &local_route("哪一行？"), 100, false, |_| 2).unwrap();
+    let ep = turn.episode_id.unwrap();
+    drop(rt);
+    let mut rt = CompanionRuntime::new(config).unwrap();
+    let motion = rt.handle_turn("desktop", "other", "", Some(r#"{"motion_prompt":"抬眼"}"#),
+        &local_route(""), 101, false, |r| {
+            assert_eq!(r.motion_prompt.as_deref(), Some("抬眼"));
+            0
+        }).unwrap();
+    assert!(motion.episode_id.is_none());
+    assert_eq!(rt.memory.active_turn_count(), 1);
+    let quiet = rt.handle_turn("desktop", "book", "你继续", Some("{}"),
+        &local_route("你继续"), 102, false, |_| 0).unwrap();
+    assert_eq!(quiet.episode_id.as_ref(), Some(&ep));
+    rt.handle_turn("desktop", "news", "", Some("听听这个？"),
+        &local_route(""), 103, true, |_| 5).unwrap();
+    rt.sleep_consolidate(104, 4, || false).unwrap();
+    let first = rt.historical_quote_by_source(&format!("{ep}-t1")).unwrap().unwrap();
+    let next = rt.historical_quote_by_source(&format!("{ep}-t2")).unwrap().unwrap();
+    assert_eq!(first.assistant, "这里");
+    assert_eq!(next.user, "你继续");
+    assert!(next.assistant.is_empty());
+    fs::remove_dir_all(root).unwrap();
 }

@@ -132,65 +132,41 @@ struct RawDualTrack {
     care_action: Option<String>,
 }
 
-/// Parses structured `{ speech_text, motion_prompt, care_action? }` responses.
-/// Silently ignores unknown fields (including any attempted shell/command fields)
-/// and falls back cleanly to plain `speech_text` on free-form prose.
+impl DualTrackResponse {
+    pub fn silent() -> Self {
+        Self { speech_text: String::new(), motion_prompt: None, care_action: None }
+    }
+}
+
+/// Only an entire response can be a control envelope. Quoted examples in prose
+/// never trigger actions. Broken envelopes fail closed instead of going to TTS.
 pub fn parse_dual_track(raw: &str) -> DualTrackResponse {
-    let trimmed = raw.trim();
-    if let Some(json_slice) = extract_json_candidate(trimmed) {
-        if let Ok(parsed) = serde_json::from_str::<RawDualTrack>(json_slice) {
-            if let Some(speech) = parsed.speech_text.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
-                let motion_prompt = parsed
-                    .motion_prompt
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty() && s.chars().count() <= 160);
-                let care_action = parsed.care_action.as_deref().and_then(CareActionHint::from_tag);
-                return DualTrackResponse {
-                    speech_text: speech,
-                    motion_prompt,
-                    care_action,
-                };
-            }
+    let text = raw.trim();
+    let candidate = if let Some(fenced) = text.strip_prefix("```") {
+        let body = fenced.strip_prefix("json").or_else(|| fenced.strip_prefix("JSON"));
+        if body.is_none() && !fenced.trim_start().starts_with('{') {
+            return DualTrackResponse { speech_text: text.to_owned(), ..DualTrackResponse::silent() };
         }
-    }
-    DualTrackResponse {
-        speech_text: trimmed.to_owned(),
-        motion_prompt: None,
-        care_action: None,
-    }
-}
-
-fn extract_json_candidate(text: &str) -> Option<&str> {
-    if text.starts_with('{') && text.ends_with('}') {
-        return Some(text);
-    }
-    let fence = "```";
-    if let Some(start) = text.find(fence) {
-        let after = &text[start + fence.len()..];
-        let body = after
-            .strip_prefix("json")
-            .or_else(|| after.strip_prefix("JSON"))
-            .unwrap_or(after);
-        if let Some(end) = body.find(fence) {
-            let candidate = body[..end].trim();
-            if candidate.starts_with('{') && candidate.ends_with('}') {
-                return Some(candidate);
-            }
-        }
-    }
-    None
-}
-
-pub fn offline_fallback_response(has_private_block: bool) -> DualTrackResponse {
-    let speech_text = if has_private_block {
-        "这条内容里带了私密信息，我先留在本地陪着你，等本地模型连上再细看。".to_owned()
+        let Some(body) = body.unwrap_or(fenced).strip_suffix("```") else {
+            return DualTrackResponse::silent();
+        };
+        body.trim()
+    } else if text.starts_with('{') || text.starts_with("[{") {
+        text
     } else {
-        "现在暂时连不上模型，我先安静陪在你旁边翻翻书。".to_owned()
+        return DualTrackResponse { speech_text: text.to_owned(), ..DualTrackResponse::silent() };
+    };
+    if !candidate.starts_with('{') {
+        return DualTrackResponse::silent();
+    }
+    let Ok(parsed) = serde_json::from_str::<RawDualTrack>(candidate) else {
+        return DualTrackResponse::silent();
     };
     DualTrackResponse {
-        speech_text,
-        motion_prompt: Some("安静捧书轻呼吸，偶尔抬头看一眼".into()),
-        care_action: Some(CareActionHint::QuietRead),
+        speech_text: parsed.speech_text.unwrap_or_default().trim().to_owned(),
+        motion_prompt: parsed.motion_prompt.map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty() && s.chars().count() <= 160),
+        care_action: parsed.care_action.as_deref().and_then(CareActionHint::from_tag),
     }
 }
 
@@ -268,8 +244,23 @@ mod tests {
         assert!(plain.motion_prompt.is_none());
         assert!(plain.care_action.is_none());
 
-        let fb = offline_fallback_response(true);
-        assert_eq!(fb.care_action, Some(CareActionHint::QuietRead));
-        assert!(fb.motion_prompt.is_some());
+        let example = parse_dual_track("例如 ```json\n{\"care_action\":\"spit_undo\"}\n```");
+        assert_eq!(example.care_action, None);
+    }
+
+    #[test]
+    fn silence_actions_and_broken_envelopes_never_become_speech() {
+        for text in ["", "{}", "{\"speech_text\":null}", "{\"motion_prompt\":42}",
+            "{\"speech_text\":", "```json\n{\"care_action\":", "{\"unknown\":true}"] {
+            assert_eq!(parse_dual_track(text), DualTrackResponse::silent());
+        }
+        for text in [r#"{"motion_prompt":" 转身 "}"#, r#"{"speech_text":" ","motion_prompt":"转身"}"#,
+            "```json\n{\"motion_prompt\":\"转身\"}\n```"] {
+            let reply = parse_dual_track(text);
+            assert_eq!(reply.motion_prompt.as_deref(), Some("转身"));
+            assert!(reply.speech_text.is_empty());
+        }
+        assert_eq!(parse_dual_track(r#"{"care_action":"offer_rest"}"#).care_action,
+            Some(CareActionHint::OfferRest));
     }
 }

@@ -29,7 +29,7 @@ echo '{"version":2,"op":"probe"}' | docker exec -i aqua-companion python3 -u /op
 docker update --restart unless-stopped aqua-companion
 ```
 
-脚本不会拉取镜像、清空已有同名容器或停止其它服务。权重、引擎目录与静态人设/场景文件（`stream.py`、`persona.txt`、`compact.txt`、`scenes/*.txt`）均只读挂载。`persona.txt` 是独立桌宠的固定轻人设核心，与工坊人设解耦；四份 `scenes/*.txt` 按 `scene` 枚举在会话内切换。
+脚本不会拉取镜像、清空已有同名容器或停止其它服务。权重、引擎目录与静态人设/场景文件（`stream.py`、`persona.txt`、`compact.txt`、`scenes/*.txt`）均只读挂载。`persona.txt` 是版本化的 Aqua 静态角色核心，工坊可只读复用。记忆、关系、授权和运行状态由各宿主独立提供。四份 `scenes/*.txt` 按 `scene` 枚举在会话内切换。
 
 Windows 先确保所选 SSH 别名已验证主机密钥、支持非交互认证且可执行该容器命令。将 `{"host":"example-device"}` 保存到程序旁的 `aqua-jetson.json`，替换成已验证的别名并重新启动。设备配置、主机密钥和登录凭据不进入 WebView。
 
