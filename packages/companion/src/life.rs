@@ -1,6 +1,7 @@
 //! One local clock and one confirmed activity per pet. Both renderers acknowledge
 //! steps using (revision, step). They never advance time on their own.
 use serde::{Deserialize, Serialize};
+use crate::reading::{BookInfo, ReadingAction, ReadingPhase, ReadingSnapshot, ReadingState, ReadingUnit};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn now_unix_secs() -> u64 {
@@ -51,6 +52,8 @@ pub struct LifeSnapshot {
     pub pending: Option<String>,
     pub outcome: String,
     pub book: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<ReadingSnapshot>,
     pub changed_at: u64,
     /// Unix seconds. Bedtime waits for acknowledgement with next_at == 0.
     /// Stroll uses next_at as a recovery deadline.
@@ -238,6 +241,10 @@ pub struct Life {
     // standing pose, a menu override or an offline sleep.
     #[serde(default)]
     book_on_sofa: bool,
+    // Absent in legacy saves and fixed-pose hosts. Such poses never authorize
+    // textual reading progress.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reading: Option<ReadingState>,
     #[serde(default)]
     events: Vec<Event>,
 }
@@ -254,6 +261,7 @@ impl Life {
             next_at: now.saturating_add(45 + now % 46),
             energy_ticks: 70 * ENERGY_UNIT,
             book_on_sofa: false,
+            reading: None,
             events: Vec::new(),
         }
     }
@@ -294,6 +302,8 @@ impl Life {
             && (self.outcome != Outcome::Deferred || matches!(self.activity, Read | Eat))
             && self.revision > 0
             && self.revision < (1 << 53)
+            && self.reading.as_ref().is_none_or(|reading| reading.valid()
+                && (reading.phase() != ReadingPhase::Reading || self.activity == Read))
     }
 
     pub fn posture(&self) -> &'static str {
@@ -339,7 +349,8 @@ impl Life {
             step: self.step().into(),
             pending: self.bedtime_pending().then(|| "nap".into()),
             outcome: self.outcome.label().into(),
-            book: if self.posture() == "read" {
+            book: if self.posture() == "read"
+                || self.reading.as_ref().is_some_and(|r| r.phase() == ReadingPhase::AwaitingSeat) {
                 "hand"
             } else if self.book_on_sofa {
                 "sofa"
@@ -347,6 +358,7 @@ impl Life {
                 "unknown"
             }
             .into(),
+            reading: self.reading.as_ref().and_then(ReadingState::snapshot),
             changed_at: self.changed_at,
             next_at: self.next_at,
             recent_events: self.events.iter().map(Event::label).collect(),
@@ -375,6 +387,16 @@ impl Life {
         } else if self.posture() == "read" {
             text.push_str("，书还在手里");
         }
+        if let Some(reading) = self.reading.as_ref().and_then(ReadingState::snapshot) {
+            let detail = match reading.phase {
+                ReadingPhase::AwaitingBook => "准备取书",
+                ReadingPhase::AwaitingSeat => "已经取书，等待落座",
+                ReadingPhase::Reading => "正在读书",
+                ReadingPhase::Paused => "阅读暂时停下，保留书签",
+                ReadingPhase::Shelved => "保留之前的书签",
+            };
+            text.push_str(&format!("，{detail}"));
+        }
         if !self.events.is_empty() {
             let recent = &self.events[self.events.len().saturating_sub(3)..];
             let labels: Vec<_> = recent.iter().map(Event::label).collect();
@@ -383,7 +405,121 @@ impl Life {
                 labels.join("、")
             ));
         }
+        if let Some(prompt) = self.reading_evidence_prompt() {
+            text.push('\n');
+            text.push_str(&prompt);
+        }
         text
+    }
+
+    pub fn reading_catalog(&self) -> Vec<BookInfo> {
+        self.reading.as_ref().map_or_else(|| ReadingState::default().catalog(), ReadingState::catalog)
+    }
+
+    /// Only the active renderer receives the next unit. Dialogue and reasoning
+    /// callers should use read_evidence, which excludes unfinished units.
+    pub fn reading_unit(&self) -> Option<ReadingUnit> {
+        self.reading.as_ref()?.next_unit()
+    }
+
+    pub fn read_evidence(&self) -> Vec<ReadingUnit> {
+        self.reading.as_ref().map_or_else(Vec::new, ReadingState::evidence)
+    }
+
+    pub fn reading_evidence_prompt(&self) -> Option<String> {
+        self.reading.as_ref()?.evidence_prompt()
+    }
+
+    // A real interruption invalidates the old renderer revision even when
+    // the confirmed seated pose and the exact bookmark stay unchanged.
+    pub fn pause_reading(&mut self, now: u64) {
+        if let Some(reading) = &mut self.reading {
+            if reading.accepting() {
+                reading.set_phase(ReadingPhase::Paused, now);
+                self.revision += 1;
+            }
+        }
+    }
+
+    /// A new form owns a new renderer revision. The confirmed activity and
+    /// bookmark continue; old renderer receipts cannot enter the new form.
+    pub fn reading_renderer_changed(&mut self) {
+        if self.reading.as_ref().is_some_and(ReadingState::accepting) {
+            self.revision += 1;
+        }
+    }
+
+    pub fn reading_poll(&mut self, visible: bool, mut clock: Clock) {
+        if visible && clock.can_read && self.reading.is_none() {
+            self.reading = Some(ReadingState::default());
+        }
+        if !visible {
+            self.pause_reading(clock.now);
+            clock.can_read = false;
+            clock.can_stroll = Some(false);
+        }
+        self.poll(clock);
+    }
+
+    pub fn reading_action(&mut self, action: &ReadingAction, revision: u64, clock: Clock) -> Result<(), String> {
+        if revision != self.revision { return Err("生活状态已更新，请刷新后再试。".into()); }
+        if clock.now < self.settled_at { return Err("阅读回执时钟已失效。".into()); }
+        let mut reading = self.reading.clone().unwrap_or_default();
+        if let ReadingAction::GiftBook { book } = action {
+            reading.gift(book.clone())?;
+            self.reading = Some(reading);
+            return Ok(());
+        }
+        if *action == ReadingAction::Interrupt {
+            self.pause_reading(clock.now);
+            return Ok(());
+        }
+        if !clock.can_read || clock.busy {
+            return Err("当前不能确认阅读回执。".into());
+        }
+        let phase = reading.phase();
+        let mut new_activity = None;
+        match action {
+            ReadingAction::Select { book } if phase == ReadingPhase::Shelved
+                && matches!(self.activity, Idle | Sit | SofaIdle) => {
+                reading.select(book, clock.now)?;
+            }
+            ReadingAction::TakeBook if phase == ReadingPhase::AwaitingBook && !reading.expired(clock.now) => {
+                reading.set_phase(ReadingPhase::AwaitingSeat, clock.now);
+                self.book_on_sofa = false;
+            }
+            ReadingAction::Seat if phase == ReadingPhase::AwaitingSeat && !reading.expired(clock.now) => {
+                reading.set_phase(ReadingPhase::Reading, clock.now);
+                new_activity = Some(Read);
+            }
+            ReadingAction::Progress { unit, offset } if self.activity == Read => {
+                reading.progress(*unit, *offset, clock.now)?;
+            }
+            ReadingAction::Resume if phase == ReadingPhase::Paused && reading.next_unit().is_some() => {
+                // Resume is itself a receipt that the renderer has restored the
+                // confirmed book and seated contact, and attention is back on the page.
+                reading.set_phase(if self.activity == Read { ReadingPhase::Reading } else { ReadingPhase::AwaitingBook }, clock.now);
+            }
+            ReadingAction::Stop if reading.active() => {
+                // The renderer confirms the book has been put down if seated.
+                reading.set_phase(ReadingPhase::Shelved, clock.now);
+                if self.activity == Read {
+                    self.book_on_sofa = true;
+                    new_activity = Some(Sit);
+                }
+            }
+            _ => return Err("该阅读回执不适用于当前状态。".into()),
+        }
+        self.reading = Some(reading);
+        if let Some(activity) = new_activity {
+            self.change(activity, Outcome::Completed, clock, false);
+        } else {
+            self.revision += 1;
+            if matches!(action, ReadingAction::Select { .. } | ReadingAction::Resume) {
+                self.next_at = clock.now.saturating_add(self.stable_duration(clock.lively));
+            }
+        }
+        Ok(())
     }
 
     fn settle(&mut self, until: u64) {
@@ -412,6 +548,13 @@ impl Life {
         let woke_up = self.activity == Nap && activity != Nap;
         let placed = self.activity == PutBook && activity == Stand;
         let resumed = matches!(self.activity, CloseBook | PutBook) && activity == Read;
+        if let Some(reading) = &mut self.reading {
+            if activity != Read && reading.active() {
+                reading.set_phase(ReadingPhase::Shelved, now);
+            } else if activity == Read && outcome == Outcome::Deferred {
+                reading.set_phase(ReadingPhase::Paused, now);
+            }
+        }
         if activity == Read {
             self.book_on_sofa = false;
         } else if placed {
@@ -495,6 +638,9 @@ impl Life {
         match source {
             "menu" => {
                 let activity = Activity::from_menu(value, clock)?;
+                if activity == Read && self.reading.is_some() {
+                    return self.request_reading(clock);
+                }
                 let outcome = if activity == Stroll {
                     Outcome::Accepted
                 } else {
@@ -504,6 +650,13 @@ impl Life {
             }
             "invite" if matches!(value, "read" | "nap") && !self.bedtime_pending() => {
                 let target = Activity::from_menu(value, clock)?;
+                if target == Read && self.reading.is_some() {
+                    if !clock.night() && self.energy() > 25 && self.activity != Nap {
+                        return self.request_reading(clock);
+                    }
+                    self.change(self.activity, Outcome::Declined, clock, false);
+                    return Ok(());
+                }
                 self.settle(clock.now);
                 self.invite(target, clock);
             }
@@ -541,6 +694,13 @@ impl Life {
         Ok(())
     }
 
+    fn request_reading(&mut self, clock: Clock) -> Result<(), String> {
+        let reading = self.reading.as_ref().ok_or("阅读功能尚未装配。")?;
+        if reading.active() { return Ok(()); }
+        let book = reading.choose(self.draw(clock.now)).ok_or("没有未读完的读物。")?;
+        self.reading_action(&ReadingAction::Select { book }, self.revision, clock)
+    }
+
     fn choose(&self, clock: Clock) -> Activity {
         if self.activity != Idle {
             return Idle;
@@ -574,10 +734,14 @@ impl Life {
 
     pub fn needs_recovery(&self, now: u64) -> bool {
         matches!(self.activity, Stroll | PutBook)
+            || self.reading.as_ref().is_some_and(ReadingState::accepting)
             || now.saturating_sub(self.settled_at) >= OFFLINE_GAP
     }
 
     pub fn poll(&mut self, clock: Clock) {
+        if self.reading.as_ref().is_some_and(|r| !clock.can_read || clock.busy || r.expired(clock.now)) {
+            self.pause_reading(clock.now);
+        }
         if self.activity == Stroll {
             if clock.can_stroll == Some(false) || self.stroll_expired(clock.now) {
                 self.change(Idle, Outcome::Cancelled, clock, false);
@@ -606,6 +770,15 @@ impl Life {
             let target = self.choose(clock);
             if target == Nap {
                 self.start_bedtime(clock);
+            } else if self.reading.as_ref().is_some_and(ReadingState::accepting) {
+                // A current reading receipt keeps a normal session open beyond
+                // the short fixed-pose timer. Fatigue and bedtime still win.
+                self.next_at = clock.now.saturating_add(self.stable_duration(clock.lively));
+            } else if target == Read && self.reading.is_some() {
+                if self.reading.as_ref().is_some_and(ReadingState::active)
+                    || self.request_reading(clock).is_err() {
+                    self.change(Idle, Outcome::Idle, clock, false);
+                }
             } else {
                 self.change(target, Outcome::Idle, clock, false);
             }
@@ -616,6 +789,11 @@ impl Life {
     // produced are saved together, including when the system clock jumps.
     pub fn recover(&mut self, clock: Clock) {
         if !self.needs_recovery(clock.now) {
+            return;
+        }
+        self.pause_reading(clock.now);
+        if !matches!(self.activity, Stroll | PutBook)
+            && clock.now.saturating_sub(self.settled_at) < OFFLINE_GAP {
             return;
         }
         // Replay an interrupted handoff in the new renderer, but invalidate
@@ -676,518 +854,5 @@ impl Life {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn at(now: u64, hour: u16) -> Clock {
-        Clock {
-            now,
-            hour,
-            within_hour: 0,
-            lively: false,
-            chibi: true,
-            can_read: true,
-            can_put_book: false,
-            busy: false,
-            can_stroll: None,
-        }
-    }
-
-    fn reading(clock: Clock) -> Life {
-        let mut life = Life::new(clock.now);
-        life.act("menu", "read", 0, clock).unwrap();
-        life
-    }
-
-    #[test]
-    fn restart_before_and_after_placement_preserves_only_acknowledged_events() {
-        let clock = Clock {
-            can_put_book: true,
-            ..at(23 * HOUR, 23)
-        };
-        let mut life = reading(clock);
-        life.act("invite", "nap", life.revision, clock).unwrap();
-        life.act("complete", "close_book", life.revision, clock)
-            .unwrap();
-        let in_hand = life.clone();
-        assert_eq!(life.activity, PutBook);
-        let partial = Clock {
-            can_put_book: false,
-            ..clock
-        };
-        assert!(life
-            .act("complete", "put_book", life.revision, partial)
-            .is_err());
-        assert_eq!(life, in_hand);
-        life.act("complete", "put_book", life.revision, clock)
-            .unwrap();
-        assert_eq!(life.activity, Stand);
-        for before in [in_hand, life] {
-            let saved = serde_json::to_vec(&before).unwrap();
-            let mut restart: Life = serde_json::from_slice(&saved).unwrap();
-            restart.recover(at(clock.now + 20, 23));
-            if before.activity == PutBook {
-                assert_eq!(restart.revision, before.revision + 1);
-                assert!(restart
-                    .act("complete", "put_book", before.revision, clock)
-                    .is_err());
-                assert_eq!(restart.activity, PutBook);
-                assert_eq!(restart.snapshot().book, "hand");
-            } else {
-                assert_eq!(restart, before);
-            }
-            let morning = at(32 * HOUR, 8);
-            restart.recover(morning);
-            assert_eq!(restart.snapshot().book, before.snapshot().book);
-            assert_eq!(restart.events, before.events);
-            assert!(restart.snapshot().pending.is_none());
-            assert!(!restart.directive().contains("睡着了"));
-            assert!(restart
-                .act("complete", before.step(), before.revision, morning)
-                .is_err());
-            let once = restart.clone();
-            restart.recover(morning);
-            assert_eq!(restart, once);
-            assert!(restart.valid());
-        }
-    }
-
-    #[test]
-    fn a_legacy_stand_does_not_create_a_book_handoff() {
-        let clock = at(100, 23);
-        let mut life = reading(clock);
-        life.act("invite", "nap", life.revision, clock).unwrap();
-        life.act("complete", "close_book", life.revision, clock)
-            .unwrap();
-        let mut old = serde_json::to_value(&life).unwrap();
-        old.as_object_mut().unwrap().remove("book_on_sofa");
-        old["events"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!({"at": 100, "offline": false, "activity": "stand"}));
-        let restored: Life = serde_json::from_value(old).unwrap();
-        assert!(restored.valid());
-        assert_eq!(restored.snapshot().book, "unknown");
-        assert!(!restored.directive().contains("书放在沙发边"));
-    }
-
-    #[test]
-    fn stroll_is_independent_of_the_bedtime_walk() {
-        let clock = at(100, 14);
-        let mut life = Life::new(clock.now);
-        life.act("menu", "stroll", 0, clock).unwrap();
-        let moving = life.snapshot();
-        assert_eq!(moving.step, "stroll");
-        assert_eq!(moving.location, "room");
-        assert_eq!(moving.posture, "walk");
-        assert_eq!(moving.pending, None);
-        assert!(life.directive().contains("散步"));
-        assert!(life.stride_allowed(moving.revision, clock.now));
-        assert!(!life.stride_allowed(moving.revision - 1, clock.now));
-        life.reschedule(true);
-        life.poll(at(101, 14));
-        assert_eq!(life.snapshot(), moving);
-        for source in ["complete", "cancel"] {
-            assert!(life.act(source, "walk", moving.revision, clock).is_err());
-            let mut ended = life.clone();
-            ended.act(source, "stroll", moving.revision, clock).unwrap();
-            assert_eq!(ended.activity, Idle);
-            assert_eq!(ended.snapshot().pending, None);
-            assert!(!ended.directive().contains("就寝"));
-            assert!(!ended.stride_allowed(ended.revision, clock.now));
-            assert!(ended.act(source, "stroll", moving.revision, clock).is_err());
-            assert!(ended.valid());
-        }
-        life.act("menu", "read", 0, clock).unwrap();
-        assert!(life
-            .act("complete", "stroll", moving.revision, clock)
-            .is_err());
-        assert_eq!(life.activity, Read);
-        life.act("menu", "stroll", 0, clock).unwrap();
-        life.act("invite", "nap", life.revision, clock).unwrap();
-        assert_eq!(life.activity, Walk);
-        assert!(life.stride_allowed(life.revision, clock.now));
-        assert!(life.act("cancel", "stroll", life.revision, clock).is_err());
-        assert_eq!(life.snapshot().pending.as_deref(), Some("nap"));
-        life.act("complete", "walk", life.revision, clock).unwrap();
-        assert_eq!(life.activity, SitBed);
-    }
-
-    #[test]
-    fn mature_uses_available_daytime_poses_and_goes_directly_from_walk_to_sleep() {
-        let idle = Life::new(100);
-        let mut replaced = 0;
-        for now in 1000..1200 {
-            let clock = Clock {
-                chibi: false,
-                ..at(now, 14)
-            };
-            let without_reading = idle.choose(Clock {
-                can_read: false,
-                ..clock
-            });
-            let with_reading = idle.choose(clock);
-            match with_reading {
-                Read => {
-                    assert_eq!(without_reading, Idle);
-                    replaced += 1;
-                }
-                Idle | Nap => assert_eq!(without_reading, with_reading),
-                other => panic!("unexpected Mature activity {other:?}"),
-            }
-        }
-        assert!(replaced > 0);
-        for can_read in [false, true] {
-            let mut life = reading(at(100, 23));
-            let clock = Clock {
-                chibi: false,
-                can_read,
-                ..at(100, 23)
-            };
-            life.act("invite", "nap", life.revision, clock).unwrap();
-            assert_eq!(life.activity, Walk);
-            assert_eq!(life.snapshot().book, "unknown");
-            life.act("complete", "walk", life.revision, clock).unwrap();
-            assert_eq!(life.activity, Nap);
-            assert_eq!(life.snapshot().pending, None);
-        }
-    }
-
-    #[test]
-    fn only_chibi_starts_sitting_and_eating_but_form_changes_keep_current_activity() {
-        let clock = at(100, 14);
-        let mature = Clock {
-            chibi: false,
-            ..clock
-        };
-        for value in ["sit", "eat"] {
-            let mut life = Life::new(clock.now);
-            assert!(life.act("menu", value, 0, mature).is_err());
-            life.act("menu", value, 0, clock).unwrap();
-            let before = life.snapshot();
-            assert_eq!(before.posture, value);
-            life.poll(mature);
-            assert!(life.act("menu", value, 0, mature).is_err());
-            life.poll(clock);
-            assert_eq!(life.snapshot(), before);
-        }
-    }
-
-    #[test]
-    fn chibi_walks_more_often_and_has_two_extra_daytime_activities() {
-        let life = Life::new(100);
-        for lively in [false, true] {
-            let mut extra = 0;
-            for now in 1000..1200 {
-                let clock = Clock {
-                    can_stroll: Some(true),
-                    lively,
-                    ..at(now, 14)
-                };
-                let mature = life.choose(Clock {
-                    chibi: false,
-                    ..clock
-                });
-                let chibi = life.choose(clock);
-                match chibi {
-                    Sit | Eat => assert_eq!(mature, Idle),
-                    Stroll if mature == Idle => extra += 1,
-                    other => assert_eq!(mature, other),
-                }
-            }
-            assert!(extra > 0);
-        }
-    }
-
-    #[test]
-    fn only_available_daytime_idle_slots_can_become_strolls() {
-        let mut walks = [0, 0];
-        for lively in [false, true] {
-            for now in 1000..1100 {
-                let clock = Clock {
-                    can_stroll: Some(true),
-                    lively,
-                    ..at(now, 14)
-                };
-                let mut ordinary = Life::new(100);
-                ordinary.poll(Clock {
-                    can_stroll: Some(false),
-                    ..clock
-                });
-                let mut enabled = Life::new(100);
-                enabled.poll(clock);
-                if enabled.activity != Stroll {
-                    assert_eq!(enabled, ordinary);
-                    continue;
-                }
-                walks[usize::from(lively)] += 1;
-                assert_eq!(ordinary.activity, Sit);
-                assert_eq!(enabled.snapshot().pending, None);
-                let mut busy = Life::new(100);
-                busy.poll(Clock {
-                    busy: true,
-                    ..clock
-                });
-                assert_eq!(busy.activity, Idle);
-                let mut night = Life::new(100);
-                night.poll(Clock { hour: 23, ..clock });
-                assert_eq!(night.activity, Walk);
-                let mut tired = Life::new(100);
-                tired.energy_ticks = 19 * ENERGY_UNIT;
-                tired.poll(clock);
-                assert_eq!(tired.activity, Walk);
-            }
-        }
-        assert!(walks[0] > 0 && walks[1] > walks[0]);
-    }
-
-    #[test]
-    fn interrupted_strolls_cannot_replay_or_block_offline_sleep() {
-        let clock = at(22 * HOUR, 22);
-        let mut life = Life::new(clock.now);
-        life.act("menu", "stroll", 0, clock).unwrap();
-        assert!(life.valid());
-        for interrupt in [
-            Clock {
-                can_stroll: Some(false),
-                ..clock
-            },
-            Clock {
-                busy: true,
-                ..at(life.next_at, 22)
-            },
-        ] {
-            let mut stopped = life.clone();
-            stopped.poll(interrupt);
-            assert_eq!(stopped.activity, Idle);
-            assert_eq!(stopped.outcome, Outcome::Cancelled);
-            assert!(!stopped.stride_allowed(life.revision, clock.now));
-        }
-        let mut restored: Life =
-            serde_json::from_slice(&serde_json::to_vec(&life).unwrap()).unwrap();
-        restored.recover(at(clock.now + 1, 22));
-        assert_eq!(restored.activity, Idle);
-        assert!(restored.revision > life.revision);
-        let morning = at(32 * HOUR, 8);
-        life.recover(morning);
-        assert_eq!(life.activity, Idle);
-        assert_eq!(life.events.iter().filter(|e| e.offline).count(), 2);
-        assert!(life.energy() > 70);
-        assert!(life.valid());
-    }
-
-    #[test]
-    fn shared_bedtime_contract_tracks_only_confirmed_steps() {
-        let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("../../contracts/bedtime.json")).unwrap();
-        assert_eq!(fixture["schemaVersion"], 2);
-        let steps = fixture["steps"].as_array().unwrap();
-        assert_eq!(steps.last().unwrap()["id"], "nap");
-        for step in steps {
-            assert!(step.get("clip").is_none() && step.get("durationMs").is_none());
-        }
-        let clock = Clock {
-            can_put_book: true,
-            ..at(23 * HOUR, 23)
-        };
-        let mut life = reading(clock);
-        for row in steps {
-            let snapshot = life.snapshot();
-            let id = if snapshot.step == "stable" {
-                &snapshot.posture
-            } else {
-                &snapshot.step
-            };
-            assert_eq!(id, row["id"].as_str().unwrap());
-            assert_eq!(snapshot.posture, row["posture"]);
-            assert_eq!(snapshot.location, row["location"]);
-            assert_eq!(
-                snapshot.book,
-                if snapshot.posture == "read" {
-                    "hand"
-                } else {
-                    "sofa"
-                }
-            );
-            assert_eq!(life.directive().contains("睡着了"), id == "nap");
-            if id == "nap" {
-                break;
-            }
-            if id == "read" {
-                life.act("invite", "nap", snapshot.revision, clock).unwrap();
-            } else {
-                assert_eq!(snapshot.pending.as_deref(), Some("nap"));
-                life.act("complete", id, snapshot.revision, clock).unwrap();
-                assert!(life.act("complete", id, snapshot.revision, clock).is_err());
-            }
-            assert!(life.valid());
-        }
-        assert_eq!(life.activity, Nap);
-        assert_eq!(life.snapshot().pending, None);
-        assert_eq!(
-            life.events.iter().filter(|e| e.activity == PutBook).count(),
-            1
-        );
-        assert_eq!(life.events.iter().filter(|e| e.activity == Nap).count(), 1);
-    }
-
-    #[test]
-    fn awake_reader_defers_until_chat_finishes_and_declines_when_rested() {
-        let clock = at(100, 14);
-        let mut life = reading(clock);
-        life.act("invite", "nap", life.revision, clock).unwrap();
-        assert_eq!(life.step(), "deferred");
-        assert_eq!(life.posture(), "read");
-        let due = at(life.next_at, 14);
-        life.poll(Clock { busy: true, ..due });
-        assert_eq!(life.step(), "deferred");
-        life.poll(due);
-        assert_eq!(life.activity, CloseBook);
-        assert!(life.act("autonomous", "idle", life.revision, due).is_err());
-        let mut rested = reading(clock);
-        rested.energy_ticks = 95 * ENERGY_UNIT;
-        rested.act("invite", "nap", rested.revision, clock).unwrap();
-        assert_eq!(rested.snapshot().outcome, "declined");
-        assert_eq!(rested.posture(), "read");
-        assert_eq!(rested.snapshot().pending, None);
-        assert!(!rested.directive().contains("睡着了"));
-    }
-
-    #[test]
-    fn cancellation_preserves_position_and_rejects_late_completions() {
-        let clock = Clock {
-            can_put_book: true,
-            ..at(100, 23)
-        };
-        let mut life = reading(clock);
-        life.act("invite", "nap", life.revision, clock).unwrap();
-        while let Some(next) = life.activity.next() {
-            let mut interrupted = life.clone();
-            let frame = life.snapshot();
-            interrupted
-                .act("cancel", "", frame.revision, clock)
-                .unwrap();
-            assert_eq!(interrupted.snapshot().location, frame.location);
-            assert_eq!(interrupted.snapshot().pending, None);
-            assert_eq!(interrupted.snapshot().book, frame.book);
-            assert_eq!(interrupted.snapshot().recent_events, frame.recent_events);
-            assert_eq!(
-                interrupted.directive().contains("书在沙发边"),
-                frame.book == "sofa"
-            );
-            assert_eq!(
-                interrupted.directive().contains("书还在手里"),
-                frame.book == "hand"
-            );
-            assert!(!interrupted.directive().contains("睡着了"));
-            assert!(interrupted
-                .act("complete", &frame.step, frame.revision, clock)
-                .is_err());
-            assert!(interrupted
-                .act("invite", "nap", frame.revision, clock)
-                .is_err());
-            assert!(interrupted.act("menu", "speaking", 0, clock).is_err());
-            assert_ne!(interrupted.activity, Nap);
-            life.act("complete", &frame.step, frame.revision, clock)
-                .unwrap();
-            assert_eq!(life.activity, next);
-        }
-    }
-
-    #[test]
-    fn offline_life_bounded_idempotent_and_separate_from_live_events() {
-        let mut life = reading(at(22 * HOUR, 22));
-        let morning = at(32 * HOUR, 8);
-        life.recover(morning);
-        assert_eq!(life.activity, Idle);
-        assert!(life.energy() > 70);
-        assert_eq!(life.events.iter().filter(|e| e.offline).count(), 2);
-        assert!(life.directive().contains("离线推演"));
-        let mut restored: Life =
-            serde_json::from_slice(&serde_json::to_vec(&life).unwrap()).unwrap();
-        restored.recover(morning);
-        restored.recover(at(22 * HOUR, 22));
-        restored.recover(morning);
-        assert_eq!(restored, life);
-        restored.recover(at(500 * 24 * HOUR + 8 * HOUR, 8));
-        assert!(restored.events.len() <= life.events.len() + 2);
-        assert!(restored.valid());
-        assert_eq!(restored.activity, Idle);
-    }
-
-    #[test]
-    fn quiet_and_lively_schedule_once_and_wait_for_acknowledgements() {
-        for lively in [false, true] {
-            let mut life = Life::new(100);
-            life.stagger(1);
-            life.reschedule(lively);
-            let mut clock = Clock {
-                lively,
-                ..at(100, 15)
-            };
-            let first = life.clone();
-            for _ in 0..30 {
-                life.poll(clock);
-            }
-            assert_eq!(life, first);
-            clock.now += if lively { 30 } else { 90 };
-            life.poll(clock);
-            assert_ne!(life.activity, Idle);
-            let stable = life.clone();
-            for _ in 0..30 {
-                life.poll(clock);
-            }
-            assert_eq!(life, stable);
-            life.act("menu", "read", 0, clock).unwrap();
-            clock.hour = 23;
-            clock.now = life.next_at;
-            life.poll(clock);
-            assert_eq!(life.activity, CloseBook);
-            clock.now += 60;
-            life.poll(clock);
-            assert_eq!(life.activity, CloseBook);
-        }
-    }
-
-    #[test]
-    fn mode_changes_preserve_plans_and_short_restarts_resume_the_current_step() {
-        let clock = at(5 * HOUR, 11);
-        let mut life = reading(clock);
-        life.act("invite", "nap", life.revision, clock).unwrap();
-        let deferred = life.clone();
-        life.reschedule(true);
-        assert_eq!(life, deferred);
-        life.poll(at(life.next_at, 11));
-        life.act(
-            "complete",
-            "close_book",
-            life.revision,
-            at(clock.now + 21, 11),
-        )
-        .unwrap();
-        life.act("complete", "stand", life.revision, at(clock.now + 22, 11))
-            .unwrap();
-        let mut resumed: Life =
-            serde_json::from_slice(&serde_json::to_vec(&life).unwrap()).unwrap();
-        resumed.poll(at(clock.now + 25, 11));
-        assert_eq!(resumed, life);
-        assert_eq!(resumed.activity, Walk);
-        let mut hidden = resumed.clone();
-        hidden.poll(at(clock.now + 5 * HOUR, 16));
-        assert_eq!(hidden.activity, Walk);
-        assert_eq!(hidden.revision, life.revision);
-        resumed.recover(at(clock.now + 5 * HOUR, 16));
-        assert_eq!(resumed.activity, Idle);
-        assert!(!resumed.events.iter().any(|e| e.activity == Nap));
-        assert!(resumed
-            .act(
-                "complete",
-                "walk",
-                life.revision,
-                at(clock.now + 5 * HOUR, 16)
-            )
-            .is_err());
-        assert_eq!(resumed.snapshot().book, "unknown");
-        assert!(!resumed.directive().contains("书放在沙发边"));
-    }
-}
+#[path = "life_tests.rs"]
+mod tests;

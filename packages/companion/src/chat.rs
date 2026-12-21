@@ -1,6 +1,7 @@
 use super::{
     chat_store::{now_unix_secs, ChatStore, MemoryEntry, PersistedState, StoredTurn, MAX_MEMORIES},
     life::{Clock, Life, LifeSnapshot},
+    reading::{BookInfo, ReadingAction, ReadingUnit},
     world_state::{WorldState, WorldStateSnapshot},
 };
 use serde::Serialize;
@@ -168,6 +169,8 @@ struct Session {
     world: WorldState,
     life_initialized: bool,
     restore_pending: bool,
+    // A new renderer begins hidden/unready, even when restoring a bookmark.
+    reading_visible: bool,
     pending_directive: Option<String>,
     pending_interactions: Vec<String>,
     pending_recall: Option<String>,
@@ -194,6 +197,7 @@ impl Session {
             summary: persisted.summary, compaction_count: persisted.compaction_count, compaction_warning: None,
             last_prompt_tokens: persisted.last_prompt_tokens, last_cached_tokens: 0,
             memories, next_memory_id, world, life_initialized, restore_pending: life_initialized,
+            reading_visible: false,
             pending_directive: None,
             pending_interactions: Vec::new(), pending_recall: None,
             reset_cache: false, archived_count: store.archived_count(id),
@@ -212,6 +216,10 @@ impl Session {
         } else {
             next.poll(clock);
         }
+        self.commit_life(store, id, clock, next)
+    }
+
+    fn commit_life(&mut self, store: &ChatStore, id: usize, clock: Clock, next: Life) -> Result<(), String> {
         if self.life_initialized && next == self.world.life && !self.world.save_error {
             self.restore_pending = false;
             return Ok(());
@@ -241,6 +249,16 @@ impl Session {
             || (self.restore_pending && !clock.busy && self.world.life.needs_recovery(clock.now))
         {
             self.sync_life(store, id, clock, None)?;
+        }
+        Ok(())
+    }
+
+    fn pause_reading(&mut self, store: &ChatStore, id: usize) -> Result<(), String> {
+        let clock = self.world.clock(true);
+        let mut next = self.world.life.clone();
+        next.pause_reading(clock.now);
+        if next != self.world.life {
+            self.commit_life(store, id, clock, next)?;
         }
         Ok(())
     }
@@ -529,16 +547,81 @@ impl Chat {
     // A temporary call sees current facts but never consumes interactions,
     // memory, text turns or a pending decision from another channel.
     pub fn voice_context(&self, id: usize) -> Option<String> {
-        let state = self.state.lock().ok()?;
+        let mut state = self.state.lock().ok()?;
         if state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send) {
             return None;
         }
-        let world = &state.sessions.get(id.checked_sub(1)?)?.world;
+        let session = state.sessions.get_mut(id.checked_sub(1)?)?;
+        session.pause_reading(&self.store, id).ok()?;
+        let world = &session.world;
         Some(world.compile_turn_directive(None, &[]))
     }
 
     pub fn life_snapshot_with_stroll(&self, id: usize, allowed: bool) -> LifeSnapshot {
         self.poll_life(id, Some(allowed))
+    }
+
+    /// The real-motion renderer opts into reading receipts with visibility.
+    /// Legacy fixed-pose renderers use life_snapshot instead.
+    pub fn reading_poll(&self, id: usize, visible: bool) -> Result<LifeSnapshot, String> {
+        self.poll_reading(id, visible, None)
+    }
+
+    pub fn desktop_poll(&self, id: usize, visible: bool, allow_stroll: bool) -> Result<LifeSnapshot, String> {
+        self.poll_reading(id, visible, Some(allow_stroll && visible))
+    }
+
+    fn poll_reading(&self, id: usize, visible: bool, can_stroll: Option<bool>) -> Result<LifeSnapshot, String> {
+        let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
+        let busy = state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send);
+        let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        let mut clock = session.world.clock(busy);
+        clock.can_stroll = can_stroll;
+        session.reading_visible = false;
+        let mut next = session.world.life.clone();
+        if session.restore_pending && next.needs_recovery(clock.now) {
+            next.recover(clock);
+        }
+        next.reading_poll(visible, clock);
+        session.commit_life(&self.store, id, clock, next)?;
+        session.reading_visible = visible && clock.can_read;
+        Ok(session.world.life_snapshot())
+    }
+
+    pub fn reading_action(&self, id: usize, action: &ReadingAction, revision: u64) -> Result<LifeSnapshot, String> {
+        let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
+        let busy = state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send);
+        let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        let clock = session.world.clock(busy);
+        if !session.reading_visible && !matches!(action, ReadingAction::GiftBook { .. } | ReadingAction::Interrupt) {
+            return Err("阅读画面尚未就绪。".into());
+        }
+        session.resume_if_needed(&self.store, id, clock)?;
+        let mut next = session.world.life.clone();
+        next.reading_action(action, revision, clock)?;
+        session.commit_life(&self.store, id, clock, next)?;
+        Ok(session.world.life_snapshot())
+    }
+
+    pub fn reading_catalog(&self, id: usize) -> Option<Vec<BookInfo>> {
+        let state = self.state.lock().ok()?;
+        Some(state.sessions.get(id.checked_sub(1)?)?.world.life.reading_catalog())
+    }
+
+    pub fn reading_unit(&self, id: usize) -> Option<ReadingUnit> {
+        let state = self.state.lock().ok()?;
+        state.sessions.get(id.checked_sub(1)?)?.world.life.reading_unit()
+    }
+
+    pub fn read_evidence(&self, id: usize) -> Option<Vec<ReadingUnit>> {
+        let state = self.state.lock().ok()?;
+        Some(state.sessions.get(id.checked_sub(1)?)?.world.life.read_evidence())
+    }
+
+    pub fn world_context(&self, id: usize) -> Option<(crate::world_state::WorldStateSnapshot, Option<String>)> {
+        let state = self.state.lock().ok()?;
+        let world = &state.sessions.get(id.checked_sub(1)?)?.world;
+        Some((world.snapshot(), world.life.reading_evidence_prompt()))
     }
 
     fn poll_life(&self, id: usize, can_stroll: Option<bool>) -> LifeSnapshot {
@@ -581,7 +664,19 @@ impl Chat {
     }
 
     pub fn set_form(&self, id: usize, form: &str) {
-        self.with_world(id, |w, _| w.set_form(form));
+        let Ok(mut state) = self.state.lock() else { return; };
+        if let Some(session) = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)) {
+            let previous_form = session.world.body.form.clone();
+            let previous_revision = session.world.life.revision();
+            session.world.set_form(form);
+            if session.world.body.form != previous_form {
+                session.reading_visible = false;
+            }
+            if session.world.life.revision() != previous_revision {
+                session.world.save_error = self.store.save_life(id, &session.world.life_record(now_unix_secs())).is_err();
+            }
+            session.revision += 1;
+        }
     }
 
     pub fn set_autonomy(&self, id: usize, mode: &str) {
@@ -732,6 +827,7 @@ impl Chat {
             let s = &mut state.sessions[id - 1];
             let now = Instant::now();
             s.world.refresh_clock(now);
+            s.pause_reading(&self.store, id)?;
             let directive = s.world.compile_directive(recalled.as_deref());
             s.pending_recall = recalled;
             s.pending_directive = (!directive.is_empty()).then_some(directive);
@@ -1076,316 +1172,5 @@ impl Worker {
 mod invite_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    const TIMEOUT: Duration = Duration::from_secs(3);
-
-    struct PhaseBackend { outbound_log: Arc<Mutex<Vec<Vec<Message>>>> }
-    impl Backend for PhaseBackend {
-        fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> {
-            Ok(ProbeMeta { ctx_size: Some(1024), persona_tokens: Some(100) })
-        }
-        fn run(&self, req: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
-            assert!(!req.scene.is_empty());
-            self.outbound_log.lock().unwrap().push(req.messages.clone());
-            if !req.messages.is_empty() { emit("在的"); }
-            Ok(ChatDoneMeta { prompt_tokens: Some(120), cached_tokens: Some(80), ..Default::default() })
-        }
-        fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> { Ok("摘要".into()) }
-    }
-
-    struct CompactBackend { resets: Arc<Mutex<Vec<bool>>> }
-    impl Backend for CompactBackend {
-        fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> {
-            Ok(ProbeMeta { ctx_size: Some(1024), persona_tokens: Some(100) })
-        }
-        fn run(&self, req: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
-            self.resets.lock().unwrap().push(req.reset_cache);
-            emit(&"答".repeat(120));
-            Ok(ChatDoneMeta { prompt_tokens: Some(900), cached_tokens: Some(0), ..Default::default() })
-        }
-        fn compact(&self, _: &str, turns: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> {
-            assert!(turns.iter().all(|t| !t.user.contains("<runtime_directive>") && !t.user.contains("[state]")));
-            Ok("紧凑摘要".into())
-        }
-    }
-
-    struct FailingCompactBackend;
-    impl Backend for FailingCompactBackend {
-        fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> {
-            Ok(ProbeMeta { ctx_size: Some(1024), persona_tokens: Some(100) })
-        }
-        fn run(&self, req: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
-            assert!(req.messages.len() <= 7);
-            emit("好");
-            Ok(ChatDoneMeta::default())
-        }
-        fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> { Err(Failure::Offline("离线")) }
-    }
-
-    fn action(chat: &Chat, id: usize, command: &str, text: &str) -> Snapshot {
-        chat.action(id, command, text).unwrap()
-    }
-
-    fn wait_for_slot(chat: &Chat) {
-        let end = Instant::now() + TIMEOUT;
-        while chat.state.lock().unwrap().active.is_some() {
-            assert!(Instant::now() < end, "backend slot was not released");
-            thread::sleep(Duration::from_millis(1));
-        }
-    }
-
-    #[test]
-    fn activity_phases_emit_thinking_speaking_idle_and_probe_is_silent() {
-        let (tx, rx) = mpsc::channel();
-        let log = Arc::new(Mutex::new(Vec::new()));
-        let chat = Chat::new(
-            Some(Arc::new(PhaseBackend {
-                outbound_log: Arc::clone(&log),
-            })),
-            ChatStore::in_memory(),
-            false,
-            Arc::new(move |id, p| {
-                let _ = tx.send((id, p));
-            }),
-        );
-        action(&chat, 1, "probe", "");
-        wait_for_slot(&chat);
-        assert!(rx.try_recv().is_err());
-
-        action(&chat, 1, "send", "你好");
-        wait_for_slot(&chat);
-        let events: Vec<_> = rx.try_iter().collect();
-        assert_eq!(events, vec![(1, ActivityPhase::Thinking), (1, ActivityPhase::Speaking), (1, ActivityPhase::Idle)]);
-        let snap = action(&chat, 1, "state", "");
-        assert_eq!((snap.ctx_size, snap.prompt_tokens, snap.cached_tokens), (1024, 120, 80));
-
-        // Second turn strips <runtime_directive> from turn 1 and injects fresh directive only before turn 2.
-        action(&chat, 1, "send", "第二句");
-        wait_for_slot(&chat);
-        let guard = log.lock().unwrap();
-        assert_eq!(guard.len(), 2);
-        assert!(guard[0][0].text.contains("<runtime_directive>") && guard[0][0].text.ends_with("你好"));
-        assert_eq!(guard[1][0].text, "你好");
-        assert!(guard[1][2].text.contains("<runtime_directive>") && guard[1][2].text.ends_with("第二句"));
-        let ui_snap = action(&chat, 1, "state", "");
-        assert!(ui_snap.messages.iter().all(|m| !m.text.contains("<runtime_directive>")));
-    }
-
-    #[test]
-    fn memory_crud_sets_reset_cache_and_compaction_archives_preserving_clean_ui_turns() {
-        let dir = std::env::temp_dir().join(format!("aqua-chat-unit-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let resets = Arc::new(Mutex::new(Vec::new()));
-        let chat = Chat::new(
-            Some(Arc::new(CompactBackend {
-                resets: Arc::clone(&resets),
-            })),
-            ChatStore::at_root(dir.clone()),
-            false,
-            Arc::new(|_, _| {}),
-        );
-        action(&chat, 1, "probe", "");
-        wait_for_slot(&chat);
-
-        let added = chat.memory_action(1, "add", "喜欢热白饭", None).unwrap();
-        assert_eq!(added.memories.len(), 1);
-        let mem_id = added.memories[0].id;
-
-        for i in 0..5 {
-            action(&chat, 1, "send", &format!("问题{i}: {}", "字".repeat(80)));
-            wait_for_slot(&chat);
-        }
-        let snap = action(&chat, 1, "state", "");
-        assert!(snap.compaction_count >= 1 && snap.archived_count >= 1);
-        assert_eq!(snap.summary, "紧凑摘要");
-        assert!(snap.messages.iter().all(|m| !m.text.contains("<runtime_directive>") && !m.text.contains("[state]")));
-
-        let after_del = chat.memory_action(1, "delete", "", Some(mem_id)).unwrap();
-        assert!(after_del.memories.is_empty());
-        action(&chat, 1, "send", "之前的问题还记得吗");
-        wait_for_slot(&chat);
-        assert_eq!(resets.lock().unwrap().last().copied(), Some(true));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn failed_compaction_keeps_turns_intact_and_trims_outbound_copy_only() {
-        let chat = Chat::new(
-            Some(Arc::new(FailingCompactBackend)),
-            ChatStore::in_memory(),
-            false,
-            Arc::new(|_, _| {}),
-        );
-        action(&chat, 1, "probe", "");
-        wait_for_slot(&chat);
-        for i in 0..6 {
-            action(&chat, 1, "send", &format!("第{i}轮{}", "文".repeat(180)));
-            wait_for_slot(&chat);
-        }
-        let snap = action(&chat, 1, "state", "");
-        assert_eq!((snap.messages.len(), snap.compaction_count), (12, 0));
-    }
-
-    #[test]
-    fn snapshots_preserve_base_wire_contract_and_clear_authoritatively() {
-        let chat = Chat::new(None, ChatStore::in_memory(), false, Arc::new(|_, _| {}));
-        let val = serde_json::to_value(action(&chat, 1, "send", "试写")).unwrap();
-        assert_eq!((val["revision"].clone(), val["connection"].clone(), val["busy"].clone()), (serde_json::json!(1), serde_json::json!("local"), serde_json::json!(false)));
-        assert_eq!(val["messages"], serde_json::json!([{ "role": "user", "text": "试写" }]));
-        assert_eq!((val["error"].clone(), val["epoch"].clone()), (serde_json::Value::Null, serde_json::json!(0)));
-        assert!(action(&chat, 1, "clear", "").messages.is_empty());
-    }
-
-    #[test]
-    fn reading_support_follows_each_form_without_rewriting_existing_activity() {
-        let chat = Chat::new(None, ChatStore::in_memory(), false, Arc::new(|_, _| {}));
-        let reading = chat.life_action(1, "menu", "read", 0).unwrap();
-        assert!(chat.life_action(2, "menu", "read", 0).is_err());
-        chat.set_form(1, "mature");
-        for source in ["menu", "invite"] {
-            assert!(chat
-                .life_action(1, source, "read", reading.revision)
-                .is_err());
-            assert_eq!(chat.life_snapshot(1), reading);
-        }
-        chat.set_form(2, "q");
-        assert!(chat.life_action(2, "menu", "read", 0).is_ok());
-        chat.set_form(1, "q");
-        assert_eq!(chat.life_snapshot(1), reading);
-        let equipped = Chat::new(None, ChatStore::in_memory(), true, Arc::new(|_, _| {}));
-        equipped.set_form(1, "mature");
-        for id in [1, 2] {
-            assert_eq!(
-                equipped.life_action(id, "menu", "read", 0).unwrap().posture,
-                "read"
-            );
-        }
-    }
-
-    #[test]
-    fn life_is_shared_across_forms_but_not_across_pets_or_chat_history() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tmp")
-            .join(format!("aqua-life-test-{}-{}", std::process::id(), now_unix_secs()));
-        let store = ChatStore::at_root(dir.clone());
-        let log = Arc::new(Mutex::new(Vec::new()));
-        let backend = PhaseBackend {
-            outbound_log: Arc::clone(&log),
-        };
-        let chat = Chat::new(
-            Some(Arc::new(backend)),
-            store.clone(),
-            false,
-            Arc::new(|_, _| {}),
-        );
-        let reading = chat.life_action(1, "menu", "read", 0).unwrap();
-        chat.set_form(1, "mature");
-        action(&chat, 1, "send", "在做什么？");
-        wait_for_slot(&chat);
-        assert_eq!(chat.life_snapshot(1), reading);
-        assert_eq!(chat.life_snapshot(2).posture, "idle");
-        assert!(log.lock().unwrap()[0][0].text.contains("在沙发边捧书阅读"));
-        let stored = store.load_state(1).unwrap();
-        assert_eq!(stored.turns[0].user, "在做什么？");
-        assert_eq!(stored.turns.len(), 1);
-        chat.set_form(1, "q");
-        assert_eq!(action(&chat, 1, "state", "").world_state.life, reading);
-        let nap = chat.life_action(1, "menu", "nap", 0).unwrap();
-        chat.set_form(1, "mature");
-        assert_eq!(chat.life_snapshot(1), nap);
-        let restarted = Chat::new(None, store.clone(), false, Arc::new(|_, _| {}));
-        assert_eq!(restarted.life_snapshot(1), nap);
-        assert_eq!(restarted.life_snapshot(2).posture, "idle");
-        assert_eq!(action(&restarted, 1, "state", "").messages.len(), 2);
-        action(&restarted, 1, "clear", "");
-        assert!(store.load_state(1).is_none());
-        assert_eq!(store.load_life(1).unwrap().life.snapshot(), nap);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn chat_expires_a_stroll_when_rendering_has_stopped() {
-        let chat = Chat::new(None, ChatStore::in_memory(), false, Arc::new(|_, _| {}));
-        let moving = {
-            let mut state = chat.state.lock().unwrap();
-            let session = &mut state.sessions[0];
-            let mut clock = session.world.clock(false);
-            clock.now -= 30;
-            session.world.life = Life::new(clock.now);
-            session
-                .sync_life(&chat.store, 1, clock, Some(("menu", "stroll", 0)))
-                .unwrap();
-            session.world.life_snapshot()
-        };
-        assert!(!chat.stride_allowed(1, moving.revision));
-        let stopped = action(&chat, 1, "state", "").world_state.life;
-        assert_eq!(stopped.posture, "idle");
-        assert_eq!(stopped.outcome, "cancelled");
-        assert!(chat
-            .life_action(1, "complete", "stroll", moving.revision)
-            .is_err());
-        assert_eq!(chat.life_snapshot(1), stopped);
-    }
-
-    #[test]
-    fn stroll_revision_isolated_per_pet_and_invalidated_on_restart() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../tmp")
-            .join(format!(
-                "aqua-stroll-{}-{}",
-                std::process::id(),
-                now_unix_secs()
-            ));
-        let store = ChatStore::at_root(dir.clone());
-        let chat = Chat::new(None, store.clone(), false, Arc::new(|_, _| {}));
-        let moving = chat.life_action(1, "menu", "stroll", 0).unwrap();
-        assert!(chat.stride_allowed(1, moving.revision));
-        assert!(!chat.stride_allowed(2, moving.revision));
-        assert!(!chat.stride_allowed(0, moving.revision));
-        assert_eq!(chat.life_snapshot(1), moving);
-        assert_eq!(action(&chat, 1, "state", "").world_state.life, moving);
-        assert_eq!(store.load_life(1).unwrap().life.snapshot(), moving);
-        let stopped = chat.life_snapshot_with_stroll(1, false);
-        assert_eq!(stopped.posture, "idle");
-        assert!(!chat.stride_allowed(1, moving.revision));
-        assert_eq!(store.load_life(1).unwrap().life.snapshot(), stopped);
-
-        chat.set_form(1, "mature");
-        let second = chat.life_action(1, "menu", "stroll", 0).unwrap();
-        assert!(chat.stride_allowed(1, second.revision));
-        drop(chat);
-        let restarted = Chat::new(None, store.clone(), false, Arc::new(|_, _| {}));
-        assert!(!restarted.stride_allowed(1, second.revision));
-        let restored = restarted.life_snapshot_with_stroll(1, true);
-        assert_eq!(restored.posture, "idle");
-        assert_eq!(restored.pending, None);
-        assert!(restored.revision > second.revision);
-        assert!(restarted
-            .life_action(1, "complete", "stroll", second.revision)
-            .is_err());
-        assert_eq!(store.load_life(1).unwrap().life.snapshot(), restored);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn failed_life_write_preserves_last_position_and_revision() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tmp")
-            .join(format!("aqua-life-write-test-{}-{}", std::process::id(), now_unix_secs()));
-        let store = ChatStore::at_root(dir.clone());
-        let chat = Chat::new(None, store.clone(), false, Arc::new(|_, _| {}));
-        let reading = chat.life_action(1, "menu", "read", 0).unwrap();
-        let blocked = dir.join("pets/pet-1/life.json.tmp");
-        std::fs::create_dir(&blocked).unwrap();
-        assert!(chat.life_action(1, "menu", "nap", 0).is_err());
-        let snapshot = chat.life_snapshot(1);
-        assert!(snapshot.save_error);
-        assert_eq!(snapshot.revision, reading.revision);
-        assert_eq!(snapshot.posture, "read");
-        assert_eq!(store.load_life(1).unwrap().life.snapshot(), reading);
-        std::fs::remove_dir(&blocked).unwrap();
-        assert_eq!(chat.life_snapshot(1), reading);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-}
+#[path = "chat_tests.rs"]
+mod tests;

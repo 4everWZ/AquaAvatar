@@ -27,7 +27,6 @@ use crate::{
     policy_guard::{FileOp, GuardError, PolicyGuard},
     stomach::{ExecutionReceipt, IngestSource, OrganizePlan, PlanStatus, StomachError, StomachItem, StomachQueue},
     undo_ledger::{UndoError, UndoLedger, UndoReport},
-    world_state::WorldState,
 };
 use std::{path::PathBuf, sync::Arc};
 
@@ -96,6 +95,7 @@ pub enum RuntimeError {
     Undo(UndoError),
     Compile(CompileError),
     Compaction(CompactionError),
+    Life(String),
 }
 
 impl From<GuardError> for RuntimeError { fn from(e: GuardError) -> Self { Self::Guard(e) } }
@@ -109,7 +109,6 @@ impl From<CompactionError> for RuntimeError { fn from(e: CompactionError) -> Sel
 pub struct CompanionRuntime {
     pub character_id: String,
     pub chat: Chat,
-    pub world: WorldState,
     pub memory: MemoryStore,
     pub policy_guard: PolicyGuard,
     pub stomach: StomachQueue,
@@ -129,11 +128,10 @@ impl CompanionRuntime {
             None => (ChatStore::in_memory(), MemoryStore::in_memory(), UndoLedger::in_memory()),
         };
         let chat = Chat::new(None, chat_store, true, Arc::new(|_, _: ActivityPhase| {}));
-        let world = WorldState::new(&config.form, true);
+        chat.set_form(1, &config.form);
         Ok(Self {
             character_id: config.character_id,
             chat,
-            world,
             memory,
             policy_guard,
             stomach: StomachQueue::new(),
@@ -296,16 +294,18 @@ impl CompanionRuntime {
         local_clock: &str,
         latest_user_message: &str,
     ) -> Result<CompiledContext, RuntimeError> {
+        let (world, reading_evidence) = self.chat.world_context(1)
+            .ok_or_else(|| RuntimeError::Life("无法读取共享生活状态。".into()))?;
         let directive = DiscreteDirective {
-            scene: self.world.scene().as_str().to_owned(),
+            scene: world.scene.as_str().to_owned(),
             tier_label: "亲近".into(),
-            mood_label: self.world.mood.clone(),
+            mood_label: world.mood,
             tone_hint: None,
             local_clock: local_clock.to_owned(),
-            activity_state: Some(self.world.life.posture().to_owned()),
+            activity_state: Some(world.life.posture),
             speaker_label: Some("主人".into()),
             unreadable_media: None,
-            recall_snippets: Vec::new(),
+            recall_snippets: reading_evidence.into_iter().collect(),
         };
         Ok(compile_prompt(card, scene_skill, verified_memories, None, history, &directive, latest_user_message)?)
     }

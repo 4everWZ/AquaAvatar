@@ -254,7 +254,11 @@ impl WorldState {
     }
 
     pub fn set_form(&mut self, form: &str) {
-        self.body.form = if form == "mature" { "mature" } else { "q" }.to_owned();
+        let form = if form == "mature" { "mature" } else { "q" };
+        if self.body.form != form {
+            self.life.reading_renderer_changed();
+            self.body.form = form.to_owned();
+        }
     }
 
     pub fn set_autonomy(&mut self, mode: &str) {
