@@ -314,10 +314,8 @@ export class AvatarController {
 
   handleFileDrop(items: StomachQueueItem[]): void {
     if (this.disposed || !items.length) return;
-    const merged = [...this.spaceState.activity.stomachItems, ...items];
-    this.setStomachQueue(merged);
-    this.dragOver = false;
-    this.triggerGulp();
+    // The host publishes confirmed items with setStomachQueue.
+    this.setDragOver(false);
     this.bridge.onFileDrop?.(items);
   }
 
@@ -353,7 +351,10 @@ export class AvatarController {
     this.spitTimerSec = 0.7;
     this.gulpTimerSec = 0;
     this.dirty = true;
-    this.bridge.onSpitUndo?.();
+  }
+
+  requestSpitUndo(): void {
+    if (!this.disposed) this.bridge.onSpitUndo?.();
   }
 
   setLipSync(frame: LipSyncFrame): void {
@@ -377,11 +378,9 @@ export class AvatarController {
       this.bridge.onGulpComplete?.();
     }
 
-    const gulpOpen = this.dragOver
-      ? 0.78
-      : this.gulpTimerSec > 0.45
-        ? clamp01((this.gulpTimerSec - 0.45) / 0.4)
-        : 0;
+    const gulpOpen = this.gulpTimerSec > 0.45
+      ? clamp01((this.gulpTimerSec - 0.45) / 0.4)
+      : 0;
     const chewPuff =
       this.gulpTimerSec > 0 && this.gulpTimerSec <= 0.45
         ? clamp01(Math.sin((this.gulpTimerSec / 0.45) * Math.PI * 3) * 0.5 + 0.5)
@@ -389,7 +388,7 @@ export class AvatarController {
     const spitOpen = this.spitTimerSec > 0 ? clamp01(Math.sin((this.spitTimerSec / 0.7) * Math.PI)) : 0;
 
     const headYaw = (pose.headYaw ?? 0) + this.cursorTarget.x * 0.32;
-    const headPitch = (pose.headPitch ?? 0) + this.cursorTarget.y * 0.2 + (this.dragOver ? -0.14 : 0);
+    const headPitch = (pose.headPitch ?? 0) + this.cursorTarget.y * 0.2;
     const headRoll = pose.headRoll ?? 0;
 
     const decodeEye = (raw: number | undefined): number => {
@@ -403,7 +402,6 @@ export class AvatarController {
       ...pose.blendShapes,
       Mouth_Gulp_Open: Math.max(pose.blendShapes?.Mouth_Gulp_Open ?? 0, gulpOpen, spitOpen * 0.75),
       Cheek_Puff_Chew: Math.max(pose.blendShapes?.Cheek_Puff_Chew ?? 0, chewPuff),
-      Eye_Peek_Curious: Math.max(pose.blendShapes?.Eye_Peek_Curious ?? 0, this.dragOver ? 0.55 : 0),
       jawOpen: Math.max(pose.blendShapes?.jawOpen ?? 0, this.lipSync.openness, gulpOpen * 0.8, spitOpen),
       eyeYaw: baseEyeYaw + this.cursorTarget.x * 0.45,
       eyePitch: baseEyePitch + this.cursorTarget.y * 0.35,

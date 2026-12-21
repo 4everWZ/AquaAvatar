@@ -64,6 +64,7 @@ pub struct ExecutionReceipt {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StomachError {
+    ItemNotFound(String),
     PlanNotFound(String),
     PlanRejected(Vec<String>),
     ConfirmationRequired(Vec<String>),
@@ -100,6 +101,26 @@ impl StomachQueue {
         &self.items
     }
 
+    /// Return a staged item only. Never execute or reverse a filesystem operation.
+    pub fn release(&mut self, id: &str) -> Result<StomachItem, StomachError> {
+        let index = self.items.iter().position(|item| item.item_id == id)
+            .ok_or_else(|| StomachError::ItemNotFound(id.to_owned()))?;
+        let item = self.items.remove(index);
+        // Releasing a source also withdraws any unexecuted plan that relied on it.
+        for plan in &mut self.plans {
+            if matches!(plan.status, PlanStatus::ReadyToExecute | PlanStatus::NeedsConfirmation { .. })
+                && plan.ops.iter().any(|op| match op {
+                    FileOp::Read { path } | FileOp::HardDelete { path } => path == &item.original_path,
+                    FileOp::Move { from, .. } | FileOp::Rename { from, .. }
+                    | FileOp::Quarantine { from, .. } => from == &item.original_path,
+                })
+            {
+                plan.status = PlanStatus::Rejected { reasons: vec!["暂存项已退回".into()] };
+            }
+        }
+        Ok(item)
+    }
+
     pub fn plan(&self, plan_id: &str) -> Option<&OrganizePlan> {
         self.plans.iter().find(|p| p.plan_id == plan_id)
     }
@@ -120,7 +141,7 @@ impl StomachQueue {
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
             let item = StomachItem {
-                item_id: format!("stomach-{}", self.next_item_seq),
+                item_id: format!("stomach-{}", self.next_item_seq + added.len() as u64),
                 original_path: path.clone(),
                 mime_hint: guess_mime_hint(path),
                 file_name,
@@ -129,10 +150,10 @@ impl StomachQueue {
                 source: source.clone(),
                 ingested_at: now,
             };
-            self.next_item_seq += 1;
-            self.items.push(item.clone());
             added.push(item);
         }
+        self.next_item_seq += added.len() as u64;
+        self.items.extend_from_slice(&added);
         Ok(added)
     }
 
@@ -246,9 +267,7 @@ impl StomachQueue {
                 Ok(None) => {}
                 Err(err) => {
                     // Roll back every completed move in reverse order.
-                    for done in executed_ops.into_iter().rev() {
-                        let _ = fs::rename(&done.to, &done.from);
-                    }
+                    rollback(&executed_ops)?;
                     return Err(StomachError::ExecutionFailed(err));
                 }
             }
@@ -256,15 +275,17 @@ impl StomachQueue {
 
         let batch_id = format!("undo-{plan_id}-{now}");
         let count = executed_ops.len();
-        undo_ledger
-            .record_batch(UndoBatch {
+        if let Err(error) = undo_ledger.record_batch(UndoBatch {
                 batch_id: batch_id.clone(),
                 label: plan.instruction,
                 created_at: now,
-                ops: executed_ops,
+                ops: executed_ops.clone(),
                 undone: false,
-            })
-            .map_err(|e| StomachError::UndoLedgerError(format!("{e:?}")))?;
+                restored: Vec::new(),
+            }) {
+            rollback(&executed_ops)?;
+            return Err(StomachError::UndoLedgerError(format!("{error:?}")));
+        }
 
         self.plans[idx].status = PlanStatus::Executed { batch_id: batch_id.clone() };
         self.items.retain(|item| !digested_sources.contains(&item.original_path));
@@ -276,6 +297,19 @@ impl StomachQueue {
             undo_recorded: true,
         })
     }
+}
+
+fn rollback(ops: &[UndoOp]) -> Result<(), StomachError> {
+    let mut failed = 0;
+    for done in ops.iter().rev() {
+        if done.from.exists() || fs::rename(&done.to, &done.from).is_err() {
+            failed += 1;
+        }
+    }
+    if failed > 0 {
+        return Err(StomachError::ExecutionFailed(format!("{failed} 个文件回滚失败，请核对原位置和目标位置")));
+    }
+    Ok(())
 }
 
 fn execute_move(from: &Path, to: &Path, is_quarantine: bool) -> Result<UndoOp, String> {

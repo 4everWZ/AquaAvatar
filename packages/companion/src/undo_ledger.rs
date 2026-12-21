@@ -33,6 +33,9 @@ pub struct UndoBatch {
     pub ops: Vec<UndoOp>,
     #[serde(default)]
     pub undone: bool,
+    /// Original operation indices already restored by a partially successful undo.
+    #[serde(default)]
+    pub restored: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -121,7 +124,11 @@ impl UndoLedger {
 
     pub fn record_batch(&mut self, batch: UndoBatch) -> Result<(), UndoError> {
         self.batches.push(batch);
-        self.save()
+        if let Err(error) = self.save() {
+            self.batches.pop();
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub fn batches(&self) -> &[UndoBatch] {
@@ -146,7 +153,10 @@ impl UndoLedger {
         let mut restored_in_order = Vec::new();
         let mut conflicts = Vec::new();
 
-        for op in ops.into_iter().rev() {
+        for (index, op) in ops.into_iter().enumerate().rev() {
+            if self.batches[idx].restored.contains(&index) {
+                continue;
+            }
             if !op.to.exists() {
                 conflicts.push(UndoConflict {
                     from: op.from,
@@ -195,7 +205,10 @@ impl UndoLedger {
                 }
             }
             match fs::rename(&op.to, &op.from) {
-                Ok(()) => restored_in_order.push(op.from),
+                Ok(()) => {
+                    self.batches[idx].restored.push(index);
+                    restored_in_order.push(op.from);
+                }
                 Err(e) => conflicts.push(UndoConflict {
                     from: op.from,
                     to: op.to,
@@ -273,6 +286,7 @@ mod tests {
                     },
                 ],
                 undone: false,
+                restored: Vec::new(),
             })
             .unwrap();
 
@@ -316,6 +330,7 @@ mod tests {
                     UndoOp { from: b_src.clone(), to: b_dst.clone(), post_move_hash: Some(hash_b), is_quarantine: false },
                 ],
                 undone: false,
+                restored: Vec::new(),
             })
             .unwrap();
 
@@ -325,6 +340,15 @@ mod tests {
         assert_eq!(fs::read_to_string(&a_src).unwrap(), "unrelated-new-file");
         assert_eq!(fs::read_to_string(&b_dst).unwrap(), "externally-modified-b");
         assert!(!ledger.get("b2").unwrap().undone);
+
+        fs::write(&b_dst, "original-b").unwrap();
+        let partial = ledger.spit_out_undo("b2").unwrap();
+        assert_eq!(partial.restored_in_order, vec![b_src.clone()]);
+        assert!(!partial.fully_restored);
+        fs::remove_file(&a_src).unwrap();
+        let retry = ledger.spit_out_undo("b2").unwrap();
+        assert_eq!(retry.restored_in_order, vec![a_src]);
+        assert!(retry.fully_restored);
 
         let _ = fs::remove_dir_all(dir);
     }

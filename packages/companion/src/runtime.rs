@@ -21,7 +21,7 @@ use crate::{
         SleepConsolidationReport,
     },
     omni_router::{
-        parse_dual_track, select_route, CareActionHint,
+        parse_dual_track, select_route,
         DualTrackResponse, RouteDecision, RouteRequest,
     },
     policy_guard::{FileOp, GuardError, PolicyGuard},
@@ -58,7 +58,6 @@ impl RuntimeConfig {
 pub struct IngestOutcome {
     pub episode_id: String,
     pub items: Vec<StomachItem>,
-    pub motion_prompt: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -80,7 +79,6 @@ pub struct OrganizeOutcome {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SpitUndoOutcome {
     pub report: UndoReport,
-    pub response: DualTrackResponse,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -167,7 +165,6 @@ impl CompanionRuntime {
         Ok(IngestOutcome {
             episode_id,
             items,
-            motion_prompt: "张嘴期待接住文件并轻轻吞咽",
         })
     }
 
@@ -286,23 +283,7 @@ impl CompanionRuntime {
     /// Reverses a recorded batch in strict LIFO order via `UndoLedger`.
     pub fn spit_out_undo(&mut self, batch_id: &str) -> Result<SpitUndoOutcome, RuntimeError> {
         let report = self.undo_ledger.spit_out_undo(batch_id)?;
-        let speech_text = if report.fully_restored {
-            format!("咳咳，把 {} 个文件原样吐回原来的地方啦～", report.restored_in_order.len())
-        } else {
-            format!(
-                "吐回了 {} 个文件，有 {} 处冲突我不敢覆盖你的新文件。",
-                report.restored_in_order.len(),
-                report.conflicts.len()
-            )
-        };
-        Ok(SpitUndoOutcome {
-            report,
-            response: DualTrackResponse {
-                speech_text,
-                motion_prompt: Some("咳嗽吐出并把文件轻轻推回原处".into()),
-                care_action: Some(CareActionHint::SpitUndo),
-            },
-        })
+        Ok(SpitUndoOutcome { report })
     }
 
     /// Compiles a 3-layer Prefix-Cache-friendly prompt using current discrete world tags.

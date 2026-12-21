@@ -225,10 +225,10 @@
     </div>
 
     <div class="group">
-      <label><span>小肚子文件吞咽 / 撤销</span></label>
+      <label><span>动作预览（不操作真实文件）</span></label>
       <div class="row">
-        <button id="btnGulp" class="primary">投喂并吞咽</button>
-        <button id="btnSpit" class="warn">吐出来 / 撤销</button>
+        <button id="btnGulp" class="primary">预览吞咽</button>
+        <button id="btnSpit" class="warn">预览吐出</button>
         <button id="btnLipSync">口型测试</button>
       </div>
       <label><span>眼神跟随鼠标</span><input id="cursorLook" type="checkbox" checked /></label>
@@ -363,47 +363,20 @@
       if (motionEngine) {
         motionEngine.setIntent(state.prompt);
       }
-      if (state.prompt.includes('偷看') || state.prompt.includes('sneak')) {
-        state.mood = 'peek';
-        state.bookLocation = 'bookshelf';
-        bubble.textContent = '悄悄凑过来看一眼…不会打扰你写文档的。';
-      } else if (state.prompt.includes('书') || state.prompt.includes('read')) {
-        state.mood = 'read';
-        state.bookLocation = 'hand';
-        bubble.textContent = '嗯，我捧着书在旁边安静待着。';
-      } else if (state.prompt.includes('困') || state.prompt.includes('睡') || state.prompt.includes('sleep')) {
-        state.mood = 'sleepy';
-        state.bookLocation = 'sofa';
-        bubble.textContent = '呼…有点困了，尾巴先歇一会儿。';
-      } else if (state.prompt.includes('吐') || state.prompt.includes('spit')) {
-        triggerSpit();
-      } else if (state.prompt.includes('晃') || state.prompt.includes('开心') || state.prompt.includes('happy')) {
-        state.mood = 'happy';
-        bubble.textContent = '今天心情不错，尾巴晃起来啦！';
-      } else {
-        state.mood = 'idle';
-        bubble.textContent = '在呢，随时可以叫我。';
-      }
+      state.mood = motionEngine?.getState().meta.mood ?? 'idle';
+      bubble.textContent = '运动预览 · ' + state.prompt;
     }
 
-    function triggerGulp(name = 'notes.md') {
-      state.stomachItems.push({ id: String(Date.now()), name });
+    function triggerGulp() {
       state.gulpTimer = 0.9;
       state.spitTimer = 0;
-      motionEngine?.setIntent('张嘴期待接住文件并吞咽');
-      stomachBadge.textContent = '小肚子暂存: ' + state.stomachItems.length;
-      bubble.textContent = '啊呜—「' + name + '」先存进小肚子啦，没动原文件哦。';
+      applyPrompt('吞咽');
     }
 
     function triggerSpit() {
       state.spitTimer = 0.7;
       state.gulpTimer = 0;
-      motionEngine?.setIntent('咳嗽吐出来');
-      const popped = state.stomachItems.pop();
-      stomachBadge.textContent = '小肚子暂存: ' + state.stomachItems.length;
-      bubble.textContent = popped
-        ? '咳咳…把「' + popped.name + '」吐出来撤销啦。'
-        : '咳咳，小肚子现在是空的哟。';
+      applyPrompt('吐出');
     }
 
     function drawRoom(w, h, light, t) {
@@ -688,7 +661,6 @@
       // Mouth (drag-over / gulp / spit / lip-sync)
       const lipOpen = state.lipSyncActive ? Math.abs(Math.sin(t * 14)) * 0.85 : 0;
       const mouthOpen = Math.max(
-        state.dragOver ? 0.9 : 0,
         state.gulpTimer > 0.45 ? 0.85 : 0,
         state.spitTimer > 0 ? 0.8 : 0,
         lipOpen,
@@ -800,7 +772,7 @@
       toggleHiddenBtn.textContent = state.hidden ? '恢复显示' : '模拟隐藏(0帧)';
       updateHud();
     });
-    document.getElementById('btnGulp').addEventListener('click', () => triggerGulp('sample-note.md'));
+    document.getElementById('btnGulp').addEventListener('click', triggerGulp);
     document.getElementById('btnSpit').addEventListener('click', triggerSpit);
     document.getElementById('btnLipSync').addEventListener('click', () => {
       state.lipSyncActive = !state.lipSyncActive;
@@ -860,7 +832,7 @@
       state.dragOver = false;
       stage.classList.remove('drag-over');
       const file = e.dataTransfer?.files?.[0];
-      triggerGulp(file?.name || 'dropped-file');
+      if (file) bubble.textContent = '预览不暂存文件 · ' + file.name;
     });
 
     updateHud();

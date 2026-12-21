@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { QuickBubble } from './QuickBubble';
 import './styles.css';
+import { connectStomach } from './stomach.mjs';
 
 interface StomachEntry {
   id: string;
@@ -32,7 +33,16 @@ export function App() {
   const [dragOver, setDragOver] = useState(false);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
-  const [bubbleText, setBubbleText] = useState('可以把文件拖给我，我会先存进小肚子，随时能吐出来撤销。');
+  const [bubbleText, setBubbleText] = useState('');
+  const stomach = useRef<ReturnType<typeof connectStomach> | null>(null);
+  useEffect(() => {
+    const bridge = connectStomach(
+      (window as Window & { __TAURI__?: unknown }).__TAURI__, setStomachItems, setBubbleText,
+    );
+    stomach.current = bridge;
+    void bridge.refresh();
+    return () => { bridge.dispose(); stomach.current = null; };
+  }, []);
 
   const invoke = getTauriInvoke();
 
@@ -66,49 +76,7 @@ export function App() {
   const handleDrop = async (event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setDragOver(false);
-    const files = Array.from(event.dataTransfer.files ?? []).map((file, idx) => ({
-      id: `${Date.now()}-${idx}-${file.name}`,
-      name: file.name,
-      sizeBytes: file.size,
-    }));
-    if (!files.length) return;
-    setStomachItems((prev) => [...prev, ...files]);
-    setBubbleText(`啊呜—「${files[0].name}」先存进小肚子啦，没有改动原文件。`);
-    if (invoke) {
-      try {
-        // Browser drops expose File.name; native Tauri drag-drop supplies absolute paths.
-        const paths = files.map((f) => f.name);
-        await invoke('stomach_ingest', { paths });
-      } catch {
-        // Keep staged badge visible so the user sees the error clearly.
-      }
-    }
-  };
-
-  const handleSpitUndo = async () => {
-    if (invoke) {
-      try {
-        const report = await invoke<{ restored_paths: string[]; fully_restored: boolean }>('stomach_spit_undo', {
-          batchId: null,
-        });
-        if (report?.fully_restored) {
-          setStomachItems((prev) => prev.slice(0, Math.max(0, prev.length - report.restored_paths.length)));
-          setBubbleText(`咳咳…已撤销并恢复 ${report.restored_paths.length} 个文件。`);
-          return;
-        }
-      } catch {
-        // Fallback local pop below.
-      }
-    }
-    setStomachItems((prev) => {
-      if (!prev.length) {
-        setBubbleText('咳咳，小肚子现在是空的哟。');
-        return prev;
-      }
-      const next = prev.slice(0, -1);
-      setBubbleText(`咳咳…把「${prev[prev.length - 1].name}」吐出来撤销啦。`);
-      return next;
-    });
+    if (!invoke) setBubbleText('浏览器预览不暂存文件。');
   };
 
   const handleSend = async () => {
@@ -155,11 +123,14 @@ export function App() {
         <div className="stomach-badge" aria-live="polite">
           <span className={`stomach-badge__dot ${stomachItems.length > 0 ? 'is-glowing' : ''}`} />
           <span>小肚子暂存：{stomachItems.length}</span>
-          {stomachItems.length > 0 && (
-            <button type="button" className="chip chip--warn" onClick={handleSpitUndo}>
-              吐出来 / 撤销
+          {stomachItems.map(item => (
+            <button type="button" className="chip" key={item.id} onClick={() => stomach.current?.release(item.id)}>
+              退回 {item.name}
             </button>
-          )}
+          ))}
+          {invoke && <button type="button" className="chip chip--warn" onClick={() => stomach.current?.undo()}>
+            撤销上次整理
+          </button>}
         </div>
 
         <div className="desktop-toolbar__actions">

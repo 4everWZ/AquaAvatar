@@ -344,7 +344,7 @@ test('BlendShape clamping, anti-flip fluke roll, cursor look, drag-over, gulp/sp
     flukeRollR: -3.14,
     blendShapes: { Eye_Happy_Arc: 0.5 },
   });
-  assert.ok(dragRig.blendShapes.Mouth_Gulp_Open >= 0.75);
+  assert.equal(dragRig.blendShapes.Mouth_Gulp_Open, 0);
   assert.ok(dragRig.blendShapes.jawOpen >= 0.65);
   assert.ok(dragRig.bones.Head.y > 0.3);
   assert.equal(dragRig.flukeRollL, MAX_FLUKE_ROLL_RAD);
@@ -353,7 +353,11 @@ test('BlendShape clamping, anti-flip fluke roll, cursor look, drag-over, gulp/sp
   assert.equal(dragRig.tailAngles[4], -0.55);
 
   controller.handleFileDrop([{ id: 'doc1', name: 'draft.docx' }]);
+  assert.equal(controller.getActivityState().stomachItems.length, 0);
+  assert.equal(controller.applyPoseFrame({}).blendShapes.Mouth_Gulp_Open, 0);
+  controller.setStomachQueue([{ id: 'doc1', name: 'draft.docx' }]);
   assert.equal(controller.getActivityState().stomachItems.length, 1);
+  controller.triggerGulp();
   assert.equal(controller.getManifest().stomachCount, 1);
 
   for (let i = 0; i < 60; i++) {
@@ -362,6 +366,8 @@ test('BlendShape clamping, anti-flip fluke roll, cursor look, drag-over, gulp/sp
   assert.equal(gulpDone, true);
 
   controller.triggerSpit();
+  assert.equal(spitCalled, false);
+  controller.requestSpitUndo();
   assert.equal(spitCalled, true);
   const spitRig = controller.applyPoseFrame({}, 0.25);
   assert.ok(spitRig.blendShapes.jawOpen > 0.4);

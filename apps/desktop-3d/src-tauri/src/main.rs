@@ -147,6 +147,16 @@ impl DesktopHostState {
             .map_err(|e| format!("暂存文件失败: {e:?}"))
     }
 
+    pub fn stomach_items(&self) -> Result<Vec<StomachItem>, String> {
+        self.stomach.lock().map(|queue| queue.items().to_vec())
+            .map_err(|_| "无法访问暂存队列。".to_owned())
+    }
+
+    pub fn stomach_release(&self, item_id: &str) -> Result<StomachItem, String> {
+        self.stomach.lock().map_err(|_| "无法访问暂存队列。".to_owned())?
+            .release(item_id).map_err(|_| "暂存项已失效。".to_owned())
+    }
+
     /// Validate proposed organization ops through `PolicyGuard` and conflict checks.
     pub fn stomach_plan_organize(
         &self,
@@ -288,6 +298,16 @@ mod tauri_ipc {
     }
 
     #[tauri::command]
+    pub fn stomach_items(state: State<'_, DesktopHostState>) -> Result<Vec<StomachItem>, String> {
+        state.stomach_items()
+    }
+
+    #[tauri::command]
+    pub fn stomach_release(state: State<'_, DesktopHostState>, item_id: String) -> Result<StomachItem, String> {
+        state.stomach_release(&item_id)
+    }
+
+    #[tauri::command]
     pub fn stomach_plan_organize(
         state: State<'_, DesktopHostState>,
         req: StomachPlanRequest,
@@ -364,6 +384,8 @@ fn main() {
         .manage(DesktopHostState::new_ephemeral())
         .invoke_handler(tauri::generate_handler![
             tauri_ipc::stomach_ingest,
+            tauri_ipc::stomach_items,
+            tauri_ipc::stomach_release,
             tauri_ipc::stomach_plan_organize,
             tauri_ipc::stomach_execute_plan,
             tauri_ipc::stomach_spit_undo,
@@ -453,6 +475,38 @@ mod tests {
         assert_eq!(receipt.executed_count, 1);
         assert!(!src.exists() && dst.exists());
 
+        // A failed durable ledger write must put the source back.
+        let invalid_path = root.join("regular-file");
+        fs::write(&invalid_path, "not a directory").unwrap();
+        let transient = root.join("temporary.md");
+        let ledger = UndoLedger::at_path(invalid_path.join("ledger.json")).unwrap();
+        let failing = DesktopHostState::with_services(ChatStore::in_memory(),
+            PolicyGuard::new(vec![root.clone()]).unwrap(), ledger);
+        failing.stomach_ingest(vec![dst.clone()]).unwrap();
+        let pending_move = failing.stomach_plan_organize(StomachPlanRequest {
+            instruction: "move".into(),
+            ops: vec![FileOp::Move { from: dst.clone(), to: transient.clone() }],
+        }).unwrap();
+        assert!(failing.stomach_execute_plan(&pending_move.plan_id, false).is_err());
+        assert!(dst.exists() && !transient.exists());
+        assert_eq!(failing.stomach_items().unwrap().len(), 1);
+        assert!(failing.stomach_spit_undo(None).is_err());
+
+        // A mixed drop must not leave a hidden partial batch.
+        let spare = root.join("other.txt");
+        fs::write(&spare, b"other").unwrap();
+        assert!(host.stomach_ingest(vec![spare.clone(), root.join("missing")]).is_err());
+        assert!(host.stomach_items().unwrap().is_empty());
+        let other = host.stomach_ingest(vec![spare.clone()]).unwrap();
+        let pending = host.stomach_plan_organize(StomachPlanRequest {
+            instruction: "rename".into(),
+            ops: vec![FileOp::Rename { from: spare.clone(), to: root.join("other2.txt") }],
+        }).unwrap();
+        host.stomach_release(&other[0].item_id).unwrap();
+        assert!(host.stomach_release(&other[0].item_id).is_err());
+        assert!(host.stomach_execute_plan(&pending.plan_id, true).is_err());
+        assert_eq!(host.toggle_aqua_space().unwrap().stomach_count, 0);
+        assert!(spare.exists() && dst.exists() && !src.exists());
         let undone = host.stomach_spit_undo(None).unwrap();
         assert!(undone.fully_restored);
         assert!(src.exists() && !dst.exists());

@@ -5,7 +5,7 @@
 //! 2. 5 min later, QQ/Telegram asks to organize those 3 files -> stays linked in Episode A
 //!    (active `stomach` items), routes dual-track `{ speech_text, motion_prompt, care_action }`,
 //!    atomically organizes inside allowlist, records `UndoLedger`.
-//! 3. Owner says "吐出来" -> `spit_out_undo` restores all 3 files bit-for-bit + `"咳嗽吐出"` motion.
+//! 3. Owner says "吐出来" -> `spit_out_undo` restores all 3 files bit-for-bit.
 //! 4. Outside-allowlist move returns `NeedsConfirmation`, hard-delete returns `Denied`, zero disk mutation.
 //! 5. 35 min later, unrelated Telegram topic -> cleanly segments into Episode B with zero cross-talk;
 //!    `sleep_consolidate()` rolls Episode A to compressed cold archive; raw-span historical lookup
@@ -81,7 +81,6 @@ fn full_cross_channel_embodied_care_stomach_spit_undo_and_cold_archive_e2e() {
         .unwrap();
     let ep_a = ingest.episode_id;
     assert_eq!(ingest.items.len(), 3);
-    assert!(ingest.motion_prompt.contains("吞咽"));
     // Originals untouched during ingest.
     assert_eq!(fs::read(&f1).unwrap(), b1);
     assert_eq!(fs::read(&f2).unwrap(), b2);
@@ -129,8 +128,6 @@ fn full_cross_channel_embodied_care_stomach_spit_undo_and_cold_archive_e2e() {
     let spit = rt.spit_out_undo(&receipt.batch_id).unwrap();
     assert!(spit.report.fully_restored);
     assert_eq!(spit.report.restored_in_order.len(), 3);
-    assert!(spit.response.motion_prompt.as_deref().unwrap().contains("咳嗽吐出"));
-    assert_eq!(spit.response.care_action, Some(CareActionHint::SpitUndo));
     assert_eq!(fs::read(&f1).unwrap(), b1);
     assert_eq!(fs::read(&f2).unwrap(), b2);
     assert_eq!(fs::read(&f3).unwrap(), b3);
