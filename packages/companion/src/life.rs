@@ -64,6 +64,8 @@ pub struct LifeSnapshot {
     pub motion_source: Option<DecisionSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_decision: Option<DecisionRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail: Option<crate::autonomy::TailIntent>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_motion: Vec<MotionRecord>,
     pub changed_at: u64,
@@ -263,6 +265,9 @@ pub struct Life {
     motion_source: Option<DecisionSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_decision: Option<DecisionRecord>,
+    // A restart must never replay a transient aim at a different object.
+    #[serde(skip)]
+    tail: Option<(crate::autonomy::TailIntent, u64)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     recent_motion: Vec<MotionRecord>,
     #[serde(default)]
@@ -285,6 +290,7 @@ impl Life {
             motion: None,
             motion_source: None,
             last_decision: None,
+            tail: None,
             recent_motion: Vec::new(),
             events: Vec::new(),
         }
@@ -391,6 +397,7 @@ impl Life {
             motion: self.motion.clone(),
             motion_source: self.motion_source,
             last_decision: self.last_decision,
+            tail: self.tail.map(|(intent, _)| intent),
             recent_motion: self.recent_motion.clone(),
             changed_at: self.changed_at,
             next_at: self.next_at,
@@ -505,6 +512,10 @@ impl Life {
     }
 
     pub(crate) fn autonomy_poll(&mut self, context: AutonomyContext, mut clock: Clock) {
+        if !context.eligible() || !self.autonomy_eligible(clock)
+            || self.tail.is_some_and(|(_, until)| clock.now >= until) {
+            self.tail = None;
+        }
         // The modern decision service, rather than the fixed-pose random
         // scheduler, owns the authorization of new desktop displacement.
         clock.can_stroll = Some(self.activity == Stroll && context.eligible() && !clock.busy);
@@ -540,9 +551,15 @@ impl Life {
         if decision.action() == crate::autonomy::DecisionAction::Stop && self.motion.is_none() {
             return Err("当前没有等待停止的自主运动。".into());
         }
+        if matches!(decision, Decision::Tail(tail) if !tail.valid()) {
+            return Err("尾部运动参数无效。".into());
+        }
         self.last_decision = Some(DecisionRecord { source, action: decision.action() });
         match decision {
             Decision::Keep => (),
+            Decision::Tail(tail) => {
+                self.tail = Some((tail, clock.now.saturating_add(u64::from(tail.seconds))));
+            }
             Decision::Stop => {
                 self.record_motion(context.point, MotionOutcome::Cancelled, clock.now);
                 self.cancel_autonomous_motion(clock);
@@ -599,6 +616,7 @@ impl Life {
     }
 
     pub(crate) fn cancel_autonomous_motion(&mut self, clock: Clock) {
+        self.tail = None;
         if self.motion.is_some() { self.change(Idle, Outcome::Cancelled, clock, false); }
     }
 
@@ -684,6 +702,7 @@ impl Life {
     }
 
     fn change(&mut self, activity: Activity, outcome: Outcome, clock: Clock, offline: bool) {
+        self.tail = None;
         self.settle(clock.now);
         let now = self.settled_at;
         self.motion = None;

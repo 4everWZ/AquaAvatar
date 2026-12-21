@@ -269,6 +269,24 @@ mod tests {
     }
 
     #[test]
+    fn independent_tail_decision_survives_a_poll_but_not_host_revocation() {
+        let backend = Arc::new(Model {
+            replies: Mutex::new(VecDeque::from([
+                r#"{"action":"tail","tail":{"lift":0.75,"extension":0.5,"curl":1,"pointer":true,"seconds":6}}"#,
+            ])),
+            requests: Mutex::new(Vec::new()),
+        });
+        let chat = Chat::new(Some(backend.clone()), ChatStore::in_memory(), true, Arc::new(|_, _| {}));
+        let initial = chat.verify_autonomy_daytime(1).unwrap();
+        let selected = chat.autonomy_tick(1, context(), true).unwrap();
+        assert_eq!(selected.posture, initial.posture);
+        assert!(selected.motion.is_none() && selected.tail.unwrap().pointer);
+        assert_eq!(chat.autonomy_tick(1, context(), true).unwrap().tail, selected.tail);
+        assert_eq!(backend.requests.lock().unwrap().len(), 1);
+        assert!(chat.cancel_autonomy(1).unwrap().tail.is_none());
+    }
+
+    #[test]
     fn idle_model_initiates_holds_retargets_and_stops_without_fake_arrival() {
         let backend = Arc::new(Model {
             replies: Mutex::new(VecDeque::from([

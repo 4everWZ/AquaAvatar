@@ -13,7 +13,7 @@ const AUTONOMY_SYSTEM: &str = concat!(
     "时段反映生活节奏，夜间也可按真实精力选择活动。只依据观察到的信息；避免重复刚完成或受阻的路线。",
     "工作区横纵坐标均为0到100的整数，左上为原点，纵坐标100为地面。move 的 point 是与当前点距离大于2的新目的地。",
     "prompt 是简短身体意图，urgency 为0到1的数值，gaze 可为空或提供独立的整数注视坐标，mood 可为空或使用 calm/curious/cheerful/focused/playful/sleepy/pouty/surprised。",
-    "只输出符合约束的JSON身体意图。"
+    "tail 可单独控制尾巴，不改变脚步。lift 抬高、extension 伸直均为0到1，curl 为-1到1的有向卷曲，seconds 为持续秒数。pointer 只表示愿意以附近的指针为目标，位置和是否可达由本机判断。没有观察证据时不要宣称接触。只输出符合约束的JSON身体意图。"
 );
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -87,7 +87,25 @@ pub enum DecisionSource { Jetson, Offline }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum DecisionAction { Keep, Stop, Move }
+pub enum DecisionAction { Keep, Stop, Move, Tail }
+
+/// A transient movement request. Never contains a pointer position or an OS operation.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TailIntent {
+    pub lift: f64,
+    pub extension: f64,
+    pub curl: f64,
+    pub pointer: bool,
+    pub seconds: u8,
+}
+
+impl TailIntent {
+    pub(crate) fn valid(self) -> bool {
+        (0.0..=1.0).contains(&self.lift) && (0.0..=1.0).contains(&self.extension)
+            && (-1.0..=1.0).contains(&self.curl) && (1..=12).contains(&self.seconds)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DecisionRecord {
@@ -105,11 +123,14 @@ pub struct MotionRecord {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Decision { Keep, Stop, Move(StrollGoal) }
+pub(crate) enum Decision { Keep, Stop, Move(StrollGoal), Tail(TailIntent) }
 
 impl Decision {
     pub(crate) fn action(&self) -> DecisionAction {
-        match self { Self::Keep => DecisionAction::Keep, Self::Stop => DecisionAction::Stop, Self::Move(_) => DecisionAction::Move }
+        match self {
+            Self::Keep => DecisionAction::Keep, Self::Stop => DecisionAction::Stop,
+            Self::Move(_) => DecisionAction::Move, Self::Tail(_) => DecisionAction::Tail,
+        }
     }
 }
 
@@ -122,6 +143,7 @@ struct ModelDecision {
     urgency: Option<f64>,
     gaze: Option<[u8; 2]>,
     mood: Option<String>,
+    tail: Option<TailIntent>,
     // Older local models sometimes append a short explanation despite the
     // schema instructions. It conveys no authority and is never retained.
     #[serde(rename = "reason")]
@@ -137,6 +159,7 @@ fn parse_decision(output: &str) -> Option<Decision> {
         // legacy model. They have no movement authority.
         "keep" => Some(Decision::Keep),
         "stop" => Some(Decision::Stop),
+        "tail" => body.tail.filter(|intent| intent.valid()).map(Decision::Tail),
         "move" => {
             let gaze = match body.gaze {
                 Some(point) => Some(point_from_grid(point)?),
@@ -221,6 +244,12 @@ pub(crate) fn model_decision(
             "prompt":{"type":"string"}, "urgency":{"enum":[0.0,0.15,0.35,0.6,0.85,1.0]},
             "gaze":{"anyOf":[coordinate,{"type":"null"}]}, "mood":{"enum":moods}
         },"required":["action","point","prompt","urgency","gaze","mood"],"additionalProperties":false},
+        {"type":"object","properties":{"action":{"const":"tail"},"tail":{"type":"object",
+            "properties":{"lift":{"enum":[0,0.25,0.5,0.75,1]},"extension":{"enum":[0,0.25,0.5,0.75,1]},
+                "curl":{"enum":[-1,-0.75,-0.5,-0.25,0,0.25,0.5,0.75,1]},
+                "pointer":{"type":"boolean"},"seconds":{"enum":[2,4,6,8,10,12]}},
+            "required":["lift","extension","curl","pointer","seconds"],"additionalProperties":false}},
+            "required":["action","tail"],"additionalProperties":false},
         {"type":"object","properties":{"action":{"enum":stationary_actions}},
          "required":["action"],"additionalProperties":false}
     ]});
@@ -333,12 +362,21 @@ mod tests {
         });
         assert_eq!(model_decision(&model, &world, context, 0, 100, &cancel), Some(Decision::Stop));
         let schemas = model.0.lock().unwrap();
-        assert_eq!(schemas[0]["oneOf"][1]["properties"]["action"]["enum"], serde_json::json!(["keep"]));
-        assert_eq!(schemas[1]["oneOf"][1]["properties"]["action"]["enum"], serde_json::json!(["keep","stop"]));
+        for (schema, expected) in schemas.iter().zip([vec!["keep"], vec!["keep", "stop"]]) {
+            let branches = schema["oneOf"].as_array().unwrap();
+            assert!(branches.iter().any(|b| b["properties"]["action"]["enum"] == serde_json::json!(expected)));
+            assert!(branches.iter().any(|b| b["properties"]["action"]["const"] == "tail"
+                && b["properties"]["tail"]["properties"]["pointer"]["type"] == "boolean"));
+        }
     }
 
     #[test]
     fn accepts_only_a_complete_bounded_decision() {
+        let tail = r#"{"action":"tail","tail":{"lift":0.5,"extension":1,"curl":-0.7,"pointer":true,"seconds":4}}"#;
+        assert!(matches!(parse_decision(tail), Some(Decision::Tail(TailIntent { pointer: true, .. }))));
+        assert!(parse_decision(&tail.replace("-0.7", "-2")).is_none());
+        assert!(parse_decision(&tail.replace(":4", ":99")).is_none());
+        assert!(parse_decision(&tail.replace("true", "[1,2]")).is_none());
         assert_eq!(parse_decision(r#"{"action":"keep"}"#), Some(Decision::Keep));
         assert_eq!(parse_decision(r#"{"action":"keep","reason":"保持注意"}"#), Some(Decision::Keep));
         assert_eq!(parse_decision(r#"{"action":"keep","point":[20,100],"prompt":"保持","urgency":0.3,"gaze":null,"mood":"calm"}"#), Some(Decision::Keep));

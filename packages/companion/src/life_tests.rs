@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn tail_directive_does_not_replace_or_renew_navigation_and_cannot_resume_after_restart() {
+    use crate::autonomy::{Attention, TailIntent};
+    let mut life = Life::new(100);
+    let context = AutonomyContext {
+        point: [0.2, 0.8], visible: true, allow_motion: true,
+        attention: Attention::Free, fullscreen: false, category: None,
+    };
+    let pose = Decision::Tail(TailIntent { lift: 0.6, extension: 0.2, curl: -0.7, pointer: true, seconds: 3 });
+    life.apply_autonomy(pose.clone(), DecisionSource::Jetson, context, at(100, 14)).unwrap();
+    assert!(life.snapshot().tail.is_some() && life.snapshot().motion.is_none());
+    let reloaded: Life = serde_json::from_str(&serde_json::to_string(&life).unwrap()).unwrap();
+    assert!(reloaded.snapshot().tail.is_none());
+    life.autonomy_poll(context, at(103, 14));
+    assert!(life.snapshot().tail.is_none());
+    let goal = StrollGoal { point: [0.9, 0.4], prompt: "走".into(), urgency: 0.6, gaze: None, mood: None };
+    life.apply_autonomy(Decision::Move(goal.clone()), DecisionSource::Jetson, context, at(104, 14)).unwrap();
+    let before = life.snapshot();
+    life.apply_autonomy(pose, DecisionSource::Jetson, context, at(105, 14)).unwrap();
+    assert_eq!(life.revision(), before.revision);
+    assert_eq!(life.snapshot().next_at, before.next_at);
+    assert_eq!(life.snapshot().motion, Some(goal));
+    life.cancel_autonomous_motion(at(106, 14));
+    assert!(life.snapshot().tail.is_none());
+}
+
+#[test]
 fn autonomous_receipts_match_the_navigation_arrival_tolerance() {
     use crate::autonomy::Attention;
     let mut life = Life::new(100);
