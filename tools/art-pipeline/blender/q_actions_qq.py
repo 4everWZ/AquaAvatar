@@ -214,7 +214,9 @@ def pose_walk(ctx: PoseCtx, t: float):
     for j, fraction in ((1, 0.24), (2, 0.28), (3, 0.48)):
         tail = f"J_Opt_C_FoxTail{j}_01"
         ctx.p_bones[tail].location = ctx.r_rest[tail].transposed() @ Vector((0, 0, drop * fraction))
-    ctx.rot_world("J_Opt_C_FoxTail4_01", -3.5, 0, -4.8 * math.cos(ph - 0.74))
+    # Gentle upward floor-skimming pitch (+1.2 deg around +X) prevents longer 4K crescent flukes
+    # from dipping below z=0 during hip compression while keeping horizontal wag fluid.
+    ctx.rot_world("J_Opt_C_FoxTail4_01", 1.2, 0, -4.8 * math.cos(ph - 0.74))
     bpy.context.view_layer.update()
     for side, phase in phases.items():
         y, z = walk_offset(phase)

@@ -572,9 +572,9 @@ def fix_floating_hair_bows_and_ribbons(scene) -> dict:
                 _shift_mesh_world(obj, best_vec)
 
     # 5. Apply a single continuous C-infinity ambient-space tuck to ALL rear hair meshes so back hair
-    #    compresses smoothly from 350mm -> <=252mm (matching mature-3view-4k.png 233mm) with ZERO new gaps!
-    y_start = 0.155
-    y_cap = 0.252
+    #    compresses smoothly from 350mm -> <=298mm (matching true 4K heel-calibrated target 304.5mm) with ZERO new gaps!
+    y_start = 0.168
+    y_cap = 0.298
     span = y_cap - y_start
     for obj in scene.objects:
         if obj.type != "MESH" or "hair" not in obj.name.lower() or obj.name == "Spring_35_hair_00050":
@@ -589,7 +589,7 @@ def fix_floating_hair_bows_and_ribbons(scene) -> dict:
         mask = w[:, 1] > y_start
         if np.any(mask):
             excess = w[mask, 1] - y_start
-            w[mask, 1] = y_start + span * np.tanh(excess / 0.155)
+            w[mask, 1] = y_start + span * np.tanh(excess / 0.175)
             new_loc = (w @ inv[:3, :3].T + inv[:3, 3]).astype(np.float32)
             obj.data.vertices.foreach_set("co", new_loc.ravel())
             obj.data.update()

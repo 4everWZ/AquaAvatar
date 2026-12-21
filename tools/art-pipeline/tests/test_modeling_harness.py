@@ -63,21 +63,21 @@ def _make_synthetic_tail(
             # 4K 3view-4k calibrated steep vertical anime whale tail with full Side 90° depth,
             # Rear 180° taper, tall arched crescent flukes, and clean central heart notch!
             if form == "chibi":
-                cy = 0.124 + 0.022 * math.sin(min(1.0, t / 0.56) * math.pi * 0.5) + 0.228 * (max(0.0, t - 0.36) / 0.64) ** 1.72
-                cz = 0.405 * ((1.0 - t) ** 1.60) + 0.024
+                cy = 0.124 + 0.022 * math.sin(min(1.0, t / 0.56) * math.pi * 0.5) + 0.232 * (max(0.0, t - 0.50) / 0.50) ** 1.72
+                cz = 0.405 * ((1.0 - t) ** 1.56) + 0.024
                 ped_w = 0.082 + 0.044 * math.exp(-(((t - 0.18) / 0.15) ** 2))
-                fan = max(0.0, (t - 0.60) / 0.40)
+                fan = max(0.0, (t - 0.69) / 0.31)
                 fan_s = fan * fan * (3.0 - 2.0 * fan)
-                half_x = ped_w * (1.0 - fan_s) + 0.310 * fan_s
-                half_d = (0.096 if not non_oblate else 0.165) * (1.0 - 0.42 * (t ** 1.1)) * (1.0 - 0.28 * fan_s) + 0.024 * fan_s * (1.0 - 0.45 * fan)
+                half_x = ped_w * (1.0 - fan_s) + 0.300 * fan_s
+                half_d = (0.096 if not non_oblate else 0.165) * (1.0 - 0.42 * (t ** 1.1)) * (1.0 - 0.30 * fan_s) + 0.023 * fan_s * (1.0 - 0.45 * fan)
             else:
                 cy = 0.104 + 0.068 * math.sin(min(1.0, t / 0.56) * math.pi * 0.5) + 0.232 * (max(0.0, t - 0.38) / 0.62) ** 1.72
-                cz = 0.900 * ((1.0 - t) ** 1.80) + 0.026
+                cz = 0.900 * ((1.0 - t) ** 1.80) + 0.025
                 ped_w = 0.106 * (0.48 + 0.52 * math.sin(min(1.0, t / 0.48) * math.pi))
                 fan = max(0.0, (t - 0.58) / 0.42)
                 fan_s = fan * fan * (3.0 - 2.0 * fan)
-                half_x = ped_w * (1.0 - fan_s) + 0.368 * fan_s
-                half_d = (0.095 if not non_oblate else 0.165) * (1.0 - 0.46 * (t ** 1.15)) * (1.0 - 0.28 * fan_s) + 0.024 * fan_s * (1.0 - 0.42 * fan)
+                half_x = ped_w * (1.0 - fan_s) + 0.366 * fan_s
+                half_d = (0.095 if not non_oblate else 0.165) * (1.0 - 0.48 * (t ** 1.15)) * (1.0 - 0.34 * fan_s) + 0.021 * fan_s * (1.0 - 0.42 * fan)
 
         for j in range(n_seg):
             ang = 2.0 * math.pi * j / n_seg
@@ -393,12 +393,27 @@ class ModelingHarnessTests(unittest.TestCase):
             self.assertIn("fluke_zone_iou", solid_check)
             self.assertIn("fluke_zone_error", solid_check)
 
+            # Closed ahoge loop on top of identical 80x140 body must NEVER flood-fill into a solid beret or hijack crown_y!
+            im_ahoge = Image.new("RGB", (200, 200), (255, 255, 255))
+            for y in range(40, 180):
+                for x in range(60, 140):
+                    im_ahoge.putpixel((x, y), (30, 80, 220))
+            for y in range(18, 40):
+                for x in range(82, 118):
+                    if y in (18, 19, 38, 39) or x in (82, 83, 116, 117):
+                        im_ahoge.putpixel((x, y), (25, 65, 200))
+            ahoge_check = compute_silhouette_iou_and_diff(im_ahoge, im_a)
+            self.assertGreater(ahoge_check["full_iou"], 0.90, f"Closed ahoge loop distorted crown alignment: {ahoge_check}")
+
     def test_blueprint_alignment_gate_rejects_shrunken_side_depth_and_low_flukes(self):
         fake_ref = {
             "side": {
                 "tail_tip_from_heel_H": 0.242,
                 "hair_back_from_heel_H": 0.130,
                 "side_tail_slices": [
+                    {"z_frac_H": 0.03, "front_from_heel_H": 0.02, "back_from_heel_H": 0.24, "depth_H": 0.22},
+                    {"z_frac_H": 0.05, "front_from_heel_H": 0.02, "back_from_heel_H": 0.24, "depth_H": 0.22},
+                    {"z_frac_H": 0.08, "front_from_heel_H": 0.00, "back_from_heel_H": 0.23, "depth_H": 0.23},
                     {"z_frac_H": 0.16, "front_from_heel_H": 0.01, "back_from_heel_H": 0.09, "depth_H": 0.080},
                     {"z_frac_H": 0.25, "front_from_heel_H": 0.03, "back_from_heel_H": 0.12, "depth_H": 0.090},
                     {"z_frac_H": 0.35, "front_from_heel_H": 0.00, "back_from_heel_H": 0.125, "depth_H": 0.122},
@@ -414,38 +429,46 @@ class ModelingHarnessTests(unittest.TestCase):
                     {"z_frac_H": 0.05, "width_H": 0.38, "width_over_skirt": 1.00},
                     {"z_frac_H": 0.07, "width_H": 0.32, "width_over_skirt": 0.84},
                     {"z_frac_H": 0.09, "width_H": 0.19, "width_over_skirt": 0.50},
+                    {"z_frac_H": 0.26, "width_H": 0.065, "width_over_skirt": 0.172},
+                    {"z_frac_H": 0.35, "width_H": 0.102, "width_over_skirt": 0.270},
+                    {"z_frac_H": 0.40, "width_H": 0.126, "width_over_skirt": 0.333},
+                    {"z_frac_H": 0.45, "width_H": 0.157, "width_over_skirt": 0.414},
                 ],
             },
             "structure": {"cross_section_mid_aspect": 1.9, "fluke_planform": {"chord_over_span": 0.30, "notch_depth_over_chord": 0.29}},
         }
         anchors = {"crown_z_m": 1.58, "heel_back_y_m": 0.101, "skirt_max_w_m": 0.660, "head_w_m": 0.286}
         hyb = compute_hybrid_targets(fake_ref, anchors, "mature")
-        # Shrunken tail-13-like slices must FAIL G1b hard gate!
+        # Shrunken tail-13-like slices (plus heel void, shrunken rear upper peduncle & oversized chord/span) MUST FAIL G1b!
         bad_slices = [
-            {"z_frac_H": 0.05, "width_x_mm": 540.0, "min_y_mm": 190.0, "max_y_mm": 440.0, "depth_y_mm": 250.0},
-            {"z_frac_H": 0.07, "width_x_mm": 400.0, "min_y_mm": 160.0, "max_y_mm": 380.0, "depth_y_mm": 220.0},
-            {"z_frac_H": 0.09, "width_x_mm": 280.0, "min_y_mm": 140.0, "max_y_mm": 300.0, "depth_y_mm": 160.0},
+            {"z_frac_H": 0.03, "width_x_mm": 720.0, "min_y_mm": 255.0, "max_y_mm": 455.0, "depth_y_mm": 200.0},
+            {"z_frac_H": 0.05, "width_x_mm": 540.0, "min_y_mm": 220.0, "max_y_mm": 440.0, "depth_y_mm": 220.0},
+            {"z_frac_H": 0.07, "width_x_mm": 400.0, "min_y_mm": 195.0, "max_y_mm": 380.0, "depth_y_mm": 185.0},
+            {"z_frac_H": 0.09, "width_x_mm": 280.0, "min_y_mm": 175.0, "max_y_mm": 300.0, "depth_y_mm": 125.0},
             {"z_frac_H": 0.16, "width_x_mm": 102.0, "min_y_mm": 122.0, "max_y_mm": 203.0, "depth_y_mm": 81.0},
             {"z_frac_H": 0.25, "width_x_mm": 145.0, "min_y_mm": 113.0, "max_y_mm": 211.0, "depth_y_mm": 98.0},
-            {"z_frac_H": 0.35, "width_x_mm": 191.0, "min_y_mm": 107.0, "max_y_mm": 229.0, "depth_y_mm": 122.0},
-            {"z_frac_H": 0.40, "width_x_mm": 202.0, "min_y_mm": 102.0, "max_y_mm": 231.0, "depth_y_mm": 128.0},
+            {"z_frac_H": 0.35, "width_x_mm": 135.0, "min_y_mm": 107.0, "max_y_mm": 229.0, "depth_y_mm": 122.0},
+            {"z_frac_H": 0.40, "width_x_mm": 150.0, "min_y_mm": 102.0, "max_y_mm": 231.0, "depth_y_mm": 128.0},
+            {"z_frac_H": 0.45, "width_x_mm": 180.0, "min_y_mm": 92.0, "max_y_mm": 228.0, "depth_y_mm": 136.0},
         ]
-        bad_res = evaluate_blueprint_alignment("mature", fake_ref, hyb, bad_slices, {"max_posterior_y_mm": 460.0, "fluke_span_mm": 732.0})
+        bad_res = evaluate_blueprint_alignment("mature", fake_ref, hyb, bad_slices, {"max_posterior_y_mm": 460.0, "fluke_span_mm": 732.0, "fluke_chord_over_span": 0.42})
         self.assertFalse(bad_res["pass"])
         joined = " ".join(bad_res["failures"])
-        self.assertIn("blueprint_side_depth_shrunk", joined)
-        self.assertIn("blueprint_rear_fluke_7pctH", joined)
+        for expected in ("blueprint_side_depth_shrunk", "blueprint_rear_fluke_7pctH", "blueprint_side_heel_void_5pctH", "blueprint_rear_peduncle_40pctH", "blueprint_planform_chord_span"):
+            self.assertIn(expected, joined, f"Missing {expected} in {bad_res['failures']}")
 
         good_slices = [
-            {"z_frac_H": 0.05, "width_x_mm": 655.0, "min_y_mm": 185.0, "max_y_mm": 456.0, "depth_y_mm": 271.0},
-            {"z_frac_H": 0.07, "width_x_mm": 530.0, "min_y_mm": 155.0, "max_y_mm": 410.0, "depth_y_mm": 255.0},
-            {"z_frac_H": 0.09, "width_x_mm": 350.0, "min_y_mm": 140.0, "max_y_mm": 340.0, "depth_y_mm": 200.0},
-            {"z_frac_H": 0.16, "width_x_mm": 105.0, "min_y_mm": 125.0, "max_y_mm": 255.0, "depth_y_mm": 130.0},
-            {"z_frac_H": 0.25, "width_x_mm": 135.0, "min_y_mm": 125.0, "max_y_mm": 278.0, "depth_y_mm": 153.0},
-            {"z_frac_H": 0.35, "width_x_mm": 190.0, "min_y_mm": 106.0, "max_y_mm": 298.0, "depth_y_mm": 192.0},
-            {"z_frac_H": 0.40, "width_x_mm": 224.0, "min_y_mm": 95.0, "max_y_mm": 293.0, "depth_y_mm": 198.0},
+            {"z_frac_H": 0.03, "width_x_mm": 725.0, "min_y_mm": 175.0, "max_y_mm": 475.0, "depth_y_mm": 300.0},
+            {"z_frac_H": 0.05, "width_x_mm": 655.0, "min_y_mm": 158.0, "max_y_mm": 460.0, "depth_y_mm": 302.0},
+            {"z_frac_H": 0.07, "width_x_mm": 530.0, "min_y_mm": 146.0, "max_y_mm": 410.0, "depth_y_mm": 264.0},
+            {"z_frac_H": 0.09, "width_x_mm": 350.0, "min_y_mm": 135.0, "max_y_mm": 340.0, "depth_y_mm": 205.0},
+            {"z_frac_H": 0.16, "width_x_mm": 105.0, "min_y_mm": 122.0, "max_y_mm": 255.0, "depth_y_mm": 133.0},
+            {"z_frac_H": 0.25, "width_x_mm": 115.0, "min_y_mm": 120.0, "max_y_mm": 278.0, "depth_y_mm": 158.0},
+            {"z_frac_H": 0.35, "width_x_mm": 182.0, "min_y_mm": 106.0, "max_y_mm": 298.0, "depth_y_mm": 192.0},
+            {"z_frac_H": 0.40, "width_x_mm": 218.0, "min_y_mm": 95.0, "max_y_mm": 293.0, "depth_y_mm": 198.0},
+            {"z_frac_H": 0.45, "width_x_mm": 264.0, "min_y_mm": 85.0, "max_y_mm": 284.0, "depth_y_mm": 199.0},
         ]
-        good_res = evaluate_blueprint_alignment("mature", fake_ref, hyb, good_slices, {"max_posterior_y_mm": 483.0, "fluke_span_mm": 730.0})
+        good_res = evaluate_blueprint_alignment("mature", fake_ref, hyb, good_slices, {"max_posterior_y_mm": 483.0, "fluke_span_mm": 730.0, "fluke_chord_over_span": 0.31})
         self.assertTrue(good_res["pass"], f"Expected blueprint-aligned tail to pass G1b: {good_res['failures']}")
 
     def test_build_audit_workbench_generates_html_and_svg_blueprints(self):

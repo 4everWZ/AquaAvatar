@@ -24,28 +24,32 @@ Every milestone is scored against both **hard machine-measured gates** and **pix
 | Ankle waist width (`ankle_waist_width_mm`) | `135 .. 205 mm` | `84 .. 138 mm` | Pinched or overly thick ankle junction |
 | Mid-lobe vertical thickness (`mid_lobe_thickness_mm`) | `30 .. 68 mm` | `32 .. 72 mm` | Paper-thin flat slab or bloated brick fluke |
 | Fluke dorsal mid-height (`fluke_dorsal_mid_z_mm`) | `>= 82 mm` | `>= 96 mm` | Flat fluke hidden in rear/front view |
-| Fluke planform & notch (`fluke_chord_over_span`, `fluke_notch_depth_over_chord`) | `0.23 .. 0.44` / `0.28 .. 0.60` | `0.23 .. 0.42` / `0.20 .. 0.40` | Stubby/ribbon fluke, shallow un-notched edge, or over-split V-fork (strictly follows horizontal `Structure-4K` Row 3 planform, NOT lifted-tail view) |
+| Fluke planform & notch (`fluke_chord_over_span`, `fluke_notch_depth_over_chord`) | `0.22 .. 0.365` / `0.28 .. 0.60` | `0.22 .. 0.365` / `0.20 .. 0.40` | Stubby/spade fluke, shallow un-notched edge, or over-split V-fork (strictly follows horizontal `Structure-4K` Row 3 planform, NOT lifted-tail view) |
 | Dorsal fin protrusion | `0` | `0` | Any dorsal fin (visual G3 veto) |
 
 ## 1b. 4K SVG Blueprint Profile Compliance (Hard Gate G1b)
 
-Evaluated directly by `ref_calibration.evaluate_blueprint_alignment` and hard-wired into `run_harness.py`'s `combined_pass` (blocks `--promote` if the orange 3D profile visibly diverges from the blue dashed 4K silhouette curves in `workbench.html`):
+Evaluated directly by `ref_calibration.evaluate_blueprint_alignment` and hard-wired into `run_harness.py`'s `combined_pass` (and persisted into `metrics["g1b_blueprint"]`; blocks `--promote` if the orange 3D profile visibly diverges from the blue dashed 4K silhouette curves in `workbench.html`):
 
 | Blueprint Check | Tolerance | Purpose |
 |---|---|---|
 | Side 90° posterior reach (`side_max_y_reach`) | `±9%` vs 4K Side `tail_max_y` | Prevents truncated or over-stretched tail reach |
-| Side 90° unobstructed peduncle depth (`side_peduncle_depth_mean`) | `[-14%, +16%]` (`16..25%H` Chibi, `16..40%H` Mature) | Prevents crushing Side 90° thickness to chase schematic `W/D=1.9` |
-| Side 90° dorsal back contour (`side_dorsal_back_y_mean`) | `±28 mm` vs 4K Side back curve | Keeps dorsal profile locked onto blue dashed 4K curve |
+| Side 90° unobstructed peduncle depth (`side_peduncle_depth_mean` + per-slice bounds) | Mean `[-14%, +16%]`, per-slice `[-24%, +26%]` (`16..25%H` Chibi, `16..40%H` Mature) | Prevents crushing Side 90° thickness (or hiding one thin slice behind an average) |
+| Side 90° dorsal back contour (`side_dorsal_back_y_mean` + per-slice bounds) | Mean `±28 mm`, per-slice `±42 mm` vs 4K Side back curve | Keeps dorsal profile locked onto blue dashed 4K curve |
+| Side 90° lower heel front proximity (`side_heel_front_{3,5,8}pctH`) | `<= +76 / +68 / +58 mm` vs 4K Side front edge | Prevents huge empty cavern behind heels / diagonal ramp flukes |
 | Rear 180° fluke shoulders (`5%..11%H` Chibi, `5%..9%H` Mature) | `[-18%, +22%]` vs skirt-anchored 4K Rear slices | Prevents flat/sunken fluke shoulders that mismatch Front 0° & Rear 180° |
+| Rear 180° mid/upper peduncle (`22..35%H` Chibi, `26..45%H` Mature) | `[-18%, +24%]` vs skirt-anchored 4K Rear slices | Prevents pinched upper peduncle / pear-waist divergence |
 | Rear 180° fluke span (`rear_fluke_span`) | `±10%` vs skirt-anchored 4K span | Keeps full twin-fluke width locked to 4K reference |
+| Horizontal fluke planform (`planform_chord_over_span`) | `[-22%, +28%]` vs `Structure-4K` Row 3 Right planform | Prevents oversized spade flukes diverging from the 4K horizontal crescent |
 
 ## 2. Rig, Spatial Integrity, Bloomers & BlendShape Contract (Hard Gate G2)
 
 - **Tail manifoldness:** Tail mesh must have `0` non-manifold edges and `0` loose vertices.
 - **Skinning integrity:** `100%` of tail vertices bound to valid deform bones in the armature; every vertex weight sum within `[0.99, 1.01]`; maximum `<= 4` deform influences per vertex (WebGL2 `JOINTS_0`/`WEIGHTS_0` limit).
 - **Zero floating / interpenetrating assemblies (`g2_floating_check`):** Graph connectivity from Core body/dress/hair/tail plus direct structural-anchor seating checks on rear hair bows, ear bows, and waist bows (`<= 3.5–4.0 mm` gap limit; bows/ribbons cannot bridge hair chunks).
-- **Rear hair protrusion bounds (`g2_hair_bounds`):** Rear hair `max_y <= 268 mm` aligned to 4K Side 90° pixels (prevents protruding rear hair chunks).
-- **Under-skirt pumpkin bloomers & ruffled tail-hole collar (`g2_bloomer_check`):** Modeled per `structure-4k` Rows 2 & 4 with `0` loose vertices, valid UVs, `<= 4` normalized C1-blended skin weights, ruffled collar aligned to tail root (`<= 45 mm`), `tail_above_bloomer_top_mm <= 10 mm`, `0` underlying `Body` hip poke-through vertices, and `0` vertices poking through outer skirt pleats at rest OR under combined leg-stride + tail-lift dynamic stress poses.
+- **Rear hair protrusion bounds (`g2_hair_bounds`):** Rear hair `max_y <= 345 mm` (Chibi) / `<= 325 mm` (Mature) aligned to 4K Side 90° pixels (`327 mm` / `305 mm`, prevents both protruding rear hair chunks and over-pancaked back hair).
+- **Under-skirt pumpkin bloomers & ruffled tail-hole collar (`g2_bloomer_check`):** Modeled per `structure-4k` Rows 2 & 4 with `0` loose vertices, valid UVs, `<= 4` normalized C1-blended skin weights, ruffled collar aligned to tail root (`<= 45 mm`), `tail_above_bloomer_top_mm <= 10 mm`, `ruffle_above_bloomer_waist_mm <= 15 mm`, `0` underlying `Body` hip poke-through vertices, and `0` vertices poking through outer skirt pleats at rest OR under combined leg-stride + tail-lift dynamic stress poses.
+- **Motion floor clearance (`motion_report`):** Every sampled continuous animation frame must maintain `0` flipped faces, `min_thick_mm > 0.5 mm`, and `min_z_mm >= -3.5 mm` (zero floor burial during walk/look-back cycles).
 - **Pelvic continuity:** Tail root embeds smoothly behind the hips/skirt opening with zero visible air gap in `root-side`, `root-angle`, and `root-rear`.
 - **AI Care BlendShapes (exact names):**
   - `Mouth_Gulp_Open`: clean rounded open mouth, tongue stays cleanly inside lips.

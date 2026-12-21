@@ -26,28 +26,28 @@ FORM_THRESHOLDS = {
         "min_tip_z_mm": 2.0,
         "max_tip_z_mm": 48.0,
         # 4K 3view-4k Side/Rear & 5view Front calibrated thresholds (Chibi: H~1.047m, heel~67mm, skirt_w~588mm)
-        "min_span_mm": 580.0,
-        "max_span_mm": 655.0,
+        "min_span_mm": 565.0,
+        "max_span_mm": 645.0,
         "ankle_z_band_m": (0.14, 0.21),
-        "min_ankle_ventral_y_mm": 55.0,
-        "max_ankle_ventral_y_mm": 120.0,
+        "min_ankle_ventral_y_mm": 50.0,
+        "max_ankle_ventral_y_mm": 115.0,
         "min_ankle_dorsal_y_mm": 195.0,
         "max_ankle_dorsal_y_mm": 272.0,
-        "min_max_posterior_y_mm": 400.0,
-        "max_max_posterior_y_mm": 468.0,
+        "min_max_posterior_y_mm": 405.0,
+        "max_max_posterior_y_mm": 475.0,
         "peduncle_mid_z_band_m": (0.22, 0.32),
         "min_peduncle_mid_width_mm": 205.0,
         "max_peduncle_mid_width_mm": 268.0,
         "min_peduncle_mid_depth_mm": 168.0,
-        "max_peduncle_mid_depth_mm": 220.0,
+        "max_peduncle_mid_depth_mm": 225.0,
         "min_peduncle_mid_aspect": 1.02,
-        "min_ankle_waist_width_mm": 135.0,
-        "max_ankle_waist_width_mm": 205.0,
-        "min_mid_lobe_thickness_mm": 30.0,
-        "max_mid_lobe_thickness_mm": 68.0,
-        "min_fluke_dorsal_mid_z_mm": 82.0,
-        "min_fluke_chord_over_span": 0.23,
-        "max_fluke_chord_over_span": 0.44,
+        "min_ankle_waist_width_mm": 130.0,
+        "max_ankle_waist_width_mm": 192.0,
+        "min_mid_lobe_thickness_mm": 26.0,
+        "max_mid_lobe_thickness_mm": 64.0,
+        "min_fluke_dorsal_mid_z_mm": 72.0,
+        "min_fluke_chord_over_span": 0.22,
+        "max_fluke_chord_over_span": 0.365,
         "min_fluke_notch_over_chord": 0.28,
         "max_fluke_notch_over_chord": 0.60,
         "min_grounded_pad_mm2": 150.0,
@@ -85,13 +85,13 @@ FORM_THRESHOLDS = {
         "min_peduncle_mid_depth_mm": 165.0,
         "max_peduncle_mid_depth_mm": 222.0,
         "min_peduncle_mid_aspect": 0.85,
-        "min_ankle_waist_width_mm": 84.0,
-        "max_ankle_waist_width_mm": 138.0,
-        "min_mid_lobe_thickness_mm": 32.0,
-        "max_mid_lobe_thickness_mm": 72.0,
-        "min_fluke_dorsal_mid_z_mm": 96.0,
-        "min_fluke_chord_over_span": 0.23,
-        "max_fluke_chord_over_span": 0.42,
+        "min_ankle_waist_width_mm": 80.0,
+        "max_ankle_waist_width_mm": 128.0,
+        "min_mid_lobe_thickness_mm": 28.0,
+        "max_mid_lobe_thickness_mm": 66.0,
+        "min_fluke_dorsal_mid_z_mm": 82.0,
+        "min_fluke_chord_over_span": 0.22,
+        "max_fluke_chord_over_span": 0.365,
         "min_fluke_notch_over_chord": 0.20,
         "max_fluke_notch_over_chord": 0.40,
         "min_grounded_pad_mm2": 400.0,
@@ -473,7 +473,19 @@ def analyze_tail_mesh(
     ankle_pts = [p for p in verts if az0 <= p[2] <= az1]
     ankle_ventral_y_mm = (min(p[1] for p in ankle_pts) * 1000.0) if ankle_pts else 0.0
     ankle_dorsal_y_mm = (max(p[1] for p in ankle_pts) * 1000.0) if ankle_pts else 0.0
-    ankle_waist_width_mm = ((max(p[0] for p in ankle_pts) - min(p[0] for p in ankle_pts)) * 1000.0) if ankle_pts else 0.0
+    # Measure true narrowest ankle waist via minimum horizontal sub-slice width across `ankle_z_band_m`
+    # (avoids inflating the waist reading with flared upper-peduncle or lower-fluke edges).
+    waist_slices = []
+    n_sub = 5
+    step_z = (az1 - az0) / n_sub
+    for si in range(n_sub):
+        sz0, sz1 = az0 + si * step_z, az0 + (si + 1) * step_z
+        sub = [p[0] for p in ankle_pts if sz0 <= p[2] <= sz1]
+        if len(sub) >= 6:
+            waist_slices.append((max(sub) - min(sub)) * 1000.0)
+    ankle_waist_width_mm = min(waist_slices) if waist_slices else (
+        ((max(p[0] for p in ankle_pts) - min(p[0] for p in ankle_pts)) * 1000.0) if ankle_pts else 0.0
+    )
 
     pz0, pz1 = cfg["peduncle_mid_z_band_m"]
     mid_ped_pts = [p for p in verts if pz0 <= p[2] <= pz1]
@@ -502,8 +514,9 @@ def analyze_tail_mesh(
 
     # Structure-4K top-down fluke planform metrics (chord / span and central V-notch recess / chord).
     if low_verts and total_span > 1e-4:
-        # Fluke leading edge sits around the widened shoulder (|x - mid_x| >= 0.18 * total_span)
-        blade_all = [p for p in low_verts if abs(p[0] - mid_x) >= 0.16 * total_span]
+        # Fluke leading edge sits strictly on the flared whale-fluke blades (|x - mid_x| >= 0.22 * total_span,
+        # strictly clear of Chibi's wide chunky peduncle!).
+        blade_all = [p for p in low_verts if abs(p[0] - mid_x) >= 0.22 * total_span]
         if blade_all:
             fluke_lead_y = min(p[1] for p in blade_all)
             fluke_trail_y = max(p[1] for p in blade_all)

@@ -620,6 +620,8 @@ def run_form_milestone(
         hyb = compute_hybrid_targets(ref_px, metrics["body_anchors"], form)
         g1b_report = evaluate_blueprint_alignment(form, ref_px, hyb, metrics["tail_slices"], g1)
         g1b_report["skipped"] = False
+        metrics["g1b_blueprint"] = g1b_report
+        metrics_json.write_text(json.dumps(metrics, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     if not skip_render:
         sheet_path = build_alignment_sheet(

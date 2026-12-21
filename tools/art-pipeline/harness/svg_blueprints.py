@@ -205,3 +205,48 @@ def build_svg_planform_and_cross_section(form: str, ref_px: dict[str, Any], actu
         + f'<text x="16" y="{h-14}" font-size="10" fill="#475569">Horizontal Fluke Planform: Chord/Span={c_over_s:.2f} | Notch/Chord={n_over_c:.2f} | Bloomer tail-hole (Q2)</text>'
         + "</svg>"
     )
+
+
+def audit_reference_contradictions(form: str, ref_px: dict[str, Any], hybrid: dict[str, Any]) -> list[dict[str, str]]:
+    """Collect explicit geometric & visual contradictions across 4K reference sheets vs 3D anchors."""
+    side = ref_px["side"]
+    rear = ref_px["rear"]
+    st = ref_px["structure"]
+    z_mid_rear = 0.28 if form == "chibi" else 0.35
+    z_mid_side = 0.20 if form == "chibi" else 0.35
+    side_mid = min(side["side_tail_slices"], key=lambda s: abs(s["z_frac_H"] - z_mid_side)) if side["side_tail_slices"] else None
+    rear_mid = min(rear["rear_tail_slices"], key=lambda s: abs(s["z_frac_H"] - z_mid_rear)) if rear["rear_tail_slices"] else None
+    wd_3view = round(rear_mid["width_H"] / side_mid["depth_H"], 2) if (side_mid and rear_mid and side_mid["depth_H"] > 0.02) else None
+    wd_struct = st.get("cross_section_mid_aspect")
+    anc = hybrid["anchors_mm"]
+    skirt_h_model = round(anc["skirt_max_w_mm"] / max(1.0, anc["crown_H_mm"]), 3)
+    skirt_h_4k = round(float(rear.get("skirt_max_w_H", 0.0)), 3)
+    notch_4k = (st.get("fluke_planform") or {}).get("notch_depth_over_chord")
+
+    return [
+        {
+            "topic": "水平双叶外形 vs 抬尾仰视图 (Structure-4K Row 3 vs Row 4)",
+            "conflict": "Structure-4K 第 4 排中图（抬尾仰视）把尾叶画得偏窄尖且略带侧翻扭转，与第 3 排右图（水平俯视宽新月双叶）及 3view-4k 背视明显矛盾。",
+            "resolution": "严格遵从用户补充澄清：双叶形状与严格水平朝向仅以 Structure-4K 第 3 排水平俯视图为准；第 4 排仰视图仅用于灯笼裤尾孔衔接结构、腹面过渡与尾部柔韧性。",
+        },
+        {
+            "topic": "尾柄截面扁度 (3view-4k 侧/背投影 vs Structure-4K 截面图)",
+            "conflict": f"Structure-4K 截面示意图测得中段扁度 W/D={wd_struct}，但 3view-4k 正侧深度与正背宽度直接比值仅 W/D={wd_3view if wd_3view is not None else 'N/A'}（两张 4K 设定图存在明显几何自相矛盾）。",
+            "resolution": "严格以 3view-4k 正侧 90° 与正背 180° 蓝色蓝图轮廓为最高几何权威（绝不再为迎合截面示意图 W/D=1.9 而压扁正侧厚度）；正侧深度与正背宽度同步贴合蓝图实测切片。",
+        },
+        {
+            "topic": "尾巴中缝矩形强高光 (3view/5view 立绘 vs 自然光照要求)",
+            "conflict": "3view-4k 与 5view-details-4k 背视在尾背正中画有极强的矩形条状高光，属平面插画风格化处理，在 3D 旋转视角下会显假。",
+            "resolution": "遵从用户明确要求：不还原该矩形高光条，统一使用自然定向卡通光影与蓝白平滑渐变。",
+        },
+        {
+            "topic": "现有精修 .blend 躯干/裙摆比例 vs 4K 身高比 (%H vs 局部锚点)",
+            "conflict": f"现有 .blend 裙宽/身高比 = {skirt_h_model:.3f} vs 4K 背视 = {skirt_h_4k:.3f}（且 Mature 3D 站姿采用双手前叠而非 5view-4k 双臂下垂），导致按身高 %H 与按裙宽锚定得出的横向目标相差约 {abs(hybrid['targets']['fluke_span_mm']['h_mm'] - hybrid['targets']['fluke_span_mm']['anchor_mm']):.0f} mm。",
+            "resolution": "严格执行 Q1 混合锚点标定：垂直高度/后伸/间隙按 %H，尾翼展/尾柄宽/腰结等横向尺度按 .blend 局部裙宽锚定，并在上表同时披露两列数值；Front 0° 剪影 IoU 仅作评分提示。",
+        },
+        {
+            "topic": "中央缺口深度 (Structure-4K 俯视 vs 文字规范)",
+            "conflict": f"{form.capitalize()} Structure-4K 水平尾叶实测中央缺口/弦长 = {notch_4k}（Chibi 约 0.50 偏深心形，Mature 约 0.29 偏浅柔心形，与 docs/mature-art.md「浅缺口」一致）。",
+            "resolution": "双形态分别按各自 Structure-4K 水平俯视缺口比精标，不再对 Mature 套用过深的 V 型深叉。",
+        },
+    ]

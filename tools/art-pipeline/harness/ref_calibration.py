@@ -15,11 +15,20 @@ from typing import Any
 
 from PIL import Image, ImageDraw
 
-from svg_blueprints import (  # noqa: F401
-    build_svg_planform_and_cross_section,
-    build_svg_rear_blueprint,
-    build_svg_side_blueprint,
-)
+try:
+    from .svg_blueprints import (  # noqa: F401
+        audit_reference_contradictions,
+        build_svg_planform_and_cross_section,
+        build_svg_rear_blueprint,
+        build_svg_side_blueprint,
+    )
+except ImportError:
+    from svg_blueprints import (  # noqa: F401
+        audit_reference_contradictions,
+        build_svg_planform_and_cross_section,
+        build_svg_rear_blueprint,
+        build_svg_side_blueprint,
+    )
 
 # Verified normalized/pixel ROIs on the 6 local 4K reference sheets.
 # Used purely for local measurement & cropping; never published.
@@ -188,10 +197,17 @@ def measure_4k_reference_pack(ref_dir: Path, form: str, ruler_out_dir: Path | No
                     hair_back_max = sp_h[1]
 
             # Stratified tail side slices (front/back strictly relative to TRUE shoe heel)
+            # Chibi's navy dress skirt & hair completely occlude the tail above 25%H in Side 90°,
+            # so sample only the visible unoccluded tail range to keep the blue blueprint artifact-free.
             side_slices = []
             tail_max_x = x_heel
             white_break = max(12, int(0.012 * h_crown))
-            for zf in (0.01, 0.03, 0.05, 0.08, 0.12, 0.16, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45):
+            side_zfs = (
+                (0.01, 0.03, 0.05, 0.08, 0.12, 0.16, 0.20, 0.25)
+                if form == "chibi"
+                else (0.01, 0.03, 0.05, 0.08, 0.12, 0.16, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45)
+            )
+            for zf in side_zfs:
                 yy = int(round(y_sole - zf * h_crown))
                 if yy < y0 or yy >= y1:
                     continue
@@ -219,11 +235,12 @@ def measure_4k_reference_pack(ref_dir: Path, form: str, ruler_out_dir: Path | No
                     runs.append((tx0, tx1))
                 if runs:
                     tx0, tx1 = max(runs, key=lambda r: r[1] - r[0])
-                    # Extend left slightly across pearlescent ventral belly (not skin, not bg)
+                    # Extend left smoothly across pearlescent lavender-white ventral belly (stopping at skin, shoe, or bg)
                     bx = tx0 - 1
-                    while bx > max(x0, sx0 - 12):
+                    min_bx = max(x0, (x_heel - 2) if zf <= 0.11 else (sx0 - 12))
+                    while bx > min_bx:
                         r, g, b = px3[bx, yy]
-                        if _is_skin(r, g, b) or not _is_nonwhite(r, g, b) or b < r - 4 or (r + g + b) >= 735:
+                        if _is_skin(r, g, b) or _is_shoe_dark(r, g, b) or (r >= 247 and g >= 247 and b >= 247) or b < r - 4:
                             break
                         tx0, bx = bx, bx - 1
                     if zf <= 0.15 and tx1 > tail_max_x:
@@ -617,6 +634,26 @@ def _fill_interior_holes(raw_mask: Image.Image) -> Image.Image:
     return filled
 
 
+def _find_true_crown_y(raw_mask: Image.Image) -> int:
+    """Locate true head crown Y via sustained filled-pixel density (immune to wide ahoge curls/loops)."""
+    w, h = raw_mask.size
+    data = raw_mask.tobytes()
+    counts = [sum(1 for x in range(w) if data[y * w + x] > 127) for y in range(h)]
+    upper = sorted(counts[: max(1, h // 2)])
+    ref_w = upper[int(0.85 * (len(upper) - 1))] if upper else 1
+    thr = max(6, int(ref_w * 0.42))
+    run_need = max(3, int(round(h * 0.015)))
+    consec = 0
+    for y, c in enumerate(counts):
+        if c >= thr:
+            consec += 1
+            if consec >= run_need:
+                return y - run_need + 1
+        else:
+            consec = 0
+    return 0
+
+
 def _extract_foreground_bbox(im: Image.Image) -> tuple[Image.Image, tuple[int, int, int, int]]:
     """Return clean solid main-figure 1-bit mask ('L' 0/255) and its tight bbox on `im`."""
     rgba = im.convert("RGBA")
@@ -624,12 +661,23 @@ def _extract_foreground_bbox(im: Image.Image) -> tuple[Image.Image, tuple[int, i
     amin, _ = alpha.getextrema()
     if amin < 250:
         raw_mask = alpha.point(lambda a: 255 if a > 24 else 0)
-    else:
-        gray = rgba.convert("L")
-        raw_mask = _fill_interior_holes(gray.point(lambda v: 255 if v < 244 else 0))
-    clean_mask = _largest_component_mask(raw_mask)
-    bb = clean_mask.getbbox() or raw_mask.getbbox() or (0, 0, im.width, im.height)
-    return clean_mask.crop(bb), bb
+        clean_mask = _largest_component_mask(raw_mask)
+        bb = clean_mask.getbbox() or raw_mask.getbbox() or (0, 0, im.width, im.height)
+        return clean_mask.crop(bb), bb
+
+    gray = rgba.convert("L")
+    raw_fg = gray.point(lambda v: 255 if v < 244 else 0)
+    clean_raw = _largest_component_mask(raw_fg)
+    solid_mask = _largest_component_mask(_fill_interior_holes(raw_fg))
+    bb = clean_raw.getbbox() or solid_mask.getbbox() or (0, 0, im.width, im.height)
+    rc = clean_raw.crop(bb)
+    sc = solid_mask.crop(bb)
+    # Keep closed ahoge loops above the true head crown unfilled (never flood-fill sky inside ahoge!)
+    crown_y = min(_find_true_crown_y(rc), int(rc.height * 0.16))
+    if crown_y > 0:
+        w = rc.width
+        sc = Image.frombytes("L", sc.size, rc.tobytes()[: crown_y * w] + sc.tobytes()[crown_y * w :])
+    return sc, bb
 
 
 def _extract_foreground_mask(im: Image.Image) -> Image.Image:
@@ -639,22 +687,10 @@ def _extract_foreground_mask(im: Image.Image) -> Image.Image:
 
 
 def _mask_crown_and_centroid(mask: Image.Image) -> tuple[int, float]:
-    """Locate true crown Y (skipping thin ahoge curls) and upper-body horizontal centroid (tail-invariant)."""
+    """Locate true crown Y (skipping thin/looped ahoge curls) and upper-body horizontal centroid (tail-invariant)."""
     w, h = mask.size
+    crown_y = _find_true_crown_y(mask)
     data = mask.tobytes()
-    # Find max width in upper/mid figure to skip thin ahoge strands (< 22% of max body width)
-    row_spans: list[int] = []
-    for y in range(h):
-        row = y * w
-        lx = rx = -1
-        for x in range(w):
-            if data[row + x] > 127:
-                if lx < 0:
-                    lx = x
-                rx = x
-        row_spans.append((rx - lx + 1) if lx >= 0 else 0)
-    max_w = max(row_spans) if row_spans else w
-    crown_y = next((y for y, sp in enumerate(row_spans) if sp >= max(4, int(max_w * 0.22))), 0)
     body_h = max(1, h - crown_y)
     # Upper-body band (head + torso, 12%..56% below crown) keeps Side 90° anchored to body/head, not tail reach!
     y0 = min(h - 1, crown_y + int(body_h * 0.12))
@@ -859,7 +895,7 @@ def evaluate_blueprint_alignment(
     if not tip_ok:
         failures.append(f"blueprint_side_reach: {tip_actual:.1f}mm vs 4K {tip_target:.1f}mm ({tip_err_pct*100:+.1f}%)")
 
-    # 2. Side 90° peduncle thickness & dorsal contour along unobstructed vertical band
+    # 2. Side 90° peduncle thickness & dorsal contour (both mean AND per-slice worst bounds!)
     side_z_band = (0.16, 0.20, 0.25) if form == "chibi" else (0.16, 0.20, 0.25, 0.30, 0.35, 0.40)
     side_slices = ref_px["side"]["side_tail_slices"]
     depth_ratios, back_errs = [], []
@@ -870,10 +906,16 @@ def evaluate_blueprint_alignment(
         act_b = _interp_actual(zf, "max_y_mm")
         if ref_d_h and act_d is not None:
             ref_d = ref_d_h * H_mm
-            depth_ratios.append((act_d - ref_d) / max(1.0, ref_d))
+            dr = (act_d - ref_d) / max(1.0, ref_d)
+            depth_ratios.append(dr)
+            if not (-0.22 <= dr <= 0.28):
+                failures.append(f"blueprint_side_depth_{int(round(zf*100))}pctH: {act_d:.1f}mm vs 4K {ref_d:.1f}mm ({dr*100:+.1f}%)")
         if ref_b_h is not None and act_b is not None:
             ref_b = heel_mm + ref_b_h * H_mm
-            back_errs.append(act_b - ref_b)
+            be = act_b - ref_b
+            back_errs.append(be)
+            if abs(be) > 38.0:
+                failures.append(f"blueprint_side_back_{int(round(zf*100))}pctH: {act_b:.1f}mm vs 4K {ref_b:.1f}mm ({be:+.1f}mm)")
     if depth_ratios:
         mean_depth_err = sum(depth_ratios) / len(depth_ratios)
         d_ok = -0.14 <= mean_depth_err <= 0.16
@@ -887,23 +929,38 @@ def evaluate_blueprint_alignment(
         if not b_ok:
             failures.append(f"blueprint_side_back_y: mean_err={mean_back_err:+.1f}mm exceeds +-28mm")
 
-    # 3. Rear 180° fluke-shoulder width profile (5%H..11%H) — catches flat/low fluke shoulders!
+    # 2b. Side 90° lower heel-bend & horizontal fluke extension (prevents giant 80-180mm void behind heel!)
+    heel_caps = ((0.03, 76.0), (0.05, 62.0), (0.08, 60.0)) if form == "chibi" else ((0.03, 82.0), (0.05, 66.0), (0.08, 66.0))
+    for zf, cap_mm in heel_caps:
+        ref_f_h = _interp_ref(side_slices, zf, "front_from_heel_H")
+        act_f = _interp_actual(zf, "min_y_mm")
+        if ref_f_h is not None and act_f is not None:
+            ref_f = heel_mm + ref_f_h * H_mm
+            gap_err = act_f - ref_f
+            ok_hf = gap_err <= cap_mm
+            checks.append({"metric": f"side_heel_front_{int(round(zf*100))}pctH", "target_mm": round(ref_f, 1), "actual_mm": round(act_f, 1), "err_mm": round(gap_err, 1), "pass": ok_hf})
+            if not ok_hf:
+                failures.append(f"blueprint_side_heel_void_{int(round(zf*100))}pctH: front={act_f:.1f}mm vs 4K {ref_f:.1f}mm ({gap_err:+.1f}mm > {cap_mm:.0f}mm)")
+
+    # 3. Rear 180° fluke-shoulder & peduncle width profile — catches both sunken shoulders AND shrunken upper peduncle!
     rear_slices = ref_px["rear"]["rear_tail_slices"]
     sh_zs = (0.05, 0.07, 0.09, 0.11) if form == "chibi" else (0.05, 0.07, 0.09)
-    sh_errs = []
-    for zf in sh_zs:
+    ped_zs = (0.22, 0.30, 0.35) if form == "chibi" else (0.26, 0.35, 0.40, 0.45)
+    for zf, metric_pfx, fail_pfx, lo_t, hi_t in [
+        *((z, "rear_fluke_w", "blueprint_rear_fluke", -0.18, 0.22) for z in sh_zs),
+        *((z, "rear_peduncle_w", "blueprint_rear_peduncle", -0.18, 0.24) for z in ped_zs),
+    ]:
         ref_w_sk = _interp_ref(rear_slices, zf, "width_over_skirt")
         act_w = _interp_actual(zf, "width_x_mm")
         if ref_w_sk and act_w is not None:
             ref_w = ref_w_sk * skirt_mm
             err_p = (act_w - ref_w) / max(1.0, ref_w)
-            sh_errs.append(err_p)
-            ok_s = -0.18 <= err_p <= 0.22
-            checks.append({"metric": f"rear_fluke_w_{int(round(zf*100))}pctH", "target_mm": round(ref_w, 1), "actual_mm": round(act_w, 1), "err_pct": round(err_p * 100.0, 1), "pass": ok_s})
+            ok_s = lo_t <= err_p <= hi_t
+            checks.append({"metric": f"{metric_pfx}_{int(round(zf*100))}pctH", "target_mm": round(ref_w, 1), "actual_mm": round(act_w, 1), "err_pct": round(err_p * 100.0, 1), "pass": ok_s})
             if not ok_s:
-                failures.append(f"blueprint_rear_fluke_{int(round(zf*100))}pctH: {act_w:.1f}mm vs 4K {ref_w:.1f}mm ({err_p*100:+.1f}%)")
+                failures.append(f"{fail_pfx}_{int(round(zf*100))}pctH: {act_w:.1f}mm vs 4K {ref_w:.1f}mm ({err_p*100:+.1f}%)")
 
-    # 4. Rear 180° fluke span & upper/mid peduncle width
+    # 4. Rear 180° fluke span & Structure-4K horizontal fluke planform chord/span
     span_t = float(hybrid["targets"]["fluke_span_mm"]["anchor_mm"])
     span_a = float(g1_metrics.get("fluke_span_mm", 0.0))
     span_err = (span_a - span_t) / max(1.0, span_t)
@@ -912,50 +969,13 @@ def evaluate_blueprint_alignment(
     if not span_ok:
         failures.append(f"blueprint_rear_fluke_span: {span_a:.1f}mm vs 4K {span_t:.1f}mm ({span_err*100:+.1f}%)")
 
+    cs_t = (ref_px.get("structure", {}).get("fluke_planform") or {}).get("chord_over_span")
+    cs_a = g1_metrics.get("fluke_chord_over_span")
+    if isinstance(cs_t, (int, float)) and isinstance(cs_a, (int, float)) and cs_t > 0.05 and cs_a > 0.05:
+        cs_err = (cs_a - cs_t) / cs_t
+        cs_ok = -0.22 <= cs_err <= 0.28
+        checks.append({"metric": "planform_chord_over_span", "target": round(cs_t, 3), "actual": round(cs_a, 3), "err_pct": round(cs_err * 100.0, 1), "pass": cs_ok})
+        if not cs_ok:
+            failures.append(f"blueprint_planform_chord_span: {cs_a:.3f} vs 4K {cs_t:.3f} ({cs_err*100:+.1f}%)")
+
     return {"pass": len(failures) == 0, "failures": failures, "checks": checks}
-
-
-def audit_reference_contradictions(form: str, ref_px: dict[str, Any], hybrid: dict[str, Any]) -> list[dict[str, str]]:
-    """Collect explicit geometric & visual contradictions across 4K reference sheets vs 3D anchors."""
-    side = ref_px["side"]
-    rear = ref_px["rear"]
-    st = ref_px["structure"]
-    z_mid_rear = 0.28 if form == "chibi" else 0.35
-    z_mid_side = 0.20 if form == "chibi" else 0.35
-    side_mid = min(side["side_tail_slices"], key=lambda s: abs(s["z_frac_H"] - z_mid_side)) if side["side_tail_slices"] else None
-    rear_mid = min(rear["rear_tail_slices"], key=lambda s: abs(s["z_frac_H"] - z_mid_rear)) if rear["rear_tail_slices"] else None
-    wd_3view = round(rear_mid["width_H"] / side_mid["depth_H"], 2) if (side_mid and rear_mid and side_mid["depth_H"] > 0.02) else None
-    wd_struct = st.get("cross_section_mid_aspect")
-    anc = hybrid["anchors_mm"]
-    skirt_h_model = round(anc["skirt_max_w_mm"] / max(1.0, anc["crown_H_mm"]), 3)
-    skirt_h_4k = round(float(rear.get("skirt_max_w_H", 0.0)), 3)
-    notch_4k = (st.get("fluke_planform") or {}).get("notch_depth_over_chord")
-
-    items = [
-        {
-            "topic": "水平双叶外形 vs 抬尾仰视图 (Structure-4K Row 3 vs Row 4)",
-            "conflict": "Structure-4K 第 4 排中图（抬尾仰视）把尾叶画得偏窄尖且略带侧翻扭转，与第 3 排右图（水平俯视宽新月双叶）及 3view-4k 背视明显矛盾。",
-            "resolution": "严格遵从用户补充澄清：双叶形状与严格水平朝向仅以 Structure-4K 第 3 排水平俯视图为准；第 4 排仰视图仅用于灯笼裤尾孔衔接结构、腹面过渡与尾部柔韧性。",
-        },
-        {
-            "topic": "尾柄截面扁度 (3view-4k 侧/背投影 vs Structure-4K 截面图)",
-            "conflict": f"Structure-4K 截面示意图测得中段扁度 W/D={wd_struct}，但 3view-4k 正侧深度与正背宽度直接比值仅 W/D={wd_3view if wd_3view is not None else 'N/A'}（两张 4K 设定图存在明显几何自相矛盾）。",
-            "resolution": "严格以 3view-4k 正侧 90° 与正背 180° 蓝色蓝图轮廓为最高几何权威（绝不再为迎合截面示意图 W/D=1.9 而压扁正侧厚度）；正侧深度与正背宽度同步贴合蓝图实测切片。",
-        },
-        {
-            "topic": "尾巴中缝矩形强高光 (3view/5view 立绘 vs 自然光照要求)",
-            "conflict": "3view-4k 与 5view-details-4k 背视在尾背正中画有极强的矩形条状高光，属平面插画风格化处理，在 3D 旋转视角下会显假。",
-            "resolution": "遵从用户明确要求：不还原该矩形高光条，统一使用自然定向卡通光影与蓝白平滑渐变。",
-        },
-        {
-            "topic": "现有精修 .blend 躯干/裙摆比例 vs 4K 身高比 (%H vs 局部锚点)",
-            "conflict": f"现有 .blend 裙宽/身高比 = {skirt_h_model:.3f} vs 4K 背视 = {skirt_h_4k:.3f}（且 Mature 3D 站姿采用双手前叠而非 5view-4k 双臂下垂），导致按身高 %H 与按裙宽锚定得出的横向目标相差约 {abs(hybrid['targets']['fluke_span_mm']['h_mm'] - hybrid['targets']['fluke_span_mm']['anchor_mm']):.0f} mm。",
-            "resolution": "严格执行 Q1 混合锚点标定：垂直高度/后伸/间隙按 %H，尾翼展/尾柄宽/腰结等横向尺度按 .blend 局部裙宽锚定，并在上表同时披露两列数值；Front 0° 剪影 IoU 仅作评分提示。",
-        },
-        {
-            "topic": "中央缺口深度 (Structure-4K 俯视 vs 文字规范)",
-            "conflict": f"{form.capitalize()} Structure-4K 水平尾叶实测中央缺口/弦长 = {notch_4k}（Chibi 约 0.50 偏深心形，Mature 约 0.29 偏浅柔心形，与 docs/mature-art.md「浅缺口」一致）。",
-            "resolution": "双形态分别按各自 Structure-4K 水平俯视缺口比精标，不再对 Mature 套用过深的 V 型深叉。",
-        },
-    ]
-    return items

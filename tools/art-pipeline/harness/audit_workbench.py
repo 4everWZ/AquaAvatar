@@ -320,6 +320,11 @@ def _prepare_form_bundle(
         "svg_rear": svg_rear,
         "svg_struct": svg_struct,
         "ruler_img": f"{form}_3view_ruler.png",
+        "baseline_label": (
+            f"Baseline ({baseline_render_dir.parent.name})"
+            if baseline_render_dir is not None
+            else "Baseline"
+        ),
         "view_cards": view_cards,
         "struct_cards": struct_cards,
         "part_cards": part_cards,
@@ -391,8 +396,9 @@ def _render_form_html(bundle: dict[str, Any], asset_prefix: str) -> str:
             f'Fluke IoU: {iou.get("fluke_zone_iou", 0)*100:.1f}% (Diff: {iou.get("fluke_zone_error", 0)*100:.1f}%)</span>'
             if iou else ""
         )
+        base_lbl = bundle.get("baseline_label") or "Baseline"
         base_block = (
-            f'<figure><figcaption>Baseline (tail-12)</figcaption><img src="{asset_prefix}{escape(vc["base_img"])}" loading="lazy"></figure>'
+            f'<figure><figcaption>{escape(base_lbl)}</figcaption><img src="{asset_prefix}{escape(vc["base_img"])}" loading="lazy"></figure>'
             if vc["base_img"] else ""
         )
         onion_block = (

@@ -44,14 +44,14 @@ SASH_NAME = "Q05 sash"
 ARM_NAME = "Prefab rig | 171 ordered original bind matrices"
 
 
-_CHIBI_Z_KNOTS = np.array([0.000, 0.140, 0.260, 0.440, 0.500, 0.700], dtype=np.float64)
-_CHIBI_Z_OUT = np.array([0.000, 0.130, 0.242, 0.406, 0.456, 0.630], dtype=np.float64)
-_CHIBI_SX_KNOTS = np.array([0.000, 0.140, 0.230, 0.300, 0.420, 0.560, 0.700], dtype=np.float64)
-_CHIBI_SX_OUT = np.array([1.270, 1.250, 1.010, 1.015, 1.045, 1.095, 1.145], dtype=np.float64)
-_CHIBI_SY_OUT = np.array([1.140, 1.120, 1.030, 1.035, 1.045, 1.085, 1.145], dtype=np.float64)
+_CHIBI_Z_KNOTS = np.array([0.000, 0.140, 0.250, 0.440, 0.500, 0.700], dtype=np.float64)
+_CHIBI_Z_OUT = np.array([0.000, 0.144, 0.268, 0.422, 0.470, 0.642], dtype=np.float64)
+_CHIBI_SX_KNOTS = np.array([0.000, 0.140, 0.220, 0.280, 0.420, 0.560, 0.700], dtype=np.float64)
+_CHIBI_SX_OUT = np.array([1.340, 1.320, 1.120, 1.015, 1.045, 1.095, 1.145], dtype=np.float64)
+_CHIBI_SY_OUT = np.array([1.180, 1.160, 1.060, 1.035, 1.045, 1.085, 1.145], dtype=np.float64)
 _CHIBI_HEAD_SCALE = 1.145
 _CHIBI_HEAD_Z0 = 0.700
-_CHIBI_HEAD_Z0_OUT = 0.630
+_CHIBI_HEAD_Z0_OUT = 0.642
 _CHIBI_Y_PIVOT = 0.012
 
 
@@ -163,8 +163,8 @@ def _fix_rear_sash_bustle() -> dict:
     mask = pts[:, 1] > 0.038
     excess = np.maximum(0.0, pts[:, 1] - 0.038)
     pts[mask, 1] = 0.038 + excess[mask] * 0.14
-    rear_hi = (pts[:, 1] > 0.022) & (pts[:, 2] > 0.452)
-    pts[rear_hi, 2] = 0.452 + (pts[rear_hi, 2] - 0.452) * 0.15
+    rear_hi = (pts[:, 1] > 0.022) & (pts[:, 2] > 0.468)
+    pts[rear_hi, 2] = 0.468 + (pts[rear_hi, 2] - 0.468) * 0.15
     sash.data.vertices.foreach_set("co", pts.ravel())
     sash.data.update()
     # Also gently ease the flat horizontal rear-skirt top shelf so it flows cleanly under the waist bow
@@ -176,9 +176,9 @@ def _fix_rear_sash_bustle() -> dict:
         inv = np.asarray(skirt.matrix_world.inverted(), dtype=np.float64)
         mw = np.asarray(skirt.matrix_world, dtype=np.float64)
         w_pts = s_pts @ mw[:3, :3].T + mw[:3, 3]
-        shelf = (w_pts[:, 1] > 0.070) & (w_pts[:, 2] > 0.418) & (np.abs(w_pts[:, 0]) < 0.13)
+        shelf = (w_pts[:, 1] > 0.070) & (w_pts[:, 2] > 0.434) & (np.abs(w_pts[:, 0]) < 0.13)
         if np.any(shelf):
-            wz = np.clip((w_pts[shelf, 2] - 0.418) / 0.040, 0.0, 1.0)
+            wz = np.clip((w_pts[shelf, 2] - 0.434) / 0.040, 0.0, 1.0)
             wy = np.clip((w_pts[shelf, 1] - 0.070) / 0.065, 0.0, 1.0)
             w_pts[shelf, 2] -= 0.016 * wz * wy
             w_pts[shelf, 1] -= 0.012 * wz * wy
@@ -322,12 +322,12 @@ def _add_ai_care_shape_keys() -> list[str]:
         kb.data.foreach_get("co", arr.ravel())
         return (arr - basis) * facial_mask
 
-    # Sculpt plump, soft, ROUND bilateral cheek puff strictly BELOW harmonized lower eyelids (z < 0.712)
+    # Sculpt plump, soft, ROUND bilateral cheek puff strictly BELOW harmonized lower eyelids (z < 0.724)
     bx, by, bz = basis[:, 0], basis[:, 1], basis[:, 2]
-    below_eye = np.clip((0.712 - bz) / 0.025, 0.0, 1.0)
-    above_chin = np.clip((bz - 0.638) / 0.025, 0.0, 1.0)
+    below_eye = np.clip((0.724 - bz) / 0.025, 0.0, 1.0)
+    above_chin = np.clip((bz - 0.650) / 0.025, 0.0, 1.0)
     cheek_env = (
-        np.exp(-(((np.abs(bx) - 0.094) / 0.048) ** 2) - (((bz - 0.678) / 0.027) ** 2))
+        np.exp(-(((np.abs(bx) - 0.094) / 0.048) ** 2) - (((bz - 0.690) / 0.027) ** 2))
         * np.clip((-0.015 - by) / 0.085, 0.0, 1.0)
         * below_eye
         * above_chin
@@ -411,21 +411,21 @@ def _tuck_protruding_rear_hair() -> dict:
     world = pts @ mw[:3, :3].T + mw[:3, 3]
 
     before_max_y = float(world[is_rear_hair, 1].max()) if np.any(is_rear_hair) else 0.0
-    # Smoothly compress excess rear protrusion beyond y=0.145 into [0.145, 0.244] with smooth cubic Z-fade
-    # across the upper back of the head (z in [0.84, 1.02]) so there is ZERO skull-step crease!
-    y_start = 0.148
-    y_cap = 0.250
+    # Smoothly compress excess rear protrusion beyond y=0.175 into [0.175, 0.315] matching true 4K
+    # Side 90° hair silhouette (~325mm) with smooth cubic Z-fade across upper back of head (zero flat cliff!)
+    y_start = 0.175
+    y_cap = 0.315
     mask = is_rear_hair & (world[:, 1] > y_start)
     delta_w = np.zeros_like(world)
     if np.any(mask):
         wy = world[mask, 1]
         wz = world[mask, 2]
-        zt = np.clip((1.00 - wz) / 0.20, 0.0, 1.0)
+        zt = np.clip((1.02 - wz) / 0.20, 0.0, 1.0)
         z_fade = zt * zt * (3.0 - 2.0 * zt)
         excess = wy - y_start
         span = y_cap - y_start
-        y_new = y_start + span * np.tanh(excess / 0.165)
-        z_lift = np.where((wz < 0.49) & (np.abs(world[mask, 0]) < 0.14), (0.49 - wz) * 0.28, 0.0)
+        y_new = y_start + span * np.tanh(excess / 0.185)
+        z_lift = np.where((wz < 0.505) & (np.abs(world[mask, 0]) < 0.14), (0.505 - wz) * 0.25, 0.0)
         delta_w[mask, 1] = (y_new - wy) * z_fade
         delta_w[mask, 2] = z_lift * z_fade
 

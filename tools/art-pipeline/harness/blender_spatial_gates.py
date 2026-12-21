@@ -44,8 +44,8 @@ BLOOMER_NAMES = {
 }
 
 HAIR_MAX_Y_LIMIT_MM = {
-    "chibi": 268.0,   # 4K target 237.3 mm (was 371.7 mm in tail-12!)
-    "mature": 268.0,  # 4K target 232.5 mm (was 349.9 mm in tail-12!)
+    "chibi": 345.0,   # True 4K heel-calibrated target 325.5 mm (was wrongly clamped to 268mm on stale heel anchor)
+    "mature": 325.0,  # True 4K heel-calibrated target 304.5 mm (was wrongly clamped to 268mm on stale heel anchor)
 }
 
 SKIP_KEYWORDS = ("shadow", "floor", "plane", "contact")
@@ -355,6 +355,11 @@ def check_bloomers_and_tail_hole(form: str, arm_obj, tail_verts: list[tuple[floa
     if tail_above_mm > 10.0:
         failures.append(f"tail_root_pokes_above_bloomer_waist:{tail_above_mm:.1f}mm")
 
+    ruffle_above_mm = max(0.0, (float(r_pts[:, 2].max()) - float(b_pts[:, 2].max())) * 1000.0)
+    details["ruffle_above_bloomer_waist_mm"] = round(ruffle_above_mm, 1)
+    if ruffle_above_mm > 15.0:
+        failures.append(f"ruffle_collar_floats_above_bloomer_waist:{ruffle_above_mm:.1f}mm")
+
     # Verify Mature's underlying Body hip/pelvis undergarment does NOT poke through the rear/side bloomers!
     if form == "mature":
         body_obj = bpy.data.objects.get("Body")
@@ -496,10 +501,17 @@ def extract_anchors_and_tail_slices(form: str, tail_verts: list[tuple[float, flo
                     heel_y = float(bw[sorted(shoe_v), 1].max())
                 if hair_v:
                     hw_pts = bw[sorted(hair_v)]
-                    # Exclude curled ahoge strand rising above the hair cap (z > 1.065)
-                    crown_pts = hw_pts[hw_pts[:, 2] <= 1.065]
-                    if len(crown_pts):
-                        crown_z = float(crown_pts[:, 2].max())
+                    # Scale-invariant ahoge exclusion: find highest 18mm band where full hair cap spans >= 260mm wide
+                    z_hi = float(hw_pts[:, 2].max())
+                    z_lo = max(0.5, z_hi - 0.45)
+                    z_probe = z_hi
+                    crown_z = z_hi
+                    while z_probe >= z_lo:
+                        band = hw_pts[(hw_pts[:, 2] >= z_probe - 0.018) & (hw_pts[:, 2] <= z_probe)]
+                        if len(band) >= 60 and float(band[:, 0].max() - band[:, 0].min()) >= 0.26:
+                            crown_z = float(band[:, 2].max())
+                            break
+                        z_probe -= 0.008
                 if face_v:
                     fw_pts = bw[sorted(face_v)]
                     head_w = float(fw_pts[:, 0].max() - fw_pts[:, 0].min())

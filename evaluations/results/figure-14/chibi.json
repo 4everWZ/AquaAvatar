@@ -4,57 +4,57 @@
   "checks": {
     "proportions": {
       "decision": "pass",
-      "observation": "核对正面、正侧与 compare_ref_sheet：对 Chibi 全身 151 个网格、143 个形态键与 171 根骨骼施加平滑单调比例重标，头部各向同性放大 1.145x（头高占比由约 34%H 升至 ~39.6%H，回归 4K 2.5 头身比例），躯干压缩、腿鞋加粗，裙摆下缘收窄至 560.5mm（贴近 4K 557mm，消除 m14_cand1 裙角外张）；正面全身实心剪影 IoU 升至 0.8142（误差 18.6%）。",
+      "observation": "核对正面、正侧与 compare_ref_sheet（m15_final）：重调 2.5 头身单调重标曲线（_CHIBI_Z_OUT 抬高裙摆下缘露腿并加粗双腿 sx=1.34/1.32，保持颈部以上纯各向同性 1.145x 头部缩放，crown_H=1062.5mm，裙宽 565.2mm）；修复闭环呆毛误检头冠 bug 后，正面全身实心剪影 IoU 达 0.8488（误差 15.1%），正侧 0.7826，背面 0.8076，四视图全绿 good。",
       "action": "已通过 4K 三视图与五视图同姿势对比及 30 帧走路动作验收，无五官拉伸或骨骼错位"
     },
     "silhouette": {
       "decision": "pass",
-      "observation": "核对五视图、SVG 蓝图与 Red-Blue Diff：正侧 90° 与正背 180° 橙色 3D 剖面已紧贴 4K 蓝色虚线蓝图（G1b 蓝图硬门禁 8 项全过：后伸 435.3 vs 443.6mm -1.9%、未遮挡尾柄侧厚均值 -2.1%、背线均值 +9.6mm、5%..11%H 尾叶肩宽 -6.1%..+5.8%）；正侧低处脚跟后仍有约 53-99mm 留白以保障走路步态零穿腿，系已知取舍。",
-      "action": "已由 G1 + G1b 硬门禁锁定，后续仅在步态重构时再进一步压近脚跟间隙"
+      "observation": "核对五视图、SVG 蓝图与 Red-Blue Diff：修复 Chibi 正侧蓝色蓝图 30–45%H 误扫裙摆/头发假象并升级加固版 G1b 15 项硬门禁全部通过（后伸 443.0 vs 445.0mm -0.5%、未遮挡尾柄侧厚均值 -1.4%、背线均值 +9.1mm、3/5/8%H 脚跟前缘 +70.5/+30.5/+32.4mm 全过、正背 5..11%H 尾叶肩宽 -13.6%..+3.0%、22..35%H 尾柄宽 +0.9%..+8.3%、翼展 600.0 vs 598.8mm +0.2%、俯视弦展比 0.343 +23.6%）。",
+      "action": "已由 G1（0 警告）+ 加固版 G1b 15 项硬门禁共同锁定"
     },
     "face": {
       "decision": "pass",
-      "observation": "核对正面与面部特写（face-closeup.png、expressions.png）：头部采用颈部以上纯各向同性 1.145x 缩放，鹅蛋脸型、腮红与 4 个 AI Care 形态键（张嘴、鼓腮、好奇眨眼、弯月笑眼）保持零畸变，静息值全为 0。",
+      "observation": "核对正面与面部特写（face-closeup.png、expressions.png）：颈部以上纯各向同性 1.145x 缩放，鹅蛋脸型、腮红与 4 个 AI Care 形态键（Mouth_Gulp_Open 85.1mm、Cheek_Puff_Chew 27.7mm、Eye_Peek_Curious 30.7mm、Eye_Happy_Arc 47.4mm）零畸变且静息全为 0。",
       "action": "保持各向同性头部比例与形态键回归门禁"
     },
     "eyes": {
       "decision": "pass",
-      "observation": "核对正面、前斜侧与 expressions.png：蓝色渐变虹膜高光、双眉弧度与 Eye_Peek_Curious / Eye_Happy_Arc 表情形变清晰对称，未因比例重标出现眼球偏移。",
+      "observation": "核对正面、前斜侧与 expressions.png：蓝色渐变虹膜高光、双眉弧度与好奇/笑眼形变对称清晰，未因比例重标出现眼球漂移。",
       "action": "保持当前眼部绑定与材质参数"
     },
     "fringe": {
       "decision": "pass",
-      "observation": "核对正面与前斜侧：齐刘海分缕、两侧鬓角与顶部弧形呆毛连贯清晰，WebGL2 实测轮廓无断裂。",
+      "observation": "核对正面与前斜侧：齐刘海分缕、两侧鬓角与顶部弧形闭环呆毛连贯清晰；修复 _fill_interior_holes 不再把闭环呆毛填成实心红块，WebGL2 轮廓无断裂。",
       "action": "保持现有发片与呆毛曲线"
     },
     "hair": {
       "decision": "pass",
-      "observation": "核对背面、正侧与后斜侧：后发由皇家蓝渐变至水青色发梢，层次清晰；正侧后发最大后突 242.19mm <= 268mm 硬上限（较 4K 略收约 83mm 以防与腰结/尾根穿插），与 3D 实景发量一致。",
-      "action": "维持后发安全包络，不向后硬拉穿插腰结"
+      "observation": "核对背面、正侧与后斜侧：放宽过紧的 250mm 压扁上限至 315mm，后发蓬松垂坠自然，正侧后发最大后突 295.94mm（vs 4K 327.2mm，-9.6% 绿灯 OK，<= 345mm 硬上限），与后腰结分离清爽。",
+      "action": "保持与 4K 匹配的后发蓬松体积及安全包络"
     },
     "headband": {
       "decision": "pass",
-      "observation": "核对前斜侧与面部特写：白色褶边女仆发箍与左右天蓝蝴蝶结贴合头冠与耳侧（g2_floating_check 实测贴合间隙 0.16mm / 1.72mm <= 4mm），无悬空或发灰。",
+      "observation": "核对前斜侧与面部特写：纯白褶边女仆发箍与左右天蓝蝴蝶结紧贴头冠与耳侧（g2_floating_check 实测贴合间隙 0.16mm / 1.72mm <= 4mm），零悬空。",
       "action": "保持当前纯白蕾丝与蝴蝶结锚点"
     },
     "ears": {
       "decision": "pass",
-      "observation": "核对正面与正侧：左右鲸鳍耳外展对称，深蓝外缘与雪白内侧褶边清晰完整，缩放后无形变。",
+      "observation": "核对正面与正侧：左右鲸鳍耳外展对称，深蓝外缘与雪白内侧褶边清晰完整。",
       "action": "保持现有对称鳍耳结构"
     },
     "collar": {
       "decision": "pass",
-      "observation": "核对正面与面部特写：深海军蓝领结、金色镶边与中心蓝宝石吊坠居中清晰，纯白衬衫褶饰对比干净。",
+      "observation": "核对正面与面部特写：深海军蓝领结、金色镶边与中心蓝宝石吊坠居中清晰，纯白衬衫褶饰洁净。",
       "action": "保持现有领口细节"
     },
     "bodice": {
       "decision": "pass",
-      "observation": "核对前斜侧与正面：上衣与束腰在 2.5 头身重标后更紧凑饱满，背带与围裙胸挡贴合躯干无破面。",
+      "observation": "核对前斜侧与正面：2.5 头身重标后上衣与束腰紧凑饱满，背带与围裙胸挡贴合躯干无破面。",
       "action": "保持现有躯干紧凑比例"
     },
     "sleeves": {
       "decision": "pass",
-      "observation": "核对前斜侧与正面：露肩长袖与白色荷叶袖口自然外张约 14°，与裙摆分离清晰，走路摆臂无穿插。",
+      "observation": "核对前斜侧与正面：露肩长袖与白色荷叶袖口自然外张约 14°，走路摆臂无穿插。",
       "action": "保持现有自然舒展臂姿"
     },
     "hands": {
@@ -64,67 +64,67 @@
     },
     "apron": {
       "decision": "pass",
-      "observation": "核对正面与前斜侧：雪白褶边围裙与深蓝小鲸鱼刺绣纹样清晰居中，实心剪影校验修复后不再被误判为空洞。",
+      "observation": "核对正面与前斜侧：雪白褶边围裙与深蓝小鲸鱼刺绣纹样清晰居中。",
       "action": "保持纯白围裙与鲸徽"
     },
     "hem": {
       "decision": "pass",
-      "observation": "核对前斜侧、正面与背面：深海军蓝裙摆金色海浪纹与多层纯白裙撑收窄至 560.5mm，正面/背面 Red-Blue Diff 下缘外扩蓝角已消除。",
-      "action": "保持贴合 4K 裙宽的钟形下摆"
+      "observation": "核对前斜侧、正面与背面：裙摆下缘略微抬升显露 Q 版大腿与短袜过渡，裙宽 565.2mm 紧贴 4K 比例，金色海浪纹与白蕾丝裙撑清晰。",
+      "action": "保持抬升后的钟形裙摆比例"
     },
     "legs": {
       "decision": "pass",
-      "observation": "核对正面、正侧与背面：小腿与白袜荷叶边加粗至 Q 版肉感比例（sx=1.27），双腿与尾腹最小间隙 18.86mm >= 5mm，静息与走路均无穿插。",
+      "observation": "核对正面、正侧与背面：小腿与白袜荷叶边加粗至饱满 Q 版肉感比例（sx=1.34/1.32），双腿与尾腹最小安全间隙 13.83mm >= 5mm，静息与走路均无穿插。",
       "action": "保持当前 Q 版圆润腿型与安全间隙"
     },
     "shoes": {
       "decision": "pass",
-      "observation": "核对正侧与正面：深蓝漆皮玛丽珍圆头鞋与金色圆扣饱满贴地（z=0），前后长度加厚至 sy=1.14 更贴近 4K 正侧脚掌。",
+      "observation": "核对正侧与正面：深蓝漆皮玛丽珍圆头鞋与金色圆扣饱满贴地（z=0）。",
       "action": "保持圆润漆皮鞋型与贴地精度"
     },
     "bow": {
       "decision": "pass",
-      "observation": "核对腰后特写（root-rear、root-angle、root-side）：纯白立体双环后腰结宽 328.0mm（锚定目标 314.9mm，误差 +4.2%），贴合尾根间隙 0.21mm，无尾背蓝楔冒出（intruding_verts=0）。",
+      "observation": "核对腰后特写（root-rear、root-angle、root-side）：纯白立体双环后腰结宽 328.0mm（锚定目标 317.5mm，+3.3%），贴合尾根间隙 0.17mm，零尾背蓝楔冒出（intruding_verts=0）。",
       "action": "保持当前腰结比例与零穿插约束"
     },
     "root": {
       "decision": "pass",
-      "observation": "核对尾根正侧与灯笼裤特写（bloomer-hole.png、bloomer-lift.png）：尾根水密嵌入纯白褶皱南瓜灯笼裤弹性荷叶边尾孔内，高抬尾压力姿态下无空洞、无裙面穿模（skirt_poke=0，dynamic_stride_lift_skirt_poke=0）。",
-      "action": "保持裙下灯笼裤与褶皱尾孔衔接"
+      "observation": "核对灯笼裤特写（bloomer-hole.png、bloomer-lift.png）：修复旧版荷叶领口高出灯笼裤腰口 +31.2mm 悬空问题，现荷叶领口紧贴灯笼裤腰线（ruffle_above_bloomer_waist_mm=4.5mm <= 15mm 硬门禁），尾根水密嵌入，高抬尾与静息均零穿裙（skirt_poke=0, dynamic_stride_lift_skirt_poke=0）。",
+      "action": "已由 ruffle_above_bloomer_waist_mm 硬门禁锁定贴合度"
     },
     "opening": {
       "decision": "pass",
-      "observation": "核对尾根斜后与灯笼裤特写：海军蓝后裙开衩平滑包覆腰结下方，纯白褶皱灯笼裤与弹性领口完整可见且与外裙零穿插。",
+      "observation": "核对尾根斜后与灯笼裤特写：海军蓝后裙开衩平滑包覆腰结下方，纯白褶皱灯笼裤与弹性领口完整贴合且零穿插。",
       "action": "保持现有后裙开衩与内衬层级"
     },
     "stem": {
       "decision": "pass",
-      "observation": "核对背面与正侧（m14_final）：彻底纠偏 tail-13 缩细问题，中段尾柄侧厚恢复至 190.85mm（4K 目标 187.2mm，+1.9%），尾柄中宽 244.0mm（锚定目标 239.1mm，+2.0%），踝腰宽 201.08mm；正侧背线转折角 15.62°、回弹 0.0mm。",
+      "observation": "核对背面与正侧（m15_final）：中段尾柄侧厚 196.48mm（4K 目标 184.8mm，+6.3%），中段背宽 241.04mm（锚定目标 241.1mm，-0.0%！），修复后的真实最窄踝腰宽 144.58mm（锚定目标 150.2mm，-3.7% 绿灯 OK）；背线最大转折角 15.93°（<=16.0° 零警告）、回弹 0.0mm。",
       "action": "保持以 3view-4k 正侧/正背蓝图为最高几何权威"
     },
     "belly": {
       "decision": "pass",
-      "observation": "核对正侧与尾叶侧写（fluke-side.png）：连续珍珠淡紫冰白腹面自裙底顺滑下垂衔接尾叶底面，踝腹曲线平稳（ventral turn 7.95°），无阶梯或硬切线。",
-      "action": "保持顺滑冰白腹面过渡"
+      "observation": "核对正侧与尾叶侧写（fluke-side.png）：连续珍珠淡紫冰白腹面在脚跟后贴合下弯（3%H 前缘由旧 181mm 收紧至 139.0mm），正侧底部 20% 双叶区 IoU 由 0.568 提升至 0.6624，过渡平顺（ventral turn 16.47°）。",
+      "action": "保持贴近脚跟且保步态间隙的平滑冰白腹面"
     },
     "fork": {
       "decision": "pass",
-      "observation": "核对正面、背面与后斜侧：严格遵从 Structure-4K 水平双叶俯视轮廓（零翻面 0/0、零偏航 0.0°、左右零不对称 0.0）；正面双叶区实心 IoU 由 0.776 提升至 0.8157（误差降至 18.4%），背面双叶区 IoU 由 0.716 提升至 0.7923，后斜侧双叶区 IoU 由 0.722 提升至 0.8075；中央心形缺口比 0.425 贴合 4K 0.502。",
-      "action": "保持高肩丰满水平双叶与 G1b 5%..11%H 肩宽门禁"
+      "observation": "核对正面、背面与顶视（fluke-top.png）：彻底重构过长铲形尾叶为紧凑 S 曲弯月双叶（chord/span 由 0.404 降至 0.343 绿灯通过，心形缺口比 0.469 贴近 4K 0.502 -6.7%）；零翻面 0/0、零偏航 0.0°、左右零不对称 0.0；正面双叶区实心 IoU 飙升至 0.8614（误差仅 13.9%！），背面双叶区 0.7659，后斜侧 0.7435。",
+      "action": "保持紧凑水平弯月双叶与 G1b 俯视弦展比硬门禁"
     },
     "tips": {
       "decision": "pass",
-      "observation": "核对正侧、顶视与双叶特写（fluke-top.png、fluke-rear-3q.png）：翼展 612.5mm（锚定目标 593.8mm +3.2%），最大后伸 435.3mm（-1.9%），双叶腹垫对称平贴地面（min_z=0.065mm，左右贴地面积 8707/8587mm²），叶尖微翘 29.8mm 圆润不尖折。",
+      "observation": "核对正侧、顶视与双叶特写（fluke-top.png、fluke-rear-3q.png）：翼展 600.0mm（锚定目标 598.8mm +0.2%），最大后伸 443.0mm（-0.5%），双叶腹垫对称平贴地面（min_z=0.07mm，左右贴地面积 14415/14174mm²），叶尖舒展微翘 29.8mm。",
       "action": "保持对称双叶贴地垫与圆润弯月叶尖"
     },
     "finish": {
       "decision": "pass",
-      "observation": "核对斜后俯看、compare_ref_sheet 与 WebGL2 实时截图：修正原着色器光向（由背光 -Y 改为顶偏后自然棚光），尾部重塑为深靛蓝侧轮廓 -> 宝石皇家蓝主脊与前缘 -> 海洋天青 -> 珠光冰白渐变与细微放射丝纹，中央缺口加深钴蓝层次；严格不绘制 2D 中缝矩形高光条，纯自然卡通光影。",
-      "action": "保持当前自然光影渐变与 WebGL2 零报错材质"
+      "observation": "核对斜后俯看、fluke-top.png、compare_ref_sheet 与 WebGL2 实时截图：彻底移除旧版机械斑马条纹（ray_wave 16 阶条带）并调优 3D 棚光光向（-0.34,+0.64,+0.69）增强圆柱立体明暗，呈现深靛蓝侧缘 -> 宝石皇家蓝主脊与前缘 -> 海洋天青 -> 晶透冰白液态柔滑径向渐变；严格零 2D 人工矩形高光条，纯自然卡通光影。",
+      "action": "保持当前液态柔滑无斑马纹渐变与 WebGL2 零报错材质"
     },
     "motion": {
       "decision": "pass",
-      "observation": "核对 30 帧走路动作接触表（motion_sheet.png）及左右摆尾/高抬尾压力姿态（pose-wag-L/R、pose-lift）：2.5 头身重标后的走路摆臂迈步流畅自然，尾部随动平滑，所有压力姿态与采样帧均 0 翻面、0 捏扁，runtime.test.mjs 与 WebGL2 实机校验全过。",
+      "observation": "核对 30 帧走路动作接触表（motion_sheet.png）及压力姿态（pose-wag-L/R、pose-lift）：修复 q_actions_qq.py 行走尾节下压 -3.5° 导致全帧穿地 -14.0mm 的严重缺陷，并在 motion_ok 新增 min_z_mm >= -3.5mm 硬门禁；m15_final 全部 5 组采样帧 min_z=+4.134mm、0 翻面、最小叶厚 1.67–8.42mm，WebGL2 与 runtime.test.mjs 全过。",
       "action": "已通过全量静息+压力+30 帧动作+WebGL2 验收；未验证范围：实机 Windows 桌宠长时交互物理摆尾"
     }
   }

@@ -404,13 +404,13 @@ def _check_leg_clearance(tail_verts: list[tuple[float, float, float]], form: str
 def _check_bow_root_clearance(verts: list[tuple[float, float, float]], form: str) -> dict:
     """Verify zero blue tail bleed-through above/in-front-of Chibi waist bow or through Mature waist bow."""
     if form == "chibi":
-        # Rear skirt top shelf & front of white bow knot sit at y <= 0.140, z >= 0.434 (harmonized 2.5-head Chibi)
-        intruders = [p for p in verts if abs(p[0]) < 0.065 and p[1] <= 0.140 and p[2] > 0.434]
+        # Rear skirt top shelf & front of white bow knot sit at y <= 0.140, z >= 0.448 (harmonized 2.5-head Chibi)
+        intruders = [p for p in verts if abs(p[0]) < 0.065 and p[1] <= 0.140 and p[2] > 0.448]
         max_z_mm = round(max((p[2] for p in verts if abs(p[0]) < 0.065 and p[1] <= 0.140), default=0.0) * 1000.0, 2)
         return {
             "intruding_verts": len(intruders),
             "front_of_bow_max_z_mm": max_z_mm,
-            "limit_z_mm": 434.0,
+            "limit_z_mm": 448.0,
             "pass": len(intruders) == 0,
         }
     # Mature: 06 | Rear waist wrap & Spring_61/62 bow loops occupy z >= 0.990, y >= 0.142;
@@ -527,7 +527,8 @@ def _render_motion_clip(scene, cam, tail_obj, arm_obj, face_obj, form: str, moti
             frame_count += 1
 
     motion_ok = frame_count > 0 and all(
-        v["flipped"] == 0 and v["checked_cells"] >= 4 and v["min_thick_mm"] > 0.3 for v in checked_frames.values()
+        v["flipped"] == 0 and v["checked_cells"] >= 4 and v["min_thick_mm"] > 0.3 and v["min_z_mm"] >= -3.5
+        for v in checked_frames.values()
     )
     return {"frames_rendered": frame_count, "sampled_checks": checked_frames, "pass": motion_ok}
 

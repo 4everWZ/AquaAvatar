@@ -36,21 +36,21 @@ SUB_STEPS = 6
 MATURE_STATIONS: tuple[tuple[float, float, float, float, float], ...] = (
     (0.022, 0.958, 0.056, 0.020, 0.00),
     (0.084, 0.916, 0.106, 0.058, 0.35),
-    (0.140, 0.842, 0.134, 0.084, 0.95),
-    (0.176, 0.742, 0.128, 0.094, 1.70),
-    (0.194, 0.632, 0.104, 0.098, 2.45),
-    (0.200, 0.528, 0.082, 0.094, 3.20),
-    (0.196, 0.432, 0.060, 0.081, 3.85),
-    (0.189, 0.344, 0.045, 0.068, 4.45),
-    (0.192, 0.264, 0.042, 0.059, 5.00),
-    (0.213, 0.198, 0.062, 0.054, 5.45),
-    (0.246, 0.148, 0.128, 0.049, 5.85),
-    (0.288, 0.108, 0.248, 0.047, 6.22),
-    (0.330, 0.077, 0.326, 0.043, 6.55),
-    (0.370, 0.054, 0.360, 0.038, 6.82),
-    (0.402, 0.038, 0.370, 0.031, 7.00),
-    (0.424, 0.026, 0.368, 0.023, 7.00),
-    (0.438, 0.018, 0.356, 0.000, 7.00),
+    (0.140, 0.842, 0.136, 0.084, 0.95),
+    (0.176, 0.742, 0.132, 0.095, 1.70),
+    (0.194, 0.632, 0.108, 0.098, 2.45),
+    (0.200, 0.528, 0.084, 0.094, 3.20),
+    (0.194, 0.432, 0.062, 0.082, 3.85),
+    (0.184, 0.344, 0.046, 0.070, 4.45),
+    (0.193, 0.262, 0.042, 0.061, 5.00),
+    (0.213, 0.194, 0.060, 0.055, 5.45),
+    (0.243, 0.142, 0.126, 0.049, 5.85),
+    (0.281, 0.101, 0.258, 0.045, 6.22),
+    (0.322, 0.070, 0.336, 0.039, 6.55),
+    (0.360, 0.045, 0.364, 0.033, 6.82),
+    (0.402, 0.030, 0.368, 0.026, 7.00),
+    (0.432, 0.020, 0.362, 0.018, 7.00),
+    (0.448, 0.014, 0.348, 0.000, 7.00),
 )
 
 
@@ -102,7 +102,7 @@ def generate_mature_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], 
     dy = np.gradient(cy)
     dz = np.gradient(cz)
     ang = np.unwrap(np.arctan2(dz, dy))
-    for _ in range(8):
+    for _ in range(12):
         ang[1:-1] = 0.25 * ang[:-2] + 0.5 * ang[1:-1] + 0.25 * ang[2:]
     ty = np.cos(ang)
     tz = np.sin(ang)
@@ -118,38 +118,40 @@ def generate_mature_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], 
     cos_a = np.cos(theta)
     u = np.abs(sin_a)
 
-    # Graceful crescent outer wingtips matching mature-3view-structure-4k.png Row 3 Right
-    tip_round_x = 1.0 - 0.034 * trailing * (u ** 3.2)
+    # Graceful tapered crescent outer wingtips matching mature-3view-structure-4k.png Row 3 Right
+    tip_round_x = 1.0 - 0.038 * trailing * (u ** 2.8)
     x = rx[:, None] * sin_a * tip_round_x
 
-    # Sculpted domed hydrofoil cross-section + smooth plump ventral heel-belly & heel-cup curve
-    dome_arch = np.sin(np.clip(u, 0.0, 1.0) * math.pi * 0.78) ** 0.72
-    foil_profile = 1.0 - fan * (0.24 * (u ** 1.90) + 0.14 * np.exp(-((u / 0.16) ** 2))) + fan * 0.10 * dome_arch
+    # Sleek sculpted hydrofoil cross-section + heel-hugging ventral curve (zero giant empty heel void!)
+    dome_arch = np.sin(np.clip(u, 0.0, 1.0) * math.pi * 0.78) ** 0.75
+    foil_profile = 1.0 - fan * (0.34 * (u ** 2.05) + 0.12 * np.exp(-((u / 0.16) ** 2))) + fan * 0.11 * dome_arch
     ventral_side = np.maximum(0.0, -cos_a)
     dorsal_side = np.maximum(0.0, cos_a)
     local_n = rn[:, None] * cos_a * foil_profile
-    heel_belly = np.exp(-(((s_row - 0.58) / 0.14) ** 2)) * (ventral_side ** 1.20) * (1.0 - 0.80 * (u ** 1.35))
-    heel_cup = np.exp(-(((s_row - 0.69) / 0.10) ** 2)) * (ventral_side ** 1.15) * (1.0 - 0.55 * (u ** 1.50))
-    local_n = local_n - 0.022 * heel_belly - 0.012 * heel_cup
+    heel_belly = np.exp(-(((s_row - 0.58) / 0.14) ** 2)) * (ventral_side ** 1.15) * (1.0 - 0.76 * (u ** 1.35))
+    heel_cup = np.exp(-(((s_row - 0.69) / 0.10) ** 2)) * (ventral_side ** 1.10) * (1.0 - 0.65 * (u ** 1.50))
+    local_n = local_n - 0.024 * heel_belly - 0.030 * heel_cup
 
     # Structure-4K Row 3 Right authoritative horizontal top-down crescent planform:
-    # Broad convex leading shoulders, lush S-curved trailing bellies peaking around u=0.44,
-    # softly swept outer crescent tips, and a clean shallow-to-medium heart notch (notch/chord ~ 0.285!).
-    lobe_belly = np.exp(-(((u - 0.44) / 0.31) ** 2))
-    tip_sweep = _smootherstep(0.58, 1.00, u) * 0.032
-    blade_sweep = fan * (0.048 * lobe_belly + tip_sweep)
+    # Compact horizontal chord/span (~0.32 matching 4K 0.302!), lush S-curved trailing bellies peaking
+    # around u=0.40, subtle concave outer arch (u=0.76), tapered swept crescent wingtips, and a clean
+    # shallow-to-medium heart notch (notch/chord ~ 0.29!).
+    lobe_belly = np.exp(-(((u - 0.40) / 0.27) ** 2))
+    s_concave = np.exp(-(((u - 0.76) / 0.15) ** 2))
+    tip_sweep = _smootherstep(0.64, 1.00, u) * 0.024
+    blade_sweep = fan * (0.038 * lobe_belly - 0.010 * trailing * s_concave + tip_sweep)
     notch_recess = fan * 0.044 * np.exp(-((u / 0.16) ** 2))
     local_t = blade_sweep - notch_recess
 
     y = cy[:, None] + ny[:, None] * local_n + ty[:, None] * local_t
     z = cz[:, None] + nz[:, None] * local_n + tz[:, None] * local_t
 
-    # High-arched crescent dorsal shoulder dome (fills Front 0° & Rear 180° convex shoulders with 0 rebound!)
-    shoulder_env = fan * (1.0 - 0.80 * _smootherstep(0.80, 1.00, s_row))
-    lobe_dome_z = shoulder_env * 0.021 * np.exp(-(((u - 0.43) / 0.35) ** 2)) * (0.28 + 0.72 * dorsal_side)
-    notch_lift = fan * 0.008 * np.exp(-((u / 0.19) ** 2))
-    tip_arch = fan * 0.004 * _smootherstep(0.68, 0.99, u) * (0.40 + 0.60 * trailing)
-    z = z + lobe_dome_z + notch_lift + tip_arch
+    # Sculpted arched mid-lobe crest + sleek downward-curving crescent outer tips (tip_z ~ 16-20mm!)
+    shoulder_env = fan * (1.0 - 0.80 * _smootherstep(0.78, 1.00, s_row))
+    lobe_dome_z = shoulder_env * 0.028 * np.exp(-(((u - 0.40) / 0.34) ** 2)) * (0.30 + 0.70 * dorsal_side)
+    notch_lift = fan * 0.010 * np.exp(-((u / 0.18) ** 2))
+    tip_droop = fan * 0.005 * _smootherstep(0.68, 1.00, u) * (0.40 + 0.60 * trailing)
+    z = z + lobe_dome_z + notch_lift - tip_droop
 
     # Ground twin convex ventral cushions smoothly onto z = +0.20mm (strictly ventral so dorsal dome stays plump!)
     lobe_pad = fan * np.exp(-(((u - 0.44) / 0.30) ** 2)) * _smootherstep(0.67, 0.91, s_row)
@@ -256,35 +258,38 @@ def generate_mature_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], 
         m = np.clip(mask, 0.0, 1.0)[:, None].astype(np.float32)
         col[:] += m * (np.array(rgb, dtype=np.float32)[None, :] - col)
 
-    # Deep indigo-cobalt side contour flanks -> jewel royal-sapphire spine extending deeply into fluke heart & leading ridge
-    col[:] = np.array([0.008, 0.024, 0.32], dtype=np.float32)
-    _tint((0.036, 0.160, 0.88), (0.92 * (1.0 - 0.56 * u_flat * u_flat)) * (0.36 + 0.64 * np.clip(cos_flat, 0.0, 1.0)))
+    # Deep midnight-indigo side contour flanks -> jewel royal-sapphire spine extending deeply into fluke heart & leading arch
+    col[:] = np.array([0.005, 0.016, 0.24], dtype=np.float32)
+    spine_glow = (1.0 - 0.70 * (u_flat ** 1.65)) * (0.32 + 0.68 * np.clip(cos_flat, 0.0, 1.0))
+    _tint((0.028, 0.142, 0.86), spine_glow * 0.94)
     # Soft ambient occlusion right beneath the rear waist bow & skirt hem
-    _tint((0.006, 0.018, 0.22), _smootherstep(0.80, 0.98, vz) * 0.62)
+    _tint((0.005, 0.014, 0.19), _smootherstep(0.80, 0.98, vz) * 0.64)
 
     # Continuous lush pearlescent lavender-ice ventral belly wrapping down behind calves into fluke underside
-    belly_lon = _smootherstep(0.05, 0.18, s_flat) * (1.0 - _smootherstep(0.78, 0.98, s_flat))
+    belly_lon = _smootherstep(0.05, 0.18, s_flat) * (1.0 - _smootherstep(0.80, 0.99, s_flat))
     _tint((0.46, 0.62, 0.99), _smootherstep(0.18, -0.34, cos_flat) * belly_lon * 0.58)
-    _tint((0.88, 0.92, 1.00), _smootherstep(-0.02, -0.56, cos_flat) * belly_lon * 0.95)
+    _tint((0.90, 0.93, 1.00), _smootherstep(-0.02, -0.56, cos_flat) * belly_lon * 0.96)
 
-    # Dramatic 4K radial fluke gradient: deep sapphire heart & leading shoulders -> radiant cerulean ->
-    # luminous sky-cyan curved lobe glow -> bright crystalline pearlescent ice-white trailing margin!
-    lobe_arc = np.exp(-(((u_flat - 0.52) / 0.38) ** 2))
-    radial_reach = _smootherstep(0.60, 0.90, s_flat) * (0.28 + 0.72 * _smootherstep(0.08, 0.88, u_flat))
-    cyan_band = _smootherstep(0.71, 0.95, s_flat) * (0.34 + 0.66 * np.maximum(lobe_arc, _smootherstep(0.14, 0.92, u_flat)))
-    tip_pearl = _smootherstep(0.83, 1.00, s_flat) * (0.48 + 0.52 * np.maximum(lobe_arc, _smootherstep(0.10, 0.92, u_flat)))
-    _tint((0.06, 0.39, 0.98), radial_reach * 0.88)
-    _tint((0.28, 0.80, 1.00), cyan_band * 0.88)
-    _tint((0.93, 0.98, 1.00), tip_pearl * 0.90)
-    # Crisp sapphire-cobalt leading ridge framing the upper front edge of the twin blades (matches Front 0° ref!)
-    lead_ridge = _smootherstep(0.54, 0.76, s_flat) * (1.0 - _smootherstep(0.78, 0.93, s_flat)) * _smootherstep(0.18, 0.88, u_flat) * _smootherstep(-0.10, 0.45, cos_flat)
-    _tint((0.014, 0.072, 0.56), lead_ridge * 0.54)
-    # Delicate organic radial fin-shimmer rays across the mid-to-outer crescent lobes
-    ray_wave = np.square(np.sin(u_flat * 18.0 * math.pi))
-    _tint((0.76, 0.95, 1.00), radial_reach * _smootherstep(0.16, 0.85, cos_flat) * ray_wave * (1.0 - _smootherstep(0.92, 1.00, s_flat)) * 0.22)
+    # Pure natural lighting + silky 4K radial crescent gradient (ZERO zebra stripes, ZERO painted vertical bar!):
+    # Deep sapphire heart & leading arch -> vivid ocean-cerulean -> luminous turquoise-cyan mid-lobe bloom ->
+    # pearlescent ice-white trailing crescent curving smoothly along both lobes & outer tips!
+    lobe_arc = np.exp(-(((u_flat - 0.48) / 0.36) ** 2))
+    wing_outer = _smootherstep(0.16, 0.94, u_flat)
+    radial_reach = _smootherstep(0.58, 0.86, s_flat) * (0.30 + 0.70 * np.maximum(lobe_arc, wing_outer))
+    cyan_band = _smootherstep(0.68, 0.92, s_flat) * (0.36 + 0.64 * np.maximum(lobe_arc, wing_outer))
+    tip_pearl = _smootherstep(0.83, 0.99, s_flat) * (0.50 + 0.50 * np.maximum(lobe_arc, _smootherstep(0.14, 0.92, u_flat)))
+    _tint((0.05, 0.41, 0.98), radial_reach * 0.90)
+    _tint((0.23, 0.78, 1.00), cyan_band * 0.90)
+    _tint((0.93, 0.98, 1.00), tip_pearl * 0.92)
+    # Crisp deep-sapphire leading arch framing upper front edge of twin blades (matches Front 0° & Rear 180° ref!)
+    lead_ridge = _smootherstep(0.52, 0.74, s_flat) * (1.0 - _smootherstep(0.76, 0.91, s_flat)) * _smootherstep(0.14, 0.86, u_flat) * _smootherstep(-0.10, 0.45, cos_flat)
+    _tint((0.010, 0.054, 0.48), lead_ridge * 0.64)
+    # Ultra-subtle silky organic translucency wave (3 soft broad swells, NEVER mechanical zebra corrugation!)
+    soft_shimmer = (0.5 + 0.5 * np.cos((u_flat - 0.48) * 3.2 * math.pi)) * np.exp(-(((s_flat - 0.81) / 0.11) ** 2))
+    _tint((0.74, 0.94, 1.00), soft_shimmer * _smootherstep(0.20, 0.85, cos_flat) * 0.14)
     # Crisp cobalt-sapphire depth inside the central heart notch
-    notch_accent = _smootherstep(0.62, 0.92, s_flat) * np.exp(-((u_flat / 0.095) ** 2))
-    _tint((0.010, 0.048, 0.40), notch_accent * 0.68)
+    notch_accent = _smootherstep(0.60, 0.90, s_flat) * np.exp(-((u_flat / 0.105) ** 2))
+    _tint((0.008, 0.038, 0.36), notch_accent * 0.74)
 
     fluke_flex = _smootherstep(0.66, 0.90, s_flat) * _smootherstep(0.18, 0.65, u_flat)
     bone_params = np.column_stack([bt_flat, fluke_flex])
@@ -401,21 +406,21 @@ def build_mature_tail_v2(tail_obj: bpy.types.Object, rig: bpy.types.Object, chai
     dot = tree.nodes.new("ShaderNodeVectorMath")
     dot.operation = "DOT_PRODUCT"
     tree.links.new(geom.outputs["Normal"], dot.inputs[0])
-    # Overhead studio key slightly rear-offset so BOTH Rear 180°/3Q peduncle curves and top fluke domes
-    # receive natural 3D cylindrical cel shading & soft specular roll-off (zero flat rear shadow, zero fake bar!)
-    dot.inputs[1].default_value = Vector((-0.34, 0.36, 0.87)).normalized()
+    # Balanced studio key illuminating BOTH vertical rear peduncle curvature AND horizontal top fluke domes
+    # with rich natural 3D cylindrical cel shading & glossy roll-off (zero flat matte slab, zero fake bar!)
+    dot.inputs[1].default_value = Vector((-0.34, 0.64, 0.69)).normalized()
 
-    cel = _ramp(dot.outputs["Value"], -0.32, 0.62, 0.0, 1.0)
-    shaded = _mix(1.0, vc.outputs["Color"], _mix(cel, (0.48, 0.60, 0.94), (1.12, 1.10, 1.05)), "MULTIPLY")
-    spec = _ramp(dot.outputs["Value"], 0.80, 0.97, 0.0, 0.24)
-    shaded = _mix(spec, shaded, (0.72, 0.93, 1.0), "SCREEN")
+    cel = _ramp(dot.outputs["Value"], -0.26, 0.66, 0.0, 1.0)
+    shaded = _mix(1.0, vc.outputs["Color"], _mix(cel, (0.38, 0.50, 0.90), (1.15, 1.12, 1.06)), "MULTIPLY")
+    spec = _ramp(dot.outputs["Value"], 0.74, 0.96, 0.0, 0.28)
+    shaded = _mix(spec, shaded, (0.68, 0.92, 1.0), "SCREEN")
 
     facing = tree.nodes.new("ShaderNodeVectorMath")
     facing.operation = "DOT_PRODUCT"
     tree.links.new(geom.outputs["Normal"], facing.inputs[0])
     tree.links.new(geom.outputs["Incoming"], facing.inputs[1])
-    rim_ink = _ramp(facing.outputs["Value"], 0.04, 0.28, 0.78, 0.0)
-    final_col = _mix(rim_ink, shaded, (0.016, 0.052, 0.34))
+    rim_ink = _ramp(facing.outputs["Value"], 0.04, 0.28, 0.82, 0.0)
+    final_col = _mix(rim_ink, shaded, (0.010, 0.038, 0.28))
 
     emit = tree.nodes.new("ShaderNodeEmission")
     emit.inputs["Strength"].default_value = 1.0
