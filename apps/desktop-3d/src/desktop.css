@@ -1,0 +1,22 @@
+* { box-sizing: border-box }
+body { margin: 0; color: #e7f6ff; font: 14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif; overflow: hidden }
+canvas { display: block; width: 100vw; height: 100vh }
+header, section, output { position: fixed; right: 12px; background: #10273bee; border: 1px solid #a4e3ff38; box-shadow: 0 4px 12px #0b1b3130; border-radius: 16px }
+header { top: 10px; padding: 5px; display: flex; align-items: center; gap: 3px }
+#grip { user-select: none; cursor: grab; padding: 0 9px; color: #8ce6ed }
+button, input, textarea { color: inherit; border: 0; border-radius: 10px; font: inherit; padding: 5px 9px; background: #e3f5ff16 }
+button, summary { cursor: pointer }
+button:hover, [aria-expanded=true] { background: #9ce9f1; color: #10273b }
+button:disabled { opacity: .5 }
+section { top: 64px; max-height: calc(100vh - 134px); overflow: auto; width: min(304px, 93vw); padding: 14px }
+output { bottom: 12px; padding: 8px 14px; max-width: 93vw }
+output:empty { display: none }
+.line, form { display: flex; align-items: center; gap: 6px; justify-content: space-between; margin: 6px 0 }
+small { color: #a1c2d6 }
+input, textarea { min-width: 0; flex: 1 }
+details, #talk { margin-top: 12px }
+#gift { flex-direction: column; align-items: stretch }
+#map { width: 100%; position: relative; display: block; height: 94px; background: linear-gradient(155deg,#214968,#176678); border-bottom: 5px solid #88dce5; cursor: crosshair }
+#map i { position: absolute; width: 10px; height: 10px; border: 2px solid white; background: #54e0e1; border-radius: 50%; transform: translate(-50%,-50%); pointer-events: none }
+#reply { overflow-wrap: anywhere; max-height: 110px; overflow: auto; white-space: pre-wrap }
+#items button, #shelf div { margin-top: 6px; max-width: 100%; overflow-wrap: anywhere }

@@ -1,0 +1,54 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createMotionEngine } from '../../../packages/motion-engine/index.mjs';
+import { createNavigation, toWindow } from './navigation.mjs';
+
+test('desktop follows the physical trajectory and can retarget before landing', async () => {
+  const engine = createMotionEngine();
+  let xy = [0.07, 1];
+  const nav = createNavigation(engine, async p => xy = p ?? xy, assert.fail);
+  await nav.sync();
+  nav.move([0.93, 0.1], { prompt: 'move' });
+  for (let i = 0; i < 120; i++) {
+    const before = xy;
+    await nav.follow(engine.step(1 / 60));
+    assert.ok(Math.abs(before[0] - xy[0]) < 0.02);
+  }
+  assert.ok(xy[0] > 0.2 && xy[1] < 0.7);
+  nav.move([0.02, 1], { prompt: 'move' });
+  for (let i = 0; i < 600; i++) await nav.follow(engine.step(1 / 60));
+  assert.ok(nav.arrived());
+  assert.ok(Math.abs(xy[0] - 0.02) < 1e-6 && xy[1] === 1);
+  assert.throws(() => nav.move([0, Number.NaN], { prompt: 'move' }));
+});
+
+test('one in-flight write, manual takeover uses the measured position', async () => {
+  const engine = createMotionEngine();
+  let unblock, writes = 0;
+  const nav = createNavigation(engine, async target => {
+    if (!target) return [0.75, 0.5];
+    writes++;
+    await new Promise(resolve => { unblock = resolve; });
+    return target;
+  }, assert.fail);
+  await nav.sync();
+  nav.move([0.1, 1], { prompt: 'move' });
+  for (let i = 0; i < 50; i++) nav.follow(engine.step(1 / 60));
+  assert.equal(writes, 1);
+  const stopped = nav.sync();
+  unblock();
+  await stopped;
+  assert.deepEqual(toWindow(engine.getState().frame.rootPosition), [0.75, 0.5]);
+  assert.equal(nav.moving(), false);
+  assert.equal(nav.arrived(), false);
+});
+
+test('denied native movement never acknowledges arrival', async () => {
+  const engine = createMotionEngine();
+  const notices = [];
+  const nav = createNavigation(engine, async () => { throw Error(); }, msg => notices.push(msg));
+  nav.move([1, 1], { prompt: 'move' });
+  await nav.follow(engine.step(1 / 60));
+  assert.equal(notices.length, 1);
+  assert.ok(!nav.arrived() && !nav.moving());
+});

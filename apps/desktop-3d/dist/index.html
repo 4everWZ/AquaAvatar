@@ -1,44 +1,41 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Aqua Desktop 3D</title>
-  <style>
-    html, body {
-      margin: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background: transparent;
-      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-      color: #eef9fd;
-    }
-    .shell {
-      position: fixed;
-      inset: 12px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      pointer-events: none;
-    }
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 12px;
-      border-radius: 999px;
-      background: rgba(11, 27, 50, 0.84);
-      border: 1px solid rgba(132, 221, 245, 0.34);
-      font-size: 12px;
-      pointer-events: auto;
-    }
-  </style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aqua</title>
+  <link rel="stylesheet" href="./apps/desktop-3d/src/desktop.css">
 </head>
 <body>
-  <main class="shell">
-    <div><span class="pill">Aqua Desktop 3D Shell Ready</span></div>
-    <div><span class="pill">Embed @aqua-avatar/runtime bundle in ../dist for production UI.</span></div>
-  </main>
+  <canvas aria-label="Aqua"></canvas>
+  <header>
+    <strong id="grip" title="拖动窗口">⠿　Aqua</strong>
+    <button id="form" disabled>切换形态</button>
+    <button id="pause" disabled>暂停</button>
+    <button id="panel" aria-expanded="false" aria-controls="controls">互动</button>
+  </header>
+  <output id="notice" aria-live="polite">载入本机模型…</output>
+  <section id="controls" hidden>
+    <div class="line"><strong>桌面目的地</strong><small id="activity"></small></div>
+    <button id="map" aria-label="点击选择目的地，底边为地面，上方为空游区域"><i></i></button>
+    <small>点击上方区域选择位置，贴近底边可落地。</small>
+    <div><label><input id="jetson" type="checkbox"> 允许本机配置的 Jetson 选择散步目标</label></div>
+    <form id="talk"><input name="text" placeholder="和 Aqua 聊聊" maxlength="4000" required><button>发送</button></form>
+    <div id="reply"></div>
+    <details>
+      <summary>书架</summary>
+      <div id="shelf"></div>
+      <form id="gift"><input name="title" placeholder="书名" required maxlength="256">
+        <textarea name="text" placeholder="粘贴获准赠送的正文，每行一段" required maxlength="32768"></textarea>
+        <button>赠送并保存到本机</button>
+      </form>
+    </details>
+    <details id="files">
+      <summary>暂存文件 <span id="count">0</span></summary>
+      <div id="items"></div>
+      <button id="undo">撤销上次整理</button>
+    </details>
+  </section>
+  <script type="module" src="./apps/desktop-3d/src/desktop.mjs"></script>
 </body>
 </html>

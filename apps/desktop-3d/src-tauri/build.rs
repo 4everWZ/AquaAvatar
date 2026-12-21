@@ -1,4 +1,45 @@
+#[cfg(feature = "desktop-tauri")]
+fn stage_webview() {
+    use std::{fs, path::Path};
+    // Keep the embedded module graph identical to the browser runtime. Never
+    // serve the workspace or collect files by recursively copying its contents.
+    let root = Path::new("../../..");
+    let output = Path::new("target/aqua-web");
+    for source in [
+        "apps/desktop-3d/dist/index.html",
+        "apps/desktop-3d/src/desktop.css",
+        "apps/desktop-3d/src/desktop.mjs",
+        "apps/desktop-3d/src/navigation.mjs",
+        "apps/desktop-3d/src/stomach.mjs",
+        "packages/aqua-avatar-runtime/src/pose_rotations.mjs",
+        "packages/aqua-avatar-runtime/src/preview_gl.mjs",
+        "packages/contracts/motion.mjs",
+        "packages/motion-engine/index.mjs",
+        "packages/motion-engine/intent_encoder.mjs",
+        "packages/motion-engine/constraints.mjs",
+        "packages/motion-engine/neural_policy.mjs",
+        "packages/motion-engine/rig_adapter.mjs",
+        "packages/motion-engine/weights.json",
+    ] {
+        let input = root.join(source);
+        println!("cargo:rerun-if-changed={}", input.display());
+        let file = output.join(
+            source
+                .strip_prefix("apps/desktop-3d/dist/")
+                .unwrap_or(source),
+        );
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let bytes = fs::read(&input).unwrap_or_else(|e| panic!("{source}: {e}"));
+        if fs::read(&file).ok().as_ref() != Some(&bytes) {
+            fs::write(file, bytes).unwrap();
+        }
+    }
+}
+
 fn main() {
     #[cfg(feature = "desktop-tauri")]
-    tauri_build::build();
+    {
+        stage_webview();
+        tauri_build::build();
+    }
 }

@@ -1,4 +1,4 @@
-//! Tauri 2 desktop pet host skeleton wiring `aqua-companion` as the single source of truth.
+//! Tauri 2 desktop pet host wiring `aqua-companion` as the single source of truth.
 //!
 //! Default build compiles offline against `aqua-companion` only (no Tauri crates required).
 //! Enable `--features desktop-tauri` to mount the full Tauri 2 transparent frameless window shell.
@@ -77,6 +77,8 @@ pub struct ToggleModeResponse {
 
 pub struct DesktopHostState {
     pub chat: Chat,
+    #[cfg(feature = "desktop-tauri")]
+    planner: desktop::StrollPlanner,
     pub mode: Mutex<HostAvatarMode>,
     pub click_through: Mutex<bool>,
     pub policy_guard: PolicyGuard,
@@ -127,6 +129,8 @@ impl DesktopHostState {
         let chat = Chat::new(None, store, true, Arc::new(|_, _| {}));
         Self {
             chat,
+            #[cfg(feature = "desktop-tauri")]
+            planner: desktop::StrollPlanner::default(),
             mode: Mutex::new(HostAvatarMode::DesktopCutout),
             click_through: Mutex::new(false),
             policy_guard,
@@ -284,6 +288,9 @@ impl DesktopHostState {
     }
 }
 
+#[cfg(any(feature = "desktop-tauri", test))]
+mod desktop;
+
 #[cfg(feature = "desktop-tauri")]
 mod tauri_ipc {
     use super::*;
@@ -337,6 +344,7 @@ mod tauri_ipc {
         state: State<'_, DesktopHostState>,
         signal: CareSignalInput,
     ) -> Result<CareSignalResponse, String> {
+        if signal.dnd_active || signal.privacy_paused { state.planner.cancel(None); }
         state.care_tick(signal)
     }
 
@@ -346,6 +354,8 @@ mod tauri_ipc {
         pet_id: usize,
         text: String,
     ) -> Result<serde_json::Value, String> {
+        if pet_id != 1 { return Err("桌面只使用个人会话。".into()); }
+        state.planner.cancel(None);
         state.chat_send(pet_id, text)
     }
 
@@ -381,8 +391,17 @@ mod tauri_ipc {
 #[cfg(feature = "desktop-tauri")]
 fn main() {
     tauri::Builder::default()
-        .manage(DesktopHostState::new_ephemeral())
+        .setup(desktop::setup)
         .invoke_handler(tauri::generate_handler![
+            desktop::avatar_asset,
+            desktop::avatar_form,
+            desktop::window_location,
+            desktop::desktop_life,
+            desktop::stroll_goal,
+            desktop::stroll_end,
+            desktop::desktop_read,
+            desktop::desktop_status,
+            desktop::desktop_verify,
             tauri_ipc::stomach_ingest,
             tauri_ipc::stomach_items,
             tauri_ipc::stomach_release,
