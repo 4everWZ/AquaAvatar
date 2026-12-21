@@ -5,11 +5,15 @@
 | 本地分支 | 内容与入口 |
 |---|---|
 | `main` | [生活、对话与存档](../packages/companion/src/lib.rs)、[协议](../packages/contracts/README.md)、引擎公共模块、语音与 Jetson、建模工具和对应测试。验证方式见[根目录说明](../README.zh-CN.md)。 |
-| `experiment/aqua-embodied-omni` | 双形态第 15 版鲸尾重新对稿。桌面宿主、运动与自主判断并行研发。 |
+| `experiment/aqua-embodied-omni` | [Windows 实验入口](../apps/desktop-3d/README.md)已在真实 WebView2 验证双向切形态、窗口导航和书架。第 16 版鲸尾未通过美术复核，保留 v1 测试绑定。 |
 | `experiment/aqua-nano-motion` | Chibi 共读和实时骨骼泛化实验。分支内读 `docs/reading-companion.md` 和 `tools/nano-motion/README.md`。验收前不从主干引用实验代码或权重。 |
 | `archive/aqua-fixed-motion-alpha15` | 完整保留 `20f3123` 的 Windows alpha.15 宿主、固定动作播放器、检视台、图集生产、导出器和实测。旧版用法见该分支 `apps/desktop-v2/README.md`，可用 `git show archive/aqua-fixed-motion-alpha15:docs/handoff.md` 查看历史交接。 |
 
 **不要混淆三类进度。** 12 月 17 日的 `af53322` 记录 alpha.15 实机回归。之后的模型研究没有替换运行包。12 月 18 日 `20f3123` 暂停两套造型，等用户新设定图再重建。[07、08 已退回，09 中止](../tools/art-pipeline/figure-review.md)。旧骨架可用于接触和运动试验，不能作为新造型标准。已知不合格的图和审查页留在本机。
+
+## 当前联调顺序
+
+先按[具身路线图](embodied-roadmap.md)检查真实入口。桌面散步、手动指定目标和窗口回执已有本机试验。下一轮并行修正鲸尾侧面、验证获准的 Jetson 提议、补齐取书与坐稳的真实接触。不要用合成回执自动完成生活动作。工坊、跨窗攀跳和长时陪伴尚未验收。
 
 ## 共享底座复验
 
