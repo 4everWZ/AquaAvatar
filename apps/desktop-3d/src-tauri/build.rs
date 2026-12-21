@@ -10,6 +10,7 @@ fn stage_webview() {
         "apps/desktop-3d/src/desktop.css",
         "apps/desktop-3d/src/desktop.mjs",
         "apps/desktop-3d/src/navigation.mjs",
+        "apps/desktop-3d/src/autonomous_motion.mjs",
         "apps/desktop-3d/src/stomach.mjs",
         "packages/aqua-avatar-runtime/src/pose_rotations.mjs",
         "packages/aqua-avatar-runtime/src/preview_gl.mjs",

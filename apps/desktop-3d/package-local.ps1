@@ -1,0 +1,90 @@
+﻿#requires -Version 5.1
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+# Resolve all paths from this script, independently of the caller's location.
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).ProviderPath
+$versionOutput = & git -C $repoRoot rev-parse --short HEAD
+if ($LASTEXITCODE -ne 0) {
+    throw '无法读取仓库版本。'
+}
+$version = ([string]$versionOutput).Trim()
+if ($version -notmatch '^[0-9a-fA-F]{4,64}$') {
+    throw '仓库版本格式无效。'
+}
+
+$files = @(
+    @{ Source = 'apps/desktop-3d/src-tauri/target/release/aqua-desktop-3d.exe'; Target = 'Aqua.exe' }
+    @{ Source = '.local/models/chibi_milestones/r17_current/aqua_chibi_r17_current.glb'; Target = 'models/chibi.glb' }
+    @{ Source = '.local/models/mature_milestones/r17_current/aqua_mature_r17_current.glb'; Target = 'models/mature.glb' }
+    @{ Source = '.local/models/navigation-policy.json'; Target = 'models/navigation-policy.json' }
+)
+foreach ($file in $files) {
+    $source = Join-Path $repoRoot $file.Source
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+        throw "缺少本地打包依赖 $($file.Source)"
+    }
+    if ((Get-Item -LiteralPath $source).Length -eq 0) {
+        throw "本地打包依赖为空 $($file.Source)"
+    }
+}
+
+$jetsonConfig = Join-Path $repoRoot '.local/jetson/aqua-jetson.json'
+$hasJetsonConfig = Test-Path -LiteralPath $jetsonConfig
+if ($hasJetsonConfig -and -not (Test-Path -LiteralPath $jetsonConfig -PathType Leaf)) {
+    throw '本机 Jetson 设置不是有效文件。'
+}
+
+$deliveriesRoot = Join-Path $repoRoot '.local/deliveries'
+[System.IO.Directory]::CreateDirectory($deliveriesRoot) | Out-Null
+$deliveriesRoot = (Resolve-Path -LiteralPath $deliveriesRoot).ProviderPath
+$delivery = Join-Path $deliveriesRoot $version
+if (Test-Path -LiteralPath $delivery) {
+    throw "本地版本 $version 已存在，保留原包。"
+}
+
+# Prepare in a sibling directory. The final same-volume rename fails if
+# another invocation has already installed this commit's delivery.
+$stageName = '.stage-' + [guid]::NewGuid().ToString('N')
+$stage = Join-Path $deliveriesRoot $stageName
+[System.IO.Directory]::CreateDirectory($stage) | Out-Null
+try {
+    [System.IO.Directory]::CreateDirectory((Join-Path $stage 'models')) | Out-Null
+    foreach ($file in $files) {
+        [System.IO.File]::Copy(
+            (Join-Path $repoRoot $file.Source),
+            (Join-Path $stage $file.Target),
+            $false
+        )
+    }
+    if ($hasJetsonConfig) {
+        # Credentials are copied locally without displaying their contents.
+        [System.IO.File]::Copy($jetsonConfig, (Join-Path $stage 'aqua-jetson.json'), $false)
+    }
+
+    $instructions = @"
+Aqua Avatar 本机日常运行包
+仓库版本 $version
+
+1. 保持 Aqua.exe、models 文件夹和本机设备设置的目录结构，双击 Aqua.exe 启动。
+2. 需要 Windows 和已安装的 WebView2 Runtime。通过程序内的互动设置管理自主移动和 Jetson。
+3. 两种形态均为第 17 版临时建模成果，日常可使用，造型和动态观感仍待正式美术验收。
+4. 本包仅供本机使用，包含未发布的模型、本地权重，并可能包含私人设备配置。请勿上传、公开或分发整个目录及其中的文件。
+"@
+    $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+    [System.IO.File]::WriteAllText((Join-Path $stage 'README.txt'), $instructions, $utf8Bom)
+
+    [System.IO.Directory]::Move($stage, $delivery)
+} finally {
+    if (Test-Path -LiteralPath $stage -PathType Container) {
+        # Resolve and confirm the one staging directory before deleting it.
+        $resolvedStage = (Resolve-Path -LiteralPath $stage).ProviderPath
+        $parent = [System.IO.Path]::GetDirectoryName($resolvedStage)
+        $name = [System.IO.Path]::GetFileName($resolvedStage)
+        if ($parent -eq $deliveriesRoot -and $name -eq $stageName) {
+            Remove-Item -LiteralPath $resolvedStage -Recurse -Force
+        }
+    }
+}
+
+Write-Host "本地运行包已生成：$delivery"

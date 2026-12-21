@@ -13,13 +13,19 @@
     <button id="form" disabled>切换形态</button>
     <button id="pause" disabled>暂停</button>
     <button id="panel" aria-expanded="false" aria-controls="controls">互动</button>
+    <button id="close" aria-label="退出 Aqua" title="退出 Aqua">×</button>
   </header>
   <output id="notice" aria-live="polite">载入本机模型…</output>
   <section id="controls" hidden>
     <div class="line"><strong>桌面目的地</strong><small id="activity"></small></div>
     <button id="map" aria-label="点击选择目的地，底边为地面，上方为空游区域"><i></i></button>
     <small>点击上方区域选择位置，贴近底边可落地。</small>
-    <div><label><input id="jetson" type="checkbox"> 允许本机配置的 Jetson 选择散步目标</label></div>
+    <div class="line">
+      <label><input id="lock" type="checkbox"> 锁定</label>
+      <label><input id="lively" type="checkbox"> 自由探索</label>
+      <label><input id="jetson" type="checkbox"> Jetson 自主决策</label>
+    </div>
+    <small id="motionStatus" role="status"></small>
     <form id="talk"><input name="text" placeholder="和 Aqua 聊聊" maxlength="4000" required><button>发送</button></form>
     <div id="reply"></div>
     <details>

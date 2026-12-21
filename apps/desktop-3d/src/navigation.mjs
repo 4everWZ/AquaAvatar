@@ -2,7 +2,7 @@
 export const toRoot = ([x, y]) => [x * 2 - 1, 1 - y, 0];
 export const toWindow = ([x, y]) => [Math.max(0, Math.min(1, (x + 1) / 2)), Math.max(0, Math.min(1, 1 - y))];
 
-export function createNavigation(engine, locate, report) {
+export function createNavigation(engine, locate, report, arrivalTolerance = 0.02) {
   let pending = null;
   let goal = null;
   let arrived = false;
@@ -43,10 +43,11 @@ export function createNavigation(engine, locate, report) {
     pending = locate(next).then(actual => {
       if (token !== revision) return;
       last = actual;
-      if (settled || Math.hypot(next[0] - actual[0], next[1] - actual[1]) > 0.02) {
+      const accepted = Math.hypot(next[0] - actual[0], next[1] - actual[1]) <= arrivalTolerance;
+      if (settled || !accepted) {
         goal = null;
-        arrived = settled && Math.hypot(next[0] - actual[0], next[1] - actual[1]) <= 0.02;
-        if (Math.hypot(next[0] - actual[0], next[1] - actual[1]) > 0.02) {
+        arrived = settled && accepted;
+        if (!accepted) {
           engine.relocate(toRoot(actual));
           report('窗口位置受限，已停止移动。');
         }

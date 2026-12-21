@@ -3,6 +3,8 @@
 //! Default build compiles offline against `aqua-companion` only (no Tauri crates required).
 //! Enable `--features desktop-tauri` to mount the full Tauri 2 transparent frameless window shell.
 
+#![cfg_attr(all(feature = "desktop-tauri", not(debug_assertions)), windows_subsystem = "windows")]
+
 use aqua_companion::{
     care_perception::{AppCategory, CareConfig, CareEvent, CarePerception, CareSignal},
     chat::Chat,
@@ -78,7 +80,9 @@ pub struct ToggleModeResponse {
 pub struct DesktopHostState {
     pub chat: Chat,
     #[cfg(feature = "desktop-tauri")]
-    planner: desktop::StrollPlanner,
+    control: Mutex<desktop::Control>,
+    #[cfg(feature = "desktop-tauri")]
+    decision_epoch: std::sync::atomic::AtomicU64,
     pub mode: Mutex<HostAvatarMode>,
     pub click_through: Mutex<bool>,
     pub policy_guard: PolicyGuard,
@@ -130,7 +134,9 @@ impl DesktopHostState {
         Self {
             chat,
             #[cfg(feature = "desktop-tauri")]
-            planner: desktop::StrollPlanner::default(),
+            control: Mutex::default(),
+            #[cfg(feature = "desktop-tauri")]
+            decision_epoch: Default::default(),
             mode: Mutex::new(HostAvatarMode::DesktopCutout),
             click_through: Mutex::new(false),
             policy_guard,
@@ -290,6 +296,8 @@ impl DesktopHostState {
 
 #[cfg(any(feature = "desktop-tauri", test))]
 mod desktop;
+#[cfg(feature = "desktop-tauri")]
+mod workspace;
 
 #[cfg(feature = "desktop-tauri")]
 mod tauri_ipc {
@@ -344,8 +352,10 @@ mod tauri_ipc {
         state: State<'_, DesktopHostState>,
         signal: CareSignalInput,
     ) -> Result<CareSignalResponse, String> {
-        if signal.dnd_active || signal.privacy_paused { state.planner.cancel(None); }
-        state.care_tick(signal)
+        let blocked = signal.dnd_active || signal.privacy_paused;
+        let event = state.care_tick(signal)?;
+        desktop::observe(&state, event, blocked)?;
+        Ok(event)
     }
 
     #[tauri::command]
@@ -355,7 +365,7 @@ mod tauri_ipc {
         text: String,
     ) -> Result<serde_json::Value, String> {
         if pet_id != 1 { return Err("桌面只使用个人会话。".into()); }
-        state.planner.cancel(None);
+        state.decision_epoch.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         state.chat_send(pet_id, text)
     }
 
@@ -397,10 +407,12 @@ fn main() {
             desktop::avatar_form,
             desktop::window_location,
             desktop::desktop_life,
-            desktop::stroll_goal,
-            desktop::stroll_end,
+            desktop::desktop_control,
+            desktop::motion_receipt,
+            desktop::navigation_weights,
             desktop::desktop_read,
             desktop::desktop_status,
+            desktop::desktop_close,
             desktop::desktop_verify,
             tauri_ipc::stomach_ingest,
             tauri_ipc::stomach_items,

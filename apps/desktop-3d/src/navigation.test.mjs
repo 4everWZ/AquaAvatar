@@ -52,3 +52,13 @@ test('denied native movement never acknowledges arrival', async () => {
   assert.equal(notices.length, 1);
   assert.ok(!nav.arrived() && !nav.moving());
 });
+
+test('the host supplies its receipt tolerance for measured window drift', async () => {
+  const engine = createMotionEngine();
+  const notices = [];
+  const nav = createNavigation(engine, async ([x, y]) => [x + .01, y], msg => notices.push(msg), .005);
+  nav.move([.8, 1], { prompt: 'walk' });
+  await nav.follow(engine.step(1 / 60));
+  assert.equal(notices.length, 1);
+  assert.ok(!nav.arrived() && !nav.moving());
+});

@@ -59,6 +59,7 @@
 !/apps/
 !/apps/**/
 !/apps/**/*.md
+!/apps/desktop-3d/package-local.ps1
 !/apps/**/*.json
 !/apps/**/*.yaml
 !/apps/**/*.yml

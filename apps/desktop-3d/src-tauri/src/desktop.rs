@@ -40,58 +40,144 @@ fn placement(
 #[cfg(feature = "desktop-tauri")]
 use super::*;
 #[cfg(feature = "desktop-tauri")]
+use std::sync::atomic::Ordering;
+#[cfg(feature = "desktop-tauri")]
 use tauri::{Manager, State, Window};
 
 #[cfg(feature = "desktop-tauri")]
-use std::sync::atomic::{AtomicBool, Ordering};
+use aqua_companion::{
+    autonomy::{Attention, AutonomyContext, MotionOutcome},
+    care_perception::CareContext,
+};
 
 #[cfg(feature = "desktop-tauri")]
-#[derive(Default)]
-pub struct StrollPlanner {
-    backend: Option<Arc<dyn aqua_companion::chat::Backend>>,
-    active: Mutex<Option<(u64, Arc<AtomicBool>)>>,
+#[derive(Clone, Copy, Default)]
+pub struct Control {
+    generation: u64,
+    visible: bool,
+    allowed: bool,
+    jetson: bool,
+    lively: Option<bool>,
+    blocked: bool,
+    context: Option<CareContext>,
 }
 
 #[cfg(feature = "desktop-tauri")]
-impl StrollPlanner {
-    pub fn cancel(&self, revision: Option<u64>) {
-        if let Ok(mut active) = self.active.lock() {
-            if let Some((_, cancel)) = active.take_if(|(id, _)| revision.is_none_or(|r| r == *id)) {
-                cancel.store(true, Ordering::Release);
-            }
+impl Control {
+    fn enabled(&self) -> bool {
+        self.visible && self.allowed && !self.blocked
+    }
+    fn observation(self, point: [f64; 2]) -> AutonomyContext {
+        AutonomyContext {
+            point,
+            visible: self.visible,
+            allow_motion: self.enabled(),
+            attention: match self.context {
+                Some(c) if c.sustained_typing => Attention::Focused,
+                Some(_) => Attention::Free,
+                None => Attention::Unknown,
+            },
+            fullscreen: self.context.is_some_and(|c| c.fullscreen),
+            category: self.context.map(|c| c.category),
         }
     }
+}
 
-    fn start(&self, revision: u64) -> Option<Arc<AtomicBool>> {
-        let mut active = self.active.lock().ok()?;
-        let cancel = Arc::new(AtomicBool::new(false));
-        if let Some((_, prior)) = active.replace((revision, cancel.clone())) {
-            prior.store(true, Ordering::Release);
-        }
-        Some(cancel)
+#[cfg(feature = "desktop-tauri")]
+pub fn observe(
+    state: &DesktopHostState,
+    event: CareSignalResponse,
+    blocked: bool,
+) -> Result<(), String> {
+    let mut control = state.control.lock().map_err(|_| "无法更新桌面授权。")?;
+    if event.is_some() || blocked != control.blocked {
+        state.decision_epoch.fetch_add(1, Ordering::AcqRel);
     }
+    control.blocked = blocked;
+    if let Some(change) = event {
+        control.context = change.context;
+    }
+    if blocked {
+        control.context = None;
+        state.chat.cancel_autonomy(1)?;
+    }
+    Ok(())
 }
 
 #[cfg(feature = "desktop-tauri")]
 fn verifying() -> bool {
-    cfg!(debug_assertions) && std::env::args().any(|a| a == "--verify-desktop")
+    std::env::args().any(|a| {
+        matches!(
+            a.as_str(),
+            "--verify-desktop" | "--verify-jetson" | "--verify-roam"
+        )
+    })
+}
+
+#[cfg(feature = "desktop-tauri")]
+fn live_check() -> bool {
+    std::env::args().any(|a| a == "--verify-jetson" || a == "--verify-roam")
+}
+
+#[cfg(feature = "desktop-tauri")]
+fn roam_check() -> bool {
+    std::env::args().any(|a| a == "--verify-roam")
+}
+
+#[cfg(feature = "desktop-tauri")]
+fn local_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.local")
+}
+
+// A packaged copy is self-contained. It must never borrow credentials or
+// weights from a checkout when some of its local files are missing.
+#[cfg(feature = "desktop-tauri")]
+fn packaged_models() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.with_file_name("models");
+    (dir.is_dir() || exe.file_name()?.eq_ignore_ascii_case("Aqua.exe")).then_some(dir)
+}
+
+fn desktop_model(form: &str, packaged: Option<PathBuf>, legacy: bool) -> Result<PathBuf, String> {
+    let fallback = model_path(form)?;
+    if let Some(dir) = packaged {
+        return Ok(dir.join(format!("{form}.glb")));
+    }
+    if !legacy {
+        let study = verification_asset(form, "r17_current")?;
+        if study.is_file() {
+            return Ok(study);
+        }
+    }
+    Ok(fallback)
 }
 
 #[cfg(feature = "desktop-tauri")]
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    if verifying() {
-        app.manage(DesktopHostState::new_ephemeral());
-    } else {
-        let data = app.path().app_local_data_dir()?;
-        let mut host = DesktopHostState::new_ephemeral();
-        host.planner.backend = aqua_companion::jetson::configured();
-        host.chat = Chat::new(
-            host.planner.backend.clone(),
-            ChatStore::desktop(data, None),
-            true,
-            Arc::new(|_, _| {}),
-        );
-        app.manage(host);
+    let mut host = DesktopHostState::new_ephemeral();
+    if !verifying() || live_check() {
+        // Never silently switch to another device when an explicit override is invalid.
+        let alias = std::env::current_exe()?.with_file_name("aqua-jetson.json");
+        let backend = if alias.try_exists()? || packaged_models().is_some() {
+            aqua_companion::jetson::configured_at(&alias)
+        } else {
+            aqua_companion::jetson::configured_at(&local_dir().join("jetson/aqua-jetson.json"))
+        };
+        if live_check() && backend.is_none() {
+            return Err("缺少 Jetson 配置。".into());
+        }
+        let store = if verifying() {
+            ChatStore::in_memory()
+        } else {
+            ChatStore::desktop(app.path().app_local_data_dir()?, None)
+        };
+        host.chat = Chat::new(backend, store, true, Arc::new(|_, _| {}));
+    }
+    if verifying() && !roam_check() {
+        host.chat.verify_autonomy_daytime(1)?;
+    }
+    app.manage(host);
+    if !verifying() {
         app.get_webview_window("main").ok_or("缺少主窗口")?.show()?;
     }
     Ok(())
@@ -99,18 +185,65 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
+pub fn navigation_weights() -> Result<serde_json::Value, String> {
+    let path = packaged_models()
+        .unwrap_or_else(|| local_dir().join("models"))
+        .join("navigation-policy.json");
+    let bytes = std::fs::read(path).map_err(|_| "本机导航权重未生成。")?;
+    serde_json::from_slice(&bytes).map_err(|_| "本机导航权重损坏。".into())
+}
+
+// A local development run can exercise candidate GLBs before art sign-off.
+// Only a debug verification process can choose a milestone, never the WebView.
+fn verification_asset(form: &str, milestone: &str) -> Result<PathBuf, String> {
+    model_path(form)?;
+    if milestone.is_empty()
+        || milestone.len() > 64
+        || !milestone
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err("无效的建模里程碑。".into());
+    }
+    Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../.local/models")
+        .join(format!("{form}_milestones"))
+        .join(milestone)
+        .join(format!("aqua_{form}_{milestone}.glb")))
+}
+
+#[cfg(feature = "desktop-tauri")]
+#[tauri::command]
 pub fn avatar_asset(form: String) -> Result<tauri::ipc::Response, String> {
-    std::fs::read(model_path(&form)?)
+    let study =
+        std::env::args().find_map(|arg| arg.strip_prefix("--verify-model=").map(str::to_owned));
+    let path = match study {
+        Some(name) if cfg!(debug_assertions) && verifying() => verification_asset(&form, &name)?,
+        _ => desktop_model(
+            &form,
+            packaged_models(),
+            std::env::args().any(|a| a == "--legacy-model"),
+        )?,
+    };
+    std::fs::read(path)
         .map(tauri::ipc::Response::new)
         .map_err(|_| "本地模型不可用。".into())
 }
 
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
-pub fn avatar_form(state: State<'_, DesktopHostState>, form: String) -> Result<(), String> {
+pub fn avatar_form(
+    state: State<'_, DesktopHostState>,
+    form: String,
+) -> Result<aqua_companion::life::LifeSnapshot, String> {
     model_path(&form)?;
+    state.decision_epoch.fetch_add(1, Ordering::AcqRel);
     state.chat.set_form(1, &form);
-    Ok(())
+    state
+        .chat
+        .world_context(1)
+        .map(|(world, _)| world.life)
+        .ok_or_else(|| "形态切换未确认。".into())
 }
 
 #[cfg(feature = "desktop-tauri")]
@@ -121,20 +254,46 @@ pub fn window_location(
     target: Option<[f64; 2]>,
     stroll: Option<u64>,
 ) -> Result<[f64; 2], String> {
-    if target.is_some() && stroll.is_some_and(|revision| !state.chat.stride_allowed(1, revision)) {
-        return Err("散步已结束。".into());
+    // Reject stale model writes even if the WebView has a frame in flight.
+    let guard = state.control.lock().map_err(|_| "无法读取桌面授权。")?;
+    if target.is_some()
+        && stroll
+            .is_some_and(|revision| !guard.enabled() || !state.chat.stride_allowed(1, revision))
+    {
+        return Err("自主移动已结束。".into());
     }
+    position(&window, target)
+}
+
+#[cfg(feature = "desktop-tauri")]
+fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], String> {
     let monitor = window
         .current_monitor()
         .map_err(|e| e.to_string())?
         .ok_or("显示器不可用")?;
-    let area = monitor.work_area();
+    use crate::workspace::{navigation_workspace, WorkArea};
+    let area_of = |monitor: &tauri::Monitor| {
+        let area = monitor.work_area();
+        WorkArea {
+            origin: [area.position.x, area.position.y],
+            size: [area.size.width, area.size.height],
+        }
+    };
+    let current = area_of(&monitor);
+    let areas: Vec<_> = window
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(area_of)
+        .collect();
     let size = window.outer_size().map_err(|e| e.to_string())?;
     let pos = window.outer_position().map_err(|e| e.to_string())?;
+    let workspace =
+        navigation_workspace(&areas, current, [pos.x, pos.y], [size.width, size.height])?;
     let measure = |point, request| {
         placement(
-            [area.position.x, area.position.y],
-            [area.size.width, area.size.height],
+            workspace.origin,
+            workspace.size,
             [size.width, size.height],
             point,
             request,
@@ -155,25 +314,106 @@ pub fn window_location(
 #[tauri::command]
 pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
-        "verifying": verifying(),
+        "verifying": verifying(), "liveCheck": live_check(), "roam": roam_check(),
+        "arrivalTolerance": aqua_companion::autonomy::MOTION_ARRIVAL_TOLERANCE,
         "chat": state.chat.action(1, "state", "")?,
     }))
 }
 
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
-pub fn desktop_life(
+pub async fn desktop_life(
+    app: tauri::AppHandle,
+    window: Window,
+    generation: u64,
+) -> Result<serde_json::Value, String> {
+    // Read physical coordinates on the window thread before entering the model worker.
+    // Capture before dispatch. A worker that lost its grant must never start a device request.
+    let epoch = app
+        .state::<DesktopHostState>()
+        .decision_epoch
+        .load(Ordering::Acquire);
+    let point = position(&window, None)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<DesktopHostState>();
+        let mode = *state.control.lock().map_err(|_| "无法读取桌面授权。")?;
+        if mode.generation != generation {
+            return Err("已撤回桌面授权。".to_owned());
+        }
+        if verifying()
+            && !roam_check()
+            && mode.enabled()
+            && state
+                .chat
+                .world_context(1)
+                .is_some_and(|(world, _)| world.life.motion.is_none())
+        {
+            // Only in the isolated check. Advance decision opportunities, never the outcome.
+            state.chat.verify_autonomy_due(1)?;
+        }
+        let life = state.chat.autonomy_tick_if(
+            1,
+            mode.observation(point),
+            mode.enabled() && mode.jetson,
+            || state.decision_epoch.load(Ordering::Acquire) == epoch,
+        )?;
+        let current = *state.control.lock().map_err(|_| "无法读取桌面授权。")?;
+        if current.generation != generation {
+            return Err("桌面状态已变化。".to_owned());
+        }
+        Ok(serde_json::json!({
+            "life": life, "catalog": state.chat.reading_catalog(1),
+            "blocked": current.blocked
+        }))
+    })
+    .await
+    .map_err(|_| "自主决策服务不可用。")?
+}
+
+#[cfg(feature = "desktop-tauri")]
+#[tauri::command]
+pub fn desktop_control(
     state: State<'_, DesktopHostState>,
     visible: bool,
-    allow_stroll: bool,
-) -> Result<serde_json::Value, String> {
-    if !visible || !allow_stroll {
-        state.planner.cancel(None);
+    allowed: bool,
+    jetson: bool,
+    lively: bool,
+) -> Result<u64, String> {
+    let mut ctl = state.control.lock().map_err(|_| "无法更新桌面授权。")?;
+    state.decision_epoch.fetch_add(1, Ordering::AcqRel);
+    ctl.generation += 1;
+    let revoked = (ctl.generation > 1 && ctl.jetson != jetson) || !visible || !allowed;
+    ctl.visible = visible;
+    ctl.allowed = allowed;
+    ctl.jetson = jetson;
+    if ctl.lively != Some(lively) {
+        state
+            .chat
+            .set_autonomy(1, if lively { "lively" } else { "quiet" });
+        ctl.lively = Some(lively);
     }
-    let life = state.chat.desktop_poll(1, visible, allow_stroll)?;
-    Ok(serde_json::json!({
-        "life": life, "catalog": state.chat.reading_catalog(1)
-    }))
+    if revoked {
+        state.chat.cancel_autonomy(1)?;
+    }
+    if !visible {
+        state.chat.desktop_poll(1, false, false)?;
+    }
+    Ok(ctl.generation)
+}
+
+#[cfg(feature = "desktop-tauri")]
+#[tauri::command]
+pub fn motion_receipt(
+    window: Window,
+    state: State<'_, DesktopHostState>,
+    revision: u64,
+    outcome: MotionOutcome,
+) -> Result<aqua_companion::life::LifeSnapshot, String> {
+    // Never accept a renderer-supplied coordinate as proof of arrival.
+    state.decision_epoch.fetch_add(1, Ordering::AcqRel);
+    state
+        .chat
+        .motion_receipt(1, revision, position(&window, None)?, outcome)
 }
 
 #[cfg(feature = "desktop-tauri")]
@@ -188,6 +428,14 @@ pub fn desktop_read(
 
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
+pub fn desktop_close(app: tauri::AppHandle, state: State<'_, DesktopHostState>) {
+    state.decision_epoch.fetch_add(1, Ordering::AcqRel);
+    let _ = state.chat.cancel_autonomy(1);
+    app.exit(0);
+}
+
+#[cfg(feature = "desktop-tauri")]
+#[tauri::command]
 pub fn desktop_verify(app: tauri::AppHandle, passed: bool, stage: String) {
     if verifying() {
         println!("desktop verification {passed} {stage}");
@@ -195,72 +443,58 @@ pub fn desktop_verify(app: tauri::AppHandle, passed: bool, stage: String) {
     }
 }
 
-#[cfg(feature = "desktop-tauri")]
-#[tauri::command]
-pub async fn stroll_goal(
-    app: tauri::AppHandle,
-    revision: u64,
-    x: f64,
-    use_jetson: bool,
-) -> Result<Option<aqua_companion::omni_router::StrollGoal>, String> {
-    let state = app.state::<DesktopHostState>();
-    let Some((world, _)) = state.chat.world_context(1) else {
-        return Ok(None);
-    };
-    if world.life.revision != revision || !state.chat.stride_allowed(1, revision) {
-        return Ok(None);
-    }
-    let Some(cancel) = state.planner.start(revision) else {
-        return Ok(None);
-    };
-    let backend = if use_jetson {
-        state.planner.backend.clone()
-    } else {
-        None
-    };
-    let worker = cancel.clone();
-    let goal = tauri::async_runtime::spawn_blocking(move || {
-        aqua_companion::omni_router::propose_stroll(backend.as_deref(), &world, x, &worker)
-    })
-    .await
-    .map_err(|_| "自主移动提议失败。")?;
-    Ok(goal.filter(|_| !cancel.load(Ordering::Acquire) && state.chat.stride_allowed(1, revision)))
-}
-
-#[cfg(feature = "desktop-tauri")]
-#[tauri::command]
-pub fn stroll_end(
-    state: State<'_, DesktopHostState>,
-    revision: u64,
-    completed: bool,
-) -> Result<(), String> {
-    state.planner.cancel(Some(revision));
-    let action = if completed { "complete" } else { "cancel" };
-    state
-        .chat
-        .renderer_action(1, action, "stroll", revision, false)
-        .map(|_| ())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[cfg(feature = "desktop-tauri")]
     #[test]
-    fn old_cancellation_cannot_revoke_new_movement() {
-        let planner = StrollPlanner::default();
-        let old = planner.start(5).unwrap();
-        let new = planner.start(6).unwrap();
-        planner.cancel(Some(5));
-        assert!(old.load(Ordering::Acquire));
-        assert!(!new.load(Ordering::Acquire));
-        planner.cancel(None);
-        assert!(new.load(Ordering::Acquire));
+    fn privacy_pause_rejects_displacement_and_clears_context() {
+        let state = DesktopHostState::new_ephemeral();
+        let call = |dnd_active| CareSignalInput {
+            app_category: AppCategory::Media,
+            continuous_typing_secs: 0,
+            dnd_active,
+            fullscreen_active: true,
+            privacy_paused: false,
+        };
+        {
+            let mut ctl = state.control.lock().unwrap();
+            ctl.visible = true;
+            ctl.allowed = true;
+        }
+        observe(&state, state.care_tick(call(false)).unwrap(), false).unwrap();
+        assert!(
+            state
+                .control
+                .lock()
+                .unwrap()
+                .observation([0., 1.])
+                .fullscreen
+        );
+        observe(&state, state.care_tick(call(true)).unwrap(), true).unwrap();
+        let observation = state.control.lock().unwrap().observation([0., 1.]);
+        assert!(
+            !observation.allow_motion && !observation.fullscreen && observation.category.is_none()
+        );
     }
 
     #[test]
     fn fixed_assets_only() {
+        let package = PathBuf::from("models");
+        assert!(desktop_model("../private", Some(package.clone()), false).is_err());
+        assert_eq!(
+            desktop_model("chibi", Some(package.clone()), false).unwrap(),
+            package.join("chibi.glb")
+        );
+        assert_eq!(
+            desktop_model("mature", None, true).unwrap(),
+            model_path("mature").unwrap()
+        );
         assert!(model_path("../../private").is_err());
+        assert!(verification_asset("mature", "../test").is_err());
+        assert!(verification_asset("chibi", "m_17")
+            .unwrap()
+            .ends_with("aqua_chibi_m_17.glb"));
         for name in ["mature", "chibi"] {
             assert!(model_path(name)
                 .unwrap()
