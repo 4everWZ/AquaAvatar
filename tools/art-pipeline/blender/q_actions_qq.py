@@ -175,7 +175,7 @@ def walk_offset(phase):
     return WALK_METRES * step, 0.024 * math.sin(math.pi * swing) ** 2
 
 
-def pose_walk(ctx: PoseCtx, t: float):
+def pose_walk(ctx: PoseCtx, t: float, *, rounded_flukes=False):
     phases = walk_phases(t)
     ph = math.tau * phases["L"]
     stride = math.cos(ph)
@@ -214,9 +214,18 @@ def pose_walk(ctx: PoseCtx, t: float):
     for j, fraction in ((1, 0.24), (2, 0.28), (3, 0.48)):
         tail = f"J_Opt_C_FoxTail{j}_01"
         ctx.p_bones[tail].location = ctx.r_rest[tail].transposed() @ Vector((0, 0, drop * fraction))
-    # Gentle upward floor-skimming pitch (+1.2 deg around +X) prevents longer 4K crescent flukes
-    # from dipping below z=0 during hip compression while keeping horizontal wag fluid.
-    ctx.rot_world("J_Opt_C_FoxTail4_01", 1.2, 0, -4.8 * math.cos(ph - 0.74))
+    # The rounded ventral arch hugs the heels at rest. Move it back during
+    # stance, peaking one frame after each toe-off. Leave the pelvis and the
+    # foot trajectory untouched, distributing the reach along the stem.
+    if rounded_flukes:
+        reach = 0.064 + 0.027 * math.cos(2 * (ph - math.tau / WALK_FPS))
+        for j, share in ((2, 0.43), (3, 0.40), (4, 0.17)):
+            tail = f"J_Opt_C_FoxTail{j}_01"
+            ctx.p_bones[tail].location += ctx.r_rest[tail].transposed() @ Vector((0, reach * share, 0))
+    # The earlier blades need an upward pitch, the rounded pads already
+    # clear the floor through the full stride.
+    pitch = 0.0 if rounded_flukes else 1.2
+    ctx.rot_world("J_Opt_C_FoxTail4_01", pitch, 0, -4.8 * math.cos(ph - 0.74))
     bpy.context.view_layer.update()
     for side, phase in phases.items():
         y, z = walk_offset(phase)

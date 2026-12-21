@@ -24,7 +24,7 @@ from ref_calibration import (  # noqa: E402
     evaluate_blueprint_alignment,
 )
 from run_harness import _verify_webgl2_render, build_alignment_sheet, build_motion_sheet, evaluate_skill_qa_gate  # noqa: E402
-from tail_metrics import analyze_tail_mesh, evaluate_tail_gates  # noqa: E402
+from tail_metrics import analyze_tail_mesh, evaluate_motion_frame, evaluate_tail_gates  # noqa: E402
 
 
 def _make_synthetic_tail(
@@ -164,6 +164,18 @@ def _make_synthetic_tail(
 
 
 class ModelingHarnessTests(unittest.TestCase):
+    def test_moving_flukes_must_clear_floor_and_keep_two_valid_sides_per_lobe(self):
+        metrics = analyze_tail_mesh(*_make_synthetic_tail(), "chibi")
+        self.assertTrue(evaluate_motion_frame(metrics, 0)["pass"])
+        self.assertFalse(evaluate_motion_frame(metrics, 1)["pass"])
+        for key, value in (
+            ("left_blade_cells_verified", 1), ("right_blade_cells_verified", 1),
+            ("min_fluke_thickness_mm", 0.5), ("min_z_mm", -3.51),
+            ("dorsal_flipped_faces", 1), ("ventral_flipped_faces", 1),
+        ):
+            with self.subTest(key=key):
+                self.assertFalse(evaluate_motion_frame({**metrics, key: value}, 0)["pass"])
+
     def test_rounded_flukes_require_relief_and_preserve_existing_vetoes(self):
         for form, low, high, height in (("chibi", 30, 68, 82), ("mature", 32, 72, 96)):
             with self.subTest(form=form):

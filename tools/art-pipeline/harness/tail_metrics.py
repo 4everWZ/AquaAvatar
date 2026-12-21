@@ -720,6 +720,20 @@ def analyze_tail_mesh(
     return metrics
 
 
+def evaluate_motion_frame(metrics: dict, body_intersections: int) -> dict:
+    """Verify both moving lobes independently, without applying standing-pose dimensions."""
+    flipped = metrics["dorsal_flipped_faces"] + metrics["ventral_flipped_faces"]
+    left, right = metrics["left_blade_cells_verified"], metrics["right_blade_cells_verified"]
+    thick, floor = metrics["min_fluke_thickness_mm"], metrics["min_z_mm"]
+    return {
+        "flipped": flipped, "min_thick_mm": thick, "min_z_mm": floor,
+        "checked_cells": metrics["dorsal_faces_checked"],
+        "left_cells": left, "right_cells": right,
+        "body_intersections": body_intersections,
+        "pass": body_intersections == 0 and flipped == 0 and min(left, right) >= 2 and thick > 0.5 and floor >= -3.5,
+    }
+
+
 def evaluate_tail_gates(metrics: dict, form: str | None = None) -> dict:
     """Evaluate hard pass/fail alignment gates against the Anime-Game modeling rubric."""
     target_form = form or metrics["form"]

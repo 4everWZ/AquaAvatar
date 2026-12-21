@@ -49,6 +49,24 @@ HAIR_MAX_Y_LIMIT_MM = {
 }
 
 SKIP_KEYWORDS = ("shadow", "floor", "plane", "contact")
+FORM_BODY = {"chibi": "Mzkagami | Original full body, with native vertex IDs", "mature": "Body"}
+
+
+def lower_tail_body_intersections(form: str, vertices, triangles) -> int:
+    """Test the moving tail against the lower body, excluding the seated root."""
+    body = bpy.data.objects[FORM_BODY[form]]
+    deps = bpy.context.evaluated_depsgraph_get()
+    body_tree = BVHTree.FromObject(body, deps)
+    # FromObject is in object coordinates. Select the lower bands in world
+    # space first to include shoes and socks, regardless of the rig origin.
+    z_limit = 0.16 if form == "chibi" else 0.48
+    points = np.asarray(vertices)
+    faces = np.asarray(triangles)
+    low = faces[(points[faces, 2] < z_limit).any(axis=1)]
+    inv = np.asarray(body.matrix_world.inverted())
+    local = points @ inv[:3, :3].T + inv[:3, 3]
+    tail_tree = BVHTree.FromPolygons(local.tolist(), low.tolist(), all_triangles=True)
+    return len(tail_tree.overlap(body_tree))
 
 
 def _eval_world(obj, deps) -> tuple[np.ndarray, list[tuple[int, int, int]]]:

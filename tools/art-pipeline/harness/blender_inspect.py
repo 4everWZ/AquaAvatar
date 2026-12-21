@@ -26,12 +26,14 @@ for p in (str(HARNESS_DIR), str(BLENDER_DIR)):
         sys.path.insert(0, p)
 
 from blender_spatial_gates import (  # noqa: E402
+    FORM_BODY,
     check_bloomers_and_tail_hole,
     check_floating_assemblies,
     check_hair_bounds,
     extract_anchors_and_tail_slices,
+    lower_tail_body_intersections,
 )
-from tail_metrics import analyze_tail_mesh, evaluate_tail_gates  # noqa: E402
+from tail_metrics import analyze_tail_mesh, evaluate_motion_frame, evaluate_tail_gates  # noqa: E402
 
 AI_CARE_KEYS = ("Mouth_Gulp_Open", "Cheek_Puff_Chew", "Eye_Peek_Curious", "Eye_Happy_Arc")
 
@@ -358,7 +360,7 @@ def _render_expressions_2x2(scene, cam, face_obj, cfg: dict, out_path: Path, til
 
 def _check_leg_clearance(tail_verts: list[tuple[float, float, float]], form: str) -> dict:
     """Verify zero penetration between steeper J-curve tail ventral surface and calves/socks/shoes."""
-    body_name = "Mzkagami | Original full body, with native vertex IDs" if form == "chibi" else "Body"
+    body_name = FORM_BODY[form]
     body_obj = bpy.data.objects.get(body_name)
     if body_obj is None:
         return {"pass": False, "error": f"body_obj_missing:{body_name}"}
@@ -454,7 +456,7 @@ def _check_accessory_skin_weights(arm_obj, form: str) -> dict:
 
 
 def _render_motion_clip(scene, cam, tail_obj, arm_obj, face_obj, form: str, motion_dir: Path, width: int, samples: int, gpu: bool) -> dict:
-    """Render continuous motion frames (Chibi 30f walk / Mature 75f look-back) & check anti-flip on sampled frames."""
+    """Inspect and render every frame of the Chibi walk and Mature look-back clips."""
     motion_dir.mkdir(parents=True, exist_ok=True)
     _configure_cycles(scene, samples=samples, gpu=gpu)
     # Keep fast direct-emission Cycles settings so 30/75 motion frames render cleanly on GPU
@@ -465,7 +467,13 @@ def _render_motion_clip(scene, cam, tail_obj, arm_obj, face_obj, form: str, moti
     scene.cycles.volume_bounces = 0
     scene.cycles.transparent_max_bounces = 32
     checked_frames = {}
-    frame_count = 0
+
+    def inspect_and_render(fi):
+        pv, pt = _eval_world_mesh(tail_obj)
+        intersections = lower_tail_body_intersections(form, pv, pt)
+        checked_frames[f"{fi:02d}"] = evaluate_motion_frame(analyze_tail_mesh(pv, pt, form), intersections)
+        scene.render.filepath = str((motion_dir / f"{fi:02d}.png").resolve())
+        bpy.ops.render.render(write_still=True)
 
     if form == "chibi":
         from q_actions_core import PoseCtx
@@ -483,25 +491,15 @@ def _render_motion_clip(scene, cam, tail_obj, arm_obj, face_obj, form: str, moti
         _aim_ortho(cam, (0.0, 0.05, 0.67), WALK_ANGLE, 2.0, 1.56)
         for fi in range(WALK_FPS):
             t = fi / float(WALK_FPS)
-            pose_walk(ctx, t)
+            pose_walk(ctx, t, rounded_flukes=tail_obj.data.get("fluke_profile") == "rounded")
             # Keep structural Q05 fit shape keys active while keeping expressions clean
             if face_obj.data.shape_keys:
                 for kb in face_obj.data.shape_keys.key_blocks:
                     if kb.name.startswith("Q05 "):
                         kb.value = 1.0
             bpy.context.view_layer.update()
-            if fi in (0, 8, 15, 21, 29):
-                pv, pt = _eval_world_mesh(tail_obj)
-                pm = analyze_tail_mesh(pv, pt, form)
-                checked_frames[f"{fi:02d}"] = {
-                    "flipped": pm["dorsal_flipped_faces"] + pm["ventral_flipped_faces"],
-                    "min_thick_mm": pm["min_fluke_thickness_mm"],
-                    "min_z_mm": pm["min_z_mm"],
-                    "checked_cells": pm["dorsal_faces_checked"],
-                }
-            scene.render.filepath = str((motion_dir / f"{fi:02d}.png").resolve())
-            bpy.ops.render.render(write_still=True)
-            frame_count += 1
+            inspect_and_render(fi)
+        expected = range(WALK_FPS)
     else:
         from mature_06 import keyed_poses
         from mature_tail_study import END, camera as mature_camera, contact_plane
@@ -513,24 +511,12 @@ def _render_motion_clip(scene, cam, tail_obj, arm_obj, face_obj, form: str, moti
         scene.render.resolution_x = width
         scene.render.resolution_y = round(width * 1.35)
         for fi, _ in keyed_poses(scene, arm_obj, tail_obj, face_keys, basis, end=END):
-            if fi in (1, 10, 19, 30, 43, 60, 75):
-                pv, pt = _eval_world_mesh(tail_obj)
-                pm = analyze_tail_mesh(pv, pt, form)
-                checked_frames[f"{fi:02d}"] = {
-                    "flipped": pm["dorsal_flipped_faces"] + pm["ventral_flipped_faces"],
-                    "min_thick_mm": pm["min_fluke_thickness_mm"],
-                    "min_z_mm": pm["min_z_mm"],
-                    "checked_cells": pm["dorsal_faces_checked"],
-                }
-            scene.render.filepath = str((motion_dir / f"{fi:02d}.png").resolve())
-            bpy.ops.render.render(write_still=True)
-            frame_count += 1
+            inspect_and_render(fi)
+        expected = range(1, END + 1)
 
-    motion_ok = frame_count > 0 and all(
-        v["flipped"] == 0 and v["checked_cells"] >= 4 and v["min_thick_mm"] > 0.3 and v["min_z_mm"] >= -3.5
-        for v in checked_frames.values()
-    )
-    return {"frames_rendered": frame_count, "sampled_checks": checked_frames, "pass": motion_ok}
+    complete = bool(checked_frames) and list(checked_frames) == [f"{fi:02d}" for fi in expected]
+    motion_ok = complete and all(v["pass"] for v in checked_frames.values())
+    return {"frames_rendered": len(checked_frames), "sampled_checks": checked_frames, "pass": motion_ok}
 
 
 def run_inspect(
