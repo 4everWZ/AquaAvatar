@@ -26,6 +26,24 @@ pnpm run art:review 08 --accept
 - 填写 `evaluations/results/figure-08/{mature,chibi}.json` 后重跑生成命令。各项的 `decision` 为 `pass`、`revise` 或 `unseen`，分别表示符合、返工或待补证。用 `observation` 记录可见证据，`action` 记录处理。只提交脱敏文字。修改图片后重做受影响项及其关联项。
 - 普通生成仅供内部对照。正式检查 `--accept` 会对两形态查缺项、版号、返工、待补证、缺图、动作序列、初始化占位文字和晚于记录的证据文件，有问题返回非零。修改时间只用于提醒过期，复制文件也可能触发。程序不能判断“画得像不像”，也不能证明有人逐帧看完。最终结论须有真实观察、独立复核和用户反馈支持。
 
+## 16 双形态鲸尾实验
+
+本轮以 15 的同姿势图为修改前对照。按四张 v1 原设、两份立绘、摆放纠正和 4K 后视与结构图调整叶肩、腹弧和缺口。保留尾根、叶展和骨架，外尖略离地。Chibi 右鳍耳主别名改为实际承载白褶子骨的 `J_Opt_R_CatEar1_01`。同侧另有一条外片骨链。Mature 现有鳍耳随头骨运动，尚无独立控制。
+
+用新的里程碑名重建，产物放在 `.local/models/<形态>_milestones/<里程碑>/`。本机审查的是 `r16_sweep`。在仓库根目录运行以下命令，若技能安装在其他位置，将环境变量指向相应的本机脚本。
+
+```powershell
+$env:BLENDER_SKILL_RUNNER = "$HOME/.codex/skills/blender-core/scripts/run_in_blender.py"
+$env:PYTHONUTF8 = "1"
+pnpm run art:harness --form both --milestone r16_sweep_recheck --rounded-flukes --gpu --verify-webgl2 --baseline-rev 15 --width 768 --samples 12 --run-runtime-tests
+```
+
+未指定 `--rounded-flukes` 时沿用原造型和原检查。实验网格保存 `fluke_profile=rounded`，复查已存的 Blender 文件时按网格读取。按[建模对照表](../../.agents/skills/aqua-modeling-harness/references/alignment-rubric.md)区分两套判据，数值按 Chibi、Mature 的顺序列出。
+
+- 按同一中叶采样带高度的第 95 百分位，旧上限为 76、84 mm，低于原设对照表下限 82、96 mm。实验档采用这两个下限，并以同高后视图的多层宽度限制叶肩外形。中叶垂直厚度中位数从旧区间 18–44、20–46 mm 改为 30–68、32–72 mm。
+- 保留 3% 身高处的后视宽度检查，Chibi 还查 5%、7%、9%、11%，Mature 还查 5%、7%、9%。以 4K 原图的尾宽与裙宽比换算目标，同层误差限为 −18% 至 +22%。实验档缺少所需参考或相应截面即未通过。保留侧面叶背斜率上限 17.5°、翻面、接地和碰撞检查。
+- 本轮前斜侧机位实际为 42°，其余全身机位为 0°、90°、135°、180°。先看五视图、尾部特写和左右摆尾、抬尾压力姿势，静态通过后再验证连续动作。工程检查和 WebGL2 出图都不能代替逐图审查。
+
 ## 已审版本
 
 09 在试模阶段暂停，未进入逐图验收。等待新设定图，重建时从新图取形。
@@ -34,6 +52,7 @@ pnpm run art:review 08 --accept
 |---|---|---|
 | 07 | [Mature](../../evaluations/results/figure-07/mature.json) · [Chibi](../../evaluations/results/figure-07/chibi.json) | 退回。拖动与接地试验保留。两叶视觉粘连，缺俯看图。 |
 | 08 | [Mature](../../evaluations/results/figure-08/mature.json) · [Chibi](../../evaluations/results/figure-08/chibi.json) | 退回。后斜侧分叉较清楚，正侧仍有错误折面或双团。全身比例、发束和衣饰仍有差距，无本版动作成片。 |
+| 16 | [Mature](../../evaluations/results/figure-16/mature.json) · [Chibi](../../evaluations/results/figure-16/chibi.json) | 退回。独立复核确认后视叶肩较饱满，中央缺口露地，二重描边已消失。正侧叶背末段陡降，Chibi 白腹偏方，Mature 叶面过白。未做本版连续动作。 |
 
 08 的[Chibi 静态工作本](chibi-08-review.md)及 Mature 的三种扇面摆位都留在本机。Mature 沿用 [07 母版与接地检查](mature-06-review.md)，主候选为 `arc`。另两种 `--form fan` 和 `--form taper` 只用于对照收颈和近远叶投影，分别位于独立目录。下面的命令重建主候选。保存的工程带回望形态键，网格检查覆盖站姿与 75 个姿态，未渲染这组动作。
 

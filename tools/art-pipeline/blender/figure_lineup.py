@@ -35,7 +35,9 @@ _LANDMARKS = {
 # bounding box so that changes in image size or camera padding do not matter.
 _CROWN_INSET = {"mature": (98-44)/1299, "chibi": (385-281)/1147}
 _BACKGROUND = {"mature": "#fdf8f8", "chibi": "#fdf6f7"}
-_VIEWS_ZH = ("正面", "前斜侧", "正侧面", "后斜侧", "背面")
+# The front three-quarter varies (42° in the harness, 45° in earlier studies).
+# Its filename alone does not encode the angle.
+VIEW_LABELS = dict(zip(VIEWS, ("正面   0°", "前斜侧", "正侧   90°", "后斜侧   135°", "背面   180°"), strict=True))
 _HEIGHT = 610
 
 
@@ -112,7 +114,7 @@ def build(form, folder, reference, dest):
     draw.text((width-30, 43), "鞋底至估算头顶等高，保留发饰与呆毛。角度为模型机位。", quiet, small, anchor="rm")
     draw.rectangle((0, 83, width, header), fill="#eaf0fa")
     for i, (start, _, end) in enumerate(columns):
-        label = f"{_VIEWS_ZH[i]}    {i*45}°"
+        label = VIEW_LABELS[VIEWS[i]]
         draw.text(((start+end)//2, 111), label, blue, bold, anchor="mm")
 
     version = re.fullmatch(r"tail-([0-9]+)", folder.parent.name)

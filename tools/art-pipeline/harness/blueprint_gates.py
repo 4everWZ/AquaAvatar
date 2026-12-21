@@ -165,6 +165,9 @@ def evaluate_blueprint_alignment(
     # 3. Rear 180° horizontal fluke-blade & peduncle width profile
     rear_slices = ref_px["rear"]["rear_tail_slices"]
     sh_zs = (0.03, 0.05) if form == "chibi" else (0.03,)
+    rounded = g1_metrics.get("fluke_profile") == "rounded"
+    if rounded:
+        sh_zs = (0.03, 0.05, 0.07, 0.09, 0.11) if form == "chibi" else (0.03, 0.05, 0.07, 0.09)
     ped_zs = (0.22, 0.30, 0.35) if form == "chibi" else (0.26, 0.35, 0.40, 0.45)
     for zf, metric_pfx, fail_pfx, lo_t, hi_t in [
         *((z, "rear_fluke_w", "blueprint_rear_fluke", -0.18, 0.22) for z in sh_zs),
@@ -172,6 +175,14 @@ def evaluate_blueprint_alignment(
     ]:
         ref_w_sk = _interp_slice(rear_slices, zf, "width_over_skirt")
         act_w = _interp_slice(actual_slices, zf, "width_x_mm")
+        if rounded and zf in sh_zs:
+            # Interpolating from the narrow peduncle or from neighbouring
+            # slices can hide a missing shoulder measurement.
+            if not any(s["z_frac_H"] == zf and s.get("width_over_skirt") for s in rear_slices) or not any(
+                s["z_frac_H"] == zf and s.get("width_x_mm") for s in actual_slices
+            ):
+                failures.append(f"blueprint_rear_fluke_missing: no width at {zf:.0%}H")
+                continue
         if ref_w_sk and act_w is not None:
             ref_w = ref_w_sk * skirt_mm
             err_p = (act_w - ref_w) / max(1.0, ref_w)

@@ -724,6 +724,18 @@ def evaluate_tail_gates(metrics: dict, form: str | None = None) -> dict:
     """Evaluate hard pass/fail alignment gates against the Anime-Game modeling rubric."""
     target_form = form or metrics["form"]
     cfg = FORM_THRESHOLDS[target_form]
+    if metrics.get("fluke_profile") == "rounded":
+        # The reference rubric requires a raised shoulder. Its minimum sits
+        # above the old flat blade's maximum. Keep the slope limit and check
+        # the full arch against the rear blueprint in G1b.
+        low, high, min_z = (30, 68, 82) if target_form == "chibi" else (32, 72, 96)
+        cfg = {
+            **cfg,
+            "min_mid_lobe_thickness_mm": low,
+            "max_mid_lobe_thickness_mm": high,
+            "min_fluke_dorsal_mid_z_mm": min_z,
+            "max_fluke_dorsal_mid_z_mm": None,
+        }
     failures: list[str] = []
     warnings: list[str] = []
 

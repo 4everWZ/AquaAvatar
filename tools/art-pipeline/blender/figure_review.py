@@ -10,7 +10,7 @@ import re
 from PIL import Image, ImageDraw, ImageFont
 
 from art_review import CHECKS, validate
-from figure_lineup import build as lineup
+from figure_lineup import VIEW_LABELS, build as lineup
 from tail_review_06 import VIEWS
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -194,8 +194,7 @@ def tail_panel(folder, dest, revision):
     for row, form in enumerate(FORMS):
         top = 78 + 397*row
         pen.text((30, top), form.capitalize(), fill="#185699", font=name)
-        poses = [("angle", "前斜侧   45°"), ("side", "正侧   90°"),
-                 ("back-angle", "后斜侧   135°"), ("rear", "背面   180°")]
+        poses = [(shot, VIEW_LABELS[shot]) for shot in ("angle", "side", "back-angle", "rear")]
         images = [visible(folder/form/(shot+".png")) for shot, _ in poses]
         ratio = min(391/im.width for im in images)
         for index, ((_, label), im) in enumerate(zip(poses, images, strict=True)):

@@ -24,6 +24,8 @@ import bpy
 import numpy as np
 from mathutils import Euler, Quaternion, Vector
 
+from fluke_relief import round_flukes
+
 TAIL_NAME = "Aqua Q reference caudal skin"
 ARM_NAME = "Prefab rig | 171 ordered original bind matrices"
 HIP_BONE = "J_Bip_C_Hips"
@@ -103,7 +105,7 @@ def _eval_hermite_table(rows: Sequence[Sequence[float]], sub_steps: int) -> np.n
     return np.asarray(out, dtype=np.float64)
 
 
-def generate_chibi_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], np.ndarray, np.ndarray, np.ndarray, list]:
+def generate_chibi_tail_geometry(*, rounded=False) -> tuple[np.ndarray, list[tuple[int, ...]], np.ndarray, np.ndarray, np.ndarray, list]:
     """Generate watertight C2-smooth Chibi whale tail mesh, colors, bone params, centerline & UVs."""
     samples = _eval_hermite_table(STATIONS, SUB_STEPS)
     n_rows = len(samples)
@@ -323,12 +325,15 @@ def generate_chibi_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], n
     # Crisp deep-cobalt/sapphire anime contour rim along entire outer trailing perimeter + tip + subtle lip-only notch
     trail_rim = _smootherstep(0.958, 0.996, s_flat) * _smootherstep(0.02, 0.14, u_flat)
     tip_rim = _smootherstep(0.72, 0.95, s_flat) * _smootherstep(0.955, 0.998, u_flat)
-    _tint((0.025, 0.12, 0.56), np.maximum(trail_rim * 0.94, tip_rim * 0.82))
+    if not rounded:
+        _tint((0.025, 0.12, 0.56), np.maximum(trail_rim * 0.94, tip_rim * 0.82))
     notch_lip = _smootherstep(0.92, 0.996, s_flat) * np.exp(-((u_flat / 0.055) ** 2))
     _tint((0.02, 0.10, 0.48), notch_lip * 0.24)
 
     fluke_flex = _smootherstep(0.58, 0.82, s_flat) * _smootherstep(0.10, 0.55, u_flat)
     bone_params = np.column_stack([bt_flat, fluke_flex])
+    if rounded:
+        round_flukes("chibi", verts, col, s_flat, cos_flat)
     return verts, faces, np.clip(col, 0.0, 1.0), bone_params, samples, face_uvs
 
 
@@ -465,16 +470,18 @@ def _fit_chibi_tail_skeleton(arm: bpy.types.Object, samples: np.ndarray) -> list
     return updated
 
 
-def rebuild_chibi_tail_and_rig(arm: bpy.types.Object) -> dict:
+def rebuild_chibi_tail_and_rig(arm: bpy.types.Object, *, rounded=False) -> dict:
     """Replace the old kinked/twisted Q08 tail with the C2-smooth v2.1 tail and refitted rig."""
     old = bpy.data.objects.get(TAIL_NAME)
     if old is not None:
         bpy.data.objects.remove(old, do_unlink=True)
 
-    verts, faces, colors, bone_params, samples, face_uvs = generate_chibi_tail_geometry()
+    verts, faces, colors, bone_params, samples, face_uvs = generate_chibi_tail_geometry(rounded=rounded)
     fitted_bones = _fit_chibi_tail_skeleton(arm, samples)
 
     mesh = bpy.data.meshes.new("Aqua Chibi v2 | C2 smooth whale tail")
+    if rounded:
+        mesh["fluke_profile"] = "rounded"
     mesh.from_pydata(verts.tolist(), [], faces)
     uv_layer = mesh.uv_layers.new(name="UVMap")
     uv_data = uv_layer.data

@@ -734,13 +734,13 @@ def fix_floating_hair_bows_and_ribbons(scene) -> dict:
     return {"fixed_floating_bows_and_hair": True}
 
 
-def build_v1_scene(source_blend: Path, width: int, samples: int, gpu: bool):
+def build_v1_scene(source_blend: Path, width: int, samples: int, gpu: bool, *, rounded=False):
     if not bpy.app.background:
         raise RuntimeError("Use an independent Blender background process")
     bpy.ops.wm.open_mainfile(filepath=str(source_blend.resolve()), load_ui=False, use_scripts=False)
     scene = bpy.context.scene
     rig, tail, face, basis = studio.setup(scene, True, width, samples, original=True, gpu=gpu)
-    build_mature_tail_v2(tail, rig, studio.CHAIN, studio.LEAVES)
+    build_mature_tail_v2(tail, rig, studio.CHAIN, studio.LEAVES, rounded=rounded)
     studio.detail(scene, rig, basis)
     studio.refit(scene, rig)
     for name in studio.CHAIN + studio.LEAVES:
@@ -769,19 +769,24 @@ def main() -> int:
     parser.add_argument("--width", type=int, default=768)
     parser.add_argument("--samples", type=int, default=14)
     parser.add_argument("--gpu", action="store_true")
+    parser.add_argument("--rounded-flukes", action="store_true")
     parser.add_argument("--model-dir", type=Path, default=DEFAULT_MODEL_DIR)
     parser.add_argument("--review-dir", type=Path, default=DEFAULT_REVIEW_DIR)
     parser.add_argument("--skip-render", action="store_true")
     parser.add_argument("--skip-glb", action="store_true")
     parser.add_argument("--max-tex-size", type=int, default=1024)
     args = parser.parse_args(argv)
+    if args.rounded_flukes and args.model_dir.resolve() == DEFAULT_MODEL_DIR.resolve():
+        parser.error("--rounded-flukes requires a separate --model-dir")
     if not args.source.is_file():
         raise FileNotFoundError(f"Source blend not found: {args.source}")
 
     args.model_dir.mkdir(parents=True, exist_ok=True)
     args.review_dir.mkdir(parents=True, exist_ok=True)
     studio.OUT = args.review_dir
-    scene, rig, tail, face, basis, added_keys = build_v1_scene(args.source, args.width, args.samples, args.gpu)
+    scene, rig, tail, face, basis, added_keys = build_v1_scene(
+        args.source, args.width, args.samples, args.gpu, rounded=args.rounded_flukes,
+    )
 
     blend_path = args.model_dir / "aqua_mature_v1.blend"
     bpy.ops.wm.save_as_mainfile(filepath=str(blend_path.resolve()), copy=True, compress=True)

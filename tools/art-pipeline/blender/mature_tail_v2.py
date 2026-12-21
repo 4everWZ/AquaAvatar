@@ -21,6 +21,8 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
+from fluke_relief import round_flukes
+
 RING_SEG = 192
 SUB_STEPS = 6
 
@@ -90,7 +92,7 @@ def _eval_hermite_table(rows: Sequence[Sequence[float]], sub_steps: int) -> np.n
     return np.asarray(out, dtype=np.float64)
 
 
-def generate_mature_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], np.ndarray, np.ndarray, np.ndarray, list]:
+def generate_mature_tail_geometry(*, rounded=False) -> tuple[np.ndarray, list[tuple[int, ...]], np.ndarray, np.ndarray, np.ndarray, list]:
     """Generate watertight C2-smooth Mature whale tail mesh, colors, bone params, centerline & UVs."""
     samples = _eval_hermite_table(MATURE_STATIONS, SUB_STEPS)
     n_rows = len(samples)
@@ -306,12 +308,15 @@ def generate_mature_tail_geometry() -> tuple[np.ndarray, list[tuple[int, ...]], 
     # Crisp deep-cobalt/sapphire anime contour rim along entire outer trailing perimeter + tip + subtle lip-only notch
     trail_rim = _smootherstep(0.958, 0.996, s_flat) * _smootherstep(0.02, 0.14, u_flat)
     tip_rim = _smootherstep(0.72, 0.95, s_flat) * _smootherstep(0.955, 0.998, u_flat)
-    _tint((0.025, 0.12, 0.56), np.maximum(trail_rim * 0.94, tip_rim * 0.82))
+    if not rounded:
+        _tint((0.025, 0.12, 0.56), np.maximum(trail_rim * 0.94, tip_rim * 0.82))
     notch_lip = _smootherstep(0.92, 0.996, s_flat) * np.exp(-((u_flat / 0.055) ** 2))
     _tint((0.02, 0.10, 0.48), notch_lip * 0.24)
 
     fluke_flex = _smootherstep(0.66, 0.90, s_flat) * _smootherstep(0.18, 0.65, u_flat)
     bone_params = np.column_stack([bt_flat, fluke_flex])
+    if rounded:
+        round_flukes("mature", verts, col, s_flat, cos_flat)
     return verts, faces, np.clip(col, 0.0, 1.0), bone_params, samples, face_uvs
 
 
@@ -351,15 +356,17 @@ def fit_mature_tail_skeleton(rig: bpy.types.Object, chain: Sequence[str], leaves
         rig.hide_set(prev_hide)
 
 
-def build_mature_tail_v2(tail_obj: bpy.types.Object, rig: bpy.types.Object, chain: Sequence[str], leaves: Sequence[str]) -> bpy.types.Mesh:
+def build_mature_tail_v2(tail_obj: bpy.types.Object, rig: bpy.types.Object, chain: Sequence[str], leaves: Sequence[str], *, rounded=False) -> bpy.types.Mesh:
     """Build, shade, and bind the C2-smooth Mature v2.1 whale tail onto `tail_obj`."""
-    verts, faces, colors, bone_params, samples, face_uvs = generate_mature_tail_geometry()
+    verts, faces, colors, bone_params, samples, face_uvs = generate_mature_tail_geometry(rounded=rounded)
     fit_mature_tail_skeleton(rig, chain, leaves, samples)
 
     inv = np.asarray(tail_obj.matrix_world.inverted(), dtype=np.float64)
     local_verts = verts @ inv[:3, :3].T + inv[:3, 3]
 
     mesh = bpy.data.meshes.new("Aqua Mature v2 | C2 S-curve twin flukes")
+    if rounded:
+        mesh["fluke_profile"] = "rounded"
     mesh.from_pydata(local_verts.tolist(), [], faces)
     uv_layer = mesh.uv_layers.new(name="UVMap")
     uv_data = uv_layer.data

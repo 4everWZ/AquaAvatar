@@ -560,6 +560,7 @@ def run_inspect(
 
     verts, tris = _eval_world_mesh(tail_obj)
     tail_metrics = analyze_tail_mesh(verts, tris, form)
+    tail_metrics["fluke_profile"] = tail_obj.data.get("fluke_profile", "legacy")
     tail_gate = evaluate_tail_gates(tail_metrics, form)
     manifold = _check_tail_manifold(tail_obj)
     weights = _check_skin_weights(tail_obj, arm_obj)

@@ -1,0 +1,131 @@
+{
+  "form": "mature",
+  "revision": "16",
+  "checks": {
+    "proportions": {
+      "decision": "revise",
+      "observation": "正面等高对照时裙摆低于原画橙线，头身修长，膝部较立绘少了一段露出。",
+      "action": "结合裙腰与头顶重新量身，未重测肩宽和裙长。"
+    },
+    "silhouette": {
+      "decision": "revise",
+      "observation": "42° 斜侧双腿平行，双手居中，和确认立绘的轻偏头、错步站姿有差距。",
+      "action": "本轮固定站姿比较尾部，后续单验姿态和重心。"
+    },
+    "face": {
+      "decision": "revise",
+      "observation": "正面肤色较浅，嘴角略扬，下巴到颊侧渐变比原画平。",
+      "action": "补颊侧明暗与唇线，另核对偏头表情。"
+    },
+    "eyes": {
+      "decision": "revise",
+      "observation": "前斜侧能见虹膜蓝青渐变，四格表情里眼线对比比原图强。",
+      "action": "复查高光层次与左右眼距，未做连续视线追随。"
+    },
+    "fringe": {
+      "decision": "revise",
+      "observation": "正面单根呆毛有弯度，中心刘海分成两束粗尖，额前细束偏少。",
+      "action": "拆分额前细束，保持眼睛上方净空。"
+    },
+    "hair": {
+      "decision": "revise",
+      "observation": "背面深蓝过渡到青蓝，发梢有多束细卷，后脑发结与深色头发粘连，侧编发不明显。",
+      "action": "补足编发起伏，复核卷束与腰结相交处。"
+    },
+    "headband": {
+      "decision": "revise",
+      "observation": "斜前白色发箍呈淡紫，褶面偏密，侧边几处亮点贴着蓝色头发。",
+      "action": "检查褶高和侧饰轮廓，未改材质。"
+    },
+    "ears": {
+      "decision": "revise",
+      "observation": "正侧深蓝外鳍和白褶呈尖角，和原设柔和展开的弧度不同。模型左右四片耳部网格都仅随头骨。",
+      "action": "先分离左右鳍耳权重并复核发束遮挡。无独立骨链可用，本版不能独立摆动。"
+    },
+    "collar": {
+      "decision": "revise",
+      "observation": "正面领口金圈和蓝绿宝石可见，宝石中心偏暗，领带下端落到前襟。",
+      "action": "补宝石反光，再核对颈侧白领高度。"
+    },
+    "bodice": {
+      "decision": "revise",
+      "observation": "42° 白前襟有三粒暗扣，束腰四枚金扣，纵褶明暗比设定淡。",
+      "action": "保留扣件分布，调整褶面和束腰的压痕。"
+    },
+    "sleeves": {
+      "decision": "revise",
+      "observation": "斜前肩袖蓬起、边褶偏紫，远侧上臂被发卷遮住。",
+      "action": "核对袖窿开口和腕部白褶，补看移开发卷后的远侧袖片。"
+    },
+    "hands": {
+      "decision": "revise",
+      "observation": "正面指尖纵向重叠偏直，正侧可见掌心与围裙留缝，和立绘放松叠手有差距。",
+      "action": "调整手腕与各指落点，未逐指检查相互穿插。"
+    },
+    "apron": {
+      "decision": "revise",
+      "observation": "正面双手遮住一部分鲸徽，42° 可见围裙右下蓝鲸，花边较原画厚。",
+      "action": "先核对手位，再评估鲸徽大小与花边厚度。"
+    },
+    "hem": {
+      "decision": "revise",
+      "observation": "斜前双层浅色裙边清楚，金绣在前侧小结附近被深褶打断。",
+      "action": "展开检视金纹跨褶衔接，桌面缩放后的闪动未测。"
+    },
+    "legs": {
+      "decision": "revise",
+      "observation": "正面双腿轮廓近乎平行，膝部明暗比立绘平，腿间能见浅色尾腹。",
+      "action": "补膝周转折，换步承重未查。"
+    },
+    "shoes": {
+      "decision": "revise",
+      "observation": "侧面深蓝圆头鞋、金扣和方跟可辨，鞋头反光偏灰且平。",
+      "action": "补漆皮亮暗变化，抬跟和转脚接触影未验证。"
+    },
+    "bow": {
+      "decision": "revise",
+      "observation": "背面腰结淡紫白，折边清晰，双环略扁且上沿被发梢盖住。腰结检查未见尾根穿出。",
+      "action": "保留尾根净空，增加环面起伏并检查摆动中的发尾。"
+    },
+    "root": {
+      "decision": "unseen",
+      "observation": "正侧尾根饱满，起点被裙腰和飘带遮住，抬尾特写能辨认内衬开口。",
+      "action": "保留根部位置，未做锁骨盆转躯干及骨盆带尾的隔离试验。"
+    },
+    "opening": {
+      "decision": "unseen",
+      "observation": "腰后斜侧能看见双飘带包住尾根，内衬另一侧被蓝柄遮挡。",
+      "action": "保留抬尾孔口净空，坐卧和连续摆动的内层穿插仍待补看。"
+    },
+    "stem": {
+      "decision": "revise",
+      "observation": "背面上柄饱满，无背鳍，踝后收颈。接入叶肩处最大背线转角 15.05°，尚可见转折。",
+      "action": "保留 736.26 mm 叶展与居中站姿，延长收颈至叶肩的过渡。"
+    },
+    "belly": {
+      "decision": "revise",
+      "observation": "90° 鞋跟后白腹急弯后呈直斜线，亮边跨过蓝腹，像厚鞋底。腿尾抽测最小间隙 11.72 mm。",
+      "action": "独立复核同意返工。把最厚处移到踝后，沿后缘渐薄并平顺腹弧。"
+    },
+    "fork": {
+      "decision": "revise",
+      "observation": "135° 近叶下蓝腹偏宽，去掉深蓝重线后能读成厚度。背面中央缺口高 47.14 mm，能见地面。俯视两叶未见翻面。",
+      "action": "保留浅缺口和叶肩，缩短外凸腹面，复核抬尾时近叶的内凹。"
+    },
+    "tips": {
+      "decision": "revise",
+      "observation": "正侧叶背到尖部陡降，外缘短促，双尖高 21.38 mm，最低 0.28 mm。左右近地区约 4637、4867 mm²。",
+      "action": "拉长叶背末端弧线，避免折下成钩。复核接地区是否仍显宽平。"
+    },
+    "finish": {
+      "decision": "revise",
+      "observation": "英雄角度、背面与 WebGL2 后斜侧的叶肩大块泛白青，蓝背未像原设向两叶展开。320 像素下发梢和金线很细。",
+      "action": "让蓝背从柄心过渡到叶面，靠近末端再提亮。尚未验证实机明暗桌面。"
+    },
+    "motion": {
+      "decision": "unseen",
+      "observation": "抬尾压力图近叶外缘有凹角，左右摆尾图近叶尖扁方，未见明确翻面。缺本版连续回望帧。",
+      "action": "先修静态末端，再录 75 帧回望检查滞后与回环。跑跳攀爬游动未验证。"
+    }
+  }
+}

@@ -164,6 +164,26 @@ def _make_synthetic_tail(
 
 
 class ModelingHarnessTests(unittest.TestCase):
+    def test_rounded_flukes_require_relief_and_preserve_existing_vetoes(self):
+        for form, low, high, height in (("chibi", 30, 68, 82), ("mature", 32, 72, 96)):
+            with self.subTest(form=form):
+                flat = analyze_tail_mesh(*_make_synthetic_tail(form=form), form)
+                self.assertTrue(evaluate_tail_gates(flat)["pass"])
+                rounded = dict(flat, fluke_profile="rounded", mid_lobe_thickness_mm=low,
+                               fluke_dorsal_mid_z_mm=height)
+                self.assertTrue(evaluate_tail_gates(rounded)["pass"])
+                for name, value in (
+                    ("mid_lobe_thickness_mm", low - 1),
+                    ("mid_lobe_thickness_mm", high + 1),
+                    ("fluke_dorsal_mid_z_mm", height - 1),
+                    ("fluke_dorsal_slope_deg", 17.6),
+                    ("dorsal_flipped_faces", 1),
+                    ("ventral_flipped_faces", 1),
+                    ("grounded_pads_both_sides", False),
+                ):
+                    self.assertFalse(evaluate_tail_gates({**rounded, name: value})["pass"], name)
+                self.assertTrue(evaluate_tail_gates(flat)["pass"])
+
     def test_smooth_symmetric_tail_passes_all_gates(self):
         for form in ("chibi", "mature"):
             with self.subTest(form=form):
@@ -574,6 +594,21 @@ class ModelingHarnessTests(unittest.TestCase):
         good_slices[1]["min_y_mm"] = 134.0  # heel + 33 mm <= heel + 38 mm, and within [-30, +28] of 4K 153mm
         good_res = evaluate_blueprint_alignment("mature", fake_ref, hyb, good_slices, {"max_posterior_y_mm": 484.0, "fluke_span_mm": 730.0, "fluke_chord_over_span": 0.31})
         self.assertTrue(good_res["pass"], f"Expected blueprint-aligned tail to pass G1b: {good_res['failures']}")
+
+        rounded = {"max_posterior_y_mm": 484.0, "fluke_span_mm": 730.0,
+                   "fluke_chord_over_span": 0.31, "fluke_profile": "rounded"}
+        missing = evaluate_blueprint_alignment("mature", fake_ref, hyb, good_slices, rounded)
+        self.assertIn("blueprint_rear_fluke_missing", " ".join(missing["failures"]))
+        shoulder_ref = [{"z_frac_H": 0.07, "width_over_skirt": 0.84},
+                        {"z_frac_H": 0.09, "width_over_skirt": 0.50}]
+        full_ref = {**fake_ref, "rear": {**fake_ref["rear"],
+                    "rear_tail_slices": fake_ref["rear"]["rear_tail_slices"] + shoulder_ref}}
+        shoulders = good_slices + [{"z_frac_H": 0.07, "width_x_mm": 553.0},
+                                   {"z_frac_H": 0.09, "width_x_mm": 330.0}]
+        self.assertTrue(evaluate_blueprint_alignment("mature", full_ref, hyb, shoulders, rounded)["pass"])
+        shoulders[-1]["width_x_mm"] = 125.0
+        result = evaluate_blueprint_alignment("mature", full_ref, hyb, shoulders, rounded)
+        self.assertIn("blueprint_rear_fluke_9pctH", " ".join(result["failures"]))
 
         # A sleek heel-hugging curve (heel + 20 mm at 3%H) MUST pass (never falsely flagged as a pouch!).
         hug_slices = [dict(s) for s in good_slices]
