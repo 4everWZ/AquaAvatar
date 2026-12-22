@@ -13,6 +13,7 @@
         <svg viewBox="0 0 40 40"><path fill="currentColor" d="M3 24C3 11 19 8 25 20C28 24 31 24 32 21C28 20 27 17 27 15C30 15 32 16 33 18C34 15 36 14 39 14C39 18 37 20 35 21C34 31 27 35 17 35C8 35 3 31 3 24Z"/><path fill="#c4f3ff" d="M5 28Q17 34 29 29C23 35 9 35 5 28Z"/><circle cx="11" cy="22" r="1.8" fill="white"/><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.5" d="M14 10Q13 6 9 7M16 10Q17 4 22 5"/></svg>
       </div>
       <div class="identity"><strong>Aqua</strong><small id="connection" role="status">正在连接</small></div>
+      <button id="edge-stop" class="read-inline" type="button" title="停止本次对话窗边缘感知" aria-label="停止本次对话窗边缘感知" hidden>窗框感知 · 停止</button>
       <button id="read-last" class="read-inline" type="button" hidden></button>
       <button class="icon-button compact-only" data-action="expand" type="button" aria-label="展开聊天记录和设置" title="聊天记录和设置"><svg viewBox="0 0 20 20"><path d="M3 4h14v10H9l-4 3v-3H3zM6 8h8M6 11h5"/></svg></button>
       <button class="icon-button expanded-only" data-action="collapse" type="button" aria-label="收起为快捷气泡" title="收起为快捷气泡"><svg viewBox="0 0 20 20"><path d="M4 14h6v6M16 6h-6V0M10 10l6-6M4 16l6-6"/></svg></button>
@@ -50,6 +51,7 @@
         <div class="setting-row"><span>角色形态</span><div class="segmented"><button type="button" data-pref="chibi" data-tray="form" aria-pressed="false">Q 版</button><button type="button" data-pref="mature" data-tray="form" aria-pressed="false">常规版</button></div></div>
         <div class="setting-row"><span>Jetson 自主判断</span><button type="button" class="toggle-btn" data-pref="jetson" data-tray="jetson" aria-pressed="false">读取中</button></div>
         <div class="setting-row"><span>免打扰 · 暂停活动</span><button type="button" class="toggle-btn" data-pref="paused" data-tray="pause" aria-pressed="false">读取中</button></div>
+        <div class="setting-row"><span>感知此对话窗的边缘<br><small id="bubble-edge-detail" role="status">只感知这个 Aqua 对话窗的位置和大小。</small></span><button type="button" class="toggle-btn" id="bubble-edge" aria-describedby="bubble-edge-detail" aria-pressed="false" disabled>允许 5 分钟</button></div>
         <div class="setting-row"><span>位置与大小</span><button type="button" class="toggle-btn" data-tray="edit">进入编辑</button></div>
         <div class="setting-row"><span>书架与暂存文件</span><button type="button" class="toggle-btn" data-tray="extras">打开</button></div>
       </div>

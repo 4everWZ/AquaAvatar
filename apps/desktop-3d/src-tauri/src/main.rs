@@ -82,6 +82,8 @@ pub struct DesktopHostState {
     #[cfg(feature = "desktop-tauri")]
     readback: readback::Reader,
     #[cfg(feature = "desktop-tauri")]
+    bubble_edge: Mutex<bubble_edge::Consent>,
+    #[cfg(feature = "desktop-tauri")]
     control: Mutex<desktop::Control>,
     #[cfg(feature = "desktop-tauri")]
     decision_epoch: std::sync::atomic::AtomicU64,
@@ -137,6 +139,8 @@ impl DesktopHostState {
             chat,
             #[cfg(feature = "desktop-tauri")]
             readback: Default::default(),
+            #[cfg(feature = "desktop-tauri")]
+            bubble_edge: Mutex::default(),
             #[cfg(feature = "desktop-tauri")]
             control: Mutex::default(),
             #[cfg(feature = "desktop-tauri")]
@@ -275,6 +279,8 @@ impl DesktopHostState {
     }
 
     pub fn toggle_aqua_space(&self) -> Result<ToggleModeResponse, String> {
+        #[cfg(feature = "desktop-tauri")]
+        bubble_edge::host::revoke(self);
         let mut mode = self
             .mode
             .lock()
@@ -310,6 +316,8 @@ mod bubble;
 mod readback;
 #[cfg(feature = "desktop-tauri")]
 mod window_edge_fixture;
+#[cfg(any(feature = "desktop-tauri", test))]
+mod bubble_edge;
 #[cfg(any(feature = "desktop-tauri", test))]
 mod interaction;
 
@@ -372,7 +380,7 @@ mod tauri_ipc {
         let event = state.care_tick(signal)?;
         desktop::observe(&state, event, blocked)?;
         if blocked { super::readback::revoke(&app, &state); }
-        if pause_edge { super::window_edge_fixture::revoke(&app); }
+        if pause_edge { super::window_edge_fixture::revoke(&app); super::bubble_edge::host::revoke(&state); }
         Ok(event)
     }
 
@@ -439,6 +447,7 @@ fn main() {
             desktop::navigation_weights,
             desktop::desktop_read,
             desktop::desktop_status,
+            bubble_edge::host::bubble_edge_control,
             window_edge_fixture::verify_edge_fixture,
             window_edge_fixture::review_window_encounter,
             desktop::desktop_close,

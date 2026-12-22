@@ -168,7 +168,7 @@ async function permit(allowed) {
   const token = ++generation;
   clearTimeout(pollTimer);
   const value = await invoke('desktop_control', {
-    visible: verifying || !!active(),
+    visible: !paused && !hidden && (verifying || !!active()),
     allowed: allowed && !$('#lock').checked,
     lively: $('#lively').checked,
     jetson: $('#jetson').checked && !$('#jetson').disabled,
@@ -714,7 +714,12 @@ try {
   let checkRig;
   if(status.edgeCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
-  if(status.edgeCheck){
+  if(status.bubbleGeometryCheck){
+    stage='private desktop, own bubble geometry';wire();await permit(false);await poll();
+    const {checkBubbleGeometryHost}=await import('./check_bubble_edge.mjs');
+    const result=await checkBubbleGeometryHost({open:()=>controls.command('settings'),follow:()=>bubble('follow'),refreshLife:poll,getLife:async()=>(await invoke('desktop_status')).chat.world_state.life});
+    await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
+  }else if(status.edgeCheck){
     stage='hidden owned-window attention';
     const {createScopedEdgeSession,createWindowEdgeReview}=await import('./window_encounter.mjs');
     const {EYE_HEIGHT}=await import('../../../packages/motion-engine/constraints.mjs');

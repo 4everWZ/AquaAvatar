@@ -119,7 +119,7 @@ pub fn observe(
 
 #[cfg(feature = "desktop-tauri")]
 pub(crate) fn verifying() -> bool {
-    super::window_edge_fixture::enabled() || readback_check() || voice_check() || image_check() || std::env::args().any(|a| {
+    super::bubble_edge::host::check() || super::window_edge_fixture::enabled() || readback_check() || voice_check() || image_check() || std::env::args().any(|a| {
         matches!(
             a.as_str(),
             "--verify-desktop" | "--verify-jetson" | "--verify-roam" | "--verify-poses" | "--verify-actions"
@@ -187,6 +187,7 @@ fn desktop_model(form: &str, packaged: Option<PathBuf>, legacy: bool) -> Result<
 
 #[cfg(feature = "desktop-tauri")]
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().any(|a|a=="--verify-bubble-geometry") && !super::bubble_edge::host::private_test_desktop(){return Err("需要从隔离桌面测试入口运行窗框核验。".into());}
     let mut host = DesktopHostState::new_ephemeral();
     #[cfg(debug_assertions)]
     if super::window_edge_fixture::timing_choices(){host.chat=super::window_edge_fixture::timing_chat();}
@@ -250,6 +251,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(feature = "desktop-tauri")]
 pub(crate) fn revoke_tray(state: &DesktopHostState) -> Result<(), String> {
+    super::bubble_edge::host::revoke(state);
     state.chat.revoke_voice();
     let mut ctl = state.control.lock().map_err(|_| "无法更新桌面授权。")?;
     state.decision_epoch.fetch_add(1, Ordering::AcqRel);
@@ -316,6 +318,7 @@ pub fn avatar_form(
     form: String,
 ) -> Result<aqua_companion::life::LifeSnapshot, String> {
     model_path(&form)?;
+    super::bubble_edge::host::revoke(&state);
     super::readback::revoke(&app,&state);
     state.decision_epoch.fetch_add(1, Ordering::AcqRel);
     state.chat.set_form(1, &form);
@@ -394,7 +397,7 @@ fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], Strin
 #[tauri::command]
 pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
-        "verifying": verifying(), "edgeCheck":super::window_edge_fixture::enabled(), "edgeChoices":super::window_edge_fixture::choices(), "edgeModel":super::window_edge_fixture::live_choices(), "edgeTiming":super::window_edge_fixture::timing_choices(), "liveCheck": live_check(), "imageCheck": image_check(), "readbackCheck": readback_check(), "readbackAllowed": readback_allowed(&state), "readbackActive": readback_check() && state.readback.active(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
+        "verifying": verifying(), "bubbleGeometryCheck":super::bubble_edge::host::check(), "bubbleEdge":super::bubble_edge::host::status(&state)?, "edgeCheck":super::window_edge_fixture::enabled(), "edgeChoices":super::window_edge_fixture::choices(), "edgeModel":super::window_edge_fixture::live_choices(), "edgeTiming":super::window_edge_fixture::timing_choices(), "liveCheck": live_check(), "imageCheck": image_check(), "readbackCheck": readback_check(), "readbackAllowed": readback_allowed(&state), "readbackActive": readback_check() && state.readback.active(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
         "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
         "actionCheck": std::env::args().any(|a| a == "--verify-actions"),
         "observeMotion": std::env::args().any(|a| a == "--observe-motion"),
@@ -494,7 +497,7 @@ pub fn desktop_control(
     }
     let generation=ctl.generation;
     drop(ctl);
-    if !visible {super::readback::revoke(&app,&state);super::window_edge_fixture::revoke(&app);}
+    if !visible {super::bubble_edge::host::revoke(&state);super::readback::revoke(&app,&state);super::window_edge_fixture::revoke(&app);}
     Ok(generation)
 }
 

@@ -1,5 +1,6 @@
 /* Thin DOM adapter for alpha.15's Bubble and BubbleTabs. Chat and memory
    remain in the personal Chat session, preferences remain in the main window. */
+import { bubbleEdgeControl } from './bubble_edge.mjs';
 import { preparePhoto } from './chat_image.mjs';
 import { voiceComposer } from './chat_voice.mjs';
 import { systemReadback } from './chat_readback.mjs';
@@ -31,6 +32,7 @@ const messages = $('#messages');
 const voice = voiceComposer({ $, invoke, state:()=>chat, isCheck:()=>status?.voiceCheck===true,
   report:text=>{error=text;updateControls();}, redraw:()=>updateControls(), refresh, presentReply, clearPreview, reviewTranscript });
 
+const bubbleEdge=bubbleEdgeControl({button:$('#bubble-edge'),note:$('#bubble-edge-detail'),quickStop:$('#edge-stop'),invoke,refresh});
 const readback = systemReadback({ $, invoke, view:()=>({chat,tab,expanded,permitted:status?.readbackAllowed===true,voiceBusy:voice.engaged()||pending||!!confirming}),
   isCheck:()=>status?.readbackCheck===true, report:text=>{error=text;updateControls();} });
 const connectionLabels = { local: '本地试写', unknown: '正在连接', connecting: '连接 Jetson', ready: 'Jetson 在线', offline: '连接中断' };
@@ -271,6 +273,7 @@ async function refresh() {
     const result = await invoke('desktop_status');
     if (ticket === sequence) {
       status = result;
+      bubbleEdge.apply(result.bubbleEdge);
       if (error === '未取得对话状态。') error = '';
       publish(result.chat);
     }
@@ -467,7 +470,8 @@ if (!draftChanged && typeof saved === 'string') draft.value = saved;
 updateControls();
 if (chat.connection === 'unknown' && !chat.busy && !status?.verifying) await perform('probe');
 await host('ready');
-if (status?.readbackCheck) await import('./check_readback.mjs');
+if (status?.bubbleGeometryCheck) await (await import('./check_bubble_edge.mjs')).bubbleGeometryCheck();
+else if (status?.readbackCheck) await import('./check_readback.mjs');
 else if (status?.voiceCheck) await import('./check_voice.mjs');
 else if (status?.imageCheck) await import('./check_image.mjs');
 else if (status?.verifying) await import('./check_bubble.mjs');

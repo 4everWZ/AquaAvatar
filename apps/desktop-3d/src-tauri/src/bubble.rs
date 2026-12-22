@@ -77,6 +77,7 @@ pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String
                 .as_ref()
                 .is_some_and(|window| verifying || window.is_visible().unwrap_or(false)))
     {
+        super::bubble_edge::host::mode(&app.state::<DesktopHostState>(),false);
         app.state::<DesktopHostState>().chat.revoke_voice();
         super::readback::revoke(&app,&app.state::<DesktopHostState>());
         if let Some(window) = existing {
@@ -119,7 +120,7 @@ pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String
     let window = if let Some(window) = existing {
         window
     } else {
-        WebviewWindowBuilder::new(
+        let bubble = WebviewWindowBuilder::new(
             &app,
             "bubble",
             WebviewUrl::App(
@@ -148,8 +149,12 @@ pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String
                 && url.path() == "/apps/desktop-3d/src/bubble.html"
         })
         .build()
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+        super::bubble_edge::host::bind(&app,&bubble)?;
+        bubble
     };
+    // Resizing to compact ends the grant; expanding never starts one.
+    super::bubble_edge::host::mode(&app.state::<DesktopHostState>(), expanded);
     layout(&window, &owner, expanded)?;
     window
         .emit(
@@ -157,10 +162,8 @@ pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String
             json!({ "expanded": expanded, "tab": tab }),
         )
         .map_err(|e| e.to_string())?;
-    if !verifying {
-        window.show().map_err(|e| e.to_string())?;
-        window.set_focus().map_err(|e| e.to_string())?;
-    }
+    if !verifying || super::bubble_edge::host::private_test_desktop() { window.show().map_err(|e|e.to_string())?; }
+    if !verifying { window.set_focus().map_err(|e| e.to_string())?; }
     Ok(())
 }
 

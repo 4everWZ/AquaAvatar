@@ -1,0 +1,97 @@
+"""Exercise real WebView2 settings on a newly created, never-activated Windows desktop.
+
+From the checkout, build the locked debug desktop-tauri host before running this file.
+Only the two windows created by the verification process are used; the program refuses
+to show the bubble for this test if the native thread is not on the named private desktop.
+"""
+import ctypes as C
+from ctypes import wintypes as W
+import msvcrt
+import os
+import shutil
+from pathlib import Path
+import tempfile
+import threading
+import time
+from owned_window_encounter import K, fn, checked, create_desktop, close_desktop
+
+ROOT = Path(__file__).resolve().parents[3]
+EXE = ROOT / 'apps/desktop-3d/src-tauri/target/debug/aqua-desktop-3d.exe'
+H, D, S, P = W.HANDLE, W.DWORD, W.LPWSTR, C.c_void_p
+
+class Startup(C.Structure):
+    _fields_ = [('cb',D),('reserved',S),('desktop',S),('title',S),
+                *[(n,D) for n in ('x','y','w','h','cx','cy','fill','flags')],
+                ('show',W.WORD),('reserved2size',W.WORD),('reserved2',P),
+                ('stdin',H),('stdout',H),('stderr',H)]
+
+class Process(C.Structure):
+    _fields_ = [('process',H),('thread',H),('pid',D),('tid',D)]
+
+launch = fn(K,'CreateProcessW',W.BOOL,S,S,P,P,W.BOOL,D,P,S,C.POINTER(Startup),C.POINTER(Process))
+wait = fn(K,'WaitForSingleObject',D,H,D)
+exitcode = fn(K,'GetExitCodeProcess',W.BOOL,H,C.POINTER(D))
+terminate = fn(K,'TerminateProcess',W.BOOL,H,W.UINT)
+close = fn(K,'CloseHandle',W.BOOL,H)
+
+def main():
+    if not EXE.is_file():
+        raise SystemExit('Build the desktop-tauri debug executable first.')
+    name = f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'
+    desktop = checked(create_desktop(name,None,None,0,0x83,None),'private desktop')  # no SWITCHDESKTOP access
+    runtime = ROOT/'.local/reviews/runtime'
+    runtime.mkdir(parents=True,exist_ok=True)
+    profile = None
+    try:
+        with tempfile.TemporaryDirectory(prefix='bubble-edge-check-',dir=runtime,ignore_cleanup_errors=True) as profile, open(os.devnull,'rb') as null:
+            os.environ.update(AQUA_VERIFY_PRIVATE_DESKTOP=name, WEBVIEW2_USER_DATA_FOLDER=profile,
+                              WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--use-angle=swiftshader --enable-unsafe-swiftshader')
+            r,w = os.pipe()
+            os.set_inheritable(w,True)
+            os.set_inheritable(null.fileno(),True)
+            output = msvcrt.get_osfhandle(w)
+            startup = Startup(cb=C.sizeof(Startup),desktop=name,flags=0x100|0x80,
+                              stdin=msvcrt.get_osfhandle(null.fileno()),stdout=output,stderr=output)
+            child = Process()
+            try:
+                checked(launch(str(EXE),C.create_unicode_buffer(f'"{EXE}" --verify-bubble-geometry'),
+                    None,None,True,0x08000000,None,str(ROOT),C.byref(startup),C.byref(child)), 'start private host')
+            except BaseException:
+                os.close(r)
+                raise
+            finally:
+                os.close(w)
+            close(child.thread)
+            def report():
+                with os.fdopen(r,'rb') as source:
+                    for line in source:
+                        print(line.decode('utf-8','replace').rstrip(),flush=True)
+            reader=threading.Thread(target=report,daemon=True)
+            reader.start()
+            try:
+                if wait(child.process,90000)!=0:
+                    checked(terminate(child.process,124),'stop timed-out verification host')
+                    wait(child.process,3000)
+                    raise RuntimeError('private desktop verification timed out')
+                result=D()
+                checked(exitcode(child.process,C.byref(result)),'read verification exit status')
+                reader.join(1)
+                return result.value
+            finally:
+                close(child.process)
+    finally:
+        checked(close_desktop(desktop),'close private desktop')
+        # WebView2 utility processes sometimes release the scratch profile after the host.
+        if profile is not None:
+            scratch=Path(profile).resolve()
+            if scratch.parent!=runtime.resolve() or not scratch.name.startswith('bubble-edge-check-'):
+                raise RuntimeError('unexpected test profile path; not deleting it')
+            for _ in range(28):
+                if not scratch.exists(): break
+                try: shutil.rmtree(scratch)
+                except OSError: time.sleep(.25)
+            if scratch.exists(): print('Temporary WebView2 profile is still in use:',scratch.name)
+
+
+if __name__=='__main__':
+    raise SystemExit(main())

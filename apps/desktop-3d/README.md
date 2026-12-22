@@ -38,6 +38,8 @@ pnpm run desktop:run
 
 助手文字回复有独立的「系统朗读」按钮：快捷气泡读最近一句；展开聊天后可选某一条。Windows 使用本机已安装的普通话系统音色，并非 Aqua 的 Omni 原声。不会自动播报，用户消息、草稿和未完成的回复没有这个入口。再次点击、关窗、切换形态或进入免打扰会停止，不会给对话多添一条记录。
 
+在展开对话的「状态 → 感知此对话窗的边缘」点「允许 5 分钟」，可在同一处看到窗框是否停稳，或随时停止；在聊天页也可直接点顶部的「窗框感知 · 停止」。只测量当前 Aqua 对话窗自身的位置、大小和显示状态，不读取标题、画面或其他应用。收起或关闭气泡、切换形态、隐藏、免打扰、进入房间模式或到时会终止本次授权；再次展开不续权。此控件不触发聊天、模型调用或身体动作。
+
 ## 本机回归
 
 `--verify-chat-readback` 在隐藏原气泡中使用固定的两轮示例对话、实际 Windows 中文合成和离线 Web Audio 接收器，核对编辑／私密内容不可被选读以及停止与撤权。无需 SSH、模型、麦克风或扬声器。
@@ -56,6 +58,7 @@ pnpm run desktop:run -- --verify-desktop
 
 也可向本机运行包传入相同的验收参数。隐藏 WebView2 使用内存会话检查双形态非空透明画面、往返切换、窗口落地、合成赠书、暂存队列、自主移动中换形和实测回执。默认不调用设备。仅在授权联调时替换最后一个参数。
 
+- 单窗授权走原状态控件：先在仓库根目录运行 `cargo build --offline --locked --manifest-path apps/desktop-3d/src-tauri/Cargo.toml --features desktop-tauri`，再运行 `python -B apps/desktop-3d/tests/bubble_geometry_host.py`。它在不切换到的独立 Windows 桌面显示自己的真实气泡，核验授权、移动后停稳、撤销和重开；直接在日用桌面传此测试开关不会显示窗口。
 - `--verify-window-edge` 在实际隐藏桌面入口中，把当前 Chibi 的渲染轮廓尺寸传给非输入 Windows 桌面上的自建窗口。它检查：同终点的谁靠近谁、稳定 500 ms、授权后双眼短暂转向、遮挡和过期时恢复、切形与免打扰撤权，以及原书签与行走路线不中断。只读测试窗口的有限几何和可见性，不读日常窗口；截图写入 `.local/reviews/runtime/window-edge-reading.png`。从仓库根目录也可运行 `cargo run --offline --locked --manifest-path apps/desktop-3d/src-tauri/Cargo.toml --features desktop-tauri -- --verify-window-edge`。
 - 从同一正式宿主复验窗沿选择：`--verify-window-edge-decisions`（无后端）、`--verify-window-edge-decisions-timing`（合成的延迟/撤权对照）、`--verify-window-edge-decisions-live`（真实本地模型）。真机和无模型用相同的空闲→阅读→阅读→空闲顺序；模型不收原始几何或书本内容，只可选忽略或短暂注视。`-live` 需设置 `AQUA_OMNI_CHECK_SSH` 并在核准的专用测试机 `127.0.0.1:18082` 启动 LFM3-Omni-2B；不会回退到日常 Orin 或付费服务。
 - `--verify-desktop` 还会注册隐藏托盘图标，用合成指针验证透明处和角色命中、悬停与移出、右键与 Esc、双击气泡、记忆增删和锁定双向更新。不会注册全局快捷键。
