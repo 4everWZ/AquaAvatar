@@ -66,6 +66,8 @@ pub struct LifeSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion_source: Option<DecisionSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toys: Option<toys::ToyRound>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_decision: Option<DecisionRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<crate::autonomy::TailIntent>,
@@ -277,6 +279,10 @@ pub struct Life {
     motion: Option<StrollGoal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     motion_source: Option<DecisionSource>,
+    // Physical desktop geometry belongs to this running host. Never replay a toy
+    // position against a later workspace or import it into the conversation.
+    #[serde(skip)]
+    toys: Option<toys::ToyRound>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_decision: Option<DecisionRecord>,
     // A restart must never replay a transient aim at a different object.
@@ -303,6 +309,7 @@ impl Life {
             reading: None,
             motion: None,
             motion_source: None,
+            toys: None,
             last_decision: None,
             tail: None,
             recent_motion: Vec::new(),
@@ -416,6 +423,7 @@ impl Life {
             reading: self.reading.as_ref().and_then(ReadingState::snapshot),
             motion: self.motion.clone(),
             motion_source: self.motion_source,
+            toys: self.toys.clone(),
             last_decision: self.last_decision,
             tail: self.tail.map(|(intent, _)| intent),
             recent_motion: self.recent_motion.clone(),
@@ -555,6 +563,10 @@ impl Life {
         }
         // The modern decision service, rather than the fixed-pose random
         // scheduler, owns the authorization of new desktop displacement.
+        let play_blocked = self.toys.is_some() && (!context.eligible() || context.fullscreen);
+        if self.toys.as_ref().is_some_and(|r| r.beside_expired(clock.now) || play_blocked && self.motion.is_none()) {
+            self.change(Idle, if play_blocked { Outcome::Cancelled } else { Outcome::Completed }, clock, false);
+        }
         let manual = self.motion_source == Some(DecisionSource::Manual);
         clock.can_stroll = Some(self.activity == Stroll && context.eligible());
         if self.activity.next().is_some() && clock.now.saturating_sub(self.changed_at) >= HANDOFF_TIMEOUT {
@@ -563,7 +575,7 @@ impl Life {
             self.change(self.activity.cancel(), Outcome::Cancelled, clock, false);
             return;
         }
-        if self.motion.is_some() && (!context.eligible() || (!manual && self.energy() <= 20) || self.stroll_expired(clock.now)) {
+        if self.motion.is_some() && (!context.eligible() || play_blocked || (!manual && self.energy() <= 20) || self.stroll_expired(clock.now)) {
             self.record_motion(context.point, MotionOutcome::Cancelled, clock.now);
             self.change(Idle, Outcome::Cancelled, clock, false);
         }
@@ -572,7 +584,7 @@ impl Life {
     }
 
     pub(crate) fn autonomy_eligible(&self, clock: Clock) -> bool {
-        !clock.busy && self.autonomy_body_eligible()
+        self.toys.is_none() && !clock.busy && self.autonomy_body_eligible()
     }
 
     fn autonomy_body_eligible(&self) -> bool {
@@ -656,14 +668,19 @@ impl Life {
             || outcome == MotionOutcome::Arrived && distance(goal.point, point) > MOTION_ARRIVAL_TOLERANCE {
             return Err("运动回执与当前目标不匹配。".into());
         }
+        let mut toys=self.toys.take();
         self.record_motion(point, outcome, clock.now);
         self.change(Idle, if outcome == MotionOutcome::Arrived { Outcome::Completed } else { Outcome::Cancelled }, clock, false);
+        if outcome == MotionOutcome::Arrived {
+            if let Some(r)=toys.as_mut() {r.arrived(clock.now);}
+            self.toys=toys;
+        }
         Ok(())
     }
 
     pub(crate) fn cancel_autonomous_motion(&mut self, clock: Clock) {
         self.tail = None;
-        if self.motion.is_some() { self.change(Idle, Outcome::Cancelled, clock, false); }
+        if self.motion.is_some() || self.toys.is_some() { self.change(Idle, Outcome::Cancelled, clock, false); }
     }
 
     pub fn reading_action(&mut self, action: &ReadingAction, revision: u64, clock: Clock) -> Result<(), String> {
@@ -748,6 +765,7 @@ impl Life {
     }
 
     fn change(&mut self, activity: Activity, outcome: Outcome, clock: Clock, offline: bool) {
+        self.toys = None;
         self.tail = None;
         self.settle(clock.now);
         let now = self.settled_at;
@@ -1070,6 +1088,9 @@ impl Life {
         }
     }
 }
+
+#[path = "life_toys.rs"]
+pub mod toys;
 
 #[path = "life_desktop.rs"]
 mod desktop;

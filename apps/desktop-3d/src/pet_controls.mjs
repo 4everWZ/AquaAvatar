@@ -97,6 +97,7 @@ export function installControls(ui) {
   async function command(action) {
     if (action === 'prefs') return sync();
     if (action === 'actions') return submenu($('#actions').hidden);
+    if (action === 'toys') {close();return ui.toys();}
     if (action === 'edit') return edit(true);
     if (action === 'hide' || action === 'show') {
       if (action === 'hide') {
@@ -237,8 +238,8 @@ export function installControls(ui) {
       const element = point && document.elementFromPoint(point[0] * innerWidth, point[1] * innerHeight);
       const dock = element?.closest('.pet-dock');
       const bridge = point && !toolbar.hidden && Math.abs(point[0] - .5) * innerWidth <= 94 && point[1] > .68;
-      const controls = editing() || pressed || dock || bridge || element?.closest('#controls');
-      ui.pointer(editing() || pressed || dock || element?.closest('#controls') ? null : point);
+      const controls = editing() || pressed || dock || bridge || element?.closest('#controls,.toy-bead');
+      ui.pointer(editing() || pressed || dock || element?.closest('#controls,.toy-bead') ? null : point);
       const ink = !controls && point && ui.ink(...point);
       hover(!!(dock || bridge || ink));
       // While outside, keep the window passive until the next confirmed hit.

@@ -117,6 +117,24 @@ impl Chat {
         Ok(session.world.life_snapshot())
     }
 
+    /// A user makes two local virtual objects available; Life picks its own target.
+    /// A stale tap cannot interrupt a newer activity or consume any chat turns.
+    pub fn desktop_toys(&self, id: usize, revision: u64, action: crate::life::toys::ToyAction, context: AutonomyContext) -> Result<LifeSnapshot,String> {
+        let mut state=self.state.lock().map_err(|_|"无法读取生活状态。")?;
+        let index=id.checked_sub(1).ok_or("无效的桌宠编号。")?;
+        let session=state.sessions.get_mut(index).ok_or("无效的桌宠编号。")?;
+        if !session.autonomy.desktop {return Err("当前宿主没有桌面玩具。".into());}
+        let clock=session.autonomy.clock(&session.world,false);
+        let mut next=session.world.life.clone();
+        next.toy_action(revision,action,context,clock)?;
+        session.commit_life(&self.store,id,clock,next)?;
+        session.autonomy.context=Some(context);
+        session.autonomy.dwell();
+        let out=session.world.life_snapshot();
+        state.cancel_autonomy_run(Some(id));
+        Ok(out)
+    }
+
     /// Synthetic daytime setup only for the isolated desktop verification.
     pub fn verify_autonomy_daytime(&self, id: usize) -> Result<LifeSnapshot, String> {
         let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;

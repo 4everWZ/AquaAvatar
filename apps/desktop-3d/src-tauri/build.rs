@@ -22,6 +22,8 @@ fn stage_webview() {
         "apps/desktop-3d/src/check_bubble_edge.mjs",
         "apps/desktop-3d/src/pet_controls.css",
         "apps/desktop-3d/src/pet_controls.mjs",
+        "apps/desktop-3d/src/play_toys.mjs",
+        "apps/desktop-3d/src/check_play_toys.mjs",
         "apps/desktop-3d/src/pet_gesture.mjs",
         "apps/desktop-3d/src/desktop.mjs",
         "apps/desktop-3d/src/window_encounter.mjs",

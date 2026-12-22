@@ -441,6 +441,8 @@ fn main() {
             desktop::avatar_asset,
             desktop::avatar_form,
             desktop::window_location,
+            desktop::toy_scale,
+            desktop::desktop_toys,
             desktop::desktop_life,
             desktop::desktop_control,
             desktop::motion_receipt,

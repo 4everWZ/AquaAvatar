@@ -186,7 +186,7 @@ pub(crate) mod host {
     /// A graphical verification may show its *own* bubble, only on the runner's non-input
     /// desktop. Bare flags on the user's desktop fail closed before any windows are shown.
     pub(crate) fn private_test_desktop() -> bool {
-        if !check() {
+        if !cfg!(debug_assertions) || !std::env::args().any(|a| matches!(a.as_str(), "--verify-bubble-geometry" | "--verify-toy-play")) {
             return false;
         }
         use windows_sys::Win32::System::{

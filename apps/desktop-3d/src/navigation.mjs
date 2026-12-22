@@ -59,5 +59,5 @@ export function createNavigation(engine, locate, report, arrivalTolerance = 0.02
     }).finally(() => { pending = null; });
     return pending;
   }
-  return { sync, move, follow, arrived: () => arrived, moving: () => goal !== null };
+  return { sync, move, follow, measured:()=>last&&[...last], arrived: () => arrived, moving: () => goal !== null };
 }

@@ -119,12 +119,17 @@ pub fn observe(
 
 #[cfg(feature = "desktop-tauri")]
 pub(crate) fn verifying() -> bool {
-    super::bubble_edge::host::check() || super::window_edge_fixture::enabled() || readback_check() || voice_check() || image_check() || std::env::args().any(|a| {
+    toy_check() || super::bubble_edge::host::check() || super::window_edge_fixture::enabled() || readback_check() || voice_check() || image_check() || std::env::args().any(|a| {
         matches!(
             a.as_str(),
             "--verify-desktop" | "--verify-jetson" | "--verify-roam" | "--verify-poses" | "--verify-actions"
         )
     })
+}
+
+#[cfg(feature = "desktop-tauri")]
+fn toy_check() -> bool {
+    cfg!(debug_assertions) && std::env::args().any(|a|a=="--verify-toy-play")
 }
 
 #[cfg(feature = "desktop-tauri")]
@@ -187,7 +192,7 @@ fn desktop_model(form: &str, packaged: Option<PathBuf>, legacy: bool) -> Result<
 
 #[cfg(feature = "desktop-tauri")]
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    if std::env::args().any(|a|a=="--verify-bubble-geometry") && !super::bubble_edge::host::private_test_desktop(){return Err("需要从隔离桌面测试入口运行窗框核验。".into());}
+    if std::env::args().any(|a| matches!(a.as_str(), "--verify-bubble-geometry" | "--verify-toy-play")) && !super::bubble_edge::host::private_test_desktop(){return Err("请使用隔离桌面测试入口。".into());}
     let mut host = DesktopHostState::new_ephemeral();
     #[cfg(debug_assertions)]
     if super::window_edge_fixture::timing_choices(){host.chat=super::window_edge_fixture::timing_chat();}
@@ -349,7 +354,7 @@ pub fn window_location(
 }
 
 #[cfg(feature = "desktop-tauri")]
-fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], String> {
+fn play_workspace(window: &Window) -> Result<(crate::workspace::WorkArea, [u32;2], [i32;2]), String> {
     let monitor = window
         .current_monitor()
         .map_err(|e| e.to_string())?
@@ -373,17 +378,32 @@ fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], Strin
     let pos = window.outer_position().map_err(|e| e.to_string())?;
     let workspace =
         navigation_workspace(&areas, current, [pos.x, pos.y], [size.width, size.height])?;
+    Ok((workspace,[size.width,size.height],[pos.x,pos.y]))
+}
+
+#[cfg(feature = "desktop-tauri")]
+#[tauri::command]
+pub fn toy_scale(window:Window)->Result<[f64;2],String>{
+    if window.label()!="main" { return Err("仅主窗口能显示玩具。".into()); }
+    let (work,size,_)=play_workspace(&window)?;
+    if size.contains(&0){return Err("桌面暂不可用。".into());}
+    Ok([0,1].map(|i|f64::from(work.size[i].saturating_sub(size[i]))/f64::from(size[i])))
+}
+
+#[cfg(feature = "desktop-tauri")]
+fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], String> {
+    let (workspace,size,pos)=play_workspace(window)?;
     let measure = |point, request| {
         placement(
             workspace.origin,
             workspace.size,
-            [size.width, size.height],
+            size,
             point,
             request,
         )
     };
-    let (xy, location) = measure([pos.x, pos.y], target)?;
-    if target.is_none() || xy == [pos.x, pos.y] {
+    let (xy, location) = measure(pos, target)?;
+    if target.is_none() || xy == pos {
         return Ok(location);
     }
     window
@@ -398,7 +418,7 @@ fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], Strin
 pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
         "verifying": verifying(), "bubbleGeometryCheck":super::bubble_edge::host::check(), "bubbleEdge":super::bubble_edge::host::status(&state)?, "edgeCheck":super::window_edge_fixture::enabled(), "edgeChoices":super::window_edge_fixture::choices(), "edgeModel":super::window_edge_fixture::live_choices(), "edgeTiming":super::window_edge_fixture::timing_choices(), "edgeContactPair":super::window_edge_fixture::paired_contact(), "liveCheck": live_check(), "imageCheck": image_check(), "readbackCheck": readback_check(), "readbackAllowed": readback_allowed(&state), "readbackActive": readback_check() && state.readback.active(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
-        "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
+        "toyCheck": toy_check(), "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
         "actionCheck": std::env::args().any(|a| a == "--verify-actions"),
         "observeMotion": std::env::args().any(|a| a == "--observe-motion"),
         "arrivalTolerance": aqua_companion::autonomy::MOTION_ARRIVAL_TOLERANCE,
@@ -527,6 +547,17 @@ pub fn desktop_read(
 }
 
 #[cfg(feature = "desktop-tauri")]
+#[tauri::command]
+pub fn desktop_toys(window:Window,state:State<'_,DesktopHostState>, revision:u64, action:aqua_companion::life::toys::ToyAction)->Result<aqua_companion::life::LifeSnapshot,String>{
+    if window.label()!="main"{return Err("只有角色窗口能操作玩具。".into());}
+    let mode=state.control.lock().map_err(|_|"无法读取桌面授权。")?;
+    let ctx=mode.observation(position(&window,None)?);
+    let updated=state.chat.desktop_toys(1,revision,action,ctx)?;
+    state.decision_epoch.fetch_add(1, Ordering::AcqRel);
+    Ok(updated)
+}
+
+#[cfg(feature = "desktop-tauri")]
 pub fn apply_desktop_posture(window: &Window, state: &DesktopHostState, action: &str) -> Result<aqua_companion::life::LifeSnapshot, String> {
     if window.label() != "main" { return Err("仅主窗口能执行生活动作。".into()); }
     let control = state.control.lock().map_err(|_| "无法读取桌面授权。")?;
@@ -547,8 +578,9 @@ pub fn desktop_close(app: tauri::AppHandle, state: State<'_, DesktopHostState>) 
 #[tauri::command]
 pub fn desktop_pose_sheet(window: Window, png: Vec<u8>) -> Result<(), String> {
     let edge_check=super::window_edge_fixture::enabled();
+    let toys = toy_check() && super::bubble_edge::host::private_test_desktop();
     if window.label() != "main"
-        || (!edge_check && !std::env::args().any(|a| matches!(a.as_str(), "--verify-poses" | "--verify-actions" | "--observe-motion")))
+        || (!edge_check && !toys && !std::env::args().any(|a| matches!(a.as_str(), "--verify-poses" | "--verify-actions" | "--observe-motion")))
         || !png.starts_with(b"\x89PNG\r\n\x1a\n")
         || png.len() > 8_000_000
     {
@@ -556,6 +588,7 @@ pub fn desktop_pose_sheet(window: Window, png: Vec<u8>) -> Result<(), String> {
     }
     let dir = local_dir().join("reviews/runtime");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    if toys { return std::fs::write(dir.join("toy-play.png"),png).map_err(|e|e.to_string()); }
     if edge_check { return std::fs::write(dir.join("window-edge-reading.png"),png).map_err(|e|e.to_string()); }
     let name = format!(
         "poses-{}-{}.png",

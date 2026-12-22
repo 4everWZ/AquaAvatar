@@ -5,6 +5,7 @@ import { parseGlbBrowser, createBrowserGlRenderer } from '../../../packages/aqua
 import { followLife } from './autonomous_motion.mjs';
 import { installControls } from './pet_controls.mjs';
 import { connectStomach } from './stomach.mjs';
+import {createToyLayer} from './play_toys.mjs';
 import { createNavigation, toWindow } from './navigation.mjs';
 
 const $ = selector => document.querySelector(selector);
@@ -28,7 +29,7 @@ let nav, controls, editing = false, hidden = false;
 let currentPosture = 'idle', mood;
 let renderer, form, verifying, loading = false, paused = false, dragging = false;
 let frame = engine.getState().frame;
-let shelfVersion, currentLife, stroll = null, pollTimer, lastTime;
+let shelfVersion, currentLife, stroll = null, pollTimer, lastTime, toyLayer;
 let stage = 'startup';
 const active = () => renderer && !paused && !dragging && !editing && !hidden && !document.hidden;
 const attention = createTailAttention(engine);
@@ -113,6 +114,7 @@ function tick(time) {
     render(renderer, $('canvas'));
     observeMotion?.frame(time);
     nav.follow(frame);
+    if(toyLayer?.active())toyLayer.paint();
     if (!nav.moving() && (stroll != null || manual) && !finishing && !loading) {
       finishMovement().catch(() => notice('移动结果尚未确认。'));
     }
@@ -131,6 +133,7 @@ function showChat(chat) {
 }
 
 function showShelf({ catalog, life }) {
+  toyLayer?.update(life);
   shelfVersion = life.revision;
   currentPosture = life.display_posture ?? life.posture;
   $('[data-posture=invite]').textContent = life.pending ? '取消邀请' : '邀她休息';
@@ -140,7 +143,8 @@ function showShelf({ catalog, life }) {
     return line;
   }));
   const reading = life.reading;
-  $('#activity').textContent = reading && reading.phase !== 'shelved'
+  const play = life.toys, bead = play?.target === 'pearl' ? '珍珠' : '珊瑚珠';
+  $('#activity').textContent = play ? (play.phase === 'beside' ? '停在' : '走向') + bead + (play.phase === 'beside' ? '旁' : '') : reading && reading.phase !== 'shelved'
     ? reading.book.title + ' · ' + ({ awaiting_book: '待取书', awaiting_seat: '待落座', reading: '阅读中', paused: '已暂停' }[reading.phase] ?? '')
     : ({ idle: '站立', nap: '小憩', eat: '吃点心', read: '看书', sit: '坐下', walk: '散步' }[currentPosture] ?? currentPosture);
 }
@@ -182,6 +186,7 @@ async function applyLife(result, observation) {
   const { life, blocked } = result;
   if(blocked && edgeSource) await edgeSource.close();
   showShelf(result);
+  if(blocked)toyLayer?.clear();
   describeMotion(life, blocked);
   if (manual || (!active() && !verifying)) return;
   if (mood !== result.mood) {
@@ -256,6 +261,7 @@ async function finishMovement() {
 }
 
 async function interrupt() {
+  toyLayer?.clear();
   if(edgeSource) await edgeSource.close();
   attention.reset();
   const old = stroll;
@@ -320,8 +326,21 @@ async function posture(action) {
   }
 }
 
+async function playAction(action,revision=shelfVersion){
+  if(!active()&&!verifying)return;
+  const token=++generation;clearTimeout(pollTimer);
+  try{
+    const life=await invoke('desktop_toys',{action,revision});
+    if(token!==generation)return;
+    await applyLife({life,mood,blocked:false},attention.observe());return life;
+  }catch(error){if(verifying)throw error;notice(typeof error==='string'?error:'玩具状态已更新。');}
+  finally{if(token===generation)schedulePoll();}
+}
+
 function wire(onPosture = posture, contactCheck = null) {
+  toyLayer??=createToyLayer({invoke,measured:()=>nav.measured(),request:playAction,report:e=>notice(String(e))});
   controls = installControls({
+    toys:()=>playAction({kind:toyLayer.active()?'put_away':'offer'}),
     verifying, prefs, bubble, posture: onPosture,
     pointer: trackPointer,
     error: () => notice('操作未确认，请重试。'),
@@ -718,7 +737,14 @@ try {
   let checkRig;
   if(status.edgeCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
-  if(status.bubbleGeometryCheck){
+  if(status.toyCheck){
+    stage='virtual toy play';wire();await permit(true);
+    const {checkPlayToys}=await import('./check_play_toys.mjs');
+    const result=await checkPlayToys({invoke,posture,nav,step:()=>stepBody(1/60),render:()=>render(renderer,$('canvas')),
+      probe:p=>controls.probe(p),paint:()=>toyLayer.paint(),finish:finishMovement,
+      refresh:async()=>{const s=await invoke('desktop_status');await applyLife({life:s.chat.world_state.life,mood:s.chat.world_state.mood,blocked:false},attention.observe());}});
+    await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
+  }else if(status.bubbleGeometryCheck){
     stage='private desktop, own bubble geometry';wire();await permit(false);await poll();
     const {checkBubbleGeometryHost}=await import('./check_bubble_edge.mjs');
     const result=await checkBubbleGeometryHost({open:()=>controls.command('settings'),follow:()=>bubble('follow'),refreshLife:poll,getLife:async()=>(await invoke('desktop_status')).chat.world_state.life});

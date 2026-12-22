@@ -4,6 +4,7 @@ From the checkout, build the locked debug desktop-tauri host before running this
 Only the two windows created by the verification process are used; the program refuses
 to show the bubble for this test if the native thread is not on the named private desktop.
 """
+import argparse
 import ctypes as C
 from ctypes import wintypes as W
 import msvcrt
@@ -35,6 +36,9 @@ terminate = fn(K,'TerminateProcess',W.BOOL,H,W.UINT)
 close = fn(K,'CloseHandle',W.BOOL,H)
 
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--toys",action="store_true",help="Verify two visible toy props and native route receipts on this non-input desktop instead.")
+    flag="--verify-toy-play" if parser.parse_args().toys else "--verify-bubble-geometry"
     if not EXE.is_file():
         raise SystemExit('Build the desktop-tauri debug executable first.')
     name = f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'
@@ -54,7 +58,7 @@ def main():
                               stdin=msvcrt.get_osfhandle(null.fileno()),stdout=output,stderr=output)
             child = Process()
             try:
-                checked(launch(str(EXE),C.create_unicode_buffer(f'"{EXE}" --verify-bubble-geometry'),
+                checked(launch(str(EXE),C.create_unicode_buffer(f'"{EXE}" {flag}'),
                     None,None,True,0x08000000,None,str(ROOT),C.byref(startup),C.byref(child)), 'start private host')
             except BaseException:
                 os.close(r)
