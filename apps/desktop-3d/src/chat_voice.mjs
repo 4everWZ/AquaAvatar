@@ -66,18 +66,22 @@ function monitor(freeze){
   };
 }
 
-export function voiceComposer({$,invoke,state,isCheck,report,redraw,refresh,presentReply,clearPreview}){
+export function voiceComposer({$,invoke,state,isCheck,report,redraw,refresh,presentReply,clearPreview,reviewTranscript}){
   let selected=null,phase='idle',epoch=0,token=null,output=null,drawBusy=false,checkTurns=0,openedRev=-1,settling=null;
-  const pick=$('#voice-pick'),send=$('#voice-send'),end=$('#voice-end'),file=$('#voice-file');
+  const pick=$('#voice-pick'),send=$('#voice-send'),asr=$('#voice-asr'),end=$('#voice-end'),file=$('#voice-file');
   const engaged=()=>phase!=='idle';
+  const recognizing=()=>phase==='transcribing'||phase==='asr-release';
   function draw(otherBusy=false){
     drawBusy=otherBusy;pick.hidden=engaged();pick.disabled=otherBusy||!!state().busy;
-    pick.setAttribute('aria-disabled',String(!state().voice_clip||pick.disabled));
-    pick.title=state().voice_clip?'选择一段 WAV，仅本轮使用；播完后显示 Aqua 的文字回复，中途停止只记播放进度':'当前设备未提供模型语音回复';
-    send.hidden=!engaged();send.disabled=phase!=='selected'||!state().voice_clip||state().busy;
+    pick.setAttribute('aria-disabled',String(!(state().voice_clip||state().mandarin_asr)||pick.disabled));
+    pick.title=state().mandarin_asr?'选择一段 WAV，转成可修改的普通话文字或另选原声回复':state().voice_clip?'选择一段 WAV，仅本轮使用':'当前设备未提供语音或转写';
+    asr.hidden=!(phase==='selected'||recognizing())||!state().mandarin_asr;
+    asr.disabled=phase!=='selected'||!state().mandarin_asr||state().busy;
+    asr.textContent=recognizing()?'正在转写…':'转成文字';
+    send.hidden=!engaged()||recognizing()||(phase==='selected'&&!state().voice_clip);send.disabled=phase!=='selected'||!state().voice_clip||state().busy;
     send.textContent=({loading:'读取中',selected:'发送语音 '+(selected?.seconds??0).toFixed(1)+'s',rendering:'等待原声…',playing:'正在播放',finishing:'已播完'})[phase]||'';
-    end.hidden=!engaged()||phase==='finishing';end.textContent=['playing','rendering'].includes(phase)?'停止':'×';
-    end.title=phase==='selected'?'移除未发送的语音':'停止且不再播放本轮剩余声音';
+    end.hidden=!engaged()||phase==='finishing';end.textContent=['playing','rendering','transcribing','asr-release'].includes(phase)?'停止':'×';
+    end.title=phase==='selected'?'移除未发送的语音':recognizing()?'取消转写，不发消息':'停止且不再播放本轮剩余声音';
   }
   function release(){selected=null;file.value='';token=null;output=null;settling=null;phase='idle';clearPreview();redraw();}
   async function stop(){
@@ -90,15 +94,31 @@ export function voiceComposer({$,invoke,state,isCheck,report,redraw,refresh,pres
   }
   pick.addEventListener('click',()=>{
     if(drawBusy||state().busy)return;
-    if(!state().voice_clip){report('当前连接不支持模型原声回复，可以继续用文字。');return;}
+    if(!state().voice_clip&&!state().mandarin_asr){report('当前连接不支持模型原声回复或中文转写，可以继续用文字。');return;}
     file.click();
   });
   file.addEventListener('change',async()=>{
-    if(!file.files?.[0]||!state().voice_clip||state().busy||engaged())return;
+    if(!file.files?.[0]||!(state().voice_clip||state().mandarin_asr)||state().busy||engaged())return;
     const ticket=++epoch;phase='loading';report('');redraw();
     try{const f=await prepare(file.files[0]);if(ticket!==epoch)return;selected=f;phase='selected';}
     catch(e){if(ticket===epoch){release();report(e.message||'无法读取录音。');}}
     finally{file.value='';redraw();}
+  });
+  asr.addEventListener('click',async()=>{
+    if(phase!=='selected'||!selected||!state().mandarin_asr)return;
+    const ticket=++epoch, request=selected; selected=null;phase='transcribing';report('');redraw();
+    try{
+      openedRev=state().revision;
+      const own=await invoke('bubble_transcription_open');
+      if(ticket!==epoch){await invoke('bubble_voice_finish',{token:own,presented:0,textShown:false});return;}
+      token=own;
+      const result=await invoke('bubble_transcription_read',{token:own,pcm:request.pcm});
+      if(ticket!==epoch)return;
+      phase='asr-release';
+      await invoke('bubble_voice_finish',{token:own,presented:0,textShown:false});
+      if(ticket!==epoch)return;
+      release();reviewTranscript(result);void refresh();
+    }catch(e){if(ticket===epoch){await stop();report(String(e?.message??e));}}
   });
   send.addEventListener('click',async()=>{
     if(phase!=='selected'||!state().voice_clip||!selected)return;
@@ -123,8 +143,8 @@ export function voiceComposer({$,invoke,state,isCheck,report,redraw,refresh,pres
   });
   end.addEventListener('click',()=>void stop());
   window.addEventListener('pagehide',()=>void stop());
-  window.addEventListener('blur',()=>{if(!isCheck()&&['playing','rendering'].includes(phase))void stop();});
+  window.addEventListener('blur',()=>{if(!isCheck()&&['playing','rendering','transcribing','asr-release'].includes(phase))void stop();});
   document.addEventListener('visibilitychange',()=>{if(!isCheck()&&document.hidden)void stop();});
-  const observe=s=>{if(!settling&&token!==null&&s.revision>openedRev&&s.voice_turn!==token)void stop();};
-  return {draw,stop,engaged,observe};
+  const observe=s=>{if(!settling&&phase!=='asr-release'&&token!==null&&s.revision>openedRev&&s.voice_turn!==token)void stop();};
+  return {draw,stop,engaged,observe,recognizing};
 }

@@ -295,6 +295,16 @@ def _probe(opener, emit):
                     check = subprocess.run([node, "-e", "process.exit(typeof WebSocket==='function'?0:1)"], timeout=2,
                                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     caps["voice_clip"] = check.returncode == 0
+                    if caps["voice_clip"]:
+                        # Negotiate an empty Mandarin recognition session. No audio, prompts or chat history.
+                        preflight = """const w=new WebSocket(process.argv[1]);const t=setTimeout(()=>process.exit(1),1800);
+w.onerror=()=>process.exit(1);w.onmessage=({data})=>{try{const e=JSON.parse(data);
+if(e.type==='session.created'&&e.session.audio?.input?.format?.rate===16000)w.send(JSON.stringify({type:'session.update',session:{type:'transcription',audio:{input:{transcription:{language:'zh'}}}}}));
+else if(e.type==='session.updated'){clearTimeout(t);w.close();process.exit(e.session.type==='transcription'&&e.session.audio?.input?.transcription?.language==='zh'?0:1);}
+else if(e.type==='error')process.exit(1);}catch{process.exit(1);}};"""
+                        result = subprocess.run([node, "-e", preflight, ORIGIN.replace("http:", "ws:") + "/v1/realtime"], timeout=3,
+                                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        caps["mandarin_asr"] = result.returncode == 0
                 except (OSError, subprocess.TimeoutExpired):
                     pass
     except (OSError, HTTPException, ValueError, AttributeError, TypeError):

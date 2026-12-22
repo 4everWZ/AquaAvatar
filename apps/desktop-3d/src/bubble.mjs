@@ -20,6 +20,7 @@ let refreshing = false;
 let sequence = 0;
 let draftQueue = Promise.resolve();
 let draftChanged = false;
+let beforeTranscript = null; // Unconfirmed recognition and edits stay in this WebView until ordinary Send.
 let composing = false;
 let following = true;
 let photo = null, preparing = false, photoEpoch = 0, submittedPhotoText = null;
@@ -27,7 +28,7 @@ let messageSignature, memorySignature, worldSignature, voicePreview='';
 const draft = $('#draft');
 const messages = $('#messages');
 const voice = voiceComposer({ $, invoke, state:()=>chat, isCheck:()=>status?.voiceCheck===true,
-  report:text=>{error=text;updateControls();}, redraw:()=>updateControls(), refresh, presentReply, clearPreview });
+  report:text=>{error=text;updateControls();}, redraw:()=>updateControls(), refresh, presentReply, clearPreview, reviewTranscript });
 
 const connectionLabels = { local: '本地试写', unknown: '正在连接', connecting: '连接 Jetson', ready: 'Jetson 在线', offline: '连接中断' };
 const moodLabels = { calm: '平静', cheerful: '开心', sleepy: '困倦', pouty: '小傲娇', focused: '专注' };
@@ -73,23 +74,25 @@ async function selectPhoto(file) {
 }
 
 function updateControls() {
-  voice.draw(!!photo || preparing || pending);
+  voice.draw(!!photo || preparing || pending || beforeTranscript!==null);
   const local = chat.connection === 'local';
   const busy = !!chat.busy;
   const offline = chat.connection === 'offline';
   root.dataset.connection = chat.connection;
   root.dataset.busy = String(busy);
-  setText('#connection', busy ? '正在回复' : connectionLabels[chat.connection] ?? '正在连接');
+  setText('#connection', voice.recognizing() ? '正在转写' : busy ? '正在回复' : connectionLabels[chat.connection] ?? '正在连接');
   draft.placeholder = local ? '写下想说的话…' : '和 Aqua 说话…';
-  setText('#draft-note', draft.value.length > 3600 ? draft.value.length + ' / 4000' : local ? '仅本地 · Shift + Enter 换行' : 'Shift + Enter 换行');
+  $('#undo-transcript').hidden=beforeTranscript===null;
+  draft.setAttribute('aria-label',beforeTranscript===null?'发给 Aqua 的消息':'普通话转写草稿，可修改，按发送后才进入对话');
+  setText('#draft-note', beforeTranscript!==null?'转写草稿 · 可修改后发送':draft.value.length > 3600 ? draft.value.length + ' / 4000' : local ? '仅本地 · Shift + Enter 换行' : 'Shift + Enter 换行');
   $('[data-action="send"]').disabled = !canSend();
   const pick = $('[data-action="pick-image"]');
-  pick.hidden = !!photo;
+  pick.hidden = !!photo || voice.engaged() || beforeTranscript!==null;
   pick.disabled = pending || busy || preparing || voice.engaged();
   pick.setAttribute('aria-disabled', String(!chat.image_input || pick.disabled));
   pick.title = preparing ? '正在准备图片' : chat.image_input ? '选择图片，仅本次发送' : '当前连接不支持图片，可继续文字聊天';
   $('#image-preview').disabled = pending;
-  $('[data-action="send"]').hidden = busy;
+  $('[data-action="send"]').hidden = busy || voice.engaged();
   $('[data-action="stop"]').hidden = !busy;
   $('[data-action="stop"]').disabled = pending;
   $('[data-action="clear"]').disabled = pending || busy || !chat.messages.length;
@@ -127,8 +130,9 @@ function presentReply(text) {
 function clearPreview() { if(voicePreview){voicePreview='';renderHistory();} }
 function renderHistory() {
   const last = chat.messages.at(-1);
-  const waiting = chat.busy && last?.role !== 'assistant';
-  const signature = JSON.stringify([chat.messages, chat.busy, chat.connection, voicePreview]);
+  const generating=chat.busy && !voice.recognizing();
+  const waiting = generating && last?.role !== 'assistant';
+  const signature = JSON.stringify([chat.messages, generating, chat.connection, voicePreview]);
   if (signature === messageSignature) return;
   messageSignature = signature;
   const hint = chat.connection === 'local' ? '可以在这里试写，暂时不会收到回复。'
@@ -136,7 +140,7 @@ function renderHistory() {
   setText('#speech', voicePreview || (waiting ? '想一想…' : last ? (last.role === 'user' ? '我　' : '') + last.text : hint));
   const oldTop = messages.scrollTop;
   const nodes = [];
-  if (!chat.messages.length && !chat.busy) {
+  if (!chat.messages.length && !generating) {
     const welcome = block('div', 'chat-welcome');
     welcome.append(block('strong', '', chat.connection === 'local' ? '本地试写' : '暂无对话'),
       block('span', '', chat.connection === 'local' ? '仅保存在本地，Aqua 不会回复' : chat.connection === 'offline' ? '可以先写草稿，重连后再发送' : '输入消息开始对话'));
@@ -147,7 +151,7 @@ function renderHistory() {
     note.dataset.role = role;
     note.setAttribute('role', 'article');
     note.setAttribute('aria-label', role === 'user' ? '我' : 'Aqua');
-    if (chat.busy && role === 'assistant' && index === chat.messages.length - 1) note.append(block('i', 'typing'));
+    if (generating && role === 'assistant' && index === chat.messages.length - 1) note.append(block('i', 'typing'));
     nodes.push(note);
   });
   if (voicePreview) {
@@ -160,7 +164,7 @@ function renderHistory() {
     nodes.push(note);
   }
   messages.replaceChildren(...nodes);
-  messages.setAttribute('aria-busy', String(!!chat.busy));
+  messages.setAttribute('aria-busy', String(generating));
   if (following) scrollLatest();
   else messages.scrollTop = oldTop;
 }
@@ -276,6 +280,18 @@ async function refresh() {
   }
 }
 
+function reviewTranscript(text) {
+  if(typeof text!=='string'||!text.trim())throw Error('没有识别到文字。');
+  const prior=draft.value, join=prior && !prior.endsWith('\n')?'\n':'';
+  if((prior+join+text).length>draft.maxLength)throw Error('原草稿和转写文字太长。已保留原草稿，请缩短后重试。');
+  beforeTranscript=prior;draft.value=prior+join+text;draft.focus({preventScroll:true});
+  draft.setSelectionRange(prior.length+join.length,draft.value.length);updateControls();
+}
+function abandonTranscript(){
+  if(beforeTranscript===null)return;
+  draft.value=beforeTranscript;beforeTranscript=null;updateControls();
+}
+$('#undo-transcript').addEventListener('click',()=>{abandonTranscript();draft.focus({preventScroll:true});});
 function saveDraft(text) {
   draftChanged = true;
   draftQueue = draftQueue.catch(() => {}).then(() => data('draft', text)).catch(cause => {
@@ -300,7 +316,7 @@ async function perform(action, text = null, memoryId = null) {
     if (action === 'send' && photo && !result.error) submittedPhotoText = text;
     publish(result);
     if (action === 'send' && !result.error) {
-      discardPhoto();
+      beforeTranscript=null; discardPhoto();
       // Sending updates the conversation. The normal life poll owns the body.
       following = true;
       if (draft.value === text) {
@@ -309,7 +325,7 @@ async function perform(action, text = null, memoryId = null) {
       } else await saveDraft(draft.value);
     }
     if (action === 'clear') {
-      discardPhoto();
+      beforeTranscript=null; discardPhoto();
       draft.value = '';
       await saveDraft('');
       following = true;
@@ -337,6 +353,7 @@ function confirmation(action) {
 function setView(nextExpanded, nextTab = 'chat') {
   expanded = nextExpanded;
   tab = nextExpanded && ['chat', 'memory', 'settings'].includes(nextTab) ? nextTab : 'chat';
+  if(tab!=='chat'){void voice.stop();abandonTranscript();}
   root.dataset.mode = expanded ? 'expanded' : 'compact';
   root.dataset.tab = tab;
   for (const id of ['chat', 'memory', 'settings']) {
@@ -368,7 +385,7 @@ document.addEventListener('click', async event => {
     switch (action) {
       case 'expand': await host('details'); break;
       case 'collapse': await host('compact'); break;
-      case 'close': await voice.stop(); discardPhoto(); await draftQueue; await host('close'); break;
+      case 'close': await voice.stop(); abandonTranscript(); discardPhoto(); await draftQueue; await host('close'); break;
       case 'pick-image':
         if (chat.image_input) $('#image-file').click();
         else { error = '当前连接不支持图片，可以继续文字聊天。'; updateControls(); }
@@ -389,7 +406,7 @@ document.addEventListener('click', async event => {
 });
 
 $('#image-file').addEventListener('change', event => { void selectPhoto(event.target.files?.[0]); });
-window.addEventListener('pagehide', discardPhoto);
+window.addEventListener('pagehide',()=>{discardPhoto();abandonTranscript();});
 $('#composer').addEventListener('submit', event => {
   event.preventDefault();
   void perform('send', draft.value);
@@ -400,7 +417,7 @@ $('#memory-form').addEventListener('submit', event => {
   if (text) void perform('memory_add', text);
 });
 $('#memory-text').addEventListener('input', updateControls);
-draft.addEventListener('input', () => { saveDraft(draft.value); updateControls(); });
+draft.addEventListener('input', () => { if(beforeTranscript===null)saveDraft(draft.value); updateControls(); });
 draft.addEventListener('compositionstart', () => { composing = true; });
 draft.addEventListener('compositionend', () => { composing = false; });
 draft.addEventListener('keydown', event => {
@@ -425,7 +442,7 @@ await listen('aqua:bubble-view', ({ payload }) => {
   void tray('prefs');
   void refresh();
 });
-await listen('aqua:voice-stop',()=>voice.stop());
+await listen('aqua:voice-stop',()=>{abandonTranscript();return voice.stop();});
 await listen('aqua:prefs', ({ payload }) => {
   if (!payload || typeof payload !== 'object') return;
   prefs = { ...prefs, ...payload };

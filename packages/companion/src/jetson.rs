@@ -133,6 +133,7 @@ fn voice_remote() -> &'static str {
 enum StreamKind {
     Probe,
     Voice,
+    Transcription,
     Chat,
     Autonomy,
     Compact,
@@ -143,6 +144,7 @@ enum StreamKind {
 struct StreamOutcome {
     probe: ProbeMeta,
     voice: Option<super::chat::VoiceWire>,
+    transcript: Option<String>,
     done: ChatDoneMeta,
     summary: String,
     invite: Option<String>,
@@ -183,9 +185,10 @@ fn accept(
         StreamKind::Probe => {
             if obj.get("ready").and_then(Value::as_u64) == Some(2) && obj.get("delta").is_none() {
                 outcome.probe.vision = obj.get("input_modalities").and_then(|m| m.get("vision")).and_then(Value::as_bool) == Some(true);
-                outcome.probe.voice_clip = obj.get("voice_clip").and_then(Value::as_bool) == Some(true)
-                    && obj.get("profile").and_then(Value::as_str)==Some("lfm3-omni-2b")
+                let audio_profile=obj.get("profile").and_then(Value::as_str)==Some("lfm3-omni-2b")
                     && obj.get("input_modalities").and_then(|m|m.get("audio")).and_then(Value::as_bool)==Some(true);
+                outcome.probe.voice_clip=audio_profile && obj.get("voice_clip").and_then(Value::as_bool)==Some(true);
+                outcome.probe.mandarin_asr=audio_profile && obj.get("mandarin_asr").and_then(Value::as_bool)==Some(true);
                 outcome.probe.ctx_size = obj
                     .get("ctx_size")
                     .and_then(Value::as_u64)
@@ -197,6 +200,11 @@ fn accept(
                 return Ok(true);
             }
             Err(LOST.into())
+        }
+        StreamKind::Transcription => {
+            if obj.len()!=2 || obj.get("transcribed")!=Some(&Value::Bool(true)){return Err(BROKEN.into());}
+            let s=obj.get("text").and_then(Value::as_str).map(str::trim).filter(|v|!v.is_empty() && v.chars().count()<=2400).ok_or(Failure::Reply("没有识别到文字。"))?;
+            outcome.transcript=Some(s.into()); Ok(true)
         }
         StreamKind::Voice => {
             if obj.get("voice")!=Some(&Value::Bool(true)){return Err(BROKEN.into());}
@@ -363,8 +371,8 @@ impl Jetson {
     }
 }
 
-impl Backend for Jetson {
-    fn voice(&self, req:&Value, cancel:&AtomicBool)->Result<super::chat::VoiceWire,Failure>{
+impl Jetson {
+    fn clip_request(&self,req:&Value,kind:StreamKind,cancel:&AtomicBool)->Result<StreamOutcome,Failure>{
         let request=req.to_string();
         if request.len()>1024*1024-1{return Err(Failure::Reply("音频与上下文超过单次上限。"));}
         let cmd=voice_remote();
@@ -372,7 +380,15 @@ impl Backend for Jetson {
         let pilot=cmd.replacen("docker exec -i aqua-companion ","docker exec -i aqua-companion-omni-pilot ",1);
         #[cfg(debug_assertions)]
         let cmd=if self.voice_pilot{&pilot}else{cmd};
-        self.execute_remote(cmd,request,StreamKind::Voice,cancel,&mut |_|{})?.voice.ok_or(Failure::Reply("这段语音已停止。"))
+        self.execute_remote(cmd,request,kind,cancel,&mut |_|{})
+    }
+}
+impl Backend for Jetson {
+    fn voice(&self,req:&Value,cancel:&AtomicBool)->Result<super::chat::VoiceWire,Failure>{
+        self.clip_request(req,StreamKind::Voice,cancel)?.voice.ok_or(Failure::Reply("这段语音已停止。"))
+    }
+    fn transcribe_zh(&self,req:&Value,cancel:&AtomicBool)->Result<String,Failure>{
+        self.clip_request(req,StreamKind::Transcription,cancel)?.transcript.ok_or(Failure::Reply("这段转写已停止。"))
     }
     fn invite(&self, text: &str, cancel: &AtomicBool) -> Option<String> {
         let payload = json!({"version": 2, "op": "invite", "watch": true, "text": text});
@@ -461,6 +477,23 @@ mod tests {
             assert!(!valid(host));
         }
         assert!(serde_json::from_str::<Jetson>(r#"{"host":"local","command":"other"}"#).is_err());
+    }
+
+    #[test]
+    fn recognition_negotiation_and_transcript_results_are_separate_from_audio_delivery() {
+        let mut o=StreamOutcome::default();
+        let mut p=json!({"ready":2,"profile":"lfm3-omni-2b","input_modalities":{"audio":true},"voice_clip":true});
+        accept(&p.to_string(),StreamKind::Probe,&mut |_|panic!(),&mut o).unwrap();
+        assert!(o.probe.voice_clip && !o.probe.mandarin_asr);
+        p["voice_clip"]=json!(false);p["mandarin_asr"]=json!(true);
+        accept(&p.to_string(),StreamKind::Probe,&mut |_|panic!(),&mut o).unwrap();
+        assert!(!o.probe.voice_clip && o.probe.mandarin_asr);
+        let transcript=r#"{"transcribed":true,"text":"临时转写"}"#;let audio=r#"{"voice":true,"samples":2400}"#;
+        assert!(accept(transcript,StreamKind::Transcription,&mut |_|panic!(),&mut o).unwrap());
+        assert_eq!(o.transcript.as_deref(),Some("临时转写"));
+        assert!(accept(transcript,StreamKind::Voice,&mut |_|panic!(),&mut o).is_err());
+        assert!(accept(audio,StreamKind::Transcription,&mut |_|panic!(),&mut o).is_err());
+        assert!(accept(r#"{"transcribed":true,"text":"  "}"#,StreamKind::Transcription,&mut |_|panic!(),&mut o).is_err());
     }
 
     #[test]

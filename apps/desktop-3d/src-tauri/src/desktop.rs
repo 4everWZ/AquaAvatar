@@ -123,7 +123,7 @@ fn image_check() -> bool {
 
 #[cfg(feature = "desktop-tauri")]
 pub(crate) fn voice_check() -> bool {
-    cfg!(debug_assertions) && std::env::args().any(|a|a=="--verify-chat-voice-live")
+    cfg!(debug_assertions) && std::env::args().any(|a|a=="--verify-chat-voice-live" || a=="--verify-chat-transcription-live")
 }
 
 #[cfg(feature = "desktop-tauri")]
@@ -366,7 +366,7 @@ fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], Strin
 #[tauri::command]
 pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
-        "verifying": verifying(), "liveCheck": live_check(), "imageCheck": image_check(), "voiceCheck": voice_check(), "roam": roam_check(),
+        "verifying": verifying(), "liveCheck": live_check(), "imageCheck": image_check(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
         "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
         "actionCheck": std::env::args().any(|a| a == "--verify-actions"),
         "observeMotion": std::env::args().any(|a| a == "--observe-motion"),

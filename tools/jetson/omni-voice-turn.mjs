@@ -18,11 +18,13 @@ lines.once('line', async line => {
   try {
     if (!Number.isInteger(port) || port < 1 || port > 65535 || line.length > 1024*1024) throw Error();
     const req = JSON.parse(line);
-    if (req.op !== 'voice' || req.version !== 2 || !Array.isArray(req.history) ||
-        typeof req.pcm !== 'string' || !req.pcm.length || req.pcm.length > 512000 ||
-        typeof req.context !== 'string' || typeof req.instruction !== 'string') throw Error();
+    const asr=req.op==='transcribe_zh';
+    if (req.version!==2 || (!asr && (req.op!=='voice'||!Array.isArray(req.history)||typeof req.context!=='string'||typeof req.instruction!=='string')) ||
+        (asr && Object.keys(req).some(k=>!['op','version','pcm'].includes(k))) ||
+        typeof req.pcm!=='string' || !req.pcm.length || req.pcm.length>512000) throw Error();
+    let item=null,submitted=false;
     input = Buffer.from(req.pcm, 'base64');
-    if (!input.length || input.length % 2 || input.length > 16000 * 2 * 12) throw Error();
+    if (input.length<3200 || input.length % 2 || input.length > 16000 * 2 * 12) throw Error();
     const props=await (await fetch('http://127.0.0.1:'+port+'/props',{signal:AbortSignal.timeout(3000)})).json();
     if (props.modalities?.audio !== true || !(props.model_alias === 'aqua-lfm3-omni-2b' || props.model_aliases?.includes('aqua-lfm3-omni-2b'))) throw Error();
     if(finished)return;
@@ -36,10 +38,17 @@ lines.once('line', async line => {
         const e=JSON.parse(data);
         if(e.type==='error') throw Error();
         if(e.type==='session.created') {
-          if(e.session?.audio?.input?.format?.rate !== 16000 || e.session?.audio?.output?.format?.rate !== 24000) throw Error();
+          if(e.session?.audio?.input?.format?.rate !== 16000 || (!asr && e.session?.audio?.output?.format?.rate !== 24000)) throw Error();
+          if(asr){send('session.update',{session:{type:'transcription',audio:{input:{transcription:{language:'zh'}}},max_output_tokens:192}});return;}
           send('session.update',{session:{instructions:req.instruction+'\n'+req.context+'\n这是一条简短的语音留言；用一两句话自然回答。',
             output_modalities:['text','audio'],max_output_tokens:192}});
         } else if(e.type==='session.updated') {
+          if(submitted || !input)throw Error();submitted=true;
+          if(asr){
+            if(e.session?.type!=='transcription'||e.session.audio?.input?.transcription?.language!=='zh')throw Error();
+            for(let i=0;i<input.length;i+=3840)send('input_audio_buffer.append',{audio:input.subarray(i,i+3840).toString('base64')});
+            input=null;send('input_audio_buffer.commit');return; // ASR never requests a response or supplies history.
+          }
           if(!Array.isArray(e.session?.output_modalities)||e.session.output_modalities.length!==2||!['text','audio'].every(m=>e.session.output_modalities.includes(m)))throw Error();
           // b11960 permits user items and tool outputs, not synthetic assistant items.
           // Keep the original roles inside a quoted transcript at user priority, never in instructions.
@@ -52,6 +61,12 @@ lines.once('line', async line => {
           }
           for(let i=0;i<input.length;i+=3840) send('input_audio_buffer.append',{audio:input.subarray(i,i+3840).toString('base64')});
           input=null;send('input_audio_buffer.commit');send('response.create');
+        } else if(asr){
+          if(e.type==='input_audio_buffer.committed'){if(item||typeof e.item_id!=='string'||!e.item_id)throw Error();item=e.item_id;}
+          if(e.type==='conversation.item.input_audio_transcription.completed'){
+            if(!item||e.item_id!==item||e.content_index!==0||typeof e.transcript!=='string'||!e.transcript.trim()||e.transcript.length>2400)throw Error();
+            finish({transcribed:true,text:e.transcript.trim()});
+          }else if(e.type==='conversation.item.input_audio_transcription.failed'||e.type.startsWith('response.'))throw Error();
         } else if(e.type==='response.created') { if(active)throw Error();active=e.response.id; }
         else if(e.response_id && active && e.response_id===active) {
           if(e.type==='response.output_audio.delta') {

@@ -62,7 +62,7 @@ impl From<&'static str> for Failure {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ProbeMeta { pub ctx_size: Option<usize>, pub persona_tokens: Option<usize>, pub vision: bool, pub voice_clip: bool }
+pub struct ProbeMeta { pub ctx_size: Option<usize>, pub persona_tokens: Option<usize>, pub vision: bool, pub voice_clip: bool, pub mandarin_asr: bool }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChatDoneMeta {
@@ -85,6 +85,9 @@ pub struct ChatRequest {
 pub struct CompactTurn { pub user: String, pub assistant: String }
 
 pub trait Backend: Send + Sync {
+    fn transcribe_zh(&self, _request:&serde_json::Value, _cancel:&AtomicBool)->Result<String,Failure> {
+        Err(Failure::Reply("当前连接不支持中文转写。"))
+    }
     fn voice(&self, _request: &serde_json::Value, _cancel: &AtomicBool) -> Result<VoiceWire, Failure> {
         Err(Failure::Reply("当前连接不支持语音回复。"))
     }
@@ -125,6 +128,7 @@ pub struct Snapshot {
     connection: Connection,
     image_input: bool,
     voice_clip: bool,
+    mandarin_asr: bool,
     voice_turn: Option<u64>,
     busy: bool,
     messages: Vec<Message>,
@@ -417,6 +421,7 @@ struct State {
     health: Connection,
     vision: bool,
     voice_cap: bool,
+    mandarin_asr: bool,
     voice_serial: u64,
     voice_receipt: Option<voice::Receipt>,
     active: Option<Active>,
@@ -446,6 +451,7 @@ impl State {
         if let Some(pt) = pm.persona_tokens.filter(|&v| v > 0) { self.persona_tokens = pt; }
         self.vision = pm.vision;
         self.voice_cap = pm.voice_clip;
+        self.mandarin_asr = pm.mandarin_asr;
         Ok(())
     }
 
@@ -473,6 +479,7 @@ impl State {
             connection: self.connection(),
             image_input: id == 1 && self.connection() == Connection::Ready && self.vision,
             voice_clip: id == 1 && self.connection() == Connection::Ready && self.voice_cap,
+            mandarin_asr: id == 1 && self.connection() == Connection::Ready && self.mandarin_asr,
             voice_turn: self.live().filter(|a|a.owner==id).and_then(|a|a.voice_id),
             busy: self.live().is_some_and(|run| run.owner == id && run.kind != Kind::Probe),
             messages: s.turns.iter().flat_map(Turn::ui_messages).collect(),
@@ -555,7 +562,7 @@ impl Chat {
             activity: sender,
             on_life_update: Arc::new(|_, _| {}),
             state: Arc::new(Mutex::new(State {
-                sessions, health, vision: false, voice_cap: false, voice_serial: 0, voice_receipt: None, active: None, invitation: None, autonomy_run: None,
+                sessions, health, vision: false, voice_cap: false, mandarin_asr: false, voice_serial: 0, voice_receipt: None, active: None, invitation: None, autonomy_run: None,
                 ctx_size: DEFAULT_CTX_SIZE, persona_tokens: DEFAULT_PERSONA_TOKENS, last_chat_pet: None,
             })),
         }

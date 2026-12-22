@@ -8,7 +8,7 @@ use serde_json::json;
 pub struct VoiceWire { pub rate: usize, pub samples: usize, pub pcm: String, pub said: String, pub reply_text: String, pub output_tokens: Option<usize> }
 #[derive(serde::Serialize)]
 pub struct VoiceClip { pub rate: usize, pub samples: usize, pub pcm: String, pub reply_text: String, pub output_tokens: Option<usize> }
-pub(super) struct Receipt { running: bool, samples: usize, rate: usize, said: String, reply_text: String }
+pub(super) struct Receipt { recognition: bool, running: bool, samples: usize, rate: usize, said: String, reply_text: String }
 
 impl State {
     pub(super) fn expire_voice(&mut self) {
@@ -24,10 +24,14 @@ impl State {
 }
 
 impl Chat {
-    pub fn open_voice(&self) -> Result<u64,String> {
+    pub fn open_voice(&self) -> Result<u64,String> {self.open_clip(false)}
+    pub fn open_transcription(&self) -> Result<u64,String> {self.open_clip(true)}
+
+    fn open_clip(&self,recognition:bool) -> Result<u64,String> {
         let mut s=self.state.lock().map_err(|_|"无法开始语音。")?;
         s.expire_voice();
-        if s.connection()!=Connection::Ready || !s.voice_cap {return Err("当前连接不支持模型原声回复。".into());}
+        if recognition && (s.connection()!=Connection::Ready || !s.mandarin_asr){return Err("当前连接不支持中文转写。".into());}
+        if !recognition && (s.connection()!=Connection::Ready || !s.voice_cap){return Err("当前连接不支持模型原声回复。".into());}
         if s.active.is_some() {return Err("请先结束当前回复。".into());}
         let before=s.connection(); s.cancel_invitation(); s.cancel_autonomy_run(None);
         s.voice_serial=s.voice_serial.checked_add(1).ok_or("无法开始语音。")?;
@@ -35,21 +39,45 @@ impl Chat {
         s.active=Some(Active{owner:1,kind:Kind::Send,image:false,voice_id:Some(token),
             cancel:Arc::new(AtomicBool::new(false)),phase:ActivityPhase::Thinking,
             life_revision:s.sessions[0].world.life.revision(),expires_at:Instant::now()+std::time::Duration::from_secs(120)});
-        s.voice_receipt=Some(Receipt{running:false,samples:0,rate:0,said:String::new(),reply_text:String::new()});
+        s.voice_receipt=Some(Receipt{recognition,running:false,samples:0,rate:0,said:String::new(),reply_text:String::new()});
         s.sessions[0].error=None;s.changed(1,before);
         Ok(token)
     }
 
-    pub fn render_voice(&self, token:u64, pcm:String) -> Result<VoiceClip,String> {
+    fn validate_clip(pcm:&str)->Result<(),String>{
         const MAX_INPUT:usize=16_000 * 2 * 12;
         if pcm.is_empty() || pcm.len()>4*MAX_INPUT.div_ceil(3) {return Err("请选择 12 秒以内的语音。".into());}
-        let decoded=STANDARD.decode(&pcm).map_err(|_|"无效的单声道音频。")?;
+        let decoded=STANDARD.decode(pcm).map_err(|_|"无效的单声道音频。")?;
         if decoded.len()<3200 || decoded.len()%2!=0 || decoded.len()>MAX_INPUT{return Err("语音长度须在 0.1 至 12 秒之间。".into());}
-        drop(decoded);
+        Ok(())
+    }
+
+    // Return a suggestion only. No dialogue, transcript or audio is stored by this operation.
+    pub fn transcribe_voice(&self,token:u64,pcm:String)->Result<String,String>{
+        Self::validate_clip(&pcm)?;
+        let cancel={
+            let mut s=self.state.lock().map_err(|_|"无法读取语音状态。")?;
+            s.expire_voice();
+            let a=s.live().filter(|a|a.voice_id==Some(token)).ok_or("该转写已结束。")?;
+            let c=Arc::clone(&a.cancel);
+            let r=s.voice_receipt.as_mut().filter(|r|r.recognition && !r.running).ok_or("该转写不可用。")?;
+            r.running=true;c
+        };
+        let result=self.backend.as_ref().ok_or("当前没有转写设备。")?.transcribe_zh(&json!({"version":2,"op":"transcribe_zh","pcm":pcm}),&cancel);
+        let mut s=self.state.lock().map_err(|_|"无法读取转写状态。")?;s.expire_voice();
+        if cancel.load(Ordering::Acquire)||!s.live().is_some_and(|a|a.voice_id==Some(token)){return Err("该转写已取消。".into());}
+        match result {
+            Ok(t) if !t.trim().is_empty() && t.chars().count()<=2400=>Ok(t.trim().to_owned()),
+            _=>{s.cancel_voice_run();Err("未能转写，没有发送消息。".into())}
+        }
+    }
+
+    pub fn render_voice(&self, token:u64, pcm:String) -> Result<VoiceClip,String> {
+        Self::validate_clip(&pcm)?;
         let (cancel,request)={
             let mut s=self.state.lock().map_err(|_|"无法读取语音状态。")?;
             let a=s.live().filter(|a|a.voice_id==Some(token) && Instant::now()<a.expires_at).ok_or("该语音已结束。")?;
-            let cancel=Arc::clone(&a.cancel); let r=s.voice_receipt.as_mut().ok_or("该语音已结束。")?;
+            let cancel=Arc::clone(&a.cancel); let r=s.voice_receipt.as_mut().filter(|r|!r.recognition).ok_or("该请求不是原声回复。")?;
             if r.running{return Err("该语音已发送。".into());}r.running=true;
             let room=&s.sessions[0];
             let context=room.world.compile_turn_directive(None,&[]);

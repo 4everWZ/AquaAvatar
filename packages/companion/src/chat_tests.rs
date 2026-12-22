@@ -41,6 +41,55 @@ fn voice_is_single_turn_and_only_acknowledged_audio_can_enter_the_real_personal_
 }
 
 #[test]
+fn mandarin_recognition_is_provisional_revocable_and_only_user_sent_text_survives_restart() {
+    use base64::{engine::general_purpose::STANDARD,Engine};
+    use std::{fs,sync::{atomic::AtomicU8,mpsc},thread};
+    static HEARD:&str="我去泡茶，你想喝什么？";
+    let input=STANDARD.encode(vec![2u8;3200]);
+    struct Recognizer{ mode:AtomicU8, entered:mpsc::Sender<()>, release:Mutex<mpsc::Receiver<()>>, chats:Mutex<Vec<String>> }
+    impl Backend for Recognizer{
+        fn probe(&self,_:&AtomicBool)->Result<ProbeMeta,Failure>{Ok(ProbeMeta{ctx_size:Some(8192),mandarin_asr:true,..Default::default()})}
+        fn run(&self,r:&ChatRequest,_:&AtomicBool,emit:&mut dyn FnMut(&str))->Result<ChatDoneMeta,Failure>{
+            self.chats.lock().unwrap().push(serde_json::to_string(&r.messages).unwrap());emit("给我绿茶吧。");Ok(Default::default())
+        }
+        fn compact(&self,_:&str,_:&[CompactTurn],_:&AtomicBool)->Result<String,Failure>{unreachable!()}
+        fn transcribe_zh(&self,v:&serde_json::Value,_:&AtomicBool)->Result<String,Failure>{
+            assert_eq!(v.as_object().unwrap().len(),3);assert_eq!(v["op"],"transcribe_zh");assert_eq!(v["version"],2);
+            assert_eq!(v["pcm"].as_str(),Some(STANDARD.encode(vec![2u8;3200]).as_str()));
+            match self.mode.load(Ordering::Acquire){
+                1=>{self.entered.send(()).unwrap();self.release.lock().unwrap().recv_timeout(TIMEOUT).unwrap();},
+                2=>return Err(Failure::Reply("offline")), _=>{}
+            }
+            Ok(HEARD.to_owned())
+        }
+    }
+    let (gate,entered)=mpsc::channel();let (release,wait)=mpsc::channel();
+    let backend=Arc::new(Recognizer{mode:AtomicU8::new(0),entered:gate,release:Mutex::new(wait),chats:Mutex::default()});
+    let tmp=std::env::temp_dir().canonicalize().unwrap();
+    let dir=tmp.join(format!("aqua-confirmed-asr-{}-{}",std::process::id(),now_unix_secs()));fs::create_dir(&dir).unwrap();
+    let store=ChatStore::at_root(dir.clone());let fresh=||Arc::new(Chat::new(Some(backend.clone()),store.clone(),false,Arc::new(|_,_|{})));
+    let chat=fresh();assert!(chat.open_transcription().is_err());action(&chat,1,"probe","");wait_for_slot(&chat);
+    let s=action(&chat,1,"state","");assert!(s.mandarin_asr&&!s.voice_clip&&!action(&chat,2,"state","").mandarin_asr);
+    action(&chat,1,"send","之前的聊天");wait_for_slot(&chat);let durable=store.load_state(1).unwrap();
+    let t=chat.open_transcription().unwrap();assert!(chat.render_voice(t,input.clone()).is_err());
+    assert_eq!(chat.transcribe_voice(t,input.clone()).unwrap(),HEARD);
+    assert!(chat.transcribe_voice(t,input.clone()).is_err());chat.finish_voice(t,0,false).unwrap();
+    assert_eq!(store.load_state(1).unwrap(),durable);assert_eq!(action(&fresh(),1,"state","").messages.len(),2);
+    backend.mode.store(1,Ordering::Release);let old=chat.open_transcription().unwrap();
+    let c=chat.clone();let pcm=input.clone();let job=thread::spawn(move||c.transcribe_voice(old,pcm));
+    entered.recv_timeout(TIMEOUT).unwrap();chat.revoke_voice();let next=chat.open_transcription().unwrap();
+    release.send(()).unwrap();assert!(job.join().unwrap().is_err());
+    chat.finish_voice(old,0,false).unwrap();assert_eq!(action(&chat,1,"state","").voice_turn,Some(next));
+    backend.mode.store(2,Ordering::Release);assert!(chat.transcribe_voice(next,input.clone()).is_err());
+    assert!(!action(&chat,1,"state","").busy);assert_eq!(store.load_state(1).unwrap(),durable);
+    let approved="改过了：我去泡茶，你想喝绿茶还是红茶？";action(&chat,1,"send",approved);wait_for_slot(&chat);
+    let last=backend.chats.lock().unwrap().last().unwrap().clone();assert!(last.contains(approved)&&last.contains("之前的聊天")&&!last.contains(HEARD)&&!last.contains(&input));
+    let recovered=action(&fresh(),1,"state","");assert_eq!(recovered.messages.len(),4);assert_eq!(recovered.messages[2].text,approved);
+    let disk=fs::read_to_string(dir.join("pets/pet-1/state.json")).unwrap();assert!(disk.contains(approved)&&!disk.contains(HEARD)&&!disk.contains(&input));
+    assert_eq!(dir.canonicalize().unwrap().parent(),Some(tmp.as_path()));fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn failed_voice_history_save_releases_the_token_and_preserves_the_last_durable_turn_on_restart() {
     use base64::{engine::general_purpose::STANDARD,Engine};
     use std::fs;

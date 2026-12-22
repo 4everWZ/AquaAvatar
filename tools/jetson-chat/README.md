@@ -64,7 +64,17 @@ B 两轮都在上限前结束，A 两轮均打满上限。b11960 的 [WebSocket 
 
 复验：按桌面 [`zh-tea` 合成样本](../../apps/desktop-3d/src-tauri/src/bubble.rs)的固定文本、Huihui 音色及格式保存一份合成 PCM（非麦克风录音），运行 `node tools/jetson/check-omni-quality.mjs 18082 --zh-tea <synthetic.pcm> [已有的私有输出目录]`。只有当输入转写准确、两个 mixed 和语音→文字三个回答都逐字复读时，脚本才运行最后的文字对照。不要靠重抽改善记录。
 
-下一步只比较一条可选的中文分步路线：同一模型先识别 → 把可视、可纠正的转写交给已有文字对话 → 先验实际回答，再用单列的本机合成器验声音。可沿用[Windows 工程语音](../../evaluations/results/jetson-engineered-voice.md)的停止与播放回执；不要将系统音色标为 LFM3 原声。即使文字环节需要另换中文小模型，也应先在相同输入和历史上与当前 2B 文字基线比较，不用换 Orin 服务来验证。
+### 已接入原气泡：中文转写、人工修改、文字回复
+
+同一模型、同一段聊天；语音识别和发消息是两个操作。`--verify-chat-transcription-live` 从原 Windows 气泡读取 3.35 秒的合成普通话。固定 SSH 中继在隔离 RTX 3090 上只把本轮 PCM 发给 LFM3 的 `type:transcription, language:zh` 会话，按本次已提交的音频项 ID 接受完成事件。它不附聊天历史，也不请求语音或文字回答。
+
+| 用户操作 | 实际结果 |
+| --- | --- |
+| 原草稿为「顺便问一句：」，选择 WAV「我去泡茶，你想喝什么？」再点「转成文字」 | 逐字识别，将新文字追加并选中；原草稿仍在宿主，未确认的预览不进入历史。 |
+| 中途取消转写，或预览后点「撤销转写」 | 都没有新增消息，原草稿保持不变。 |
+| 把转写改为「我去泡茶，你想喝绿茶还是红茶？」再点原发送键 | 旧聊天保留，只有含原草稿和修改内容的文字进入本轮。LFM3 的实际文字回答为「我去泡茶，我想喝绿茶。」它选了绿茶，但也复述了用户的动作。 |
+
+该入口不留存音频，不驱动扬声器。下一步可单独验证[本机合成器](../../evaluations/results/jetson-engineered-voice.md)显式朗读已显示的答复及中断，系统音色应与 LFM3 原声清楚区分。
 
 ### 桌面自主决策
 
@@ -106,7 +116,7 @@ Windows 先确保所选 SSH 别名已验证主机密钥、支持非交互认证�
 ## 协议 v2 与生命周期
 
 - 一个请求占一条 SSH 通道，标准输入首行读取上限 1 MiB（HTTP 生成超时 `120s`，健康检查 `4s`）。收到 `"version": 1` 时返回 `{"error": "upgrade"}`。
-- `op: "probe"`（或 `"messages": []`）：仅查询 `/health` 与可选 `/props`，返回 `ctx_size`；引擎声明时还返回 `input_modalities.{vision,audio,video}`，匹配部署别名时返回 `profile:"lfm3-omni-2b"`。能力声明与实测分开，不据此推定双工、声音已经播放或已授权采集。
+- `op: "probe"`（或 `"messages": []`）：查询 `/health` 与可选 `/props`，返回 `ctx_size`；引擎声明时还返回 `input_modalities.{vision,audio,video}`，匹配部署别名时返回 `profile:"lfm3-omni-2b"`。已配置的 Omni 模型另以不带音频的 WebSocket 协商普通话转写，成功才返回 `mandarin_asr:true`。能力声明不代表声音已经播放或已授权采集。
 - `op:"media"`：沿用 `messages` 和文本回复流，另给 `attachment:{"mime":"image/png"|"audio/wav","data":"..."}`。仅当前用户这一条附一份显式选中的内容；不接受 URL 或路径，不触发生活邀请，不写记忆、不复用此次请求的提示缓存。PNG 每边最多 1536 像素；WAV 为单声道 PCM16、8–48 kHz、最多 15 秒；各自都须在 512 KiB 内，整体请求仍限 1 MiB。宿主应先缩图/裁音并由用户明确发送。未支持的模态直接回 `unsupported_modality`；无效附件回 `invalid_attachment`，不会伪装成看过或听过。录像输入仍属于引擎试验，不是此桌宠附件接口。
 - 桌面宿主在首次发送前探测模型窗口。探测无有效窗口时保留本地生活，待服务恢复。传输仍受 1 MiB 请求体上限约束。
 - `op: "chat"`：接受 按模型窗口预算编排的非空、奇数条交替 `user`/`assistant` 消息（单条 `<= 16384` 字符）、可选 `scene`（白名单 `chat` / `late_night` / `quiet_work` / `rest`）、可选 `memories`（`<= 30` 条、每条 `<= 256` 字符）与 `summary`（`<= 8192` 字符），按 `persona -> [当前场景] -> [已确认的长期记忆] -> [前情摘要]` 严格顺序装配单一 `system` 前缀以复用 `cache_prompt`（`reset_cache: true` 时显式关闭）。`max_tokens` 钳位至 `64..4096`（默认 `1024`）。流式输出 `{"delta": ...}`，忽略 `reasoning_content`，仅在收到 `finish_reason == "stop"` 与 `[DONE]` 时返回 `{"done": true, "prompt_tokens"?, "cached_tokens"?}`；截断或异常结束返回 `limit` / `incomplete` / `unavailable`（不透传服务端原文）。

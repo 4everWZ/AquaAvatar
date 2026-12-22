@@ -11,6 +11,42 @@ function wav(pcm){const b=new Uint8Array(44+pcm.length),v=new DataView(b.buffer)
   v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);tag(36,'data');v.setUint32(40,pcm.length,true);b.set(pcm,44);
   return new File([b],'synthetic.wav',{type:'audio/wav'});
 }
+async function runTranscript(){
+  const saved=()=>invoke('desktop_bubble_data',{action:'draft',text:null,memoryId:null});
+  const type=text=>{$('#draft').value=text;$('#draft').dispatchEvent(new Event('input'));};
+  await invoke('desktop_bubble_data',{action:'probe',text:null,memoryId:null});
+  await until('Mandarin negotiation',async()=>{const s=await state();if(s.connection==='offline')throw Error(s.error||'offline');return s.mandarin_asr && $('#voice-pick').getAttribute('aria-disabled')==='false';},25000);
+  type('我的杯子上画着白鲸。');await until('setup text enabled',()=>!$('[data-action=send]').disabled);
+  $('[data-action=send]').click();await until('initial shared turn',async()=>{const s=await state();return !s.busy&&s.messages.length===2&&!$('#draft').value;});
+  const old='顺便问一句：',heard='我去泡茶，你想喝什么？',edited='我去泡茶，你想喝绿茶还是红茶？';
+  type(old);await until('original draft held by host',async()=>await saved()===old);
+  const clip=wav(new Uint8Array(await invoke('bubble_voice_fixture',{fixture:'zh-tea'})));
+  async function choose(){const f=new DataTransfer();f.items.add(clip);$('#voice-file').files=f.files;$('#voice-file').dispatchEvent(new Event('change'));
+    await until('selected, separate voice and ASR controls',()=>!$('#voice-send').hidden&&!$('#voice-send').disabled&&!$('#voice-asr').hidden&&!$('#voice-asr').disabled);}
+  async function preview(){
+    await choose();$('#voice-asr').click();await until('editable provisional text',()=>!$('#undo-transcript').hidden);
+    const d=$('#draft');
+    if(d.value!==old+'\n'+heard || d.value.slice(d.selectionStart,d.selectionEnd)!==heard || await saved()!==old)throw Error('preview overwrote original or silently entered host');
+    if((await state()).messages.length!==2||$('#voice-send').dataset.received)throw Error('preview generated audio or a turn');
+  }
+  // No capture, no selection-as-send, no stale result after cancelling an in-flight request.
+  await choose();$('#voice-asr').click();$('#voice-end').click();
+  await until('cancel returned to composer',()=>$('#voice-asr').hidden&&$('#undo-transcript').hidden);
+  await until('previous transcription released',async()=>!(await state()).busy);
+  if((await state()).messages.length!==2||$('#draft').value!==old||await saved()!==old)throw Error('cancelled recognition changed conversation or draft');
+  await preview();$('#undo-transcript').click();if($('#draft').value!==old||await saved()!==old)throw Error('undo lost original draft');
+  await preview();const approved=old+'\n'+edited;
+  type(approved);
+  if(await saved()!==old||(await state()).messages.length!==2)throw Error('unconfirmed edited recognition leaked into host');
+  await until('existing ordinary Send enabled',()=>!$('[data-action=send]').disabled);
+  $('[data-action=send]').click();let s;
+  await until('confirmed text and original conversation reply',async()=>{s=await state();return !s.busy&&s.messages.length===4&&s.messages[3].role==='assistant'&&$('#undo-transcript').hidden;});
+  const reply=s.messages[3].text;
+  if(s.messages[0].text!=='我的杯子上画着白鲸。'||s.messages[2].text!==approved||s.messages.some(m=>m.text===heard)||!reply.trim()||reply===edited||reply===approved||reply===heard||$('#voice-send').dataset.received)
+    throw Error('confirmed message or text response invalid: '+reply);
+  await until('rendered in original bubble',()=>$('#messages .note:last-child')?.textContent===reply&&$('#speech').textContent===reply);
+  return 'same real bubble; zh ASR: '+heard+'; prior draft preserved and selected suffix editable; cancel/undo sent nothing; ordinary text sent: '+approved.replace('\n',' ')+'; actual reply: '+reply+'; original turn preserved; no audio output';
+}
 async function run(){
   await invoke('desktop_bubble_data',{action:'probe',text:null,memoryId:null});
   await until('voice capability',async()=>{const s=await state();if(s.connection==='offline')throw Error(s.error||'offline');return s.voice_clip && $('#voice-pick').getAttribute('aria-disabled')==='false';},25000);
@@ -52,5 +88,5 @@ async function run(){
   return 'actual hidden bubble; native Omni acoustic reply; first rendered '+full+' samples at 24000 Hz; reply note: '+one.messages[3].text.slice(0,58)
     +'; second generated '+generated+', delivered '+presented+', discarded '+(generated-presented)+'; Chinese input, '+zhSamples+' samples, written answer: '+chinese+'; original text recalled: '+recall.slice(0,35)+'; offline sink, no physical mic/speaker';
 }
-try{await invoke('desktop_verify',{passed:true,stage:await run()});}
+try{await invoke('desktop_verify',{passed:true,stage:(await invoke('desktop_status')).transcriptionCheck?await runTranscript():await run()});}
 catch(e){await invoke('desktop_verify',{passed:false,stage:'voice: '+String(e)});}

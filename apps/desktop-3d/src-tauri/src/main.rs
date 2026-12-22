@@ -437,6 +437,8 @@ fn main() {
             bubble::desktop_bubble,
             bubble::desktop_bubble_data,
             bubble::bubble_voice_open,
+            bubble::bubble_transcription_open,
+            bubble::bubble_transcription_read,
             bubble::bubble_voice_render,
             bubble::bubble_voice_finish,
             bubble::bubble_voice_fixture,

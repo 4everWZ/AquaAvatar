@@ -172,6 +172,19 @@ pub fn bubble_voice_open(window:WebviewWindow,state:State<'_,DesktopHostState>)-
 }
 
 #[tauri::command]
+pub fn bubble_transcription_open(window:WebviewWindow,state:State<'_,DesktopHostState>)->Result<u64,String>{
+    if window.label()!="bubble"{return Err("需要个人气泡。".into());}
+    state.chat.open_transcription()
+}
+
+#[tauri::command]
+pub async fn bubble_transcription_read(window:WebviewWindow,token:u64,pcm:String)->Result<String,String>{
+    if window.label()!="bubble"{return Err("需要个人气泡。".into());}
+    let app=window.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move ||app.state::<DesktopHostState>().chat.transcribe_voice(token,pcm)).await.map_err(|_|"转写中断。")?
+}
+
+#[tauri::command]
 pub async fn bubble_voice_render(window:WebviewWindow,token:u64,pcm:String)->Result<aqua_companion::chat::VoiceClip,String>{
     if window.label()!="bubble"{return Err("需要个人气泡。".into());}
     let app=window.app_handle().clone();

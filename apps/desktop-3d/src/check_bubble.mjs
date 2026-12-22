@@ -16,6 +16,7 @@ async function check() {
     && $('#draft').offsetHeight && $('#draft').getBoundingClientRect().bottom <= innerHeight);
   if (status.chat.connection === 'local') {
     const v=$('#voice-pick');
+    if(status.chat.mandarin_asr||!$('#voice-asr').hidden)throw Error('local mode advertises Mandarin recognition');
     if(v.getAttribute('aria-disabled')!=='true')throw Error('local mode advertises voice output');
     v.click();
     if(!$('#error').textContent.includes('不支持模型原声回复') || !$('#voice-send').hidden
