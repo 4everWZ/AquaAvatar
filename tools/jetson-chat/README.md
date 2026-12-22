@@ -43,7 +43,7 @@ Windows 先确保所选 SSH 别名已验证主机密钥、支持非交互认证�
 
 - 一个请求占一条 SSH 通道，标准输入首行读取上限 1 MiB（HTTP 生成超时 `120s`，健康检查 `4s`）。收到 `"version": 1` 时返回 `{"error": "upgrade"}`。
 - `op: "probe"`（或 `"messages": []`）：仅查询 `/health` 与可选 `/props`（`n_ctx`），估算 `persona_tokens`，绝不触发生成。
-- 新宿主在首发前探测模型窗口。探测无有效窗口时保留本地生活，待服务恢复。传输仍受 1 MiB 请求体上限约束。
+- 桌面宿主在首次发送前探测模型窗口。探测无有效窗口时保留本地生活，待服务恢复。传输仍受 1 MiB 请求体上限约束。
 - `op: "chat"`：接受 按模型窗口预算编排的非空、奇数条交替 `user`/`assistant` 消息（单条 `<= 16384` 字符）、可选 `scene`（白名单 `chat` / `late_night` / `quiet_work` / `rest`）、可选 `memories`（`<= 30` 条、每条 `<= 256` 字符）与 `summary`（`<= 8192` 字符），按 `persona -> [当前场景] -> [已确认的长期记忆] -> [前情摘要]` 严格顺序装配单一 `system` 前缀以复用 `cache_prompt`（`reset_cache: true` 时显式关闭）。`max_tokens` 钳位至 `64..4096`（默认 `1024`）。流式输出 `{"delta": ...}`，忽略 `reasoning_content`，仅在收到 `finish_reason == "stop"` 与 `[DONE]` 时返回 `{"done": true, "prompt_tokens"?, "cached_tokens"?}`；截断或异常结束返回 `limit` / `incomplete` / `unavailable`（不透传服务端原文）。
 - `op: "compact"`：接受 `prior_summary`（`<= 8192` 字符）与 按同一窗口预算编排的一组或多组 `{user, assistant}` 对话（使用 `compact.txt` 指令，`temperature=0.2`、`cache_prompt=false`、`max_tokens <= 1536`），仅在完整结束时返回 `{"summary": ...}`。
 

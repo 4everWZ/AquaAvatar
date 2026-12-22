@@ -4,23 +4,17 @@ English · [简体中文](README.zh-CN.md) · [Documentation](docs/README.md) ·
 
 Aqua has two forms, Chibi and Mature. Both share the same daily life within one host. The desktop companion and [Tuber Studio](https://github.com/4everWZ/Tuber_Studio) share contracts and engine components while keeping identities, permissions, conversations and saved state separate.
 
-## Current direction
+## Getting started
 
-A motion model will drive the skeleton directly from the current pose, velocity and target. The [embodied branch](docs/embodied-roadmap.md) integrates autonomous decisions, desktop movement and both rigs alongside [Wave 5](docs/wave-5.md) reading tests.
-
-| Local branch | Scope |
-|---|---|
-| `main` | Shared modules and tests. There is currently no desktop launch target here. |
-| `experiment/aqua-embodied-omni` | Dual forms, Omni, neural motion and experimental host. Desktop acceptance pending. |
-| `experiment/aqua-nano-motion` | Real-time skeletal motion and shared reading. The new host must pass acceptance before merging. |
-| `archive/aqua-fixed-motion-alpha15` | Windows alpha.15, fixed animation playback, tools and measurements at `20f3123`. |
+- [Run or package the Windows companion](apps/desktop-3d/README.md). The host loads local models. Jetson inference also requires a device configuration.
+- [Current build and open issues](docs/handoff.md) · [Product requirements](docs/requirements.md) · [Delivery plan](docs/embodied-roadmap.md)
 
 ## Shared modules
 
 - [Agent contracts](packages/contracts/README.md), [plugin registry](packages/engine/plugins.mjs) and [contact checks](packages/engine/locomotion.mjs)
 - [Windows companion library](packages/companion/src/lib.rs) for activities, per-pet storage, invitations, affect and chat
 - [Jetson text](tools/jetson-chat/README.md), [voice](tools/jetson/README.md) and [vision trials](tools/jetson-vision/README.md)
-- Blender modeling, rigging and [visual review](tools/art-pipeline/figure-review.md). Both tails need a fresh visual comparison with the local reference sheets.
+- Blender modeling, rigging and [visual review](tools/art-pipeline/figure-review.md).
 
 ## Local checks
 

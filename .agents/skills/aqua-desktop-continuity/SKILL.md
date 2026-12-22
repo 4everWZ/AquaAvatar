@@ -1,31 +1,25 @@
 ---
 name: aqua-desktop-continuity
-description: 在 AquaAvatar 修改或迁移桌宠、状态栏、托盘、快捷交互、对话气泡、角色运行时或打包时使用。追踪已有实现与存档，复用旧版可用机制，在用户实际入口复验可见行为。纯建模参照 aqua-modeling-harness。
+description: 在 AquaAvatar 修改或迁移桌宠、状态栏、托盘、快捷交互、对话气泡、角色运行时或打包时使用。追踪已有实现与存档，复用已验证的交互机制，在用户实际入口复验可见行为。纯建模参照 aqua-modeling-harness。
 ---
 
 # 接续 Aqua 桌面体验
 
 ## 先找到用户用的东西
 
-从仓库根读取 [交接](../../../docs/handoff.md)、[桌面交互约定](../../../docs/aqua-avatar-2.0.md) 和 [当前入口](../../../apps/desktop-3d/README.md)。用户给出截图时先匹配形态、窗口、运行版本和触发路径。确认启动文件对应哪个提交、装了什么资产、构建脚本实际复制哪些模块。不要把源码中的试验组件当作正在运行的产品。
+从仓库根读取 [交接](../../../docs/handoff.md)、[桌面交互约定](../../../docs/requirements.md#2-画面与交互) 和 [当前入口](../../../apps/desktop-3d/README.md)。用户给出截图时先匹配形态、窗口、运行版本和触发路径。确认启动文件对应哪个提交、装了什么资产、构建脚本实际复制哪些模块。不要把源码中的试验组件当作正在运行的产品。
 
-用只读命令找回旧链路，不要切换或覆盖工作区。
+## 按问题追踪前序工作
 
-```powershell
-$old = 'archive/aqua-fixed-motion-alpha15'
-git show "${old}:apps/desktop-v2/README.md"
-git ls-tree -r --name-only $old apps/desktop-v2
-git grep -n -e pet-toolbar -e openPanel -e open_bubble_mode -e tray::install $old -- apps/desktop-v2
-```
+先从[用户回测](../../../evaluations/results/desktop-autonomy.md)和当前宿主查证。下表路径相对 `apps/desktop-3d/`。
 
-若引用不可用，查交接中的提交、`git log --all -- <路径>` 和本地回归记录。按任务读取旧宿主中相关的文件。
+| 入口 | 先查的实现 | 核对结果 |
+|---|---|---|
+| 悬停、快捷栏、点击、拖动、编辑 | `src/pet_controls.mjs`、`src/pet_gesture.mjs`、`src-tauri/src/interaction.rs` | 轮廓、脚底锚点、缩放、点透与退出恢复 |
+| 气泡、设置、托盘 | `src/bubble.mjs`、`src-tauri/src/bubble.rs`、`src-tauri/src/tray.rs` | 跨入口同步、持久化、隐藏与恢复 |
+| 活动与自主移动 | `src/desktop.mjs`、`src/autonomous_motion.mjs`、`src/navigation.mjs`、[生活调度](../../../docs/autonomous-life.md) | 请求、修订号、模型选择、实际位移和回执 |
 
-| 用户入口 | 旧宿主的证据 |
-|---|---|
-| 悬停、动作、偏好 | `src/Pet.tsx`、`PetToolbar.tsx`、`style.css`、`life.ts` |
-| 抚摸、双击、拖动、右键编辑、缩放 | `src/interaction.ts`、`petGesture.ts`、`geometry.ts`、`Editor.tsx`、`tests/interaction.test.mjs` |
-| 气泡、聊天、记忆、设置 | `src/Bubble.tsx`、`BubbleTabs.tsx`、`bridge.ts`、`src-tauri/src/main.rs` |
-| Windows 托盘、恢复、轮廓点透 | `src-tauri/src/tray.rs`、`region.rs`、`follow.rs` 和 `tools/isolated-qa/` |
+复现后先查同类问题的实现、回归和相邻项目经验。需要追溯时，用 `git log --all -- <路径>` 或 `git log --all -S <符号>` 找来源，用 `git show <提交>:<路径>` 只读核对。记录可复用的机制、适用条件和验证办法。当前分支应当能独立构建和验收。
 
 ## 限定替换范围
 

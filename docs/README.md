@@ -1,19 +1,29 @@
-# Aqua Avatar 文档索引
+# Aqua Avatar 文档
 
-[主线交接与分支](handoff.md) · [明确要求](requirements.md) · [具身研发与验收](embodied-roadmap.md) · [Wave 5](wave-5.md) · [2.0 长期方案](aqua-avatar-2.0.md)
+[启动桌宠](../apps/desktop-3d/README.md) · [接手当前工作](handoff.md) · [搭建开发环境](../README.zh-CN.md#本地验证)
 
-## 共享协议、生活和 AI
+## 按问题查阅
 
-- [Agent 契约](../packages/contracts/README.md) · [自主生活系统](autonomous-life.md) · [睡前活动语义](../packages/contracts/bedtime.json)
-- [Jetson 文字服务](../tools/jetson-chat/README.md) · [邀请协商](../evaluations/results/jetson-invitations.md)
-- [语音验证](../tools/jetson/README.md) · [工程全双工实测](../evaluations/results/jetson-engineered-voice.md) · [合成画面试验](../tools/jetson-vision/README.md)
+| 要回答的问题 | 维护位置 |
+|---|---|
+| 用户要求什么，哪些体验必须保留？ | [产品要求与验收编号](requirements.md) |
+| 下一步做什么，怎样算通过？ | [分阶段交付计划](embodied-roadmap.md) |
+| 哪个模块负责判断、执行和授权？ | [系统架构](architecture.md) · [共享契约](../packages/contracts/README.md) |
+| 活动、物件、阅读进度和离线状态如何接续？ | [自主生活](autonomous-life.md) · [就寝状态定义](../packages/contracts/bedtime.json) |
+| 怎样训练、运行和检查运动？ | [导航与姿态训练](../tools/motion-train/README.md) · [桌面宿主](../apps/desktop-3d/README.md) |
+| 怎样接入设备？ | [Jetson 对话](../tools/jetson-chat/README.md) · [语音](../tools/jetson/README.md) · [视觉](../tools/jetson-vision/README.md) |
+| 怎样制作和审查双形态？ | [建模与动作](pet-animation.md) · [Mature 与小屋](mature-art.md) · [逐图审查流程](../tools/art-pipeline/figure-review.md) |
 
-## 双形态建模与质量控制
+## 验收记录
 
-- [建模与动作规范](pet-animation.md) · [Mature 与小屋](mature-art.md) · [逐图审查和退回记录](../tools/art-pipeline/figure-review.md)
-- [07 双形态尾根、拖行与推拉试验](../tools/art-pipeline/tail-06.md) · [Mature 回望](../tools/art-pipeline/mature-06-review.md) · [Chibi 步行](../tools/art-pipeline/chibi-06-review.md)
-- [05 立绘与双形态模型对照](../tools/art-pipeline/mature-detail-05.md) · [Mature 双手](../tools/art-pipeline/mature-hands.md) · [Chibi 细节](../tools/art-pipeline/chibi-detail-05.md)
-- [Mature 04 回望和尾柄截面](../tools/art-pipeline/mature-tail-04.md) · [Chibi 04 透视与尾叶](../tools/art-pipeline/tail-04.md)
-- [Chibi 03 手书接触](../tools/art-pipeline/reading-03.md) · [支撑脚](../tools/art-pipeline/walk-03.md) · [光照](../evaluations/results/chibi-light.md)
+按记录中的版本、输入和测试环境解释结论。设备专项、合成测试和用户日常使用分别记录。
 
-旧宿主、预制动作生产与播放文档随代码保存在 `archive/aqua-fixed-motion-alpha15`。研发分支的专项计划按[交接](handoff.md)查阅。
+- [桌面自主活动与用户回测](../evaluations/results/desktop-autonomy.md)
+- [双形态鲸尾与蒙皮复核](../evaluations/results/figure-review.md)
+- [Jetson 邀请协商](../evaluations/results/jetson-invitations.md) · [工程全双工](../evaluations/results/jetson-engineered-voice.md) · [环境基线](../evaluations/results/p0-baseline.md)
+
+## 更新规则
+
+改需求时维护对应编号，改运行方式时维护模块 README。验证结果写入 `evaluations/results/`，交接只指向当前版本与未结问题。路线图只维护交付顺序、范围与验收条件。
+
+各分支自带可独立使用的说明。淘汰的方案、命令和试验记录随所属实现留在原分支。复用前序经验时，写明适用条件和在当前入口的验证方法。

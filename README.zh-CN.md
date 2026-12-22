@@ -2,25 +2,19 @@
 
 [English](README.md) · 简体中文 · [文档索引](docs/README.md) · [项目交接](docs/handoff.md)
 
-Aqua有 Chibi 与 Mature 两种形态。她在同一宿主里延续自己的活动、精力和经历。独立桌宠与 [Tuber Studio](https://github.com/4everWZ/Tuber_Studio) 共用协议和引擎，各自管理身份、授权、会话与存档。
+Aqua 有 Chibi 与 Mature 两种形态。她在同一宿主里延续自己的活动、精力和经历。独立桌宠与 [Tuber Studio](https://github.com/4everWZ/Tuber_Studio) 共用协议和引擎，各自管理身份、授权、会话与存档。
 
-## 当前方向
+## 从这里开始
 
-让运动模型根据当前姿态、速度和目标直接驱动骨架。在[具身实验分支](docs/embodied-roadmap.md)并行推进双形态对稿、桌面移动和自主判断。保留 [Wave 5](docs/wave-5.md) 共读与就寝验收。
-
-| 本地分支 | 用途 |
-|---|---|
-| `main` | 共享模块与测试。目前没有桌宠启动入口。 |
-| `experiment/aqua-embodied-omni` | 双形态、Omni、神经运动与实验宿主。尚未完成桌面验收。 |
-| `experiment/aqua-nano-motion` | 实时动作与共读。新宿主验收后再合入主干。 |
-| `archive/aqua-fixed-motion-alpha15` | 旧版 Windows 宿主、播放器、工具和实测，保存在 `20f3123`。 |
+- [运行或打包 Windows 桌宠](apps/desktop-3d/README.md)。双形态模型保存在本机，使用 Jetson 推理还需要设备配置。
+- [当前版本与待复验问题](docs/handoff.md) · [产品要求](docs/requirements.md) · [交付计划](docs/embodied-roadmap.md)
 
 ## 共享模块
 
 - [Agent 契约](packages/contracts/README.md)、[插件注册](packages/engine/plugins.mjs)和[运动接触校验](packages/engine/locomotion.mjs)不依赖具体角色或宿主。
 - [Windows 生活与对话库](packages/companion/src/lib.rs)管理[自主生活](docs/autonomous-life.md)、按宠隔离的存档、邀请、情绪和 Jetson 文字适配。
 - [文字服务](tools/jetson-chat/README.md)、[语音](tools/jetson/README.md)和[视觉试验](tools/jetson-vision/README.md)各自验证。
-- Blender 建模、绑定和[逐图审查](tools/art-pipeline/figure-review.md)按[双形态规范](docs/pet-animation.md)执行。鲸尾按本机设定图重新复核。
+- Blender 建模、绑定和[逐图审查](tools/art-pipeline/figure-review.md)按[双形态规范](docs/pet-animation.md)执行。
 
 ## 本地验证
 

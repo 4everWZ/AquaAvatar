@@ -10,7 +10,7 @@ P0-C 用两次随机画面变化检查同一通话里的中文回答、实播插
 
 ### 宿主接入与无麦克风验证
 
-旧版宿主的打包脚本和运行目录在 `archive/aqua-fixed-motion-alpha15`。新宿主接入时将已授权的 `aqua-jetson.json` 放在发行目录根部，与 `voice` 同级。
+桌面端设备配置位置、开发回退和本机打包见[宿主说明](../../apps/desktop-3d/README.md)。
 
 以下脚本在 `voice/` 内保持相对目录，无需安装 npm 依赖。
 
