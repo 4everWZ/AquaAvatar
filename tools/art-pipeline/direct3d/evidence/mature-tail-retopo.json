@@ -1,0 +1,579 @@
+{
+  "result": "One private, isolated Mature-tail static retopology candidate for art review. Not integrated or approved. No new neural inference, rig delivery or Jetson benchmark.",
+  "software": {
+    "blender": "5.3.1",
+    "mode": "CPU; constrained planar triangulation and disposable Blender deformation test. No model resampling or GPU used."
+  },
+  "method": {
+    "raw_degenerate_district": "Open/overused edges also occur in protected upper shaft; correcting only the higher fluke cannot produce manifold topology.",
+    "topology": "Rasterize exact input triangles into front/back outer depths on 896x896, 800 pixels per tail height, 3px median and 1.15px Gaussian, same measured silhouette; join shared rim. Holes in the exterior silhouette are filled, so depth-envelope reconstruction does not represent internal cavities or overhangs.",
+    "art": "Taper local 0.55\u20130.765 height, max 12% width and 7.5% depth at 0.66; smoothly lower only dorsal-right blade by up to 0.039H. Repaint dorsal facing vertices from the actual dorsal drawing; ventral source colors are not overwritten.",
+    "connectivity": "The corrected depth raster uses the first-pass local surface without patch retiling; validate the actual mesh and poses.",
+    "projection_coverage": {
+      "grid_size": 896,
+      "pixels_per_stature": 800.0,
+      "covered_pixels_before_fill": 222902,
+      "filled_projection_holes_pixels": 5,
+      "connected_exterior_pixels_after_fill": 222907
+    }
+  },
+  "input": {
+    "levels_root_to_tips": [
+      0.08,
+      0.2,
+      0.46,
+      0.66,
+      0.84,
+      0.96
+    ],
+    "artist_profiles": {
+      "dorsal": {
+        "outer_tip_height_difference_L_minus_R_over_height": 0.005,
+        "spans_over_height": [
+          0.287,
+          0.296,
+          0.226,
+          0.137,
+          0.766,
+          0.945
+        ],
+        "sideways_centers_relative_to_upper_cut": [
+          0.0,
+          -0.003,
+          -0.007,
+          0.001,
+          0.021,
+          0.024
+        ],
+        "separate_intervals_each_level": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          2
+        ],
+        "distal_midline_notch_over_height": 0.091,
+        "display_luma_mid_shaft": 0.313
+      },
+      "lateral": {
+        "outer_tip_height_difference_L_minus_R_over_height": -0.031,
+        "spans_over_height": [
+          0.326,
+          0.371,
+          0.196,
+          0.12,
+          0.452,
+          0.425
+        ],
+        "sideways_centers_relative_to_upper_cut": [
+          0.0,
+          -0.054,
+          -0.224,
+          -0.221,
+          -0.016,
+          0.072
+        ],
+        "separate_intervals_each_level": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          3
+        ],
+        "distal_midline_notch_over_height": -0.017,
+        "display_luma_mid_shaft": 0.635
+      },
+      "ventral": {
+        "outer_tip_height_difference_L_minus_R_over_height": 0.001,
+        "spans_over_height": [
+          0.27,
+          0.318,
+          0.246,
+          0.13,
+          0.722,
+          0.861
+        ],
+        "sideways_centers_relative_to_upper_cut": [
+          0.0,
+          0.002,
+          -0.001,
+          0.001,
+          -0.001,
+          0.001
+        ],
+        "separate_intervals_each_level": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          3
+        ],
+        "distal_midline_notch_over_height": 0.096,
+        "display_luma_mid_shaft": 0.639
+      }
+    },
+    "raw_edge_audit": {
+      "vertices": 4267198,
+      "faces": 8580494,
+      "boundary": 50378,
+      "nonmanifold_edges_degree_gt2": 81960,
+      "manifold_edges_degree2": 12715884,
+      "open_by_region": {
+        "shaft_upper60pct": 14293,
+        "fork_and_blades": 36085
+      },
+      "nonmanifold_by_region": {
+        "shaft_upper60pct": 13848,
+        "fork_and_blades": 68112
+      }
+    }
+  },
+  "probes": {
+    "raw": {
+      "vertices": 4267198,
+      "triangles": 8580494,
+      "bytes": 205379832,
+      "planes": [
+        {
+          "fraction_from_root": 0.08,
+          "width_over_height": 0.296,
+          "depth_over_height": 0.34,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.0126,
+            "apparent_components": 1,
+            "odd_intersection_rows": 3,
+            "rows": 126
+          },
+          "relative_lateral_center": 0.0
+        },
+        {
+          "fraction_from_root": 0.2,
+          "width_over_height": 0.311,
+          "depth_over_height": 0.382,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.0156,
+            "apparent_components": 4,
+            "odd_intersection_rows": 3,
+            "rows": 141
+          },
+          "relative_lateral_center": -0.058
+        },
+        {
+          "fraction_from_root": 0.46,
+          "width_over_height": 0.22,
+          "depth_over_height": 0.201,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.0088,
+            "apparent_components": 3,
+            "odd_intersection_rows": 4,
+            "rows": 76
+          },
+          "relative_lateral_center": -0.23
+        },
+        {
+          "fraction_from_root": 0.66,
+          "width_over_height": 0.155,
+          "depth_over_height": 0.131,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.005,
+            "apparent_components": 1,
+            "odd_intersection_rows": 0,
+            "rows": 51
+          },
+          "relative_lateral_center": -0.227
+        },
+        {
+          "fraction_from_root": 0.84,
+          "width_over_height": 0.794,
+          "depth_over_height": 0.463,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.0436,
+            "apparent_components": 11,
+            "odd_intersection_rows": 14,
+            "rows": 170
+          },
+          "relative_lateral_center": -0.008
+        },
+        {
+          "fraction_from_root": 0.96,
+          "width_over_height": 0.323,
+          "depth_over_height": 0.378,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.0253,
+            "apparent_components": 6,
+            "odd_intersection_rows": 6,
+            "rows": 140
+          },
+          "relative_lateral_center": 0.039
+        }
+      ],
+      "mid_display_luma": {
+        "dorsal": 0.703,
+        "lateral": 0.668,
+        "ventral": 0.644
+      },
+      "lateral_centerline_from_upper_cut": [
+        0.0,
+        -0.058,
+        -0.23,
+        -0.228,
+        -0.009,
+        0.037
+      ]
+    },
+    "envelope": {
+      "vertices": 3578,
+      "triangles": 7152,
+      "bytes": 172756,
+      "planes": [
+        {
+          "fraction_from_root": 0.08,
+          "width_over_height": 0.295,
+          "depth_over_height": 0.34,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.076,
+            "apparent_components": 1,
+            "odd_intersection_rows": 0,
+            "rows": 126
+          },
+          "relative_lateral_center": 0.0
+        },
+        {
+          "fraction_from_root": 0.2,
+          "width_over_height": 0.311,
+          "depth_over_height": 0.38,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.0858,
+            "apparent_components": 1,
+            "odd_intersection_rows": 0,
+            "rows": 140
+          },
+          "relative_lateral_center": -0.057
+        },
+        {
+          "fraction_from_root": 0.46,
+          "width_over_height": 0.22,
+          "depth_over_height": 0.2,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.0329,
+            "apparent_components": 1,
+            "odd_intersection_rows": 0,
+            "rows": 75
+          },
+          "relative_lateral_center": -0.228
+        },
+        {
+          "fraction_from_root": 0.66,
+          "width_over_height": 0.153,
+          "depth_over_height": 0.131,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.0153,
+            "apparent_components": 1,
+            "odd_intersection_rows": 0,
+            "rows": 50
+          },
+          "relative_lateral_center": -0.227
+        },
+        {
+          "fraction_from_root": 0.84,
+          "width_over_height": 0.791,
+          "depth_over_height": 0.452,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.2349,
+            "apparent_components": 1,
+            "odd_intersection_rows": 0,
+            "rows": 166
+          },
+          "relative_lateral_center": -0.008
+        },
+        {
+          "fraction_from_root": 0.96,
+          "width_over_height": 0.329,
+          "depth_over_height": 0.371,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.0385,
+            "apparent_components": 1,
+            "odd_intersection_rows": 0,
+            "rows": 137
+          },
+          "relative_lateral_center": 0.037
+        }
+      ],
+      "mid_display_luma": {
+        "dorsal": 0.696,
+        "lateral": 0.643,
+        "ventral": 0.643
+      },
+      "lateral_centerline_from_upper_cut": [
+        0.0,
+        -0.057,
+        -0.228,
+        -0.227,
+        -0.008,
+        0.037
+      ]
+    },
+    "final": {
+      "vertices": 3578,
+      "triangles": 7152,
+      "bytes": 172756,
+      "planes": [
+        {
+          "fraction_from_root": 0.08,
+          "width_over_height": 0.295,
+          "depth_over_height": 0.34,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.076,
+            "apparent_components": 1,
+            "odd_intersection_rows": 0,
+            "rows": 126
+          },
+          "relative_lateral_center": 0.0
+        },
+        {
+          "fraction_from_root": 0.2,
+          "width_over_height": 0.311,
+          "depth_over_height": 0.38,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.0858,
+            "apparent_components": 1,
+            "odd_intersection_rows": 0,
+            "rows": 140
+          },
+          "relative_lateral_center": -0.057
+        },
+        {
+          "fraction_from_root": 0.46,
+          "width_over_height": 0.22,
+          "depth_over_height": 0.2,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.0329,
+            "apparent_components": 1,
+            "odd_intersection_rows": 0,
+            "rows": 75
+          },
+          "relative_lateral_center": -0.228
+        },
+        {
+          "fraction_from_root": 0.66,
+          "width_over_height": 0.135,
+          "depth_over_height": 0.121,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.0125,
+            "apparent_components": 1,
+            "odd_intersection_rows": 0,
+            "rows": 47
+          },
+          "relative_lateral_center": -0.227
+        },
+        {
+          "fraction_from_root": 0.84,
+          "width_over_height": 0.773,
+          "depth_over_height": 0.438,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.2314,
+            "apparent_components": 1,
+            "odd_intersection_rows": 0,
+            "rows": 161
+          },
+          "relative_lateral_center": -0.015
+        },
+        {
+          "fraction_from_root": 0.96,
+          "width_over_height": 0.909,
+          "depth_over_height": 0.405,
+          "parity_diagnostic_only": {
+            "area_over_height_squared": 0.1188,
+            "apparent_components": 2,
+            "odd_intersection_rows": 0,
+            "rows": 149
+          },
+          "relative_lateral_center": 0.054
+        }
+      ],
+      "mid_display_luma": {
+        "dorsal": 0.313,
+        "lateral": 0.549,
+        "ventral": 0.643
+      },
+      "lateral_centerline_from_upper_cut": [
+        0.0,
+        -0.057,
+        -0.228,
+        -0.227,
+        -0.014,
+        0.054
+      ]
+    }
+  },
+  "left_and_right_notch": {
+    "art": {
+      "dorsal": {
+        "left_leaf_tip_to_mid_notch_H": 0.0967,
+        "right_leaf_tip_to_mid_notch_H": 0.0913,
+        "tip_height_difference_H": 0.0054
+      },
+      "ventral": {
+        "left_leaf_tip_to_mid_notch_H": 0.0967,
+        "right_leaf_tip_to_mid_notch_H": 0.0956,
+        "tip_height_difference_H": 0.0011
+      }
+    },
+    "raw": {
+      "dorsal": {
+        "left_leaf_tip_to_mid_notch_H": 0.0975,
+        "right_leaf_tip_to_mid_notch_H": 0.0548,
+        "tip_height_difference_H": 0.0427
+      },
+      "ventral": {
+        "left_leaf_tip_to_mid_notch_H": 0.0548,
+        "right_leaf_tip_to_mid_notch_H": 0.0975,
+        "tip_height_difference_H": -0.0427
+      }
+    },
+    "envelope": {
+      "dorsal": {
+        "left_leaf_tip_to_mid_notch_H": 0.0976,
+        "right_leaf_tip_to_mid_notch_H": 0.0548,
+        "tip_height_difference_H": 0.0427
+      },
+      "ventral": {
+        "left_leaf_tip_to_mid_notch_H": 0.0548,
+        "right_leaf_tip_to_mid_notch_H": 0.0976,
+        "tip_height_difference_H": -0.0427
+      }
+    },
+    "final": {
+      "dorsal": {
+        "left_leaf_tip_to_mid_notch_H": 0.0976,
+        "right_leaf_tip_to_mid_notch_H": 0.0943,
+        "tip_height_difference_H": 0.0033
+      },
+      "ventral": {
+        "left_leaf_tip_to_mid_notch_H": 0.0943,
+        "right_leaf_tip_to_mid_notch_H": 0.0976,
+        "tip_height_difference_H": -0.0033
+      }
+    }
+  },
+  "deformation_fixture": {
+    "blender": "5.3.1",
+    "saved_blend_mesh_only": true,
+    "saved_glb_separately_checked": true,
+    "mesh_vertices": 3578,
+    "triangles": 7152,
+    "blender_nonmanifold_edges": 0,
+    "blender_inconsistent_edges": 0,
+    "weight_sum_max_error": 0.0,
+    "fixture": "Temporary only; isolated linear blend skinning, no pelvis, production weights or runtime.",
+    "poses": {
+      "neutral": {
+        "nonadjacent_BVH_pairs": 0,
+        "min_triangle_area_over_H2": 8.757087779656257e-08,
+        "area_ratio_min_p01_p99_max": [
+          0.99996,
+          1.0,
+          1.0,
+          1.00001
+        ],
+        "relative_normal_dot_below_zero": 0,
+        "max_displacement_over_H": 0.0,
+        "upper_root_max_motion": 0.0,
+        "left_distal_max_motion": 0.0,
+        "right_distal_max_motion": 0.0
+      },
+      "shaft_bend": {
+        "nonadjacent_BVH_pairs": 0,
+        "min_triangle_area_over_H2": 8.764748892750756e-08,
+        "area_ratio_min_p01_p99_max": [
+          0.44434,
+          0.90258,
+          1.12875,
+          1.17048
+        ],
+        "relative_normal_dot_below_zero": 0,
+        "max_displacement_over_H": 0.10664,
+        "upper_root_max_motion": 0.0,
+        "left_distal_max_motion": 0.10281,
+        "right_distal_max_motion": 0.10664
+      },
+      "right_leaf": {
+        "nonadjacent_BVH_pairs": 0,
+        "min_triangle_area_over_H2": 8.757432437246602e-08,
+        "area_ratio_min_p01_p99_max": [
+          0.48718,
+          0.68507,
+          1.21703,
+          1.29169
+        ],
+        "relative_normal_dot_below_zero": 0,
+        "max_displacement_over_H": 0.10004,
+        "upper_root_max_motion": 0.0,
+        "left_distal_max_motion": 0.0,
+        "right_distal_max_motion": 0.10004
+      }
+    }
+  },
+  "static_validation": {
+    "connected_components": 1,
+    "watertight": true,
+    "winding_consistent": true,
+    "euler": 2,
+    "positive_volume": true,
+    "exported_glb_edge_incidence": {
+      "vertices": 3578,
+      "faces": 7152,
+      "boundary": 0,
+      "nonmanifold_edges_degree_gt2": 0,
+      "manifold_edges_degree2": 10728,
+      "open_by_region": {
+        "shaft_upper60pct": 0,
+        "fork_and_blades": 0
+      },
+      "nonmanifold_by_region": {
+        "shaft_upper60pct": 0,
+        "fork_and_blades": 0
+      }
+    },
+    "private_blend_bytes": 267932
+  },
+  "next_gate": "Character owner reviews neutral lateral, ventral and below; improve ventral texture and local deformation weights/edge flow before considering a pelvis fit. No automatic integration.",
+  "checked_gates": {
+    "closed_single_surface": true,
+    "tested_poses_no_detected_crossings_or_flips": true,
+    "planar_scan_parity": true
+  },
+  "disposition": "static candidate for owner art review",
+  "projection_correction": {
+    "test": "Two synthetic triangles with coincident footprint and distinct depth/color: at interior pixel [5,5], front 0.8/red and rear 0.2/blue, front visible in the independent display raster. This exposed a reversed sign in the previous depth-envelope extractor.",
+    "matched_replay": "Same existing Pixal encoded GLB and drawing; same grid, filtering, rail layout settings, neck/leaf edit and dorsal transfer. No neural re-generation and no parameter search. The corrected first-pass deformation mesh requires no right-leaf retriangulation.",
+    "earlier_candidate_not_corrected_results": {
+      "source_recipe": "af9386dea3283e1a4f6c696a195a77e1eae2fec1",
+      "geometry": {
+        "vertices": 3564,
+        "triangles": 7124,
+        "glb_bytes": 172084
+      },
+      "measured_upper_width_depth_over_H": [
+        0.31,
+        0.372
+      ],
+      "measured_pre_fork_width_depth_over_H": [
+        0.136,
+        0.119
+      ],
+      "dorsal_ventral_mid_luma": [
+        0.314,
+        0.618
+      ],
+      "dorsal_tip_height_difference_H": 0.0032,
+      "projection_holes_filled": 7675,
+      "minimum_single_leaf_area_ratio": 0.43842,
+      "status": "The saved older mesh did pass its own section and edge/pose checks, but its extraction formula did not deliver exact front/back depths. Retained here for comparison, not a current production recipe."
+    },
+    "current_raw_history": "The unchanged raw mesh and its independent silhouette, section and topology receipts remain valid."
+  }
+}

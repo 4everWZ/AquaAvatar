@@ -1,0 +1,64 @@
+"""Check the committed workflow without checkpoint downloads, GPU inference or user art."""
+import json,os,shutil,subprocess,sys,tempfile,unittest
+from pathlib import Path
+S=Path(__file__).resolve().parents[1]/'scripts'
+def cli(script,*args,env=None):
+ return subprocess.run([sys.executable,str(S/script),*map(str,args)],text=True,capture_output=True,env=env)
+class Direct3DContract(unittest.TestCase):
+ def test_graph_modes_and_true_camera_slots(self):
+  with tempfile.TemporaryDirectory() as d:
+   out=Path(d)/'graph.json'
+   for asset in ('mature-fullbody','mature-tail'):
+    for mode in ('colored1024','shape512'):
+     for cond in ('front-left-back','front-only'):
+      r=cli('build_pixal_workflow.py','--asset',asset,'--mode',mode,'--condition',cond,'--api',out);self.assertEqual(r.returncode,0,r.stderr)
+      a=json.loads(out.read_text());inputs=a['324']['inputs'];views={'front','left','back'} if cond=='front-left-back' else {'front'};self.assertEqual(set(inputs)&{'front','left','back','right'},views)
+      for v in views:self.assertEqual(a[inputs[v][0]]['inputs']['image'],v+'.png')
+      self.assertEqual(inputs['fov'],20);self.assertTrue(a['372']['inputs']['filename_prefix'].startswith(('mature-tail' if asset=='mature-tail' else 'mature-pixal')+'/'))
+      self.assertEqual(a['3']['inputs']['seed'],56);self.assertEqual(a['18']['inputs']['steps'],20)
+      if mode=='colored1024':
+       self.assertEqual([a[i]['inputs']['seed'] for i in ('3','18','23','12')],[56,42,42,43]);self.assertEqual(a['94']['inputs']['target_resolution'],1024)
+      else:self.assertNotIn('12',a);self.assertNotIn('94',a)
+      reachable=set()
+      def walk(k):
+       if k in reachable:return
+       reachable.add(k)
+       for v in a[k]['inputs'].values():
+        if isinstance(v,list) and len(v)==2 and isinstance(v[0],str):walk(v[0])
+      walk('372');self.assertEqual(reachable,set(a))
+ def test_private_plan_and_no_input_fails_before_server(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d);env=dict(os.environ,AQUA_3D_WORKSPACE=d);env.pop('CUDA_VISIBLE_DEVICES',None)
+   r=cli('run_tail_retopo.py','--raw-mesh',root/'tail.glb','--views',root/'views','--plan',env=env);self.assertEqual(r.returncode,0,r.stderr)
+   a=json.loads(r.stdout);self.assertIn('Aqua-Mature-Tail.blend',a['expected']);self.assertEqual(len([x for x in a['steps'] if '--factory-startup' in x]),2);self.assertFalse(any(root.iterdir()))
+   r=cli('run_pixal.py','--gpu','1','--asset','mature-tail','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('Missing actual conditioned views',r.stderr);self.assertFalse(any(root.iterdir()))
+   r=cli('run_pixal.py','--gpu','1','--check-inputs',env=dict(env,CUDA_VISIBLE_DEVICES='0'));self.assertNotEqual(r.returncode,0);self.assertIn('conflicts',r.stderr)
+ def test_measured_receipt_and_glb_incidence(self):
+  receipt=json.loads((S.parent/'evidence/mature-tail-retopo.json').read_text());q=receipt['static_validation'];self.assertEqual(q['exported_glb_edge_incidence']['faces'],7152);self.assertEqual(q['connected_components'],1)
+  row=receipt['left_and_right_notch'];self.assertLess(abs(row['raw']['dorsal']['left_leaf_tip_to_mid_notch_H']-row['final']['dorsal']['left_leaf_tip_to_mid_notch_H']),.0002);self.assertLess(abs(row['art']['dorsal']['right_leaf_tip_to_mid_notch_H']-row['final']['dorsal']['right_leaf_tip_to_mid_notch_H']),.004)
+  # Real synthetic closed triangular test asset, independent from the private artwork.
+  sys.path.insert(0,str(S))
+  from write_colored_glb import write
+  import numpy as np
+  with tempfile.TemporaryDirectory() as d:
+   m=Path(d)/'closed.glb';o=Path(d)/'audit.json'
+   v=np.asarray([[0,0,0],[1,0,0],[0,1,0],[0,0,1]],dtype='f4');f=np.asarray([[0,2,1],[0,1,3],[0,3,2],[1,2,3]]);write(m,v,f,np.ones_like(v))
+   r=cli('audit_tail_edges.py',m,o);self.assertEqual(r.returncode,0,r.stderr);j=json.loads(o.read_text());self.assertEqual((j['boundary'],j['nonmanifold_edges_degree_gt2'],j['manifold_edges_degree2']),(0,0,6))
+ @unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('c++'),'Native CPU review uses Linux/WSL and a C++17 compiler.')
+ def test_native_occlusion_and_outer_depth(self):
+  import ctypes,numpy as np
+  # Two front-facing projected triangles, red at depth .8 and blue at .2, same silhouette.
+  xy=np.array([[3.,3.],[13.,3.],[3.,13.]],dtype='f4')
+  p=np.ascontiguousarray(np.vstack([np.column_stack((xy,np.full(3,z,'f4'))) for z in (.2,.8)]),dtype='f4');t=np.array([[0,1,2],[3,4,5]],dtype='i4')
+  rgb=np.array([[0,0,1]]*3+[[1,0,0]]*3,dtype='f4');n=16
+  def lib(d,nm,sym,nargs):
+   so=Path(d)/(nm+'.so');subprocess.run(['c++','-std=c++17','-O2','-fPIC','-shared',str(S/(nm+'.cpp')),'-o',str(so)],check=True)
+   fn=getattr(ctypes.CDLL(str(so)),sym);fn.restype=None;fn.argtypes=[ctypes.c_int,ctypes.c_int]+[ctypes.c_void_p]*nargs;return fn
+  with tempfile.TemporaryDirectory() as d:
+   eh=lib(d,'mesh_depth_envelope','envelope',7);draw=lib(d,'mesh_raster','draw',4)
+   hi=np.full((n,n),-np.inf,dtype='f4');lo=-hi.copy();hc=np.zeros((n,n,3),'f4');lc=hc.copy()
+   eh(n,2,*[a.ctypes.data for a in (p,t,rgb,hi,lo,hc,lc)])
+   self.assertAlmostEqual(float(hi[5,5]),.8,places=5);self.assertAlmostEqual(float(lo[5,5]),.2,places=5);np.testing.assert_allclose(hc[5,5],[1,0,0],atol=1e-6);np.testing.assert_allclose(lc[5,5],[0,0,1],atol=1e-6)
+   pal=np.array([[0,0,255,255]]*3+[[255,0,0,255]]*3,dtype='u1');out=np.zeros((n,n,4),'u1')
+   draw(n,2,*[a.ctypes.data for a in (p,t,pal,out)]);self.assertTupleEqual(tuple(out[5,5]),(255,0,0,255));self.assertEqual(int(out[15,15,3]),0)
+if __name__=='__main__':unittest.main()

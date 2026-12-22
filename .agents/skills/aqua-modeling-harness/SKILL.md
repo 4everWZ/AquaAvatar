@@ -57,6 +57,8 @@ For the whale tail, trace the pelvis, shaft, fork and both blades in the same se
 
 ## Companion References
 
+- Local open-weight image-to-3D workflow: [actual ComfyUI graph, measured Mature tail retopology and deformation checks](references/image-to-rigged-aqua.md)
+
 - Detailed quantitative thresholds and anime-game ("二游") visual criteria: [references/alignment-rubric.md](references/alignment-rubric.md)
 - Non-destructive milestone storage, promotion, and rollback protocol: [references/milestone-protocol.md](references/milestone-protocol.md)
 - Repository art specifications: `docs/requirements.md` (A1–A5), `docs/mature-art.md`, `tools/art-pipeline/figure-review.md`

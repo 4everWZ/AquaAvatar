@@ -1,0 +1,100 @@
+# 用实际立绘生成、修整并验收 Aqua 的三维候选
+
+从已存在的 Mature 或 Chibi 原画出发，先拿到可旋转的真实表面，再决定是否值得投入布线、材质和绑定。本工作流的现成标定和实测数据属于 **Mature**。Chibi 应先重新标定自己的立绘，不与 Mature 混用坐标或验收数据。
+
+- **能直接打开的工作流：**[多视图 Pixal3D ComfyUI 图](../../../../tools/art-pipeline/direct3d/workflows/aqua-pixal-multiview.json)。它使用 ComfyUI 官方核心节点，不需社区自定义节点；输入为已抠好的三张真实视图。图中没有为缺失侧面放入生成图。
+- **从哪条资产出发：**全身用同一形态的正、侧、背设定图，前后两个斜角留作对照；尾巴用同一解剖设定页的独立尾部标本，分别取深色背面、侧面、浅色腹面。不要把尾部的“背面”误当成整个人的后视图。
+- **怎样判定可用：**先对照原画、固定机位素模、尾叶截面和临时形变。只有造型通过[逐图审查](../../../../tools/art-pipeline/figure-review.md)才进入现有绑定与打包。接着走[美术约束](../../../../docs/mature-art.md)、[动作规范](../../../../docs/pet-animation.md)及本 skill 的 [G1–G5](../SKILL.md#five-alignment-gates)。原始网格、局部对照与桌宠正在使用的资产是三个不同对象。
+
+## 1．准备环境与私有工作区
+
+以下是 Linux / WSL 的 Bash 命令，从 AquaAvatar 仓库根目录执行。模型生成在单张 RTX 3090 24 GiB 的 Ubuntu 24.04 上实跑过；几何修整和审查用 CPU。Aqua 在 Orin Nano 上消费将来的运行资产，不需要在 Orin 上执行这条生成流程。
+
+~~~bash
+T="$PWD/tools/art-pipeline/direct3d"
+export AQUA_3D_WORKSPACE="$PWD/.local/direct3d"   # 也可选择 checkout 以外的私有目录
+W="$AQUA_3D_WORKSPACE"
+export AQUA_COMFY_DIR="$W/vendor/ComfyUI"
+mkdir -p "$W/venvs" "$W/vendor" "$W/refs"
+~~~
+
+**几何工具**与**生成环境**分开。前者的精确 CPU 依赖由 [pyproject](../../../../tools/art-pipeline/direct3d/pyproject.toml) 和 [uv.lock](../../../../tools/art-pipeline/direct3d/uv.lock) 管理；需要 Python 3.12、C++17 编译器及 [Blender 5.3.1](https://download.blender.org/release/Blender5.3/)。如果已有对应环境，直接指向解释器与 Blender，无需重装。
+
+~~~bash
+UV_PROJECT_ENVIRONMENT="$W/venvs/qa" uv sync --project "$T" --frozen --python 3.12
+Q="$W/venvs/qa/bin/python"
+export BLENDER_EXE="$(command -v blender)"   # 或填写已安装 Blender 5.3.1 的可执行文件
+~~~
+
+**生成环境**使用固定的 [ComfyUI 提交](https://github.com/Comfy-Org/ComfyUI/tree/ea055412d7c3bc86773d5a12e877d39ea66ac3cb)、[原始工作流模板](https://github.com/Comfy-Org/workflow_templates/blob/413543c5d469526da711a17f47ca27565c129525/templates/3d_pixal3d_multi_views.json) 和[公开权重快照](https://huggingface.co/Comfy-Org/Pixal3D/tree/18e1dedea2294d98e81a74897e6e760fb268ac07)。已有对应 Comfy 环境时，只需设置 AQUA_COMFY_DIR、C 和 W；不改共享环境。新建时：
+
+~~~bash
+git clone --filter=blob:none https://github.com/Comfy-Org/ComfyUI.git "$AQUA_COMFY_DIR"
+git -C "$AQUA_COMFY_DIR" checkout --detach ea055412d7c3bc86773d5a12e877d39ea66ac3cb
+python3.12 -m venv "$W/venvs/comfy"
+C="$W/venvs/comfy/bin/python"
+"$C" -m pip install --index-url https://download.pytorch.org/whl/cu130 torch==2.10.0 torchvision==0.25.0 torchaudio==2.10.0
+"$C" "$T/scripts/fetch_pixal_assets.py" --write-constraints "$W/comfy-constraints.txt"
+"$C" -m pip install -c "$W/comfy-constraints.txt" -r "$AQUA_COMFY_DIR/requirements.txt"
+"$C" "$T/scripts/fetch_pixal_assets.py" --fetch
+~~~
+
+四份权重合计 **8,844,075,388 字节**；不加 `--fetch` 只列清单。下载与运行完全分开：生成器只开本机回环服务，检查提交、文件长度及所需节点，保持 Hugging Face 离线。采样使用一张空闲单卡，下面用索引 1 举例；先检查自己机器，没有第二张卡时应选空闲的 0。源代码和模型清单在 [manifest](../../../../tools/art-pipeline/direct3d/manifests/pixal-environment.json)。
+
+**为何没直接选单图 Tripo。** 先用[开源 TripoSR 代码](https://github.com/VAST-AI-Research/TripoSR/tree/107cefdc244c39106fa830359024f6a2f1c78871)和[固定权重](https://huggingface.co/stabilityai/TripoSR/tree/5b521936b01fbe1890f6f9baed0254ab6351c04a)做过低成本单正面对照。192 分辨率得 55,446 个三角面，侧面宽/身高 0.534（画 0.387），背部和尾叶被错误补全。这不是付费 Tripo 产品的测试；目前选择能用真实多视图约束、且可在一张 3090 上复现的 Pixal 链。
+
+## 2．做一个真正可比的全身或局部实验
+
+先核对整张原始设计页、形态和尾根/叉尖。现成全身坐标只适用于 1672×941 的 Mature 设定页，独立尾部是 1448×1086 的 Mature 解剖页。输入变化时重标视图边界、比例、裁切及朝向；同尺寸不是同一张图。原画保留在私有目录。以下文件名是调用者给自己的原图设置的本地引用。
+
+~~~bash
+"$Q" "$T/scripts/prepare_views.py" --sheet "$W/refs/mature-design-sheet.png" --out "$W/calibration/mature"
+"$Q" "$T/scripts/prepare_tail_views.py" --sheet "$W/refs/mature-anatomy-sheet.png" --out "$W/calibration/mature-tail"
+# 无需权重即可生成可审查的 UI 图和 native API 图。
+"$Q" "$T/scripts/build_pixal_workflow.py" --asset mature-tail --mode colored1024 --ui "$W/tail-workflow.json" --api "$W/tail-api.json"
+~~~
+
+全身输入将正、侧、背对齐到同一头顶/鞋底坐标；两张斜视图只用来验收。独立尾部三个原始图的根尖高度是 139、137、139 像素，保留在同一 153 像素方框中再缩放。根朝上，背深腹浅；画家视图不是带标定的扫描，背腹斜下方无真值。换成不同动作或明显不一致的转面时，应停在对齐步骤，而不是编造一个视角。
+
+~~~bash
+GPU=1
+"$C" "$T/scripts/run_pixal.py" --asset mature-tail --condition front-left-back --mode colored1024 --views "$W/calibration/mature-tail" --gpu "$GPU" --check-inputs
+# 选一条实际要做的实验：同样的资产/视角/种子只需运行一次。
+"$C" "$T/scripts/run_pixal.py" --asset mature-tail --condition front-left-back --mode colored1024 --views "$W/calibration/mature-tail" --gpu "$GPU"
+# 要重做全身视角对照时：mature-fullbody + $W/calibration/mature，分别设 front-only 和 front-left-back。
+~~~
+
+模型使用 FOV 20°、1024 级联，结构/基础形状/级联/纹理种子固定为 56/42/42/43，步数分别是 12/20/12/12。单正面与三视图对照只改条件输入；shape512 走不同形状预览链，不能充当 colored1024 的匹配对照。用对应的本地 result.json 查这次真正保存的 GLB 路径，而不是默认总为 _00001。若是全身，使用 review_mesh.py 的 `--up y` 固定相机分别渲染颜色和素模，再用 review_details.py 看脸、耳鳍、尾根、鞋底和两个未作为输入的斜角。
+
+## 3．从独立尾部实际网格到可审查候选
+
+将 RAW 指向上一步**独立标本**生成的原始 GLB，不是全身输出。原始生成表面保持不动。CPU 流程用实际投影的前、后最外层深度清理破损拓扑，产生仅清拓扑的对照，再只在尾梗和原先过高的右叶修形。对有大面积倒扣或多个明显相互遮挡的部件，不应把此双层外壳法用到全身。
+
+~~~bash
+RAW="/absolute/private/path/to/the-isolated-tail.glb"
+"$Q" "$T/scripts/run_tail_retopo.py" --raw-mesh "$RAW" --views "$W/calibration/mature-tail" --plan
+"$Q" "$T/scripts/run_tail_retopo.py" --raw-mesh "$RAW" --views "$W/calibration/mature-tail" --blender "$BLENDER_EXE"
+~~~
+
+在 `$W/runs/tail-retopo/` 中先看 retopo-comparison.jpg（设定、原始、只清拓扑、局部修形，三面及斜下方），再看 fixture-comparison.jpg（同机位中立、弯梗、单叶偏转）、tail-candidate-review/under-and-oblique.jpg 和 sections.png。交付给美术查看的是静态 Aqua-Mature-Tail.blend 和 tail-candidate.glb；临时五骨架姿势只用于验证，不写入角色或覆盖现役资产。新复验的数值记录默认写到同一私有输出目录，不改历史实测。
+
+| 实测量（H 是该尾部根尖高度） | 原画 | Pixal 原始 | 修整候选 |
+|---|---:|---:|---:|
+| 20% 梗部宽 / 深 | 0.296–0.318 / 0.371 | 0.311 / 0.382 | 0.311 / 0.380 |
+| 66% 分叉前宽 / 深 | 0.130–0.137 / 0.120 | 0.155 / 0.131 | 0.135 / 0.121 |
+| 背面左叶尖到分叉 | 0.0967 | 0.0975 | 0.0976 |
+| 背面右叶尖到分叉 | 0.0913 | 0.0548 | 0.0943 |
+| 两尖高度差（背面） | 0.0054 | 0.0427 | 0.0033 |
+| 背 / 腹显示亮度 | 0.313 / 0.639 | 0.703 / 0.644 | 0.313 / 0.643 |
+
+已记录的完整对照：[全身视角](../../../../tools/art-pipeline/direct3d/evidence/mature-direct3d.json)、[独立尾原始截面](../../../../tools/art-pipeline/direct3d/evidence/mature-tail.json)、[清拓扑、局部修整和变形](../../../../tools/art-pipeline/direct3d/evidence/mature-tail-retopo.json)。全身三视图把侧面宽/身高从 0.618 拉到 0.400（画 0.387），却仍把裙鞋附近的尾叶做成扁片；恢复整体体积不等于恢复鲸尾。独立尾推理耗时 83.18 秒，单 3090 整卡显存约每 2 秒采样一次，最大观测 11,773 MiB。修整候选 3,578 顶点、7,152 三角面、172,756 字节，单一闭合外壳；中立、梗弯及单叶 −12° 三个限定姿态中没有检出非相邻面的自交。没有把这些指标当作用户的美术验收。
+
+**复现时抓到的误差。** 两个同投影、不同颜色和深度的合成三角形揭示了旧外包络程序的符号错误。修正后，同一原始网格的投影需要补的孔从 7,675 像素降到 5 像素；这张表来自修正后的纯 CPU 复跑，不再需要事后给右叶重连三角形。旧候选的测量仍留在同一份实测记录中，未作为新结果。
+
+## 4．下一步明确修哪里
+
+1. **腹部与叶缘**：腹面在原画里是浅色连贯面，现有网格仍留有杂斑，斜看叶缘有硬切面。只改腹部蒙版和叉叶外缘的连续过渡；保留左尖、中心线、20% 梗部和两面异色。用相同三视图、未上色的下方斜角和截面与当前候选成对比，不能只拿新正面图自评。
+2. **局部软组织**：右单叶偏转 −12° 时，最挤处的三角形面积降到静止的 48.7%。先在该叶根加连续过渡的布线或权重，与同一个临时骨架、同一个动作和原始表面对照，观察最挤的面及轮廓是否恢复；整条动作再查根、中、叉、双叶是否有合理迟滞和回弹。不要用全尾弹簧掩盖局部硬折。
+3. **合到角色**：只有中立体积、叉尖、腹面、叶缘和连续姿态经过逐图复核，才拟合骨盆接口，审衣物、手脚、遮挡与碰撞，再走正式 GLB、WebView 双形态验收。此轮没有接骨盆、没有训练动作模型，也没有替换桌宠。
+
+无 GPU 的维护检查：`"$Q" "$T/tests/test_workflow.py" -v`. 它覆盖同一 Mature 的全身 / 独立尾部共八种图配置、缺图/设备冲突、静态尾部复现步骤、合成网格边检查和 Linux CPU 前后深度/遮挡，不冒充端侧或美术测试。

@@ -39,6 +39,8 @@
 !/tools/
 !/tools/**/
 !/tools/**/*.py
+!/tools/art-pipeline/direct3d/scripts/mesh_depth_envelope.cpp
+!/tools/art-pipeline/direct3d/scripts/mesh_raster.cpp
 !/tools/**/*.js
 !/tools/**/*.mjs
 !/tools/**/*.ts

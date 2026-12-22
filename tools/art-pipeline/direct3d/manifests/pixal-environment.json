@@ -1,0 +1,51 @@
+{
+  "upstream": {
+    "Comfy-Org/ComfyUI": "ea055412d7c3bc86773d5a12e877d39ea66ac3cb",
+    "Comfy-Org/workflow_templates": "413543c5d469526da711a17f47ca27565c129525",
+    "Comfy-Org/Pixal3D": "18e1dedea2294d98e81a74897e6e760fb268ac07"
+  },
+  "platform": {
+    "python": "3.12.12",
+    "hardware": "one NVIDIA RTX 3090 24 GiB (Ampere), other card not visible",
+    "os": "Ubuntu 24.04, x86_64"
+  },
+  "observed_packages": {
+    "torch": "2.10.0+cu130",
+    "torchvision": "0.25.0+cu130",
+    "scipy": "1.18.1",
+    "numpy": "2.4.4",
+    "comfy-kitchen": "0.2.45",
+    "comfy-aimdo": "0.6.2",
+    "comfy-angle": "0.1.1",
+    "comfyui-frontend-package": "1.62.3",
+    "transformers": "5.22.1",
+    "tokenizers": "0.23.3",
+    "safetensors": "0.8.0",
+    "pillow": "12.0.0",
+    "torchsde": "0.2.6",
+    "triton": "3.6.0",
+    "aiohttp": "3.13.5"
+  },
+  "shape_sampler_seeds": {
+    "structure": 56,
+    "base_shape": 42,
+    "cascade_shape": 42,
+    "texture": 43
+  },
+  "view_rig_deg": {
+    "front": 0,
+    "left": 90,
+    "back": 180,
+    "right": null,
+    "fov": 20
+  },
+  "model_access": "public pinned weights downloaded anonymously. Private reference pixels never leave the authorized machine.",
+  "weights_bytes": {
+    "diffusion_models/pixal3d_multiview_int8_convrot.safetensors": 5584555824,
+    "clip_vision/dino_v3_L_naf_fp32.safetensors": 1215214176,
+    "vae/trellis_2_shape_vae_bf16.safetensors": 1095844024,
+    "vae/trellis_2_texture_vae_bf16.safetensors": 948461364
+  },
+  "pilot_source_revision": "af9386dea3283e1a4f6c696a195a77e1eae2fec1",
+  "pilot_source_revision_note": "Inference and raw mesh baseline. The portable CPU exterior projection fixes the second barycentric coordinate and is validated independently against a two-depth known-color fixture; see the retopology receipt."
+}

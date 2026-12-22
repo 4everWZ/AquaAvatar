@@ -1,0 +1,110 @@
+{
+  "question": "Does supplying two additional real projections improve the single-form gross geometry under an otherwise fixed public checkpoint?",
+  "case": "Mature, one drawing and one seed set; projection tests plus unconditioned oblique and clay review",
+  "weights_bytes": 8844075388,
+  "gpu_sampling": "physical GPU 1 total VRAM via nvidia-smi approximately every 2 s, includes context; maxima are sampled not guaranteed allocator peaks. GPU 0 masked.",
+  "settings": "1024 cascade / FOV 20 / left +90, back +180. KSampler nodes 3,18,23,12: seeds 56,42,42,43; steps 12,20,12,12. Vertex-colour original surface; no remesh or UV before audit.",
+  "cases": {
+    "colored1024-front-only": {
+      "inputs": [
+        "front"
+      ],
+      "wall_s_excluding_server_and_download": 50.84,
+      "gpu1_total_memory_initial_mib": 279,
+      "gpu1_total_memory_max_observed_mib": 11263,
+      "vertices": 2965797,
+      "triangles": 6415812,
+      "glb_bytes": 148170020,
+      "private_artifact": ".local/runs/pixal/mature-pixal/colored1024-front-only_00001.glb",
+      "contains_vertex_colors": true,
+      "contains_skin": false
+    },
+    "colored1024": {
+      "inputs": [
+        "front",
+        "left",
+        "back"
+      ],
+      "wall_s_excluding_server_and_download": 54.75,
+      "gpu1_total_memory_initial_mib": 279,
+      "gpu1_total_memory_max_observed_mib": 11165,
+      "vertices": 2552571,
+      "triangles": 5246320,
+      "glb_bytes": 124218692,
+      "private_artifact": ".local/runs/pixal/mature-pixal/colored1024_00001.glb",
+      "contains_vertex_colors": true,
+      "contains_skin": false
+    }
+  },
+  "alpha_silhouette_measurements": {
+    "left": {
+      "artist_left": {
+        "whole_side_span_over_stature": 0.387,
+        "lower_12_percent_span_over_stature_including_shoes": 0.322,
+        "alpha_threshold": 128,
+        "px_stature": 432
+      },
+      "triposr_front": {
+        "whole_side_span_over_stature": 0.534,
+        "lower_12_percent_span_over_stature_including_shoes": 0.289,
+        "alpha_threshold": 128,
+        "px_stature": 440
+      },
+      "pixal_front": {
+        "whole_side_span_over_stature": 0.618,
+        "lower_12_percent_span_over_stature_including_shoes": 0.484,
+        "alpha_threshold": 128,
+        "px_stature": 440
+      },
+      "pixal_front_left_back": {
+        "whole_side_span_over_stature": 0.4,
+        "lower_12_percent_span_over_stature_including_shoes": 0.35,
+        "alpha_threshold": 128,
+        "px_stature": 440
+      }
+    },
+    "heldout_obliques_approximate_angle": {
+      "front_three_quarter": {
+        "artist": {
+          "whole_side_span_over_stature": 0.421,
+          "lower_12_percent_span_over_stature_including_shoes": 0.359,
+          "alpha_threshold": 128,
+          "px_stature": 432
+        },
+        "pixal_front": {
+          "whole_side_span_over_stature": 0.6,
+          "lower_12_percent_span_over_stature_including_shoes": 0.502,
+          "alpha_threshold": 128,
+          "px_stature": 440
+        },
+        "pixal_front_left_back": {
+          "whole_side_span_over_stature": 0.482,
+          "lower_12_percent_span_over_stature_including_shoes": 0.436,
+          "alpha_threshold": 128,
+          "px_stature": 440
+        }
+      },
+      "rear_three_quarter": {
+        "artist": {
+          "whole_side_span_over_stature": 0.406,
+          "lower_12_percent_span_over_stature_including_shoes": 0.346,
+          "alpha_threshold": 128,
+          "px_stature": 434
+        },
+        "pixal_front": {
+          "whole_side_span_over_stature": 0.609,
+          "lower_12_percent_span_over_stature_including_shoes": 0.518,
+          "alpha_threshold": 128,
+          "px_stature": 440
+        },
+        "pixal_front_left_back": {
+          "whole_side_span_over_stature": 0.486,
+          "lower_12_percent_span_over_stature_including_shoes": 0.486,
+          "alpha_threshold": 128,
+          "px_stature": 440
+        }
+      }
+    }
+  },
+  "decision": "Route yes as coarse scaffold. Both raw candidates fail art acceptance. No rig, retopo, runtime promotion or reference transfer."
+}
