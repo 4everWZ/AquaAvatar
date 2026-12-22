@@ -313,6 +313,13 @@ impl WorldState {
         snapshot
     }
 
+    // Only accepted touches write these monotonic, session-local receipts.
+    pub(crate) fn recent_direct_contact(&self, at: Instant) -> Option<Duration> {
+        self.affect.last_touch_at.iter().flatten().max()
+            .and_then(|&t| at.checked_duration_since(t))
+            .filter(|age| *age < TOUCH_COOLDOWN)
+    }
+
     pub fn record_touch(&mut self, touch_type: &str, now: Instant) -> bool {
         if !self.affect.apply_touch(touch_type, now) {
             return false;
@@ -391,6 +398,18 @@ impl WorldState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_contact_requires_an_accepted_unexpired_receipt() {
+        let mut w = WorldState::new("q", false);
+        let t = Instant::now();
+        assert!(!w.record_touch("background", t));
+        assert_eq!(w.recent_direct_contact(t), None);
+        assert!(w.record_touch("pet", t));
+        assert!(!w.record_touch("pet", t + Duration::from_millis(500)));
+        assert_eq!(w.recent_direct_contact(t + Duration::from_millis(750)), Some(Duration::from_millis(750)));
+        assert_eq!(w.recent_direct_contact(t + TOUCH_COOLDOWN), None);
+    }
 
     #[test]
     fn affect_step_cap_cooldown_hysteresis_and_decay() {

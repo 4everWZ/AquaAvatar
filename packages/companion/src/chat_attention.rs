@@ -55,7 +55,19 @@ impl Chat {
         revision: u64,
         cancel: &AtomicBool,
     ) -> AttentionReview {
+        self.window_edge_context(id, revision, cancel, None)
+    }
+    /// Owned-window verification only. The request uses a categorical signal;
+    /// its age is returned separately to the fixture, never to the model.
+    #[cfg(any(debug_assertions, test))]
+    pub fn consider_window_edge_contact(&self, id: usize, revision: u64, cancel: &AtomicBool) -> (AttentionReview, Option<u64>) {
+        let mut age = None;
+        let review = self.window_edge_context(id, revision, cancel, Some(&mut age));
+        (review, age)
+    }
+    fn window_edge_context(&self, id: usize, revision: u64, cancel: &AtomicBool, sampled: Option<&mut Option<u64>>) -> AttentionReview {
         use AttentionReviewStatus::*;
+        let include_contact = sampled.is_some();
         let context = || {
             let state = self.state.lock().ok()?;
             if state.active.is_some()
@@ -84,11 +96,18 @@ impl Chat {
                     _ => "空闲",
                 }
             };
-            Some(((session.epoch,session.revision),serde_json::json!({"当前活动":activity,"精力":match life.energy{0..=25=>"低",26..=50=>"平常",_=>"充足"},"观察":"有一个可见窗沿移到了身边，并停了一会儿。"}).to_string()))
+            let mut observation = serde_json::json!({"当前活动":activity,"精力":match life.energy{0..=25=>"低",26..=50=>"平常",_=>"充足"},"观察":"有一个可见窗沿移到了身边，并停了一会儿。"});
+            let age = if include_contact {
+                let age=w.recent_direct_contact(std::time::Instant::now()).map(|x| x.as_millis() as u64);
+                observation["刚才是否有直接触碰"]=serde_json::json!(if age.is_some() {"有"} else {"无"});
+                age
+            } else {None};
+            Some(((session.epoch,session.revision), observation.to_string(), age))
         };
-        let Some((world_id, text)) = context() else {
+        let Some((world_id, text, age)) = context() else {
             return AttentionReview::no(Superseded);
         };
+        if let Some(out) = sampled { *out = age; }
         let Some(backend) = self.backend.as_deref() else {
             return AttentionReview::no(NoBackend);
         };
@@ -115,7 +134,7 @@ impl Chat {
                 }
             })
         }));
-        if !context().is_some_and(|(now, _)| now == world_id) {
+        if !context().is_some_and(|(now, _, _)| now == world_id) {
             return AttentionReview::no(Superseded);
         }
         if !matches!(ran, Ok(Ok(_))) {
@@ -213,6 +232,28 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn contact_pair_differs_by_one_observation_and_does_not_prescribe_a_choice() {
+        let m=Arc::new(Fixture{out:r#"{"action":"ignore"}"#, inputs:Mutex::new(vec![])});
+        let c=fixture(Some(m.clone()));
+        let rev=c.world_context(1).unwrap().0.life.revision;
+        let cancel=AtomicBool::new(false);
+        let (a,age)=c.consider_window_edge_contact(1,rev,&cancel);
+        assert_eq!((a.decision,age),(Some(EdgePreference::Ignore),None));
+        c.record_touch(1,"pet");
+        let (b,age)=c.consider_window_edge_contact(1,rev,&cancel);
+        assert_eq!(b.decision,Some(EdgePreference::Ignore));assert!(age.is_some());
+        c.consider_window_edge(1,rev,&cancel);
+        let rows=m.inputs.lock().unwrap();assert_eq!(rows.len(),3);
+        let mut first:serde_json::Value=serde_json::from_str(&rows[0]).unwrap();
+        let mut second:serde_json::Value=serde_json::from_str(&rows[1]).unwrap();
+        let plain:serde_json::Value=serde_json::from_str(&rows[2]).unwrap();
+        assert_eq!(first.as_object_mut().unwrap().remove("刚才是否有直接触碰"),Some(serde_json::json!("无")));
+        assert_eq!(second.as_object_mut().unwrap().remove("刚才是否有直接触碰"),Some(serde_json::json!("有")));
+        assert_eq!(first,second);assert_eq!(second,plain);
+        assert_eq!(plain.as_object().unwrap().len(),3);
+    }
+
     #[test]
     fn missing_model_or_stale_state_is_not_a_model_choice() {
         let c = fixture(None);

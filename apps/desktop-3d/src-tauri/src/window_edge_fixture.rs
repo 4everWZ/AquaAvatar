@@ -75,6 +75,10 @@ pub(crate) fn timing_chat() -> super::Chat {
     )
 }
 
+pub(crate) fn paired_contact() -> bool {
+    choices() && !timing_choices() && std::env::args().any(|a| a == "--with-window-contact")
+}
+
 pub(crate) fn choices() -> bool {
     cfg!(all(debug_assertions, windows))
         && (live_choices()
@@ -342,7 +346,11 @@ pub(crate) async fn review_window_encounter(
         let (done,watch)=mpsc::channel::<()>();let timeout=cancel.clone();
         std::thread::spawn(move||{if watch.recv_timeout(remaining).is_err(){timeout.store(true,Ordering::Release);}});
         let start=Instant::now();
-        let answer=state.chat.consider_window_edge(1,revision,&cancel);
+        #[cfg(debug_assertions)]
+        let (answer,age)=if paired_contact(){state.chat.consider_window_edge_contact(1,revision,&cancel)}
+            else{(state.chat.consider_window_edge(1,revision,&cancel),None)};
+        #[cfg(not(debug_assertions))]
+        let (answer,age)=(state.chat.consider_window_edge(1,revision,&cancel),None::<u64>);
         let elapsed=start.elapsed().as_millis();let _=done.send(());
         let present={
             let mut all=slots().lock().map_err(|_|"Source unavailable.")?;
@@ -351,6 +359,8 @@ pub(crate) async fn review_window_encounter(
             }else{false}
         };
         let current=present&&!cancel.load(Ordering::Acquire)&&state.decision_epoch.load(Ordering::Acquire)==epoch&&desktop::edge_allowed(&state);
-        Ok(json!({"status":answer.status,"decision":answer.decision,"nativeCurrent":current,"modelMs":elapsed}))
+        let mut receipt=json!({"status":answer.status,"decision":answer.decision,"nativeCurrent":current,"modelMs":elapsed});
+        if paired_contact(){receipt["touchAgeMs"]=json!(age);}
+        Ok(receipt)
     }).await.map_err(|_|"Window choice worker unavailable.".to_owned())?
 }

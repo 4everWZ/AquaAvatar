@@ -71,7 +71,29 @@ function observeFace(h){
     });
     return {eyes,cx:(regions[0][0]+regions[1][2])/2,cy:(regions[0][1]+regions[1][3])/2,width:(regions[1][2]-regions[0][0])*1.5};
   };
-  return {extent,counts};
+  function contactPoint(hit) {
+    const c=h.canvas(),a=pixels(h.readPose()), box=c.getBoundingClientRect(),w=c.width,ht=c.height;
+    // Match the vertical coordinate; only one spot has solid, currently rendered ink.
+    const alpha=(x,y)=>a[4*((ht-1-y)*w+x)+3];
+    for(let y=Math.ceil(.34*ht); y<.45*ht; y+=2) {
+      const spot=p=>{
+        let start=-1,left=-1,len=0;
+        for(let x=0;x<=w;x++) {
+          const solid=x<w&&[-2,0,2].every(dy=>p(alpha(x,y+dy)));
+          if(solid&&start<0)start=x;
+          if(!solid&&start>=0){if(x-start>len){left=start;len=x-start;}start=-1;}
+        }
+        return len>=10?Math.floor(left+len/2):null;
+      };
+      const inside=spot(n=>n>220),empty=spot(n=>n===0);if(inside===null||empty===null)continue;
+      const chosen=hit?inside:empty;
+      const clientX=Math.round(box.left+(chosen+.5)*box.width/w),clientY=Math.round(box.top+(y+.5)*box.height/ht);
+      const xx=Math.floor((clientX-box.left)*w/box.width),yy=Math.floor((clientY-box.top)*ht/box.height);
+      if((hit&&alpha(xx,yy)>220)||(!hit&&alpha(xx,yy)===0))return {c,clientX,clientY};
+    }
+    throw Error('no matched visible contact and empty margin in current portrait');
+  }
+  return {extent,counts,contactPoint};
 }
 
 export async function checkWindowHost(h){
@@ -196,8 +218,9 @@ export async function checkWindowHost(h){
 
 // No manual call to accept in this verifier. Only a timely decision from the shared
 // model may obtain the lease. This is the same real encounter, with different activities.
-export async function checkWindowChoices(h,review,liveModel,timing){
-  const {source:s}=h,{extent,counts}=observeFace(h);
+export async function checkWindowChoices(h,review,liveModel,timing,paired=false){
+  const {source:s}=h,{extent,counts,contactPoint}=observeFace(h);
+  if(paired)h.prepareContactFrame(); // Use the same viewport size as the real pointer's ink test, including its first render.
   const readLife=async()=>(await h.invoke('desktop_status')).chat.world_state.life;
   const step=(n=1)=>{let f;while(n-->0)f=h.step();return f;};
   async function setup(activity){
@@ -217,11 +240,37 @@ export async function checkWindowChoices(h,review,liveModel,timing){
   let until=performance.now()+640;while(performance.now()<until)await s.pull();
   ensure(review.attempts()===0,'a pasted-on window generated a model request');await s.close();
   const rows=[];
-  const cases=timing?[['idle','timely'],['reading','ignore'],['reading','late'],['idle','dnd'],['reading','world']]:[['idle'],['reading'],['reading'],['idle']];
+  const cases=paired?[['reading','hit'],['reading','blank'],['reading','blank'],['reading','hit']]:timing?[['idle','timely'],['reading','ignore'],['reading','late'],['idle','dnd'],['reading','world']]:[['idle'],['reading'],['reading'],['idle']];
   const privacy=value=>h.invoke('care_tick',{signal:{app_category:'other',continuous_typing_secs:0,dnd_active:value,fullscreen_active:false,privacy_paused:false}});
   for(const [activity,control] of cases){
-    let l=await setup(activity),body=h.body();const rest=step(3),before=review.attempts();
-    await s.open('open_far',extent());await s.pull();await s.pull('near');
+    let l=await setup(activity),body=h.body(),tapAt=null,nearestAt=null,receipt=null,gesture=null,priorReceipts=null;
+    let rest=paired?null:step(3),minRead=paired?h.readPose().activityPose.read:0;const before=review.attempts();
+    if(paired)await sleep(2250); // Same washout in both arms; accepted touches expire after 2s.
+    await s.open('open_far',extent());await s.pull();
+    if(paired) {
+      const interactions=async()=>(await h.invoke('desktop_status')).chat.world_state.interactions;
+      priorReceipts=await interactions();
+      const hit=control==='hit',{c,clientX,clientY}=contactPoint(hit);
+      tapAt=performance.now();
+      gesture=h.captureTap(()=>{
+        for(const type of ['pointerdown','pointerup'])c.dispatchEvent(new PointerEvent(type,{bubbles:true,
+          pointerType:'mouse',isPrimary:true,pointerId:21,button:0,buttons:type==='pointerdown'?1:0,clientX,clientY}));
+      });
+      await sleep(Math.max(0,240-(performance.now()-tapAt)));
+      ensure(hit?gesture.alpha.length===2&&gesture.alpha.every(n=>n>220)&&gesture.kind==='pet'
+        :gesture.alpha.length===1&&gesture.alpha[0]===0&&gesture.kind===null,'renderer gesture mismatch '+JSON.stringify({trial:rows.length+1,control,gesture}));
+      const touched=await readLife();
+      ensure(touched.revision===l.revision&&eq(touched.reading,l.reading)&&eq(touched.motion,l.motion)
+        &&touched.posture===l.posture&&!h.body().moving,'touch disturbed the ongoing book');
+      step(48);rest=step(3);minRead=Math.min(minRead,rest.activityPose.read);
+      ensure(eq(body,h.body()),'touch changed the navigation target or body owner: '+JSON.stringify({before:body,after:h.body()}));
+      // The skin path samples the renderer twice; a miss samples it once. Move at the
+      // same scheduled time in either arm. Refresh the still-far window just beforehand.
+      const due=tapAt+550;
+      await sleep(Math.max(0,due-100-performance.now()));await s.pull();
+      await sleep(Math.max(0,due-performance.now()));
+    }
+    nearestAt=performance.now();await s.pull('near');
     const original=s.current();let issued=null,r=null,visible=null,peak=0,intervened=false;const begin=performance.now();
     while(performance.now()-begin<6800){
       if(s.current()===null)await sleep(25);
@@ -231,7 +280,8 @@ export async function checkWindowChoices(h,review,liveModel,timing){
         if(control==='dnd'){intervened=true;await privacy(true);}
         if(control==='world'){intervened=true;l=await h.posture('sit');body=h.body();}
       }
-      const f=step(3);peak=Math.max(peak,Math.abs(f.gaze.yaw-rest.gaze.yaw));
+      const f=step(3);if(paired)minRead=Math.min(minRead,f.activityPose.read);
+      peak=Math.max(peak,Math.abs(f.gaze.yaw-rest.gaze.yaw));
       const result=review.latest();if(result?.token===original)r=result;
       if(r?.applied && !visible && f.blendShapes.blink<.03&&Math.abs(f.gaze.yaw-rest.gaze.yaw)>.10){
         const e=counts({...f,gaze:rest.gaze},f).eyes;
@@ -239,7 +289,7 @@ export async function checkWindowChoices(h,review,liveModel,timing){
       }
       if(r&&(!r.applied||visible||!s.offer()))break;
     }
-    ensure(issued!==null&&r&&review.attempts()===before+1,'no single completed semantic opportunity');
+    ensure(issued!==null&&r&&review.attempts()===before+1,'no single completed semantic opportunity '+JSON.stringify({activity,control,issued,attempts:review.attempts()-before,result:r}));
     if(timing){
       if(control==='timely')ensure(r.disposition==='accepted'&&visible,'timely control did not reach both real eyes');
       if(control==='ignore')ensure(r.disposition==='ignored'&&!visible,'explicit ignore was misapplied');
@@ -248,13 +298,24 @@ export async function checkWindowChoices(h,review,liveModel,timing){
     }
     else if(liveModel)ensure(r.status==='model'&&r.decision,'missing real valid model response: '+JSON.stringify(r));
     else ensure(r.status==='no_backend'&&r.decision===null&&!r.applied,'lack of backend became a choice');
+    if(paired){
+      const after=(await h.invoke('desktop_status')).chat.world_state.interactions,hit=control==='hit';
+      ensure(eq(after,hit?[...priorReceipts,'pet'].slice(-3):priorReceipts)&&gesture.returned===hit,
+        'native interaction mismatch '+JSON.stringify({trial:rows.length+1,gesture,priorReceipts,after,result:r}));
+      ensure(hit?(Number.isFinite(r.touchAgeMs)&&r.touchAgeMs>=500&&r.touchAgeMs<2000):r.touchAgeMs===null,
+        'touch was not current at review '+JSON.stringify({trial:rows.length+1,gesture,current:r}));
+      ensure(minRead>.95,'rendered pose left its reading activity: '+minRead);
+      ensure(nearestAt-tapAt>=545&&nearestAt-tapAt<=590,'arm missed its scheduled contact-to-window interval: '+Math.round(nearestAt-tapAt));
+      receipt=hit?after.at(-1):null;
+    }
     const final=await readLife();
     ensure(l.revision===final.revision&&eq(l.reading,final.reading)&&eq(l.motion,final.motion)&&eq(body,h.body()),'attention modified current life');
     if(!r.applied)ensure(peak<.03,'an unaccepted choice moved the eyes');
-    rows.push({activity,control,choice:r.decision,status:r.status,disposition:r.disposition,modelMs:r.modelMs,replyMs:r.replyMs,
+    rows.push({activity,control,...(paired?{nativeTouch:receipt,gestureInk:gesture.alpha,nativeTouchAgeAtReviewMs:r.touchAgeMs,tapToNearMs:Math.round(nearestAt-tapAt),
+      tapToOfferMs:Math.round(issued-tapAt),nearToOfferMs:Math.round(issued-nearestAt),posture:final.posture,minReadWeight:+minRead.toFixed(4)}:{}),choice:r.decision,status:r.status,disposition:r.disposition,modelMs:r.modelMs,replyMs:r.replyMs,
       firstVisibleMs:visible?.sinceOfferMs??null,irisPixels:visible?.eyes??null,revision:l.revision,bookmark:l.reading?.book?.bookmark??null});
     await s.close();if(control==='dnd')await privacy(false);
   }
   await h.posture('idle');
-  return {provenance:timing?'scheduled test fixture':liveModel?'dedicated LFM backend':'no backend',manualAccept:false,scope:'owned windows only',order:timing?'timing controls':'ABBA',attempts:review.attempts(),rows};
+  return {provenance:timing?'scheduled test fixture':liveModel?'dedicated LFM backend':'no backend',manualAccept:false,scope:'owned windows only',order:paired?'ABBA rendered contact / transparent margin':timing?'timing controls':'ABBA',attempts:review.attempts(),rows};
 }

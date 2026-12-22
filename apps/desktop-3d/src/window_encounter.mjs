@@ -148,7 +148,7 @@ export function createWindowEdgeReview({source,revision,decide,now}){
       const applied=Boolean(decision==='glance'&&alive&&current&&source.accept(cue.id));
       const result={token,id:cue.id,status:reply.status,decision,applied,
         disposition:!decision?reply.status:!current?'superseded':!alive?'expired':applied?'accepted':'ignored',
-        modelMs:reply.modelMs??null,replyMs:Math.round(now()-start)};
+        modelMs:reply.modelMs??null,replyMs:Math.round(now()-start),...(Object.hasOwn(reply,'touchAgeMs')?{touchAgeMs:reply.touchAgeMs}:{})};
       if(key===next)last=result;
       return result;
     })();

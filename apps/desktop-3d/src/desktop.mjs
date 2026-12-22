@@ -320,7 +320,7 @@ async function posture(action) {
   }
 }
 
-function wire(onPosture = posture) {
+function wire(onPosture = posture, contactCheck = null) {
   controls = installControls({
     verifying, prefs, bubble, posture: onPosture,
     pointer: trackPointer,
@@ -333,7 +333,10 @@ function wire(onPosture = posture) {
       if (!verifying) await visibility();
     },
     touch: async kind => {
+      const sample=contactCheck?.current;
+      if(sample)sample.kind=kind;
       mood = await invoke('desktop_touch', { kind });
+      if(sample)sample.returned=true;
       if (!nav.moving()) engine.setIntent({ prompt: currentPosture, mood, spatialTarget: [...engine.getState().frame.rootPosition] });
       attention.restore(performance.now());
     },
@@ -357,6 +360,7 @@ function wire(onPosture = posture) {
       render(renderer, canvas);
       gl.readPixels(Math.floor(x * canvas.width), canvas.height - 1 - Math.floor(y * canvas.height),
         1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      if(contactCheck?.current)contactCheck.current.alpha.push(pixel[3]);
       return pixel[3] > 6;
     },
   });
@@ -731,12 +735,16 @@ try {
       decide:q=>invoke('review_window_encounter',q),now:()=>performance.now()});
     const unsubscribe=await window.__TAURI__.event.listen('aqua:owned-edge-revoked',({payload})=>edgeSource.nativeRevoked(payload));
     try{
-      wire();await permit(false);await poll();
-      const host={source:edgeSource,rig:()=>checkRig,invoke,posture,switchForm,refreshLife:poll,authorizeMotion:()=>permit(true),
-        readPose:()=>frame,step:()=>stepBody(1/60),canvas:()=>$('canvas'),draw:p=>renderer.render(p),
+      const contactCheck=status.edgeContactPair?{current:null}:null;
+      wire(posture,contactCheck);await permit(false);await poll();
+      const host={captureTap:fn=>{
+        const evidence={alpha:[],kind:null,returned:false};contactCheck.current=evidence;
+        try{fn();}finally{contactCheck.current=null;}return evidence;
+      },source:edgeSource,rig:()=>checkRig,invoke,posture,switchForm,refreshLife:poll,authorizeMotion:()=>permit(true),
+        prepareContactFrame:()=>render(renderer,$('canvas')),readPose:()=>frame,step:()=>stepBody(1/60),canvas:()=>$('canvas'),draw:p=>renderer.render(p),
         body:()=>({grant,generation,stroll,target:[...engine.getState().target],moving:nav.moving()}),
         follow:()=>nav.follow(frame),adoptLife:life=>applyLife({life,mood,blocked:false},attention.observe())};
-      const result=review?await checkWindowChoices(host,review,status.edgeModel,status.edgeTiming):await checkWindowHost(host);
+      const result=review?await checkWindowChoices(host,review,status.edgeModel,status.edgeTiming,status.edgeContactPair):await checkWindowHost(host);
       await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
     }finally{unsubscribe();await edgeSource.close();}
   } else if (status.actionCheck) {
