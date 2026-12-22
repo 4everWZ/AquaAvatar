@@ -320,8 +320,9 @@ pub(crate) fn offline_decision(world: &WorldStateSnapshot, context: AutonomyCont
 
 /// Shared candidate selector for local exploration and an explicit walk request.
 pub(crate) fn exploration_goal(world: &WorldStateSnapshot, context: AutonomyContext, seed: u64) -> Option<StrollGoal> {
+    let start = ((seed % 1_000_003) as f64 * 2.399_963).rem_euclid(std::f64::consts::TAU);
     let candidates = (0..7).map(|index| {
-        let angle = (seed as f64 * 2.399_963 + index as f64 * 2.399_963).rem_euclid(std::f64::consts::TAU);
+        let angle = start + index as f64 * 2.399_963;
         let radius = if world.autonomy_mode == "lively" { 0.30 } else { 0.20 };
         [
             (context.point[0] + angle.cos() * radius).clamp(0.02, 0.98),
@@ -334,8 +335,10 @@ pub(crate) fn exploration_goal(world: &WorldStateSnapshot, context: AutonomyCont
             .fold(1.0, f64::min);
         explored + distance(context.point, point) * 0.5
     };
-    let point = candidates.max_by(|a, b| score(*a).total_cmp(&score(*b)))?;
-    if distance(context.point, point) < 0.07 { return None; }
+    // Edge clamping can collapse a candidate onto the current location.
+    // Rank only reachable displacements, even with a busy travel history.
+    let point = candidates.filter(|p| distance(context.point, *p) >= 0.07)
+        .max_by(|a, b| score(*a).total_cmp(&score(*b)))?;
     Some(StrollGoal {
         point, prompt: if point[1] < 0.95 { "轻轻游向空闲处" } else { "慢慢走去看看" }.into(),
         urgency: 0.35, gaze: Some(point), mood: Some("curious".into()),
@@ -461,6 +464,23 @@ mod tests {
             r#"{"action":null,"point":[20,80],"prompt":"走过去"}"#,
             r#"{"action":"keep","command":"private"}"#, r#"{"action":"move","point":[0,0],"prompt":"走","urgency":2}"#] {
             assert!(parse_decision(invalid).is_none());
+        }
+    }
+
+    #[test]
+    fn manual_walk_at_an_edge_still_has_a_destination_after_recent_travel() {
+        let mut world = crate::world_state::WorldState::new("q", true).snapshot();
+        for point in [[0.,1.],[1.,1.],[0.5,1.],[1.,0.],[0.,0.]] {
+            let context = AutonomyContext {
+                point, visible:true, allow_motion:true, attention:Attention::Free,
+                fullscreen:false, category:None, pointer:None,
+            };
+            world.life.recent_motion = [[0.25,0.92],[0.75,0.92],[0.48,0.71],[0.9,0.76]].map(|target|
+                MotionRecord { point:target,target,outcome:MotionOutcome::Arrived,at:Some(1) }).to_vec();
+            for seed in (0..128).chain([u64::MAX]) {
+                let goal = exploration_goal(&world, context, seed).unwrap();
+                assert!(goal.valid() && distance(point,goal.point) >= 0.07);
+            }
         }
     }
 
