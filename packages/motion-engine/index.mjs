@@ -124,7 +124,9 @@ export function createMotionEngine(options = {}) {
   let targetY = 0;
   let targetZ = 0;
   let explicitNavigation = false;
-  let gazeTarget;
+  let bodyGazeTarget;
+  let gazeOverride;
+  let postureGazeWeight = 1;
   let finEar;
   let tail;
   let urgency = 0.5;
@@ -170,7 +172,9 @@ export function createMotionEngine(options = {}) {
     targetY = 0;
     targetZ = 0;
     explicitNavigation = false;
-    gazeTarget = undefined;
+    bodyGazeTarget = undefined;
+    gazeOverride = undefined;
+    postureGazeWeight = 1;
     finEar = undefined;
     tail = undefined;
     urgency = 0.5;
@@ -222,7 +226,7 @@ export function createMotionEngine(options = {}) {
       encoded = encodeIntent(encodingInput, { target: legacyTarget, skillHint: opts.skillHint, mood: opts.mood, urgency: opts.urgency });
     }
 
-    gazeTarget = intent?.gazeTarget;
+    bodyGazeTarget = intent?.gazeTarget;
     finEar = intent?.finEar;
     tail = intent?.tail;
     urgency = encoded.urgency ?? 0.5;
@@ -270,6 +274,16 @@ export function createMotionEngine(options = {}) {
     return currentMeta;
   }
 
+  /**
+   * Override only the current line of sight with a world-space point, preserving
+   * the body's activity, destination and all other effectors. Pass null to
+   * release to the current body's gaze (which may have changed meanwhile).
+   */
+  function setGazeTarget(target) {
+    if (target === undefined) throw new TypeError('setGazeTarget requires a world-space point or null.');
+    gazeOverride = target === null ? undefined : validateMotionIntent({ prompt: 'gaze', gazeTarget: target }).gazeTarget;
+  }
+
   /** Update the tracked point of an existing tail intent without touching the body target. */
   function setTailTarget(target) {
     if (!tail) return false;
@@ -308,6 +322,7 @@ export function createMotionEngine(options = {}) {
   function step(dtInput = DEFAULT_DT) {
     const dt = clamp(Number.isFinite(dtInput) ? dtInput : DEFAULT_DT, MIN_DT, MAX_DT);
     updateActivity(dt);
+    const gazeTarget = gazeOverride ?? bodyGazeTarget;
 
     // 1. Exponentially blend activeIntent -> targetIntent (smooth mid-motion switching).
     const blendAlpha = 1 - Math.exp(-dt / intentSmoothSec);
@@ -427,10 +442,18 @@ export function createMotionEngine(options = {}) {
         frame.blendShapes[key] = clamp(.32*frame.blendShapes[key]+.68*activeIntent[channel],0,1);
       }
     }
-    if (!gazeTarget) {
-      frame.headPitch = frame.headPitch*(1-seated) - seated*(frame.chestPitch+frame.spinePitch);
-      frame.headRoll *= 1-seated;
-      frame.gaze.pitch = clamp(frame.gaze.pitch*(1-seated) + .24*read + .10*eat, -.42, .42);
+    // Hand off the visible head/eye pose, not just the underlying policy state:
+    // an instant switch would snap the irises between a held object and a cue.
+    const postureGoal = gazeTarget ? 0 : 1;
+    if (postureGazeWeight !== postureGoal) {
+      postureGazeWeight += (postureGoal - postureGazeWeight) * -Math.expm1(-dt / .12);
+      if (Math.abs(postureGoal - postureGazeWeight) < 1e-4) postureGazeWeight = postureGoal;
+    }
+    if (postureGazeWeight > 0) {
+      const support = seated * postureGazeWeight;
+      frame.headPitch = frame.headPitch*(1-support) - support*(frame.chestPitch+frame.spinePitch);
+      frame.headRoll *= 1-support;
+      frame.gaze.pitch = clamp(frame.gaze.pitch*(1-support) + postureGazeWeight*(.24*read + .10*eat), -.42, .42);
       frame.blendShapes.eyePitch = frame.gaze.pitch/.42;
     }
     frame.blendShapes.blink = Math.max(frame.blendShapes.blink, nap*.94);
@@ -485,6 +508,7 @@ export function createMotionEngine(options = {}) {
     step,
     setIntent,
     setTarget,
+    setGazeTarget,
     setTailTarget,
     setTailIntent,
     getState,
