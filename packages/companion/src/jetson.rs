@@ -18,6 +18,23 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(debug_assertions)]
+#[path = "jetson_window_pilot.rs"]
+mod window_pilot;
+#[cfg(debug_assertions)]
+pub use window_pilot::window_check_backend;
+
+// Shared by the one-shot and development-only warm transports: same model input and decoding.
+fn motion_payload(req: &ChatRequest, system: &str, schema: &Value) -> Value {
+    let mut messages = vec![json!({"role":"system","content":system})];
+    messages.extend(req.messages.iter().map(|message| json!({"role":message.role,"content":message.text})));
+    json!({
+        "messages": messages, "max_tokens": req.max_tokens,
+        "stream": true, "temperature": 0.7, "cache_prompt": false,
+        "response_format": {"type":"json_schema","json_schema":{"name":"AquaDecision","schema":schema,"strict":true}}
+    })
+}
+
 const LOST: &str = "未能连接 Jetson，请检查设备和 SSH 配置。";
 const BROKEN: &str = "回复连接中断，已保留收到的内容。";
 const UPGRADE: &str = "Jetson 服务端协议版本过旧，请升级服务端。";
@@ -424,13 +441,7 @@ impl Backend for Jetson {
         cancel: &AtomicBool,
         emit: &mut dyn FnMut(&str),
     ) -> Result<ChatDoneMeta, Failure> {
-        let mut messages = vec![json!({"role":"system","content":system})];
-        messages.extend(req.messages.iter().map(|message| json!({"role":message.role,"content":message.text})));
-        let payload = json!({
-            "messages": messages, "max_tokens": req.max_tokens,
-            "stream": true, "temperature": 0.7, "cache_prompt": false,
-            "response_format": {"type":"json_schema","json_schema":{"name":"AquaDecision","schema":schema,"strict":true}}
-        }).to_string();
+        let payload = motion_payload(req,system,schema).to_string();
         // Image/text verification targets the already isolated workstation loopback,
         // never the everyday Orin container. The request still uses the regular SSE+schema path.
         #[cfg(debug_assertions)]

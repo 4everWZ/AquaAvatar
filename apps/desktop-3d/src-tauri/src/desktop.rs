@@ -194,7 +194,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     if super::window_edge_fixture::live_choices(){
         let alias=std::env::var("AQUA_OMNI_CHECK_SSH").map_err(|_|"请指定专用测试机 SSH 别名。")?;
-        let backend=aqua_companion::jetson::image_check_backend(alias).ok_or("无效的测试机别名。")?;
+        let backend=aqua_companion::jetson::window_check_backend(alias)?;
         host.chat=Chat::new(Some(backend),ChatStore::in_memory(),true,Arc::new(|_,_|{}));
     }
     #[cfg(debug_assertions)]
