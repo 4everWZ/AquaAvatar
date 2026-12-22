@@ -3,7 +3,7 @@ import argparse,copy,json
 from pathlib import Path
 R=Path(__file__).resolve().parents[1]
 p=argparse.ArgumentParser();p.add_argument('--source',type=Path,default=R/'workflows/aqua-pixal-multiview.json')
-p.add_argument('--asset',choices=['mature-fullbody','mature-tail','chibi-fullbody'],default='mature-fullbody');p.add_argument('--condition',choices=['front-left-back','front-only'],default='front-left-back');p.add_argument('--mode',choices=['colored1024','shape512'],default='colored1024');p.add_argument('--ui',type=Path);p.add_argument('--api',type=Path);a=p.parse_args()
+p.add_argument('--asset',choices=['mature-fullbody','mature-tail','chibi-fullbody','chibi-tail'],default='mature-fullbody');p.add_argument('--condition',choices=['front-left-back','front-only'],default='front-left-back');p.add_argument('--mode',choices=['colored1024','shape512'],default='colored1024');p.add_argument('--ui',type=Path);p.add_argument('--api',type=Path);a=p.parse_args()
 J=json.loads(a.source.read_text());nodes={n['id']:n for n in J['nodes']};links={l[0]:l for l in J['links']}
 def connect(parent,out,child,inp):
  childnode=nodes[child];i=next(i for i,x in enumerate(childnode['inputs']) if x['name']==inp);idx=max(links)+1

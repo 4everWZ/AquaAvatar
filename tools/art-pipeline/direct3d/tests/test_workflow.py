@@ -8,7 +8,7 @@ class Direct3DContract(unittest.TestCase):
  def test_graph_modes_and_true_camera_slots(self):
   with tempfile.TemporaryDirectory() as d:
    out=Path(d)/'graph.json'
-   for asset in ('mature-fullbody','mature-tail','chibi-fullbody'):
+   for asset in ('mature-fullbody','mature-tail','chibi-fullbody','chibi-tail'):
     for mode in ('colored1024','shape512'):
      for cond in ('front-left-back','front-only'):
       r=cli('build_pixal_workflow.py','--asset',asset,'--mode',mode,'--condition',cond,'--api',out);self.assertEqual(r.returncode,0,r.stderr)
@@ -33,6 +33,7 @@ class Direct3DContract(unittest.TestCase):
    a=json.loads(r.stdout);self.assertIn('Aqua-Mature-Tail.blend',a['expected']);self.assertEqual(len([x for x in a['steps'] if '--factory-startup' in x]),2);self.assertFalse(any(root.iterdir()))
    r=cli('run_pixal.py','--gpu','1','--asset','mature-tail','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('Missing actual conditioned views',r.stderr);self.assertFalse(any(root.iterdir()))
    r=cli('run_pixal.py','--gpu','1','--asset','chibi-fullbody','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn(str(root/'calibration/chibi/front.png'),r.stderr);self.assertFalse(any(root.iterdir()))
+   r=cli('run_pixal.py','--gpu','1','--asset','chibi-tail','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('own authentic three-view specimen',r.stderr)
    r=cli('run_pixal.py','--gpu','1','--asset','mature-tail','--matte','shadow-separated','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('three-view colored1024',r.stderr)
    r=cli('run_pixal.py','--gpu','1','--asset','chibi-fullbody','--matte','shadow-separated','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('ground-only input change receipt',r.stderr);self.assertFalse(any(root.iterdir()))
    r=cli('run_pixal.py','--gpu','1','--check-inputs',env=dict(env,CUDA_VISIBLE_DEVICES='0'));self.assertNotEqual(r.returncode,0);self.assertIn('conflicts',r.stderr)
@@ -99,6 +100,34 @@ class Direct3DContract(unittest.TestCase):
   self.assertAlmostEqual(band[2]['projected_area_H2'],.024,delta=.0015)
   self.assertAlmostEqual(band[3]['projected_area_H2'],.052,delta=.002)
   self.assertEqual([band[i]['components_over_0p002_H2'] for i in (2,3)],[2,1])
+ @unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('c++'),'Native registered GLB review requires Linux/WSL C++17.')
+ def test_independent_tail_registration_and_true_leaf_rays_on_known_prism(self):
+  import numpy as np
+  from PIL import Image,ImageDraw
+  if str(S) not in sys.path:sys.path.insert(0,str(S))
+  from write_colored_glb import write
+  with tempfile.TemporaryDirectory() as d:
+   d=Path(d);views=d/'views';views.mkdir();review=d/'analysis';mesh=d/'prism.glb'
+   corners=[(-.25,-.12),(.25,-.12),(.25,.12),(-.25,.12)];ys=[1.,.92,.80,.54,.34,.16,.04,0.]
+   v=np.array([[x,y,z] for y in ys for x,z in corners],dtype='f4');f=[]
+   for i in range(len(ys)-1):
+    for k in range(4):
+     a=4*i+k;b=4*i+(k+1)%4;c=b+4;e=a+4;f.extend([(a,b,c),(a,c,e)])
+   lo=(len(ys)-1)*4;f.extend([(0,2,1),(0,3,2),(lo,lo+1,lo+2),(lo,lo+2,lo+3)])
+   write(mesh,v,np.array(f),np.ones_like(v)*.3)
+   for cam,w in [('front',50),('left',24),('back',50)]:
+    im=Image.new('RGBA',(160,160),(0,0,0,0));ImageDraw.Draw(im).rectangle((80-w//2,30,80+w//2-1,129),fill=(80,100,155,255));im.save(views/(cam+'_mat.png'))
+    g=Image.new('RGB',im.size,(128,128,128));g.paste(im,mask=im.getchannel('A'));g.save(views/(cam+'_gray.png'))
+   env=dict(os.environ,AQUA_3D_WORKSPACE=str(d/'private'),OPENBLAS_NUM_THREADS='2')
+   a=['--mesh',mesh,'--source',views,'--out',review]
+   r=cli('review_tail.py',*a,'--registered-source-frame',env=env);self.assertEqual(r.returncode,0,r.stderr)
+   reg=json.loads((review/'registration.json').read_text());self.assertAlmostEqual(reg['pixels_per_mesh_height'],320.,places=4)
+   rr=cli('measure_tail_sections.py',*a,env=env);self.assertEqual(rr.returncode,0,rr.stderr);e=json.loads((review/'section-receipt.json').read_text())
+   for row in e['actual_mesh_planes_xz']:
+    self.assertAlmostEqual(row['width_over_height'],.50,places=4);self.assertAlmostEqual(row['depth_over_height'],.24,places=4)
+    for ray in row['outer_depth_at_lateral_rays']:
+     self.assertEqual(ray['distinct_surface_hits'],2);self.assertAlmostEqual(ray['outer_depth_over_H'],.24,places=4)
+   self.assertEqual(e['enclosed_background_by_mesh_view']['under']['largest_px'],0)
  def test_tail_finish_keeps_retained_and_failed_outputs_separate(self):
   with tempfile.TemporaryDirectory() as d:
    root=Path(d);env=dict(os.environ,AQUA_3D_WORKSPACE=d)

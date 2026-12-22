@@ -49,6 +49,55 @@ def panel(rgb, spec, box, holes):
     return Image.fromarray(data)
 
 
+# These panels are a single external specimen row, not three world cameras of the standing body.
+TAIL_REGION={'roi':(5,672,347,803)}
+TAIL_PANELS=[('front',(9,676,138,799),73),('left',(142,677,228,799),200),('back',(229,678,341,798),286)]
+
+def isolate_chibi_tail(args):
+    out=args.out
+    if (out/'viewbook.json').is_file() and json.loads((out/'viewbook.json').read_text()).get('form')!='chibi-tail':
+        raise ValueError('Refusing to replace another registered form or its standing cameras.')
+    if not (out/'viewbook.json').is_file() and any((out/(t+'.png')).is_file() for t in ('front','left','back')):
+        raise ValueError('Existing camera PNGs lack a Chibi specimen receipt; choose a dedicated output.')
+    out.mkdir(parents=True,exist_ok=True);native=np.asarray(Image.open(args.anatomy_sheet).convert('RGB'))
+    if (native.shape[1],native.shape[0])!=SETS['condition']['size']:raise ValueError('Unknown Chibi anatomy sheet dimensions.')
+    n=args.size;receipt={'form':'chibi-tail','native_sheet_size':[native.shape[1],native.shape[0]],'native_frame_height':150,
+       'local_axes':'Flat proximal cut at top (+Y); dorsal (+Z/front), ventral (-Z/back), lateral (+X/left) conditional panel shows dark dorsal on screen-left. No manufactured reverse side.',
+       'registration':'Three labelled external specimen drawings use the same native 150 px square and common top y=663. No independent scaling, mirroring or generated hidden view; local coordinates are not the standing character or its pelvis.',
+       'body_context':'Same sheet, Q-version lateral pelvis-tail cutaway: a load-bearing attachment and substantial muscle run from the lower back into the caudal peduncle. In the standing view the root is partly behind the bow/skirt; the pose and camera are different. The range-of-motion panel is visual context, not paired geometry or measured elasticity.',
+       'inputs':{}}
+    panels=[];notches={'front':(65,83,767,794),'back':(277,297,769,795)}
+    for tag,box,cx in TAIL_PANELS:
+        rgba=np.array(panel(native,TAIL_REGION,box,[]));old=rgba.copy();rem=0
+        if tag in notches:
+            x0,x1,y0,y1=notches[tag]
+            for px in range(x0,x1):
+                col=rgba[y0:y1,px];ink=np.flatnonzero((col[:,3]>110)&(native[y0:y1,px].min(1)<104))
+                if not len(ink):raise ValueError('Actual dark outline absent at the isolated fork; stop and re-register.')
+                end=int(ink[-1])+y0;start=end+1
+                rgba[start,px,:]=np.rint(rgba[start,px,:].astype(float)*.45).astype('uint8')
+                rgba[start+1:y1,px,:]=0
+            rem=int(((old[:,:,3]>127)&(rgba[:,:,3]<=127)).sum())
+        frame=(cx-75,663,cx+75,813)
+        inp=Image.fromarray(rgba).crop(frame).resize((n,n),Image.Resampling.LANCZOS)
+        mat=Image.new('RGBA',inp.size,(0,0,0,0));mat.alpha_composite(inp);mat.save(out/(tag+'_mat.png'))
+        black=Image.new('RGB',inp.size,'black');black.paste(inp,mask=inp.getchannel('A'));black.save(out/(tag+'.png'))
+        gray=Image.new('RGB',inp.size,(128,128,128));gray.paste(inp,mask=inp.getchannel('A'));gray.save(out/(tag+'_gray.png'))
+        prior=Image.fromarray(old).crop(frame).resize((n,n),Image.Resampling.LANCZOS)
+        before=Image.new('RGB',inp.size,(128,128,128));before.paste(prior,mask=prior.getchannel('A'))
+        alpha=mat.getchannel('A').convert('RGB');removed=Image.fromarray(np.maximum(np.asarray(prior.getchannel('A')).astype(int)-np.asarray(mat.getchannel('A')),0).astype('uint8')).convert('RGB')
+        panels.append([before,gray,black,alpha,removed])
+        yy,xx=np.where(rgba[:,:,3]>127)
+        receipt['inputs'][tag]={'role':{'front':'dorsal','left':'lateral','back':'ventral'}[tag],'ink_component_box':box,'frame':frame,'visible_height_native':int(np.ptp(yy)+1),
+                                'native_fork_review_rect':notches.get(tag),'removed_foreground_native_pixels':rem}
+    w=220;b=Image.new('RGB',(87+3*w,28+5*(w+3)),(43,47,56));pen=ImageDraw.Draw(b)
+    for j,arr in enumerate(panels):
+        pen.text((90+w*j,9),['Dorsal / +Z','Lateral / +X','Ventral / -Z'][j],fill='white')
+        for i,im in enumerate(arr):b.paste(im.resize((w,w),Image.Resampling.LANCZOS),(87+j*w,28+i*(w+3)))
+    for i,label in enumerate(['Source matte','Separated','Actual RGB','Alpha','Removed']):pen.text((3,40+i*(w+3)),label,fill='white')
+    b.save(out/'isolated-input-review.jpg',quality=94)
+    (out/'viewbook.json').write_text(json.dumps(receipt,indent=2)+'\n');return receipt
+
 def separate_ground(args):
     """Change only attached contact-shadow pixels below the native shoe/fluke outlines; keep the original calibrated frame."""
     reference=args.contact_shadow_from.resolve();out=args.out.resolve()
@@ -129,9 +178,9 @@ def run(args):
     # The lower row is a different drawing: an isolated tail, not a fourth camera of the standing body.
     # Keep it as reference, not a conditioning input in this experiment.
     native=np.array(Image.open(args.anatomy_sheet).convert('RGB'))
-    sec=root/'specimen';sec.mkdir(exist_ok=True);sp_roi={'roi':(5,672,347,803)}
+    sec=root/'specimen';sec.mkdir(exist_ok=True);sp_roi=TAIL_REGION
     notes['independent_tail_specimen']={'purpose':'art review only; not input to full-body reconstruction','panels':{}}
-    for tag,box,cx in [('front',(9,676,138,799),73),('left',(142,677,228,799),200),('back',(229,678,341,798),286)]:
+    for tag,box,cx in TAIL_PANELS:
         pic=panel(native,sp_roi,box,[])
         # The independent root panels share native scale; avoiding per-blade scaling preserves the asymmetry.
         side=150;frame=(cx-75,663,cx+75,813)
@@ -155,9 +204,12 @@ def run(args):
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--anatomy-sheet',required=True,type=Path)
     p.add_argument('--design-sheet',type=Path);p.add_argument('--contact-shadow-from',type=Path,help='Paired intervention: preserve the existing registered panels and change only the attached ground shadow in a new directory.');p.add_argument('--out',required=True,type=Path)
-    p.add_argument('--size',type=int,default=512)
+    p.add_argument('--size',type=int,default=None);p.add_argument('--isolated-tail',action='store_true',help='Calibrate the Chibi three independent external specimen panels instead of the standing body.')
     a=p.parse_args()
-    if a.contact_shadow_from:separate_ground(a)
+    a.size=a.size or (1024 if a.isolated_tail else 512)
+    if a.isolated_tail and a.contact_shadow_from:p.error('The standing ground comparison and independent specimen are different experiments.')
+    if a.isolated_tail:isolate_chibi_tail(a)
+    elif a.contact_shadow_from:separate_ground(a)
     else:
         if not a.design_sheet:p.error('--design-sheet is required to calibrate the original pair.')
         run(a)
