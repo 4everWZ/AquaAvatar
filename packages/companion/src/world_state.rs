@@ -352,11 +352,8 @@ impl WorldState {
         let form_zh = if self.body.form == "mature" { "常规版" } else { "Q版" };
         let mut lines = vec![
             "<runtime_directive>".to_owned(),
-            format!(
-                "时段: {} · {} | 形态: {} | 姿态: {}",
-                self.weekday, self.period, form_zh, self.life.posture()
-            ),
-            self.life.directive(),
+            format!("时段: {} · {} | 形态: {}", self.weekday, self.period, form_zh),
+            self.life.turn_directive(),
         ];
         if !interactions.is_empty() {
             let events: Vec<&'static str> = interactions
@@ -372,15 +369,16 @@ impl WorldState {
                 lines.push(format!("刚发生: {}", events.join("、")));
             }
         }
-        let hint = match self.mood.as_str() {
-            "cheerful" => Some("心情不错，语气轻快一点"),
-            "pouty" => Some("刚被逗得有点小别扭，嘴硬但别真生气"),
-            "sleepy" => Some("有点犯困，短句温和地说话"),
-            "focused" => Some("正安安静静陪着干活，回复利落些"),
+        // Life already describes the activity. Don't give the speaker a
+        // second animation id to parrot, or narrate a neutral baseline.
+        if let Some(label) = match self.mood.as_str() {
+            "sleepy" => Some("困倦"),
+            "cheerful" => Some("愉快"),
+            "focused" => Some("专注"),
+            "pouty" => Some("有些不悦"),
             _ => None,
-        };
-        if let Some(h) = hint {
-            lines.push(format!("本轮提示: {h}"));
+        } {
+            lines.push(format!("心情: {label}"));
         }
         if let Some(recall) = extra_recall.map(str::trim).filter(|s| !s.is_empty()) {
             lines.push(format!("[recall] {recall}"));

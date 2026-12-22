@@ -71,13 +71,17 @@ export async function jetson(configPath) {
   const config = JSON.parse(await readFile(configPath, 'utf8'));
   if (Object.keys(config).length !== 1 || typeof config.host !== 'string' ||
       !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(config.host)) throw new Error('Invalid SSH alias');
+  const load = file => readFile(new URL('../jetson-chat/' + file, import.meta.url), 'utf8');
+  const relay = (await load('stream.py')).replaceAll('\r\n','\n');
+  const code = 'PACKAGED_PERSONA = ' + JSON.stringify((await load('persona.txt')).trim()) + '\n' + relay;
+  const command = "docker exec -i aqua-companion python3 -u -c '" + code.replaceAll("'", "'\\''") + "'";
   return async function request(messages, { signal, onDelta } = {}) {
     signal?.throwIfAborted();
     const { child, lines } = processLines(join(system, 'OpenSSH', 'ssh.exe'), [
       '-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes', '-oConnectTimeout=6',
       '-oClearAllForwardings=yes', '-oForwardAgent=no', '-oForwardX11=no',
       '-oServerAliveInterval=5', '-oServerAliveCountMax=2', config.host,
-      'docker exec -i aqua-companion python3 -u /opt/aqua/stream.py',
+      command,
     ]);
     const cancel = () => child.kill();
     signal?.addEventListener('abort', cancel, { once: true });

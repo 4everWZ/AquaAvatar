@@ -20,7 +20,18 @@ use std::{
 const LOST: &str = "未能连接 Jetson，请检查设备和 SSH 配置。";
 const BROKEN: &str = "回复连接中断，已保留收到的内容。";
 const UPGRADE: &str = "Jetson 服务端协议版本过旧，请升级服务端。";
-const REMOTE: &str = "docker exec -i aqua-companion python3 -u /opt/aqua/stream.py";
+// Compile the reviewed relay and identity into the same artifact as motion.
+// The installed container can predate this protocol. Never interpolate
+// messages, paths, device configuration or any WebView data into the command.
+fn chat_remote() -> &'static str {
+    static COMMAND: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    COMMAND.get_or_init(|| {
+        let relay = include_str!("../../../tools/jetson-chat/stream.py").replace("\r\n", "\n");
+        let persona = include_str!("../../../tools/jetson-chat/persona.txt").trim();
+        let code = format!("PACKAGED_PERSONA = {}\n{relay}", json!(persona));
+        format!("docker exec -i aqua-companion python3 -u -c '{}'", code.replace('\'', "'\\''"))
+    })
+}
 // One transient, constrained body-intent request to the same local llama
 // server. Older deployed conversational relays have no schema parameter.
 // Request data is sent over stdin and the process never writes to disk.
@@ -214,7 +225,7 @@ impl Jetson {
         cancel: &AtomicBool,
         emit: &mut dyn FnMut(&str),
     ) -> Result<StreamOutcome, Failure> {
-        self.execute_remote(REMOTE, request, kind, cancel, emit)
+        self.execute_remote(chat_remote(), request, kind, cancel, emit)
     }
 
     fn execute_remote(

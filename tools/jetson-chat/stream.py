@@ -15,10 +15,10 @@ COMPACT_PATH = "/opt/aqua/compact.txt"
 SCENES_DIR = "/opt/aqua/scenes"
 VALID_SCENES = ("chat", "late_night", "quiet_work", "rest")
 FALLBACK_SCENES = {
-    "chat": "当下是轻松闲聊时段，语气明快自然，顺着话头聊，偶尔来点轻巧玩笑或接梗。",
-    "late_night": "现在已经是深夜，语气放软放慢，简短温柔地陪着，收起打趣和锐气。",
-    "quiet_work": "对方正在专注做事，回复保持简短利落，少打断思路，需要帮忙时直给要点。",
-    "rest": "现在是惬意休息或小憩间隙，语气懒洋洋的、舒缓自在，像窝在桌面角落一起发呆。",
+    "chat": "日常交流",
+    "late_night": "现在已经是深夜",
+    "quiet_work": "对方正在专注",
+    "rest": "休息时段",
 }
 FALLBACK_COMPACT_PROMPT = (
     "将以下早期对话整理成简洁准确的中文续接摘要，只保留事实、话题进展、已确认的决定、"
@@ -51,11 +51,23 @@ def _load_scene(scene):
         return None
     if not isinstance(scene, str) or scene not in VALID_SCENES:
         raise ValueError("invalid scene")
+    if "PACKAGED_PERSONA" in globals():
+        return None  # The current turn already carries discrete state.
     return _read_text_or_fallback(os.path.join(SCENES_DIR, f"{scene}.txt"), FALLBACK_SCENES[scene])
 
 
+def _persona():
+    return globals().get("PACKAGED_PERSONA") or _read_text_or_fallback(PERSONA_PATH)
+
+
+CHAT_GUIDANCE = (
+    "中文口语，平等闲聊。自由表达联想和感受。对方换话题就跟过去。"
+    "背景资料只供参考。不要复述背景、重复介绍自己或例行追问。"
+)
+
+
 def _build_system_prompt(persona, *, scene_text=None, memories=None, summary=None):
-    parts = [persona]
+    parts = [persona, CHAT_GUIDANCE]
     if scene_text is not None:
         if not isinstance(scene_text, str) or not scene_text.strip():
             raise ValueError("invalid scene_text")
@@ -90,12 +102,17 @@ def request_body(messages, persona, *, scene_text=None, memories=None, summary=N
         content = item["text"]
         if not isinstance(content, str) or not content.strip() or len(content) > MAX_TEXT_LEN:
             raise ValueError("invalid message")
+        if i == len(messages) - 1 and content.startswith("<runtime_directive>\n"):
+            background, end, utterance = content.partition("</runtime_directive>\n\n")
+            if end and utterance.strip():
+                content = background + "</runtime_directive>\n\n只接下面这句话，别念背景。说完就停。\n" + utterance
         turns.append({"role": role, "content": content})
     return {
         "messages": turns,
         "stream": True,
         "max_tokens": _clamp_max_tokens(max_tokens),
-        "temperature": 0.55,
+        "temperature": 0.45,
+        "repeat_penalty": 1.12,
         "top_p": 0.88,
         "cache_prompt": bool(cache_prompt),
     }
@@ -212,8 +229,7 @@ def _probe(opener, emit):
         pass
     persona_tokens = None
     try:
-        with open(PERSONA_PATH, encoding="utf-8") as f:
-            persona_tokens = _estimate_tokens(f.read().strip())
+        persona_tokens = _estimate_tokens(_build_system_prompt(_persona()))
     except OSError:
         pass
     ready = {"ready": VERSION}
@@ -336,7 +352,7 @@ def relay(envelope, emit):
         _probe(opener, emit)
         return
     if op == "chat":
-        persona = _read_text_or_fallback(PERSONA_PATH)
+        persona = _persona()
         scene_text = _load_scene(envelope.get("scene"))
         data = request_body(
             envelope.get("messages"),

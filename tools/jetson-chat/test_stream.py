@@ -32,6 +32,23 @@ def _sse_reply(lines):
 
 
 class ProtocolV2Test(unittest.TestCase):
+    def test_bundled_chat_separates_live_context_without_rewriting_history(self):
+        past = [{"role": "user", "text": "以前"}, {"role": "assistant", "text": "旧回复"}]
+        directive = "<runtime_directive>\n形态: Q版\n</runtime_directive>"
+        question = "你觉得呢？"
+        turns = past + [{"role": "user", "text": directive + "\n\n" + question}]
+        with patch.object(stream, "PACKAGED_PERSONA", "本机角色", create=True), \
+             patch.object(stream, "_read_text_or_fallback", side_effect=AssertionError):
+            self.assertIsNone(stream._load_scene("rest"))
+            self.assertEqual(stream._persona(), "本机角色")
+            body = request_body(turns, stream._persona())["messages"]
+        self.assertEqual([m["content"] for m in body[1:3]], ["以前", "旧回复"])
+        self.assertEqual(body[-1]["role"], "user")
+        self.assertTrue(body[-1]["content"].startswith(directive))
+        self.assertTrue(body[-1]["content"].endswith(question))
+        self.assertNotIn(directive, body[0]["content"])
+        self.assertEqual(turns[-1]["text"], directive + "\n\n" + question)
+
     def test_life_capability_requires_an_opt_in_and_a_complete_reply(self):
         for enabled, stop in [(False, "stop"), (True, "length"), (True, "stop")]:
             out = []

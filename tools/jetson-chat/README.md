@@ -1,10 +1,10 @@
 # Aqua 的 Jetson 文字服务
 
-Windows 桌宠使用系统 OpenSSH，通过固定的 `docker exec -i aqua-companion python3 -u /opt/aqua/stream.py` 与设备通信。设备内的模型只监听容器回环地址。无需映射 HTTP 端口、复制私钥、启动桌面代理或依赖 Tuber Studio 进程。
+Windows 桌宠和语音工具通过系统 OpenSSH 调用容器中的 Python。桌宠编译时嵌入本目录的 `stream.py` 与 `persona.txt`，语音工具启动时读取同一份文件。命令只含受版本管理的中继和静态身份，请求数据只走标准输入。模型仍只监听容器回环地址，容器内的旧角色卡与场景文件不再覆盖当前身份。修改角色定义后需重建桌宠。
 
 ### 桌面自主决策
 
-对话继续使用设备现有的文字服务。桌面自主移动另由 [Jetson 适配器](../../packages/companion/src/jetson.rs) 通过固定 SSH 命令在同一容器内运行一次性 Python 客户端，向回环地址的模型请求受 JSON Schema 限制的结果。角色定义从本仓库的 [persona.txt](persona.txt) 编入宿主。此路径不更新远端对话服务。开发态配置查找顺序与开关见[桌面说明](../../apps/desktop-3d/README.md)。
+对话和身体决策共用 [persona.txt](persona.txt)。[Jetson 适配器](../../packages/companion/src/jetson.rs) 在同一容器内运行一次性自主决策客户端，向模型请求受 JSON Schema 限制的结果。不会更新远端服务。开发态配置查找顺序与开关见[桌面说明](../../apps/desktop-3d/README.md)。
 
 输入限当前活动、情绪和精力档位、时段、形态、获准的粗粒度环境、工作区位置及最近运动回执，不附文件内容或屏幕图像。位置与独立视线使用 0 至 100 整数格，宿主归一化后校验。只有完整结束的流和合法动作可进入生活调度。取消或过期时丢弃，服务失败可降级为本地选择。设备不接收逐帧请求。
 
