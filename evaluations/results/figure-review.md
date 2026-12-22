@@ -34,3 +34,22 @@ node tools/art-pipeline/harness/tail_extension.mjs r17_current r18_flow_recheck
 - 按同一中叶采样带高度的第 95 百分位，旧上限为 76、84 mm，低于原设对照表下限 82、96 mm。实验档采用这两个下限，并以同高后视图的多层宽度限制叶肩外形。中叶垂直厚度中位数从旧区间 18–44、20–46 mm 改为 30–68、32–72 mm。
 - 保留 3% 身高处的后视宽度检查，Chibi 还查 5%、7%、9%、11%，Mature 还查 5%、7%、9%。以 4K 原图的尾宽与裙宽比换算目标，同层误差限为 −18% 至 +22%。实验档缺少所需参考或相应截面即未通过。保留侧面叶背斜率上限 17.5°、翻面、接地和碰撞检查。
 - 第 16 版前斜侧机位实际为 42°，其余全身机位为 0°、90°、135°、180°。先看五视图、尾部特写和左右摆尾、抬尾压力姿势，静态通过后再验证连续动作。工程检查和 WebGL2 出图都不能代替逐图审查。
+
+## Mature 独立眼动复验
+
+同一读书姿势、同一相机，只把注视目标从书页换到靠近的测试窗。旧 `r18_flow` 的两侧眼眶内都没有像素变化；私有候选的屏幕左、右眼分别出现 64、72 个亮度变化像素，释放后剩 0。选中的 Chibi 不变，仍为 401、433。这里的测试对象是现有模型的局部绑定，不改变本页的美术验收结论。
+
+在 Blender 原始 UV/4K 贴图中按几何连通岛分别查看，能够区分每侧的虹膜、两片高光、睫毛和眼白。旧 Mature 的整个头部 12,248 个源顶点只绑定 `head`。重放只改两个虹膜和四块高光共 285 个顶点的主关节；另把两块颈部/上身材质的 80 个顶点上误分给眼骨的 102 个权重槽交回其直接父骨 `head`。387 个关节索引字节之外，原 GLB 内容不变。显式单眨由各自的眼睑收束该侧注视；两眼共享的眨眼值不会再算一次。
+
+从仓库根目录运行（Blender 5.3、Node 24、Windows 本机私有的 r18 源和 GLB；不要用新生成的身体拓扑套这个配方）：
+
+```powershell
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python tools/art-pipeline/blender/mature_iris_binding.py
+$env:AQUA_VERIFY_OWNED_WINDOWS='1'
+$env:AQUA_VERIFY_WINDOW_GAZE_RENDER='1'
+$env:AQUA_VERIFY_MATURE_IRIS_CANDIDATE='1'
+node --test apps/desktop-3d/src/window_encounter.test.mjs
+Remove-Item Env:AQUA_VERIFY_MATURE_IRIS_CANDIDATE, Env:AQUA_VERIFY_WINDOW_GAZE_RENDER, Env:AQUA_VERIFY_OWNED_WINDOWS
+```
+
+[绑定重放](../../tools/art-pipeline/blender/mature_iris_binding.py)读原 `.blend` 和 GLB，只写 `.local/reviews/mature-eye-rig/`。测试在独立无界面浏览器的资源表中把 Mature 指向私有候选，同一个浏览器还对照原 GLB；既不覆盖选中里程碑，也不启动或改装日用桌宠。[逐眼像素门](../../apps/desktop-3d/tests/mature_iris_probe.mjs)把已蒙皮的双眼和唇部投影到 640×768 原生像素。在任意 RGBA 通道变化 ≥8 的口径下，窗沿对照从「眼内 0，眼外 1」变为「眼内 147，眼外 0、嘴 0」；与上文按亮度计的 136 是同次实验的两个不同口径。左右、上下、对角线都有两眼响应，双闭眼时追目整帧 0，单眨时闭眼侧 0、另一侧 68 或 72。嘴单独张开时两种资产同为 43 个口部像素。中立、全闭、半闭、左右单眨、张口这六种不转眼的状态，与原始渲染的差异均为 0（同一像素阈值）。本机对照图与机器可读报告保存在同一私有目录。

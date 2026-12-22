@@ -8,10 +8,12 @@ import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath} from 'node:url';
 
+import {probeMatureIris} from './mature_iris_probe.mjs';
+
 const root=fileURLToPath(new URL('../../../',import.meta.url));
 
 // This function runs inside the isolated headless browser, with the actual pose engine and renderer.
-async function browserCheck(trace,{createMotionEngine,EYE_HEIGHT,createWindowEncounter,createWindowEdgeAttention,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices}) {
+async function browserCheck(trace,{createMotionEngine,EYE_HEIGHT,createWindowEncounter,createWindowEdgeAttention,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,irisProbe}) {
   const canvas=document.createElement('canvas');canvas.width=640;canvas.height=768;
   const view=createBrowserGlRenderer(canvas), gl=canvas.getContext('webgl2');
   const sheet=document.createElement('canvas');sheet.width=960;sheet.height=452;
@@ -104,6 +106,9 @@ async function browserCheck(trace,{createMotionEngine,EYE_HEIGHT,createWindowEnc
       ink.drawImage(canvas,0,0,canvas.width,canvas.height,x+5,y+32,145,174);
       const c=eyeCrop(pose);ink.drawImage(canvas,c.cx-c.span/2,c.cy-c.ch/2,c.span,c.ch,x+139,y+58,173,111);
     }
+    if(form==='mature'&&irisProbe){
+      report.mature.fixedBody=await irisProbe({model,view,canvas,pixels,fixed,windowGaze:yes.during.gaze,parseGlbBrowser,evaluatePoseWorldMatrices});
+    }
   }
   view.dispose();return {report,sheet:sheet.toDataURL('image/png').split(',')[1]};
 }
@@ -132,11 +137,17 @@ export async function verifyWindowGaze(trace) {
     inputs.set(f+'.glb',await fs.readFile(path.join(root,'.local/models',f+'_milestones',milestone,'aqua_'+f+'_'+milestone+'.glb')));
     mimes.set(f+'.glb','model/gltf-binary');
   }
+  const reviewMode=process.env.AQUA_VERIFY_MATURE_IRIS_CANDIDATE==='1';
+  if(reviewMode){
+    if(milestone!=='r18_flow')throw Error('Private iris replay is for r18_flow only');
+    inputs.set('mature-original.glb',inputs.get('mature.glb'));mimes.set('mature-original.glb','model/gltf-binary');
+    inputs.set('mature.glb',await fs.readFile(path.join(root,'.local/reviews/mature-eye-rig/mature-iris-private.glb')));
+  }
   const html='<script>addEventListener("error",e=>fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.message||"module load failed")})}));addEventListener("unhandledrejection",e=>fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.reason)})}));</script><script type="module">'+
     'import {createMotionEngine} from "./'+engine+'";import {EYE_HEIGHT} from "./'+constraints+'";'+
     'import {createWindowEncounter,createWindowEdgeAttention} from "./'+encounter+'";'+
     'import {parseGlbBrowser,createBrowserGlRenderer} from "./'+renderer+'";import {evaluatePoseWorldMatrices} from "./packages/aqua-avatar-runtime/src/pose_rotations.mjs";'+
-    'try{const result=await ('+browserCheck.toString()+')('+JSON.stringify(trace.scenarios.moved)+',{createMotionEngine,EYE_HEIGHT,createWindowEncounter,createWindowEdgeAttention,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices});await fetch("./done",{method:"POST",body:JSON.stringify(result)});}catch(e){await fetch("./done",{method:"POST",body:JSON.stringify({error:String(e)})});}</script>';
+    'try{const result=await ('+browserCheck.toString()+')('+JSON.stringify(trace.scenarios.moved)+',{createMotionEngine,EYE_HEIGHT,createWindowEncounter,createWindowEdgeAttention,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,irisProbe:'+(reviewMode?probeMatureIris.toString():'null')+'});await fetch("./done",{method:"POST",body:JSON.stringify(result)});}catch(e){await fetch("./done",{method:"POST",body:JSON.stringify({error:String(e)})});}</script>';
   inputs.set('test.html',Buffer.from(html));mimes.set('test.html','text/html');
   let finish,timer,proc;const requests=[];let browserLog='';
   const prefix='/'+randomUUID()+'/', done=new Promise(resolve=>{finish=resolve;});
@@ -160,10 +171,12 @@ export async function verifyWindowGaze(trace) {
     timer=setTimeout(()=>finish({error:'renderer timed out after '+requests.length+' requests: '+requests.slice(-7).join(',')+'; '+browserLog}),40000);
     const r=await done;if(r.error)throw Error(r.error);
     if(!r.report.chibi||!r.report.mature||!r.sheet)throw Error('incomplete visual check');
-    const dest=path.join(root,'.local/reviews/window-encounter-on-read.png');
+    const rel=reviewMode?'.local/reviews/mature-eye-rig/window-encounter-on-read.png':'.local/reviews/window-encounter-on-read.png';
+    const dest=path.join(root,rel);
     await fs.mkdir(path.dirname(dest),{recursive:true});await fs.writeFile(dest,Buffer.from(r.sheet,'base64'));
-    const output={milestone,...r.report,sheet:'.local/reviews/window-encounter-on-read.png'};
-    if(Object.values(r.report).some(m=>!m.eyeGate||!m.restoreGate))throw Error('Independent iris/restore gate failed: '+JSON.stringify(output));
+    const output={milestone,assets:reviewMode?'private Mature iris candidate':'selected models',...r.report,sheet:rel};
+    if(reviewMode)await fs.writeFile(path.join(path.dirname(dest),'window-encounter.json'),JSON.stringify(output,null,2));
+    if(Object.values(r.report).some(m=>!m.eyeGate||!m.restoreGate)||(reviewMode&&!r.report.mature.fixedBody?.pass))throw Error('Independent iris/restore gate failed: '+JSON.stringify(output));
     return output;
   }finally{
     clearTimeout(timer);proc?.kill();server.closeAllConnections();server.close();

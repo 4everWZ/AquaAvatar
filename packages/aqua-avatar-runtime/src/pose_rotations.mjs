@@ -823,6 +823,18 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
   const display = garmentPose(pose, envelope);
   const legPlan = planLegs(bind, pose);
   const rotations = poseRotations(display);
+  if (envelope) {
+    // Imported face rigs already attenuate shared gaze by the bilateral blink in garmentPose.
+    // A wink closes only its own iris. Do not apply the same closure twice for hosts sending both forms.
+    const bs = pose.blendShapes ?? {}, bilateral = Math.max(0, Math.min(1, finite(bs.blink)));
+    for (const [side, tracking] of [['L', 'eyeBlinkLeft'], ['R', 'eyeBlinkRight']]) {
+      const closed = Math.min(1, Math.max(bilateral, finite(bs.EA_blink), finite(bs['EA_blink_' + side]), finite(bs[tracking])));
+      if (closed > bilateral) {
+        const residual = (1 - closed) / (1 - bilateral);
+        rotations['Eye_' + side] = rotations['Eye_' + side].map(a => a * residual);
+      }
+    }
+  }
   const seated = Math.max(0, Math.min(1, finite(pose.activityPose?.seated)));
   if (envelope === GARMENT_ENVELOPES.short) {
     // These panels inherit the full thigh rotation. Let the cloth hang

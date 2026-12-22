@@ -24,6 +24,30 @@ test('one eyelid closure per rig, with independent wink overrides preserved', ()
   }
 });
 
+test('actual imported eye joints obey their own closure, not the opposite lid or duplicate blink weight', {
+  skip: !modelFiles.length && 'requires local r18 model(s)',
+}, () => {
+  for (const {form,path} of modelFiles) {
+    const {nodes} = parseGlbBrowser(fs.readFileSync(path)), ids = ['L','R'].map(side => nodes.findIndex(n =>
+      ['eye.' + side, 'Eye_' + side, 'J_Adj_' + side + '_FaceEye'].includes(n.name)));
+    assert.ok(ids.every(i=>i>=0), form);
+    const gaze = {yaw:.4,pitch:-.23};
+    const solve = (g,blendShapes) => evaluatePoseWorldMatrices(nodes, {gaze:g,blendShapes});
+    const delta = (a,b,id) => Math.max(...a[id].map((v,j)=>Math.abs(v-b[id][j])));
+    const neutral = solve({yaw:0,pitch:0},{}), open = solve(gaze,{});
+    for (const [side,i] of [['L',0],['R',1]]) {
+      for(const channel of ['EA_blink_'+side,i===0?'eyeBlinkLeft':'eyeBlinkRight']) {
+        const wink=solve(gaze,{[channel]:1});
+        assert.ok(delta(wink,neutral,ids[i])<1e-6,form+' occluded eye keeps rest direction: '+channel);
+        assert.ok(delta(wink,open,ids[1-i])<1e-6,form+' open eye retains gaze: '+channel);
+      }
+      const single=solve(gaze,{blink:.5}), same=solve(gaze,{blink:.5,eyeBlinkLeft:.5,eyeBlinkRight:.5});
+      assert.ok(delta(single,same,ids[i])<1e-6,form+' bilateral closure is not applied twice');
+      assert.ok(delta(open,neutral,ids[i])>1e-3,form+' positive control: open eye really turns');
+    }
+  }
+});
+
 test('activity requests continuously enter, interrupt and leave support pose', () => {
   const motion = createMotionEngine();
   const target = [0,0,0];
