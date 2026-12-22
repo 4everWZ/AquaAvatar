@@ -85,6 +85,25 @@ pub(crate) fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
+// The device can choose to keep still. When it chooses *move*, expose
+// precisely those grid points which Life can accept as a new destination.
+// Group columns by their allowed rows rather than enumerating 10k pairs.
+fn destination_schema(current: [f64; 2]) -> serde_json::Value {
+    let mut groups = std::collections::BTreeMap::<Vec<u8>, Vec<u8>>::new();
+    for x in 0..=100u8 {
+        let rows = (0..=100u8).filter(|&y| {
+            let point = point_from_grid([x, y]).unwrap();
+            distance(point, current) > MOTION_ARRIVAL_TOLERANCE
+        }).collect::<Vec<_>>();
+        groups.entry(rows).or_default().push(x);
+    }
+    let options: Vec<_> = groups.into_iter().map(|(rows, columns)| serde_json::json!({
+        "type":"array", "minItems":2, "maxItems":2,
+        "prefixItems":[{"type":"integer","enum":columns},{"type":"integer","enum":rows}]
+    })).collect();
+    serde_json::json!({"anyOf": options})
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MotionOutcome { Arrived, Cancelled, Blocked }
@@ -260,7 +279,7 @@ pub(crate) fn model_decision(
     let stationary_actions = if moving { vec!["keep", "stop"] } else { vec!["keep"] };
     let schema = serde_json::json!({"oneOf":[
         {"type":"object","properties":{
-            "action":{"const":"move"}, "point":coordinate,
+            "action":{"const":"move"}, "point":destination_schema(context.point),
             "prompt":{"type":"string"}, "urgency":{"enum":[0.0,0.15,0.35,0.6,0.85,1.0]},
             "gaze":{"anyOf":[coordinate,{"type":"null"}]}, "mood":{"enum":moods}
         },"required":["action","point","prompt","urgency","gaze","mood"],"additionalProperties":false},
@@ -321,6 +340,28 @@ pub(crate) fn offline_decision(world: &WorldStateSnapshot, context: AutonomyCont
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn move_schema_matches_life_tolerance_including_edges_and_fractional_window_positions() {
+        for current in [[0.,1.], [0.5,0.5], [0.423,0.508], [1.,0.]] {
+            let mut points = [[false;101];101];
+            let schema = destination_schema(current);
+            for option in schema["anyOf"].as_array().unwrap() {
+                let pair = &option["prefixItems"];
+                for x in pair[0]["enum"].as_array().unwrap() {
+                    for y in pair[1]["enum"].as_array().unwrap() {
+                        points[x.as_u64().unwrap() as usize][y.as_u64().unwrap() as usize] = true;
+                    }
+                }
+            }
+            for (x, rows) in points.iter().enumerate() {
+                for (y, &allowed) in rows.iter().enumerate() {
+                    let point = point_from_grid([x as u8, y as u8]).unwrap();
+                    assert_eq!(allowed, distance(point, current) > MOTION_ARRIVAL_TOLERANCE);
+                }
+            }
+        }
+    }
+
     #[test]
     fn activity_preference_shapes_prompt_without_overriding_a_keep_decision() {
         use crate::chat::{ChatDoneMeta, CompactTurn, Failure, ProbeMeta};
