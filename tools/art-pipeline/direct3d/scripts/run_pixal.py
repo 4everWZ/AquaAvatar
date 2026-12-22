@@ -2,13 +2,13 @@
 import argparse,json,os,socket,subprocess,sys,time,urllib.error,urllib.request,uuid
 from pathlib import Path
 from local_paths import CODE as R, WORK as L, COMFY as C
-p=argparse.ArgumentParser();p.add_argument('--asset',choices=['mature-fullbody','mature-tail'],default='mature-fullbody');p.add_argument('--condition',choices=['front-left-back','front-only'],default='front-left-back');p.add_argument('--mode',choices=['colored1024','shape512'],default='colored1024');p.add_argument('--views',type=Path);p.add_argument('--gpu',type=int,required=True,help='One free physical CUDA device index; existing incompatible masks are rejected.');p.add_argument('--check-inputs',action='store_true',help='Check code, view files and complete weights without starting a server or using GPU.')
+p=argparse.ArgumentParser();p.add_argument('--asset',choices=['mature-fullbody','mature-tail','chibi-fullbody'],default='mature-fullbody');p.add_argument('--condition',choices=['front-left-back','front-only'],default='front-left-back');p.add_argument('--mode',choices=['colored1024','shape512'],default='colored1024');p.add_argument('--views',type=Path);p.add_argument('--gpu',type=int,required=True,help='One free physical CUDA device index; existing incompatible masks are rejected.');p.add_argument('--check-inputs',action='store_true',help='Check code, view files and complete weights without starting a server or using GPU.')
 p.add_argument('--wait-weights',type=int,default=0,help='Wait at most this many seconds for another local downloader');a=p.parse_args()
 label=a.mode+('-front-only' if a.condition=='front-only' else '')
 if a.gpu<0:raise SystemExit('--gpu must be one nonnegative physical index.')
 if os.environ.get('CUDA_VISIBLE_DEVICES') not in (None,'',str(a.gpu)):raise SystemExit('Existing CUDA_VISIBLE_DEVICES conflicts with --gpu; refusing to change the device.')
 os.environ['CUDA_VISIBLE_DEVICES']=str(a.gpu)
-a.views=(a.views or L/'calibration'/('mature-tail' if a.asset=='mature-tail' else 'mature')).resolve()
+a.views=(a.views or L/'calibration'/{'mature-fullbody':'mature','mature-tail':'mature-tail','chibi-fullbody':'chibi'}[a.asset]).resolve()
 os.environ['CUDA_DEVICE_ORDER']='PCI_BUS_ID';os.environ['HF_HUB_OFFLINE']='1';os.environ['TRANSFORMERS_OFFLINE']='1'
 os.environ.setdefault('OMP_NUM_THREADS','3');os.environ.setdefault('MKL_NUM_THREADS','3')
 manifest=json.loads((R/'manifests/pixal-environment.json').read_text(encoding='utf8'));required=manifest['weights_bytes'];where=L/'comfy-models'
@@ -27,7 +27,7 @@ while invalid_weights():
  time.sleep(3)
 if a.check_inputs:
  print('OK: pinned ComfyUI, selected real views and expected public checkpoint sizes. Did not start inference.');raise SystemExit(0)
-db=L/'comfy-runtime';out=L/'runs'/('pixal' if a.asset=='mature-fullbody' else 'pixal-tail');out.mkdir(parents=True,exist_ok=True);db.mkdir(exist_ok=True)
+db=L/'comfy-runtime';out=L/'runs'/{'mature-fullbody':'pixal','mature-tail':'pixal-tail','chibi-fullbody':'pixal-chibi'}[a.asset];out.mkdir(parents=True,exist_ok=True);db.mkdir(exist_ok=True)
 for d in ('user','temp'): (db/d).mkdir(exist_ok=True)
 api=out/(label+'-api.json');subprocess.run([sys.executable,str(R/'scripts/build_pixal_workflow.py'),'--asset',a.asset,'--mode',a.mode,'--condition',a.condition,'--api',str(api)],check=True)
 prompt=json.loads(api.read_text())

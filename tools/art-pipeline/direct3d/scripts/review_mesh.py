@@ -8,6 +8,7 @@ R=Path(__file__).resolve().parents[1]; p=argparse.ArgumentParser()
 p.add_argument('--mesh',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
 p.add_argument('--views',type=Path,required=True);p.add_argument('--size',type=int,default=512)
 p.add_argument('--colour-space',choices=['auto','srgb','linear'],default='auto');p.add_argument('--render',choices=['colour','clay'],default='colour');p.add_argument('--up',choices=['z','y'],default='z');p.add_argument('--azimuth-offset',type=float,default=0)
+p.add_argument('--elevation',type=float,default=0.,help='Optional diagnostic camera elevation in degrees; nonzero views are not drawn reference cameras.')
 a=p.parse_args();a.out.mkdir(exist_ok=True,parents=True)
 libdir=qadir();libdir.mkdir(exist_ok=True,parents=True); lib=libdir/'libreview.so'
 src=R/'scripts/mesh_raster.cpp'
@@ -33,21 +34,26 @@ if a.render=='colour':
  if np.issubdtype(vc.dtype,np.integer):x/=float(np.iinfo(vc.dtype).max)
  if linear:x=np.where(x<=.0031308,12.92*x,1.055*np.maximum(0,x)**(1/2.4)-.055)
  col[:,:3]=np.round(np.clip(x,0,1)*255.).astype(np.uint8)
-contact=Image.new('RGB',(n*5,n*2+56),(66,66,72));dr=ImageDraw.Draw(contact)
+tilted=abs(a.elevation)>1e-8
+contact=Image.new('RGB',(n*5,n+28 if tilted else n*2+56),(66,66,72));dr=ImageDraw.Draw(contact)
 names=['front','front_three_quarter','left','rear_three_quarter','back']
 for i,logical in enumerate(range(0,360,45)):
  az=math.radians(logical+a.azimuth_offset);co,si=math.cos(az),math.sin(az)
- proj=np.array([n*.5+scale*(-si*v[:,0]+co*v[:,1]),n*.5-scale*v[:,2],co*v[:,0]+si*v[:,1]],np.float32).T.copy(order='C')
+ e=math.radians(a.elevation); ce,se=math.cos(e),math.sin(e)
+ dep=co*v[:,0]+si*v[:,1]; up=ce*v[:,2]-se*dep
+ proj=np.array([n*.5+scale*(-si*v[:,0]+co*v[:,1]),n*.5-scale*up,ce*dep+se*v[:,2]],np.float32).T.copy(order='C')
  if a.render=='clay':
   light=np.array([co*.8+si*.35,si*.8-co*.35,.8]);light/=np.linalg.norm(light)
   # glTF's doubleSided surface shades the visible side. Face-forward so reversed local winding does not turn geometry black.
-  facing=np.where(co*normals[:,0]+si*normals[:,1]>=0.,1.,-1.)
+  facing=np.where(ce*(co*normals[:,0]+si*normals[:,1])+se*normals[:,2]>=0.,1.,-1.)
   lum=(.37+.57*np.maximum(0,(normals@light)*facing))
   base=np.array([216.,211.,201.]);col=np.ascontiguousarray(np.column_stack([np.clip(lum[:,None]*base,0,255),np.ones(len(v))*255]),dtype=np.uint8)
  out=np.zeros((n,n,4),np.uint8);args=[x.ctypes.data for x in (proj,faces,col,out)];draw(n,len(faces),*args)
  im=Image.fromarray(out);im.save(a.out/f'az{logical:03}.png')
  if i<5:
-  bg=Image.new('RGB',(n,n),(128,128,128));bg.paste(im,mask=im.getchannel('A'));contact.paste(bg,(i*n,n+28))
-  ref=Image.open(a.views/(names[i]+'_gray.png')).convert('RGB').resize((n,n));contact.paste(ref,(i*n,0))
-  dr.text((i*n+5,n+2),names[i]+'  |  actual mesh '+str(logical)+' deg '+a.render,fill='white')
+  bg=Image.new('RGB',(n,n),(128,128,128));bg.paste(im,mask=im.getchannel('A'));contact.paste(bg,(i*n,28 if tilted else n+28))
+  if not tilted:
+   ref=Image.open(a.views/(names[i]+'_gray.png')).convert('RGB').resize((n,n));contact.paste(ref,(i*n,0))
+  label=('Diagnostic: no matching drawn camera | ' if tilted else names[i]+' | ')+'actual mesh '+str(logical)+' deg / elev '+str(a.elevation)+' '+a.render
+  dr.text((i*n+5,2 if tilted else n+2),label,fill='white')
 contact.thumbnail((1500,850));contact.save(a.out/'comparison.jpg',quality=89)

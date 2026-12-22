@@ -1,0 +1,462 @@
+{
+  "condition_views": [
+    "front",
+    "left",
+    "back"
+  ],
+  "only_diffusion_change": "one source camera versus three, no new generated views",
+  "approximate_holdout_views_from_separate_drawing": [
+    "front_three_quarter",
+    "rear_three_quarter"
+  ],
+  "metrics_note": "Each independently drawn pose is aligned by visible crown-to-floor height for comparison. Band/section widths include whatever clothes, hair, shoes and tail cross the row or physical plane; these are not isolated fluke thickness.",
+  "silhouette_by_view": {
+    "art": {
+      "front": {
+        "silhouette_height_px": 438,
+        "whole_width_over_H": 0.6689,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.5,
+          "skirt_region": 0.5297,
+          "lower_tail_and_shoes": 0.5434
+        },
+        "cut_widths_over_H": [
+          0.5297,
+          0.4384,
+          0.5753,
+          0.395
+        ]
+      },
+      "front_three_quarter": {
+        "silhouette_height_px": 441,
+        "whole_width_over_H": 0.6417,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.4308,
+          "skirt_region": 0.424,
+          "lower_tail_and_shoes": 0.4388
+        },
+        "cut_widths_over_H": [
+          0.4376,
+          0.3878,
+          0.4535,
+          0.3923
+        ]
+      },
+      "left": {
+        "silhouette_height_px": 438,
+        "whole_width_over_H": 0.6301,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.4749,
+          "skirt_region": 0.4247,
+          "lower_tail_and_shoes": 0.4132
+        },
+        "cut_widths_over_H": [
+          0.4452,
+          0.3447,
+          0.4589,
+          0.3265
+        ]
+      },
+      "rear_three_quarter": {
+        "silhouette_height_px": 441,
+        "whole_width_over_H": 0.5986,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.4218,
+          "skirt_region": 0.449,
+          "lower_tail_and_shoes": 0.4252
+        },
+        "cut_widths_over_H": [
+          0.4603,
+          0.3243,
+          0.4172,
+          0.4649
+        ]
+      },
+      "back": {
+        "silhouette_height_px": 440,
+        "whole_width_over_H": 0.6682,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.4886,
+          "skirt_region": 0.4205,
+          "lower_tail_and_shoes": 0.4409
+        },
+        "cut_widths_over_H": [
+          0.4205,
+          0.3682,
+          0.4386,
+          0.3614
+        ]
+      }
+    },
+    "single": {
+      "front": {
+        "silhouette_height_px": 440,
+        "whole_width_over_H": 0.6818,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.5341,
+          "skirt_region": 0.55,
+          "lower_tail_and_shoes": 0.575
+        },
+        "cut_widths_over_H": [
+          0.55,
+          0.3841,
+          0.6023,
+          0.5659
+        ]
+      },
+      "front_three_quarter": {
+        "silhouette_height_px": 440,
+        "whole_width_over_H": 0.6477,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.4614,
+          "skirt_region": 0.5727,
+          "lower_tail_and_shoes": 0.4727
+        },
+        "cut_widths_over_H": [
+          0.5705,
+          0.4477,
+          0.5341,
+          0.4
+        ]
+      },
+      "left": {
+        "silhouette_height_px": 440,
+        "whole_width_over_H": 0.5795,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.4159,
+          "skirt_region": 0.5045,
+          "lower_tail_and_shoes": 0.4045
+        },
+        "cut_widths_over_H": [
+          0.5136,
+          0.3841,
+          0.4159,
+          0.2273
+        ]
+      },
+      "rear_three_quarter": {
+        "silhouette_height_px": 440,
+        "whole_width_over_H": 0.6432,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.4773,
+          "skirt_region": 0.5682,
+          "lower_tail_and_shoes": 0.4932
+        },
+        "cut_widths_over_H": [
+          0.5705,
+          0.4295,
+          0.5136,
+          0.4364
+        ]
+      },
+      "back": {
+        "silhouette_height_px": 440,
+        "whole_width_over_H": 0.6818,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.5341,
+          "skirt_region": 0.55,
+          "lower_tail_and_shoes": 0.575
+        },
+        "cut_widths_over_H": [
+          0.55,
+          0.3841,
+          0.6023,
+          0.5659
+        ]
+      }
+    },
+    "multi": {
+      "front": {
+        "silhouette_height_px": 440,
+        "whole_width_over_H": 0.675,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.4932,
+          "skirt_region": 0.4864,
+          "lower_tail_and_shoes": 0.5727
+        },
+        "cut_widths_over_H": [
+          0.5,
+          0.3977,
+          0.5955,
+          0.6023
+        ]
+      },
+      "front_three_quarter": {
+        "silhouette_height_px": 440,
+        "whole_width_over_H": 0.6705,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.5318,
+          "skirt_region": 0.5318,
+          "lower_tail_and_shoes": 0.3841
+        },
+        "cut_widths_over_H": [
+          0.5455,
+          0.3727,
+          0.4205,
+          0.3432
+        ]
+      },
+      "left": {
+        "silhouette_height_px": 440,
+        "whole_width_over_H": 0.6364,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.4841,
+          "skirt_region": 0.4432,
+          "lower_tail_and_shoes": 0.3955
+        },
+        "cut_widths_over_H": [
+          0.4636,
+          0.375,
+          0.4591,
+          0.3864
+        ]
+      },
+      "rear_three_quarter": {
+        "silhouette_height_px": 440,
+        "whole_width_over_H": 0.675,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.5023,
+          "skirt_region": 0.6182,
+          "lower_tail_and_shoes": 0.5455
+        },
+        "cut_widths_over_H": [
+          0.6227,
+          0.3773,
+          0.5477,
+          0.625
+        ]
+      },
+      "back": {
+        "silhouette_height_px": 440,
+        "whole_width_over_H": 0.675,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.4932,
+          "skirt_region": 0.4864,
+          "lower_tail_and_shoes": 0.5727
+        },
+        "cut_widths_over_H": [
+          0.5,
+          0.3977,
+          0.5955,
+          0.6023
+        ]
+      }
+    }
+  },
+  "geometry": {
+    "single": {
+      "vertices": 7412580,
+      "triangles": 16307728,
+      "glb_bytes": 373595796,
+      "xyz_extents_over_H": [
+        0.6796000003814697,
+        1.0,
+        0.590399980545044
+      ],
+      "cuts_XZ": [
+        {
+          "u_from_crown": 0.72,
+          "cut_width_over_H": 0.5506,
+          "cut_depth_over_H": 0.5154,
+          "actual_line_segments": 17558
+        },
+        {
+          "u_from_crown": 0.82,
+          "cut_width_over_H": 0.3829,
+          "cut_depth_over_H": 0.384,
+          "actual_line_segments": 9431
+        },
+        {
+          "u_from_crown": 0.9,
+          "cut_width_over_H": 0.604,
+          "cut_depth_over_H": 0.4149,
+          "actual_line_segments": 16398
+        },
+        {
+          "u_from_crown": 0.96,
+          "cut_width_over_H": 0.5736,
+          "cut_depth_over_H": 0.211,
+          "actual_line_segments": 2692
+        }
+      ],
+      "near_floor_vertex_bounds": {
+        "bottom_height_fraction": 0.03,
+        "width_over_H": 0.6037,
+        "depth_over_H": 0.2266
+      }
+    },
+    "multi": {
+      "vertices": 6432624,
+      "triangles": 12985514,
+      "glb_bytes": 310210292,
+      "xyz_extents_over_H": [
+        0.6787999868392944,
+        1.0,
+        0.6351000070571899
+      ],
+      "cuts_XZ": [
+        {
+          "u_from_crown": 0.72,
+          "cut_width_over_H": 0.496,
+          "cut_depth_over_H": 0.4632,
+          "actual_line_segments": 10882
+        },
+        {
+          "u_from_crown": 0.82,
+          "cut_width_over_H": 0.3938,
+          "cut_depth_over_H": 0.3812,
+          "actual_line_segments": 5056
+        },
+        {
+          "u_from_crown": 0.9,
+          "cut_width_over_H": 0.596,
+          "cut_depth_over_H": 0.4564,
+          "actual_line_segments": 7042
+        },
+        {
+          "u_from_crown": 0.96,
+          "cut_width_over_H": 0.59,
+          "cut_depth_over_H": 0.3581,
+          "actual_line_segments": 5541
+        }
+      ],
+      "near_floor_vertex_bounds": {
+        "bottom_height_fraction": 0.03,
+        "width_over_H": 0.5277,
+        "depth_over_H": 0.3957
+      }
+    }
+  },
+  "independent_drawn_tail_reference": {
+    "purpose": "art review only; not input to full-body reconstruction",
+    "panels": {
+      "front": {
+        "native_ink_box": [
+          9,
+          676,
+          138,
+          799
+        ],
+        "common_native_frame": [
+          -2,
+          663,
+          148,
+          813
+        ],
+        "widths_over_own_height_at_20_46_66_84_96pct": [
+          0.4892,
+          0.3357,
+          0.6811,
+          1.0216,
+          1.048
+        ]
+      },
+      "left": {
+        "native_ink_box": [
+          142,
+          677,
+          228,
+          799
+        ],
+        "common_native_frame": [
+          125,
+          663,
+          275,
+          813
+        ],
+        "widths_over_own_height_at_20_46_66_84_96pct": [
+          0.587,
+          0.4034,
+          0.3261,
+          0.471,
+          0.2705
+        ]
+      },
+      "back": {
+        "native_ink_box": [
+          229,
+          678,
+          341,
+          798
+        ],
+        "common_native_frame": [
+          211,
+          663,
+          361,
+          813
+        ],
+        "widths_over_own_height_at_20_46_66_84_96pct": [
+          0.4891,
+          0.3674,
+          0.5547,
+          0.8929,
+          0.9221
+        ]
+      }
+    }
+  },
+  "artifacts": [
+    "matched-turnaround.jpg",
+    "head-and-fin.jpg",
+    "caudal-and-clothing.jpg",
+    "under-caudal-clay.jpg",
+    "physical-cuts.jpg"
+  ],
+  "generation": {
+    "matched_non_camera_settings": true,
+    "hardware_label": "NVIDIA GeForce RTX 3090, 24576 MiB",
+    "time_definition": "seconds from local queue submission through saved confirmed GLB, excluding cold server startup; GPU memory whole-card peak sampled about every 2 seconds.",
+    "conditions": {
+      "single": {
+        "condition": "front-only",
+        "elapsed_s": 119.8,
+        "physical_gpu": 1,
+        "sampled_initial_card_MiB": 279,
+        "sampled_peak_card_MiB": 13469
+      },
+      "multi": {
+        "condition": "front-left-back",
+        "elapsed_s": 138.15,
+        "physical_gpu": 1,
+        "sampled_initial_card_MiB": 279,
+        "sampled_peak_card_MiB": 12797
+      }
+    },
+    "verified_stage_seeds": [
+      56,
+      42,
+      42,
+      43
+    ],
+    "verified_stage_steps": [
+      12,
+      20,
+      12,
+      12
+    ]
+  },
+  "status": "Both full-body generations were retained as private experiments. Neither was promoted to a rig or runtime asset.",
+  "pipeline": {
+    "model": "ComfyUI core Pixal3D colored1024",
+    "camera_fov_degrees": 20,
+    "render": "Actual vertex-colour and neutral material orthographic rotations at 45-degree azimuth intervals; additionally -28 degree elevation neutral-material underside. Human checks compared at matched visible stature.",
+    "condition_matte": "Original matched trials used the actual three Q standing views. Input mattes retain the gray contact shadow under shoes and tail. No shadow-free neural inference has been run."
+  },
+  "human_visual_review": {
+    "head_face_and_hair": "Both fronts show the large blue eyes, white headband, open curled forelock and rounded Chibi face. The multi has a strong readable front but its lower fringe covers more of the eyes and the turned side and held-out three-quarter faces lose the drawn open cheek/eye. The single keeps a recognisable front-three-quarter face, but its rear hair becomes a very pale disk-like mass. There is no uniformly better face or unseen-angle result.",
+    "ear_fins_and_crown": "Multi retains lateral dark fins with a pale trailing stripe and an open crown curl. The turquoise ribbon/fin separation is indistinct in profile; a familiar front outline does not establish independent fins or any shape keys.",
+    "back_and_skirt": "Multi recovers a darker curled rear hair mass, navy bell dress, apron and light hem. In rear views the large separate white bow is reduced to small fragments intermixed with noisy hair and trim. The single replaces much of the rear dress and bow with pale hair. The lower-spine/caudal attachment is not separately identifiable under the dress on either candidate.",
+    "tail_side_and_rear": "The single has only a short vertical hanging shape where the side should carry an outward trailing tail. The multi has the clear side sweep and blue-over-pale contrast but an oversized broad rear lower silhouette, darker/paler patches and no independently legible, soft fork in rear/oblique views. The drawn tail has a thick narrowing shank followed by two soft tapered leaves.",
+    "underside_and_ground": "In actual clay at -28 degrees both meshes contain an extensive solid sole-like plate spanning the shoes and under the tail. In colour it can be mistaken for a cast shadow. The multi mesh vertices in its bottom 3% span 0.5277H laterally and 0.3957H in depth. The artist input contains an attached ground shadow; a controlled matte change is needed to establish causality.",
+    "views_conflict": "The drawn front/rear median widths across 86–98% stature are 0.5434H/0.4409H. A single object under exact opposite orthographic cameras has the same mirrored width. Use this discrepancy to qualify frontal/rear silhouette scoring rather than forcing identical artist poses. The independent three-quarter drawings from a different sheet are checks on identity, not metrically calibrated test cameras."
+  },
+  "decision": {
+    "take_forward": "Three authentic views materially recover side tail projection; preserve the panel selection, registration and historical pair. Both meshes remain raw private reference candidates.",
+    "do_not_promote": [
+      "No working tail/feet separation or proven free underside.",
+      "Rear bow, root, fork, turned face and material identity are not sufficient for production.",
+      "No rig, eye channels, weight painting, retopology or Orin runtime benchmark was exercised."
+    ],
+    "next_falsifiable_change": "Separate the attached contact shadow from the three standing RGB inputs (and mattes), inspect the unpainted gaps between shoes and below the flukes side by side with the originals, then if approved change only those matting pixels on the three-view graph. Keep the reference-only independent Chibi tail specimen for a tail-specific comparison if this fails, not as a replacement full-body camera."
+  }
+}

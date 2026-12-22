@@ -8,13 +8,13 @@ class Direct3DContract(unittest.TestCase):
  def test_graph_modes_and_true_camera_slots(self):
   with tempfile.TemporaryDirectory() as d:
    out=Path(d)/'graph.json'
-   for asset in ('mature-fullbody','mature-tail'):
+   for asset in ('mature-fullbody','mature-tail','chibi-fullbody'):
     for mode in ('colored1024','shape512'):
      for cond in ('front-left-back','front-only'):
       r=cli('build_pixal_workflow.py','--asset',asset,'--mode',mode,'--condition',cond,'--api',out);self.assertEqual(r.returncode,0,r.stderr)
       a=json.loads(out.read_text());inputs=a['324']['inputs'];views={'front','left','back'} if cond=='front-left-back' else {'front'};self.assertEqual(set(inputs)&{'front','left','back','right'},views)
       for v in views:self.assertEqual(a[inputs[v][0]]['inputs']['image'],v+'.png')
-      self.assertEqual(inputs['fov'],20);self.assertTrue(a['372']['inputs']['filename_prefix'].startswith(('mature-tail' if asset=='mature-tail' else 'mature-pixal')+'/'))
+      self.assertEqual(inputs['fov'],20);self.assertTrue(a['372']['inputs']['filename_prefix'].startswith(('mature-pixal' if asset=='mature-fullbody' else asset)+'/'))
       self.assertEqual(a['3']['inputs']['seed'],56);self.assertEqual(a['18']['inputs']['steps'],20)
       if mode=='colored1024':
        self.assertEqual([a[i]['inputs']['seed'] for i in ('3','18','23','12')],[56,42,42,43]);self.assertEqual(a['94']['inputs']['target_resolution'],1024)
@@ -32,7 +32,24 @@ class Direct3DContract(unittest.TestCase):
    r=cli('run_tail_retopo.py','--raw-mesh',root/'tail.glb','--views',root/'views','--plan',env=env);self.assertEqual(r.returncode,0,r.stderr)
    a=json.loads(r.stdout);self.assertIn('Aqua-Mature-Tail.blend',a['expected']);self.assertEqual(len([x for x in a['steps'] if '--factory-startup' in x]),2);self.assertFalse(any(root.iterdir()))
    r=cli('run_pixal.py','--gpu','1','--asset','mature-tail','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('Missing actual conditioned views',r.stderr);self.assertFalse(any(root.iterdir()))
+   r=cli('run_pixal.py','--gpu','1','--asset','chibi-fullbody','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn(str(root/'calibration/chibi/front.png'),r.stderr);self.assertFalse(any(root.iterdir()))
    r=cli('run_pixal.py','--gpu','1','--check-inputs',env=dict(env,CUDA_VISIBLE_DEVICES='0'));self.assertNotEqual(r.returncode,0);self.assertIn('conflicts',r.stderr)
+ def test_chibi_reviewer_checks_actual_pair_before_rasterization(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d);runs=root/'runs';runs.mkdir();sub='chibi-fullbody';(runs/sub).mkdir()
+   for label,cond in [('colored1024-front-only','front-only'),('colored1024','front-left-back')]:
+    graph=runs/(label+'-api.json');r=cli('build_pixal_workflow.py','--asset',sub,'--condition',cond,'--api',graph);self.assertEqual(r.returncode,0,r.stderr)
+    # Reserved filename: --plan tests authorization of matched metadata and never reads it as a mesh.
+    mesh=label+'.glb';(runs/sub/mesh).touch()
+    receipt={'asset':sub,'profile':'colored1024','condition':cond,'status':{'status_str':'success'},'outputs':{'372':{'3d':[{'type':'output','subfolder':sub,'filename':mesh}]}}}
+    (runs/(label+'-result.json')).write_text(json.dumps(receipt))
+   args=['--runs',runs,'--views',root/'views','--plan']
+   r=cli('review_chibi_pair.py',*args);self.assertEqual(r.returncode,0,r.stderr)
+   cmds=json.loads(r.stdout)['steps'];self.assertEqual(len(cmds),7);self.assertEqual(sum('-28' in step for step in cmds),2);self.assertFalse((runs/'analysis').exists())
+   g=json.loads(graph.read_text());orig=json.loads(graph.read_text());g['3']['inputs']['seed']+=1;graph.write_text(json.dumps(g))
+   r=cli('review_chibi_pair.py',*args);self.assertNotEqual(r.returncode,0);self.assertIn('non-camera settings differ',r.stderr)
+   bad=orig;bad['382']['inputs']['image']='back.png';graph.write_text(json.dumps(bad))
+   r=cli('review_chibi_pair.py',*args);self.assertNotEqual(r.returncode,0);self.assertIn('registered input',r.stderr)
  def test_measured_receipt_and_glb_incidence(self):
   receipt=json.loads((S.parent/'evidence/mature-tail-retopo.json').read_text());q=receipt['static_validation'];self.assertEqual(q['exported_glb_edge_incidence']['faces'],7152);self.assertEqual(q['connected_components'],1)
   row=receipt['left_and_right_notch'];self.assertLess(abs(row['raw']['dorsal']['left_leaf_tip_to_mid_notch_H']-row['final']['dorsal']['left_leaf_tip_to_mid_notch_H']),.0002);self.assertLess(abs(row['art']['dorsal']['right_leaf_tip_to_mid_notch_H']-row['final']['dorsal']['right_leaf_tip_to_mid_notch_H']),.004)
