@@ -49,6 +49,7 @@ SHEET_PANEL_SPECS = {
         "structure": {
             "file": "chibi-3view-structure-4k.png",
             "cs_upper": (0.684, 0.556, 0.834, 0.654), "cs_mid": (0.854, 0.576, 0.980, 0.646), "fluke_planform": (0.688, 0.665, 0.978, 0.742),
+            "bloomer_outer_split": (0.018, 0.356, 0.241, 0.543), "bloomer_outer_cover": (0.755, 0.356, 0.982, 0.543),
             "bloomer_row": (0.018, 0.360, 0.982, 0.536), "bloomer_hole": (0.278, 0.362, 0.456, 0.534), "bloomer_tail_in": (0.504, 0.362, 0.704, 0.534),
             "skeleton_side": (0.018, 0.560, 0.324, 0.746), "muscle_side": (0.348, 0.560, 0.654, 0.746),
             "lift_bloomer": (0.336, 0.770, 0.692, 0.980), "tail_hole_macro": (0.718, 0.770, 0.980, 0.980),
@@ -68,6 +69,7 @@ SHEET_PANEL_SPECS = {
         "structure": {
             "file": "mature-3view-structure-4k.png",
             "cs_upper": (0.670, 0.570, 0.822, 0.690), "cs_mid": (0.824, 0.580, 0.984, 0.675), "fluke_planform": (0.672, 0.680, 0.978, 0.775),
+            "bloomer_outer_split": (0.022, 0.392, 0.237, 0.555), "bloomer_outer_cover": (0.758, 0.392, 0.986, 0.555),
             "bloomer_row": (0.018, 0.388, 0.982, 0.552), "bloomer_hole": (0.295, 0.390, 0.468, 0.550), "bloomer_tail_in": (0.540, 0.390, 0.708, 0.550),
             "skeleton_side": (0.018, 0.574, 0.314, 0.772), "muscle_side": (0.338, 0.574, 0.636, 0.772),
             "lift_bloomer": (0.280, 0.796, 0.684, 0.980), "tail_hole_macro": (0.708, 0.796, 0.980, 0.980),

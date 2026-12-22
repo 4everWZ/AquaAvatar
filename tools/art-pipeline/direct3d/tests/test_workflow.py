@@ -31,12 +31,43 @@ class Direct3DContract(unittest.TestCase):
    root=Path(d);env=dict(os.environ,AQUA_3D_WORKSPACE=d);env.pop('CUDA_VISIBLE_DEVICES',None)
    r=cli('run_tail_retopo.py','--raw-mesh',root/'tail.glb','--views',root/'views','--plan',env=env);self.assertEqual(r.returncode,0,r.stderr)
    a=json.loads(r.stdout);self.assertIn('Aqua-Mature-Tail.blend',a['expected']);self.assertEqual(len([x for x in a['steps'] if '--factory-startup' in x]),2);self.assertFalse(any(root.iterdir()))
-   r=cli('run_pixal.py','--gpu','1','--asset','mature-tail','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('Missing actual conditioned views',r.stderr);self.assertFalse(any(root.iterdir()))
-   r=cli('run_pixal.py','--gpu','1','--asset','chibi-fullbody','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn(str(root/'calibration/chibi/front.png'),r.stderr);self.assertFalse(any(root.iterdir()))
-   r=cli('run_pixal.py','--gpu','1','--asset','chibi-tail','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('own authentic three-view specimen',r.stderr)
-   r=cli('run_pixal.py','--gpu','1','--asset','mature-tail','--matte','shadow-separated','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('three-view colored1024',r.stderr)
-   r=cli('run_pixal.py','--gpu','1','--asset','chibi-fullbody','--matte','shadow-separated','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('ground-only input change receipt',r.stderr);self.assertFalse(any(root.iterdir()))
-   r=cli('run_pixal.py','--gpu','1','--check-inputs',env=dict(env,CUDA_VISIBLE_DEVICES='0'));self.assertNotEqual(r.returncode,0);self.assertIn('conflicts',r.stderr)
+   r=cli('run_pixal.py','--art-source','legacy-control','--gpu','1','--asset','mature-tail','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('Missing actual conditioned views',r.stderr);self.assertFalse(any(root.iterdir()))
+   r=cli('run_pixal.py','--art-source','legacy-control','--gpu','1','--asset','chibi-fullbody','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn(str(root/'calibration/chibi/front.png'),r.stderr);self.assertFalse(any(root.iterdir()))
+   r=cli('run_pixal.py','--art-source','legacy-control','--gpu','1','--asset','chibi-tail','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('own authentic three-view specimen',r.stderr)
+   r=cli('run_pixal.py','--art-source','legacy-control','--gpu','1','--asset','mature-tail','--matte','shadow-separated','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('three-view colored1024',r.stderr)
+   r=cli('run_pixal.py','--art-source','legacy-control','--gpu','1','--asset','chibi-fullbody','--matte','shadow-separated','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('ground-only input change receipt',r.stderr);self.assertFalse(any(root.iterdir()))
+   r=cli('run_pixal.py','--art-source','legacy-control','--gpu','1','--check-inputs',env=dict(env,CUDA_VISIBLE_DEVICES='0'));self.assertNotEqual(r.returncode,0);self.assertIn('conflicts',r.stderr)
+ def test_current_inputs_reject_legacy_before_server_or_weights(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d);env=dict(os.environ,AQUA_3D_WORKSPACE=d);path=root/"views";path.mkdir()
+   (path/"viewbook.json").write_text(json.dumps({"form":"chibi","panels":{}}))
+   r=cli("run_pixal.py","--asset","chibi-fullbody","--views",path,"--check-views",env=env);self.assertNotEqual(r.returncode,0);self.assertIn("stale or cross-form",r.stderr)
+   r=cli("run_pixal.py","--asset","chibi-tail","--views",path,"--check-views",env=env);self.assertNotEqual(r.returncode,0);self.assertIn("No current same-pose",r.stderr)
+   self.assertEqual(sorted(p.name for p in root.iterdir()),["views"])
+
+ def test_registered_current_route_selects_semantics_and_checks_actual_pixels(self):
+  import hashlib
+  from PIL import Image
+  sys.path.insert(0,str(S.parents[1]/"harness"))
+  from art_sources import current_spec, desired_body, native_box, panel_record, check_current_book
+  pack,sizes=current_spec()
+  with self.assertRaises(ValueError):panel_record("chibi","3view","front")
+  self.assertEqual(panel_record("chibi","structure","lift_bloomer")["pose"],"tail-raised")
+  with tempfile.TemporaryDirectory() as d:
+   path=Path(d);panels={};book=dict(art_source="current",set_id=pack,asset="chibi-fullbody",pose="neutral-standing",panels=panels)
+   def write(): (path/"viewbook.json").write_text(json.dumps(book))
+   for i,(slot,rec) in enumerate(desired_body("chibi").items()):
+    size=sizes["chibi",rec["sheet"]];im=Image.new("RGBA",(512,512),(53,19,i+75,255));im.save(path/(slot+".png"))
+    panels[slot]=dict(**rec,native_size=list(size),native_box=list(native_box(size,rec)),output=slot+".png",rgba_sha256=hashlib.sha256(im.tobytes()).hexdigest())
+   write();ok=check_current_book(path,"chibi-fullbody","front-left-back")
+   self.assertEqual([(x["sheet"],x["panel"],x["pose"]) for x in ok["inputs"].values()],[("5view","front","neutral-standing"),("3view","side","neutral-standing"),("3view","rear","neutral-standing")])
+   panels["left"]["pose"]="tail-raised";write()
+   with self.assertRaisesRegex(ValueError,"panel, use, or pose"):check_current_book(path,"chibi-fullbody","front-left-back")
+   panels["left"]["pose"]="neutral-standing";write()
+   with self.assertRaisesRegex(ValueError,"cross-form"):check_current_book(path,"mature-fullbody","front-left-back")
+   shutil.copyfile(path/"back.png",path/"left.png")
+   with self.assertRaisesRegex(ValueError,"pixels changed"):check_current_book(path,"chibi-fullbody","front-left-back")
+
  def test_chibi_reviewer_checks_actual_pair_before_rasterization(self):
   with tempfile.TemporaryDirectory() as d:
    root=Path(d);runs=root/'runs';runs.mkdir();sub='chibi-fullbody';(runs/sub).mkdir()

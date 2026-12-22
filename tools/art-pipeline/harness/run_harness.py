@@ -27,6 +27,7 @@ LOCAL_DIR = REPO_ROOT / ".local"
 if str(HARNESS_DIR) not in sys.path:
     sys.path.insert(0, str(HARNESS_DIR))
 
+from art_sources import desired_body, resolve_pack  # noqa: E402
 from audit_workbench import build_audit_workbench  # noqa: E402
 from ref_calibration import compute_hybrid_targets, evaluate_blueprint_alignment, measure_4k_reference_pack  # noqa: E402
 
@@ -166,20 +167,11 @@ def build_alignment_sheet(render_dir: Path, out_path: Path, title: str, metrics_
 
 
 def resolve_ref_4k_dir() -> Path | None:
-    """Resolve local 4K reference sheet folder from parent of `.local/references.json` (no hardcoded paths)."""
-    ref_json = LOCAL_DIR / "references.json"
-    if not ref_json.is_file():
-        return None
+    """Use the same complete six-sheet resolver as current preflight and direct 3D."""
     try:
-        data = json.loads(ref_json.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        return resolve_pack(bindings=LOCAL_DIR/"references.json")
+    except (OSError, ValueError):
         return None
-    for val in data.values():
-        p = Path(str(val))
-        for cand in (p.parent, p.parent.parent):
-            if cand.is_dir() and (cand / "chibi-3view-4k.png").is_file() and (cand / "mature-3view-4k.png").is_file():
-                return cand
-    return None
 
 
 def _crop_norm(img: Image.Image, box_norm: tuple[float, float, float, float]) -> Image.Image:
@@ -221,20 +213,11 @@ def build_compare_ref_sheet(
     resolved_ref = ref_dir or resolve_ref_4k_dir()
     if resolved_ref is None:
         return None
-    if form == "chibi":
-        specs = [
-            ("Front 0°", "chibi-5view-details-4k.png", (0.015, 0.045, 0.215, 0.610), "front.png"),
-            ("Side 90°", "chibi-3view-4k.png", (0.040, 0.010, 0.340, 0.870), "side.png"),
-            ("Rear 3/4 135°", "chibi-3view-4k.png", (0.340, 0.010, 0.650, 0.870), "back-angle.png"),
-            ("Rear 180°", "chibi-3view-4k.png", (0.670, 0.010, 0.950, 0.870), "rear.png"),
-        ]
-    else:
-        specs = [
-            ("Front 0°", "mature-5view-details-4k.png", (0.025, 0.010, 0.220, 0.665), "front.png"),
-            ("Side 90°", "mature-3view-4k.png", (0.035, 0.005, 0.326, 0.935), "side.png"),
-            ("Rear 3/4 135°", "mature-3view-4k.png", (0.352, 0.005, 0.656, 0.935), "back-angle.png"),
-            ("Rear 180°", "mature-3view-4k.png", (0.658, 0.005, 0.960, 0.935), "rear.png"),
-        ]
+    views = desired_body(form)
+    cameras = (("front","Front", "front.png"),("front_three_quarter","Front 3/4 (held out)","angle.png"),
+               ("left","Side","side.png"),("rear_three_quarter","Rear 3/4 (held out)","back-angle.png"),
+               ("back","Rear","rear.png"))
+    specs = [(label,views[slot]["file"],views[slot]["roi_norm"],file) for slot,label,file in cameras]
     valid = [s for s in specs if (resolved_ref / s[1]).is_file() and (render_dir / s[3]).is_file()]
     if not valid:
         return None

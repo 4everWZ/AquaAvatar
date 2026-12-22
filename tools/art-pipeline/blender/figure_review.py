@@ -6,6 +6,7 @@ from html import escape
 import json
 from pathlib import Path
 import re
+import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -14,6 +15,11 @@ from figure_lineup import VIEW_LABELS, build as lineup
 from tail_review_06 import VIEWS
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT/"tools/art-pipeline/harness"))
+sys.path.insert(0, str(ROOT/"tools/art-pipeline/direct3d/scripts"))
+from art_sources import SHEET_PANEL_SPECS, resolve_pack, panel_record, native_box, supplementary_review, current_spec
+from local_paths import WORK
+
 FORMS = ("mature", "chibi")
 STATE = {"revise": "返工", "unseen": "待补证", "pass": "符合"}
 SHOTS = dict(zip(VIEWS, ("正面", "前斜侧", "正侧", "后斜侧", "背面"), strict=True))
@@ -33,31 +39,17 @@ REGIONS = {
     "fork": (.55, 1, .52, 1), "tips": (.71, 1, .64, 1),
 }
 DEFAULT_ACTION = "补看原图与本版渲染，记录可观察到的差异"
-INSETS = {"face": 0, "eyes": 0, "fringe": 0, "headband": 0, "ears": 1, "collar": 2,
-          "apron": 3, "hem": 3, "shoes": 5, "bow": 4, "stem": 4}
-# The main drawings are different to the inset plates. These are coordinates
-# on the placement sheets, not the rejected lower-left image from aqua-flukes.
-DETAILS = {
-    "mature": ((1050, 36, 1370, 340), (1380, 145, 1522, 253),
-               (1380, 252, 1522, 342), (1050, 347, 1244, 491),
-               (740, 620, 995, 912), (1464, 347, 1667, 491)),
-    "chibi": ((1050, 36, 1370, 362), (1380, 164, 1516, 258),
-              (1380, 265, 1516, 362), (1050, 366, 1260, 503),
-              (750, 630, 1018, 900), (1481, 369, 1668, 501)),
-}
-
+LABELS = {"5view":"五视图", "3view":"三视图", "structure":"结构"}
+DETAIL = {"face":"face","eyes":"face","fringe":"face","headband":"face","ears":"ears",
+          "collar":"collar","apron":"apron","shoes":"shoes","bow":"tail_rear"}
+ANATOMY = {"root":"bloomer_tail_in","opening":"tail_hole_macro","stem":"muscle_side",
+           "belly":"lift_bloomer","fork":"fluke_planform","tips":"fluke_planform"}
 
 def evidence(form, folder, private):
-    paths = json.loads((private / "references.json").read_text(encoding="utf8"))
-    prefix = "q" if form == "chibi" else "mature"
-    refs = {"立绘": private / ("source-assets/q/master.png" if form == "chibi"
-                          else "rig-assets/mature/png/folded.png"),
-            "原设": Path(paths[prefix+"-design-sheet"]),
-            "结构": Path(paths[prefix+"-anatomy-sheet"]),
-            "五视图": private / "source-assets/tail-06" / (form+".png"),
-            "摆放": private / "source-assets/tail-06" / (form+"-placement.png")}
-    if form == "mature":
-        refs["红框反馈"] = private / "source-assets/tail-06/shoulder.png"
+    current = resolve_pack(bindings=private/"references.json")
+    refs = {LABELS[s]: current/spec["file"] for s,spec in SHEET_PANEL_SPECS[form].items()}
+    if "chibi-neutral-under-view" in (extra := supplementary_review(form,WORK)):
+        refs["补图 · 中立低角度（作者确认，非标定）"] = extra["chibi-neutral-under-view"]
     shots = {shot: folder / (shot+".png") for shot in SHOTS if shot != "motion"}
     span = range(30) if form == "chibi" else range(1, 76)
     motion = [folder / "motion" / f"{i:02d}.png" for i in span]
@@ -74,6 +66,8 @@ def load_record(path, form, revision):
 
 def blockers(report, refs, shots, motion, record_time):
     issues = []
+    if report.get("art_set") != current_spec()[0]:
+        issues.append("历史记录：旧立绘下的观察仅作对照，不计入本套原画验收。")
     try:
         validate(report, require_pass=True)
     except ValueError as err:
@@ -100,7 +94,7 @@ def init_record(dest, form, rev):
               for key, _, _, shot in CHECKS}
     dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("x", encoding="utf8") as f:
-        json.dump(dict(form=form, revision=rev, checks=checks), f, indent=2, ensure_ascii=False)
+        json.dump(dict(form=form, revision=rev, art_set=current_spec()[0], checks=checks), f, indent=2, ensure_ascii=False)
         f.write("\n")
 
 
@@ -124,18 +118,20 @@ def band(image, form, key):
     return im.crop(box) if box else im
 
 
+def source_panel(form, sheet, panel, sources):
+    rec = panel_record(form,sheet,panel)
+    im = sources[LABELS[sheet]]
+    return im.crop(native_box(im.size,rec))
+
 def ref_inset(form, key, sources):
-    if key in {"root", "opening", "belly", "fork", "tips"}:
-        return sources["摆放"].crop((335, 625, 714, 909)), "摆放图 · 尾根至双叶"
-    if key == "hem":
-        box = (1262, 348, 1446, 488) if form == "mature" else (1275, 369, 1470, 501)
-        return sources["摆放"].crop(box), "摆放图 · 裙缘"
-    if key in INSETS:
-        return sources["摆放"].crop(DETAILS[form][INSETS[key]]), "摆放图 · 局部"
-    if key == "hair":
-        return sources["五视图"].crop((1137, 2, 1424, 265) if form == "mature"
-                                    else (1182, 9, 1500, 335)), "五视图 · 后发"
-    return band(sources["立绘"], form, key), "确认立绘"
+    if key in ANATOMY:
+        panel=ANATOMY[key]
+        return source_panel(form,"structure",panel,sources), f"结构原画 · {panel}"
+    if key in DETAIL:
+        panel="details."+DETAIL[key]
+        return source_panel(form,"5view",panel,sources), f"五视细节 · {DETAIL[key]}"
+    panel="rear" if key in {"hair","finish-back"} else "front"
+    return band(source_panel(form,"5view",panel,sources),form,key), "五视原画 · "+panel
 
 
 def plate(tiles, dest):
@@ -212,12 +208,13 @@ def tail_panel(folder, dest, revision):
 
 def page(form, report, dest, folder, refs, shots, motion, issues):
     rev = report["revision"]
-    sources = {name: visible(path) for name, path in refs.items() if path.is_file()}
-    if sources["摆放"].size != (1672, 941):
-        raise ValueError("摆放图尺寸与标定不匹配")
+    sources = {}
+    for name,path in refs.items():
+        with Image.open(path) as im:
+            sources[name] = im.convert("RGBA")  # Keep native origin: registered ROIs are sheet coordinates.
     images = {shot: visible(path) for shot, path in shots.items() if path.is_file()}
     sheet = dest / f"{form}-lineup.png"
-    lineup(form, folder, refs["五视图"], sheet)
+    lineup(form, folder, refs["五视图"], sheet, registered_dir=WORK/"calibration"/("current-"+form))
     counts = Counter(r["decision"] for r in report["checks"].values())
     title = f"{form.capitalize()} · {rev}"
     state = "未通过" if issues else "记录齐全 · 逐项符合"
@@ -226,7 +223,7 @@ def page(form, report, dest, folder, refs, shots, motion, issues):
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} 逐图审查</title>
     <style>{STYLE}</style><main id="top"><header><small>AQUA　/　角色审查　{rev}</small>
     <h1>{title}　{state}</h1>{heading}<p class="note">先看整身和五视图。局部等框放大，只用来辨认细节。点击图片查看原尺寸。</p>
-    <p>原设与确认立绘决定身份细节。尾根和落点按后给的摆放图及纠正核对。Mature 左下角过宽的旧尾柄不取样。</p></header>
+    <p>作者 4K 原画决定形态。核对站姿和独立抬尾状态、外裙后开缝、裤孔、尾根与蝴蝶结；获准补图只供低角度配色与遮挡参考。</p></header>
     <nav><a href="mature.html">Mature</a><a href="chibi.html">Chibi</a><a href="#top">原图</a>
     <a href="#all">五视图</a><a href="#list">清单</a><a href="#tails">尾部四视图</a><a href="#root">尾根</a><a href="#fork">分叉</a>
     <a href="#motion">动作</a></nav><div class="box refs">"""]
@@ -265,7 +262,7 @@ def page(form, report, dest, folder, refs, shots, motion, issues):
                              key, "angle" if shot == "front" else "front")
             tiles = [ref_inset(form, key, sources)]
             if key in {"face", "eyes", "headband", "ears", "fringe", "apron", "hem", "collar", "shoes"}:
-                tiles.insert(0, (band(sources["立绘"], form, key), "确认立绘"))
+                tiles.insert(0, (band(source_panel(form,"5view","front",sources), form, key), "当前整身 · 正面"))
             for view in (shot, alternate):
                 part = band(images[view], form, key) if view in images else None
                 tiles.append((part, f"{rev} · {SHOTS[view]}"))

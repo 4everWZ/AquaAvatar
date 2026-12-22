@@ -31,6 +31,9 @@ class ReferencePreflightTest(unittest.TestCase):
         for path in (self.cli, self.manifest, self.bindings):
             path.parent.mkdir(parents=True)
         shutil.copyfile(TOOL / self.cli.name, self.cli)
+        (self.cli.parent / "harness").mkdir()
+        for name in ("art_sources.py","ref_calibration.py","blueprint_gates.py","svg_blueprints.py"):
+            shutil.copyfile(TOOL / "harness" / name, self.cli.parent / "harness" / name)
         shutil.copyfile(REPO / "assets" / self.manifest.name, self.manifest)
 
         self.references = json.loads(self.manifest.read_text(encoding="utf-8-sig"))["references"]
@@ -51,9 +54,10 @@ class ReferencePreflightTest(unittest.TestCase):
         self.write_bindings(paths)
         return paths
 
-    def run_preflight(self, *args):
+    def run_preflight(self, *args, current=False, env=None):
         result = subprocess.run(
-            [sys.executable, str(self.cli), *args],
+            [sys.executable, str(self.cli), *([] if current else ["--legacy-control"]), *args],
+            env=env,
             cwd=self.cwd,
             text=True,
             capture_output=True,
@@ -79,6 +83,16 @@ class ReferencePreflightTest(unittest.TestCase):
         self.assertIn("mode: strict", output)
         self.assertEqual(output.count(": OK (PNG "), 4)
 
+    def test_default_uses_six_current_sheets_never_the_legacy_files(self):
+        import os
+        env = dict(os.environ, AQUA_ART_REFERENCE_DIR=str(self.private_dir))
+        self.valid_fixture()
+        code, output = self.run_preflight("--manifest-only", current=True, env=env)
+        self.assertEqual(code, 0, output); self.assertEqual(output.count(": OK (PNG "), 6)
+        self.assertIn("chibi-3view-structure-4k.png", output)
+        code, output = self.run_preflight(current=True, env=env)
+        self.assertNotEqual(code, 0); self.assertIn("six-sheet", output)
+
     def test_strict_reports_missing_and_invalid_map(self):
         code, output = self.run_preflight()
         self.assertEqual(code, 1, output)
@@ -93,7 +107,7 @@ class ReferencePreflightTest(unittest.TestCase):
 
     def test_manifest_only_rejects_duplicate_json_entries(self):
         data = self.manifest.read_text(encoding="utf-8-sig")
-        data = data.replace('"schema_version": 1', '"schema_version": 1, "schema_version": 1')
+        data = data.replace('"schema_version": 2', '"schema_version": 2, "schema_version": 2')
         self.manifest.write_text(data, encoding="utf-8")
         code, output = self.run_preflight("--manifest-only")
         self.assertEqual(code, 1, output)

@@ -1,11 +1,70 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "allowed_use": "local-production-reference-only",
   "redistribution_allowed": false,
+  "current_art": {
+    "id": "owner-4k-2026-12-18",
+    "native_png_size": {
+      "chibi": {
+        "3view": [
+          3840,
+          2160
+        ],
+        "5view": [
+          3520,
+          2352
+        ],
+        "structure": [
+          2880,
+          2880
+        ]
+      },
+      "mature": {
+        "3view": [
+          3232,
+          2560
+        ],
+        "5view": [
+          3520,
+          2352
+        ],
+        "structure": [
+          2880,
+          2880
+        ]
+      }
+    }
+  },
+  "supplementary_art": {
+    "chibi-neutral-under-view": {
+      "form": "chibi",
+      "pose": "neutral-standing",
+      "source": "author-approved-generated",
+      "use": "visual-review-only",
+      "calibrated": false
+    }
+  },
+  "references_role": "legacy-control",
   "references": {
-    "q-design-sheet": {"format": "PNG", "width": 1672, "height": 941},
-    "q-anatomy-sheet": {"format": "PNG", "width": 1448, "height": 1086},
-    "mature-design-sheet": {"format": "PNG", "width": 1672, "height": 941},
-    "mature-anatomy-sheet": {"format": "PNG", "width": 1448, "height": 1086}
+    "q-design-sheet": {
+      "format": "PNG",
+      "width": 1672,
+      "height": 941
+    },
+    "q-anatomy-sheet": {
+      "format": "PNG",
+      "width": 1448,
+      "height": 1086
+    },
+    "mature-design-sheet": {
+      "format": "PNG",
+      "width": 1672,
+      "height": 941
+    },
+    "mature-anatomy-sheet": {
+      "format": "PNG",
+      "width": 1448,
+      "height": 1086
+    }
   }
 }

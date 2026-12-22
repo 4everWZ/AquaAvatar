@@ -30,7 +30,7 @@ $env:CARGO_HOME = Join-Path (Get-Location).Path 'packages/companion/.cargo-home'
 cargo test --locked --manifest-path packages/companion/Cargo.toml
 ```
 
-`--manifest-only` 只校验公开清单。按[示例](tools/art-pipeline/references.local.example.json)在本机配置 `.local/references.json` 后，运行 `pnpm run p0` 核对四张原图。原画、模型源文件、权重、设备标识、凭据和运行原始记录留在本机。
+`--manifest-only` 只校验公开清单。用 `AQUA_ART_REFERENCE_DIR` 指定当前六图目录，或沿用已有私有定位，然后运行 `pnpm run p0` 核对六张原画。[原四图绑定](tools/art-pipeline/references.local.example.json)只用于显式旧版重放。原画、模型源文件、权重、设备标识、凭据和运行原始记录留在本机。
 
 ## 大肥鱼的形象与署名
 

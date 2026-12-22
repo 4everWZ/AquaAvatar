@@ -2,12 +2,25 @@
 import argparse,json,os,socket,subprocess,sys,time,urllib.error,urllib.request,uuid
 from pathlib import Path
 from local_paths import CODE as R, WORK as L, COMFY as C
-p=argparse.ArgumentParser();p.add_argument('--asset',choices=['mature-fullbody','mature-tail','chibi-fullbody','chibi-tail'],default='mature-fullbody');p.add_argument('--condition',choices=['front-left-back','front-only'],default='front-left-back');p.add_argument('--mode',choices=['colored1024','shape512'],default='colored1024');p.add_argument('--views',type=Path);p.add_argument('--gpu',type=int,required=True,help='One free physical CUDA device index; existing incompatible masks are rejected.');p.add_argument('--check-inputs',action='store_true',help='Check code, view files and complete weights without starting a server or using GPU.')
+p=argparse.ArgumentParser();p.add_argument('--art-source',choices=['current','legacy-control'],default='current',help='New generation uses current 4K art. Replaying the old four-source dataset is explicit.');p.add_argument('--check-views',action='store_true',help='Validate registered source panels on CPU without checkpoints, ComfyUI or GPU.');p.add_argument('--asset',choices=['mature-fullbody','mature-tail','chibi-fullbody','chibi-tail'],default='mature-fullbody');p.add_argument('--condition',choices=['front-left-back','front-only'],default='front-left-back');p.add_argument('--mode',choices=['colored1024','shape512'],default='colored1024');p.add_argument('--views',type=Path);p.add_argument('--gpu',type=int,help='One free physical CUDA device index; existing incompatible masks are rejected.');p.add_argument('--check-inputs',action='store_true',help='Check code, view files and complete weights without starting a server or using GPU.')
 p.add_argument('--matte',choices=['illustrated-ground','shadow-separated'],default='illustrated-ground',help='Use a separate stable output directory for the matched Chibi shadow intervention.');p.add_argument('--wait-weights',type=int,default=0,help='Wait at most this many seconds for another local downloader');a=p.parse_args()
 label=a.mode+('-front-only' if a.condition=='front-only' else '')
-if a.gpu<0:raise SystemExit('--gpu must be one nonnegative physical index.')
-if os.environ.get('CUDA_VISIBLE_DEVICES') not in (None,'',str(a.gpu)):raise SystemExit('Existing CUDA_VISIBLE_DEVICES conflicts with --gpu; refusing to change the device.')
-os.environ['CUDA_VISIBLE_DEVICES']=str(a.gpu)
+if not a.check_views:
+ if a.gpu is None or a.gpu<0:raise SystemExit('--gpu must be one nonnegative physical index.')
+ if os.environ.get('CUDA_VISIBLE_DEVICES') not in (None,'',str(a.gpu)):raise SystemExit('Existing CUDA_VISIBLE_DEVICES conflicts with --gpu; refusing to change the device.')
+ os.environ['CUDA_VISIBLE_DEVICES']=str(a.gpu)
+if a.check_views and a.art_source!='current':raise SystemExit('--check-views checks the current source registry; use --check-inputs for explicit legacy controls.')
+current_receipt=None
+if a.art_source=='current':
+ sys.path.insert(0,str(R.parent/'harness'))
+ from art_sources import check_current_book
+ if a.matte=='shadow-separated':raise SystemExit('That matched intervention belongs to --art-source legacy-control; current panels already separate external floor shadows.')
+ a.views=Path(a.views or L/'calibration'/('current-'+a.asset.split('-')[0])).resolve()
+ try:current_receipt=check_current_book(a.views,a.asset,a.condition)
+ except (ValueError,KeyError,OSError) as e:raise SystemExit(str(e)) from None
+ if a.check_views:
+  print(json.dumps(current_receipt,ensure_ascii=False,indent=2));raise SystemExit(0)
+elif a.views and (Path(a.views)/'viewbook.json').is_file() and json.loads((Path(a.views)/'viewbook.json').read_text()).get('art_source')=='current':raise SystemExit('A current-art receipt cannot be run as a legacy control.')
 if a.matte=='shadow-separated' and (a.asset,a.condition,a.mode)!=('chibi-fullbody','front-left-back','colored1024'):
  raise SystemExit('Shadow separation reuses the Chibi three-view colored1024 control.')
 if a.matte=='shadow-separated' and not a.views:a.views=L/'calibration/chibi-shadow-separated'
@@ -38,6 +51,9 @@ db=L/'comfy-runtime';out=L/'runs'/{'mature-fullbody':'pixal','mature-tail':'pixa
 if a.matte=='shadow-separated':
  out=L/'runs/pixal-chibi-shadow-separated'
  if (out/(label+'-result.json')).is_file():raise SystemExit('A counterfactual receipt already exists; inspect it rather than overwriting it.')
+if current_receipt:
+ out=L/'runs'/('pixal-'+current_receipt['set_id']+'-'+a.asset)
+ if (out/(label+'-result.json')).is_file():raise SystemExit('A result for this current art/pose/condition already exists; inspect it instead of resampling.')
 if a.asset=='chibi-tail' and (out/(label+'-result.json')).is_file():raise SystemExit('Existing private isolated-tail receipt; inspect it instead of overwriting the original run.')
 out.mkdir(parents=True,exist_ok=True);db.mkdir(exist_ok=True)
 for d in ('user','temp'): (db/d).mkdir(exist_ok=True)
@@ -79,6 +95,8 @@ with LOG.open('w') as log:
    except Exception:pass
    if pid in h:
     item=h[pid];status=item.get('status',{});slim={'asset':a.asset,'matte':'isolated-specimen-clean' if a.asset=='chibi-tail' else a.matte,'profile':a.mode,'condition':a.condition,'prompt_id':pid,'elapsed_s':round(time.monotonic()-t,2),'physical_gpu':a.gpu,'gpu_total_smi_initial_mib':initial,'gpu_total_smi_sampled_peak_mib':peak,'status':status,'outputs':item.get('outputs',{})}
+    slim['art_source']=a.art_source
+    if current_receipt:slim.update(input_reference=current_receipt,matte='current-ink-rim-separated')
     (out/(label+'-result.json')).write_text(json.dumps(slim,indent=2)+'\n')
     if status.get('status_str')!='success':raise RuntimeError('Pipeline stopped: '+str([(m[1].get('node_id'),m[1].get('exception_message')) for m in status.get('messages',[]) if m[0]=='execution_error'])[:950])
     print('SUCCESS',a.mode,'wall_s',slim['elapsed_s'],'device sampled peak MiB',peak,'outputs',slim['outputs'],flush=True);break

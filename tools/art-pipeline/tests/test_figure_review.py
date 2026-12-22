@@ -40,6 +40,8 @@ class ReviewEvidenceTests(unittest.TestCase):
             row.update(decision="pass", observation="斜后可见双叶", action="保留形状")
         paths = {"hero": self.frame}
         self.assertFalse(blockers(self.report, paths, paths, [self.frame], self.stamp))
+        historical = {k:v for k,v in self.report.items() if k != "art_set"}
+        self.assertTrue(any("旧立绘" in issue for issue in blockers(historical,paths,paths,[self.frame],self.stamp)))
         self.assertTrue(blockers(self.report, paths, paths, [], self.stamp))
         self.assertTrue(blockers(self.report, {}, paths, [self.frame], self.stamp-1))
         self.assertTrue(blockers(self.report, {}, {"hero": self.record.with_suffix(".png")},

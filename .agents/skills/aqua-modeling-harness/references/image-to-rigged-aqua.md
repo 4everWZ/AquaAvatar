@@ -1,10 +1,31 @@
 # 用实际立绘生成、修整并验收 Aqua 的三维候选
 
-从已存在的 Mature 或 Chibi 原画出发，先拿到可旋转的真实表面，再决定是否值得投入布线、材质和绑定。Mature 和 Chibi 已分别从自己的设定页标定并实测；两种形态不交换视图、尾部几何或验收数据。Mature 单独尾部的修整见 §3–4，Chibi 全身的匹配试验和失败部位见 §5。
+从两种形态各自的最新 4K 原画提取真实机位、生成可旋转的候选，再评价布线、材质及绑定。§2–5 保留早期旧图实验的命令和观察，供对照复现。
 
 - **能直接打开的工作流：**[多视图 Pixal3D ComfyUI 图](../../../../tools/art-pipeline/direct3d/workflows/aqua-pixal-multiview.json)。它使用 ComfyUI 官方核心节点，不需社区自定义节点；输入为已抠好的三张真实视图。图中没有为缺失侧面放入生成图。
-- **从哪条资产出发：**全身用同一形态的正、侧、背设定图，前后两个斜角留作对照；尾巴用同一解剖设定页的独立尾部标本，分别取深色背面、侧面、浅色腹面。不要把尾部的“背面”误当成整个人的后视图。
+- **当前输入：**同形态的整身正、侧、背，前后斜角留出审查。结构页用于裙裤、尾孔和配色，抬尾/截面图不充当站姿机位。
 - **怎样判定可用：**先对照原画、固定机位素模、尾叶截面和临时形变。只有造型通过[逐图审查](../../../../tools/art-pipeline/figure-review.md)才进入现有绑定与打包。接着走[美术约束](../../../../docs/mature-art.md)、[动作规范](../../../../docs/pet-animation.md)及本 skill 的 [G1–G5](../SKILL.md#five-alignment-gates)。原始网格、局部对照与桌宠正在使用的资产是三个不同对象。
+
+## 当前原画与下一次有判别力的生成
+
+默认艺术源是 12 月 18 日绘制的六张 4K 原画：Chibi 和 Mature 各自使用一套三视转面、五视细节和结构页。[清单](../../../../assets/references.json)登记原生尺寸，[面板表](../../../../tools/art-pipeline/harness/ref_calibration.py)是唯一裁框来源。旧四图留给显式 `legacy-control` 重放。后文历史数值说明旧输入下的得失，不能给新版角色定造型、尺寸或阈值。
+
+**相机与用途。** 站姿正面用五视页的 `front`；左侧与正后用三视转面的 `side`、`rear`。三视页的中间格是后斜，不是侧面或正面。前斜和后斜留出审形。作者另批准了 Chibi 中立低角度补图，登记为 `supplementary / author-approved-generated`，用于侧后下方的双叶腹色、前后缘与尾口衣层观感；它不替换六张作者原画，不计入相机条件或截面测量。面板登记形态、原图、区域、姿势和用途；跨画页按可见头顶至落地边缘归一，不单独缩放双叶。原画是画家转面，不宣称相机外参已实测。
+
+**裙裤、尾口与配色。** 各形态结构页第二排的四个阶段说明外裙后开缝、南瓜裤独立的带布边尾孔、尾根穿过裤孔、外层裙摆/蝴蝶结在尾根前面遮挡。按这个分层建模；尾根从骨盆后方延续，鞋、裙、裤、尾不熔为一块。`tail_hole_macro` 查孔缘与皮肤接触，`lift_bloomer` 是另一抬尾姿势的腹面与衣边参考，`cs_upper/cs_mid` 是柄截面。分别核正后蓝背、侧面浅色过渡和抬尾时可见的双叶腹色。Chibi 获准的补图在低位后斜看见双叶从饱和亮蓝过渡到青蓝，靠远端边缘才变浅，中央分叉仍为蓝色；不要做成整叶白底。原画的侧躯浅腹与补图的低位视角各对各。孔径、两片远侧厚度及运动中的互穿不能从单幅图读取；绑定后才做弯曲、抬落和回中测试。
+
+**CPU 预检与下一次单卡试验。** 从仓库根使用 §1 的 `T/Q/C/W`；`AQUA_ART_REFERENCE_DIR` 指向六张原图同在的私有目录。已配置旧本机索引时可以用它定位上层原画目录，不会把索引里的 v1 文件当作新图。
+
+~~~bash
+"$Q" tools/art-pipeline/preflight.py
+"$Q" "$T/scripts/prepare_current_views.py" --form chibi
+"$Q" "$T/scripts/prepare_current_views.py" --form mature
+"$Q" "$T/scripts/run_pixal.py" --asset chibi-fullbody --check-views
+~~~
+
+实际 RGB/透明度/灰底、五个完整机位放在 `$W/calibration/current-<form>/current-views-review.jpg`；`current-structure-review.jpg` 按姿态分列十二个结构格，`viewbook.json` 保留原生尺寸、裁框、输入/留出、四阶段顺序。重编码但解码后像素相同仍可重放；把同名的左右、前后或旧 PNG 错拷进来会被拦。缺少同姿的独立尾背/侧/腹图时，当前路由不运行 `*-tail`；立起的浅腹不能冒充中立底视。
+
+下一次仅选 Chibi 当前三视全身、固定种子 56/42/42/43、FOV 20°、colored1024。空闲单卡与完整权重到位后先执行 `"$C" "$T/scripts/run_pixal.py" --asset chibi-fullbody --gpu "$GPU" --check-inputs`；此步不过不启动推理。正式运行同一命令去掉 `--check-inputs`，候选与旧试验分目录。以两张留出角和低机位素模检查肥尾、裤孔/大蝴蝶结、鞋间/尾下桥接、脸与耳鳍。与旧输入生成的形貌只能作历史比较；当前两形态均尚未由这套输入重新生成或验收。
 
 ## 1．准备环境与私有工作区
 
@@ -43,7 +64,7 @@ C="$W/venvs/comfy/bin/python"
 
 **为何没直接选单图 Tripo。** 先用[开源 TripoSR 代码](https://github.com/VAST-AI-Research/TripoSR/tree/107cefdc244c39106fa830359024f6a2f1c78871)和[固定权重](https://huggingface.co/stabilityai/TripoSR/tree/5b521936b01fbe1890f6f9baed0254ab6351c04a)做过低成本单正面对照。192 分辨率得 55,446 个三角面，侧面宽/身高 0.534（画 0.387），背部和尾叶被错误补全。这不是付费 Tripo 产品的测试；目前选择能用真实多视图约束、且可在一张 3090 上复现的 Pixal 链。
 
-## 2．做一个真正可比的全身或局部实验
+## 2．旧图受控复现：Mature 全身与独立尾
 
 先核对整张原始设计页、形态和尾根/叉尖。本节的 Mature 全身坐标只适用于其 1672×941 设定页，独立尾部是 1448×1086 的 Mature 解剖页。Chibi 的真实侧面位于自己的解剖页，从 §5 的独立标定开始。输入变化时重标视图边界、比例、裁切及朝向；同尺寸不是同一张图。原画保留在私有目录。以下文件名是调用者给自己的原图设置的本地引用。
 
@@ -58,9 +79,9 @@ C="$W/venvs/comfy/bin/python"
 
 ~~~bash
 GPU=1
-"$C" "$T/scripts/run_pixal.py" --asset mature-tail --condition front-left-back --mode colored1024 --views "$W/calibration/mature-tail" --gpu "$GPU" --check-inputs
+"$C" "$T/scripts/run_pixal.py" --art-source legacy-control --asset mature-tail --condition front-left-back --mode colored1024 --views "$W/calibration/mature-tail" --gpu "$GPU" --check-inputs
 # 选一条实际要做的实验：同样的资产/视角/种子只需运行一次。
-"$C" "$T/scripts/run_pixal.py" --asset mature-tail --condition front-left-back --mode colored1024 --views "$W/calibration/mature-tail" --gpu "$GPU"
+"$C" "$T/scripts/run_pixal.py" --art-source legacy-control --asset mature-tail --condition front-left-back --mode colored1024 --views "$W/calibration/mature-tail" --gpu "$GPU"
 # 要重做全身视角对照时：mature-fullbody + $W/calibration/mature，分别设 front-only 和 front-left-back。
 ~~~
 
@@ -112,7 +133,7 @@ RAW="/absolute/private/path/to/the-isolated-tail.glb"
 
 **下一次需要的美术证据**：同一中立姿势下，从左叶反侧或斜下方看叉叶前后缘如何相接的一张标注或速写。没有它，先保留尾梗体积、左尖和现有分叉，不再猜着削。随后在同一条摆动里看梗、中、叉、两叶的迟滞与回弹。A1/A3 逐图通过，再拟合骨盆，检查裙摆、手脚、遮挡和桌面端双形态。
 
-## 5．Chibi：三视图把肥尾找回来了吗？
+## 5．旧 Chibi 图：三视图把肥尾找回来了吗？
 
 Chibi 的 1448×1086 解剖页有同排正、侧、背，侧面鼻尖向画面左。1672×941 整身设定页的中间两格才是前后斜视，不是假定的正侧面。三张真实输入在各自格子保留头顶开口、耳鳍、白围裙、双脚与尾梢，统一头顶到站立面尺度；两张斜视只供审美对照。这五张手绘不等价于校准后的五机位。解剖页下方另有 Chibi 自己的独立尾部背、侧、腹面标本，同脚底附近的尾巴不是同一姿态；它没有被塞入全身模型的相机槽。
 
@@ -121,7 +142,7 @@ Chibi 的 1448×1086 解剖页有同排正、侧、背，侧面鼻尖向画面�
 # 复现历史试验时，两组使用完全相同的这套输入；已有真实收据与 GLB 时直接跳到审查。
 GPU=1
 for condition in front-only front-left-back; do
-  "$C" "$T/scripts/run_pixal.py" --asset chibi-fullbody --mode colored1024 --views "$W/calibration/chibi" --condition "$condition" --gpu "$GPU"
+  "$C" "$T/scripts/run_pixal.py" --art-source legacy-control --asset chibi-fullbody --mode colored1024 --views "$W/calibration/chibi" --condition "$condition" --gpu "$GPU"
 done
 "$Q" "$T/scripts/review_chibi_pair.py" --runs "$W/runs/pixal-chibi" --views "$W/calibration/chibi"
 ~~~
@@ -135,7 +156,7 @@ done
 ~~~bash
 "$Q" "$T/scripts/prepare_chibi_views.py" --anatomy-sheet "$W/refs/q-anatomy-sheet.png" --contact-shadow-from "$W/calibration/chibi" --out "$W/calibration/chibi-shadow-separated"
 # 先看上一步写出的 contact-shadow-audit.jpg；原始三视图网格已有，不要重跑。
-"$C" "$T/scripts/run_pixal.py" --gpu "$GPU" --asset chibi-fullbody --condition front-left-back --mode colored1024 --matte shadow-separated
+"$C" "$T/scripts/run_pixal.py" --art-source legacy-control --gpu "$GPU" --asset chibi-fullbody --condition front-left-back --mode colored1024 --matte shadow-separated
 "$Q" "$T/scripts/review_chibi_pair.py" --runs "$W/runs/pixal-chibi" --views "$W/calibration/chibi" --shadow-runs "$W/runs/pixal-chibi-shadow-separated" --shadow-views "$W/calibration/chibi-shadow-separated"
 ~~~
 
@@ -151,7 +172,7 @@ Q 解剖页下排标为 **Isolated Tail Specimen (External Views)**，背面、�
 
 ~~~bash
 "$Q" "$T/scripts/prepare_chibi_views.py" --isolated-tail --anatomy-sheet "$W/refs/q-anatomy-sheet.png" --out "$W/calibration/chibi-tail"
-"$C" "$T/scripts/run_pixal.py" --asset chibi-tail --condition front-left-back --mode colored1024 --gpu "$GPU"
+"$C" "$T/scripts/run_pixal.py" --art-source legacy-control --asset chibi-tail --condition front-left-back --mode colored1024 --gpu "$GPU"
 RUN="$W/runs/pixal-chibi-tail"
 RAW=$("$Q" -c 'import json,sys; from pathlib import Path; d=Path(sys.argv[1]); j=json.loads((d/"colored1024-result.json").read_text()); assert j["status"]["status_str"]=="success"; o=j["outputs"]["372"]["3d"][0]; print(d/o["subfolder"]/o["filename"])' "$RUN")
 "$Q" "$T/scripts/review_tail.py" --mesh "$RAW" --source "$W/calibration/chibi-tail" --out "$RUN/analysis" --registered-source-frame --extra-return-views

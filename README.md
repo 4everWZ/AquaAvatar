@@ -30,7 +30,7 @@ $env:CARGO_HOME = Join-Path (Get-Location).Path 'packages/companion/.cargo-home'
 cargo test --locked --manifest-path packages/companion/Cargo.toml
 ```
 
-The manifest check only validates public metadata. Configure `.local/references.json` from the [example](tools/art-pipeline/references.local.example.json) and run `pnpm run p0` to verify the four source images. Keep artwork, source models, weights, device identifiers, credentials and raw logs local.
+The manifest check only validates public metadata. Point `AQUA_ART_REFERENCE_DIR` at the six current original sheets and run `pnpm run p0` (the existing private locator is also supported). The [four historical bindings](tools/art-pipeline/references.local.example.json) are for explicit legacy replay. Keep artwork, source models, weights, device identifiers, credentials and raw logs local.
 
 ## Aqua artwork and attribution
 

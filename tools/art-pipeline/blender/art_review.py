@@ -10,7 +10,7 @@ import re
 # Keep the order used for side-by-side review, from the overall silhouette
 # down to the grounded tips, then the final framing and motion.
 CHECKS = (
-    ("proportions", "全身比例", "从鞋底量到头顶，排除发饰和呆毛。Mature 约 7.2 头身，Chibi 约 2.5–2.7 头身。", "front"),
+    ("proportions", "全身比例", "对照该形态当前 4K 原画，按鞋底、头顶与下颌量身高和头身比，排除发饰、呆毛及尾尖。记录视角与可见标志点。", "front"),
     ("silhouette", "姿态与重心", "对齐地面，看头颈、肩胯和支撑脚。Mature 肩颈舒展，Chibi 身形紧凑、站稳。", "angle"),
     ("face", "脸型与表情", "对照脸颊、下颌、鼻口位置和笑意。Mature 下颌柔和，Chibi 圆脸短下巴。", "front"),
     ("eyes", "眉眼与虹膜", "核对眉弧、上睫线、蓝色虹膜和高光。近远眼透视一致，视线落在同一点。", "angle"),
@@ -28,9 +28,9 @@ CHECKS = (
     ("shoes", "鞋带与鞋跟", "核对漆皮圆鞋头、搭带和金扣。Mature 高粗跟，Chibi 厚底矮跟，鞋底和鞋跟贴地。", "side"),
     ("bow", "腰结与飘带", "腰结居中贴合腰带，双环蓬起，飘带沿尾根两侧垂下，与头发和裙褶分开。", "root-rear"),
     ("root", "尾根与骨盆", "从骨盆后方追到尾根，侧面有前后厚度和承托，起点连续，没有空隙、扁片或突起。", "root-side"),
-    ("opening", "裙口与内衬", "斜后查看裙腰开口两侧。内衬遮住接缝，腰带、飘带和裙边不穿进尾根。", "root-angle"),
+    ("opening", "裙口与内衬", "核对外裙后开缝、南瓜裤的独立带布边尾孔、尾根穿孔和最外层蝴蝶结/裙摆。看中立与抬尾时布边、皮肤、飘带的前后遮挡和穿插。", "root-angle"),
     ("stem", "尾柄与收颈", "沿光滑背中线检查尾柄宽度和收颈。Mature 长而渐收，Chibi 短厚饱满，背面无背鳍。", "rear"),
-    ("belly", "腹面与下垂", "看浅色腹面从下垂转为向后拖地。尾长参考 Mature 身高的 55%–67%、Chibi 的 0.9–1.2 个头高。", "side"),
+    ("belly", "腹面与下垂", "在中立侧/后视量本形态的尾柄垂度和尾叶抵地位置；另用抬尾结构图查浅腹。Chibi 低位后斜需保留蓝至青、外缘变浅的渐变。", "side"),
     ("fork", "尾叶与分叉", "沿背腹分色追到浅缺口，双叶宽厚相连。近远叶有透视缩短和遮挡，分叉不得翻面。", "back-angle"),
     ("tips", "叶尖与贴地", "对照叶缘起伏与下垂的外尖，两叶底部各有一段贴地。换背视确认没有悬空或穿地。", "side"),
     ("finish", "色彩与材质", "对照原图和桌面尺寸下的蓝青渐变、肤色与明暗，区分布料、宝石、漆皮和尾叶反光。", "hero"),
@@ -57,7 +57,12 @@ def _fields(record, name, expected):
 
 def validate(report, *, require_pass=False):
     """Raise ValueError for malformed records or checks blocking acceptance."""
-    _fields(report, "report", {"form", "revision", "checks"})
+    required = {"form", "revision", "checks"}
+    if isinstance(report,dict) and "art_set" in report:
+        required.add("art_set")
+        if not isinstance(report["art_set"],str) or not report["art_set"].strip():
+            raise ValueError("art_set 必须标明原画来源")
+    _fields(report, "report", required)
     if report["form"] not in ("mature", "chibi"):
         raise ValueError("form 必须是 mature 或 chibi")
     revision = report["revision"]

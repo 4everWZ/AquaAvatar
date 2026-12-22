@@ -54,17 +54,22 @@ def read_json(path: Path, label: str) -> object:
 def read_manifest(path: Path) -> dict[str, tuple[int, int]]:
     manifest = read_json(path, "manifest")
     if not isinstance(manifest, dict) or manifest.keys() != {
-        "schema_version", "allowed_use", "redistribution_allowed", "references"
+        "schema_version", "allowed_use", "redistribution_allowed", "references", "references_role", "current_art", "supplementary_art"
     }:
         raise ConfigError("manifest has an invalid structure")
-    if type(manifest["schema_version"]) is not int or manifest["schema_version"] != 1:
-        raise ConfigError("manifest schema version must be 1")
+    if type(manifest["schema_version"]) is not int or manifest["schema_version"] != 2:
+        raise ConfigError("manifest schema version must be 2")
     if (
         manifest["allowed_use"] != "local-production-reference-only"
         or manifest["redistribution_allowed"] is not False
     ):
         raise ConfigError("manifest must limit use to local production reference without redistribution")
 
+    if manifest["references_role"] != "legacy-control":
+        raise ConfigError("the four original reference slots must be marked legacy-control")
+    extra = manifest["supplementary_art"]
+    if not isinstance(extra, dict) or any(not isinstance(v,dict) or v.get("form") not in ("chibi","mature") or v.get("source") != "author-approved-generated" or v.get("use") != "visual-review-only" or v.get("calibrated") is not False for v in extra.values()):
+        raise ConfigError("supplementary artwork must be identified and limited to visual review")
     entries = manifest["references"]
     if not isinstance(entries, dict) or entries.keys() != set(SLOTS):
         raise ConfigError("manifest must contain the four reference slots")
@@ -160,12 +165,25 @@ def main() -> int:
         action="store_true",
         help="check the public manifest without reading local bindings or image files",
     )
+    parser.add_argument("--legacy-control", action="store_true", help="validate the archived four slots rather than the current artwork")
     args = parser.parse_args()
     mode = "manifest-only" if args.manifest_only else "strict"
     print(f"Reference preflight mode: {mode}")
     try:
-        dimensions = read_manifest(ROOT / "assets" / "references.json")
-        bindings = None if args.manifest_only else read_bindings(ROOT / ".local" / "references.json")
+        manifest_path = ROOT / "assets" / "references.json"
+        dimensions = read_manifest(manifest_path)
+        if args.legacy_control:
+            bindings = None if args.manifest_only else read_bindings(ROOT / ".local" / "references.json")
+        else:
+            from harness.art_sources import current_spec, resolve_pack, SHEET_PANEL_SPECS
+            try:
+                pack_id, sizes = current_spec(manifest_path)
+                directory = None if args.manifest_only else resolve_pack(bindings=ROOT / ".local" / "references.json")
+            except (KeyError, TypeError, ValueError, OSError):
+                raise ConfigError("current six-sheet manifest or local locator is invalid/incomplete; set AQUA_ART_REFERENCE_DIR") from None
+            dimensions = {SHEET_PANEL_SPECS[f][s]["file"]: size for (f,s),size in sizes.items()}
+            bindings = {name: directory / name for name in dimensions} if directory else None
+            print(f"Current art: {pack_id}")
     except ConfigError as error:
         print(f"FAIL: {error}")
         return 1

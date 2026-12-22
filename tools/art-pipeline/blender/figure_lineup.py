@@ -59,7 +59,7 @@ def _drawing(form, sheet, index):
     return _scale(image, axis[index]-left, crown[index], sole[index])
 
 
-def _model(form, path):
+def _model(form, path, *, full_extent=False):
     with Image.open(path) as image:
         alpha = image.getchannel("A")
         solid = alpha.point(lambda a: 255 if a > 96 else 0)
@@ -67,7 +67,7 @@ def _model(form, path):
         if not box or min(box[:2]) < 1 or box[2] >= image.width or box[3] >= image.height:
             raise ValueError(f"{path.name} 缺少完整的透明边距或人物轮廓")
         _, top, _, sole = box
-        crown = top + round(_CROWN_INSET[form]*(sole-top))
+        crown = top if full_extent else top + round(_CROWN_INSET[form]*(sole-top))
         # Align heads, not the centre of the rectangle enclosing a long tail.
         band = solid.crop((0, crown+1, image.width, crown+round(.05*(sole-crown)))).getbbox()
         if not band:
@@ -78,7 +78,7 @@ def _model(form, path):
         return _scale(image.crop((left, y, right, bottom)), axis-left, crown-y, sole-y)
 
 
-def build(form, folder, reference, dest):
+def build(form, folder, reference, dest, *, registered_dir=None):
     """Write one annotated comparison plate from local images, without Blender."""
     if form not in _LANDMARKS:
         raise ValueError("未知形态，请选 mature 或 chibi")
@@ -86,11 +86,25 @@ def build(form, folder, reference, dest):
     views = [folder / f"{view}.png" for view in VIEWS]
     if dest.resolve() in {p.resolve() for p in [reference, *views]}:
         raise ValueError("图版输出不能覆盖输入原图")
-    with Image.open(reference) as sheet:
-        if sheet.size != (1536, 1024):
-            raise ValueError("需要与标定位置相符的 1536 × 1024 五视图")
-        drawings = [_drawing(form, sheet, i) for i in range(len(VIEWS))]
-    renders = [_model(form, path) for path in views]
+    if registered_dir is not None:
+        # Registered drawings are already isolated by sheet, form, pose, panel and common scale.
+        import sys
+        h = str(Path(__file__).resolve().parents[1] / "harness")
+        if h not in sys.path:
+            sys.path.insert(0,h)
+        from art_sources import check_current_book
+        check_current_book(registered_dir,form+"-fullbody","front-left-back")
+        names=("front","front_three_quarter","left","rear_three_quarter","back")
+        drawing_paths = [Path(registered_dir)/(name+".png") for name in names]
+        if dest.resolve() in {p.resolve() for p in drawing_paths}:
+            raise ValueError("图版输出不能覆盖原画面板")
+        drawings = [_model(form,p,full_extent=True) for p in drawing_paths]
+    else:
+        with Image.open(reference) as sheet:
+            if sheet.size != (1536, 1024):
+                raise ValueError("旧图重放需要对应 1536 × 1024 标定")
+            drawings = [_drawing(form,sheet,i) for i in range(len(VIEWS))]
+    renders = [_model(form,path,full_extent=registered_dir is not None) for path in views]
     columns = []
     gutter, sidebar = 24, 162
     width = sidebar
@@ -111,7 +125,8 @@ def build(form, folder, reference, dest):
     small = ImageFont.truetype("msyh.ttc", 21)
     title = ImageFont.truetype("msyhbd.ttc", 37)
     draw.text((32, 43), f"{form.capitalize()}    /    五视图等高对照", navy, title, anchor="lm")
-    draw.text((width-30, 43), "鞋底至估算头顶等高，保留发饰与呆毛。角度为模型机位。", quiet, small, anchor="rm")
+    desc = "可见上下缘等高，保留呆毛、鞋与尾尖。角度为模型机位。" if registered_dir is not None else "鞋底至估算头顶等高，保留发饰与呆毛。角度为模型机位。"
+    draw.text((width-30,43),desc,quiet,small,anchor="rm")
     draw.rectangle((0, 83, width, header), fill="#eaf0fa")
     for i, (start, _, end) in enumerate(columns):
         label = VIEW_LABELS[VIEWS[i]]
@@ -137,6 +152,8 @@ def build(form, folder, reference, dest):
             (baseline-hem_lift, "原画前裙缘", "#ae6753"),
             (baseline, "鞋底", "#316493"),
         )
+        if registered_dir is not None:
+            guides = ((baseline-_HEIGHT,"可见上缘","#477db0"),(baseline,"可见下缘","#316493"))
         overlay = ImageDraw.Draw(plate, "RGBA")
         for line, text, ink in guides:
             draw.text((sidebar-18, line), text, ink, small, anchor="rm")
@@ -147,6 +164,8 @@ def build(form, folder, reference, dest):
                     for x in range(start+6, end-6, 18):
                         overlay.line((x, line, min(x+9, end-6), line), ink+"83", width=2)
     note = "橙线取原画正面深蓝外裙的下缘。头顶为目测位置，精确头身比需在模型上复核头顶、下颌和鞋底。"
+    if registered_dir is not None:
+        note = "原画取当前 4K 正、前斜、侧、后斜和后面板。上下缘归一仅用于观察轮廓，不代表骨架尺度。"
     draw.text((32, height-43), note, quiet, small, anchor="lm")
     dest.parent.mkdir(parents=True, exist_ok=True)
     plate.save(dest, format="PNG")
