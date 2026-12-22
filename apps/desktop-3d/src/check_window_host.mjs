@@ -9,7 +9,7 @@ function eq(a,b) {
   const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&eq(a[k],b[k]));
 }
 
-function observeFace(h){
+export function observeFace(h){
   function pixels(p){
     const c=h.canvas(),gl=c.getContext('webgl2');h.draw(p);
     const a=new Uint8Array(c.width*c.height*4);

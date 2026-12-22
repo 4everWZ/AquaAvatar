@@ -72,12 +72,24 @@ impl ToyRound {
             rest_until: 0,
         }
     }
+    // Object coordinates use the existing 58%-width paint origin. The body centre
+    // uses 50%; both are measured from the same native window and available span.
+    fn body_in_prop_space(at: [f64; 2], span_x: f64) -> Option<[f64; 2]> {
+        (span_x.is_finite() && span_x > 0.).then(|| [at[0] - (0.58 - 0.50) / span_x, at[1]])
+    }
+    fn dock(bead: Bead, at: [f64; 2], body: [f64; 2], span_x: f64) -> [f64; 2] {
+        let dx = (bead.point[0] - body[0]) * span_x;
+        // Stop on the approach side, leaving up to 15% of this window's width
+        // between body and object. Never step away from an already-near bead.
+        let clearance = dx.signum() * (0.72 * dx.abs()).min(0.15);
+        [(at[0] + (dx - clearance) / span_x).clamp(0., 1.), bead.point[1]]
+    }
     fn choose(&self, at: [f64; 2]) -> Option<Bead> {
         self.beads
             .iter()
             .filter(|b| {
                 let d = distance(at, b.point);
-                valid_point(b.point) && d > MOTION_ARRIVAL_TOLERANCE && d <= 0.35
+                valid_point(b.point) && d <= 0.35
             })
             .min_by(|a, b| {
                 distance(at, a.point)
@@ -139,6 +151,7 @@ impl Life {
     /// Consume this wake even if unsuitable. Returning from DND cannot resurrect it.
     pub(crate) fn consider_own_play(
         &mut self,
+        view_widths: Option<f64>,
         context: AutonomyContext,
         clock: Clock,
         quiet_nap_secs: u64,
@@ -173,8 +186,9 @@ impl Life {
         {
             return false;
         }
+        let Some(span_x) = view_widths else { return false; };
         if self
-            .toy_action(self.revision(), ToyAction::Offer, context, clock)
+            .toy_action(span_x, self.revision(), ToyAction::Offer, context, clock)
             .is_err()
         {
             return false;
@@ -186,6 +200,7 @@ impl Life {
     }
     pub(crate) fn toy_action(
         &mut self,
+        span_x: f64,
         revision: u64,
         action: ToyAction,
         ctx: AutonomyContext,
@@ -207,18 +222,19 @@ impl Life {
         if !ctx.eligible() || ctx.fullscreen || self.energy() <= 25 {
             return Err("她现在不方便追玩具。".into());
         }
+        let body = ToyRound::body_in_prop_space(ctx.point, span_x).ok_or("角色窗口没有可用的水平活动范围。")?;
         let mut r = match action {
             ToyAction::Offer if self.toys.is_none() && self.activity == Idle => {
                 ToyRound::laid(ctx.point)
             }
             ToyAction::Nudge { id } => {
                 let mut r = self.toys.clone().ok_or("这轮玩具已经收起。")?;
-                r.nudge(id, ctx.point);
+                r.nudge(id, body);
                 r
             }
             _ => return Err("等她空闲后再放玩具吧。".into()),
         };
-        let bead = r.choose(ctx.point).ok_or("附近没有可追的玩具。")?;
+        let bead = r.choose(body).ok_or("附近没有可追的玩具。")?;
         if self.motion.is_some() {
             self.record_motion(ctx.point, MotionOutcome::Cancelled, clock.now);
         }
@@ -228,7 +244,7 @@ impl Life {
         self.last_decision = None;
         self.authorize_goal(
             StrollGoal {
-                point: bead.point,
+                point: ToyRound::dock(bead, ctx.point, body, span_x),
                 prompt: "轻快地走到玩具旁".into(),
                 urgency: 0.48,
                 gaze: None,
@@ -287,14 +303,14 @@ mod tests {
         let c = ctx(0.409, 0.55);
         let base = Life::new(start - 32);
         let (mut rested, at) = natural_nap(base.clone(), start, c);
-        assert!(rested.consider_own_play(c, clk(at), 45, true));
+        assert!(rested.consider_own_play(Some(3.0), c, clk(at), 45, true));
         let r = rested.toys.as_ref().unwrap();
         assert_eq!((r.target, r.initiator), (ToyId::Coral, PlayInitiator::Aqua));
         let mut low = base.clone();
         low.energy_ticks = 48 * ENERGY_UNIT;
         let (mut tired, at) = natural_nap(low, start, c);
         assert!(tired.energy() < 60);
-        assert!(!tired.consider_own_play(c, clk(at), 45, true));
+        assert!(!tired.consider_own_play(Some(3.0), c, clk(at), 45, true));
         let mut exercised = base.clone();
         let goal = StrollGoal {
             point: [0.48, 0.55],
@@ -315,7 +331,7 @@ mod tests {
             )
             .unwrap();
         let (mut exercised, at) = natural_nap(exercised, start, c);
-        assert!(!exercised.consider_own_play(c, clk(at), 50, true));
+        assert!(!exercised.consider_own_play(Some(3.0), c, clk(at), 50, true));
         assert!(exercised.toys.is_none() && exercised.autonomy_eligible(clk(at)));
         for reason in [
             "focus",
@@ -349,9 +365,9 @@ mod tests {
                 "expired" => clock.now += 6,
                 _ => unreachable!(),
             }
-            assert!(!l.consider_own_play(view, clock, seen, quiet), "{reason}");
+            assert!(!l.consider_own_play(Some(3.0), view, clock, seen, quiet), "{reason}");
             assert!(
-                !l.consider_own_play(c, clk(at + 1), 50, true),
+                !l.consider_own_play(Some(3.0), c, clk(at + 1), 50, true),
                 "retried consumed wake: {reason}"
             );
         }
@@ -360,7 +376,7 @@ mod tests {
         early
             .desktop_menu("idle", None, c, clk(start + 60))
             .unwrap();
-        assert!(!early.consider_own_play(c, clk(start + 60), 60, true));
+        assert!(!early.consider_own_play(Some(3.0), c, clk(start + 60), 60, true));
     }
     #[test]
     fn interruption_and_restart_cannot_replay_play_but_owner_keeps_their_controls() {
@@ -369,8 +385,8 @@ mod tests {
         let (mut l, t) = natural_nap(Life::new(start - 1), start, c);
         let mut disconnected: Life =
             serde_json::from_value(serde_json::to_value(&l).unwrap()).unwrap();
-        assert!(!disconnected.consider_own_play(c, clk(t), 100, true));
-        assert!(l.consider_own_play(c, clk(t), 45, true));
+        assert!(!disconnected.consider_own_play(Some(3.0), c, clk(t), 100, true));
+        assert!(l.consider_own_play(Some(3.0), c, clk(t), 45, true));
         let old = l.revision();
         l.autonomy_poll(
             AutonomyContext {
@@ -386,11 +402,11 @@ mod tests {
         let saved: Life = serde_json::from_value(serde_json::to_value(&l).unwrap()).unwrap();
         let (mut after, at) = natural_nap(saved, t + 12 * 60, c);
         assert!(
-            !after.consider_own_play(c, clk(at), 115, true),
+            !after.consider_own_play(Some(3.0), c, clk(at), 115, true),
             "persistent cooldown"
         );
         after
-            .toy_action(after.revision(), ToyAction::Offer, c, clk(at))
+            .toy_action(3.0, after.revision(), ToyAction::Offer, c, clk(at))
             .unwrap();
         assert_eq!(after.toys.as_ref().unwrap().initiator, PlayInitiator::Owner);
         after.autonomy_poll(
@@ -405,11 +421,11 @@ mod tests {
             "user-directed play keeps the existing behavior"
         );
         after
-            .toy_action(after.revision(), ToyAction::PutAway, c, clk(at + 2))
+            .toy_action(3.0, after.revision(), ToyAction::PutAway, c, clk(at + 2))
             .unwrap();
         let (mut later, new_time) = natural_nap(after, at + 46 * 60, c);
         assert!(
-            later.consider_own_play(c, clk(new_time), 45, true),
+            later.consider_own_play(Some(3.0), c, clk(new_time), 45, true),
             "a genuinely new eligible wake can play"
         );
         later
@@ -425,7 +441,7 @@ mod tests {
             (0.409, 0.61, ToyId::Coral),
             (0.84, 0.77, ToyId::Pearl),
             (0.971, 0.49, ToyId::Coral),
-            (0.959, 0.49, ToyId::Pearl),
+            (0.959, 0.49, ToyId::Coral),
         ] {
             let mut r = ToyRound::laid([x, y]);
             let bead = r.choose([x, y]).unwrap();
@@ -435,15 +451,33 @@ mod tests {
         }
     }
     #[test]
+    fn same_fixed_pearl_is_approached_from_opposite_sides_without_moving_either_object() {
+        for span in [0.75,1.67,3.4,8.0] {
+            let r = ToyRound::laid([0.34,0.61]); let pearl = r.beads[0];
+            for side in [-1.,1.] {
+                let at = [pearl.point[0]+0.08/span - side*0.052,pearl.point[1]];
+                let body = ToyRound::body_in_prop_space(at,span).unwrap();
+                assert_eq!(r.choose(body),Some(pearl));
+                let dock = ToyRound::dock(pearl,at,body,span);
+                let dx=(pearl.point[0]-ToyRound::body_in_prop_space(dock,span).unwrap()[0])*span;
+                assert!(dx*side>0. && dx.abs()<=0.150001);
+                assert!((dock[0]-at[0])*side>0.);
+                assert_eq!(r.beads[0].point,pearl.point);
+            }
+        }
+        for bad in [0.,-1.,f64::NAN] {assert!(ToyRound::body_in_prop_space([0.5,0.6],bad).is_none());}
+    }
+    #[test]
     fn target_move_invalidates_old_receipt_and_does_not_fake_arrival() {
         let mut life = Life::new(100);
         let c = ctx(0.34, 0.61);
-        life.toy_action(life.revision(), ToyAction::Offer, c, clk(100))
+        life.toy_action(3.0, life.revision(), ToyAction::Offer, c, clk(100))
             .unwrap();
         let first = life.snapshot();
         let pearl = first.motion.unwrap().point;
         assert_eq!(first.toys.unwrap().target, ToyId::Pearl);
         life.toy_action(
+            3.0,
             first.revision,
             ToyAction::Nudge { id: ToyId::Pearl },
             c,
@@ -461,7 +495,7 @@ mod tests {
             .motion_receipt(next.revision, pearl, MotionOutcome::Arrived, clk(103))
             .is_err());
         assert!(life
-            .toy_action(first.revision, ToyAction::PutAway, c, clk(103))
+            .toy_action(3.0, first.revision, ToyAction::PutAway, c, clk(103))
             .is_err());
         assert_eq!(life.toys.as_ref().unwrap().phase, PlayPhase::Approaching);
         life.motion_receipt(next.revision, coral, MotionOutcome::Arrived, clk(104))
@@ -481,9 +515,9 @@ mod tests {
             ..c
         };
         assert!(life
-            .toy_action(life.revision(), ToyAction::Offer, unavailable, clk(100))
+            .toy_action(3.0, life.revision(), ToyAction::Offer, unavailable, clk(100))
             .is_err());
-        life.toy_action(life.revision(), ToyAction::Offer, c, clk(100))
+        life.toy_action(3.0, life.revision(), ToyAction::Offer, c, clk(100))
             .unwrap();
         let current = life.revision();
         let mut loaded: Life =
@@ -495,13 +529,13 @@ mod tests {
         life.cancel_autonomous_motion(clk(101));
         assert!(life.toys.is_none() && life.motion.is_none());
         assert!(life
-            .toy_action(current, ToyAction::Nudge { id: ToyId::Pearl }, c, clk(102))
+            .toy_action(3.0, current, ToyAction::Nudge { id: ToyId::Pearl }, c, clk(102))
             .is_err());
-        life.toy_action(life.revision(), ToyAction::Offer, c, clk(102))
+        life.toy_action(3.0, life.revision(), ToyAction::Offer, c, clk(102))
             .unwrap();
         life.autonomy_poll(unavailable, clk(103));
         assert!(life.toys.is_none() && life.motion.is_none());
-        life.toy_action(life.revision(), ToyAction::Offer, c, clk(104))
+        life.toy_action(3.0, life.revision(), ToyAction::Offer, c, clk(104))
             .unwrap();
         life.autonomy_poll(
             AutonomyContext {

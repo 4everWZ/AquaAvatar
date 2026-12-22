@@ -5,7 +5,8 @@ import { parseGlbBrowser, createBrowserGlRenderer } from '../../../packages/aqua
 import { followLife } from './autonomous_motion.mjs';
 import { installControls } from './pet_controls.mjs';
 import { connectStomach } from './stomach.mjs';
-import {createToyLayer} from './play_toys.mjs';
+import {createToyLayer,createToyGlance} from './play_toys.mjs';
+import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 import { createNavigation, toWindow } from './navigation.mjs';
 
 const $ = selector => document.querySelector(selector);
@@ -33,6 +34,10 @@ let shelfVersion, currentLife, stroll = null, pollTimer, lastTime, toyLayer;
 let stage = 'startup';
 const active = () => renderer && !paused && !dragging && !editing && !hidden && !document.hidden;
 const attention = createTailAttention(engine);
+// A granted window glance takes priority over an optional toy look.
+let toySight=null,edgeSight=null;
+function sight(owner,p){if(owner==='edge')edgeSight=p;else toySight=p;engine.setGazeTarget(edgeSight??toySight);}
+const toyGlance=createToyGlance({set:p=>sight('toy',p),project:(uv,root)=>renderer?.gazeTarget(uv,[root[0],root[1]+EYE_HEIGHT,root[2]])});
 let observeMotion, edgeSource, captureRig; // No ordinary startup source or watcher.
 
 function trackPointer(point) {
@@ -57,6 +62,7 @@ async function switchForm(next) {
   loading = $('#form').disabled = true;
   let view;
   try {
+    toyGlance.cancel();
     if(edgeSource) await edgeSource.close();
     stage = 'read ' + next;
     const asset = parseGlbBrowser(await invoke('avatar_asset', { form: next }));
@@ -103,6 +109,7 @@ async function switchForm(next) {
 }
 
 function stepBody(dt) {
+  if(toyLayer?.active())toyGlance.advance(toyLayer.target(),frame.rootPosition);
   edgeSource?.advance(frame.rootPosition);
   frame=engine.step(dt);
   return frame;
@@ -134,6 +141,8 @@ function showChat(chat) {
 
 function showShelf({ catalog, life }) {
   toyLayer?.update(life);
+  const observed=life.toys?.phase==='beside' && life.toys.beads.find(b=>b.id===life.toys.target);
+  toyGlance.update(observed ? [observed.id,...observed.point].join('/') : null);
   shelfVersion = life.revision;
   currentPosture = life.display_posture ?? life.posture;
   $('[data-posture=invite]').textContent = life.pending ? '取消邀请' : '邀她休息';
@@ -186,7 +195,7 @@ async function applyLife(result, observation) {
   const { life, blocked } = result;
   if(blocked && edgeSource) await edgeSource.close();
   showShelf(result);
-  if(blocked)toyLayer?.clear();
+  if(blocked){toyGlance.cancel();toyLayer?.clear();}
   describeMotion(life, blocked);
   if (manual || (!active() && !verifying)) return;
   if (mood !== result.mood) {
@@ -261,7 +270,7 @@ async function finishMovement() {
 }
 
 async function interrupt() {
-  toyLayer?.clear();
+  toyGlance.cancel();toyLayer?.clear();
   if(edgeSource) await edgeSource.close();
   attention.reset();
   const old = stroll;
@@ -352,6 +361,7 @@ function wire(onPosture = posture, contactCheck = null) {
       if (!verifying) await visibility();
     },
     touch: async kind => {
+      toyGlance.cancel();
       const sample=contactCheck?.current;
       if(sample)sample.kind=kind;
       mood = await invoke('desktop_touch', { kind });
@@ -735,13 +745,14 @@ try {
   await nav.sync();
   frame = engine.getState().frame;
   let checkRig;
-  if(status.edgeCheck)captureRig=asset=>{checkRig=asset;};
+  if(status.edgeCheck||status.toyCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
   if(status.toyCheck){
     stage='virtual toy play';wire();await permit(true);
     const {checkPlayToys}=await import('./check_play_toys.mjs');
     const result=await checkPlayToys({invoke,posture,nav,poll,autonomous:status.selfPlayCheck,step:()=>stepBody(1/60),render:()=>render(renderer,$('canvas')),
-      probe:p=>controls.probe(p),paint:()=>toyLayer.paint(),finish:finishMovement,
+      probe:p=>controls.probe(p),paint:()=>toyLayer.paint(),finish:finishMovement,glancing:()=>toyGlance.active(),
+      canvas:()=>$('canvas'),rig:()=>checkRig,readPose:()=>frame,draw:p=>renderer.render(p),switchForm,
       refresh:async()=>{const s=await invoke('desktop_status');await applyLife({life:s.chat.world_state.life,mood:s.chat.world_state.mood,blocked:false},attention.observe());}});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
   }else if(status.bubbleGeometryCheck){
@@ -752,11 +763,10 @@ try {
   }else if(status.edgeCheck){
     stage='hidden owned-window attention';
     const {createScopedEdgeSession,createWindowEdgeReview}=await import('./window_encounter.mjs');
-    const {EYE_HEIGHT}=await import('../../../packages/motion-engine/constraints.mjs');
     const {checkWindowHost,checkWindowChoices}=await import('./check_window_host.mjs');
     let review;
     edgeSource=createScopedEdgeSession({invoke:q=>invoke('verify_edge_fixture',q),
-      setTarget:p=>engine.setGazeTarget(p),now:()=>performance.now(),eyeHeight:EYE_HEIGHT,onOffer:cue=>review?.offer(cue)});
+      setTarget:p=>sight('edge',p),now:()=>performance.now(),eyeHeight:EYE_HEIGHT,onOffer:cue=>review?.offer(cue)});
     if(status.edgeChoices)review=createWindowEdgeReview({source:edgeSource,revision:()=>shelfVersion,
       decide:q=>invoke('review_window_encounter',q),now:()=>performance.now()});
     const unsubscribe=await window.__TAURI__.event.listen('aqua:owned-edge-revoked',({payload})=>edgeSource.nativeRevoked(payload));

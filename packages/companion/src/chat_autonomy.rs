@@ -132,14 +132,14 @@ impl Chat {
 
     /// A user makes two local virtual objects available; Life picks its own target.
     /// A stale tap cannot interrupt a newer activity or consume any chat turns.
-    pub fn desktop_toys(&self, id: usize, revision: u64, action: crate::life::toys::ToyAction, context: AutonomyContext) -> Result<LifeSnapshot,String> {
+    pub fn desktop_toys(&self, id: usize, revision: u64, action: crate::life::toys::ToyAction, context: AutonomyContext, span_x: f64) -> Result<LifeSnapshot,String> {
         let mut state=self.state.lock().map_err(|_|"无法读取生活状态。")?;
         let index=id.checked_sub(1).ok_or("无效的桌宠编号。")?;
         let session=state.sessions.get_mut(index).ok_or("无效的桌宠编号。")?;
         if !session.autonomy.desktop {return Err("当前宿主没有桌面玩具。".into());}
         let clock=session.autonomy.clock(&session.world,false);
         let mut next=session.world.life.clone();
-        next.toy_action(revision,action,context,clock)?;
+        next.toy_action(span_x,revision,action,context,clock)?;
         session.commit_life(&self.store,id,clock,next)?;
         session.autonomy.context=Some(context);
         session.autonomy.dwell();
@@ -219,6 +219,11 @@ impl Chat {
     /// The host supplies a revocable authorization check. Run it under the
     /// same state lock that reserves the decision, and before installing it.
     pub fn autonomy_tick_if(&self, id: usize, context: AutonomyContext, use_model: bool, authorized: impl Fn() -> bool) -> Result<LifeSnapshot, String> {
+        self.autonomy_in_view_if(id,context,use_model,None,authorized)
+    }
+
+    /// Measured extent of the authorized avatar window; not sent to the model.
+    pub fn autonomy_in_view_if(&self, id: usize, context: AutonomyContext, use_model: bool, view_widths:Option<f64>, authorized: impl Fn() -> bool) -> Result<LifeSnapshot, String> {
         if !autonomy::valid_point(context.point) { return Err("工作区位置无效。".into()); }
         let (cancel, revision, world, seed, residence_seconds, observed_at) = {
             let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
@@ -247,7 +252,7 @@ impl Chat {
             let quiet = session.autonomy.observe_rest(now, next.watched_nap(), observing);
             let contact_quiet = session.world.last_direct_contact_age(now).is_none_or(|age|age.as_secs()>=crate::life::toys::QUIET_NAP_SECS);
             next.autonomy_poll(context, clock);
-            next.consider_own_play(context,clock,quiet,observing && contact_quiet && authorized());
+            next.consider_own_play(view_widths,context,clock,quiet,observing && contact_quiet && authorized());
             session.commit_life(&self.store, id, clock, next)?;
             session.reading_visible = context.visible && clock.can_read;
             if session.autonomy.daytime_verify { session.world.refresh_with_clock(Instant::now(), 14, 1); }
@@ -390,7 +395,7 @@ mod tests {
         }
         let c=context();let (chat,model)=prepared(false);
         let before=chat.state.lock().unwrap().sessions[0].turns.len();
-        let l=chat.autonomy_tick(1,c,true).unwrap();
+        let l=chat.autonomy_in_view_if(1,c,true,Some(3.),||true).unwrap();
         assert_eq!(l.toys.as_ref().unwrap().initiator,crate::life::toys::PlayInitiator::Aqua);
         for _ in 0..5{assert_eq!(chat.autonomy_tick(1,c,true).unwrap().revision,l.revision);}
         assert_eq!(model.requests.lock().unwrap().len(),0);
@@ -399,7 +404,7 @@ mod tests {
         assert!(chat.motion_receipt(1,l.revision,l.motion.unwrap().point,MotionOutcome::Arrived).is_err());
         assert_eq!(chat.state.lock().unwrap().sessions[0].turns.len(),before);
         let (recent,other_model)=prepared(true);
-        assert!(recent.autonomy_tick(1,c,true).unwrap().toys.is_none(),"accepted recent touch takes priority");
+        assert!(recent.autonomy_in_view_if(1,c,true,Some(3.),||true).unwrap().toys.is_none(),"accepted recent touch takes priority");
         assert_eq!(other_model.requests.lock().unwrap().len(),1,"normal decision remains available");
     }
 

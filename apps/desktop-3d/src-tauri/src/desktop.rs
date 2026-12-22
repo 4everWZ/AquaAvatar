@@ -388,8 +388,20 @@ fn play_workspace(window: &Window) -> Result<(crate::workspace::WorkArea, [u32;2
 pub fn toy_scale(window:Window)->Result<[f64;2],String>{
     if window.label()!="main" { return Err("仅主窗口能显示玩具。".into()); }
     let (work,size,_)=play_workspace(&window)?;
+    toy_view(work.size,size)
+}
+
+#[cfg(feature = "desktop-tauri")]
+fn toy_view(work:[u32;2], size:[u32;2])->Result<[f64;2],String>{
     if size.contains(&0){return Err("桌面暂不可用。".into());}
-    Ok([0,1].map(|i|f64::from(work.size[i].saturating_sub(size[i]))/f64::from(size[i])))
+    Ok([0,1].map(|i|f64::from(work[i].saturating_sub(size[i]))/f64::from(size[i])))
+}
+
+#[cfg(feature = "desktop-tauri")]
+fn body_and_toy_view(window:&Window)->Result<([f64;2],f64),String>{
+    let (workspace,size,pos)=play_workspace(window)?;
+    let (_,point)=placement(workspace.origin,workspace.size,size,pos,None)?;
+    Ok((point,toy_view(workspace.size,size)?[0]))
 }
 
 #[cfg(feature = "desktop-tauri")]
@@ -442,7 +454,7 @@ pub async fn desktop_life(
         .state::<DesktopHostState>()
         .decision_epoch
         .load(Ordering::Acquire);
-    let point = position(&window, None)?;
+    let (point,span_x) = body_and_toy_view(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<DesktopHostState>();
         let mode = *state.control.lock().map_err(|_| "无法读取桌面授权。")?;
@@ -464,10 +476,11 @@ pub async fn desktop_life(
         if mode.enabled() && mode.jetson {
             observation.pointer = pointer;
         }
-        let life = state.chat.autonomy_tick_if(
+        let life = state.chat.autonomy_in_view_if(
             1,
             observation,
             mode.enabled() && mode.jetson,
+            Some(span_x),
             || state.decision_epoch.load(Ordering::Acquire) == epoch,
         )?;
         let current = *state.control.lock().map_err(|_| "无法读取桌面授权。")?;
@@ -553,8 +566,8 @@ pub fn desktop_read(
 pub fn desktop_toys(window:Window,state:State<'_,DesktopHostState>, revision:u64, action:aqua_companion::life::toys::ToyAction)->Result<aqua_companion::life::LifeSnapshot,String>{
     if window.label()!="main"{return Err("只有角色窗口能操作玩具。".into());}
     let mode=state.control.lock().map_err(|_|"无法读取桌面授权。")?;
-    let ctx=mode.observation(position(&window,None)?);
-    let updated=state.chat.desktop_toys(1,revision,action,ctx)?;
+    let (point,span_x)=body_and_toy_view(&window)?;
+    let updated=state.chat.desktop_toys(1,revision,action,mode.observation(point),span_x)?;
     state.decision_epoch.fetch_add(1, Ordering::AcqRel);
     Ok(updated)
 }

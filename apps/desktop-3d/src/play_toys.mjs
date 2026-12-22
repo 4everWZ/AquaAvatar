@@ -4,6 +4,28 @@ export function toyViewport(point, measured, span, size){
   if(![point,measured,span,size].every(a=>a?.length===2&&a.every(Number.isFinite))||size.some(v=>v<=0)||span.some(v=>v<0))return null;
   return [(.58+(point[0]-measured[0])*span[0])*size[0],(.78+(point[1]-measured[1])*span[1])*size[1]];
 }
+// One bounded look per native visit. Polling the same prop does not re-arm it;
+// a receipt never owns the body, and a missed/expired observation cannot return.
+export function createToyGlance({set,project,now=()=>performance.now()}) {
+  let visit=null, until=0, held=false, spent=false;
+  const release=()=>{if(held){held=false;set(null);}};
+  const cancel=()=>{release();spent=true;};
+  function update(key) {
+    if(key===visit)return;
+    release();visit=key;spent=false;until=key==null?0:now()+2200;
+  }
+  function advance(uv, root) {
+    if(visit==null || spent)return;
+    if(now()>=until || !uv || uv.some(x=>!Number.isFinite(x)||x<0||x>1)){cancel();return;}
+    if(!held){
+      const target=project(uv,root);
+      if(!target){cancel();return;}
+      held=true;set(target);
+    }
+  }
+  return {update,advance,cancel,active:()=>held};
+}
+
 export function createToyLayer({invoke,measured,request,report}){
   const stage=document.createElement('div'),canvas=document.createElement('canvas');
   stage.className='toy-stage';stage.hidden=true;canvas.setAttribute('aria-hidden','true');canvas.width=canvas.height=1;stage.append(canvas);document.querySelector('canvas').after(stage);
@@ -53,5 +75,10 @@ export function createToyLayer({invoke,measured,request,report}){
     const opening=!round;round=life.toys;rev=life.revision;menu.textContent='收起玩具';
     if(opening){window.addEventListener('resize',resize);resize();}else paint();
   }
-  return {update,clear,paint,active:()=>!!round};
+  function target(){
+    if(round?.phase!=='beside'||!span)return null;
+    const bead=round.beads.find(b=>b.id===round.target),origin=measured();
+    return bead&&origin?toyViewport(bead.point,origin,span,[1,1]):null;
+  }
+  return {update,clear,paint,target,active:()=>!!round};
 }

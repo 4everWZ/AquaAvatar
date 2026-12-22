@@ -4,19 +4,33 @@
 import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples, getActivityAnchors, faceWeights } from './pose_rotations.mjs';
 import { createActivityProps } from './activity_props.mjs';
 
-// A 2-D target does not specify depth. Intersect its camera ray with a plane
-// behind the avatar, then scale the displacement by the rig's actual reach.
-// The solver handles unreachable targets without stretching the model.
-export function projectTailTarget(point, vp, model, solver) {
-  if (!point || !model?.length || !solver?.length || !vp) return null;
+// Intersect a normalized portrait point's camera ray with a model-space depth plane.
+function portraitPlane(point, vp, z) {
+  if (!point || !vp || !Number.isFinite(z)) return null;
   const u = 2 * point[0] - 1, v = 1 - 2 * point[1];
-  const z = model.origin[2] - model.length * .36;
   const row = (i, ndc) => [0, 4, 8, 12].map(k => vp[k + i] - ndc * vp[k + 3]);
   const [a, b, c, d] = row(0, u), [e, f, g, h] = row(1, v);
   const det = a * f - b * e;
   if (!Number.isFinite(det) || Math.abs(det) < 1e-8) return null;
   const r = -c * z - d, s = -g * z - h;
-  const hit = [(r * f - b * s) / det, (a * s - e * r) / det, z];
+  return [(r * f - b * s) / det, (a * s - e * r) / det, z];
+}
+
+// The toy is a flat desktop prop. Choose one consistent foreground depth for
+// its camera ray, relative to the two real eye pivots; it is not a 3-D contact.
+export function projectFaceTarget(point, vp, eye, height, solverEye) {
+  if (!point?.every(Number.isFinite) || point.length!==2 || point.some(v=>v<0||v>1) ||
+      !eye?.every(Number.isFinite) || eye.length!==3 || !solverEye?.every(Number.isFinite) || solverEye.length!==3 ||
+      !Number.isFinite(height) || height<=0) return null;
+  const hit=portraitPlane(point,vp,eye[2]+.36*height);
+  return hit && hit.map((v,i)=>solverEye[i]+(v-eye[i])/height);
+}
+
+// The rear appendage uses a plane behind the avatar and the rig's actual reach.
+export function projectTailTarget(point, vp, model, solver) {
+  if (!point || !model?.length || !solver?.length || !vp) return null;
+  const hit=portraitPlane(point, vp, model.origin[2]-model.length*.36);
+  if (!hit) return null;
   // The fixed desktop camera looks down -Z. Do not steer a rear-mounted
   // chain across the pelvis or up behind the torso to reach a foreground
   // pointer. Re-evaluate this corridor when the body turns under the cursor.
@@ -317,7 +331,7 @@ export function createBrowserGlRenderer(canvas) {
     col:u('uCol'), tex:u('uTex'), ht:u('uHasTex'), am:u('uAMode'), ac:u('uACut'), l:u('uL'), cam:u('uCam'), iso:u('uIsOut'),
   };
   let asset = null, prims = [], texs = [], bufs = [], assetGen = 0, disposed = false, props;
-  let posedWorld;
+  let posedWorld, eyePivots=[];
   let readyPromise = Promise.resolve();
   const jm = new Float32Array(MAX_JOINTS * 16), idM = mId(new Float32Array(16)), proj = new Float32Array(16), view = new Float32Array(16), vp = new Float32Array(16);
   const jTex = gl.createTexture();
@@ -342,6 +356,7 @@ export function createBrowserGlRenderer(canvas) {
     const gen = ++assetGen;
     clearGpu();
     asset = next;
+    eyePivots=['L','R'].map(side=>asset.nodes.findIndex(n=>n.name==='J_Adj_'+side+'_FaceEye'||n.name==='eye.'+side));
     prepareTailFloorSamples(next);
     const pending = [];
     gl.activeTexture(gl.TEXTURE0);
@@ -511,5 +526,11 @@ export function createBrowserGlRenderer(canvas) {
     if (disposed || !posedWorld || !point) return null;
     return projectTailTarget(point, vp, getTailSpan(asset.nodes, posedWorld), solver);
   }
-  return { setAsset, whenTexturesReady: () => readyPromise, render, tailTarget, dispose };
+  function gazeTarget(point,solverEye) {
+    if(disposed || !posedWorld || eyePivots.some(i=>i<0)) return null;
+    const [l,r]=eyePivots.map(i=>posedWorld[i]);
+    const eye=[12,13,14].map(k=>(l[k]+r[k])*.5);
+    return projectFaceTarget(point,vp,eye,asset.height,solverEye);
+  }
+  return { setAsset, whenTexturesReady: () => readyPromise, render, tailTarget, gazeTarget, dispose };
 }
