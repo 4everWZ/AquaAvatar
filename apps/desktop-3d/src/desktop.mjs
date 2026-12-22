@@ -426,15 +426,19 @@ async function checkBubble() {
 // windows. One strip per kind of intent, without replaying or directing it.
 function observeBodyMotion() {
   const seen = new Set();
-  let strip, ctx, next, count, interval, tracking;
+  let strip, ctx, next, count, interval, tracking, capturedForm;
+  let pending = Promise.resolve();
   const width = 256, height = 208;
   return {
+    get recording() { return !!strip; },
+    saved: () => pending,
     begin(life) {
       const intent = life.tail;
       const kind = intent ? (intent.pointer ? 'track' : 'free') : life.motion && 'travel';
       const key = form + '/' + kind;
       if (!kind || strip || seen.has(key)) return;
       tracking = intent?.pointer;
+      capturedForm = form;
       seen.add(key);
       strip = document.createElement('canvas');
       strip.width = width * 4;
@@ -443,10 +447,14 @@ function observeBodyMotion() {
       ctx.fillStyle = '#e8eef8';
       ctx.fillRect(0, 0, strip.width, strip.height);
       next = count = 0;
-      interval = intent ? Math.min(450, intent.seconds * 130) : 165;
+      interval = intent ? Math.min(450, intent.seconds * 130) : 95;
     },
     frame(now) {
       if (!strip || now < next) return;
+      if (capturedForm !== form) {
+        strip = ctx = null;
+        return;
+      }
       const x = count % 4 * width, y = Math.floor(count / 4) * height;
       ctx.drawImage($('canvas'), x, y, width, height);
       if (tracking && this.point) {
@@ -457,9 +465,9 @@ function observeBodyMotion() {
       }
       next = now + interval;
       if (++count === 8) {
-        strip.toBlob(async blob => {
+        pending = new Promise(resolve => strip.toBlob(resolve)).then(async blob => {
           await invoke('desktop_pose_sheet', { png: Array.from(new Uint8Array(await blob.arrayBuffer())) });
-        });
+        }).catch(() => notice('动作采样未保存。'));
         strip = ctx = null;
       }
     },
@@ -598,9 +606,10 @@ try {
           nextPoll = performance.now() + 1000;
         }).catch(error => { failure = error; }).finally(() => { waiting = false; });
       }
-      if (stroll != null) {
+      if (stroll != null || observeMotion?.recording) {
         // The hidden WebView does not receive foreground animation callbacks.
         // Substep the same engine on actual elapsed time, without advancing the Life clock.
+        attention.tick(now);
         let dt = Math.min((now - last) / 1000, 1);
         while (dt > 0.001) {
           frame = engine.step(Math.min(dt, 1 / 60));
@@ -610,6 +619,8 @@ try {
         }
         render(renderer, $('canvas'));
         observeMotion?.frame(now);
+      }
+      if (stroll != null) {
         observed.frames++;
         await nav.follow(frame);
         if (!nav.moving() && !waiting) {
@@ -634,6 +645,7 @@ try {
       await new Promise(resolve => setTimeout(resolve, 16));
     }
     await interrupt();
+    await observeMotion?.saved();
     await invoke('desktop_verify', { passed: observed.completed >= 2 && observed.jetsonGoals >= 2,
       stage: JSON.stringify({ ...observed, elapsed: Math.round((performance.now() - start) / 1000) }) });
   } else if (verifying) {
