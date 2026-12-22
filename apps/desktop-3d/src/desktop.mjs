@@ -32,7 +32,7 @@ let shelfVersion, currentLife, stroll = null, pollTimer, lastTime;
 let stage = 'startup';
 const active = () => renderer && !paused && !dragging && !editing && !hidden && !document.hidden;
 const attention = createTailAttention(engine);
-let observeMotion;
+let observeMotion, edgeSource, captureRig; // No ordinary startup source or watcher.
 
 function trackPointer(point) {
   if (observeMotion) observeMotion.point = point;
@@ -56,6 +56,7 @@ async function switchForm(next) {
   loading = $('#form').disabled = true;
   let view;
   try {
+    if(edgeSource) await edgeSource.close();
     stage = 'read ' + next;
     const asset = parseGlbBrowser(await invoke('avatar_asset', { form: next }));
     const canvas = document.createElement('canvas');
@@ -84,6 +85,7 @@ async function switchForm(next) {
     }
     const old = renderer;
     renderer = view;
+    captureRig?.(asset);
     view = null;
     $('canvas').replaceWith(canvas);
     old?.dispose();
@@ -99,10 +101,15 @@ async function switchForm(next) {
   }
 }
 
+function stepBody(dt) {
+  edgeSource?.advance(frame.rootPosition);
+  frame=engine.step(dt);
+  return frame;
+}
 function tick(time) {
   if (active()) {
     attention.tick(time);
-    frame = engine.step(Math.min(0.05, (time - (lastTime ?? time - 16)) / 1000));
+    stepBody(Math.min(0.05, (time - (lastTime ?? time - 16)) / 1000));
     render(renderer, $('canvas'));
     observeMotion?.frame(time);
     nav.follow(frame);
@@ -173,6 +180,7 @@ async function permit(allowed) {
 
 async function applyLife(result, observation) {
   const { life, blocked } = result;
+  if(blocked && edgeSource) await edgeSource.close();
   showShelf(result);
   describeMotion(life, blocked);
   if (manual || (!active() && !verifying)) return;
@@ -248,6 +256,7 @@ async function finishMovement() {
 }
 
 async function interrupt() {
+  if(edgeSource) await edgeSource.close();
   attention.reset();
   const old = stroll;
   stroll = null;
@@ -316,11 +325,11 @@ function wire(onPosture = posture) {
     verifying, prefs, bubble, posture: onPosture,
     pointer: trackPointer,
     error: () => notice('操作未确认，请重试。'),
-    edit: async value => { editing = value; if (!verifying) await visibility(); },
+    edit: async value => { editing = value; if(value && edgeSource)await edgeSource.close(); if (!verifying) await visibility(); },
     visible: async value => {
       if (hidden === !value) return;
       hidden = !value;
-      if (!value) editing = false;
+      if (!value) {editing = false; if(edgeSource) await edgeSource.close();}
       if (!verifying) await visibility();
     },
     touch: async kind => {
@@ -364,6 +373,7 @@ function wire(onPosture = posture) {
   for (const option of ['jetson', 'lock', 'lively']) {
     const input = $('#' + option);
     input.onchange = () => {
+      if(option==='lock' && input.checked && edgeSource)edgeSource.close().catch(()=>{});
       if (!verifying) localStorage.setItem('aqua.' + option, String(input.checked));
       controls.sync();
       if (!verifying) visibility().catch(() => notice('桌面状态未同步。'));
@@ -701,8 +711,26 @@ try {
     await invoke('desktop_scale', { percent: savedScale });
   await nav.sync();
   frame = engine.getState().frame;
+  let checkRig;
+  if(status.edgeCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
-  if (status.actionCheck) {
+  if(status.edgeCheck){
+    stage='hidden owned-window attention';
+    const {createScopedEdgeSession}=await import('./window_encounter.mjs');
+    const {EYE_HEIGHT}=await import('../../../packages/motion-engine/constraints.mjs');
+    const {checkWindowHost}=await import('./check_window_host.mjs');
+    edgeSource=createScopedEdgeSession({invoke:q=>invoke('verify_edge_fixture',q),
+      setTarget:p=>engine.setGazeTarget(p),now:()=>performance.now(),eyeHeight:EYE_HEIGHT});
+    const unsubscribe=await window.__TAURI__.event.listen('aqua:owned-edge-revoked',({payload})=>edgeSource.nativeRevoked(payload));
+    try{
+      wire();await permit(false);await poll();
+      const result=await checkWindowHost({source:edgeSource,rig:()=>checkRig,invoke,posture,switchForm,refreshLife:poll,authorizeMotion:()=>permit(true),
+        readPose:()=>frame,step:()=>stepBody(1/60),canvas:()=>$('canvas'),draw:p=>renderer.render(p),
+        body:()=>({grant,generation,stroll,target:[...engine.getState().target],moving:nav.moving()}),
+        follow:()=>nav.follow(frame),adoptLife:life=>applyLife({life,mood,blocked:false},attention.observe())});
+      await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
+    }finally{unsubscribe();await edgeSource.close();}
+  } else if (status.actionCheck) {
     await checkActions();
   } else if (status.poseCheck) {
     await capturePoses();

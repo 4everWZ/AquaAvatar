@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createWindowEncounter,createWindowEdgeAttention} from './window_encounter.mjs';
+import {createWindowEncounter,createWindowEdgeAttention,createScopedEdgeSession} from './window_encounter.mjs';
 import {createMotionEngine} from '../../../packages/motion-engine/index.mjs';
 import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 
@@ -113,6 +113,41 @@ function assertReadingGaze(cue) {
 }
 test('independent, opt-in gaze on an actual motion-engine reading pose; release restores reading',()=>{
   const d=createWindowEncounter();d.observe(sample(0,away));assertReadingGaze(dwell(d));
+});
+
+test('late samples cannot reacquire a closed or replaced host gaze lease',async()=>{
+  let release, tokenCounter=0, delayed=false, now=0;
+  const pending=new Promise(resolve=>{release=resolve;});
+  const calls=[], applied=[];
+  const api=async({op,token})=>{
+    calls.push([op,token]);
+    if(op==='close')return {closed:true};
+    if(op==='open_far')return {token:++tokenCounter,sample:sample(now,away)};
+    if(delayed)return pending;
+    return {token,sample:sample(now)};
+  };
+  const source=createScopedEdgeSession({invoke:api,setTarget:p=>applied.push(p),now:()=>now,eyeHeight:EYE_HEIGHT});
+  await source.open('open_far',[100,100]);
+  for(now=100;now<=600;now+=100)await source.pull();
+  const offer=source.offer();assert.ok(offer&&source.accept(offer.id));source.advance([0,0,0]);assert.ok(applied.at(-1));
+  delayed=true;const stale=source.pull();await source.close();
+  await source.open('open_far',[100,100]);release({token:1,sample:sample(now)});
+  await stale;source.nativeRevoked(1);
+  assert.equal(source.current(),2);assert.equal(source.offer(),null);assert.ok(!source.accept(offer.id));assert.equal(applied.at(-1),null);
+  await source.close();assert.deepEqual(calls.filter(c=>c[0]==='close'),[['close',1],['close',2]]);
+});
+
+test('the native authority can revoke a new source before its open reply arrives',async()=>{
+  let completeOpen,opening,closed=null;
+  const pending=new Promise(resolve=>{completeOpen=resolve;});
+  const sent=new Promise(resolve=>{opening=resolve;});
+  const source=createScopedEdgeSession({invoke:async({op,token})=>{
+    if(op==='close'){closed=token;return {closed:true};}
+    opening();return pending;
+  },setTarget:()=>{},now:()=>0,eyeHeight:EYE_HEIGHT});
+  const waiting=source.open('open_far',[100,100]);await sent;
+  source.nativeRevoked(4);completeOpen({token:4,sample:sample(0,away)});await waiting;
+  assert.equal(source.current(),null);assert.equal(source.offer(),null);assert.equal(closed,4);
 });
 
 const enableWindows = process.platform==='win32' && process.env.AQUA_VERIFY_OWNED_WINDOWS==='1';

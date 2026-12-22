@@ -7,6 +7,7 @@ input hooks, screenshots or real desktop observations are used.
 import ctypes as C
 from ctypes import wintypes as W
 import json
+import queue
 import os
 import sys
 import threading
@@ -57,7 +58,7 @@ def bounds(hwnd):
     return [r.left, r.top, r.right, r.bottom]
 
 
-def collect():
+def collect(serve=None):
     original = checked(get_desktop(tid()), 'GetThreadDesktop')
     # DESKTOP_READOBJECTS | CREATEWINDOW | WRITEOBJECTS; deliberately no SWITCHDESKTOP.
     desktop = checked(create_desktop(f'AquaOwned-{os.getpid()}-{time.monotonic_ns()}', None, None, 0, 0x83, None), 'CreateDesktop')
@@ -70,7 +71,7 @@ def collect():
         instance = checked(module(None), 'GetModuleHandle')
         def window(style, geom, owner=None):
             return checked(create(0, 'STATIC', None, style, *geom, owner, None, instance, None), 'CreateWindow')
-        parent = window(0x80000000, (40, 40, 900, 640))
+        parent = window(0x80000000, (40, 40, 3000 if serve else 900, 3000 if serve else 640))
         show(parent, 4)  # WS_POPUP, shown only on our non-input desktop.
         dpi = checked(get_dpi(parent), 'GetDpiForWindow')
         scale = dpi / 96
@@ -102,6 +103,45 @@ def collect():
             eligible = bool(shown(parent) and shown(target) and shown(body) and not iconic(parent))
             return dict(at=round((time.monotonic()-start)*1000), eligible=eligible, space='private-primary',
                         scope='controlled-target', pxPerDip=scale, body=b, rect=w, visible=visible)
+        if serve is not None:
+            mode, bw, bh = serve
+            if mode not in ('far','near','self') or not all(1 <= n <= 1000 for n in (bw,bh)):
+                raise ValueError('invalid scoped verification input')
+            # The hidden host supplies just the measured DIP width/height of its rendered
+            # silhouette. Place a proxy of that size in THIS private coordinate frame.
+            x,y=280,110
+            def setup_body(far):
+                place(body,x-140 if far else x,y,bw,bh)
+            def setup_window(far):
+                place(target,x+bw+(155 if far else 14),y-10,145,bh+20)
+            setup_body(mode=='self'); setup_window(mode=='far')
+            started=time.monotonic()
+            def reply():
+                print(json.dumps(observe(started),separators=(',',':')),flush=True)
+            reply()
+            # A disconnected/abandoned source closes even if no further JS or Rust poll runs.
+            commands=queue.Queue(maxsize=2)
+            def read_pipe():
+                while True:
+                    line=sys.stdin.readline(32)
+                    commands.put(line.strip())
+                    if not line or line.strip()=='close': return
+            threading.Thread(target=read_pipe,daemon=True).start()
+            while time.monotonic()-started < 8:
+                try: op=commands.get(timeout=max(.001,8-(time.monotonic()-started)))
+                except queue.Empty: break
+                if op in ('','close'): break
+                if op=='near': setup_window(False)
+                elif op=='far': setup_window(True)
+                elif op=='self_near': setup_body(False)
+                elif op=='cover':
+                    place(cover,x+bw+10,y-16,40,bh+32,True);show(cover,4)
+                elif op=='uncover': show(cover,0)
+                elif op=='minimize': show(parent,6)
+                elif op=='sample': time.sleep(.045)
+                else: raise ValueError('unrecognized verification step')
+                reply()
+            return None
         scenarios={}
         for case in ('moved','self','startup','covered','minimized','leave_reenter','covered_after_glance'):
             show(parent,9)  # restore; parent and all its children are ours
@@ -146,9 +186,12 @@ def collect():
 if __name__=='__main__':
     result, errors = [], []
     def run():
-        try: result.append(collect())
+        try:
+            args=sys.argv[1:]
+            if args and (len(args)!=4 or args[0]!='--serve'): raise ValueError('invalid arguments')
+            result.append(collect((args[1],int(args[2]),int(args[3])) if args else None))
         except Exception as exc: errors.append(exc)
     # SetThreadDesktop requires a fresh windowless thread.
     worker=threading.Thread(target=run); worker.start(); worker.join()
     if errors: raise errors[0]
-    print(json.dumps(result[0],separators=(',',':')))
+    if result[0] is not None: print(json.dumps(result[0],separators=(',',':')))

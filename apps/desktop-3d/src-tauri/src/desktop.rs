@@ -85,6 +85,11 @@ impl Control {
 }
 
 #[cfg(feature = "desktop-tauri")]
+pub(crate) fn edge_allowed(state:&DesktopHostState)->bool{
+    state.control.lock().is_ok_and(|ctl|ctl.visible && !ctl.blocked && !ctl.context.is_some_and(|c|c.fullscreen))
+}
+
+#[cfg(feature = "desktop-tauri")]
 pub(crate) fn readback_allowed(state:&DesktopHostState)->bool{
     // Position lock is independent of speech. A hidden/paused or privacy-blocked owner is not.
     state.control.lock().is_ok_and(|ctl|ctl.visible && !ctl.blocked)
@@ -114,7 +119,7 @@ pub fn observe(
 
 #[cfg(feature = "desktop-tauri")]
 pub(crate) fn verifying() -> bool {
-    readback_check() || voice_check() || image_check() || std::env::args().any(|a| {
+    super::window_edge_fixture::enabled() || readback_check() || voice_check() || image_check() || std::env::args().any(|a| {
         matches!(
             a.as_str(),
             "--verify-desktop" | "--verify-jetson" | "--verify-roam" | "--verify-poses" | "--verify-actions"
@@ -381,7 +386,7 @@ fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], Strin
 #[tauri::command]
 pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
-        "verifying": verifying(), "liveCheck": live_check(), "imageCheck": image_check(), "readbackCheck": readback_check(), "readbackAllowed": readback_allowed(&state), "readbackActive": readback_check() && state.readback.active(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
+        "verifying": verifying(), "edgeCheck":super::window_edge_fixture::enabled(), "liveCheck": live_check(), "imageCheck": image_check(), "readbackCheck": readback_check(), "readbackAllowed": readback_allowed(&state), "readbackActive": readback_check() && state.readback.active(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
         "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
         "actionCheck": std::env::args().any(|a| a == "--verify-actions"),
         "observeMotion": std::env::args().any(|a| a == "--observe-motion"),
@@ -481,7 +486,7 @@ pub fn desktop_control(
     }
     let generation=ctl.generation;
     drop(ctl);
-    if !visible {super::readback::revoke(&app,&state);}
+    if !visible {super::readback::revoke(&app,&state);super::window_edge_fixture::revoke(&app);}
     Ok(generation)
 }
 
@@ -530,8 +535,9 @@ pub fn desktop_close(app: tauri::AppHandle, state: State<'_, DesktopHostState>) 
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
 pub fn desktop_pose_sheet(window: Window, png: Vec<u8>) -> Result<(), String> {
+    let edge_check=super::window_edge_fixture::enabled();
     if window.label() != "main"
-        || !std::env::args().any(|a| matches!(a.as_str(), "--verify-poses" | "--verify-actions" | "--observe-motion"))
+        || (!edge_check && !std::env::args().any(|a| matches!(a.as_str(), "--verify-poses" | "--verify-actions" | "--observe-motion")))
         || !png.starts_with(b"\x89PNG\r\n\x1a\n")
         || png.len() > 8_000_000
     {
@@ -539,6 +545,7 @@ pub fn desktop_pose_sheet(window: Window, png: Vec<u8>) -> Result<(), String> {
     }
     let dir = local_dir().join("reviews/runtime");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    if edge_check { return std::fs::write(dir.join("window-edge-reading.png"),png).map_err(|e|e.to_string()); }
     let name = format!(
         "poses-{}-{}.png",
         aqua_companion::life::now_unix_secs(),

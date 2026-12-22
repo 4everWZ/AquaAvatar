@@ -56,6 +56,7 @@ pnpm run desktop:run -- --verify-desktop
 
 也可向本机运行包传入相同的验收参数。隐藏 WebView2 使用内存会话检查双形态非空透明画面、往返切换、窗口落地、合成赠书、暂存队列、自主移动中换形和实测回执。默认不调用设备。仅在授权联调时替换最后一个参数。
 
+- `--verify-window-edge` 在实际隐藏桌面入口中，把当前 Chibi 的渲染轮廓尺寸传给非输入 Windows 桌面上的自建窗口。它检查：同终点的谁靠近谁、稳定 500 ms、授权后双眼短暂转向、遮挡和过期时恢复、切形与免打扰撤权，以及原书签与行走路线不中断。只读测试窗口的有限几何和可见性，不读日常窗口；截图写入 `.local/reviews/runtime/window-edge-reading.png`。从仓库根目录也可运行 `cargo run --offline --locked --manifest-path apps/desktop-3d/src-tauri/Cargo.toml --features desktop-tauri -- --verify-window-edge`。
 - `--verify-desktop` 还会注册隐藏托盘图标，用合成指针验证透明处和角色命中、悬停与移出、右键与 Esc、双击气泡、记忆增删和锁定双向更新。不会注册全局快捷键。
 - `--verify-poses` 在本机生成双形态姿势对照，包含屈膝、移动、转向、伸直、抬高、绕合成点和回落。查阅 `.local/reviews/runtime/` 最新结果，检查轮廓、折角、接地和遮挡。生成成功仅表示完成采样与侧边裁切检查。
 - `--verify-actions` 在内存会话中点击两种形态的七个菜单项，检查生活回执、姿势混合、实际到达和朝向。检查同目录画面中的坐姿支撑、手与道具位置以及眼部特写。最后两行依次为平视、左右看、上下看、斜视、半闭和闭眼。另需在日常窗口检查鼠标可达性。

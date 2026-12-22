@@ -60,7 +60,7 @@ export function createWindowEncounter() {
     const len=Math.hypot(dx,dy);
     if (!len) return null;
     spent=true;
-    live={id:++serial,edge:e.edge,direction:[dx/len||0,-dy/len||0],issuedAt:s.at,until:s.at+glance,expiresAt:s.at+freshness};
+    live={id:++serial,edge:e.edge,direction:[dx/len||0,-dy/len||0],issuedAt:s.at,stableMs:s.at-pending.since,until:s.at+glance,expiresAt:s.at+freshness};
     return at(s.at);
   }
   return {observe,at,clear};
@@ -81,4 +81,50 @@ export function createWindowEdgeAttention(setTarget) {
     owned=true; return true;
   }
   return {apply,clear};
+}
+
+// One explicitly opened source. Native samples establish dwell on their own monotonic
+// clock; a slow IPC or expired sample cannot buy extra time. An offer isn't a grant.
+export function createScopedEdgeSession({invoke,setTarget,now,eyeHeight}) {
+  const detector=createWindowEncounter(), eyes=createWindowEdgeAttention(setTarget);
+  let epoch=0,token=null,lease=null,sync=null,revokedThrough=0;
+  function reset() {epoch++;token=lease=sync=null;detector.clear();eyes.clear();}
+  const nativeNow=()=>sync ? sync.at+Math.max(0,now()-sync.start) : NaN;
+  function ingest(result,start,opening) {
+    if(!result?.sample || (token!==null&&result.token!==token))return null;
+    if(opening)token=result.token;
+    if(now()-start>=250){sync=lease=null;detector.clear();eyes.clear();return null;}
+    sync={at:result.sample.at,start};
+    const cue=detector.observe({...result.sample,scope:String(token)});
+    if(!cue){lease=null;eyes.clear();}
+    return cue;
+  }
+  async function close() {
+    const old=token;reset();
+    if(old!==null)await invoke({op:'close',token:old});
+  }
+  async function open(mode,extent) {
+    await close();const request=epoch,start=now();
+    const result=await invoke({op:mode,extent});
+    if(epoch!==request || result.token<=revokedThrough){await invoke({op:'close',token:result.token});return null;}
+    return ingest(result,start,true);
+  }
+  async function pull(op='sample') {
+    if(token===null)return null;
+    const request=epoch,original=token,start=now();
+    try {
+      const result=await invoke({op,token:original});
+      return epoch===request?ingest(result,start,false):null;
+    } catch(e){if(epoch!==request)return null;reset();throw e;}
+  }
+  const offer=()=>detector.at(nativeNow());
+  function accept(id){
+    const c=offer();if(!c||c.id!==id)return false;
+    lease={id,until:c.until};return true;
+  }
+  function advance(root){
+    return eyes.apply(offer(),lease,root,nativeNow(),eyeHeight);
+  }
+  function nativeRevoked(id){if(Number.isSafeInteger(id))revokedThrough=Math.max(revokedThrough,id);if(id===token)reset();}
+  return {open,pull,close,offer,accept,advance,nativeRevoked,current:()=>token};
 }

@@ -308,6 +308,8 @@ mod tray;
 mod bubble;
 #[cfg(feature = "desktop-tauri")]
 mod readback;
+#[cfg(feature = "desktop-tauri")]
+mod window_edge_fixture;
 #[cfg(any(feature = "desktop-tauri", test))]
 mod interaction;
 
@@ -366,9 +368,11 @@ mod tauri_ipc {
         signal: CareSignalInput,
     ) -> Result<CareSignalResponse, String> {
         let blocked = signal.dnd_active || signal.privacy_paused;
+        let pause_edge = blocked || signal.fullscreen_active;
         let event = state.care_tick(signal)?;
         desktop::observe(&state, event, blocked)?;
-        if blocked{super::readback::revoke(&app,&state);}
+        if blocked { super::readback::revoke(&app, &state); }
+        if pause_edge { super::window_edge_fixture::revoke(&app); }
         Ok(event)
     }
 
@@ -435,6 +439,7 @@ fn main() {
             desktop::navigation_weights,
             desktop::desktop_read,
             desktop::desktop_status,
+            window_edge_fixture::verify_edge_fixture,
             desktop::desktop_close,
             interaction::desktop_cursor,
             interaction::desktop_scale,

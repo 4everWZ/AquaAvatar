@@ -22,6 +22,8 @@ fn stage_webview() {
         "apps/desktop-3d/src/pet_controls.mjs",
         "apps/desktop-3d/src/pet_gesture.mjs",
         "apps/desktop-3d/src/desktop.mjs",
+        "apps/desktop-3d/src/window_encounter.mjs",
+        "apps/desktop-3d/src/check_window_host.mjs",
         "apps/desktop-3d/src/navigation.mjs",
         "apps/desktop-3d/src/autonomous_motion.mjs",
         "apps/desktop-3d/src/tail_attention.mjs",
