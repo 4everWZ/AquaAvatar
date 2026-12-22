@@ -139,6 +139,7 @@ export function toContractPoseFrame(frame, opts = {}) {
     ...(frame.tailPitch ? { tailPitch: frame.tailPitch.slice(0, 7) } : {}),
     ...(frame.tailRoll ? { tailRoll: frame.tailRoll.slice(0, 7) } : {}),
     ...(frame.tailShapeBlend !== undefined ? { tailShapeBlend: frame.tailShapeBlend } : {}),
+    ...(frame.activityPose && { activityPose: frame.activityPose }),
     ...(frame.secondary ? { secondary: { ...frame.secondary } } : {}),
     ...(frame.gaze ? { gaze: { ...frame.gaze } } : {}),
     ...(frame.locomotion ? { locomotion: frame.locomotion } : {}),

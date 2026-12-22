@@ -351,7 +351,7 @@ export function createConstraintsLayer(options = {}) {
     flukeTips.R.roll = flukeRollR;
   }
 
-  function updateFootIK(q, v, rootX, rootZ, rootYaw, velX, velZ, dt, navigation) {
+  function updateFootIK(q, v, rootX, rootZ, rootYaw, velX, velZ, dt, navigation, settling) {
     const cosY = Math.cos(rootYaw);
     const sinY = Math.sin(rootYaw);
     const hipLX = rootX - HIP_HALF_WIDTH * cosY;
@@ -405,7 +405,9 @@ export function createConstraintsLayer(options = {}) {
     const overlap = learned && speed > .64 && navigation.flightOverlap > .018
       && swing && (1 - swing.swingT) * navigation.swingDuration <= navigation.flightOverlap;
     if ((feet.L.planted && feet.R.planted) || (overlap && (feet.L.planted || feet.R.planted))) {
-      const trigger = navigation?.strideTrigger ?? STRIDE_TRIGGER;
+      // A planted turn travels less than one walking stride. Replant one
+      // foot at a time, or both heels would remain in their sideways stance.
+      const trigger = settling ? .021 : navigation?.strideTrigger ?? STRIDE_TRIGGER;
       const needL = feet.L.planted && distL > trigger;
       const needR = feet.R.planted && distR > trigger;
       if (needL || needR) {
@@ -772,8 +774,11 @@ export function createConstraintsLayer(options = {}) {
 
     const navigating = controls.navHeight !== undefined;
     if (navigating) updateAltitude(q, v, dt, controls.navHeight, Math.hypot(v[0], v[1]), controls.navigation);
+    const settling = Number.isFinite(controls.restYaw) && Math.hypot(v[0], v[1], v[2]) < .10;
     if (controls.navigation) {
-      const desired = clamp(controls.navigation.yawRate, -3.0, 3.0);
+      const desired = settling
+        ? clamp(angleDelta(controls.restYaw, q[3]) * 4.2, -1.95, 1.95)
+        : clamp(controls.navigation.yawRate, -3.0, 3.0);
       v[3] = approach(v[3], desired, 10 * dt);
       q[3] += v[3] * dt;
     }
@@ -805,7 +810,7 @@ export function createConstraintsLayer(options = {}) {
 
     // 4. Two-Bone Foot IK & zero-sliding planted foot locking.
     if (locomotion === 'ground' || locomotion === 'run' || (locomotion === 'takeoff' && q[2] <= 0)) {
-      updateFootIK(q, v, q[0], q[1], q[3], actualDx / dt, actualDz / dt, dt, controls.navigation);
+      updateFootIK(q, v, q[0], q[1], q[3], actualDx / dt, actualDz / dt, dt, controls.navigation, settling);
     } else {
       updateSwimFeet(q, v, dt, controls.navigation);
     }

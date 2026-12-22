@@ -1,7 +1,8 @@
 // Browser-native ESM WebGL2 GLB 2.0 SkinnedMesh + MorphTarget + NPR helper for preview.html (zero bundler/TS/Tauri).
 // Supports up to 256 joints via RGBA32F DataTexture, glTF 2.0 sparse accessors, runtime BlendShapes + aliases,
 // COLOR_0, doubleSided, alphaMode (OPAQUE/MASK/BLEND) + alphaCutoff, non-skinned node transforms, and Chibi/Mature rigs.
-import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples } from './pose_rotations.mjs';
+import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples, getActivityAnchors } from './pose_rotations.mjs';
+import { createActivityProps } from './activity_props.mjs';
 
 // A 2-D target does not specify depth. Intersect its camera ray with a plane
 // behind the avatar, then scale the displacement by the rig's actual reach.
@@ -315,7 +316,7 @@ export function createBrowserGlRenderer(canvas) {
     vp:u('uVP'), mod:u('uModel'), jtex:u('uJTex'), jcnt:u('uJCnt'), skin:u('uSkin'), hcol:u('uHasCol'), out:u('uOut'),
     col:u('uCol'), tex:u('uTex'), ht:u('uHasTex'), am:u('uAMode'), ac:u('uACut'), l:u('uL'), cam:u('uCam'), iso:u('uIsOut'),
   };
-  let asset = null, prims = [], texs = [], bufs = [], assetGen = 0, disposed = false;
+  let asset = null, prims = [], texs = [], bufs = [], assetGen = 0, disposed = false, props;
   let posedWorld;
   let readyPromise = Promise.resolve();
   const jm = new Float32Array(MAX_JOINTS * 16), idM = mId(new Float32Array(16)), proj = new Float32Array(16), view = new Float32Array(16), vp = new Float32Array(16);
@@ -483,6 +484,10 @@ export function createBrowserGlRenderer(canvas) {
     };
     gl.disable(gl.BLEND); gl.depthMask(true);
     for (const p of opaque) drawP(p, false);
+    if (pose.activityPose?.seated > .01) {
+      const anchors = getActivityAnchors(asset.nodes, world, pose);
+      if (anchors) (props ??= createActivityProps(gl, L)).draw(anchors, pose.activityPose);
+    }
     if (blend.length) {
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
       for (const p of blend) drawP(p, true);
@@ -495,6 +500,7 @@ export function createBrowserGlRenderer(canvas) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    props?.dispose();
     assetGen += 1;
     clearGpu();
     gl.deleteTexture(jTex);

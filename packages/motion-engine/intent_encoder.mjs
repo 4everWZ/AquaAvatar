@@ -144,6 +144,15 @@ const DIRECTION_RULES = Object.freeze([
 const INTENSITY_BOOST_RE = /(猛地|迅速|快速|赶紧|非常|特别|大力|疯狂|狠狠|剧烈|用力|quick(?:ly)?|fast|rapid(?:ly)?|very|big|huge|strong(?:ly)?|sharp(?:ly)?|sudden(?:ly)?)/i;
 const INTENSITY_CALM_RE = /(轻轻|慢慢|悄悄|安静|轻微|稍微|轻柔|缓缓|gently|slowly|softly|quietly|slightly|lightly|calmly)/i;
 
+// Life issues a semantic activity request independently of motion direction.
+// Keep the trained 36-D descriptor and its original skill taxonomy intact.
+const ACTIVITY_PROMPTS = new Map([
+  ['sit', 'sit'], ['sit down', 'sit'], ['坐下', 'sit'], ['坐着', 'sit'],
+  ['nap', 'nap'], ['sleep', 'nap'], ['小憩', 'nap'], ['打盹', 'nap'], ['休息', 'nap'],
+  ['read', 'read'], ['看书', 'read'], ['阅读', 'read'],
+  ['eat', 'eat'], ['吃点心', 'eat'], ['吃东西', 'eat'],
+]);
+
 // Fast FNV-1a 32-bit hash for deterministic zero-dep n-gram projection.
 function fnv1a(str) {
   let h = 0x811c9dc5;
@@ -325,6 +334,7 @@ export function encodeIntent(input, options = {}) {
   const urgency = Number.isFinite(suppliedUrgency) ? clamp(suppliedUrgency, 0, 1) : 0.5;
 
   const lower = prompt.toLowerCase().trim();
+  const activity = ACTIVITY_PROMPTS.get(lower) ?? null;
   const scores = new Float32Array(SKILL_NAMES.length);
   let totalScore = 0;
 
@@ -447,6 +457,7 @@ export function encodeIntent(input, options = {}) {
     skillWeights,
     dominantSkill,
     mood,
+    activity,
     urgency,
     spatialOffset: [dx, dy, dz],
     confidence,

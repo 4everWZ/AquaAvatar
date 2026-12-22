@@ -2,9 +2,41 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createMotionEngine } from './index.mjs';
+import { toContractPoseFrame } from './rig_adapter.mjs';
+import { validatePoseFrame } from '../contracts/motion.mjs';
 
 const weights = new URL('../../.local/models/navigation-policy.json', import.meta.url);
 const navigationWeights = fs.existsSync(weights) ? JSON.parse(fs.readFileSync(weights)) : undefined;
+
+test('desktop turns into travel, then settles facing the viewer on the ground and in the air', () => {
+  for (const policy of new Set([undefined,navigationWeights])) {
+    for (const y of [0,.45]) for (const x of [-.6,.6]) {
+      const engine = createMotionEngine({ navigationWeights: policy, restYaw:0 });
+      engine.relocate([0,0,0]);
+      engine.setIntent({prompt:'walk',spatialTarget:[x,y,0]});
+      let pose, yaw=0;
+      for (let tick=0; tick<270; tick++) {
+        pose = engine.step(1/60);
+        assert.ok(Math.abs(pose.rootYaw-yaw)<.055,'no snap');
+        yaw = pose.rootYaw;
+        if (tick===60) assert.ok(yaw*Math.sign(x)>1);
+      }
+      assert.ok(Math.abs(yaw)<.04);
+      assert.ok(Math.abs(pose.rootPosition[0]-x)<.01);
+    }
+  }
+});
+
+test('the shared frame preserves activity blends and rejects invalid support weights', () => {
+  const engine = createMotionEngine();
+  engine.setIntent({prompt:'read',spatialTarget:[0,0,0]});
+  let pose;
+  for (let tick=0; tick<120; tick++) pose = engine.step(1/60);
+  const frame = validatePoseFrame(toContractPoseFrame(pose));
+  assert.deepEqual(frame.activityPose,pose.activityPose);
+  assert.ok(Object.isFrozen(frame.activityPose) && frame.activityPose.read>.95);
+  assert.throws(()=>validatePoseFrame({...frame,activityPose:{...frame.activityPose,seated:2}}),RangeError);
+});
 
 test('a stationary desktop body supports its head and limbs without suppressing directed motion', () => {
   for (const y of [0, .35]) {

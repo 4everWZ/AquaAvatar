@@ -22,6 +22,7 @@ fn stage_webview() {
         "apps/desktop-3d/src/stomach.mjs",
         "packages/aqua-avatar-runtime/src/pose_rotations.mjs",
         "packages/aqua-avatar-runtime/src/preview_gl.mjs",
+        "packages/aqua-avatar-runtime/src/activity_props.mjs",
         "packages/contracts/motion.mjs",
         "packages/motion-engine/index.mjs",
         "packages/motion-engine/intent_encoder.mjs",

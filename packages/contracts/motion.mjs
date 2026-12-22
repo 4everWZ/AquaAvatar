@@ -219,6 +219,17 @@ export function validatePoseFrame(input) {
     if (blend < 0 || blend > 1) throw new RangeError('PoseFrame.tailShapeBlend');
     tailFields.tailShapeBlend = blend;
   }
+  let activityPose;
+  if (input.activityPose !== undefined) {
+    if (!isPlainObject(input.activityPose)) throw new TypeError('PoseFrame.activityPose');
+    activityPose = {};
+    for (const key of ['seated', 'read', 'nap', 'eat', 'bite']) {
+      const value = requireFinite(input.activityPose[key], 'PoseFrame.activityPose.' + key);
+      if (value < 0 || value > 1) throw new RangeError('PoseFrame.activityPose.' + key);
+      activityPose[key] = value;
+    }
+    Object.freeze(activityPose);
+  }
   let secondary;
   if (input.secondary !== undefined) {
     if (!isPlainObject(input.secondary)) throw new TypeError('PoseFrame.secondary must be an object.');
@@ -285,6 +296,7 @@ export function validatePoseFrame(input) {
     joints: Object.freeze(joints),
     tailAngles,
     ...tailFields,
+    ...(activityPose && { activityPose }),
     ...(secondary !== undefined ? { secondary } : {}),
     ...(gaze !== undefined ? { gaze } : {}),
     ...(locomotion !== undefined ? { locomotion } : {}),

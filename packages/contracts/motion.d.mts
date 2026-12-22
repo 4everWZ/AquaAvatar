@@ -60,6 +60,7 @@ export interface PoseFrameInput {
   readonly tailPitch?: readonly number[];
   readonly tailRoll?: readonly number[];
   readonly tailShapeBlend?: number;
+  readonly activityPose?: Readonly<{ seated: number; read: number; nap: number; eat: number; bite: number }>;
   readonly secondary?: Readonly<Record<string, number>>;
   readonly gaze?: Readonly<{ yaw: number; pitch: number }>;
   readonly locomotion?: LocomotionState;

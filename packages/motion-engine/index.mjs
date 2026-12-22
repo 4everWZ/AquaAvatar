@@ -130,6 +130,31 @@ export function createMotionEngine(options = {}) {
   let lastFrame = null;
   let stepCount = 0;
   let timestampMs = 0;
+  let activity = null;
+  let activityPhase = -Math.PI / 2;
+  const activityValue = new Float32Array(4); // seated, read, nap, eat
+  const activityVelocity = new Float32Array(4);
+
+  function updateActivity(dt) {
+    // Enter a support posture only after the current destination has settled.
+    // Leaving the posture remains interruptible from its current velocity.
+    const motion = Math.hypot(v[0], v[1], v[2]);
+    const remaining = Math.hypot(targetX-q[0], targetY-q[2], targetZ-q[1]);
+    const readiness = 1 - clamp(Math.max(motion/.35, remaining/.15), 0, 1);
+    const target = [
+      activity ? readiness : 0,
+      activity === 'read' ? readiness : 0,
+      activity === 'nap' ? readiness : 0,
+      activity === 'eat' ? readiness : 0,
+    ];
+    for (let i = 0; i < target.length; i++) {
+      const stiffness = i === 0 ? 42 : 65;
+      const speed = (activityVelocity[i] + dt*stiffness*(target[i]-activityValue[i]))
+        / (1 + dt*(2*Math.sqrt(stiffness) + dt*stiffness));
+      activityValue[i] = clamp(activityValue[i]+dt*speed, 0, 1);
+      activityVelocity[i] = speed;
+    }
+  }
 
   function initNeutralPose() {
     q.fill(0);
@@ -162,6 +187,10 @@ export function createMotionEngine(options = {}) {
     lastFrame = constraints.apply(q, v, phase, 0, 0, DEFAULT_DT, false);
     lastFrame.timestampMs = timestampMs;
     stepCount = 0;
+    activity = null;
+    activityPhase = -Math.PI / 2;
+    activityValue.fill(0);
+    activityVelocity.fill(0);
   }
 
   /**
@@ -194,6 +223,9 @@ export function createMotionEngine(options = {}) {
     finEar = intent?.finEar;
     tail = intent?.tail;
     urgency = encoded.urgency ?? 0.5;
+    const nextActivity = encoded.activity ?? null;
+    if (nextActivity === 'eat' && activity !== 'eat' && activityValue[3] < .01) activityPhase = -Math.PI / 2;
+    activity = nextActivity;
 
     targetIntent.set(encoded.vector);
     if (opts.instant === true) {
@@ -272,6 +304,7 @@ export function createMotionEngine(options = {}) {
    */
   function step(dtInput = DEFAULT_DT) {
     const dt = clamp(Number.isFinite(dtInput) ? dtInput : DEFAULT_DT, MIN_DT, MAX_DT);
+    updateActivity(dt);
 
     // 1. Exponentially blend activeIntent -> targetIntent (smooth mid-motion switching).
     const blendAlpha = 1 - Math.exp(-dt / intentSmoothSec);
@@ -297,6 +330,11 @@ export function createMotionEngine(options = {}) {
           explicitNavigation ? targetY : 0, urgency, lastFrame.footContacts) }
         : fallbackNavigation(q, relative, urgency, phase, pred.omega)
       : undefined;
+    if (navigation) {
+      const stand = 1 - activityValue[0];
+      navigation.rootVelX *= stand * stand;
+      navigation.rootVelZ *= stand * stand;
+    }
     // Diagnostic ablation: remove this network's locomotor commands and retain
     // the original body policy and contact safety layer.
     if (navigation && options.navigationPolicyEnabled === false) {
@@ -347,6 +385,7 @@ export function createMotionEngine(options = {}) {
     const frame = constraints.apply(q, v, phase, rootVelX, rootVelZ, dt, autoBlink, {
       navHeight: controlledHeight ? (explicitNavigation ? targetY : 0) : undefined,
       navigation,
+      restYaw: explicitNavigation && Math.hypot(...relative) < .012 ? options.restYaw : undefined,
       gazeTarget,
       finEar,
       urgency,
@@ -354,6 +393,22 @@ export function createMotionEngine(options = {}) {
       tail,
     });
     if (navigation) frame.navigation = { ...navigation };
+    const [seated, read, nap, eat] = activityValue;
+    // Task-relative targets preserve the network's residual movement while
+    // body contacts and the actual rig's seat/hand IK handle the geometry.
+    activityPhase = (activityPhase + dt*clamp((navigation?.omega ?? pred.omega)*.24, 1.2, 2.7)*eat) % TWO_PI;
+    const bite = eat * Math.pow(.5+.5*Math.sin(activityPhase), 2);
+    frame.activityPose = { seated, read, nap, eat, bite };
+    if (!gazeTarget) {
+      const look = Math.min(1, read+nap+eat);
+      frame.headPitch = frame.headPitch*(1-look*.75) + .28*read + .35*nap + .10*eat*bite;
+      frame.headRoll = frame.headRoll*(1-nap*.8) + .13*nap;
+      frame.gaze.pitch = clamp(frame.gaze.pitch*(1-look*.8) + .24*read + .10*eat, -.42, .42);
+    }
+    frame.blendShapes.blink = Math.max(frame.blendShapes.blink, nap*.94);
+    frame.blendShapes.jawOpen = Math.max(frame.blendShapes.jawOpen, bite*.58);
+    frame.blendShapes.Mouth_Gulp_Open = Math.max(frame.blendShapes.Mouth_Gulp_Open, bite*.38);
+    frame.blendShapes.Cheek_Puff_Chew = Math.max(frame.blendShapes.Cheek_Puff_Chew, eat*(.18+.45*(1-bite))*(.5+.5*Math.cos(phase*2)));
     frame.timestampMs = timestampMs;
     lastFrame = frame;
     stepCount++;
