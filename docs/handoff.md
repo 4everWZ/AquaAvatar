@@ -13,7 +13,7 @@
 
 ## 当前联调顺序
 
-2026-12-22 的本机联调包对应 `8120af2`。在 `.local/deliveries/8120af2/` 双击 `Aqua.exe`。旧包 `5534b25` 存在腿骨横展、尾柄刚直和常驻工具栏问题，保留用于回退与对比。重建方法见[宿主说明](../apps/desktop-3d/README.md)，验证范围见[自主移动实测](../evaluations/results/desktop-autonomy.md)。
+本机联调包对应 `1bc1460`。在 `.local/deliveries/1bc1460/` 双击 `Aqua.exe`。保留 `8120af2` 对比静止摆头、屈膝和尾部运动。新包仍使用 r18，角色造型待验收。重建方法见[宿主说明](../apps/desktop-3d/README.md)，实机观察与合成目标测试分列在[自主移动实测](../evaluations/results/desktop-autonomy.md)。
 
 先按[具身路线图](embodied-roadmap.md)检查真实入口。Jetson 自主选点、神经导航、运动中换形和实测回执已有本机试验。继续观察长时自主活动，补齐取书与坐稳的真实接触。不要用合成回执自动完成生活动作。保留 Blender 工程，鲸尾精修后置。只有本机返工仍无法解决时再比较 Colab 开源模型生成的候选。
 
