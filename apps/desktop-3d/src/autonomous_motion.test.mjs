@@ -3,9 +3,57 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createMotionEngine } from '../../../packages/motion-engine/index.mjs';
 import { createNavigation, toRoot } from './navigation.mjs';
-import { followLife } from './autonomous_motion.mjs';
+import { followLife, toGaze } from './autonomous_motion.mjs';
 import { projectTailTarget } from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
 import { tailSpan } from '../../../packages/motion-engine/tail_control.mjs';
+import { createTailAttention } from './tail_attention.mjs';
+import { validateMotionIntent } from '../../../packages/contracts/motion.mjs';
+
+test('pointer presence cannot authorize a tail or revive a stale reply', () => {
+  const calls = [];
+  const tracker = createTailAttention({
+    setTailTarget: point => calls.push(point),
+    setTailIntent: intent => calls.push(intent),
+  });
+  const span = { origin: [0,0,0], length: 1 };
+  const intent = { pointer: true, seconds: 4, lift: .3, curl: 1, extension: .2 };
+  const enter = start => {
+    tracker.sample([.4,0,0], span, start);
+    tracker.sample([.4,0,0], span, start + 400);
+  };
+  enter(0);
+  const first = tracker.observe();
+  assert.equal(first.cue, 'nearby');
+  assert.deepEqual(calls, []);
+  tracker.clear();
+  enter(500);
+  tracker.apply(intent, first.revision, 905);
+  tracker.apply(intent, tracker.observe().revision, 910);
+  assert.equal(tracker.observe().cue, null);
+  assert.deepEqual(calls, []);
+  tracker.apply(null, tracker.observe().revision, 920);
+  tracker.apply(intent, tracker.observe().revision, 1000);
+  assert.deepEqual(calls.at(-1).wrapNormal, [0,0,1]);
+  tracker.sample([.6,0,0], span, 1200);
+  assert.deepEqual(calls.at(-1), [.6,0,0]);
+  tracker.sample([1.2,0,0], span, 1300);
+  assert.equal(calls.at(-1), null);
+  enter(1400);
+  tracker.apply(intent, tracker.observe().revision, 1900);
+  assert.equal(calls.at(-1), null);
+  tracker.apply({ ...intent, pointer: false }, tracker.observe().revision, 2000);
+  tracker.clear();
+  assert.ok(calls.at(-1));
+  tracker.tick(6000);
+  assert.equal(calls.at(-1), null);
+});
+
+test('wrap plane is a unit vector with no degenerate direction', () => {
+  const parse = wrapNormal => validateMotionIntent({ prompt:'idle', tail:{ wrapNormal } }).tail.wrapNormal;
+  assert.deepEqual(parse([0,0,2]), [0,0,1]);
+  assert.throws(() => parse([0,0,0]));
+  assert.throws(() => parse([0,1,NaN]));
+});
 
 test('tail tracking uses local projected reach, can be released and never redirects navigation', () => {
   const engine = createMotionEngine();
@@ -22,11 +70,28 @@ test('tail tracking uses local projected reach, can be released and never redire
     assert.ok(engine.setTailTarget(point));
   }
   assert.equal(projectTailTarget(null, camera, {}, virtual), null);
+  const sideView = { origin: [-.2,0,0], pelvis: [0,0,0], length: 1 };
+  assert.equal(projectTailTarget([.52,.22], camera, sideView, virtual), null);
+  assert.equal(projectTailTarget([.73,.53], camera, sideView, virtual), null);
+  assert.ok(projectTailTarget([.21,.53], camera, sideView, virtual));
   assert.ok(engine.setTailTarget(null));
   engine.setTailIntent(null);
   assert.equal(engine.setTailTarget([0,0,0]), false);
   assert.deepEqual(engine.getState().target, state.target);
   assert.deepEqual(engine.getState().q, state.q);
+});
+
+test('looking at a destination at window height does not bow the neck toward the feet', () => {
+  const engine = createMotionEngine();
+  const start = [.35, 1], end = [.82, 1];
+  engine.relocate(toRoot(start));
+  engine.setIntent({ prompt: 'walk', spatialTarget: toRoot(end), gazeTarget: toGaze(end) });
+  let frame;
+  for (let i = 0; i < 360; i++) {
+    frame = engine.step(1/60);
+    assert.ok(Math.abs(frame.headPitch) < .21);
+  }
+  assert.ok(Math.abs(frame.headYaw) < .06);
 });
 
 test('life revision steers continuously, preserving intent and independent gaze', async () => {
@@ -54,7 +119,7 @@ test('life revision steers continuously, preserving intent and independent gaze'
   assert.equal(revision, 41);
   assert.deepEqual(calls[0], {
     goal: first.motion.point,
-    intent: { prompt: 'swim', urgency: .76, gazeTarget: toRoot(first.motion.gaze), mood: 'happy' },
+    intent: { prompt: 'swim', urgency: .76, gazeTarget: toGaze(first.motion.gaze), mood: 'happy' },
   });
   assert.equal(engine.getState().meta.mood, 'happy');
   for (let i = 0; i < 80; i++) await nav.follow(engine.step(1 / 60));
@@ -73,7 +138,7 @@ test('life revision steers continuously, preserving intent and independent gaze'
   const redirected = engine.getState();
   assert.equal(revision, 42);
   assert.equal(calls.length, 2);
-  assert.deepEqual(calls[1].intent.gazeTarget, toRoot(second.motion.gaze));
+  assert.deepEqual(calls[1].intent.gazeTarget, toGaze(second.motion.gaze));
   assert.deepEqual(redirected.target, toRoot(second.motion.point));
   assert.equal(redirected.meta.mood, 'calm');
   assert.deepEqual(redirected.q, saved.q);

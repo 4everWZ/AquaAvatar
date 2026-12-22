@@ -7,10 +7,16 @@ fn tail_directive_does_not_replace_or_renew_navigation_and_cannot_resume_after_r
     let context = AutonomyContext {
         point: [0.2, 0.8], visible: true, allow_motion: true,
         attention: Attention::Free, fullscreen: false, category: None,
+        pointer: Some(crate::autonomy::PointerCue::Nearby),
     };
     let pose = Decision::Tail(TailIntent { lift: 0.6, extension: 0.2, curl: -0.7, pointer: true, seconds: 3 });
+    let lost = AutonomyContext { pointer: None, ..context };
+    assert!(life.apply_autonomy(pose.clone(), DecisionSource::Jetson, lost, at(100, 14)).is_err());
     life.apply_autonomy(pose.clone(), DecisionSource::Jetson, context, at(100, 14)).unwrap();
     assert!(life.snapshot().tail.is_some() && life.snapshot().motion.is_none());
+    let mut interrupted = life.clone();
+    interrupted.autonomy_poll(lost, at(101, 14));
+    assert!(interrupted.snapshot().tail.is_none());
     let reloaded: Life = serde_json::from_str(&serde_json::to_string(&life).unwrap()).unwrap();
     assert!(reloaded.snapshot().tail.is_none());
     life.autonomy_poll(context, at(103, 14));
@@ -32,7 +38,7 @@ fn autonomous_receipts_match_the_navigation_arrival_tolerance() {
     let mut life = Life::new(100);
     let context = AutonomyContext {
         point: [0.2, 0.8], visible: true, allow_motion: true,
-        attention: Attention::Free, fullscreen: false, category: None,
+        attention: Attention::Free, fullscreen: false, category: None, pointer: None,
     };
     let decision = |point| Decision::Move(StrollGoal {
         point, prompt: "看看".into(), urgency: 0.4, gaze: None, mood: None,
@@ -70,7 +76,7 @@ fn stationary_life_rejects_stop_but_sitting_can_decide_to_move() {
     let mut life = Life::new(clock.now);
     let context = AutonomyContext {
         point: [0.5, 1.0], visible: true, allow_motion: true,
-        attention: Attention::Free, fullscreen: false, category: None,
+        attention: Attention::Free, fullscreen: false, category: None, pointer: None,
     };
     let before = life.clone();
     assert!(life.apply_autonomy(Decision::Stop, DecisionSource::Jetson, context, clock).is_err());
@@ -94,7 +100,7 @@ fn modern_motion_does_not_require_daytime_and_unacknowledged_bedtime_releases() 
     let mut life = Life::new(clock.now);
     let mut context = AutonomyContext {
         point: [0.5, 1.0], visible: true, allow_motion: true,
-        attention: Attention::Free, fullscreen: false, category: None,
+        attention: Attention::Free, fullscreen: false, category: None, pointer: None,
     };
     life.autonomy_poll(context, clock);
     assert!(life.autonomy_eligible(clock));
@@ -127,7 +133,7 @@ fn pending_reading_priority_is_released_after_unconfirmed_receipts_expire() {
     let mut life = Life::new(100);
     let context = AutonomyContext {
         point: [0.5, 1.0], visible: true, allow_motion: true,
-        attention: Attention::Free, fullscreen: false, category: None,
+        attention: Attention::Free, fullscreen: false, category: None, pointer: None,
     };
     life.autonomy_poll(context, at(100, 14));
     let book = life.reading_catalog()[0].key.clone();

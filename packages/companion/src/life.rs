@@ -512,6 +512,9 @@ impl Life {
     }
 
     pub(crate) fn autonomy_poll(&mut self, context: AutonomyContext, mut clock: Clock) {
+        if context.pointer.is_none() && self.tail.is_some_and(|(intent, _)| intent.pointer) {
+            self.tail = None;
+        }
         if !context.eligible() || !self.autonomy_eligible(clock)
             || self.tail.is_some_and(|(_, until)| clock.now >= until) {
             self.tail = None;
@@ -551,7 +554,7 @@ impl Life {
         if decision.action() == crate::autonomy::DecisionAction::Stop && self.motion.is_none() {
             return Err("当前没有等待停止的自主运动。".into());
         }
-        if matches!(decision, Decision::Tail(tail) if !tail.valid()) {
+        if matches!(decision, Decision::Tail(tail) if !tail.valid() || (tail.pointer && context.pointer.is_none())) {
             return Err("尾部运动参数无效。".into());
         }
         self.last_decision = Some(DecisionRecord { source, action: decision.action() });

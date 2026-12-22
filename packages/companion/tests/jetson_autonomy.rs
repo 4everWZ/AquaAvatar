@@ -33,7 +33,7 @@ fn synthetic_autonomy_against_local_jetson() {
         let started = Instant::now();
         let snapshot = chat.autonomy_tick(1, AutonomyContext {
             point: position, visible: true, allow_motion: true,
-            attention, fullscreen, category,
+            attention, fullscreen, category, pointer: None,
         }, true).unwrap();
         let elapsed_ms = started.elapsed().as_millis();
         let source = snapshot.last_decision.map(|record| record.source);

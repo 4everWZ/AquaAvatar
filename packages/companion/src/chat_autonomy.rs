@@ -11,11 +11,12 @@ pub(super) struct AutonomySession {
     daytime_verify: bool,
     verify_idle_seconds: Option<u64>,
     residence: Option<(Instant, [f64; 2])>,
+    pointer_review: Option<Instant>,
 }
 
 impl AutonomySession {
     pub(super) fn new() -> Self {
-        Self { next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None, residence: None }
+        Self { next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None, residence: None, pointer_review: None }
     }
 
     fn clock(&self, world: &WorldState, busy: bool) -> Clock {
@@ -159,6 +160,8 @@ impl Chat {
             if !authorized() {
                 return Ok(session.world.life_snapshot());
             }
+            let new_target = context.pointer.is_some()
+                && session.autonomy.context.is_some_and(|prior| prior.pointer.is_none());
             let changed = session.autonomy.context.is_some_and(|prior| context.changed(prior))
                 || session.autonomy.use_model != use_model;
             session.autonomy.context = Some(context);
@@ -188,6 +191,7 @@ impl Chat {
             // continue honoring the dwell period after a receipt or manual action.
             let world = session.world.snapshot();
             let next_due = session.autonomy.next_due;
+            let pointer_review = session.autonomy.pointer_review;
             if state.autonomy_run.is_some() {
                 if changed {
                     state.cancel_autonomy_run(Some(id));
@@ -195,7 +199,11 @@ impl Chat {
                 }
                 return Ok(world.life);
             }
-            if now < next_due && !(changed && world.life.motion.is_some()) {
+            // A newly reachable object may merit a decision between ordinary
+            // polls. Do not preempt inference or query again for each sample.
+            let consider_target = new_target && use_model && world.life.tail.is_none()
+                && pointer_review.is_none_or(|due| now >= due);
+            if now < next_due && !consider_target && !(changed && world.life.motion.is_some()) {
                 return Ok(world.life);
             }
             if !authorized() {
@@ -206,6 +214,9 @@ impl Chat {
             let seed = session.autonomy.sequence ^ clock.now.rotate_left(7) ^ id as u64;
             let interval = if world.life.motion.is_some() { 8 } else if world.period == "深夜" { 28 } else { 18 };
             session.autonomy.next_due = now + Duration::from_secs(interval);
+            if context.pointer.is_some() {
+                session.autonomy.pointer_review = Some(session.autonomy.next_due);
+            }
             let token = Arc::new(AtomicBool::new(false));
             state.autonomy_run = Some(AutonomyRun { owner: id, cancel: token.clone() });
             (token, world.life.revision, world, seed, residence_seconds, clock.now)
@@ -250,7 +261,7 @@ mod tests {
     fn context() -> AutonomyContext {
         AutonomyContext {
             point: [0.4, 1.0], visible: true, allow_motion: true, attention: Attention::Free,
-            fullscreen: false, category: None,
+            fullscreen: false, category: None, pointer: None,
         }
     }
 
@@ -269,6 +280,25 @@ mod tests {
     }
 
     #[test]
+    fn newly_reachable_target_allows_one_review_without_forcing_a_response() {
+        let backend = Arc::new(Model {
+            replies: Mutex::new(VecDeque::from([r#"{"action":"keep"}"#, r#"{"action":"keep"}"#])),
+            requests: Mutex::new(Vec::new()),
+        });
+        let chat = Chat::new(Some(backend.clone()), ChatStore::in_memory(), true, Arc::new(|_, _| {}));
+        chat.verify_autonomy_daytime(1).unwrap();
+        let observed = AutonomyContext { pointer: Some(autonomy::PointerCue::Nearby), ..context() };
+        for observation in [context(), observed, observed, context(), observed] {
+            let life = chat.autonomy_tick(1, observation, true).unwrap();
+            assert!(life.motion.is_none() && life.tail.is_none());
+        }
+        let requests = backend.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].contains("未观察到可及目标"));
+        assert!(requests[1].contains("在尾巴可绕到的近处停留"));
+    }
+
+    #[test]
     fn independent_tail_decision_survives_a_poll_but_not_host_revocation() {
         let backend = Arc::new(Model {
             replies: Mutex::new(VecDeque::from([
@@ -278,10 +308,11 @@ mod tests {
         });
         let chat = Chat::new(Some(backend.clone()), ChatStore::in_memory(), true, Arc::new(|_, _| {}));
         let initial = chat.verify_autonomy_daytime(1).unwrap();
-        let selected = chat.autonomy_tick(1, context(), true).unwrap();
+        let observed = AutonomyContext { pointer: Some(autonomy::PointerCue::Nearby), ..context() };
+        let selected = chat.autonomy_tick(1, observed, true).unwrap();
         assert_eq!(selected.posture, initial.posture);
         assert!(selected.motion.is_none() && selected.tail.unwrap().pointer);
-        assert_eq!(chat.autonomy_tick(1, context(), true).unwrap().tail, selected.tail);
+        assert_eq!(chat.autonomy_tick(1, observed, true).unwrap().tail, selected.tail);
         assert_eq!(backend.requests.lock().unwrap().len(), 1);
         assert!(chat.cancel_autonomy(1).unwrap().tail.is_none());
     }

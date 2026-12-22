@@ -46,7 +46,7 @@ use tauri::{Manager, State, Window};
 
 #[cfg(feature = "desktop-tauri")]
 use aqua_companion::{
-    autonomy::{Attention, AutonomyContext, MotionOutcome},
+    autonomy::{Attention, AutonomyContext, MotionOutcome, PointerCue},
     care_perception::CareContext,
 };
 
@@ -79,6 +79,7 @@ impl Control {
             },
             fullscreen: self.context.is_some_and(|c| c.fullscreen),
             category: self.context.map(|c| c.category),
+            pointer: None,
         }
     }
 }
@@ -342,6 +343,7 @@ pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::
     Ok(serde_json::json!({
         "verifying": verifying(), "liveCheck": live_check(), "roam": roam_check(),
         "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
+        "observeMotion": std::env::args().any(|a| a == "--observe-motion"),
         "arrivalTolerance": aqua_companion::autonomy::MOTION_ARRIVAL_TOLERANCE,
         "chat": state.chat.action(1, "state", "")?,
     }))
@@ -353,6 +355,7 @@ pub async fn desktop_life(
     app: tauri::AppHandle,
     window: Window,
     generation: u64,
+    pointer: Option<PointerCue>,
 ) -> Result<serde_json::Value, String> {
     // Read physical coordinates on the window thread before entering the model worker.
     // Capture before dispatch. A worker that lost its grant must never start a device request.
@@ -378,15 +381,23 @@ pub async fn desktop_life(
             // Only in the isolated check. Advance decision opportunities, never the outcome.
             state.chat.verify_autonomy_due(1)?;
         }
+        let mut observation = mode.observation(point);
+        if mode.enabled() && mode.jetson {
+            observation.pointer = pointer;
+        }
         let life = state.chat.autonomy_tick_if(
             1,
-            mode.observation(point),
+            observation,
             mode.enabled() && mode.jetson,
             || state.decision_epoch.load(Ordering::Acquire) == epoch,
         )?;
         let current = *state.control.lock().map_err(|_| "无法读取桌面授权。")?;
         if current.generation != generation {
             return Err("桌面状态已变化。".to_owned());
+        }
+        if std::env::args().any(|arg| arg == "--observe-motion") {
+            println!("motion {:?} {:?} {:?} {:?}", observation.pointer,
+                life.last_decision.map(|r| (r.source, r.action)), life.step, life.tail);
         }
         Ok(serde_json::json!({
             "life": life, "catalog": state.chat.reading_catalog(1),
@@ -466,7 +477,7 @@ pub fn desktop_close(app: tauri::AppHandle, state: State<'_, DesktopHostState>) 
 #[tauri::command]
 pub fn desktop_pose_sheet(window: Window, png: Vec<u8>) -> Result<(), String> {
     if window.label() != "main"
-        || !std::env::args().any(|a| a == "--verify-poses")
+        || !std::env::args().any(|a| a == "--verify-poses" || a == "--observe-motion")
         || !png.starts_with(b"\x89PNG\r\n\x1a\n")
         || png.len() > 8_000_000
     {

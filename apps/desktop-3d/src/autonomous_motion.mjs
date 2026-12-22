@@ -1,4 +1,12 @@
 import { toRoot } from './navigation.mjs';
+import { EYE_HEIGHT } from '../../../packages/motion-engine/constraints.mjs';
+
+// The desktop grid describes window positions. A point at the same
+// height as this window is straight ahead, not underneath its feet.
+export function toGaze(point) {
+  const [x,y,z] = toRoot(point);
+  return [x, y + EYE_HEIGHT, z];
+}
 
 /** Apply a new authorized life destination once, preserving current motion state. */
 export function followLife(nav, life, previousRevision) {
@@ -8,7 +16,7 @@ export function followLife(nav, life, previousRevision) {
   nav.move(point, {
     prompt,
     urgency,
-    ...(gaze != null ? { gazeTarget: toRoot(gaze) } : {}),
+    ...(gaze != null ? { gazeTarget: toGaze(gaze) } : {}),
     ...(mood != null ? { mood } : {}),
   });
   return life.revision;

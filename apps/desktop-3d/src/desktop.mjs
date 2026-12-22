@@ -1,5 +1,6 @@
 import { createMotionEngine } from '../../../packages/motion-engine/index.mjs';
 import { tailSpan } from '../../../packages/motion-engine/tail_control.mjs';
+import { createTailAttention } from './tail_attention.mjs';
 import { parseGlbBrowser, createBrowserGlRenderer } from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
 import { followLife } from './autonomous_motion.mjs';
 import { installControls } from './pet_controls.mjs';
@@ -30,24 +31,14 @@ let frame = engine.getState().frame;
 let shelfVersion, currentLife, stroll = null, pollTimer, lastTime;
 let stage = 'startup';
 const active = () => renderer && !paused && !dragging && !editing && !hidden && !document.hidden;
-let tailRequest, tailDeadline = 0;
-
-function applyTail(request) {
-  if (!request) {
-    if (tailRequest) engine.setTailIntent(null);
-    tailRequest = null;
-    return;
-  }
-  const { lift, extension, curl, seconds } = request;
-  if (!tailRequest) tailDeadline = performance.now() + seconds * 1000;
-  tailRequest = request;
-  engine.setTailIntent({ lift, extension, curl });
-}
+const attention = createTailAttention(engine);
+let observeMotion;
 
 function trackPointer(point) {
-  if (tailRequest?.pointer && active()) {
-    engine.setTailTarget(renderer.tailTarget(point, tailSpan(frame)));
-  }
+  if (observeMotion) observeMotion.point = point;
+  if (!point || !active() || manual || !$('#jetson').checked || $('#lock').checked) return attention.clear();
+  const span = tailSpan(frame);
+  attention.sample(renderer.tailTarget(point, span), span, performance.now());
 }
 
 function render(view, canvas) {
@@ -97,6 +88,7 @@ async function switchForm(next) {
     $('canvas').replaceWith(canvas);
     old?.dispose();
     form = next;
+    attention.restore(performance.now());
     $('#form').textContent = form === 'chibi' ? '常规版' : 'Q 版';
     if (!verifying) localStorage.setItem('aqua.form', form);
     controls?.sync();
@@ -109,9 +101,10 @@ async function switchForm(next) {
 
 function tick(time) {
   if (active()) {
-    if (tailRequest && time >= tailDeadline) applyTail(null);
+    attention.tick(time);
     frame = engine.step(Math.min(0.05, (time - (lastTime ?? time - 16)) / 1000));
     render(renderer, $('canvas'));
+    observeMotion?.frame(time);
     nav.follow(frame);
     if (!nav.moving() && (stroll != null || manual) && !finishing && !loading) {
       finishMovement().catch(() => notice('移动结果尚未确认。'));
@@ -178,7 +171,7 @@ async function permit(allowed) {
   return true;
 }
 
-async function applyLife(result) {
+async function applyLife(result, observation) {
   const { life, blocked } = result;
   showShelf(result);
   describeMotion(life, blocked);
@@ -200,16 +193,18 @@ async function applyLife(result) {
       currentLife = life.posture;
     }
   }
-  applyTail(!blocked && !$('#lock').checked ? life.tail : null);
+  attention.apply(!blocked && !$('#lock').checked ? life.tail : null, observation.revision, performance.now());
+  observeMotion?.begin(life);
 }
 
 async function poll() {
   clearTimeout(pollTimer);
   const token = ++generation;
   try {
-    const result = await invoke('desktop_life', { generation: grant });
+    const observation = attention.observe();
+    const result = await invoke('desktop_life', { generation: grant, pointer: observation.cue });
     if (token !== generation) return;
-    await applyLife(result);
+    await applyLife(result, observation);
     return result.life;
   } catch (error) {
     if (verifying) throw error;
@@ -227,7 +222,13 @@ async function finishMovement() {
   try {
     if (revision != null) {
       const life = await invoke('motion_receipt', { revision, outcome });
-      if (token === generation) describeMotion(life, false);
+      if (token === generation) {
+        describeMotion(life, false);
+        if (!life.motion) {
+          engine.setIntent({ prompt: life.posture, ...(mood && { mood }), spatialTarget: [...frame.rootPosition] });
+          attention.restore(performance.now());
+        }
+      }
       return life;
     }
   } finally {
@@ -246,7 +247,7 @@ async function finishMovement() {
 }
 
 async function interrupt() {
-  applyTail(null);
+  attention.reset();
   const old = stroll;
   stroll = null;
   manual = false;
@@ -317,7 +318,7 @@ function wire() {
     touch: async kind => {
       mood = await invoke('desktop_touch', { kind });
       if (!nav.moving()) engine.setIntent({ prompt: currentPosture, mood, spatialTarget: [...engine.getState().frame.rootPosition] });
-      if (tailRequest) applyTail(tailRequest);
+      attention.restore(performance.now());
     },
     drag: async () => {
       if (dragging || ($('#lock').checked && !editing)) return;
@@ -421,6 +422,50 @@ async function checkBubble() {
   }
 }
 
+// Opt-in live review. Sample only Aqua's rendered pixels, never other
+// windows. One strip per kind of intent, without replaying or directing it.
+function observeBodyMotion() {
+  const seen = new Set();
+  let strip, ctx, next, count, interval, tracking;
+  const width = 256, height = 208;
+  return {
+    begin(life) {
+      const intent = life.tail;
+      const kind = intent ? (intent.pointer ? 'track' : 'free') : life.motion && 'travel';
+      const key = form + '/' + kind;
+      if (!kind || strip || seen.has(key)) return;
+      tracking = intent?.pointer;
+      seen.add(key);
+      strip = document.createElement('canvas');
+      strip.width = width * 4;
+      strip.height = height * 2;
+      ctx = strip.getContext('2d');
+      ctx.fillStyle = '#e8eef8';
+      ctx.fillRect(0, 0, strip.width, strip.height);
+      next = count = 0;
+      interval = intent ? Math.min(450, intent.seconds * 130) : 165;
+    },
+    frame(now) {
+      if (!strip || now < next) return;
+      const x = count % 4 * width, y = Math.floor(count / 4) * height;
+      ctx.drawImage($('canvas'), x, y, width, height);
+      if (tracking && this.point) {
+        ctx.beginPath();
+        ctx.arc(x + this.point[0] * width, y + this.point[1] * height, 3, 0, Math.PI * 2);
+        ctx.strokeStyle = '#df3922';
+        ctx.stroke();
+      }
+      next = now + interval;
+      if (++count === 8) {
+        strip.toBlob(async blob => {
+          await invoke('desktop_pose_sheet', { png: Array.from(new Uint8Array(await blob.arrayBuffer())) });
+        });
+        strip = ctx = null;
+      }
+    },
+  };
+}
+
 // Isolated visual review from the actual host. A captured sheet still needs inspection.
 async function capturePoses() {
   const sheet = document.createElement('canvas');
@@ -488,10 +533,11 @@ async function capturePoses() {
     advance(100);
     rear('curl', pose);
     renderer.render(pose);
-    const point = [.64, .62];
+    // Exercise a near target next to each rig's tail root.
+    const point = shape === 'chibi' ? [.58, .59] : [.615, .48];
     const target = renderer.tailTarget(point, tailSpan(pose));
     if (!target?.every(Number.isFinite)) throw Error('tail projection unavailable');
-    engine.setTailIntent({ target, curl: .8, lift: .3 });
+    engine.setTailIntent({ target, wrapNormal: [0,0,1], curl: 1, lift: .3 });
     advance(140);
     draw('aim', pose);
     ctx.beginPath();
@@ -509,6 +555,7 @@ async function capturePoses() {
 
 try {
   const status = await invoke('desktop_status');
+  if (status.observeMotion) observeMotion = observeBodyMotion();
   verifying = status.verifying;
   nav = createNavigation(engine, target => invoke('window_location', { target, stroll }), notice, status.arrivalTolerance);
   $('#jetson').checked = verifying ? status.liveCheck
@@ -562,6 +609,7 @@ try {
           dt -= 1 / 60;
         }
         render(renderer, $('canvas'));
+        observeMotion?.frame(now);
         observed.frames++;
         await nav.follow(frame);
         if (!nav.moving() && !waiting) {

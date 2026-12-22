@@ -13,12 +13,18 @@ const AUTONOMY_SYSTEM: &str = concat!(
     "时段反映生活节奏，夜间也可按真实精力选择活动。只依据观察到的信息；避免重复刚完成或受阻的路线。",
     "工作区横纵坐标均为0到100的整数，左上为原点，纵坐标100为地面。move 的 point 是与当前点距离大于2的新目的地。",
     "prompt 是简短身体意图，urgency 为0到1的数值，gaze 可为空或提供独立的整数注视坐标，mood 可为空或使用 calm/curious/cheerful/focused/playful/sleepy/pouty/surprised。",
-    "tail 可单独控制尾巴，不改变脚步。lift 抬高、extension 伸直均为0到1，curl 为-1到1的有向卷曲，seconds 为持续秒数。pointer 只表示愿意以附近的指针为目标，位置和是否可达由本机判断。没有观察证据时不要宣称接触。只输出符合约束的JSON身体意图。"
+    "tail 独立控制鲸尾，保留脚步和活动。lift 是抬升，extension 是舒展，两者0到1。curl 是有向卷曲，绝对值越接近1越趋向绕成弧线。seconds 是持续秒数。pointer 为 true 时以身边可见的指针为目标，false 时自由伸展或侧摆。接近不等于触碰。只输出符合约束的JSON身体意图。"
 );
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Attention { Free, Focused, Engaged, Unknown }
+
+// Only a coarse, transient affordance crosses the desktop boundary. Screen
+// coordinates, the ray intersection and pointer samples stay in the renderer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerCue { Passing, Nearby, AtReach }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AutonomyContext {
@@ -28,6 +34,8 @@ pub struct AutonomyContext {
     pub attention: Attention,
     pub fullscreen: bool,
     pub category: Option<AppCategory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<PointerCue>,
 }
 
 impl AutonomyContext {
@@ -203,6 +211,18 @@ pub(crate) fn model_decision(
         "身体位置":if context.point[1] >= 0.95 { "地面附近" } else { "空中" },
         "连续驻留秒数":residence_seconds, "当前移动已持续秒数":moving.then(|| now.saturating_sub(world.life.changed_at)),
         "当前运动目标":current_target,
+        "身体附近的指针":match context.pointer {
+            Some(PointerCue::Passing) => "在尾巴活动范围内移动",
+            Some(PointerCue::Nearby) => "在尾巴可绕到的近处停留",
+            Some(PointerCue::AtReach) => "停在尾巴伸展范围边缘",
+            None => "未观察到可及目标",
+        },
+        "尾部意图":match world.life.tail {
+            Some(tail) if tail.pointer => "正在尝试接近指针",
+            Some(_) => "正在主动活动",
+            None if world.life.last_decision.is_some_and(|r| r.action == DecisionAction::Tail) => "刚活动过",
+            None => "自由随动",
+        },
         "最近实际运动结果":recent_motion,
         "最近记录中已有完成探索":latest_exploration.is_some(),
         "距最近完成探索秒数":latest_exploration.and_then(|record| record.at).and_then(|at| now.checked_sub(at)),
@@ -220,7 +240,7 @@ pub(crate) fn model_decision(
     } else {
         "keep 保持当前活动，move 发起自主移动。"
     };
-    let text = format!("这是你的当前桌面生活状态：{state}。{preference}{actions}");
+    let text = format!("这是你的当前桌面生活状态：{state}。{preference}你也可以用 tail 在原处伸懒腰、抬尾、大幅摆动或用尾巴探索附近的目标。根据精力、兴趣、最近的活动和周围的变化判断是否想参与，也可不理会。{actions}");
     let req = ChatRequest {
         messages: vec![Message { role: "user".into(), text }],
         // Conversation-scene templates encourage talking. The autonomy
@@ -247,7 +267,7 @@ pub(crate) fn model_decision(
         {"type":"object","properties":{"action":{"const":"tail"},"tail":{"type":"object",
             "properties":{"lift":{"enum":[0,0.25,0.5,0.75,1]},"extension":{"enum":[0,0.25,0.5,0.75,1]},
                 "curl":{"enum":[-1,-0.75,-0.5,-0.25,0,0.25,0.5,0.75,1]},
-                "pointer":{"type":"boolean"},"seconds":{"enum":[2,4,6,8,10,12]}},
+                "pointer":{"enum":if context.pointer.is_some() {vec![false,true]} else {vec![false]}},"seconds":{"enum":[2,4,6,8,10,12]}},
             "required":["lift","extension","curl","pointer","seconds"],"additionalProperties":false}},
             "required":["action","tail"],"additionalProperties":false},
         {"type":"object","properties":{"action":{"enum":stationary_actions}},
@@ -261,7 +281,11 @@ pub(crate) fn model_decision(
         }
     }).ok()?;
     if overflow || cancel.load(Ordering::Acquire) { return None; }
-    parse_decision(&output).filter(|decision| moving || *decision != Decision::Stop)
+    parse_decision(&output).filter(|decision| match decision {
+        Decision::Stop => moving,
+        Decision::Tail(intent) => !intent.pointer || context.pointer.is_some(),
+        _ => true,
+    })
 }
 
 /// A deterministic local policy explores several two-dimensional candidates
@@ -319,7 +343,7 @@ mod tests {
         world.life.energy = 35;
         let context = AutonomyContext {
             point: [0.5, 1.0], visible: true, allow_motion: true,
-            attention: Attention::Focused, fullscreen: false, category: Some(AppCategory::Document),
+            attention: Attention::Focused, fullscreen: false, category: Some(AppCategory::Document), pointer: None,
         };
         let cancel = AtomicBool::new(false);
         assert_eq!(model_decision(&model, &world, context, 90, 100, &cancel), Some(Decision::Keep));
@@ -353,7 +377,7 @@ mod tests {
         let mut world = crate::world_state::WorldState::new("q", true).snapshot();
         let context = AutonomyContext {
             point: [0.5, 1.0], visible: true, allow_motion: true,
-            attention: Attention::Free, fullscreen: false, category: None,
+            attention: Attention::Free, fullscreen: false, category: None, pointer: None,
         };
         let cancel = AtomicBool::new(false);
         assert_eq!(model_decision(&model, &world, context, 90, 100, &cancel), None);
@@ -366,7 +390,7 @@ mod tests {
             let branches = schema["oneOf"].as_array().unwrap();
             assert!(branches.iter().any(|b| b["properties"]["action"]["enum"] == serde_json::json!(expected)));
             assert!(branches.iter().any(|b| b["properties"]["action"]["const"] == "tail"
-                && b["properties"]["tail"]["properties"]["pointer"]["type"] == "boolean"));
+                && b["properties"]["tail"]["properties"]["pointer"]["enum"] == serde_json::json!([false])));
         }
     }
 
@@ -400,7 +424,7 @@ mod tests {
         world.period = "下午".into();
         let mut context = AutonomyContext {
             point: [0.5, 0.7], visible: true, allow_motion: true,
-            attention: Attention::Free, fullscreen: false, category: None,
+            attention: Attention::Free, fullscreen: false, category: None, pointer: None,
         };
         let goals: Vec<_> = (1..20).filter_map(|seed| match offline_decision(&world, context, seed) {
             Decision::Move(goal) => Some(goal),
