@@ -222,11 +222,14 @@ impl Session {
     ) -> Result<(), String> {
         let mut next = self.world.life.clone();
         if let Some((source, value, revision)) = action {
-            next.act(source, value, revision, clock)?;
+            if self.autonomy.desktop && source == "invite" {
+                next.desktop_invite(value, revision, clock)?;
+                self.autonomy.dwell();
+            } else { next.act(source, value, revision, clock)?; }
         } else if self.restore_pending && next.needs_recovery(clock.now) && !clock.busy {
-            next.recover(clock);
+            if self.autonomy.desktop { next.recover_desktop(clock); } else { next.recover(clock); }
         } else {
-            next.poll(clock);
+            if self.autonomy.desktop { next.poll_desktop(clock); } else { next.poll(clock); }
         }
         self.commit_life(store, id, clock, next)
     }
@@ -609,9 +612,9 @@ impl Chat {
         session.reading_visible = false;
         let mut next = session.world.life.clone();
         if session.restore_pending && next.needs_recovery(clock.now) {
-            next.recover(clock);
+            if session.autonomy.desktop { next.recover_desktop(clock); } else { next.recover(clock); }
         }
-        next.reading_poll(visible, clock);
+        if session.autonomy.desktop { next.reading_poll_desktop(visible, clock); } else { next.reading_poll(visible, clock); }
         session.commit_life(&self.store, id, clock, next)?;
         session.reading_visible = visible && clock.can_read;
         Ok(session.world.life_snapshot())

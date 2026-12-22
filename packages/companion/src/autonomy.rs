@@ -110,7 +110,7 @@ pub enum MotionOutcome { Arrived, Cancelled, Blocked }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum DecisionSource { Jetson, Offline }
+pub enum DecisionSource { Jetson, Offline, Manual }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -315,6 +315,11 @@ pub(crate) fn offline_decision(world: &WorldStateSnapshot, context: AutonomyCont
         return Decision::Keep;
     }
     if seed.is_multiple_of(5) || world.period == "深夜" && !seed.is_multiple_of(3) { return Decision::Keep; }
+    exploration_goal(world, context, seed).map_or(Decision::Keep, Decision::Move)
+}
+
+/// Shared candidate selector for local exploration and an explicit walk request.
+pub(crate) fn exploration_goal(world: &WorldStateSnapshot, context: AutonomyContext, seed: u64) -> Option<StrollGoal> {
     let candidates = (0..7).map(|index| {
         let angle = (seed as f64 * 2.399_963 + index as f64 * 2.399_963).rem_euclid(std::f64::consts::TAU);
         let radius = if world.autonomy_mode == "lively" { 0.30 } else { 0.20 };
@@ -329,9 +334,9 @@ pub(crate) fn offline_decision(world: &WorldStateSnapshot, context: AutonomyCont
             .fold(1.0, f64::min);
         explored + distance(context.point, point) * 0.5
     };
-    let Some(point) = candidates.max_by(|a, b| score(*a).total_cmp(&score(*b))) else { return Decision::Keep; };
-    if distance(context.point, point) < 0.07 { return Decision::Keep; }
-    Decision::Move(StrollGoal {
+    let point = candidates.max_by(|a, b| score(*a).total_cmp(&score(*b)))?;
+    if distance(context.point, point) < 0.07 { return None; }
+    Some(StrollGoal {
         point, prompt: if point[1] < 0.95 { "轻轻游向空闲处" } else { "慢慢走去看看" }.into(),
         urgency: 0.35, gaze: Some(point), mood: Some("curious".into()),
     })

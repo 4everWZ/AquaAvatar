@@ -155,6 +155,29 @@ fn chat_invitation_matches_furniture_and_only_the_confirmed_book_reaches_the_nex
 }
 
 #[test]
+fn desktop_text_and_menu_rest_invitation_share_the_same_without_furniture_state() {
+    use crate::autonomy::{Attention, AutonomyContext};
+    let observed = AutonomyContext { point: [0.5, 1.0], visible: true, allow_motion: true,
+        attention: Attention::Free, fullscreen: false, category: None, pointer: None };
+    let h = Harness::new(ChatStore::in_memory());
+    h.chat.enable_desktop_actions(1).unwrap();
+    h.chat.desktop_action(1, "sit", observed).unwrap();
+    h.send("休息一会儿吧");
+    h.proposals.send("nap".into()).unwrap();
+    let (_, text_invite) = h.updates.recv_timeout(LIMIT).unwrap();
+    let local = Chat::new(None, ChatStore::in_memory(), true, Arc::new(|_, _| {}));
+    local.enable_desktop_actions(1).unwrap();
+    local.desktop_action(1, "sit", observed).unwrap();
+    let menu_invite = local.desktop_action(1, "invite", observed).unwrap();
+    assert_eq!(text_invite.posture, menu_invite.posture);
+    assert_eq!(text_invite.outcome, menu_invite.outcome);
+    assert_eq!(text_invite.posture, "nap");
+    assert_eq!(text_invite.location, "room");
+    assert!(text_invite.pending.is_none() && text_invite.motion.is_none());
+    assert!(text_invite.recent_events.iter().all(|event| !event.contains("床")));
+}
+
+#[test]
 fn delayed_invites_cannot_cross_a_cancel_clear_override_deadline_or_unsupported_action() {
     for action in ["stop", "clear", "menu", "expired", "unknown"] {
         let h = Harness::new(ChatStore::in_memory());

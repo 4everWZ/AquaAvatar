@@ -18,9 +18,9 @@ function notice(text) {
 async function loadEngine() {
   try {
     const navigationWeights = await invoke('navigation_weights');
-    return createMotionEngine({ navigationWeights });
+    return createMotionEngine({ navigationWeights, restYaw: 0 });
   } catch {
-    return createMotionEngine();
+    return createMotionEngine({ restYaw: 0 });
   }
 }
 const engine = await loadEngine();
@@ -125,9 +125,9 @@ function showChat(chat) {
 
 function showShelf({ catalog, life }) {
   shelfVersion = life.revision;
-  currentPosture = life.posture;
+  currentPosture = life.display_posture ?? life.posture;
   $('[data-posture=invite]').textContent = life.pending ? '取消邀请' : '邀她休息';
-  $('#shelf').replaceChildren(...catalog.map(book => {
+  if (catalog) $('#shelf').replaceChildren(...catalog.map(book => {
     const line = document.createElement('div');
     line.textContent = '《' + book.title + '》 ' + book.bookmark.through + ' / ' + book.unit_count;
     return line;
@@ -135,7 +135,7 @@ function showShelf({ catalog, life }) {
   const reading = life.reading;
   $('#activity').textContent = reading && reading.phase !== 'shelved'
     ? reading.book.title + ' · ' + ({ awaiting_book: '待取书', awaiting_seat: '待落座', reading: '阅读中', paused: '已暂停' }[reading.phase] ?? '')
-    : life.posture;
+    : ({ idle: '站立', nap: '小憩', eat: '吃点心', read: '看书', sit: '坐下', walk: '散步' }[currentPosture] ?? currentPosture);
 }
 
 let generation = 0, animation, grant = 0;
@@ -146,7 +146,7 @@ function describeMotion(life, blocked) {
   const last = life.last_decision;
   const origin = last?.source === 'jetson' ? 'Jetson' : '本地';
   const label = blocked ? '免打扰' : $('#lock').checked ? '已锁定' : manual ? '手动移动'
-    : life.motion ? (life.motion_source === 'jetson' ? 'Jetson' : '本地') + ' · ' + life.motion.prompt
+    : life.motion ? ({ jetson:'Jetson', manual:'手动' }[life.motion_source] ?? '本地') + ' · ' + life.motion.prompt
     : last ? origin + ' · ' + ({ keep: '保持当前活动', stop: '停下', move: '当前无移动目标', tail: life.tail ? '调整尾姿' : '保持当前活动' }[last.action] ?? '休息')
     : '等待自主选择';
   $('#motionStatus').textContent = sourceLabel() + '　' + label;
@@ -188,9 +188,9 @@ async function applyLife(result, observation) {
       stroll = null;
       await nav.sync();
     }
-    if (!nav.moving() && currentLife !== life.posture) {
-      engine.setIntent({ prompt: life.posture, ...(mood && { mood }), spatialTarget: [...engine.getState().frame.rootPosition] });
-      currentLife = life.posture;
+    if (!nav.moving() && currentLife !== currentPosture) {
+      engine.setIntent({ prompt: currentPosture, ...(mood && { mood }), spatialTarget: [...engine.getState().frame.rootPosition] });
+      currentLife = currentPosture;
     }
   }
   attention.apply(!blocked && !$('#lock').checked ? life.tail : null, observation.revision, performance.now());
@@ -225,7 +225,8 @@ async function finishMovement() {
       if (token === generation) {
         describeMotion(life, false);
         if (!life.motion) {
-          engine.setIntent({ prompt: life.posture, ...(mood && { mood }), spatialTarget: [...frame.rootPosition] });
+          showShelf({life});
+          engine.setIntent({ prompt: currentPosture, ...(mood && { mood }), spatialTarget: [...frame.rootPosition] });
           attention.restore(performance.now());
         }
       }
@@ -286,23 +287,33 @@ async function manualMove(point, prompt) {
 }
 
 async function posture(action) {
-  if (action === 'stroll') {
-    const [x] = await invoke('window_location', { target: null });
-    return manualMove([x < .5 ? Math.min(1, x + .32) : Math.max(0, x - .32), 1], 'walk');
-  }
-  await interrupt();
+  if (!active() && !verifying) return notice('请先恢复活动。');
+  if (manual && !await permit(true)) return;
+  clearTimeout(pollTimer);
+  const token = ++generation;
+  attention.reset();
+  stroll = null;
+  manual = false;
+  currentLife = null;
   try {
+    if (nav.moving() || finishing) await nav.sync();
+    if (token !== generation) return;
     const life = await invoke('desktop_posture', { action });
-    currentLife = null;
-    notice(({ declined: '她暂时不想休息', deferred: '稍后再休息' })[life.outcome] ?? '');
+    if (token !== generation) return;
+    await applyLife({ life, mood, blocked:false }, attention.observe());
+    notice(({ declined: '她暂时不想休息', deferred: '稍后再休息', cancelled:'已取消邀请' })[life.outcome] ?? '');
+    return life;
+  } catch (error) {
+    if (verifying) throw error;
+    if (token === generation) notice(typeof error === 'string' ? error : '动作未确认。');
   } finally {
-    if (active() && await permit(true)) await poll();
+    if (token === generation) schedulePoll();
   }
 }
 
-function wire() {
+function wire(onPosture = posture) {
   controls = installControls({
-    verifying, prefs, bubble, posture,
+    verifying, prefs, bubble, posture: onPosture,
     pointer: trackPointer,
     error: () => notice('操作未确认，请重试。'),
     edit: async value => { editing = value; if (!verifying) await visibility(); },
@@ -475,6 +486,68 @@ function observeBodyMotion() {
 }
 
 // Isolated visual review from the actual host. A captured sheet still needs inspection.
+// Isolated host, real menu event, Life record, movement receipt and WebGL.
+async function checkActions() {
+  let pending;
+  wire(action => (pending = posture(action)));
+  await permit(true);
+  const sheet = document.createElement('canvas'), ctx = sheet.getContext('2d');
+  const w = 330, h = 456;
+  sheet.width = w*8;
+  sheet.height = h*2;
+  ctx.fillStyle = '#e5edf4';
+  ctx.fillRect(0,0,sheet.width,sheet.height);
+  ctx.fillStyle = '#113055';
+  let index = 0;
+  function sample(label, yaw=0) {
+    const canvas = $('canvas');
+    renderer.render(frame,yaw);
+    const gl = canvas.getContext('webgl2');
+    if (gl.getError() !== gl.NO_ERROR) throw Error('WebGL ' + label);
+    const x = (index%8)*w, y = Math.floor(index/8)*h;
+    const scale = (h-20)/canvas.height;
+    const crop = w/scale;
+    ctx.drawImage(canvas,(canvas.width-crop)/2,0,crop,canvas.height,x,y,w,h-20);
+    ctx.fillText(form+' '+label,x+5,y+h-7);
+    index++;
+  }
+  function step(n) { while (n-- > 0) frame = engine.step(1/60); }
+  for (const next of ['chibi','mature']) {
+    if (form !== next) await switchForm(next);
+    for (const action of ['sit','read','eat','nap','idle','stroll','invite']) {
+      stage = form+' '+action;
+      pending = null;
+      $('[data-action=actions]').click();
+      if ($('#actions').hidden) throw Error('closed menu');
+      $('[data-posture='+action+']').click();
+      const life = await pending;
+      if (!life) throw Error('missing receipt');
+      if (action === 'invite') continue;
+      if (action === 'stroll') {
+        if (stroll == null || !nav.moving()) throw Error('no goal');
+        let shown = false;
+        for (let i=0; i<900 && nav.moving(); i++) {
+          step(1);
+          if (i%6 === 0) await nav.follow(frame);
+          if (i === 35) { sample('moving'); shown = true; }
+        }
+        if (!shown || !nav.arrived()) throw Error('no arrival');
+        await finishMovement();
+      } else if (life.display_posture !== action) throw Error('wrong posture '+life.display_posture);
+      step(180);
+      const weight = frame.activityPose[{sit:'seated',read:'read',eat:'eat',nap:'nap'}[action]];
+      if (weight < .95 || (action === 'idle' && frame.activityPose.seated > .01)) throw Error('pose weight');
+      if (action === 'eat') for (let i=0; i<180 && frame.activityPose.bite < .997; i++) step(1);
+      sample(action === 'stroll' ? 'arrived' : action);
+      if (action === 'sit') sample('support',Math.PI/2);
+      if (Math.abs(frame.rootYaw) > .08) throw Error('sideways '+frame.rootYaw);
+    }
+  }
+  const blob = await new Promise(resolve => sheet.toBlob(resolve));
+  await invoke('desktop_pose_sheet', { png:Array.from(new Uint8Array(await blob.arrayBuffer())) });
+  await invoke('desktop_verify', { passed:true, stage:'both forms, seven menu actions, movement and facing' });
+}
+
 async function capturePoses() {
   const sheet = document.createElement('canvas');
   const w = 352, h = Math.round(w * innerHeight / innerWidth), rowHeight = h + 24;
@@ -577,7 +650,9 @@ try {
   await nav.sync();
   frame = engine.getState().frame;
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
-  if (status.poseCheck) {
+  if (status.actionCheck) {
+    await checkActions();
+  } else if (status.poseCheck) {
     await capturePoses();
   } else if (status.roam) {
     stage = 'live autonomous session';

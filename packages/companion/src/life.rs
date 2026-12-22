@@ -50,6 +50,8 @@ impl Clock {
 pub struct LifeSnapshot {
     pub revision: u64,
     pub posture: String,
+    #[serde(default)]
+    pub display_posture: String,
     pub location: String,
     pub energy: u8,
     pub step: String,
@@ -96,6 +98,9 @@ enum Activity {
     SofaIdle,
     BedsideSit,
     BedSit,
+    DesktopSit,
+    DesktopEat,
+    DesktopNap,
 }
 
 use Activity::*;
@@ -145,6 +150,9 @@ impl Activity {
             SofaIdle => ("stable", "idle", "sofa"),
             BedsideSit => ("stable", "sit", "bedside"),
             BedSit => ("stable", "sit", "bed"),
+            DesktopSit => ("stable", "sit", "room"),
+            DesktopEat => ("stable", "eat", "room"),
+            DesktopNap => ("stable", "nap", "room"),
         }
     }
 
@@ -188,8 +196,13 @@ impl Activity {
             SofaIdle => "站在沙发边",
             BedsideSit => "坐在床边",
             BedSit => "坐在床上",
+            DesktopSit => "在桌面坐下休息",
+            DesktopEat => "在桌面吃点心",
+            DesktopNap => "在桌面小憩",
         }
     }
+
+    fn resting(self) -> bool { matches!(self, Nap | DesktopNap) }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -302,7 +315,7 @@ impl Life {
     }
 
     pub fn reschedule(&mut self, lively: bool) {
-        if self.bedtime_pending() || matches!(self.activity, Nap | Stroll) {
+        if self.bedtime_pending() || self.activity.resting() || self.activity == Stroll {
             return;
         }
         self.next_at = self.changed_at.saturating_add(self.stable_duration(lively));
@@ -334,7 +347,7 @@ impl Life {
             && self.recent_motion.len() <= KEEP_MOTION_RESULTS
             && self.recent_motion.iter().all(|record| valid_point(record.point) && valid_point(record.target)
                 && record.at.is_none_or(|at| at <= self.settled_at))
-            && (self.outcome != Outcome::Deferred || matches!(self.activity, Read | Eat))
+            && (self.outcome != Outcome::Deferred || matches!(self.activity, Read | Eat | DesktopEat))
             && self.revision > 0
             && self.revision < (1 << 53)
             && self.reading.as_ref().is_none_or(|reading| reading.valid()
@@ -379,6 +392,9 @@ impl Life {
         LifeSnapshot {
             revision: self.revision,
             posture: self.posture().into(),
+            display_posture: if self.reading.as_ref().is_some_and(|r| matches!(r.phase(), ReadingPhase::AwaitingBook | ReadingPhase::AwaitingSeat)) {
+                "read".into()
+            } else { self.posture().into() },
             location: self.activity.frame().2.into(),
             energy: self.energy(),
             step: self.step().into(),
@@ -407,6 +423,14 @@ impl Life {
     }
 
     pub fn directive(&self) -> String {
+        self.describe_life(true)
+    }
+
+    pub fn turn_directive(&self) -> String {
+        self.describe_life(false)
+    }
+
+    fn describe_life(&self, include_events: bool) -> String {
         let energy = match self.energy() {
             0..=25 => "有些累",
             26..=75 => "精力平常",
@@ -422,12 +446,18 @@ impl Life {
             "当前生活: {}，{energy}{decision}",
             self.activity.description()
         );
+        let reading = self.reading.as_ref().and_then(ReadingState::snapshot);
+        let evidence = if include_events || reading.as_ref().is_some_and(|r| r.book.bookmark.through > 0) {
+            self.reading_evidence_prompt()
+        } else { None };
+        let include_book = include_events || self.posture() == "read" || evidence.is_some()
+            || self.reading.as_ref().is_some_and(ReadingState::accepting);
         if self.book_on_sofa {
             text.push_str("，书在沙发边");
         } else if self.posture() == "read" {
             text.push_str("，书还在手里");
         }
-        if let Some(reading) = self.reading.as_ref().and_then(ReadingState::snapshot) {
+        if let Some(reading) = reading.filter(|_| include_book) {
             let detail = match reading.phase {
                 ReadingPhase::AwaitingBook => "准备取书",
                 ReadingPhase::AwaitingSeat => "已经取书，等待落座",
@@ -437,7 +467,7 @@ impl Life {
             };
             text.push_str(&format!("，{detail}"));
         }
-        if !self.events.is_empty() {
+        if include_events && !self.events.is_empty() {
             let recent = &self.events[self.events.len().saturating_sub(3)..];
             let labels: Vec<_> = recent.iter().map(Event::label).collect();
             text.push_str(&format!(
@@ -445,7 +475,7 @@ impl Life {
                 labels.join("、")
             ));
         }
-        if let Some(prompt) = self.reading_evidence_prompt() {
+        if let Some(prompt) = evidence {
             text.push('\n');
             text.push_str(&prompt);
         }
@@ -521,14 +551,15 @@ impl Life {
         }
         // The modern decision service, rather than the fixed-pose random
         // scheduler, owns the authorization of new desktop displacement.
-        clock.can_stroll = Some(self.activity == Stroll && context.eligible() && !clock.busy);
+        let manual = self.motion_source == Some(DecisionSource::Manual);
+        clock.can_stroll = Some(self.activity == Stroll && context.eligible() && (manual || !clock.busy));
         if self.activity.next().is_some() && clock.now.saturating_sub(self.changed_at) >= HANDOFF_TIMEOUT {
             // Missing renderer acknowledgement is an interruption, never
             // evidence that a bedtime displacement or handoff finished.
             self.change(self.activity.cancel(), Outcome::Cancelled, clock, false);
             return;
         }
-        if self.motion.is_some() && (!context.eligible() || clock.busy || self.energy() <= 20 || self.stroll_expired(clock.now)) {
+        if self.motion.is_some() && (!context.eligible() || !manual && (clock.busy || self.energy() <= 20) || self.stroll_expired(clock.now)) {
             self.record_motion(context.point, MotionOutcome::Cancelled, clock.now);
             self.change(Idle, Outcome::Cancelled, clock, false);
         }
@@ -537,14 +568,14 @@ impl Life {
     }
 
     pub(crate) fn autonomy_eligible(&self, clock: Clock) -> bool {
-        !clock.busy && self.energy() > 20
+        self.motion_source != Some(DecisionSource::Manual) && !clock.busy && self.energy() > 20
             && !self.bedtime_pending()
             && (self.autonomy_stationary() && !self.reading.as_ref().is_some_and(ReadingState::active)
                 || self.activity == Stroll && self.motion.is_some())
     }
 
     pub(crate) fn autonomy_stationary(&self) -> bool {
-        matches!(self.activity, Idle | Sit | SofaIdle) && self.motion.is_none()
+        matches!(self.activity, Idle | Sit | SofaIdle | DesktopSit) && self.motion.is_none()
     }
 
     pub(crate) fn apply_autonomy(&mut self, decision: Decision, source: DecisionSource, context: AutonomyContext, clock: Clock) -> Result<(), String> {
@@ -585,15 +616,19 @@ impl Life {
                     if new_target && self.motion.is_some() {
                         self.record_motion(context.point, MotionOutcome::Cancelled, clock.now);
                     }
-                    self.change(Stroll, Outcome::Accepted, clock, false);
-                    self.motion = Some(goal);
-                    self.motion_source = Some(source);
-                    self.next_at = self.changed_at.saturating_add(MOTION_TIMEOUT);
+                    self.authorize_goal(goal, source, clock);
                 }
             }
             Decision::Move(_) => (),
         }
         Ok(())
+    }
+
+    fn authorize_goal(&mut self, goal: StrollGoal, source: DecisionSource, clock: Clock) {
+        self.change(Stroll, Outcome::Accepted, clock, false);
+        self.motion = Some(goal);
+        self.motion_source = Some(source);
+        self.next_at = self.changed_at.saturating_add(MOTION_TIMEOUT);
     }
 
     fn record_motion(&mut self, point: [f64; 2], outcome: MotionOutcome, now: u64) {
@@ -643,7 +678,7 @@ impl Life {
         let mut new_activity = None;
         match action {
             ReadingAction::Select { book } if phase == ReadingPhase::Shelved
-                && matches!(self.activity, Idle | Sit | SofaIdle) => {
+                && matches!(self.activity, Idle | Sit | SofaIdle | DesktopSit) => {
                 reading.select(book, clock.now)?;
             }
             ReadingAction::TakeBook if phase == ReadingPhase::AwaitingBook && !reading.expired(clock.now) => {
@@ -686,7 +721,7 @@ impl Life {
 
     fn settle(&mut self, until: u64) {
         let elapsed = until.saturating_sub(self.settled_at).min(MAX_ABSENCE);
-        self.energy_ticks = if self.activity == Nap {
+        self.energy_ticks = if self.activity.resting() {
             (self.energy_ticks + elapsed * 2).min(100 * ENERGY_UNIT)
         } else {
             self.energy_ticks.saturating_sub(elapsed)
@@ -710,7 +745,7 @@ impl Life {
         let now = self.settled_at;
         self.motion = None;
         self.motion_source = None;
-        let woke_up = self.activity == Nap && activity != Nap;
+        let woke_up = self.activity.resting() && !activity.resting();
         let placed = self.activity == PutBook && activity == Stand;
         let resumed = matches!(self.activity, CloseBook | PutBook) && activity == Read;
         if let Some(reading) = &mut self.reading {
@@ -727,7 +762,7 @@ impl Life {
         }
         if activity != self.activity
             && !resumed
-            && (matches!(activity, Read | Nap | Eat | SitBed)
+            && (matches!(activity, Read | Nap | Eat | SitBed | DesktopNap)
                 || placed
                 || (offline && activity == Idle)
                 || woke_up)
@@ -750,7 +785,7 @@ impl Life {
             Stroll => now.saturating_add(STROLL_TIMEOUT),
             _ if activity.next().is_some() => 0,
             _ if outcome == Outcome::Deferred => now.saturating_add(20),
-            Nap if clock.night() || self.energy() < 25 => now.saturating_add(15 * 60),
+            Nap | DesktopNap if clock.night() || self.energy() < 25 => now.saturating_add(15 * 60),
             _ => now.saturating_add(self.stable_duration(clock.lively)),
         };
     }
@@ -930,16 +965,16 @@ impl Life {
             return;
         }
         self.settle(clock.now);
-        if self.activity == Nap && (clock.night() || self.energy() < 40) {
+        if self.activity.resting() && (clock.night() || self.energy() < 40) {
             self.next_at = clock.now.saturating_add(15 * 60);
-        } else if self.activity != Nap
+        } else if !self.activity.resting()
             && (self.bedtime_pending() || night_bedtime && clock.night() || self.energy() <= 20)
         {
-            self.start_bedtime(clock);
+            self.start_rest(clock, !night_bedtime);
         } else {
             let target = self.choose(clock);
             if target == Nap {
-                self.start_bedtime(clock);
+                self.start_rest(clock, !night_bedtime);
             } else if self.reading.as_ref().is_some_and(ReadingState::accepting) {
                 // A current reading receipt keeps a normal session open beyond
                 // the short fixed-pose timer. Fatigue and bedtime still win.
@@ -950,6 +985,7 @@ impl Life {
                     self.change(Idle, Outcome::Idle, clock, false);
                 }
             } else {
+                let target = if !night_bedtime { match target { Sit => DesktopSit, Eat => DesktopEat, other => other } } else { target };
                 self.change(target, Outcome::Idle, clock, false);
             }
         }
@@ -958,6 +994,10 @@ impl Life {
     // At most one sleep and one wake-up. The cursor and the events they
     // produced are saved together, including when the system clock jumps.
     pub fn recover(&mut self, clock: Clock) {
+        self.recover_with_policy(clock, false);
+    }
+
+    fn recover_with_policy(&mut self, clock: Clock, desktop: bool) {
         if !self.needs_recovery(clock.now) {
             return;
         }
@@ -997,15 +1037,15 @@ impl Life {
         self.settled_at = start;
         let since_bedtime = ((u64::from(clock.hour) + 1) % 24) * HOUR + clock.within_hour;
         let crossed_bedtime = gap >= since_bedtime;
-        if self.activity != Nap && (self.bedtime_pending() || clock.night() || crossed_bedtime) {
+        if !self.activity.resting() && (self.bedtime_pending() || clock.night() || crossed_bedtime) {
             let at = if self.bedtime_pending() {
                 self.next_at.max(start).min(now)
             } else {
                 now.saturating_sub(since_bedtime).max(start)
             };
-            self.change(Nap, Outcome::Completed, Clock { now: at, ..clock }, true);
+            self.change(if desktop { DesktopNap } else { Nap }, Outcome::Completed, Clock { now: at, ..clock }, true);
         }
-        if self.activity == Nap && !clock.night() && now >= self.next_at {
+        if self.activity.resting() && !clock.night() && now >= self.next_at {
             let awake = now
                 .saturating_sub(u64::from(clock.hour.saturating_sub(6)) * HOUR + clock.within_hour);
             let at = if awake > self.settled_at { awake } else { now };
@@ -1013,7 +1053,7 @@ impl Life {
             if self.energy() >= 40 {
                 self.change(Idle, Outcome::Completed, Clock { now: at, ..clock }, true);
             }
-        } else if self.activity != Nap && now >= self.next_at {
+        } else if !self.activity.resting() && now >= self.next_at {
             self.change(Idle, Outcome::Idle, clock, true);
         }
         self.settle(now);
@@ -1022,6 +1062,9 @@ impl Life {
         }
     }
 }
+
+#[path = "life_desktop.rs"]
+mod desktop;
 
 #[cfg(test)]
 #[path = "life_tests.rs"]

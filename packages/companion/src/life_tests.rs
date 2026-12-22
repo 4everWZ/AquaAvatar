@@ -150,6 +150,23 @@ fn pending_reading_priority_is_released_after_unconfirmed_receipts_expire() {
     panic!("expired reading attempt never yielded to life");
 }
 
+#[test]
+fn turn_life_directive_keeps_confirmed_facts_without_reciting_expired_reading_or_events() {
+    use crate::autonomy::Attention;
+    let mut life = Life::new(100);
+    let context = AutonomyContext { point: [0.5, 1.0], visible: true, allow_motion: true,
+        attention: Attention::Free, fullscreen: false, category: None, pointer: None };
+    life.desktop_menu("nap", None, context, at(100, 14)).unwrap();
+    life.desktop_menu("read", None, context, at(101, 14)).unwrap();
+    assert!(life.turn_directive().contains("准备取书"));
+    life.pause_reading(102);
+    assert!(life.directive().contains("保留书签"));
+    assert!(life.directive().contains("过去的生活记录"));
+    assert!(!life.turn_directive().contains("书签"));
+    assert!(!life.turn_directive().contains("过去的生活记录"));
+    assert!(life.read_evidence().is_empty());
+}
+
 fn at(now: u64, hour: u16) -> Clock {
     Clock {
         now,

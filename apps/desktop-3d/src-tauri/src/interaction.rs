@@ -91,19 +91,11 @@ pub fn desktop_touch(state: State<'_, DesktopHostState>, kind: String) -> Result
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
 pub fn desktop_posture(
+    window: Window,
     state: State<'_, DesktopHostState>,
     action: String,
 ) -> Result<aqua_companion::life::LifeSnapshot, String> {
-    let life = state.chat.world_context(1).ok_or("状态不可用。")?.0.life;
-    let (source, value) = match action.as_str() {
-        "invite" if life.pending.is_some() => ("cancel", ""),
-        "invite" => ("invite", "nap"),
-        "eat" | "sit" | "nap" | "read" | "idle" => ("menu", action.as_str()),
-        _ => return Err("未注册的动作。".into()),
-    };
-    state
-        .chat
-        .renderer_action(1, source, value, life.revision, false)
+    super::desktop::apply_desktop_posture(&window, &state, &action)
 }
 
 #[cfg(test)]

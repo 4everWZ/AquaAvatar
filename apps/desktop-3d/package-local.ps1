@@ -70,7 +70,7 @@ Aqua Avatar 本机日常运行包
 
 1. 保持 Aqua.exe、models 文件夹和本机设备设置的目录结构，双击 Aqua.exe 启动。
 2. 需要 Windows 和已安装的 WebView2 Runtime。通过程序内的互动设置管理自主移动和 Jetson。
-3. 两种形态均为第 17 版临时建模成果，日常可使用，造型和动态观感仍待正式美术验收。
+3. 两种形态均使用 $milestone 临时建模成果，日常可使用，造型和动态观感仍待正式美术验收。
 4. 本包仅供本机使用，包含未发布的模型、本地权重，并可能包含私人设备配置。请勿上传、公开或分发整个目录及其中的文件。
 "@
     $utf8Bom = New-Object System.Text.UTF8Encoding($true)

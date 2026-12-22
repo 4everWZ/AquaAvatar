@@ -4,6 +4,7 @@ use crate::autonomy::{self, AutonomyContext, DecisionSource, MotionOutcome};
 use std::time::Duration;
 
 pub(super) struct AutonomySession {
+    pub(super) desktop: bool,
     next_due: Instant,
     context: Option<AutonomyContext>,
     use_model: bool,
@@ -16,7 +17,7 @@ pub(super) struct AutonomySession {
 
 impl AutonomySession {
     pub(super) fn new() -> Self {
-        Self { next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None, residence: None, pointer_review: None }
+        Self { desktop: false, next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None, residence: None, pointer_review: None }
     }
 
     fn clock(&self, world: &WorldState, busy: bool) -> Clock {
@@ -82,12 +83,47 @@ impl Session {
 }
 
 impl Chat {
+    /// The desktop has poses and real window travel, but no room furniture.
+    pub fn enable_desktop_actions(&self, id: usize) -> Result<(), String> {
+        let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
+        let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        session.autonomy.desktop = true;
+        Ok(())
+    }
+
+    pub fn desktop_action(&self, id: usize, action: &str, context: AutonomyContext) -> Result<LifeSnapshot, String> {
+        if !context.visible || !autonomy::valid_point(context.point) || !matches!(action, "idle" | "sit" | "eat" | "nap" | "read" | "stroll" | "invite") {
+            return Err("当前桌面动作不可用。".into());
+        }
+        if action == "stroll" && !context.eligible() { return Err("当前位置已锁定或移动已暂停。".into()); }
+        let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
+        state.cancel_autonomy_run(Some(id));
+        if state.invitation.as_ref().is_some_and(|invite| invite.owner == id) { state.cancel_invitation(); }
+        let busy = state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send);
+        let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        session.autonomy.desktop = true;
+        let clock = session.autonomy.clock(&session.world, busy);
+        session.resume_if_needed(&self.store, id, clock)?;
+        let mut next = session.world.life.clone();
+        session.autonomy.sequence += 1;
+        let seed = session.autonomy.sequence ^ clock.now.rotate_left(7) ^ id as u64;
+        let goal = (action == "stroll").then(|| autonomy::exploration_goal(&session.world.snapshot(), context, seed)).flatten();
+        next.desktop_menu(action, goal, context, clock)?;
+        session.commit_life(&self.store, id, clock, next)?;
+        session.autonomy.context = Some(context);
+        session.autonomy.residence = None;
+        session.autonomy.dwell();
+        Ok(session.world.life_snapshot())
+    }
+
     /// Synthetic daytime setup only for the isolated desktop verification.
     pub fn verify_autonomy_daytime(&self, id: usize) -> Result<LifeSnapshot, String> {
         let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
         state.cancel_autonomy_run(Some(id));
         let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        let desktop = session.autonomy.desktop;
         session.autonomy = AutonomySession::new();
+        session.autonomy.desktop = desktop;
         session.autonomy.daytime_verify = true;
         let day = session.autonomy.clock(&session.world, false);
         let mut idle = Life::new(day.now);
@@ -160,6 +196,7 @@ impl Chat {
             if !authorized() {
                 return Ok(session.world.life_snapshot());
             }
+            session.autonomy.desktop = true;
             let new_target = context.pointer.is_some()
                 && session.autonomy.context.is_some_and(|prior| prior.pointer.is_none());
             let changed = session.autonomy.context.is_some_and(|prior| context.changed(prior))
@@ -170,7 +207,7 @@ impl Chat {
             session.reading_visible = false;
             let mut next = session.world.life.clone();
             if session.restore_pending && next.needs_recovery(clock.now) {
-                next.recover(clock);
+                next.recover_desktop(clock);
             }
             next.autonomy_poll(context, clock);
             session.commit_life(&self.store, id, clock, next)?;
@@ -277,6 +314,73 @@ mod tests {
             emit(self.replies.lock().unwrap().pop_front().unwrap());
             Ok(ChatDoneMeta::default())
         }
+    }
+
+    #[test]
+    fn desktop_menu_persists_actual_activity_without_fabricating_prop_or_arrival_receipts() {
+        use crate::reading::{ReadingAction, ReadingPhase};
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp")
+            .join(format!("aqua-desktop-menu-{}-{}", std::process::id(), now_unix_secs()));
+        let store = ChatStore::at_root(dir.clone());
+        let chat = Chat::new(None, store.clone(), true, Arc::new(|_, _| {}));
+        chat.enable_desktop_actions(1).unwrap();
+        chat.verify_autonomy_daytime(1).unwrap();
+        let observed = context();
+        for form in ["q", "mature"] {
+            chat.set_form(1, form);
+            for action in ["eat", "sit", "nap", "idle"] {
+                let life = chat.desktop_action(1, action, observed).unwrap();
+                assert_eq!(life.posture, action);
+                assert_eq!(life.display_posture, action);
+                assert_eq!(life.location, "room");
+                assert!(life.pending.is_none() && life.motion.is_none());
+                assert_eq!(chat.action(1, "state", "").unwrap().world_state.life, life);
+                assert_eq!(store.load_life(1).unwrap().life.snapshot(), life);
+            }
+        }
+        let requested = chat.desktop_action(1, "read", observed).unwrap();
+        assert_eq!(requested.posture, "sit");
+        assert_eq!(requested.display_posture, "read");
+        assert_eq!(requested.book, "unknown");
+        assert_eq!(requested.reading.as_ref().unwrap().phase, ReadingPhase::AwaitingBook);
+        assert!(chat.read_evidence(1).unwrap().is_empty());
+        assert!(chat.reading_action(1, &ReadingAction::Progress { unit: 0, offset: 1 }, requested.revision).is_err());
+        chat.reading_action(1, &ReadingAction::Interrupt, requested.revision).unwrap();
+        let retried = chat.desktop_action(1, "read", observed).unwrap();
+        assert_eq!(retried.display_posture, "read");
+        assert_eq!(retried.reading.as_ref().unwrap().book.bookmark, requested.reading.unwrap().book.bookmark);
+
+        let denied = AutonomyContext { allow_motion: false, ..observed };
+        assert!(chat.desktop_action(1, "stroll", denied).is_err());
+        let movement = chat.desktop_action(1, "stroll", observed).unwrap();
+        assert_eq!(movement.motion_source, Some(DecisionSource::Manual));
+        let goal = movement.motion.as_ref().unwrap().point;
+        assert!(autonomy::distance(goal, observed.point) > autonomy::MOTION_ARRIVAL_TOLERANCE);
+        assert_eq!(chat.autonomy_tick(1, observed, false).unwrap().motion, movement.motion);
+        assert!(chat.motion_receipt(1, movement.revision, observed.point, MotionOutcome::Arrived).is_err());
+        let completed = chat.motion_receipt(1, movement.revision, goal, MotionOutcome::Arrived).unwrap();
+        assert!(completed.motion.is_none());
+        assert_eq!(completed.recent_motion.last().unwrap().outcome, MotionOutcome::Arrived);
+        let interrupted = chat.desktop_action(1, "stroll", observed).unwrap();
+        let stopped = chat.desktop_action(1, "sit", observed).unwrap();
+        assert_eq!(stopped.posture, "sit");
+        assert_eq!(stopped.recent_motion.last().unwrap().outcome, MotionOutcome::Cancelled);
+        assert!(chat.motion_receipt(1, interrupted.revision, interrupted.motion.unwrap().point, MotionOutcome::Arrived).is_err());
+        let persisted = store.load_life(1).unwrap().life.snapshot();
+        assert_eq!(persisted.revision, stopped.revision);
+        assert_eq!(persisted.posture, stopped.posture);
+        assert_eq!(persisted.reading, stopped.reading);
+        assert_eq!(persisted.recent_motion.len(), stopped.recent_motion.len());
+        for (saved, live) in persisted.recent_motion.iter().zip(&stopped.recent_motion) {
+            assert_eq!(saved.outcome, live.outcome);
+            assert!(autonomy::distance(saved.point, live.point) < 1e-10);
+            assert!(autonomy::distance(saved.target, live.target) < 1e-10);
+        }
+        drop(chat);
+        let restarted = Chat::new(None, store, true, Arc::new(|_, _| {}));
+        restarted.enable_desktop_actions(1).unwrap();
+        assert_eq!(restarted.action(1, "state", "").unwrap().world_state.life, persisted);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

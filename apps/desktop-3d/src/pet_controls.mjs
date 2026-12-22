@@ -38,7 +38,7 @@ export function installControls(ui) {
     }
   }
   function sync() {
-    const { lock, lively, form } = ui.prefs();
+    const { lock, lively, paused } = ui.prefs();
     for (const [action, checked, on, off, hint] of [
       ['lock', lock, '锁', '移', lock ? '解锁位置' : '锁定位置'],
       ['lively', lively, '活', '静', lively ? '当前活泼，切换到安静' : '当前安静，切换到活泼'],
@@ -49,8 +49,9 @@ export function installControls(ui) {
       button.setAttribute('aria-label', hint);
       button.setAttribute('aria-pressed', String(checked));
     }
-    for (const action of ['eat', 'sit']) $('[data-posture=' + action + ']').hidden = form !== 'chibi';
-    $('[data-posture=stroll]').disabled = lock || ui.prefs().paused;
+    for (const button of toolbar.querySelectorAll('[data-posture]')) {
+      button.disabled = paused || (button.dataset.posture === 'stroll' && lock);
+    }
     window.__TAURI__.event.emit('aqua:prefs', ui.prefs()).catch(ui.error);
   }
   async function scale(value) {

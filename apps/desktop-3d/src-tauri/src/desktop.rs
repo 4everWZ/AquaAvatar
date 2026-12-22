@@ -110,7 +110,7 @@ pub(crate) fn verifying() -> bool {
     std::env::args().any(|a| {
         matches!(
             a.as_str(),
-            "--verify-desktop" | "--verify-jetson" | "--verify-roam" | "--verify-poses"
+            "--verify-desktop" | "--verify-jetson" | "--verify-roam" | "--verify-poses" | "--verify-actions"
         )
     })
 }
@@ -179,6 +179,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         };
         host.chat = Chat::new(backend, store, true, Arc::new(|_, _| {}));
     }
+    host.chat.enable_desktop_actions(1)?;
     if verifying() && !roam_check() {
         host.chat.verify_autonomy_daytime(1)?;
     }
@@ -343,6 +344,7 @@ pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::
     Ok(serde_json::json!({
         "verifying": verifying(), "liveCheck": live_check(), "roam": roam_check(),
         "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
+        "actionCheck": std::env::args().any(|a| a == "--verify-actions"),
         "observeMotion": std::env::args().any(|a| a == "--observe-motion"),
         "arrivalTolerance": aqua_companion::autonomy::MOTION_ARRIVAL_TOLERANCE,
         "chat": state.chat.action(1, "state", "")?,
@@ -466,6 +468,15 @@ pub fn desktop_read(
 }
 
 #[cfg(feature = "desktop-tauri")]
+pub fn apply_desktop_posture(window: &Window, state: &DesktopHostState, action: &str) -> Result<aqua_companion::life::LifeSnapshot, String> {
+    if window.label() != "main" { return Err("仅主窗口能执行生活动作。".into()); }
+    let control = state.control.lock().map_err(|_| "无法读取桌面授权。")?;
+    let point = position(window, None)?;
+    state.decision_epoch.fetch_add(1, Ordering::AcqRel);
+    state.chat.desktop_action(1, action, control.observation(point))
+}
+
+#[cfg(feature = "desktop-tauri")]
 #[tauri::command]
 pub fn desktop_close(app: tauri::AppHandle, state: State<'_, DesktopHostState>) {
     state.decision_epoch.fetch_add(1, Ordering::AcqRel);
@@ -477,7 +488,7 @@ pub fn desktop_close(app: tauri::AppHandle, state: State<'_, DesktopHostState>) 
 #[tauri::command]
 pub fn desktop_pose_sheet(window: Window, png: Vec<u8>) -> Result<(), String> {
     if window.label() != "main"
-        || !std::env::args().any(|a| a == "--verify-poses" || a == "--observe-motion")
+        || !std::env::args().any(|a| matches!(a.as_str(), "--verify-poses" | "--verify-actions" | "--observe-motion"))
         || !png.starts_with(b"\x89PNG\r\n\x1a\n")
         || png.len() > 8_000_000
     {
