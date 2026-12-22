@@ -37,8 +37,11 @@ close = fn(K,'CloseHandle',W.BOOL,H)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--toys",action="store_true",help="Verify two visible toy props and native route receipts on this non-input desktop instead.")
-    flag="--verify-toy-play" if parser.parse_args().toys else "--verify-bubble-geometry"
+    modes=parser.add_mutually_exclusive_group()
+    modes.add_argument("--toys",action="store_true",help="Verify two visible toy props and native route receipts on this non-input desktop.")
+    modes.add_argument("--self-play",action="store_true",help="Watch one natural desktop nap and its result in real elapsed time, up to five minutes.")
+    opts=parser.parse_args()
+    flag="--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
     if not EXE.is_file():
         raise SystemExit('Build the desktop-tauri debug executable first.')
     name = f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'
@@ -73,7 +76,7 @@ def main():
             reader=threading.Thread(target=report,daemon=True)
             reader.start()
             try:
-                if wait(child.process,90000)!=0:
+                if wait(child.process,310000 if opts.self_play else 90000)!=0:
                     checked(terminate(child.process,124),'stop timed-out verification host')
                     wait(child.process,3000)
                     raise RuntimeError('private desktop verification timed out')

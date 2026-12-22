@@ -13,11 +13,13 @@ pub(super) struct AutonomySession {
     verify_idle_seconds: Option<u64>,
     residence: Option<(Instant, [f64; 2])>,
     pointer_review: Option<Instant>,
+    // Only consecutive permitted samples of this own desktop nap count.
+    watched_rest: Option<(u64, Instant, Instant)>,
 }
 
 impl AutonomySession {
     pub(super) fn new() -> Self {
-        Self { desktop: false, next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None, residence: None, pointer_review: None }
+        Self { desktop: false, next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None, residence: None, pointer_review: None, watched_rest: None }
     }
 
     fn clock(&self, world: &WorldState, busy: bool) -> Clock {
@@ -36,6 +38,14 @@ impl AutonomySession {
         self.next_due = Instant::now() + Duration::from_secs(base + pause + self.sequence % 9);
     }
 
+    fn observe_rest(&mut self, now:Instant, nap:Option<u64>, allowed:bool)->u64 {
+        let Some(rev)=nap.filter(|_|allowed) else {self.watched_rest=None;return 0;};
+        let since=match self.watched_rest {
+            Some((prior,since,last)) if prior==rev && now.checked_duration_since(last).is_some_and(|d|d<=Duration::from_secs(6))=>since,
+            _=>now,
+        };
+        self.watched_rest=Some((rev,since,now));now.saturating_duration_since(since).as_secs()
+    }
     fn observe_residence(&mut self, now: Instant, context: AutonomyContext, stationary: bool) -> u64 {
         if !context.visible || !stationary {
             self.residence = None;
@@ -55,6 +65,8 @@ pub(super) struct AutonomyRun {
 
 impl State {
     pub(super) fn cancel_autonomy_run(&mut self, owner: Option<usize>) {
+        // A foreground send or call can start and finish between desktop ticks.
+        if owner.is_none(){for s in &mut self.sessions{s.autonomy.watched_rest=None;}}
         if self.autonomy_run.as_ref().is_some_and(|run| owner.is_none_or(|id| run.owner == id)) {
             if let Some(run) = self.autonomy_run.take() {
                 run.cancel.store(true, Ordering::Release);
@@ -70,6 +82,7 @@ impl Session {
         next.cancel_autonomous_motion(clock);
         self.autonomy.dwell();
         self.autonomy.residence = None;
+        self.autonomy.watched_rest = None;
         if next != self.world.life {
             if let Err(error) = self.commit_life(store, id, clock, next.clone()) {
                 // Cancellation revokes local authorization even if the disk is
@@ -228,11 +241,16 @@ impl Chat {
             if session.restore_pending && next.needs_recovery(clock.now) {
                 next.recover_desktop(clock);
             }
+            let now = Instant::now();
+            let observing = !foreground && !session.restore_pending && clock.lively && context.eligible() && !context.fullscreen
+                && !matches!(context.attention, autonomy::Attention::Focused | autonomy::Attention::Engaged) && context.pointer.is_none();
+            let quiet = session.autonomy.observe_rest(now, next.watched_nap(), observing);
+            let contact_quiet = session.world.last_direct_contact_age(now).is_none_or(|age|age.as_secs()>=crate::life::toys::QUIET_NAP_SECS);
             next.autonomy_poll(context, clock);
+            next.consider_own_play(context,clock,quiet,observing && contact_quiet && authorized());
             session.commit_life(&self.store, id, clock, next)?;
             session.reading_visible = context.visible && clock.can_read;
             if session.autonomy.daytime_verify { session.world.refresh_with_clock(Instant::now(), 14, 1); }
-            let now = Instant::now();
             let stationary = session.world.life.autonomy_stationary();
             let observed_residence = session.autonomy.observe_residence(now, context, stationary);
             let residence_seconds = if stationary {
@@ -335,6 +353,54 @@ mod tests {
             emit(self.replies.lock().unwrap().pop_front().unwrap());
             Ok(ChatDoneMeta::default())
         }
+    }
+
+    #[test]
+    fn only_contiguous_authorized_own_window_nap_samples_count(){
+        let mut session=AutonomySession::new();let t=Instant::now();
+        for s in 0..=45{
+            assert_eq!(session.observe_rest(t+Duration::from_secs(s),Some(7),true),s);
+        }
+        assert_eq!(session.observe_rest(t+Duration::from_secs(53),Some(7),true),0,"unobserved sample gap");
+        assert_eq!(session.observe_rest(t+Duration::from_secs(54),Some(7),false),0,"grant withdrawn");
+        assert_eq!(session.observe_rest(t+Duration::from_secs(55),Some(7),true),0,"no recovered credit");
+        assert_eq!(session.observe_rest(t+Duration::from_secs(56),Some(8),true),0,"different sleep episode");
+        assert_eq!(session.observe_rest(t+Duration::from_secs(57),None,true),0,"switching task clears samples");
+    }
+    #[test]
+    fn due_real_dispatch_can_self_start_without_an_omni_request_or_extra_chat_turns(){
+        fn prepared(touch:bool)->(Chat,Arc<Model>){
+            let backend=Arc::new(Model{replies:Mutex::new(VecDeque::from([r#"{"action":"keep"}"#])),requests:Mutex::new(Vec::new())});
+            let chat=Chat::new(Some(backend.clone()),ChatStore::in_memory(),true,Arc::new(|_,_|{}));
+            chat.enable_desktop_actions(1).unwrap();chat.verify_autonomy_daytime(1).unwrap();
+            chat.set_autonomy(1,"lively");
+            let wall=now_unix_secs();let now=Instant::now();
+            {let mut state=chat.state.lock().unwrap();let s=&mut state.sessions[0];
+             let clock=Clock { now:wall-245, ..s.autonomy.clock(&s.world,false) };
+             let mut resting=Life::new(clock.now);
+             resting.desktop_menu("nap",None,context(),clock).unwrap();
+             let rest=resting.watched_nap().unwrap();
+             s.commit_life(&chat.store,1,clock,resting).unwrap();
+             for t in 0..=46 {
+                s.autonomy.observe_rest(now-Duration::from_secs(46-t),Some(rest),true);
+             }
+            }
+            if touch {chat.record_touch(1,"pet");}
+            (chat,backend)
+        }
+        let c=context();let (chat,model)=prepared(false);
+        let before=chat.state.lock().unwrap().sessions[0].turns.len();
+        let l=chat.autonomy_tick(1,c,true).unwrap();
+        assert_eq!(l.toys.as_ref().unwrap().initiator,crate::life::toys::PlayInitiator::Aqua);
+        for _ in 0..5{assert_eq!(chat.autonomy_tick(1,c,true).unwrap().revision,l.revision);}
+        assert_eq!(model.requests.lock().unwrap().len(),0);
+        let overridden=chat.desktop_action(1,"sit",c).unwrap();
+        assert_eq!(overridden.posture,"sit");assert!(overridden.toys.is_none());
+        assert!(chat.motion_receipt(1,l.revision,l.motion.unwrap().point,MotionOutcome::Arrived).is_err());
+        assert_eq!(chat.state.lock().unwrap().sessions[0].turns.len(),before);
+        let (recent,other_model)=prepared(true);
+        assert!(recent.autonomy_tick(1,c,true).unwrap().toys.is_none(),"accepted recent touch takes priority");
+        assert_eq!(other_model.requests.lock().unwrap().len(),1,"normal decision remains available");
     }
 
     #[test]

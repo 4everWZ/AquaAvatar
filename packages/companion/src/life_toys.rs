@@ -2,6 +2,19 @@
 //! the objects; a renderer cannot acknowledge a visit by supplying a position.
 use super::*;
 
+pub(super) const MIN_NAP_SECS: u64 = 60;
+pub(crate) const QUIET_NAP_SECS: u64 = 45;
+const PLAY_COOLDOWN: u64 = 45 * 60;
+const RECENT_OUTING: u64 = 6 * 60;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayInitiator {
+    #[default]
+    Owner,
+    Aqua,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToyId {
@@ -24,6 +37,8 @@ pub struct ToyRound {
     pub beads: [Bead; 2],
     pub target: ToyId,
     pub phase: PlayPhase,
+    #[serde(default)]
+    pub initiator: PlayInitiator,
     #[serde(skip)]
     rest_until: u64,
 }
@@ -53,6 +68,7 @@ impl ToyRound {
             ],
             target: ToyId::Pearl,
             phase: PlayPhase::Approaching,
+            initiator: PlayInitiator::Owner,
             rest_until: 0,
         }
     }
@@ -104,11 +120,70 @@ impl ToyRound {
         self.phase = PlayPhase::Beside;
         self.rest_until = now.saturating_add(24);
     }
+    pub(super) fn dwell_until(&self) -> u64 {
+        self.rest_until
+    }
     pub(super) fn beside_expired(&self, now: u64) -> bool {
         self.phase == PlayPhase::Beside && now >= self.rest_until
     }
 }
 impl Life {
+    /// A second status reader can settle the same natural wake before the next authorized host poll.
+    pub(crate) fn watched_nap(&self) -> Option<u64> {
+        if self.activity == DesktopNap {
+            Some(self.revision)
+        } else {
+            self.toy_wake.map(|(rest, _)| rest)
+        }
+    }
+    /// Consume this wake even if unsuitable. Returning from DND cannot resurrect it.
+    pub(crate) fn consider_own_play(
+        &mut self,
+        context: AutonomyContext,
+        clock: Clock,
+        quiet_nap_secs: u64,
+        undisturbed: bool,
+    ) -> bool {
+        let Some((_, at)) = self.toy_wake.take() else {
+            return false;
+        };
+        if clock.now.checked_sub(at).is_none_or(|age| age > 5)
+            || !undisturbed
+            || quiet_nap_secs < QUIET_NAP_SECS
+            || !clock.lively
+            || clock.night()
+            || clock.busy
+            || self.activity != Idle
+            || self.energy() < 60
+            || !context.eligible()
+            || context.fullscreen
+            || context.pointer.is_some()
+            || matches!(
+                context.attention,
+                crate::autonomy::Attention::Focused | crate::autonomy::Attention::Engaged
+            )
+            || self
+                .last_play_at
+                .is_some_and(|last| clock.now.saturating_sub(last) < PLAY_COOLDOWN)
+            || self.recent_motion.iter().any(|r| {
+                r.outcome == MotionOutcome::Arrived
+                    && r.at
+                        .is_some_and(|at| clock.now.saturating_sub(at) < RECENT_OUTING)
+            })
+        {
+            return false;
+        }
+        if self
+            .toy_action(self.revision(), ToyAction::Offer, context, clock)
+            .is_err()
+        {
+            return false;
+        }
+        if let Some(r) = &mut self.toys {
+            r.initiator = PlayInitiator::Aqua;
+        }
+        true
+    }
     pub(crate) fn toy_action(
         &mut self,
         revision: u64,
@@ -163,6 +238,9 @@ impl Life {
             clock,
         );
         self.toys = Some(r);
+        if matches!(action, ToyAction::Offer) {
+            self.last_play_at = Some(clock.now);
+        }
         Ok(())
     }
 }
@@ -194,6 +272,152 @@ mod tests {
             pointer: None,
         }
     }
+    fn natural_nap(mut l: Life, start: u64, c: AutonomyContext) -> (Life, u64) {
+        l.desktop_menu("nap", None, c, clk(start)).unwrap();
+        let due = l.snapshot().next_at;
+        assert!((120..=240).contains(&(due - start)));
+        l.autonomy_poll(c, clk(due));
+        assert_eq!(l.posture(), "idle");
+        assert!(l.snapshot().recent_events.iter().any(|x| x == "睡醒了"));
+        (l, due)
+    }
+    #[test]
+    fn the_same_observed_nap_can_yield_play_or_leave_normal_choices_open() {
+        let start = 1_000_000;
+        let c = ctx(0.409, 0.55);
+        let base = Life::new(start - 32);
+        let (mut rested, at) = natural_nap(base.clone(), start, c);
+        assert!(rested.consider_own_play(c, clk(at), 45, true));
+        let r = rested.toys.as_ref().unwrap();
+        assert_eq!((r.target, r.initiator), (ToyId::Coral, PlayInitiator::Aqua));
+        let mut low = base.clone();
+        low.energy_ticks = 48 * ENERGY_UNIT;
+        let (mut tired, at) = natural_nap(low, start, c);
+        assert!(tired.energy() < 60);
+        assert!(!tired.consider_own_play(c, clk(at), 45, true));
+        let mut exercised = base.clone();
+        let goal = StrollGoal {
+            point: [0.48, 0.55],
+            prompt: "散步".into(),
+            gaze: None,
+            mood: None,
+            urgency: 0.5,
+        };
+        exercised
+            .desktop_menu("stroll", Some(goal.clone()), c, clk(start - 22))
+            .unwrap();
+        exercised
+            .motion_receipt(
+                exercised.revision(),
+                goal.point,
+                MotionOutcome::Arrived,
+                clk(start - 18),
+            )
+            .unwrap();
+        let (mut exercised, at) = natural_nap(exercised, start, c);
+        assert!(!exercised.consider_own_play(c, clk(at), 50, true));
+        assert!(exercised.toys.is_none() && exercised.autonomy_eligible(clk(at)));
+        for reason in [
+            "focus",
+            "hidden",
+            "locked",
+            "fullscreen",
+            "quiet",
+            "night",
+            "busy",
+            "pointer",
+            "short_watch",
+            "recent_contact",
+            "expired",
+        ] {
+            let (mut l, at) = natural_nap(base.clone(), start, c);
+            let mut view = c;
+            let mut clock = clk(at);
+            let mut seen = 45;
+            let mut quiet = true;
+            match reason {
+                "focus" => view.attention = crate::autonomy::Attention::Focused,
+                "hidden" => view.visible = false,
+                "locked" => view.allow_motion = false,
+                "fullscreen" => view.fullscreen = true,
+                "quiet" => clock.lively = false,
+                "night" => clock.hour = 1,
+                "busy" => clock.busy = true,
+                "pointer" => view.pointer = Some(crate::autonomy::PointerCue::Nearby),
+                "short_watch" => seen = 44,
+                "recent_contact" => quiet = false,
+                "expired" => clock.now += 6,
+                _ => unreachable!(),
+            }
+            assert!(!l.consider_own_play(view, clock, seen, quiet), "{reason}");
+            assert!(
+                !l.consider_own_play(c, clk(at + 1), 50, true),
+                "retried consumed wake: {reason}"
+            );
+        }
+        let mut early = base;
+        early.desktop_menu("nap", None, c, clk(start)).unwrap();
+        early
+            .desktop_menu("idle", None, c, clk(start + 60))
+            .unwrap();
+        assert!(!early.consider_own_play(c, clk(start + 60), 60, true));
+    }
+    #[test]
+    fn interruption_and_restart_cannot_replay_play_but_owner_keeps_their_controls() {
+        let c = ctx(0.34, 0.65);
+        let start = 1_000_000;
+        let (mut l, t) = natural_nap(Life::new(start - 1), start, c);
+        let mut disconnected: Life =
+            serde_json::from_value(serde_json::to_value(&l).unwrap()).unwrap();
+        assert!(!disconnected.consider_own_play(c, clk(t), 100, true));
+        assert!(l.consider_own_play(c, clk(t), 45, true));
+        let old = l.revision();
+        l.autonomy_poll(
+            AutonomyContext {
+                attention: crate::autonomy::Attention::Focused,
+                ..c
+            },
+            clk(t + 1),
+        );
+        assert!(l.toys.is_none() && l.motion.is_none());
+        assert!(l
+            .motion_receipt(old, [0.305, 0.65], MotionOutcome::Arrived, clk(t + 2))
+            .is_err());
+        let saved: Life = serde_json::from_value(serde_json::to_value(&l).unwrap()).unwrap();
+        let (mut after, at) = natural_nap(saved, t + 12 * 60, c);
+        assert!(
+            !after.consider_own_play(c, clk(at), 115, true),
+            "persistent cooldown"
+        );
+        after
+            .toy_action(after.revision(), ToyAction::Offer, c, clk(at))
+            .unwrap();
+        assert_eq!(after.toys.as_ref().unwrap().initiator, PlayInitiator::Owner);
+        after.autonomy_poll(
+            AutonomyContext {
+                attention: crate::autonomy::Attention::Focused,
+                ..c
+            },
+            clk(at + 1),
+        );
+        assert!(
+            after.toys.is_some(),
+            "user-directed play keeps the existing behavior"
+        );
+        after
+            .toy_action(after.revision(), ToyAction::PutAway, c, clk(at + 2))
+            .unwrap();
+        let (mut later, new_time) = natural_nap(after, at + 46 * 60, c);
+        assert!(
+            later.consider_own_play(c, clk(new_time), 45, true),
+            "a genuinely new eligible wake can play"
+        );
+        later
+            .desktop_menu("sit", None, c, clk(new_time + 1))
+            .unwrap();
+        assert!(later.toys.is_none() && later.motion.is_none() && later.posture() == "sit");
+    }
+
     #[test]
     fn choices_follow_geometry_across_unseen_patches_not_ids_or_array_order() {
         for (x, y, id) in [
@@ -262,7 +486,8 @@ mod tests {
         life.toy_action(life.revision(), ToyAction::Offer, c, clk(100))
             .unwrap();
         let current = life.revision();
-        let mut loaded: Life = serde_json::from_value(serde_json::to_value(&life).unwrap()).unwrap();
+        let mut loaded: Life =
+            serde_json::from_value(serde_json::to_value(&life).unwrap()).unwrap();
         loaded.recover_desktop(clk(101));
         assert!(loaded.toys.is_none() && loaded.motion.is_none());
         assert_ne!(loaded.revision(), current);

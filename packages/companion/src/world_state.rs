@@ -315,9 +315,10 @@ impl WorldState {
 
     // Only accepted touches write these monotonic, session-local receipts.
     pub(crate) fn recent_direct_contact(&self, at: Instant) -> Option<Duration> {
-        self.affect.last_touch_at.iter().flatten().max()
-            .and_then(|&t| at.checked_duration_since(t))
-            .filter(|age| *age < TOUCH_COOLDOWN)
+        self.last_direct_contact_age(at).filter(|age| *age < TOUCH_COOLDOWN)
+    }
+    pub(crate) fn last_direct_contact_age(&self, at: Instant) -> Option<Duration> {
+        self.affect.last_touch_at.iter().flatten().max().and_then(|&t| at.checked_duration_since(t))
     }
 
     pub fn record_touch(&mut self, touch_type: &str, now: Instant) -> bool {

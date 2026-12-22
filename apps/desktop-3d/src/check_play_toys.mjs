@@ -52,9 +52,9 @@ export async function checkPlayToys(h){
     await h.refresh();return {at:seen,target:l.motion.point,beside:result.toys.target,error:+dist(seen,last.target).toFixed(5),draws,steps,skinSamples:lastInk,beadRGBA:pixels(result.toys.target).rgba};
   }
   const sheet=document.createElement('canvas'),cellW=494,cellH=372,top=78;
-  sheet.width=2*cellW;sheet.height=top+3*cellH;
+  sheet.width=2*cellW;sheet.height=top+(h.autonomous?2:3)*cellH;
   const art=sheet.getContext('2d');art.fillStyle='#122635';art.fillRect(0,0,sheet.width,sheet.height);
-  art.fillStyle='#f6fbfa';art.font='bold 24px "Microsoft YaHei", sans-serif';art.fillText('Aqua ｜两颗玩具，一套走法',19,35);
+  art.fillStyle='#f6fbfa';art.font='bold 24px "Microsoft YaHei", sans-serif';art.fillText(h.autonomous?'Aqua ｜这回是她自己想玩':'Aqua ｜两颗玩具，一套走法',19,35);
   art.fillStyle='#b7d2dc';art.font='14px "Microsoft YaHei", sans-serif';art.fillText('Chibi · 实际隔离 WebView 的角色与玩具画层 ｜ x、y 为自身窗口在工作区的原生位置',20,60);
   let sceneIndex=0;
   function sample(label,sub,at){
@@ -68,7 +68,41 @@ export async function checkPlayToys(h){
     art.fillStyle='#bad5dd';art.font='14px "Microsoft YaHei", sans-serif';
     art.fillText(sub+' ｜ HWND ('+at.map(n=>n.toFixed(3)).join(', ')+')',ox+14,oy+cellH-20);
   }
+  async function saveSheet(){
+    const blob=await new Promise(resolve=>sheet.toBlob(resolve,'image/png'));
+    await h.invoke('desktop_pose_sheet',{png:Array.from(new Uint8Array(await blob.arrayBuffer()))});
+  }
   const transcripts=await status();
+  if(h.autonomous){
+    const initial=await start([.59,.72]);const nap=await h.posture('nap');
+    assert(nap.posture==='nap'&&!nap.toys&&!nap.motion,'not actually napping');
+    for(let s=0;s<75;s++)h.step();sample('01　先小憩','没有玩具或待执行路线',initial);
+    const clock=performance.now(),due=nap.next_at-nap.changed_at;let polls=0,chosen;
+    assert(due>=120&&due<=240,'unexpected ordinary nap duration '+due);
+    while((performance.now()-clock)/1000<due+8){
+      const l=await h.poll();polls++;
+      if(l.toys){chosen=l;break;}
+      assert(l.posture==='nap'&&!l.motion,'natural wake chose no toy: '+JSON.stringify({posture:l.posture,energy:l.energy,history:l.recent_motion,events:l.recent_events,polls,due}));
+      await sleep(950);
+    }
+    const slept=Math.round((performance.now()-clock)/100)/10;
+    assert(chosen?.toys?.initiator==='aqua'&&chosen.toys.phase==='approaching'&&chosen.recent_events.includes('睡醒了')&&slept>=due-1.2,'no never-forced natural-wake round '+JSON.stringify({slept,due,polls}));
+    await wait(()=>{h.paint();return !document.querySelector('.toy-stage').hidden;},'autonomous toys became visible');
+    const initialRGBA=[pixels('pearl').rgba,pixels('coral').rgba];
+    for(let n=0;n<18&&h.nav.moving();n++)await h.nav.follow(h.step());
+    sample('02　自己睡醒、出发','实际等了 '+slept+' 秒，自动选中珍珠',await actual());
+    const visited=await arrive(chosen);sample('03　在玩具旁停下','角色到位，原生窗口已回读',visited.at);
+    const t=performance.now();let ended=null;
+    while((performance.now()-t)<30000){
+      const l=await h.poll();if(!l.toys){ended=l;break;}assert(l.toys.phase==='beside'&&!l.motion,'interrupted instead of dwelling');await sleep(950);
+    }
+    const dwell=Math.round((performance.now()-t)/100)/10,after=await status();
+    assert(ended?.posture==='idle'&&!ended.motion&&!h.nav.moving()&&document.querySelector('.toy-stage').hidden&&dwell>=22.5,'round did not end at rest after its actual dwell '+JSON.stringify({dwell,ended}));
+    assert(eq(transcripts.messages,after.messages)&&eq(transcripts.memories,after.memories)&&eq(transcripts.summary,after.summary),'automatic play wrote chat');
+    sample('04　自己收起，回到空闲','实际停留 '+dwell+' 秒，没有新路线',await actual());
+    await saveSheet();return {source:chosen.toys.initiator,menuOffers:0,actualNapSeconds:slept,scheduledNapSeconds:due,napPolls:polls,stateEvents:chosen.recent_events,atStart:initial,bodyEnergy:chosen.energy,
+      selected:chosen.toys.target,beadRGBA:initialRGBA,visit:visited,actualDwellSeconds:dwell,endedPosture:ended.posture,chatTurnsAdded:after.messages.length-transcripts.messages.length};
+  }
   const startA=await start([.34,.65]);const {l:a,ink}=await offer();
   assert(a.toys.target==='pearl','wrong first candidate');const initial={pearl:pixels('pearl').rgba,coral:pixels('coral').rgba};
   sample('01　放下两颗珠子','她先选了较近的珍珠',startA);
@@ -99,7 +133,7 @@ export async function checkPlayToys(h){
   await signal(false);await h.refresh();assert(!(await life()).toys&&!h.nav.moving(),'old visit resumed after DND');
   const stoppedAt=await actual();assert(dist(midC,stoppedAt)<.005,'revoked visit displaced the host');sample('06　开启免打扰，再解除','两颗珠子已收起，原路线没有恢复',stoppedAt);
   const after=await status();assert(eq(transcripts.messages,after.messages)&&eq(transcripts.memories,after.memories)&&eq(transcripts.summary,after.summary),'play polluted chat');
-  const blob=await new Promise(resolve=>sheet.toBlob(resolve,'image/png'));await h.invoke('desktop_pose_sheet',{png:Array.from(new Uint8Array(await blob.arrayBuffer()))});
+  await saveSheet();
   return {source:'local reachable-object choice',initialBodyInk:ink,initialBeadRGBA:initial,first:{from:startA,first:a.toys.target,mid,shifted:a.toys.beads[0].point,next:b.toys.beads[0].point,...first},second,
     cancelled:d.toys.target,interruptedAt:midC,stoppedAt,putAway:true,staleInputsRejected:3,chatTurnsAdded:after.messages.length-transcripts.messages.length};
 }

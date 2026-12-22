@@ -740,7 +740,7 @@ try {
   if(status.toyCheck){
     stage='virtual toy play';wire();await permit(true);
     const {checkPlayToys}=await import('./check_play_toys.mjs');
-    const result=await checkPlayToys({invoke,posture,nav,step:()=>stepBody(1/60),render:()=>render(renderer,$('canvas')),
+    const result=await checkPlayToys({invoke,posture,nav,poll,autonomous:status.selfPlayCheck,step:()=>stepBody(1/60),render:()=>render(renderer,$('canvas')),
       probe:p=>controls.probe(p),paint:()=>toyLayer.paint(),finish:finishMovement,
       refresh:async()=>{const s=await invoke('desktop_status');await applyLife({life:s.chat.world_state.life,mood:s.chat.world_state.mood,blocked:false},attention.observe());}});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});

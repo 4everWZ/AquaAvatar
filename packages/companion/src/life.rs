@@ -283,6 +283,11 @@ pub struct Life {
     // position against a later workspace or import it into the conversation.
     #[serde(skip)]
     toys: Option<toys::ToyRound>,
+    // An observed online wake is a one-shot opportunity, never a job to restore.
+    #[serde(skip)]
+    toy_wake: Option<(u64, u64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_play_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_decision: Option<DecisionRecord>,
     // A restart must never replay a transient aim at a different object.
@@ -310,6 +315,8 @@ impl Life {
             motion: None,
             motion_source: None,
             toys: None,
+            toy_wake: None,
+            last_play_at: None,
             last_decision: None,
             tail: None,
             recent_motion: Vec::new(),
@@ -563,7 +570,8 @@ impl Life {
         }
         // The modern decision service, rather than the fixed-pose random
         // scheduler, owns the authorization of new desktop displacement.
-        let play_blocked = self.toys.is_some() && (!context.eligible() || context.fullscreen);
+        let play_blocked = self.toys.as_ref().is_some_and(|r| !context.eligible() || context.fullscreen
+            || r.initiator == toys::PlayInitiator::Aqua && (!clock.lively || context.attention == crate::autonomy::Attention::Focused));
         if self.toys.as_ref().is_some_and(|r| r.beside_expired(clock.now) || play_blocked && self.motion.is_none()) {
             self.change(Idle, if play_blocked { Outcome::Cancelled } else { Outcome::Completed }, clock, false);
         }
@@ -672,13 +680,17 @@ impl Life {
         self.record_motion(point, outcome, clock.now);
         self.change(Idle, if outcome == MotionOutcome::Arrived { Outcome::Completed } else { Outcome::Cancelled }, clock, false);
         if outcome == MotionOutcome::Arrived {
-            if let Some(r)=toys.as_mut() {r.arrived(clock.now);}
+            if let Some(r)=toys.as_mut() {
+                r.arrived(clock.now);
+                self.next_at = self.next_at.max(r.dwell_until());
+            }
             self.toys=toys;
         }
         Ok(())
     }
 
     pub(crate) fn cancel_autonomous_motion(&mut self, clock: Clock) {
+        self.toy_wake = None;
         self.tail = None;
         if self.motion.is_some() || self.toys.is_some() { self.change(Idle, Outcome::Cancelled, clock, false); }
     }
@@ -765,6 +777,9 @@ impl Life {
     }
 
     fn change(&mut self, activity: Activity, outcome: Outcome, clock: Clock, offline: bool) {
+        // Natural online wake only: manual overrides complete/interrupt a different activity.
+        self.toy_wake = (self.activity == DesktopNap && activity == Idle && outcome == Outcome::Idle && !offline
+            && clock.now.saturating_sub(self.changed_at) >= toys::MIN_NAP_SECS).then_some((self.revision, clock.now));
         self.toys = None;
         self.tail = None;
         self.settle(clock.now);
