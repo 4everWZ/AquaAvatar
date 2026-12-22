@@ -53,7 +53,13 @@ for i,logical in enumerate(range(0,360,45)):
  if i<5:
   bg=Image.new('RGB',(n,n),(128,128,128));bg.paste(im,mask=im.getchannel('A'));contact.paste(bg,(i*n,28 if tilted else n+28))
   if not tilted:
-   ref=Image.open(a.views/(names[i]+'_gray.png')).convert('RGB').resize((n,n));contact.paste(ref,(i*n,0))
+   src=a.views/(names[i]+'.png')
+   if src.is_file():
+    with Image.open(src) as original:
+     rgba=original.convert('RGBA');ref=Image.new('RGB',rgba.size,(128,128,128));ref.paste(rgba,mask=rgba.getchannel('A'))
+   else:
+    with Image.open(a.views/(names[i]+'_gray.png')) as original:ref=original.convert('RGB')
+   contact.paste(ref.resize((n,n),Image.Resampling.LANCZOS),(i*n,0))
   label=('Diagnostic: no matching drawn camera | ' if tilted else names[i]+' | ')+'actual mesh '+str(logical)+' deg / elev '+str(a.elevation)+' '+a.render
   dr.text((i*n+5,2 if tilted else n+2),label,fill='white')
 contact.thumbnail((1500,850));contact.save(a.out/'comparison.jpg',quality=89)

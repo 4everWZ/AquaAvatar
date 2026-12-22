@@ -86,6 +86,36 @@ def shadow_pair(args):
       'seeds':[g0[k]['inputs']['seed'] for k in ('3','18','23','12')],'steps':[g0[k]['inputs']['steps'] for k in ('3','18','23','12')]}
     q.write_text(json.dumps(j,indent=2)+'\n');print('Private measured ground contrast:',q)
 
+def current_pair(a):
+    old=a.runs.resolve();new=a.current_runs.resolve();view=a.views.resolve()
+    out=(a.out or new/'analysis').resolve()
+    if old==new or out==new or not out.is_relative_to(new):raise ValueError('Keep the current review inside its own run, away from the legacy result.')
+    sys.path.insert(0,str(CODE.parents[1]/'harness'))
+    from art_sources import check_current_book
+    reg=check_current_book(view,'chibi-fullbody','front-left-back')
+    m0,_,r0=inputs(old,'colored1024','front-left-back');m1,_,r1=inputs(new,'colored1024','front-left-back')
+    g0=json.loads((old/'colored1024-api.json').read_text());g1=json.loads((new/'colored1024-api.json').read_text())
+    if g0!=g1 or r0.get('matte')!='shadow-separated' or r1.get('art_source')!='current' or r1.get('input_reference')!=reg:
+        raise ValueError('Expected the same complete three-camera graph, historical shadow-separated control, and exact current-art input receipt.')
+    old_review=old/'analysis/separated';current_review=out/'current';steps=[]
+    for mode,kind,elevation in [('colour','colour',0),('clay','clay',0),('under','clay',-28)]:
+        if not all((old_review/mode/f'az{v:03}.png').is_file() for v in (0,45,90,135,180,225,270,315)):
+            raise ValueError('Missing the actual fixed-camera legacy control; replay its historical review first.')
+        steps.append([sys.executable,str(CODE/'review_mesh.py'),'--mesh',str(m1),'--out',str(current_review/mode),'--views',str(view),
+                      '--render',kind,'--up','y','--elevation',str(elevation)])
+    steps.append([sys.executable,str(CODE/'review_mesh.py'),'--mesh',str(m1),'--out',str(current_review/'under-colour'),'--views',str(view),
+                  '--render','colour','--up','y','--elevation','-28'])
+    steps.append([sys.executable,str(CODE/'audit_chibi_shape.py'),'--views',str(view),'--single-mesh',str(m0),'--single-review',str(old_review),
+                  '--multi-mesh',str(m1),'--multi-review',str(current_review),'--out',str(out),'--current-vs-legacy'])
+    if a.plan:
+        print(json.dumps({'art_source':reg['set_id'],'matched_graph':True,'steps':steps},indent=2));return
+    env=dict(os.environ,CUDA_VISIBLE_DEVICES='',OPENBLAS_NUM_THREADS='2',OMP_NUM_THREADS='2')
+    for cmd in steps:subprocess.run(cmd,env=env,check=True)
+    receipt=out/'current-art-receipt.json';data=json.loads(receipt.read_text())
+    data['generation']={'matched_graph':True,'physical_device':a.device_label,'queue_to_saved_seconds_and_whole_card_MiB':{'legacy':generation_info(r0),'current':generation_info(r1)},
+                        'stages':{k:{'seed':g1[k]['inputs']['seed'],'steps':g1[k]['inputs']['steps']} for k in ('3','18','23','12')},'fov_deg':g1['324']['inputs']['fov']}
+    receipt.write_text(json.dumps(data,indent=2)+'\n');print('Measured frozen 4K source comparison:',receipt)
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--runs',type=Path,required=True,help='Private pixal-chibi run directory, containing both result/API JSON and actual GLBs.')
@@ -94,8 +124,12 @@ def main():
     p.add_argument('--device-label',help='Actual device from this run, if separately recorded.')
     p.add_argument('--plan',action='store_true',help='Verify paired input manifests and print CPU review steps without loading or rasterizing meshes.')
     p.add_argument('--shadow-runs',type=Path,help='Alternative comparison: same three cameras with shadow-separated input. --runs remains the original three-view result.')
+    p.add_argument('--current-runs',type=Path,help='Compare this current full-body candidate against --runs historical shadow-separated output. --views must be the current five-panel set.')
     p.add_argument('--shadow-views',type=Path,help='Registered edited input and ground change receipt for --shadow-runs.')
     a=p.parse_args()
+    if a.current_runs:
+        if a.shadow_runs or a.shadow_views:p.error('Choose exactly one comparison.')
+        current_pair(a);return
     if bool(a.shadow_runs)!=bool(a.shadow_views):p.error('Use --shadow-runs and --shadow-views together.')
     if a.shadow_runs:
         shadow_pair(a);return

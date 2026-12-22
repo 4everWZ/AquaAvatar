@@ -2465,5 +2465,220 @@
       "leaf-projections.json",
       "leaf-deformation.json"
     ]
+  },
+  "owner_4k_neutral_fullbody": {
+    "art_set": "owner-4k-2026-12-18",
+    "product": "Chibi full body; neutral standing",
+    "date_utc": "2026-12-22",
+    "source_recipe_revision": "38b1f5f",
+    "inference": "one new coloured1024 three-view run on GPU1; legacy uses its saved historical run",
+    "views": {
+      "condition": [
+        "5view/front",
+        "3view/side",
+        "3view/rear"
+      ],
+      "unconditioned_drawings": [
+        "5view/angle",
+        "3view/rear3q"
+      ],
+      "underside": "Author-approved generated supplemental; separate visual comparison, not a measured matched camera."
+    },
+    "matched_settings": {
+      "matched_graph": true,
+      "physical_device": "RTX 3090 24GiB",
+      "queue_to_saved_seconds_and_whole_card_MiB": {
+        "legacy": {
+          "elapsed_s": 131.87,
+          "physical_gpu": 1,
+          "sampled_peak_card_MiB": 12733,
+          "sampled_initial_card_MiB": 279
+        },
+        "current": {
+          "elapsed_s": 105.55,
+          "physical_gpu": 1,
+          "sampled_peak_card_MiB": 11263,
+          "sampled_initial_card_MiB": 279
+        }
+      },
+      "stages": {
+        "3": {
+          "seed": 56,
+          "steps": 12
+        },
+        "18": {
+          "seed": 42,
+          "steps": 20
+        },
+        "23": {
+          "seed": 42,
+          "steps": 12
+        },
+        "12": {
+          "seed": 43,
+          "steps": 12
+        }
+      },
+      "fov_deg": 20
+    },
+    "timing_note": "Prompt queue to local Save3D output, excludes startup. nvidia-smi samples whole physical card at 2 s; not a continuous allocator peak.",
+    "registration": "Each image scaled by visible crown-to-floor height; upper head median centre sets the horizontal origin. Independent drawn views approximate camera orientation; no fitting to silhouette overlap. Legacy is an actual run on different drawings/mattes, not a single-factor method ablation.",
+    "projected_silhouette_iou": {
+      "legacy": {
+        "front": 0.7509,
+        "front_three_quarter": 0.6822,
+        "left": 0.7036,
+        "rear_three_quarter": 0.7281,
+        "back": 0.7427
+      },
+      "current": {
+        "front": 0.9362,
+        "front_three_quarter": 0.8443,
+        "left": 0.8855,
+        "rear_three_quarter": 0.8387,
+        "back": 0.9062
+      }
+    },
+    "side_width_over_H": {
+      "art": 0.5918,
+      "legacy": 0.6591,
+      "current": 0.5909
+    },
+    "rear_low_band_width_over_H_including_shoes_and_tail": {
+      "art": 0.4205,
+      "legacy": 0.5705,
+      "current": 0.4136
+    },
+    "mesh": {
+      "vertices": 5709330,
+      "triangles": 11635808,
+      "glb_bytes": 276654764,
+      "xyz_extents_over_H": [
+        0.5600000023841858,
+        1.0,
+        0.5906999707221985
+      ],
+      "cuts_XZ": [
+        {
+          "u_from_crown": 0.72,
+          "cut_width_over_H": 0.4679,
+          "cut_depth_over_H": 0.3744,
+          "actual_line_segments": 8787
+        },
+        {
+          "u_from_crown": 0.82,
+          "cut_width_over_H": 0.2441,
+          "cut_depth_over_H": 0.2449,
+          "actual_line_segments": 2990
+        },
+        {
+          "u_from_crown": 0.9,
+          "cut_width_over_H": 0.3565,
+          "cut_depth_over_H": 0.42,
+          "actual_line_segments": 6786
+        },
+        {
+          "u_from_crown": 0.96,
+          "cut_width_over_H": 0.4808,
+          "cut_depth_over_H": 0.4101,
+          "actual_line_segments": 7764
+        }
+      ],
+      "near_floor_vertex_bounds": {
+        "bottom_height_fraction": 0.03,
+        "width_over_H": 0.4876,
+        "depth_over_H": 0.2685
+      }
+    },
+    "scene_structure": {
+      "geometry_nodes": 1,
+      "primitives": 1,
+      "materials": 1,
+      "skins": 0,
+      "animations": 0,
+      "morph_targets": 0,
+      "attributes": [
+        "POSITION",
+        "COLOR_0"
+      ]
+    },
+    "projected_low_triangle_area_H2": {
+      "legacy": {
+        "0.01": 0.01129,
+        "0.02": 0.01494,
+        "0.03": 0.02495,
+        "0.05": 0.04467
+      },
+      "current": {
+        "0.01": 0.01727,
+        "0.02": 0.02497,
+        "0.03": 0.03543,
+        "0.05": 0.14335
+      }
+    },
+    "largest_low_5pct_component_fraction": {
+      "legacy": 0.5062,
+      "current": 0.376
+    },
+    "exposed_posterior_cuts": {
+      "criterion": "Indexed original mesh, transverse cuts at ±68/83% of the half-width of the lowest 15% of stature; posterior means −Z. Unique rearmost contour (>0.025H chord, entire contour lower than 0.22H), simple closed cycle, three vertical rays each with exactly two physical surfaces and no interfering lower geometry. These are exposed posterior blade-region proxies, not anatomy landmarks or softness. No rings/ambiguous rings remain null.",
+      "lower_width_over_H": 0.48759,
+      "current": [
+        [
+          "x_minus",
+          0.68,
+          false,
+          12,
+          null
+        ],
+        [
+          "x_minus",
+          0.83,
+          false,
+          10,
+          null
+        ],
+        [
+          "x_plus",
+          0.68,
+          false,
+          10,
+          null
+        ],
+        [
+          "x_plus",
+          0.83,
+          false,
+          7,
+          null
+        ]
+      ],
+      "columns": [
+        "side in mesh",
+        "fraction of low half-width",
+        "index-closed",
+        "non-degree-two junction count",
+        "paired thickness / H"
+      ],
+      "legacy_valid_n": 0
+    },
+    "visual_observations": {
+      "direction": "The new neutral silhouette has a much fuller shaft hanging from the rear then curving backwards. Keep the owner-art J for neutral, S for voluntary curl. Contact, use as a soft third support, walking stretch and balance need a skinned asset.",
+      "blade_and_contact": "Side/rear/underside clay show two broad, straight-sided blade surfaces with angular narrow edges. The two shoes remain recognisable separately from the broad posterior blade footprints at the lowest 5%; no whole-body shoe/tail weld is established. No tested raw posterior loop supports a thickness measurement.",
+      "underside_colour": "At the fixed -28-degree rear and reverse side views, the broad blue-violet faces do not reproduce the approved deep blue fork, cyan gradient and pale distal rims. The supplemental image is for qualitative review, not a measuring camera.",
+      "head_and_clothing": "Front head proportions and lateral fin edges improve. Eyes and hair are too cyan; the side face looks coarse. The rear bow is much less distinct than in the original rear views. No independent material or controls for a skirt slit, bloomers rim or tail root; clean clothing passage and deformation remain unverified."
+    },
+    "decision": "Keep this private sample solely as an overall shape blockout. No further whole-body draw; no rig, art sign-off or runtime replacement. Build and inspect closed fleshy blades and the four true garment/caudal layers against current sources, then test contact, movement and expressions independently.",
+    "private_review_relative": "runs/pixal-owner-4k-2026-12-18-chibi-fullbody/analysis/",
+    "reviewable": [
+      "matched-turnaround.jpg",
+      "head-and-fin.jpg",
+      "caudal-and-clothing.jpg",
+      "under-caudal-clay.jpg",
+      "ground-footprint.jpg",
+      "physical-cuts.jpg",
+      "current/under-colour/comparison.jpg",
+      "current-art-receipt.json"
+    ]
   }
 }

@@ -5,6 +5,33 @@ S=Path(__file__).resolve().parents[1]/'scripts'
 def cli(script,*args,env=None):
  return subprocess.run([sys.executable,str(S/script),*map(str,args)],text=True,capture_output=True,env=env)
 class Direct3DContract(unittest.TestCase):
+ def test_aligned_silhouette_keeps_shape_difference(self):
+  from PIL import Image,ImageDraw
+  sys.path.insert(0,str(S))
+  from audit_chibi_shape import normalized_iou
+  def pet(dx,dy,tail):
+   im=Image.new('RGBA',(150,130));p=ImageDraw.Draw(im);p.rectangle((40+dx,15+dy,70+dx,99+dy),fill='white')
+   if tail:p.rectangle((70+dx,82+dy,103+dx,98+dy),fill='white')
+   return im
+  self.assertEqual(normalized_iou(pet(0,0,True),pet(12,9,True)),1.)
+  self.assertLess(normalized_iou(pet(0,0,True),pet(12,9,False)),.95)
+
+ def test_physical_distal_surface_rejects_open_leaf_without_inventing_zero(self):
+  import numpy as np
+  sys.path.insert(0,str(S))
+  from audit_chibi_shape import selected_lower_surfaces
+  def box(lo,hi):
+   v=np.array([[x,y,z] for x in (lo[0],hi[0]) for y in (lo[1],hi[1]) for z in (lo[2],hi[2])],dtype='f4')
+   f=np.array([(0,1,3),(0,3,2),(4,6,7),(4,7,5),(0,4,5),(0,5,1),(2,3,7),(2,7,6),(0,2,6),(0,6,4),(1,5,7),(1,7,3)],dtype='i4')
+   return v,f
+  low,fl=box((-.45,0,-.36),(.45,.06,-.06));high,fh=box((-.05,.4,.2),(.05,1,.3))
+  v=np.vstack([low,high])
+  def run(cut=False):
+   f=np.vstack([np.delete(fl,[4,5],axis=0) if cut else fl,fh+len(low)])
+   return [r['paired_vertical_depth_over_H'] for r in selected_lower_surfaces(v,f)['stations']]
+  self.assertEqual(run(),[.06]*4)
+  self.assertEqual(run(True),[None]*4)
+
  def test_graph_modes_and_true_camera_slots(self):
   with tempfile.TemporaryDirectory() as d:
    out=Path(d)/'graph.json'
