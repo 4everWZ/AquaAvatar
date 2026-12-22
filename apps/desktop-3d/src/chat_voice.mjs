@@ -16,7 +16,7 @@ async function prepare(file){
 }
 
 function outputBuffer(ctx, reply){
-  const bytes=decode(reply.pcm);
+  const bytes=reply.bytes instanceof Uint8Array?reply.bytes:decode(reply.pcm);
   if(reply.rate!==24000 || reply.samples<1 || reply.samples>24000*22 || bytes.length!==2*reply.samples)throw Error('回复音频无效。');
   const data=new DataView(bytes.buffer),b=ctx.createBuffer(1,reply.samples,reply.rate),a=b.getChannelData(0);
   for(let i=0;i<a.length;i++)a[i]=data.getInt16(2*i,true)/32768;
@@ -24,7 +24,7 @@ function outputBuffer(ctx, reply){
 }
 
 // Presentation time of the output device, not wall time, queue length, or model completion.
-function speaker(){
+export function speaker(){
   const ctx=new AudioContext(),ready=ctx.resume();let source,start=0,total=0,hz=24000,closed=false;
   function delivered(){
     if(!source||!ctx.getOutputTimestamp)return 0;
@@ -45,7 +45,7 @@ function speaker(){
 }
 
 // A real offline Web Audio render is the acceptance receiver; it never connects to speakers.
-function monitor(freeze){
+export function monitor(freeze){
   let shown=0,closed=false,releaseRemainder;
   return {
     async play(reply,onProgress){

@@ -2,6 +2,7 @@
    remain in the personal Chat session, preferences remain in the main window. */
 import { preparePhoto } from './chat_image.mjs';
 import { voiceComposer } from './chat_voice.mjs';
+import { systemReadback } from './chat_readback.mjs';
 const $ = selector => document.querySelector(selector);
 const $$ = selector => Array.from(document.querySelectorAll(selector));
 const { invoke } = window.__TAURI__.core;
@@ -30,6 +31,8 @@ const messages = $('#messages');
 const voice = voiceComposer({ $, invoke, state:()=>chat, isCheck:()=>status?.voiceCheck===true,
   report:text=>{error=text;updateControls();}, redraw:()=>updateControls(), refresh, presentReply, clearPreview, reviewTranscript });
 
+const readback = systemReadback({ $, invoke, view:()=>({chat,tab,expanded,permitted:status?.readbackAllowed===true,voiceBusy:voice.engaged()||pending||!!confirming}),
+  isCheck:()=>status?.readbackCheck===true, report:text=>{error=text;updateControls();} });
 const connectionLabels = { local: '本地试写', unknown: '正在连接', connecting: '连接 Jetson', ready: 'Jetson 在线', offline: '连接中断' };
 const moodLabels = { calm: '平静', cheerful: '开心', sleepy: '困倦', pouty: '小傲娇', focused: '专注' };
 const sceneLabels = { chat: '闲聊', late_night: '深夜', quiet_work: '专注', rest: '休息' };
@@ -74,6 +77,7 @@ async function selectPhoto(file) {
 }
 
 function updateControls() {
+  readback.draw();
   voice.draw(!!photo || preparing || pending || beforeTranscript!==null);
   const local = chat.connection === 'local';
   const busy = !!chat.busy;
@@ -132,7 +136,7 @@ function renderHistory() {
   const last = chat.messages.at(-1);
   const generating=chat.busy && !voice.recognizing();
   const waiting = generating && last?.role !== 'assistant';
-  const signature = JSON.stringify([chat.messages, generating, chat.connection, voicePreview]);
+  const signature = JSON.stringify([chat.messages, chat.readable_replies, generating, chat.connection, voicePreview]);
   if (signature === messageSignature) return;
   messageSignature = signature;
   const hint = chat.connection === 'local' ? '可以在这里试写，暂时不会收到回复。'
@@ -151,6 +155,7 @@ function renderHistory() {
     note.dataset.role = role;
     note.setAttribute('role', 'article');
     note.setAttribute('aria-label', role === 'user' ? '我' : 'Aqua');
+    if (role==='assistant' && chat.readable_replies?.includes(index)) readback.addButton(note,index);
     if (generating && role === 'assistant' && index === chat.messages.length - 1) note.append(block('i', 'typing'));
     nodes.push(note);
   });
@@ -304,6 +309,7 @@ function saveDraft(text) {
 async function perform(action, text = null, memoryId = null) {
   if (pending || (action === 'send' && (!canSend() || composing))) return;
   pending = true;
+  await readback.stop();
   error = '';
   ++sequence;
   clearTimeout(timer);
@@ -351,6 +357,7 @@ function confirmation(action) {
 }
 
 function setView(nextExpanded, nextTab = 'chat') {
+  if (expanded !== nextExpanded || tab !== nextTab) void readback.stop();
   expanded = nextExpanded;
   tab = nextExpanded && ['chat', 'memory', 'settings'].includes(nextTab) ? nextTab : 'chat';
   if(tab!=='chat'){void voice.stop();abandonTranscript();}
@@ -385,8 +392,9 @@ document.addEventListener('click', async event => {
     switch (action) {
       case 'expand': await host('details'); break;
       case 'collapse': await host('compact'); break;
-      case 'close': await voice.stop(); abandonTranscript(); discardPhoto(); await draftQueue; await host('close'); break;
+      case 'close': await readback.stop(); await voice.stop(); abandonTranscript(); discardPhoto(); await draftQueue; await host('close'); break;
       case 'pick-image':
+        void readback.stop();
         if (chat.image_input) $('#image-file').click();
         else { error = '当前连接不支持图片，可以继续文字聊天。'; updateControls(); }
         break;
@@ -405,6 +413,7 @@ document.addEventListener('click', async event => {
   }
 });
 
+$('#voice-pick').addEventListener('click',()=>void readback.stop(),{capture:true});
 $('#image-file').addEventListener('change', event => { void selectPhoto(event.target.files?.[0]); });
 window.addEventListener('pagehide',()=>{discardPhoto();abandonTranscript();});
 $('#composer').addEventListener('submit', event => {
@@ -442,7 +451,8 @@ await listen('aqua:bubble-view', ({ payload }) => {
   void tray('prefs');
   void refresh();
 });
-await listen('aqua:voice-stop',()=>{abandonTranscript();return voice.stop();});
+await listen('aqua:readback-stop',()=>readback.stop());
+await listen('aqua:voice-stop',()=>{void readback.stop();abandonTranscript();return voice.stop();});
 await listen('aqua:prefs', ({ payload }) => {
   if (!payload || typeof payload !== 'object') return;
   prefs = { ...prefs, ...payload };
@@ -457,6 +467,7 @@ if (!draftChanged && typeof saved === 'string') draft.value = saved;
 updateControls();
 if (chat.connection === 'unknown' && !chat.busy && !status?.verifying) await perform('probe');
 await host('ready');
-if (status?.voiceCheck) await import('./check_voice.mjs');
+if (status?.readbackCheck) await import('./check_readback.mjs');
+else if (status?.voiceCheck) await import('./check_voice.mjs');
 else if (status?.imageCheck) await import('./check_image.mjs');
 else if (status?.verifying) await import('./check_bubble.mjs');

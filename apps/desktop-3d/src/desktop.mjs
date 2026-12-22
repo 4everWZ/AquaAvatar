@@ -677,8 +677,16 @@ try {
   const status = await invoke('desktop_status');
   if (status.observeMotion) observeMotion = observeBodyMotion();
   verifying = status.verifying;
-  if (status.imageCheck || status.voiceCheck) {
-    stage = 'hidden image composer'; await bubble('compact');
+  if (status.imageCheck || status.voiceCheck || status.readbackCheck) {
+    stage = 'hidden chat composer';
+    if(status.readbackCheck) await window.__TAURI__.event.listen('aqua:readback-close-check',async({payload})=>{
+      try {if(!(await invoke('desktop_status')).readbackActive)throw Error('no active reader before close');
+        await bubble('close');
+        if((await invoke('desktop_status')).readbackActive)throw Error('closing the bubble kept its reader');
+        await invoke('desktop_verify',{passed:true,stage:payload+'; closing original WebView revoked active reader'});
+      } catch(e){await invoke('desktop_verify',{passed:false,stage:String(e)});}
+    });
+    await bubble('compact');
     // The bubble owns this verifier. No model loading, sensor poll or autonomous movement.
     await new Promise(() => {});
   }

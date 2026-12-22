@@ -130,6 +130,7 @@ pub struct Snapshot {
     voice_clip: bool,
     mandarin_asr: bool,
     voice_turn: Option<u64>,
+    readable_replies: Vec<usize>,
     busy: bool,
     messages: Vec<Message>,
     error: Option<String>,
@@ -155,6 +156,10 @@ struct Turn {
 }
 
 impl Turn {
+    fn readable(&self)->bool {
+        self.completed && !self.truncated && !self.assistant.trim().is_empty()
+            && !self.assistant.starts_with("〔语音回复已播放")
+    }
     fn ui_messages(&self) -> impl Iterator<Item = Message> + '_ {
         std::iter::once(Message { role: "user".into(), text: self.user.clone() }).chain(
             (!self.assistant.is_empty()).then(|| Message { role: "assistant".into(), text: self.assistant.clone() }),
@@ -483,6 +488,10 @@ impl State {
             voice_turn: self.live().filter(|a|a.owner==id).and_then(|a|a.voice_id),
             busy: self.live().is_some_and(|run| run.owner == id && run.kind != Kind::Probe),
             messages: s.turns.iter().flat_map(Turn::ui_messages).collect(),
+            readable_replies: if id==1 {
+                let mut index=0; s.turns.iter().filter_map(|t|{index+=1;let at=index;
+                    if !t.assistant.is_empty(){index+=1;}t.readable().then_some(at)}).collect()
+            }else{Vec::new()},
             error: s.error.clone(),
             epoch: s.epoch,
             summary: s.summary.clone(),
@@ -566,6 +575,21 @@ impl Chat {
                 ctx_size: DEFAULT_CTX_SIZE, persona_tokens: DEFAULT_PERSONA_TOKENS, last_chat_pet: None,
             })),
         }
+    }
+
+    /// Resolve only an already-completed assistant bubble. Never read drafts or user posts.
+    pub fn displayed_reply(&self,index:usize,expected:&str)->Result<String,String>{
+        let state=self.state.lock().map_err(|_|"无法读取聊天。")?;
+        if state.live().is_some(){return Err("请先结束当前回复。".into());}
+        let mut i=0;
+        for t in &state.sessions[0].turns {
+            i+=1;
+            if !t.assistant.is_empty(){
+                if i==index && t.readable() && t.assistant==expected{return Ok(t.assistant.clone());}
+                i+=1;
+            }
+        }
+        Err("这条已显示回复已经改变，请重新选择。".into())
     }
 
     pub fn draft(&self, id: usize, text: Option<String>) -> Result<String, String> {

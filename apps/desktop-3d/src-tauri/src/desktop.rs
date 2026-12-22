@@ -85,6 +85,12 @@ impl Control {
 }
 
 #[cfg(feature = "desktop-tauri")]
+pub(crate) fn readback_allowed(state:&DesktopHostState)->bool{
+    // Position lock is independent of speech. A hidden/paused or privacy-blocked owner is not.
+    state.control.lock().is_ok_and(|ctl|ctl.visible && !ctl.blocked)
+}
+
+#[cfg(feature = "desktop-tauri")]
 pub fn observe(
     state: &DesktopHostState,
     event: CareSignalResponse,
@@ -108,7 +114,7 @@ pub fn observe(
 
 #[cfg(feature = "desktop-tauri")]
 pub(crate) fn verifying() -> bool {
-    voice_check() || image_check() || std::env::args().any(|a| {
+    readback_check() || voice_check() || image_check() || std::env::args().any(|a| {
         matches!(
             a.as_str(),
             "--verify-desktop" | "--verify-jetson" | "--verify-roam" | "--verify-poses" | "--verify-actions"
@@ -119,6 +125,11 @@ pub(crate) fn verifying() -> bool {
 #[cfg(feature = "desktop-tauri")]
 fn image_check() -> bool {
     cfg!(debug_assertions) && std::env::args().any(|a| a == "--verify-chat-image-live")
+}
+
+#[cfg(feature = "desktop-tauri")]
+pub(crate) fn readback_check() -> bool {
+    cfg!(debug_assertions) && std::env::args().any(|a|a=="--verify-chat-readback")
 }
 
 #[cfg(feature = "desktop-tauri")]
@@ -172,6 +183,8 @@ fn desktop_model(form: &str, packaged: Option<PathBuf>, legacy: bool) -> Result<
 #[cfg(feature = "desktop-tauri")]
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let mut host = DesktopHostState::new_ephemeral();
+    #[cfg(debug_assertions)]
+    if readback_check(){host.chat=super::readback::fixture();}
     #[cfg(debug_assertions)]
     if voice_check() {
         let alias=std::env::var("AQUA_OMNI_CHECK_SSH").map_err(|_|"请指定专用测试机 SSH 别名。")?;
@@ -285,10 +298,12 @@ pub fn avatar_asset(form: String) -> Result<tauri::ipc::Response, String> {
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
 pub fn avatar_form(
+    app:tauri::AppHandle,
     state: State<'_, DesktopHostState>,
     form: String,
 ) -> Result<aqua_companion::life::LifeSnapshot, String> {
     model_path(&form)?;
+    super::readback::revoke(&app,&state);
     state.decision_epoch.fetch_add(1, Ordering::AcqRel);
     state.chat.set_form(1, &form);
     state
@@ -366,7 +381,7 @@ fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], Strin
 #[tauri::command]
 pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
-        "verifying": verifying(), "liveCheck": live_check(), "imageCheck": image_check(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
+        "verifying": verifying(), "liveCheck": live_check(), "imageCheck": image_check(), "readbackCheck": readback_check(), "readbackAllowed": readback_allowed(&state), "readbackActive": readback_check() && state.readback.active(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
         "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
         "actionCheck": std::env::args().any(|a| a == "--verify-actions"),
         "observeMotion": std::env::args().any(|a| a == "--observe-motion"),
@@ -438,6 +453,7 @@ pub async fn desktop_life(
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
 pub fn desktop_control(
+    app:tauri::AppHandle,
     state: State<'_, DesktopHostState>,
     visible: bool,
     allowed: bool,
@@ -463,7 +479,10 @@ pub fn desktop_control(
     if !visible {
         state.chat.desktop_poll(1, false, false)?;
     }
-    Ok(ctl.generation)
+    let generation=ctl.generation;
+    drop(ctl);
+    if !visible {super::readback::revoke(&app,&state);}
+    Ok(generation)
 }
 
 #[cfg(feature = "desktop-tauri")]

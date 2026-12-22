@@ -167,6 +167,7 @@ fn show(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
 
 fn hide(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
     app.state::<super::DesktopHostState>().chat.revoke_voice();
+    super::readback::revoke(app,&app.state::<DesktopHostState>());
     if let Some(bubble)=app.get_webview_window("bubble"){let _=bubble.emit("aqua:voice-stop",());}
     desktop::revoke_tray(&app.state::<DesktopHostState>())?;
     if let Some(bubble) = app.get_webview_window("bubble") {
@@ -179,6 +180,7 @@ fn hide(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
 
 fn dispatch(app: &AppHandle, action: Action) -> Result<(), String> {
     if action == Action::Exit {
+        super::readback::revoke(app,&app.state::<DesktopHostState>());
         if let Err(error) = desktop::revoke_tray(&app.state::<DesktopHostState>()) {
             eprintln!("Aqua tray could not persist shutdown: {error}");
         }

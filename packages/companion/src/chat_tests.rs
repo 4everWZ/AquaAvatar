@@ -237,6 +237,27 @@ fn wait_for_slot(chat: &Chat) {
 }
 
 #[test]
+fn system_reader_only_resolves_the_exact_completed_personal_reply_and_does_not_append() {
+    let chat = Chat::new(None, ChatStore::in_memory(), false, Arc::new(|_, _| {}));
+    chat.draft(1,Some("不要朗读的草稿".into())).unwrap();
+    {
+        let mut state=chat.state.lock().unwrap();
+        for (assistant,completed,truncated) in [("",false,false),("我想喝绿茶。",true,false),("没写完",false,false),("截断",true,true),("〔语音回复已播放 1 秒〕",true,false)] {
+            state.sessions[0].turns.push_back(Turn {user:"私密用户文字".into(),assistant:assistant.into(),reply_chars:assistant.chars().count(),completed,truncated});
+        }
+    }
+    let before=action(&chat,1,"state","");
+    assert_eq!(before.readable_replies,vec![2]);
+    assert_eq!(chat.displayed_reply(2,"我想喝绿茶。").unwrap(),"我想喝绿茶。");
+    for (i,v) in [(0,"私密用户文字"),(1,"私密用户文字"),(2,"替换文字"),(4,"没写完"),(6,"截断"),(8,"〔语音回复已播放 1 秒〕")] {
+        assert!(chat.displayed_reply(i,v).is_err());
+    }
+    assert_eq!(action(&chat,1,"state","").messages.len(),before.messages.len());
+    assert_eq!(chat.draft(1,None).unwrap(),"不要朗读的草稿");
+    assert!(action(&chat,2,"state","").readable_replies.is_empty());
+}
+
+#[test]
 fn activity_phases_emit_thinking_speaking_idle_and_probe_is_silent() {
     let (tx, rx) = mpsc::channel();
     let log = Arc::new(Mutex::new(Vec::new()));

@@ -80,6 +80,8 @@ pub struct ToggleModeResponse {
 pub struct DesktopHostState {
     pub chat: Chat,
     #[cfg(feature = "desktop-tauri")]
+    readback: readback::Reader,
+    #[cfg(feature = "desktop-tauri")]
     control: Mutex<desktop::Control>,
     #[cfg(feature = "desktop-tauri")]
     decision_epoch: std::sync::atomic::AtomicU64,
@@ -133,6 +135,8 @@ impl DesktopHostState {
         let chat = Chat::new(None, store, true, Arc::new(|_, _| {}));
         Self {
             chat,
+            #[cfg(feature = "desktop-tauri")]
+            readback: Default::default(),
             #[cfg(feature = "desktop-tauri")]
             control: Mutex::default(),
             #[cfg(feature = "desktop-tauri")]
@@ -302,6 +306,8 @@ mod workspace;
 mod tray;
 #[cfg(feature = "desktop-tauri")]
 mod bubble;
+#[cfg(feature = "desktop-tauri")]
+mod readback;
 #[cfg(any(feature = "desktop-tauri", test))]
 mod interaction;
 
@@ -355,12 +361,14 @@ mod tauri_ipc {
 
     #[tauri::command]
     pub fn care_tick(
+        app:tauri::AppHandle,
         state: State<'_, DesktopHostState>,
         signal: CareSignalInput,
     ) -> Result<CareSignalResponse, String> {
         let blocked = signal.dnd_active || signal.privacy_paused;
         let event = state.care_tick(signal)?;
         desktop::observe(&state, event, blocked)?;
+        if blocked{super::readback::revoke(&app,&state);}
         Ok(event)
     }
 
@@ -436,6 +444,10 @@ fn main() {
             desktop::desktop_pose_sheet,
             bubble::desktop_bubble,
             bubble::desktop_bubble_data,
+            readback::readback_voice,
+            readback::readback_open,
+            readback::readback_part,
+            readback::readback_stop,
             bubble::bubble_voice_open,
             bubble::bubble_transcription_open,
             bubble::bubble_transcription_read,

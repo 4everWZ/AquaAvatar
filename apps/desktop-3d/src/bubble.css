@@ -105,4 +105,9 @@ footer > span { font-size: 11px; color: #617795; margin-right: auto; }
 [data-mode="compact"] .stop-chat { padding: 0; width: 32px; min-height: 32px; border-radius: 50%; background: #bb485c; color: white; }
 [data-mode="compact"] .chat-error { font-size: 11px; padding: 3px 5px; }
 [data-mode="compact"] .chat-error span { max-height: 24px; }
+.read-inline { flex: none; display: inline-block; font: inherit; font-size: 11px; line-height: 1.5; color: #245c76; background: #e7f4f8; border: 1px solid #bddbe4; border-radius: 12px; padding: 1px 6px; cursor: pointer; }
+.read-inline::after { content: attr(data-caption); }
+.read-inline[hidden] { display: none; }
+.read-inline:disabled { opacity: .62; cursor: default; }
+.note .read-inline { margin-inline-start: .5em; }
 @media (max-width: 340px) { .bubble-tabs button { padding: 3px 7px; } }
