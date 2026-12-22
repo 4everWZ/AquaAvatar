@@ -1543,5 +1543,422 @@
       "section-receipt.json",
       "edge-incidence.json"
     ]
+  },
+  "bounded_chibi_shaft": {
+    "scope": "CPU-only private isolated Chibi shaft. No diffusion rerun, Mature geometry, flank/fluke completion, pelvis, or runtime replacement.",
+    "sources_checked": {
+      "q_anatomy": "Three independently illustrated external dorsal/lateral/ventral panels on Q.png; physical working scale from the 122-native-px dorsal image, only rigid registration at the 8% shaft. Internal panel C is explicitly mid-peduncle, not separate fluke sections.",
+      "q_design_and_placement": "Original Q design sheet and placement reference show standing front/back/rear-three-quarter and the broad continuous attachment. Subject pose and camera differ from the isolated specimen.",
+      "q_4k": "Chibi three-view, structure and five-view detail sheets inspected. Structure lower middle shows pale belly and edges on a raised tail; its far leaf is overlapped. The two transverse anatomical sections share a vertebral centre and do not label per-leaf thickness. The standing rear-three-quarter is not an under-view of this isolated pose.",
+      "q_master": "Approved frontal q/master.png shows a short character and lateral tail in stance. No calibrated neutral detached under/rear-three-quarter or paired left/right leaf sections in these current sources."
+    },
+    "hypothesis": "Can directly measured upper shaft width, depth, lateral curve and two continuous pigment domains yield a closed bendable proxy, without asserting the unknown thickness of either fluke? Between 8–56% of the ENTIRE isolated specimen height only. Raw single generation from isolated_chibi_tail reused.",
+    "method": "49 longitudinal closed horizontal ellipse rings × 64 spokes with cap fans. Width averages the opposed hand-drawn D/V extents. Lateral shape sets depth and curve. Smoothing of the actual centre/radii rails targets 0.25 native pixel RMS, not render-only smoothing. Row-wise median dorsal and ventral pigments and a side-image one-transition fit remove duplicate baked highlights. The unseen opposite side mirrors the measured transition as an assumption. No roughness/lighting performance claim.",
+    "projected_colour_and_ink_rail_control": {
+      "appearance": {
+        "front": {
+          "median_sRGB": [
+            57,
+            82,
+            171
+          ],
+          "median_display_luma": 0.3262,
+          "band_mask_IoU_vs_source": 0.9791,
+          "outline_abs_error_fullHeight_median_p95": [
+            0.0024,
+            0.0096
+          ]
+        },
+        "left": {
+          "median_sRGB": [
+            167,
+            167,
+            218
+          ],
+          "median_display_luma": 0.6693,
+          "band_mask_IoU_vs_source": 0.9955,
+          "outline_abs_error_fullHeight_median_p95": [
+            0,
+            0.0024
+          ]
+        },
+        "back": {
+          "median_sRGB": [
+            194,
+            190,
+            230
+          ],
+          "median_display_luma": 0.7603,
+          "band_mask_IoU_vs_source": 0.9777,
+          "outline_abs_error_fullHeight_median_p95": [
+            0.0048,
+            0.012
+          ]
+        }
+      },
+      "observed": "Direct three-view colour projection duplicated painted highlights on the dorsal edges and the clay showed horizontal ink-edge ripples. It tracked the directly fitted side outline slightly closer; it was not selected as the pigment/curvature control. Both are local, not complete tails.",
+      "rail_turn_degrees_p50_p95_p99_max": [
+        3.8876,
+        8.9122,
+        10.1354,
+        10.5448
+      ]
+    },
+    "section_and_topology": {
+      "dim_unit": "H = full dorsal specimen root-to-tip height; never rescale this partial shaft to H.",
+      "section_fit": "Single rigid vertical translation to each upper 8% ring; shared dorsal physical pixel scale; independent drawings may disagree. Width is the mean of dorsal and ventral outline widths. Ellipses and bilateral side colour assignment are reconstruction assumptions.",
+      "closed_caps": "Artificial transverse caps at 8% and 56%; neither is anatomy, the pelvis, or the fork.",
+      "cut_fraction_from_original_root": [
+        0.08,
+        0.56
+      ],
+      "native_full_specimen_H_in_working_pixels": 833,
+      "vertices": 3138,
+      "triangles": 6272,
+      "edge_singleton": 0,
+      "edge_over_two": 0,
+      "horizontal_mesh_and_source_sections_H": [
+        {
+          "t": 0.12,
+          "draw_dorsal_width": 0.4586,
+          "draw_ventral_width": 0.443,
+          "draw_lateral_depth": 0.521,
+          "mesh_width": 0.4495,
+          "mesh_depth": 0.5202,
+          "draw_side_screen_center": -0.0276,
+          "mesh_side_screen_center": -0.0304
+        },
+        {
+          "t": 0.2,
+          "draw_dorsal_width": 0.4922,
+          "draw_ventral_width": 0.4838,
+          "draw_lateral_depth": 0.5846,
+          "mesh_width": 0.4864,
+          "mesh_depth": 0.5846,
+          "draw_side_screen_center": -0.0726,
+          "mesh_side_screen_center": -0.0751
+        },
+        {
+          "t": 0.32,
+          "draw_dorsal_width": 0.4622,
+          "draw_ventral_width": 0.4754,
+          "draw_lateral_depth": 0.5954,
+          "mesh_width": 0.4676,
+          "mesh_depth": 0.5946,
+          "draw_side_screen_center": -0.1381,
+          "mesh_side_screen_center": -0.1397
+        },
+        {
+          "t": 0.46,
+          "draw_dorsal_width": 0.3349,
+          "draw_ventral_width": 0.3577,
+          "draw_lateral_depth": 0.3938,
+          "mesh_width": 0.3447,
+          "mesh_depth": 0.3993,
+          "draw_side_screen_center": -0.2737,
+          "mesh_side_screen_center": -0.2705
+        },
+        {
+          "t": 0.54,
+          "draw_dorsal_width": 0.2593,
+          "draw_ventral_width": 0.2845,
+          "draw_lateral_depth": 0.3289,
+          "mesh_width": 0.2739,
+          "mesh_depth": 0.3301,
+          "draw_side_screen_center": -0.3037,
+          "mesh_side_screen_center": -0.3061
+        }
+      ],
+      "centerline_normal_sections_H": [
+        {
+          "t": 0.2,
+          "mesh_depth_normal_to_centerline": 0.4809,
+          "source_side_depth_normal_to_projected_curve": 0.4814,
+          "hits_engineering_cap": false
+        },
+        {
+          "t": 0.32,
+          "mesh_depth_normal_to_centerline": 0.4327,
+          "source_side_depth_normal_to_projected_curve": 0.4334,
+          "hits_engineering_cap": false
+        },
+        {
+          "t": 0.46,
+          "mesh_depth_normal_to_centerline": 0.3641,
+          "source_side_depth_normal_to_projected_curve": 0.3938,
+          "hits_engineering_cap": true
+        }
+      ],
+      "surface_mode": "bounded-smooth-rails-and-pigment",
+      "native_dorsal_height_px": 122,
+      "connected_components": 1,
+      "longitudinal_surface_rail_turn_degrees_midshaft_p50_p95_p99_max": [
+        1.7495,
+        6.2699,
+        7.7296,
+        8.4304
+      ]
+    },
+    "appearance": {
+      "unit": "full root-to-tip H",
+      "sample": "Shared 512px frame, each drawing aligned once at its upper shaft. Unlit median sRGB/luma: 23–53% H; silhouette and edge errors: 10–54% H. Input drawings fitted by the loft are agreement checks, not held-out validation.",
+      "views": {
+        "front": {
+          "source_rigid_translation_at_512px": [
+            0,
+            1
+          ],
+          "data": {
+            "source": {
+              "median_sRGB": [
+                54,
+                77,
+                162
+              ],
+              "median_display_luma": 0.3094,
+              "band_mask_IoU_vs_source": 1,
+              "outline_abs_error_fullHeight_median_p95": [
+                0,
+                0
+              ]
+            },
+            "raw": {
+              "median_sRGB": [
+                83,
+                133,
+                197
+              ],
+              "median_display_luma": 0.4983,
+              "band_mask_IoU_vs_source": 0.9737,
+              "outline_abs_error_fullHeight_median_p95": [
+                0.0048,
+                0.012
+              ]
+            },
+            "shaft": {
+              "median_sRGB": [
+                56,
+                79,
+                167
+              ],
+              "median_display_luma": 0.3155,
+              "band_mask_IoU_vs_source": 0.9757,
+              "outline_abs_error_fullHeight_median_p95": [
+                0.0048,
+                0.012
+              ]
+            }
+          }
+        },
+        "left": {
+          "source_rigid_translation_at_512px": [
+            0,
+            -2
+          ],
+          "data": {
+            "source": {
+              "median_sRGB": [
+                172,
+                172,
+                224
+              ],
+              "median_display_luma": 0.6906,
+              "band_mask_IoU_vs_source": 1,
+              "outline_abs_error_fullHeight_median_p95": [
+                0,
+                0
+              ]
+            },
+            "raw": {
+              "median_sRGB": [
+                96,
+                136,
+                199
+              ],
+              "median_display_luma": 0.517,
+              "band_mask_IoU_vs_source": 0.9571,
+              "outline_abs_error_fullHeight_median_p95": [
+                0.0096,
+                0.02161
+              ]
+            },
+            "shaft": {
+              "median_sRGB": [
+                182,
+                180,
+                224
+              ],
+              "median_display_luma": 0.72,
+              "band_mask_IoU_vs_source": 0.9884,
+              "outline_abs_error_fullHeight_median_p95": [
+                0.0024,
+                0.0072
+              ]
+            }
+          }
+        },
+        "back": {
+          "source_rigid_translation_at_512px": [
+            -3,
+            -4
+          ],
+          "data": {
+            "source": {
+              "median_sRGB": [
+                181,
+                178,
+                225
+              ],
+              "median_display_luma": 0.7136,
+              "band_mask_IoU_vs_source": 1,
+              "outline_abs_error_fullHeight_median_p95": [
+                0,
+                0
+              ]
+            },
+            "raw": {
+              "median_sRGB": [
+                84,
+                139,
+                201
+              ],
+              "median_display_luma": 0.5165,
+              "band_mask_IoU_vs_source": 0.9789,
+              "outline_abs_error_fullHeight_median_p95": [
+                0.0024,
+                0.01441
+              ]
+            },
+            "shaft": {
+              "median_sRGB": [
+                184,
+                180,
+                226
+              ],
+              "median_display_luma": 0.7225,
+              "band_mask_IoU_vs_source": 0.9787,
+              "outline_abs_error_fullHeight_median_p95": [
+                0.0048,
+                0.0096
+              ]
+            }
+          }
+        }
+      }
+    },
+    "deformation": {
+      "blender": "5.3.1",
+      "fixture": "Three real connected bones and Blender linear skinning; root fixed, cumulative 12 degree mild probes only.",
+      "H": "Full neutral specimen, not the cropped shaft length. Artificial cut caps are included in all checks.",
+      "nonmanifold_edges": 0,
+      "inconsistent_edges": 0,
+      "positive_neutral_signed_volume_H3": 0.08247377387375615,
+      "influences_max": 2,
+      "weight_sum_max_error": 0,
+      "poses": {
+        "neutral": {
+          "nonneighbor_BVH_self_intersections": 0,
+          "normal_dot_reversed_vs_neutral": 0,
+          "smallest_triangle_area_H2": 6.631478889304195e-05,
+          "triangle_area_ratio_min_p01_p99_max": [
+            1,
+            1,
+            1,
+            1.00001
+          ],
+          "signed_volume_ratio": 1,
+          "ring_area_ratio_min_max": [
+            1,
+            1
+          ],
+          "root_ring_max_motion_H": 0,
+          "center_motion_20_32_46_56pct_H": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "sway_left": {
+          "nonneighbor_BVH_self_intersections": 0,
+          "normal_dot_reversed_vs_neutral": 0,
+          "smallest_triangle_area_H2": 6.631499780971651e-05,
+          "triangle_area_ratio_min_p01_p99_max": [
+            0.79471,
+            0.80891,
+            1.18784,
+            1.20167
+          ],
+          "signed_volume_ratio": 0.99916,
+          "ring_area_ratio_min_max": [
+            0.99813,
+            1
+          ],
+          "root_ring_max_motion_H": 0,
+          "center_motion_20_32_46_56pct_H": [
+            0.00147,
+            0.00954,
+            0.03047,
+            0.05297
+          ]
+        },
+        "sway_right": {
+          "nonneighbor_BVH_self_intersections": 0,
+          "normal_dot_reversed_vs_neutral": 0,
+          "smallest_triangle_area_H2": 6.63144113947677e-05,
+          "triangle_area_ratio_min_p01_p99_max": [
+            0.79468,
+            0.8095,
+            1.18799,
+            1.20162
+          ],
+          "signed_volume_ratio": 0.99926,
+          "ring_area_ratio_min_max": [
+            0.99813,
+            1
+          ],
+          "root_ring_max_motion_H": 0,
+          "center_motion_20_32_46_56pct_H": [
+            0.00147,
+            0.00954,
+            0.03047,
+            0.05299
+          ]
+        },
+        "lift": {
+          "nonneighbor_BVH_self_intersections": 0,
+          "normal_dot_reversed_vs_neutral": 0,
+          "smallest_triangle_area_H2": 6.631490984959637e-05,
+          "triangle_area_ratio_min_p01_p99_max": [
+            0.77559,
+            0.78889,
+            1.17902,
+            1.18679
+          ],
+          "signed_volume_ratio": 1.00146,
+          "ring_area_ratio_min_max": [
+            0.99813,
+            1
+          ],
+          "root_ring_max_motion_H": 0,
+          "center_motion_20_32_46_56pct_H": [
+            0.00163,
+            0.01096,
+            0.0397,
+            0.06342
+          ]
+        }
+      }
+    },
+    "private_glb_bytes": 151636,
+    "review": "The smoothed neutral clay shows a rounded bent shaft without the raw early mesh's squared sides or the projection control's stepped bands. Pigment has a clear continuous blue back and pale belly, deliberately lacks drawn specular shine and the side remains slightly lighter than the input. Independent hand-drawn dorsal/ventral widths cannot both be exact. At 46% the centreline-normal test reached the artificial lower cap; that number is not a distal thickness estimate.",
+    "next_reference": "At 84% H the side drawing spans about 0.472H across the superposed leaves. A narrow leaf inside a broad leaf's projection and two equally broad leaves produce the same side outline; there is no evidence-based minimum normal thickness for either leaf. One neutral under-rear oblique showing both leading/trailing edges, both tips and the notch, or labeled separate cuts at 80–90% H, would distinguish them. Preserve shaft without promoting a complete tail.",
+    "private_review_outputs": [
+      "shaft-sections.json",
+      "shaft-deformation.json",
+      "render/registered-shaft-comparison.jpg",
+      "render/shaft-appearance.json",
+      "fixture-poses.jpg"
+    ]
   }
 }

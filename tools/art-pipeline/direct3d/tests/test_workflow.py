@@ -128,6 +128,39 @@ class Direct3DContract(unittest.TestCase):
     for ray in row['outer_depth_at_lateral_rays']:
      self.assertEqual(ray['distinct_surface_hits'],2);self.assertAlmostEqual(ray['outer_depth_over_H'],.24,places=4)
    self.assertEqual(e['enclosed_background_by_mesh_view']['under']['largest_px'],0)
+
+ @unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('c++'),'Registered CPU drawing check uses Linux/WSL C++17.')
+ def test_q_shaft_is_a_closed_truncation_in_full_reference_units(self):
+  import numpy as np
+  from PIL import Image,ImageDraw
+  with tempfile.TemporaryDirectory() as d:
+   d=Path(d);views=d/'views';views.mkdir();out=d/'shaft';analysis=d/'render'
+   for tag in ('front','left','back'):
+    im=Image.new('RGBA',(240,240));q=ImageDraw.Draw(im);rgb={'front':(45,68,153,255),'back':(185,180,227,255)}.get(tag)
+    for j in range(160):
+     if tag=='left':
+      x=132-round(j*.30);q.line((x-20,35+j,x-7,35+j),fill=(45,68,153,255));q.line((x-6,35+j,x+19,35+j),fill=(185,180,227,255))
+     else:q.line((90,35+j,149,35+j),fill=rgb)
+    im.save(views/(tag+'_mat.png'))
+   (views/'viewbook.json').write_text(json.dumps({'form':'chibi-tail','inputs':{'front':{'visible_height_native':160}}}))
+   env=dict(os.environ,AQUA_3D_WORKSPACE=str(d/'private'),OPENBLAS_NUM_THREADS='2',PYTHONDONTWRITEBYTECODE='1')
+   r=cli('build_chibi_shaft.py','--views',views,'--out',out,env=env);self.assertEqual(r.returncode,0,r.stderr)
+   rec=json.loads((out/'shaft-sections.json').read_text());self.assertEqual(rec['cut_fraction_from_original_root'],[.08,.56]);self.assertEqual(rec['connected_components'],1)
+   self.assertEqual((rec['edge_singleton'],rec['edge_over_two']),(0,0))
+   for row in rec['horizontal_mesh_and_source_sections_H']:
+    self.assertAlmostEqual(row['mesh_width'],60/160,delta=.003)
+    self.assertAlmostEqual(row['mesh_depth'],40/160,delta=.003)
+    self.assertLess(abs(row['draw_side_screen_center']-row['mesh_side_screen_center']),.008)
+   middle=rec['centerline_normal_sections_H'][1]
+   self.assertFalse(middle['hits_engineering_cap']);self.assertAlmostEqual(middle['mesh_depth_normal_to_centerline'],.25/(1+.30**2)**.5,delta=.005)
+   self.assertLess(abs(middle['mesh_depth_normal_to_centerline']-middle['source_side_depth_normal_to_projected_curve']),.009)
+   z=np.load(out/'shaft-array.npz');self.assertAlmostEqual(np.ptp(z['positions'][:,1]),.48,places=5)
+   # A legitimate partial candidate must not be stretched to the original drawing's total height.
+   r=cli('review_tail.py','--mesh',out/'chibi-shaft.glb','--source',views,'--out',analysis,'--registered-source-frame','--shaft-span','.08','.56',env=env);self.assertEqual(r.returncode,0,r.stderr)
+   p=json.loads((analysis/'shaft-appearance.json').read_text())['views'];self.assertGreater(p['left']['data']['shaft']['band_mask_IoU_vs_source'],.96)
+   self.assertGreater(p['back']['data']['shaft']['median_display_luma']-p['front']['data']['shaft']['median_display_luma'],.3)
+   r=cli('build_chibi_shaft.py','--views',views,'--out',out,'--projected-control',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('separate outputs',r.stderr)
+
  def test_tail_finish_keeps_retained_and_failed_outputs_separate(self):
   with tempfile.TemporaryDirectory() as d:
    root=Path(d);env=dict(os.environ,AQUA_3D_WORKSPACE=d)
