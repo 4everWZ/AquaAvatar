@@ -219,10 +219,32 @@ impl ChatStore {
         let Some(dir) = self.pet_dir(id) else {
             return Ok(());
         };
-        for name in ["state.json", "state.json.tmp", "archive.jsonl"] {
-            let p = dir.join(name);
-            if p.exists() {
-                let _ = fs::remove_file(p);
+        let paths = ["state.json.tmp", "archive.jsonl", "state.json"].map(|name| dir.join(name));
+        // On Windows a readable original can still be locked against deletion. Reserve
+        // delete access to every source before removing any; keep the handles through unlink.
+        #[cfg(windows)]
+        let mut delete_handles = Vec::new();
+        for path in &paths {
+            let meta = match fs::symlink_metadata(path) {
+                Ok(meta) => meta,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(err.to_string()),
+            };
+            if !meta.is_file() { return Err("对话存储不是普通文件。".into()); }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                const DELETE_ACCESS: u32 = 0x0001_0000;
+                if meta.permissions().readonly() { return Err("对话存储是只读文件。".into()); }
+                delete_handles.push(OpenOptions::new().access_mode(DELETE_ACCESS)
+                    .open(path).map_err(|err| err.to_string())?);
+            }
+        }
+        for path in &paths {
+            match fs::remove_file(path) {
+                Ok(()) => (),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),
+                Err(err) => return Err(err.to_string()),
             }
         }
         Ok(())

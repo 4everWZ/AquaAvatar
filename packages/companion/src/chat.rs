@@ -851,6 +851,11 @@ impl Chat {
         state.expire_voice();
         let before = state.connection();
 
+        if action == "clear" {
+            // Keep the same session lock until active workers are cancelled. A failed
+            // clear is not a new conversation: keep its draft, progress and history.
+            self.store.clear_session(id).map_err(|_| "未能完整清空本地对话，请解除文件占用或检查写入权限后重试。")?;
+        }
         if matches!(action, "stop" | "clear") && id == 1 { state.cancel_voice_run(); }
         if image.is_some() && (before != Connection::Ready || !state.vision) {
             return Err("当前连接不支持图片。图片未发送，可移除后只发文字。".into());
@@ -882,8 +887,9 @@ impl Chat {
                 s.pending_interactions.clear();
                 s.pending_recall = None;
                 if action == "clear" {
+                    changed |= !s.draft.is_empty() || !s.turns.is_empty() || !s.summary.is_empty()
+                        || s.archived_count != 0 || s.compaction_count != 0;
                     s.draft.clear();
-                    changed |= !s.turns.is_empty() || !s.summary.is_empty();
                     s.turns.clear();
                     s.summary.clear();
                     s.compaction_warning = None;
@@ -894,7 +900,7 @@ impl Chat {
                     s.world.epoch = s.epoch;
                     s.world.consume_interactions();
                     s.archived_count = 0;
-                    let _ = self.store.clear_session(id);
+                    s.compaction_count = 0;
                 }
                 if changed {
                     state.changed(id, before);

@@ -469,6 +469,119 @@ fn unavailable_archive_cannot_evict_completed_turns() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[cfg(windows)]
+#[test]
+fn clearing_requires_both_conversation_sources_to_be_removable() {
+    use std::{fs, os::windows::fs::OpenOptionsExt};
+    let tmp = std::env::temp_dir().canonicalize().unwrap();
+    let root = tmp.join(format!("aqua-clear-locked-{}-{}", std::process::id(), now_unix_secs()));
+    fs::create_dir(&root).unwrap();
+    let store = ChatStore::at_root(root.clone());
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let make = || Chat::new(Some(Arc::new(PhaseBackend { outbound_log: log.clone() })), store.clone(), true, Arc::new(|_,_|{}));
+    let turn = |u: &str| StoredTurn { user: u.into(), assistant: "好".into(), reply_chars: 1, truncated: false, completed: true };
+    store.save_state(1, &PersistedState { version: 1, epoch: 3, summary: "摘要旧标记".into(), compaction_count: 3, turns: vec![turn("热历史旧标记")], ..Default::default() }).unwrap();
+    store.append_archive(1, 2, &[turn("灯塔原文旧标记")]).unwrap();
+    store.save_state(2, &PersistedState { version: 1, turns: vec![turn("另一只宠物")], ..Default::default() }).unwrap();
+    let chat = make();
+    chat.draft(1, Some("尚未发送".into())).unwrap();
+    chat.memory_action(1, "add", "故意保留的卡", None).unwrap();
+    let life = chat.life_action(1, "menu", "read", 0).unwrap();
+    let preserved = store.load_state(1).unwrap();
+    let pet = root.join("pets/pet-1");
+    for name in ["archive.jsonl", "state.json"] {
+        // Existing readable Windows handle that does not grant FILE_SHARE_DELETE.
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(pet.join(name)).unwrap();
+        let clear = chat.action(1, "clear", "");
+        let hot = action(&chat, 1, "state", "");
+        let resurrected = store.recall(1, "灯塔", 1, 1800);
+        assert!(clear.is_err(), "{name}: UI reported success, remaining recall: {resurrected:?}");
+        assert_eq!(hot.messages.len(), 2);
+        assert_eq!(hot.epoch, 3);
+        assert_eq!(chat.draft(1, None).unwrap(), "尚未发送");
+        assert_eq!(store.load_state(1), Some(preserved.clone()));
+        assert!(resurrected.unwrap().contains("灯塔原文旧标记"));
+        drop(held);
+    }
+    let cleared = action(&chat, 1, "clear", "");
+    assert!(cleared.messages.is_empty() && cleared.summary.is_empty());
+    assert_eq!(cleared.archived_count, 0);
+    assert_eq!(cleared.compaction_count, 0);
+    assert_eq!(chat.draft(1, None).unwrap(), "");
+    assert!(!pet.join("state.json").exists() && !pet.join("archive.jsonl").exists());
+    drop(chat);
+    let next = make();
+    assert_eq!(action(&next, 1, "state", "").memories[0].text, "故意保留的卡");
+    assert_eq!(next.life_snapshot(1), life);
+    assert_eq!(action(&next, 2, "state", "").messages[0].text, "另一只宠物");
+    action(&next, 1, "send", "还记得灯塔吗？"); wait_for_slot(&next);
+    let requests = log.lock().unwrap();
+    let outgoing = serde_json::to_string(requests.last().unwrap()).unwrap();
+    assert!(!outgoing.contains("旧标记"));
+    assert!(outgoing.contains("还记得灯塔吗"));
+    assert_eq!(root.canonicalize().unwrap().parent(), Some(tmp.as_path()));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn clearing_a_running_chat_discards_old_callbacks_but_admits_the_next_turn() {
+    use std::{fs, sync::mpsc};
+    struct Delayed {
+        entered: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+        saw_cancel: AtomicBool,
+    }
+    impl Backend for Delayed {
+        fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> {
+            Ok(ProbeMeta { ctx_size: Some(8192), ..Default::default() })
+        }
+        fn run(&self, req: &ChatRequest, cancel: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
+            if req.messages.last().is_some_and(|m| m.text.contains("等旧请求")) {
+                self.entered.send(()).unwrap();
+                self.release.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+                self.saw_cancel.store(cancel.load(Ordering::Acquire), Ordering::Release);
+                emit("迟到的旧答复"); // Simulate an upstream already in flight when cancelled.
+            } else {
+                emit("已收到");
+            }
+            Ok(Default::default())
+        }
+        fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> { unreachable!() }
+    }
+    let (started, entered) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let backend = Arc::new(Delayed { entered: started, release: Mutex::new(wait), saw_cancel: AtomicBool::new(false) });
+    let tmp = std::env::temp_dir().canonicalize().unwrap();
+    let root = tmp.join(format!("aqua-clear-inflight-{}-{}", std::process::id(), now_unix_secs()));
+    fs::create_dir(&root).unwrap();
+    let store = ChatStore::at_root(root.clone());
+    let make = || Chat::new(Some(backend.clone()), store.clone(), false, Arc::new(|_,_|{}));
+    let chat = make();
+    action(&chat, 1, "send", "已存旧消息"); wait_for_slot(&chat);
+    action(&chat, 1, "send", "等旧请求"); entered.recv_timeout(TIMEOUT).unwrap();
+    chat.draft(1, Some("保留草稿".into())).unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _held = fs::OpenOptions::new().read(true).share_mode(1).open(root.join("pets/pet-1/state.json")).unwrap();
+        assert!(chat.action(1, "clear", "").is_err());
+        assert!(action(&chat, 1, "state", "").busy);
+        assert_eq!(chat.draft(1, None).unwrap(), "保留草稿");
+    }
+    let clear = action(&chat, 1, "clear", "");
+    assert!(!clear.busy && clear.messages.is_empty());
+    release.send(()).unwrap(); wait_for_slot(&chat);
+    assert!(backend.saw_cancel.load(Ordering::Acquire));
+    assert!(action(&chat, 1, "state", "").messages.is_empty());
+    assert!(store.load_state(1).is_none());
+    assert!(action(&make(), 1, "state", "").messages.is_empty());
+    action(&chat, 1, "send", "新的开始"); wait_for_slot(&chat);
+    let messages = action(&make(), 1, "state", "").messages;
+    assert_eq!(messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["新的开始", "已收到"]);
+    assert_eq!(root.canonicalize().unwrap().parent(), Some(tmp.as_path()));
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn snapshots_preserve_base_wire_contract_and_clear_authoritatively() {
     let chat = Chat::new(None, ChatStore::in_memory(), false, Arc::new(|_, _| {}));
