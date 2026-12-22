@@ -323,9 +323,6 @@ function wire(onPosture = posture) {
       if (!value) editing = false;
       if (!verifying) await visibility();
     },
-    sent: async () => {
-      if (!manual && active()) await visibility();
-    },
     touch: async kind => {
       mood = await invoke('desktop_touch', { kind });
       if (!nav.moving()) engine.setIntent({ prompt: currentPosture, mood, spatialTarget: [...engine.getState().frame.rootPosition] });
@@ -417,18 +414,47 @@ function wire(onPosture = posture) {
 async function checkBubble() {
   let resolve, reject;
   const done = new Promise((ok, fail) => { resolve = ok; reject = fail; });
-  const stop = await window.__TAURI__.event.listen('aqua:bubble-check', ({ payload }) => {
-    if (payload === 'locked' && $('#lock').checked) $('[data-action=lock]').click();
-    else if (payload === 'done' && !$('#lock').checked) resolve();
-    else reject(Error('bubble ' + payload));
+  const { emit, listen } = window.__TAURI__.event;
+  let sentAsTray = false, body;
+  const watchTray = await listen('aqua:tray', ({ payload }) => { if (payload === 'sent') sentAsTray = true; });
+  const stop = await listen('aqua:bubble-check', async ({ payload }) => {
+    try {
+      if (payload === 'locked' && $('#lock').checked) return $('[data-action=lock]').click();
+      if (payload === 'send-ready' && !$('#lock').checked) {
+        await permit(true);
+        const life = await posture('stroll');
+        if (!life?.motion || stroll !== life.revision || !nav.moving()) throw Error('no committed stroll');
+        body = { revision:stroll, grant, generation, target:[...engine.getState().target], receipts:life.recent_motion?.length ?? 0 };
+        return await emit('aqua:bubble-submit-check', 'go');
+      }
+      if (payload !== 'done' || !body) throw Error('bubble ' + payload);
+      const life = (await invoke('desktop_status')).chat.world_state.life;
+      if (grant !== body.grant || generation !== body.generation || stroll !== body.revision
+          || life.revision !== body.revision || !life.motion || (life.recent_motion?.length ?? 0) !== body.receipts
+          || !nav.moving() || engine.getState().target.some((v,i) => v !== body.target[i]))
+        throw Error('chat changed the body grant, goal, target or receipt');
+      if (sentAsTray) throw Error('chat issued a tray command');
+      const stopped = await posture('idle');
+      if (stopped?.motion || nav.moving() || stopped?.recent_motion.at(-1)?.outcome !== 'cancelled')
+        throw Error('explicit stop did not revoke the stroll');
+      resolve();
+    } catch (error) { reject(error); }
   });
   const timer = setTimeout(() => reject(Error('bubble unavailable')), 15000);
   try {
-    $('canvas').dispatchEvent(new MouseEvent('dblclick', { bubbles:true }));
+    // Drive the real input chain. (0, 0) is margin, not the avatar.
+    const canvas = $('canvas'), box = canvas.getBoundingClientRect();
+    const at = {bubbles:true, clientX:box.left + box.width*.5, clientY:box.top + box.height*.48};
+    for (let i = 0; i < 2; i++) {
+      canvas.dispatchEvent(new PointerEvent('pointerdown', {...at, pointerId:1, isPrimary:true, button:0, buttons:1}));
+      canvas.dispatchEvent(new PointerEvent('pointerup', {...at, pointerId:1, isPrimary:true, button:0, buttons:0}));
+    }
+    canvas.dispatchEvent(new MouseEvent('dblclick', {...at, detail:2}));
     await done;
   } finally {
     clearTimeout(timer);
     stop();
+    watchTray();
     await bubble('close');
   }
 }
@@ -757,7 +783,8 @@ try {
     await new Promise(resolve => setTimeout(resolve, 420));
     if (!$('.pet-dock').hidden) throw Error('toolbar failed to close');
     await controls.probe([.5,.48]);
-    $('canvas').dispatchEvent(new MouseEvent('contextmenu', { bubbles:true, cancelable:true }));
+    $('canvas').dispatchEvent(new MouseEvent('contextmenu', { bubbles:true, cancelable:true,
+      clientX:innerWidth*.5, clientY:innerHeight*.48, button:2 }));
     if (!controls.editing()) throw Error('edit unavailable');
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true }));
     if (controls.editing()) throw Error('edit remained');
@@ -768,7 +795,7 @@ try {
     if (!status.liveCheck) {
       stage = 'bubble';
       await checkBubble();
-      checks.push('compact, expanded, memory, settings sync');
+      checks.push('compact, expanded, memory, settings sync, bubble send kept the same stroll, explicit stop cancelled it');
     }
     const home = await invoke('window_location', { target: null });
     const away = await invoke('window_location', { target: [home[0] < 0.5 ? 0.7 : 0.3, 0.5] });

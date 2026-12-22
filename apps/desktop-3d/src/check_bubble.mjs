@@ -1,5 +1,5 @@
 // Loaded only by the hidden WebView on the isolated, in-memory host.
-const { core: { invoke }, event: { emit } } = window.__TAURI__;
+const { core: { invoke }, event: { emit, listen } } = window.__TAURI__;
 const $ = selector => document.querySelector(selector);
 const mode = () => document.documentElement.dataset.mode;
 async function until(name, predicate) {
@@ -36,6 +36,21 @@ async function check() {
   await until('main unlock', () => lock.getAttribute('aria-pressed') === 'false');
   $('[data-action=collapse]').click();
   await until('collapse', () => mode() === 'compact' && $('#speech').offsetHeight);
-  await emit('aqua:bubble-check', 'done');
+  // The main window now starts one known stroll. Submit from the actual composer.
+  let go = false;
+  const stop = await listen('aqua:bubble-submit-check', () => { go = true; });
+  try {
+    await emit('aqua:bubble-check', 'send-ready');
+    await until('body ready', () => go);
+    const text = '嗨，我来看你散步。';
+    $('#draft').value = text;
+    $('#draft').dispatchEvent(new Event('input'));
+    $('[data-action="send"]').click();
+    await until('committed chat turn', () => !$('#draft').value && $('#speech').textContent.includes(text)
+      && !$('[data-action="clear"]').disabled);
+    const latest = (await invoke('desktop_status')).chat.messages.at(-1);
+    if (latest?.role !== 'user' || latest.text !== text) throw Error('missing local chat turn');
+    await emit('aqua:bubble-check', 'done');
+  } finally { stop(); }
 }
 await check().catch(error => emit('aqua:bubble-check', String(error)));

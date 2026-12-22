@@ -245,12 +245,12 @@ async function perform(action, text = null, memoryId = null) {
       : await data(action, text, memoryId);
     publish(result);
     if (action === 'send' && !result.error) {
+      // Sending updates the conversation. The normal life poll owns the body.
       following = true;
       if (draft.value === text) {
         draft.value = '';
         await saveDraft('');
       } else await saveDraft(draft.value);
-      await tray('sent');
     }
     if (action === 'clear') {
       draft.value = '';

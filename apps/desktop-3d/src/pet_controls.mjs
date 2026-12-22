@@ -8,6 +8,23 @@ export function installControls(ui) {
   const { invoke } = window.__TAURI__.core;
   const toolbar = $('.pet-dock'), editor = $('.editor'), more = $('#controls');
   const contact = petGesture(gesture());
+  let pressCanvas = null, tapCanvas = null, tapCount = 0;
+  function resetTaps() { tapCanvas = null; tapCount = 0; }
+  function resetInput() {
+    contact.cancel();
+    pressCanvas = null;
+    pressed = false;
+    resetTaps();
+  }
+  // The toolbar bridge and a recent hover sample can route a transparent
+  // pixel to this WebView. Check current coverage before accepting contact.
+  function inkAt(e) {
+    if (e.target !== $('canvas')) return null;
+    const p = relativePoint(e.clientX, e.clientY, e.target.getBoundingClientRect());
+    if (!p || !(p.x >= 0 && p.x < 1 && p.y >= 0 && p.y < 1)) return null;
+    try { return ui.ink(p.x, p.y) ? p : null; }
+    catch (error) { ui.error(error); return null; }
+  }
   let openTimer, closeTimer, pressed = false, zoom = innerWidth * 100 / base.width, grip, nextZoom, resizing = false;
   $('.percent').textContent = Math.round(zoom) + '%';
   const editing = () => !editor.hidden;
@@ -74,8 +91,7 @@ export function installControls(ui) {
     more.hidden = true;
     editor.hidden = !value;
     grip = null;
-    contact.cancel();
-    pressed = false;
+    resetInput();
     ui.edit(value).catch(ui.error);
   }
   async function command(action) {
@@ -87,8 +103,7 @@ export function installControls(ui) {
         close();
         more.hidden = true;
         editor.hidden = true;
-        pressed = false;
-        contact.cancel();
+        resetInput();
       }
       return ui.visible(action === 'show');
     }
@@ -100,8 +115,6 @@ export function installControls(ui) {
       $('#' + action).click();
     } else if (['lively','jetson','lock'].includes(action)) {
       $('#' + action).click();
-    } else if (action === 'sent') {
-      await ui.sent();
     } else if (['chat','details','settings'].includes(action)) {
       more.hidden = true;
       await ui.bubble(action);
@@ -142,28 +155,40 @@ export function installControls(ui) {
   document.addEventListener('contextmenu', event => {
     if (!event.target.matches('canvas')) return;
     event.preventDefault();
-    edit(true);
+    if (editing() || inkAt(event)) edit(true);
   });
   document.addEventListener('dblclick', event => {
-    if (event.target.matches('canvas') && !editing()) command('chat').catch(ui.error);
+    // Only the platform decides its double-click timing and distance. A
+    // drag or blank press cannot be either tap, even if dblclick fires.
+    const open = !editing() && !pressed && tapCount === 2 && event.target === tapCanvas && inkAt(event);
+    resetTaps();
+    if (open) command('chat').catch(ui.error);
   });
-  const hit = (e, stroke) => {
-    const point = relativePoint(e.clientX, e.clientY, e.target.getBoundingClientRect());
-    if (point) ui.touch(stroke || point.y < .45 ? 'pet' : point.y > .75 ? 'tail' : 'poke').catch(ui.error);
-  };
+  const hit = (point, stroke) => ui.touch(stroke || point.y < .45 ? 'pet' : point.y > .75 ? 'tail' : 'poke').catch(ui.error);
   document.addEventListener('pointerdown', e => {
-    if (!e.target.matches('canvas') || e.button !== 0 || !e.isPrimary) return;
-    if (!more.hidden) { more.hidden = true; return; }
+    if (!e.isPrimary) return;
+    if (!e.target.matches('canvas') || e.button !== 0) { resetTaps(); return; }
+    if (!more.hidden) { more.hidden = true; resetInput(); return; }
+    if (!editing() && !inkAt(e)) { resetInput(); return; }
+    if (e.target !== tapCanvas) resetTaps();
     pressed = true;
+    pressCanvas = e.target;
     close();
     contact.begin(e, editing(), innerWidth, { relY: e.clientY / innerHeight, locked: ui.prefs().lock });
     if (e.isTrusted) e.target.setPointerCapture(e.pointerId);
   });
   document.addEventListener('pointermove', e => {
     if (!pressed || !(e.buttons & 1)) return;
+    if (contact.matches(e) && (pressCanvas !== $('canvas') || e.target !== pressCanvas)) { resetInput(); return; }
     const move = contact.move(e);
-    if (move?.action === 'stroke') hit(e, true);
+    if (move?.action === 'stroke') {
+      resetTaps();
+      const point = pressCanvas === e.target && inkAt(e);
+      if (point) hit(point, true);
+    }
     if (move?.action === 'hold') {
+      resetTaps();
+      pressCanvas = null;
       contact.cancel();
       if (e.target.hasPointerCapture(e.pointerId)) e.target.releasePointerCapture(e.pointerId);
       ui.drag().catch(ui.error).finally(() => { pressed = false; });
@@ -172,11 +197,18 @@ export function installControls(ui) {
   document.addEventListener('pointerup', e => {
     if (!contact.matches(e)) return;
     pressed = false;
-    if (contact.finish(e) === 'tap') hit(e, false);
+    const point = contact.finish(e) === 'tap' && pressCanvas === e.target && inkAt(e);
+    pressCanvas = null;
+    if (!point) { resetTaps(); return; }
+    tapCanvas = e.target;
+    tapCount = Math.min(2, tapCount + 1);
+    hit(point, false);
   });
   for (const event of ['pointercancel','lostpointercapture']) document.addEventListener(event, e => {
-    if (contact.matches(e)) { contact.cancel(); pressed = false; }
+    if (contact.matches(e)) resetInput();
   });
+  window.addEventListener('blur', resetInput);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) resetInput(); });
   window.addEventListener('keydown', e => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing || (e.key !== 'Escape' && e.target.matches?.('input,textarea'))) return;
     if (e.key === 'Escape') {
