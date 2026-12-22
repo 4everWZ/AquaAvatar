@@ -24,6 +24,21 @@ CUDA_VISIBLE_DEVICES=0 AQUA_SERVER_MODE=foreground AQUA_LLAMA_PORT=18082 \
 
 **Orin Nano 8GB 的切换条件。** 正在使用的 VL 服务独立保留；不将两个模型挤进同一块板。维护窗口内先记录原容器名、挂载、启动/重启策略并保留原容器，准备能在本机 JetPack/CUDA 上加载此模型的 aarch64 引擎。在停旧服务后，用专用容器 `AQUA_CONTAINER=aqua-companion-omni-pilot`、W=4096、batch=128、ubatch=32、单 slot、无 RAM 前缀缓存起试；测单模型最低 MemAvailable、swap 的增量、正确性、30 分钟交互温度与掉音。若可用内存不足 1 GiB、换页持续增加或声音失效则停止试验容器、恢复原容器；不在 RTX 工作站记录上推断板端能跑，也不借机改正式桌宠指向。
 
+### 原声质量：同一问题，只切换输出模式
+
+在 RTX 3090、上述 Q4_K_M + Q8 投影器、llama.cpp b11960 上复测 3.39 秒的合成语音：“What is two plus four? Answer only with the number.” 先用官方实时 ASR 转写，再让模型对同一录音只答文字：提示词未给答案，转写完整，文字答案为 `6`。接着每次开新会话，固定这段 PCM、Aqua 人设、引用的上轮对话、4096 上下文、192 输出 token 上限，按 A→B→B→A 顺序测试。唯一变量是 `session.update.session.output_modalities`。从仓库根目录运行 `node tools/jetson/check-omni-quality.mjs 18082`；可在端口之后追加一个已有的私有目录，用于保存合成 WAV 和 JSON。默认不保存音频。本轮在容器中只合成一次并复用同一 PCM；之前 Windows 桌面验收的 flite 用了同一句话但波形不同，不跨批比较。
+
+| 模式 | 输出 token / 192 | 生成的音频 | 首个 PCM 到达 / 回复结束 | 模型并行生成的文本（非听写） |
+| --- | --- | --- | --- | --- |
+| A：`["audio"]`，两次 | 192、192 | 15.36、15.36 秒 | 1.50 / 7.98 秒；1.50 / 7.98 秒 | 无 |
+| B：`["text","audio"]`，两次 | 40、51 | 2.48、3.36 秒 | 1.62 / 2.69 秒；1.63 / 3.07 秒 | 两次均为 “The answer is 6.” |
+
+B 两轮都在上限前结束，A 两轮均打满上限。b11960 的 [WebSocket 实现](https://github.com/ggml-org/llama.cpp/blob/b11960/tools/server/server-realtime.cpp) 将非取消的结束统一报告为 `completed`，不能单凭事件名推断自然停句。时间从本地测试客户端提交输入算起，不含扬声器播放；B 的首个 PCM 没有更早，但整句更快生成。按 20 ms 窗口、RMS 高于 −40 dBFS 计，A 两轮分别为 10.92 / 3.00 秒，B 为 1.26 / 1.50 秒；它们是能量统计，不是语音时间戳。
+
+把实际输出 PCM 回灌同一模型的 ASR，B 两个波形在英文和中文语言提示下都返回了带 six 或 6 的同一句话，A 两个波形的听写则彼此不一致。独立的 Windows en-US 自由听写正确还原了已知输入，对 B 的两次输出分别听成 “The answer is six” 和 “The answer is sex”；A 两次均未还原目标答案。交错输出的文本是模型同时生成的答复，不是与播放进度逐字对齐的转写。两次 B 的文本语义都答对，但第二次发音未获独立确认；两次都多说了 “The answer is”，没有严格做到只报数字。因此 B 是下一步候选，并非中文人设、真实麦克风或实时对谈质量已经过关。
+
+[官方模型卡](https://huggingface.co/LiquidAI/LFM3-Omni-2B#voice-chat-speech-and-text-responses)推荐语音聊天使用交错模式。此次投影器实读的声学参数为 temperature 0.4、repetition penalty 1.2、窗口 64；b11960 的[投影器加载](https://github.com/ggml-org/llama.cpp/blob/b11960/tools/mtmd/clip.cpp)和[声学生成器](https://github.com/ggml-org/llama.cpp/blob/b11960/tools/mtmd/mtmd-helper-gen.cpp)与此匹配。服务 `/props` 的通用 temperature=0、top_k=1 是另外一层，不能据此说声学生成被设成了贪心。
+
 ### 桌面自主决策
 
 对话和身体决策共用 [persona.txt](persona.txt)。[Jetson 适配器](../../packages/companion/src/jetson.rs) 在同一容器内运行一次性自主决策客户端，向模型请求受 JSON Schema 限制的结果。不会更新远端服务。开发态配置查找顺序与开关见[桌面说明](../../apps/desktop-3d/README.md)。
