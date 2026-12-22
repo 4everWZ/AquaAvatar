@@ -82,6 +82,9 @@ struct Jetson {
     #[cfg(debug_assertions)]
     #[serde(skip)]
     chat_pilot: bool,
+    #[cfg(debug_assertions)]
+    #[serde(skip)]
+    voice_pilot: bool,
 }
 
 fn valid(alias: &str) -> bool {
@@ -110,12 +113,26 @@ pub fn configured_at(path: &std::path::Path) -> Option<Arc<dyn Backend>> {
 // It has no persistent device setting and is never set from a WebView.
 #[cfg(debug_assertions)]
 pub fn image_check_backend(alias: String) -> Option<Arc<dyn Backend>> {
-    valid(&alias).then(|| Arc::new(Jetson { host: alias, chat_pilot: true }) as Arc<dyn Backend>)
+    valid(&alias).then(|| Arc::new(Jetson { host: alias, chat_pilot: true, voice_pilot:false }) as Arc<dyn Backend>)
+}
+
+#[cfg(debug_assertions)]
+pub fn voice_check_backend(alias: String) -> Option<Arc<dyn Backend>> {
+    valid(&alias).then(|| Arc::new(Jetson { host: alias, chat_pilot:false, voice_pilot:true }) as Arc<dyn Backend>)
+}
+
+fn voice_remote() -> &'static str {
+    static COMMAND:std::sync::OnceLock<String>=std::sync::OnceLock::new();
+    COMMAND.get_or_init(||{
+        let src=include_str!("../../../tools/jetson/omni-voice-turn.mjs").replace("\r\n","\n");
+        format!("docker exec -i aqua-companion node --input-type=module -e '{}'",src.replace('\'',"'\\''"))
+    })
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum StreamKind {
     Probe,
+    Voice,
     Chat,
     Autonomy,
     Compact,
@@ -125,6 +142,7 @@ enum StreamKind {
 #[derive(Default)]
 struct StreamOutcome {
     probe: ProbeMeta,
+    voice: Option<super::chat::VoiceWire>,
     done: ChatDoneMeta,
     summary: String,
     invite: Option<String>,
@@ -165,6 +183,9 @@ fn accept(
         StreamKind::Probe => {
             if obj.get("ready").and_then(Value::as_u64) == Some(2) && obj.get("delta").is_none() {
                 outcome.probe.vision = obj.get("input_modalities").and_then(|m| m.get("vision")).and_then(Value::as_bool) == Some(true);
+                outcome.probe.voice_clip = obj.get("voice_clip").and_then(Value::as_bool) == Some(true)
+                    && obj.get("profile").and_then(Value::as_str)==Some("lfm3-omni-2b")
+                    && obj.get("input_modalities").and_then(|m|m.get("audio")).and_then(Value::as_bool)==Some(true);
                 outcome.probe.ctx_size = obj
                     .get("ctx_size")
                     .and_then(Value::as_u64)
@@ -176,6 +197,11 @@ fn accept(
                 return Ok(true);
             }
             Err(LOST.into())
+        }
+        StreamKind::Voice => {
+            if obj.get("voice")!=Some(&Value::Bool(true)){return Err(BROKEN.into());}
+            outcome.voice=serde_json::from_value(val).ok();
+            if outcome.voice.is_none(){return Err(BROKEN.into());} Ok(true)
         }
         StreamKind::Chat | StreamKind::Autonomy => {
             if obj.len() == 1 {
@@ -244,6 +270,11 @@ impl Jetson {
             let command = chat_remote().replacen("docker exec -i aqua-companion python3 ", "env AQUA_LLAMA_PORT=18082 AQUA_CHAT_PROFILE=lfm3-omni-2b python3 ", 1);
             return self.execute_remote(&command, request, kind, cancel, emit);
         }
+        #[cfg(debug_assertions)]
+        if self.voice_pilot {
+            let command=chat_remote().replacen("docker exec -i aqua-companion ","docker exec -i aqua-companion-omni-pilot ",1);
+            return self.execute_remote(&command,request,kind,cancel,emit);
+        }
         self.execute_remote(chat_remote(), request, kind, cancel, emit)
     }
 
@@ -290,7 +321,8 @@ impl Jetson {
                 if input.write_all(request.as_bytes()).is_err() {
                     return;
                 }
-                for line in BufReader::new(output.take(512 * 1024)).lines() {
+                let cap=if kind==StreamKind::Voice { 1_450_000 } else { 512 * 1024 };
+                for line in BufReader::new(output.take(cap)).lines() {
                     let Ok(line) = line else { break };
                     if tx.send(line).is_err() {
                         break;
@@ -332,6 +364,16 @@ impl Jetson {
 }
 
 impl Backend for Jetson {
+    fn voice(&self, req:&Value, cancel:&AtomicBool)->Result<super::chat::VoiceWire,Failure>{
+        let request=req.to_string();
+        if request.len()>1024*1024-1{return Err(Failure::Reply("音频与上下文超过单次上限。"));}
+        let cmd=voice_remote();
+        #[cfg(debug_assertions)]
+        let pilot=cmd.replacen("docker exec -i aqua-companion ","docker exec -i aqua-companion-omni-pilot ",1);
+        #[cfg(debug_assertions)]
+        let cmd=if self.voice_pilot{&pilot}else{cmd};
+        self.execute_remote(cmd,request,StreamKind::Voice,cancel,&mut |_|{})?.voice.ok_or(Failure::Reply("这段语音已停止。"))
+    }
     fn invite(&self, text: &str, cancel: &AtomicBool) -> Option<String> {
         let payload = json!({"version": 2, "op": "invite", "watch": true, "text": text});
         self.execute(payload.to_string(), StreamKind::Invite, cancel, &mut |_| {})

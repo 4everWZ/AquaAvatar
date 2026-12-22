@@ -77,6 +77,7 @@ pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String
                 .as_ref()
                 .is_some_and(|window| verifying || window.is_visible().unwrap_or(false)))
     {
+        app.state::<DesktopHostState>().chat.revoke_voice();
         if let Some(window) = existing {
             window.destroy().map_err(|e| e.to_string())?;
         }
@@ -160,6 +161,43 @@ pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String
         window.set_focus().map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn bubble_voice_open(window:WebviewWindow,state:State<'_,DesktopHostState>)->Result<u64,String>{
+    if window.label()!="bubble"{return Err("只可在个人气泡中发送语音。".into());}
+    let result=state.chat.open_voice();
+    if super::desktop::voice_check(){println!("voice check: open {result:?}");}
+    result
+}
+
+#[tauri::command]
+pub async fn bubble_voice_render(window:WebviewWindow,token:u64,pcm:String)->Result<aqua_companion::chat::VoiceClip,String>{
+    if window.label()!="bubble"{return Err("需要个人气泡。".into());}
+    let app=window.app_handle().clone();
+    let result=tauri::async_runtime::spawn_blocking(move ||app.state::<DesktopHostState>().chat.render_voice(token,pcm)).await.map_err(|_|"语音任务中断。")?;
+    if super::desktop::voice_check(){println!("voice check: render {token}: {:?}",result.as_ref().map(|r|r.samples));}
+    result
+}
+
+#[tauri::command]
+pub async fn bubble_voice_fixture(window:WebviewWindow)->Result<Vec<u8>,String>{
+    if !super::desktop::voice_check() || window.label()!="bubble"{return Err("仅可用于隔离的合成验收。".into());}
+    tauri::async_runtime::spawn_blocking(|| {
+        use std::{process::{Command,Stdio},os::windows::process::CommandExt};
+        let r=Command::new("ffmpeg").creation_flags(0x08000000).args(["-hide_banner","-nostdin","-loglevel","error","-f","lavfi","-i",
+            "flite=text=What is two plus four? Answer only with the number.:voice=slt","-t","10","-ar","16000","-ac","1","-f","s16le","-"])
+            .stdin(Stdio::null()).output().map_err(|_|"找不到生成合成录音的 ffmpeg。")?;
+        if r.status.success() && !r.stdout.is_empty() && r.stdout.len()<=320_000{Ok(r.stdout)}else{Err("未生成合成录音。".into())}
+    }).await.map_err(|_|"合成录音失败。")?
+}
+
+#[tauri::command]
+pub fn bubble_voice_finish(window:WebviewWindow,state:State<'_,DesktopHostState>,token:u64,presented:usize)->Result<(),String>{
+    if window.label()!="bubble"{return Err("需要个人气泡。".into());}
+    let result=state.chat.finish_voice(token,presented);
+    if super::desktop::voice_check(){println!("voice check: ack {token} {presented}: {result:?}");}
+    result
 }
 
 #[tauri::command]

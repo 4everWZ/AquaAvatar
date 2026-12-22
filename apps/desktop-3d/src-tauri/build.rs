@@ -12,6 +12,8 @@ fn stage_webview() {
         "apps/desktop-3d/src/bubble.css",
         "apps/desktop-3d/src/bubble.mjs",
         "apps/desktop-3d/src/chat_image.mjs",
+        "apps/desktop-3d/src/chat_voice.mjs",
+        "apps/desktop-3d/src/check_voice.mjs",
         "apps/desktop-3d/src/check_image.mjs",
         "apps/desktop-3d/src/check_bubble.mjs",
         "apps/desktop-3d/src/pet_controls.css",

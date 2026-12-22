@@ -4,6 +4,8 @@ import io
 import json
 import os
 import struct
+import shutil
+import subprocess
 import sys
 import threading
 import urllib.request
@@ -286,6 +288,15 @@ def _probe(opener, emit):
             caps["input_modalities"] = _modalities(props)
         if props.get("model_alias") == OMNI_ALIAS or OMNI_ALIAS in (props.get("model_aliases") or []):
             caps["profile"] = "lfm3-omni-2b"
+            # The desktop can deliver a native reply only when its fixed realtime relay is available.
+            node = shutil.which("node")
+            if node and _modalities(props).get("audio"):
+                try:
+                    check = subprocess.run([node, "-e", "process.exit(typeof WebSocket==='function'?0:1)"], timeout=2,
+                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    caps["voice_clip"] = check.returncode == 0
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
     except (OSError, HTTPException, ValueError, AttributeError, TypeError):
         pass
     persona_tokens = None

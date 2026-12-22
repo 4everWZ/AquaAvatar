@@ -1,6 +1,7 @@
 /* Thin DOM adapter for alpha.15's Bubble and BubbleTabs. Chat and memory
    remain in the personal Chat session, preferences remain in the main window. */
 import { preparePhoto } from './chat_image.mjs';
+import { voiceComposer } from './chat_voice.mjs';
 const $ = selector => document.querySelector(selector);
 const $$ = selector => Array.from(document.querySelectorAll(selector));
 const { invoke } = window.__TAURI__.core;
@@ -25,6 +26,8 @@ let photo = null, preparing = false, photoEpoch = 0, submittedPhotoText = null;
 let messageSignature, memorySignature, worldSignature;
 const draft = $('#draft');
 const messages = $('#messages');
+const voice = voiceComposer({ $, invoke, state:()=>chat, isCheck:()=>status?.voiceCheck===true,
+  report:text=>{error=text;updateControls();}, redraw:()=>updateControls(), refresh });
 
 const connectionLabels = { local: '本地试写', unknown: '正在连接', connecting: '连接 Jetson', ready: 'Jetson 在线', offline: '连接中断' };
 const moodLabels = { calm: '平静', cheerful: '开心', sleepy: '困倦', pouty: '小傲娇', focused: '专注' };
@@ -47,7 +50,7 @@ const host = action => invoke('desktop_bubble', { action });
 const tray = action => emit('aqua:tray', action);
 const data = (action, text = null, memoryId = null) => invoke('desktop_bubble_data', { action, text, memoryId });
 const canSend = () => !pending && !chat.busy && ['ready', 'local'].includes(chat.connection)
-  && !confirming && !preparing && (!photo || chat.image_input === true) && (!!draft.value.trim() || !!photo);
+  && !voice.engaged() && !confirming && !preparing && (!photo || chat.image_input === true) && (!!draft.value.trim() || !!photo);
 
 function discardPhoto() {
   ++photoEpoch; preparing = false; photo = null;
@@ -70,6 +73,7 @@ async function selectPhoto(file) {
 }
 
 function updateControls() {
+  voice.draw(!!photo || preparing || pending);
   const local = chat.connection === 'local';
   const busy = !!chat.busy;
   const offline = chat.connection === 'offline';
@@ -81,7 +85,7 @@ function updateControls() {
   $('[data-action="send"]').disabled = !canSend();
   const pick = $('[data-action="pick-image"]');
   pick.hidden = !!photo;
-  pick.disabled = pending || busy || preparing;
+  pick.disabled = pending || busy || preparing || voice.engaged();
   pick.setAttribute('aria-disabled', String(!chat.image_input || pick.disabled));
   pick.title = preparing ? '正在准备图片' : chat.image_input ? '选择图片，仅本次发送' : '当前连接不支持图片，可继续文字聊天';
   $('#image-preview').disabled = pending;
@@ -221,6 +225,7 @@ function publish(next) {
     submittedPhotoText = null;
   }
   chat = next;
+  voice.observe(chat);
   renderHistory();
   renderMemory();
   renderWorld();
@@ -348,7 +353,7 @@ document.addEventListener('click', async event => {
     switch (action) {
       case 'expand': await host('details'); break;
       case 'collapse': await host('compact'); break;
-      case 'close': discardPhoto(); await draftQueue; await host('close'); break;
+      case 'close': await voice.stop(); discardPhoto(); await draftQueue; await host('close'); break;
       case 'pick-image':
         if (chat.image_input) $('#image-file').click();
         else { error = '当前连接不支持图片，可以继续文字聊天。'; updateControls(); }
@@ -358,7 +363,8 @@ document.addEventListener('click', async event => {
       case 'clear-memories': confirmation('memory_clear'); break;
       case 'cancel-clear': confirmation(''); break;
       case 'confirm-clear': if (confirming) await perform(confirming); break;
-      case 'stop': case 'probe': await perform(action); break;
+      case 'stop': if (voice.engaged()) await voice.stop(); else await perform(action); break;
+      case 'probe': await perform(action); break;
       case 'compact-chat': await perform('compact'); break;
     }
   } catch (cause) {
@@ -404,6 +410,7 @@ await listen('aqua:bubble-view', ({ payload }) => {
   void tray('prefs');
   void refresh();
 });
+await listen('aqua:voice-stop',()=>voice.stop());
 await listen('aqua:prefs', ({ payload }) => {
   if (!payload || typeof payload !== 'object') return;
   prefs = { ...prefs, ...payload };
@@ -418,5 +425,6 @@ if (!draftChanged && typeof saved === 'string') draft.value = saved;
 updateControls();
 if (chat.connection === 'unknown' && !chat.busy && !status?.verifying) await perform('probe');
 await host('ready');
-if (status?.imageCheck) await import('./check_image.mjs');
+if (status?.voiceCheck) await import('./check_voice.mjs');
+else if (status?.imageCheck) await import('./check_image.mjs');
 else if (status?.verifying) await import('./check_bubble.mjs');

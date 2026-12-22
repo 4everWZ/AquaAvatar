@@ -99,6 +99,7 @@ pub fn observe(
         control.context = change.context;
     }
     if blocked {
+        state.chat.revoke_voice();
         control.context = None;
         state.chat.cancel_autonomy(1)?;
     }
@@ -107,7 +108,7 @@ pub fn observe(
 
 #[cfg(feature = "desktop-tauri")]
 pub(crate) fn verifying() -> bool {
-    image_check() || std::env::args().any(|a| {
+    voice_check() || image_check() || std::env::args().any(|a| {
         matches!(
             a.as_str(),
             "--verify-desktop" | "--verify-jetson" | "--verify-roam" | "--verify-poses" | "--verify-actions"
@@ -118,6 +119,11 @@ pub(crate) fn verifying() -> bool {
 #[cfg(feature = "desktop-tauri")]
 fn image_check() -> bool {
     cfg!(debug_assertions) && std::env::args().any(|a| a == "--verify-chat-image-live")
+}
+
+#[cfg(feature = "desktop-tauri")]
+pub(crate) fn voice_check() -> bool {
+    cfg!(debug_assertions) && std::env::args().any(|a|a=="--verify-chat-voice-live")
 }
 
 #[cfg(feature = "desktop-tauri")]
@@ -167,6 +173,12 @@ fn desktop_model(form: &str, packaged: Option<PathBuf>, legacy: bool) -> Result<
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let mut host = DesktopHostState::new_ephemeral();
     #[cfg(debug_assertions)]
+    if voice_check() {
+        let alias=std::env::var("AQUA_OMNI_CHECK_SSH").map_err(|_|"请指定专用测试机 SSH 别名。")?;
+        let backend=aqua_companion::jetson::voice_check_backend(alias).ok_or("无效的测试机别名。")?;
+        host.chat=Chat::new(Some(backend),ChatStore::in_memory(),true,Arc::new(|_,_|{}));
+    }
+    #[cfg(debug_assertions)]
     if image_check() {
         let alias = std::env::var("AQUA_OMNI_CHECK_SSH").map_err(|_| "请指定专用测试机 SSH 别名。")?;
         let backend = aqua_companion::jetson::image_check_backend(alias).ok_or("无效的测试机别名。")?;
@@ -212,6 +224,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(feature = "desktop-tauri")]
 pub(crate) fn revoke_tray(state: &DesktopHostState) -> Result<(), String> {
+    state.chat.revoke_voice();
     let mut ctl = state.control.lock().map_err(|_| "无法更新桌面授权。")?;
     state.decision_epoch.fetch_add(1, Ordering::AcqRel);
     ctl.generation += 1;
@@ -353,7 +366,7 @@ fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], Strin
 #[tauri::command]
 pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
-        "verifying": verifying(), "liveCheck": live_check(), "imageCheck": image_check(), "roam": roam_check(),
+        "verifying": verifying(), "liveCheck": live_check(), "imageCheck": image_check(), "voiceCheck": voice_check(), "roam": roam_check(),
         "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
         "actionCheck": std::env::args().any(|a| a == "--verify-actions"),
         "observeMotion": std::env::args().any(|a| a == "--observe-motion"),

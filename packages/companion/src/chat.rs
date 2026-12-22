@@ -7,6 +7,9 @@ use super::{
 };
 use serde::Serialize;
 use crate::chat_image::SelectedPng;
+#[path = "chat_voice.rs"]
+mod voice;
+pub use self::voice::{VoiceClip, VoiceWire};
 #[path = "chat_autonomy.rs"]
 mod chat_autonomy;
 use chat_autonomy::{AutonomyRun, AutonomySession};
@@ -59,7 +62,7 @@ impl From<&'static str> for Failure {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ProbeMeta { pub ctx_size: Option<usize>, pub persona_tokens: Option<usize>, pub vision: bool }
+pub struct ProbeMeta { pub ctx_size: Option<usize>, pub persona_tokens: Option<usize>, pub vision: bool, pub voice_clip: bool }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChatDoneMeta {
@@ -82,6 +85,9 @@ pub struct ChatRequest {
 pub struct CompactTurn { pub user: String, pub assistant: String }
 
 pub trait Backend: Send + Sync {
+    fn voice(&self, _request: &serde_json::Value, _cancel: &AtomicBool) -> Result<VoiceWire, Failure> {
+        Err(Failure::Reply("当前连接不支持语音回复。"))
+    }
     fn invite(&self, _text: &str, _cancel: &AtomicBool) -> Option<String> { None }
     fn probe(&self, cancel: &AtomicBool) -> Result<ProbeMeta, Failure>;
     fn run(&self, req: &ChatRequest, cancel: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure>;
@@ -118,6 +124,8 @@ pub struct Snapshot {
     revision: u64,
     connection: Connection,
     image_input: bool,
+    voice_clip: bool,
+    voice_turn: Option<u64>,
     busy: bool,
     messages: Vec<Message>,
     error: Option<String>,
@@ -382,6 +390,7 @@ struct Active {
     owner: usize,
     kind: Kind,
     image: bool,
+    voice_id: Option<u64>,
     cancel: Arc<AtomicBool>,
     phase: ActivityPhase,
     life_revision: u64,
@@ -407,6 +416,9 @@ struct State {
     sessions: [Session; PET_COUNT],
     health: Connection,
     vision: bool,
+    voice_cap: bool,
+    voice_serial: u64,
+    voice_receipt: Option<voice::Receipt>,
     active: Option<Active>,
     invitation: Option<PendingInvitation>,
     autonomy_run: Option<AutonomyRun>,
@@ -433,6 +445,7 @@ impl State {
             .ok_or(Failure::Offline("未取得模型上下文窗口。"))?;
         if let Some(pt) = pm.persona_tokens.filter(|&v| v > 0) { self.persona_tokens = pt; }
         self.vision = pm.vision;
+        self.voice_cap = pm.voice_clip;
         Ok(())
     }
 
@@ -459,6 +472,8 @@ impl State {
             revision: s.revision,
             connection: self.connection(),
             image_input: id == 1 && self.connection() == Connection::Ready && self.vision,
+            voice_clip: id == 1 && self.connection() == Connection::Ready && self.voice_cap,
+            voice_turn: self.live().filter(|a|a.owner==id).and_then(|a|a.voice_id),
             busy: self.live().is_some_and(|run| run.owner == id && run.kind != Kind::Probe),
             messages: s.turns.iter().flat_map(Turn::ui_messages).collect(),
             error: s.error.clone(),
@@ -540,7 +555,7 @@ impl Chat {
             activity: sender,
             on_life_update: Arc::new(|_, _| {}),
             state: Arc::new(Mutex::new(State {
-                sessions, health, vision: false, active: None, invitation: None, autonomy_run: None,
+                sessions, health, vision: false, voice_cap: false, voice_serial: 0, voice_receipt: None, active: None, invitation: None, autonomy_run: None,
                 ctx_size: DEFAULT_CTX_SIZE, persona_tokens: DEFAULT_PERSONA_TOKENS, last_chat_pet: None,
             })),
         }
@@ -799,8 +814,10 @@ impl Chat {
             return Err("无效的桌宠编号。".into());
         }
         let mut state = self.state.lock().map_err(|_| "无法读取聊天状态。")?;
+        state.expire_voice();
         let before = state.connection();
 
+        if matches!(action, "stop" | "clear") && id == 1 { state.cancel_voice_run(); }
         if image.is_some() && (before != Connection::Ready || !state.vision) {
             return Err("当前连接不支持图片。图片未发送，可移除后只发文字。".into());
         }
@@ -920,6 +937,7 @@ impl Chat {
             owner: id,
             kind,
             image: image.is_some(),
+            voice_id: None,
             cancel: Arc::clone(&cancel),
             phase: initial_phase,
             life_revision: state.sessions[id - 1].world.life.revision(),

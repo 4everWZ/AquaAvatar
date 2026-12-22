@@ -166,6 +166,8 @@ fn show(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
 }
 
 fn hide(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
+    app.state::<super::DesktopHostState>().chat.revoke_voice();
+    if let Some(bubble)=app.get_webview_window("bubble"){let _=bubble.emit("aqua:voice-stop",());}
     desktop::revoke_tray(&app.state::<DesktopHostState>())?;
     if let Some(bubble) = app.get_webview_window("bubble") {
         bubble.hide().map_err(|e| e.to_string())?;

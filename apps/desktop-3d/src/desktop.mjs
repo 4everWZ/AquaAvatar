@@ -677,7 +677,7 @@ try {
   const status = await invoke('desktop_status');
   if (status.observeMotion) observeMotion = observeBodyMotion();
   verifying = status.verifying;
-  if (status.imageCheck) {
+  if (status.imageCheck || status.voiceCheck) {
     stage = 'hidden image composer'; await bubble('compact');
     // The bubble owns this verifier. No model loading, sensor poll or autonomous movement.
     await new Promise(() => {});

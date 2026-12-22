@@ -58,6 +58,7 @@ footer > span { font-size: 11px; color: #617795; margin-right: auto; }
 .submit:enabled:hover { background: #1548b4; }
 .stop-chat i { width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
 .photo-button { color: #366c9c; }
+.voice-chip { color:#265c82; background:#ecf6fb; border:1px solid #b8d2e5; border-radius:12px; padding:4px 7px; font-size:11px; white-space:nowrap; }
 .photo-button[aria-disabled="true"] { color: #75859a; }
 #image-preview { display:flex; align-items:center; gap:4px; padding:2px 5px 2px 2px; border:1px solid #aac7df; border-radius:9px; color:#365d84; font-size:11px; }
 #image-preview img { width:24px; height:24px; object-fit:contain; background:#fff; border-radius:6px; }

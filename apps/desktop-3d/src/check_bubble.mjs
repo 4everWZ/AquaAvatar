@@ -15,6 +15,11 @@ async function check() {
   await until('compact layout', () => mode() === 'compact' && $('#speech').offsetHeight
     && $('#draft').offsetHeight && $('#draft').getBoundingClientRect().bottom <= innerHeight);
   if (status.chat.connection === 'local') {
+    const v=$('#voice-pick');
+    if(v.getAttribute('aria-disabled')!=='true')throw Error('local mode advertises voice output');
+    v.click();
+    if(!$('#error').textContent.includes('不支持模型原声回复') || !$('#voice-send').hidden
+         || (await invoke('desktop_status')).chat.messages.length)throw Error('unsupported voice looked accepted');
     const picker = $('[data-action=pick-image]');
     if (picker.getAttribute('aria-disabled') !== 'true') throw Error('local mode advertises images');
     picker.click();

@@ -3,6 +3,83 @@ use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(3);
 
+#[derive(Default)]
+struct VoiceFixture {seen:Arc<Mutex<Vec<String>>>}
+impl Backend for VoiceFixture{
+        fn probe(&self,_:&AtomicBool)->Result<ProbeMeta,Failure>{Ok(ProbeMeta{ctx_size:Some(8192),voice_clip:true,..Default::default()})}
+        fn run(&self,_:&ChatRequest,_:&AtomicBool,emit:&mut dyn FnMut(&str))->Result<ChatDoneMeta,Failure>{emit("old text reply");Ok(Default::default())}
+        fn compact(&self,_:&str,_:&[CompactTurn],_:&AtomicBool)->Result<String,Failure>{Err(Failure::Reply("unused"))}
+        fn voice(&self,r:&serde_json::Value,_:&AtomicBool)->Result<VoiceWire,Failure>{
+            use base64::{engine::general_purpose::STANDARD,Engine};
+            self.seen.lock().unwrap().push(r["history"].to_string());
+            Ok(VoiceWire{rate:24000,samples:1000,pcm:STANDARD.encode(vec![3u8;2000]),said:"真正的口述答复".into()})
+        }
+}
+
+#[test]
+fn voice_is_single_turn_and_only_acknowledged_audio_can_enter_the_real_personal_history(){
+    use base64::{engine::general_purpose::STANDARD,Engine};
+    let seen=Arc::new(Mutex::new(vec![]));let chat=Chat::new(Some(Arc::new(VoiceFixture{seen:seen.clone()})),ChatStore::in_memory(),false,Arc::new(|_,_|{}));
+    let input=||STANDARD.encode(vec![2u8;3200]);
+    assert!(chat.open_voice().is_err());action(&chat,1,"probe","");wait_for_slot(&chat);
+    action(&chat,1,"send","前面的文字");wait_for_slot(&chat);
+    let a=chat.open_voice().unwrap();assert!(chat.open_voice().is_err());assert!(chat.action(1,"send","overlap").is_err());
+    chat.render_voice(a,input()).unwrap();assert_eq!(action(&chat,1,"state","").messages.len(),2);
+    chat.finish_voice(a,240).unwrap();let s=action(&chat,1,"state","");
+    assert!(s.messages[3].text.contains("随后停止") && !s.messages[3].text.contains("真正的"));
+    let b=chat.open_voice().unwrap();chat.finish_voice(a,1000).unwrap();
+    assert_eq!(action(&chat,1,"state","").voice_turn,Some(b));
+    chat.render_voice(b,input()).unwrap();chat.finish_voice(b,1000).unwrap();
+    assert_eq!(action(&chat,1,"state","").messages.last().unwrap().text,"真正的口述答复");
+    let c=chat.open_voice().unwrap();chat.revoke_voice();assert!(chat.render_voice(c,input()).is_err());
+    chat.finish_voice(c,1000).unwrap();
+    assert_eq!(action(&chat,1,"state","").messages.len(),6);
+    assert!(seen.lock().unwrap().iter().all(|s|s.contains("前面的文字")&&s.contains("old text reply")&&!s.contains(&input())));
+}
+
+#[test]
+fn failed_voice_history_save_releases_the_token_and_preserves_the_last_durable_turn_on_restart() {
+    use base64::{engine::general_purpose::STANDARD,Engine};
+    use std::fs;
+    let tmp=std::env::temp_dir().canonicalize().unwrap();
+    let dir=tmp.join(format!("aqua-voice-history-{}-{}",std::process::id(),now_unix_secs()));
+    fs::create_dir(&dir).unwrap();
+    let store=ChatStore::at_root(dir.clone());
+    let make_chat=||Chat::new(Some(Arc::new(VoiceFixture::default())),store.clone(),false,Arc::new(|_,_|{}));
+    let input=||STANDARD.encode(vec![2u8;3200]);
+    let chat=make_chat();
+    action(&chat,1,"probe","");wait_for_slot(&chat);
+    action(&chat,1,"send","原有聊天");wait_for_slot(&chat);
+    let baseline=store.load_state(1).unwrap();
+    assert_eq!(baseline.turns.len(),1);
+    let blocked=dir.join("pets/pet-1/state.json.tmp");
+    fs::create_dir(&blocked).unwrap();
+    let token=chat.open_voice().unwrap();chat.render_voice(token,input()).unwrap();
+    let error=chat.finish_voice(token,500).unwrap_err();
+    let after=action(&chat,1,"state","");
+    assert_eq!(after.error.as_deref(),Some(error.as_str()));
+    assert!(error.contains("未能保存") && !after.busy && after.voice_turn.is_none());
+    assert_eq!(after.messages.len(),2);
+    assert_eq!(store.load_state(1).unwrap(),baseline);
+    fs::remove_dir(&blocked).unwrap();
+    chat.finish_voice(token,1000).unwrap(); // delayed acknowledgement cannot revive a failed commit
+    drop(chat);
+    let restarted=make_chat();
+    assert_eq!(action(&restarted,1,"state","").messages.len(),2);
+    assert_eq!(store.load_state(1).unwrap(),baseline);
+    action(&restarted,1,"probe","");wait_for_slot(&restarted);
+    let next=restarted.open_voice().unwrap();restarted.render_voice(next,input()).unwrap();
+    restarted.finish_voice(next,500).unwrap();restarted.finish_voice(next,1000).unwrap();
+    drop(restarted);
+    let recovered=make_chat();
+    let entries=action(&recovered,1,"state","").messages;
+    assert_eq!(entries.len(),4);
+    assert!(entries[3].text.contains("随后停止") && !entries[3].text.contains("真正的口述答复"));
+    drop(recovered);
+    assert_eq!(dir.canonicalize().unwrap().parent(),Some(tmp.as_path()));
+    fs::remove_dir_all(dir).unwrap();
+}
+
 const SMALL_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aSr8AAAAASUVORK5CYII=";
 
 #[test]
