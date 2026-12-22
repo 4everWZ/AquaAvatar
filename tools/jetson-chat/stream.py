@@ -1,14 +1,26 @@
 """One JSON request via ssh + docker exec. No listening socket or disk history."""
+import base64
+import io
 import json
 import os
+import struct
 import sys
 import threading
 import urllib.request
+import wave
 from http.client import HTTPException
 from urllib.error import HTTPError
 
 
-ORIGIN = "http://127.0.0.1:8080"
+def _origin():
+    # Operator-side environment only; an envelope cannot select a machine or port.
+    port = int(os.environ.get("AQUA_LLAMA_PORT", "8080"))
+    if not 1 <= port <= 65535:
+        raise ValueError("invalid local engine port")
+    return f"http://127.0.0.1:{port}"
+
+
+ORIGIN = _origin()
 VERSION = 2
 PERSONA_PATH = "/opt/aqua/persona.txt"
 COMPACT_PATH = "/opt/aqua/compact.txt"
@@ -26,6 +38,8 @@ FALLBACK_COMPACT_PROMPT = (
 )
 STDIN_LIMIT = 1024 * 1024
 MAX_TEXT_LEN = 16384
+MEDIA_LIMIT = 512 * 1024
+OMNI_ALIAS = "aqua-lfm3-omni-2b"
 
 
 def _is_int(value):
@@ -107,12 +121,13 @@ def request_body(messages, persona, *, scene_text=None, memories=None, summary=N
             if end and utterance.strip():
                 content = background + "</runtime_directive>\n\n只接下面这句话，别念背景。说完就停。\n" + utterance
         turns.append({"role": role, "content": content})
+    omni = os.environ.get("AQUA_CHAT_PROFILE") == "lfm3-omni-2b"
     return {
         "messages": turns,
         "stream": True,
         "max_tokens": _clamp_max_tokens(max_tokens),
-        "temperature": 0.45,
-        "repeat_penalty": 1.12,
+        "temperature": 0 if omni else 0.45,
+        "repeat_penalty": 1 if omni else 1.12,
         "top_p": 0.88,
         "cache_prompt": bool(cache_prompt),
     }
@@ -215,16 +230,62 @@ def consume(lines, emit, collect_summary=False, offer_invites=False):
     raise ValueError("stream ended unexpectedly")
 
 
+def _media_props(opener):
+    with opener.open(ORIGIN + "/props", timeout=3) as props:
+        return json.load(props)
+
+
+def _modalities(props):
+    raw = props.get("modalities") or {}
+    return {k: raw.get(k) is True for k in ("vision", "audio", "video")} if isinstance(raw, dict) else {}
+
+
+def _media_part(attachment):
+    """One explicit, in-memory attachment; never allow an engine to fetch a URL or path."""
+    if not isinstance(attachment, dict) or set(attachment) != {"mime", "data"}:
+        raise ValueError("one inline attachment required")
+    encoded = attachment["data"]
+    if not isinstance(encoded, str) or not 0 < len(encoded) <= 4 * ((MEDIA_LIMIT + 2) // 3):
+        raise ValueError("invalid attachment size")
+    raw = base64.b64decode(encoded, validate=True)
+    if len(raw) > MEDIA_LIMIT:
+        raise ValueError("attachment too large")
+    if attachment["mime"] == "image/png":
+        if len(raw) < 33 or not raw.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"):
+            raise ValueError("not a PNG")
+        w, h = struct.unpack(">II", raw[16:24])
+        if not (0 < w <= 1536 and 0 < h <= 1536):
+            raise ValueError("resize image before sending")
+        return "vision", {"type": "image_url", "image_url": {"url": "data:image/png;base64," + encoded}}
+    if attachment["mime"] == "audio/wav":
+        try:
+            with wave.open(io.BytesIO(raw), "rb") as wav:
+                rate, frames = wav.getframerate(), wav.getnframes()
+                if not (wav.getnchannels() == 1 and wav.getsampwidth() == 2 and
+                        8000 <= rate <= 48000 and 0 < frames <= 15 * rate and
+                        len(wav.readframes(frames)) == frames * 2):
+                    raise ValueError("expected up to 15 seconds mono PCM16")
+        except (wave.Error, EOFError) as exc:
+            raise ValueError("not PCM16 WAV") from exc
+        return "audio", {"type": "input_audio", "input_audio": {"format": "wav", "data": encoded}}
+    raise ValueError("unsupported attachment")
+
+
 def _probe(opener, emit):
     with opener.open(ORIGIN + "/health", timeout=4) as health:
         if json.load(health).get("status") != "ok":
             raise ValueError("not ready")
     ctx_size = None
+    caps = {}
     try:
-        with opener.open(ORIGIN + "/props", timeout=3) as props:
-            n_ctx = json.load(props).get("default_generation_settings", {}).get("n_ctx")
-            if _is_int(n_ctx) and n_ctx > 0:
-                ctx_size = n_ctx
+        props = _media_props(opener)
+        n_ctx = props.get("default_generation_settings", {}).get("n_ctx")
+        if _is_int(n_ctx) and n_ctx > 0:
+            ctx_size = n_ctx
+        if isinstance(props.get("modalities"), dict):
+            caps["input_modalities"] = _modalities(props)
+        if props.get("model_alias") == OMNI_ALIAS or OMNI_ALIAS in (props.get("model_aliases") or []):
+            caps["profile"] = "lfm3-omni-2b"
     except (OSError, HTTPException, ValueError, AttributeError, TypeError):
         pass
     persona_tokens = None
@@ -232,7 +293,7 @@ def _probe(opener, emit):
         persona_tokens = _estimate_tokens(_build_system_prompt(_persona()))
     except OSError:
         pass
-    ready = {"ready": VERSION}
+    ready = {"ready": VERSION, **caps}
     if ctx_size is not None:
         ready["ctx_size"] = ctx_size
     if persona_tokens is not None:
@@ -345,13 +406,16 @@ def relay(envelope, emit):
         raise ValueError("bad protocol")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     op = envelope.get("op", "chat")
+    if "attachment" in envelope and op != "media":
+        emit({"error": "invalid_attachment"})
+        return
     if op == "invite":
         emit({"invite": classify_invitation(opener, envelope.get("text"))})
         return
     if op == "probe" or (op == "chat" and envelope.get("messages") == []):
         _probe(opener, emit)
         return
-    if op == "chat":
+    if op in ("chat", "media"):
         persona = _persona()
         scene_text = _load_scene(envelope.get("scene"))
         data = request_body(
@@ -363,6 +427,19 @@ def relay(envelope, emit):
             max_tokens=envelope.get("max_tokens", 1024),
             cache_prompt=not bool(envelope.get("reset_cache", False)),
         )
+        if op == "media":
+            try:
+                channel, part = _media_part(envelope.get("attachment"))
+            except ValueError:
+                emit({"error": "invalid_attachment"})
+                return
+            if not _modalities(_media_props(opener)).get(channel):
+                emit({"error": "unsupported_modality"})
+                return
+            last = data["messages"][-1]
+            last["content"] = [part, {"type": "text", "text": last["content"]}]
+            # The request is single-use. It never becomes remembered media or an action.
+            data["cache_prompt"] = False
         collect_summary = False
     elif op == "compact":
         prompt = _read_text_or_fallback(COMPACT_PATH, FALLBACK_COMPACT_PROMPT)
@@ -398,7 +475,10 @@ def watch_channel():
 
 if __name__ == "__main__":
     try:
-        envelope = json.loads(sys.stdin.buffer.readline(STDIN_LIMIT))
+        line = sys.stdin.buffer.readline(STDIN_LIMIT + 1)
+        if len(line) > STDIN_LIMIT:
+            raise ValueError("oversized envelope")
+        envelope = json.loads(line)
         if envelope.get("watch") is True:
             threading.Thread(target=watch_channel, daemon=True).start()
         relay(envelope, send)

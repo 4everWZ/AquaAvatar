@@ -1,6 +1,28 @@
-# Aqua 的 Jetson 文字服务
+# Aqua 本地模型：LFM3-Omni-2B / Jetson 中继
 
 Windows 桌宠和语音工具通过系统 OpenSSH 调用容器中的 Python。桌宠编译时嵌入本目录的 `stream.py` 与 `persona.txt`，语音工具启动时读取同一份文件。命令只含受版本管理的中继和静态身份，请求数据只走标准输入。模型仍只监听容器回环地址，容器内的旧角色卡与场景文件不再覆盖当前身份。修改角色定义后需重建桌宠。
+
+## 首选模型：LFM3-Omni-2B GGUF
+
+使用[Liquid AI 官方 GGUF](https://huggingface.co/LiquidAI/LFM3-Omni-2B-GGUF/tree/d508b88f08a5b4286f2d2805a6a8d69a0ff44c72)：`LFM3-Omni-2B-Q4_K_M.gguf`（1,099,630,080 字节）和同模型的 `mmproj-LFM3-Omni-2B-Q8_0.gguf`（506,842,528 字节）。[llama.cpp b11960](https://github.com/ggml-org/llama.cpp/releases/tag/b11960) 起支持此模型；不复用旧 VL 投影器。权重不入库。模型文本输出用贪心解码，音频按模型预设。
+
+**在工作站启动独立试验。** 从本目录运行下列命令，先将三个变量指向实际的本地文件。不会停止现有服务、改桌宠配置或切换开机启动。没有相应 CUDA 动态库时，从同一 llama.cpp 发布中取与引擎匹配的 cudart 并将目录加至 `LD_LIBRARY_PATH`；需要输入视频时，给服务进程的 `PATH` 配置 `ffmpeg` 和 `ffprobe`。
+
+```sh
+export AQUA_LLAMA_BIN=/absolute/path/to/llama-bin
+export AQUA_VISION_MODEL=/absolute/path/to/LFM3-Omni-2B-Q4_K_M.gguf
+export AQUA_VISION_PROJECTOR=/absolute/path/to/mmproj-LFM3-Omni-2B-Q8_0.gguf
+CUDA_VISIBLE_DEVICES=0 AQUA_SERVER_MODE=foreground AQUA_LLAMA_PORT=18082 \
+  AQUA_CTX_SIZE=4096 AQUA_BATCH_SIZE=256 AQUA_UBATCH_SIZE=64 AQUA_CACHE_RAM=0 sh start.sh
+```
+
+第二个终端运行 `python3 -B check_omni.py --port 18082 --video`（造素材的本地 ffmpeg 须支持 `lavfi/flite`），再运行 `node ../jetson/check-omni-realtime.mjs 18082`（Node 24）。前者经过 Aqua 的 v2 中继测文字、图像、语音，并单独测引擎原生带声视频；后者用合成语音拨一轮，收到第一个非静音音频包立刻撤销，再发不同问题。均不采集麦克风、摄像头或屏幕。
+
+**本轮实测。** 单卡 RTX 3090、b11960、W=4096、batch=256、ubatch=64：文字算术、两张互换颜色的 PNG、两段不同词的独立合成 WAV 均答对；两段 MP4 交换颜色顺序和口播数字，答案为“红→蓝、7”和“蓝→红、5”。同机复跑首字分别为文字 55 ms、图片 59/60 ms、音频 59/60 ms、带声视频 227/226 ms。这里只列逐例观测，网络到桌面和实际播放另测。该组合一次覆盖 HTTP 和语音的记录有 20 个进程 GPU 显存样点，范围 2,552–2,582 MiB；服务进程本轮 `VmHWM` 为 1,474,352 KiB。独显和主机数据不能直接相加作为 Orin 的统一内存需求。
+
+**实时通话是可打断的轮次，不是模型原生全双工。** [b11960 协议](https://github.com/ggml-org/llama.cpp/blob/b11960/tools/server/README.md#realtime-conversation)对音频显式提交后生成回答。实测同机从提交到首个非静音 PCM 包 130 ms；撤销后服务端 13 ms 返回 cancelled，仍有 4,320 个旧样点到达。接收端按 response id 丢弃，旧样点进入测试播放端为 0，下一轮独立问题正确。跨 SSH 另一次发送 cancel 后入站回调仍交付了 202,080 个旧样点（以 24 kHz 计是 8.42 秒内容）。它不是实际多播时间。窗口宿主还需要接回[即时清空播放队列](../jetson/omni-realtime.mjs)以及实际设备播放回执，不能把服务端结束等同于用户听到。没有把测试入口当作已完成桌面语音或图片手势。
+
+**Orin Nano 8GB 的切换条件。** 正在使用的 VL 服务独立保留；不将两个模型挤进同一块板。维护窗口内先记录原容器名、挂载、启动/重启策略并保留原容器，准备能在本机 JetPack/CUDA 上加载此模型的 aarch64 引擎。在停旧服务后，用专用容器 `AQUA_CONTAINER=aqua-companion-omni-pilot`、W=4096、batch=128、ubatch=32、单 slot、无 RAM 前缀缓存起试；测单模型最低 MemAvailable、swap 的增量、正确性、30 分钟交互温度与掉音。若可用内存不足 1 GiB、换页持续增加或声音失效则停止试验容器、恢复原容器；不在 RTX 工作站记录上推断板端能跑，也不借机改正式桌宠指向。
 
 ### 桌面自主决策
 
@@ -42,7 +64,8 @@ Windows 先确保所选 SSH 别名已验证主机密钥、支持非交互认证�
 ## 协议 v2 与生命周期
 
 - 一个请求占一条 SSH 通道，标准输入首行读取上限 1 MiB（HTTP 生成超时 `120s`，健康检查 `4s`）。收到 `"version": 1` 时返回 `{"error": "upgrade"}`。
-- `op: "probe"`（或 `"messages": []`）：仅查询 `/health` 与可选 `/props`（`n_ctx`），估算 `persona_tokens`，绝不触发生成。
+- `op: "probe"`（或 `"messages": []`）：仅查询 `/health` 与可选 `/props`，返回 `ctx_size`；引擎声明时还返回 `input_modalities.{vision,audio,video}`，匹配部署别名时返回 `profile:"lfm3-omni-2b"`。能力声明与实测分开，不据此推定双工、声音已经播放或已授权采集。
+- `op:"media"`：沿用 `messages` 和文本回复流，另给 `attachment:{"mime":"image/png"|"audio/wav","data":"..."}`。仅当前用户这一条附一份显式选中的内容；不接受 URL 或路径，不触发生活邀请，不写记忆、不复用此次请求的提示缓存。PNG 每边最多 1536 像素；WAV 为单声道 PCM16、8–48 kHz、最多 15 秒；各自都须在 512 KiB 内，整体请求仍限 1 MiB。宿主应先缩图/裁音并由用户明确发送。未支持的模态直接回 `unsupported_modality`；无效附件回 `invalid_attachment`，不会伪装成看过或听过。录像输入仍属于引擎试验，不是此桌宠附件接口。
 - 桌面宿主在首次发送前探测模型窗口。探测无有效窗口时保留本地生活，待服务恢复。传输仍受 1 MiB 请求体上限约束。
 - `op: "chat"`：接受 按模型窗口预算编排的非空、奇数条交替 `user`/`assistant` 消息（单条 `<= 16384` 字符）、可选 `scene`（白名单 `chat` / `late_night` / `quiet_work` / `rest`）、可选 `memories`（`<= 30` 条、每条 `<= 256` 字符）与 `summary`（`<= 8192` 字符），按 `persona -> [当前场景] -> [已确认的长期记忆] -> [前情摘要]` 严格顺序装配单一 `system` 前缀以复用 `cache_prompt`（`reset_cache: true` 时显式关闭）。`max_tokens` 钳位至 `64..4096`（默认 `1024`）。流式输出 `{"delta": ...}`，忽略 `reasoning_content`，仅在收到 `finish_reason == "stop"` 与 `[DONE]` 时返回 `{"done": true, "prompt_tokens"?, "cached_tokens"?}`；截断或异常结束返回 `limit` / `incomplete` / `unavailable`（不透传服务端原文）。
 - `op: "compact"`：接受 `prior_summary`（`<= 8192` 字符）与 按同一窗口预算编排的一组或多组 `{user, assistant}` 对话（使用 `compact.txt` 指令，`temperature=0.2`、`cache_prompt=false`、`max_tokens <= 1536`），仅在完整结束时返回 `{"summary": ...}`。
