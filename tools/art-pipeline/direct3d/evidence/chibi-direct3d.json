@@ -1960,5 +1960,205 @@
       "render/shaft-appearance.json",
       "fixture-poses.jpg"
     ]
+  },
+  "accepted_chibi_c2_prior": {
+    "question": "Does a previously accepted Chibi provide genuine independent 3D leaf-thickness evidence where the current two-dimensional reference has overlapping leaves?",
+    "models": {
+      "november": "User-accepted Chibi Round Tail C2 (24 November), restored local packed original. Historical aesthetic prior, not a same-pose observation of the December character. No transfer of the old surface or rig.",
+      "december_full_body": "Unrigged shadow-separated Chibi three-view Pixal3D output. Standard standing body-scale visual comparison only; do not manufacture leaf segmentation.",
+      "december_detached": "Separate raw Q dorsal/lateral/ventral specimen reconstruction. Proper local rigid registration, not a shared pose; there is no standing body H for this asset."
+    },
+    "neutral_frames": {
+      "old_blender": "5.3.0",
+      "old_skin_vertices": 32002,
+      "old_skin_triangles": 64000,
+      "frame1_vs_REST_max_tail_shift_H": 0.0,
+      "old_height_H": 1.1547855138778687,
+      "old_floor": 0.00042807572754099965,
+      "old_fluke_span_W": 0.5370590686798096,
+      "old_W_over_H": 0.4650726,
+      "fully_transparent_materials_excluded_from_old_body_bounds": 5,
+      "december_full_body_H_in_its_own_source_units": 0.9345560073852539,
+      "body_camera_az_el_deg": {
+        "side": [
+          90,
+          0
+        ],
+        "rear3q": [
+          135,
+          0
+        ],
+        "under": [
+          135,
+          -28
+        ]
+      },
+      "body_height_fraction": 0.86,
+      "body_pixels_at_alpha16_side_rear3q": {
+        "old_actual_shader": [
+          441,
+          442
+        ],
+        "old_transparency_preserving_clay": [
+          441,
+          442
+        ],
+        "raw_clay": [
+          440,
+          440
+        ]
+      },
+      "local_camera_az_el_deg": {
+        "side": [
+          90,
+          0
+        ],
+        "tip3q": [
+          -35,
+          18
+        ],
+        "under": [
+          -35,
+          -32
+        ]
+      },
+      "local_frame": "Each fluke span / root-to-tip orientation / dorsal sign yields a proper rigid rotation with camera framing 0.76*512 px per full transverse W; preserve geometry and pose."
+    },
+    "section_protocol": "For each side, 25%, 50%, 75% from leaf root to actual outer tip on its own chord. In November roots are actual bone heads; December uses outer supports near 56% axial height as a proxy. On each exact indexed mesh/plane graph require a simple closed exterior without overlapping significant sheets. Measure across the PCA major chord at 25/50/75%; require exactly two opposing hits each. No weld, invented back surface or cap; W is the full tip-to-tip X span, not the length of a leaf.",
+    "november_leaf_measurements": {
+      "x_plus": [
+        {
+          "station": 0.25,
+          "center_depth_W": 0.19096,
+          "three_chord_hits": [
+            2,
+            2,
+            2
+          ],
+          "width_W": 0.303082,
+          "area_W2": 0.043881
+        },
+        {
+          "station": 0.5,
+          "center_depth_W": 0.160763,
+          "three_chord_hits": [
+            2,
+            2,
+            2
+          ],
+          "width_W": 0.286134,
+          "area_W2": 0.036351
+        },
+        {
+          "station": 0.75,
+          "center_depth_W": 0.110129,
+          "three_chord_hits": [
+            2,
+            2,
+            2
+          ],
+          "width_W": 0.235258,
+          "area_W2": 0.020774
+        }
+      ],
+      "x_minus": [
+        {
+          "station": 0.25,
+          "center_depth_W": 0.191019,
+          "three_chord_hits": [
+            2,
+            2,
+            2
+          ],
+          "width_W": 0.303049,
+          "area_W2": 0.043877
+        },
+        {
+          "station": 0.5,
+          "center_depth_W": 0.160861,
+          "three_chord_hits": [
+            2,
+            2,
+            2
+          ],
+          "width_W": 0.286235,
+          "area_W2": 0.036375
+        },
+        {
+          "station": 0.75,
+          "center_depth_W": 0.110183,
+          "three_chord_hits": [
+            2,
+            2,
+            2
+          ],
+          "width_W": 0.235372,
+          "area_W2": 0.020803
+        }
+      ]
+    },
+    "december_detached_leaf_sections": {
+      "x_plus": [
+        {
+          "station": 0.25,
+          "closed_exterior_candidates": 0,
+          "components_all": 11,
+          "significant": 8,
+          "degree_anomalies": 85,
+          "center_depth_W": null
+        },
+        {
+          "station": 0.5,
+          "closed_exterior_candidates": 0,
+          "components_all": 8,
+          "significant": 7,
+          "degree_anomalies": 51,
+          "center_depth_W": null
+        },
+        {
+          "station": 0.75,
+          "closed_exterior_candidates": 0,
+          "components_all": 7,
+          "significant": 6,
+          "degree_anomalies": 37,
+          "center_depth_W": null
+        }
+      ],
+      "x_minus": [
+        {
+          "station": 0.25,
+          "closed_exterior_candidates": 0,
+          "components_all": 9,
+          "significant": 6,
+          "degree_anomalies": 51,
+          "center_depth_W": null
+        },
+        {
+          "station": 0.5,
+          "closed_exterior_candidates": 0,
+          "components_all": 8,
+          "significant": 7,
+          "degree_anomalies": 34,
+          "center_depth_W": null
+        },
+        {
+          "station": 0.75,
+          "closed_exterior_candidates": 0,
+          "components_all": 2,
+          "significant": 2,
+          "degree_anomalies": 38,
+          "center_depth_W": null
+        }
+      ]
+    },
+    "observed": "In the full-body rear oblique the November shaft/leaf separates from the shoe and reads from the bow towards the floor; December feet, skirt underside and tail are visually crowded. In local neutral/clay views the November leaves have convex shoulders, rounded banks and thinner tips. The December oblique exposes staggered, folded sheets. Six open/branched cuts do not certify an opposing exterior. Pigment is the actual November shader vs December GLB COLOR_0; colour is not photometrically matched.",
+    "decision": "Use the prior to test independent leaf volume, not to prescribe hidden December thickness, certify dynamic softness, or promote an asset. One bounded next CPU model: current Q dorsal/ventral outline, fork and tips plus a tapered closed section on each side; retain separate shaft, side projection, six physical cuts and three modest bend controls. Reject or request same-pose under-rear artwork if the body plan and the prior conflict.",
+    "private_reviews": [
+      "body-pair.png",
+      "leaf-pair.png",
+      "old/sections/independent-sections.png",
+      "dec/independent-sections.png",
+      "paired-views.json"
+    ]
   }
 }

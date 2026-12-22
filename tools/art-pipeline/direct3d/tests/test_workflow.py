@@ -195,4 +195,32 @@ class Direct3DContract(unittest.TestCase):
   side_hits=xy_rays(side,(.2,.2),plane=(2,1),depth=0)
   self.assertTrue(np.allclose([p[0] for p in side_hits],[-.3,.4]))
 
+
+ def test_chibi_accepted_prior_uses_true_paired_surfaces_not_openings(self):
+  import numpy as np
+  if str(S) not in sys.path:sys.path.insert(0,str(S))
+  from measure_chibi_leaf_prior import sections,ring_stats,local_frame
+  from review_chibi_prior import axes
+  # 2 units full transverse span, 0.22 true minor diameter. Keep original indices in both controls.
+  v=np.array([[x,y,z] for x in (-1.,1.) for y,z in ((-.11,-.25),(.11,-.25),(.11,.25),(-.11,.25))])
+  walls=np.array([[i,(i+1)%4,4+i] for i in range(4)]+[[(i+1)%4,4+(i+1)%4,4+i] for i in range(4)])
+  f=np.vstack([walls,[[0,2,1],[0,3,2],[4,5,6],[4,6,7]]])
+  for x in (-.63,.08,.57):
+   pt=np.array([x,0.,0.]); norm=np.array([1.,0.,0.]); up=np.array([0.,1.,0.])
+   cut=sections(v,f,pt,norm,2.);self.assertEqual(len(cut),1);self.assertTrue(cut[0]['closed'])
+   measured,why=ring_stats(cut[0]['q'],pt,norm,2.,up);self.assertIsNone(why)
+   self.assertEqual([p['hits'] for p in measured['paired_chord_depths']],[2,2,2])
+   self.assertAlmostEqual(measured['paired_chord_depths'][1]['paired_depth_over_span'],.11,places=4)
+   # A missing side is not a zero-thickness leaf; a duplicate seam is not an actual indexed connection either.
+   opening=sections(v,np.delete(f,[1,5],axis=0),pt,norm,2.)
+   self.assertFalse(any(c['closed'] for c in opening));self.assertTrue(any(c['bad_degrees'] for c in opening))
+   seam_v=np.vstack([v,v[1],v[5]]);seam_f=f.copy();strip=[1,5]
+   for i in strip:
+    for old,new in ((1,8),(5,9)):seam_f[i]=np.where(seam_f[i]==old,new,seam_f[i])
+   self.assertFalse(any(c['closed'] for c in sections(seam_v,seam_f,pt,norm,2.)))
+  anchors={k:{'root_xyz':[s*.1,0,0],'tip_xyz':[s,0,1]} for k,s in [('x_minus',-1),('x_plus',1)]}
+  basis,center=local_frame(anchors,np.array([0.,1.,0.]));self.assertTrue(np.allclose(basis,np.eye(3)))
+  self.assertAlmostEqual(np.linalg.det(basis),1);self.assertTrue(np.allclose(center,[0,0,.48]))
+  right,up,forward=axes(-35,-32);self.assertTrue(np.allclose(np.cross(right,up),forward))
+
 if __name__=='__main__':unittest.main()
