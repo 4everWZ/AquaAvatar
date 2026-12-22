@@ -133,6 +133,49 @@ fn memory_crud_sets_reset_cache_and_compaction_archives_preserving_clean_ui_turn
 }
 
 #[test]
+fn memory_card_disk_failures_leave_the_durable_selection_in_the_ui_and_next_request() {
+    struct Capture(Sender<ChatRequest>);
+    impl Backend for Capture {
+        fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> { Ok(ProbeMeta { ctx_size: Some(8192), persona_tokens: Some(120) }) }
+        fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> { unreachable!() }
+        fn run(&self, req: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
+            self.0.send(req.clone()).unwrap();
+            emit("收到。");
+            Ok(ChatDoneMeta::default())
+        }
+    }
+    let root = std::env::temp_dir().join(format!("aqua-card-failure-{}-{}", std::process::id(), now_unix_secs()));
+    let store = ChatStore::at_root(root.clone());
+    let (tx, rx) = mpsc::channel();
+    let make_chat = || Chat::new(Some(Arc::new(Capture(tx.clone()))), store.clone(), true, Arc::new(|_, _| {}));
+    let chat = make_chat();
+    let original = chat.memory_action(1, "add", "蓝色书签", None).unwrap().memories;
+    let id = original[0].id;
+    let blocker = root.join("pets/pet-1/memories.json.tmp");
+    std::fs::create_dir(&blocker).unwrap();
+    for (verb, value, card) in [("add", "未保存的卡", None), ("delete", "", Some(id)), ("clear", "", None)] {
+        assert!(chat.memory_action(1, verb, value, card).is_err(), "{verb} reported success");
+        assert_eq!(action(&chat, 1, "state", "").memories, original);
+        assert_eq!(store.load_memories(1), original);
+    }
+    action(&chat, 1, "send", "在吗");
+    assert_eq!(rx.recv_timeout(TIMEOUT).unwrap().memories, ["蓝色书签"]);
+    wait_for_slot(&chat);
+    assert_eq!(action(&make_chat(), 1, "state", "").memories, original);
+    std::fs::remove_dir(blocker).unwrap();
+    let added = chat.memory_action(1, "add", "另一张卡", None).unwrap().memories;
+    assert_eq!(added[1].id, id + 1);
+    chat.memory_action(1, "delete", "", Some(id)).unwrap();
+    action(&chat, 1, "send", "再聊一句");
+    let next = rx.recv_timeout(TIMEOUT).unwrap();
+    assert_eq!(next.memories, ["另一张卡"]);
+    assert!(next.reset_cache);
+    wait_for_slot(&chat);
+    assert_eq!(action(&make_chat(), 1, "state", "").memories, vec![added[1].clone()]);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn failed_compaction_keeps_turns_intact_and_trims_outbound_copy_only() {
     let chat = Chat::new(
         Some(Arc::new(FailingCompactBackend)),

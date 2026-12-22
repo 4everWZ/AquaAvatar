@@ -732,44 +732,36 @@ impl Chat {
         }
         let mut state = self.state.lock().map_err(|_| "无法读取记忆状态。")?;
         let s = &mut state.sessions[id - 1];
+        // Publish the bounded selection only after its atomic write succeeds.
+        // Failed edits must not change either the open bubble or the next prompt.
+        let mut cards = s.memories.clone();
         match action {
             "add" => {
                 let clean = text.trim();
                 if clean.is_empty() || clean.chars().count() > MAX_MEMORY_CHARS {
                     return Err("记忆内容须在 1 到 256 字之间。".into());
                 }
-                if s.memories.len() >= MAX_MEMORIES {
+                if cards.len() >= MAX_MEMORIES {
                     return Err("最多可保存 30 条长期记忆。".into());
                 }
-                let next_id = s.next_memory_id;
-                s.next_memory_id += 1;
-                s.memories.push(MemoryEntry {
-                    id: next_id,
+                cards.push(MemoryEntry {
+                    id: s.next_memory_id,
                     text: clean.to_owned(),
                     created_at: now_unix_secs(),
                 });
-                let _ = self.store.save_memories(id, &s.memories);
-                s.revision += 1;
             }
             "delete" => {
                 let target = mem_id.ok_or("缺少记忆编号。")?;
-                let before = s.memories.len();
-                s.memories.retain(|m| m.id != target);
-                if s.memories.len() != before {
-                    s.reset_cache = true;
-                    let _ = self.store.save_memories(id, &s.memories);
-                    s.revision += 1;
-                }
+                cards.retain(|m| m.id != target);
             }
-            "clear" => {
-                if !s.memories.is_empty() {
-                    s.memories.clear();
-                    s.reset_cache = true;
-                    let _ = self.store.save_memories(id, &s.memories);
-                    s.revision += 1;
-                }
-            }
+            "clear" => cards.clear(),
             _ => return Err("未知的记忆动作。".into()),
+        }
+        if cards != s.memories {
+            self.store.save_memories(id, &cards).map_err(|_| "无法保存记忆卡，仍保留上次内容。")?;
+            s.memories = cards;
+            if action == "add" { s.next_memory_id += 1; } else { s.reset_cache = true; }
+            s.revision += 1;
         }
         Ok(state.snapshot(id))
     }
