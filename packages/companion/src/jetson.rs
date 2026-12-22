@@ -1,6 +1,7 @@
 //! Windows OpenSSH is the only network client. The WebView cannot choose
 //! a command, machine, endpoint or session identifier.
 use super::chat::{Backend, ChatDoneMeta, ChatRequest, CompactTurn, Failure, ProbeMeta};
+use crate::chat_image::SelectedPng;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -78,6 +79,9 @@ except Exception:
 #[serde(deny_unknown_fields)]
 struct Jetson {
     host: String,
+    #[cfg(debug_assertions)]
+    #[serde(skip)]
+    chat_pilot: bool,
 }
 
 fn valid(alias: &str) -> bool {
@@ -102,6 +106,13 @@ pub fn configured_at(path: &std::path::Path) -> Option<Arc<dyn Backend>> {
     valid(&device.host).then(|| Arc::new(device) as Arc<dyn Backend>)
 }
 
+// An explicit development-only route to the isolated loopback test server.
+// It has no persistent device setting and is never set from a WebView.
+#[cfg(debug_assertions)]
+pub fn image_check_backend(alias: String) -> Option<Arc<dyn Backend>> {
+    valid(&alias).then(|| Arc::new(Jetson { host: alias, chat_pilot: true }) as Arc<dyn Backend>)
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum StreamKind {
     Probe,
@@ -121,6 +132,8 @@ struct StreamOutcome {
 
 fn map_error(code: &str) -> Failure {
     match code {
+        "unsupported_modality" => Failure::Reply("设备当前不能看图，图片未被处理。"),
+        "invalid_attachment" => Failure::Reply("图片格式或大小不受支持，未被处理。"),
         "upgrade" => Failure::Offline(UPGRADE),
         "limit" => Failure::Reply("本次回复达到长度上限，已保留片段。"),
         "context" => Failure::Reply("超出模型上下文，请缩短消息或清空对话后重试。"),
@@ -151,6 +164,7 @@ fn accept(
     match kind {
         StreamKind::Probe => {
             if obj.get("ready").and_then(Value::as_u64) == Some(2) && obj.get("delta").is_none() {
+                outcome.probe.vision = obj.get("input_modalities").and_then(|m| m.get("vision")).and_then(Value::as_bool) == Some(true);
                 outcome.probe.ctx_size = obj
                     .get("ctx_size")
                     .and_then(Value::as_u64)
@@ -225,6 +239,11 @@ impl Jetson {
         cancel: &AtomicBool,
         emit: &mut dyn FnMut(&str),
     ) -> Result<StreamOutcome, Failure> {
+        #[cfg(debug_assertions)]
+        if self.chat_pilot {
+            let command = chat_remote().replacen("docker exec -i aqua-companion python3 ", "env AQUA_LLAMA_PORT=18082 AQUA_CHAT_PROFILE=lfm3-omni-2b python3 ", 1);
+            return self.execute_remote(&command, request, kind, cancel, emit);
+        }
         self.execute_remote(chat_remote(), request, kind, cancel, emit)
     }
 
@@ -331,21 +350,12 @@ impl Backend for Jetson {
         cancel: &AtomicBool,
         emit: &mut dyn FnMut(&str),
     ) -> Result<ChatDoneMeta, Failure> {
-        let payload = json!({
-            "version": 2,
-            "op": "chat",
-            "life_invites": 1,
-            "watch": true,
-            "scene": (!req.scene.is_empty()).then_some(req.scene.as_str()),
-            "messages": req.messages,
-            "summary": req.summary,
-            "memories": req.memories,
-            "max_tokens": req.max_tokens,
-            "reset_cache": req.reset_cache,
-        })
-        .to_string();
-        self.execute(payload, StreamKind::Chat, cancel, emit)
+        self.execute(turn_envelope(req, None)?, StreamKind::Chat, cancel, emit)
             .map(|o| o.done)
+    }
+
+    fn run_image(&self, req: &ChatRequest, image: &SelectedPng, cancel: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
+        self.execute(turn_envelope(req, Some(image))?, StreamKind::Chat, cancel, emit).map(|o| o.done)
     }
 
     fn decide_motion(
@@ -385,6 +395,19 @@ impl Backend for Jetson {
     }
 }
 
+fn turn_envelope(req: &ChatRequest, image: Option<&SelectedPng>) -> Result<String, Failure> {
+    let mut p = json!({"version":2,"watch":true,"scene":(!req.scene.is_empty()).then_some(req.scene.as_str()),
+        "messages":req.messages,"summary":req.summary,"memories":req.memories,"max_tokens":req.max_tokens,
+        "reset_cache":req.reset_cache || image.is_some()});
+    if let Some(png) = image {
+        p["op"] = json!("media");
+        p["attachment"] = json!({"mime":"image/png","data":png.encoded()});
+    } else { p["op"] = json!("chat"); p["life_invites"] = json!(1); }
+    let line=p.to_string();
+    if line.len()+1 > 1024*1024 { return Err(Failure::Reply("图片和对话超过传输上限，请缩小图片或压缩对话。")); }
+    Ok(line)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,6 +419,23 @@ mod tests {
             assert!(!valid(host));
         }
         assert!(serde_json::from_str::<Jetson>(r#"{"host":"local","command":"other"}"#).is_err());
+    }
+
+    #[test]
+    fn media_gate_and_payload_do_not_replay_or_advertise_unprobed_inputs() {
+        let mut out=StreamOutcome::default();
+        accept(r#"{"ready":2,"input_modalities":{"vision":true}}"#,StreamKind::Probe,&mut |_|{},&mut out).unwrap();
+        assert!(out.probe.vision);
+        accept(r#"{"ready":2,"ctx_size":4096}"#,StreamKind::Probe,&mut |_|{},&mut out).unwrap();
+        assert!(!out.probe.vision);
+        let req=ChatRequest{messages:vec![],scene:String::new(),summary:None,memories:vec![],max_tokens:120,reset_cache:false};
+        let sample="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aSr8AAAAASUVORK5CYII=";
+        let image=SelectedPng::new(sample.to_string()).unwrap();
+        let media:Value=serde_json::from_str(&turn_envelope(&req,Some(&image)).unwrap()).unwrap();
+        let text:Value=serde_json::from_str(&turn_envelope(&req,None).unwrap()).unwrap();
+        assert_eq!(media["op"],"media"); assert_eq!(media["attachment"]["data"],sample); assert_eq!(media["reset_cache"],true);
+        assert!(media.get("life_invites").is_none());
+        assert_eq!(text["op"],"chat"); assert!(text.get("attachment").is_none() && !text.to_string().contains(sample));
     }
 
     #[test]

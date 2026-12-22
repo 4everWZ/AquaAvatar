@@ -1,5 +1,6 @@
 /* Thin DOM adapter for alpha.15's Bubble and BubbleTabs. Chat and memory
    remain in the personal Chat session, preferences remain in the main window. */
+import { preparePhoto } from './chat_image.mjs';
 const $ = selector => document.querySelector(selector);
 const $$ = selector => Array.from(document.querySelectorAll(selector));
 const { invoke } = window.__TAURI__.core;
@@ -20,6 +21,7 @@ let draftQueue = Promise.resolve();
 let draftChanged = false;
 let composing = false;
 let following = true;
+let photo = null, preparing = false, photoEpoch = 0, submittedPhotoText = null;
 let messageSignature, memorySignature, worldSignature;
 const draft = $('#draft');
 const messages = $('#messages');
@@ -45,7 +47,27 @@ const host = action => invoke('desktop_bubble', { action });
 const tray = action => emit('aqua:tray', action);
 const data = (action, text = null, memoryId = null) => invoke('desktop_bubble_data', { action, text, memoryId });
 const canSend = () => !pending && !chat.busy && ['ready', 'local'].includes(chat.connection)
-  && !confirming && !!draft.value.trim();
+  && !confirming && !preparing && (!photo || chat.image_input === true) && (!!draft.value.trim() || !!photo);
+
+function discardPhoto() {
+  ++photoEpoch; preparing = false; photo = null;
+  $('#image-file').value = '';
+  $('#image-preview img').removeAttribute('src');
+  $('#image-preview').hidden = true;
+}
+
+async function selectPhoto(file) {
+  if (!file || pending || chat.busy || !chat.image_input) return;
+  const epoch = ++photoEpoch;
+  preparing = true; error = ''; updateControls();
+  try {
+    const result = await preparePhoto(file);
+    if (epoch === photoEpoch) {
+      photo = result; $('#image-preview img').src = result.url; $('#image-preview').hidden = false;
+    }
+  } catch (cause) { if (epoch === photoEpoch) error = cause?.message || '这张图片无法读取。'; }
+  finally { if (epoch === photoEpoch) { preparing = false; $('#image-file').value = ''; updateControls(); } }
+}
 
 function updateControls() {
   const local = chat.connection === 'local';
@@ -57,6 +79,12 @@ function updateControls() {
   draft.placeholder = local ? '写下想说的话…' : '和 Aqua 说话…';
   setText('#draft-note', draft.value.length > 3600 ? draft.value.length + ' / 4000' : local ? '仅本地 · Shift + Enter 换行' : 'Shift + Enter 换行');
   $('[data-action="send"]').disabled = !canSend();
+  const pick = $('[data-action="pick-image"]');
+  pick.hidden = !!photo;
+  pick.disabled = pending || busy || preparing;
+  pick.setAttribute('aria-disabled', String(!chat.image_input || pick.disabled));
+  pick.title = preparing ? '正在准备图片' : chat.image_input ? '选择图片，仅本次发送' : '当前连接不支持图片，可继续文字聊天';
+  $('#image-preview').disabled = pending;
   $('[data-action="send"]').hidden = busy;
   $('[data-action="stop"]').hidden = !busy;
   $('[data-action="stop"]').disabled = pending;
@@ -186,6 +214,12 @@ function renderPrefs() {
 
 function publish(next) {
   if (!next || next.revision < chat.revision) return;
+  if (!next.busy && submittedPhotoText !== null) {
+    if (next.error && !draft.value.trim() && submittedPhotoText) {
+      draft.value = submittedPhotoText; void saveDraft(draft.value);
+    }
+    submittedPhotoText = null;
+  }
   chat = next;
   renderHistory();
   renderMemory();
@@ -241,10 +275,12 @@ async function perform(action, text = null, memoryId = null) {
   try {
     await draftQueue;
     const result = action === 'send'
-      ? await invoke('chat_send', { petId: 1, text: text.trim() })
+      ? await invoke('chat_send', { petId: 1, text: text.trim() || '看看这张图。', ...(photo ? { imagePng: photo.data } : {}) })
       : await data(action, text, memoryId);
+    if (action === 'send' && photo && !result.error) submittedPhotoText = text;
     publish(result);
     if (action === 'send' && !result.error) {
+      discardPhoto();
       // Sending updates the conversation. The normal life poll owns the body.
       following = true;
       if (draft.value === text) {
@@ -253,6 +289,7 @@ async function perform(action, text = null, memoryId = null) {
       } else await saveDraft(draft.value);
     }
     if (action === 'clear') {
+      discardPhoto();
       draft.value = '';
       await saveDraft('');
       following = true;
@@ -311,7 +348,12 @@ document.addEventListener('click', async event => {
     switch (action) {
       case 'expand': await host('details'); break;
       case 'collapse': await host('compact'); break;
-      case 'close': await draftQueue; await host('close'); break;
+      case 'close': discardPhoto(); await draftQueue; await host('close'); break;
+      case 'pick-image':
+        if (chat.image_input) $('#image-file').click();
+        else { error = '当前连接不支持图片，可以继续文字聊天。'; updateControls(); }
+        break;
+      case 'remove-image': discardPhoto(); error = ''; updateControls(); break;
       case 'clear': confirmation('clear'); break;
       case 'clear-memories': confirmation('memory_clear'); break;
       case 'cancel-clear': confirmation(''); break;
@@ -325,6 +367,8 @@ document.addEventListener('click', async event => {
   }
 });
 
+$('#image-file').addEventListener('change', event => { void selectPhoto(event.target.files?.[0]); });
+window.addEventListener('pagehide', discardPhoto);
 $('#composer').addEventListener('submit', event => {
   event.preventDefault();
   void perform('send', draft.value);
@@ -374,4 +418,5 @@ if (!draftChanged && typeof saved === 'string') draft.value = saved;
 updateControls();
 if (chat.connection === 'unknown' && !chat.busy && !status?.verifying) await perform('probe');
 await host('ready');
-if (status?.verifying) await import('./check_bubble.mjs');
+if (status?.imageCheck) await import('./check_image.mjs');
+else if (status?.verifying) await import('./check_bubble.mjs');

@@ -677,6 +677,11 @@ try {
   const status = await invoke('desktop_status');
   if (status.observeMotion) observeMotion = observeBodyMotion();
   verifying = status.verifying;
+  if (status.imageCheck) {
+    stage = 'hidden image composer'; await bubble('compact');
+    // The bubble owns this verifier. No model loading, sensor poll or autonomous movement.
+    await new Promise(() => {});
+  }
   nav = createNavigation(engine, target => invoke('window_location', { target, stroll }), notice, status.arrivalTolerance);
   $('#jetson').checked = verifying ? status.liveCheck
     : status.chat.connection !== 'local' && localStorage.getItem('aqua.jetson') !== 'false';

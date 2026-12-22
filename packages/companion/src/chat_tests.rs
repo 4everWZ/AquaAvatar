@@ -3,10 +3,55 @@ use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(3);
 
+const SMALL_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aSr8AAAAASUVORK5CYII=";
+
+#[test]
+fn selected_image_is_one_request_only_with_plain_text_followup_or_no_false_delivery() {
+    struct Photos { log: Arc<Mutex<Vec<(bool, bool, String)>>>, fail: bool }
+    impl Backend for Photos {
+        fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> { Ok(ProbeMeta {ctx_size:Some(8192), vision:true, ..Default::default()}) }
+        fn run_image(&self, r:&ChatRequest, p:&SelectedPng, _: &AtomicBool, emit:&mut dyn FnMut(&str)) -> Result<ChatDoneMeta,Failure> {
+            assert_eq!(p.encoded(), SMALL_PNG);
+            self.log.lock().unwrap().push((true,r.reset_cache,serde_json::to_string(&r.messages).unwrap()));
+            if self.fail {return Err(Failure::Offline("连接中断"));} emit("blue"); Ok(ChatDoneMeta::default())
+        }
+        fn run(&self,r:&ChatRequest,_:&AtomicBool,emit:&mut dyn FnMut(&str))->Result<ChatDoneMeta,Failure> {
+            self.log.lock().unwrap().push((false,r.reset_cache,serde_json::to_string(&r.messages).unwrap()));
+            emit("blue"); Ok(ChatDoneMeta::default())
+        }
+        fn compact(&self,_:&str,_:&[CompactTurn],_:&AtomicBool)->Result<String,Failure>{Err(Failure::Reply("unused"))}
+    }
+    let image=||SelectedPng::new(SMALL_PNG.into()).unwrap();
+    for fail in [false,true] {
+        let log=Arc::new(Mutex::new(vec![]));
+        let chat=Chat::new(Some(Arc::new(Photos{log:log.clone(),fail})), ChatStore::in_memory(),false,Arc::new(|_,_|{}));
+        assert!(chat.send_image(1,"look",image()).is_err());
+        assert!(action(&chat,1,"state","").messages.is_empty());
+        action(&chat,1,"probe",""); wait_for_slot(&chat);
+        assert!(action(&chat,1,"state","").image_input);
+        assert!(!action(&chat,2,"state","").image_input);
+        assert!(chat.send_image(2,"other",image()).is_err());
+        assert!(action(&chat,2,"state","").messages.is_empty());
+        chat.send_image(1,"look",image()).unwrap(); wait_for_slot(&chat);
+        let first=action(&chat,1,"state","");
+        if fail {
+            assert!(first.error.is_some() && !first.image_input && first.messages.is_empty());
+            assert_eq!(chat.draft(1,None).unwrap(),"look"); continue;
+        }
+        assert_eq!(first.messages[0].text,"〔附图〕\nlook");
+        action(&chat,1,"send","repeat the color"); wait_for_slot(&chat);
+        let calls=log.lock().unwrap();
+        assert_eq!(calls.len(),2); assert!(calls[0].0 && !calls[1].0 && calls[1].1);
+        assert!(calls[1].2.contains("blue") && calls[1].2.contains("look"));
+        assert!(!calls.iter().any(|x| x.2.contains(SMALL_PNG)));
+        assert!(!serde_json::to_string(&action(&chat,1,"state","")).unwrap().contains("iVBOR"));
+    }
+}
+
 struct PhaseBackend { outbound_log: Arc<Mutex<Vec<Vec<Message>>>> }
 impl Backend for PhaseBackend {
     fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> {
-        Ok(ProbeMeta { ctx_size: Some(1024), persona_tokens: Some(100) })
+        Ok(ProbeMeta { ctx_size: Some(1024), persona_tokens: Some(100), ..Default::default() })
     }
     fn run(&self, req: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
         assert!(!req.scene.is_empty());
@@ -20,7 +65,7 @@ impl Backend for PhaseBackend {
 struct CompactBackend { resets: Arc<Mutex<Vec<bool>>> }
 impl Backend for CompactBackend {
     fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> {
-        Ok(ProbeMeta { ctx_size: Some(1024), persona_tokens: Some(100) })
+        Ok(ProbeMeta { ctx_size: Some(1024), persona_tokens: Some(100), ..Default::default() })
     }
     fn run(&self, req: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
         self.resets.lock().unwrap().push(req.reset_cache);
@@ -36,7 +81,7 @@ impl Backend for CompactBackend {
 struct FailingCompactBackend;
 impl Backend for FailingCompactBackend {
     fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> {
-        Ok(ProbeMeta { ctx_size: Some(1024), persona_tokens: Some(100) })
+        Ok(ProbeMeta { ctx_size: Some(1024), persona_tokens: Some(100), ..Default::default() })
     }
     fn run(&self, req: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
         assert!(req.messages.len() <= 7);
@@ -136,7 +181,7 @@ fn memory_crud_sets_reset_cache_and_compaction_archives_preserving_clean_ui_turn
 fn memory_card_disk_failures_leave_the_durable_selection_in_the_ui_and_next_request() {
     struct Capture(Sender<ChatRequest>);
     impl Backend for Capture {
-        fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> { Ok(ProbeMeta { ctx_size: Some(8192), persona_tokens: Some(120) }) }
+        fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> { Ok(ProbeMeta { ctx_size: Some(8192), persona_tokens: Some(120), ..Default::default() }) }
         fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> { unreachable!() }
         fn run(&self, req: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
             self.0.send(req.clone()).unwrap();
@@ -223,7 +268,7 @@ fn summary_over_install_budget_preserves_original_dialogue() {
     struct OversizeSummary;
     impl Backend for OversizeSummary {
         fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> {
-            Ok(ProbeMeta { ctx_size: Some(1024), persona_tokens: Some(100) })
+            Ok(ProbeMeta { ctx_size: Some(1024), persona_tokens: Some(100), ..Default::default() })
         }
         fn run(&self, _: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
             emit("答");

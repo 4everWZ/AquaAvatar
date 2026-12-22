@@ -2,6 +2,7 @@
 pub mod care_perception;
 pub mod autonomy;
 pub mod chat;
+pub mod chat_image;
 pub mod chat_store;
 pub mod context_compiler;
 pub mod jetson;

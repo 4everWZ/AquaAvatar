@@ -6,6 +6,7 @@ use super::{
     world_state::{WorldState, WorldStateSnapshot},
 };
 use serde::Serialize;
+use crate::chat_image::SelectedPng;
 #[path = "chat_autonomy.rs"]
 mod chat_autonomy;
 use chat_autonomy::{AutonomyRun, AutonomySession};
@@ -58,7 +59,7 @@ impl From<&'static str> for Failure {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ProbeMeta { pub ctx_size: Option<usize>, pub persona_tokens: Option<usize> }
+pub struct ProbeMeta { pub ctx_size: Option<usize>, pub persona_tokens: Option<usize>, pub vision: bool }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChatDoneMeta {
@@ -84,6 +85,9 @@ pub trait Backend: Send + Sync {
     fn invite(&self, _text: &str, _cancel: &AtomicBool) -> Option<String> { None }
     fn probe(&self, cancel: &AtomicBool) -> Result<ProbeMeta, Failure>;
     fn run(&self, req: &ChatRequest, cancel: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure>;
+    fn run_image(&self, _req: &ChatRequest, _image: &SelectedPng, _cancel: &AtomicBool, _emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
+        Err(Failure::Reply("当前设备不支持图片，未发送图片。"))
+    }
     fn decide_motion(&self, req: &ChatRequest, _system: &str, _schema: &serde_json::Value, cancel: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
         self.run(req, cancel, emit)
     }
@@ -113,6 +117,7 @@ enum Connection {
 pub struct Snapshot {
     revision: u64,
     connection: Connection,
+    image_input: bool,
     busy: bool,
     messages: Vec<Message>,
     error: Option<String>,
@@ -283,6 +288,16 @@ impl Session {
         });
     }
 
+    fn drop_unanswered_image(&mut self) {
+        if self.turns.back().is_some_and(|t| !t.completed && t.assistant.is_empty()) {
+            if let Some(turn) = self.turns.pop_back() {
+                if self.draft.is_empty() {
+                    self.draft = turn.user.strip_prefix("〔附图〕\n").unwrap_or(&turn.user).to_string();
+                }
+            }
+        }
+    }
+
     fn estimated_tokens(&self, persona_tokens: usize) -> usize {
         self.fixed_tokens(persona_tokens, false) + estimate_tokens(&self.summary)
             + self.turns.iter().map(Turn::tokens).sum::<usize>()
@@ -366,6 +381,7 @@ enum Kind {
 struct Active {
     owner: usize,
     kind: Kind,
+    image: bool,
     cancel: Arc<AtomicBool>,
     phase: ActivityPhase,
     life_revision: u64,
@@ -390,6 +406,7 @@ impl PendingInvitation {
 struct State {
     sessions: [Session; PET_COUNT],
     health: Connection,
+    vision: bool,
     active: Option<Active>,
     invitation: Option<PendingInvitation>,
     autonomy_run: Option<AutonomyRun>,
@@ -415,6 +432,7 @@ impl State {
         self.ctx_size = pm.ctx_size.filter(|&v| v >= 512)
             .ok_or(Failure::Offline("未取得模型上下文窗口。"))?;
         if let Some(pt) = pm.persona_tokens.filter(|&v| v > 0) { self.persona_tokens = pt; }
+        self.vision = pm.vision;
         Ok(())
     }
 
@@ -440,6 +458,7 @@ impl State {
         Snapshot {
             revision: s.revision,
             connection: self.connection(),
+            image_input: id == 1 && self.connection() == Connection::Ready && self.vision,
             busy: self.live().is_some_and(|run| run.owner == id && run.kind != Kind::Probe),
             messages: s.turns.iter().flat_map(Turn::ui_messages).collect(),
             error: s.error.clone(),
@@ -521,7 +540,7 @@ impl Chat {
             activity: sender,
             on_life_update: Arc::new(|_, _| {}),
             state: Arc::new(Mutex::new(State {
-                sessions, health, active: None, invitation: None, autonomy_run: None,
+                sessions, health, vision: false, active: None, invitation: None, autonomy_run: None,
                 ctx_size: DEFAULT_CTX_SIZE, persona_tokens: DEFAULT_PERSONA_TOKENS, last_chat_pet: None,
             })),
         }
@@ -767,12 +786,24 @@ impl Chat {
     }
 
     pub fn action(&self, id: usize, action: &str, text: &str) -> Result<Snapshot, String> {
+        self.action_with_image(id, action, text, None)
+    }
+
+    pub fn send_image(&self, id: usize, text: &str, image: SelectedPng) -> Result<Snapshot, String> {
+        if id != 1 { return Err("图片只用于当前个人会话。".into()); }
+        self.action_with_image(id, "send", text, Some(image))
+    }
+
+    fn action_with_image(&self, id: usize, action: &str, text: &str, image: Option<SelectedPng>) -> Result<Snapshot, String> {
         if !(1..=PET_COUNT).contains(&id) {
             return Err("无效的桌宠编号。".into());
         }
         let mut state = self.state.lock().map_err(|_| "无法读取聊天状态。")?;
         let before = state.connection();
 
+        if image.is_some() && (before != Connection::Ready || !state.vision) {
+            return Err("当前连接不支持图片。图片未发送，可移除后只发文字。".into());
+        }
         if matches!(action, "state" | "send") {
             let busy = state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send);
             let session = &mut state.sessions[id - 1];
@@ -785,6 +816,7 @@ impl Chat {
                     state.cancel_invitation();
                 }
                 let mut changed = false;
+                let cancel_image = state.live().is_some_and(|r| r.owner == id && r.image);
                 if let Some(run) = state.live().filter(|run| run.owner == id) {
                     run.cancel.store(true, Ordering::Release);
                     if run.phase != ActivityPhase::Idle {
@@ -793,6 +825,7 @@ impl Chat {
                     changed = true;
                 }
                 let s = &mut state.sessions[id - 1];
+                if cancel_image { s.drop_unanswered_image(); }
                 changed |= s.error.take().is_some();
                 s.pending_directive = None;
                 s.pending_interactions.clear();
@@ -855,7 +888,7 @@ impl Chat {
             s.pending_recall = recalled;
             s.pending_directive = (!directive.is_empty()).then_some(directive);
             s.pending_interactions = std::mem::take(&mut s.world.interactions);
-            s.push(trimmed.into());
+            s.push(if image.is_some() { format!("〔附图〕\n{trimmed}") } else { trimmed.into() });
             s.draft.clear();
         }
         state.sessions[id - 1].error = None;
@@ -886,6 +919,7 @@ impl Chat {
         state.active = Some(Active {
             owner: id,
             kind,
+            image: image.is_some(),
             cancel: Arc::clone(&cancel),
             phase: initial_phase,
             life_revision: state.sessions[id - 1].world.life.revision(),
@@ -905,7 +939,7 @@ impl Chat {
         let task = worker.clone();
         if thread::Builder::new()
             .name("aqua-chat".into())
-            .spawn(move || task.run(id, kind, backend))
+            .spawn(move || task.run(id, kind, backend, image))
             .is_err()
         {
             worker.finish_error("无法启动 Jetson 聊天。");
@@ -999,7 +1033,7 @@ impl Worker {
         Ok(())
     }
 
-    fn run(&self, id: usize, kind: Kind, backend: Arc<dyn Backend>) {
+    fn run(&self, id: usize, kind: Kind, backend: Arc<dyn Backend>, image: Option<SelectedPng>) {
         let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<(Option<ProbeMeta>, Option<ChatDoneMeta>), Failure> {
             if !self.is_live() {
                 return Ok((None, None));
@@ -1044,6 +1078,8 @@ impl Worker {
                             s.compaction_warning = Some("自动压缩失败，本次发送已临时裁剪最早历史。".into());
                         }
                         let reset_cache = std::mem::take(&mut s.reset_cache);
+                        // Never reuse a media turn's visual KV for a subsequent text or another pet.
+                        if image.is_some() { s.reset_cache = true; }
                         ChatRequest {
                             messages: s.build_outbound(ctx_size, persona, true),
                             scene: s.world.scene().as_str().to_owned(),
@@ -1053,7 +1089,13 @@ impl Worker {
                             reset_cache,
                         }
                     };
-                    let done = backend.run(&req, &self.cancel, &mut |delta| self.emit(delta))?;
+                    let done = if let Some(png) = &image {
+                        let mut done = backend.run_image(&req, png, &self.cancel, &mut |delta| self.emit(delta))?;
+                        done.life_invites = false;
+                        done
+                    } else {
+                        backend.run(&req, &self.cancel, &mut |delta| self.emit(delta))?
+                    };
                     Ok((None, Some(done)))
                 }
             }
@@ -1200,6 +1242,7 @@ impl Worker {
             Err(Failure::Reply(message)) => { state.health = Connection::Ready; Some(message.to_owned()) }
         };
         let s = &mut state.sessions[id - 1];
+        if active.image && error.is_some() { s.drop_unanswered_image(); }
         s.error = error;
         if active.kind == Kind::Send {
             s.pending_directive = None;

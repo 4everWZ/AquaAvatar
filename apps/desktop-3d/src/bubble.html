@@ -57,6 +57,9 @@
     <div class="chat-error" id="error-box" role="alert" hidden><span id="error"></span><button type="button" data-action="probe">重连</button></div>
     <form id="composer"><textarea id="draft" aria-label="发给 Aqua 的消息" rows="1" maxlength="4000" placeholder="和 Aqua 说话…"></textarea>
       <footer><span class="expanded-only" id="draft-note">Shift + Enter 换行</span>
+        <input id="image-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+        <button type="button" class="icon-button photo-button" data-action="pick-image" aria-label="选择一张图片" title="选择一张图片"><svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="3"/><circle cx="7" cy="7.5" r="1.3"/><path d="m3.5 15 4.5-4 2.5 2 3.2-4 3.8 5.2"/></svg></button>
+        <button type="button" id="image-preview" data-action="remove-image" aria-label="移除本次图片" title="仅本次发送，点击移除" hidden><img alt="本次附图预览"><span class="expanded-only">仅本次</span><b aria-hidden="true">×</b></button>
         <button class="stop-chat" type="button" data-action="stop" aria-label="停止生成" hidden><i aria-hidden="true"></i><span class="expanded-only">停止生成</span></button>
         <button class="submit" type="submit" data-action="send" aria-label="发送消息" disabled><svg viewBox="0 0 20 20"><path d="M10 16V4M4 10L10 4L16 10"/></svg></button>
       </footer>

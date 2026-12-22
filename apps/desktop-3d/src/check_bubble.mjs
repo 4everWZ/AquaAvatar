@@ -14,6 +14,13 @@ async function check() {
   if (!status.verifying || status.liveCheck) return;
   await until('compact layout', () => mode() === 'compact' && $('#speech').offsetHeight
     && $('#draft').offsetHeight && $('#draft').getBoundingClientRect().bottom <= innerHeight);
+  if (status.chat.connection === 'local') {
+    const picker = $('[data-action=pick-image]');
+    if (picker.getAttribute('aria-disabled') !== 'true') throw Error('local mode advertises images');
+    picker.click();
+    if (!$('#error').textContent.includes('不支持图片') || !$('#image-preview').hidden
+        || (await invoke('desktop_status')).chat.messages.length) throw Error('unsupported image looked accepted');
+  }
   $('[data-action=expand]').click();
   await until('expanded layout', () => mode() === 'expanded' && $('#chat-pane').offsetHeight);
   $('button[data-tab=memory]').click();

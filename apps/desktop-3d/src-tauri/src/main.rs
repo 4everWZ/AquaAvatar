@@ -366,11 +366,20 @@ mod tauri_ipc {
 
     #[tauri::command]
     pub fn chat_send(
+        window: Window,
         state: State<'_, DesktopHostState>,
         pet_id: usize,
         text: String,
+        image_png: Option<String>,
     ) -> Result<serde_json::Value, String> {
         if pet_id != 1 { return Err("桌面只使用个人会话。".into()); }
+        if let Some(data) = image_png {
+            if window.label() != "bubble" { return Err("请在个人对话气泡中选择图片。".into()); }
+            let image = aqua_companion::chat_image::SelectedPng::new(data)?;
+            let snap = state.chat.send_image(pet_id, &text, image)?;
+            state.decision_epoch.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            return serde_json::to_value(snap).map_err(|_| "无法显示聊天状态。".into());
+        }
         state.decision_epoch.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         state.chat_send(pet_id, text)
     }

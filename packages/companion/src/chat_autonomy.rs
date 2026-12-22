@@ -552,7 +552,7 @@ mod tests {
         release: Mutex<mpsc::Receiver<()>>,
     }
     impl Backend for HeldChat {
-        fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> { Ok(ProbeMeta { ctx_size: Some(8192), persona_tokens: Some(120) }) }
+        fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> { Ok(ProbeMeta { ctx_size: Some(8192), persona_tokens: Some(120), ..Default::default() }) }
         fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> { unreachable!() }
         fn run(&self, request: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
             self.seen.send(request.clone()).unwrap();
