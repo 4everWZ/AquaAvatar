@@ -259,7 +259,7 @@ pub(crate) fn model_decision(
     } else {
         "keep 保持当前活动，move 发起自主移动。"
     };
-    let text = format!("这是你的当前桌面生活状态：{state}。{preference}你也可以用 tail 在原处伸懒腰、抬尾、大幅摆动或用尾巴探索附近的目标。根据精力、兴趣、最近的活动和周围的变化判断是否想参与，也可不理会。{actions}");
+    let text = format!("这是你的当前桌面生活状态：{state}。{preference}本次观察不要求你做出反应。{actions}tail 表示你自己想活动尾巴或探索附近目标。保持当前姿势、继续专注或暂时不想参与时用 keep，身体仍会自然呼吸和随动。按自己的意愿判断这次是否值得改变当前状态。");
     let req = ChatRequest {
         messages: vec![Message { role: "user".into(), text }],
         // Conversation-scene templates encourage talking. The autonomy
