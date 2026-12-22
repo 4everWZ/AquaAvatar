@@ -4,6 +4,8 @@
 
 Windows 联调包对应 `5192dee`。本机已有包可运行 `.local/deliveries/5192dee/Aqua.exe`。[桌面宿主说明](../apps/desktop-3d/README.md)维护构建、配置、交互与复验命令。2026-12-22 本机严格 P0 核验通过，四张 v1 设定图均可定位。当前使用临时双形态绑定，美术和长时间陪伴仍待验收。
 
+研发分支已有新的[对话、注视与桌面输入连续性验收](../evaluations/results/desktop-autonomy.md#对话注视与桌面输入连续性)，源码 `f803ee3` 通过隐藏双 WebView 复验；`8059b46` 的 LFM3-Omni-2B GGUF 在工作站完成合成文字、图片、语音与带声视频对照，[设备说明](../tools/jetson-chat/README.md)记录复验及资源边界。原 Orin VL 服务和日用桌宠未切换。当前优先接入统一对话入口；造型仍需多视角候选及双形态验收。
+
 ## 先复验两项用户反馈
 
 [编辑框过大与日常自主活动不足](../evaluations/results/desktop-autonomy.md#5192dee-用户回测)均未关闭。先复现 123% 坐姿下的透明留白，再分别观察编辑中、退出编辑后和从未进入编辑的日常会话。保留坐姿平视和自然呼吸。
