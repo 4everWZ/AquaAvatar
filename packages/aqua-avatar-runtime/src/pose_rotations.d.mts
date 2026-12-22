@@ -1,4 +1,5 @@
 import type { PoseFrame } from './types.ts';
+export function faceWeights(targets: readonly {name:string}[], bs?: Record<string,number>): Record<string,number> | undefined;
 type Rotations = Record<string, [number, number, number]>;
 export function poseRotations(pose: PoseFrame): Rotations;
 export function buildPoseRotMap(pose: PoseFrame): Rotations;

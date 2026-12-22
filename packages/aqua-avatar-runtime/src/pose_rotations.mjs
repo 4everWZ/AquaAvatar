@@ -4,6 +4,23 @@
 const finite = value => Number.isFinite(value) ? value : 0;
 const limit = (value, max) => Math.max(-max, Math.min(max, finite(value)));
 
+// A mesh can provide both a complete eyelid pose and partial tracking
+// channels. Apply one closure only, unless the host asks for a wink.
+const eyelids = new WeakMap();
+export function faceWeights(targets, bs) {
+  if (!bs?.blink || bs.eyeBlinkLeft !== undefined || bs.eyeBlinkRight !== undefined) return bs;
+  if (!eyelids.has(targets)) {
+    const names = new Set(targets.map(t=>t.name));
+    eyelids.set(targets, ['Fcl_EYE_Close','EA_blink'].find(k=>names.has(k)));
+  }
+  const close = eyelids.get(targets);
+  if (!close) return bs;
+  const weight = Math.min(1,Math.max(0,finite(bs.blink)));
+  return {...bs, blink:0, [close]:bs[close] ?? weight,
+    Eye_Happy_Arc:finite(bs.Eye_Happy_Arc)*(1-weight),
+    Eye_Peek_Curious:finite(bs.Eye_Peek_Curious)*(1-weight)};
+}
+
 export function poseRotations(pose) {
   const result = Object.create(null);
   const put = (name, x, y, z) => { result[name] = [finite(x), finite(y), finite(z)]; };
@@ -193,8 +210,16 @@ const soften = (value, maximum) => maximum * Math.tanh(finite(value) / maximum);
 
 function garmentPose(pose, envelope) {
   if (!envelope) return pose;
+  // On the imported faces the iris sits far in front of the eye pivot.
+  // Limit displacement within the eyelid opening, including diagonal looks.
+  const short = envelope === GARMENT_ENVELOPES.short;
+  const yaw = finite(pose.gaze?.yaw), pitch = finite(pose.gaze?.pitch);
+  const eccentricity = Math.hypot(yaw/(short ? .067 : .095), pitch/(short ? .041 : .064));
+  const open = 1 - Math.min(1, Math.max(0, finite(pose.blendShapes?.blink)));
+  const gain = open/Math.sqrt(1+eccentricity*eccentricity);
   const display = {
     ...pose,
+    gaze: { yaw:yaw*gain, pitch:pitch*gain },
     spinePitch: soften(pose.spinePitch, envelope.spine),
     chestPitch: soften(pose.chestPitch, envelope.chest),
   };
@@ -349,7 +374,7 @@ function planArm(binding, upper, parentWorld, pose, side, folded, mouth) {
   if (task) {
     const centerX = -binding.positions[0][0];
     const lap = [centerX+sign*armLength*.22, -armLength*.58, armLength*.66];
-    const reading = [centerX+sign*armLength*.28, -armLength*.31, armLength*.77];
+    const reading = [centerX+sign*armLength*.28, -armLength*.135, armLength*.77];
     target = mix(target, add(shoulder, rotateVector(reference,lap)), finite(task.seated));
     target = mix(target, add(shoulder, rotateVector(reference,reading)), finite(task.read));
     if (mouth && side === 'R') {
@@ -880,6 +905,10 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
       if (parent >= 0) matrixMultiply(result, world[parent], matrix);
       else result.set(matrix);
       if (i === bind.hips && legPlan) result[13] += legPlan.pelvisOffset;
+      if (entry.channel === 'Chest' && bind.legs) {
+        const [thigh,shin] = bind.legs.L.lengths;
+        result[13] += (thigh+shin)*.008*limit(pose.secondary?.breath,1);
+      }
       world[i] = result;
     };
     if (baseline) {

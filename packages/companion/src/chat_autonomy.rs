@@ -31,7 +31,7 @@ impl AutonomySession {
     }
 
     fn motion_dwell(&mut self, lively: bool, outcome: MotionOutcome) {
-        let base = if lively { 6 } else { 12 };
+        let base = if lively { 34 } else { 75 };
         let pause = if outcome == MotionOutcome::Blocked { 10 } else { 0 };
         self.next_due = Instant::now() + Duration::from_secs(base + pause + self.sequence % 9);
     }
@@ -112,7 +112,8 @@ impl Chat {
         session.commit_life(&self.store, id, clock, next)?;
         session.autonomy.context = Some(context);
         session.autonomy.residence = None;
-        session.autonomy.dwell();
+        // Let a direct request settle. A later manual action still preempts it.
+        session.autonomy.next_due = Instant::now() + Duration::from_secs(if clock.lively { 40 } else { 90 });
         Ok(session.world.life_snapshot())
     }
 
@@ -249,7 +250,9 @@ impl Chat {
             let session = &mut state.sessions[id - 1];
             session.autonomy.sequence += 1;
             let seed = session.autonomy.sequence ^ clock.now.rotate_left(7) ^ id as u64;
-            let interval = if world.life.motion.is_some() { 8 } else if world.period == "深夜" { 28 } else { 18 };
+            let interval = if world.life.motion.is_some() { 8 }
+                else if !clock.lively || world.period == "深夜" { 90 }
+                else { 42 };
             session.autonomy.next_due = now + Duration::from_secs(interval);
             if context.pointer.is_some() {
                 session.autonomy.pointer_review = Some(session.autonomy.next_due);

@@ -324,6 +324,9 @@ impl Life {
     fn stable_duration(&self, lively: bool) -> u64 {
         let jitter = self.draw(self.changed_at);
         match (self.activity, lively, self.revision) {
+            (DesktopSit, true, _) => 60 + jitter % 61,
+            (DesktopSit, false, _) => 120 + jitter % 91,
+            (DesktopNap, _, _) => 120 + jitter % 121,
             (Idle, true, 1) => 15 + jitter % 16,
             (Idle, false, 1) => 45 + jitter % 46,
             (Idle, true, _) => 20 + jitter % 31,

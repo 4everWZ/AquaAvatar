@@ -89,6 +89,7 @@ function fallbackNavigation(q, relative, urgency, phase, omega) {
  * @param {number} [options.tailGroundY] Whale-tail floor plane height in meters (default 0.025).
  * @param {number} [options.intentSmoothMs] Exponential intent blending time constant in ms (default 95).
  * @param {boolean} [options.autoBlink] Enable autonomous natural blink overlay (default true).
+ * @param {number} [options.restYaw] Host-facing heading at rest, in radians.
  * @param {boolean} [options.navigationPolicyEnabled] Diagnostic ablation of learned navigation commands.
  */
 export function createMotionEngine(options = {}) {
@@ -130,6 +131,7 @@ export function createMotionEngine(options = {}) {
   let lastFrame = null;
   let stepCount = 0;
   let timestampMs = 0;
+  let respiration = 0;
   let activity = null;
   let activityPhase = -Math.PI / 2;
   const activityValue = new Float32Array(4); // seated, read, nap, eat
@@ -184,6 +186,7 @@ export function createMotionEngine(options = {}) {
     };
     constraints.reset(0, 0, 0);
     timestampMs = 0;
+    respiration = 0;
     lastFrame = constraints.apply(q, v, phase, 0, 0, DEFAULT_DT, false);
     lastFrame.timestampMs = timestampMs;
     stepCount = 0;
@@ -358,15 +361,26 @@ export function createMotionEngine(options = {}) {
     // Load the neck and torso against a neutral posture as momentum falls,
     // retaining purposeful lean, hand use and independent gaze.
     const travel = Math.min(1, Math.hypot(v[0], v[1], v[2]) / .42 + Math.abs(v[3]) / 3);
-    const rest = controlledHeight ? (1 - travel) * Math.min(1, activeIntent[0] + activeIntent[1]) : 0;
+    const rest = controlledHeight ? 1 - travel : 0;
     for (let i = 2; i < POSE_DIM; i++) {
       if (controlledHeight && (i === 2 || i === 3 || (i >= 14 && i <= 17))) continue;
       if (gazeTarget && [4, 5, BLENDSHAPE_START + 6, BLENDSHAPE_START + 7].includes(i)) continue;
       let velocity = v[i] + accel[i] * dt;
-      if (controlledHeight && i >= 4 && i <= 13) {
+      if (controlledHeight && i === BLENDSHAPE_START + 4) {
+        // Learned partial blinks recur on every stride, even while standing.
+        // Leave closure timing to the independent blink timer and sleep blend.
+        velocity = -q[i]*12;
+      } else if (controlledHeight && i >= BLENDSHAPE_START + 6) {
+        // A stride phase isn't a visual target. Release the previous fixation
+        // smoothly, retaining a small anticipatory offset while travelling.
+        const pull = 105;
+        velocity = (v[i] + dt * (travel*.12*accel[i] + pull*(.5-q[i])))
+          / (1 + dt*(2*Math.sqrt(pull) + dt*pull));
+      } else if (controlledHeight && i >= 4 && i <= 13) {
         const neck = i <= 6, trunk = i >= 7 && i <= 9;
-        const support = (neck ? 32 : trunk ? 25 : 10) + rest * (neck ? 98 : 75);
-        const drive = 1 - rest * (neck ? .86 : .76);
+        const still = neck || trunk ? rest : rest*Math.min(1, activeIntent[0] + activeIntent[1]);
+        const support = (neck ? 32 : trunk ? 25 : 10) + still * (neck ? 98 : 75);
+        const drive = 1 - still * (neck ? .97 : trunk ? .89 : .76);
         // Implicit spring and damper stay stable at low WebView frame rates.
         velocity = (v[i] + dt * (drive * accel[i] - support * q[i]))
           / (1 + dt * (2 * Math.sqrt(support) + dt * support));
@@ -399,11 +413,25 @@ export function createMotionEngine(options = {}) {
     activityPhase = (activityPhase + dt*clamp((navigation?.omega ?? pred.omega)*.24, 1.2, 2.7)*eat) % TWO_PI;
     const bite = eat * Math.pow(.5+.5*Math.sin(activityPhase), 2);
     frame.activityPose = { seated, read, nap, eat, bite };
+    // Breathing has its own clock, independent of strides and menu changes.
+    // Keep the head level as the ribcage rises over the planted pelvis.
+    if (controlledHeight) {
+      const rate = 1.44 + .36*travel - .22*nap + .075*Math.sin(timestampMs*.00053);
+      respiration = (respiration + dt*rate) % TWO_PI;
+      const breath = .5-.5*Math.cos(respiration + .13*Math.sin(respiration));
+      frame.secondary.breath = breath;
+      frame.chestPitch -= breath*.009;
+      // Preserve sustained affect independently of eye direction. A focused
+      // expression can persist without the iris sweeping back and forth.
+      for (const [key,channel] of [['Eye_Peek_Curious',18],['Eye_Happy_Arc',19]]) {
+        frame.blendShapes[key] = clamp(.32*frame.blendShapes[key]+.68*activeIntent[channel],0,1);
+      }
+    }
     if (!gazeTarget) {
-      const look = Math.min(1, read+nap+eat);
-      frame.headPitch = frame.headPitch*(1-look*.75) + .28*read + .35*nap + .10*eat*bite;
-      frame.headRoll = frame.headRoll*(1-nap*.8) + .13*nap;
-      frame.gaze.pitch = clamp(frame.gaze.pitch*(1-look*.8) + .24*read + .10*eat, -.42, .42);
+      frame.headPitch = frame.headPitch*(1-seated) - seated*(frame.chestPitch+frame.spinePitch);
+      frame.headRoll *= 1-seated;
+      frame.gaze.pitch = clamp(frame.gaze.pitch*(1-seated) + .24*read + .10*eat, -.42, .42);
+      frame.blendShapes.eyePitch = frame.gaze.pitch/.42;
     }
     frame.blendShapes.blink = Math.max(frame.blendShapes.blink, nap*.94);
     frame.blendShapes.jawOpen = Math.max(frame.blendShapes.jawOpen, bite*.58);

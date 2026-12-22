@@ -27,6 +27,21 @@ test('desktop turns into travel, then settles facing the viewer on the ground an
   }
 });
 
+test('stride cycles do not keep closing the eyelids between real blinks', () => {
+  for (const autoBlink of [true,false]) {
+    const engine = createMotionEngine({autoBlink,navigationWeights,restYaw:0});
+    engine.relocate([0,0,0]);
+    engine.setIntent({prompt:'idle',spatialTarget:[0,0,0]});
+    let count = 0, closed = false;
+    for (let i=0; i<60*25; i++) {
+      const blink = engine.step(1/60).blendShapes.blink;
+      if (blink>.28 && !closed) count++;
+      closed = blink>.28;
+    }
+    assert.ok(autoBlink ? count>=4 && count<=9 : count===0, String(count));
+  }
+});
+
 test('the shared frame preserves activity blends and rejects invalid support weights', () => {
   const engine = createMotionEngine();
   engine.setIntent({prompt:'read',spatialTarget:[0,0,0]});
@@ -60,10 +75,14 @@ test('a stationary desktop body supports its head and limbs without suppressing 
         assert.ok(range(key) < .12, `${y} ${prompt} ${key}: ${range(key)}`);
       }
       assert.ok(range('kneeBendL') < .02 && range('kneeBendR') < .02);
+      assert.ok(frames.every(f=>Math.hypot(f.gaze.yaw,f.gaze.pitch)<.015),
+        'after releasing a target the stride oscillator must not steer the irises');
+      assert.ok(range('headYaw') < .025 && range('headRoll') < .025);
     }
     engine.setIntent({ prompt:'read', spatialTarget });
     for (let i=0; i<180; i++) step();
     const reading = step();
-    assert.ok(reading.headPitch > .15 && Math.abs(reading.armPitchL) > .3);
+    assert.ok(reading.gaze.pitch > .15 && Math.abs(reading.armPitchL) > .3);
+    assert.ok(Math.abs(reading.headPitch+reading.chestPitch+reading.spinePitch)<.01);
   }
 });

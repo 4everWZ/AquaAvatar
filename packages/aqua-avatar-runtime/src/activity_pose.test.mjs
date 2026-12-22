@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createMotionEngine } from '../../motion-engine/index.mjs';
 import { parseGlbBrowser } from './preview_gl.mjs';
-import { evaluatePoseWorldMatrices, prepareTailFloorSamples, getActivityAnchors } from './pose_rotations.mjs';
+import { evaluatePoseWorldMatrices, prepareTailFloorSamples, getActivityAnchors, faceWeights } from './pose_rotations.mjs';
 
 const local = new URL('../../../.local/models/', import.meta.url);
 const distance = (a, b) => Math.hypot(...a.map((v,i)=>v-b[i]));
@@ -11,6 +11,18 @@ const pos = (world,i) => Array.from(world[i].slice(12,15));
 const modelFiles = ['chibi','mature'].map(form=>({
   form, path: new URL(`${form}_milestones/r18_flow/aqua_${form}_r18_flow.glb`,local),
 })).filter(model=>fs.existsSync(model.path));
+
+test('one eyelid closure per rig, with independent wink overrides preserved', () => {
+  for (const name of ['Fcl_EYE_Close','EA_blink']) {
+    const targets = [{name},{name:'eyeBlinkLeft'},{name:'EA_blink_L'}];
+    const bs = faceWeights(targets,{blink:1,Eye_Peek_Curious:.5});
+    assert.equal(bs[name],1);
+    assert.equal(bs.blink,0);
+    assert.equal(bs.Eye_Peek_Curious,0);
+    const wink = {eyeBlinkLeft:.4,blink:.1};
+    assert.equal(faceWeights(targets,wink),wink);
+  }
+});
 
 test('activity requests continuously enter, interrupt and leave support pose', () => {
   const motion = createMotionEngine();
@@ -76,13 +88,21 @@ test('both real rigs sit, hold reading pose, eat, nap and stand using continuous
         if(action==='read') {
           rig.handGap=distance(...anchors.hands);
           assert.ok(rig.handGap>.05&&rig.handGap<.30,'book grasp missing');
-          assert.ok(frame.headPitch>.12);
+          assert.ok(frame.gaze.pitch>.12);
+        }
+        if(action==='sit') {
+          const chestIndex=rig.asset.nodes.findIndex(n=>['J_Bip_C_Chest','chest'].includes(n.name));
+          const chestAt = breath => pos(evaluatePoseWorldMatrices(rig.asset.nodes,
+            {...frame,secondary:{...frame.secondary,breath}}),chestIndex);
+          const rise=chestAt(1)[1]-chestAt(0)[1];
+          assert.ok(rise>.002 && rise<.007, 'breathing should lift the chest a few millimeters');
         }
         if(action==='eat') {
           const peak=Math.max(...rig.bites),near=Math.min(...rig.bites);
           assert.ok(peak-near>.10,'hand did not move to mouth');
           assert.ok(near<.08,'snack failed to approach mouth');
         }
+        if(action!=='idle')assert.ok(Math.abs(frame.headPitch+frame.chestPitch+frame.spinePitch)<.01);
         if(action==='nap')assert.ok(frame.blendShapes.blink>.90);
       }
     }

@@ -494,7 +494,7 @@ async function checkActions() {
   const sheet = document.createElement('canvas'), ctx = sheet.getContext('2d');
   const w = 330, h = 456;
   sheet.width = w*8;
-  sheet.height = h*2;
+  sheet.height = h*2+360;
   ctx.fillStyle = '#e5edf4';
   ctx.fillRect(0,0,sheet.width,sheet.height);
   ctx.fillStyle = '#113055';
@@ -539,6 +539,19 @@ async function checkActions() {
       if (weight < .95 || (action === 'idle' && frame.activityPose.seated > .01)) throw Error('pose weight');
       if (action === 'eat') for (let i=0; i<180 && frame.activityPose.bite < .997; i++) step(1);
       sample(action === 'stroll' ? 'arrived' : action);
+      if (action === 'idle') {
+        // Stress the actual eyelid aperture and the two different eye pivots.
+        const canvas = $('canvas');
+        const y = 2*h + (form === 'chibi' ? 0 : 180);
+        const box = canvas.height*(form === 'chibi' ? .34 : .18);
+        const cy = canvas.height*(form === 'chibi' ? .39 : .245);
+        for (const [column,[yaw,pitch,blink]] of [
+          [0,0,0],[-.55,0,0],[.55,0,0],[0,-.42,0],[0,.42,0],[.55,-.42,0],[.55,0,.55],[0,0,1],
+        ].entries()) {
+          renderer.render({...frame,gaze:{yaw,pitch},blendShapes:{...frame.blendShapes,blink}});
+          ctx.drawImage(canvas,(canvas.width-box)/2,cy-box*.26,box,box*.52,column*w,y,w,172);
+        }
+      }
       if (action === 'sit') sample('support',Math.PI/2);
       if (Math.abs(frame.rootYaw) > .08) throw Error('sideways '+frame.rootYaw);
     }

@@ -3,7 +3,7 @@
 // (up to 256 joints), Face SDF spherical-normal bias, 2-step cel ramp, angel-ring & Fresnel rim,
 // proper alpha/blend sorting, and alpha-aware inverted-hull outline.
 
-import { evaluatePoseWorldMatrices, prepareTailFloorSamples } from './pose_rotations.mjs';
+import { evaluatePoseWorldMatrices, prepareTailFloorSamples, faceWeights } from './pose_rotations.mjs';
 import { computeDayNightLighting } from './aqua_space.ts';
 import type { ParsedGlbAsset, GlbPrimitive } from './glb_loader.ts';
 import { compileShaderProgram, DEFAULT_AQUA_PALETTE, hexToRgbTuple } from './npr_shader.ts';
@@ -481,7 +481,7 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
 
   const applyMorphs = (prim: GpuPrimitive, pose: PoseFrame) => {
     if (!prim.src.morphTargets.length) return;
-    const bs = pose.blendShapes;
+    const bs = faceWeights(prim.src.morphTargets,pose.blendShapes);
     let hash = '';
     for (let ti = 0; ti < prim.src.morphTargets.length; ti++) {
       const mt = prim.src.morphTargets[ti];

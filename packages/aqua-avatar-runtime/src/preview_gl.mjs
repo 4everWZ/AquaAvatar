@@ -1,7 +1,7 @@
 // Browser-native ESM WebGL2 GLB 2.0 SkinnedMesh + MorphTarget + NPR helper for preview.html (zero bundler/TS/Tauri).
 // Supports up to 256 joints via RGBA32F DataTexture, glTF 2.0 sparse accessors, runtime BlendShapes + aliases,
 // COLOR_0, doubleSided, alphaMode (OPAQUE/MASK/BLEND) + alphaCutoff, non-skinned node transforms, and Chibi/Mature rigs.
-import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples, getActivityAnchors } from './pose_rotations.mjs';
+import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples, getActivityAnchors, faceWeights } from './pose_rotations.mjs';
 import { createActivityProps } from './activity_props.mjs';
 
 // A 2-D target does not specify depth. Intersect its camera ray with a plane
@@ -397,7 +397,7 @@ export function createBrowserGlRenderer(canvas) {
   function applyMorphs(p, pose) {
     const targets = p.src.targets;
     if (!targets || !targets.length) return;
-    const bs = pose?.blendShapes;
+    const bs = faceWeights(targets,pose?.blendShapes);
     let hash = '';
     for (let ti = 0; ti < targets.length; ti++) {
       hash += resolveMorphWeightBrowser(targets[ti].name, bs, p.defW[ti] ?? 0).toFixed(2) + ',';
