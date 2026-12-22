@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createWindowEncounter,createWindowEdgeAttention,createScopedEdgeSession} from './window_encounter.mjs';
+import {createWindowEncounter,createWindowEdgeAttention,createScopedEdgeSession,createWindowEdgeReview} from './window_encounter.mjs';
 import {createMotionEngine} from '../../../packages/motion-engine/index.mjs';
 import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 
@@ -148,6 +148,23 @@ test('the native authority can revoke a new source before its open reply arrives
   const waiting=source.open('open_far',[100,100]);await sent;
   source.nativeRevoked(4);completeOpen({token:4,sample:sample(0,away)});await waiting;
   assert.equal(source.current(),null);assert.equal(source.offer(),null);assert.equal(closed,4);
+});
+
+test('one semantic review: ignore, intervening activity or lost observation cannot move eyes',async()=>{
+  for(const [choice,failure] of [['ignore',''],['glance','world'],['glance','expired'],['glance',''],[null,'offline']]){
+    let applied=0,calls=0,rev=7,now=30,live=true,finish;
+    const pending=new Promise(r=>{finish=r;}),cue={id:1,edge:'left'};
+    const source={current:()=>4,offer:()=>live?cue:null,accept:()=>{applied++;return true;}};
+    const review=createWindowEdgeReview({source,revision:()=>rev,now:()=>now,decide:q=>{
+      assert.deepEqual(q,{token:4,encounter:1,side:'left',revision:7});calls++;return pending;
+    }});
+    assert.equal(review.offer(null),null);const p=review.offer(cue);assert.equal(p,review.offer(cue));assert.equal(calls,1);
+    if(failure==='world')rev++;if(failure==='expired')live=false;now+=1060;
+    finish({status:choice?'model':'no_backend',decision:choice,nativeCurrent:true});
+    const r=await p;assert.equal(r.decision,choice);assert.equal(r.applied,choice==='glance'&&!failure);
+    assert.equal(applied,+r.applied);assert.equal(review.attempts(),1);
+    assert.equal(review.offer(cue),p);assert.equal(calls,1);assert.equal(review.latest(),r);
+  }
 });
 
 const enableWindows = process.platform==='win32' && process.env.AQUA_VERIFY_OWNED_WINDOWS==='1';

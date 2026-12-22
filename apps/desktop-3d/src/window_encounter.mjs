@@ -85,7 +85,7 @@ export function createWindowEdgeAttention(setTarget) {
 
 // One explicitly opened source. Native samples establish dwell on their own monotonic
 // clock; a slow IPC or expired sample cannot buy extra time. An offer isn't a grant.
-export function createScopedEdgeSession({invoke,setTarget,now,eyeHeight}) {
+export function createScopedEdgeSession({invoke,setTarget,now,eyeHeight,onOffer}) {
   const detector=createWindowEncounter(), eyes=createWindowEdgeAttention(setTarget);
   let epoch=0,token=null,lease=null,sync=null,revokedThrough=0;
   function reset() {epoch++;token=lease=sync=null;detector.clear();eyes.clear();}
@@ -96,7 +96,7 @@ export function createScopedEdgeSession({invoke,setTarget,now,eyeHeight}) {
     if(now()-start>=250){sync=lease=null;detector.clear();eyes.clear();return null;}
     sync={at:result.sample.at,start};
     const cue=detector.observe({...result.sample,scope:String(token)});
-    if(!cue){lease=null;eyes.clear();}
+    if(!cue){lease=null;eyes.clear();}else if(onOffer)onOffer(cue);
     return cue;
   }
   async function close() {
@@ -127,4 +127,32 @@ export function createScopedEdgeSession({invoke,setTarget,now,eyeHeight}) {
   }
   function nativeRevoked(id){if(Number.isSafeInteger(id))revokedThrough=Math.max(revokedThrough,id);if(id===token)reset();}
   return {open,pull,close,offer,accept,advance,nativeRevoked,current:()=>token};
+}
+
+// Each encounter gets one review, whether the model ignores it, fails or answers too late.
+export function createWindowEdgeReview({source,revision,decide,now}){
+  let key=null,count=0,pending=null,last=null;
+  function offer(cue){
+    const token=source.current();if(!cue||token===null)return null;
+    const next=token+':'+cue.id;
+    if(key===next)return pending;
+    key=next;count++;last=null;
+    const rev=revision(),start=now();
+    pending=(async()=>{
+      let reply;
+      try{reply=await decide({token,encounter:cue.id,side:cue.edge,revision:rev});}
+      catch{reply={status:'unavailable',decision:null,nativeCurrent:false};}
+      const alive=source.current()===token&&source.offer()?.id===cue.id;
+      const current=reply.nativeCurrent===true&&revision()===rev;
+      const decision=reply.status==='model'&&['ignore','glance'].includes(reply.decision)?reply.decision:null;
+      const applied=Boolean(decision==='glance'&&alive&&current&&source.accept(cue.id));
+      const result={token,id:cue.id,status:reply.status,decision,applied,
+        disposition:!decision?reply.status:!current?'superseded':!alive?'expired':applied?'accepted':'ignored',
+        modelMs:reply.modelMs??null,replyMs:Math.round(now()-start)};
+      if(key===next)last=result;
+      return result;
+    })();
+    return pending;
+  }
+  return {offer,latest:()=>last,attempts:()=>count};
 }

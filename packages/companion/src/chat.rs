@@ -7,6 +7,9 @@ use super::{
 };
 use serde::Serialize;
 use crate::chat_image::SelectedPng;
+#[path = "chat_attention.rs"]
+mod chat_attention;
+pub use self::chat_attention::{AttentionReview, AttentionReviewStatus, EdgePreference};
 #[path = "chat_voice.rs"]
 mod voice;
 pub use self::voice::{VoiceClip, VoiceWire};

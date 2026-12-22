@@ -189,6 +189,14 @@ fn desktop_model(form: &str, packaged: Option<PathBuf>, legacy: bool) -> Result<
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let mut host = DesktopHostState::new_ephemeral();
     #[cfg(debug_assertions)]
+    if super::window_edge_fixture::timing_choices(){host.chat=super::window_edge_fixture::timing_chat();}
+    #[cfg(debug_assertions)]
+    if super::window_edge_fixture::live_choices(){
+        let alias=std::env::var("AQUA_OMNI_CHECK_SSH").map_err(|_|"请指定专用测试机 SSH 别名。")?;
+        let backend=aqua_companion::jetson::image_check_backend(alias).ok_or("无效的测试机别名。")?;
+        host.chat=Chat::new(Some(backend),ChatStore::in_memory(),true,Arc::new(|_,_|{}));
+    }
+    #[cfg(debug_assertions)]
     if readback_check(){host.chat=super::readback::fixture();}
     #[cfg(debug_assertions)]
     if voice_check() {
@@ -386,7 +394,7 @@ fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], Strin
 #[tauri::command]
 pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
-        "verifying": verifying(), "edgeCheck":super::window_edge_fixture::enabled(), "liveCheck": live_check(), "imageCheck": image_check(), "readbackCheck": readback_check(), "readbackAllowed": readback_allowed(&state), "readbackActive": readback_check() && state.readback.active(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
+        "verifying": verifying(), "edgeCheck":super::window_edge_fixture::enabled(), "edgeChoices":super::window_edge_fixture::choices(), "edgeModel":super::window_edge_fixture::live_choices(), "edgeTiming":super::window_edge_fixture::timing_choices(), "liveCheck": live_check(), "imageCheck": image_check(), "readbackCheck": readback_check(), "readbackAllowed": readback_allowed(&state), "readbackActive": readback_check() && state.readback.active(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
         "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
         "actionCheck": std::env::args().any(|a| a == "--verify-actions"),
         "observeMotion": std::env::args().any(|a| a == "--observe-motion"),

@@ -431,6 +431,13 @@ impl Backend for Jetson {
             "stream": true, "temperature": 0.7, "cache_prompt": false,
             "response_format": {"type":"json_schema","json_schema":{"name":"AquaDecision","schema":schema,"strict":true}}
         }).to_string();
+        // Image/text verification targets the already isolated workstation loopback,
+        // never the everyday Orin container. The request still uses the regular SSE+schema path.
+        #[cfg(debug_assertions)]
+        if self.chat_pilot {
+            let remote=AUTONOMY_REMOTE.replace("docker exec -i aqua-companion python3 ","python3 ").replace("127.0.0.1:8080/v1/","127.0.0.1:18082/v1/");
+            return self.execute_remote(&remote,payload,StreamKind::Autonomy,cancel,emit).map(|r|r.done);
+        }
         self.execute_remote(AUTONOMY_REMOTE, payload, StreamKind::Autonomy, cancel, emit).map(|result| result.done)
     }
 

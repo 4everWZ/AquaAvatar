@@ -440,6 +440,7 @@ fn main() {
             desktop::desktop_read,
             desktop::desktop_status,
             window_edge_fixture::verify_edge_fixture,
+            window_edge_fixture::review_window_encounter,
             desktop::desktop_close,
             interaction::desktop_cursor,
             interaction::desktop_scale,

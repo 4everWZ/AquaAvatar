@@ -1,0 +1,236 @@
+//! A window encounter offers attention only. The ordinary life scheduler, conversation
+//! and persistent memory keep their own authority; this read-only review writes none.
+use super::{Chat, ChatRequest, Message};
+use crate::reading::ReadingPhase;
+use serde::{Deserialize, Serialize};
+use std::{
+    panic::{catch_unwind, AssertUnwindSafe},
+    sync::atomic::{AtomicBool, Ordering},
+};
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EdgePreference {
+    Ignore,
+    Glance,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttentionReviewStatus {
+    Model,
+    NoBackend,
+    Superseded,
+    Unavailable,
+    Invalid,
+}
+#[derive(Debug, Serialize)]
+pub struct AttentionReview {
+    pub status: AttentionReviewStatus,
+    pub decision: Option<EdgePreference>,
+}
+impl AttentionReview {
+    fn no(status: AttentionReviewStatus) -> Self {
+        Self {
+            status,
+            decision: None,
+        }
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Output {
+    action: EdgePreference,
+}
+fn parse(raw: &str) -> Option<EdgePreference> {
+    serde_json::from_str::<Output>(raw.trim())
+        .ok()
+        .map(|v| v.action)
+}
+const SYSTEM:&str=concat!(include_str!("../../../tools/jetson-chat/persona.txt"),"\n这是一次无声的注意选择。ignore 表示维持原来的视线，glance 表示短暂看向观察到的物体。两种选择都保留你正在做的事。只填写指定的 JSON。");
+impl Chat {
+    /// One source, one transient geometry-only opportunity. No text or instrument
+    /// readings from the user's desktop, book, memories or chat enter this request.
+    pub fn consider_window_edge(
+        &self,
+        id: usize,
+        revision: u64,
+        cancel: &AtomicBool,
+    ) -> AttentionReview {
+        use AttentionReviewStatus::*;
+        let context = || {
+            let state = self.state.lock().ok()?;
+            if state.active.is_some()
+                || state.invitation.is_some()
+                || state.autonomy_run.is_some()
+                || cancel.load(Ordering::Acquire)
+            {
+                return None;
+            }
+            let session = state.sessions.get(id.checked_sub(1)?)?;
+            let w = &session.world;
+            let life = w.life.snapshot();
+            if life.revision != revision {
+                return None;
+            }
+            let reading = life.reading.as_ref().map(|r| r.phase) == Some(ReadingPhase::Reading);
+            let activity = if reading {
+                "正在读书"
+            } else if life.motion.is_some() {
+                "沿已经定下的路线行走"
+            } else {
+                match life.posture.as_str() {
+                    "nap" | "sleep" => "正在休息",
+                    "sit" => "坐着",
+                    "eat" => "正在吃东西",
+                    _ => "空闲",
+                }
+            };
+            Some(((session.epoch,session.revision),serde_json::json!({"当前活动":activity,"精力":match life.energy{0..=25=>"低",26..=50=>"平常",_=>"充足"},"观察":"有一个可见窗沿移到了身边，并停了一会儿。"}).to_string()))
+        };
+        let Some((world_id, text)) = context() else {
+            return AttentionReview::no(Superseded);
+        };
+        let Some(backend) = self.backend.as_deref() else {
+            return AttentionReview::no(NoBackend);
+        };
+        let schema = serde_json::json!({"type":"object","properties":{"action":{"type":"string","enum":["ignore","glance"]}},"required":["action"],"additionalProperties":false});
+        let req = ChatRequest {
+            messages: vec![Message {
+                role: "user".into(),
+                text,
+            }],
+            scene: String::new(),
+            summary: None,
+            memories: vec![],
+            max_tokens: 16,
+            reset_cache: false,
+        };
+        let mut out = String::new();
+        let mut overflow = false;
+        let ran = catch_unwind(AssertUnwindSafe(|| {
+            backend.decide_motion(&req, SYSTEM, &schema, cancel, &mut |chunk| {
+                if chunk.len() > 128usize.saturating_sub(out.len()) {
+                    overflow = true;
+                } else {
+                    out.push_str(chunk);
+                }
+            })
+        }));
+        if !context().is_some_and(|(now, _)| now == world_id) {
+            return AttentionReview::no(Superseded);
+        }
+        if !matches!(ran, Ok(Ok(_))) {
+            return AttentionReview::no(Unavailable);
+        }
+        if !overflow {
+            if let Some(reply) = parse(&out) {
+                return AttentionReview {
+                    status: Model,
+                    decision: Some(reply),
+                };
+            }
+        }
+        AttentionReview::no(Invalid)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        autonomy::{Attention, AutonomyContext},
+        chat::{Backend, ChatDoneMeta, CompactTurn, Failure, ProbeMeta},
+        chat_store::ChatStore,
+    };
+    use std::sync::{Arc, Mutex};
+    struct Fixture {
+        out: &'static str,
+        inputs: Mutex<Vec<String>>,
+    }
+    impl Backend for Fixture {
+        fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> {
+            Ok(ProbeMeta::default())
+        }
+        fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> {
+            unreachable!()
+        }
+        fn run(
+            &self,
+            req: &ChatRequest,
+            _: &AtomicBool,
+            emit: &mut dyn FnMut(&str),
+        ) -> Result<ChatDoneMeta, Failure> {
+            assert!(req.scene.is_empty() && req.memories.is_empty() && req.summary.is_none());
+            assert_eq!(req.messages.len(), 1);
+            self.inputs
+                .lock()
+                .unwrap()
+                .push(req.messages[0].text.clone());
+            emit(self.out);
+            Ok(ChatDoneMeta::default())
+        }
+    }
+    fn fixture(model: Option<Arc<dyn Backend>>) -> Chat {
+        let c = Chat::new(model, ChatStore::in_memory(), true, Arc::new(|_, _| {}));
+        c.enable_desktop_actions(1).unwrap();
+        c
+    }
+    #[test]
+    fn only_two_choices_neither_changes_life() {
+        let obs = AutonomyContext {
+            point: [0.5, 1.],
+            visible: true,
+            allow_motion: true,
+            attention: Attention::Free,
+            fullscreen: false,
+            category: None,
+            pointer: None,
+        };
+        for (body, expected) in [
+            (r#"{"action":"glance"}"#, Some(EdgePreference::Glance)),
+            (r#"{"action":"ignore"}"#, Some(EdgePreference::Ignore)),
+            (r#"{"action":"glance","speak":"hi"}"#, None),
+            (r#"{"action":"move"}"#, None),
+        ] {
+            let m = Arc::new(Fixture {
+                out: body,
+                inputs: Mutex::new(vec![]),
+            });
+            let c = fixture(Some(m.clone()));
+            let state = c.desktop_action(1, "stroll", obs).unwrap();
+            let quiet = AtomicBool::new(false);
+            assert!(state.motion.is_some());
+            assert_eq!(
+                c.consider_window_edge(1, state.revision, &quiet).decision,
+                expected
+            );
+            assert_eq!(c.world_context(1).unwrap().0.life, state);
+            let log = m.inputs.lock().unwrap();
+            assert_eq!(log.len(), 1);
+            assert!(log[0].contains("行走"));
+            assert!(
+                !log[0].contains("ignore")
+                    && !log[0].contains("glance")
+                    && !log[0].contains("坐标")
+            );
+        }
+    }
+    #[test]
+    fn missing_model_or_stale_state_is_not_a_model_choice() {
+        let c = fixture(None);
+        let rev = c.world_context(1).unwrap().0.life.revision;
+        assert_eq!(
+            c.consider_window_edge(1, rev, &AtomicBool::new(false))
+                .status,
+            AttentionReviewStatus::NoBackend
+        );
+        assert_eq!(
+            c.consider_window_edge(1, rev + 1, &AtomicBool::new(false))
+                .status,
+            AttentionReviewStatus::Superseded
+        );
+        assert_eq!(
+            c.consider_window_edge(1, rev, &AtomicBool::new(true))
+                .status,
+            AttentionReviewStatus::Superseded
+        );
+    }
+}

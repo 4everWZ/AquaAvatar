@@ -9,10 +9,7 @@ function eq(a,b) {
   const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&eq(a[k],b[k]));
 }
 
-export async function checkWindowHost(h){
-  const s=h.source;let phase='start';
-  const life=async()=>(await h.invoke('desktop_status')).chat.world_state.life;
-  const step=n=>{let f;while(n-->0)f=h.step();return f;};
+function observeFace(h){
   function pixels(p){
     const c=h.canvas(),gl=c.getContext('webgl2');h.draw(p);
     const a=new Uint8Array(c.width*c.height*4);
@@ -29,21 +26,6 @@ export async function checkWindowHost(h){
     const css=c.getBoundingClientRect();
     return [Math.ceil((r-l+1)*css.width/c.width),Math.ceil((b-t+1)*css.height/c.height)];
   }
-  const report={};
-  const open=async mode=>{await s.open(mode,extent());await s.pull('sample');};
-  async function settle(op,positive){
-    let cue=await s.pull(op);const start=performance.now();
-    while(performance.now()-start<620){
-      const before=performance.now();cue=await s.pull()||cue;
-      if(cue&&positive)break;
-      if(!positive)ensure(!cue,'false encounter: '+op);
-      ensure(performance.now()-before<250,'fixture sampling exceeded expiry');
-    }
-    ensure(!!cue===positive,'encounter result '+op+' expected '+positive);
-    if(positive)ensure(cue.stableMs>=500,'native dwell was skipped');
-    return cue;
-  }
-  const bookKey=reading=>({phase:reading?.phase,key:reading?.book?.key,mark:reading?.book?.bookmark});
   const counts=(base,driven)=>{
     const a=pixels(base),b=pixels({...base,gaze:driven.gaze}),w=h.canvas().width;
     const changes=[];
@@ -89,6 +71,29 @@ export async function checkWindowHost(h){
     });
     return {eyes,cx:(regions[0][0]+regions[1][2])/2,cy:(regions[0][1]+regions[1][3])/2,width:(regions[1][2]-regions[0][0])*1.5};
   };
+  return {extent,counts};
+}
+
+export async function checkWindowHost(h){
+  const s=h.source;let phase='start';
+  const life=async()=>(await h.invoke('desktop_status')).chat.world_state.life;
+  const step=n=>{let f;while(n-->0)f=h.step();return f;};
+  const {extent,counts}=observeFace(h);
+  const report={};
+  const open=async mode=>{await s.open(mode,extent());await s.pull('sample');};
+  async function settle(op,positive){
+    let cue=await s.pull(op);const start=performance.now();
+    while(performance.now()-start<620){
+      const before=performance.now();cue=await s.pull()||cue;
+      if(cue&&positive)break;
+      if(!positive)ensure(!cue,'false encounter: '+op);
+      ensure(performance.now()-before<250,'fixture sampling exceeded expiry');
+    }
+    ensure(!!cue===positive,'encounter result '+op+' expected '+positive);
+    if(positive)ensure(cue.stableMs>=500,'native dwell was skipped');
+    return cue;
+  }
+  const bookKey=reading=>({phase:reading?.phase,key:reading?.book?.key,mark:reading?.book?.bookmark});
   async function sheet(stats,poses){
     const c=h.canvas(), strip=document.createElement('canvas');strip.width=900;strip.height=225;
     const ctx=strip.getContext('2d');ctx.fillStyle='#edf3f6';ctx.fillRect(0,0,strip.width,strip.height);
@@ -187,4 +192,69 @@ export async function checkWindowHost(h){
     await h.posture('idle');
     return report;
   }catch(e){throw Error(phase+': '+String(e));}
+}
+
+// No manual call to accept in this verifier. Only a timely decision from the shared
+// model may obtain the lease. This is the same real encounter, with different activities.
+export async function checkWindowChoices(h,review,liveModel,timing){
+  const {source:s}=h,{extent,counts}=observeFace(h);
+  const readLife=async()=>(await h.invoke('desktop_status')).chat.world_state.life;
+  const step=(n=1)=>{let f;while(n-->0)f=h.step();return f;};
+  async function setup(activity){
+    let l=await readLife();
+    if(l.reading&&l.reading.phase!=='shelved'){
+      l=await h.invoke('desktop_read',{revision:l.revision,action:{kind:'stop'}});await h.adoptLife(l);
+    }
+    l=await h.posture('idle');
+    if(activity==='reading')for(const action of [{kind:'select',book:{id:'aqua-mountain-light',edition:'1'}},
+      {kind:'take_book'},{kind:'seat'},{kind:'progress',unit:0,offset:2}]){
+      if(action.kind==='progress'&&l.reading?.book?.bookmark?.offset===2)continue;
+      l=await h.invoke('desktop_read',{revision:l.revision,action});
+    }
+    await h.adoptLife(l);step(190);return l;
+  }
+  await setup('idle');await s.open('open_near',extent());
+  let until=performance.now()+640;while(performance.now()<until)await s.pull();
+  ensure(review.attempts()===0,'a pasted-on window generated a model request');await s.close();
+  const rows=[];
+  const cases=timing?[['idle','timely'],['reading','ignore'],['reading','late'],['idle','dnd'],['reading','world']]:[['idle'],['reading'],['reading'],['idle']];
+  const privacy=value=>h.invoke('care_tick',{signal:{app_category:'other',continuous_typing_secs:0,dnd_active:value,fullscreen_active:false,privacy_paused:false}});
+  for(const [activity,control] of cases){
+    let l=await setup(activity),body=h.body();const rest=step(3),before=review.attempts();
+    await s.open('open_far',extent());await s.pull();await s.pull('near');
+    const original=s.current();let issued=null,r=null,visible=null,peak=0,intervened=false;const begin=performance.now();
+    while(performance.now()-begin<6800){
+      if(s.current()===null)await sleep(25);
+      const cue=await s.pull();
+      if(cue&&issued===null)issued=performance.now();
+      if(issued!==null&&!intervened&&performance.now()-issued>95){
+        if(control==='dnd'){intervened=true;await privacy(true);}
+        if(control==='world'){intervened=true;l=await h.posture('sit');body=h.body();}
+      }
+      const f=step(3);peak=Math.max(peak,Math.abs(f.gaze.yaw-rest.gaze.yaw));
+      const result=review.latest();if(result?.token===original)r=result;
+      if(r?.applied && !visible && f.blendShapes.blink<.03&&Math.abs(f.gaze.yaw-rest.gaze.yaw)>.10){
+        const e=counts({...f,gaze:rest.gaze},f).eyes;
+        if(e.every(q=>q.pixels>=6&&q.positive))visible={eyes:e.map(q=>q.pixels),sinceOfferMs:Math.round(performance.now()-issued)};
+      }
+      if(r&&(!r.applied||visible||!s.offer()))break;
+    }
+    ensure(issued!==null&&r&&review.attempts()===before+1,'no single completed semantic opportunity');
+    if(timing){
+      if(control==='timely')ensure(r.disposition==='accepted'&&visible,'timely control did not reach both real eyes');
+      if(control==='ignore')ensure(r.disposition==='ignored'&&!visible,'explicit ignore was misapplied');
+      if(control==='late')ensure(r.decision==='glance'&&r.disposition==='expired'&&!visible,'late valid proposal took back attention');
+      if(control==='world'||control==='dnd')ensure(intervened&&r.disposition==='superseded'&&!visible,'intervening owner failed to cancel '+control+': '+JSON.stringify(r));
+    }
+    else if(liveModel)ensure(r.status==='model'&&r.decision,'missing real valid model response: '+JSON.stringify(r));
+    else ensure(r.status==='no_backend'&&r.decision===null&&!r.applied,'lack of backend became a choice');
+    const final=await readLife();
+    ensure(l.revision===final.revision&&eq(l.reading,final.reading)&&eq(l.motion,final.motion)&&eq(body,h.body()),'attention modified current life');
+    if(!r.applied)ensure(peak<.03,'an unaccepted choice moved the eyes');
+    rows.push({activity,control,choice:r.decision,status:r.status,disposition:r.disposition,modelMs:r.modelMs,replyMs:r.replyMs,
+      firstVisibleMs:visible?.sinceOfferMs??null,irisPixels:visible?.eyes??null,revision:l.revision,bookmark:l.reading?.book?.bookmark??null});
+    await s.close();if(control==='dnd')await privacy(false);
+  }
+  await h.posture('idle');
+  return {provenance:timing?'scheduled test fixture':liveModel?'dedicated LFM backend':'no backend',manualAccept:false,scope:'owned windows only',order:timing?'timing controls':'ABBA',attempts:review.attempts(),rows};
 }

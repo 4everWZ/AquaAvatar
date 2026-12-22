@@ -716,18 +716,22 @@ try {
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
   if(status.edgeCheck){
     stage='hidden owned-window attention';
-    const {createScopedEdgeSession}=await import('./window_encounter.mjs');
+    const {createScopedEdgeSession,createWindowEdgeReview}=await import('./window_encounter.mjs');
     const {EYE_HEIGHT}=await import('../../../packages/motion-engine/constraints.mjs');
-    const {checkWindowHost}=await import('./check_window_host.mjs');
+    const {checkWindowHost,checkWindowChoices}=await import('./check_window_host.mjs');
+    let review;
     edgeSource=createScopedEdgeSession({invoke:q=>invoke('verify_edge_fixture',q),
-      setTarget:p=>engine.setGazeTarget(p),now:()=>performance.now(),eyeHeight:EYE_HEIGHT});
+      setTarget:p=>engine.setGazeTarget(p),now:()=>performance.now(),eyeHeight:EYE_HEIGHT,onOffer:cue=>review?.offer(cue)});
+    if(status.edgeChoices)review=createWindowEdgeReview({source:edgeSource,revision:()=>shelfVersion,
+      decide:q=>invoke('review_window_encounter',q),now:()=>performance.now()});
     const unsubscribe=await window.__TAURI__.event.listen('aqua:owned-edge-revoked',({payload})=>edgeSource.nativeRevoked(payload));
     try{
       wire();await permit(false);await poll();
-      const result=await checkWindowHost({source:edgeSource,rig:()=>checkRig,invoke,posture,switchForm,refreshLife:poll,authorizeMotion:()=>permit(true),
+      const host={source:edgeSource,rig:()=>checkRig,invoke,posture,switchForm,refreshLife:poll,authorizeMotion:()=>permit(true),
         readPose:()=>frame,step:()=>stepBody(1/60),canvas:()=>$('canvas'),draw:p=>renderer.render(p),
         body:()=>({grant,generation,stroll,target:[...engine.getState().target],moving:nav.moving()}),
-        follow:()=>nav.follow(frame),adoptLife:life=>applyLife({life,mood,blocked:false},attention.observe())});
+        follow:()=>nav.follow(frame),adoptLife:life=>applyLife({life,mood,blocked:false},attention.observe())};
+      const result=review?await checkWindowChoices(host,review,status.edgeModel,status.edgeTiming):await checkWindowHost(host);
       await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
     }finally{unsubscribe();await edgeSource.close();}
   } else if (status.actionCheck) {
