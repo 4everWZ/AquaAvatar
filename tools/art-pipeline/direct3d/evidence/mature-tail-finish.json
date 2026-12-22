@@ -1,0 +1,1024 @@
+{
+  "status": "Isolated Mature tail: ventral pigment and better compression under a limited matched weight probe are separate from a rejected real edge-rounding trial. No pelvis, animation delivery, or runtime promotion.",
+  "base": "Corrected 7,152-triangle private CPU replay, source defined in original AquaAvatar a0467a3. No new neural sampling.",
+  "material": {
+    "condition": "Matched cut height, upper-root centre and common silhouette interior (margin 1% H). CIE76 in D65 sRGB; high-frequency diagnostic uses Gaussian sigma 1.5% H. The lateral drawing is withheld from pigment fitting.",
+    "metrics": {
+      "ventral_from_drawing": {
+        "middle_shaft": {
+          "shared_interior_samples": 11416,
+          "median_deltaE76_old_new": [
+            19.98,
+            2.39
+          ],
+          "p90_deltaE76_old_new": [
+            42.51,
+            12.8
+          ],
+          "median_srgb8_art_old_new": [
+            [
+              166,
+              163,
+              205
+            ],
+            [
+              131,
+              167,
+              232
+            ],
+            [
+              163,
+              159,
+              201
+            ]
+          ],
+          "high_frequency_rms_rgb8_p90_art_old_new": [
+            25.78,
+            10.7,
+            8.01
+          ]
+        },
+        "flukes": {
+          "shared_interior_samples": 15119,
+          "median_deltaE76_old_new": [
+            28.17,
+            1.53
+          ],
+          "p90_deltaE76_old_new": [
+            41.04,
+            6.76
+          ],
+          "median_srgb8_art_old_new": [
+            [
+              224,
+              219,
+              237
+            ],
+            [
+              144,
+              175,
+              235
+            ],
+            [
+              219,
+              214,
+              234
+            ]
+          ],
+          "high_frequency_rms_rgb8_p90_art_old_new": [
+            15.53,
+            17.28,
+            3.78
+          ]
+        },
+        "all": {
+          "shared_interior_samples": 36434,
+          "median_deltaE76_old_new": [
+            23.34,
+            2.13
+          ],
+          "p90_deltaE76_old_new": [
+            42.78,
+            10.92
+          ],
+          "median_srgb8_art_old_new": [
+            [
+              186,
+              182,
+              217
+            ],
+            [
+              134,
+              168,
+              231
+            ],
+            [
+              185,
+              181,
+              217
+            ]
+          ],
+          "high_frequency_rms_rgb8_p90_art_old_new": [
+            24.52,
+            13.78,
+            8.19
+          ]
+        }
+      },
+      "lateral_not_used_to_fit_pigment": {
+        "middle_shaft": {
+          "shared_interior_samples": 11220,
+          "median_deltaE76_old_new": [
+            14.9,
+            13.84
+          ],
+          "p90_deltaE76_old_new": [
+            28.21,
+            33.02
+          ],
+          "median_srgb8_art_old_new": [
+            [
+              158,
+              158,
+              204
+            ],
+            [
+              116,
+              146,
+              213
+            ],
+            [
+              97,
+              113,
+              175
+            ]
+          ],
+          "high_frequency_rms_rgb8_p90_art_old_new": [
+            24.09,
+            10.33,
+            6.9
+          ]
+        },
+        "flukes": {
+          "shared_interior_samples": 8833,
+          "median_deltaE76_old_new": [
+            21.8,
+            19.08
+          ],
+          "p90_deltaE76_old_new": [
+            41.86,
+            43.07
+          ],
+          "median_srgb8_art_old_new": [
+            [
+              147,
+              167,
+              222
+            ],
+            [
+              162,
+              183,
+              233
+            ],
+            [
+              180,
+              183,
+              221
+            ]
+          ],
+          "high_frequency_rms_rgb8_p90_art_old_new": [
+            29.47,
+            17.04,
+            10.0
+          ]
+        },
+        "all": {
+          "shared_interior_samples": 29220,
+          "median_deltaE76_old_new": [
+            17.71,
+            18.84
+          ],
+          "p90_deltaE76_old_new": [
+            38.54,
+            40.21
+          ],
+          "median_srgb8_art_old_new": [
+            [
+              136,
+              149,
+              203
+            ],
+            [
+              137,
+              166,
+              228
+            ],
+            [
+              131,
+              144,
+              195
+            ]
+          ],
+          "high_frequency_rms_rgb8_p90_art_old_new": [
+            27.99,
+            14.9,
+            9.64
+          ]
+        }
+      },
+      "protected_dorsal": {
+        "middle_shaft": {
+          "shared_interior_samples": 11285,
+          "median_deltaE76_old_new": [
+            1.78,
+            1.78
+          ],
+          "p90_deltaE76_old_new": [
+            6.25,
+            6.25
+          ],
+          "median_srgb8_art_old_new": [
+            [
+              63,
+              77,
+              144
+            ],
+            [
+              64,
+              78,
+              144
+            ],
+            [
+              64,
+              78,
+              144
+            ]
+          ],
+          "high_frequency_rms_rgb8_p90_art_old_new": [
+            14.17,
+            4.5,
+            4.5
+          ]
+        },
+        "flukes": {
+          "shared_interior_samples": 15226,
+          "median_deltaE76_old_new": [
+            3.5,
+            3.5
+          ],
+          "p90_deltaE76_old_new": [
+            11.31,
+            11.31
+          ],
+          "median_srgb8_art_old_new": [
+            [
+              141,
+              163,
+              224
+            ],
+            [
+              133,
+              161,
+              224
+            ],
+            [
+              133,
+              161,
+              224
+            ]
+          ],
+          "high_frequency_rms_rgb8_p90_art_old_new": [
+            22.2,
+            4.44,
+            4.44
+          ]
+        },
+        "all": {
+          "shared_interior_samples": 36257,
+          "median_deltaE76_old_new": [
+            2.53,
+            2.53
+          ],
+          "p90_deltaE76_old_new": [
+            9.29,
+            9.29
+          ],
+          "median_srgb8_art_old_new": [
+            [
+              81,
+              100,
+              173
+            ],
+            [
+              81,
+              99,
+              172
+            ],
+            [
+              81,
+              99,
+              172
+            ]
+          ],
+          "high_frequency_rms_rgb8_p90_art_old_new": [
+            19.37,
+            4.51,
+            4.51
+          ]
+        }
+      }
+    },
+    "same_mesh_and_faces": true
+  },
+  "geometry": {
+    "baseline": {
+      "vertices": 3578,
+      "faces": 7152,
+      "rim": {
+        "thickest_observed_rim_join_H_u_dx": [
+          0.304,
+          0.816,
+          -0.3494
+        ],
+        "area": "both distal front/back rim joins; .78<u<.958; |x|>.20H",
+        "length_weighted_dihedral_deg_p50_p90_p99": [
+          33.37,
+          70.23,
+          117.91
+        ],
+        "boundary_wall_height_H_p50_p90_p99": [
+          0.0063,
+          0.0569,
+          0.2677
+        ]
+      }
+    },
+    "target": {
+      "vertices": 7632,
+      "faces": 15260,
+      "rim": {
+        "thickest_observed_rim_join_H_u_dx": [
+          0.274,
+          0.816,
+          -0.3494
+        ],
+        "area": "both distal front/back rim joins; .78<u<.958; |x|>.20H",
+        "length_weighted_dihedral_deg_p50_p90_p99": [
+          34.11,
+          113.46,
+          150.19
+        ],
+        "boundary_wall_height_H_p50_p90_p99": [
+          0.0016,
+          0.029,
+          0.2377
+        ]
+      }
+    },
+    "actual_geometry": {
+      "max_change_in_half_thickness_over_H": 0.015,
+      "max_change_in_rim_midplane": 0.0,
+      "max_xy_motion_of_original_points": 0.0,
+      "original_points_untouched_outside_rim": 1026
+    },
+    "material": {
+      "protected_dorsal_vertex_color_maxdelta": 0.0,
+      "ventral_weight_minmax": [
+        0.3556,
+        1.0
+      ]
+    }
+  },
+  "actual_planes": {
+    "base": {
+      "levels": [
+        0.08,
+        0.2,
+        0.46,
+        0.66,
+        0.84,
+        0.96
+      ],
+      "spans_over_height": [
+        [
+          0.295,
+          0.34
+        ],
+        [
+          0.311,
+          0.38
+        ],
+        [
+          0.22,
+          0.2
+        ],
+        [
+          0.135,
+          0.121
+        ],
+        [
+          0.773,
+          0.438
+        ],
+        [
+          0.909,
+          0.405
+        ]
+      ],
+      "drawing_style_display_luma_dorsal_ventral": [
+        0.313,
+        0.643
+      ],
+      "vertex_count": 3578,
+      "triangles": 7152
+    },
+    "pigment": {
+      "levels": [
+        0.08,
+        0.2,
+        0.46,
+        0.66,
+        0.84,
+        0.96
+      ],
+      "spans_over_height": [
+        [
+          0.295,
+          0.34
+        ],
+        [
+          0.311,
+          0.38
+        ],
+        [
+          0.22,
+          0.2
+        ],
+        [
+          0.135,
+          0.121
+        ],
+        [
+          0.773,
+          0.438
+        ],
+        [
+          0.909,
+          0.405
+        ]
+      ],
+      "drawing_style_display_luma_dorsal_ventral": [
+        0.313,
+        0.635
+      ],
+      "vertex_count": 3578,
+      "triangles": 7152
+    },
+    "edge_rejected": {
+      "levels": [
+        0.08,
+        0.2,
+        0.46,
+        0.66,
+        0.84,
+        0.96
+      ],
+      "spans_over_height": [
+        [
+          0.295,
+          0.34
+        ],
+        [
+          0.311,
+          0.38
+        ],
+        [
+          0.22,
+          0.2
+        ],
+        [
+          0.135,
+          0.121
+        ],
+        [
+          0.773,
+          0.436
+        ],
+        [
+          0.909,
+          0.404
+        ]
+      ],
+      "drawing_style_display_luma_dorsal_ventral": [
+        0.313,
+        0.635
+      ],
+      "vertex_count": 7632,
+      "triangles": 15260
+    }
+  },
+  "pose": {
+    "same_posed_bone": "Fluke_R, -12 degrees about same Blender world Y, fixed five identical rest-bone endpoints and identity elsewhere",
+    "right_weight_not_reduced_on_any_vertex": true,
+    "worst_triangle_face_index_in_unchanged_mesh": 3027,
+    "old_worst_triangle_center_u_and_x": [
+      0.7753,
+      0.3056
+    ],
+    "area_ratio_on_that_same_face_old_new": [
+      0.4872,
+      1.0
+    ],
+    "median_area_ratio_on_same_lowest_10_percent_legacy_faces_old_new": [
+      0.8995,
+      1.0
+    ],
+    "original_fully_attached_distal_vertices": 288,
+    "max_old_vs_new_position_change_on_original_fully_attached_vertices_over_H": 0.0,
+    "max_old_vs_new_motion_on_left_leaf_over_H": 0.0,
+    "right_leaf_max_world_displacement_old_new_over_H": [
+      0.10004,
+      0.10004
+    ],
+    "legacy": {
+      "weights_policy": "legacy",
+      "active_leaf_weight_only_increases": true,
+      "left_weight_maxdelta": 0.0,
+      "fully_attached_tip_weight_maxdelta": 0.0,
+      "blender": "5.3.1",
+      "saved_blend_mesh_only": true,
+      "saved_glb_separately_checked": true,
+      "mesh_vertices": 3578,
+      "triangles": 7152,
+      "blender_nonmanifold_edges": 0,
+      "blender_inconsistent_edges": 0,
+      "weight_sum_max_error": 0.0,
+      "fixture": "Temporary only; isolated linear blend skinning, no pelvis, production weights or runtime.",
+      "poses": {
+        "neutral": {
+          "nonadjacent_BVH_pairs": 0,
+          "min_triangle_area_over_H2": 8.757087779656257e-08,
+          "area_ratio_min_p01_p99_max": [
+            0.99996,
+            1.0,
+            1.0,
+            1.00001
+          ],
+          "relative_normal_dot_below_zero": 0,
+          "max_displacement_over_H": 0.0,
+          "upper_root_max_motion": 0.0,
+          "left_distal_max_motion": 0.0,
+          "right_distal_max_motion": 0.0
+        },
+        "shaft_bend": {
+          "nonadjacent_BVH_pairs": 0,
+          "min_triangle_area_over_H2": 8.764748892750756e-08,
+          "area_ratio_min_p01_p99_max": [
+            0.44434,
+            0.90258,
+            1.12875,
+            1.17048
+          ],
+          "relative_normal_dot_below_zero": 0,
+          "max_displacement_over_H": 0.10664,
+          "upper_root_max_motion": 0.0,
+          "left_distal_max_motion": 0.10281,
+          "right_distal_max_motion": 0.10664
+        },
+        "right_leaf": {
+          "nonadjacent_BVH_pairs": 0,
+          "min_triangle_area_over_H2": 8.757432437246602e-08,
+          "area_ratio_min_p01_p99_max": [
+            0.48718,
+            0.68507,
+            1.21703,
+            1.29169
+          ],
+          "relative_normal_dot_below_zero": 0,
+          "max_displacement_over_H": 0.10004,
+          "upper_root_max_motion": 0.0,
+          "left_distal_max_motion": 0.0,
+          "right_distal_max_motion": 0.10004
+        }
+      }
+    },
+    "right_span": {
+      "weights_policy": "right_span",
+      "active_leaf_weight_only_increases": true,
+      "left_weight_maxdelta": 0.0,
+      "fully_attached_tip_weight_maxdelta": 0.0008086875651904801,
+      "blender": "5.3.1",
+      "saved_blend_mesh_only": true,
+      "saved_glb_separately_checked": true,
+      "mesh_vertices": 3578,
+      "triangles": 7152,
+      "blender_nonmanifold_edges": 0,
+      "blender_inconsistent_edges": 0,
+      "weight_sum_max_error": 0.0,
+      "fixture": "Temporary only; isolated linear blend skinning, no pelvis, production weights or runtime.",
+      "poses": {
+        "neutral": {
+          "nonadjacent_BVH_pairs": 0,
+          "min_triangle_area_over_H2": 8.757087779656257e-08,
+          "area_ratio_min_p01_p99_max": [
+            0.99996,
+            1.0,
+            1.0,
+            1.00001
+          ],
+          "relative_normal_dot_below_zero": 0,
+          "max_displacement_over_H": 0.0,
+          "upper_root_max_motion": 0.0,
+          "left_distal_max_motion": 0.0,
+          "right_distal_max_motion": 0.0
+        },
+        "shaft_bend": {
+          "nonadjacent_BVH_pairs": 0,
+          "min_triangle_area_over_H2": 8.764748892750756e-08,
+          "area_ratio_min_p01_p99_max": [
+            0.44434,
+            0.90258,
+            1.12875,
+            1.17048
+          ],
+          "relative_normal_dot_below_zero": 0,
+          "max_displacement_over_H": 0.10664,
+          "upper_root_max_motion": 0.0,
+          "left_distal_max_motion": 0.10281,
+          "right_distal_max_motion": 0.10664
+        },
+        "right_leaf": {
+          "nonadjacent_BVH_pairs": 0,
+          "min_triangle_area_over_H2": 8.757432437246602e-08,
+          "area_ratio_min_p01_p99_max": [
+            0.67997,
+            0.873,
+            1.2447,
+            1.33783
+          ],
+          "relative_normal_dot_below_zero": 0,
+          "max_displacement_over_H": 0.10004,
+          "upper_root_max_motion": 0.0,
+          "left_distal_max_motion": 0.0,
+          "right_distal_max_motion": 0.10004
+        }
+      }
+    }
+  },
+  "closedness_per_actual_pose": {
+    "static_recoloured": {
+      "components": 1,
+      "watertight": true,
+      "winding_consistent": true,
+      "euler_characteristic": 2,
+      "signed_volume_positive": true,
+      "zero_area_faces": 0
+    },
+    "legacy": {
+      "neutral": {
+        "components": 1,
+        "watertight": true,
+        "winding_consistent": true,
+        "euler_characteristic": 2,
+        "signed_volume_positive": true,
+        "zero_area_faces": 0,
+        "nonadjacent_bvh_pairs": 0,
+        "normal_reversals_vs_rest": 0
+      },
+      "shaft_bend": {
+        "components": 1,
+        "watertight": true,
+        "winding_consistent": true,
+        "euler_characteristic": 2,
+        "signed_volume_positive": true,
+        "zero_area_faces": 0,
+        "nonadjacent_bvh_pairs": 0,
+        "normal_reversals_vs_rest": 0
+      },
+      "right_leaf": {
+        "components": 1,
+        "watertight": true,
+        "winding_consistent": true,
+        "euler_characteristic": 2,
+        "signed_volume_positive": true,
+        "zero_area_faces": 0,
+        "nonadjacent_bvh_pairs": 0,
+        "normal_reversals_vs_rest": 0
+      }
+    },
+    "right_span": {
+      "neutral": {
+        "components": 1,
+        "watertight": true,
+        "winding_consistent": true,
+        "euler_characteristic": 2,
+        "signed_volume_positive": true,
+        "zero_area_faces": 0,
+        "nonadjacent_bvh_pairs": 0,
+        "normal_reversals_vs_rest": 0
+      },
+      "shaft_bend": {
+        "components": 1,
+        "watertight": true,
+        "winding_consistent": true,
+        "euler_characteristic": 2,
+        "signed_volume_positive": true,
+        "zero_area_faces": 0,
+        "nonadjacent_bvh_pairs": 0,
+        "normal_reversals_vs_rest": 0
+      },
+      "right_leaf": {
+        "components": 1,
+        "watertight": true,
+        "winding_consistent": true,
+        "euler_characteristic": 2,
+        "signed_volume_positive": true,
+        "zero_area_faces": 0,
+        "nonadjacent_bvh_pairs": 0,
+        "normal_reversals_vs_rest": 0
+      }
+    }
+  },
+  "decision": {
+    "ventral_pigment": "Keep the ventral reference transfer as a working colour layer. The fitting view improves, but the independent side is slightly farther from the drawing and fine drawn markings are smoother.",
+    "edge_geometry": "Reject the local circular thinning. Upper-tail shape is not exchanged for a harsher front/back-to-rim turn. Retain the corrected 7,152-triangle neutral shape.",
+    "fluke_weights": "Keep right-span attachment for this fixed right-leaf stress test. The worst compression improves, the left and fully attached tips stay fixed relative to the previous solution, and maximum stretch rises.",
+    "next": "If resolving the lateral blade lip, first match the side and ventral leaf contours and their connection by hand; distinguish overlapping near/far surfaces before remeshing. No production rig or body join claimed."
+  },
+  "left_return_strip": {
+    "decision": "Reject the single locally reconnected return. It is closed and preserves the gross form but the same new triangle crosses two retained faces in all three poses. Retain the prior shape, ventral working pigment and right-span weight candidate.",
+    "source": "Three neutral root-aligned artist views. Dorsal and ventral project the two depth endpoints onto the same pixel; the original positive-X lateral projection hides the tested left return. The actual raw GLB is a geometric comparator, not ground-truth artwork.",
+    "peak_wall_H": 0.304,
+    "peak_u_and_x_over_actual_height": [
+      0.8172,
+      -0.3503
+    ],
+    "drawing_projection": {
+      "front": {
+        "foreground_intervals_at_height_H_from_view_root": [
+          [
+            -0.333,
+            0.3749
+          ]
+        ],
+        "projection_range_H": 0.0,
+        "signed_inside_margin_H_ventral_mid_dorsal": [
+          -0.0106,
+          -0.0106,
+          -0.0106
+        ],
+        "number_of_eleven_projected_points_inside_mask": 0
+      },
+      "back": {
+        "foreground_intervals_at_height_H_from_view_root": [
+          [
+            -0.333,
+            0.3319
+          ]
+        ],
+        "projection_range_H": 0.0,
+        "signed_inside_margin_H_ventral_mid_dorsal": [
+          -0.0096,
+          -0.0096,
+          -0.0096
+        ],
+        "number_of_eleven_projected_points_inside_mask": 0
+      },
+      "left": {
+        "foreground_intervals_at_height_H_from_view_root": [
+          [
+            -0.2516,
+            0.1852
+          ]
+        ],
+        "projection_range_H": 0.304,
+        "signed_inside_margin_H_ventral_mid_dorsal": [
+          0.0521,
+          0.0855,
+          0.0109
+        ],
+        "number_of_eleven_projected_points_inside_mask": 11
+      }
+    },
+    "positive_side_occlusion_min_max_over_H": [
+      0.0441,
+      0.7214
+    ],
+    "negative_side_raw_visible_at_depth_fractions": [
+      0.0,
+      0.1,
+      0.2,
+      0.3,
+      0.4,
+      0.5,
+      0.6,
+      0.7,
+      0.8,
+      0.9,
+      1.0
+    ],
+    "negative_side_retained_wall_outward_of_raw_H": [
+      0.0428,
+      0.0424,
+      0.0408,
+      0.0372,
+      0.0322,
+      0.0294,
+      0.0281,
+      0.0256,
+      0.0191,
+      0.0132,
+      0.0004
+    ],
+    "art_intervention": {
+      "unchanged_original_vertices": 3578,
+      "original_dorsal_and_ventral_faces_immutable": true,
+      "old_sidewall_triangles_replaced": 10,
+      "new_sidewall_triangles": 50,
+      "unchanged_original_faces": 7142
+    },
+    "opposite_surface": {
+      "measure": "Abs lateral distance to first raw triangle seen from negative X, normalized by height. Evaluated at five edge midpoints (not the fitting stations) times eleven depths, same y/z for all three meshes.",
+      "samples": 55,
+      "p50_p90_max_abs_H": {
+        "baseline": [
+          0.02156,
+          0.03592,
+          0.04289
+        ],
+        "rounded": [
+          0.02156,
+          0.03592,
+          0.04289
+        ],
+        "local": [
+          0.0038,
+          0.02497,
+          0.04162
+        ]
+      }
+    },
+    "same_original_lip_edges_geometric_dihedral_length_weighted_p50_p90_max_deg": {
+      "retained": [
+        67.4,
+        85.97,
+        93.3
+      ],
+      "local": [
+        113.75,
+        155.25,
+        162.45
+      ]
+    },
+    "clay_review": "Same-camera negative-X and upper negative-X oblique crops show a narrow darker crease at the new return, also present in the fixed right-leaf pose; the body and outer blade silhouette read alike at this scale.",
+    "topology": {
+      "vertices": 3598,
+      "faces": 7192,
+      "components": 1,
+      "boundary_edges": 0,
+      "edges_degree_gt2": 0,
+      "winding_consistent": true,
+      "euler": 2,
+      "positive_signed_volume": true
+    },
+    "station_wd_over_H_retained_and_trial": [
+      [
+        [
+          0.295,
+          0.34
+        ],
+        [
+          0.311,
+          0.38
+        ],
+        [
+          0.22,
+          0.2
+        ],
+        [
+          0.135,
+          0.121
+        ],
+        [
+          0.773,
+          0.438
+        ],
+        [
+          0.909,
+          0.405
+        ]
+      ],
+      [
+        [
+          0.295,
+          0.34
+        ],
+        [
+          0.311,
+          0.38
+        ],
+        [
+          0.22,
+          0.2
+        ],
+        [
+          0.135,
+          0.121
+        ],
+        [
+          0.773,
+          0.438
+        ],
+        [
+          0.909,
+          0.405
+        ]
+      ]
+    ],
+    "pose_checks_on_identical_five_bones": {
+      "neutral": {
+        "retained_vs_trial_nonadjacent_pairs": [
+          0,
+          2
+        ],
+        "trial_crossed_face_indices": [
+          [
+            3382,
+            7183
+          ],
+          [
+            6093,
+            7183
+          ]
+        ],
+        "retained_vs_trial_reversed_normals": [
+          0,
+          0
+        ],
+        "area_ratio_min_p01_p99_max_retained_trial": [
+          [
+            0.99996,
+            1.0,
+            1.0,
+            1.00001
+          ],
+          [
+            0.99996,
+            1.0,
+            1.0,
+            1.00001
+          ]
+        ]
+      },
+      "shaft_bend": {
+        "retained_vs_trial_nonadjacent_pairs": [
+          0,
+          2
+        ],
+        "trial_crossed_face_indices": [
+          [
+            3382,
+            7183
+          ],
+          [
+            6093,
+            7183
+          ]
+        ],
+        "retained_vs_trial_reversed_normals": [
+          0,
+          0
+        ],
+        "area_ratio_min_p01_p99_max_retained_trial": [
+          [
+            0.44434,
+            0.90258,
+            1.12875,
+            1.17048
+          ],
+          [
+            0.44434,
+            0.9026,
+            1.12857,
+            1.17048
+          ]
+        ]
+      },
+      "right_leaf": {
+        "retained_vs_trial_nonadjacent_pairs": [
+          0,
+          2
+        ],
+        "trial_crossed_face_indices": [
+          [
+            3382,
+            7183
+          ],
+          [
+            6093,
+            7183
+          ]
+        ],
+        "retained_vs_trial_reversed_normals": [
+          0,
+          0
+        ],
+        "area_ratio_min_p01_p99_max_retained_trial": [
+          [
+            0.67997,
+            0.873,
+            1.2447,
+            1.33783
+          ],
+          [
+            0.67997,
+            0.87375,
+            1.24469,
+            1.33783
+          ]
+        ]
+      }
+    },
+    "next_decision": "Do not guess a new reconnection from these neutral views. If exact left edge anatomy matters, request a reverse-lateral or under-oblique same-pose sketch of that leaf, then trace both junctions by hand. This is not an A1/A3 or deployment asset."
+  }
+}

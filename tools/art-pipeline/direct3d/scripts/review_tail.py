@@ -5,9 +5,9 @@ import argparse,ctypes,math,subprocess,sys
 import numpy as np
 from PIL import Image,ImageDraw
 from read_glb import arrays,normals
-R=Path(__file__).resolve().parents[1];p=argparse.ArgumentParser();p.add_argument('--mesh',type=Path,required=True);p.add_argument('--source',type=Path,required=True);p.add_argument('--out',type=Path,required=True);a=p.parse_args();a.out.mkdir(parents=True,exist_ok=True)
+R=Path(__file__).resolve().parents[1];p=argparse.ArgumentParser();p.add_argument('--mesh',type=Path,required=True);p.add_argument('--source',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--frame-mesh',type=Path,help='Use a fixed reference mesh box for paired pose review.');p.add_argument('--extra-return-views',action='store_true',help='Render the opposite blade at fixed -X and lower oblique angles as diagnostic views, not additional artist reference.');a=p.parse_args();a.out.mkdir(parents=True,exist_ok=True)
 pos,faces,vc,nr=arrays(a.mesh);v=np.array(pos,np.float32);faces=np.ascontiguousarray(faces,np.int32);nrm=normals(v,faces) if nr is None else np.asarray(nr)
-lo=v.min(0);hi=v.max(0);v-=(lo+hi)*.5
+frame=np.asarray(arrays(a.frame_mesh)[0]) if a.frame_mesh else v;lo=frame.min(0);hi=frame.max(0);v-=(lo+hi)*.5
 n=512;scale=.89*n/(hi-lo).max()
 if vc is None:raise RuntimeError('Missing generated colour; do not present a textured turntable.')
 x=np.asarray(vc[:,:3],dtype=np.float32);x=np.where(x<=.0031308,12.92*x,1.055*np.maximum(0,x)**(1/2.4)-.055)
@@ -26,6 +26,7 @@ def frame(tag,az,el):
  for kind,pal in [('colour',col),('clay',clay)]:
   out=np.zeros((n,n,4),np.uint8);render(n,len(faces),*[x.ctypes.data for x in (proj,faces,pal,out)]);Image.fromarray(out).save(a.out/f'{tag}-{kind}.png')
 views=[('front',0,0),('left',90,0),('back',180,0),('quarter',45,0),('rear-quarter',135,0),('right',270,0),('under-front',30,-40),('under-rear',135,-40),('under',0,-70),('above',225,35)]
+if a.extra_return_views:views += [('opposite-above',-75,22),('opposite-below',-115,-24)]
 for tag,az,el in views:frame(tag,az,el)
 w=330;sheet=Image.new('RGB',(3*w,3*(w+24)),(50,49,53));d=ImageDraw.Draw(sheet)
 for ci,(tag,label) in enumerate([('front','Dorsal'),('left','Lateral'),('back','Ventral')]):

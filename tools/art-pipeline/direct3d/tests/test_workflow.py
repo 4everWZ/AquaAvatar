@@ -61,4 +61,39 @@ class Direct3DContract(unittest.TestCase):
    self.assertAlmostEqual(float(hi[5,5]),.8,places=5);self.assertAlmostEqual(float(lo[5,5]),.2,places=5);np.testing.assert_allclose(hc[5,5],[1,0,0],atol=1e-6);np.testing.assert_allclose(lc[5,5],[0,0,1],atol=1e-6)
    pal=np.array([[0,0,255,255]]*3+[[255,0,0,255]]*3,dtype='u1');out=np.zeros((n,n,4),'u1')
    draw(n,2,*[a.ctypes.data for a in (p,t,pal,out)]);self.assertTupleEqual(tuple(out[5,5]),(255,0,0,255));self.assertEqual(int(out[15,15,3]),0)
+
+ def test_tail_finish_keeps_retained_and_failed_outputs_separate(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d);env=dict(os.environ,AQUA_3D_WORKSPACE=d)
+   args=['--baseline',root/'base','--views',root/'views','--plan']
+   normal=cli('run_tail_finish.py',*args,env=env);self.assertEqual(normal.returncode,0,normal.stderr)
+   first=json.loads(normal.stdout);self.assertEqual(first['retained_static'],'pigment-only.glb')
+   self.assertEqual(first['rejected_geometry'],['edge-trial.glb'])
+   no_raw=cli('run_tail_finish.py',*args,'--include-return',env=env)
+   self.assertNotEqual(no_raw.returncode,0);self.assertIn('actual --raw-mesh',no_raw.stderr)
+   extra=cli('run_tail_finish.py',*args,'--include-return','--raw-mesh',root/'input.glb',env=env)
+   self.assertEqual(extra.returncode,0,extra.stderr);expanded=json.loads(extra.stdout)
+   self.assertIn('return-strip/trial/return-trial.glb',expanded['rejected_geometry'])
+   self.assertIn('return-strip/return-decision.json',expanded['expected'])
+   probes=[cmd for cmd in expanded['steps'] if '--record-collision-examples' in cmd]
+   self.assertEqual(len(probes),1);self.assertIn('--rest-bones-from',probes[0]);self.assertIn('right_span',probes[0])
+   self.assertFalse(any(root.iterdir()))
+   escaped=cli('run_tail_finish.py',*args,'--out',root.parent,env=env)
+   self.assertNotEqual(escaped.returncode,0)
+
+ def test_independent_physical_ray_depth_and_side_occlusion(self):
+  import numpy as np
+  if str(S) not in sys.path:sys.path.insert(0,str(S))
+  from trace_tail_return import xy_rays
+  # Two visible sheets share XY with opposite winding; retain both true intersections.
+  xy=np.array([[0.,0.],[1.,0.],[0.,1.]])
+  near=np.column_stack([xy,np.full(3,-.3)]);far=np.column_stack([xy[::-1],np.full(3,.4)])
+  hits=xy_rays(np.stack([near,far]),(.2,.2))
+  self.assertTrue(np.allclose([p[0] for p in hits],[-.3,.4]));self.assertEqual([p[1] for p in hits],[1,-1])
+  self.assertEqual(xy_rays(np.stack([near,far]),(1.,1.)),[])
+  # The same ray computation from +X must return x, not the former z coordinate.
+  side=np.stack([near,far])[:,:,[2,1,0]]
+  side_hits=xy_rays(side,(.2,.2),plane=(2,1),depth=0)
+  self.assertTrue(np.allclose([p[0] for p in side_hits],[-.3,.4]))
+
 if __name__=='__main__':unittest.main()
