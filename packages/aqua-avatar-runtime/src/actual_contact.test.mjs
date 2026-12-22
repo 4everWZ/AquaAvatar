@@ -1,0 +1,203 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { evaluatePoseWorldMatrices, prepareTailFloorSamples } from './pose_rotations.mjs';
+import { parseGlbBrowser } from './preview_gl.mjs';
+import { createMotionEngine } from '../../motion-engine/index.mjs';
+
+const position = (world, index) => Array.from(world[index].slice(12, 15));
+const distance = (a, b) => Math.hypot(...a.map((value, axis) => value - b[axis]));
+const soleHeight = (samples, world) => {
+  let minimum = Infinity;
+  for (const sample of samples) {
+    let y = 0;
+    for (const [index, x, localY, z, weight] of sample) {
+      const m = world[index];
+      y += m[1]*x + m[5]*localY + m[9]*z + m[13]*weight;
+    }
+    minimum = Math.min(minimum, y);
+  }
+  return minimum;
+};
+
+function footSkinSamples(asset, feet) {
+  const skin = asset.skins[0];
+  const descendant = (index, root) => {
+    while (index >= 0) {
+      if (index === root) return true;
+      index = asset.nodes[index].parent;
+    }
+    return false;
+  };
+  const masks = Object.fromEntries(['L', 'R'].map(side => [side, skin.joints.map(index => descendant(index, feet[side]))]));
+  const result = { L: [], R: [] };
+  for (const mesh of asset.meshes) for (const primitive of mesh.primitives) {
+    if (!primitive.joints || !primitive.weights) continue;
+    for (let i = 0; i < primitive.pos.length / 3; i++) {
+      let total = 0, left = 0, right = 0;
+      for (let channel = 0; channel < 4; channel++) {
+        const j = primitive.joints[i*4+channel], w = primitive.weights[i*4+channel];
+        total += w;
+        if (masks.L[j]) left += w;
+        if (masks.R[j]) right += w;
+      }
+      if (total <= 1e-6) continue;
+      const side = left / total > .98 ? 'L' : right / total > .98 ? 'R' : null;
+      if (!side) continue;
+      const [x, y, z] = primitive.pos.subarray(i*3, i*3+3);
+      const influences = [];
+      for (let channel = 0; channel < 4; channel++) {
+        const j = primitive.joints[i*4+channel], w = primitive.weights[i*4+channel] / total;
+        if (!w) continue;
+        const m = skin.ibms[j];
+        influences.push([skin.joints[j],
+          (m[0]*x+m[4]*y+m[8]*z+m[12])*w,
+          (m[1]*x+m[5]*y+m[9]*z+m[13])*w,
+          (m[2]*x+m[6]*y+m[10]*z+m[14])*w, w]);
+      }
+      result[side].push(influences);
+    }
+  }
+  return result;
+}
+
+const neutral = {
+  rootPosition: [0, 0, 0], rootYaw: 0, footReferenceHalfWidth: .062, locomotion: 'ground',
+  footContacts: {
+    L: { planted: true, x: -.062, y: 0, z: 0 },
+    R: { planted: true, x: .062, y: 0, z: 0 },
+  },
+  // The virtual controller's resting absolute flexion must never be added
+  // to the imported neutral legs when their feet are already grounded.
+  legSwingL: .263, legSwingR: .263, kneeBendL: .526, kneeBendR: .526,
+};
+
+test('two planted contacts recover real bind stance and anchor under a body turn', () => {
+  const node = (name, parent, t) => ({ name, parent, t, r: [0, 0, 0, 1], s: [1, 1, 1] });
+  const nodes = [
+    node('Hips', -1, [0, .9, 0]),
+    node('UpperLeg_L', 0, [-.09, -.02, 0]),
+    node('LowerLeg_L', 1, [0, -.39, .015]),
+    node('Foot_L', 2, [0, -.40, -.02]),
+    node('UpperLeg_R', 0, [.09, -.02, 0]),
+    node('LowerLeg_R', 4, [0, -.39, .015]),
+    node('Foot_R', 5, [0, -.40, -.02]),
+  ];
+  const rest = evaluatePoseWorldMatrices(nodes, {});
+  const idle = evaluatePoseWorldMatrices(nodes, neutral);
+  for (const i of [3, 6]) assert.ok(distance(position(rest, i), position(idle, i)) < 1e-5);
+  const turned = evaluatePoseWorldMatrices(nodes, { ...neutral, rootYaw: .7 });
+  for (const i of [3, 6]) {
+    assert.ok(distance(position(rest, i), position(turned, i)) < 1e-4);
+    for (const axis of [1, 5, 9]) assert.ok(Math.abs(turned[i][axis] - rest[i][axis]) < 1e-5);
+  }
+  assert.ok(turned.every(matrix => matrix.every(Number.isFinite)));
+});
+
+const localModels = ['chibi', 'mature'].map(form => {
+  const preferred = new URL(`../../../.local/models/${form}_milestones/r18_flow/aqua_${form}_r18_flow.glb`, import.meta.url);
+  const previous = new URL(`../../../.local/models/${form}_milestones/r17_current/aqua_${form}_r17_current.glb`, import.meta.url);
+  return { form, path: fs.existsSync(preferred) ? preferred : previous };
+}).filter(model => fs.existsSync(model.path));
+
+function loadRig(model) {
+  const asset = parseGlbBrowser(fs.readFileSync(model.path));
+  prepareTailFloorSamples(asset);
+  const rest = evaluatePoseWorldMatrices(asset.nodes, {});
+  const kinds = {
+    leg: ['UpperLeg', 'LowerLeg', 'Foot'],
+    arm: ['UpperArm', 'LowerArm', 'Hand'],
+  };
+  const matureNames = {
+    UpperLeg: 'upper_leg', LowerLeg: 'lower_leg', Foot: 'foot',
+    UpperArm: 'upper_arm', LowerArm: 'lower_arm', Hand: 'hand',
+  };
+  const index = (kind, side) => asset.nodes.findIndex(node => node.name === (model.form === 'chibi'
+    ? 'J_Bip_' + side + '_' + kind : matureNames[kind] + '.' + side));
+  const limbs = {};
+  for (const [name, kindsForLimb] of Object.entries(kinds)) {
+    const authored = ['L', 'R'].map(side => kindsForLimb.map(kind => index(kind, side)));
+    assert.ok(authored.flat().every(i => i >= 0));
+    authored.sort((a, b) => rest[a[0]][12] - rest[b[0]][12]);
+    limbs[name] = { L: authored[0], R: authored[1] };
+  }
+  const feet = Object.fromEntries(['L', 'R'].map(side => [side, limbs.leg[side][2]]));
+  const samples = footSkinSamples(asset, feet);
+  assert.ok(samples.L.length > 100 && samples.R.length > 100);
+  const soleRest = Object.fromEntries(['L', 'R'].map(side => [side, soleHeight(samples[side], rest)]));
+  return { ...model, asset, rest, limbs, feet, samples, soleRest, measured: {
+    maxSoleDrift: 0, maxGroundPlaneError: 0, maxArmLengthError: 0, maxSwingLift: 0,
+    maxHoverFootVariation: 0, hoverFrames: 0,
+  }, hover: null };
+}
+
+test('actual r18 shoes stay level on measured supports and the hand/arm chains remain coordinated', {
+  skip: !localModels.length && 'requires a local Aqua GLB',
+}, () => {
+  const path = new URL('../../../.local/models/navigation-policy.json', import.meta.url);
+  const navigationWeights = fs.existsSync(path) ? JSON.parse(fs.readFileSync(path, 'utf8')) : undefined;
+  const rigs = localModels.map(loadRig);
+  const motion = createMotionEngine({ navigationWeights, autoBlink: false });
+  const stages = new Map([
+    [0, ['idle', [0, 0, 0]]], [180, ['walk', [.65, 0, .3]]],
+    [360, ['swim', [.65, .5, .3]]], [760, ['move', [-.5, .55, .2]]],
+    [1130, ['walk', [-.5, 0, .2]]], [1450, ['walk', [.3, 0, .15]]],
+    [1800, ['idle', [.3, 0, .15]]],
+  ]);
+  for (const rig of rigs) {
+    const { asset, rest, limbs } = rig;
+    const base = evaluatePoseWorldMatrices(asset.nodes, neutral);
+    const moved = evaluatePoseWorldMatrices(asset.nodes, { ...neutral, armPitchL: -.60, shoulderYawL: .15 });
+    assert.ok(distance(position(base, limbs.arm.L[2]), position(moved, limbs.arm.L[2])) > .015,
+      'arm movement must not be frozen');
+    for (const side of ['L', 'R']) {
+      const ankle = limbs.leg[side][2];
+      assert.ok(distance(position(base, ankle), position(rest, ankle)) < .001);
+    }
+  }
+  for (let tick = 0; tick < 2100; tick++) {
+    if (stages.has(tick)) {
+      const [prompt, spatialTarget] = stages.get(tick);
+      motion.setIntent({ prompt, spatialTarget, urgency: .8 });
+    }
+    const frame = motion.step(1/60);
+    if (tick % 6 !== 0) continue;
+    for (const rig of rigs) {
+      const { form, asset, rest, limbs, feet, samples, soleRest, measured } = rig;
+      const world = evaluatePoseWorldMatrices(asset.nodes, frame);
+      assert.ok(world.every(matrix => matrix.every(Number.isFinite)));
+      for (const side of ['L', 'R']) {
+        const foot = frame.footContacts[side];
+        const sole = soleHeight(samples[side], world);
+        if (foot.planted) {
+          measured.maxSoleDrift = Math.max(measured.maxSoleDrift, Math.abs(sole-soleRest[side]));
+          for (const axis of [1, 5, 9]) {
+            measured.maxGroundPlaneError = Math.max(measured.maxGroundPlaneError, Math.abs(world[feet[side]][axis]-rest[feet[side]][axis]));
+          }
+        } else measured.maxSwingLift = Math.max(measured.maxSwingLift, sole-soleRest[side]);
+        const arm = limbs.arm[side];
+        for (let i = 0; i < 2; i++) {
+          measured.maxArmLengthError = Math.max(measured.maxArmLengthError,
+            Math.abs(distance(position(world, arm[i]), position(world, arm[i+1]))
+              - distance(position(rest, arm[i]), position(rest, arm[i+1]))));
+        }
+      }
+      if (tick > 540 && tick < 760 && frame.locomotion === 'swim' && Math.hypot(...frame.rootVelocity) < .012) {
+        const y = ['L', 'R'].map(side => position(world, feet[side])[1]);
+        rig.hover ??= y;
+        measured.hoverFrames++;
+        measured.maxHoverFootVariation = Math.max(measured.maxHoverFootVariation,
+          Math.abs(y[0]-rig.hover[0]), Math.abs(y[1]-rig.hover[1]));
+      }
+      assert.ok(measured.maxSoleDrift < .002, form + ' planted shoe left its rest contact plane');
+      assert.ok(measured.maxGroundPlaneError < .001, form + ' planted shoe tipped');
+      assert.ok(measured.maxArmLengthError < .001, form + ' arm bone length changed');
+    }
+  }
+  for (const { form, measured } of rigs) {
+    assert.ok(measured.maxSwingLift > .015, form + ' feet were frozen');
+    assert.ok(measured.hoverFrames > 5, form + ' never settled into a hover');
+    assert.ok(measured.maxHoverFootVariation < .015, form + ' feet continued fluttering at hover');
+    console.log('[actual contact]', form, measured);
+  }
+});

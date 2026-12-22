@@ -648,6 +648,45 @@ test('tail curvature follows real turn and acceleration commands with causal seg
   assert.ok(translation.at(-1).tailAngles.every(yaw => Math.abs(yaw) < 0.02));
 });
 
+test('tail strokes express activity on the policy phase without inventing an idle oscillator', () => {
+  const run = (activity, advancePhase) => {
+    const constraints = createConstraintsLayer();
+    const q = new Float32Array(POSE_DIM);
+    const v = new Float32Array(POSE_DIM);
+    q[20] = 0.7;
+    const tipX = [];
+    for (let tick = 0; tick < 400; tick++) {
+      const phase = advancePhase ? tick * 0.045 : 0;
+      const f = constraints.apply(q, v, phase, 0, 0, DT, false, { tailActivity: activity });
+      if (tick > 100) tipX.push(f.tailBones.at(-1).x);
+      assert.ok(f.tailBones.every(bone => bone.y >= TAIL_GROUND_Y - 1e-6));
+      assert.ok(Math.abs(f.flukeRollL) <= MAX_FLUKE_ROLL + 1e-6);
+    }
+    return Math.max(...tipX) - Math.min(...tipX);
+  };
+  const quietSpan = run(0.1, true);
+  const expressiveSpan = run(0.95, true);
+  assert.ok(quietSpan < 0.015);
+  assert.ok(expressiveSpan > 0.12 && expressiveSpan > 8 * quietSpan);
+  assert.ok(run(0.95, false) < 0.002);
+
+  const policySpan = (prompt, mood) => {
+    const engine = createMotionEngine({ autoBlink: false });
+    engine.setIntent({ prompt, mood, spatialTarget: [0, 0, 0] });
+    const lateral = [];
+    for (let tick = 0; tick < 600; tick++) {
+      const frame = engine.step(DT);
+      const { origin } = tailSpan(frame);
+      const tip = frame.tailBones.at(-1);
+      if (tick > 120) lateral.push((tip.x - origin[0]) * Math.cos(frame.rootYaw) - (tip.z - origin[2]) * Math.sin(frame.rootYaw));
+    }
+    return Math.max(...lateral) - Math.min(...lateral);
+  };
+  const quietPolicy = policySpan('idle', 'calm');
+  const wagPolicy = policySpan('happy wag tail', 'happy');
+  assert.ok(wagPolicy > 0.15 && wagPolicy > quietPolicy * 3);
+});
+
 test('independent tail intent extends, lifts, curls toward a point, retargets and releases continuously', () => {
   const engine = createMotionEngine({ autoBlink: false });
   engine.setIntent({ prompt: 'idle', spatialTarget: [0, 0, 0] });
@@ -712,6 +751,64 @@ test('independent tail intent extends, lifts, curls toward a point, retargets an
     assert.ok(Math.abs(wrapped.tailPitch[i] - wrapped.tailPitch[i - 1]) < 0.45, 'the wrapping arc should distribute pitch across segments');
   }
   assert.equal(engine.setTailTarget(null), true);
+  assert.equal(engine.getState().tail.target, undefined);
+  engine.setTailIntent(null);
+  const released = run(240);
+  assert.ok(released.tailShapeBlend < 0.01);
+  assert.ok(released.tailPitch.every((pitch, index) => Math.abs(pitch - rest.tailPitch[index]) < 0.05));
+});
+
+test('lift alone opens the tail and authorized projected targets receive a rounded arc with clearance', () => {
+  const engine = createMotionEngine({ autoBlink: false });
+  engine.setIntent({ prompt: 'idle', spatialTarget: [0, 0, 0] });
+  const run = ticks => {
+    let frame = engine.getState().frame;
+    for (let tick = 0; tick < ticks; tick++) {
+      const next = engine.step(DT);
+      assert.ok(next.tailBones.every(bone => bone.y >= TAIL_GROUND_Y - 1e-6));
+      assert.ok(next.tailPitch.every(pitch => Math.abs(pitch) <= 1.25 + 1e-6));
+      assert.ok(next.tailLocalPitch.every((pitch, index) => Math.abs(pitch - frame.tailLocalPitch[index]) < 0.10));
+      assert.ok(Math.abs(next.flukeRollL) <= MAX_FLUKE_ROLL + 1e-6);
+      assert.ok(Math.abs(next.flukeRollR) <= MAX_FLUKE_ROLL + 1e-6);
+      frame = next;
+    }
+    return frame;
+  };
+  const rest = run(150);
+  const { origin } = tailSpan(rest);
+  engine.setTailIntent({ lift: 0.75 });
+  const lifted = run(180);
+  assert.ok(lifted.tailPitch.every(pitch => pitch > 0.35));
+  assert.ok(lifted.tailBones.at(-1).y - rest.tailBones.at(-1).y > 0.28);
+
+  // A target slightly below the root used to trap both curl signs on
+  // the same side of the object because the first guess crossed it.
+  for (const curl of [-1,1]) {
+    const target = [origin[0]+.19, origin[1]-.04, origin[2]-.15];
+    engine.setTailIntent({ target, curl, wrapNormal: [0,0,1] });
+    const arc = run(180).tailBones;
+    assert.ok(arc.at(-1).x > target[0]);
+    assert.ok(curl * (arc[3].y - target[1]) < -.05);
+  }
+
+  for (const [x, y, z, curl] of [[0.15, 0.06, -0.08, -1], [-0.15, 0.06, -0.08, 1], [0, 0.18, -0.08, 1]]) {
+    const target = [origin[0] + x, origin[1] + y, origin[2] + z];
+    engine.setTailIntent({ target, lift: 0.4, curl, wrapNormal: [0, 0, 1] });
+    const wrapped = run(200);
+    const radial = wrapped.tailBones.map(bone => [bone.x - target[0], bone.y - target[1]]);
+    const angles = radial.map(([x, y]) => Math.atan2(y, x));
+    const increments = angles.slice(1).map((angle, i) => Math.atan2(Math.sin(angle - angles[i]), Math.cos(angle - angles[i])));
+    assert.ok(increments.every(angle => angle * curl > 0.08 && Math.abs(angle) < 1.05));
+    assert.ok(Math.abs(increments.reduce((sum, angle) => sum + angle, 0)) > 2.3);
+    for (let index = 1; index < radial.length; index++) {
+      const a = radial[index - 1], b = radial[index];
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const t = Math.max(0, Math.min(1, -(a[0] * dx + a[1] * dy) / Math.max(dx * dx + dy * dy, 1e-8)));
+      assert.ok(Math.hypot(a[0] + dx * t, a[1] + dy * t) > 0.048, 'segments also leave clearance in the projection');
+    }
+    assert.ok(wrapped.tailBones.slice(-3).every(bone => Math.abs(bone.z - target[2]) < 0.10));
+  }
+  engine.setTailTarget(null);
   assert.equal(engine.getState().tail.target, undefined);
   engine.setTailIntent(null);
   const released = run(240);

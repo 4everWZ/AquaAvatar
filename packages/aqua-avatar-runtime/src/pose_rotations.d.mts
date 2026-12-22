@@ -15,7 +15,7 @@ interface BindNode {
   m?: Float32Array | null;
 }
 export function evaluatePoseWorldMatrices(nodes: readonly BindNode[], pose: PoseFrame): Float32Array[];
-export function getTailSpan(nodes: readonly BindNode[], world: readonly Float32Array[]): { origin: [number, number, number]; length: number } | null;
+export function getTailSpan(nodes: readonly BindNode[], world: readonly Float32Array[]): { origin: [number, number, number]; length: number; pelvis: [number, number, number] | null } | null;
 export function prepareTailFloorSamples(asset: {
   nodes: readonly BindNode[];
   skins: readonly { joints: readonly number[]; inverseBindMatrices?: readonly Float32Array[]; ibms?: readonly Float32Array[] }[];

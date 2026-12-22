@@ -315,10 +315,25 @@ export function createMotionEngine(options = {}) {
 
     // 3. Semi-implicit Euler integration from current (q, v, phase).
     const accel = pred.accel;
+    // The phase-conditioned body network was trained on strides. In a
+    // stationary window its phase continues to advance even with no travel.
+    // Load the neck and torso against a neutral posture as momentum falls,
+    // retaining purposeful lean, hand use and independent gaze.
+    const travel = Math.min(1, Math.hypot(v[0], v[1], v[2]) / .42 + Math.abs(v[3]) / 3);
+    const rest = controlledHeight ? (1 - travel) * Math.min(1, activeIntent[0] + activeIntent[1]) : 0;
     for (let i = 2; i < POSE_DIM; i++) {
       if (controlledHeight && (i === 2 || i === 3 || (i >= 14 && i <= 17))) continue;
       if (gazeTarget && [4, 5, BLENDSHAPE_START + 6, BLENDSHAPE_START + 7].includes(i)) continue;
-      const nextV = clamp(v[i] + accel[i] * dt, -JOINT_LIMITS[i][2], JOINT_LIMITS[i][2]);
+      let velocity = v[i] + accel[i] * dt;
+      if (controlledHeight && i >= 4 && i <= 13) {
+        const neck = i <= 6, trunk = i >= 7 && i <= 9;
+        const support = (neck ? 32 : trunk ? 25 : 10) + rest * (neck ? 98 : 75);
+        const drive = 1 - rest * (neck ? .86 : .76);
+        // Implicit spring and damper stay stable at low WebView frame rates.
+        velocity = (v[i] + dt * (drive * accel[i] - support * q[i]))
+          / (1 + dt * (2 * Math.sqrt(support) + dt * support));
+      }
+      const nextV = clamp(velocity, -JOINT_LIMITS[i][2], JOINT_LIMITS[i][2]);
       v[i] = nextV;
       q[i] += nextV * dt;
     }

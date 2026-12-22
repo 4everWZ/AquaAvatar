@@ -34,7 +34,7 @@ const FLUKE_AFT_OFFSET = 0.048;
 
 const MAX_GAZE_YAW = 0.55;
 const MAX_GAZE_PITCH = 0.42;
-const EYE_HEIGHT = 0.49;
+export const EYE_HEIGHT = 0.49;
 const MAX_ROOT_ACCEL = 2.6;
 
 // [minAngle, maxAngle, maxVel] for each of the 30 pose DOFs
@@ -516,7 +516,10 @@ export function createConstraintsLayer(options = {}) {
       const hipZ = rootZ - offset * sinY;
       // Release from the current contact, keeping feet continuous through the
       // transition. Legs tuck with tail motion and extend as the floor approaches.
-      const learnedTuck = navigation?.swimTuck ?? 0.035;
+      // A suspended body carries the legs under the pelvis as thrust dies
+      // away. Phase-dependent kicks belong to active swimming.
+      const thrust = clamp(Math.hypot(v[0], v[1], v[2]) / .42, 0, 1);
+      const learnedTuck = .006 + ((navigation?.swimTuck ?? .035) - .006) * thrust;
       const aft = -learnedTuck * tuck * (index === 0 ? .85 : 1.15);
       if (!(locomotion === 'landing' && q[2] === 0 && f.planted)) {
         f.planted = false;
@@ -567,18 +570,21 @@ export function createConstraintsLayer(options = {}) {
     const control = tailController.update(q, tailControl, dt);
     tailShapeBlend = control.shapeBlend;
     const bodyMotion = clamp(Math.hypot(rootVelX, rootVelY, rootVelZ) / 0.7, 0, 1);
-    // The learned phase and amplitude supply strokes only as part of the
-    // current body activity, with a stronger pitch stroke while floating.
-    const stroke = Math.sin(phase) * waveAmp * (0.045 + activity * 0.16);
+    // The policy's phase supplies a stroke; intent and movement determine
+    // how much of that stroke actually reaches the tail. Expressive intent
+    // can move a resting tail without requiring the body to travel.
+    const expressive = clamp((activity - 0.20) / 0.80, 0, 1);
+    const effort = Math.max(bodyMotion, expressive);
+    const stroke = Math.sin(phase) * waveAmp * (0.045 + 0.70 * effort);
     const rootYawDrive = clamp(
       baseYawCmd * 0.72 - yawRate * 0.18 - yawAccel * 0.015
         - lateralVel * 0.26 - lateralAccel * 0.055
-        + stroke * (0.25 + 0.75 * bodyMotion) * (1 - swimBlend * 0.5),
+        + stroke * (0.20 + 0.80 * effort) * (1 - swimBlend * 0.5),
       -0.72, 0.72,
     );
     const rootPitchDrive = clamp(
       basePitchCmd * 0.58 + q[9] * 0.16 - forwardAccel * 0.045
-        - ay * 0.035 - rootVelY * 0.12 + stroke * (0.2 + 1.4 * swimBlend),
+        - ay * 0.035 - rootVelY * 0.12 + stroke * (0.08 + 0.16 * effort + 0.95 * swimBlend),
       -0.36, 0.42,
     );
 
@@ -610,7 +616,12 @@ export function createConstraintsLayer(options = {}) {
       const dynamicsYaw =
         i === 0 ? tailDriveYaw[i] * 0.72
           : tailDriveYaw[i] * (0.16 + 0.13 * t) + (tailDriveYaw[i] - previousYawDrive) * 0.92;
-      const targetYaw = clamp(control.yaw[i] + dynamicsYaw * dynamicGain, -TAIL_MAX_LOCAL_YAW, TAIL_MAX_LOCAL_YAW);
+      // Active muscles can also bend the individual sections. Their
+      // command shares the learned phase with a spatial lag down the chain;
+      // this preserves the stroke at faster policy rhythms where the passive
+      // propagation alone is naturally strongly attenuated.
+      const activeBend = i === 0 ? 0 : Math.sin(phase - 1.8 * t) * waveAmp * expressive * (0.14 + 0.16 * t);
+      const targetYaw = clamp(control.yaw[i] + (dynamicsYaw + activeBend) * dynamicGain, -TAIL_MAX_LOCAL_YAW, TAIL_MAX_LOCAL_YAW);
       const restLocalPitch = i === 0 ? TAIL_REST_WORLD_PITCH[0] : (TAIL_REST_WORLD_PITCH[i] - TAIL_REST_WORLD_PITCH[i - 1]);
       const pitchBend = i === 0 ? tailDrivePitch[i] * 0.6
         : tailDrivePitch[i] * (0.15 + 0.12 * t) + (tailDrivePitch[i] - previousPitchDrive) * 0.86;
@@ -714,19 +725,25 @@ export function createConstraintsLayer(options = {}) {
     const dx = target[0] - q[0];
     const dy = target[1] - q[2] - EYE_HEIGHT;
     const dz = target[2] - q[1];
-    const targetYaw = angleDelta(Math.atan2(dx, dz), q[3] + q[7]);
-    const targetPitch = Math.atan2(-dy, Math.hypot(dx, dz)) - q[8] - q[9];
+    // Near coincidence the azimuth is undefined. Let the eyes return to
+    // center instead of turning the head 180 degrees as a point passes.
+    const horizontal = Math.hypot(dx, dz);
+    const targetYaw = angleDelta(Math.atan2(dx, dz), q[3] + q[7])
+      * Math.min(1, horizontal / .25);
+    const targetPitch = Math.atan2(-dy, Math.max(.18, horizontal)) - q[8] - q[9];
     // Use the head for larger rotations; keep the eye command independent of the
     // root destination and bounded in the eye's local frame.
     const desired = [
-      [4, targetYaw * 0.7], [5, targetPitch * 0.7],
+      [4, .65 * Math.tanh(targetYaw)], [5, .34 * Math.tanh(targetPitch * 1.5)],
       [BLENDSHAPE_START + 6, 0.5 + angleDelta(targetYaw, q[4]) / (2 * MAX_GAZE_YAW)],
       [BLENDSHAPE_START + 7, 0.5 + (targetPitch - q[5]) / (2 * MAX_GAZE_PITCH)],
     ];
     for (const [index, angle] of desired) {
       const [lo, hi, maxV] = JOINT_LIMITS[index];
       const error = clamp(angle, lo, hi) - q[index];
-      v[index] = approach(v[index], clamp(error * 10, -maxV, maxV), maxV * 7 * dt);
+      const neck = index === 4 || index === 5;
+      const speed = neck ? Math.min(maxV, 1.6) : maxV;
+      v[index] = approach(v[index], clamp(error * (neck ? 6 : 10), -speed, speed), speed * 7 * dt);
       q[index] = clamp(q[index] + v[index] * dt, lo, hi);
     }
   }
@@ -897,6 +914,7 @@ export function createConstraintsLayer(options = {}) {
         L: { ...flukeTips.L },
         R: { ...flukeTips.R },
       },
+      footReferenceHalfWidth: HIP_HALF_WIDTH,
       footContacts: {
         L: { planted: feet.L.planted, x: feet.L.x, y: feet.L.y, z: feet.L.z },
         R: { planted: feet.R.planted, x: feet.R.x, y: feet.R.y, z: feet.R.z },

@@ -16,6 +16,16 @@ export function projectTailTarget(point, vp, model, solver) {
   if (!Number.isFinite(det) || Math.abs(det) < 1e-8) return null;
   const r = -c * z - d, s = -g * z - h;
   const hit = [(r * f - b * s) / det, (a * s - e * r) / det, z];
+  // The fixed desktop camera looks down -Z. Do not steer a rear-mounted
+  // chain across the pelvis or up behind the torso to reach a foreground
+  // pointer. Re-evaluate this corridor when the body turns under the cursor.
+  if (model.pelvis) {
+    const side = (model.origin[0] - model.pelvis[0]) / model.length;
+    const lateral = (hit[0] - model.pelvis[0]) / model.length;
+    const height = (hit[1] - model.pelvis[1]) / model.length;
+    if (height > -.35 && Math.abs(lateral) < .31) return null;
+    if (Math.abs(side) > .09 && lateral * side < 0) return null;
+  }
   return hit.map((value, i) => solver.origin[i] + (value - model.origin[i]) * solver.length / model.length);
 }
 

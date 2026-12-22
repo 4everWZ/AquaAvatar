@@ -128,6 +128,12 @@ export function validateMotionIntent(input) {
     tail = {};
     for (const [key, raw] of Object.entries(input.tail)) {
       if (key === 'target') tail.target = freezeVec3(raw, 'MotionIntent.tail.target');
+      else if (key === 'wrapNormal') {
+        const normal = freezeVec3(raw, 'MotionIntent.tail.wrapNormal');
+        const magnitude = Math.hypot(...normal);
+        if (!Number.isFinite(magnitude) || magnitude < 1e-8) throw new RangeError('MotionIntent.tail.wrapNormal');
+        tail.wrapNormal = Object.freeze(normal.map(coordinate => coordinate / magnitude));
+      }
       else if (['lift', 'extension', 'curl'].includes(key)) {
         const value = requireFinite(raw, 'MotionIntent.tail.' + key);
         if (value < (key === 'curl' ? -1 : 0) || value > 1) throw new RangeError('MotionIntent.tail.' + key);

@@ -34,8 +34,8 @@ export interface MotionIntentInput {
   readonly gazeTarget?: Vec3;
   /** Active fin-ear lift per side, each within [-1, 1]; optional sides default to zero. */
   readonly finEar?: Readonly<{ left?: number; right?: number }>;
-  /** Optional world-space aim in meters, lift and extension in [0,1], signed curl in [-1,1]. */
-  readonly tail?: Readonly<{ target?: Vec3; lift?: number; extension?: number; curl?: number }>;
+  /** World-space aim in meters, optional nonzero wrap-plane normal, lift and extension in [0,1], signed curl in [-1,1]. */
+  readonly tail?: Readonly<{ target?: Vec3; wrapNormal?: Vec3; lift?: number; extension?: number; curl?: number }>;
   readonly durationHintMs?: number;
 }
 

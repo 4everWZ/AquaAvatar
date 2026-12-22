@@ -13,7 +13,7 @@
     "./controller": "./src/avatar_controller.ts"
   },
   "scripts": {
-    "test": "node --test src/runtime.test.mjs"
+    "test": "node --test src/*.test.mjs"
   },
   "peerDependencies": {
     "three": ">=0.160.0"

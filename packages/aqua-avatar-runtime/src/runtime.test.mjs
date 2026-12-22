@@ -938,7 +938,7 @@ test('actual r18/r17 GLB rigs maintain finite retargeted geometry, articulated t
     assert.ok(indexes.every(index => index >= 0));
     const getPositions = world => indexes.map(index => Array.from(world[index].slice(12, 15)));
     const rest = getPositions(evaluatePoseWorldMatrices(asset.nodes, {}));
-    const measured = { maxLateralError: 0, maxLengthError: 0, minAnkleBelowHip: Infinity, minTailSkinY: Infinity };
+    const measured = { maxPlantedError: 0, maxKneeWidth: 0, maxLengthError: 0, minAnkleBelowHip: Infinity, minTailSkinY: Infinity };
     const skinning = checkLegSkinning(asset, indexes);
     prepareTailFloorSamples(asset);
     checkTailArc(asset, model.form);
@@ -957,19 +957,29 @@ test('actual r18/r17 GLB rigs maintain finite retargeted geometry, articulated t
         measured.minTailSkinY = Math.min(measured.minTailSkinY, minimumTailSkinY(asset, world));
         assert.ok(measured.minTailSkinY > -.002, `${form} tail skin penetrated the floor`);
       }
-      // Undo model heading to measure lateral motion in the sagittal frame.
-      for (let i = 1; i < posed.length; i++) {
-        const dx = posed[i][0] - posed[0][0];
-        const dz = posed[i][2] - posed[0][2];
-        const lateral = dx*Math.cos(frame.rootYaw) - dz*Math.sin(frame.rootYaw);
-        measured.maxLateralError = Math.max(measured.maxLateralError, Math.abs(lateral - (rest[i][0] - rest[0][0])));
+      // Transplant the controller's actual support coordinates into the
+      // measured model stance. During turns these need not retain the bind
+      // lateral offsets in the body frame.
+      const halfWidth = frame.footReferenceHalfWidth ?? .062;
+      const scale = Math.abs(rest[3][0] - rest[6][0]) / (2*halfWidth);
+      const leftIndex = rest[3][0] < rest[6][0] ? 3 : 6;
+      for (const [side, index] of [['L', leftIndex], ['R', leftIndex === 3 ? 6 : 3]]) {
+        const foot = frame.footContacts[side];
+        if (!foot.planted) continue;
+        const neutral = side === 'L' ? -halfWidth : halfWidth;
+        const root = frame.rootPosition;
+        const target = [rest[index][0]+(foot.x-root[0]-neutral)*scale, rest[index][1]+(foot.y-Math.max(0, root[1]))*scale, rest[index][2]+(foot.z-root[2])*scale];
+        measured.maxPlantedError = Math.max(measured.maxPlantedError, vecDistance(posed[index], target));
       }
+      const width = (a, b) => Math.hypot(a[0]-b[0], a[2]-b[2]);
+      measured.maxKneeWidth = Math.max(measured.maxKneeWidth, width(posed[2], posed[5]));
       for (const [parent, child] of [[1, 2], [2, 3], [4, 5], [5, 6]]) {
         measured.maxLengthError = Math.max(measured.maxLengthError,
           Math.abs(vecDistance(posed[parent], posed[child]) - vecDistance(rest[parent], rest[child])));
       }
       measured.minAnkleBelowHip = Math.min(measured.minAnkleBelowHip, posed[1][1] - posed[3][1], posed[4][1] - posed[6][1]);
-      assert.ok(measured.maxLateralError < .001, `${form} legs move into lateral split`);
+      assert.ok(measured.maxPlantedError < .002, `${form} planted foot does not reach its measured support`);
+      assert.ok(measured.maxKneeWidth < width(rest[2], rest[5]) * 1.8 + .02, `${form} knees move into lateral split`);
       assert.ok(measured.maxLengthError < .001, `${form} leg bone length changed`);
       assert.ok(measured.minAnkleBelowHip > .05, `${form} ankle rose unnaturally to hip level`);
     }
