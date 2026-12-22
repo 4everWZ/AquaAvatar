@@ -547,6 +547,92 @@ mod tests {
         assert!(superseded.motion.is_none() && superseded.last_decision.is_none());
     }
 
+    struct HeldChat {
+        seen: Sender<ChatRequest>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+    impl Backend for HeldChat {
+        fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> { Ok(ProbeMeta { ctx_size: Some(8192), persona_tokens: Some(120) }) }
+        fn compact(&self, _: &str, _: &[CompactTurn], _: &AtomicBool) -> Result<String, Failure> { unreachable!() }
+        fn run(&self, request: &ChatRequest, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
+            self.seen.send(request.clone()).unwrap();
+            self.release.lock().unwrap().recv_timeout(Duration::from_secs(5)).map_err(|_| Failure::Reply("测试已结束"))?;
+            emit("在呢。");
+            Ok(ChatDoneMeta::default())
+        }
+        fn decide_motion(&self, _: &ChatRequest, _: &str, _: &serde_json::Value, _: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
+            emit(r#"{"action":"move","point":[70,45],"prompt":"看看窗沿"}"#);
+            Ok(ChatDoneMeta::default())
+        }
+    }
+
+    fn held_chat() -> (Chat, mpsc::Receiver<ChatRequest>, Sender<()>) {
+        let (seen, requests) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let chat = Chat::new(Some(Arc::new(HeldChat { seen, release: Mutex::new(wait) })),
+            ChatStore::in_memory(), true, Arc::new(|_, _| {}));
+        chat.enable_desktop_actions(1).unwrap();
+        chat.verify_autonomy_daytime(1).unwrap();
+        (chat, requests, release)
+    }
+
+    #[test]
+    fn conversation_keeps_the_committed_goal_until_the_host_revokes_motion() {
+        let (chat, requests, release) = held_chat();
+        let observed = context();
+        let walking = chat.autonomy_tick(1, observed, true).unwrap();
+        assert_eq!(walking.motion_source, Some(DecisionSource::Jetson));
+        let goal = walking.motion.as_ref().unwrap().point;
+        assert!(chat.voice_context(1).unwrap().contains("散步"));
+        assert!(chat.stride_allowed(1, walking.revision));
+        chat.action(1, "send", "嗨，我回来了").unwrap();
+        let request = requests.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(request.messages.last().unwrap().text.contains("散步"));
+        // The real desktop polls while the foreground model is still answering.
+        let in_flight = chat.autonomy_tick(1, observed, true).unwrap();
+        assert_eq!(in_flight.motion, walking.motion);
+        assert_eq!(in_flight.revision, walking.revision);
+        assert!(in_flight.recent_motion.is_empty());
+        assert!(chat.stride_allowed(1, walking.revision));
+        let denied = chat.autonomy_tick(1, AutonomyContext { allow_motion: false, ..observed }, true).unwrap();
+        assert!(denied.motion.is_none());
+        assert_eq!(denied.recent_motion.last().unwrap().outcome, MotionOutcome::Cancelled);
+        assert!(chat.motion_receipt(1, walking.revision, goal, MotionOutcome::Arrived).is_err());
+        release.send(()).unwrap();
+    }
+
+    #[test]
+    fn conversation_while_reading_keeps_the_page_and_only_renderer_receipts_advance_it() {
+        use crate::reading::{ReadingAction, ReadingPhase};
+        let (chat, requests, release) = held_chat();
+        let observed = context();
+        chat.desktop_poll(1, true, true).unwrap();
+        let selected = chat.desktop_action(1, "read", observed).unwrap();
+        let hand = chat.reading_action(1, &ReadingAction::TakeBook, selected.revision).unwrap();
+        let seated = chat.reading_action(1, &ReadingAction::Seat, hand.revision).unwrap();
+        let mark = chat.reading_action(1, &ReadingAction::Progress { unit: 0, offset: 2 }, seated.revision).unwrap();
+        assert!(chat.voice_context(1).unwrap().contains("正在读书"));
+        chat.action(1, "send", "你接着看，我就路过").unwrap();
+        let request = requests.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(request.messages.last().unwrap().text.contains("正在读书"));
+        let polled = chat.autonomy_tick(1, observed, true).unwrap();
+        assert_eq!(polled.posture, "read");
+        assert_eq!(polled.book, "hand");
+        assert_eq!(polled.reading, mark.reading);
+        assert_eq!(polled.revision, mark.revision);
+        assert!(chat.read_evidence(1).unwrap().is_empty());
+        let seen = chat.reading_action(1, &ReadingAction::Progress { unit: 0, offset: 3 }, mark.revision).unwrap();
+        assert_eq!(seen.reading.as_ref().unwrap().book.bookmark.offset, 3);
+        assert!(chat.read_evidence(1).unwrap().is_empty());
+        let paused = chat.reading_action(1, &ReadingAction::Interrupt, seen.revision).unwrap();
+        assert_eq!(paused.reading.as_ref().unwrap().phase, ReadingPhase::Paused);
+        assert!(chat.reading_action(1, &ReadingAction::Progress { unit: 0, offset: 4 }, seen.revision).is_err());
+        let stopped = chat.reading_action(1, &ReadingAction::Stop, paused.revision).unwrap();
+        assert_eq!(stopped.reading.as_ref().unwrap().phase, ReadingPhase::Shelved);
+        assert_eq!(stopped.reading.unwrap().book.bookmark.offset, 3);
+        release.send(()).unwrap();
+    }
+
     #[test]
     fn foreground_cancels_pending_decision_without_waiting_for_its_response() {
         struct Delayed {

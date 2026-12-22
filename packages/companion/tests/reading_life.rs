@@ -125,8 +125,8 @@ fn chat_persists_bookmark_and_evidence_across_forms_restart_and_failed_write() {
     assert!(chat.voice_context(1).unwrap().contains(&unit.text));
     assert!(!chat.voice_context(1).unwrap().contains("守灯人"));
     state = chat.reading_poll(1, true).unwrap();
-    assert_eq!(state.reading.as_ref().unwrap().phase, ReadingPhase::Paused);
-    state = act(&state, ReadingAction::Resume);
+    assert_eq!(state.reading.as_ref().unwrap().phase, ReadingPhase::Reading);
+    assert_eq!(state.reading.as_ref().unwrap().book.bookmark, bookmark);
     let blocked = root.join("pets/pet-1/life.json.tmp");
     fs::create_dir(&blocked).unwrap();
     assert!(chat.reading_action(1, &ReadingAction::Progress { unit: 1, offset: 4 }, state.revision).is_err());

@@ -268,16 +268,6 @@ impl Session {
         Ok(())
     }
 
-    fn pause_reading(&mut self, store: &ChatStore, id: usize) -> Result<(), String> {
-        let clock = self.world.clock(true);
-        let mut next = self.world.life.clone();
-        next.pause_reading(clock.now);
-        if next != self.world.life {
-            self.commit_life(store, id, clock, next)?;
-        }
-        Ok(())
-    }
-
     fn to_persisted(&self) -> PersistedState {
         PersistedState {
             version: 1, epoch: self.epoch, summary: self.summary.clone(),
@@ -583,8 +573,7 @@ impl Chat {
         }
         state.cancel_autonomy_run(None);
         let session = state.sessions.get_mut(id.checked_sub(1)?)?;
-        session.cancel_motion(&self.store, id).ok()?;
-        session.pause_reading(&self.store, id).ok()?;
+        session.resume_if_needed(&self.store, id, session.world.clock(false)).ok()?;
         let world = &session.world;
         Some(world.compile_turn_directive(None, &[]))
     }
@@ -870,8 +859,6 @@ impl Chat {
             let s = &mut state.sessions[id - 1];
             let now = Instant::now();
             s.world.refresh_clock(now);
-            s.cancel_motion(&self.store, id)?;
-            s.pause_reading(&self.store, id)?;
             let directive = s.world.compile_directive(recalled.as_deref());
             s.pending_recall = recalled;
             s.pending_directive = (!directive.is_empty()).then_some(directive);

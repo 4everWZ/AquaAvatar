@@ -35,6 +35,7 @@ pub struct Clock {
     pub can_read: bool,
     // Reported by the active renderer for this acknowledgement only.
     pub can_put_book: bool,
+    /// Foreground inference owns the model, not an already authorized body action.
     pub busy: bool,
     /// Only a renderer poll can grant or withdraw permission to move.
     pub can_stroll: Option<bool>,
@@ -548,21 +549,21 @@ impl Life {
         if context.pointer.is_none() && self.tail.is_some_and(|(intent, _)| intent.pointer) {
             self.tail = None;
         }
-        if !context.eligible() || !self.autonomy_eligible(clock)
+        if !context.eligible() || !self.autonomy_body_eligible()
             || self.tail.is_some_and(|(_, until)| clock.now >= until) {
             self.tail = None;
         }
         // The modern decision service, rather than the fixed-pose random
         // scheduler, owns the authorization of new desktop displacement.
         let manual = self.motion_source == Some(DecisionSource::Manual);
-        clock.can_stroll = Some(self.activity == Stroll && context.eligible() && (manual || !clock.busy));
+        clock.can_stroll = Some(self.activity == Stroll && context.eligible());
         if self.activity.next().is_some() && clock.now.saturating_sub(self.changed_at) >= HANDOFF_TIMEOUT {
             // Missing renderer acknowledgement is an interruption, never
             // evidence that a bedtime displacement or handoff finished.
             self.change(self.activity.cancel(), Outcome::Cancelled, clock, false);
             return;
         }
-        if self.motion.is_some() && (!context.eligible() || !manual && (clock.busy || self.energy() <= 20) || self.stroll_expired(clock.now)) {
+        if self.motion.is_some() && (!context.eligible() || (!manual && self.energy() <= 20) || self.stroll_expired(clock.now)) {
             self.record_motion(context.point, MotionOutcome::Cancelled, clock.now);
             self.change(Idle, Outcome::Cancelled, clock, false);
         }
@@ -571,7 +572,11 @@ impl Life {
     }
 
     pub(crate) fn autonomy_eligible(&self, clock: Clock) -> bool {
-        self.motion_source != Some(DecisionSource::Manual) && !clock.busy && self.energy() > 20
+        !clock.busy && self.autonomy_body_eligible()
+    }
+
+    fn autonomy_body_eligible(&self) -> bool {
+        self.motion_source != Some(DecisionSource::Manual) && self.energy() > 20
             && !self.bedtime_pending()
             && (self.autonomy_stationary() && !self.reading.as_ref().is_some_and(ReadingState::active)
                 || self.activity == Stroll && self.motion.is_some())
@@ -674,7 +679,7 @@ impl Life {
             self.pause_reading(clock.now);
             return Ok(());
         }
-        if !clock.can_read || clock.busy {
+        if !clock.can_read || (clock.busy && matches!(action, ReadingAction::Select { .. })) {
             return Err("当前不能确认阅读回执。".into());
         }
         let phase = reading.phase();
@@ -947,7 +952,7 @@ impl Life {
     }
 
     fn poll_with_policy(&mut self, clock: Clock, night_bedtime: bool) {
-        if self.reading.as_ref().is_some_and(|r| !clock.can_read || clock.busy || r.expired(clock.now)) {
+        if self.reading.as_ref().is_some_and(|r| !clock.can_read || r.expired(clock.now)) {
             self.pause_reading(clock.now);
         }
         if self.activity == Stroll {
