@@ -457,6 +457,353 @@
       "Rear bow, root, fork, turned face and material identity are not sufficient for production.",
       "No rig, eye channels, weight painting, retopology or Orin runtime benchmark was exercised."
     ],
-    "next_falsifiable_change": "Separate the attached contact shadow from the three standing RGB inputs (and mattes), inspect the unpainted gaps between shoes and below the flukes side by side with the originals, then if approved change only those matting pixels on the three-view graph. Keep the reference-only independent Chibi tail specimen for a tail-specific comparison if this fails, not as a replacement full-body camera."
+    "next_falsifiable_change": "The proposed contact-shadow comparison was executed once; see contact_shadow_counterfactual. The original single and three-view measurements above remain unchanged."
+  },
+  "contact_shadow_counterfactual": {
+    "question": "With the camera frames, art, graph, seed and generation settings fixed, does separating the painted near-ground shadow stop the model from building a wide rigid plate?",
+    "control": "The existing illustrated-ground three-view output; not regenerated.",
+    "input_rgb_and_alpha": {
+      "operation": "Keep the source drawing, framing, body, colour and registration. Separate only contact shadow below native y=339 and below each final actual ink boundary; both RGB and alpha are changed.",
+      "native_bottom_ink_limit": 145,
+      "native_review_band_starts_y": 339,
+      "panels": {
+        "front": {
+          "frame": [
+            58,
+            6,
+            438,
+            386
+          ],
+          "changed_pixels": 3217,
+          "changed_bbox_xyxy": [
+            145,
+            448,
+            415,
+            480
+          ],
+          "pixels_removed_from_original_alpha_gt127": 1735,
+          "old_new_png_sizes": [
+            512,
+            512
+          ]
+        },
+        "left": {
+          "frame": [
+            241,
+            6,
+            621,
+            386
+          ],
+          "changed_pixels": 3056,
+          "changed_bbox_xyxy": [
+            175,
+            448,
+            425,
+            480
+          ],
+          "pixels_removed_from_original_alpha_gt127": 1898,
+          "old_new_png_sizes": [
+            512,
+            512
+          ]
+        },
+        "back": {
+          "frame": [
+            434,
+            6,
+            814,
+            386
+          ],
+          "changed_pixels": 3241,
+          "changed_bbox_xyxy": [
+            171,
+            448,
+            418,
+            481
+          ],
+          "pixels_removed_from_original_alpha_gt127": 1985,
+          "old_new_png_sizes": [
+            512,
+            512
+          ]
+        }
+      },
+      "checked_native_landmarks": {
+        "front": {
+          "keep": [
+            [
+              233,
+              340
+            ],
+            [
+              303,
+              344
+            ]
+          ],
+          "remove": [
+            [
+              178,
+              350
+            ],
+            [
+              251,
+              352
+            ]
+          ]
+        },
+        "left": {
+          "keep": [
+            [
+              492,
+              339
+            ]
+          ],
+          "remove": [
+            [
+              484,
+              352
+            ]
+          ]
+        },
+        "back": {
+          "keep": [
+            [
+              603,
+              342
+            ],
+            [
+              689,
+              342
+            ]
+          ],
+          "remove": [
+            [
+              693,
+              352
+            ]
+          ]
+        }
+      }
+    },
+    "generation": {
+      "graphs_identical": true,
+      "hardware_label": "NVIDIA GeForce RTX 3090, 24576 MiB",
+      "conditions": {
+        "illustrated": {
+          "elapsed_s": 138.15,
+          "physical_gpu": 1,
+          "sampled_peak_card_MiB": 12797,
+          "sampled_initial_card_MiB": 279
+        },
+        "separated": {
+          "elapsed_s": 131.87,
+          "physical_gpu": 1,
+          "sampled_peak_card_MiB": 12733,
+          "sampled_initial_card_MiB": 279
+        }
+      },
+      "seeds": [
+        56,
+        42,
+        42,
+        43
+      ],
+      "steps": [
+        12,
+        20,
+        12,
+        12
+      ]
+    },
+    "actual_floor_surface_measure": "Area in unit-stature XZ columns with any actual triangle surface inside the lowest 1/2/3/5% of Y. Pixel-centre raster at 640; no silhouette fill. Components use 8-connectivity and an explicit 0.002H² reporting threshold. Bounds or connected shadows are not anatomical labels.",
+    "projected_floor_area": {
+      "illustrated": [
+        {
+          "height_fraction": 0.01,
+          "projected_area_H2": 0.00763,
+          "largest_connected_fraction": 0.4669,
+          "components_over_0p002_H2": 2
+        },
+        {
+          "height_fraction": 0.02,
+          "projected_area_H2": 0.03985,
+          "largest_connected_fraction": 0.8648,
+          "components_over_0p002_H2": 2
+        },
+        {
+          "height_fraction": 0.03,
+          "projected_area_H2": 0.08873,
+          "largest_connected_fraction": 0.9994,
+          "components_over_0p002_H2": 1
+        },
+        {
+          "height_fraction": 0.05,
+          "projected_area_H2": 0.1574,
+          "largest_connected_fraction": 0.9998,
+          "components_over_0p002_H2": 1
+        }
+      ],
+      "separated": [
+        {
+          "height_fraction": 0.01,
+          "projected_area_H2": 0.00749,
+          "largest_connected_fraction": 0.3164,
+          "components_over_0p002_H2": 2
+        },
+        {
+          "height_fraction": 0.02,
+          "projected_area_H2": 0.00999,
+          "largest_connected_fraction": 0.4245,
+          "components_over_0p002_H2": 2
+        },
+        {
+          "height_fraction": 0.03,
+          "projected_area_H2": 0.01672,
+          "largest_connected_fraction": 0.2921,
+          "components_over_0p002_H2": 3
+        },
+        {
+          "height_fraction": 0.05,
+          "projected_area_H2": 0.0309,
+          "largest_connected_fraction": 0.5006,
+          "components_over_0p002_H2": 4
+        }
+      ]
+    },
+    "bottom_0p03H_plan_area_reduction_percent": 81.16,
+    "separated_geometry": {
+      "vertices": 6351192,
+      "triangles": 12860190,
+      "glb_bytes": 306752036,
+      "xyz_extents_over_H": [
+        0.6938999891281128,
+        1.0,
+        0.6592000126838684
+      ],
+      "cuts_XZ": [
+        {
+          "u_from_crown": 0.72,
+          "cut_width_over_H": 0.5614,
+          "cut_depth_over_H": 0.4793,
+          "actual_line_segments": 13916
+        },
+        {
+          "u_from_crown": 0.82,
+          "cut_width_over_H": 0.4392,
+          "cut_depth_over_H": 0.372,
+          "actual_line_segments": 6260
+        },
+        {
+          "u_from_crown": 0.9,
+          "cut_width_over_H": 0.5799,
+          "cut_depth_over_H": 0.4506,
+          "actual_line_segments": 5692
+        },
+        {
+          "u_from_crown": 0.96,
+          "cut_width_over_H": 0.5356,
+          "cut_depth_over_H": 0.3301,
+          "actual_line_segments": 5813
+        }
+      ],
+      "near_floor_vertex_bounds": {
+        "bottom_height_fraction": 0.03,
+        "width_over_H": 0.512,
+        "depth_over_H": 0.2997
+      }
+    },
+    "separated_silhouettes": {
+      "front": {
+        "silhouette_height_px": 440,
+        "whole_width_over_H": 0.6955,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.5045,
+          "skirt_region": 0.5545,
+          "lower_tail_and_shoes": 0.5705
+        },
+        "cut_widths_over_H": [
+          0.5636,
+          0.4432,
+          0.5773,
+          0.5409
+        ]
+      },
+      "front_three_quarter": {
+        "silhouette_height_px": 440,
+        "whole_width_over_H": 0.6705,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.525,
+          "skirt_region": 0.5364,
+          "lower_tail_and_shoes": 0.4364
+        },
+        "cut_widths_over_H": [
+          0.5432,
+          0.4295,
+          0.4545,
+          0.3523
+        ]
+      },
+      "left": {
+        "silhouette_height_px": 440,
+        "whole_width_over_H": 0.6591,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.4841,
+          "skirt_region": 0.4636,
+          "lower_tail_and_shoes": 0.45
+        },
+        "cut_widths_over_H": [
+          0.4795,
+          0.3727,
+          0.4523,
+          0.3341
+        ]
+      },
+      "rear_three_quarter": {
+        "silhouette_height_px": 440,
+        "whole_width_over_H": 0.6977,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.4886,
+          "skirt_region": 0.6409,
+          "lower_tail_and_shoes": 0.475
+        },
+        "cut_widths_over_H": [
+          0.6477,
+          0.4091,
+          0.475,
+          0.4295
+        ]
+      },
+      "back": {
+        "silhouette_height_px": 440,
+        "whole_width_over_H": 0.6955,
+        "median_band_width_over_H": {
+          "head_and_ears": 0.5045,
+          "skirt_region": 0.5545,
+          "lower_tail_and_shoes": 0.5705
+        },
+        "cut_widths_over_H": [
+          0.5636,
+          0.4432,
+          0.5773,
+          0.5409
+        ]
+      }
+    },
+    "visual_review": {
+      "registration_and_material_check": "Unmodified 512×512 frames and artist pixels above the ground region. Compared original/edited over dark and light, raw RGB, alpha and removal. Original white shoe detail, pale ventral tail and both outlined tips survive. Preserved/excised native coordinates checked against actual RGB+alpha.",
+      "actual_low_angles": "Viewed coloured and neutral meshes at eight azimuths and neutral underside at -28°. Old shows an oval plate spanning feet and tail in five low views. In separated result there is clear air beneath and between the shoes and the rear appendage; the broad underside slab is gone. Near the true floor the two feet and another low contact can be distinguished by position. The remaining lateral blade surfaces and central rounded shank are still not a clean continuous fork in back and oblique views.",
+      "tail_and_back": "Coloured profile keeps the dark dorsal / pale ventral sweep but reads longer than the drawing. Whole-side width/H is art 0.6301, illustrated 0.6364, separated 0.6591. Behind, the white waist bow remains obscured in the hair and trim. Median lower rear width/H is 0.4409, 0.5727, 0.5705. A clear wide pair of lateral leaves and a central protruding rounded stem are visible below the hem, but the intended narrowing neck and soft division into two leaves are not established by those projections.",
+      "head_ears_skirt": "Front retains eyes, crown curl and fin-like ears. The generation moved unrelated areas despite the restricted input: side and turned faces are more occluded/broken by the fringe; ear ribbon edges and rear skirt/white bow remain poorly separated. Source and two independent three-quarter drawings were used for these checks; there is no independent calibrated underside truth."
+    },
+    "decision": "Retain explicit RGB+alpha contact-shadow separation for new full-body Chibi inputs. This single matched counterfactual supports an input-specific cause for the plate. Do not promote the raw body or repeat sampling: neither the rear bow, tail-root/fork anatomy nor turned faces pass art review. Inspect the separate Chibi tail specimen and obtain a marked tail-root/bow/leaf junction or build the tail as a distinctly reviewed component before another body/rig decision.",
+    "private_review_outputs": [
+      "matched-turnaround.jpg",
+      "head-and-fin.jpg",
+      "caudal-and-clothing.jpg",
+      "under-caudal-clay.jpg",
+      "physical-cuts.jpg",
+      "ground-footprint.jpg",
+      "contact-shadow-audit.jpg (under edited private input)"
+    ]
   }
 }

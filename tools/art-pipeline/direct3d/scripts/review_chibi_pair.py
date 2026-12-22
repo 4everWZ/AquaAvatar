@@ -33,6 +33,59 @@ def inputs(runs,label,cond):
     return m,c,receipt
 
 
+def generation_info(receipt):
+    return {'elapsed_s':receipt['elapsed_s'],'physical_gpu':receipt.get('physical_gpu',1 if 'gpu1_total_smi_sampled_peak_mib' in receipt else None),
+            'sampled_peak_card_MiB':receipt.get('gpu_total_smi_sampled_peak_mib',receipt.get('gpu1_total_smi_sampled_peak_mib')),
+            'sampled_initial_card_MiB':receipt.get('gpu_total_smi_initial_mib',receipt.get('gpu1_total_smi_initial_mib'))}
+
+def shadow_pair(args):
+    base=args.runs.resolve();trial=args.shadow_runs.resolve();views=args.views.resolve()
+    if base==trial:raise ValueError('Store the counterfactual away from the original result.')
+    out=(args.out or trial/'analysis').resolve()
+    if out==trial or not out.is_relative_to(trial):raise ValueError('Use a dedicated review directory inside the counterfactual run.')
+    edit=args.shadow_views.resolve()
+    from PIL import Image
+    import numpy as np
+    changes=json.loads((edit/'contact-shadow-change.json').read_text())
+    reg=json.loads((views/'viewbook.json').read_text())
+    landmarks={'front':{'keep':[(233,340),(303,344)],'remove':[(178,350),(251,352)]},
+               'left':{'keep':[(492,339)],'remove':[(484,352)]},
+               'back':{'keep':[(603,342),(689,342)],'remove':[(693,352)]}}
+    for tag in ('front','left','back'):
+        x=np.array(Image.open(views/(tag+'.png')).convert('RGBA'));y=np.array(Image.open(edit/(tag+'.png')).convert('RGBA'))
+        if x.shape!=y.shape:raise ValueError('Reframing confounds the matte contrast.')
+        changed=np.any(x!=y,axis=2);yy,xx=np.where(changed)
+        if not len(yy) or [int(xx.min()),int(yy.min()),int(xx.max()+1),int(yy.max()+1)]!=changes['panels'][tag]['changed_bbox_xyxy'] or len(yy)!=changes['panels'][tag]['changed_pixels'] or yy.min()<.86*x.shape[0]:
+            raise ValueError('Actual changed pixels do not match the ground-only review.')
+        ox,oy,tx,ty=reg['panels'][tag]['sheet_frame_crop'];scale=x.shape[1]/(tx-ox)
+        for meaning,spots in landmarks[tag].items():
+            for px,py in spots:
+                cx=int(np.floor((px-ox+.5)*scale));cy=int(np.floor((py-oy+.5)*scale))
+                a=x[cy-1:cy+2,cx-1:cx+2];b=y[cy-1:cy+2,cx-1:cx+2]
+                if meaning=='keep' and (not np.array_equal(a,b) or x[cy,cx,3]<127):raise ValueError('The shoe/leaf preservation landmark changed.')
+                if meaning=='remove' and (x[cy,cx,3]<127 or y[cy,cx].any()):raise ValueError('An agreed ground-shadow landmark remains in RGB or alpha.')
+    changes['checked_native_landmarks']=landmarks
+    old,_,r0=inputs(base,'colored1024','front-left-back');new,_,r1=inputs(trial,'colored1024','front-left-back')
+    if r1.get('matte')!='shadow-separated':raise ValueError('Missing counterfactual provenance.')
+    g0=json.loads((base/'colored1024-api.json').read_text());g1=json.loads((trial/'colored1024-api.json').read_text())
+    if g0!=g1:raise ValueError('Three-view graph, camera inputs, settings, or output prefix changed.')
+    old_review=base/'analysis'/'multi';new_review=out/'separated';steps=[]
+    for directory,mesh,reuse in [(old_review,old,True),(new_review,new,False)]:
+        for sub,kind,elev in [('colour','colour',0),('clay','clay',0),('under','clay',-28)]:
+            valid=reuse and all((directory/sub/f'az{v:03}.png').is_file() for v in range(0,360,45))
+            if not valid:steps.append([sys.executable,str(CODE/'review_mesh.py'),'--mesh',str(mesh),'--out',str(directory/sub),'--views',str(views),'--render',kind,'--up','y','--elevation',str(elev)])
+    steps.append([sys.executable,str(CODE/'audit_chibi_shape.py'),'--views',str(views),'--single-mesh',str(old),'--single-review',str(old_review),
+                  '--multi-mesh',str(new),'--multi-review',str(new_review),'--out',str(out),'--shadow-contrast'])
+    if args.plan:
+        print(json.dumps({'graphs_identical':True,'changed_inputs':changes,'steps':steps},indent=2));return
+    env=dict(os.environ,CUDA_VISIBLE_DEVICES='',OPENBLAS_NUM_THREADS='2',OMP_NUM_THREADS='2')
+    for cmd in steps:subprocess.run(cmd,env=env,check=True)
+    q=out/'chibi-shadow-receipt.json';j=json.loads(q.read_text())
+    j['matte_change']=changes;j['generation']={'graphs_identical':True,'hardware_label':args.device_label,
+      'conditions':{'illustrated':generation_info(r0),'separated':generation_info(r1)},
+      'seeds':[g0[k]['inputs']['seed'] for k in ('3','18','23','12')],'steps':[g0[k]['inputs']['steps'] for k in ('3','18','23','12')]}
+    q.write_text(json.dumps(j,indent=2)+'\n');print('Private measured ground contrast:',q)
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--runs',type=Path,required=True,help='Private pixal-chibi run directory, containing both result/API JSON and actual GLBs.')
@@ -40,7 +93,13 @@ def main():
     p.add_argument('--out',type=Path,help='Default: analysis inside the private run directory.')
     p.add_argument('--device-label',help='Actual device from this run, if separately recorded.')
     p.add_argument('--plan',action='store_true',help='Verify paired input manifests and print CPU review steps without loading or rasterizing meshes.')
-    a=p.parse_args();runs=a.runs.resolve();out=(a.out or runs/'analysis').resolve();view=a.views.resolve()
+    p.add_argument('--shadow-runs',type=Path,help='Alternative comparison: same three cameras with shadow-separated input. --runs remains the original three-view result.')
+    p.add_argument('--shadow-views',type=Path,help='Registered edited input and ground change receipt for --shadow-runs.')
+    a=p.parse_args()
+    if bool(a.shadow_runs)!=bool(a.shadow_views):p.error('Use --shadow-runs and --shadow-views together.')
+    if a.shadow_runs:
+        shadow_pair(a);return
+    runs=a.runs.resolve();out=(a.out or runs/'analysis').resolve();view=a.views.resolve()
     if out==runs or not out.is_relative_to(runs):p.error('Use a dedicated review directory inside the private run directory.')
     singles,g1,r1=inputs(runs,'colored1024-front-only','front-only')
     multi,g3,r3=inputs(runs,'colored1024','front-left-back')

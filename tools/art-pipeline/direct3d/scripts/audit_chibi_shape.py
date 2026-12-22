@@ -1,6 +1,9 @@
 """Compare Chibi drawn and rendered views at common stature and take real XZ cuts through the lower mesh."""
 from pathlib import Path
 import argparse
+import ctypes
+import subprocess
+import tempfile
 import json
 import numpy as np
 from PIL import Image, ImageDraw
@@ -59,6 +62,45 @@ def near_floor_bounds(v,band=.03):
     return {'bottom_height_fraction':band,'width_over_H':round(float(np.ptp(low[:,0])/h),4),
             'depth_over_H':round(float(np.ptp(low[:,2])/h),4)}
 
+def floor_bands(vertices,faces,fn,n=640):
+    """Area in XZ with actual mesh hitting the lowest 1/2/3/5% of height. Dark paint is irrelevant."""
+    from scipy import ndimage as nd
+    lo=vertices.min(0);hi=vertices.max(0);mid=(lo+hi)*.5;H=float(hi[1]-lo[1])
+    if H<=0:raise ValueError('Empty stature')
+    scale=.92*n/max(float((hi-lo).max())/H,1.)
+    pos=np.ascontiguousarray(np.stack([n/2+(vertices[:,0]-mid[0])*scale/H,
+         n/2-(vertices[:,2]-mid[2])*scale/H,(vertices[:,1]-lo[1])/H],axis=1),dtype='f4')
+    ff=np.ascontiguousarray(faces,dtype='i4');rgb=np.zeros((len(pos),3),'f4')
+    mx=np.full((n,n),-np.inf,'f4');mn=-mx.copy();mc=np.zeros((n,n,3),'f4');lc=mc.copy()
+    fn(n,len(ff),*[x.ctypes.data for x in (pos,ff,rgb,mx,mn,mc,lc)])
+    # No fill, smoothing, per-component deletion or closing. Report pixel connectivity separately.
+    rows=[];panels=[]
+    for u in (.01,.02,.03,.05):
+        m=mn<=u;lab,k=nd.label(m,structure=np.ones((3,3),int));sizes=sorted(np.bincount(lab.ravel())[1:],reverse=True)
+        a=m.sum()/scale**2
+        rows.append({'height_fraction':u,'projected_area_H2':round(float(a),5),'largest_connected_fraction':round(float(sizes[0]/m.sum()),4) if sizes else 0.,
+                     'components_over_0p002_H2':sum(int(q/scale**2>.002) for q in sizes)})
+        img=np.zeros((n,n,3),'uint8')+np.array([43,48,62],dtype='uint8')
+        img[m]=[170,220,232];panels.append(Image.fromarray(img))
+    return rows,panels
+
+def floor_pair(meshes,labels,dst):
+    with tempfile.TemporaryDirectory() as td:
+        lib=Path(td)/'lib-floor.so';src=Path(__file__).resolve().parent/'mesh_depth_envelope.cpp'
+        subprocess.run(['c++','-std=c++17','-O3','-shared','-fPIC',str(src),'-o',str(lib)],check=True)
+        handle=ctypes.CDLL(str(lib));fn=handle.envelope;fn.argtypes=[ctypes.c_int,ctypes.c_int]+[ctypes.c_void_p]*7;fn.restype=None
+        studies={}
+        board=Image.new('RGB',(88+4*147,35+len(meshes)*145),(37,40,51));dr=ImageDraw.Draw(board)
+        for j,u in enumerate([1,2,3,5]):dr.text((94+147*j,12),f'Lowest {u}% / H',fill='white')
+        for idx,(key,mesh) in enumerate(meshes):
+            v,f,_,_=arrays(mesh);rows,imgs=floor_bands(v,f,fn);studies[key]=rows
+            dr.multiline_text((3,48+145*idx),labels[idx],fill='white',spacing=4)
+            for j,im in enumerate(imgs):
+                im.thumbnail((145,143),Image.Resampling.LANCZOS);board.paste(im,(88+147*j,34+idx*145))
+        board.save(dst,quality=95)
+        return studies
+
+
 def cuts(path):
     v,f,c,_=arrays(path);lo,hi=v.min(0),v.max(0);height=float(hi[1]-lo[1]);origin=(lo+hi)*.5
     lines=[[] for _ in STATIONS]
@@ -104,15 +146,16 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--views',type=Path,required=True)
     for s in ('single','multi'):
         p.add_argument('--'+s+'-mesh',required=True,type=Path);p.add_argument('--'+s+'-review',required=True,type=Path)
-    p.add_argument('--out',type=Path,required=True);a=p.parse_args();d=a.out;d.mkdir(parents=True,exist_ok=True)
+    p.add_argument('--out',type=Path,required=True);p.add_argument('--shadow-contrast',action='store_true');a=p.parse_args();d=a.out;d.mkdir(parents=True,exist_ok=True)
     ims=[[Image.open(a.views/(t+'.png')).convert('RGBA') for t,_ in CAMERAS]]
-    full={};geo={};sections=[]
-    for k,dir_,mesh in [('single',a.single_review,a.single_mesh),('multi',a.multi_review,a.multi_mesh)]:
+    full={};geo={};sections=[];keys=['illustrated','separated'] if a.shadow_contrast else ['single','multi']
+    for k,dir_,mesh in [(keys[0],a.single_review,a.single_mesh),(keys[1],a.multi_review,a.multi_mesh)]:
         ims.append([Image.open(dir_/'colour'/f'az{az:03}.png').convert('RGBA') for _,az in CAMERAS])
         geo[k],sec=cuts(mesh);sections.append((k,sec))
-    for key,row in zip(['art','single','multi'],ims):full[key]={name:profile(im) for (name,_),im in zip(CAMERAS,row)}
+    for key,row in zip(['art',*keys],ims):full[key]={name:profile(im) for (name,_),im in zip(CAMERAS,row)}
     cols=['front / input','front 3/4 / other sheet','side / input','rear 3/4 / other sheet','back / input']
     rows=['Drawn Chibi','Front-only\nactual mesh','Three views\nactual mesh']
+    if a.shadow_contrast:rows=['Drawn Chibi','Original matte\nthree views','Separated\nthree views']
     for fname,kind in [('matched-turnaround','full'),('head-and-fin','face'),('caudal-and-clothing','tail')]:
         grid(d/(fname+'.jpg'),ims,rows,CAMERAS,cols,kind)
     tilt=[[Image.open(ds/'under'/f'az{az:03}.png').convert('RGBA') for az in (90,135,180,225,270)] for ds in (a.single_review,a.multi_review)]
@@ -124,9 +167,14 @@ def main():
          'metrics_note':'Each independently drawn pose is aligned by visible crown-to-floor height for comparison. Band/section widths include whatever clothes, hair, shoes and tail cross the row or physical plane; these are not isolated fluke thickness.',
          'silhouette_by_view':full,'geometry':geo,'independent_drawn_tail_reference':viewmeta['independent_tail_specimen'],
          'artifacts':['matched-turnaround.jpg','head-and-fin.jpg','caudal-and-clothing.jpg','under-caudal-clay.jpg','physical-cuts.jpg']}
-    (d/'chibi-shape-receipt.json').write_text(json.dumps(out,indent=2)+'\n')
-    print('art / single / multi side spans, including tail:',[full[k]['left']['whole_width_over_H'] for k in ('art','single','multi')])
-    print('art / single / multi rear lower silhouette:',[full[k]['back']['median_band_width_over_H']['lower_tail_and_shoes'] for k in ('art','single','multi')])
+    if a.shadow_contrast:
+        out['only_diffusion_change']='Contact-shadow RGB/alpha separation in the same three registered input views.'
+        out['geometry_floor_definition']='Area in unit-stature XZ columns with any actual triangle surface inside the lowest 1/2/3/5% of Y. Pixel-centre raster at 640; no silhouette fill. Components use 8-connectivity and an explicit 0.002H² reporting threshold. Bounds or connected shadows are not anatomical labels.'
+        out['floor_footprint']=floor_pair(list(zip(keys,[a.single_mesh,a.multi_mesh])),rows[1:],d/'ground-footprint.jpg')
+        out['artifacts'].append('ground-footprint.jpg')
+    (d/('chibi-shadow-receipt.json' if a.shadow_contrast else 'chibi-shape-receipt.json')).write_text(json.dumps(out,indent=2)+'\n')
+    print('art / control / revised side spans, including tail:',[full[k]['left']['whole_width_over_H'] for k in ('art',*keys)])
+    print('art / control / revised rear lower silhouette:',[full[k]['back']['median_band_width_over_H']['lower_tail_and_shoes'] for k in ('art',*keys)])
     for k,v in geo.items():print(k,v['vertices'],v['triangles'],v['glb_bytes'],v['cuts_XZ'])
 
 

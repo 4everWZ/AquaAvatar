@@ -33,6 +33,8 @@ class Direct3DContract(unittest.TestCase):
    a=json.loads(r.stdout);self.assertIn('Aqua-Mature-Tail.blend',a['expected']);self.assertEqual(len([x for x in a['steps'] if '--factory-startup' in x]),2);self.assertFalse(any(root.iterdir()))
    r=cli('run_pixal.py','--gpu','1','--asset','mature-tail','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('Missing actual conditioned views',r.stderr);self.assertFalse(any(root.iterdir()))
    r=cli('run_pixal.py','--gpu','1','--asset','chibi-fullbody','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn(str(root/'calibration/chibi/front.png'),r.stderr);self.assertFalse(any(root.iterdir()))
+   r=cli('run_pixal.py','--gpu','1','--asset','mature-tail','--matte','shadow-separated','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('three-view colored1024',r.stderr)
+   r=cli('run_pixal.py','--gpu','1','--asset','chibi-fullbody','--matte','shadow-separated','--check-inputs',env=env);self.assertNotEqual(r.returncode,0);self.assertIn('ground-only input change receipt',r.stderr);self.assertFalse(any(root.iterdir()))
    r=cli('run_pixal.py','--gpu','1','--check-inputs',env=dict(env,CUDA_VISIBLE_DEVICES='0'));self.assertNotEqual(r.returncode,0);self.assertIn('conflicts',r.stderr)
  def test_chibi_reviewer_checks_actual_pair_before_rasterization(self):
   with tempfile.TemporaryDirectory() as d:
@@ -79,6 +81,24 @@ class Direct3DContract(unittest.TestCase):
    pal=np.array([[0,0,255,255]]*3+[[255,0,0,255]]*3,dtype='u1');out=np.zeros((n,n,4),'u1')
    draw(n,2,*[a.ctypes.data for a in (p,t,pal,out)]);self.assertTupleEqual(tuple(out[5,5]),(255,0,0,255));self.assertEqual(int(out[15,15,3]),0)
 
+ @unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('c++'),'CPU triangle envelope requires Linux/WSL C++17.')
+ def test_signed_floor_projection_detects_bridge_above_separate_soles(self):
+  import ctypes,numpy as np
+  if str(S) not in sys.path:sys.path.insert(0,str(S))
+  from audit_chibi_shape import floor_bands
+  vertices=[];faces=[]
+  def quad(x0,x1,z0,z1,y):
+   off=len(vertices);vertices.extend([[x0,y,z0],[x1,y,z0],[x1,y,z1],[x0,y,z1]])
+   faces.extend([[off,off+1,off+2],[off,off+2,off+3]])
+  quad(-.22,-.12,-.06,.06,0);quad(.12,.22,-.06,.06,0);quad(-.24,.24,-.05,.05,.04);quad(-.02,.02,-.02,.02,1.)
+  with tempfile.TemporaryDirectory() as d:
+   lib=Path(d)/'footprint.so';subprocess.run(['c++','-std=c++17','-O2','-shared','-fPIC',str(S/'mesh_depth_envelope.cpp'),'-o',str(lib)],check=True)
+   handle=ctypes.CDLL(str(lib));fn=handle.envelope;fn.argtypes=[ctypes.c_int,ctypes.c_int]+[ctypes.c_void_p]*7;fn.restype=None
+   band,_=floor_bands(np.array(vertices,dtype='f4'),np.array(faces,dtype='i4'),fn,n=384)
+  # Below 3% of stature only two .1 × .12 sole surfaces exist. At 5% the real bridge becomes visible.
+  self.assertAlmostEqual(band[2]['projected_area_H2'],.024,delta=.0015)
+  self.assertAlmostEqual(band[3]['projected_area_H2'],.052,delta=.002)
+  self.assertEqual([band[i]['components_over_0p002_H2'] for i in (2,3)],[2,1])
  def test_tail_finish_keeps_retained_and_failed_outputs_separate(self):
   with tempfile.TemporaryDirectory() as d:
    root=Path(d);env=dict(os.environ,AQUA_3D_WORKSPACE=d)
