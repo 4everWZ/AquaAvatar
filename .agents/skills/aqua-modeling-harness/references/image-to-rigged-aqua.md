@@ -33,6 +33,28 @@
 
 复现：先执行 `"$C" "$T/scripts/run_pixal.py" --asset chibi-fullbody --gpu "$GPU" --check-inputs`；正式运行同令去掉 `--check-inputs`。固定私有候选目录后，在 CPU 审查环境执行 `"$PY_REVIEW" "$T/scripts/review_chibi_pair.py" --runs "$W/runs/pixal-chibi-shadow-separated" --current-runs "$W/runs/pixal-owner-4k-2026-12-18-chibi-fullbody" --views "$W/calibration/current-chibi" --device-label "RTX 3090 24GiB"`。输出含真实全周着色/素模、−28° 素模与着色、两张留出角、最低层面积、四条远端截面及角色通道统计。
 
+### 当前 Chibi 的闭合尾壳与软接触（CPU）
+
+从新版结构页 `bloomer_tail_in` 取尾根离开裤孔后的后轮廓，按暗色墨线分离相接的地面反光；用 `skeleton_side` 暴露段约束 J 弯，用另一张 `fluke_planform` 后视细节复核中央凹口和两侧尖缘。被衣服挡住的近根仅加临时闭盖。两张柄截面 `cs_upper/cs_mid` 的原图高宽比为 0.6633/0.5158；它们不给左右叶分别提供前后深度。低后方补图仅供检查颜色和观感。裙后开缝、南瓜裤孔缘、尾根穿孔、外层蝴蝶结与裙摆以后独立处理，不在这个纯尾部文件里合并。
+
+`side-envelope-control` 把侧图总包络沿宽度分配；`rounded` 另为每片叶放样连续的椭圆截面，两者共用同一后视轮廓、曲线、顶点拓扑和审查相机。**本轮留作可动粗形，不作美术定稿。** 正后原输入 IoU 0.98736，独立后视细节最大边差从误含反光的 0.2201W 降到 0.0176W；W 为中立整尾的横向展宽。圆叶两个 25/50/75% 局部切面序列均实际闭合，三条测深线各击中两面；中线厚分别为 19.78/18.37/13.37% W 和 19.90/19.10/13.31% W。实际网格有肉，但在低斜素模下近侧叶仍像折起，侧画最差外缘偏差由 3.66% 增至 6.69% 侧图宽，在图高 88% 处伸得过后。圆叶腹色不再零碎，但浅青色占中立向下外叶面积 53.77%，超过原作窄浅色边的观感；蓝色中央夹缝可留。
+
+独立的九骨 Blender 夹具实测八个姿态：中立、后展、抬起、自由左右配重、根下沉轻触、左右配重时有地面。每姿都得到六组有效截面且无非邻面自交。后展两尖约后移 0.066W；抬尾时两尖上移约 0.418/0.420W。自由左右配重相对中立平面最低为 −0.06438/−0.05807W；有地面时由下段与踝段弯曲补偿，17 个连续控制值采样的最大贴地误差为 0.000013W。它说明局部蒙皮可动且这条运动路径可触地，不模拟承重，也未测试鞋、裤或骨盆碰撞。等作者选定侧视后只调整叶缘的前后分配与浅色边宽，再对同机位低视和衣物层；不因闭壳通过而替换日用 GLB。
+
+~~~bash
+S="$T/scripts"; O="$W/current-chibi-tail"
+# PY_SOURCE: NumPy, SciPy, Pillow, contourpy；Blender 5.3 自带 CDT 和蒙皮；PY_REVIEW: NumPy, SciPy, Pillow + C++17。
+for geometry in side-envelope-control rounded; do
+  if [ "$geometry" = rounded ]; then P="$O"; else P="$O/$geometry"; fi
+  "$PY_SOURCE" "$S/build_current_chibi_tail.py" --blender "$BLENDER_EXE" --out "$P" --geometry "$geometry"
+  "$BLENDER_EXE" --background --factory-startup --python-exit-code 1 --python "$S/blender_current_chibi_tail.py" -- "$P"
+done
+"$PY_REVIEW" "$S/review_current_chibi_tail.py" --out "$O/side-envelope-control"
+"$PY_REVIEW" "$S/review_current_chibi_tail.py" --out "$O" --control "$O/side-envelope-control"
+~~~
+
+私有目录内的 `current-source-comparison.jpg` 对照原画，`matched-current-candidates.jpg`、`matched-leaves.jpg` 用同一机位与比例展示两种壳；`pose-lineup.jpg` 对照八个实际姿态，`current-chibi-tail.blend` 保留可编辑骨骼和色层。尺寸、归一和动作证据见 `chibi-direct3d.json → current_chibi_caudal_fixture`。
+
 ## 1．准备环境与私有工作区
 
 以下是 Linux / WSL 的 Bash 命令，从 AquaAvatar 仓库根目录执行。模型生成在单张 RTX 3090 24 GiB 的 Ubuntu 24.04 上实跑过；几何修整和审查用 CPU。Aqua 在 Orin Nano 上消费将来的运行资产，不需要在 Orin 上执行这条生成流程。

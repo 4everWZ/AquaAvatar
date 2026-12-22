@@ -5,6 +5,44 @@ S=Path(__file__).resolve().parents[1]/'scripts'
 def cli(script,*args,env=None):
  return subprocess.run([sys.executable,str(S/script),*map(str,args)],text=True,capture_output=True,env=env)
 class Direct3DContract(unittest.TestCase):
+ def test_current_ink_not_ground_keeps_blue_tissue(self):
+  import numpy as np
+  from PIL import Image,ImageDraw
+  sys.path.insert(0,str(S))
+  from build_current_chibi_tail import tail_mask
+  im=Image.new('RGB',(240,260),'white');g=ImageDraw.Draw(im)
+  g.polygon([(19,238),(40,227),(77,226),(120,229),(165,226),(194,229),(221,239),(214,248),(156,252),(59,251),(26,246)],fill=(165,204,248))
+  p=[(105,49),(136,49),(147,82),(144,120),(132,178),(132,186),(181,196),(214,226),(218,241),(186,231),(157,223),(132,222),(120,214),(108,221),(77,224),(46,230),(22,241),(26,226),(55,198),(105,186),(108,176),(94,117),(96,75)]
+  g.polygon(p,fill=(48,106,205),outline=(20,45,94),width=3)
+  original=tail_mask(np.array(im),True);clean=tail_mask(np.array(im),False)
+  for y,x in ((240,50),(245,80),(232,120)):self.assertTrue(original[y,x]);self.assertFalse(clean[y,x])
+  for y,x in ((228,184),(219,145),(110,120)):self.assertTrue(clean[y,x])
+
+ def test_double_surface_chord_has_two_face_incidence_after_split(self):
+  import numpy as np
+  sys.path.insert(0,str(S))
+  from build_current_chibi_tail import split_boundary_chords
+  v=np.array([(0.,0.),(1.,0.),(1.,1.),(0.,1.)]);f=np.array([[0,1,2],[0,2,3]])
+  def two_sides(xy,tri):
+   def edges(ff):return np.unique(np.sort(ff[:,[(0,1),(1,2),(2,0)]].reshape(-1,2),axis=1),axis=0,return_counts=True)
+   ee,c=edges(tri);inner=np.ones(len(xy),bool);inner[np.unique(ee[c==1])]=False
+   ix=np.arange(len(xy));ix[inner]=np.arange(len(xy),len(xy)+inner.sum())
+   allf=np.vstack([tri,ix[tri[:,::-1]]]);edge,count=edges(allf)
+   return count,len(xy)+int(inner.sum())-len(edge)+len(allf)
+  self.assertEqual(two_sides(v,f)[0].max(),4)
+  xy,tri=split_boundary_chords(v,f);count,euler=two_sides(xy,tri)
+  self.assertTrue((count==2).all());self.assertEqual(euler,2)
+  np.testing.assert_array_equal(xy[:len(v)],v)
+
+ def test_true_rim_chord_keeps_local_depth_and_separate_intervals(self):
+  import numpy as np
+  sys.path.insert(0,str(S))
+  from build_current_chibi_tail import exact_chord_coordinate
+  # Non-convex comb: at X=2.5 two disjoint material intervals [0,1] and [2,3].
+  a=np.array([(0,0),(3,0),(3,1),(1,1),(1,2),(3,2),(3,3),(0,3)],float);b=np.roll(a,-1,axis=0)
+  self.assertAlmostEqual(exact_chord_coordinate((2.5,.5),a,b),.5)
+  self.assertAlmostEqual(exact_chord_coordinate((2.5,2.25),a,b),.25)
+  with self.assertRaises(ValueError):exact_chord_coordinate((2.5,1.5),a,b)
  def test_aligned_silhouette_keeps_shape_difference(self):
   from PIL import Image,ImageDraw
   sys.path.insert(0,str(S))

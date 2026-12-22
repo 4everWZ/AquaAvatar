@@ -2680,5 +2680,415 @@
       "current/under-colour/comparison.jpg",
       "current-art-receipt.json"
     ]
+  },
+  "current_chibi_caudal_fixture": {
+    "art_set": "owner-4k-2026-12-18",
+    "scope": "CPU-only, independent editable caudal prototype in units of neutral full transverse tail span W; no generated new body, clothing, pelvis, GPU inference or runtime change.",
+    "visual_inputs": {
+      "actual_author_panels": [
+        "bloomer_tail_in (exposed rear; bottom crop extended by 0.009 of canvas to retain the visible ink tip)",
+        "skeleton_side (side outline and caudal centreline; upper attachment occluded; near/far distal leaves overlap)",
+        "fluke_planform (separate rear detail held out, registered by span and tip translations; not dorsal)",
+        "cs_upper",
+        "cs_mid"
+      ],
+      "approved_supplement": "Neutral low rear view: qualitative colour and edge reference only, no fitted camera or independent depth ground truth.",
+      "registered_rear_lateral_and_vertical_px": [
+        520.0,
+        429.0
+      ],
+      "drawn_upper_and_mid_aspect_H_over_W": {
+        "cs_upper": 0.6633,
+        "cs_mid": 0.5158
+      },
+      "underside_drawn_srgb_knots": [
+        [
+          16,
+          71,
+          216
+        ],
+        [
+          27,
+          97,
+          246
+        ],
+        [
+          47,
+          126,
+          253
+        ],
+        [
+          83,
+          162,
+          253
+        ],
+        [
+          134,
+          195,
+          253
+        ],
+        [
+          194,
+          222,
+          254
+        ]
+      ]
+    },
+    "experiments": {
+      "outline_control": "The blue painted ground touches the real rim. A connected colour matte can close the fork even if the mesh is watertight. Preserve the dark native ink edge before construction.",
+      "separate_rear_detail_max_abs_W": {
+        "ink_plus_painted_shadow": 0.2201,
+        "ink_only": 0.0176
+      },
+      "fitted_rear_ink_IoU_for_both": 0.98736,
+      "matched_shape": "Same rear outline, topology, axis and cameras; first uses the shared side envelope, second uses a separate rounded fore/aft chord per lobe.",
+      "max_side_edge_discrepancy_over_native_panel_width": {
+        "side_envelope": 0.0366,
+        "rounded": 0.0669
+      },
+      "worst_rounded_side_station": {
+        "y_in_panel": 0.88,
+        "marked_front_back": [
+          0.535,
+          0.907
+        ],
+        "render_front_back": [
+          0.5437,
+          0.9739
+        ]
+      },
+      "measured_portions": "At side-panel heights 0.50 to 0.805 the rounded mesh is within 0.0061 of the marked front/back edges. More distal aft surfaces are the limiting region.",
+      "true_local_rim": "Three interiors at the outer tips clamped to zero depth under a raster-column estimate. Re-intersecting their own true planar rim repaired them; original evaluated neutral had 1 nonadjacent BVH pair."
+    },
+    "closed_mesh": {
+      "vertices": 3901,
+      "triangles": 7798,
+      "edges": 11697,
+      "bad_incidence_edges": 0,
+      "bad_winding_edges": 0,
+      "connected_components": 1,
+      "euler": 2
+    },
+    "neutral_signed_volume_W3": 0.1299055963754654,
+    "section_method": "Follow material root-to-tip landmarks at 0.25/0.50/0.75 of each lobe. Count actual triangle-edge-index rings and three paired rays per section. W is whole neutral transverse span, not lobe length; artistic depth remains a tested hypothesis independent of rear silhouette.",
+    "neutral_midray_thickness_W": {
+      "left": [
+        0.197772,
+        0.183696,
+        0.133683
+      ],
+      "right": [
+        0.198959,
+        0.190982,
+        0.133141
+      ]
+    },
+    "side_envelope_same_midray_W": {
+      "left": [
+        0.207276,
+        0.184117,
+        0.126423
+      ],
+      "right": [
+        0.207328,
+        0.178203,
+        0.126606
+      ]
+    },
+    "matched_geometry_and_colour": {
+      "side_envelope": {
+        "neutral_ventral_leaves": {
+          "sampled_area_W2": 0.4815,
+          "area_weighted_srgb": [
+            142.4,
+            185.9,
+            248.3
+          ],
+          "blue_to_cyan_fraction": 0.9423,
+          "pale_fraction": 0.3638
+        },
+        "neutral_ventral_mid_fork": {
+          "sampled_area_W2": 0.1744,
+          "area_weighted_srgb": [
+            55.5,
+            97.7,
+            208.6
+          ],
+          "blue_to_cyan_fraction": 1.0,
+          "pale_fraction": 0.0049
+        },
+        "lateral_edge_length_weighted_p95_dihedral_deg": 28.36,
+        "lateral_edge_length_above_40deg_fraction": 0.0229,
+        "scope": "Full neutral span W; linear vertex RGB interpolated at neutral triangle centroids and converted to sRGB, area weighted on low lateral downward-facing triangles (normal Y < -0.30). Colours, constituent views and coverage differ from the illustration; no pixel-wise approval score."
+      },
+      "rounded": {
+        "neutral_ventral_leaves": {
+          "sampled_area_W2": 0.3761,
+          "area_weighted_srgb": [
+            156.0,
+            197.5,
+            250.9
+          ],
+          "blue_to_cyan_fraction": 1.0,
+          "pale_fraction": 0.5377
+        },
+        "neutral_ventral_mid_fork": {
+          "sampled_area_W2": 0.1736,
+          "area_weighted_srgb": [
+            55.1,
+            97.3,
+            208.3
+          ],
+          "blue_to_cyan_fraction": 1.0,
+          "pale_fraction": 0.0046
+        },
+        "lateral_edge_length_weighted_p95_dihedral_deg": 23.28,
+        "lateral_edge_length_above_40deg_fraction": 0.0094,
+        "scope": "Full neutral span W; linear vertex RGB interpolated at neutral triangle centroids and converted to sRGB, area weighted on low lateral downward-facing triangles (normal Y < -0.30). Colours, constituent views and coverage differ from the illustration; no pixel-wise approval score."
+      }
+    },
+    "actual_blender_poses": {
+      "version": "5.3.0",
+      "rig": "9 real Blender bones; dual quaternion skinning, no leg, pelvis, spring or runtime",
+      "measurements": {
+        "neutral": {
+          "valid_real_section_count": 6,
+          "nonadjacent_self_intersection_pairs": 0,
+          "volume_ratio": 1.0,
+          "min_height_above_neutral_plane_W": -0.0,
+          "triangle_area_min_p01_p99_max": [
+            0.99999,
+            1.0,
+            1.0,
+            1.00001
+          ],
+          "tip_mean_delta_xyz_W": {
+            "left": [
+              0.0,
+              -0.0,
+              -0.0
+            ],
+            "right": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        },
+        "stretch_back": {
+          "valid_real_section_count": 6,
+          "nonadjacent_self_intersection_pairs": 0,
+          "volume_ratio": 0.99583,
+          "min_height_above_neutral_plane_W": 0.073929,
+          "triangle_area_min_p01_p99_max": [
+            0.63863,
+            0.71695,
+            1.23752,
+            1.33235
+          ],
+          "tip_mean_delta_xyz_W": {
+            "left": [
+              -0.0,
+              0.07163,
+              -0.06582
+            ],
+            "right": [
+              0.0,
+              0.07152,
+              -0.06569
+            ]
+          }
+        },
+        "lift": {
+          "valid_real_section_count": 6,
+          "nonadjacent_self_intersection_pairs": 0,
+          "volume_ratio": 1.01322,
+          "min_height_above_neutral_plane_W": 0.1096,
+          "triangle_area_min_p01_p99_max": [
+            0.64032,
+            0.78896,
+            1.42455,
+            1.49959
+          ],
+          "tip_mean_delta_xyz_W": {
+            "left": [
+              -0.0,
+              0.41772,
+              -0.10115
+            ],
+            "right": [
+              -0.0,
+              0.4195,
+              -0.10215
+            ]
+          }
+        },
+        "balance_left": {
+          "valid_real_section_count": 6,
+          "nonadjacent_self_intersection_pairs": 0,
+          "volume_ratio": 1.00032,
+          "min_height_above_neutral_plane_W": -0.064381,
+          "triangle_area_min_p01_p99_max": [
+            0.70522,
+            0.86767,
+            1.13243,
+            1.27434
+          ],
+          "tip_mean_delta_xyz_W": {
+            "left": [
+              0.29623,
+              -0.06875,
+              -0.14609
+            ],
+            "right": [
+              0.20947,
+              0.06953,
+              0.2386
+            ]
+          }
+        },
+        "balance_right": {
+          "valid_real_section_count": 6,
+          "nonadjacent_self_intersection_pairs": 0,
+          "volume_ratio": 1.00029,
+          "min_height_above_neutral_plane_W": -0.058066,
+          "triangle_area_min_p01_p99_max": [
+            0.73195,
+            0.87341,
+            1.13642,
+            1.30456
+          ],
+          "tip_mean_delta_xyz_W": {
+            "left": [
+              -0.20827,
+              0.06965,
+              0.23871
+            ],
+            "right": [
+              -0.29725,
+              -0.06858,
+              -0.1454
+            ]
+          }
+        },
+        "soft_support": {
+          "valid_real_section_count": 6,
+          "nonadjacent_self_intersection_pairs": 0,
+          "volume_ratio": 1.00102,
+          "min_height_above_neutral_plane_W": -1e-06,
+          "triangle_area_min_p01_p99_max": [
+            0.94983,
+            0.95908,
+            1.05313,
+            1.06263
+          ],
+          "tip_mean_delta_xyz_W": {
+            "left": [
+              -0.0,
+              0.01471,
+              -0.01992
+            ],
+            "right": [
+              -0.0,
+              0.01486,
+              -0.02007
+            ]
+          },
+          "support": {
+            "root_drop_W": 0.027,
+            "before_contact_solve_min_height_W": -0.027,
+            "floor_restoration_gap_W": -1.3e-06,
+            "lower_bone_degrees": 2.5599,
+            "ankle_bone_degrees": 1.2799,
+            "constraint": "The same primary pose; two bone rotations solve minimum height against an available plane. No vertex clamp or applied forces."
+          }
+        },
+        "grounded_left": {
+          "valid_real_section_count": 6,
+          "nonadjacent_self_intersection_pairs": 0,
+          "volume_ratio": 1.00164,
+          "min_height_above_neutral_plane_W": -1.3e-05,
+          "triangle_area_min_p01_p99_max": [
+            0.69235,
+            0.87242,
+            1.14113,
+            1.26133
+          ],
+          "tip_mean_delta_xyz_W": {
+            "left": [
+              0.30029,
+              -0.00508,
+              -0.17672
+            ],
+            "right": [
+              0.2119,
+              0.11129,
+              0.21883
+            ]
+          },
+          "support": {
+            "root_drop_W": 0.0,
+            "before_contact_solve_min_height_W": -0.0643815,
+            "floor_restoration_gap_W": -1.3e-05,
+            "lower_bone_degrees": 3.3212,
+            "ankle_bone_degrees": 1.6606,
+            "constraint": "The same primary pose; two bone rotations solve minimum height against an available plane. No vertex clamp or applied forces."
+          }
+        },
+        "grounded_right": {
+          "valid_real_section_count": 6,
+          "nonadjacent_self_intersection_pairs": 0,
+          "volume_ratio": 1.00145,
+          "min_height_above_neutral_plane_W": 9e-06,
+          "triangle_area_min_p01_p99_max": [
+            0.72258,
+            0.87731,
+            1.13964,
+            1.28974
+          ],
+          "tip_mean_delta_xyz_W": {
+            "left": [
+              -0.21045,
+              0.10713,
+              0.22088
+            ],
+            "right": [
+              -0.30096,
+              -0.01103,
+              -0.17345
+            ]
+          },
+          "support": {
+            "root_drop_W": 0.0,
+            "before_contact_solve_min_height_W": -0.0580659,
+            "floor_restoration_gap_W": 8.5e-06,
+            "lower_bone_degrees": 3.0003,
+            "ankle_bone_degrees": 1.5002,
+            "constraint": "The same primary pose; two bone rotations solve minimum height against an available plane. No vertex clamp or applied forces."
+          }
+        }
+      },
+      "grounded_transition": {
+        "samples": 17,
+        "control_step": 0.125,
+        "largest_absolute_floor_error_W": 1.3e-05,
+        "maximum_adjacent_tip_step_W": 0.04433,
+        "maximum_second_tip_difference_W": 0.007606,
+        "scope": "17 Blender evaluations along the chosen kinematic interpolation, not continuous-time collision proof."
+      },
+      "scope": "Direct Blender-deformed geometry in eight static poses and seventeen control samples. The available plane is a local kinematic constraint, not pelvic/garment/leg integration or physical load measurement."
+    },
+    "visual_decision": "Keep the editable closed motion/grounding fixture. At matched low oblique the rounded outer edges are less faceted, but the near lobe folds inward and reads like a ridge instead of a unified padded fluke. Its distal back overshoots the side drawing; its cyan/pale field on the downward-facing blades is too broad despite the blue fork. No art approval or default replacement. Wait for owner selection of the updated side reference before a local shape/paint pass. Garment topology and skin collision remain separate.",
+    "private_relative": "current-chibi-tail/",
+    "private_review": [
+      "current-source-comparison.jpg",
+      "matched-current-candidates.jpg",
+      "matched-leaves.jpg",
+      "pose-lineup.jpg",
+      "current-chibi-tail.blend",
+      "construction.json",
+      "pose-receipt.json",
+      "view-receipt.json"
+    ]
   }
 }

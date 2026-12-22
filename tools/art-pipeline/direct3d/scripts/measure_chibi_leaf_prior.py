@@ -3,7 +3,6 @@ from pathlib import Path
 from collections import defaultdict
 import argparse,json
 import numpy as np
-from PIL import Image,ImageDraw
 from read_glb import arrays
 
 def unit(a):
@@ -96,6 +95,7 @@ def local_frame(anchors,dorsal):
     if y@dorsal<0:y=-y;x=-x
     return np.stack([x,y,z],axis=1),root+.48*(tips.mean(0)-root)
 def run(path,prior,out,explicit=None):
+    from PIL import Image,ImageDraw
     out.mkdir(exist_ok=True,parents=True);v,f,_,_=arrays(path);current_W=float(np.ptp(v[:,0]))
     rec=json.loads(prior.read_text()) if prior else None
     cfg=json.loads(explicit.read_text()) if explicit else None
