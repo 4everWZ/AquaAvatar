@@ -38,8 +38,9 @@ lines.once('line', async line => {
         if(e.type==='session.created') {
           if(e.session?.audio?.input?.format?.rate !== 16000 || e.session?.audio?.output?.format?.rate !== 24000) throw Error();
           send('session.update',{session:{instructions:req.instruction+'\n'+req.context+'\n这是一条简短的语音留言；用一两句话自然回答。',
-            output_modalities:['audio'],max_output_tokens:192}});
+            output_modalities:['text','audio'],max_output_tokens:192}});
         } else if(e.type==='session.updated') {
+          if(!Array.isArray(e.session?.output_modalities)||e.session.output_modalities.length!==2||!['text','audio'].every(m=>e.session.output_modalities.includes(m)))throw Error();
           // b11960 permits user items and tool outputs, not synthetic assistant items.
           // Keep the original roles inside a quoted transcript at user priority, never in instructions.
           const reference=req.reference??{summary:'',memories:[]};
@@ -61,10 +62,14 @@ lines.once('line', async line => {
           } else if(['response.output_audio_transcript.done','response.audio_transcript.done'].includes(e.type) && typeof e.transcript==='string' && e.transcript.length<=2400) said=e.transcript;
         } else if(e.type==='response.done' && e.response.id===active) {
           if(e.response.status!=='completed' || !samples)throw Error();
-          if(!said)for(const item of e.response.output||[])for(const c of item.content||[]) {
-            if(['output_audio','audio'].includes(c.type) && typeof c.transcript==='string')said+=c.transcript;
-          }
-          active=null;finish({voice:true,rate:24000,samples,pcm:Buffer.concat(parts).toString('base64'),said:said.slice(0,2400)});
+          const content=(e.response.output??[]).flatMap(item=>item.content??[]);
+          // The model's parallel written answer is not the audio track's word-aligned transcript.
+          const reply_text=content.filter(c=>c.type==='output_text').map(c=>c.text).join('').trim();
+          if(!said)said=content.filter(c=>['output_audio','audio'].includes(c.type)).map(c=>c.transcript??'').join('');
+          if(reply_text.length>2400||said.length>2400)throw Error();
+          const usage=e.response.usage?.output_tokens;
+          active=null;finish({voice:true,rate:24000,samples,pcm:Buffer.concat(parts).toString('base64'),said,reply_text,
+            output_tokens:Number.isInteger(usage)&&usage>=0?usage:null});
         }
       } catch {finish({error:'voice_unavailable'});}
     };

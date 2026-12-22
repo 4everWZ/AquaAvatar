@@ -23,11 +23,11 @@ let draftChanged = false;
 let composing = false;
 let following = true;
 let photo = null, preparing = false, photoEpoch = 0, submittedPhotoText = null;
-let messageSignature, memorySignature, worldSignature;
+let messageSignature, memorySignature, worldSignature, voicePreview='';
 const draft = $('#draft');
 const messages = $('#messages');
 const voice = voiceComposer({ $, invoke, state:()=>chat, isCheck:()=>status?.voiceCheck===true,
-  report:text=>{error=text;updateControls();}, redraw:()=>updateControls(), refresh });
+  report:text=>{error=text;updateControls();}, redraw:()=>updateControls(), refresh, presentReply, clearPreview });
 
 const connectionLabels = { local: '本地试写', unknown: '正在连接', connecting: '连接 Jetson', ready: 'Jetson 在线', offline: '连接中断' };
 const moodLabels = { calm: '平静', cheerful: '开心', sleepy: '困倦', pouty: '小傲娇', focused: '专注' };
@@ -114,15 +114,26 @@ function scrollLatest() {
   $('#latest').hidden = true;
 }
 
+// Publish a parallel written answer through the same chat surface, only after full audio delivery.
+function presentReply(text) {
+  if (!text || tab!=='chat' || (document.hidden && !status?.voiceCheck)) return false;
+  voicePreview=text; renderHistory();
+  const node=expanded?messages.lastElementChild:$('#speech'), pane=expanded?messages:node;
+  const r=node?.getBoundingClientRect(), p=pane?.getBoundingClientRect();
+  const shown=node?.textContent===text && r?.width>0 && r.height>0 && r.bottom>p.top && r.top<p.bottom;
+  if(!shown)clearPreview();
+  return !!shown;
+}
+function clearPreview() { if(voicePreview){voicePreview='';renderHistory();} }
 function renderHistory() {
   const last = chat.messages.at(-1);
   const waiting = chat.busy && last?.role !== 'assistant';
-  const signature = JSON.stringify([chat.messages, chat.busy, chat.connection]);
+  const signature = JSON.stringify([chat.messages, chat.busy, chat.connection, voicePreview]);
   if (signature === messageSignature) return;
   messageSignature = signature;
   const hint = chat.connection === 'local' ? '可以在这里试写，暂时不会收到回复。'
     : chat.connection === 'ready' ? '想聊点什么？' : '正在连接…';
-  setText('#speech', waiting ? '想一想…' : last ? (last.role === 'user' ? '我　' : '') + last.text : hint);
+  setText('#speech', voicePreview || (waiting ? '想一想…' : last ? (last.role === 'user' ? '我　' : '') + last.text : hint));
   const oldTop = messages.scrollTop;
   const nodes = [];
   if (!chat.messages.length && !chat.busy) {
@@ -139,7 +150,10 @@ function renderHistory() {
     if (chat.busy && role === 'assistant' && index === chat.messages.length - 1) note.append(block('i', 'typing'));
     nodes.push(note);
   });
-  if (waiting) {
+  if (voicePreview) {
+    const note=block('div','note',voicePreview); note.dataset.role='assistant';
+    note.setAttribute('role','article');note.setAttribute('aria-label','Aqua 的文字回复');nodes.push(note);
+  } else if (waiting) {
     const note = block('div', 'note');
     note.setAttribute('aria-label', '等待回复');
     note.append(block('i', 'typing'));
@@ -225,6 +239,7 @@ function publish(next) {
     submittedPhotoText = null;
   }
   chat = next;
+  if (!chat.busy) voicePreview='';
   voice.observe(chat);
   renderHistory();
   renderMemory();

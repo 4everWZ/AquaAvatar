@@ -5,10 +5,10 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::json;
 
 #[derive(serde::Deserialize)]
-pub struct VoiceWire { pub rate: usize, pub samples: usize, pub pcm: String, pub said: String }
+pub struct VoiceWire { pub rate: usize, pub samples: usize, pub pcm: String, pub said: String, pub reply_text: String, pub output_tokens: Option<usize> }
 #[derive(serde::Serialize)]
-pub struct VoiceClip { pub rate: usize, pub samples: usize, pub pcm: String }
-pub(super) struct Receipt { running: bool, samples: usize, rate: usize, said: String }
+pub struct VoiceClip { pub rate: usize, pub samples: usize, pub pcm: String, pub reply_text: String, pub output_tokens: Option<usize> }
+pub(super) struct Receipt { running: bool, samples: usize, rate: usize, said: String, reply_text: String }
 
 impl State {
     pub(super) fn expire_voice(&mut self) {
@@ -35,7 +35,7 @@ impl Chat {
         s.active=Some(Active{owner:1,kind:Kind::Send,image:false,voice_id:Some(token),
             cancel:Arc::new(AtomicBool::new(false)),phase:ActivityPhase::Thinking,
             life_revision:s.sessions[0].world.life.revision(),expires_at:Instant::now()+std::time::Duration::from_secs(120)});
-        s.voice_receipt=Some(Receipt{running:false,samples:0,rate:0,said:String::new()});
+        s.voice_receipt=Some(Receipt{running:false,samples:0,rate:0,said:String::new(),reply_text:String::new()});
         s.sessions[0].error=None;s.changed(1,before);
         Ok(token)
     }
@@ -63,15 +63,15 @@ impl Chat {
         if cancel.load(Ordering::Acquire) || !s.live().is_some_and(|a|a.voice_id==Some(token)){return Err("该语音已结束。".into());}
         let wire=match reply {Ok(w)=>w,Err(_)=>{s.cancel_voice_run();return Err("未收到有效的原声回复，未写入聊天。".into());}};
         if wire.rate!=24_000 || wire.samples==0 || wire.samples>24_000*22 || wire.pcm.len() != 4*(wire.samples*2).div_ceil(3)
-            || !STANDARD.decode(&wire.pcm).is_ok_and(|b|b.len()==wire.samples*2) || wire.said.chars().count()>2400 {
+            || !STANDARD.decode(&wire.pcm).is_ok_and(|b|b.len()==wire.samples*2) || wire.said.chars().count()>2400 || wire.reply_text.chars().count()>2400 {
             s.cancel_voice_run();return Err("设备返回了无效的音频。".into());
         }
         let r=s.voice_receipt.as_mut().ok_or("该语音已结束。")?;
-        r.samples=wire.samples;r.rate=wire.rate;r.said=wire.said.trim().to_owned();
-        Ok(VoiceClip{rate:wire.rate,samples:wire.samples,pcm:wire.pcm})
+        r.samples=wire.samples;r.rate=wire.rate;r.said=wire.said.trim().to_owned();r.reply_text=wire.reply_text.trim().to_owned();
+        Ok(VoiceClip{rate:wire.rate,samples:wire.samples,pcm:wire.pcm,reply_text:r.reply_text.clone(),output_tokens:wire.output_tokens})
     }
 
-    pub fn finish_voice(&self, token:u64, presented:usize) -> Result<(),String> {
+    pub fn finish_voice(&self, token:u64, presented:usize, text_shown:bool) -> Result<(),String> {
         let mut s=self.state.lock().map_err(|_|"无法结束语音。")?;
         s.expire_voice();
         if !s.live().is_some_and(|a|a.voice_id==Some(token)){return Ok(());}
@@ -79,7 +79,9 @@ impl Chat {
         if presented>r.samples{s.cancel_voice_run();return Err("无效的播放回执。".into());}
         if presented>0 && r.rate>0 {
             let seconds=presented as f64/r.rate as f64;
-            let text=if presented==r.samples && !r.said.is_empty(){r.said}
+            // The bubble confirms a written answer separately from the audio device's sample receipt.
+            let text=if presented==r.samples && text_shown && !r.reply_text.is_empty(){r.reply_text}
+                else if presented==r.samples && !r.said.is_empty(){r.said}
                 else if presented==r.samples {format!("〔语音回复已播放 {seconds:.1} 秒〕")}
                 else {format!("〔语音回复已播放前 {seconds:.1} 秒，随后停止〕")};
             let turn=Turn{user:"〔语音片段〕".into(),reply_chars:text.chars().count(),assistant:text,

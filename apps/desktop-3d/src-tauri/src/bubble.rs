@@ -176,26 +176,43 @@ pub async fn bubble_voice_render(window:WebviewWindow,token:u64,pcm:String)->Res
     if window.label()!="bubble"{return Err("需要个人气泡。".into());}
     let app=window.app_handle().clone();
     let result=tauri::async_runtime::spawn_blocking(move ||app.state::<DesktopHostState>().chat.render_voice(token,pcm)).await.map_err(|_|"语音任务中断。")?;
-    if super::desktop::voice_check(){println!("voice check: render {token}: {:?}",result.as_ref().map(|r|r.samples));}
+    if super::desktop::voice_check(){println!("voice check: render {token} (24 kHz samples, model output tokens of 192): {:?}",result.as_ref().map(|r|(r.samples,r.output_tokens)));}
     result
 }
 
 #[tauri::command]
-pub async fn bubble_voice_fixture(window:WebviewWindow)->Result<Vec<u8>,String>{
+pub async fn bubble_voice_fixture(window:WebviewWindow,fixture:String)->Result<Vec<u8>,String>{
     if !super::desktop::voice_check() || window.label()!="bubble"{return Err("仅可用于隔离的合成验收。".into());}
-    tauri::async_runtime::spawn_blocking(|| {
+    tauri::async_runtime::spawn_blocking(move || {
         use std::{process::{Command,Stdio},os::windows::process::CommandExt};
-        let r=Command::new("ffmpeg").creation_flags(0x08000000).args(["-hide_banner","-nostdin","-loglevel","error","-f","lavfi","-i",
-            "flite=text=What is two plus four? Answer only with the number.:voice=slt","-t","10","-ar","16000","-ac","1","-f","s16le","-"])
-            .stdin(Stdio::null()).output().map_err(|_|"找不到生成合成录音的 ffmpeg。")?;
+        let mut cmd=match fixture.as_str() {
+            "en-arithmetic"=>{
+                let mut c=Command::new("ffmpeg");c.args(["-hide_banner","-nostdin","-loglevel","error","-f","lavfi","-i",
+                    "flite=text=What is two plus four? Answer only with the number.:voice=slt","-t","10","-ar","16000","-ac","1","-f","s16le","-"]);c
+            },
+            "zh-tea"=>{
+                // Fixed offline Huihui -> memory stream, never the user's default audio output.
+                let mut c=Command::new("powershell.exe");c.args(["-NoLogo","-NoProfile","-NonInteractive","-Command",r#"
+                    $ErrorActionPreference='Stop'; $s=New-Object -ComObject SAPI.SpMemoryStream
+                    $f=New-Object -ComObject SAPI.SpAudioFormat; $f.Type=18; $s.Format=$f
+                    $v=New-Object -ComObject SAPI.SpVoice; $v.AudioOutputStream=$s
+                    $t=New-Object -ComObject SAPI.SpObjectToken
+                    $t.SetId('HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech_OneCore\Voices\Tokens\MSTTS_V110_zhCN_HuihuiM')
+                    $v.Voice=$t; [void]$v.Speak('我去泡茶，你想喝什么？')
+                    $b=[byte[]]$s.GetData(); [Console]::OpenStandardOutput().Write($b,0,$b.Length)
+                "#]);c
+            },
+            _=>return Err("未知的合成验收样本。".into()),
+        };
+        let r=cmd.creation_flags(0x08000000).stdin(Stdio::null()).output().map_err(|_|"缺少本机合成验收工具。")?;
         if r.status.success() && !r.stdout.is_empty() && r.stdout.len()<=320_000{Ok(r.stdout)}else{Err("未生成合成录音。".into())}
     }).await.map_err(|_|"合成录音失败。")?
 }
 
 #[tauri::command]
-pub fn bubble_voice_finish(window:WebviewWindow,state:State<'_,DesktopHostState>,token:u64,presented:usize)->Result<(),String>{
+pub fn bubble_voice_finish(window:WebviewWindow,state:State<'_,DesktopHostState>,token:u64,presented:usize,text_shown:bool)->Result<(),String>{
     if window.label()!="bubble"{return Err("需要个人气泡。".into());}
-    let result=state.chat.finish_voice(token,presented);
+    let result=state.chat.finish_voice(token,presented,text_shown);
     if super::desktop::voice_check(){println!("voice check: ack {token} {presented}: {result:?}");}
     result
 }

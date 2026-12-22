@@ -66,24 +66,25 @@ function monitor(freeze){
   };
 }
 
-export function voiceComposer({$,invoke,state,isCheck,report,redraw,refresh}){
-  let selected=null,phase='idle',epoch=0,token=null,output=null,drawBusy=false,checkTurns=0,openedRev=-1;
+export function voiceComposer({$,invoke,state,isCheck,report,redraw,refresh,presentReply,clearPreview}){
+  let selected=null,phase='idle',epoch=0,token=null,output=null,drawBusy=false,checkTurns=0,openedRev=-1,settling=null;
   const pick=$('#voice-pick'),send=$('#voice-send'),end=$('#voice-end'),file=$('#voice-file');
   const engaged=()=>phase!=='idle';
   function draw(otherBusy=false){
     drawBusy=otherBusy;pick.hidden=engaged();pick.disabled=otherBusy||!!state().busy;
     pick.setAttribute('aria-disabled',String(!state().voice_clip||pick.disabled));
-    pick.title=state().voice_clip?'选择一段 WAV，仅本轮使用；无转写时，聊天只记录播放时长':'当前设备未提供模型语音回复';
+    pick.title=state().voice_clip?'选择一段 WAV，仅本轮使用；播完后显示 Aqua 的文字回复，中途停止只记播放进度':'当前设备未提供模型语音回复';
     send.hidden=!engaged();send.disabled=phase!=='selected'||!state().voice_clip||state().busy;
-    send.textContent=({loading:'读取中',selected:'发送语音 '+(selected?.seconds??0).toFixed(1)+'s',rendering:'等待原声…',playing:'正在播放'})[phase]||'';
-    end.hidden=!engaged();end.textContent=['playing','rendering'].includes(phase)?'停止':'×';
+    send.textContent=({loading:'读取中',selected:'发送语音 '+(selected?.seconds??0).toFixed(1)+'s',rendering:'等待原声…',playing:'正在播放',finishing:'已播完'})[phase]||'';
+    end.hidden=!engaged()||phase==='finishing';end.textContent=['playing','rendering'].includes(phase)?'停止':'×';
     end.title=phase==='selected'?'移除未发送的语音':'停止且不再播放本轮剩余声音';
   }
-  function release(){selected=null;file.value='';token=null;output=null;phase='idle';redraw();}
+  function release(){selected=null;file.value='';token=null;output=null;settling=null;phase='idle';clearPreview();redraw();}
   async function stop(){
     if(!engaged())return;
+    if(settling){try{await settling;}catch{}return;}
     ++epoch;const t=token,n=output?.stop()??0;release();end.dataset.presented=String(n);
-    if(t!==null)try{await invoke('bubble_voice_finish',{token:t,presented:n});}
+    if(t!==null)try{await invoke('bubble_voice_finish',{token:t,presented:n,textShown:false});}
       catch(e){report(String(e?.message??e));}
     void refresh();
   }
@@ -106,21 +107,24 @@ export function voiceComposer({$,invoke,state,isCheck,report,redraw,refresh}){
       output=isCheck()?monitor(++checkTurns===2):speaker();
       const request=selected;selected=null;phase='rendering';send.dataset.received='0';report('');redraw();
       openedRev=state().revision;own=await invoke('bubble_voice_open');
-      if(ticket!==epoch){await invoke('bubble_voice_finish',{token:own,presented:0});return;}token=own;
+      if(ticket!==epoch){await invoke('bubble_voice_finish',{token:own,presented:0,textShown:false});return;}token=own;
       const reply=await invoke('bubble_voice_render',{token:own,pcm:request.pcm});
       if(ticket!==epoch)return;
       phase='playing';send.dataset.received=String(reply.samples);send.dataset.presented='0';redraw();
       const n=await output.play(reply,x=>{if(ticket===epoch)send.dataset.presented=String(x);});
       if(ticket!==epoch)return;
-      await invoke('bubble_voice_finish',{token:own,presented:n});
+      phase='finishing';redraw();
+      const textShown=n===reply.samples && presentReply(reply.reply_text);
+      settling=invoke('bubble_voice_finish',{token:own,presented:n,textShown});
+      await settling;
       if(ticket!==epoch)return;
       output.stop();release();void refresh();
-    }catch(e){if(ticket===epoch){await stop();report(String(e?.message??e));}}
+    }catch(e){if(ticket===epoch){if(settling){output?.stop();release();void refresh();}else await stop();report(String(e?.message??e));}}
   });
   end.addEventListener('click',()=>void stop());
   window.addEventListener('pagehide',()=>void stop());
   window.addEventListener('blur',()=>{if(!isCheck()&&['playing','rendering'].includes(phase))void stop();});
   document.addEventListener('visibilitychange',()=>{if(!isCheck()&&document.hidden)void stop();});
-  const observe=s=>{if(token!==null&&s.revision>openedRev&&s.voice_turn!==token)void stop();};
+  const observe=s=>{if(!settling&&token!==null&&s.revision>openedRev&&s.voice_turn!==token)void stop();};
   return {draw,stop,engaged,observe};
 }

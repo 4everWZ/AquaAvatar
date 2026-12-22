@@ -35,9 +35,18 @@ CUDA_VISIBLE_DEVICES=0 AQUA_SERVER_MODE=foreground AQUA_LLAMA_PORT=18082 \
 
 B 两轮都在上限前结束，A 两轮均打满上限。b11960 的 [WebSocket 实现](https://github.com/ggml-org/llama.cpp/blob/b11960/tools/server/server-realtime.cpp) 将非取消的结束统一报告为 `completed`，不能单凭事件名推断自然停句。时间从本地测试客户端提交输入算起，不含扬声器播放；B 的首个 PCM 没有更早，但整句更快生成。按 20 ms 窗口、RMS 高于 −40 dBFS 计，A 两轮分别为 10.92 / 3.00 秒，B 为 1.26 / 1.50 秒；它们是能量统计，不是语音时间戳。
 
-把实际输出 PCM 回灌同一模型的 ASR，B 两个波形在英文和中文语言提示下都返回了带 six 或 6 的同一句话，A 两个波形的听写则彼此不一致。独立的 Windows en-US 自由听写正确还原了已知输入，对 B 的两次输出分别听成 “The answer is six” 和 “The answer is sex”；A 两次均未还原目标答案。交错输出的文本是模型同时生成的答复，不是与播放进度逐字对齐的转写。两次 B 的文本语义都答对，但第二次发音未获独立确认；两次都多说了 “The answer is”，没有严格做到只报数字。因此 B 是下一步候选，并非中文人设、真实麦克风或实时对谈质量已经过关。
+把实际输出 PCM 回灌同一模型的 ASR，B 两个波形在英文和中文语言提示下都返回了带 six 或 6 的同一句话，A 两个波形的听写则彼此不一致。独立的 Windows en-US 自由听写正确还原了已知输入，对 B 的两次输出分别听成 “The answer is six” 和 “The answer is sex”；A 两次均未还原目标答案。交错输出的文本是模型同时生成的答复，不是与播放进度逐字对齐的转写。两次 B 的文本语义都答对，但第二次发音未获独立确认；两次都多说了 “The answer is”，没有严格做到只报数字。因此显式语音片段采用 B；中文回答和真实麦克风对谈分别验收。
 
 [官方模型卡](https://huggingface.co/LiquidAI/LFM3-Omni-2B#voice-chat-speech-and-text-responses)推荐语音聊天使用交错模式。此次投影器实读的声学参数为 temperature 0.4、repetition penalty 1.2、窗口 64；b11960 的[投影器加载](https://github.com/ggml-org/llama.cpp/blob/b11960/tools/mtmd/clip.cpp)和[声学生成器](https://github.com/ggml-org/llama.cpp/blob/b11960/tools/mtmd/mtmd-helper-gen.cpp)与此匹配。服务 `/props` 的通用 temperature=0、top_k=1 是另外一层，不能据此说声学生成被设成了贪心。
+
+### 桌面气泡：文字与原声分别交付
+
+桌宠发送短 WAV 时，桥接器先核实服务接受 `["text","audio"]`，再发送本轮录音。Aqua 同时生成原声与文字；文字不是逐字听写。接收端确认所有声音样点已经播放，并将文字呈现在同一气泡的聊天界面后，Chat 才把这条文字答复保存进个人会话。中途停止只记实际播放时长，不将其余声音或未显示的文字当作已交付。写盘失败会报告本轮未能保存，旧记录不变，迟到回执不能补写；输入与回复的音频均不落盘。
+
+`--verify-chat-voice-live` 从原 Windows 气泡发出两种语言的合成录音，使用真实工作站单卡 RTX 3090 及离线 Web Audio 接收器（没有动用麦克风或扬声器）。同一次会话中：
+- 英文算术得到了文字 “The answer is 6.”；接收器完整呈现 59,520 个样点（2.48 秒，40/192 输出 token），同一句文字出现在快捷气泡与聊天记录中。
+- 再发同一段英文时生成了 76,800 个样点（3.20 秒，49/192 token），停止后只呈现 38,400 个（1.60 秒）；记录中只有停止回执，没有完整的并行文字答复。
+- Windows 本地 Huihui 合成「我去泡茶，你想喝什么？」。模型的文字回复原样重复了「我去泡茶，你想喝什么？」。收到的原声为 105,600 个样点（4.40 秒，67/192 token），没有独立转写。**中文这一例接通但没答题**，不是到达输出上限。随后回到同一文字输入框，模型正确记得之前的钥匙名 `Marzipan`。
 
 ### 桌面自主决策
 
