@@ -2160,5 +2160,310 @@
       "dec/independent-sections.png",
       "paired-views.json"
     ]
+  },
+  "bounded_chibi_flukes": {
+    "decision": "Reject. One independently constructed December distal-pair shell, no reroll. The middle/outboard volume can be plausible individually while both base cuts cross the opposite leaf and the neutral side projection misses the drawn sweep.",
+    "construction": {
+      "region": "Distal pair only, t >= 0.56 in the December dorsal specimen. No pelvis, no connection to the accepted earlier partial shaft, no prior vertices or runtime changes.",
+      "plan": "Mean signed distance between separately registered real dorsal and mirrored ventral contours, without per-view scale changes. A set of transverse closed elliptical rings. Historical six thickness scalars only; central curve sweeps from the dorsal envelope at the fork to the forward envelope at both tips.",
+      "mesh_vertices_triangles": [
+        11442,
+        22880
+      ],
+      "full_span_over_specimen_H": 0.98571,
+      "edge_nonmanifold_inconsistent": [
+        0,
+        0
+      ],
+      "side_ring_interval_violations_gt_one_native_px": 0
+    },
+    "neutral_views": {
+      "normalization": "Full December dorsal specimen H. One camera scale and same physical focus over all views. Distal silhouette metrics use t=0.575..0.985; side has no per-leaf image ownership.",
+      "matched": {
+        "dorsal": {
+          "distal_mask_IoU": 0.8799,
+          "drawing_coverage": 0.9076,
+          "candidate_inside_drawing_fraction": 0.9665,
+          "outer_edge_error_H_median_p95": [
+            0.02894,
+            0.0434
+          ],
+          "longest_band_above_3_native_px_error_in_native_axial_px": 43.54
+        },
+        "side": {
+          "distal_mask_IoU": 0.6975,
+          "drawing_coverage": 0.6975,
+          "candidate_inside_drawing_fraction": 1,
+          "outer_edge_error_H_median_p95": [
+            0.04581,
+            0.18241
+          ],
+          "longest_band_above_3_native_px_error_in_native_axial_px": 48.24
+        },
+        "ventral": {
+          "distal_mask_IoU": 0.8844,
+          "drawing_coverage": 0.9607,
+          "candidate_inside_drawing_fraction": 0.9175,
+          "outer_edge_error_H_median_p95": [
+            0.02894,
+            0.04099
+          ],
+          "longest_band_above_3_native_px_error_in_native_axial_px": 40.01
+        }
+      },
+      "matched_side_edges_H": {
+        "columns": [
+          "t",
+          "draw_left",
+          "draw_right",
+          "candidate_left",
+          "candidate_right"
+        ],
+        "rows": [
+          [
+            0.64,
+            -0.4449,
+            -0.1338,
+            -0.4425,
+            -0.1796
+          ],
+          [
+            0.7,
+            -0.4208,
+            0.0253,
+            -0.4087,
+            -0.0928
+          ],
+          [
+            0.78,
+            -0.3605,
+            0.1242,
+            -0.3291,
+            0.047
+          ],
+          [
+            0.84,
+            -0.2978,
+            0.1652,
+            -0.2472,
+            0.1121
+          ],
+          [
+            0.9,
+            -0.2134,
+            0.1893,
+            -0.1266,
+            0.1579
+          ],
+          [
+            0.95,
+            -0.088,
+            0.2013,
+            0.1097,
+            0.1893
+          ]
+        ]
+      },
+      "dorsal_and_ventral_landmarks": {
+        "dorsal": {
+          "drawing": {
+            "minus_tip_x_t": [
+              -0.4959,
+              0.9979
+            ],
+            "plus_tip_x_t": [
+              0.4922,
+              0.9907
+            ],
+            "central_notch_t": 0.8195,
+            "global_width_H": 1.0561
+          },
+          "geometry": {
+            "minus_tip_x_t": [
+              -0.4287,
+              0.9642
+            ],
+            "plus_tip_x_t": [
+              0.448,
+              0.969
+            ],
+            "central_notch_t": 0.834,
+            "global_width_H": 0.9862
+          }
+        },
+        "ventral": {
+          "drawing": {
+            "minus_tip_x_t": [
+              -0.4348,
+              0.9859
+            ],
+            "plus_tip_x_t": [
+              0.4167,
+              0.981
+            ],
+            "central_notch_t": 0.8412,
+            "global_width_H": 0.9163
+          },
+          "geometry": {
+            "minus_tip_x_t": [
+              -0.448,
+              0.969
+            ],
+            "plus_tip_x_t": [
+              0.4287,
+              0.9642
+            ],
+            "central_notch_t": 0.834,
+            "global_width_H": 0.9862
+          }
+        }
+      },
+      "gate": "Distal side edge >3 original pixels over >=8 axial pixels, with median error >2 pixels OR P95 >4 pixels. Drawings are not assumed mutually exact.",
+      "gross_side_conflict": true
+    },
+    "physical_sections": {
+      "unit": "Center chord physical paired surface separation divided by this new pair’s neutral transverse span W in all poses. Stations = 25/50/75% of each posed root-to-tip chord. Null means the actual single closed ring continues onto the other leaf, not missing data silently treated as zero.",
+      "proximal_loop_x_extent_neutral_H": {
+        "x_plus": [
+          -0.48246,
+          0.28632
+        ],
+        "x_minus": [
+          -0.28715,
+          0.49091
+        ]
+      },
+      "all_proximal_loops_cross_both_leaves": true,
+      "middle_and_distal_results": {
+        "neutral": {
+          "x_plus": [
+            null,
+            0.159127,
+            0.117068
+          ],
+          "x_minus": [
+            null,
+            0.158933,
+            0.117785
+          ]
+        },
+        "both_dorsal": {
+          "x_plus": [
+            null,
+            0.163083,
+            0.119063
+          ],
+          "x_minus": [
+            null,
+            0.162016,
+            0.119831
+          ]
+        },
+        "both_ventral": {
+          "x_plus": [
+            null,
+            0.149826,
+            0.113953
+          ],
+          "x_minus": [
+            null,
+            0.15098,
+            0.114814
+          ]
+        },
+        "opposed": {
+          "x_plus": [
+            null,
+            0.163083,
+            0.119063
+          ],
+          "x_minus": [
+            null,
+            0.15098,
+            0.114814
+          ]
+        }
+      }
+    },
+    "blender_fixture": {
+      "version": "5.3.1",
+      "pose_degrees": "The two wing bones rotate 7 + 5 degrees per side: same dorsal, same ventral and opposite directions. Finite linear-skin tests only.",
+      "results": {
+        "neutral": {
+          "nonadjacent_self_intersections": 0,
+          "faces_reversed": 0,
+          "volume_ratio": 1,
+          "area_ratio_min_p01_p99_max": [
+            0.99998,
+            1,
+            1,
+            1.00001
+          ],
+          "fixed_center_max_H": 0,
+          "tip_displacement_dorsal_H": {
+            "x_plus": 0,
+            "x_minus": 0
+          }
+        },
+        "both_dorsal": {
+          "nonadjacent_self_intersections": 0,
+          "faces_reversed": 0,
+          "volume_ratio": 1.04778,
+          "area_ratio_min_p01_p99_max": [
+            0.90696,
+            0.9343,
+            1.3377,
+            1.4053
+          ],
+          "fixed_center_max_H": 0,
+          "tip_displacement_dorsal_H": {
+            "x_plus": 0.09051000326871872,
+            "x_minus": 0.08905000239610672
+          }
+        },
+        "both_ventral": {
+          "nonadjacent_self_intersections": 0,
+          "faces_reversed": 0,
+          "volume_ratio": 0.95072,
+          "area_ratio_min_p01_p99_max": [
+            0.60698,
+            0.76964,
+            1.06931,
+            1.09208
+          ],
+          "fixed_center_max_H": 0,
+          "tip_displacement_dorsal_H": {
+            "x_plus": -0.0751200020313263,
+            "x_minus": -0.07399000227451324
+          }
+        },
+        "opposed": {
+          "nonadjacent_self_intersections": 0,
+          "faces_reversed": 0,
+          "volume_ratio": 1.00051,
+          "area_ratio_min_p01_p99_max": [
+            0.60698,
+            0.8136,
+            1.29121,
+            1.4053
+          ],
+          "fixed_center_max_H": 0,
+          "tip_displacement_dorsal_H": {
+            "x_plus": 0.09051000326871872,
+            "x_minus": -0.07399000227451324
+          }
+        }
+      }
+    },
+    "visual_observation": "The planform retains a cleft but blunts the tips where the two drawings disagree. From the side the current meat becomes a narrow sloped lozenge; the rear oblique and under views reveal the fore-aft collapse and transverse banding. The skin is closed and the separate outboard cuts taper, which does not fix the missing side bulk.",
+    "stop_and_next_reference": "Stop geometry tuning on the same three silhouettes. Preserve the measured December shaft. Request one neutral, slightly below and behind three-quarter specimen showing the fork, both tips and a little background between each leading/trailing edge. If unavailable, label two individual leaf sections near their bases and near 80–90% specimen height, with fore/aft offsets. This distinguishes how two thick leaves occupy the shared side silhouette. Do not copy the November mesh or infer a particular hidden offset from the negative result.",
+    "private_outputs": [
+      "flukes-matched.png",
+      "flukes-angle-poses.png",
+      "sections-neutral/independent-sections.png",
+      "construction.json",
+      "leaf-projections.json",
+      "leaf-deformation.json"
+    ]
   }
 }

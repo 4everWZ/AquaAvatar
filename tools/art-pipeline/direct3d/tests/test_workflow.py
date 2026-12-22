@@ -223,4 +223,33 @@ class Direct3DContract(unittest.TestCase):
   self.assertAlmostEqual(np.linalg.det(basis),1);self.assertTrue(np.allclose(center,[0,0,.48]))
   right,up,forward=axes(-35,-32);self.assertTrue(np.allclose(np.cross(right,up),forward))
 
+
+ def test_chibi_pair_reports_real_whole_fork_cut_and_missing_side_volume(self):
+  import numpy as np
+  if str(S) not in sys.path:sys.path.insert(0,str(S))
+  from write_colored_glb import write
+  from measure_chibi_leaf_prior import run
+  from review_chibi_flukes import qa_mask,N,S as screen_scale
+  # A physically closed box spans BOTH halves. Six plane intersections are all closed;
+  # none is an independent thickness of an individual wing. Use the neutral W even if this pose is smaller.
+  v=np.array([[x,y,z] for x in (-.5,.5) for y,z in ((-.4,-.1),(.4,-.1),(.4,.1),(-.4,.1))],dtype='f4')
+  walls=[[i,(i+1)%4,4+i] for i in range(4)]+[[(i+1)%4,4+(i+1)%4,4+i] for i in range(4)]
+  f=np.array(walls+[[0,2,1],[0,3,2],[4,5,6],[4,6,7]],dtype='i4')
+  with tempfile.TemporaryDirectory() as tmp:
+   p=Path(tmp);mesh=p/'shared.glb';write(mesh,v,f,np.zeros_like(v))
+   landmarks={k:{'root_xyz':[s*.15,-.2,0.],'tip_xyz':[s*.15,.2,0.]} for k,s in [('x_plus',1),('x_minus',-1)]}
+   spec=p/'pose.json';spec.write_text(json.dumps({'source':'December_Q_hypothesis_pair','leaf_landmarks':landmarks,'dorsal_axis':[0,0,1],'neutral_full_transverse_span':2.}))
+   j=run(mesh,None,p/'cuts',spec);self.assertEqual(j['full_fluke_span_source_units'],2.);self.assertEqual(j['current_transverse_extent'],1.)
+   for side in j['leaves'].values():
+    for row in side:
+     self.assertEqual(row['significant_closed'],1);self.assertIsNone(row['measurement'])
+     self.assertEqual(row['status'],'closed_cut_crosses_opposite_leaf')
+  yy,xx=np.indices((N,N));t=(yy+.5-N/2)/screen_scale+.5;x=(xx+.5-N/2)/screen_scale
+  ref=np.zeros((N,N,4),np.uint8);candidate=np.zeros_like(ref)
+  ref[:,:,3]=255*((t>.56)&(t<.995)&(abs(x)<.22));candidate[:,:,3]=255*((t>.56)&(t<.995)&(abs(x)<.11))
+  a=qa_mask(ref,candidate,122,two_visible=False)
+  self.assertAlmostEqual(a['drawing_coverage'],.5,delta=.015);self.assertEqual(a['candidate_inside_drawing_fraction'],1.)
+  self.assertGreater(a['outer_edge_error_H_median_p95'][1],.1);self.assertGreater(a['longest_band_above_3_native_px_error_in_native_axial_px'],8)
+  self.assertFalse(a['screen_landmarks'])
+
 if __name__=='__main__':unittest.main()

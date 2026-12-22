@@ -18,6 +18,15 @@ def axes(azimuth, elevation):
     right = np.array([ca, 0., -sa])
     return right, np.cross(forward, right), forward
 
+def rasterizer():
+    qa = qadir(); qa.mkdir(parents=True, exist_ok=True)
+    lib = qa/'libreview.so'; src = Path(read_glb.__file__).parent/'mesh_raster.cpp'
+    if not lib.exists() or lib.stat().st_mtime < src.stat().st_mtime:
+        subprocess.run(['c++','-O3','-std=c++17','-shared','-fPIC',str(src),'-o',str(lib)],check=True)
+    draw = ctypes.CDLL(str(lib)).draw
+    draw.argtypes = [ctypes.c_int,ctypes.c_int]+[ctypes.c_void_p]*4; draw.restype = None
+    return draw
+
 def review(mesh, out, sections=None, pigment=False, size=512):
     from PIL import Image
     out.mkdir(parents=True, exist_ok=True)
@@ -36,12 +45,7 @@ def review(mesh, out, sections=None, pigment=False, size=512):
         span = float(hi[1]-lo[1]); fraction = .86; basis = np.eye(3); cameras = BODY_CAMERAS
     local = (np.asarray(v, np.float32)-center.astype('f4')) @ basis.astype('f4')
     ns = normals @ basis.astype('f4'); scale = fraction*size/span
-    qa = qadir(); qa.mkdir(parents=True, exist_ok=True)
-    lib = qa/'libreview.so'; src = Path(read_glb.__file__).parent/'mesh_raster.cpp'
-    if not lib.exists() or lib.stat().st_mtime < src.stat().st_mtime:
-        subprocess.run(['c++','-O3','-std=c++17','-shared','-fPIC',str(src),'-o',str(lib)],check=True)
-    draw = ctypes.CDLL(str(lib)).draw
-    draw.argtypes = [ctypes.c_int,ctypes.c_int]+[ctypes.c_void_p]*4; draw.restype = None
+    draw = rasterizer()
     if pigment:
         if colors is None: raise ValueError("The source has no COLOR_0; do not invent pigment.")
         c = np.array(colors[:,:3],np.float32)

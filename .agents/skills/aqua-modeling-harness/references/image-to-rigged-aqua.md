@@ -222,7 +222,36 @@ N="$W/reviews/chibi-prior/old"; D="$W/reviews/chibi-prior/dec"; S="$T/scripts"
 "$Q" "$S/review_chibi_prior.py" --pair "$N" "$D" --out "$W/reviews/chibi-prior"
 ~~~
 
-`body-pair.png` 与 `leaf-pair.png` 是两张分尺度审图板；各 `independent-sections.png` 是左右各三次真实切面。[脱敏数值与相机记录](../../../../tools/art-pipeline/direct3d/evidence/chibi-direct3d.json) 见 `accepted_chibi_c2_prior`。**下一次可证伪试验**：保留 12 月 Q 已闭合的短柄，另做一件可丢弃的 Q 双叶静态原型，以新设背腹边缘、凹口及双尖定平面外形，把旧 Q 的“靠根圆鼓、到尖逐渐收薄”作为厚度假设。先在同一正侧投影与上述斜下相机输出候选，复测六个闭环和三种小幅弯姿；如果两叶只能靠破坏画中轮廓或形成硬棱才能达到旧值，就保留柄、回到补画后斜下参照。不要直接缝入旧网格或把旧厚度变成新设硬指标。
+`body-pair.png` 与 `leaf-pair.png` 是两张分尺度审图板；各 `independent-sections.png` 是左右各三次真实切面。[脱敏数值与相机记录](../../../../tools/art-pipeline/direct3d/evidence/chibi-direct3d.json) 见 `accepted_chibi_c2_prior`。这份旧件给出了可检验的“根部圆鼓、到尖逐渐收薄”先验。下面用新 Q 自己的平面轮廓验证，不缝入旧网格，不把旧厚度当作新设硬尺寸。
+
+### Chibi 双叶反事实：尾尖有肉，中立侧面仍然不够饱满
+
+这轮只问一件事：不借旧网格，能否按 12 月背、腹的分叉轮廓和 11 月 Q 的渐薄肉厚，做出新立绘那条侧面饱满、叶梢向前卷的尾巴？**这一件不保留。** 独立标本以根到尖的高度为 `H`，双叶自己的全横展宽为 `W`。只建 56% 以下的两叶与它们中间的连接，不移动上一轮已经闭合的尾柄。
+
+原画背面和腹面在相同固定尺度下量到的尾展分别为 1.056H、0.916H，中央叉的高度为 0.820H、0.841H。没有逐视拉伸，取两幅有符号轮廓的中间形状；在有遮挡的深度方向只押一个假设：中央连接靠向背侧包络，两边往前卷。旧件只提供六个厚度数值。这得到一件新做的 11,442 顶点、22,880 三角面的闭壳，展宽 0.986H、凹口位置 0.834H。正面还能辨出双叉，但两张原画的弯尖横向错开，取中之后两个尖都变短、变钝。
+
+| 单侧根到梢站位 | 新 Q +X / −X 的中弦厚度（÷ W） | 剖面实际上切到了什么 |
+|---|---|---|
+| 25% | 不报 / 不报 | 两边各切出一个真的闭环，却都跨到对侧叶上。+X 剖面最远到 −0.482H，−X 剖面最远到 +0.491H，不是两处独立根厚。 |
+| 50% | 15.91% / 15.89% | 两个独立闭环，各有成对表面。 |
+| 75% | 11.71% / 11.78% | 两个独立闭环，向外收薄。 |
+
+**真正否决它的是侧图。** 同一相机里，候选完全落在原画的远端侧影以内，但只覆盖了 69.75%；连着约 48 个原生轴向像素，至少一侧边缘偏差超过 3 个原生像素。在 95% 尾高，画中的侧向跨度为 0.289H，网格只有 0.080H。斜下素模里，圆叶挤成倾斜的窄梭形，还能看见横向起伏。四个外侧截面有肉，并没有填回侧面该有的体积。
+
+用同一闭壳做三次 Blender 实际蒙皮：两叶各向背侧弯 12°、各向腹侧弯 12°、一边向背一边向腹，各以 7° + 5° 分配到两节骨骼。中央固定，三姿都没有非邻面自交或相对中立翻面；向腹弯时局部三角面积最低只保留 60.7%，两个 25% 剖面的跨叶问题也一直存在。侧画覆盖率只比较中立姿势。
+
+~~~bash
+S="$T/scripts"; O="$W/runs/pixal-chibi-tail/leaf-hypothesis"
+"$Q" "$S/build_chibi_flukes.py" --views "$W/calibration/chibi-tail" --evidence "$T/evidence/chibi-direct3d.json" --out "$O"
+"$BLENDER_EXE" -Y --factory-startup -b -t 2 --python-exit-code 9 --python "$S/blender_chibi_flukes.py" -- "$O"
+for p in neutral both_dorsal both_ventral opposed; do
+  g="flukes-$p"; if [ "$p" = neutral ]; then g=chibi-flukes; fi
+  "$Q" "$S/measure_chibi_leaf_prior.py" --mesh "$O/$g.glb" --candidate-landmarks "$O/$p-landmarks.json" --out "$O/sections-$p"
+done
+"$Q" "$S/review_chibi_flukes.py" --views "$W/calibration/chibi-tail" --out "$O"
+~~~
+
+原画、几何和轮廓差在 `flukes-matched.png`，同机位有限姿态在 `flukes-angle-poses.png`；[脱敏记录](../../../../tools/art-pipeline/direct3d/evidence/chibi-direct3d.json) 见 `bounded_chibi_flukes`。**保留原尾柄，停止凭这三张图调双叶深度。** 最少再要一张同一中立标本从后斜下方看去的局部草图，让两叶的前后缘、两个尖和中央凹口能分开读。如果不画透视，分别标出近根处与 80%–90% 尾高两片叶的轮廓截面及前后相对位置也行。
 
 ### 进入眼向互动前：旧绑定与新几何分开检查
 

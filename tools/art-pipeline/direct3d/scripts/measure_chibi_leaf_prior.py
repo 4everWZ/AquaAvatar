@@ -95,12 +95,15 @@ def local_frame(anchors,dorsal):
     x=unit(tips[1]-tips[0]);d=tips.mean(0)-root;z=unit(d-x*(x@d));y=unit(np.cross(z,x))
     if y@dorsal<0:y=-y;x=-x
     return np.stack([x,y,z],axis=1),root+.48*(tips.mean(0)-root)
-def run(path,prior,out):
-    out.mkdir(exist_ok=True,parents=True);v,f,_,_=arrays(path);W=float(np.ptp(v[:,0]))
+def run(path,prior,out,explicit=None):
+    out.mkdir(exist_ok=True,parents=True);v,f,_,_=arrays(path);current_W=float(np.ptp(v[:,0]))
     rec=json.loads(prior.read_text()) if prior else None
-    anchors=rec['leaf_landmarks'] if rec else raw_landmarks(v,W)
-    dv=np.array([0,1,0] if rec else [0,0,1],float);basis,focus=local_frame(anchors,dv)
-    info={'source':'accepted_standing_C2' if rec else 'December_rejected_detached_Pixal3D','full_fluke_span_source_units':W,
+    cfg=json.loads(explicit.read_text()) if explicit else None
+    if cfg and (rec or cfg.get('source')!='December_Q_hypothesis_pair'):raise ValueError('Ambiguous source landmarks')
+    W=float(cfg['neutral_full_transverse_span']) if cfg else current_W
+    anchors=cfg['leaf_landmarks'] if cfg else (rec['leaf_landmarks'] if rec else raw_landmarks(v,W))
+    dv=np.array(cfg['dorsal_axis'] if cfg else ([0,1,0] if rec else [0,0,1]),float);basis,focus=local_frame(anchors,dv)
+    info={'source':cfg['source'] if cfg else ('accepted_standing_C2' if rec else 'December_rejected_detached_Pixal3D'),'full_fluke_span_source_units':W,'current_transverse_extent':current_W,
       'span_over_visible_body_height':W/rec['full_visible_height'] if rec else None,'anchors':anchors,'orthonormal_frame_xyz_columns':basis.tolist(),'local_focus':focus.tolist(),
       'station_definition':'25/50/75% of each true-or-proxy root-to-tip chord. Plane perpendicular to that chord. Within each exact simple closed contour use uniform-arclength PCA axes and paired hits on three major-chord slices; invalid or ambiguous layers stay null.',
       'role':'Historical shape prior versus a different detached illustration pose; span is the only common local size, not body height, tissue softness or anatomical truth.',
@@ -117,8 +120,13 @@ def run(path,prior,out):
                 k['lo']=xy.min(0);k['hi']=xy.max(0);k['cd']=np.linalg.norm((k['lo']+k['hi'])/2)
             sig=[k for k in sect if k['span']>=.012]
             valid=sorted([k for k in sig if k['closed'] and k['cd']<.25 and k['span']>.04],key=lambda k:k['cd'])
-            chosen=valid[0] if valid else None;why=None;measured=None
-            if chosen is None:why='no_identifiable_closed_outer_loop'
+            spans=[(float(k['q'][:,0].min()),float(k['q'][:,0].max())) for k in sig if k['closed']]
+            # This fixture's central bridge stays anchored at x=0. A loop sweeping onto the other leaf
+            # is a real closed cut, but not an individual blade measurement. Never substitute its width.
+            shared=bool(cfg and spans and all((p[0]<-.02*W and p[1]>.02*W) for p in spans))
+            chosen=valid[0] if valid and not shared else None;why=None;measured=None
+            if shared:why='closed_cut_crosses_opposite_leaf'
+            elif chosen is None:why='no_identifiable_closed_outer_loop'
             else:
                 # Refuse an apparent loop if other substantial sheet/edge traces occupy its bounding box.
                 near=[k for k in sig if k is not chosen and np.all(k['lo']<=chosen['hi']+.012) and np.all(k['hi']>=chosen['lo']-.012)]
@@ -126,7 +134,7 @@ def run(path,prior,out):
                 else:measured,why=ring_stats(chosen['q'],pt,normal,W,dv)
             if measured and not all(a['hits']==2 for a in measured['paired_chord_depths']):why='not_exactly_two_hits_at_all_three_chord_samples';measured=None
             rows.append({'along_leaf_chord':frac,'exact_components':len(sect),'significant_components':len(sig),'significant_closed':sum(k['closed'] for k in sig),'degree_anomalies':sum(k['bad_degrees'] for k in sig),
-                         'status':why or 'paired_simple_outer_loop','measurement':measured})
+                         'status':why or 'paired_simple_outer_loop','measurement':measured,**({'closed_loop_x_ranges_H':spans} if cfg else {})})
             panels.append((key,frac,sect,pt,ex,ey,chosen,why))
         info['leaves'][key]=rows
     sheet=Image.new('RGB',(780,480),(40,44,49));dr=ImageDraw.Draw(sheet)
@@ -141,6 +149,6 @@ def run(path,prior,out):
         dr.text((cx-120,cy+96),f'{key} {fraction:.0%} / '+('paired' if not why else 'no scalar'),fill='white')
     sheet.save(out/'independent-sections.png');(out/'leaf-sections.json').write_text(json.dumps(info,indent=2)+'\n');return info
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--mesh',type=Path,required=True);p.add_argument('--prior-frame',type=Path);p.add_argument('--out',type=Path,required=True);a=p.parse_args()
-    j=run(a.mesh,a.prior_frame,a.out)
+    p=argparse.ArgumentParser();p.add_argument('--mesh',type=Path,required=True);g=p.add_mutually_exclusive_group();g.add_argument('--prior-frame',type=Path);g.add_argument('--candidate-landmarks',type=Path,help='Explicit surface landmarks and fixed NEUTRAL span of the Q fluke-pair experiment.');p.add_argument('--out',type=Path,required=True);a=p.parse_args()
+    j=run(a.mesh,a.prior_frame,a.out,a.candidate_landmarks)
     print([(leg,[(r['along_leaf_chord'],r['status'],r['measurement']['paired_chord_depths'][1]['paired_depth_over_span'] if r['measurement'] else None) for r in rr]) for leg,rr in j['leaves'].items()])
