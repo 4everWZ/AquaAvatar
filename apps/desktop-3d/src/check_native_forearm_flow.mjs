@@ -50,7 +50,7 @@ function kinematics(s,req,baseline,bones,hips,legs){
 // Compare to the independently certified warmed stance, not its own candidate joints.
 function footProof(native,baseline){const drift=finiteFeet(native?.foot)&&finiteFeet(baseline.feet)?1000*Math.max(...sides.map(s=>Math.abs(native.foot[s]-baseline.feet[s]))):null;return{supported:drift!==null&&drift<=1,driftMm:drift};}
 
-export async function checkNativeForearmFlow({h,call,depth,stats,scene=null}){
+export async function checkNativeForearmFlow({h,call,depth,stats,scene=null,pixels=null}){
  const output={scope:scene?'actual conversation bubble Q dynamic flow':'native owned Q dynamic flow',surfaceModel:h.certifiedModel,passed:false,phase:'setup',cause:null,runs:[]};
  let visible=null,visibleTicket=null,fixtureOpen=false;
  const trace={version:1,form:'chibi',surfaceModel:h.certifiedModel,source:scene?'accepted poses from explicitly selected actual Aqua chat bubble':'accepted native fixture poses on selected certified Q',runs:[]};
@@ -174,6 +174,7 @@ export async function checkNativeForearmFlow({h,call,depth,stats,scene=null}){
       break;
      }
      visibleTicket=back;
+     const untouched=pixels&&label==='center'&&req.stage==='preflight'?pixels.take('center-before',{pose:visible,ticket:back,geometry:geom.data}):null;
      const prism=retreat?emptyRegion:req.table;
      const q=await native(s,prism);result.stagedProofs++;addNative(q,s);
      const current=await currentGeometry();accountGeometry(current);
@@ -199,11 +200,15 @@ export async function checkNativeForearmFlow({h,call,depth,stats,scene=null}){
      if(req.stage==='preflight'){
       // Endpoint stays in FBO: it is never rendered to the native window.
       need(frame.preflightVerified&&frame.near===0&&frame.far===0&&!frame.mayWitness&&!frame.contact,'endpoint preflight advanced displayed progress');
-      result.preflightAccepted=true;observe(current);
+      result.preflightAccepted=true;observe(current);if(untouched)pixels.commit(untouched,{ticket:back,geometry:current.data,proof:true});
      }else{
       const priorPose=visible,next=capture(frame.pose);
       if(!exactPayload(s,next)||!exactWorld(next,req.world)||next.id!==back.id+1){visibleTicket=capture(priorPose);failure('visible draw did not match accepted staged candidate');await withdraw(firstError);break;}
       visible=frame.pose;visibleTicket=next;result.applied++;
+      const atAbort=!retreat&&interruptAt!==null&&frame.phase==='approach'&&frame.near>=interruptAt;
+      const pixelKey=retreat?(label==='center'&&frame.phase==='idle'?'center-settled':frame.phase==='egress'&&frame.far===0&&frame.near<=(label==='center'?.55:.055)?(label==='center'?'center-after':'higher-after-close'):null):atAbort?'higher-before-close':frame.phase==='held'&&result.visibleProofs>=2?'center-held':null;
+      const copied=pixels&&pixelKey?pixels.take(pixelKey,{pose:visible,ticket:next,geometry:current.data}):null;
+      if(copied&&retreat)pixels.commit(copied,{ticket:next,geometry:current.data,proof:certificate&&checked.foot.supported&&checked.kin.safe});
       clipStart??=next.stamp;const shown={ms:next.stamp-clipStart,stage:frame.phase,present:!retreat,contact:false,frameId:next.id,pose:structuredClone(frame.pose)};clip.frames.push(shown);
       if(retreat)afterReleaseFrames++;
       const wrists=sides.map(s=>position(next,bones[s][2]));if(lastMeasure)samples.wristSteps.push(1000*Math.max(...wrists.map((w,j)=>norm(sub(w,lastMeasure[j])))));lastMeasure=wrists;
@@ -216,13 +221,14 @@ export async function checkNativeForearmFlow({h,call,depth,stats,scene=null}){
         const state=observe(realGeo,next,witness);
         if(previousVisibleStamp!==null)samples.visibleGaps.push(next.stamp-previousVisibleStamp);previousVisibleStamp=next.stamp;
         if(witness){result.contactWitnesses++;result.lastVisible={id:next.id,stamp:next.stamp,sides:witness.sides,feet:rendered.r.foot,sourceAgeMs:now()-next.stamp,phase:state.phase};}
+        if(state.contact&&copied)pixels.commit(copied,{ticket:next,geometry:realGeo.data,proof:!!witness,contact:true});
         if(state.contact){shown.contact=true;result.contact=true;result.firstContact??={id:next.id,elapsedMs:now()-started,phase:state.phase};stableSince??=next.stamp;}
         if(!equal||state.phase==='released'){failure('independent visible support proof unavailable',{reason:rendered.error??rendered.r?.reason,sourceAge:verAt-next.stamp,state:state.phase});await withdraw(firstError);}
         else if(state.contact&&next.stamp-stableSince>=120&&interruptAt===null){await withdraw('held dwell completed, shift and close',{shift:true});}
         else if(result.visibleProofs>=30&&!result.contact){failure('no fresh 120ms bilateral visible dwell',state.phase);await withdraw(firstError);}
        }else if(frame.phase==='egress'){failure('controller withdrew before visible support',frame.reason);await withdraw(firstError);}
        else{const state=observe(current);if(state.phase==='released'){failure('geometry lease released during approach',state.reason);await withdraw(firstError);}}
-       if(!retreat&&interruptAt!==null&&frame.phase==='approach'&&frame.near>=interruptAt){result.interruptedAt={near:frame.near,far:frame.far,phase:frame.phase};await withdraw(scene?'mid-reach real conversation closure':'mid-reach native geometry shift',{shift:true});}
+       if(!retreat&&atAbort){if(copied)pixels.commit(copied,{ticket:next,geometry:current.data,proof:certificate&&checked.foot.supported&&checked.kin.safe});result.interruptedAt={near:frame.near,far:frame.far,phase:frame.phase};await withdraw(scene?'mid-reach real conversation closure':'mid-reach native geometry shift',{shift:true});}
       }
       if(retreat&&frame.phase==='idle'){result.retired=true;break;}
      }
@@ -248,9 +254,9 @@ export async function checkNativeForearmFlow({h,call,depth,stats,scene=null}){
   // retry a stale candidate under the old grant.
   if(output.runs[0].retired&&flow.state.phase==='idle')output.runs.push(await run('higher-interrupted',.501135,.28));
   output.passed=output.runs.length===2&&output.runs.every(x=>x.passed);
-  if(output.passed)output.poseTrace=trace;
+  if(output.passed){if(pixels)output.pixelWitness=await pixels.finish();output.poseTrace=trace;}
   output.phase=flow.state.phase;output.cause=output.runs.find(x=>!x.passed)?.cause??(output.passed?null:'complete dynamic acceptance not reached');
   return output;
- }catch(e){output.cause=String(e);return output;}
+ }catch(e){output.passed=false;output.cause=String(e);return output;}
  finally{if(fixtureOpen)try{await cleanup();}catch(e){output.cleanupError=String(e);output.passed=false;} if(scene)try{await scene.dispose();}catch(e){output.cleanupError=String(e);output.passed=false;}}
 }

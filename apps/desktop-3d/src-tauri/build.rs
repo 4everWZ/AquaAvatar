@@ -39,6 +39,7 @@ fn stage_webview() {
         "apps/desktop-3d/src/check_ledge_support.mjs",
         "apps/desktop-3d/src/check_native_forearm_flow.mjs",
         "apps/desktop-3d/src/check_own_bubble_scene.mjs",
+        "apps/desktop-3d/src/check_bubble_forearm_witness.mjs",
         "apps/desktop-3d/src/bubble_lean_geometry.mjs",
         "apps/desktop-3d/src/forearm_surface_packet.mjs",
         "apps/desktop-3d/src/sole_support.mjs",

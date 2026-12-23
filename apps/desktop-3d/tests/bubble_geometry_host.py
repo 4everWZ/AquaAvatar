@@ -267,6 +267,10 @@ def main():
                         if not flow.get('passed') or result.value:raise RuntimeError('Native owned-ledge flow did not pass: '+str(flow.get('cause')))
                         if opts.own_bubble_flow:
                             held,aborted=flow['runs']
+                            witness=flow.get('pixelWitness',{}); panels=witness.get('panels',[])
+                            if [p.get('key') for p in panels]!=['center-before','center-held','center-after','center-settled','higher-before-close','higher-after-close'] or [p.get('edge') for p in panels]!=['edge','edge','absent','absent','edge','absent'] or [p.get('contact') for p in panels]!=[False,True,False,False,False,False]:raise RuntimeError('Missing matching actual-frame witness')
+                            sheet=dst/'Aqua-bubble-forearm-witness.png'
+                            if not sheet.is_file() or sheet.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n':raise RuntimeError('Missing native bubble forearm witness sheet')
                             if not(all(s['realExplicitSelection'] and s['naturalPlacement']=='unreachable' and s['closed']['destroyed'] and s['closed']['absent'] and not s['closed']['contact'] for s in (held,aborted)) and held['contact'] and held['moved']['phase']=='released' and held['moved']['edgeChanged'] and not held['moved']['contact'] and not aborted['contact'] and not aborted['interruptedAt']['far'] and aborted['interruption']=='close while reaching'):raise RuntimeError('Incomplete actual chat selection, native destruction or interrupted reach')
                         if len(pose_replay)!=1:raise RuntimeError('Missing accepted visible pose trace')
                         tr=pose_replay[0];rr=tr.get('runs',[])

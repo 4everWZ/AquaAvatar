@@ -771,6 +771,13 @@ pub fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<String>) ->
     {
         return Err("无效的姿态核验。".into());
     }
+    if kind.as_deref()==Some("bubble_forearm"){
+        let enabled=toys && super::bubble_edge::host::lean_check() && surface_preview_requested() && std::env::args().any(|a|a=="--with-conversation-forearm-flow");
+        if !enabled{return Err("仅限自有气泡非输入桌面验收。".into());}
+        let dir=local_dir().join("reviews/runtime/ledge-support/preview/conversation");
+        std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
+        return std::fs::write(dir.join("Aqua-bubble-forearm-witness.png"),png).map_err(|e|e.to_string());
+    }
     if kind.as_deref()==Some("air_ball") && packaged_air_ball_check(){
         let dir=packaged_review_profile().ok_or("专用采集目录无效。")?;
         return std::fs::write(dir.join("air-ball-witness.png"),png).map_err(|e|e.to_string());

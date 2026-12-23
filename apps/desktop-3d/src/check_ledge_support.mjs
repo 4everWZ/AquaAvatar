@@ -154,7 +154,8 @@ export async function checkLedgeCadence(h){
     const source=h.canvas(),gl=source.getContext('webgl2'),driver=gl.getExtension('WEBGL_debug_renderer_info');
     const {createBubbleLeanScene}=await import('./check_own_bubble_scene.mjs'),scene=createBubbleLeanScene(h);
     // No independent ledge fixture is created here. Consent, geometry and closure come solely from the chat HWND.
-    const drawnSurface=checkDrawnSurface(h),candidateIsolation=checkCandidateIsolation(h),forearmFlow=await (await import('./check_native_forearm_flow.mjs')).checkNativeForearmFlow({h,depth,stats,scene});
+    const drawnSurface=checkDrawnSurface(h),candidateIsolation=checkCandidateIsolation(h),witness=(await import('./check_bubble_forearm_witness.mjs')).createBubbleForearmWitness(h);
+    const forearmFlow=await (await import('./check_native_forearm_flow.mjs')).checkNativeForearmFlow({h,depth,stats,scene,pixels:witness});
     return {scope:'private native actual own conversation bubble',geometrySource:'explicitly selected chat HWND only',form:'chibi',surfaceModel:h.certifiedModel,
       adapter:String(gl.getParameter(driver?.UNMASKED_RENDERER_WEBGL??gl.RENDERER)),viewport:[innerWidth,innerHeight],raster:[source.width,source.height],drawnSurface,candidateIsolation,forearmFlow};
   }
