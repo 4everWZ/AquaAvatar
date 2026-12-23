@@ -39,6 +39,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     modes=parser.add_mutually_exclusive_group()
     modes.add_argument("--stomach-drop",action="store_true",help="Private native drop receipt + actual WebView skin/explicit target gate with one disposable file.")
+    modes.add_argument("--leaf-hold",action="store_true",help="Real private desktop controls and native receipts on allowlisted organic-Y candidates.")
     modes.add_argument("--gestures",action="store_true",help="Run real WebView input handlers on the private desktop; no injected OS clicks or native drag.")
     modes.add_argument("--editor-routing",action="store_true",help="Exercise actual private WebView editor hit routes against an owned native bottom window (no input injection).")
     modes.add_argument("--toys",action="store_true",help="Verify two visible toy props and native route receipts on this non-input desktop.")
@@ -54,6 +55,7 @@ def main():
     if opts.actions: flag='--verify-actions'
     if opts.editor_routing: flag="--verify-toy-play --with-editor-routing"
     if opts.gestures: flag="--verify-toy-play --with-editor-routing --with-gesture-check"
+    if opts.leaf_hold: flag="--verify-toy-play --with-editor-routing --with-leaf-hold"
     if opts.stomach_drop: flag="--verify-toy-play --with-editor-routing --with-stomach-drop"
     if opts.touch_at: flag+=f' --touch-at-{opts.touch_at}'
     exe=EXE
@@ -100,7 +102,7 @@ def main():
             try:
                 # Contact renders multi-angle occlusion/deformation controls on two full skins in software WebGL;
                 # this is the whole diagnostic budget, not the allowed latency of an individual input.
-                budget_ms=310000 if opts.self_play else 240000 if opts.contact else 90000
+                budget_ms=310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold else 90000
                 if wait(child.process,budget_ms)!=0:
                     checked(terminate(child.process,124),'stop timed-out verification host')
                     wait(child.process,3000)

@@ -27,6 +27,7 @@ fn stage_webview() {
         "apps/desktop-3d/src/fluke_bubble.mjs",
         "apps/desktop-3d/src/check_play_toys.mjs",
         "apps/desktop-3d/src/check_contact_surface.mjs",
+        "apps/desktop-3d/src/check_leaf_hold.mjs",
         "apps/desktop-3d/src/check_ledge_support.mjs",
         "apps/desktop-3d/src/sole_support.mjs",
         "packages/aqua-avatar-runtime/src/sole_probe.mjs",

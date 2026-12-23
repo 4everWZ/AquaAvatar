@@ -32,7 +32,7 @@ const engine = await loadEngine();
 let caudalLimiter;
 let nav, controls, editing = false, hidden = false;
 let currentPosture = 'idle', mood;
-let renderer, form, verifying, loading = false, paused = false, dragging = false;
+let renderer, form, verifying, loading = false, paused = false, dragging = false, leafHoldCheck=false;
 let frame = engine.getState().frame;
 let shelfVersion, currentLife, stroll = null, pollTimer, lastTime, toyLayer;
 let stage = 'startup', feedBlocked=false;
@@ -109,7 +109,7 @@ async function switchForm(next) {
     stage = 'read ' + next;
     const asset = parseGlbBrowser(await invoke('avatar_asset', { form: next }));
     // One rate history belongs to exactly this loaded rig; no state crosses forms.
-    const nextLimiter=createCaudalFrameLimiter(asset);
+    const nextLimiter=createCaudalFrameLimiter(asset,leafHoldCheck?{elastic:true,cloth:true,shaftTissue:true}:undefined);
     const nextFrame=nextLimiter.apply(engine.getState().frame,0);
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-label', 'Aqua');
@@ -450,10 +450,10 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
       if(!caudalLimiter.refreshElasticHold(ticket,next,frame?.rootYaw??0)){caudalLimiter.releaseElasticHold(ticket);return null;}
       // Local transient feedback only. The duration is an explicit press,
       // not measured mouse force or a second relationship/touch receipt.
-      return {...initial,ticket};
+      if(gestureCheck&&"leafHolds" in gestureCheck)gestureCheck.leafHolds++;return {...initial,ticket};
     },
     refreshLeafHold:(entry,point)=>!!(active()&&!loading&&entry.epoch===touchEpoch&&entry.owner===renderer&&entry.limiter===caudalLimiter&&caudalLimiter.refreshElasticHold(entry.ticket,renderer.pickElasticLeaf(point.x,point.y),frame?.rootYaw??0)),
-    releaseLeafHold:entry=>entry?.limiter.releaseElasticHold(entry.ticket),
+    releaseLeafHold:entry=>{const released=entry?.limiter.releaseElasticHold(entry.ticket);if(released&&gestureCheck&&"leafReleases" in gestureCheck)gestureCheck.leafReleases++;return released;},
     prepareTouch:point=>{
       if(point.part!=='tail')return point;
       const owner=renderer,limiter=caudalLimiter,yaw=frame?.rootYaw??0;
@@ -595,7 +595,7 @@ try {
   const status = await invoke('desktop_status');
   doubleClickMs=status.doubleClickMs??500;
   if (status.observeMotion) observeMotion = (await diagnostics()).observeBodyMotion(diagnosticHost());
-  verifying = status.verifying;
+  verifying = status.verifying;leafHoldCheck=status.leafHoldCheck===true;
   if (status.imageCheck || status.voiceCheck || status.readbackCheck) {
     stage = 'hidden chat composer';
     if(status.readbackCheck) await window.__TAURI__.event.listen('aqua:readback-close-check',async({payload})=>{
@@ -633,6 +633,12 @@ try {
       unready:value=>{loading=value;},
       panel:value=>{$('#controls').hidden=!value;$('#files').open=value;}});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
+  }else if(leafHoldCheck){
+    stage="private native leaf hold";const trace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0,leafHolds:0,leafReleases:0};
+    wire(posture,null,trace);await permit(false);const {checkLeafHold}=await import("./check_leaf_hold.mjs");
+    const result=await checkLeafHold({trace,invoke,doubleClickMs,switchForm,posture,nav,rig:()=>checkRig,canvas:()=>$("canvas"),view:()=>renderer,readPose:()=>frame,
+      advance:(n,yaw)=>{for(let i=0;i<n;i++)stepBody(1/60);renderer.render(frame,yaw);},probe:p=>controls.probe(p),closeBubble:()=>bubble("close")});
+    await invoke("desktop_verify",{passed:true,stage:JSON.stringify(result)});
   }else if(status.gestureCheck){
     stage='private WebView2 pointer gestures';
     const trace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0};
