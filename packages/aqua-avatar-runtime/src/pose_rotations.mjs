@@ -1,7 +1,7 @@
 import {finite,soften,quatMul,quatEuler,quatInverse,quatAxisAngle,rotateVector,add,subtract,multiply,positionOf,mix,progress,transformPoint,matrixMultiply,matrixTRS,cross,unit,bindRotation,rejectAlong} from './pose_math.mjs';
 import {limbBinding,planLegs,planArm} from './limb_ik.mjs';
 import {createClothDynamics,ownedClothProfile} from './cloth_dynamics.mjs';
-import {prepareElasticGeometry,createElasticProfileController,elasticProfile,cacheElasticWorld,readElasticWorld} from './caudal_elastic.mjs';
+import {prepareElasticGeometry,createElasticProfileController,elasticProfile,cacheElasticWorld,readElasticWorld,groundedVerticalBound,groundedSkinLowerBound} from './caudal_elastic.mjs';
 import {caudalEnvelope,compressAngle,createCaudalRateLimiter,ownedCaudalProfile} from './caudal_kinematics.mjs';
 // Humanoid deltas in model axes, followed by logical tail motion channels.
 // The controller's world tail pitch includes the sculpted rest bend; never
@@ -357,10 +357,10 @@ export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftT
         if(samples&&!samples.ready)samples.advance(1.25);
         if(samples?.ready && weight>=.999){
           if(profile){
-            if(!pendingScan&&(!measurement||clock-measurement.at>=.07))pendingScan={scan:samples.scan(world,profile),at:clock,world,hash};
+            if(!pendingScan&&(!measurement||clock-measurement.at>=.07))pendingScan={scan:samples.scan(world,profile),at:clock,world,hash,profile};
             if(pendingScan){
-              const minima=pendingScan.scan.advance(2.2);
-              if(minima){measurement=minima.every(Number.isFinite)?{minima,at:pendingScan.at,world:pendingScan.world,hash:pendingScan.hash}:null;pendingScan=null;}
+              const snapshot=pendingScan.scan.advance(2.2);
+              if(snapshot){measurement=snapshot.minima.every(Number.isFinite)?{...snapshot,at:pendingScan.at,world:pendingScan.world,hash:pendingScan.hash,profile:pendingScan.profile}:null;pendingScan=null;}
             }
           }else{
             pendingScan=null;
@@ -377,18 +377,30 @@ export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftT
             // with the same profile, use fresh exact sample only, rather than
             // an unverified Lipschitz approximation. No repeated full scan.
             const same=measurement.hash===hash,baseDrift=samples.bound(world,measurement.world),baseSpeed=consecutive&&tick>0?samples.bound(world,previous.world):Infinity;
-            // Equal quantized field and zero actual affine motion: the exact
-            // measured warped points remain equal. Otherwise fail closed.
-            const exactProfile=!profile||(same&&baseDrift<=1.00001e-7&&previous?.hash===hash&&baseSpeed<=1.00001e-7);
-            const drift=profile?(exactProfile?0:Infinity):baseDrift;
-            const speed=consecutive&&tick>0&&previous.hash===hash?(profile?(exactProfile?0:Infinity):baseSpeed/tick):Infinity;
-            const verified=age<=.20&&same&&exactProfile&&Number.isFinite(drift);
-            // Each minimum lies within +/- drift of the last exact scan.
-            // If the bound is too loose, this instant is not established.
-            result={established:verified&&speed<=.015&&measurement.minima.every(y=>y-drift>=0&&y+drift<=.003),verified,measuredAt:measurement.at,age,minima:measurement.minima,drift,speed};
+            if(profile&&measurement.profile){
+              // The certified interval is deliberately narrow: a fully grounded,
+              // unpressed, measured-chord field and a positive raw skin clearance.
+              const drift=groundedVerticalBound(profile,measurement.profile,baseDrift,measurement);
+              const points=measurement.witnesses?.map(w=>samples.point(w,world,profile));
+              const before=consecutive&&previous.profile&&measurement.witnesses?.map(w=>samples.point(w,previous.world,previous.profile));
+              const speed=points&&before&&tick>0?Math.max(...points.map((p,i)=>Math.hypot(...p.map((v,k)=>v-before[i][k]))/tick)):Infinity;
+              const upper=points?.map(p=>p[1]),lower=measurement.minima.map(y=>y-drift);
+              const verified=age<=.20&&Number.isFinite(drift)&&upper?.every(Number.isFinite)&&lower.every(Number.isFinite);
+              // Global nonpenetration has a certified lower bound across the
+              // entire visible skin; actual current witness points supply the
+              // upper contact height and their actual material-point velocity.
+              result={established:Boolean(verified&&speed<=.015&&lower.every(y=>y>=0)&&upper.every(y=>y<=.003)),verified:Boolean(verified),measuredAt:measurement.at,age,minima:upper??measurement.minima,lowerMinima:lower,drift,speed};
+            }else{
+              const exactProfile=!profile&&(measurement.hash===null);
+              const drift=exactProfile?baseDrift:Infinity;
+              const speed=consecutive&&tick>0&&previous.hash===hash&&exactProfile?baseSpeed/tick:Infinity;
+              const verified=age<=.20&&same&&exactProfile&&Number.isFinite(drift);
+              result={established:verified&&speed<=.015&&measurement.minima.every(y=>y-drift>=0&&y+drift<=.003),verified,measuredAt:measurement.at,age,minima:measurement.minima,drift,speed};
+            }
+
           }
         }
-        previous={world,sequence,hash};
+        previous={world,sequence,hash,profile};
       }
       observed={frame,result};return result;
     },
@@ -477,26 +489,46 @@ function supportWitnesses(asset,bind,geometry){
         for(let g=0;g<5;g++)if(group&(1<<g))minima[g]=Math.min(minima[g],y);
       }return minima;
     },
+    point(witness,world,profile){
+      const {block,i}=witness,b=blocks[block],{data,weights,axis,arc,press}=b,base=i*stride,p=[0,0,0];
+      for(let k=0;k<4;k++){
+        const w=weights[i*4+k];if(!w)continue;
+        const o=base+1+4*k,m=world[skin.joints[data[o]]];
+        for(let j=0;j<3;j++)p[j]+=m[j]*data[o+1]+m[j+4]*data[o+2]+m[j+8]*data[o+3]+m[j+12]*w;
+      }
+      return profile&&axis?.[i]>=0?profile.warp(p,axis[i],arc?.[i],press?.subarray(4*i,4*i+4)):p;
+    },
     scan(world,profile){
-      const minima=[Infinity,Infinity,Infinity,Infinity,Infinity];
+      const minima=[Infinity,Infinity,Infinity,Infinity,Infinity],witnesses=new Array(5);
+      let rawMin=Infinity,maxY=0,maxRadius=0;
+      const floorLower=groundedSkinLowerBound(profile),pressActive=profile?.state?.presses?.length;
       function* sweep(){
-        for(const {data,count,weights,axis,arc,press} of blocks)for(let i=0;i<count;i++){
-          if(i%64===0)yield;
-          const base=i*stride,group=data[base];let x=0,y=0,z=0;const warp=profile&&axis?.[i]>=0;
-          for(let k=0;k<4;k++){
-            const w=weights[i*4+k];if(!w)continue;
-            const o=base+1+4*k,m=world[skin.joints[data[o]]];
-            y+=m[1]*data[o+1]+m[5]*data[o+2]+m[9]*data[o+3]+m[13]*w;
-            if(warp){x+=m[0]*data[o+1]+m[4]*data[o+2]+m[8]*data[o+3]+m[12]*w;z+=m[2]*data[o+1]+m[6]*data[o+2]+m[10]*data[o+3]+m[14]*w;}
+        for(let block=0;block<blocks.length;block++){
+          const {data,count,weights,axis,arc,press}=blocks[block];
+          for(let i=0;i<count;i++){
+            if(i%256===0)yield;
+            const base=i*stride,group=data[base];let x=0,y=0,z=0;const warp=profile&&axis?.[i]>=0;
+            for(let k=0;k<4;k++){
+              const w=weights[i*4+k];if(!w)continue;
+              const o=base+1+4*k,m=world[skin.joints[data[o]]];
+              y+=m[1]*data[o+1]+m[5]*data[o+2]+m[9]*data[o+3]+m[13]*w;
+              if(warp){x+=m[0]*data[o+1]+m[4]*data[o+2]+m[8]*data[o+3]+m[12]*w;z+=m[2]*data[o+1]+m[6]*data[o+2]+m[10]*data[o+3]+m[14]*w;}
+            }
+            if(warp){
+              rawMin=Math.min(rawMin,y);maxY=Math.max(maxY,Math.abs(y));
+              maxRadius=Math.max(maxRadius,Math.hypot(x-profile.params.center[0],z-profile.params.center[2]));
+              if(floorLower&&minima.every((v,g)=>!(group&(1<<g))||floorLower(y)>v+1e-7))continue;
+              y=profile.warp.warpY(x,y,z,axis[i],arc?.[i],pressActive?press?.subarray(4*i,4*i+4):undefined);
+            }
+            for(let g=0;g<5;g++)if((group&(1<<g))&&y<minima[g]){minima[g]=y;witnesses[g]={block,i};}
           }
-          if(warp)y=profile.warp.warpY(x,y,z,axis[i],arc?.[i],press?.subarray(4*i,4*i+4));
-          for(let g=0;g<5;g++)if(group&(1<<g))minima[g]=Math.min(minima[g],y);
         }
-        return minima;
+        return {minima,witnesses,rawMin,maxY,maxRadius};
       }
       const iterator=sweep();
       return {advance(ms){const deadline=performance.now()+ms;while(performance.now()<deadline){const v=iterator.next();if(v.done)return v.value;}return null;}};
     },
+
     bound(world,other){
       let bound=0;
       // Every vertex is a convex weighted combination. Each per-bone affine

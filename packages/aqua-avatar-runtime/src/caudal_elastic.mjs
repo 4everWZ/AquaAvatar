@@ -198,6 +198,17 @@ export function createElasticProfileController(asset,geometry,{shaftTissue=false
     const raw=ctrl.step({dt,shaftCenters,leafCenters,contactY,grounded,contactVerified:contactY.every(Number.isFinite)});
     const state={shaft:raw.shaft.map(rounded),leaves:raw.leaves.map(l=>({compression:rounded(l.compression),span:rounded(l.span),chord:rounded(l.chord)})),presses:presses.step(dt)};
     if(raw.bow)state.bow=raw.bow.offset.map(rounded);
+    // Sustained, explicit support constrains vertical passive camber near its
+    // settled load configuration. The pressure events and volume-preserving
+    // compression remain active. Ramp with the same support clock, so the
+    // requested lift/release does not switch the material field abruptly.
+    const supportWeight=clamp(pose.caudalKinematic?.supportWeight??0,0,1);
+    const supportCamber=1-.67*supportWeight;
+    if(supportWeight){
+      state.shaft=state.shaft.map(v=>rounded(v*supportCamber));
+      state.leaves=state.leaves.map(l=>({...l,span:rounded(l.span*supportCamber),chord:rounded(l.chord*supportCamber)}));
+    }
+
     if(!state.bow?.some(x=>x)&&state.shaft.every(x=>!x)&&state.leaves.every(l=>!l.compression&&!l.span&&!l.chord)&&state.presses.every(e=>!e.depth))return null;
     const center=leafCenters[0].map((x,k)=>rounded((x+leafCenters[1][k])*.5)),yaw=rounded(pose.rootYaw??0),chord=geometry.thickness*2;
     const params={center,yaw,span:geometry.span,chord,grounded,bowRange:raw.bow?.range,floorMix:raw.floorMix.map(rounded),measuredChord:!!geometry.section,sectionVersion:2},warp=makeCaudalWarp(state,params);
@@ -205,4 +216,45 @@ export function createElasticProfileController(asset,geometry,{shaftTissue=false
     const profile={state,params,warp,geometry,magnitude,hash:JSON.stringify([state,params]),warpVertex(mi,pi,i,p){return mi===geometry.mesh&&pi===geometry.primitive?warp(p,geometry.axis[i],geometry.section?.basis[i],geometry.indentation?.material.subarray(4*i,4*i+4)):p;}};
     profileOwners.set(profile,asset);return profile;
   }};
+}
+
+// Conservative variation of warpY for a settled, unpressed grounded field.
+// Each affine vertex moves by at most D. For y>=0 the floor limiter
+// y + y*tanh(v/y), v<0, is 1-Lipschitz separately in y and v. A positive
+// raw-min margin certifies that the branch cannot cross y=0 between scans.
+export function groundedVerticalBound(current,measured,D,snapshot){
+  if(!current||!measured||!Number.isFinite(D)||!snapshot||!(snapshot.rawMin>D+1e-7))return Infinity;
+  const a=current.params,b=measured.params,x=current.state,y=measured.state;
+  if(!a.grounded||!b.grounded||!a.measuredChord||!b.measuredChord||
+      a.sectionVersion!==b.sectionVersion||a.floorMix?.some(v=>v!==1)||b.floorMix?.some(v=>v!==1)||
+      a.floorMix?.length!==2||b.floorMix?.length!==2||x.presses?.length||y.presses?.length||a.span.some((v,i)=>v!==b.span[i]))return Infinity;
+  const span=Math.min(...a.span);if(!(span>0))return Infinity;
+  const centerXZ=Math.hypot(a.center[0]-b.center[0],a.center[2]-b.center[2]);
+  const dx=D+centerXZ+2*Math.abs(Math.sin((a.yaw-b.yaw)/2))*snapshot.maxRadius;
+  const du=dx/span,dgate=Math.min(1,1.875*du/.72);
+  const maxDiff=(u,v)=>Math.max(...u.map((n,i)=>Math.abs(n-v[i])));
+  const peak=u=>Math.max(...u.map(Math.abs));
+  const sx=x.leaves,sy=y.leaves,stack=name=>[...sx.map(v=>v[name]),...sy.map(v=>v[name])],diff=name=>maxDiff(sx.map(v=>v[name]),sy.map(v=>v[name]));
+  const shaft=Math.max(peak(x.shaft),peak(y.shaft)),spanPeak=peak(stack('span')),chordPeak=peak(stack('chord'));
+  // 4*c*(1-c)*(1+.24*(c-.5))*min(1.15,...) <= 1.288.
+  // A side transition at the midline has gate zero; two terms conservatively
+  // bound the piecewise difference across that interface.
+  const compressionDelta=diff('compression')+2*peak(stack('compression'))*dgate;
+  const scaledY=D+(snapshot.maxY+D)*compressionDelta;
+  const vertical=maxDiff(x.shaft,y.shaft)+diff('span')+1.3*diff('chord')+
+    2*(shaft+spanPeak+1.3*chordPeak)*dgate+2*spanPeak*du;
+  return scaledY+vertical+1e-7;
+}
+
+
+// Safe early-out for the exact minima sweep: when the entire grounded field
+// is floor-anchored and unpressed, its most negative vertical term is bounded
+// by the convex combination of shaft and leaf camber. Never skip a candidate
+// that might reduce any group's actual minimum.
+export function groundedSkinLowerBound(profile){
+  if(!profile||!profile.params.grounded||!profile.params.measuredChord||
+     profile.params.floorMix?.length!==2||profile.params.floorMix.some(v=>v!==1)||profile.state.presses?.length)return null;
+  const s=profile.state,peak=v=>Math.max(...v.map(Math.abs));
+  const c=peak(s.leaves.map(l=>l.compression)),v=Math.max(peak(s.shaft),peak(s.leaves.map(l=>l.span))+1.3*peak(s.leaves.map(l=>l.chord)));
+  return y=>y>=0?y*(1-c)-v: -Infinity;
 }
