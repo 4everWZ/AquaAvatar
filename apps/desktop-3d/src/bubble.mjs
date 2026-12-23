@@ -27,6 +27,7 @@ let composing = false;
 let following = true;
 let photo = null, preparing = false, photoEpoch = 0, submittedPhotoText = null;
 let messageSignature, memorySignature, worldSignature, voicePreview='';
+let speechKey, draftLayoutKey, layoutFixture = false;
 const draft = $('#draft');
 const messages = $('#messages');
 const voice = voiceComposer({ $, invoke, state:()=>chat, isCheck:()=>status?.voiceCheck===true,
@@ -78,7 +79,23 @@ async function selectPhoto(file) {
   finally { if (epoch === photoEpoch) { preparing = false; $('#image-file').value = ''; updateControls(); } }
 }
 
+// Grow only the existing input, then scroll inside it. Native host window and hit region never change.
+function fitDraft() {
+  if (!draft.clientWidth) return;
+  const key = JSON.stringify([expanded, draft.clientWidth, window.innerHeight, draft.value]);
+  if (key === draftLayoutKey) return;
+  draftLayoutKey = key;
+  const oldTop = draft.scrollTop;
+  const end = document.activeElement === draft && draft.selectionStart === draft.value.length && draft.selectionEnd === draft.value.length;
+  const min = expanded ? 42 : 22;
+  const max = expanded ? Math.max(min, Math.min(132, Math.floor(innerHeight * .28))) : 44;
+  draft.style.height = min + 'px';
+  draft.style.height = Math.max(min, Math.min(max, draft.scrollHeight)) + 'px';
+  draft.scrollTop = end ? draft.scrollHeight : oldTop;
+  if (following && expanded && tab === 'chat') scrollLatest();
+}
 function updateControls() {
+  fitDraft();
   readback.draw();
   voice.draw(!!photo || preparing || pending || beforeTranscript!==null);
   const local = chat.connection === 'local';
@@ -119,7 +136,6 @@ function updateControls() {
 
 function scrollLatest() {
   messages.scrollTop = messages.scrollHeight;
-  $('#speech').scrollTop = $('#speech').scrollHeight;
   $('#latest').hidden = true;
 }
 
@@ -143,8 +159,21 @@ function renderHistory() {
   messageSignature = signature;
   const hint = chat.connection === 'local' ? '可以在这里试写，暂时不会收到回复。'
     : chat.connection === 'ready' ? '想聊点什么？' : '正在连接…';
-  setText('#speech', voicePreview || (waiting ? '想一想…' : last ? (last.role === 'user' ? '我　' : '') + last.text : hint));
+  const speech = $('#speech');
+  const speechText = voicePreview || (waiting ? '想一想…' : last ? (last.role === 'user' ? '我　' : '') + last.text : hint);
+  const nextSpeechKey = (voicePreview ? 'voice' : waiting ? 'waiting' : last?.role ?? 'hint') + ':' + chat.messages.length;
+  if (speech.textContent !== speechText || speechKey !== nextSpeechKey) {
+    const previousTop = speech.scrollTop;
+    speech.textContent = speechText;
+    // New reply starts at its beginning; a growing reply keeps the reader's position.
+    speech.scrollTop = speechKey === nextSpeechKey ? previousTop : 0;
+    speechKey = nextSpeechKey;
+  }
   const oldTop = messages.scrollTop;
+  const oldNodes = Array.from(messages.children);
+  const panelTop = messages.getBoundingClientRect().top;
+  const anchor = following ? null : oldNodes.find(node => node.getBoundingClientRect().bottom > panelTop);
+  const anchorOffset = anchor ? anchor.getBoundingClientRect().top - panelTop : 0;
   const nodes = [];
   if (!chat.messages.length && !generating) {
     const welcome = block('div', 'chat-welcome');
@@ -153,12 +182,18 @@ function renderHistory() {
     nodes.push(welcome);
   }
   chat.messages.forEach(({ role, text }, index) => {
+    const readable = role==='assistant' && !!chat.readable_replies?.includes(index);
+    const typing = generating && role === 'assistant' && index === chat.messages.length - 1;
+    const key = JSON.stringify([role,text,readable,typing]);
+    const former = oldNodes[index];
+    if (former?.chatLayoutKey === key) { nodes.push(former); return; }
     const note = block('div', role === 'user' ? 'mine' : 'note', text);
+    note.chatLayoutKey = key;
     note.dataset.role = role;
     note.setAttribute('role', 'article');
     note.setAttribute('aria-label', role === 'user' ? '我' : 'Aqua');
-    if (role==='assistant' && chat.readable_replies?.includes(index)) readback.addButton(note,index);
-    if (generating && role === 'assistant' && index === chat.messages.length - 1) note.append(block('i', 'typing'));
+    if (readable) readback.addButton(note,index);
+    if (typing) note.append(block('i', 'typing'));
     nodes.push(note);
   });
   if (voicePreview) {
@@ -170,10 +205,20 @@ function renderHistory() {
     note.append(block('i', 'typing'));
     nodes.push(note);
   }
-  messages.replaceChildren(...nodes);
+  // Keep unchanged articles mounted: updating the current response must not destroy
+  // the reader's selection or jump them away from older messages.
+  nodes.forEach((node, i) => {
+    if (messages.children[i] !== node) messages.insertBefore(node, messages.children[i] ?? null);
+  });
+  while (messages.children.length > nodes.length) messages.lastElementChild.remove();
   messages.setAttribute('aria-busy', String(generating));
   if (following) scrollLatest();
-  else messages.scrollTop = oldTop;
+  else {
+    messages.scrollTop = oldTop;
+    if (anchor?.parentElement === messages) {
+      messages.scrollTop += anchor.getBoundingClientRect().top - messages.getBoundingClientRect().top - anchorOffset;
+    }
+  }
 }
 
 function renderMemory() {
@@ -262,11 +307,12 @@ function publish(next) {
 
 function schedule() {
   clearTimeout(timer);
+  if (layoutFixture) return;
   timer = setTimeout(refresh, chat.busy || chat.connection === 'connecting' ? 140 : 1300);
 }
 
 async function refresh() {
-  if (refreshing || pending) return;
+  if (refreshing || pending || layoutFixture) return;
   refreshing = true;
   const ticket = ++sequence;
   try {
@@ -431,7 +477,8 @@ $('#memory-form').addEventListener('submit', event => {
 $('#memory-text').addEventListener('input', updateControls);
 draft.addEventListener('input', () => { if(beforeTranscript===null)saveDraft(draft.value); updateControls(); });
 draft.addEventListener('compositionstart', () => { composing = true; });
-draft.addEventListener('compositionend', () => { composing = false; });
+draft.addEventListener('compositionend', () => { composing = false; draftLayoutKey = undefined; fitDraft(); });
+window.addEventListener('resize', () => { draftLayoutKey = undefined; fitDraft(); });
 draft.addEventListener('keydown', event => {
   if (event.key !== 'Enter' || event.shiftKey || composing || event.isComposing || event.keyCode === 229) return;
   event.preventDefault();
@@ -474,4 +521,19 @@ if (status?.bubbleGeometryCheck) await (await import('./check_bubble_edge.mjs'))
 else if (status?.readbackCheck) await import('./check_readback.mjs');
 else if (status?.voiceCheck) await import('./check_voice.mjs');
 else if (status?.imageCheck) await import('./check_image.mjs');
-else if (status?.verifying) await import('./check_bubble.mjs');
+else if (status?.verifying) {
+  const { checkBubble } = await import('./check_bubble.mjs');
+  await checkBubble(async run => {
+    // The isolated verification host owns the real native window. Supply text fixtures
+    // only to this WebView, without creating a fake persisted assistant turn or reaching a model.
+    const real = chat, initialDraft = draft.value;
+    layoutFixture = true; ++sequence; clearTimeout(timer);
+    try {
+      await run(value => { chat = { ...real, ...value }; renderHistory(); updateControls(); });
+    } finally {
+      layoutFixture = false; chat = real; following = true; messageSignature = undefined;
+      draft.value = initialDraft; await saveDraft(initialDraft);
+      renderHistory(); updateControls(); schedule();
+    }
+  });
+}

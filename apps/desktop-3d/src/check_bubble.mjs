@@ -9,7 +9,76 @@ async function until(name, predicate) {
     await new Promise(resolve => setTimeout(resolve, 40));
   }
 }
-async function check() {
+async function layoutRegression(withFixture) {
+  const draft = $('#draft'), speech = $('#speech'), messages = $('#messages');
+  const url = 'https://example.test/' + 'a'.repeat(300);
+  const reply = ('第一段中文回复，换行后继续阅读。\n' + url + '\n').repeat(8) + '回复完整结束标记';
+  const old = Array.from({ length: 8 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: '旧消息 ' + i + '\n' + '旧正文。'.repeat(70) }));
+  const raf = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const rectInside = el => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight + 1 && r.left >= 0 && r.right <= innerWidth + 1;
+  };
+  const status = await invoke('desktop_status'), before = status.chat.messages.length;
+  await withFixture(async set => {
+    let items = [...old, { role: 'assistant', text: reply }];
+    set({ messages: items, readable_replies: [], busy: false });
+    await raf();
+    if (speech.textContent !== reply || speech.scrollTop > 2 || speech.scrollHeight <= speech.clientHeight
+      || speech.scrollWidth > speech.clientWidth + 2 || !rectInside(speech)) throw Error('compact long reply is truncated or starts at its end');
+    speech.scrollTop = 45; await raf(); const oldTop = speech.scrollTop;
+    items = [...old, { role: 'assistant', text: reply + '\n同一轮追加' }];
+    set({messages:items, busy:true, readable_replies:[]}); await raf();
+    if (Math.abs(speech.scrollTop - oldTop) > 2) throw Error('compact streamed reply moved reader');
+    items = [...items, {role:'assistant',text:reply}];
+    set({ messages:items, busy:false, readable_replies:[] }); await raf();
+    if (speech.scrollTop > 2) throw Error('new compact reply did not return to its beginning');
+
+    const text = ('中文输入草稿，第二行。\n' + url + '\n').repeat(8) + '末尾编辑标记';
+    draft.focus(); draft.value = text; draft.setSelectionRange(text.length,text.length);
+    draft.dispatchEvent(new Event('input', { bubbles:true })); await raf();
+    if (draft.value !== text || draft.clientHeight < 40 || draft.clientHeight > 44
+      || draft.scrollHeight <= draft.clientHeight || draft.scrollTop <= 0 || !rectInside(draft)
+      || !rectInside($('[data-action=send]')) || !rectInside(speech)) throw Error('compact long draft not internally scrollable');
+    draft.dispatchEvent(new CompositionEvent('compositionstart', { data:'鲸', bubbles:true }));
+    draft.dispatchEvent(new KeyboardEvent('keydown', { key:'Enter', isComposing:true, bubbles:true, cancelable:true }));
+    await raf();
+    if (draft.value !== text || (await invoke('desktop_status')).chat.messages.length !== before)
+      throw Error('IME composition submitted or discarded draft');
+    draft.dispatchEvent(new CompositionEvent('compositionend', { data:'鲸', bubbles:true }));
+    draft.setSelectionRange(0, 2);
+    // Native edit buffer kept, including Chinese, line breaks and the long unbroken URL.
+    draft.setRangeText('修改',0,2,'end'); draft.dispatchEvent(new Event('input',{bubbles:true}));
+    if (!draft.value.startsWith('修改') || !draft.value.endsWith('末尾编辑标记')) throw Error('editing long draft lost content');
+
+    $('[data-action=expand]').click();
+    await until('expand long draft', () => mode()==='expanded' && messages.offsetHeight);
+    await raf();
+    if (draft.clientHeight < 80 || draft.clientHeight > 132 || draft.scrollHeight <= draft.clientHeight
+      || !rectInside(draft) || !rectInside(messages) || messages.scrollWidth > messages.clientWidth + 2)
+      throw Error('expanded layout cannot fit long draft and history');
+    if (!messages.textContent.includes('回复完整结束标记')) throw Error('expanded assistant text incomplete');
+    messages.scrollTop = 40; await until('old history reader', () => !$('#latest').hidden); await raf();
+    const anchor = Array.from(messages.children).find(n=>n.getBoundingClientRect().bottom>messages.getBoundingClientRect().top);
+    const top = messages.scrollTop, y = anchor.getBoundingClientRect().top - messages.getBoundingClientRect().top;
+    items = [...items,{role:'assistant',text:reply+'\n额外新回复'}];
+    set({messages:items,busy:false,readable_replies:[]}); await raf();
+    if (anchor.parentElement!==messages || Math.abs(messages.scrollTop-top)>2
+      || Math.abs(anchor.getBoundingClientRect().top-messages.getBoundingClientRect().top-y)>2
+      || $('#latest').hidden) throw Error('new reply displaced the old reader');
+    $('#latest').click(); await raf();
+    if (messages.scrollHeight-messages.clientHeight-messages.scrollTop>2 || !$('#latest').hidden)
+      throw Error('latest control did not follow the conversation');
+    $('[data-action=collapse]').click();
+    await until('collapse long draft',()=>mode()==='compact' && speech.offsetHeight); await raf();
+    if (!draft.value.endsWith('末尾编辑标记') || draft.clientHeight>44 || !rectInside(draft)) throw Error('collapse lost long draft');
+    draft.value='短消息'; draft.setSelectionRange(3,3);draft.dispatchEvent(new Event('input',{bubbles:true}));await raf();
+    if (draft.clientHeight>23 || !rectInside($('[data-action=send]'))) throw Error('compact short message grew permanently');
+  });
+  if ((await invoke('desktop_status')).chat.messages.length!==before) throw Error('layout fixture wrote conversation');
+  document.documentElement.dataset.longTextCheck='passed';
+}
+async function check(withFixture) {
   const status = await invoke('desktop_status');
   if (!status.verifying || status.liveCheck) return;
   await until('compact layout', () => mode() === 'compact' && $('#speech').offsetHeight
@@ -27,6 +96,7 @@ async function check() {
     if (!$('#error').textContent.includes('不支持图片') || !$('#image-preview').hidden
         || (await invoke('desktop_status')).chat.messages.length) throw Error('unsupported image looked accepted');
   }
+  await layoutRegression(withFixture);
   $('[data-action=expand]').click();
   await until('expanded layout', () => mode() === 'expanded' && $('#chat-pane').offsetHeight);
   $('button[data-tab=memory]').click();
@@ -66,4 +136,4 @@ async function check() {
     await emit('aqua:bubble-check', 'done');
   } finally { stop(); }
 }
-await check().catch(error => emit('aqua:bubble-check', String(error)));
+export async function checkBubble(withFixture) { await check(withFixture).catch(error => emit('aqua:bubble-check', String(error))); }

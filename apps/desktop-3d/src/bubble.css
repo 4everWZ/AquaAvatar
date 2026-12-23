@@ -30,7 +30,7 @@ button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke
 .context-pill button { padding: 2px 7px; font-size: 11px; }
 .tab-pane { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 6px 2px; scrollbar-color: #abc8e6 transparent; scrollbar-width: thin; overscroll-behavior: contain; }
 .chat-pane { overflow: hidden; position: relative; padding: 0; }
-#messages { min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 9px; padding: 12px 4px; overflow: auto; scrollbar-color: #abc8e6 transparent; scrollbar-width: thin; }
+#messages { min-height: 0; min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 9px; padding: 12px 4px; overflow: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-color: #abc8e6 transparent; scrollbar-width: thin; }
 .chat-welcome { margin: auto; display: grid; justify-items: center; gap: 6px; color: #536987; text-align: center; }
 .chat-welcome svg { width: 118px; height: 52px; }
 .chat-welcome strong { font-size: 16px; color: #203f71; margin-top: 7px; }
@@ -49,7 +49,7 @@ button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke
 form { border: 1px solid #c9d7ef; border-radius: 17px; background: #fff; }
 form:focus-within { border-color: #739de3; box-shadow: 0 0 0 3px #276dff0d; }
 #composer { flex: none; padding: 9px 10px 7px 13px; }
-#draft { display: block; width: 100%; min-height: 42px; padding: 0; resize: none; border: 0; outline: none; background: transparent; line-height: 1.5; }
+#draft { display: block; width: 100%; min-width: 0; min-height: 42px; max-height: 132px; padding: 0; resize: none; border: 0; outline: none; background: transparent; line-height: 1.5; overflow: auto; overflow-x: hidden; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; scrollbar-color: #abc8e6 transparent; overscroll-behavior: contain; }
 #draft::placeholder, #memory-text::placeholder { color: #5c6f8c; }
 footer { display: flex; align-items: center; justify-content: space-between; margin-top: 3px; min-height: 32px; gap: 4px; }
 footer > span { font-size: 11px; color: #617795; margin-right: auto; }
@@ -98,9 +98,9 @@ footer > span { font-size: 11px; color: #617795; margin-right: auto; }
 [data-mode="compact"] .identity { display: flex; gap: 6px; align-items: center; }
 [data-mode="compact"] .identity strong { font-size: 14px; }
 [data-mode="compact"] .identity small { font-size: 10px; overflow: hidden; text-overflow: ellipsis; }
-.speech-line { flex: 1; min-height: 0; overflow: auto; margin: 2px 0; padding: 0 3px 2px; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; font-size: 15px; line-height: 1.5; }
+.speech-line { flex: 1; min-height: 18px; min-width: 0; overflow: auto; overflow-x: hidden; overscroll-behavior: contain; margin: 2px 0; padding: 0 3px 2px; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; font-size: 15px; line-height: 1.5; }
 [data-mode="compact"] #composer { display: flex; align-items: center; gap: 4px; padding: 3px 5px 3px 10px; border-radius: 24px; background: #f5fbff; }
-[data-mode="compact"] #draft { flex: 1; min-width: 0; min-height: 22px; height: 22px; line-height: 22px; }
+[data-mode="compact"] #draft { flex: 1; min-width: 0; min-height: 22px; height: 22px; max-height: 44px; line-height: 22px; }
 [data-mode="compact"] footer { margin: 0; flex: none; }
 [data-mode="compact"] .stop-chat { padding: 0; width: 32px; min-height: 32px; border-radius: 50%; background: #bb485c; color: white; }
 [data-mode="compact"] .chat-error { font-size: 11px; padding: 3px 5px; }
