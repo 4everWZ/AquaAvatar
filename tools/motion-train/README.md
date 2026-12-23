@@ -101,3 +101,12 @@ AQUA_CLK_TCK=$(getconf CLK_TCK) timeout 50s nice -n 19 taskset -c 0 gjs -m gjs-b
 ```
 
 Copy the result back and run `node tools/motion-train/edge-portable/compare-checkpoints.mjs node-result.json gjs-result.json`. Original and packaged Node output matched exactly on 2,760 paired steps, including internal state and rig output. On the actual board, all seven stage-end checkpoints and the resulting behavior matched Node within 1.12 × 10⁻¹⁶ absolute difference on the recorded numeric fields. Detailed timings, raw samples and preflight records are in the private evaluation archive `.local/reviews/runtime/orin-motion-core.zip`.
+
+To reproduce the separate skeletal-binding trial, point the geometry packager at the **same two GLBs as the desktop build under test**. The Q source and the packaged Q with the face/hand correction have the same skeleton counts but different morph buffers. A report from one must not be compared to the other.
+
+```sh
+node tools/motion-train/edge-portable/test-binding-geometry.mjs "$PACKAGED_Q_GLB"
+node tools/motion-train/edge-portable/prepare-binding.mjs . "$PACKAGED_Q_GLB" "$PACKAGED_MATURE_GLB" "$NAV_WEIGHTS" "$NEW_PRIVATE_STAGE"
+```
+
+Preparation runs both full assets and their geometry-only counterparts for 360 poses each. Only use a newly created stage with a completed `geometry-manifest.json`. It contains the local character geometry, selected runtime modules and recorded poses; keep it private. When an authorised board is idle, run `timeout 45s nice -n 19 taskset -c 0 gjs -m gjs-binding.mjs chibi > chibi-gjs.json` from the stage and repeat for `mature`. Use the board resource check first (at least 1.5 GiB available RAM and the selected core below 10% busy in this study). Back on the development machine, run `node tools/motion-train/edge-portable/compare-binding.mjs "$NEW_PRIVATE_STAGE" chibi chibi-gjs.json` and likewise for `mature`. World matrices and joint palettes at both stage endpoints must match exactly; the comparator allows floating-point rounding only for derived sole, tail and anchor data. Stage endpoints verify agreement; frame timings come from the board run itself.
