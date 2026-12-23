@@ -134,7 +134,11 @@ if ($IsolatedPreview) {
     & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-editor --system-renderer
     if ($LASTEXITCODE -ne 0) { throw '隔离包鼠标穿透与失效恢复未通过，已有压缩包保持不动。' }
     if ($ReviewedChibiExpression) {
-        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-desk --system-renderer
+        # Packaging repeats the real menu, movie and release gates. A previously selected demonstration keeps its source file.
+        $deskArguments = @((Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py'), '--package', (Join-Path $delivery 'Aqua.exe'), '--test-package-desk', '--system-renderer')
+        $selectedDeskMovie = Join-Path $repoRoot '.local/reviews/runtime/own-desk/packaged/Aqua-own-desk.mp4'
+        if (Test-Path -LiteralPath $selectedDeskMovie -PathType Leaf) { $deskArguments += '--transient-desk-evidence' }
+        & python @deskArguments
         if ($LASTEXITCODE -ne 0) { throw '隔离包中的小桌、实际接触或可中断性未通过，保留已有压缩包。' }
     }
     $items = @('Aqua.exe','models','README.txt') | ForEach-Object { Join-Path $delivery $_ }

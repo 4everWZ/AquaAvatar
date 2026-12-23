@@ -86,7 +86,7 @@ pnpm run desktop:run -- --verify-desktop
 
 读书时轻点她露出的一侧袖身，Q 会转头，常规会从书上抬头向那边看，双手继续托书。双击打开既有聊天。隔离包另用 `--test-package-body --system-renderer` 复验松手后的可见反应、双手持书、单次记账和换动作后的迟到事件。
 
-交付始终使用 `Aqua-Desktop-Preview.zip`。新的实际试用入口交接后，对被替代的隔离包运行 `./apps/desktop-3d/retire-preview.ps1 -OldCommit <旧提交短号>`，可先加 `-WhatIf`。脚本只把点名的一份放入 Windows 回收站，并保留正在运行的包、现行 ZIP、不同的模型/权重和额外证据。日用版、安装、评审区与 Git 不在清理范围。进行中的视觉实验留在 `.local/reviews/`，无需为每轮实验复制一套可执行包。
+交付始终使用 `Aqua-Desktop-Preview.zip`。新的实际试用入口交接后，对被替代的隔离包运行 `./apps/desktop-3d/retire-preview.ps1 -OldCommit <旧提交短号>`，可先加 `-WhatIf`。脚本只把点名的一份放入 Windows 回收站，并保留正在运行的包、现行 ZIP、不同的模型/权重和额外证据。日用版、安装、评审区与 Git 不在清理范围。进行中的视觉实验留在 `.local/reviews/`，无需为每轮实验复制一套可执行包。重新打包始终实际回放小桌、录制并检查视频；已选示范片保持原件。需要换示范时，再从通过独立审查的一轮制作记录中选择。
 
 ```powershell
 cargo build --release --locked --manifest-path apps/desktop-3d/src-tauri/Cargo.toml --features desktop-tauri
