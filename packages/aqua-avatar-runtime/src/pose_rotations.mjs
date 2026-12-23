@@ -2,7 +2,7 @@ import {finite,soften,quatMul,quatEuler,quatInverse,quatAxisAngle,rotateVector,a
 import {limbBinding,planLegs,planArm} from './limb_ik.mjs';
 import {createClothDynamics,ownedClothProfile} from './cloth_dynamics.mjs';
 import {bindLeafContact,prepareElasticGeometry,createElasticProfileController,elasticProfile,cacheElasticWorld,readElasticWorld,groundedVerticalBound,groundedSkinLowerBound} from './caudal_elastic.mjs';
-import {caudalEnvelope,compressAngle,createCaudalRateLimiter,ownedCaudalProfile} from './caudal_kinematics.mjs';
+import {caudalEnvelope,packFloorSamples,compressAngle,createCaudalRateLimiter,ownedCaudalProfile} from './caudal_kinematics.mjs';
 // Humanoid deltas in model axes, followed by logical tail motion channels.
 // The controller's world tail pitch includes the sculpted rest bend; never
 // apply it twice.
@@ -819,18 +819,19 @@ export function prepareTailFloorSamples(asset) {
       if (!previous || point[1] < previous.y) cells.set(key, { y: point[1], influences });
     }
   }
-  bind.floorSamples = [...cells.values()].map(sample => sample.influences);
+  bind.floorSamples = packFloorSamples([...cells.values()].map(sample => sample.influences));
   if(leafRadius>0)bind.tailEnvelope={radius:leafRadius,thickness:Math.max(.01,leafMax[1]-leafMin[1]),width:Math.max(.01,leafMax[0]-leafMin[0])};
   bind.skinFloor = Math.min(0, minimum) + Math.min(.008, cell * .12);
 }
 
 function minimumSkinY(samples, world) {
   let minimum = Infinity;
-  for (const sample of samples) {
+  const {length, offsets, indices, values} = samples;
+  for (let s = 0; s < length; s++) {
     let y = 0;
-    for (const [index, x, localY, z, weight] of sample) {
-      const m = world[index];
-      y += m[1]*x + m[5]*localY + m[9]*z + m[13]*weight;
+    for (let k = offsets[s], end = offsets[s+1]; k < end; k++) {
+      const m = world[indices[k]], j = k*4;
+      y += m[1]*values[j] + m[5]*values[j+1] + m[9]*values[j+2] + m[13]*values[j+3];
     }
     minimum = Math.min(minimum, y);
   }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createCaudalRateLimiter,ownedCaudalProfile,caudalEnvelope} from './caudal_kinematics.mjs';
+import {createCaudalRateLimiter,ownedCaudalProfile,caudalEnvelope,packFloorSamples} from './caudal_kinematics.mjs';
 
 test('body tick is the only caudal clock; render and collision rereads do not advance it',()=>{
   const owner={},target={owner,rate:.2,segments:[[1,1,1],[1,0,0]],leaf:[.5,-.5]};
@@ -34,4 +34,24 @@ test('the same steady physical command has the same rate at 30/60/120 Hz and sma
   assert.equal(ownedCaudalProfile({segments:[[100,100,100]]},bind),null);
   const unavailable=createCaudalRateLimiter(()=>null).apply({...p,tailShapeBlend:1,tailAngles:[1,1,1]},1/60);
   assert.equal(unavailable.tailShapeBlend,0);assert.ok(unavailable.tailAngles.every(v=>v===0));
+});
+
+
+test('ground samples retain original precision, ragged boundaries and joint order', () => {
+  const fine = 1 + 2 ** -45;
+  const rows = [[[37, fine, -0, -2, 0.7], [4, 0, 0.1, -0.8, 0.3]], [], [[190, -3, 4, fine, 1]]];
+  const packed = packFloorSamples(rows);
+  assert.equal(packed.length, rows.length);
+  assert.deepEqual([...packed.offsets], [0, 2, 2, 3]);
+  assert.deepEqual([...packed.indices], [37, 4, 190]);
+  assert.ok(packed.values instanceof Float64Array);
+  for (let s = 0; s < rows.length; s++) {
+    const start = packed.offsets[s], end = packed.offsets[s + 1];
+    const unpacked = Array.from({length: end - start}, (_, i) => {
+      const j = start + i;
+      return [packed.indices[j], ...packed.values.subarray(4*j, 4*j+4)];
+    });
+    assert.deepEqual(unpacked, rows[s]);
+  }
+  assert.equal(packFloorSamples([]).length, 0);
 });

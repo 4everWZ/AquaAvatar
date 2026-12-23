@@ -46,3 +46,25 @@ export function createCaudalRateLimiter(desired){
     reset(){previous=null;cachedFrames=new WeakMap();}
   };
 }
+
+// Pack the immutable per-rig support points once. The exact sample and influence
+// order and double-precision coefficients are preserved; only indexing changes.
+export function packFloorSamples(samples) {
+  const length = samples.length;
+  const offsets = new Uint32Array(length + 1);
+  let terms = 0;
+  for (let s = 0; s < length; s++) {
+    terms += samples[s].length;
+    offsets[s+1] = terms;
+  }
+  const indices = new Uint32Array(terms);
+  const values = new Float64Array(terms*4);
+  let k = 0;
+  for (const sample of samples) for (const [index, x, localY, z, weight] of sample) {
+    indices[k] = index;
+    const j = k*4;
+    values[j] = x; values[j+1] = localY; values[j+2] = z; values[j+3] = weight;
+    k++;
+  }
+  return {length, offsets, indices, values};
+}
