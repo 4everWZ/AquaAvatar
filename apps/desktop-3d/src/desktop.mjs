@@ -14,6 +14,7 @@ import {advanceFlukeScene,createFlukeBubble} from './fluke_bubble.mjs';
 import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 import { createNavigation, toWindow } from './navigation.mjs';
 
+import {createDeskTicketBridge} from './desk_ticket_bridge.mjs';
 const $ = selector => document.querySelector(selector);
 const invoke = window.__TAURI__.core.invoke;
 let toast;
@@ -65,26 +66,33 @@ function reflectTouch(point){
 }
 const toyGlance=createToyGlance({set:p=>sight('toy',p),project:(uv,root)=>renderer?.gazeTarget(uv,[root[0],root[1]+EYE_HEIGHT,root[2]])});
 let touchEpoch=0, touchSequence=0, ownBubble=false;
-let deskEnabled=false,deskController=null,deskFrame=null,deskTouch=0;
+let deskEnabled=false,deskController=null,deskFrame=null,deskTouch=0,deskBridge=null,deskModelEpoch=0;
 let deskCheckTrace=null,deskLastPhase=null;
 function deskDiagnostic(event,detail={}){if(deskCheckTrace&&deskCheckTrace.length<40)deskCheckTrace.push({event,...detail});}
 function deskDiagnosticPose(p){return {locomotion:p?.locomotion,root:p?.rootPosition,velocity:p?.rootVelocity,yaw:p?.rootYaw,activity:p?.activityPose,elastic:!!p?.caudalElastic,toy:!!p?.toyReach};}
 function deskLabel(){
  const b=$('[data-posture=own-desk]');if(!b)return;
- b.hidden=!deskController; const caption=deskController?.active?'收起小桌':'小桌边歇会儿';if(b.textContent!==caption)b.textContent=caption;
+ b.hidden=!deskController; const caption=(deskController?.active||deskBridge?.pending)?'收起小桌':'小桌边歇会儿';if(b.textContent!==caption)b.textContent=caption;
 }
 function deskEligible(){
  return !!deskController&&(active()||verifying)&&form==='chibi'&&!loading&&!hidden&&!paused&&!document.hidden&&!editing&&!dragging&&!manual&&!finishing&&!nav?.moving()&&!feedBlocked&&currentPosture==='idle'&&!toyLayer?.active()&&!airBall?.active()&&flukeBubble.phase()==='idle';
 }
-function releaseDesk(reason){if(deskController?.active)deskDiagnostic('release',{reason,phase:deskFrame?.phase});deskController?.release(reason);if(deskFrame?.contact)deskFrame={...deskFrame,contact:false};}
-function dismissHiddenDesk(){if(!deskController?.active)return;deskController.hide();deskFrame=null;renderer?.setOwnDesk(null);if(renderer){frame=caudalLimiter.apply(engine.getState().frame,0);render(renderer,$('canvas'));}deskLabel();}
+function releaseDeskLocal(reason){if(deskController?.active)deskDiagnostic('release',{reason,phase:deskFrame?.phase});deskController?.release(reason);if(deskFrame?.contact)deskFrame={...deskFrame,contact:false};}
+function releaseDesk(reason){releaseDeskLocal(reason);deskBridge?.stop();}
+function deskRegistration(){const p=frame;return {epoch:touchEpoch,model_epoch:deskModelEpoch,repaired_q:!!deskController&&form==='chibi',visible:!!(active()||verifying)&&!hidden&&!paused&&!document.hidden,grounded_idle:p?.locomotion==='ground'&&Math.hypot(...(p.rootVelocity??[Infinity]))<.03&&currentPosture==='idle',conflict:!deskEligible(),enabled:deskEnabled};}
+function dismissHiddenDesk(){if(!deskController?.active)return;deskController.hide();deskFrame=null;renderer?.setOwnDesk(null);if(renderer){frame=caudalLimiter.apply(engine.getState().frame,0);render(renderer,$('canvas'));}deskLabel();if(hidden||document.hidden)void deskBridge?.sceneGone();}
 function deskToggle(){
- if(deskController?.active){releaseDesk('explicit dismiss');return;}
+  if(!deskBridge)return notice('小桌暂时不可用。');
+  if(!deskController?.active&&!deskBridge.ticket&&!deskBridge.pending&&!deskEligible())return notice('等她落地站稳，再摆小桌。');
+  deskBridge.toggle();
+}
+function startDeskFromTicket(){
+ if(deskController?.active)return false;
  const eligible=deskEligible();
  deskDiagnostic('toggle',{eligible,controller:!!deskController,active:active(),verifying,form,loading,hidden,paused,documentHidden:document.hidden,editing,dragging,manual,finishing,moving:nav?.moving(),feedBlocked,currentPosture,currentLife,toys:!!toyLayer?.active(),airBall:!!airBall?.active(),bubble:flukeBubble.phase(),pose:deskDiagnosticPose(frame)});
  const started=eligible&&deskController.start(frame);deskDiagnostic('start',{started});
- if(!started)return notice('等她落地站稳，再点「小桌边歇会儿」。');
- deskLastPhase=null;deskTouch=touchSequence;deskFrame=null;deskLabel();
+ if(!started){notice('等她落地站稳，再点「小桌边歇会儿」。');return false;}
+ deskLastPhase=null;deskTouch=touchSequence;deskFrame=null;deskLabel();return true;
 }
 
 const bodyTouchGate=createBodyTouchGate();
@@ -158,6 +166,7 @@ function render(view, canvas, seconds=null, displayPose=frame) {
   if(airBall?.active()){view.render(displayPose,0,false,'#10244a',true,airBall.view());airBall.afterRender((...args)=>view.airBallWitness(...args)).catch(()=>{});}
   else if(flukeBubble.phase()==='idle')view.render(displayPose);
   else view.render(displayPose,0,false,'#10244a',true,()=>bubbleInFrame(view,seconds));
+  if(deskBridge&&view===renderer&&canvas.isConnected){const r=view.deskDrawReceipt(displayPose);if(r)deskBridge.frame({...r,held:deskFrame?.contact===true&&deskFrame.sampleWitness?.clear===true&&['L','R'].every(s=>deskFrame.sampleWitness.bands?.[s]?.valid===true),failed:deskFrame?.failed===true});}
 }
 
 async function switchForm(next) {
@@ -165,7 +174,7 @@ async function switchForm(next) {
   loading = $('#form').disabled = true;
   let view;
   try {
-    clearTouch();deskController=null;deskFrame=null;deskLabel();toyGlance.cancel();attention.reset();
+    clearTouch();deskModelEpoch++;deskController=null;deskFrame=null;deskLabel();toyGlance.cancel();attention.reset();
     if(edgeSource) await edgeSource.close();
     stage = 'read ' + next;
     const raw = await invoke('avatar_asset', {form:next});
@@ -187,7 +196,7 @@ async function switchForm(next) {
     canvas.setAttribute('aria-label', 'Aqua');
     canvas.tabIndex = 0;
     stage = 'render ' + next;
-    view = createBrowserGlRenderer(canvas,{desktopFramingScale:next==='mature'?1.12:1,airBallCheck:airBallAvailable,traceSurface});
+    view = createBrowserGlRenderer(canvas,{desktopFramingScale:next==='mature'?1.12:1,airBallCheck:airBallAvailable,traceSurface,deskTracking:deskEnabled&&next==='chibi'});
     view.setAsset(asset);
     await view.whenTexturesReady();
     render(view,canvas,null,nextFrame);
@@ -213,7 +222,7 @@ async function switchForm(next) {
     captureRig?.(asset);
     view = null;
     $('canvas').replaceWith(canvas);
-    old?.dispose();
+    old?.dispose();if(deskBridge?.ticket)void deskBridge.sceneGone();
     form = next;nextAirSide='L';deskController=nextDesk;deskLabel();
     attention.restore(performance.now());
     $('#form').textContent = form === 'chibi' ? '常规版' : 'Q 版';
@@ -741,6 +750,7 @@ try {
   doubleClickMs=status.doubleClickMs??500;
   if (status.observeMotion) observeMotion = (await diagnostics()).observeBodyMotion(diagnosticHost());
   deskEnabled=status.ownDeskCandidate===true;
+  if(deskEnabled)deskBridge=createDeskTicketBridge({invoke,context:deskRegistration,start:startDeskFromTicket,release:releaseDeskLocal});
   verifying = status.verifying;traceSurface=status.ledgeTraceCheck===true||status.ownDeskCheck===true;surfacePipeSource=status.ledgePipeCheck===true?String(status.ledgePipeSource??''):null;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
   if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>{
       // Only the isolated journey check can install this callback. Capture the
@@ -783,8 +793,9 @@ try {
     await invoke('window_location',{target:[.5,1],stroll:null});await nav.sync();
     const {checkOwnDesk}=await import('./check_own_desk.mjs');
     const evidence=await checkOwnDesk({invoke,canvas:()=>$('canvas'),controls,render:()=>render(renderer,$('canvas')),pose:()=>frame,rig:()=>checkRig,
-      drawn:p=>renderer.readDrawnSurface(p),deskState:()=>deskFrame&&{...deskFrame,active:!!deskController?.active},deskDiagnostics:()=>deskCheckTrace.slice(),trace,switchForm,posture,
-      step:dt=>stepBody(dt),project:p=>renderer.projectPoint(p),hit:(x,y)=>renderer.contactAt(x,y).part,doubleClickMs,closeBubble:()=>bubble('close')});
+      drawn:p=>renderer.readDrawnSurface(p),deskState:()=>deskFrame&&{...deskFrame,active:!!deskController?.active},deskDiagnostics:()=>deskCheckTrace.slice(),deskTicketDiagnostics:()=>({id:deskBridge?.ticket,phase:deskBridge?.phase,registration:deskRegistration()}),trace,switchForm,posture,
+      step:dt=>stepBody(dt),project:p=>renderer.projectPoint(p),hit:(x,y)=>renderer.contactAt(x,y).part,doubleClickMs,closeBubble:()=>bubble('close'),
+      deskChatCheck:status.deskChatCheck===true,openBubble:()=>bubble('details'),ask:id=>window.__TAURI__.event.emit('aqua:desk-chat-ask',id)});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(evidence)});
   }else if(airBallCheck){
     stage='private native air ball';wire();await permit(true);await poll();

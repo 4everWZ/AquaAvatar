@@ -431,7 +431,7 @@ function mLook(o, e, t) {
   o[12]=-(xx*e[0]+xy*e[1]+xz*e[2]); o[13]=-(yx*e[0]+yy*e[1]+yz*e[2]); o[14]=-(zx*e[0]+zy*e[1]+zz*e[2]); o[15]=1;
 }
 
-export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallCheck=false,traceSurface=false}={}) {
+export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallCheck=false,traceSurface=false,deskTracking=false}={}) {
   const framing=Number.isFinite(desktopFramingScale)?Math.max(1,Math.min(1.2,desktopFramingScale)):1;
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
   if (!gl) return null;
@@ -449,6 +449,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     col:u('uCol'), tex:u('uTex'), ht:u('uHasTex'), am:u('uAMode'), ac:u('uACut'), l:u('uL'), cam:u('uCam'), iso:u('uIsOut'),
   };
   let asset = null, prims = [], texs = [], bufs = [], assetGen = 0, disposed = false, props, ownDeskGeometry=null;
+  let deskDrawId=0,deskDraw=null;
   // Opt in only on the explicitly measured local surface. No per-frame snapshots on the everyday path.
   let surfaceDraw=null,surfaceOrdinal=0,surfaceStage=null;
   let airArms,airProbe,drawHands,airFrame,drawnBall,airPatch;
@@ -590,7 +591,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
   }
 
   function render(pose, orbitYaw = 0, spaceMode = false, bgHex = '#10244a', showProps=true, toySphere=null, restoreMorphs=null) {
-    if(traceSurface)surfaceDraw=null;
+    if(traceSurface)surfaceDraw=null;if(deskTracking)deskDraw=null;
     if (disposed || !asset || !prims.length) return false;
     const captureStarted=traceSurface?performance.now():0;
     gl.viewport(0, 0, canvas.width, canvas.height);
@@ -712,6 +713,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       gl.uniform1i(L.contact,0);gl.bindVertexArray(null);
     }
     drawScene(false);
+    if(deskTracking)deskDraw={id:++deskDrawId,pose,attached:!!desk};
     if(traceSurface){
       const outline=opaque.some(p=>{const m=asset.materials[p.mat];return m?.alphaMode==='OPAQUE'&&!m.doubleSided&&m.outline!==false;});
       const shape=prims.some(p=>p.src.targets?.length);
@@ -939,5 +941,5 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(!drawContact||disposed)return xs.map(()=>({part:null,alpha:0}));
     return (contactRowReader??=createContactReader(gl)).row(xs,y,canvas.width,canvas.height,drawContact);
   }
-  return { setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,replayDrawnSurface,viewProjection,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
+  return { deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,replayDrawnSurface,viewProjection,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }

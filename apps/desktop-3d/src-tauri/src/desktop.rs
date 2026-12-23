@@ -158,6 +158,49 @@ pub(crate) fn packaged_editor_routing_check()->bool{
 pub(crate) fn packaged_own_desk_check()->bool{
     packaged_preview_check("--with-own-desk-check")&&packaged_editor_routing_check()&&scratch_review_profile().is_some()&&super::bubble_edge::host::on_named_non_input_scratch_desktop()
 }
+
+// Fixed in-memory classifier/reply for the existing isolated packaged desk replay.
+// No user text, network, model or filesystem is accessed by this fixture.
+#[cfg(feature = "desktop-tauri")]
+fn desk_chat_check()->bool{packaged_own_desk_check()&&std::env::args().any(|a|a=="--with-own-desk-chat")}
+#[cfg(feature = "desktop-tauri")]
+static DESK_CHAT_ENTER: std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+#[cfg(feature = "desktop-tauri")]
+static DESK_CHAT_RETURN: std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+#[cfg(feature = "desktop-tauri")]
+fn desk_chat_fixture()->super::Chat{
+    use aqua_companion::chat::{Backend,ChatDoneMeta,ChatRequest,CompactTurn,Failure,ProbeMeta};
+    use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+    struct Local;
+    fn scenario(text:&str)->Option<(usize,&'static str,&'static str)>{match text{
+        "小桌边歇会儿吧。"=>Some((1,"ready","desk_start")),
+        "收起小桌吧。"=>Some((2,"active","desk_stop")),
+        "再去小桌边歇一会儿吧。"=>Some((3,"ready","desk_start")),
+        "现在可以再靠一下小桌吗？"=>Some((4,"ready","desk_start")),_=>None}}
+    impl Backend for Local{
+        fn probe(&self,_:&AtomicBool)->Result<ProbeMeta,Failure>{Ok(ProbeMeta{ctx_size:Some(4096),..Default::default()})}
+        fn run(&self,req:&ChatRequest,_:&AtomicBool,emit:&mut dyn FnMut(&str))->Result<ChatDoneMeta,Failure>{
+            // Real foreground requests prepend the current runtime directive to the user turn.
+            // The fixture answers only one of its four exact synthetic utterances after that prefix.
+            let message=req.messages.last().filter(|m|m.role=="user").ok_or(Failure::Reply("Missing fixture user turn"))?;
+            let user=message.text.rsplit_once("\n\n").map_or(message.text.as_str(),|(_,text)|text);
+            if scenario(user).is_none(){return Err(Failure::Reply("Unexpected fixture turn"));}
+            emit("好呀。");Ok(ChatDoneMeta{life_invites:true,..Default::default()})
+        }
+        fn invite_with_desk_state(&self,text:&str,state:Option<&str>,_:&AtomicBool)->Option<String>{
+            let (id,expected,action)=scenario(text)?;
+            // Wrong native capability must fail the test, not generate a ticket.
+            if state!=Some(expected){DESK_CHAT_ENTER.store(100+id,Ordering::Release);return None;}
+            DESK_CHAT_ENTER.store(id,Ordering::Release);
+            // A deliberately late classifier completion can survive caller-side cancellation.
+            if id==3{std::thread::sleep(std::time::Duration::from_millis(1800));}
+            DESK_CHAT_RETURN.store(id,Ordering::Release);Some(action.into())
+        }
+        fn compact(&self,_:&str,_:&[CompactTurn],_:&AtomicBool)->Result<String,Failure>{Err(Failure::Reply("not used"))}
+    }
+    super::Chat::new(Some(Arc::new(Local)),super::ChatStore::in_memory(),true,Arc::new(|_,_|{}))
+}
+
 #[cfg(feature = "desktop-tauri")]
 fn air_ball_available(state:&DesktopHostState)->bool{state.preview_air_ball || air_ball_check()}
 #[cfg(feature = "desktop-tauri")]
@@ -302,6 +345,10 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             ChatStore::desktop(app.path().app_local_data_dir()?, None)
         };
         host.chat = Chat::new(backend, store, true, Arc::new(|_, _| {}));
+    }
+    if desk_chat_check(){
+        if app.config().identifier!=PREVIEW_ID||!host.preview_air_ball{return Err("Expected private preview desk chat verification".into());}
+        host.chat=desk_chat_fixture();
     }
     host.chat.enable_desktop_actions(1)?;
     if verifying() && !roam_check() {
@@ -550,6 +597,13 @@ pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::
         "chat": state.chat.action(1, "state", "")?,
     });
     result["ownDeskCheck"]=(state.preview_air_ball&&packaged_own_desk_check()).into();
+    if state.preview_air_ball&&desk_chat_check(){
+        use std::sync::atomic::Ordering;
+        result["deskChatCheck"]=true.into();
+        result["deskChatTicket"]=serde_json::to_value(state.chat.desktop_desk_view(1)?).map_err(|_|"Cannot read private desk ticket")?;
+        result["deskChatEntered"]=DESK_CHAT_ENTER.load(Ordering::Acquire).into();
+        result["deskChatReturned"]=DESK_CHAT_RETURN.load(Ordering::Acquire).into();
+    }
     if super::surface_fixture::ready() {
         result["ledgePipeCheck"]=true.into();
         result["ledgeFlowCheck"]=std::env::args().any(|v|v=="--with-forearm-flow").into();
@@ -724,6 +778,30 @@ pub enum AirBallAction {
 #[cfg(feature = "desktop-tauri")]
 fn air_ball_json(value:Option<aqua_companion::air_ball::AirBall>)->serde_json::Value{
     value.map(|b|serde_json::json!({"lease":b.lease,"revision":b.revision,"center":b.center,"radius":b.radius,"spent":b.spent,"from":b.from})).unwrap_or(serde_json::Value::Null)
+}
+#[cfg(feature = "desktop-tauri")]
+#[derive(serde::Deserialize)]
+#[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
+pub enum DeskRequest{
+    Register{epoch:u64,model_epoch:u64,repaired_q:bool,visible:bool,grounded_idle:bool,conflict:bool,enabled:bool},
+    Offer,Cancel{ticket:u64},Claim{ticket:u64},
+    Receipt{ticket:u64,frame:u64,draw:aqua_companion::desk_lease::DrawState},SceneGone{ticket:u64},
+}
+#[cfg(feature = "desktop-tauri")]
+#[tauri::command]
+pub fn desktop_desk(window:Window,state:State<'_,DesktopHostState>,req:DeskRequest)->Result<serde_json::Value,String>{
+    use aqua_companion::desk_lease::{DrawState,Registration};
+    if window.label()!="main"||!state.preview_air_ball{return Err("当前窗口没有小桌能力。".into());}
+    let visible=window.is_visible().unwrap_or(false)&&!window.is_minimized().unwrap_or(true)&&edge_allowed(&state);
+    // Main's first-party renderer reports its actual compiled asset and posed state; native independently checks current window/host, domain checks Q/current revision and ticket.
+    Ok(match req{
+        DeskRequest::Register{epoch,model_epoch,repaired_q,visible:shown,grounded_idle,conflict,enabled}=>serde_json::to_value(state.chat.desktop_desk_register(1,Registration{epoch,model_epoch,repaired_q,visible:shown&&visible,grounded_idle,conflict:conflict||!visible,enabled})?).map_err(|e|e.to_string())?,
+        DeskRequest::Offer=>{if !visible{return Err("当前桌宠不可用。".into());}serde_json::to_value(state.chat.desktop_desk_offer(1)?).map_err(|e|e.to_string())?},
+        DeskRequest::Cancel{ticket}=>serde_json::json!(state.chat.desktop_desk_cancel_ticket(1,ticket)?),
+        DeskRequest::Claim{ticket}=>serde_json::json!(visible&&state.chat.desktop_desk_claim(1,ticket)?),
+        DeskRequest::Receipt{ticket,frame,draw}=>serde_json::json!((visible||matches!(draw,DrawState::Retired|DrawState::Failed))&&state.chat.desktop_desk_receipt(1,ticket,frame,draw)?),
+        DeskRequest::SceneGone{ticket}=>serde_json::json!(state.chat.desktop_desk_scene_gone(1,ticket)?),
+    })
 }
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]

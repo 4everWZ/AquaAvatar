@@ -102,6 +102,7 @@ def main():
     modes.add_argument("--actions",action="store_true",help="Verify seven actual actions on both models with the current debug build on the private desktop.")
     modes.add_argument("--package",type=Path,help="Exercise seven real actions on both models inside a local packaged Aqua.exe on the same private desktop.")
     parser.add_argument('--test-package-air-ball',action='store_true',help='Exercise the two real hands of both original packaged rigs; the isolated preview identity is mandatory.')
+    parser.add_argument('--with-own-desk-chat',action='store_true',help='Additional native typed chat and delayed classifier desk ticket replay; in-memory fixture only.')
     parser.add_argument('--test-package-desk',action='store_true',help='Actual own blue/gold desk in isolated packaged Q, physical input not injected.')
     parser.add_argument('--test-package-body',action='store_true',help='Test two-sided, low-latency reading response on the actual preview models, on the private desktop only.')
     parser.add_argument('--test-package-editor',action='store_true',help='Run the private native routing and scale-anchor fixture on the actual isolated preview executable.')
@@ -117,6 +118,7 @@ def main():
     if opts.own_bubble_egress:opts.own_bubble_flow=True
     if opts.own_bubble_flow:
         opts.ledge_cadence=opts.system_renderer=opts.surface_trace=opts.surface_pipe=opts.surface_flow=opts.surface_preview_model=True
+    if opts.with_own_desk_chat and not opts.test_package_desk:parser.error('--with-own-desk-chat requires --test-package-desk')
     if opts.test_package_desk and (not opts.package or opts.test_package_body or opts.test_package_air_ball or opts.test_package_editor):parser.error('--test-package-desk requires its own isolated --package replay')
     if opts.test_package_body and (not opts.package or opts.test_package_air_ball): parser.error('--test-package-body requires its own --package replay')
     if opts.test_package_editor and (not opts.package or opts.test_package_air_ball or opts.test_package_body): parser.error('--test-package-editor requires its own --package replay')
@@ -163,6 +165,7 @@ def main():
         if opts.test_package_desk:
             if not exe.parent.name.endswith('-preview'):raise SystemExit('Desk requires isolated preview.')
             flag+=' --with-editor-routing --with-own-desk-check'
+            if opts.with_own_desk_chat:flag+=' --with-own-desk-chat'
         if opts.test_package_editor:
             if not exe.parent.name.endswith('-preview'): raise SystemExit('Editor routing requires the isolated preview.')
             flag+=' --with-editor-routing'
@@ -302,6 +305,9 @@ def main():
                     if result.value or not receipt or receipt.get('passed') is not True:raise RuntimeError('Packaged own desk did not pass: '+str((receipt or {}).get('report','missing')))
                     report=json.loads(receipt['report']);rows=report['rows'];cases={r['case'] for r in rows};held=[r for r in rows if r['phase']=='held']
                     if not({'explicit remove','visible body touch','normal drag dispatch (no OS drag)','open chat','switch to Mature'}<=cases and len(held)==5 and all(r['visibleDesk'] and r['contactSampled'] and r['heldFrames']>=10 and r['feetDriftMm']<=1 for r in held) and report['windowUnchanged'] and report['chatUnchanged'] and not report['physicalOsInput'] and not report['fullMeshCertified']):raise RuntimeError('Missing actual desk acceptance/restart evidence')
+                    if opts.with_own_desk_chat:
+                        flow=report.get('chatFlow') or {}
+                        if flow.get('typedTurns')!=4 or flow.get('extraMessages')!=0 or flow.get('lateReturned')!=3 or not flow.get('newTicket',0)>flow.get('firstTicket',0)>0:raise RuntimeError('Missing native chat ticket and revoke chain')
                     sheet=Path(profile)/'Aqua-own-desk-witness.png';menu=Path(profile)/'Aqua-own-desk-menu.bmp'
                     if not sheet.is_file() or sheet.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n' or not menu.is_file() or menu.read_bytes()[:2]!=b'BM':raise RuntimeError('Missing owned-window visual evidence')
                     seq=Path(profile)/'Aqua-own-desk-sequence.png';frames=report.get('sequenceFrames',[])
@@ -317,7 +323,7 @@ def main():
                     info=json.loads(subprocess.check_output([ffprobe,'-v','error','-count_frames','-show_streams','-show_format','-of','json',str(movie)],timeout=30));stream=info['streams'][0]
                     if len(info['streams'])!=1 or stream['codec_type']!='video' or (stream['width'],stream['height'])!=(640,520) or stream['avg_frame_rate']!='15/1' or int(stream['nb_read_frames'])!=n or abs(float(info['format']['duration'])-n/15)>.12:raise RuntimeError('Encoded playback does not match actual simulation ticks')
                     report['videoProbe']={'frames':n,'fps':15,'width':640,'height':520,'durationSeconds':float(info['format']['duration'])}
-                    dst=runtime/'own-desk'/'packaged';dst.mkdir(parents=True,exist_ok=True);shutil.copyfile(movie,dst/movie.name);shutil.copyfile(sheet,dst/sheet.name);shutil.copyfile(menu,dst/menu.name);shutil.copyfile(seq,dst/seq.name)
+                    dst=runtime/'own-desk'/('packaged-chat' if opts.with_own_desk_chat else 'packaged');dst.mkdir(parents=True,exist_ok=True);shutil.copyfile(movie,dst/movie.name);shutil.copyfile(sheet,dst/sheet.name);shutil.copyfile(menu,dst/menu.name);shutil.copyfile(seq,dst/seq.name)
                     sd=report.get('sideDiagnostic',{});side=Path(profile)/'Aqua-own-desk-side.png'
                     if sd.get('passed') is not True:raise RuntimeError('Missing same-pose side review: '+str(sd.get('reason','unknown')))
                     if not side.is_file() or side.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n' or len(sd.get('panels',[]))!=3 or any(not q['matchingPoseAndMorphs'] or q['sourceFrameId'] not in {f['frameId'] for f in frames} for q in sd['panels']):raise RuntimeError('Side diagnostic does not match actual front frame sources')

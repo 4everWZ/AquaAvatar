@@ -530,9 +530,22 @@ await tray('prefs');
 const [saved] = await Promise.all([data('draft').catch(() => null), refresh()]);
 if (!draftChanged && typeof saved === 'string') draft.value = saved;
 updateControls();
-if (chat.connection === 'unknown' && !chat.busy && !status?.verifying) await perform('probe');
+if (chat.connection === 'unknown' && !chat.busy && (!status?.verifying || status?.deskChatCheck)) await perform('probe');
 await host('ready');
-if(status?.recordingCheck) await import('./check_short_recording.mjs');
+if(status?.deskChatCheck){
+  // Fixed synthetic text only; normal composer, draft, send button and IPC.
+  const asks=['小桌边歇会儿吧。','收起小桌吧。','再去小桌边歇一会儿吧。','现在可以再靠一下小桌吗？'];
+  const seen=new Set();
+  await listen('aqua:desk-chat-ask',({payload})=>{
+    const id=payload;if(!Number.isInteger(id)||id<1||id>asks.length||seen.has(id)||pending||chat.busy)return;
+    const text=asks[id-1];if(chat.messages.some(m=>m.role==='user'&&m.text===text))return;
+    if(!expanded||tab!=='chat')return;draft.value=text;draft.dispatchEvent(new Event('input',{bubbles:true}));
+    const send=$('[data-action="send"]');if(send.disabled||send.hidden)return;
+    const r=send.getBoundingClientRect();if(!send.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)))return;
+    seen.add(id);send.click();
+  });
+}
+else if(status?.recordingCheck) await import('./check_short_recording.mjs');
 else if (status?.bubbleGeometryCheck) await (await import('./check_bubble_edge.mjs')).bubbleGeometryCheck();
 else if (status?.readbackCheck) await import('./check_readback.mjs');
 else if (status?.voiceCheck) await import('./check_voice.mjs');

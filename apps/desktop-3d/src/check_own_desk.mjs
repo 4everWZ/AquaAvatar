@@ -2,7 +2,7 @@
 import {evaluatePoseWorldMatrices,getAirBallArmBindings} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));const need=(v,msg)=>{if(!v)throw Error(msg);};const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export async function checkOwnDesk(h){
- const rows=[],photos=[],sequence=[],video=[],sideSources=[];let captureFirst=false,sequenceStart=null,videoTick=0;
+ const rows=[],photos=[],sequence=[],video=[],sideSources=[];let captureFirst=false,sequenceStart=null,videoTick=0,currentCase=null;
  // Non-preserved WebGL drawing buffers may clear at an awaited task boundary. Read actual pixels immediately after normal render.
  function rawCapture(){
   h.render();const frame=snap().t,source=h.canvas(),g=source.getContext('webgl2'),w=source.width,ht=source.height;
@@ -64,10 +64,10 @@ let c=h.canvas(),gl=c.getContext('webgl2'),menuCaptured=false;
   else if(last.phase==='egress'&&frames>=3)captureSequence('05 / Withdraw',last);
   else if(last.phase==='idle'&&!last.deskAttached&&sequence.some(v=>v.label==='05 / Withdraw'))captureSequence('06 / Desk removed',last);
  }
- if(pred())return {frames,elapsedMs:performance.now()-started,peakFootDriftMm:peak,last};await sleep(16);}throw Error('desk did not reach required phase '+JSON.stringify({steps:frames,simulationMs:Math.round(frames*1000/60),wallMs:Math.round(performance.now()-started),state:state()?.phase,last,notice:document.querySelector('#notice')?.textContent,deskDiagnostics:h.deskDiagnostics?.()}));}
- async function held(label){need(!active(),'old desk remained before explicit start');h.render();const base=snap(),beforePixels=pixels();await menu(true);const a=await pumpUntil(ready,base);need(a.last.deskAttached===true,'desk not in visible held frame');const k=state(),w=k.sampleWitness;need(k.desk?.pieces?.length===5&&w.clear===true,'missing actual five-piece desk or sampled grip');const changedPixels=deskPixels(beforePixels,k.desk);let dwell=0;for(let i=0;i<(captureFirst?40:10);i++){h.step(1/60);h.render();const m=measure(base);need(m.contact&&m.deskAttached,'held desk vanished');videoStep(m.phase);dwell++;await sleep(16);}rows.push({case:label,phase:'held',drawnFrame:a.last.frameId,visibleDesk:true,contactSampled:true,feetDriftMm:a.peakFootDriftMm,heldFrames:dwell,bands:w.bands,actualFootSkin:w.feet,projectedPiecePixelChanges:changedPixels});return base;}
+ if(pred())return {frames,elapsedMs:performance.now()-started,peakFootDriftMm:peak,last};await sleep(16);}throw Error('desk did not reach required phase '+JSON.stringify({case:currentCase,previous:rows.map(({case:name,phase})=>[name,phase]),local:h.deskTicketDiagnostics?.(),native:(await h.invoke('desktop_status')).deskChatTicket,steps:frames,simulationMs:Math.round(frames*1000/60),wallMs:Math.round(performance.now()-started),state:state()?.phase,last,notice:document.querySelector('#notice')?.textContent,deskDiagnostics:h.deskDiagnostics?.()}));}
+ async function held(label){currentCase=label;need(!active(),'old desk remained before explicit start');h.render();const base=snap(),beforePixels=pixels();await menu(true);const a=await pumpUntil(ready,base);need(a.last.deskAttached===true,'desk not in visible held frame');const k=state(),w=k.sampleWitness;need(k.desk?.pieces?.length===5&&w.clear===true,'missing actual five-piece desk or sampled grip');const changedPixels=deskPixels(beforePixels,k.desk);let dwell=0;for(let i=0;i<(captureFirst?40:10);i++){h.step(1/60);h.render();const m=measure(base);need(m.contact&&m.deskAttached,'held desk vanished');videoStep(m.phase);dwell++;await sleep(16);}rows.push({case:label,phase:'held',drawnFrame:a.last.frameId,visibleDesk:true,contactSampled:true,feetDriftMm:a.peakFootDriftMm,heldFrames:dwell,bands:w.bands,actualFootSkin:w.feet,projectedPiecePixelChanges:changedPixels});return base;}
  function pointer(type,p,id=71){const r=c.getBoundingClientRect(),x=r.left+p[0]*r.width,y=r.top+p[1]*r.height;c.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'mouse',isPrimary:true,pointerId:id,clientX:x,clientY:y,screenX:x,screenY:y,button:0,buttons:type==='pointerup'?0:1}));}
- async function retired(label,base){const r=await pumpUntil(()=>!active()&&(state()?.phase??'idle')==='idle',base);need(!r.last.contact&&!r.last.deskAttached,'desk still rendered after exit');rows.push({case:label,phase:'idle',exitFrames:r.frames,footDriftMm:r.peakFootDriftMm,deskAttached:false});}
+ async function retired(label,base){currentCase=label;const r=await pumpUntil(()=>!active()&&(state()?.phase??'idle')==='idle',base);need(!r.last.contact&&!r.last.deskAttached,'desk still rendered after exit');rows.push({case:label,phase:'idle',exitFrames:r.frames,footDriftMm:r.peakFootDriftMm,deskAttached:false});}
  await h.switchForm('chibi');c=h.canvas();gl=c.getContext('webgl2');await h.posture('idle');for(let i=0;i<180;i++)h.step(1/60);h.render();copy('01 / Before selection');
  captureFirst=true;const initial=snap();captureSequence('01 / Before selection',{phase:'idle',frameId:initial.t.id});videoFrame(0,'idle');
  for(let i=0;i<16;i++){h.step(1/60);h.render();videoStep('idle');await sleep(16);}
@@ -134,5 +134,45 @@ let c=h.canvas(),gl=c.getContext('webgl2'),menuCaptured=false;
   }catch(e){sideDiagnostic={passed:false,reason:String(e)};}finally{view?.dispose();}
  }
 
- return {scope:'actual packaged private Win32/WebView2 hit-tested desk UI and sampled support',adapter,rows,windowUnchanged:true,chatUnchanged:true,dimensions,physicalOsInput:false,fullMeshCertified:false,sequenceFrames,witnessFrames,videoFrames,videoFps:15,simulationHz:60,sideDiagnostic};
+
+ let chatFlow=null;
+ if(h.deskChatCheck){
+  // Keep existing manual replay/ledger checks intact; only now insert actual user turns.
+  await h.switchForm('chibi');c=h.canvas();gl=c.getContext('webgl2');await h.posture('idle');
+  const status=()=>h.invoke('desktop_status'),ticket=s=>s.deskChatTicket;
+  const warm=async(n=100)=>{for(let i=0;i<n;i++){h.step(1/60);h.render();await sleep(16);}};
+  await warm();await h.openBubble();await warm(70);
+  const start=await status(),firstRev=start.chat.revision,turns=start.chat.messages.length;
+  async function waitState(label,pred,{ask=0,limit=24000}={}){
+   const now=performance.now();let last,tries=0;
+   while(performance.now()-now<limit){h.step(1/60);h.render();last=await status();
+    if(last.deskChatEntered>=100)throw Error('native classifier lacked required capability '+last.deskChatEntered);
+    if(pred(last))return last;
+    if(ask&&tries++%12===0)await h.ask(ask);await sleep(16);
+   }throw Error(label+' failed '+JSON.stringify({phase:state()?.phase,ticket:ticket(last??{}),entered:last?.deskChatEntered,returned:last?.deskChatReturned,messages:last?.chat?.messages?.length,connection:last?.chat?.connection,busy:last?.chat?.busy,error:last?.chat?.error}));
+  }
+  const entries=[];
+  const heldByChat=async(id,after)=>{h.render();const base=snap(),beforePixels=pixels();
+    const s=await waitState('chat held '+id,s=>s.deskChatReturned===id&&ticket(s)?.phase==='held'&&ready(),{ask:id});
+    h.render();const m=measure(base);need(ticket(s).id>after&&m.contact&&m.deskAttached&&s.chat.revision>firstRev,'chat ticket or rendered sampled support missing');
+    const changes=deskPixels(beforePixels,state().desk);entries.push({case:'chat held '+id,ticket:ticket(s).id,frameId:m.frameId,projectedPiecePixelChanges:changes,feetDriftMm:m.footDriftMm});return ticket(s).id;};
+  const one=await heldByChat(1,0);
+  const stop=await waitState('classified chat stop',s=>s.deskChatReturned===2&&!ticket(s)&&!active()&&(state()?.phase??'idle')==='idle',{ask:2});
+  need(!snap().t.deskAttached,'chat stop left rendered desk');entries.push({case:'chat retire',ticket:one,frameId:snap().t.id,revision:stop.chat.revision});
+  await warm(80);
+  const late=await waitState('late classification entered',s=>s.deskChatEntered===3&&s.deskChatReturned!==3,{ask:3});need(!ticket(late)&&!active(),'late classifier unexpectedly rendered before reply');
+  await h.switchForm('mature');c=h.canvas();gl=c.getContext('webgl2');
+  const revoked=await waitState('late classification after revoke',s=>s.deskChatReturned===3&&!ticket(s)&&!active());
+  need(!snap().t.deskAttached,'late invite produced desk on revoke');entries.push({case:'late invite revoked',returned:revoked.deskChatReturned,frameId:snap().t.id});
+  await h.switchForm('chibi');c=h.canvas();gl=c.getContext('webgl2');await h.posture('idle');await warm();
+  need(!active()&&!ticket(await status()),'old late ticket replayed on return');
+  const two=await heldByChat(4,one);await menu(true);await waitState('explicit retire after fresh chat',s=>!ticket(s)&&!active());need(!snap().t.deskAttached,'manual retire left desk');
+  const end=await waitState('native retire',s=>!ticket(s)&&!active());
+  const sent=['小桌边歇会儿吧。','收起小桌吧。','再去小桌边歇一会儿吧。','现在可以再靠一下小桌吗？'];
+  const added=end.chat.messages.slice(turns);need(added.length===8&&added.every((m,i)=>m.role===(i%2?'assistant':'user')&&m.text===(i%2?'好呀。':sent[i/2])),'native ledger did not contain exactly four typed chat exchanges');
+  need(same(start.chat.summary,end.chat.summary)&&same(start.chat.memories,end.chat.memories),'desk fixture changed memory or summary');
+  chatFlow={entries,firstTicket:one,newTicket:two,typedTurns:4,extraMessages:0,chatRevision:[firstRev,end.chat.revision],lateReturned:3};await h.closeBubble();
+ }
+
+ return {chatFlow,scope:'actual packaged private Win32/WebView2 hit-tested desk UI and sampled support',adapter,rows,windowUnchanged:true,chatUnchanged:true,dimensions,physicalOsInput:false,fullMeshCertified:false,sequenceFrames,witnessFrames,videoFrames,videoFps:15,simulationHz:60,sideDiagnostic};
 }

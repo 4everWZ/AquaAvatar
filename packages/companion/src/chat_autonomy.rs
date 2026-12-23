@@ -227,6 +227,20 @@ impl Chat {
         let s=id.checked_sub(1).and_then(|i|state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
         Ok(s.request_desk(action))
     }
+    /// Atomically identify the menu offer; a later register may observe another ticket.
+    pub fn desktop_desk_offer(&self,id:usize)->Result<Option<desk_lease::View>,String>{
+        let mut state=self.state.lock().map_err(|_|"无法读取生活状态。")?;
+        state.cancel_decision_run(Some(id));
+        if state.invitation.as_ref().is_some_and(|i|i.owner==id){state.cancel_invitation();}
+        let s=id.checked_sub(1).and_then(|i|state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        let outcome=s.request_desk(desk_lease::Action::Invite);
+        Ok(if matches!(outcome,desk_lease::Outcome::Pending|desk_lease::Outcome::AlreadyPending){s.autonomy.desk.safe_view().filter(|v|v.phase==desk_lease::Phase::Offered)}else{None})
+    }
+    pub fn desktop_desk_cancel_ticket(&self,id:usize,ticket:u64)->Result<bool,String>{
+        let mut state=self.state.lock().map_err(|_|"无法读取生活状态。")?;
+        let s=id.checked_sub(1).and_then(|i|state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        Ok(s.autonomy.desk.cancel_ticket(ticket))
+    }
     /// Host supplies actual capability/generation; never exposed as model action.
     pub fn desktop_desk_register(&self,id:usize,r:desk_lease::Registration)->Result<Option<desk_lease::View>,String>{
         let mut state=self.state.lock().map_err(|_|"无法读取生活状态。")?;

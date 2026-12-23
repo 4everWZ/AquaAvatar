@@ -97,7 +97,11 @@ impl DeskLease {
                     if !t.context.same(c) || !c.fresh(now) {
                         return Outcome::Unavailable;
                     }
-                    t.phase = Phase::Retreating;
+                    if t.phase == Phase::Offered {
+                        self.current = None;
+                    } else {
+                        t.phase = Phase::Retreating;
+                    }
                     Outcome::StopRequested
                 }
             },
@@ -150,6 +154,14 @@ impl DeskLease {
                 }
             }
         }
+    }
+    // A local delayed cancellation does not affect a different owner's ticket.
+    pub fn cancel_ticket(&mut self, id: u64) -> bool {
+        if !self.current.is_some_and(|t| t.id == id) {
+            return false;
+        }
+        self.cancel();
+        true
     }
     pub fn cancel(&mut self) {
         if let Some(t) = self.current.as_mut() {
@@ -227,6 +239,33 @@ mod test {
             conflict: false,
             energy: 80,
         }
+    }
+    #[test]
+    fn stop_before_claim_and_stale_cancel_do_not_strand_or_revoke_new_offer() {
+        let mut l = DeskLease::default();
+        let c = c();
+        assert_eq!(l.request(Action::Invite, c, 30), Outcome::Pending);
+        let first = l.view().unwrap().id;
+        assert_eq!(l.request(Action::Stop, c, 31), Outcome::StopRequested);
+        assert!(l.view().is_none());
+        assert!(!l.claim(first, c, 32));
+        assert!(!l.scene_gone(first));
+        assert_eq!(l.request(Action::Invite, c, 33), Outcome::Pending);
+        let second = l.view().unwrap().id;
+        assert!(second > first);
+        assert!(!l.cancel_ticket(first));
+        assert!(!l.scene_gone(first));
+        assert_eq!(l.view().unwrap().phase, Phase::Offered);
+        assert!(l.cancel_ticket(second));
+        assert!(l.view().is_none());
+        assert_eq!(l.request(Action::Invite, c, 34), Outcome::Pending);
+        let third = l.view().unwrap().id;
+        assert!(l.claim(third, c, 35));
+        assert!(l.cancel_ticket(third));
+        assert_eq!(l.view().unwrap().phase, Phase::Retreating);
+        assert!(!l.scene_gone(second));
+        assert!(l.scene_gone(third));
+        assert!(l.view().is_none());
     }
     #[test]
     fn offer_is_not_held_claim_once_actual_receipt_stop() {

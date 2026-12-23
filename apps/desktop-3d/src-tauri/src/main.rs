@@ -465,6 +465,7 @@ fn main() {
             desktop::toy_scale,
             desktop::desktop_toys,
             desktop::desktop_air_ball,
+            desktop::desktop_desk,
             desktop::desktop_life,
             desktop::desktop_control,
             desktop::motion_receipt,
