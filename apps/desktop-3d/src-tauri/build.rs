@@ -37,6 +37,7 @@ fn stage_webview() {
         "apps/desktop-3d/src/check_body_attention.mjs",
         "apps/desktop-3d/src/check_leaf_hold.mjs",
         "apps/desktop-3d/src/check_ledge_support.mjs",
+        "apps/desktop-3d/src/forearm_surface_packet.mjs",
         "apps/desktop-3d/src/sole_support.mjs",
         "apps/desktop-3d/src/forearm_ledge.mjs",
         "packages/aqua-avatar-runtime/src/sole_probe.mjs",

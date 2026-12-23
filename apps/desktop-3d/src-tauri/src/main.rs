@@ -329,6 +329,8 @@ mod window_edge_fixture;
 #[cfg(feature = "desktop-tauri")]
 mod ledge_fixture;
 #[cfg(feature = "desktop-tauri")]
+mod surface_fixture;
+#[cfg(feature = "desktop-tauri")]
 mod stomach_drop;
 #[cfg(any(feature = "desktop-tauri", test))]
 mod bubble_edge;
@@ -452,6 +454,7 @@ mod tauri_ipc {
 
 #[cfg(feature = "desktop-tauri")]
 fn main() {
+    surface_fixture::initialize();
     tauri::Builder::default()
         .setup(desktop::setup)
         .on_window_event(stomach_drop::window_event)
@@ -481,6 +484,7 @@ fn main() {
             desktop::desktop_verify,
             desktop::desktop_pose_sheet,
             ledge_fixture::verify_ledge_fixture,
+            surface_fixture::verify_ledge_surface,
             bubble::desktop_bubble,
             bubble::desktop_bubble_data,
             home::desktop_home,

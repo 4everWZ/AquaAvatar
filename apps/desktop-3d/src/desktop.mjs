@@ -33,7 +33,7 @@ const engine = await loadEngine();
 let caudalLimiter;
 let nav, controls, editing = false, hidden = false;
 let currentPosture = 'idle', mood;
-let renderer, form, verifying, loading = false, paused = false, dragging = false, leafHoldCheck=false,gestureSupportRig=false,traceSurface=false,airBallAvailable=false,airBallCheck=false,airBall,airBallReview,nextAirSide='L',privatePointerBusy=true,privatePointerEpoch=0;
+let renderer, form, verifying, loading = false, paused = false, dragging = false, leafHoldCheck=false,gestureSupportRig=false,traceSurface=false,surfacePipeSource=null,airBallAvailable=false,airBallCheck=false,airBall,airBallReview,nextAirSide='L',privatePointerBusy=true,privatePointerEpoch=0;
 let frame = engine.getState().frame;
 let shelfVersion, currentLife, stroll = null, pollTimer, lastTime, toyLayer;
 let stage = 'startup', feedBlocked=false;
@@ -135,7 +135,13 @@ async function switchForm(next) {
     clearTouch();toyGlance.cancel();attention.reset();
     if(edgeSource) await edgeSource.close();
     stage = 'read ' + next;
-    const asset = parseGlbBrowser(await invoke('avatar_asset', { form: next }));
+    const raw = await invoke('avatar_asset', {form:next});
+    if(surfacePipeSource!==null){
+      if(next!=='chibi'||!crypto.subtle||!/^[a-f0-9]{64}$/.test(surfacePipeSource))throw Error('Original Chibi certificate unavailable.');
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw instanceof ArrayBuffer?raw:new Uint8Array(raw))),v=>v.toString(16).padStart(2,'0')).join('');
+      if(digest!==surfacePipeSource)throw Error('Displayed asset does not match the surface certificate.');
+    }
+    const asset = parseGlbBrowser(raw);
     // One rate history belongs to exactly this loaded rig; no state crosses forms.
     const nextLimiter=createCaudalFrameLimiter(asset,(leafHoldCheck||gestureSupportRig)?{elastic:true,cloth:true,shaftTissue:true}:undefined);
     const nextFrame=nextLimiter.apply(engine.getState().frame,0);
@@ -663,7 +669,7 @@ try {
   const status = await invoke('desktop_status');
   doubleClickMs=status.doubleClickMs??500;
   if (status.observeMotion) observeMotion = (await diagnostics()).observeBodyMotion(diagnosticHost());
-  verifying = status.verifying;traceSurface=status.ledgeTraceCheck===true;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
+  verifying = status.verifying;traceSurface=status.ledgeTraceCheck===true;surfacePipeSource=status.ledgePipeCheck===true?String(status.ledgePipeSource??''):null;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
   if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>{
       // Only the isolated journey check can install this callback. Capture the
       // already drawn visible skin frame before its verified receipt crosses IPC.
@@ -831,7 +837,7 @@ try {
     stage='isolated native ledge and skinned soles';wire();await permit(true);
     const {checkLedgeSupport,checkLedgeCadence}=await import('./check_ledge_support.mjs');
     const run=status.ledgeCadenceCheck?checkLedgeCadence:checkLedgeSupport;
-    const result=await run({invoke,doubleClickMs,posture,switchForm,currentForm:()=>form,canvas:()=>$('canvas'),rig:()=>checkRig,draw:p=>renderer.render(p,0,false,'#10244a',false),drawNative:()=>render(renderer,$('canvas')),readDrawnSurface:traceSurface?p=>renderer.readDrawnSurface(p):null,project:p=>renderer.projectPoint(p),step:()=>stepBody(1/60),pose:()=>frame,touches:()=>touchSequence});
+    const result=await run({invoke,doubleClickMs,posture,switchForm,certifiedSource:surfacePipeSource!==null,currentForm:()=>form,canvas:()=>$('canvas'),rig:()=>checkRig,draw:p=>renderer.render(p,0,false,'#10244a',false),drawNative:()=>render(renderer,$('canvas')),readDrawnSurface:traceSurface?p=>renderer.readDrawnSurface(p):null,project:p=>renderer.projectPoint(p),step:()=>stepBody(1/60),pose:()=>frame,touches:()=>touchSequence});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
   }else if(status.contactSurfaceCheck){
     stage='visible skinned contact';const check={current:null};wire(posture,check);await permit(true);

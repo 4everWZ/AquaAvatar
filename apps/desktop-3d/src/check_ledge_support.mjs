@@ -4,6 +4,7 @@ import {footSkinSamples,projectSoles} from '../../../packages/aqua-avatar-runtim
 import {evaluatePoseWorldMatrices} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import {createSoleSupport} from './sole_support.mjs';
 import {createOwnedForearmLedge} from './forearm_ledge.mjs';
+import {originalQSurfaceEncoder,matchesSurfaceReceipt} from './forearm_surface_packet.mjs';
 import {reference} from './check_contact_surface.mjs';
 const need=(v,s)=>{if(!v)throw Error(s);},sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const rounded=v=>Math.round(v*100)/100;
@@ -83,6 +84,49 @@ function checkDrawnSurface(h){
   return {changedPrimitives:moved,trackedPrimitives:c.morphs.length,nodes:c.matrices.length/16,surfaceLayers:c.surfaceLayers,subKeyCacheHeld:true,rejectedSupersededPose:true};
 }
 
+// Send only the private original-Q palette of the visible frame through a fixed anonymous pipe.
+// Own-window geometry and the drawn mesh have separate leases; geometry alone never proves support.
+async function checkLivePipe(h,call,depth,stats){
+  if(!h.certifiedSource)return null;
+  const encode=originalQSurfaceEncoder(h.rig()), grant={id:'surface-owned',revision:1,expires:performance.now()+45000};
+  const locator=createOwnedForearmLedge({project:h.project,modelHeight:h.rig().height,depth});
+  let request=0;
+  const observe=async(pose=null,witness=null)=>{const stamp=performance.now(),w=await call('read');return locator.observe({now:performance.now(),stamp,grant,owned:true,edge:w.edge,body:w.body,scale:w.scale,pose,witness});};
+  const first=await call('create'),g=first?.body?first:await call('read'),uv=h.project([0,.496635,depth.zMin]);
+  await call('approach',[Math.round(uv[0]*g.body[2]),Math.round(uv[1]*g.body[3])],0);
+  let admission;for(let i=0;i<80;i++){admission=await observe();if(admission.phase==='ready-to-plan')break;await sleep(20);}
+  need(admission?.target,'surface pipe: could not acquire own-window edge '+admission?.phase);
+  const {table,id:targetId}=admission.target,base=h.pose();
+  const round=[],age=[],kernel=[],phases={},byReason={};let inBudget=0,clears=0,matches=0,badPrism=false,extraShaderUnknown=false,duplicateUnknown=false,obsoleteRejected=false;
+  async function run(drawPose,prism=table,mask=null){
+    need(h.draw(drawPose)!==false,'pipe: no actual render');const s=h.readDrawnSurface(drawPose);need(s,'pipe: no matching displayed skin');
+    const payload=encode(s,prism,++request);if(mask!==null)new DataView(payload.buffer).setUint32(28,mask,true);
+    const sent=performance.now(),r=await h.invoke('verify_ledge_surface',payload),end=performance.now();
+    need(r.requestId===request&&r.poseFrameId===s.id&&r.weightFrameId===s.id&&r.assetEpoch===s.meshEpoch,'pipe: wrong frame echo');
+    return {s,r,cost:end-sent,age:end-s.stamp,payload,drawPose};
+  }
+  for(let t=0;t<40;t++){
+    const drawPose={...base,blendShapes:t<8?{}:{blink:.47,jawOpen:t%2?.3611001:.3611}};
+    const {s,r,cost,age:ms}=await run(drawPose);round.push(cost);age.push(ms);kernel.push(r.kernelMs);
+    phases[r.phase]=(phases[r.phase]??0)+1;byReason[r.reason]=(byReason[r.reason]??0)+1;
+    const current=h.readDrawnSurface(drawPose);if(current?.id===s.id&&current.stamp===s.stamp)matches++;
+    if(cost<=8&&ms<=50)inBudget++;
+    if(matchesSurfaceReceipt(r,current,request))clears++;
+    // An idle pair of hands never becomes a claimed lean merely from collision-free geometry.
+    const state=await observe(s,null);need(state.target?.id===targetId&&!state.contact,'pipe: lost geometry or idle pose claimed support');
+    if(t===39){h.draw({...base,blendShapes:{}});obsoleteRejected=h.readDrawnSurface(drawPose)===null;}
+  }
+  need(matches===40&&clears>0&&obsoleteRejected,'pipe: no live clear result on matching source draw '+JSON.stringify(phases));
+  const deep=await run({...base,blendShapes:{}},{xMin:-1,xMax:1,zMin:-1,zMax:1,y:.32,thickness:.30});
+  badPrism=deep.r.phase==='blocked'&&deep.r.countsExact===false&&(deep.r.triangleIntersections>0||deep.r.verifiedInsideVertices>0);
+  const extra=await run({...base,blendShapes:{}},table,7);extraShaderUnknown=extra.r.phase==='unknown'&&extra.r.evaluatedMask===0;
+  const repeated=await h.invoke('verify_ledge_surface',extra.payload);duplicateUnknown=repeated.phase==='unknown'&&repeated.evaluatedMask===0;
+  await call('shift');const moved=await observe(),again=await observe();await call('close');
+  need(badPrism&&extraShaderUnknown&&duplicateUnknown&&moved.phase==='released'&&again.phase==='released','pipe: guard negative controls '+JSON.stringify({badPrism,extraShaderUnknown,duplicateUnknown,moved,again,deep:deep.r}));
+  return {protocol:1,source:'verified against loaded original Q',packets:40,matchingRenderedFrames:matches,clear:clears,inBudget,phases,byReason,
+    ipcMs:stats(round),sourceAgeMs:stats(age),kernelMs:stats(kernel),badPrism,extraShaderUnknown,duplicateUnknown,obsoleteRejected,shifted:moved.phase,contact:false};
+}
+
 // Measure the normal one-view draw and the real owned-window observation path separately.
 // There is no arm retarget/geometry solver here; missing render or geometry stays observable.
 export async function checkLedgeCadence(h){
@@ -130,8 +174,8 @@ export async function checkLedgeCadence(h){
     const movedFrom=expired?'already-released':'current';await call('shift');const moved=await observe(),again=await observe();
     const closed=await call('close');need(closed.destroyed&&moved.phase==='released'&&again.phase==='released','cadence: moved or destroyed window kept a target');
     need(ink>50&&colors.size>=6&&observed.geometryIntervalMs.n>=2,'cadence: no actual geometry or colored original skin');
-    const drawnSurface=checkDrawnSurface(h);
-    return {scope:'private native single-view cadence only',form:'chibi',surface:'original dressed r18',geometrySource:'owned HWND',skinReceipt:false,adapter,drawnSurface,pageVisibility:document.visibilityState,
+    const drawnSurface=checkDrawnSurface(h),surfacePipe=await checkLivePipe(h,call,depth,stats);
+    return {scope:'private native single-view cadence only',form:'chibi',surface:'original dressed r18',geometrySource:'owned HWND',skinReceipt:false,adapter,drawnSurface,surfacePipe,pageVisibility:document.visibilityState,
       viewport:[innerWidth,innerHeight],raster:[source.width,source.height],runtimeMs:rounded(stop-start),setupAfterModelReadyMs:rounded(start-began),
       renderFrames:drawCost.length,paintProofPixels:ink,skinColorBins:colors.size,renderCostMs:stats(drawCost),renderIntervalMs:stats(drawIntervals),...observed,
       readyCount:ready,alreadyExpiredBeforeShift:movedFrom==='already-released',

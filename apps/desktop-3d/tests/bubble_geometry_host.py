@@ -15,6 +15,7 @@ from pathlib import Path
 import tempfile
 import threading
 import time
+from owned_surface_worker import own_surface_worker
 from owned_window_encounter import K, fn, checked, create_desktop, close_desktop
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -102,6 +103,7 @@ def main():
     parser.add_argument('--test-package-editor',action='store_true',help='Run the private native routing and scale-anchor fixture on the actual isolated preview executable.')
     parser.add_argument('--with-own-hand-journey',action='store_true',help='Observe the real offline walk, independently measured HWND arrival and one autonomous hand-toy contact after an owner demonstration. No clock advance or injected outcome.')
     parser.add_argument('--gesture-support-rig',action='store_true',help='Gestures only: use the two allowlisted private organic-Y rigs to exercise genuinely established tail support.')
+    parser.add_argument('--surface-pipe',action='store_true',help='Test the measured original Q single-view source against its own native surface certificate (no network).')
     parser.add_argument('--surface-trace',action='store_true',help='For the private single-view cadence fixture: observe the exact drawn original skin and morph upload frames.')
     parser.add_argument('--system-renderer',action='store_true',help='Use the WebView2 system graphics backend on the private desktop; report its observed adapter.')
     parser.add_argument('--touch-at',choices=('arrival','flight'),help='Touch Aqua once on arrival or during her spontaneous bubble; compare the rest of the same visit.')
@@ -112,10 +114,12 @@ def main():
     if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
     if opts.gesture_support_rig and not opts.gestures: parser.error('--gesture-support-rig requires --gestures')
     if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.gestures or opts.ledge_cadence): parser.error('--system-renderer requires a renderer or cadence verification mode')
+    if opts.surface_pipe and not(opts.ledge_cadence and opts.surface_trace and opts.system_renderer): parser.error('--surface-pipe requires --ledge-cadence --surface-trace --system-renderer')
     if opts.surface_trace and not opts.ledge_cadence: parser.error('--surface-trace requires --ledge-cadence')
     if opts.touch_at and not opts.self_play: parser.error('--touch-at requires --self-play')
     flag="--verify-toy-play --with-ledge-support" if opts.support else "--verify-toy-play --with-contact-surface" if opts.contact else "--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
     if opts.ledge_cadence: flag='--verify-toy-play --with-ledge-support --with-single-view-cadence'
+    if opts.surface_pipe: flag+=' --with-forearm-surface-pipe --verify-model=r18_flow'
     if opts.surface_trace: flag+=' --with-rendered-surface-trace'
     if opts.actions: flag='--verify-actions'
     if opts.home_entry: flag='--verify-bubble-geometry --with-home-entry'
@@ -153,7 +157,7 @@ def main():
     runtime.mkdir(parents=True,exist_ok=True)
     profile = None
     try:
-        with tempfile.TemporaryDirectory(prefix='bubble-edge-check-',dir=runtime,ignore_cleanup_errors=True) as profile, open(os.devnull,'rb') as null:
+        with own_surface_worker(ROOT,opts.surface_pipe), tempfile.TemporaryDirectory(prefix='bubble-edge-check-',dir=runtime,ignore_cleanup_errors=True) as profile, open(os.devnull,'rb') as null:
             os.environ.update(AQUA_VERIFY_PRIVATE_DESKTOP=name, WEBVIEW2_USER_DATA_FOLDER=profile)
             if opts.system_renderer: os.environ.pop('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS',None)
             else: os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']='--use-angle=swiftshader --enable-unsafe-swiftshader'
@@ -219,7 +223,10 @@ def main():
                     if opts.surface_trace:
                         surf=cadence_report[0].get('drawnSurface') or {}
                         if not(surf.get('trackedPrimitives')==33 and surf.get('changedPrimitives',0)>0 and surf.get('surfaceLayers')==3 and surf.get('rejectedSupersededPose') and surf.get('subKeyCacheHeld')): raise RuntimeError('No live drawn morph and cache proof')
-                    name=('native-single-view-system' if opts.system_renderer else 'native-single-view')+('-surface.json' if opts.surface_trace else '.json')
+                    if opts.surface_pipe:
+                        p=cadence_report[0].get('surfacePipe') or {}
+                        if not(p.get('packets')==40 and p.get('matchingRenderedFrames')==40 and p.get('clear',0)>0 and p.get('badPrism') and p.get('extraShaderUnknown') and p.get('duplicateUnknown') and p.get('obsoleteRejected') and p.get('shifted')=='released' and p.get('contact') is False):raise RuntimeError('Missing live rendered skin/owned edge worker receipt')
+                    name=('native-single-view-system' if opts.system_renderer else 'native-single-view')+('-pipe.json' if opts.surface_pipe else '-surface.json' if opts.surface_trace else '.json')
                     (dst/name).write_text(json.dumps(cadence_report[0],ensure_ascii=False,indent=2),encoding='utf-8')
                 if opts.support and result.value == 0 and not ledge_seen.is_set():
                     raise RuntimeError('The two-form native sole and forearm target check did not run.')
