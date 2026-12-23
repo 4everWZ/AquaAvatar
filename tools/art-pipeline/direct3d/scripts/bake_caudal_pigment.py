@@ -108,7 +108,9 @@ def run(form,size,reference_path):
     for at in (.35,.55,.75,.90):
         sel=(u>at-.025)&(u<at+.025)&(leaf>.5);envelope[str(at)]={'priorXYZmm':marker(p[sel]),'workingXYZmm':marker(goal[sel])}
     packed={'form':form,'source':'lining-fit','pigmentReference':reference_path.name,'realTriangles':len(f),'sourceVertices':len(old),'uvSplitVertices':len(pos),'atlasSize':size,'surfacePixels':painted,'addedPNGBytes':len(im),'localSculpt':sculpt,'minNormalFanDot':round(worst,5),'maxDistalChangeMm':round(float(shift.max())*1000,3),'maxProximalChangeMm':round(float(shift[body].max())*1000,5),'exportPosedCornerMaxMm':round(corner_error*1000,5),'priorXYZmm':marker(p),'workingXYZmm':marker(goal),'spanSections':envelope}
-    (out/'surface.json').write_text(json.dumps(packed,indent=2)+'\n',encoding='utf8');tick=ref['poses']['midlift']['liftSample']['tick60Hz'];capture(out/'Aqua.glb',form,tick,out/'guide-review-poses.json',sweep=True);capture(base/'Aqua.glb',form,tick,out/'original-review-poses.json',sweep=True)
+    (out/'surface.json').write_text(json.dumps(packed,indent=2)+'\n',encoding='utf8')
+    measured=capture(base/'Aqua.glb',form,None,out/'original-review-poses.json',sweep=True)
+    capture(out/'Aqua.glb',form,measured['poses']['midlift']['liftSample']['tick60Hz'],out/'guide-review-poses.json',sweep=True)
     print('AQUA_WATER',form,packed,flush=True)
 
 if __name__=='__main__':

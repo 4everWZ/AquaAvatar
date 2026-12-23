@@ -43,7 +43,7 @@ for(const p of [process.env.CHROME,path.join(process.env.ProgramFiles||'C:/Progr
   try{await fs.access(p);browser=p;break;}catch{}
 }
 if(!browser)throw Error('No Chrome or Edge available.');
-async function capture({createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices},yawDeg,candidate){
+async function capture({createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,createCaudalFrameLimiter},yawDeg,candidate){
   const forms=['chibi','mature'],versions=['waist-fit',candidate],panels=[];
   const CW=960,CH=644,FW=1980,FH=1460,BG='#eaf0f4';
   const sheet=document.createElement('canvas');sheet.width=FW;sheet.height=FH;const ink=sheet.getContext('2d');
@@ -65,12 +65,12 @@ async function capture({createMotionEngine,parseGlbBrowser,createBrowserGlRender
       await view.whenTexturesReady();
       const flukes=model.nodes.flatMap((n,i)=>/^(?:Q fluke|Aqua_fluke)\.[LR]$/i.test(n.name)?[i]:[]);
       if(flukes.length!==2)throw Error('Not the full bound character: '+form);
-      panels.push({form,version:versions[idx],view,canvas,gl,model,flukes,measuredHeight,height,
+      panels.push({form,version:versions[idx],view,canvas,gl,model,flukes,measuredHeight,height,limit:createCaudalFrameLimiter(model),
         rgba:new Uint8Array(CW*CH*4),minMargin:Infinity,first:null,last:null,firstPoint:null,lastPoint:null,peakMm:0});
     }
   }
   const e=createMotionEngine({autoBlink:false});e.setIntent({prompt:'idle',mood:'calm',spatialTarget:[0,0,0]});
-  let f;for(let i=0;i<180;i++)f=e.step(1/60);
+  let f;for(let i=0;i<180;i++){f=e.step(1/60);for(const p of panels)p.frame=p.limit.apply(f,1/60);}
   const yaw=yawDeg*Math.PI/180;let saved=0;
   const norm=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]));
   function bbox(p){
@@ -89,17 +89,17 @@ async function capture({createMotionEngine,parseGlbBrowser,createBrowserGlRender
     // Exactly the same 193 tick trace as runtime_waist_poses.mjs; every second tick is a 30 Hz frame.
     for(let k=0;k<=192;k++){
       if(k===1)e.setTailIntent({lift:1,extension:1});
-      if(k===97)e.setTailIntent({lift:0,extension:0});
-      if(k)f=e.step(1/60);
+      if(k===97)e.setTailIntent(null);
+      if(k){f=e.step(1/60);for(const p of panels)p.frame=p.limit.apply(f,1/60);}
       if(k%2)continue;
       ink.fillStyle=BG;ink.fillRect(0,0,FW,FH);
       text('Aqua 抬尾与回落：同机位连续动作对照',18,28,24);
       text('左：原腰部绑定　　右：孔外起弯与改后装配　　同一动作输入、同一光照 · 30 帧/秒',18,51,16);
       for(const [j,p] of panels.entries()){
-        if(!p.view.render(f,yaw,false))throw Error('Render failed '+p.form+' '+p.version);
+        if(!p.view.render(p.frame,yaw,false))throw Error('Render failed '+p.form+' '+p.version);
         const bounds=bbox(p);p.minMargin=Math.min(p.minMargin,bounds.margin);
         if(bounds.margin<3)throw Error('Full character clipped at tick '+k+' '+p.form+' '+p.version+' '+JSON.stringify(bounds));
-        const world=evaluatePoseWorldMatrices(p.model.nodes,f);
+        const world=evaluatePoseWorldMatrices(p.model.nodes,p.frame);
         const point=[12,13,14].map(i=>(world[p.flukes[0]][i]+world[p.flukes[1]][i])*.5);
         p.firstPoint??=point;p.lastPoint=point;p.peakMm=Math.max(p.peakMm,norm(point,p.firstPoint)*1000);
         if(k===0)p.first=bounds;if(k===192)p.last=bounds;
@@ -126,8 +126,8 @@ async function capture({createMotionEngine,parseGlbBrowser,createBrowserGlRender
 const html=`<!doctype html><meta charset="utf-8"><script>addEventListener("error",e=>fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.message||"module error")})}));addEventListener("unhandledrejection",e=>fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.reason)})}));</script><script type="module">
 import {createMotionEngine} from "./${engine}";
 import {parseGlbBrowser,createBrowserGlRenderer} from "./${renderer}";
-import {evaluatePoseWorldMatrices} from "./packages/aqua-avatar-runtime/src/pose_rotations.mjs";
-try {const result=await (${capture.toString()})({createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices},${JSON.stringify(yaw)},${JSON.stringify(candidate)});await fetch("./done",{method:"POST",body:JSON.stringify(result)});}catch(e){await fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.stack||e)})});}
+import {evaluatePoseWorldMatrices,createCaudalFrameLimiter} from "./packages/aqua-avatar-runtime/src/pose_rotations.mjs";
+try {const result=await (${capture.toString()})({createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,createCaudalFrameLimiter},${JSON.stringify(yaw)},${JSON.stringify(candidate)});await fetch("./done",{method:"POST",body:JSON.stringify(result)});}catch(e){await fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.stack||e)})});}
 </script>`;
 add('test.html',Buffer.from(html),'text/html; charset=utf-8');
 let finish,proc,timer,browserLog='';const done=new Promise(resolve=>finish=resolve), prefix='/'+randomUUID()+'/';const written=new Set();

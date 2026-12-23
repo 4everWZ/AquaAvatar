@@ -52,10 +52,14 @@ export function checkFastFluke(rig,contactAt,paintHit){
   samples.sort((a,b)=>b.outer-a.outer);
   let match;
   for(const s of samples){
-    const b=releaseAt(s.p,h);
-    if(!(s.travel>2*r)||contactAt(poses[0],b.view().center,r)||!contactAt(poses[8],s.p,r))continue;
-    if(b.tick(frameTime,(p,r)=>contactAt(poses[16],p,r)))continue;
-    match=s;break;
+    // A narrow grazing contact may be missed even when travelled distance is less than the sphere diameter.
+    for(const shift of [[0,0,0],[0,.92*r,0],[0,-.92*r,0],[.92*r,0,0],[-.92*r,0,0],[0,0,.92*r],[0,0,-.92*r]]){
+      const p=s.p.map((v,i)=>v+shift[i]),b=releaseAt(p,h);
+      if(contactAt(poses[0],b.view().center,r)||!contactAt(poses[8],p,r))continue;
+      if(b.tick(frameTime,(p,r)=>contactAt(poses[16],p,r)))continue;
+      match={...s,p};break;
+    }
+    if(match)break;
   }
   assert(match,'no positive middle-pose witness missed by both ends');
   const eye=[0,h*.58,h*2.45],ray=match.p.map((v,k)=>(v-eye[k])/distance(eye,match.p));

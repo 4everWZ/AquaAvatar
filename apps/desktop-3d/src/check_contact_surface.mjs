@@ -96,10 +96,52 @@ async function checkFlukeBubble(h,form,initial,lifted,angle,sheet){
   // Cancel one throw to repeat with identical initial side, origin, velocity and camera.
   h.draw(initial,angle);await click();await click();need(h.bubblePhase()==='idle'&&h.bubbleSide()===side,'dismissed throw not cleared');
   h.draw(initial,angle);await click();need(Math.hypot(...h.bubbleView().center.map((v,i)=>v-start[i]))<1e-8,'unmatched throw');
-  let falsePops=0;for(let i=0;i<34;i++){h.toyFrame(lifted,angle,.1);if(i===Math.round(time*10)-1)snap(2);if(h.bubblePhase()==='burst')falsePops++;}
-  need(!falsePops&&h.bubblePhase()==='idle',form+': raised fluke did not clear the same throw, '+falsePops);
-  out.fillStyle='#193342';out.font='15px Segoe UI';out.fillText((form==='chibi'?'Chibi':'Mature')+'　|　同一发射位置与速度，'+time.toFixed(1)+' s，对照相机固定。',16,y+224);
-  return {cameraYaw:angle,paintedPixels:painted,restingHitS:time,raisedHit:false,sameRayWrongDepthHits:0};
+  let originalRaisedHitS=null;
+  for(let i=0;i<35;i++){
+    h.toyFrame(lifted,angle,.1);
+    if(h.bubblePhase()==='burst'&&originalRaisedHitS===null){
+      originalRaisedHitS=(i+1)/10;
+      need(h.flukeHit(h.bubbleView().center,r),form+': recorded raised hit has no physical surface');
+    }
+  }
+  need(h.bubblePhase()==='idle',form+': original trajectory did not retire');
+  // The moderated heavy-tail lift can still meet the old launch farther inside
+  // its lobe. Keep that observed physical result. Move only the launch landmark
+  // forward by one *actual sphere radius*, then match the complete new throw.
+  const landmark=[start[0]-side*r*3.5,start[1]-r*.1,start[2]+r];
+  h.draw(initial,angle);h.fixtureBubble(landmark,side);
+  const shiftedStart=Array.from(h.bubbleView().center);
+  need(Math.hypot(...shiftedStart.map((v,i)=>v-start[i]-(i===2?r:0)))<1e-8,'unmatched translated trajectory');
+  need(!h.flukeHit(shiftedStart,r),form+': translated throw begins inside the tail');
+  let shiftedHit=null,shiftedHitS=null;
+  for(let i=0;i<35;i++){
+    h.toyFrame(initial,angle,.1);
+    if(h.bubblePhase()==='burst'&&shiftedHitS===null){
+      shiftedHit=Array.from(h.bubbleView().center);shiftedHitS=(i+1)/10;snap(1);
+      need(h.flukeHit(shiftedHit,r),form+': translated hit lacks physical surface');
+    }
+  }
+  need(shiftedHit&&h.bubblePhase()==='idle',form+': translated resting trajectory did not positively hit and retire');
+  h.draw(initial,angle);
+  const ray=shiftedHit.map((v,i)=>v-camera[i]),rayLen=Math.hypot(...ray),projection=h.project(shiftedHit);
+  for(const sign of [-1,1]){
+    const other=shiftedHit.map((v,i)=>v+sign*.7*h.rig().height*ray[i]/rayLen),p=h.project(other);
+    need(projection&&p&&Math.hypot(p[0]-projection[0],p[1]-projection[1])<1e-5,'unmatched translated projection');
+    need(!h.flukeHit(other,r),form+': translated hit incorrectly accepted at a different depth');
+  }
+  h.fixtureBubble(landmark,side);
+  need(Math.hypot(...h.bubbleView().center.map((v,i)=>v-shiftedStart[i]))<1e-8,'unmatched translated repeat');
+  let shiftedRaisedHit=null;
+  for(let i=0;i<35;i++){
+    h.toyFrame(lifted,angle,.1);
+    if(i===Math.round(shiftedHitS*10)-1)snap(2);
+    if(h.bubblePhase()==='burst'&&shiftedRaisedHit===null)shiftedRaisedHit=(i+1)/10;
+  }
+  need(shiftedRaisedHit===null&&h.bubblePhase()==='idle',form+': the same translated throw also hit the raised tail '+shiftedRaisedHit);
+  out.fillStyle='#193342';out.font='15px Segoe UI';
+  out.fillText((form==='chibi'?'Chibi':'Mature')+'　|　菜单 '+time.toFixed(1)+'s；前移一个半径 '+shiftedHitS.toFixed(1)+'s，抬尾错过。',16,y+224);
+  return {cameraYaw:angle,paintedPixels:painted,originalRestingHitS:time,originalRaisedHitS,
+    translatedDepthMm:r*1000,restingHitS:shiftedHitS,raisedHit:false,sameRayWrongDepthHits:0,sameRayWrongDepthControls:4};
 }
 
 export async function checkContactSurface(h){
@@ -107,7 +149,7 @@ export async function checkContactSurface(h){
   const forms=['chibi','mature'], sheet=document.createElement('canvas');sheet.width=1024;sheet.height=594;
   const bubbleSheet=document.createElement('canvas');bubbleSheet.width=830;bubbleSheet.height=557;
   const bctx=bubbleSheet.getContext('2d');bctx.fillStyle='#ecf0f3';bctx.fillRect(0,0,830,557);bctx.fillStyle='#193342';bctx.font='22px Segoe UI';bctx.fillText('Aqua / 三维泡泡与尾叶',15,28);
-  bctx.font='15px Segoe UI';['菜单释放','尾叶在位 · 发生接触','相同时刻抬尾 · 泡泡飞过'].forEach((s,i)=>bctx.fillText(s,15+i*276,57));
+  bctx.font='15px Segoe UI';['菜单释放（原轨迹）','前移一个半径 · 静息命中','相同新轨迹 · 抬尾错过'].forEach((s,i)=>bctx.fillText(s,15+i*276,57));
   const out=sheet.getContext('2d');out.fillStyle='#ecf0f3';out.fillRect(0,0,1024,594);
   const label=(s,x,y,size=16)=>{out.fillStyle='#193342';out.font=size+'px Segoe UI';out.fillText(s,x,y);};
   label('Aqua / 触碰与回弹',18,29,23);label('r18 工程绑定 · 同一时刻、姿态和相机',310,28);

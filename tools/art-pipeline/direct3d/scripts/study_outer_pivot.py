@@ -73,7 +73,8 @@ def skin_matrices(pal,ids,ww):
     return sum(pal[ids[:,k],:3]*ww[:,k,None,None] for k in range(4))
 
 def capture(file,form,tick,out,sweep=False):
-    args=['node',str(HERE/'runtime_waist_poses.mjs'),'--single',str(file),'--form',form,'--mid-tick',str(tick),'--output',str(out)]
+    args=['node',str(HERE/'runtime_waist_poses.mjs'),'--single',str(file),'--form',form,'--output',str(out)]
+    if tick is not None:args+=['--mid-tick',str(tick)]
     subprocess.run(args+(['--sweep'] if sweep else []),check=True,stdout=subprocess.DEVNULL)
     return json.loads(out.read_text())
 

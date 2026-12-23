@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import {createMotionEngine} from '../../../../packages/motion-engine/index.mjs';
 import {parseGlbBrowser} from '../../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
-import {evaluatePoseWorldMatrices,prepareTailFloorSamples,getActivityAnchors} from '../../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
+import {evaluatePoseWorldMatrices,prepareTailFloorSamples,getActivityAnchors,createCaudalFrameLimiter} from '../../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../../../../',import.meta.url));
@@ -25,8 +25,8 @@ for(const form of ['chibi','mature']){
  if(markers.some(x=>!x.length))throw Error(form+' no leaf markers');
  function obs(e,f,t){const w=evaluatePoseWorldMatrices(a.nodes,f),an=getActivityAnchors(a.nodes,w,f),tips=markers.map(m=>{const p=[0,0,0];for(const x of m){const y=sample(w,x);for(let k=0;k<3;k++)p[k]+=y[k]/m.length}return p});return {t,tail:chain.map(j=>pos(w,j)),tips,feet:feet.map(i=>pos(w,i)),pelvis:pos(w,pelvis),hands:an.hands,root:[...f.rootPosition]};}
  function timeline(pose,p,touch=false){
-  const e=createMotionEngine({autoBlink:false});e.setIntent({prompt:pose,mood:'calm',spatialTarget:[0,0,0]});let f;for(let j=0;j<4*hz;j++)f=e.step(1/hz);const samples=[obs(e,f,0)];if(p)e.setTailIntent({lift:p[0],extension:p[1],curl:p[2]});
-  for(let j=1;j<=24*hz;j++){if(p&&!touch&&j===Math.round(hold*hz)+1)e.setTailIntent(null);if(touch&&j===Math.round(.45*hold*hz)+1){e.setTailIntent(null);e.noteTouch('tail')}f=e.step(1/hz);if(j<4.5*hz?j%2===0:j%10===0)samples.push(obs(e,f,j/hz));}return samples;
+  const e=createMotionEngine({autoBlink:false}),limiter=createCaudalFrameLimiter(a);limiter.apply(e.getState().frame,0);const step=()=>limiter.apply(e.step(1/hz),1/hz);e.setIntent({prompt:pose,mood:'calm',spatialTarget:[0,0,0]});let f;for(let j=0;j<4*hz;j++)f=step();const samples=[obs(e,f,0)];if(p)e.setTailIntent({lift:p[0],extension:p[1],curl:p[2]});
+  for(let j=1;j<=24*hz;j++){if(p&&!touch&&j===Math.round(hold*hz)+1)e.setTailIntent(null);if(touch&&j===Math.round(.45*hold*hz)+1){e.setTailIntent(null);e.noteTouch('tail')}f=step();if(j<4.5*hz?j%2===0:j%10===0)samples.push(obs(e,f,j/hz));}return samples;
  }
  function digest(ref,b,stop=hold){
   const r=b.map((v,i)=>({t:v.t,delta:sub(v.tips[0],ref[i].tips[0]),dv:maxD(v.tips,ref[i].tips),tail:v.tail.map((p,j)=>d(p,ref[i].tail[j])),hand:maxD(v.hands,ref[i].hands),foot:maxD(v.feet,ref[i].feet),hip:d(v.pelvis,ref[i].pelvis),root:d(v.root,ref[i].root),above:Math.max(...v.tips.map(p=>p[1]-v.tail[0][1])),aft:Math.min(...v.tips.map(p=>v.tail[0][2]-p[2]))}));

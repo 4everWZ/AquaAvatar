@@ -1,4 +1,5 @@
 import { createMotionEngine } from '../../../packages/motion-engine/index.mjs';
+import {createCaudalFrameLimiter} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import { tailSpan } from '../../../packages/motion-engine/tail_control.mjs';
 import { createTailAttention } from './tail_attention.mjs';
 import { parseGlbBrowser, createBrowserGlRenderer } from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
@@ -27,6 +28,7 @@ async function loadEngine() {
   }
 }
 const engine = await loadEngine();
+let caudalLimiter;
 let nav, controls, editing = false, hidden = false;
 let currentPosture = 'idle', mood;
 let renderer, form, verifying, loading = false, paused = false, dragging = false;
@@ -74,15 +76,15 @@ function trackPointer(point) {
   attention.sample(renderer.tailTarget(point, span), span, performance.now());
 }
 
-function render(view, canvas, seconds=null) {
+function render(view, canvas, seconds=null, displayPose=frame) {
   const scale = Math.min(devicePixelRatio, 2);
   const width = Math.round(innerWidth * scale), height = Math.round(innerHeight * scale);
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;
   }
-  if(flukeBubble.phase()==='idle')view.render(frame);
-  else view.render(frame,0,false,'#10244a',true,()=>bubbleInFrame(view,seconds));
+  if(flukeBubble.phase()==='idle')view.render(displayPose);
+  else view.render(displayPose,0,false,'#10244a',true,()=>bubbleInFrame(view,seconds));
 }
 
 async function switchForm(next) {
@@ -90,10 +92,13 @@ async function switchForm(next) {
   loading = $('#form').disabled = true;
   let view;
   try {
-    clearTouch();toyGlance.cancel();
+    clearTouch();toyGlance.cancel();attention.reset();
     if(edgeSource) await edgeSource.close();
     stage = 'read ' + next;
     const asset = parseGlbBrowser(await invoke('avatar_asset', { form: next }));
+    // One rate history belongs to exactly this loaded rig; no state crosses forms.
+    const nextLimiter=createCaudalFrameLimiter(asset);
+    const nextFrame=nextLimiter.apply(engine.getState().frame,0);
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-label', 'Aqua');
     canvas.tabIndex = 0;
@@ -101,7 +106,7 @@ async function switchForm(next) {
     view = createBrowserGlRenderer(canvas);
     view.setAsset(asset);
     await view.whenTexturesReady();
-    render(view, canvas);
+    render(view,canvas,null,nextFrame);
     const gl = canvas.getContext('webgl2');
     if (gl.getError() !== gl.NO_ERROR) throw Error('WebGL');
     if (verifying) {
@@ -120,6 +125,7 @@ async function switchForm(next) {
     }
     const old = renderer;
     renderer = view;
+    caudalLimiter=nextLimiter;frame=nextFrame;
     captureRig?.(asset);
     view = null;
     $('canvas').replaceWith(canvas);
@@ -139,7 +145,9 @@ async function switchForm(next) {
 function stepBody(dt) {
   if(toyLayer?.active())toyGlance.advance(toyLayer.target(),frame.rootPosition);
   edgeSource?.advance(frame.rootPosition);
-  frame=engine.step(dt);
+  // Advance the caudal clock only at this body tick. Drawing, hit tests and
+  // contact subframe queries consume these same immutable physical offsets.
+  frame=caudalLimiter.apply(engine.step(dt),dt);
   return frame;
 }
 function tick(time) {
@@ -323,6 +331,7 @@ async function visibility() {
   cancelAnimationFrame(animation);
   lastTime = null;
   await interrupt();
+  if (!active()) caudalLimiter?.reset();
   if (active()) {
     if (!await permit(true)) return;
     cancelAnimationFrame(animation);
@@ -795,6 +804,14 @@ try {
       },
       lift:()=>{engine.setTailIntent({lift:1,extension:1});for(let i=0;i<155;i++)stepBody(1/60);const raised=frame;engine.setTailIntent(null);return raised;},
       bubblePhase:()=>flukeBubble.phase(),bubbleView:()=>flukeBubble.view(),bubbleSide:()=>flukeBubble.side(),
+      // Isolated verification only: start a specified physical trajectory, using
+      // the normal toy state and collision path. No UI/programmatic user entry.
+      fixtureBubble:(landmark,side)=>{
+        if(flukeBubble.phase()!=='idle')throw Error('fixture requires an idle bubble');
+        if(flukeBubble.side()!==side){flukeBubble.release([0,0,0],checkRig.height);flukeBubble.clear();}
+        if(!flukeBubble.release(landmark,checkRig.height))throw Error('invalid fixture landmark');
+        bubbleLabel();
+      },
       toyFrame:(p,yaw,dt)=>renderer.render(p,yaw,false,'#10244a',true,()=>bubbleInFrame(renderer,dt)),
       project:p=>renderer.projectPoint(p),flukeHit:(p,r)=>renderer.flukeContact(p,r),flukeAt:(f,p,r)=>renderer.flukeContactAt(f,p,r),probe:p=>controls.probe(p),
       draw:(p,yaw,ball=null)=>renderer.render(p,yaw,false,'#10244a',true,ball),capture:fn=>{const e={alpha:[],kind:null,returned:false};check.current=e;try{fn();}finally{check.current=null;}return e;}});

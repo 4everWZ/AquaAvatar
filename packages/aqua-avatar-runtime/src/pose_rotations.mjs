@@ -1,3 +1,4 @@
+import {caudalEnvelope,compressAngle,createCaudalRateLimiter,ownedCaudalProfile} from './caudal_kinematics.mjs';
 // Humanoid deltas in model axes, followed by logical tail motion channels.
 // The controller's world tail pitch includes the sculpted rest bend; never
 // apply it twice.
@@ -545,23 +546,48 @@ function tailPoseProfiles(pose) {
   };
 }
 
+function caudalDesired(bind,pose,legPlan,profiles,seated){
+  const limits=caudalEnvelope(bind,pose,legPlan);
+  if(!limits)return null;
+  const segments=bind.shaft.map(i=>{
+    const arc=bind.entries[i].tail.arc,p=sampleCurve(profiles.pitch,arc);
+    const drive=p*(1-seated)+limit(p,.12)*seated;
+    return [compressAngle(drive,limits.pitch),compressAngle(sampleCurve(profiles.yaw,arc),limits.yaw),compressAngle(sampleCurve(profiles.roll,arc),limits.roll)];
+  });
+  const inherited=segments.at(-1)[2],leaf=['L','R'].map(side=>compressAngle(finite(pose['flukeRoll'+side])-inherited,limits.roll*.65));
+  return {owner:bind,rate:limits.rate,segments,leaf};
+}
+
+export function createCaudalFrameLimiter(asset){
+  prepareTailFloorSamples(asset);
+  const bind=bindCache.get(asset.nodes);
+  return createCaudalRateLimiter(pose=>caudalDesired(bind,pose,planLegs(bind,pose),tailPoseProfiles(pose),
+    Math.max(0,Math.min(1,finite(pose.activityPose?.seated)))));
+}
+
 function tailLocalOrientation(entry, parentWorld, profiles, rootYaw, groundLift = 0) {
   const { arc, smoothPitch, restYaw, length, floorMargin, frameToBind, rollAxis } = entry.tail;
   const relative = smoothPitch + sampleCurve(profiles.pitch, arc);
   const absolute = sampleCurve(profiles.absolutePitch, arc);
   // Spread a ground-contact correction along the shaft, keeping its pelvis
   // seam anchored and avoiding an isolated bend at the terminal joint.
-  let pitch = relative + (absolute - relative) * profiles.blend + groundLift * arc * (2 - arc);
+  let pitch = relative + (absolute - relative) * profiles.blend;
   if (profiles.seatWeight > 0) {
     const restingCurve = profiles.seatPitch*(1-arc) + limit(sampleCurve(profiles.pitch, arc), .12);
     pitch += (restingCurve-pitch)*profiles.seatWeight*(1-profiles.blend);
   }
+  const physical=profiles.kinematic?.segments[entry.tail.segment];
+  if(physical) {
+    const neutral=smoothPitch+(profiles.seatPitch*(1-arc)-smoothPitch)*profiles.seatWeight;
+    pitch=neutral+physical[0];
+  }
+  pitch+=groundLift*arc*(2-arc);
   // The tail remains embedded at its pelvis seam. A large upward turn is
   // taken progressively through the first third of the actual arc instead
   // of folding the skin tightly at its root.
   pitch -= Math.max(0, pitch - .42) * Math.max(0, 1 - arc / .34);
-  const yaw = rootYaw + restYaw * (1 - profiles.blend) + sampleCurve(profiles.yaw, arc);
-  const roll = sampleCurve(profiles.roll, arc);
+  const yaw=physical?rootYaw+restYaw+physical[1]:rootYaw+restYaw*(1-profiles.blend)+sampleCurve(profiles.yaw,arc);
+  const roll=physical?physical[2]:sampleCurve(profiles.roll,arc);
   if (profiles.grounded && parentWorld && length > 1e-6) {
     const t = entry.t;
     const y = parentWorld[1]*t[0] + parentWorld[5]*t[1] + parentWorld[9]*t[2] + parentWorld[13];
@@ -761,18 +787,22 @@ export function prepareTailFloorSamples(asset) {
   const cell = Math.max(.005, span.length / 15);
   const inverseBinds = skin.inverseBindMatrices ?? skin.ibms;
   const tailMask = skin.joints.map(index => Boolean(bind.entries[index].tail || bind.entries[index].fluke));
+  const leafMask=skin.joints.map(index=>Boolean(bind.entries[index].fluke));
+  const leafMin=[Infinity,Infinity,Infinity],leafMax=[-Infinity,-Infinity,-Infinity];let leafRadius=0;
+  const terminal=positionOf(rest[bind.shaft.at(-1)]);
   const cells = new Map();
   let minimum = Infinity;
   for (const mesh of meshes) for (const primitive of mesh.primitives) {
     const positions = primitive.positions ?? primitive.pos;
     if (!positions || !primitive.joints || !primitive.weights) continue;
     for (let vertex = 0; vertex < positions.length / 3; vertex++) {
-      let total = 0, tail = 0;
+      let total = 0, tail = 0, leaf=0;
       for (let channel = 0; channel < 4; channel++) {
         const offset = vertex*4 + channel;
         const weight = primitive.weights[offset];
         total += weight;
         if (tailMask[primitive.joints[offset]]) tail += weight;
+        if (leafMask[primitive.joints[offset]]) leaf += weight;
       }
       if (total < 1e-6 || tail / total < .8) continue;
       const x = positions[vertex*3], y = positions[vertex*3+1], z = positions[vertex*3+2];
@@ -790,12 +820,14 @@ export function prepareTailFloorSamples(asset) {
       }
       const point = skinnedPoint(influences, rest);
       minimum = Math.min(minimum, point[1]);
+      if(leaf/total>=.5){for(let k=0;k<3;k++){leafMin[k]=Math.min(leafMin[k],point[k]);leafMax[k]=Math.max(leafMax[k],point[k]);}leafRadius=Math.max(leafRadius,Math.hypot(...point.map((v,k)=>v-terminal[k])));}
       const key = point.map(value => Math.floor(value / cell)).join(',');
       const previous = cells.get(key);
       if (!previous || point[1] < previous.y) cells.set(key, { y: point[1], influences });
     }
   }
   bind.floorSamples = [...cells.values()].map(sample => sample.influences);
+  if(leafRadius>0)bind.tailEnvelope={radius:leafRadius,thickness:Math.max(.01,leafMax[1]-leafMin[1]),width:Math.max(.01,leafMax[0]-leafMin[0])};
   bind.skinFloor = Math.min(0, minimum) + Math.min(.008, cell * .12);
 }
 
@@ -853,7 +885,8 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
   const tail = tailPoseProfiles(pose);
   tail.seatWeight = seated;
   tail.seatPitch = -Math.asin(Math.max(0, Math.min(.97, (bind.tailRootY+(legPlan?.pelvisOffset??0)-.04)*1.65 / Math.max(.01,bind.tailLength))));
-  const inheritedRoll = tail.roll.at(-1) ?? 0;
+  tail.kinematic=ownedCaudalProfile(pose.caudalKinematic,bind)??caudalDesired(bind,pose,legPlan,tail,seated);
+  const inheritedRoll = tail.kinematic?.segments.at(-1)[2]??tail.roll.at(-1)??0;
   const evaluate = (groundLift, baseline) => {
     const world = baseline ? baseline.slice() : new Array(nodes.length);
     if (baseline) for (const index of bind.affected) world[index] = undefined;
@@ -901,7 +934,7 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
         // The frame's fluke roll includes the already-inherited shaft roll.
         // Apply only the residual leaf flex, avoiding double-counted twist.
         const requested = pose['flukeRoll' + entry.fluke.side];
-        const flex = Number.isFinite(requested) ? limit(requested - inheritedRoll, .14) : 0;
+        const flex=tail.kinematic?tail.kinematic.leaf[entry.fluke.side==='L'?0:1]:(Number.isFinite(requested)?limit(requested-inheritedRoll,.14):0);
         if (Math.abs(flex) > 1e-6) delta = quatAxisAngle(entry.fluke.axis, flex);
       } else if (angles?.some(value => Math.abs(value) > 1e-6)) {
         const [x, y, z] = angles;
