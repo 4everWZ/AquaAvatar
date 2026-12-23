@@ -28,27 +28,69 @@ fn scale_bounds(
     Ok((pos, size, unit * 100. / dpi))
 }
 
+#[derive(Clone,Copy,serde::Deserialize)]
+pub struct EditorVisual {low:[f64;2],high:[f64;2],anchor:[f64;2]}
+impl EditorVisual {
+    fn valid(self)->bool {(0..2).all(|i| self.low[i].is_finite()&&self.high[i].is_finite()&&self.anchor[i].is_finite()&&
+        0.<=self.low[i]&&self.low[i]<self.high[i]&&self.high[i]<=1.&&
+        self.anchor[i]>=self.low[i]&&self.anchor[i]<=self.high[i])}
+    fn screen_anchor(self,origin:[i32;2],size:[u32;2])->[f64;2] {
+        [0,1].map(|i|origin[i] as f64+size[i] as f64*self.anchor[i])
+    }
+}
+fn visual_scale_bounds(origin:[i32;2],area:[u32;2],screen_anchor:[f64;2],dpi:f64,percent:f64,visual:EditorVisual)
+ -> Result<([i32;2],[u32;2],f64),String> {
+    if !visual.valid()||!screen_anchor.iter().all(|x|x.is_finite()) {return Err("角色可见边界不可用。".into());}
+    // Retain the old maximum size; only position is based on the visible body/edit handles.
+    let (_,size,actual)=scale_bounds(origin,area,origin,dpi,percent)?;
+    let mut xy=[0;2];
+    for i in 0..2 {
+        let extent=size[i] as f64;
+        // Exactly the same fixed DIP margins/minimum control size as editorRectangle.
+        let cover=((visual.high[i]-visual.low[i])*extent+44.*dpi)
+            .max([170.,104.][i]*dpi).min(extent);
+        let start=(((visual.low[i]+visual.high[i])*0.5*extent)-cover*0.5).clamp(0.,extent-cover);
+        let low=(origin[i] as f64-start).ceil() as i32;
+        let high=(origin[i] as f64+area[i] as f64-start-cover).floor() as i32;
+        if low>high{return Err("可见编辑区域超出工作区。".into());}
+        xy[i]=((screen_anchor[i]-extent*visual.anchor[i]).round() as i32).clamp(low,high);
+    }
+    Ok((xy,size,actual))
+}
+
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
-pub fn desktop_scale(window: Window, percent: f64) -> Result<f64, String> {
+pub fn desktop_scale(window: Window, percent: f64,visual:Option<EditorVisual>) -> Result<f64, String> {
     if window.label() != "main" {
         return Err("仅能编辑角色。".into());
     }
     let message = |e: tauri::Error| e.to_string();
-    let monitor = window
-        .current_monitor()
-        .map_err(message)?
-        .ok_or("显示器不可用")?;
+    let old_inner=window.inner_position().map_err(message)?;
+    let old_size=window.inner_size().map_err(message)?;
+    let visible_anchor=match visual {
+        Some(v) if v.valid()=>Some(v.screen_anchor([old_inner.x,old_inner.y],[old_size.width,old_size.height])),
+        Some(_)=>return Err("角色可见边界不可用。".into()),
+        None=>None,
+    };
+    // Any monitor choice and coordinate conversion is native physical px.
+    // The foot/seat anchor, rather than a largely transparent HWND, selects DPI.
+    let monitor=if let Some([x,y])=visible_anchor {window.monitor_from_point(x,y).map_err(message)?}
+        else{window.current_monitor().map_err(message)?}.ok_or("显示器不可用")?;
     let area = monitor.work_area();
     let p = window.outer_position().map_err(message)?;
     let s = window.outer_size().map_err(message)?;
-    let (xy, size, actual) = scale_bounds(
+    let (mut xy,size,actual)=if let (Some(v),Some(anchor))=(visual,visible_anchor){
+        visual_scale_bounds([area.position.x,area.position.y],[area.size.width,area.size.height],
+            anchor,monitor.scale_factor(),percent,v)?
+    }else{scale_bounds(
         [area.position.x, area.position.y],
         [area.size.width, area.size.height],
         [p.x + s.width as i32 / 2, p.y + s.height as i32],
         monitor.scale_factor(),
         percent,
-    )?;
+    )?};
+    // set_position addresses outer HWND, the measured renderer lives in client pixels.
+    if visual.is_some(){xy[0]+=p.x-old_inner.x;xy[1]+=p.y-old_inner.y;}
     window
         .set_size(tauri::PhysicalSize::new(size[0], size[1]))
         .map_err(message)?;
@@ -150,7 +192,7 @@ pub async fn verify_editor_route(window: Window, point:[f64;2]) -> Result<serde_
                         "transparent":style&(WS_EX_TRANSPARENT as isize)!=0,
                         "bottomNativeHitTests":HITS.load(Ordering::Relaxed),
                         "actualMouseDown":DOWNS.load(Ordering::Relaxed),
-                        "physical":[size.width,size.height]}))
+                        "physical":[size.width,size.height],"physicalOrigin":[origin.x,origin.y]}))
                 };
                 let result=run_probe();DestroyWindow(bottom);result
             }
@@ -165,6 +207,19 @@ pub async fn verify_editor_route(window: Window, point:[f64;2]) -> Result<serde_
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn visual_editor_scaling_preserves_anchor_across_negative_origin_and_target_dpi(){
+        let m=EditorVisual{low:[0.29,0.065],high:[0.88,0.91],anchor:[0.5,0.84]};
+        let old=m.screen_anchor([-1300,200],[640,520]);
+        let (pos,size,_)=visual_scale_bounds([-1920,-50],[1920,1080],old,1.5,100.,m).unwrap();
+        assert_eq!(size,[960,780]);
+        for (a,b) in old.iter().zip(m.screen_anchor(pos,size)){assert!((a-b).abs()<=0.5);}
+        let (left,size,_)=visual_scale_bounds([-1920,-50],[1920,1080],[-3000.,-200.],1.5,100.,m).unwrap();
+        assert!(left[0]< -1920); // only transparent client margins may protrude
+        for i in 0..2{assert!(left[i] as f64+size[i] as f64*m.low[i]>=([-1920,-50][i] as f64));}
+        assert!(visual_scale_bounds([0,0],[1000,800],old,1.5,100.,EditorVisual{anchor:[f64::NAN,0.],..m}).is_err());
+    }
+
     #[test]
     fn editing_keeps_the_foot_anchor_and_clamps_at_work_area_edges() {
         let at = |pct| scale_bounds([-1920, -50], [1920, 1000], [-900, 900], 1.25, pct);

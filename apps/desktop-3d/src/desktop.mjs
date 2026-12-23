@@ -403,11 +403,19 @@ function wire(onPosture = posture, contactCheck = null) {
       if(!renderer || !canvas) return null;
       // Render only current character + its own carried activity prop, never scene/toy-stage or another window.
       // The edit freeze avoids sampling a moving silhouette each frame.
+      const dpr=Math.min(devicePixelRatio,2);
+      const w=Math.round(innerWidth*dpr),h=Math.round(innerHeight*dpr);
+      if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
       renderer.render(frame);
       const gl=canvas.getContext('webgl2'), rgba=new Uint8Array(canvas.width*canvas.height*4);
       gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
       if(gl.getError()!==gl.NO_ERROR)return null;
-      return editorInkSnapshot(rgba,canvas.width,canvas.height);
+      const ink=editorInkSnapshot(rgba,canvas.width,canvas.height);
+      if(!ink)return null;
+      const support=renderer.editorScaleAnchor();
+      const candidate=support?.point;
+      const within=candidate&&candidate[0]>=ink.left&&candidate[0]<=ink.right&&candidate[1]>=ink.top&&candidate[1]<=ink.bottom;
+      return {...ink,anchor:within?support:{kind:'body',point:[(ink.left+ink.right)/2,(ink.top+ink.bottom)/2]}};
     },
     error: () => notice('操作未确认，请重试。'),
     edit: async value => { editing = value; if(value && edgeSource)await edgeSource.close(); if (!verifying) await visibility(); },
@@ -844,7 +852,38 @@ try {
       const s=await invoke('desktop_status');
       if(s.bubbleEdge?.session!=null)throw Error('unapproved window sensing session');
     }
-    await invoke('desktop_verify',{passed:true,stage:JSON.stringify({scope:'own private main + bottom',input:'OS hit-test only, no physical click',rows})});
+    const anchors=[];
+    const measure=async()=>{
+      const c=$('canvas');render(renderer,c,null,frame);
+      const support=renderer.editorScaleAnchor();
+      if(!support?.point)throw Error('fixture support unavailable '+JSON.stringify({locomotion:frame.locomotion,feet:frame.footContacts,activity:frame.activityPose}));
+      const native=await invoke('verify_editor_route',{point:[.5,.48]});
+      if(!native.physicalOrigin)throw Error('private physical origin unavailable');
+      return {kind:support.kind,point:support.point,size:native.physical,
+        at:native.physicalOrigin.map((x,i)=>x+native.physical[i]*support.point[i])};
+    };
+    for(const form of ['chibi','mature']){
+      await switchForm(form);
+      for(const [action,fixture,position] of [['idle','upper',[.5,.25]],['idle','ground',[.5,1]],['sit','seat',[.5,.55]]]){
+        await invoke('window_location',{target:position,stroll:null});await nav.sync();
+        const life=await posture(action);
+        if(life.display_posture!==action)throw Error(form+' '+action+' fixture posture did not settle');
+        for(let i=0;i<180;i++)stepBody(1/60);
+        render(renderer,$('canvas'),null,frame);
+        await controls.command('edit');if(!controls.editing())throw Error('scaling editor unavailable');
+        const before=await measure();
+        const expected=fixture==='seat'?before.kind==='seat':fixture==='upper'?before.kind==='visible soles':before.kind==='both soles'||before.kind.startsWith('sole ');
+        if(!expected)throw Error(form+' '+fixture+' wrong actual support '+JSON.stringify({before,locomotion:frame.locomotion,feet:frame.footContacts}));
+        for(const percent of [85,100]){
+          await controls.scale(percent);await wait(200);
+          const after=await measure(),drift=Math.hypot(...after.at.map((v,i)=>v-before.at[i]));
+          anchors.push({form,action,fixture,percent,before,after,drift});
+          if(after.kind!==before.kind||drift>2)throw Error('native support drift '+JSON.stringify(anchors.at(-1)));
+        }
+        $('.done').click();await wait(50);
+      }
+    }
+    await invoke('desktop_verify',{passed:true,stage:JSON.stringify({scope:'own private main + bottom',input:'OS hit-test only, no physical click',rows,anchors})});
   }else if(status.ledgeSupportCheck){
     stage='isolated native ledge and skinned soles';wire();await permit(true);
     const {checkLedgeSupport}=await import('./check_ledge_support.mjs');

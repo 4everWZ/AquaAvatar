@@ -94,7 +94,9 @@ export function installControls(ui) {
       while (nextZoom !== undefined) {
         const percent = nextZoom;
         nextZoom = undefined;
-        zoom = await invoke('desktop_scale', { percent });
+        const visual=editing()&&editInk?{low:[editInk.left,editInk.top],high:[editInk.right,editInk.bottom],anchor:editInk.anchor?.point}:null;
+        if(editing()&&!visual?.anchor)throw Error('当前角色支点不可用');
+        zoom = await invoke('desktop_scale', { percent,visual });
         $('.percent').textContent = Math.round(zoom) + '%';
         if (!ui.verifying) localStorage.setItem('aqua.scale', String(zoom));
       }

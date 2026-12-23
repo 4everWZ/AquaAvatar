@@ -4,6 +4,7 @@ import {elasticGeometry,elasticProfile} from './caudal_elastic.mjs';
 // COLOR_0, doubleSided, alphaMode (OPAQUE/MASK/BLEND) + alphaCutoff, non-skinned node transforms, and Chibi/Mature rigs.
 import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples, getActivityAnchors, faceWeights } from './pose_rotations.mjs';
 import { createActivityProps } from './activity_props.mjs';
+import {footSkinSamples,projectSoles} from './sole_probe.mjs';
 import { createFlukeProbe } from './fluke_contact.mjs';
 import { skinContactLabels, contactWeights, createContactReader } from './contact_surface.mjs';
 
@@ -410,6 +411,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
     col:u('uCol'), tex:u('uTex'), ht:u('uHasTex'), am:u('uAMode'), ac:u('uACut'), l:u('uL'), cam:u('uCam'), iso:u('uIsOut'),
   };
   let asset = null, prims = [], texs = [], bufs = [], assetGen = 0, disposed = false, props;
+  let editorSoles;
   let posedWorld, posedFrame, eyePivots=[], drawContact=null, contactReader=null, flukes, leafRay;
   let readyPromise = Promise.resolve();
   const jm = new Float32Array(MAX_JOINTS * 16), idM = mId(new Float32Array(16)), proj = new Float32Array(16), view = new Float32Array(16), vp = new Float32Array(16);
@@ -435,7 +437,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
   }
 
   function setAsset(next) {
-    posedWorld = posedFrame = null;drawContact=null;flukes=undefined;leafRay=undefined;
+    posedWorld = posedFrame = null;editorSoles=undefined;drawContact=null;flukes=undefined;leafRay=undefined;
     if (disposed) return;
     const gen = ++assetGen;
     clearGpu();
@@ -687,6 +689,35 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
     const at=k=>vp[k]*p[0]+vp[k+4]*p[1]+vp[k+8]*p[2]+vp[k+12],w=at(3);
     if(w<=0)return null;return [(.5+.5*at(0)/w),(.5-.5*at(1)/w)];
   }
+  // Only edit entry/resize needs this frozen support point; no per-frame skin scan.
+  function editorScaleAnchor(){
+    if(!asset||!posedWorld||!posedFrame||disposed)return null;
+    const seated=posedFrame.activityPose?.seated??0;
+    if(seated>.5){
+      const a=getActivityAnchors(asset.nodes,posedWorld,posedFrame);
+      if(a?.seat?.length===3){
+        const [x,y,z]=a.seat,point=projectPoint([x,Math.max(.001,y*Math.min(1,seated*1.4)),z]);
+        if(point)return {kind:'seat',point};
+      }
+    }
+    if(editorSoles===undefined){
+      const feet=Object.fromEntries(['L','R'].map(side=>[side,asset.nodes.findIndex(n=>
+        n.name==='J_Bip_'+side+'_Foot'||n.name==='foot.'+side)]));
+      editorSoles=asset.skins.length===1&&Object.values(feet).every(i=>i>=0)?
+        footSkinSamples(asset,feet,m=>Boolean(m&&/Patent shoes|Shoes_01_CLOTH/i.test(m.name))):null;
+    }
+    if(!editorSoles)return null;
+    const projected=projectSoles(editorSoles,posedWorld,projectPoint);
+    const planted=['L','R'].filter(side=>posedFrame.footContacts?.[side]?.planted&&projected[side]);
+    const visible=['L','R'].filter(side=>projected[side]);
+    const chosen=planted.length?planted:visible;
+    if(!chosen.length)return null;
+    const point=[0,1].map(i=>chosen.reduce((sum,side)=>sum+projected[side][i],0)/chosen.length);
+    // A desktop idle can still be in free-space navigation (unplanted at
+    // screen Y>0). Pin its actual visible soles for visual framing without
+    // claiming floor contact; physical ground support remains a separate state.
+    return {kind:planted.length?(planted.length===2?'both soles':'sole '+planted[0]):'visible soles',point};
+  }
   function pickElasticLeaf(x,y){
     const geo=elasticGeometry(asset);if(!geo?.indentation||!posedWorld||disposed||contactAt(x,y).part!=='tail')return null;
     if(leafRay===undefined)leafRay=createFlukeProbe(asset,{tailMesh:geo.mesh,tailPrimitive:geo.primitive});
@@ -705,5 +736,5 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
     if(!drawContact||disposed)return {part:null,alpha:0};
     return (contactReader??=createContactReader(gl)).read(x,y,canvas.width,canvas.height,drawContact);
   }
-  return { setAsset, whenTexturesReady: () => readyPromise, render, contactAt, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, tailTarget, gazeTarget, dispose };
+  return { setAsset, whenTexturesReady: () => readyPromise, render, contactAt, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }
