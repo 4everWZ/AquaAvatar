@@ -39,6 +39,7 @@
 !/tools/
 !/tools/**/
 !/tools/**/*.py
+!/apps/desktop-3d/tests/forearm_kernel/certificate.cpp
 !/tools/art-pipeline/direct3d/scripts/mesh_depth_envelope.cpp
 !/tools/art-pipeline/direct3d/scripts/mesh_raster.cpp
 !/tools/art-pipeline/direct3d/scripts/leaf_hold_fixture.html
