@@ -35,8 +35,9 @@ function supportTriangles(anchors,task){
  createActivityProps(gl,{}).draw(anchors,task);if(layers.length!==4)throw Error('expected only four actual cushion layers');return layers;
 }
 for(const form of ['chibi','mature']){
- const folder=path.join(repo,'.local','reviews','volume-graft',form);
- for(const [version,fn] of Object.entries({original:path.join(repo,'.local','models',form+'_milestones','r18_flow','aqua_'+form+'_r18_flow.glb'),guide:path.join(folder,'Aqua.glb')})){
+ const base=path.join(repo,'.local','reviews','volume-graft',form),socket=process.argv.includes('--socket');
+ const folder=socket?path.join(base,'waist-fit'):base;
+ for(const [version,fn] of Object.entries({original:socket?path.join(base,'Aqua.glb'):path.join(repo,'.local','models',form+'_milestones','r18_flow','aqua_'+form+'_r18_flow.glb'),guide:path.join(folder,'Aqua.glb')})){
   const rig=parseGlbBrowser(fs.readFileSync(fn));prepareTailFloorSamples(rig);
   const output={form,version,nodeNames:rig.nodes.map(n=>n.name),poses:{}};
   const poses={neutral:{f:make('idle')},seated:{f:make('sit')},midlift:risingMidpoint(rig,form)};

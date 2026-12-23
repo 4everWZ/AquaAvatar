@@ -82,10 +82,10 @@ def render_pose(tmp,out,form,name,parts,support,H):
     return {'yawDeg':139,'trackedHoleCenterBlenderM':np.round(center,6).tolist(),'orthoScaleM':cd.ortho_scale,'sagittalSectionXM':cutx}
 
 def main():
-    cli=argparse.ArgumentParser();cli.add_argument('--form',choices=['chibi','mature'],required=True);cli.add_argument('--metrics-only',action='store_true');arg=cli.parse_args(sys.argv[sys.argv.index('--')+1:])
-    form=arg.form;dest=REPO/'.local/reviews/volume-graft'/form;out=dest/'waist';out.mkdir(exist_ok=True)
+    cli=argparse.ArgumentParser();cli.add_argument('--form',choices=['chibi','mature'],required=True);cli.add_argument('--metrics-only',action='store_true');cli.add_argument('--socket',action='store_true');arg=cli.parse_args(sys.argv[sys.argv.index('--')+1:])
+    form=arg.form;base=REPO/'.local/reviews/volume-graft'/form;dest=base/'waist-fit' if arg.socket else base;out=dest/'waist';out.mkdir(exist_ok=True)
     src=REPO/'.local/models'/f'{form}_milestones/r18_flow';H=json.loads((src/'metrics.json').read_text(encoding='utf8'))['body_anchors']['crown_z_m']
-    old=RuntimeSkin(src/f'aqua_{form}_r18_flow.glb');new=RuntimeSkin(dest/'Aqua.glb')
+    old=RuntimeSkin(base/'Aqua.glb' if arg.socket else src/f'aqua_{form}_r18_flow.glb');new=RuntimeSkin(dest/'Aqua.glb')
     states={v:json.loads((dest/f'{v}-review-poses.json').read_text(encoding='utf8')) for v in ['original','guide']}
     for mesh,what in ((old,'original'),(new,'guide')):
         if states[what]['nodeNames']!=[n.get('name',f'Node_{i}') for i,n in enumerate(mesh.json['nodes'])]:raise ValueError('pose/GLB node identities changed')

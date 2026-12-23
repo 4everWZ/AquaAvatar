@@ -35,6 +35,24 @@ python tools/art-pipeline/direct3d/tests/test_waist_geometry.py
 
 来源 GLB、工作 GLB 与日用安装分开。接触面数比较使用不变的衣料三角 ID；记录新增和清除的面，合计相同也可能只是穿插位置移动了。隔离绘制的中立、坐姿和真实抬尾半程只测三个姿势。[本轮实测及下一步](../../evaluations/results/figure-review.md#四视共享体积与实际衣层2026-12-23)。
 
+### 腰后装配：在同一裤孔试不同接法
+
+先完成上面的共享体积和姿态输出。从同一闭合裤孔与包边取得截面，选接法时同时看裤料实际穿插、孔外弯折应变、裙衬与包边。完整测试会给每种形态试十组成对候选。坐垫必须按独立支撑物记录。
+
+```powershell
+foreach ($f in 'chibi','mature') {
+    & $blender --background --factory-startup --disable-autoexec --threads 3 --python-exit-code 1 --python "$s/fit_waist_socket.py" -- --form $f
+}
+node "$s/runtime_waist_poses.mjs" --socket
+foreach ($f in 'chibi','mature') {
+    & $blender --background --factory-startup --disable-autoexec --threads 4 --python-exit-code 1 --python "$s/blender_waist_check.py" -- --form $f --socket
+}
+python "$s/socket_kinematics.py"
+python "$s/shared_volume_sheets.py" socket
+```
+
+`waist-fit/waist/` 内三行依次为站、坐和半程抬起，三列依次为全衣、仅隐藏外裙和真实剖面。对照上层同名 `waist/` 目录核查体量、间隙及夹痕；模型文件和完整结果留在本机。
+
 ## 命令和产物
 
 在仓库根目录使用项目固定的 pnpm 和 uv 锁。用新的两位版号替换下方的 NN，保留已有审查结果。先按[工作流](../../.agents/skills/aqua-modeling-harness/references/image-to-rigged-aqua.md#当前原画与下一次有判别力的生成)准备两组 `current-<form>` 真实面板，再备好已有候选的五个全身机位。记录明确绑定原画组；旧记录只能对照。初始化只创建缺少的记录。
