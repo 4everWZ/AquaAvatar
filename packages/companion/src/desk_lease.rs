@@ -3,6 +3,16 @@
 // Persistent Life and free-form model text never construct tickets.
 const READY_MS: u64 = 2500;
 const OFFER_MS: u64 = 3000;
+/// Separate calibrated rig/support profiles; neither implies the other.
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum DeskProfile{QRepairedDualArm,MatureSingleArm}
+impl DeskProfile{
+    pub fn matches_form(self,form:&str)->bool{match self{
+        Self::QRepairedDualArm=>form=="q",Self::MatureSingleArm=>form=="mature"
+    }}
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Context {
     pub epoch: u64,
@@ -10,7 +20,7 @@ pub struct Context {
     pub model_epoch: u64,
     pub stamp: u64,
     pub enabled: bool,
-    pub repaired_q: bool,
+    pub profile: Option<DeskProfile>,
     pub visible: bool,
     pub grounded_idle: bool,
     pub conflict: bool,
@@ -30,13 +40,13 @@ impl Context {
     fn eligible(self, now: u64) -> bool {
         self.fresh(now)
             && self.enabled
-            && self.repaired_q
+            && self.profile.is_some()
             && self.visible
             && self.grounded_idle
             && !self.conflict
     }
     fn same(self, o: Self) -> bool {
-        self.epoch == o.epoch && self.revision == o.revision && self.model_epoch == o.model_epoch
+        self.epoch == o.epoch && self.revision == o.revision && self.model_epoch == o.model_epoch && self.profile == o.profile
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -233,7 +243,7 @@ mod test {
             model_epoch: 7,
             stamp: 30,
             enabled: true,
-            repaired_q: true,
+            profile: Some(DeskProfile::QRepairedDualArm),
             visible: true,
             grounded_idle: true,
             conflict: false,
@@ -268,6 +278,22 @@ mod test {
         assert!(l.view().is_none());
     }
     #[test]
+    fn desk_profiles_are_distinct_and_cannot_inherit_a_ticket(){
+        let q=DeskProfile::QRepairedDualArm;let m=DeskProfile::MatureSingleArm;
+        assert!(q.matches_form("q")&&!q.matches_form("mature"));
+        assert!(m.matches_form("mature")&&!m.matches_form("q"));
+        assert!(!m.matches_form("chibi")&&!q.matches_form("unknown"));
+        let mut l=DeskLease::default();let a=c();
+        assert_eq!(l.request(Action::Invite,a,30),Outcome::Pending);let old=l.view().unwrap().id;
+        let b=Context{profile:Some(m),..a};
+        assert!(!l.claim(old,b,31));assert!(l.view().is_none());
+        assert_eq!(l.request(Action::Invite,b,32),Outcome::Pending);let new=l.view().unwrap().id;
+        assert!(new>old&&!l.cancel_ticket(old)&&!l.scene_gone(old));assert!(l.claim(new,b,33));
+        assert!(l.receipt(new,b,1,34,DrawState::Started));
+        assert!(!l.receipt(new,a,2,35,DrawState::SampledHeld));
+        assert_eq!(l.view().unwrap().phase,Phase::Retreating);assert!(l.scene_gone(new));
+    }
+    #[test]
     fn offer_is_not_held_claim_once_actual_receipt_stop() {
         let mut l = DeskLease::default();
         let c = c();
@@ -289,7 +315,7 @@ mod test {
     fn refusal_for_all_noneligible_contexts() {
         for x in [
             Context {
-                repaired_q: false,
+                profile: None,
                 ..c()
             },
             Context {
@@ -366,7 +392,7 @@ mod test {
 pub struct Registration {
     pub epoch: u64,
     pub model_epoch: u64,
-    pub repaired_q: bool,
+    pub profile: Option<DeskProfile>,
     pub visible: bool,
     pub grounded_idle: bool,
     pub conflict: bool,
@@ -376,6 +402,7 @@ pub struct Registration {
 pub struct View {
     pub id: u64,
     pub phase: Phase,
+    pub model_epoch: u64,
 }
 impl DeskLease {
     pub fn generation(&self) -> u64 {
@@ -385,6 +412,7 @@ impl DeskLease {
         self.view().map(|t| View {
             id: t.id,
             phase: t.phase,
+            model_epoch: t.context.model_epoch,
         })
     }
     pub fn directive(&self) -> Option<&'static str> {

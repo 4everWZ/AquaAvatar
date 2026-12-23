@@ -445,9 +445,93 @@ fn preview_surface_asset(form:&str)->Result<PathBuf,String>{
     Ok(file)
 }
 
+
+#[cfg(feature = "desktop-tauri")]
+use aqua_companion::desk_lease::DeskProfile;
+#[cfg(feature = "desktop-tauri")]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+enum DeskForm{Q,Mature}
+#[cfg(feature = "desktop-tauri")]
+impl DeskForm{fn parse(s:&str)->Option<Self>{match s{"chibi"=>Some(Self::Q),"mature"=>Some(Self::Mature),_=>None}}}
+#[cfg(feature = "desktop-tauri")]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+enum LoadPhase{Reserved,Reading,Ready(Option<DeskProfile>),Committed(Option<DeskProfile>)}
+#[cfg(feature = "desktop-tauri")]
+#[derive(Default)]
+pub(super) struct DeskLoad{current:Option<(u64,DeskForm,LoadPhase)>}
+#[cfg(feature = "desktop-tauri")]
+impl DeskLoad{
+    fn begin(&mut self,f:DeskForm)->Option<u64>{
+        let g=self.current.map_or(0,|(old,_,_)|old).checked_add(1)?;
+        self.current=Some((g,f,LoadPhase::Reserved));Some(g)
+    }
+    fn claim_read(&mut self,g:u64,f:DeskForm)->bool{
+        if self.current!=Some((g,f,LoadPhase::Reserved)){return false;}
+        self.current=Some((g,f,LoadPhase::Reading));true
+    }
+    fn read(&mut self,g:u64,f:DeskForm,profile:Option<DeskProfile>)->bool{
+        if self.current!=Some((g,f,LoadPhase::Reading)){return false;}
+        self.current=Some((g,f,LoadPhase::Ready(profile)));true
+    }
+    fn commit(&mut self,g:u64,f:DeskForm)->bool{
+        if let Some((epoch,form,LoadPhase::Ready(profile)))=self.current{
+            if epoch==g&&form==f{self.current=Some((g,f,LoadPhase::Committed(profile)));return true;}
+        }false
+    }
+    fn committed(&self,g:u64)->Option<Option<DeskProfile>>{
+        match self.current{Some((epoch,_,LoadPhase::Committed(p))) if epoch==g=>Some(p),_=>None}
+    }
+}
+#[cfg(feature = "desktop-tauri")]
+// Exact Q asset + verified dual-arm controller. Known Mature bytes by themselves are not a verified reach.
+fn profile_for_digest(form:DeskForm,sha:&str)->Option<DeskProfile>{
+    (form==DeskForm::Q && sha=="6c7b0c0e6e1734377b569d24ccd01f36a27e5424ba38d0290bae2d7717488ab4")
+        .then_some(DeskProfile::QRepairedDualArm)
+}
+#[cfg(feature = "desktop-tauri")]
+fn actual_desk_profile(form:DeskForm,bytes:&[u8])->Option<DeskProfile>{
+    use sha2::{Sha256,Digest};
+    if form!=DeskForm::Q{return None;}
+    let sha=Sha256::digest(bytes).iter().map(|b|format!("{b:02x}")).collect::<String>();
+    profile_for_digest(form,&sha)
+}
+#[cfg(all(feature = "desktop-tauri",test))]
+#[test]
+fn actual_desk_load_generation_and_digest_gate(){
+    use DeskForm::*;use DeskProfile::*;
+    const QH:&str="6c7b0c0e6e1734377b569d24ccd01f36a27e5424ba38d0290bae2d7717488ab4";
+    const MH:&str="95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe";
+    assert_eq!(profile_for_digest(Q,QH),Some(QRepairedDualArm));
+    assert_eq!(profile_for_digest(Mature,MH),None);assert_eq!(profile_for_digest(Q,MH),None);assert_eq!(profile_for_digest(Mature,QH),None);
+    assert_eq!(actual_desk_profile(Q,b"pretend glb"),None);
+    let mut s=DeskLoad::default();assert_eq!(s.begin(Q),Some(1));assert!(!s.read(1,Q,Some(QRepairedDualArm)));
+    assert!(s.claim_read(1,Q));assert!(!s.claim_read(1,Q));assert!(s.read(1,Q,Some(QRepairedDualArm)));assert!(s.commit(1,Q));assert!(!s.commit(1,Q));
+    // A recreated WebView (no previous JS epoch) gets a fresh native serial.
+    assert_eq!(s.committed(1),Some(Some(QRepairedDualArm)));assert_eq!(s.begin(Q),Some(2));assert_eq!(s.committed(1),None);assert!(!s.claim_read(1,Q));assert!(!s.claim_read(2,Mature));assert!(s.claim_read(2,Q));assert!(!s.commit(1,Q));
+    assert_eq!(s.begin(Mature),Some(3));assert!(!s.read(2,Q,Some(QRepairedDualArm)));assert!(!s.claim_read(2,Q));assert!(!s.commit(3,Mature));
+    assert!(s.claim_read(3,Mature));assert!(s.read(3,Mature,None));assert!(!s.commit(3,Q));assert!(s.commit(3,Mature));assert_eq!(s.committed(3),Some(None));
+    assert_eq!(s.begin(Mature),Some(4));assert!(s.claim_read(4,Mature));assert!(s.read(4,Mature,Some(MatureSingleArm)));assert!(s.commit(4,Mature));assert_eq!(s.committed(4),Some(Some(MatureSingleArm)));
+}
+
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
-pub fn avatar_asset(form: String) -> Result<tauri::ipc::Response, String> {
+pub fn avatar_begin_load(window:Window,state:State<'_,DesktopHostState>,form:String)->Result<u64,String>{
+    if !state.preview_air_ball||window.label()!="main"{return Err("当前窗口没有试用形态装载权限。".into());}
+    let f=DeskForm::parse(&form).ok_or("不支持此形态。")?;
+    let mut gate=state.desk_load.lock().map_err(|_|"无法读取形态装载状态。")?;
+    let g=gate.begin(f).ok_or("形态代际已耗尽。")?;
+    state.chat.desktop_desk_invalidate_load(1)?;Ok(g)
+}
+#[cfg(feature = "desktop-tauri")]
+#[tauri::command]
+pub fn avatar_asset(window:Window,state:State<'_,DesktopHostState>,form: String,model_epoch:Option<u64>) -> Result<tauri::ipc::Response, String> {
+    // Native mint precedes IO; claim the outstanding request exactly once.
+    let load=if state.preview_air_ball{
+        if window.label()!="main"{return Err("当前窗口没有装载形态权限。".into());}
+        let g=model_epoch.ok_or("缺少形态装载代际。")?;let f=DeskForm::parse(&form).ok_or("不支持此形态。")?;
+        let mut gate=state.desk_load.lock().map_err(|_|"无法读取形态装载状态。")?;
+        if !gate.claim_read(g,f){return Err("旧形态或重复装载请求。".into());}Some((g,f))
+    }else{None};
     let study =
         std::env::args().find_map(|arg| arg.strip_prefix("--verify-model=").map(str::to_owned));
     let path = match study {
@@ -467,19 +551,31 @@ pub fn avatar_asset(form: String) -> Result<tauri::ipc::Response, String> {
             std::env::args().any(|a| a == "--legacy-model"),
         )?,
     };
-    std::fs::read(path)
-        .map(tauri::ipc::Response::new)
-        .map_err(|_| "本地模型不可用。".into())
+    let bytes=std::fs::read(path).map_err(|_|"本地模型不可用。")?;
+    if let Some((g,f))=load{
+        let profile=actual_desk_profile(f,&bytes);
+        let mut gate=state.desk_load.lock().map_err(|_|"无法读取形态装载状态。")?;
+        if !gate.read(g,f,profile){return Err("旧形态装载结果。".into());}
+    }
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
 pub fn avatar_form(
     app:tauri::AppHandle,
+    window:Window,
     state: State<'_, DesktopHostState>,
     form: String,
+    model_epoch:Option<u64>,
 ) -> Result<aqua_companion::life::LifeSnapshot, String> {
     model_path(&form)?;
+    // Hold the same host lock through set_form: no newer byte request can interleave with this commit.
+    let _load=if state.preview_air_ball{
+        if window.label()!="main"{return Err("当前窗口没有装载形态权限。".into());}
+        let mut gate=state.desk_load.lock().map_err(|_|"无法读取形态装载状态。")?;
+        if !gate.commit(model_epoch.ok_or("缺少形态代际。")?,DeskForm::parse(&form).ok_or("不支持此形态。")?){return Err("旧形态或未完成的装载。".into());}Some(gate)
+    }else{None};
     super::bubble_edge::host::revoke(&state);
     super::readback::revoke(&app,&state);
     state.decision_epoch.fetch_add(1, Ordering::AcqRel);
@@ -598,6 +694,9 @@ pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::
         "chat": state.chat.action(1, "state", "")?,
     });
     result["ownDeskCheck"]=(state.preview_air_ball&&packaged_own_desk_check()).into();
+    let desk_reload = state.preview_air_ball && packaged_own_desk_check() && std::env::args().any(|a|a=="--with-own-desk-reload");
+    result["deskReloadCheck"]=desk_reload.into();
+    if desk_reload { result["deskReloadTicket"]=serde_json::to_value(state.chat.desktop_desk_view(1)?).map_err(|_|"无法读取当前小桌状态。")?; }
     if state.preview_air_ball&&desk_chat_check(){
         use std::sync::atomic::Ordering;
         result["deskChatCheck"]=true.into();
@@ -781,10 +880,31 @@ fn air_ball_json(value:Option<aqua_companion::air_ball::AirBall>)->serde_json::V
     value.map(|b|serde_json::json!({"lease":b.lease,"revision":b.revision,"center":b.center,"radius":b.radius,"spent":b.spent,"from":b.from})).unwrap_or(serde_json::Value::Null)
 }
 #[cfg(feature = "desktop-tauri")]
+// Existing Q renderer checks exact loaded GLB bytes before reporting repaired_q.
+// Mature remains closed until its independently reviewed renderer and model admission are wired.
+fn admitted_desk_profile(actual:Option<DeskProfile>,legacy:Option<bool>,profile:Option<DeskProfile>)->Option<DeskProfile>{
+    use DeskProfile::*;
+    match (actual,legacy,profile){
+        (Some(QRepairedDualArm),Some(true),None|Some(QRepairedDualArm))|(Some(QRepairedDualArm),None,Some(QRepairedDualArm))=>Some(QRepairedDualArm),
+        _=>None
+    }
+}
+#[cfg(all(feature = "desktop-tauri",test))]
+#[test]
+fn desktop_desk_registration_legacy_and_profile_gate(){
+    use DeskProfile::*;
+    assert_eq!(admitted_desk_profile(Some(QRepairedDualArm),Some(true),None),Some(QRepairedDualArm));
+    assert_eq!(admitted_desk_profile(Some(MatureSingleArm),None,Some(MatureSingleArm)),None);
+    assert_eq!(admitted_desk_profile(None,Some(true),None),None);
+    assert_eq!(admitted_desk_profile(Some(QRepairedDualArm),None,Some(MatureSingleArm)),None);
+    assert_eq!(admitted_desk_profile(Some(MatureSingleArm),Some(true),Some(MatureSingleArm)),None);
+}
+
+#[cfg(feature = "desktop-tauri")]
 #[derive(serde::Deserialize)]
 #[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
 pub enum DeskRequest{
-    Register{epoch:u64,model_epoch:u64,repaired_q:bool,visible:bool,grounded_idle:bool,conflict:bool,enabled:bool},
+    Register{epoch:u64,model_epoch:u64,repaired_q:Option<bool>,profile:Option<aqua_companion::desk_lease::DeskProfile>,visible:bool,grounded_idle:bool,conflict:bool,enabled:bool},
     Offer,Cancel{ticket:u64},Claim{ticket:u64},
     Receipt{ticket:u64,frame:u64,draw:aqua_companion::desk_lease::DrawState},SceneGone{ticket:u64},
 }
@@ -796,7 +916,11 @@ pub fn desktop_desk(window:Window,state:State<'_,DesktopHostState>,req:DeskReque
     let visible=window.is_visible().unwrap_or(false)&&!window.is_minimized().unwrap_or(true)&&edge_allowed(&state);
     // Main's first-party renderer reports its actual compiled asset and posed state; native independently checks current window/host, domain checks Q/current revision and ticket.
     Ok(match req{
-        DeskRequest::Register{epoch,model_epoch,repaired_q,visible:shown,grounded_idle,conflict,enabled}=>serde_json::to_value(state.chat.desktop_desk_register(1,Registration{epoch,model_epoch,repaired_q,visible:shown&&visible,grounded_idle,conflict:conflict||!visible,enabled})?).map_err(|e|e.to_string())?,
+        DeskRequest::Register{epoch,model_epoch,repaired_q,profile,visible:shown,grounded_idle,conflict,enabled}=>{
+            let gate=state.desk_load.lock().map_err(|_|"无法读取形态装载状态。")?;
+            let actual=gate.committed(model_epoch).ok_or("旧形态或未完成的装载。")?;
+            serde_json::to_value(state.chat.desktop_desk_register(1,Registration{epoch,model_epoch,profile:admitted_desk_profile(actual,repaired_q,profile),visible:shown&&visible,grounded_idle,conflict:conflict||!visible,enabled})?).map_err(|e|e.to_string())?
+        },
         DeskRequest::Offer=>{if !visible{return Err("当前桌宠不可用。".into());}serde_json::to_value(state.chat.desktop_desk_offer(1)?).map_err(|e|e.to_string())?},
         DeskRequest::Cancel{ticket}=>serde_json::json!(state.chat.desktop_desk_cancel_ticket(1,ticket)?),
         DeskRequest::Claim{ticket}=>serde_json::json!(visible&&state.chat.desktop_desk_claim(1,ticket)?),

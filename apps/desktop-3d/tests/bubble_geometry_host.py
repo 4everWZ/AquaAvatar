@@ -102,6 +102,7 @@ def main():
     modes.add_argument("--actions",action="store_true",help="Verify seven actual actions on both models with the current debug build on the private desktop.")
     modes.add_argument("--package",type=Path,help="Exercise seven real actions on both models inside a local packaged Aqua.exe on the same private desktop.")
     parser.add_argument('--test-package-air-ball',action='store_true',help='Exercise the two real hands of both original packaged rigs; the isolated preview identity is mandatory.')
+    parser.add_argument('--with-own-desk-reload',action='store_true',help='Reload same private native Q WebView while desk held; confirm exact retirement and new ticket.')
     parser.add_argument('--with-own-desk-chat',action='store_true',help='Additional native typed chat and delayed classifier desk ticket replay; in-memory fixture only.')
     parser.add_argument('--test-package-desk',action='store_true',help='Actual own blue/gold desk in isolated packaged Q, physical input not injected.')
     parser.add_argument('--test-package-body',action='store_true',help='Test two-sided, low-latency reading response on the actual preview models, on the private desktop only.')
@@ -118,6 +119,7 @@ def main():
     if opts.own_bubble_egress:opts.own_bubble_flow=True
     if opts.own_bubble_flow:
         opts.ledge_cadence=opts.system_renderer=opts.surface_trace=opts.surface_pipe=opts.surface_flow=opts.surface_preview_model=True
+    if opts.with_own_desk_reload and (not opts.test_package_desk or opts.with_own_desk_chat):parser.error('--with-own-desk-reload needs its own --test-package-desk replay')
     if opts.with_own_desk_chat and not opts.test_package_desk:parser.error('--with-own-desk-chat requires --test-package-desk')
     if opts.test_package_desk and (not opts.package or opts.test_package_body or opts.test_package_air_ball or opts.test_package_editor):parser.error('--test-package-desk requires its own isolated --package replay')
     if opts.test_package_body and (not opts.package or opts.test_package_air_ball): parser.error('--test-package-body requires its own --package replay')
@@ -166,6 +168,7 @@ def main():
             if not exe.parent.name.endswith('-preview'):raise SystemExit('Desk requires isolated preview.')
             flag+=' --with-editor-routing --with-own-desk-check'
             if opts.with_own_desk_chat:flag+=' --with-own-desk-chat'
+            if opts.with_own_desk_reload:flag+=' --with-own-desk-reload'
         if opts.test_package_editor:
             if not exe.parent.name.endswith('-preview'): raise SystemExit('Editor routing requires the isolated preview.')
             flag+=' --with-editor-routing'
@@ -303,32 +306,43 @@ def main():
                 if opts.test_package_desk:
                     slip=Path(profile)/'own-desk-result.json';receipt=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None
                     if result.value or not receipt or receipt.get('passed') is not True:raise RuntimeError('Packaged own desk did not pass: '+str((receipt or {}).get('report','missing')))
-                    report=json.loads(receipt['report']);rows=report['rows'];cases={r['case'] for r in rows};held=[r for r in rows if r['phase']=='held']
-                    if not({'explicit remove','visible body touch','normal drag dispatch (no OS drag)','open chat','switch to Mature'}<=cases and len(held)==5 and all(r['visibleDesk'] and r['contactSampled'] and r['heldFrames']>=10 and r['feetDriftMm']<=1 for r in held) and report['windowUnchanged'] and report['chatUnchanged'] and not report['physicalOsInput'] and not report['fullMeshCertified']):raise RuntimeError('Missing actual desk acceptance/restart evidence')
-                    if opts.with_own_desk_chat:
-                        flow=report.get('chatFlow') or {}
-                        if flow.get('typedTurns')!=4 or flow.get('extraMessages')!=0 or flow.get('lateReturned')!=3 or not flow.get('newTicket',0)>flow.get('firstTicket',0)>0:raise RuntimeError('Missing native chat ticket and revoke chain')
-                    sheet=Path(profile)/'Aqua-own-desk-witness.png';menu=Path(profile)/'Aqua-own-desk-menu.bmp'
-                    if not sheet.is_file() or sheet.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n' or not menu.is_file() or menu.read_bytes()[:2]!=b'BM':raise RuntimeError('Missing owned-window visual evidence')
-                    seq=Path(profile)/'Aqua-own-desk-sequence.png';frames=report.get('sequenceFrames',[])
-                    if not seq.is_file() or seq.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n' or not 5<=len(frames)<=6 or not {'idle','approach','held','egress'}<={f['phase'] for f in frames} or frames[-1]['phase']!='idle' or any(a['frameId']>=b['frameId'] or a['ms']>b['ms'] for a,b in zip(frames,frames[1:])):raise RuntimeError('Missing real first-action canvas sequence')
-                    vf=report.get('videoFrames',[]);n=len(vf)
-                    if report.get('videoFps')!=15 or report.get('simulationHz')!=60 or not 30<=n<=160 or any(f['tick']!=i*4 or f['foreground']<=0 or (i and f['frameId']<=vf[i-1]['frameId']) for i,f in enumerate(vf)) or not {'idle','approach','held','egress'}<={f['phase'] for f in vf} or vf[-1]['phase']!='idle':raise RuntimeError('Missing real actual-drawn simulation tick video frames')
-                    if any(not (Path(profile)/f'own-desk-frame-{i:03}.png').is_file() for i in range(n)):raise RuntimeError('Missing bounded private video image frames')
-                    import subprocess
-                    ffmpeg,ffprobe=shutil.which('ffmpeg'),shutil.which('ffprobe')
-                    if not ffmpeg or not ffprobe:raise RuntimeError('ffmpeg and ffprobe required for private actual-action playback')
-                    movie=Path(profile)/'Aqua-own-desk.mp4'
-                    subprocess.run([ffmpeg,'-hide_banner','-loglevel','error','-y','-framerate','15','-start_number','0','-i',str(Path(profile)/'own-desk-frame-%03d.png'),'-frames:v',str(n),'-an','-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',str(movie)],check=True,timeout=120)
-                    info=json.loads(subprocess.check_output([ffprobe,'-v','error','-count_frames','-show_streams','-show_format','-of','json',str(movie)],timeout=30));stream=info['streams'][0]
-                    if len(info['streams'])!=1 or stream['codec_type']!='video' or (stream['width'],stream['height'])!=(640,520) or stream['avg_frame_rate']!='15/1' or int(stream['nb_read_frames'])!=n or abs(float(info['format']['duration'])-n/15)>.12:raise RuntimeError('Encoded playback does not match actual simulation ticks')
-                    report['videoProbe']={'frames':n,'fps':15,'width':640,'height':520,'durationSeconds':float(info['format']['duration'])}
-                    dst=runtime/'own-desk'/('packaged-chat' if opts.with_own_desk_chat else 'packaged');dst.mkdir(parents=True,exist_ok=True);shutil.copyfile(movie,dst/movie.name);shutil.copyfile(sheet,dst/sheet.name);shutil.copyfile(menu,dst/menu.name);shutil.copyfile(seq,dst/seq.name)
-                    sd=report.get('sideDiagnostic',{});side=Path(profile)/'Aqua-own-desk-side.png'
-                    if sd.get('passed') is not True:raise RuntimeError('Missing same-pose side review: '+str(sd.get('reason','unknown')))
-                    if not side.is_file() or side.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n' or len(sd.get('panels',[]))!=3 or any(not q['matchingPoseAndMorphs'] or q['sourceFrameId'] not in {f['frameId'] for f in frames} for q in sd['panels']):raise RuntimeError('Side diagnostic does not match actual front frame sources')
-                    shutil.copyfile(side,dst/side.name)
-                    (dst/'actual-native.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                    if opts.with_own_desk_reload:
+                        report=json.loads(receipt['report']);r=report['reload'];old=r['old'];reclaim=r['reclaim'];draws=r['draws']
+                        if not (r['actualNavigation']=='reload' and r['documentTimeOrigin']!=old['documentTimeOrigin'] and r['newModelEpoch']>old['modelEpoch'] and r['newTicket']>old['ticket'] and r['oldRetired'] and r['finalRetired'] and reclaim['oldTicket']==old['ticket'] and reclaim['oldModelEpoch']==old['modelEpoch'] and reclaim['newModelEpoch']==r['newModelEpoch'] and reclaim['attached'] is False and reclaim['accepted'] is True and not report['physicalOsInput']):raise RuntimeError('Missing exact native reload/retirement evidence')
+                        if len(draws)!=3 or [v['deskAttached'] for v in draws]!=[False,True,False] or any(v['foreground']<=0 for v in draws):raise RuntimeError('Missing true post-reload bare/held/retired render evidence')
+                        dst=runtime/'own-desk'/'packaged-reload';dst.mkdir(parents=True,exist_ok=True)
+                        for name in ('Aqua-own-desk-sequence.png','Aqua-own-desk-witness.png'):
+                            image=Path(profile)/name
+                            if not image.is_file() or image.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n':raise RuntimeError('Missing real reload canvas capture')
+                            shutil.copyfile(image,dst/name)
+                        (dst/'actual-native.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                    else:
+                        report=json.loads(receipt['report']);rows=report['rows'];cases={r['case'] for r in rows};held=[r for r in rows if r['phase']=='held']
+                        if not({'explicit remove','visible body touch','normal drag dispatch (no OS drag)','open chat','switch to Mature'}<=cases and len(held)==5 and all(r['visibleDesk'] and r['contactSampled'] and r['heldFrames']>=10 and r['feetDriftMm']<=1 for r in held) and report['windowUnchanged'] and report['chatUnchanged'] and not report['physicalOsInput'] and not report['fullMeshCertified']):raise RuntimeError('Missing actual desk acceptance/restart evidence')
+                        if opts.with_own_desk_chat:
+                            flow=report.get('chatFlow') or {}
+                            if flow.get('typedTurns')!=4 or flow.get('extraMessages')!=0 or flow.get('lateReturned')!=3 or not flow.get('newTicket',0)>flow.get('firstTicket',0)>0:raise RuntimeError('Missing native chat ticket and revoke chain')
+                        sheet=Path(profile)/'Aqua-own-desk-witness.png';menu=Path(profile)/'Aqua-own-desk-menu.bmp'
+                        if not sheet.is_file() or sheet.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n' or not menu.is_file() or menu.read_bytes()[:2]!=b'BM':raise RuntimeError('Missing owned-window visual evidence')
+                        seq=Path(profile)/'Aqua-own-desk-sequence.png';frames=report.get('sequenceFrames',[])
+                        if not seq.is_file() or seq.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n' or not 5<=len(frames)<=6 or not {'idle','approach','held','egress'}<={f['phase'] for f in frames} or frames[-1]['phase']!='idle' or any(a['frameId']>=b['frameId'] or a['ms']>b['ms'] for a,b in zip(frames,frames[1:])):raise RuntimeError('Missing real first-action canvas sequence')
+                        vf=report.get('videoFrames',[]);n=len(vf)
+                        if report.get('videoFps')!=15 or report.get('simulationHz')!=60 or not 30<=n<=160 or any(f['tick']!=i*4 or f['foreground']<=0 or (i and f['frameId']<=vf[i-1]['frameId']) for i,f in enumerate(vf)) or not {'idle','approach','held','egress'}<={f['phase'] for f in vf} or vf[-1]['phase']!='idle':raise RuntimeError('Missing real actual-drawn simulation tick video frames')
+                        if any(not (Path(profile)/f'own-desk-frame-{i:03}.png').is_file() for i in range(n)):raise RuntimeError('Missing bounded private video image frames')
+                        import subprocess
+                        ffmpeg,ffprobe=shutil.which('ffmpeg'),shutil.which('ffprobe')
+                        if not ffmpeg or not ffprobe:raise RuntimeError('ffmpeg and ffprobe required for private actual-action playback')
+                        movie=Path(profile)/'Aqua-own-desk.mp4'
+                        subprocess.run([ffmpeg,'-hide_banner','-loglevel','error','-y','-framerate','15','-start_number','0','-i',str(Path(profile)/'own-desk-frame-%03d.png'),'-frames:v',str(n),'-an','-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',str(movie)],check=True,timeout=120)
+                        info=json.loads(subprocess.check_output([ffprobe,'-v','error','-count_frames','-show_streams','-show_format','-of','json',str(movie)],timeout=30));stream=info['streams'][0]
+                        if len(info['streams'])!=1 or stream['codec_type']!='video' or (stream['width'],stream['height'])!=(640,520) or stream['avg_frame_rate']!='15/1' or int(stream['nb_read_frames'])!=n or abs(float(info['format']['duration'])-n/15)>.12:raise RuntimeError('Encoded playback does not match actual simulation ticks')
+                        report['videoProbe']={'frames':n,'fps':15,'width':640,'height':520,'durationSeconds':float(info['format']['duration'])}
+                        dst=runtime/'own-desk'/('packaged-chat' if opts.with_own_desk_chat else 'packaged');dst.mkdir(parents=True,exist_ok=True);shutil.copyfile(movie,dst/movie.name);shutil.copyfile(sheet,dst/sheet.name);shutil.copyfile(menu,dst/menu.name);shutil.copyfile(seq,dst/seq.name)
+                        sd=report.get('sideDiagnostic',{});side=Path(profile)/'Aqua-own-desk-side.png'
+                        if sd.get('passed') is not True:raise RuntimeError('Missing same-pose side review: '+str(sd.get('reason','unknown')))
+                        if not side.is_file() or side.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n' or len(sd.get('panels',[]))!=3 or any(not q['matchingPoseAndMorphs'] or q['sourceFrameId'] not in {f['frameId'] for f in frames} for q in sd['panels']):raise RuntimeError('Side diagnostic does not match actual front frame sources')
+                        shutil.copyfile(side,dst/side.name)
+                        (dst/'actual-native.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
                 if opts.test_package_editor:
                     slip=Path(profile)/'editor-route-result.json'
                     receipt=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None

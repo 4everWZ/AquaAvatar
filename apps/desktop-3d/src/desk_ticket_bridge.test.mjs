@@ -14,3 +14,18 @@ test('stop while claim awaits retires exact unrendered ticket, never sends a fak
 test('late exact cancel never hits a replacement; rejected claim also clears only its own unrendered ticket',async()=>{const f=race(),d=f.delay('claim');f.offer();const run=f.bridge.refresh();await wait();f.bridge.stop();const id=f.offer();d.reject(Error('lost claim response'));await run;assert.equal(f.view.id,id);await f.bridge.refresh();assert.equal(f.bridge.ticket,id);assert.equal(f.starts,1);});
 test('unknown offer response fails closed for original offer TTL; new explicit offer can recover',async()=>{const f=race(),d=f.delay('offer');f.bridge.toggle();await wait();d.reject(Error('lost offer response'));await wait();await f.bridge.refresh();assert.equal(f.starts,0);assert.equal(f.calls.some(x=>x.op==='cancel'),false);f.advance(3101);const id=f.offer();await f.bridge.refresh();assert.equal(f.bridge.ticket,id);assert.equal(f.starts,1);});
 test('bare visual retirement permits new menu offer while old native ack is pending; release occurs once',async()=>{const f=race();f.offer();await f.bridge.refresh();const id=f.bridge.ticket;f.bridge.frame({id:1,attached:true});await wait();f.bridge.stop();await wait();await f.bridge.refresh();assert.equal(f.releases,1);const d=f.delay('receipt');f.bridge.frame({id:2,attached:false});await wait();f.bridge.toggle();assert.equal(f.bridge.pending,true);d.resolve();await wait();await f.bridge.refresh();assert.ok(f.bridge.ticket>id);assert.equal(f.starts,2);assert.equal(f.releases,1);});
+
+test('only a redrawn new renderer retires the previous document ticket after reload',async()=>{
+ let g=2,phase='retreating',old=1,id=18;const calls=[],witness=[];
+ const c=()=>({epoch:1,model_epoch:g,profile:'q_repaired_dual_arm',enabled:true,visible:true,grounded_idle:true,conflict:false});
+ const b=createDeskTicketBridge({context:c,start:()=>false,release:()=>{},onRecovered:v=>witness.push(v),
+   invoke:async(_,{req})=>{if(req.op==='register')return phase?{id,model_epoch:old,phase}:null;
+     calls.push(req);if(req.op==='scene_gone'&&phase==='retreating'&&req.ticket===id){phase=null;return true;}return false;}});
+ await b.refresh();assert.deepEqual(calls,[]);
+ b.frame({id:3,attached:true});await b.refresh();assert.deepEqual(calls,[]);
+ old=g;b.frame({id:4,attached:false});await b.refresh();assert.deepEqual(calls,[]);
+ old=1;phase='held';await b.refresh();assert.deepEqual(calls,[]);
+ phase='retreating';g=3;await b.refresh();assert.deepEqual(calls,[]);
+ b.frame({id:5,attached:false});await b.refresh();await wait();await b.refresh();
+ assert.deepEqual(calls,[{op:'scene_gone',ticket:18}]);assert.deepEqual(witness,[{oldTicket:18,oldModelEpoch:1,newModelEpoch:3,frameId:5,attached:false,accepted:true}]);
+});

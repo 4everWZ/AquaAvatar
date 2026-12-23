@@ -67,7 +67,7 @@ function reflectTouch(point){
 const toyGlance=createToyGlance({set:p=>sight('toy',p),project:(uv,root)=>renderer?.gazeTarget(uv,[root[0],root[1]+EYE_HEIGHT,root[2]])});
 let touchEpoch=0, touchSequence=0, ownBubble=false;
 let deskEnabled=false,deskController=null,deskFrame=null,deskTouch=0,deskBridge=null,deskModelEpoch=0;
-let deskCheckTrace=null,deskLastPhase=null;
+let deskCheckTrace=null,deskLastPhase=null,deskRecoverProof=null;
 function deskDiagnostic(event,detail={}){if(deskCheckTrace&&deskCheckTrace.length<40)deskCheckTrace.push({event,...detail});}
 function deskDiagnosticPose(p){return {locomotion:p?.locomotion,root:p?.rootPosition,velocity:p?.rootVelocity,yaw:p?.rootYaw,activity:p?.activityPose,elastic:!!p?.caudalElastic,toy:!!p?.toyReach};}
 function deskLabel(){
@@ -79,7 +79,7 @@ function deskEligible(){
 }
 function releaseDeskLocal(reason){if(deskController?.active)deskDiagnostic('release',{reason,phase:deskFrame?.phase});deskController?.release(reason);if(deskFrame?.contact)deskFrame={...deskFrame,contact:false};}
 function releaseDesk(reason){releaseDeskLocal(reason);deskBridge?.stop();}
-function deskRegistration(){const p=frame;return {epoch:touchEpoch,model_epoch:deskModelEpoch,repaired_q:!!deskController&&form==='chibi',visible:!!(active()||verifying)&&!hidden&&!paused&&!document.hidden,grounded_idle:p?.locomotion==='ground'&&Math.hypot(...(p.rootVelocity??[Infinity]))<.03&&currentPosture==='idle',conflict:!deskEligible(),enabled:deskEnabled};}
+function deskRegistration(){const p=frame;return {epoch:touchEpoch,model_epoch:deskModelEpoch,profile:deskController&&form==='chibi'?'q_repaired_dual_arm':null,repaired_q:!!deskController&&form==='chibi',visible:!!(active()||verifying)&&!hidden&&!paused&&!document.hidden,grounded_idle:p?.locomotion==='ground'&&Math.hypot(...(p.rootVelocity??[Infinity]))<.03&&currentPosture==='idle',conflict:!deskEligible(),enabled:deskEnabled};}
 function dismissHiddenDesk(){if(!deskController?.active)return;deskController.hide();deskFrame=null;renderer?.setOwnDesk(null);if(renderer){frame=caudalLimiter.apply(engine.getState().frame,0);render(renderer,$('canvas'));}deskLabel();if(hidden||document.hidden)void deskBridge?.sceneGone();}
 function deskToggle(){
   if(!deskBridge)return notice('小桌暂时不可用。');
@@ -174,10 +174,11 @@ async function switchForm(next) {
   loading = $('#form').disabled = true;
   let view;
   try {
-    clearTouch();deskModelEpoch++;deskController=null;deskFrame=null;deskLabel();toyGlance.cancel();attention.reset();
+    clearTouch();deskController=null;deskFrame=null;deskLabel();toyGlance.cancel();attention.reset();
     if(edgeSource) await edgeSource.close();
     stage = 'read ' + next;
-    const raw = await invoke('avatar_asset', {form:next});
+    const nextEpoch=deskEnabled?await invoke('avatar_begin_load',{form:next}):deskModelEpoch+1;
+    const raw = await invoke('avatar_asset', {form:next,modelEpoch:nextEpoch});
     if(surfacePipeSource!==null){
       if(next!=='chibi'||!crypto.subtle||!/^[a-f0-9]{64}$/.test(surfacePipeSource))throw Error('Certified Chibi source unavailable.');
       const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw instanceof ArrayBuffer?raw:new Uint8Array(raw))),v=>v.toString(16).padStart(2,'0')).join('');
@@ -196,7 +197,7 @@ async function switchForm(next) {
     canvas.setAttribute('aria-label', 'Aqua');
     canvas.tabIndex = 0;
     stage = 'render ' + next;
-    view = createBrowserGlRenderer(canvas,{desktopFramingScale:next==='mature'?1.12:1,airBallCheck:airBallAvailable,traceSurface,deskTracking:deskEnabled&&next==='chibi'});
+    view = createBrowserGlRenderer(canvas,{desktopFramingScale:next==='mature'?1.12:1,airBallCheck:airBallAvailable,traceSurface,deskTracking:deskEnabled});
     view.setAsset(asset);
     await view.whenTexturesReady();
     render(view,canvas,null,nextFrame);
@@ -210,7 +211,7 @@ async function switchForm(next) {
       if (covered < 100 || covered === pixels.length / 4) throw Error('empty canvas');
       stage += ' ' + covered;
     }
-    const life = await invoke('avatar_form', { form: next });
+    const life = await invoke('avatar_form', { form: next,modelEpoch:nextEpoch });
     if (stroll != null && life.motion) {
       generation++;
       stroll = followLife(nav, life, stroll);
@@ -223,7 +224,7 @@ async function switchForm(next) {
     view = null;
     $('canvas').replaceWith(canvas);
     old?.dispose();if(deskBridge?.ticket)void deskBridge.sceneGone();
-    form = next;nextAirSide='L';deskController=nextDesk;deskLabel();
+    form = next;deskModelEpoch=nextEpoch;nextAirSide='L';deskController=nextDesk;deskLabel();
     attention.restore(performance.now());
     $('#form').textContent = form === 'chibi' ? '常规版' : 'Q 版';
     if (!verifying) localStorage.setItem('aqua.form', form);
@@ -750,7 +751,7 @@ try {
   doubleClickMs=status.doubleClickMs??500;
   if (status.observeMotion) observeMotion = (await diagnostics()).observeBodyMotion(diagnosticHost());
   deskEnabled=status.ownDeskCandidate===true;
-  if(deskEnabled)deskBridge=createDeskTicketBridge({invoke,context:deskRegistration,start:startDeskFromTicket,release:releaseDeskLocal});
+  if(deskEnabled)deskBridge=createDeskTicketBridge({invoke,context:deskRegistration,start:startDeskFromTicket,release:releaseDeskLocal,onRecovered:status.deskReloadCheck===true?w=>{deskRecoverProof=w;}:undefined});
   verifying = status.verifying;traceSurface=status.ledgeTraceCheck===true||status.ownDeskCheck===true;surfacePipeSource=status.ledgePipeCheck===true?String(status.ledgePipeSource??''):null;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
   if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>{
       // Only the isolated journey check can install this callback. Capture the
@@ -795,7 +796,7 @@ try {
     const evidence=await checkOwnDesk({invoke,canvas:()=>$('canvas'),controls,render:()=>render(renderer,$('canvas')),pose:()=>frame,rig:()=>checkRig,
       drawn:p=>renderer.readDrawnSurface(p),deskState:()=>deskFrame&&{...deskFrame,active:!!deskController?.active},deskDiagnostics:()=>deskCheckTrace.slice(),deskTicketDiagnostics:()=>({id:deskBridge?.ticket,phase:deskBridge?.phase,registration:deskRegistration()}),trace,switchForm,posture,
       step:dt=>stepBody(dt),project:p=>renderer.projectPoint(p),hit:(x,y)=>renderer.contactAt(x,y).part,doubleClickMs,closeBubble:()=>bubble('close'),
-      deskChatCheck:status.deskChatCheck===true,openBubble:()=>bubble('details'),ask:id=>window.__TAURI__.event.emit('aqua:desk-chat-ask',id)});
+      deskReloadCheck:status.deskReloadCheck===true,deskReloadEvidence:()=>deskRecoverProof,deskChatCheck:status.deskChatCheck===true,openBubble:()=>bubble('details'),ask:id=>window.__TAURI__.event.emit('aqua:desk-chat-ask',id)});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(evidence)});
   }else if(airBallCheck){
     stage='private native air ball';wire();await permit(true);await poll();

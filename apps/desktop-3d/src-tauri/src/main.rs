@@ -88,6 +88,8 @@ pub struct DesktopHostState {
     #[cfg(feature = "desktop-tauri")]
     preview_air_ball: bool,
     #[cfg(feature = "desktop-tauri")]
+    desk_load: Mutex<desktop::DeskLoad>,
+    #[cfg(feature = "desktop-tauri")]
     decision_epoch: std::sync::atomic::AtomicU64,
     pub mode: Mutex<HostAvatarMode>,
     pub click_through: Mutex<bool>,
@@ -149,6 +151,8 @@ impl DesktopHostState {
             control: Mutex::default(),
             #[cfg(feature = "desktop-tauri")]
             preview_air_ball: false,
+            #[cfg(feature = "desktop-tauri")]
+            desk_load: Mutex::default(),
             #[cfg(feature = "desktop-tauri")]
             decision_epoch: Default::default(),
             mode: Mutex::new(HostAvatarMode::DesktopCutout),
@@ -459,6 +463,7 @@ fn main() {
         .setup(desktop::setup)
         .on_window_event(stomach_drop::window_event)
         .invoke_handler(tauri::generate_handler![
+            desktop::avatar_begin_load,
             desktop::avatar_asset,
             desktop::avatar_form,
             desktop::window_location,

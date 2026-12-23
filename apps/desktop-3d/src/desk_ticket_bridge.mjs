@@ -1,9 +1,10 @@
 // The sole local consumer of a native desk ticket. Manual and approved chat invites meet here.
-export function createDeskTicketBridge({invoke,context,start,release,now=()=>performance.now()}){
+export function createDeskTicketBridge({invoke,context,start,release,onRecovered,now=()=>performance.now()}){
  const call=req=>invoke('desktop_desk',{req});let ticket=null,busy=false,owner=0,last=-Infinity,stopped=false,phase=null,draw=null,requested=false,offering=false,claiming=null,blockedUntil=-Infinity,bare=false;
- const cleanup=new Set();
- const same=(a,b)=>a.epoch===b.epoch&&a.model_epoch===b.model_epoch;
- const eligible=c=>c.enabled&&c.repaired_q&&c.visible&&c.grounded_idle&&!c.conflict;
+ const cleanup=new Set();let bareWitness=null;
+ const profile=c=>c.profile??(c.repaired_q===true?'q_repaired_dual_arm':null);
+ const same=(a,b)=>a.epoch===b.epoch&&a.model_epoch===b.model_epoch&&profile(a)===profile(b);
+ const eligible=c=>c.enabled&&['q_repaired_dual_arm','mature_single_arm'].includes(profile(c))&&c.visible&&c.grounded_idle&&!c.conflict;
  async function register(){return call({op:'register',...context()});}
  const current=(c,serial)=>owner===serial&&same(c,context())&&eligible(context());
  async function discard(id){cleanup.add(id);await call({op:'cancel',ticket:id});await call({op:'scene_gone',ticket:id});cleanup.delete(id);}
@@ -26,6 +27,16 @@ export function createDeskTicketBridge({invoke,context,start,release,now=()=>per
     if(stopped&&ticket)await call({op:'cancel',ticket});
     const view=await register();last=now();
     if(owner!==serial)return;
+    // A refresh loses the old JS bridge. Only its native retiring ticket and a newer, actually
+    // drawn bare canvas can prove that exact old scene is gone; never cancel the current scene.
+    if(!ticket&&view?.phase==='retreating'&&Number.isSafeInteger(view.id)&&view.id>0&&
+       Number.isSafeInteger(view.model_epoch)&&view.model_epoch>0&&view.model_epoch<c.model_epoch&&
+       bareWitness?.epoch===c.model_epoch&&context().model_epoch===c.model_epoch){
+      const witness={oldTicket:view.id,oldModelEpoch:view.model_epoch,newModelEpoch:c.model_epoch,frameId:bareWitness.id,attached:false};
+      const accepted=await call({op:'scene_gone',ticket:view.id});
+      if(accepted)onRecovered?.({...witness,accepted:true});
+      if(owner!==serial||context().model_epoch!==c.model_epoch)return;
+    }
     if(requested&&!ticket){requested=false;if(eligible(context())&&now()>=blockedUntil){
       offering=true;let offer;
       try{offer=await call({op:'offer'});}catch{blockedUntil=now()+3100;return;}finally{offering=false;}
@@ -44,6 +55,7 @@ export function createDeskTicketBridge({invoke,context,start,release,now=()=>per
  function stop(){owner++;requested=false;if(ticket&&!stopped){stopped=true;release('explicit desk stop');}if(offering||claiming||ticket)void flush();}
  // Called only after a genuine rendered frame by the owning renderer. No IPC at frame rate.
  function frame({id,attached,held=false,failed=false}){
+  if(Number.isSafeInteger(id)&&id>0)bareWitness=attached===false?{id,epoch:context().model_epoch}:null;
   if(ticket&&Number.isSafeInteger(id)&&id>0){let kind=null;
    if(!attached&&(stopped||failed||phase==='started'||phase==='held')){bare=true;kind=failed?'failed':'retired';}
    else if(attached&&!stopped&&phase==='starting')kind='started';

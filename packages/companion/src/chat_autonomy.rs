@@ -148,7 +148,7 @@ impl Session {
         let life=self.world.life_snapshot();
         Some(desk_lease::Context{epoch:r.epoch,revision:life.revision,model_epoch:r.model_epoch,stamp,
             enabled:r.enabled&&self.autonomy.desktop&&!self.restore_pending,
-            repaired_q:r.repaired_q&&self.world.body.form=="q",visible:r.visible,
+            profile:r.profile.filter(|p|p.matches_form(&self.world.body.form)),visible:r.visible,
             grounded_idle:r.grounded_idle&&life.posture=="idle"&&life.motion.is_none(),
             conflict:r.conflict||life.toys.is_some()||life.pending.is_some(),energy:life.energy})
     }
@@ -242,6 +242,13 @@ impl Chat {
         Ok(s.autonomy.desk.cancel_ticket(ticket))
     }
     /// Host supplies actual capability/generation; never exposed as model action.
+    pub fn desktop_desk_invalidate_load(&self,id:usize)->Result<(),String>{
+        let mut state=self.state.lock().map_err(|_|"无法读取生活状态。")?;
+        let s=id.checked_sub(1).and_then(|i|state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        s.autonomy.desk.cancel();s.autonomy.desk_registration=None;
+        s.autonomy.desk_registration_serial=s.autonomy.desk_registration_serial.saturating_add(1);
+        Ok(())
+    }
     pub fn desktop_desk_register(&self,id:usize,r:desk_lease::Registration)->Result<Option<desk_lease::View>,String>{
         let mut state=self.state.lock().map_err(|_|"无法读取生活状态。")?;
         let s=id.checked_sub(1).and_then(|i|state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;

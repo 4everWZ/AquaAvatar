@@ -68,6 +68,45 @@ let c=h.canvas(),gl=c.getContext('webgl2'),menuCaptured=false;
  async function held(label){currentCase=label;need(!active(),'old desk remained before explicit start');h.render();const base=snap(),beforePixels=pixels();await menu(true);const a=await pumpUntil(ready,base);need(a.last.deskAttached===true,'desk not in visible held frame');const k=state(),w=k.sampleWitness;need(k.desk?.pieces?.length===5&&w.clear===true,'missing actual five-piece desk or sampled grip');const changedPixels=deskPixels(beforePixels,k.desk);let dwell=0;for(let i=0;i<(captureFirst?40:10);i++){h.step(1/60);h.render();const m=measure(base);need(m.contact&&m.deskAttached,'held desk vanished');videoStep(m.phase);dwell++;await sleep(16);}rows.push({case:label,phase:'held',drawnFrame:a.last.frameId,visibleDesk:true,contactSampled:true,feetDriftMm:a.peakFootDriftMm,heldFrames:dwell,bands:w.bands,actualFootSkin:w.feet,projectedPiecePixelChanges:changedPixels});return base;}
  function pointer(type,p,id=71){const r=c.getBoundingClientRect(),x=r.left+p[0]*r.width,y=r.top+p[1]*r.height;c.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'mouse',isPrimary:true,pointerId:id,clientX:x,clientY:y,screenX:x,screenY:y,button:0,buttons:type==='pointerup'?0:1}));}
  async function retired(label,base){currentCase=label;const r=await pumpUntil(()=>!active()&&(state()?.phase??'idle')==='idle',base);need(!r.last.contact&&!r.last.deskAttached,'desk still rendered after exit');rows.push({case:label,phase:'idle',exitFrames:r.frames,footDriftMm:r.peakFootDriftMm,deskAttached:false});}
+
+ // Additional isolated Q-only action/reload replay; ordinary menu and draw/receipt helpers above stay identical.
+ if(h.deskReloadCheck){
+  const key='aqua.private-desk-reload';const old=JSON.parse(sessionStorage.getItem(key)||'null');
+  const status=()=>h.invoke('desktop_status'),view=s=>s.deskReloadTicket;
+  const epoch=()=>h.deskTicketDiagnostics().registration.model_epoch;
+  async function until(label,pred){const started=performance.now();let last;
+   while(performance.now()-started<18000){h.step(1/60);h.render();last=await status();if(pred(last))return last;await sleep(20);}
+   throw Error(label+' '+JSON.stringify({native:view(last??{}),local:h.deskTicketDiagnostics(),reclaim:h.deskReloadEvidence?.()}));}
+  async function picture(kind,cap){const png=await new Promise(ok=>cap.q.toBlob(ok,'image/png'));need(png&&png.size<8e6,'reload real frame PNG invalid');await h.invoke('desktop_pose_sheet',{kind,png:Array.from(new Uint8Array(await png.arrayBuffer()))});}
+  const documentTimeOrigin=performance.timeOrigin;
+  if(!old){
+   need(!view(await status())&&!active(),'first reload fixture was not idle');await h.posture('idle');for(let i=0;i<100;i++){h.step(1/60);h.render();await sleep(16);}
+   await held('before real reload');const nowHeld=await until('native pre-reload held',s=>view(s)?.phase==='held'&&ready());
+   const cap=rawCapture(),id=view(nowHeld).id,g=epoch();need(cap.deskAttached&&id===h.deskTicketDiagnostics().id&&g>0,'missing current held desk before reload');
+   await picture('own_desk_sequence',cap);const confirmed=await status();need(view(confirmed)?.id===id&&view(confirmed)?.phase==='held','ticket removed before reload');
+   // Ephemeral scratch WebView only; no chat content, identities, images, paths or user data in sessionStorage.
+   sessionStorage.setItem(key,JSON.stringify({ticket:id,modelEpoch:g,frameId:cap.frameId,documentTimeOrigin}));
+   window.location.reload();await new Promise(()=>{}); // Only the recreated JS document may report completion.
+  }
+  sessionStorage.removeItem(key);
+  need(Number.isSafeInteger(old.ticket)&&old.ticket>0&&old.modelEpoch>0&&old.frameId>0&&old.documentTimeOrigin!==documentTimeOrigin,'missing distinct old actual document');
+  need(performance.getEntriesByType('navigation')[0]?.type==='reload','document did not report actual reload navigation');
+  const currentEpoch=epoch();need(currentEpoch>old.modelEpoch,'same-form refresh failed to mint native generation');
+  const reaped=await until('old native ticket not retired after new bare draw',s=>view(s)===null&&!active()&&h.deskReloadEvidence?.()?.accepted===true);
+  const e=h.deskReloadEvidence();need(e.oldTicket===old.ticket&&e.oldModelEpoch===old.modelEpoch&&e.newModelEpoch===currentEpoch&&e.attached===false&&Number.isSafeInteger(e.frameId)&&e.frameId>0,'reclaim not tied to old ticket and current actual bare frame '+JSON.stringify(e));
+  let cap=rawCapture();need(!cap.deskAttached&&cap.bodyLayers===3,'new Q was not visibly bare');const shots=[{label:'After reload / bare Q',...cap}];
+  const nativeBefore=await status();need(!view(nativeBefore),'old ticket reappeared');
+  const base=await held('fresh menu after reload');const fresh=await until('fresh native held',s=>view(s)?.phase==='held'&&ready());
+  const id=view(fresh).id;need(id>old.ticket&&id===h.deskTicketDiagnostics().id&&epoch()===currentEpoch,'old ticket reused or wrong generation');
+  cap=rawCapture();need(cap.deskAttached,'fresh desk not rendered');shots.push({label:'New ticket / held',...cap});
+  await menu(true);await retired('fresh menu stop',base);await until('fresh ticket not retired',s=>view(s)===null&&!active());
+  cap=rawCapture();need(!cap.deskAttached,'retired desk still visible');shots.push({label:'New ticket / removed',...cap});
+  const sheet=document.createElement('canvas'),w=shots[0].q.width,ht=shots[0].q.height;sheet.width=w*3;sheet.height=ht+30;const ctx=sheet.getContext('2d');ctx.fillStyle='#eaf0f7';ctx.fillRect(0,0,sheet.width,sheet.height);ctx.fillStyle='#213648';ctx.font='17px Segoe UI';shots.forEach((s,i)=>{ctx.fillText(s.label,i*w+10,21);ctx.drawImage(s.q,i*w,30);});
+  await picture('own_desk',{q:sheet});
+  const final=await ledger();need(same(before.messages,final.messages)&&same(before.summary,final.summary)&&same(before.memories,final.memories),'reload exercise created chat activity');
+  return {scope:'same isolated native Q WebView document reload and new actual sampled desk',reload:{old,newTicket:id,newModelEpoch:currentEpoch,documentTimeOrigin,actualNavigation:'reload',reclaim:e,oldRetired:view(reaped)===null,finalRetired:true,draws:shots.map(({label,frameId,foreground,deskAttached})=>({label,frameId,foreground,deskAttached})),rows},physicalOsInput:false};
+ }
+
  await h.switchForm('chibi');c=h.canvas();gl=c.getContext('webgl2');await h.posture('idle');for(let i=0;i<180;i++)h.step(1/60);h.render();copy('01 / Before selection');
  captureFirst=true;const initial=snap();captureSequence('01 / Before selection',{phase:'idle',frameId:initial.t.id});videoFrame(0,'idle');
  for(let i=0;i<16;i++){h.step(1/60);h.render();videoStep('idle');await sleep(16);}

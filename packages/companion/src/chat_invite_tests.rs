@@ -242,7 +242,7 @@ fn desk_menu_and_completed_chat_share_one_ephemeral_offer(){
     let dir=std::env::temp_dir().join(format!("aqua-desk-domain-{}-{}",std::process::id(),now_unix_secs()));
     let h=Harness::new(ChatStore::at_root(dir.clone()));
     h.chat.enable_desktop_actions(1).unwrap();
-    let r=Registration{epoch:1,model_epoch:1,repaired_q:true,visible:true,grounded_idle:true,conflict:false,enabled:true};
+    let r=Registration{epoch:1,model_epoch:1,profile:Some(crate::desk_lease::DeskProfile::QRepairedDualArm),visible:true,grounded_idle:true,conflict:false,enabled:true};
     h.chat.desktop_desk_register(1,r).unwrap();
     assert_eq!(h.chat.desktop_desk_request(1,Action::Invite).unwrap(),Outcome::Pending);
     let t=h.chat.desktop_desk_view(1).unwrap().unwrap();
@@ -270,7 +270,7 @@ fn unqualified_classifier_cannot_start_or_withdraw_an_available_manual_desk() {
     use crate::desk_lease::{Action, DrawState, Outcome, Phase, Registration};
     let h = Harness::admitting_desk(ChatStore::in_memory(), false);
     h.chat.enable_desktop_actions(1).unwrap();
-    let reg = Registration { epoch: 1, model_epoch: 1, repaired_q: true, visible: true, grounded_idle: true, conflict: false, enabled: true };
+    let reg = Registration { epoch: 1, model_epoch: 1, profile: Some(crate::desk_lease::DeskProfile::QRepairedDualArm), visible: true, grounded_idle: true, conflict: false, enabled: true };
     h.chat.desktop_desk_register(1, reg).unwrap();
     let prompt = h.send("我去小桌旁歇会儿。");
     assert!(!prompt.iter().any(|m| m.text.contains("可邀请：小桌")));
@@ -299,7 +299,7 @@ fn desk_language_snapshot_rejects_slow_revoked_or_newer_ticket(){
  use crate::desk_lease::{Action,Outcome,Phase,Registration,DrawState};
  let dir=std::env::temp_dir().join(format!("aqua-desk-race-{}-{}",std::process::id(),now_unix_secs()));
  let h=Harness::new(ChatStore::at_root(dir.clone()));h.chat.enable_desktop_actions(1).unwrap();
- let r=Registration{epoch:1,model_epoch:1,repaired_q:true,visible:true,grounded_idle:true,conflict:false,enabled:true};
+ let r=Registration{epoch:1,model_epoch:1,profile:Some(crate::desk_lease::DeskProfile::QRepairedDualArm),visible:true,grounded_idle:true,conflict:false,enabled:true};
  h.chat.desktop_desk_register(1,r).unwrap();
  let _=h.send("去靠小桌吧");assert_eq!(h.desk_state.recv_timeout(LIMIT).unwrap().as_deref(),Some("ready"));
  // Loss and restoration in the same host generation is still a new capability registration.
