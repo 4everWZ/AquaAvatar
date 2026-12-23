@@ -21,6 +21,7 @@ test('home UI only reads, explicitly stores, explicitly opens, revokes; dirty in
   input.edit('http://127.0.0.1:8765/');save.click();await flush();assert.equal(open.disabled,false);
   assert.equal(calls.filter(c=>c.action==='open').length,0);
   input.edit('https://another.example.test/');open.click();assert.equal(calls.filter(c=>c.action==='open').length,0);
-  input.edit('http://127.0.0.1:8765/');open.click();await flush();assert.deepEqual(calls.at(-1),{action:'open'});assert.equal(note.dataset.phase,'opened');
+  const unchanged=calls.length;input.edit('http://127.0.0.1:8765/');assert.equal(note.dataset.phase,'saved');assert.match(note.textContent,/已配置/);assert.equal(save.disabled,true);assert.equal(open.disabled,false);assert.equal(calls.length,unchanged);
+  open.click();await flush();assert.deepEqual(calls.at(-1),{action:'open'});assert.equal(note.dataset.phase,'opened');
   clear.click();await flush();assert.equal(open.disabled,true);assert.equal(input.value,'');assert.equal(note.dataset.phase,'empty');
 });

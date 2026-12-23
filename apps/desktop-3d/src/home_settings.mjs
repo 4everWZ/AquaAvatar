@@ -23,7 +23,12 @@ export function homeSettings({input,save,open,clear,note,invoke}) {
       note.textContent=String(e);note.dataset.phase='error';
     }finally{busy=false;draw();}
   };
-  input.addEventListener('input',()=>{note.textContent='保存将授权该私人地址；未保存不会打开旧地址。';note.dataset.phase='edited';draw();});
+  input.addEventListener('input',()=>{
+    const dirty=input.value.trim()!==(base??'');
+    note.textContent=dirty?'保存将授权该私人地址；未保存不会打开旧地址。':base?'私人家园已配置，打开时才访问。':'未配置私人家园。';
+    note.dataset.phase=dirty?'edited':base?'saved':'empty';
+    draw();
+  });
   save.addEventListener('click',()=>{if(!save.disabled)void perform('save');});
   clear.addEventListener('click',()=>{if(!clear.disabled)void perform('clear');});
   open.addEventListener('click',()=>{if(!open.disabled)void perform('open');});
