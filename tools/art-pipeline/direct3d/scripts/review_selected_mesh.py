@@ -2,6 +2,7 @@
 Usage: python review_selected_mesh.py --repo REPO --views VIEWBOOK_DIR [--slots SLOTS]
        --mesh ACTUAL_GLB --out NEW_PRIVATE_DIR [--depth-origin 0] [--axes gltf]
 If --slots is omitted, the registered viewbook must have lossless alpha files.
+Use --material-blender BLENDER to score alpha-masked or blended glTF surfaces with a CPU Cycles render under the same camera.
 """
 import argparse,ctypes,json,math,os,subprocess,sys,hashlib,struct
 from pathlib import Path,PurePosixPath
@@ -280,6 +281,8 @@ def receipt_mesh_path(receipt,mesh,book):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--repo",type=Path,required=True);p.add_argument("--slots",type=Path);p.add_argument("--views",type=Path);p.add_argument("--mesh",type=Path);p.add_argument("--out",type=Path,required=True);p.add_argument("--axes",choices=["gltf","legacy-z-up"],default="gltf");p.add_argument("--depth-origin",type=float,default=0.);p.add_argument("--compiler",default="c++");p.add_argument("--self-test",action="store_true");p.add_argument("--scope",choices=["new-sample","historical-control"],default="historical-control");p.add_argument("--result-receipt",type=Path,help="Required successfully completed Pixal front-back receipt for new-sample label")
+    p.add_argument("--material-blender",help="Optional Blender executable for actual textured MASK/BLEND silhouette")
+    p.add_argument("--material-samples",type=int,default=8,choices=range(1,33),metavar="1..32")
     a=p.parse_args();repo=a.repo.resolve(strict=True);out=a.out.resolve();scripts=repo/"tools/art-pipeline/direct3d/scripts";sys.path.insert(1,str(scripts))
     if out.is_relative_to(repo) and not out.is_relative_to(repo/".local"):raise ValueError("Use private review output")
     if out.exists():raise ValueError("Output directory must be new")
@@ -302,6 +305,11 @@ def main():
     panel=lambda k:load_panel(book,k,slots[k],a.views) if slots else load_packed_panel(book,k,a.views)
     art={k:panel(k) for k in INPUTS};scale,origin,registration=register(v,{k:x[1] for k,x in art.items()},n,a.depth_origin)
     (out/"camera-registration.json").write_text(json.dumps({**registration,"axes":a.axes,"stance_height_px":H,"orbit_degrees":ANGLES,"depth_origin_rule":"raw Pixal/model origin 0 unless explicit known model anchor supplied independently of held-out views"},indent=2))
+    material_dir=None
+    if a.material_blender:
+        if a.axes!="gltf" or opacity["transmission_extension"]:p.error("Material alpha evaluation expects native glTF axes and no transmissive/refractive surfaces")
+        material_dir=out/"original-material"
+        subprocess.run([a.material_blender,"--background","--factory-startup","--disable-autoexec","--threads","4","--python-exit-code","2","--python",str(scripts/"render_registered_material.py"),"--","--mesh",str(a.mesh.resolve()),"--registration",str(out/"camera-registration.json"),"--out",str(material_dir),"--size",str(n),"--samples",str(a.material_samples)],check=True)
     for k in ("front-oblique","rear-oblique"):art[k]=panel(k)
     render=rasterizer(repo,out,a.compiler);results={};shared_color=color_rgba(c) if c is not None else None
     tile=256;board=Image.new("RGB",(4*tile,3*(tile+24)+44),"#263041");dr=ImageDraw.Draw(board)
@@ -310,14 +318,27 @@ def main():
         p=project(v,yaw,n,scale,origin)
         color=shared_color if shared_color is not None else clay_rgba(nr,yaw)
         mesh=Image.fromarray(render(n,p,f,color));mask=np.asarray(mesh.getchannel("A"))>0;ref,reference=art[name]
+        geometry_mask=mask
+        if material_dir:
+            with Image.open(material_dir/(name+".png")) as plane:
+                if plane.mode!="RGBA" or plane.size!=(n,n):raise ValueError("Wrong registered material render: "+name)
+                mesh=plane.copy()
+            mask=np.asarray(mesh.getchannel("A"))>=128
         box=np.stack((p[:,:2].min(0),p[:,:2].max(0)));clipped=bool((box[0]<0).any() or (box[1]>n).any())
-        metric=scores(reference,mask,H);metric.update(role=book["panels"][name]["role"],yaw=yaw,clipped=clipped,valid_for_comparison=not clipped and opacity["opaque_for_silhouette"],projected_bounds_px=box.tolist())
+        metric=scores(reference,mask,H);metric.update(role=book["panels"][name]["role"],yaw=yaw,clipped=clipped,valid_for_comparison=not clipped and (bool(material_dir) or opacity["opaque_for_silhouette"]),projected_bounds_px=box.tolist())
+        if material_dir:
+            metric["geometry_only_iou"]=scores(reference,geometry_mask,H)["iou"]
+            metric["geometry_foreground_excluded_by_material_px"]=int((geometry_mask&~mask).sum())
+            metric["material_foreground_beyond_triangle_centres_px"]=int((mask&~geometry_mask).sum())
         results[name]=metric;ov=compose(reference,mask);mesh.save(out/(name+"-mesh.png"));ov.save(out/(name+"-overlay.png"));Image.fromarray(np.uint8(reference)*255).save(out/(name+"-reference-mask.png"));Image.fromarray(np.uint8(mask)*255).save(out/(name+"-mesh-mask.png"))
         for j,img in enumerate((ref,mesh,ov)):
             q=Image.new("RGB",(n,n),"#9c9c9c");q.paste(img,mask=img.getchannel("A") if img.mode=="RGBA" else None);q=q.resize((tile,tile),Image.Resampling.LANCZOS)
-            y=44+j*(tile+24);board.paste(q,(tile*i,y+24));label=(f"{yaw} {metric['role']} | artwork" if j==0 else "actual mesh "+("color" if c is not None else "clay") if j==1 else f"IoU {metric['iou']:.3f} | P95 {metric['boundary_symmetric_p95_per_H']:.3f} H"+(" CLIPPED" if clipped else "")+(" GEOM ONLY" if not opacity["opaque_for_silhouette"] else ""))
+            y=44+j*(tile+24);board.paste(q,(tile*i,y+24));label=(f"{yaw} {metric['role']} | artwork" if j==0 else "actual mesh "+("material" if material_dir else "color" if c is not None else "clay") if j==1 else f"IoU {metric['iou']:.3f} | P95 {metric['boundary_symmetric_p95_per_H']:.3f} H"+(" CLIPPED" if clipped else "")+(" GEOM ONLY" if not (material_dir or opacity["opaque_for_silhouette"]) else ""))
             dr.text((tile*i+4,y+4),label,fill="white")
     board.save(out/"four-angle-review.png")
     report={"scope":a.scope,"mesh":str(a.mesh),"source_set":book["set_id"],"receipt_relative_mesh":output_relative,"art_display":"source-reconstructed RGBA" if slots else "registered alpha plus unpremultiplied black RGB; fractional boundary RGB is display approximation, mask is original alpha","reader":reader,"opacity":opacity,"vertices":len(v),"triangles":len(f),"render":"actual vertex colors" if c is not None else "clay; no texture accuracy claim","camera_registration":"camera-registration.json","stance_height_px":H,"mask_threshold":"same registered alpha >=128; actual z-buffer triangle coverage","held_out_scores":{k:results[k] for k in ("front-oblique","rear-oblique")},"all_views":results,"missing_view":"No accepted 90° art; no score or fit for this orientation.","interpretation":"Independent silhouette/edge disagreement only. Matte uncertainty, unequal artist poses, occlusion and anatomical identity/clothing/texture require visual review. A clipped metric is incomplete. Nonopaque MASK/BLEND/transmission materials are not rendered by this CPU triangle raster; their geometry scores are not valid visible-silhouette comparisons."}
+    if material_dir:
+        report.update(render="Blender Cycles CPU, original imported glTF materials",mask_threshold="registered reference and actual material render both use alpha >=128",material_render="original-material/material-render.json",
+            interpretation="Non-refractive silhouette with the actual imported texture alpha and the same input-registered cameras. The secondary geometry-only scores treat cutout/transparent polygons as filled; RGB uses fixed neutral light and is not a recreation of the desktop cel shader. Artist pose, matte and depth uncertainty remain.")
     (out/"review.json").write_text(json.dumps(report,indent=2));print(json.dumps(report["held_out_scores"],indent=2))
 if __name__=="__main__":main()
