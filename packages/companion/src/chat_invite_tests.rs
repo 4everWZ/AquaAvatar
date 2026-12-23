@@ -6,6 +6,7 @@ const LIMIT: Duration = Duration::from_secs(3);
 struct Model {
     proposals: Mutex<mpsc::Receiver<String>>,
     requested: Sender<String>,
+    desk_state:Sender<Option<String>>,
     messages: Sender<Vec<Message>>,
 }
 
@@ -28,7 +29,9 @@ impl Backend for Model {
         })
     }
 
-    fn invite(&self, text: &str, _: &AtomicBool) -> Option<String> {
+    fn invite(&self,text:&str,cancel:&AtomicBool)->Option<String>{self.invite_with_desk_state(text,None,cancel)}
+    fn invite_with_desk_state(&self,text:&str,state:Option<&str>,_:&AtomicBool)->Option<String>{
+        self.desk_state.send(state.map(str::to_owned)).unwrap();
         self.requested.send(text.into()).unwrap();
         self.proposals.lock().unwrap().recv_timeout(LIMIT).ok()
     }
@@ -42,6 +45,7 @@ struct Harness {
     chat: Chat,
     proposals: Sender<String>,
     requested: mpsc::Receiver<String>,
+    desk_state:mpsc::Receiver<Option<String>>,
     messages: mpsc::Receiver<Vec<Message>>,
     updates: mpsc::Receiver<(usize, LifeSnapshot)>,
 }
@@ -52,9 +56,11 @@ impl Harness {
         let (outbound, messages) = mpsc::channel();
         let (proposals, rx) = mpsc::channel();
         let (notify, updates) = mpsc::channel();
+        let (state_tx,desk_state)=mpsc::channel();
         let model = Model {
             proposals: Mutex::new(rx),
             requested: tx,
+            desk_state:state_tx,
             messages: outbound,
         };
         let chat = Chat::new(Some(Arc::new(model)), store, false, Arc::new(|_, _| {}))
@@ -65,6 +71,7 @@ impl Harness {
             chat,
             proposals,
             requested,
+            desk_state,
             messages,
             updates,
         }
@@ -222,4 +229,66 @@ fn delayed_invites_cannot_cross_a_cancel_clear_override_deadline_or_unsupported_
         assert_eq!(h.chat.life_snapshot(1), before);
         assert!(h.updates.try_recv().is_err());
     }
+}
+
+#[test]
+fn desk_menu_and_completed_chat_share_one_ephemeral_offer(){
+    use crate::desk_lease::{Action,DrawState,Outcome,Phase,Registration};
+    let dir=std::env::temp_dir().join(format!("aqua-desk-domain-{}-{}",std::process::id(),now_unix_secs()));
+    let h=Harness::new(ChatStore::at_root(dir.clone()));
+    h.chat.enable_desktop_actions(1).unwrap();
+    let r=Registration{epoch:1,model_epoch:1,repaired_q:true,visible:true,grounded_idle:true,conflict:false,enabled:true};
+    h.chat.desktop_desk_register(1,r).unwrap();
+    assert_eq!(h.chat.desktop_desk_request(1,Action::Invite).unwrap(),Outcome::Pending);
+    let t=h.chat.desktop_desk_view(1).unwrap().unwrap();
+    assert_eq!(t.phase,Phase::Offered);
+    assert!(h.chat.desktop_desk_claim(1,t.id).unwrap());
+    assert!(h.chat.desktop_desk_receipt(1,t.id,1,DrawState::Started).unwrap());
+    assert!(h.chat.desktop_desk_receipt(1,t.id,2,DrawState::SampledHeld).unwrap());
+    let _=h.send("收起小桌吧");
+    assert_eq!(h.desk_state.recv_timeout(LIMIT).unwrap().as_deref(),Some("active"));
+    h.proposals.send("desk_stop".into()).unwrap();
+    h.updates.recv_timeout(LIMIT).unwrap();
+    assert_eq!(h.chat.desktop_desk_view(1).unwrap().unwrap().phase,Phase::Retreating);
+    assert!(h.chat.desktop_desk_receipt(1,t.id,3,DrawState::Retired).unwrap());
+    let _=h.send("去小桌边歇会儿吧");
+    assert_eq!(h.desk_state.recv_timeout(LIMIT).unwrap().as_deref(),Some("ready"));
+    h.proposals.send("desk_start".into()).unwrap();h.updates.recv_timeout(LIMIT).unwrap();
+    let t2=h.chat.desktop_desk_view(1).unwrap().unwrap();
+    assert!(t2.id>t.id);assert_eq!(t2.phase,Phase::Offered);
+    h.chat.set_form(1,"mature");assert!(h.chat.desktop_desk_view(1).unwrap().is_none());
+    let _=std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn desk_language_snapshot_rejects_slow_revoked_or_newer_ticket(){
+ use crate::desk_lease::{Action,Outcome,Phase,Registration,DrawState};
+ let dir=std::env::temp_dir().join(format!("aqua-desk-race-{}-{}",std::process::id(),now_unix_secs()));
+ let h=Harness::new(ChatStore::at_root(dir.clone()));h.chat.enable_desktop_actions(1).unwrap();
+ let r=Registration{epoch:1,model_epoch:1,repaired_q:true,visible:true,grounded_idle:true,conflict:false,enabled:true};
+ h.chat.desktop_desk_register(1,r).unwrap();
+ let _=h.send("去靠小桌吧");assert_eq!(h.desk_state.recv_timeout(LIMIT).unwrap().as_deref(),Some("ready"));
+ // Loss and restoration in the same host generation is still a new capability registration.
+ h.chat.desktop_desk_register(1,Registration{visible:false,..r}).unwrap();h.chat.desktop_desk_register(1,r).unwrap();
+ h.proposals.send("desk_start".into()).unwrap();assert!(h.updates.recv_timeout(Duration::from_millis(150)).is_err());
+ assert!(h.chat.desktop_desk_view(1).unwrap().is_none());
+ let _=h.send("去靠小桌吧");assert_eq!(h.desk_state.recv_timeout(LIMIT).unwrap().as_deref(),Some("ready"));
+ std::thread::sleep(Duration::from_millis(2600));
+ h.chat.desktop_desk_register(1,r).unwrap();
+ h.proposals.send("desk_start".into()).unwrap();assert!(h.updates.recv_timeout(Duration::from_millis(150)).is_err());
+ assert!(h.chat.desktop_desk_view(1).unwrap().is_none());
+ assert_eq!(h.chat.desktop_desk_request(1,Action::Invite).unwrap(),Outcome::Pending);
+ let t=h.chat.desktop_desk_view(1).unwrap().unwrap();assert!(h.chat.desktop_desk_claim(1,t.id).unwrap());
+ let _=h.send("收起小桌");assert_eq!(h.desk_state.recv_timeout(LIMIT).unwrap().as_deref(),Some("active"));
+ assert_eq!(h.chat.desktop_desk_request(1,Action::Stop).unwrap(),Outcome::StopRequested);
+ assert!(h.chat.desktop_desk_receipt(1,t.id,1,DrawState::Retired).unwrap());
+ assert_eq!(h.chat.desktop_desk_request(1,Action::Invite).unwrap(),Outcome::Pending);
+ let n=h.chat.desktop_desk_view(1).unwrap().unwrap();assert!(n.id>t.id);
+ h.proposals.send("desk_stop".into()).unwrap();assert!(h.updates.recv_timeout(Duration::from_millis(150)).is_err());
+ assert_eq!(h.chat.desktop_desk_view(1).unwrap().unwrap().phase,Phase::Offered);
+ h.chat.set_form(1,"mature");
+ let _=h.send("桌边歇歇");assert_eq!(h.desk_state.recv_timeout(LIMIT).unwrap(),None);
+ h.proposals.send("desk_start".into()).unwrap();assert!(h.updates.recv_timeout(Duration::from_millis(150)).is_err());
+ assert!(h.chat.desktop_desk_view(1).unwrap().is_none());
+ let _=std::fs::remove_dir_all(dir);
 }

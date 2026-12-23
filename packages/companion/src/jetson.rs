@@ -276,6 +276,7 @@ fn accept(
             };
             // The local life scheduler validates the target against the
             // current pack and activity just like a furniture invitation.
+            if !matches!(value,"none"|"read"|"nap"|"desk_start"|"desk_stop"){return Err(BROKEN.into());}
             outcome.invite = (value != "none").then(|| value.to_string());
             Ok(true)
         }
@@ -407,10 +408,15 @@ impl Backend for Jetson {
     fn transcribe_zh(&self,req:&Value,cancel:&AtomicBool)->Result<String,Failure>{
         self.clip_request(req,StreamKind::Transcription,cancel)?.transcript.ok_or(Failure::Reply("这段转写已停止。"))
     }
-    fn invite(&self, text: &str, cancel: &AtomicBool) -> Option<String> {
-        let payload = json!({"version": 2, "op": "invite", "watch": true, "text": text});
-        self.execute(payload.to_string(), StreamKind::Invite, cancel, &mut |_| {})
-            .ok().and_then(|out| out.invite)
+    fn invite(&self,text:&str,cancel:&AtomicBool)->Option<String>{
+        self.invite_with_desk_state(text,None,cancel)
+    }
+    fn invite_with_desk_state(&self,text:&str,desk_state:Option<&str>,cancel:&AtomicBool)->Option<String>{
+        let mut payload=json!({"version":2,"op":"invite","watch":true,"text":text});
+        if let Some(state)=desk_state.filter(|v|matches!(*v,"ready"|"active")){
+            payload["desk_state"]=json!(state);
+        }
+        self.execute(payload.to_string(),StreamKind::Invite,cancel,&mut |_| {}).ok().and_then(|out|out.invite)
     }
 
     fn probe(&self, cancel: &AtomicBool) -> Result<ProbeMeta, Failure> {

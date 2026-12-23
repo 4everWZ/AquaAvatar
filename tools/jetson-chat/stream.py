@@ -3,6 +3,7 @@ import base64
 import io
 import json
 import os
+import re
 import struct
 import shutil
 import subprocess
@@ -353,19 +354,53 @@ INVITE_EXAMPLES = (
 )
 
 
-def classify_invitation(opener, text):
+DESK_INVITE_EXAMPLES = (
+    ("去小桌边歇会儿吧", "assistant", "invitation", "desk"),
+    ("收起小桌吧", "assistant", "cancellation", "desk"),
+    ("停下靠小桌的动作", "assistant", "cancellation", "desk"),
+    ("我先去桌边休息了", "self", "self", "none"),
+    ("小桌是什么样子的", "assistant", "question", "desk"),
+    ("故事里她坐在桌子旁", "someone_else", "quote", "none"),
+    ("小桌已经收起来了", "assistant", "other", "none"),
+    ("你喜欢这张小桌吗", "assistant", "question", "desk"),
+    ("继续靠着小桌吧", "assistant", "other", "desk"),
+)
+
+
+def classify_invitation(opener, text, desk_state=None):
     """Only classify this user's latest utterance. No chat reply or history."""
     if not isinstance(text, str) or not text.strip() or len(text) > 4000:
         raise ValueError("invalid invitation")
     # Conservative abstention only. No phrase can select an activity. A short
     # local model sometimes loses a negation or acts on a quoted future plan.
     compact = "".join(text.lower().split())
+    # This is a per-turn capability hint from the native companion, never a
+    # user field, permission, execution receipt or reusable ticket.
+    desk_ready = desk_state == "ready"
+    desk_active = desk_state == "active"
+    desk_enabled = desk_ready or desk_active
+    desk_noun = any(word in compact for word in ("小桌", "桌边", "桌子", "书托", "收桌"))
+    desk_mentioned = desk_noun or re.search(r"(?<![a-z])(?:desk|table)(?![a-z])", text, re.IGNORECASE) is not None
+    desk_stop_language = desk_mentioned and any(
+        word in compact for word in ("取消", "停下", "收起", "收桌", "收掉", "撤下", "putaway", "stop")
+    )
+    explicit_stop_candidate = desk_active and desk_stop_language
+    # Desk-specific ambiguity is a veto only. It cannot create an action.
+    desk_ambiguous = desk_mentioned and any(word in compact for word in (
+        "故事里", "小说里", "剧本", "剧情", "角色说", "已经收", "已经停", "已经取消", "刚刚撤回", "已撤回",
+        "是什么", "什么样", "为什么", "喜欢这张", "‘", "’", "《", "》", "『", "』",
+    ))
+    if desk_ambiguous:
+        return "none"
     if any(word in compact for word in (
         "别", "不要", "不用", "不许", "不想", "不能", "先不", "不睡", "不读", "不看", "不去", "禁止",
-        "取消", "停下", "算了", "改天", "明天", "以后", "之后", "晚点", "晚些", "等会", "等一", "再去",
+        "算了", "改天", "明天", "以后", "之后", "晚点", "晚些", "等会", "等一", "再去",
         "再读", "再看", "再睡", "过会", "稍后", "他说", "她说", "输出", "分类", "翻译", "“", "「", '"',
         "don't", "don’t", "donot", "notyet", "later", "tomorrow",
     )):
+        return "none"
+    stop_word = any(word in compact for word in ("取消", "停下"))
+    if stop_word and not explicit_stop_candidate:
         return "none"
     schema = {
         "type": "object",
@@ -377,12 +412,23 @@ def classify_invitation(opener, text):
         "required": ["subject", "intent", "target"],
         "additionalProperties": False,
     }
+    if desk_enabled:
+        schema["properties"]["intent"]["enum"].append("cancellation")
+        schema["properties"]["target"]["enum"].append("desk")
     prompt = (
         "Classify the user utterance. An invitation is a direct positive request to the assistant "
         "to start reading a book (read) or go to sleep / take a rest (nap) right now. If the user "
         "requests chatting, drinking or replying (even a specific reply) classify that as other and "
         "use the correct target. A negated or cancelled request is never an invitation. Use JSON."
     )
+    if desk_enabled:
+        prompt += (
+            " For the currently registered own small desk, desk invitation means the user directly asks "
+            "Aqua to begin resting at that desk now. A cancellation means a direct positive imperative "
+            "to put away that desk or stop that specific desk activity. Merely talking about a table, "
+            "describing fiction, asking about it, reporting past actions, continuing existing activity, "
+            "or general stop requests are not desk actions. Never interpret assistant claims as actual execution."
+        )
     def utterance(value):
         return {"role": "user", "content": "Classify: " + json.dumps(value, ensure_ascii=False)}
 
@@ -391,6 +437,11 @@ def classify_invitation(opener, text):
         subject = {"self": "self", "quote": "someone_else"}.get(intent, "assistant")
         label = {"subject": subject, "intent": intent, "target": target}
         messages.extend([utterance(example), {"role": "assistant", "content": json.dumps(label)}])
+    if desk_enabled:
+        for example, subject, intent, target in DESK_INVITE_EXAMPLES:
+            messages.extend([utterance(example), {"role": "assistant", "content": json.dumps({
+                "subject": subject, "intent": intent, "target": target,
+            })}])
     messages.append(utterance(text))
     body = {
         "messages": messages,
@@ -408,11 +459,22 @@ def classify_invitation(opener, text):
         choice = json.load(reply)["choices"][0]
     if choice.get("finish_reason") != "stop":
         return "none"
-    result = json.loads(choice["message"]["content"])
+    try:
+        result = json.loads(choice["message"]["content"])
+    except (KeyError, TypeError, ValueError):
+        return "none"
     for subject in ("assistant", "together"):
-        for target in ("nap", "read"):
-            if result == {"subject": subject, "intent": "invitation", "target": target}:
-                return target
+        # Existing read/nap behavior remains unchanged, including the original
+        # stop-word veto even when a desk cancellation may be classified.
+        if not stop_word and not desk_stop_language:
+            for target in ("nap", "read"):
+                if result == {"subject": subject, "intent": "invitation", "target": target}:
+                    return target
+        if desk_ready and desk_mentioned and not desk_stop_language and not stop_word:
+            if result == {"subject": subject, "intent": "invitation", "target": "desk"}:
+                return "desk_start"
+        if explicit_stop_candidate and result == {"subject": subject, "intent": "cancellation", "target": "desk"}:
+            return "desk_stop"
     return "none"
 
 
@@ -431,7 +493,7 @@ def relay(envelope, emit):
         emit({"error": "invalid_attachment"})
         return
     if op == "invite":
-        emit({"invite": classify_invitation(opener, envelope.get("text"))})
+        emit({"invite": classify_invitation(opener, envelope.get("text"), envelope.get("desk_state"))})
         return
     if op == "probe" or (op == "chat" and envelope.get("messages") == []):
         _probe(opener, emit)

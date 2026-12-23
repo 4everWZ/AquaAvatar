@@ -92,6 +92,73 @@ class ProtocolV2Test(unittest.TestCase):
                 self.assertEqual(out, [{"invite": "none"}])
             opener.return_value.open.assert_not_called()
 
+
+    def test_desk_invitation_uses_only_capability_and_structured_latest_utterance(self):
+        invite = {"subject": "assistant", "intent": "invitation", "target": "desk"}
+        stop = {"subject": "assistant", "intent": "cancellation", "target": "desk"}
+        for text, state, label, finish, expected in [
+            ("去小桌边歇会儿吧", "ready", invite, "stop", "desk_start"),
+            ("去小桌边歇会儿吧", None, invite, "stop", "none"),
+            ("去小桌边歇会儿吧", "unavailable", invite, "stop", "none"),
+            ("去小桌边歇会儿吧", "mature", invite, "stop", "none"),
+            ("去小桌边歇会儿吧", True, invite, "stop", "none"),
+            ("去小桌边歇会儿吧", "active", invite, "stop", "none"),
+            ("我先去桌边歇会儿", "ready", dict(invite, subject="self"), "stop", "none"),
+            ("你在干什么呢", "ready", invite, "stop", "none"),
+            ("小桌有什么用", "ready", dict(invite, intent="question"), "stop", "none"),
+            ("陪我聊会儿，桌边挺舒服的", "ready", dict(invite, intent="other"), "stop", "none"),
+            ("小桌旁的故事", "ready", dict(invite, intent="quote"), "stop", "none"),
+            ("收起小桌吧", "active", stop, "stop", "desk_stop"),
+            ("帮我收桌吧", "active", stop, "stop", "desk_stop"),
+            ("收掉桌子吧", "active", stop, "stop", "desk_stop"),
+            ("Come rest at your little desk.", "ready", invite, "stop", "desk_start"),
+            ("Put the tablet away.", "active", stop, "stop", "none"),
+            ("Clean the vegetable.", "ready", invite, "stop", "none"),
+            ("Look up the timetable.", "ready", invite, "stop", "none"),
+            ("Tidy up the desktop.", "ready", invite, "stop", "none"),
+            ("停下靠小桌的动作", "active", stop, "stop", "desk_stop"),
+            ("取消小桌动作", "active", stop, "stop", "desk_stop"),
+            ("收起小桌吧", "ready", stop, "stop", "none"),
+            ("收起小桌吧", "ready", invite, "stop", "none"),
+            ("收起小桌吧", "active", dict(invite,target="nap"), "stop", "none"),
+            ("收起小桌吧", None, stop, "stop", "none"),
+            ("去小桌边歇会儿吧", "ready", invite, "length", "none"),
+            ("去小桌边歇会儿吧", "ready", dict(invite, executed=True), "stop", "none"),
+            ("去小桌边歇会儿吧", "ready", '{"subject":', "stop", "none"),
+            ("去小桌边歇会儿吧", "ready", dict(invite, ticket=1), "stop", "none"),
+            ("停下靠小桌的动作", "active", dict(invite,target="nap"), "stop", "none"),
+            ("去看本书吧", "ready", dict(invite,target="read"), "stop", "read"),
+            ("快去睡啦", "active", dict(invite,target="nap"), "stop", "nap"),
+        ]:
+            with self.subTest(text=text,state=state,label=label):
+                with patch("stream.urllib.request.build_opener") as opener:
+                    client=opener.return_value
+                    content=label if isinstance(label,str) else json.dumps(label)
+                    choice={"finish_reason":finish,"message":{"content":content}}
+                    client.open.return_value=_http_reply(json.dumps({"choices":[choice]}).encode())
+                    out=[]
+                    relay({"version":2,"op":"invite","text":text,"desk_state":state,"ticket":"never-forward","summary":"private"},out.append)
+                    self.assertEqual(out,[{"invite":expected}])
+                    body=json.loads(client.open.call_args.args[0].data)
+                    self.assertNotIn("never-forward",str(body))
+                    self.assertNotIn("private",str(body))
+                    self.assertIn(text,body["messages"][-1]["content"])
+                    enums=body["response_format"]["schema"]["properties"]["target"]["enum"]
+                    self.assertEqual("desk" in enums,state in ("ready","active"))
+
+    def test_desk_abstention_never_invokes_model(self):
+        with patch("stream.urllib.request.build_opener") as opener:
+            for text,state in [
+                ("别摆小桌", "ready"),("别收起小桌", "active"),("小桌已经收起来了", "active"),
+                ("故事里她来到桌子边", "ready"),("明天去小桌边歇会儿", "ready"),
+                ("他说“去小桌边歇会儿”", "ready"),("翻译收起小桌", "active"),
+                ("小桌已撤回", "active"),("停下", "active"),("取消", "active"),
+                ("取消小桌动作", "ready"),("先别睡", "active"),("晚点再读", "ready"),
+            ]:
+                out=[];relay({"version":2,"op":"invite","text":text,"desk_state":state},out.append)
+                self.assertEqual(out,[{"invite":"none"}],text)
+            opener.return_value.open.assert_not_called()
+
     def test_chat_body_memories_summary_and_cache_prompt(self):
         turn = {"role": "user", "text": "你好", "image": "ignored"}
         body = request_body(

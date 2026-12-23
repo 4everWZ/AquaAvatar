@@ -2,6 +2,7 @@
 use super::*;
 use crate::autonomy::{self, AutonomyContext, DecisionSource, MotionOutcome};
 use std::time::Duration;
+use crate::desk_lease::{self,DeskLease};
 
 pub(super) struct AutonomySession {
     pub(super) desktop: bool,
@@ -15,6 +16,10 @@ pub(super) struct AutonomySession {
     pointer_review: Option<Instant>,
     bubble: crate::life::toys::BubbleOpportunity,
     air_ball: crate::air_ball::AirBallLease,
+    desk: DeskLease,
+    desk_registration: Option<(desk_lease::Registration,u64)>,
+    desk_registration_serial:u64,
+    desk_clock: Instant,
     // Only consecutive permitted samples of this own desktop nap count.
     watched_rest: Option<(u64, Instant, Instant)>,
     pub(super) watched_tail: Option<(u64, [f64;2], Instant, Instant)>,
@@ -22,7 +27,7 @@ pub(super) struct AutonomySession {
 
 impl AutonomySession {
     pub(super) fn new() -> Self {
-        Self { desktop: false, next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None, residence: None, pointer_review: None, watched_rest: None, watched_tail: None, bubble: Default::default(), air_ball: Default::default() }
+        Self { desktop: false, next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None, residence: None, pointer_review: None, watched_rest: None, watched_tail: None, bubble: Default::default(), air_ball: Default::default(), desk: Default::default(), desk_registration: None, desk_registration_serial:0, desk_clock: Instant::now() }
     }
 
     fn clock(&self, world: &WorldState, busy: bool) -> Clock {
@@ -80,13 +85,22 @@ impl State {
     pub(super) fn begin_foreground_turn(&mut self, id: usize) {
         // The device is shared, but a pearl outing belongs to the addressed pet.
         // Discard its pending gesture even if the call ends before the next poll.
-        self.cancel_autonomy_run(None);
+        // Speaking with this pet must not itself destroy its verified local desk;
+        // unrelated foreground sessions still revoke theirs.
+        self.cancel_autonomy_preserving_desk(None,Some(id));
         if let Some(s) = id.checked_sub(1).and_then(|i| self.sessions.get_mut(i)) {
             s.autonomy.bubble = Default::default();
         }
     }
 
     pub(super) fn cancel_autonomy_run(&mut self, owner: Option<usize>) {
+        self.cancel_autonomy_preserving_desk(owner,None);
+    }
+    fn cancel_autonomy_preserving_desk(&mut self,owner:Option<usize>,keep_desk:Option<usize>) {
+        for (i,s) in self.sessions.iter_mut().enumerate(){
+            let id=i+1;
+            if owner.is_none_or(|o|o==id)&&keep_desk!=Some(id){s.autonomy.desk.cancel();s.autonomy.desk_registration_serial=s.autonomy.desk_registration_serial.saturating_add(1);}
+        }
         // A foreground send or call can start and finish between desktop ticks.
         if owner.is_none() {
             for s in &mut self.sessions {
@@ -112,7 +126,45 @@ impl State {
     }
 }
 
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(super) struct DeskClassifySnapshot{
+    pub(super) state:&'static str,
+    epoch:u64,revision:u64,model_epoch:u64,registration:u64,lease_generation:u64,ticket:Option<u64>,
+}
+
 impl Session {
+    /// Derived from fresh local capability only. The ticket stays in this process.
+    pub(super) fn desk_classify_snapshot(&mut self)->Option<DeskClassifySnapshot>{
+        let now=self.desk_now();let c=self.desk_context()?;
+        self.autonomy.desk.observe(c,now);
+        if !c.eligible_for_registration(now){return None;}
+        let v=self.autonomy.desk.safe_view();
+        if v.is_some_and(|v|v.phase==desk_lease::Phase::Retreating){return None;}
+        Some(DeskClassifySnapshot{state:if v.is_some(){"active"}else{"ready"},epoch:c.epoch,revision:c.revision,model_epoch:c.model_epoch,registration:self.autonomy.desk_registration_serial,lease_generation:self.autonomy.desk.generation(),ticket:v.map(|v|v.id)})
+    }
+    fn desk_now(&self)->u64{self.autonomy.desk_clock.elapsed().as_millis().min(u64::MAX as u128) as u64}
+    fn desk_context(&self)->Option<desk_lease::Context>{
+        let (r,stamp)=self.autonomy.desk_registration?;
+        let life=self.world.life_snapshot();
+        Some(desk_lease::Context{epoch:r.epoch,revision:life.revision,model_epoch:r.model_epoch,stamp,
+            enabled:r.enabled&&self.autonomy.desktop&&!self.restore_pending,
+            repaired_q:r.repaired_q&&self.world.body.form=="q",visible:r.visible,
+            grounded_idle:r.grounded_idle&&life.posture=="idle"&&life.motion.is_none(),
+            conflict:r.conflict||life.toys.is_some()||life.pending.is_some(),energy:life.energy})
+    }
+    pub(super) fn request_desk(&mut self,action:desk_lease::Action)->desk_lease::Outcome{
+        let now=self.desk_now();
+        let Some(c)=self.desk_context() else{return desk_lease::Outcome::Unavailable};
+        self.autonomy.desk.request(action,c,now)
+    }
+    pub(super) fn desk_directive(&mut self)->Option<&'static str>{
+        let now=self.desk_now();
+        if let Some(c)=self.desk_context(){self.autonomy.desk.observe(c,now);
+            if let Some(text)=self.autonomy.desk.directive(){return Some(text);}
+            if c.eligible_for_registration(now){return Some("可邀请：小桌边歇会儿；是否开始由生活状态和实际画面确认。");}
+        }
+        None
+    }
     fn own_air_ball_credit_context(&self,context:AutonomyContext,foreground:bool)->bool {
         let life=self.world.life_snapshot();
         let phase_allowed=life.motion.is_none()&&life.posture=="idle" ||
@@ -165,6 +217,57 @@ impl Chat {
         let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
         session.autonomy.desktop = true;
         Ok(())
+    }
+
+    /// The one domain entry for explicit menu and completed chat requests.
+    pub fn desktop_desk_request(&self,id:usize,action:desk_lease::Action)->Result<desk_lease::Outcome,String>{
+        let mut state=self.state.lock().map_err(|_|"无法读取生活状态。")?;
+        state.cancel_decision_run(Some(id));
+        if state.invitation.as_ref().is_some_and(|i|i.owner==id){state.cancel_invitation();}
+        let s=id.checked_sub(1).and_then(|i|state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        Ok(s.request_desk(action))
+    }
+    /// Host supplies actual capability/generation; never exposed as model action.
+    pub fn desktop_desk_register(&self,id:usize,r:desk_lease::Registration)->Result<Option<desk_lease::View>,String>{
+        let mut state=self.state.lock().map_err(|_|"无法读取生活状态。")?;
+        let s=id.checked_sub(1).and_then(|i|state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        if !s.autonomy.desktop{return Err("当前宿主没有桌宠能力。".into());}
+        if s.autonomy.desk_registration.is_some_and(|(old,_)|r.epoch<old.epoch||r.epoch==old.epoch&&r.model_epoch<old.model_epoch){return Err("旧小桌能力。".into());}
+        let now=s.desk_now();
+        // Check the PREVIOUS receipt before renewing it. A delayed refresh after a
+        // missing observation cannot silently re-arm an in-flight classifier.
+        let expired=s.desk_context().is_none_or(|c|!c.fresh_for_registration(now));
+        if expired||s.autonomy.desk_registration.is_none_or(|(old,_)|old!=r){
+            s.autonomy.desk_registration_serial=s.autonomy.desk_registration_serial.saturating_add(1);
+        }
+        if expired{s.autonomy.desk.cancel();}
+        s.autonomy.desk_registration=Some((r,now));
+        if let Some(c)=s.desk_context(){s.autonomy.desk.observe(c,now);}
+        Ok(s.autonomy.desk.safe_view())
+    }
+    pub fn desktop_desk_view(&self,id:usize)->Result<Option<desk_lease::View>,String>{
+        let mut state=self.state.lock().map_err(|_|"无法读取生活状态。")?;
+        let s=id.checked_sub(1).and_then(|i|state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        let now=s.desk_now();if let Some(c)=s.desk_context(){s.autonomy.desk.observe(c,now);}
+        Ok(s.autonomy.desk.safe_view())
+    }
+    pub fn desktop_desk_claim(&self,id:usize,ticket:u64)->Result<bool,String>{
+        let mut state=self.state.lock().map_err(|_|"无法读取生活状态。")?;
+        let s=id.checked_sub(1).and_then(|i|state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        let Some(c)=s.desk_context() else{return Ok(false)};let now=s.desk_now();
+        Ok(s.autonomy.desk.claim(ticket,c,now))
+    }
+    /// Called by local native host only, after the actual current renderer draw.
+    pub fn desktop_desk_receipt(&self,id:usize,ticket:u64,frame:u64,receipt:desk_lease::DrawState)->Result<bool,String>{
+        let mut state=self.state.lock().map_err(|_|"无法读取生活状态。")?;
+        let s=id.checked_sub(1).and_then(|i|state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        let Some(c)=s.desk_context() else{return Ok(false)};let now=s.desk_now();
+        Ok(s.autonomy.desk.receipt(ticket,c,frame,now,receipt))
+    }
+    pub fn desktop_desk_scene_gone(&self,id:usize,ticket:u64)->Result<bool,String>{
+        let mut state=self.state.lock().map_err(|_|"无法读取生活状态。")?;
+        let s=id.checked_sub(1).and_then(|i|state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        Ok(s.autonomy.desk.scene_gone(ticket))
     }
 
     pub fn desktop_action(&self, id: usize, action: &str, context: AutonomyContext) -> Result<LifeSnapshot, String> {
@@ -428,6 +531,11 @@ impl Chat {
             let now = Instant::now();
             // The explicit action reserves this small interval. Polling can't replace or repeat it.
             let life=session.world.life_snapshot();
+            if let Some(mut c)=session.desk_context(){
+                c.visible &= context.visible;c.conflict |= context.fullscreen;
+                let now=session.desk_now();session.autonomy.desk.observe(c,now);
+                if session.autonomy.desk.safe_view().is_some(){return Ok(life);}
+            }
             let mature=session.world.body.form=="mature";
             let own_context=session.own_air_ball_context(context,foreground,now);
             let replay_allowed=if session.autonomy.air_ball.waiting_demo(){session.own_air_ball_credit_context(context,foreground)}else{own_context&&!pending_decision&&autonomy::workspace_floor(context.point)};

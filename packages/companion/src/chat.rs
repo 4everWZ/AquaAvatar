@@ -95,6 +95,10 @@ pub trait Backend: Send + Sync {
         Err(Failure::Reply("当前连接不支持语音回复。"))
     }
     fn invite(&self, _text: &str, _cancel: &AtomicBool) -> Option<String> { None }
+    /// Old backends keep their classifier. No capability hint means no desk action.
+    fn invite_with_desk_state(&self,text:&str,_desk_state:Option<&str>,cancel:&AtomicBool)->Option<String>{
+        self.invite(text,cancel)
+    }
     fn probe(&self, cancel: &AtomicBool) -> Result<ProbeMeta, Failure>;
     fn run(&self, req: &ChatRequest, cancel: &AtomicBool, emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure>;
     fn run_image(&self, _req: &ChatRequest, _image: &SelectedPng, _cancel: &AtomicBool, _emit: &mut dyn FnMut(&str)) -> Result<ChatDoneMeta, Failure> {
@@ -1144,9 +1148,9 @@ impl Worker {
                         // movement. Capture scene and position together at dispatch,
                         // but keep touches received after Send for the next turn.
                         s.world.refresh_clock(Instant::now());
-                        s.pending_directive = Some(s.world.compile_turn_directive(
-                            s.pending_recall.as_deref(), &s.pending_interactions,
-                        ));
+                        let mut directive=s.world.compile_turn_directive(s.pending_recall.as_deref(),&s.pending_interactions);
+                        if let Some(desk)=s.desk_directive(){directive=directive.replace("</runtime_directive>",&format!("{desk}\n</runtime_directive>"));}
+                        s.pending_directive=Some(directive);
                         let reserve = reply_reserve(ctx_size);
                         if s.fixed_tokens(persona, true) + estimate_tokens(&s.summary) + reserve >= ctx_size {
                             return Err(Failure::Reply("当前输入、摘要与固定上下文超出模型窗口。"));
@@ -1188,13 +1192,16 @@ impl Worker {
 
     fn resolve_invitation(&self, id: usize, backend: &dyn Backend) {
         let text = {
-            let Ok(state) = self.state.lock() else { return; };
+            let Ok(mut state) = self.state.lock() else { return; };
             let Some(invite) = state.invitation.as_ref() else { return; };
             if !invite.belongs_to(id, &self.cancel) || !self.is_live() { return; }
-            let Some(turn) = state.sessions[id - 1].turns.back() else { return; };
-            turn.user.clone()
+            let session=&mut state.sessions[id-1];
+            let Some(turn)=session.turns.back() else{return;};
+            let text=turn.user.clone();
+            (text,session.desk_classify_snapshot())
         };
-        let target = catch_unwind(AssertUnwindSafe(|| backend.invite(&text, &self.cancel)))
+        let (text,desk_before)=text;
+        let target = catch_unwind(AssertUnwindSafe(|| backend.invite_with_desk_state(&text,desk_before.map(|d|d.state),&self.cancel)))
             .ok().flatten();
         let snapshot = {
             let Ok(mut state) = self.state.lock() else { return; };
@@ -1203,9 +1210,19 @@ impl Worker {
             let Some(target) = target else { return; };
             if !self.is_live() || Instant::now() >= invite.expires_at { return; }
             let s = &mut state.sessions[id - 1];
-            let clock = s.world.clock(false);
-            if s.sync_life(&self.store, id, clock, Some(("invite", &target, invite.revision))).is_err() {
-                return;
+            if s.world.life.revision()!=invite.revision{return;}
+            match target.as_str(){
+                "desk_start"|"desk_stop"=>{
+                    let required=if target=="desk_start"{"ready"}else{"active"};
+                    let Some(before)=desk_before.filter(|d|d.state==required) else{return;};
+                    if s.desk_classify_snapshot()!=Some(before){return;}
+                    let action=if target=="desk_start"{crate::desk_lease::Action::Invite}else{crate::desk_lease::Action::Stop};
+                    let _=s.request_desk(action);
+                }
+                _=>{
+                    let clock=s.world.clock(false);
+                    if s.sync_life(&self.store,id,clock,Some(("invite",&target,invite.revision))).is_err(){return;}
+                }
             }
             s.world.life_snapshot()
         };
