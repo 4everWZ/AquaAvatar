@@ -1,3 +1,4 @@
+import {measureLeafSections,surfaceScalarGradient} from './leaf_material.mjs';
 // Bounded secondary deformation field. Lengths are real model-space meters.
 // The state is owned by one rig and advances only on body ticks.
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,Number.isFinite(x)?x:0));
@@ -14,10 +15,11 @@ const spring=(state,target,w,z,dt,cap)=>{
 };
 export function createCaudalElasticity({length,thickness,span,segments}){
   if(![length,thickness,...span].every(x=>Number.isFinite(x)&&x>0)||segments<4)throw Error('invalid measured rig');
-  const compact=length<.55,frequency=compact?2.6:1.75,maxCompression=compact?.055:.07;
+  const averageSpan=(span[0]+span[1])*.5;
+  const compact=length<.55,frequency=compact?2.6:1.75,passiveCompression=compact?.055:.07,maxCompression=compact?.15:.16;
   const shaft=Array.from({length:segments},()=>({x:0,v:0}));
   const leaf=Array.from({length:2},()=>({c:{x:0,v:0},span:{x:0,v:0},chord:{x:0,v:0}}));
-  let last=null,velocity=null,acceleration=null,clock=0,touch=[0,0];
+  let last=null,velocity=null,acceleration=null,clock=0,touch=[0,0],restFree=null;
   return {touch(side,strength=1){const i=side==="negative-x"?0:side==="positive-x"?1:-1;if(i<0||!Number.isFinite(strength))return false;touch[i]=Math.max(touch[i],clamp(strength,0,1));return true;},step({dt,shaftCenters,leafCenters,contactY,grounded,contactVerified}){
     dt=clamp(dt,0,.05);if(!Array.isArray(shaftCenters)||shaftCenters.length!==segments||leafCenters?.length!==2)throw Error('wrong rig samples');
     const centers=[...shaftCenters,...leafCenters];
@@ -29,7 +31,14 @@ export function createCaudalElasticity({length,thickness,span,segments}){
       velocity=v;
     }
     last=centers.map(p=>[...p]);clock+=dt;touch=touch.map(x=>x*Math.exp(-dt/.15));
-    const wanted=leaf.map((_,l)=>grounded&&contactVerified&&Number.isFinite(contactY?.[l])?maxCompression*clamp((.006-contactY[l])/.005,0,1):0);
+    const observed=contactVerified&&contactY?.length===2&&contactY.every(Number.isFinite);
+    const floorMix=leaf.map((_,l)=>grounded&&observed?1-ease((contactY[l]-.003)/(thickness*.18)):0);
+    const free=floorMix.map(v=>1-v);
+    if(observed&&!restFree)restFree=free.slice();
+    const wanted=leaf.map((_,l)=>{
+      const load=observed&&grounded?clamp((.006-contactY[l])/.005,0,1):0;
+      return Math.min(maxCompression,load*passiveCompression+touch[l]*(.075+.13*floorMix[l]));
+    });
     for(let i=0;i<segments;i++){
       const u=i/(segments-1),a=acceleration?.[i]?.[1]??0;
       const gate=ease((u-.20)/.60);
@@ -39,20 +48,29 @@ export function createCaudalElasticity({length,thickness,span,segments}){
       spring(shaft[i],target,2*Math.PI*frequency*(1.35-.35*u),.84,dt,thickness*.045);
     }
     for(let l=0;l<2;l++){
-      const a=acceleration?.[segments+l]??[0,0,0],f=2*Math.PI*frequency*(l? .88:1);
+      const a=acceleration?.[segments+l]??[0,0,0],f=2*Math.PI*frequency*Math.sqrt(averageSpan/span[l]);
       // Separate per-leaf contact observations and inertial states. No oscillator
       // forcing while settled except contact load. Recovery is a damped response.
       spring(leaf[l].c,wanted[l],f,.84,dt,maxCompression*1.08);
-      spring(leaf[l].span,clamp(-a[1]*.0018+thickness*.30*leaf[l].c.x-thickness*.075*touch[l],-thickness*.055,thickness*.055),f*.82,.8,dt,thickness*.055);
-      spring(leaf[l].chord,clamp(-a[2]*.0011+thickness*.12*leaf[l].c.x+thickness*.025*touch[l],-thickness*.03,thickness*.03),f*.94,.83,dt,thickness*.03);
+      // A stout cantilever acquires mild sag as ground support disappears. The two leaves have independent measured spans.
+      // With a quadratic edge shape, this limit bounds tip slope to eight degrees without lifting the whole tail.
+      const spanCap=.5*Math.tan(8*Math.PI/180)*span[l];
+      const hang=span[l]*clamp(.021+.006*(span[l]/thickness-2),.019,.05);
+      const change=observed&&restFree?free[l]-restFree[l]:0;
+      const target=-hang*change-a[1]*.0036+span[l]*.11*leaf[l].c.x-span[l]*.16*touch[l];
+      spring(leaf[l].span,clamp(target,-spanCap,spanCap),f*.82,.82,dt,spanCap);
+      // Contact rounds the load-bearing leaf; a dorsal press bends its middle toward the floor.
+      // The cap applies to material camber, not a large excursion of the entire tail.
+      const cap=Math.min(thickness*.09,span[l]*.029);
+      spring(leaf[l].chord,clamp(-a[2]*.00155+thickness*.43*leaf[l].c.x-thickness*.125*touch[l],-cap,cap),f*.94,.83,dt,cap);
     }
-    return {clock,shaft:shaft.map(s=>s.x),leaves:leaf.map(s=>({compression:Math.max(0,s.c.x),span:s.span.x,chord:s.chord.x}))};
-  },reset(){last=velocity=acceleration=null;clock=0;touch=[0,0];for(const s of [...shaft,...leaf.flatMap(l=>[l.c,l.span,l.chord])])s.x=s.v=0;}};
+    return {clock,floorMix,shaft:shaft.map(s=>s.x),leaves:leaf.map(s=>({compression:Math.max(0,s.c.x),span:s.span.x,chord:s.chord.x}))};
+  },reset(){last=velocity=acceleration=null;clock=0;touch=[0,0];restFree=null;for(const s of [...shaft,...leaf.flatMap(l=>[l.c,l.span,l.chord])])s.x=s.v=0;}};
 }
 // Leaf deformation in a real horizontal form frame, behind the waistband.
 // For compression alone, det(J)=1 in the continuous mapping: transverse
 // derivative and chord each scale 1/sqrt(1-c), thickness scales 1-c.
-export function makeCaudalWarp(state,{center,yaw,span,chord,grounded}){
+export function makeCaudalWarp(state,{center,yaw,span,chord,grounded,measuredChord=false,floorMix=null}){
   const cs=Math.cos(yaw),sn=Math.sin(yaw),table=state.leaves.map((leaf,l)=>{
     const n=128,values=new Float64Array(n+1),step=span[l]/n;
     const cAt=x=>leaf.compression*ease((x/span[l]-.19)/.72);
@@ -60,17 +78,18 @@ export function makeCaudalWarp(state,{center,yaw,span,chord,grounded}){
     return {values,n,step,cAt,leaf};
   });
   const sampleShaft=u=>{const a=clamp(u,0,1)*(state.shaft.length-1),i=Math.floor(a);return mix(state.shaft[i],state.shaft[Math.min(i+1,state.shaft.length-1)],a-i);};
-  const warp=(p,shaftU)=>{
+  const warp=(p,shaftU,materialArc)=>{
     const x=(p[0]-center[0])*cs-(p[2]-center[2])*sn,z=(p[0]-center[0])*sn+(p[2]-center[2])*cs;
     const side=x<0?0:1,sign=x<0?-1:1,abs=Math.abs(x),t=table[side],u=abs/span[side],gate=ease((u-.19)/.72);
     const idx=Math.min(t.n-1,Math.floor(abs/t.step)),r=clamp(abs/t.step-idx,0,1),dist=mix(t.values[idx],t.values[idx+1],r)+Math.max(0,abs-span[side])/Math.sqrt(1-t.cAt(span[side]));
-    const region=ease((shaftU-.68)/.25),c=t.cAt(abs)*region,scale=1/Math.sqrt(1-c),ch=clamp(z/chord,-1,1);
+    const region=ease((shaftU-.68)/.25),c=t.cAt(abs)*region,scale=1/Math.sqrt(1-c),ch=measuredChord&&Number.isFinite(materialArc)?materialArc:clamp(z/chord,-1,1);
     let vertical=(1-gate*region)*sampleShaft(shaftU)*ease((shaftU-.22)/.20)+gate*region*(t.leaf.span*clamp(u,0,1)**2+t.leaf.chord*ch);
     // Ground compression is anchored to the plane, not a translating object.
     // Nonpenetration acts only on already-legal points; never hides baseline
     // penetrating geometry. Smooth limit negative vertical offset above floor.
     let y=p[1];
-    if(grounded&&y>=0){y*=1-c;if(vertical<0)vertical=y>1e-8?y*Math.tanh(vertical/y):0;}
+    if(floorMix){const anchor=center[1]*(1-floorMix[side]);if(!grounded||y>=0)y=anchor+(y-anchor)*(1-c);if(grounded&&y>=0&&vertical<0)vertical=y>1e-8?y*Math.tanh(vertical/y):0;}
+    else if(grounded&&y>=0){y*=1-c;if(vertical<0)vertical=y>1e-8?y*Math.tanh(vertical/y):0;}
     else if(!grounded){y=center[1]+(y-center[1])*(1-c);}
     y+=vertical;
     const xx=sign*mix(abs,dist,region),zz=z*scale;
@@ -78,13 +97,14 @@ export function makeCaudalWarp(state,{center,yaw,span,chord,grounded}){
   };
   // Scalar equivalent for the infrequent exact floor witness scan. Avoid
   // constructing a point, interpolating an x table, or returning an array.
-  function warpY(px,py,pz,shaftU){
+  function warpY(px,py,pz,shaftU,materialArc){
     const x=(px-center[0])*cs-(pz-center[2])*sn,z=(px-center[0])*sn+(pz-center[2])*cs;
     const side=x<0?0:1,abs=Math.abs(x),t=table[side],u=abs/span[side],gate=ease((u-.19)/.72),region=ease((shaftU-.68)/.25);
-    const c=t.cAt(abs)*region,ch=clamp(z/chord,-1,1);
+    const c=t.cAt(abs)*region,ch=measuredChord&&Number.isFinite(materialArc)?materialArc:clamp(z/chord,-1,1);
     let vertical=(1-gate*region)*sampleShaft(shaftU)*ease((shaftU-.22)/.20)+gate*region*(t.leaf.span*clamp(u,0,1)**2+t.leaf.chord*ch);
     let y=py;
-    if(grounded&&y>=0){y*=1-c;if(vertical<0)vertical=y>1e-8?y*Math.tanh(vertical/y):0;}
+    if(floorMix){const anchor=center[1]*(1-floorMix[side]);if(!grounded||y>=0)y=anchor+(y-anchor)*(1-c);if(grounded&&y>=0&&vertical<0)vertical=y>1e-8?y*Math.tanh(vertical/y):0;}
+    else if(grounded&&y>=0){y*=1-c;if(vertical<0)vertical=y>1e-8?y*Math.tanh(vertical/y):0;}
     else if(!grounded)y=center[1]+(y-center[1])*(1-c);
     return y+vertical;
   }
@@ -127,12 +147,25 @@ export function prepareElasticGeometry(asset,world){
     const x=p.pos[3*i],y=p.pos[3*i+1],h=clamp((rootY-y)/(rootY-floor),0,1),s=span[x<mid?0:1],w=ease((Math.abs(x-mid)/s-.1)/.5)*ease((h-.45)/.25);
     axis[i]=1-(1-h)*(1-w);
   }
+  const section=measureLeafSections(p,skin,leaf,axis,mid,span);
+  if(section){
+    section.axisGradient=surfaceScalarGradient(p.pos,p.idx,axis);
+    section.arcGradient=surfaceScalarGradient(p.pos,p.idx,section.basis);
+  }
   const witness=cells.map(c=>[...c.values()].map(i=>{
     const xyz=p.pos.subarray(3*i,3*i+3),a=[];let total=0;
     for(let k=4*i;k<4*i+4;k++){const q=p.weights[k],j=p.joints[k];if(q&&skin.ibms[j]){a.push([skin.joints[j],point(skin.ibms[j],xyz),q]);total+=q;}}
     return a.map(([j,v,q])=>[j,v,q/total]);
   }));
-  const geometry={mesh:tail.mesh,primitive:0,axis,leaf,shaft,span,thickness,length,witness,range:asset.height+length};
+  const leafSide=i=>{
+    let total=0,edge=[0,0];for(let k=4*i;k<4*i+4;k++){const q=p.weights[k],node=skin.joints[p.joints[k]];total+=q;for(let l=0;l<2;l++)if(node===leaf[l])edge[l]+=q;}
+    if(!total)return -1;return edge[0]/total>=.5?0:edge[1]/total>=.5?1:-1;
+  };
+  const sideOfTriangle=tri=>{
+    if(!Number.isSafeInteger(tri)||tri<0||tri*3+2>=p.idx.length)return null;
+    const s=leafSide(p.idx[tri*3]);return s>=0&&s===leafSide(p.idx[tri*3+1])&&s===leafSide(p.idx[tri*3+2])?(s?'positive-x':'negative-x'):null;
+  };
+  const geometry={mesh:tail.mesh,primitive:0,sideOfTriangle,axis,section,leaf,shaft,span,thickness,length,witness,range:asset.height+length};
   geometries.set(asset,geometry);return geometry;
 }
 export function elasticGeometry(asset){return geometries.get(asset)??null;}
@@ -152,9 +185,9 @@ export function createElasticProfileController(asset,geometry){
     const state={shaft:raw.shaft.map(rounded),leaves:raw.leaves.map(l=>({compression:rounded(l.compression),span:rounded(l.span),chord:rounded(l.chord)}))};
     if(state.shaft.every(x=>!x)&&state.leaves.every(l=>!l.compression&&!l.span&&!l.chord))return null;
     const center=leafCenters[0].map((x,k)=>rounded((x+leafCenters[1][k])*.5)),yaw=rounded(pose.rootYaw??0),chord=geometry.thickness*2;
-    const params={center,yaw,span:geometry.span,chord,grounded},warp=makeCaudalWarp(state,params);
+    const params={center,yaw,span:geometry.span,chord,grounded,floorMix:raw.floorMix.map(rounded),measuredChord:!!geometry.section},warp=makeCaudalWarp(state,params);
     const magnitude=Math.max(...state.leaves.map(l=>l.compression))*4*geometry.range+Math.max(...state.shaft.map(Math.abs))+Math.max(...state.leaves.map(l=>Math.abs(l.span)+Math.abs(l.chord)));
-    const profile={state,params,warp,geometry,magnitude,hash:JSON.stringify([state,params]),warpVertex(mi,pi,i,p){return mi===geometry.mesh&&pi===geometry.primitive?warp(p,geometry.axis[i]):p;}};
+    const profile={state,params,warp,geometry,magnitude,hash:JSON.stringify([state,params]),warpVertex(mi,pi,i,p){return mi===geometry.mesh&&pi===geometry.primitive?warp(p,geometry.axis[i],geometry.section?.basis[i]):p;}};
     profileOwners.set(profile,asset);return profile;
   }};
 }

@@ -2,6 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCaudalElasticity,makeCaudalWarp} from './caudal_elastic.mjs';
 import {createClothDynamics,ownedClothProfile} from './cloth_dynamics.mjs';
+import fs from 'node:fs';
+import {parseGlbBrowser} from './preview_gl.mjs';
+import {evaluatePoseWorldMatrices,createCaudalFrameLimiter} from './pose_rotations.mjs';
+import {elasticGeometry} from './caudal_elastic.mjs';
+import {createFlukeProbe} from './fluke_contact.mjs';
+import {createMotionEngine} from '../../motion-engine/index.mjs';
 
 const limit={length:.46,span:[.18,.16],thickness:.08,segments:6};
 const sample={dt:1/60,shaftCenters:Array.from({length:6},(_,i)=>[0,.35-i*.05,0]),leafCenters:[[-.12,.03,0],[.12,.03,0]],grounded:true,contactVerified:true,contactY:[.035,.035]};
@@ -11,9 +17,9 @@ test('stationary tail never invents movement; a negative-x touch bends that leaf
   assert.ok(v.shaft.every(x=>x===0));assert.ok(v.leaves.every(l=>!l.span&&!l.compression&&!l.chord));
   assert.equal(soft.touch('unknown',1),false);assert.equal(soft.touch('negative-x',.65),true);
   let peak=0;for(let k=0;k<36;k++){
-    v=soft.step(sample);peak=Math.max(peak,Math.abs(v.leaves[0].span));assert.deepEqual(v.leaves[1],{compression:0,span:0,chord:0});
+    v=soft.step(sample);peak=Math.max(peak,Math.abs(v.leaves[0].span));assert.deepEqual(v.leaves[1],{compression:0,span:0,chord:0});assert.ok(v.leaves[0].compression<=.15);
   }
-  assert.ok(peak>.0005&&peak<.08*.06);
+  assert.ok(peak>.002&&2*peak/limit.span[0]<Math.tan(8*Math.PI/180));
   for(let k=0;k<180;k++)v=soft.step(sample);
   assert.ok(Math.abs(v.leaves[0].span)<peak/1000);
   soft.reset();assert.ok(soft.step(sample).leaves.every(l=>l.span===0));
@@ -39,3 +45,30 @@ test('a ring pins the waist and moves its free edge after accelerations; renderi
  assert.ok(peak>.0001);assert.equal(cloth.apply(pose,1/60),frame);
  for(let i=0;i<360;i++)q=advance(-.05);assert.deepEqual(q[2].angles,[0,0]);
 });
+test('section material bends in the middle while its chord endpoints remain fixed',()=>{
+ const s={shaft:Array(6).fill(0),leaves:[{compression:0,span:0,chord:.004},{compression:0,span:0,chord:0}]};
+ const w=makeCaudalWarp(s,{center:[0,.14,0],yaw:0,span:[.22,.22],chord:.11,grounded:false,measuredChord:true,floorMix:[0,0]});
+ const leading=[-.21,.14,-.05],mid=[-.21,.14,0],trailing=[-.21,.14,.05];
+ assert.ok(Math.abs(w(leading,1,0)[1]-leading[1])<1e-10);
+ assert.ok(Math.abs(w(trailing,1,0)[1]-trailing[1])<1e-10);
+ assert.ok(w(mid,1,1)[1]-mid[1]>.0035);
+ assert.ok(Math.abs(w(mid,1,1)[1]-w.warpY(...mid,1,1))<1e-10);
+ assert.ok(Math.abs((w([mid[0],mid[1]+.006,mid[2]],1,1)[1]-w(mid,1,1)[1])-.006)<1e-10);
+});
+
+for(const form of ['chibi','mature']){
+ const file=new URL('../../../.local/reviews/volume-graft/'+form+'/water-silk/Aqua.glb',import.meta.url);
+ test(form+' single confirmed fluke triangle drives the anatomical side; the resting hip and floor remain protected',{skip:!fs.existsSync(file)},()=>{
+  const a=parseGlbBrowser(fs.readFileSync(file)),limiter=createCaudalFrameLimiter(a,{elastic:true,cloth:true}),probe=createFlukeProbe(a);
+  const e=createMotionEngine({autoBlink:false});e.setIntent({prompt:'idle',mood:'calm',spatialTarget:[0,0,0]});
+  let raw,frame,W;function advance(){raw=e.step(1/60);frame=limiter.apply(raw,1/60);W=evaluatePoseWorldMatrices(a.nodes,frame);return frame;}
+  for(let k=0;k<180;k++)advance();assert.equal(frame.caudalElastic,null);const g=elasticGeometry(a);
+  assert.ok(g.section?.typical.every(q=>q>.06&&q<.35));assert.ok(g.section.basis.every(x=>x>=0&&x<=1.16));
+  assert.equal(limiter.noteElasticHit({mesh:g.mesh,primitive:g.primitive,triangle:-5,point:[0,0,0]},.5),false);
+  const point=probe.outside(W,-1),hit=probe.query(W,point,.001);assert.ok(hit);assert.equal(g.sideOfTriangle(hit.triangle),'negative-x');assert.equal(limiter.noteElasticHit(hit,.65),true);
+  let disp=0,other=0;for(let k=0;k<90;k++){advance();assert.equal(limiter.apply(raw,1/60),frame);const f=frame.caudalElastic;if(!f)continue;
+    disp=Math.max(disp,Math.abs(f.state.leaves[0].chord));other=Math.max(other,Math.abs(f.state.leaves[1].chord));
+    assert.equal(f.params.measuredChord,true);assert.ok(f.params.floorMix.every(v=>v>=0&&v<=1));}
+  assert.ok(disp>.001&&other<.0001);
+ });
+}

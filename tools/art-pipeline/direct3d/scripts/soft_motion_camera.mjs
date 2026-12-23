@@ -57,7 +57,7 @@ export async function captureSoftMotion(api, opts) {
     ctx.fillStyle='#27373a';ctx.font='17px "Microsoft YaHei", sans-serif';ctx.fillText(v.label,12,v.y+22);
     ctx.restore();
   }
-  const nn=names.length,worldBuffer=new Float32Array(TICKS*nn*16),contact=[],keyPoses={},blendFrames=[],events=[];
+  const nn=names.length,worldBuffer=new Float32Array(TICKS*nn*16),contact=[],hitWitnesses=[],keyPoses={},blendFrames=[],events=[];
   const stage=k=>k<30?'安静站定':k<78?'低幅抬尾':k<252?'尾部落下，接触后停稳':k<290?'触碰一次':k<356?'转步':k<392?'刹住后松开':'落座';
   const now=()=>[...engine.getState().frame.rootPosition];
   const record=(k,action)=>events.push({tick:k,action});
@@ -65,7 +65,15 @@ export async function captureSoftMotion(api, opts) {
     for(let k=0;k<TICKS;k++){
       if(k===30){engine.setTailIntent({lift:.42,extension:.12,curl:.12});record(k,'ask small lift');}
       if(k===78){engine.setTailIntent(null);engine.setTailSupport(true);record(k,'release + ask to rest on the floor');}
-      if(k===252){engine.noteTouch('tail');limiter.noteElasticTouch?.({side:'negative-x',strength:.55});record(k,'one tail touch');}
+      if(k===252){
+        const loc=views[0].v.flukeLaunch(-1);
+        const hit=loc&&views[0].v.flukeContactAt(pose,loc.point,Math.min(.002,loc.height*.0015));
+        if(!hit)throw Error('Single touch missed the rendered fluke surface.');
+        if(limiter.noteElasticHit&&!limiter.noteElasticHit(hit,.55))throw Error('Single touch did not bind to a unique anatomical leaf');
+        if(!limiter.noteElasticHit)limiter.noteElasticTouch?.({side:'negative-x',strength:.55});
+        hitWitnesses.push({tick:k,mesh:hit.mesh,primitive:hit.primitive,triangle:hit.triangle,point:hit.point});
+        engine.noteTouch('tail');record(k,'one tail touch');
+      }
       if(k===290){engine.setIntent({prompt:'walk',mood:'calm',urgency:.2,spatialTarget:[.19,0,.065]});record(k,'turn and step');}
       if(k===356){engine.setIntent({prompt:'idle',mood:'calm',spatialTarget:now()});record(k,'brake');}
       if(k===392){engine.setIntent({prompt:'sit',mood:'calm',spatialTarget:now()});record(k,'sit');}
@@ -85,7 +93,7 @@ export async function captureSoftMotion(api, opts) {
       const n=String(k).padStart(3,'0'),res=await fetch('./frame/'+n,{method:'POST',body:blob});if(!res.ok)throw Error('Frame write '+n);
     }
     const file='daily-review-poses-sweep.bin';
-    const meta={form,version:candidate,source,nodeNames:names,poses:keyPoses,sweep:{bin:file,frames:TICKS,nodes:nn,tickRate:HZ},contacts:contact,events,blendFrames,surfaceEvaluation:blendFrames.some(x=>x.surface)?'post-skin':'linear-blend'};
+    const meta={form,version:candidate,source,nodeNames:names,poses:keyPoses,sweep:{bin:file,frames:TICKS,nodes:nn,tickRate:HZ},contacts:contact,events,hitWitnesses,blendFrames,surfaceEvaluation:blendFrames.some(x=>x.surface)?'post-skin':'linear-blend'};
     for(const [name,data] of [[file,worldBuffer.buffer],['daily-review-poses.json',JSON.stringify(meta)]]){const a=await fetch('./motion/'+form+'/'+name,{method:'POST',body:data});if(!a.ok)throw Error('Failed to preserve benchmark pose trace');}
     return {mode:'matched-deformation',form,candidate,source,width:WIDTH,height:HEIGHT,fps:HZ,frames:TICKS,ticks:TICKS,events,establishedTicks:contact.filter(q=>q.established).length,cameras:views.map(v=>({label:v.label,yaw:v.yaw,crop:v.roi}))};
   }finally{for(const v of views)v.v.dispose();}

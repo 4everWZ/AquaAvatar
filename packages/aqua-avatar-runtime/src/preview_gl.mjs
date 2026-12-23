@@ -269,8 +269,10 @@ layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(locatio
 layout(location=3) in uvec4 aJ; layout(location=4) in vec4 aW; layout(location=5) in vec4 aCol;
 layout(location=6) in vec2 aContact; out vec2 vContact;
 layout(location=7) in float aTailU;
+layout(location=8) in float aLeafArc;layout(location=9) in vec3 aGradTail;
+layout(location=10) in vec3 aGradArc;
 uniform int uElEnabled,uElGround,uElN;
-uniform vec3 uElCenter;uniform vec2 uElYaw;
+uniform vec3 uElCenter;uniform vec2 uElYaw,uElFloor;
 uniform float uElChord,uElShaft[7];uniform vec4 uElLeaf[2];uniform sampler2D uElTable;
 uniform mat4 uVP; uniform mat4 uModel; uniform sampler2D uJTex; uniform int uJCnt; uniform int uSkin; uniform int uHasCol; uniform float uOut;
 out vec3 vN; out vec3 vP; out vec2 vUv; out vec4 vCol;
@@ -279,7 +281,7 @@ mat4 fJ(uint idx){
   return mat4(texelFetch(uJTex,ivec2(0,j),0), texelFetch(uJTex,ivec2(1,j),0), texelFetch(uJTex,ivec2(2,j),0), texelFetch(uJTex,ivec2(3,j),0));
 }
 float elEase(float x){x=clamp(x,0.,1.);return x*x*x*(10.+x*(-15.+6.*x));}
-vec3 elWarp(vec3 p,float u){
+vec3 elWarp(vec3 p,float u,float arc){
   vec3 d=p-uElCenter;
   float x=d.x*uElYaw.x-d.z*uElYaw.y,z=d.x*uElYaw.y+d.z*uElYaw.x,ax=abs(x);
   int l=x<0.?0:1;vec4 v=uElLeaf[l];
@@ -290,10 +292,11 @@ vec3 elWarp(vec3 p,float u){
   dv+=max(0.,ax-v.w)*inversesqrt(1.-v.x);
   float q=clamp(u,0.,1.)*float(uElN-1);int k=int(floor(q));
   float shaft=mix(uElShaft[k],uElShaft[min(k+1,uElN-1)],q-float(k));
-  float vert=(1.-gate*region)*shaft*elEase((u-.22)/.20)+gate*region*(v.y*pow(clamp(us,0.,1.),2.)+v.z*clamp(z/uElChord,-1.,1.));
+  float vert=(1.-gate*region)*shaft*elEase((u-.22)/.20)+gate*region*(v.y*pow(clamp(us,0.,1.),2.)+v.z*(arc<0.?clamp(z/uElChord,-1.,1.):arc));
   float y=p.y;
-  if(uElGround>0&&y>=0.){y*=1.-c;if(vert<0.)vert=y>1e-8?y*tanh(vert/y):0.;}
-  else if(uElGround==0)y=uElCenter.y+(y-uElCenter.y)*(1.-c);
+  float ref=uElCenter.y*(1.-uElFloor[l]);
+  if(uElGround==0||y>=0.)y=ref+(y-ref)*(1.-c);
+  if(uElGround>0&&y>=0.&&vert<0.)vert=y>1e-8?y*tanh(vert/y):0.;
   y+=vert;float xx=(x<0.?-1.:1.)*mix(ax,dv,region),zz=z*sc;
   return vec3(uElCenter.x+xx*uElYaw.x+zz*uElYaw.y,y,uElCenter.z-xx*uElYaw.y+zz*uElYaw.x);
 }
@@ -306,8 +309,12 @@ void main(){
   vec3 wn=length(rawN)>1e-6?normalize(rawN):vec3(0.0,1.0,0.0);
   if(uElEnabled>0&&aTailU>=0.){
     vec3 a=abs(wn.y)<.9?normalize(cross(wn,vec3(0.,1.,0.))):normalize(cross(wn,vec3(1.,0.,0.)));
-    vec3 b=cross(wn,a),p=elWarp(wp.xyz,aTailU);
-    vec3 n=cross(elWarp(wp.xyz+a*.001,aTailU)-p,elWarp(wp.xyz+b*.001,aTailU)-p);
+    vec3 b=cross(wn,a),p=elWarp(wp.xyz,aTailU,aLeafArc);
+    mat3 linear=mat3(sm);mat3 cov=abs(determinant(linear))>1e-7?transpose(inverse(linear)):mat3(1.);
+    vec3 du=cov*aGradTail,dc=cov*aGradArc;float e=.001;
+    vec3 pa=elWarp(wp.xyz+a*e,aTailU+dot(du,a)*e,aLeafArc<0.?-1.:max(0.,aLeafArc+dot(dc,a)*e));
+    vec3 pb=elWarp(wp.xyz+b*e,aTailU+dot(du,b)*e,aLeafArc<0.?-1.:max(0.,aLeafArc+dot(dc,b)*e));
+    vec3 n=cross(pa-p,pb-p);
     if(length(n)>1e-10)wn=normalize(n);wp.xyz=p;
   }
   if(uOut>0.0) wp.xyz += wn*uOut;
@@ -375,7 +382,7 @@ export function createBrowserGlRenderer(canvas) {
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
   const u = (n) => gl.getUniformLocation(prog, n);
   const L = {
-    elEnabled:u('uElEnabled'),elGround:u('uElGround'),elN:u('uElN'),elCenter:u('uElCenter'),elYaw:u('uElYaw'),elChord:u('uElChord'),elShaft:u('uElShaft[0]'),elLeaf:u('uElLeaf[0]'),elTable:u('uElTable'),
+    elFloor:u('uElFloor'),elEnabled:u('uElEnabled'),elGround:u('uElGround'),elN:u('uElN'),elCenter:u('uElCenter'),elYaw:u('uElYaw'),elChord:u('uElChord'),elShaft:u('uElShaft[0]'),elLeaf:u('uElLeaf[0]'),elTable:u('uElTable'),
     contact:u('uContact'), vp:u('uVP'), mod:u('uModel'), jtex:u('uJTex'), jcnt:u('uJCnt'), skin:u('uSkin'), hcol:u('uHasCol'), out:u('uOut'),
     col:u('uCol'), tex:u('uTex'), ht:u('uHasTex'), am:u('uAMode'), ac:u('uACut'), l:u('uL'), cam:u('uCam'), iso:u('uIsOut'),
   };
@@ -458,6 +465,13 @@ export function createBrowserGlRenderer(canvas) {
         const isElastic=elGeometry?.mesh===mi&&elGeometry?.primitive===pi;
         if(isElastic){mkBuf(gl.ARRAY_BUFFER,elGeometry.axis);gl.enableVertexAttribArray(7);gl.vertexAttribPointer(7,1,gl.FLOAT,false,0,0);}
         else {gl.disableVertexAttribArray(7);gl.vertexAttrib1f(7,-1);}
+        if(isElastic&&elGeometry.section){
+          for(const [loc,data,width] of [[8,elGeometry.section.basis,1],[9,elGeometry.section.axisGradient,3],[10,elGeometry.section.arcGradient,3]]){
+            mkBuf(gl.ARRAY_BUFFER,data);gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,width,gl.FLOAT,false,0,0);
+          }
+        }else{
+          gl.disableVertexAttribArray(8);gl.vertexAttrib1f(8,-1);gl.disableVertexAttribArray(9);gl.vertexAttrib3f(9,0,0,0);gl.disableVertexAttribArray(10);gl.vertexAttrib3f(10,0,0,0);
+        }
         const ib = s.idx ? mkBuf(gl.ELEMENT_ARRAY_BUFFER, s.idx) : null;
         prims.push({
           vao, isElastic, posBuf, blendedPos, src: s, defW: m.defaultWeights ?? [], lastMorph: '',
@@ -532,7 +546,7 @@ export function createBrowserGlRenderer(canvas) {
     if(elastic){
       const {state,params,warp}=elastic;
       gl.uniform3fv(L.elCenter,params.center);gl.uniform2f(L.elYaw,Math.cos(params.yaw),Math.sin(params.yaw));
-      gl.uniform1f(L.elChord,params.chord);gl.uniform1i(L.elGround,+params.grounded);gl.uniform1i(L.elN,state.shaft.length);
+      gl.uniform2fv(L.elFloor,params.floorMix);gl.uniform1f(L.elChord,params.chord);gl.uniform1i(L.elGround,+params.grounded);gl.uniform1i(L.elN,state.shaft.length);
       gl.uniform1fv(L.elShaft,state.shaft);gl.uniform4fv(L.elLeaf,state.leaves.flatMap((l,i)=>[l.compression,l.span,l.chord,params.span[i]]));
       elTables.set(warp.tables[0]);elTables.set(warp.tables[1],129);gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,elTex);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,129,2,gl.RED,gl.FLOAT,elTables);gl.uniform1i(L.elTable,2);
     }
