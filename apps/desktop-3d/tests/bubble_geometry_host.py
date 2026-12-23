@@ -41,9 +41,17 @@ def main():
     modes.add_argument("--toys",action="store_true",help="Verify two visible toy props and native route receipts on this non-input desktop.")
     modes.add_argument("--self-play",action="store_true",help="Watch one natural desktop nap and its result in real elapsed time, up to five minutes.")
     modes.add_argument("--contact",action="store_true",help="Verify visible skinned head, shoe and tail contacts and occluding props on both original GLBs.")
+    modes.add_argument("--package",type=Path,help="Run --verify-desktop on a local packaged Aqua.exe on the same private desktop.")
     opts=parser.parse_args()
     flag="--verify-toy-play --with-contact-surface" if opts.contact else "--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
-    if not EXE.is_file():
+    exe=EXE
+    if opts.package:
+        exe=opts.package.resolve(strict=True)
+        deliveries=(ROOT/'.local/deliveries').resolve()
+        if exe.name.lower()!='aqua.exe' or exe.parent.parent!=deliveries:
+            raise SystemExit('Choose an Aqua.exe in this checkout\'s .local/deliveries directory.')
+        flag='--verify-desktop'
+    if not exe.is_file():
         raise SystemExit('Build the desktop-tauri debug executable first.')
     name = f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'
     desktop = checked(create_desktop(name,None,None,0,0x83,None),'private desktop')  # no SWITCHDESKTOP access
@@ -62,7 +70,7 @@ def main():
                               stdin=msvcrt.get_osfhandle(null.fileno()),stdout=output,stderr=output)
             child = Process()
             try:
-                checked(launch(str(EXE),C.create_unicode_buffer(f'"{EXE}" {flag}'),
+                checked(launch(str(exe),C.create_unicode_buffer(f'"{exe}" {flag}'),
                     None,None,True,0x08000000,None,str(ROOT),C.byref(startup),C.byref(child)), 'start private host')
             except BaseException:
                 os.close(r)

@@ -1,4 +1,5 @@
 ﻿#requires -Version 5.1
+param([switch]$WithoutDeviceConfig)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -32,7 +33,7 @@ foreach ($file in $files) {
 }
 
 $jetsonConfig = Join-Path $repoRoot '.local/jetson/aqua-jetson.json'
-$hasJetsonConfig = Test-Path -LiteralPath $jetsonConfig
+$hasJetsonConfig = (-not $WithoutDeviceConfig) -and (Test-Path -LiteralPath $jetsonConfig)
 if ($hasJetsonConfig -and -not (Test-Path -LiteralPath $jetsonConfig -PathType Leaf)) {
     throw '本机 Jetson 设置不是有效文件。'
 }
@@ -64,14 +65,15 @@ try {
         [System.IO.File]::Copy($jetsonConfig, (Join-Path $stage 'aqua-jetson.json'), $false)
     }
 
+    $deviceNote = if ($WithoutDeviceConfig) { '这个离线预览未附带设备配置；本机交互可直接使用。' } elseif ($hasJetsonConfig) { '此包包含本机设备设置。' } else { '此包没有附带设备设置。' }
     $instructions = @"
-Aqua Avatar 本机日常运行包
+Aqua Avatar 本机运行包
 仓库版本 $version
 
-1. 保持 Aqua.exe、models 文件夹和本机设备设置的目录结构，双击 Aqua.exe 启动。
+1. 保持 Aqua.exe 和 models 文件夹的目录结构，双击 Aqua.exe 启动。$deviceNote
 2. 需要 Windows 和已安装的 WebView2 Runtime。通过程序内的互动设置管理自主移动和 Jetson。
 3. 两种形态均使用 $milestone 临时建模成果，日常可使用，造型和动态观感仍待正式美术验收。
-4. 本包仅供本机使用，包含未发布的模型、本地权重，并可能包含私人设备配置。请勿上传、公开或分发整个目录及其中的文件。
+4. 本包仅供本机使用，包含未发布的模型和本地权重。请勿上传或公开分发。
 "@
     $utf8Bom = New-Object System.Text.UTF8Encoding($true)
     [System.IO.File]::WriteAllText((Join-Path $stage 'README.txt'), $instructions, $utf8Bom)

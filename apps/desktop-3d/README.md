@@ -71,9 +71,11 @@ pnpm run desktop:run -- --verify-desktop
 - `--verify-jetson` 使用真实设备和合成白天状态，最多提供六次决策机会，必须观察到设备自主选点、神经导航和到达。调试构建可以追加 `--verify-model=里程碑名` 核对本地候选，不改变日常入口。
 - `--verify-roam` 使用真实时钟和设备，最多观察 125 秒，首个目标到达后换形。要求两次来自设备的目标及两次实际到达。停留或入睡可导致未达标。两项验证均不读取个人生活存档，不代表造型、步态观感或长期陪伴通过。
 
+- `python apps/desktop-3d/tests/bubble_geometry_host.py --contact` 复验双形态的可见尾/鞋/脸遮挡、阅读时的局部回弹及重复触碰冷却，并写入 `.local/reviews/runtime/skinned-touch.png`。需要先重编调试宿主，全程只接触测试自己创建的窗口。
+
 ## 从当前提交生成本机版本
 
-使用已验证的模型和导航权重。脚本以当前 Git 短版本号建目录，拒绝覆盖旧包。包内包括设备配置时只供本人本机使用。
+使用已验证的模型和导航权重。脚本以当前 Git 短版本号建目录，拒绝覆盖旧包。只体验本地动作可传 `-WithoutDeviceConfig`，不复制私人设备配置；含设备配置的包只供本人本机使用。打包后的预览可用 `python apps/desktop-3d/tests/bubble_geometry_host.py --package .local/deliveries/<提交短号>/Aqua.exe` 在隔离的 Windows 桌面复验。
 
 ```powershell
 cargo build --release --locked --manifest-path apps/desktop-3d/src-tauri/Cargo.toml --features desktop-tauri
