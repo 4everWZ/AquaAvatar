@@ -338,7 +338,7 @@ def main():
                         if summary['activeProcesses'][0]<2:raise RuntimeError('WebView child tree absent from job')
                         w['resource']=summary;w['samples']=samples
                     report['hostPid']=int(child.pid)
-                    report['cpuScope']='job user + kernel CPU; 100% = one logical core; includes departed children';report['memoryScope']='sum private commit of actual job members; summed working sets may double-count shared pages';report['physicalInput']=False;report['screenFPS']=None
+                    report['cpuScope']='job user + kernel CPU; 100% = one logical core; includes departed children';report['memoryScope']='sum private commit of actual job members; summed working sets may double-count shared pages; EX2 private working sets count only private resident pages when supported';report['physicalInput']=False;report['screenFPS']=None
                     report['limitations']='Non-input Windows desktop; DWM/WebView background cadence can differ from foreground. No GPU whole-device metrics or Jetson inference.'
                     if bool(report.get('resourceIdle30'))!=opts.with_idle_30hz or bool(report.get('resourceSampledTextures'))!=opts.with_sampled_textures:raise RuntimeError('wrong isolated resource option')
                     u=report.get('textureUploadInfo') or {}

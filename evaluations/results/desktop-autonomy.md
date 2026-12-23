@@ -400,7 +400,17 @@ Q 在地面站稳后，动作栏的「小桌边歇会儿」会摆出一张深蓝
 
 这项修改少预留约 141–148 MiB 私有提交；本次工作集合计只少了约 1–5 MiB。两个可见段都维持约 165 次绘制提交/秒，隐藏段为零。没有测独占显存，也没有观察到可见段 CPU 下降。桌面采用新策略，其他运行时消费者不受影响。通过动作菜单召唤小桌后，显式收起、触碰、普通拖动分派、打开聊天及切换常规版五条路径均能中断；验收同时读取实际角色渲染器，Q、M 切换分别完成了 58、24 次纹理上传。
 
-复现时分别运行 `--test-package-resource --system-renderer` 与 `--test-package-resource --system-renderer --with-sampled-textures`，用同一隔离预览包。`--test-package-texture-pixels --system-renderer` 独立运行两款四视图实际像素对照。三份记录分别为 `.local/reviews/runtime/desktop-idle-resources.json`、`desktop-idle-sampled-textures.json`、`desktop-texture-policy-pixels.json`。小桌回归用 `--test-package-desk --system-renderer --transient-desk-evidence`，只另留 `desktop-texture-policy-interaction.json` 的回执。
+换相反的启动顺序，在同一发布包 `b7a9ad5`、同一 GPU/驱动与绘制节奏再测一次。用 Windows 的 `PROCESS_MEMORY_COUNTERS_EX2.PrivateWorkingSetSize` 区分实际驻留的私有页；共享 WebView2 页不计入这一栏。每阶段连续采样 32–33 次，所有实际子进程都有有效读数；触及后释放的独立 12 MiB 控制也报出 +12.0 / −12.0 MiB。
+
+| 第二轮中位数（MiB，全量纹理 → 按需上传） | 显示 | 隐藏 | 恢复 |
+|---|---:|---:|---:|
+| 私有驻留工作集 | 255.4 → 255.6 | 200.4 → 201.1 | 255.5 → 253.7 |
+| 各进程工作集合计（共享页可能重复） | 603.6 → 603.9 | 566.1 → 567.9 | 623.1 → 620.8 |
+| 私有提交 | 699.6 → 554.2 | 645.4 → 500.6 | 696.9 → 553.3 |
+
+这两轮可复现的收益是少提交约 141–148 MiB；未观测到可复现的大幅物理驻留节省。第二轮正常站立时实际私有驻留约 254–256 MiB，另有共享页面与未测的 GPU 占用。旧系统不支持 EX2 或成员数据不足时，测试明确留空；不把未知报成零。
+
+复现时分别运行 `--test-package-resource --system-renderer` 与 `--test-package-resource --system-renderer --with-sampled-textures`，用同一隔离预览包。`--test-package-texture-pixels --system-renderer` 独立运行两款四视图实际像素对照。第二轮两份进程树报告与像素报告分别为 `.local/reviews/runtime/desktop-idle-resources.json`、`desktop-idle-sampled-textures.json`、`desktop-texture-policy-pixels.json`；首轮原始对照留在 `idle-policy-control-first/first-texture-policy-match.zip`。小桌回归用 `--test-package-desk --system-renderer --transient-desk-evidence`，只另留 `desktop-texture-policy-interaction.json` 的回执。
 
 ### 安静身体按需绘制，面部表情保持原节奏
 
