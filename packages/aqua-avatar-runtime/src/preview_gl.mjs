@@ -222,7 +222,7 @@ export function parseGlbBrowser(buffer) {
     const v = json.bufferViews?.[img.bufferView];
     return { mimeType: img.mimeType ?? 'image/png', bytes: v ? bin.slice(v.byteOffset ?? 0, (v.byteOffset ?? 0) + (v.byteLength ?? 0)) : new Uint8Array(0) };
   });
-  const textures = (json.textures ?? []).map((t) => ({ source: t.source ?? null }));
+  const textures = (json.textures ?? []).map((t) => ({ source: t.source ?? null, sampler: t.sampler ?? null }));
   const materials = (json.materials ?? []).map((m) => ({
     name: m.name ?? '',
     color: m.pbrMetallicRoughness?.baseColorFactor ?? [1, 1, 1, 1],
@@ -431,7 +431,27 @@ function mLook(o, e, t) {
   o[12]=-(xx*e[0]+xy*e[1]+xz*e[2]); o[13]=-(yx*e[0]+yy*e[1]+yz*e[2]); o[14]=-(zx*e[0]+zy*e[1]+zz*e[2]); o[15]=1;
 }
 
-export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallCheck=false,traceSurface=false,deskTracking=false}={}) {
+// Keep original texture indices: the NPR shader samples only material.tex (base color).
+// Same image may have additional glTF texture entries for unsampled channels, or
+// multiple declared samplers. Never alias distinct sampler identities, even though
+// this renderer currently uses the same explicit filtering for every texture.
+export function planTextureUploads(asset,policy='all') {
+  if(policy!=='all'&&policy!=='sampled')throw new RangeError('Unknown texture policy');
+  const base=new Set(asset.materials.map(m=>m.tex));
+  const owners=new Map();let sampledSlots=0,selectedSlots=0,uniqueUploads=0;
+  const slots=asset.textures.map((t,i)=>{
+    if(t.source===null||!asset.images[t.source])return null;
+    if(base.has(i))sampledSlots++;
+    else if(policy==='sampled')return null;
+    selectedSlots++;
+    const key=JSON.stringify([t.source,t.sampler??null]);
+    if(policy==='sampled'&&owners.has(key))return owners.get(key);
+    owners.set(key,i);uniqueUploads++;return i;
+  });
+  return {slots,info:{policy,textureSlots:slots.length,sampledSlots,selectedSlots,uniqueUploads,completedUploads:0,failedUploads:0}};
+}
+
+export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallCheck=false,traceSurface=false,deskTracking=false,texturePolicy='all'}={}) {
   const framing=Number.isFinite(desktopFramingScale)?Math.max(1,Math.min(1.2,desktopFramingScale)):1;
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
   if (!gl) return null;
@@ -456,7 +476,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
   let editorSoles, rearTexture=null, rearPalette=null;
   const rearScratch=new Float32Array(16);
   let posedWorld, posedFrame, eyePivots=[], drawContact=null, contactReader=null, contactRowReader=null, flukes, leafRay;
-  let readyPromise = Promise.resolve();
+  let readyPromise = Promise.resolve(),textureInfo=null;
   const jm = new Float32Array(MAX_JOINTS * 16), idM = mId(new Float32Array(16)), proj = new Float32Array(16), view = new Float32Array(16), vp = new Float32Array(16);
   const elTex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,elTex);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
@@ -475,7 +495,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
   function clearGpu() {
     for (const p of prims) gl.deleteVertexArray(p.vao);
     for (const b of bufs) gl.deleteBuffer(b);
-    for (const t of texs) if (t) gl.deleteTexture(t);
+    for (const t of new Set(texs)) if (t) gl.deleteTexture(t);
     prims = []; bufs = []; texs = [];
   }
 
@@ -497,26 +517,29 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     prepareTailFloorSamples(next);
     const pending = [];
     gl.activeTexture(gl.TEXTURE0);
-    texs = next.textures.map((t) => {
-      const img = t.source !== null ? next.images[t.source] : null;
-      if (!img) return null;
-      const tex = gl.createTexture();
+    const plan=planTextureUploads(next,texturePolicy),info=textureInfo=plan.info;
+    texs=Array(plan.slots.length).fill(null);
+    for(const [i,slot] of plan.slots.entries()){
+      if(slot===null)continue;
+      if(slot!==i){texs[i]=texs[slot];continue;}
+      const img=next.images[next.textures[i].source],tex=texs[i]=gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255,255,255,255]));
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       const p = createImageBitmap(new Blob([img.bytes], { type: img.mimeType })).then((b) => {
-        if (disposed || gen !== assetGen) { b.close?.(); return; }
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, b);
-        gl.generateMipmap(gl.TEXTURE_2D);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-        b.close?.();
-      }).catch(() => {});
+        try {
+          if (disposed || gen !== assetGen) return;
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, tex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, b);
+          gl.generateMipmap(gl.TEXTURE_2D);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+          info.completedUploads++;
+        } finally { b.close?.(); }
+      }).catch(() => { if (!disposed && gen === assetGen) info.failedUploads++; });
       pending.push(p);
-      return tex;
-    });
+    }
     readyPromise = Promise.all(pending).then(() => {});
     const labels=skinContactLabels(next.nodes,next.skins[0]);
     const elGeometry=elasticGeometry(next);
@@ -941,5 +964,5 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(!drawContact||disposed)return xs.map(()=>({part:null,alpha:0}));
     return (contactRowReader??=createContactReader(gl)).row(xs,y,canvas.width,canvas.height,drawContact);
   }
-  return { deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,replayDrawnSurface,viewProjection,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
+  return { deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,replayDrawnSurface,viewProjection,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, textureUploadInfo:()=>textureInfo&&{...textureInfo}, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }
