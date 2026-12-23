@@ -85,6 +85,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     modes=parser.add_mutually_exclusive_group()
     modes.add_argument("--short-recording",action="store_true",help="Real WebView2 synthetic MediaStream short capture, no physical audio or model.")
+    modes.add_argument("--own-bubble-egress",action="store_true",help="Private actual conversation remains open through independent swept egress.")
     modes.add_argument("--own-bubble-flow",action="store_true",help="Real chat controls and same owned conversation HWND drive the certified repaired Chibi surface on a non-input desktop.")
     modes.add_argument("--bubble-lean",action="store_true",help="Private actual conversation HWND, explicit top-edge geometry consent only; no placement or physical support.")
     modes.add_argument("--home-entry",action="store_true",help="Private native settings controls and owned loopback house dispatch; never launches system browser.")
@@ -112,6 +113,7 @@ def main():
     parser.add_argument('--system-renderer',action='store_true',help='Use the WebView2 system graphics backend on the private desktop; report its observed adapter.')
     parser.add_argument('--touch-at',choices=('arrival','flight'),help='Touch Aqua once on arrival or during her spontaneous bubble; compare the rest of the same visit.')
     opts=parser.parse_args()
+    if opts.own_bubble_egress:opts.own_bubble_flow=True
     if opts.own_bubble_flow:
         opts.ledge_cadence=opts.system_renderer=opts.surface_trace=opts.surface_pipe=opts.surface_flow=opts.surface_preview_model=True
     if opts.test_package_body and (not opts.package or opts.test_package_air_ball): parser.error('--test-package-body requires its own --package replay')
@@ -140,6 +142,7 @@ def main():
     if opts.air_ball: flag="--verify-toy-play --with-editor-routing --with-air-ball"
     if opts.stomach_drop: flag="--verify-toy-play --with-editor-routing --with-stomach-drop"
     if opts.own_bubble_flow: flag+=' --verify-bubble-geometry --with-bubble-lean --with-conversation-forearm-flow'
+    if opts.own_bubble_egress:flag+=' --with-conversation-forearm-egress'
     if opts.touch_at: flag+=f' --touch-at-{opts.touch_at}'
     exe=EXE
     if opts.package:
@@ -168,7 +171,7 @@ def main():
     runtime.mkdir(parents=True,exist_ok=True)
     profile = None
     try:
-        with own_surface_worker(ROOT,opts.surface_pipe,opts.surface_preview_model), tempfile.TemporaryDirectory(prefix='bubble-edge-check-',dir=runtime,ignore_cleanup_errors=True) as profile, open(os.devnull,'rb') as null:
+        with own_surface_worker(ROOT,opts.surface_pipe,opts.surface_preview_model,require_sweep=opts.own_bubble_egress), tempfile.TemporaryDirectory(prefix='bubble-edge-check-',dir=runtime,ignore_cleanup_errors=True) as profile, open(os.devnull,'rb') as null:
             os.environ.update(AQUA_VERIFY_PRIVATE_DESKTOP=name, WEBVIEW2_USER_DATA_FOLDER=profile)
             if opts.system_renderer: os.environ.pop('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS',None)
             else: os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']='--use-angle=swiftshader --enable-unsafe-swiftshader'
@@ -243,7 +246,7 @@ def main():
                     if len(cadence_report)!=1: raise RuntimeError('Missing native cadence report and rendered original skin.')
                     dst=ROOT/'.local/reviews/runtime/ledge-support'
                     if opts.surface_preview_model:dst=dst/'preview'
-                    if opts.own_bubble_flow:dst=dst/'conversation'
+                    if opts.own_bubble_flow:dst=dst/('conversation-egress' if opts.own_bubble_egress else 'conversation')
                     dst.mkdir(parents=True,exist_ok=True)
                     if opts.surface_pipe:
                         expected_model=PREVIEW_MODEL if opts.surface_preview_model else 'original-r18-flow'
@@ -261,11 +264,14 @@ def main():
                         scope='actual conversation bubble Q dynamic flow' if opts.own_bubble_flow else 'native owned Q dynamic flow'
                         if flow.get('scope')!=scope or flow.get('surfaceModel')!=expected_model:raise RuntimeError('Missing two-phase report for the selected certified model')
                     name=('native-single-view-system' if opts.system_renderer else 'native-single-view')+('-flow.json' if opts.surface_flow else '-pipe.json' if opts.surface_pipe else '-surface.json' if opts.surface_trace else '.json')
-                    if opts.own_bubble_flow:name='actual-conversation-flow.json'
+                    if opts.own_bubble_flow:name='actual-conversation-egress.json' if opts.own_bubble_egress else 'actual-conversation-flow.json'
                     (dst/name).write_text(json.dumps(cadence_report[0],ensure_ascii=False,indent=2),encoding='utf-8')
                     if opts.surface_flow:
                         if not flow.get('passed') or result.value:raise RuntimeError('Native owned-ledge flow did not pass: '+str(flow.get('cause')))
-                        if opts.own_bubble_flow:
+                        if opts.own_bubble_egress:
+                            held,aborted=flow['runs'];
+                            if not(flow.get('openWindowEgress') and held.get('openDuringRetreat') and held.get('closedAfterIdle') and held.get('sweptFrames')==held.get('clearanceFrames')==held.get('afterReleaseFrames') and held.get('sweptFrames',0)>0 and held.get('clearanceScope')=='present' and aborted.get('clearanceScope')=='absent' and held.get('closed',{}).get('destroyed') and aborted.get('closed',{}).get('destroyed')):raise RuntimeError('Missing independently verified open-conversation sweep or closed interrupted control')
+                        elif opts.own_bubble_flow:
                             held,aborted=flow['runs']
                             witness=flow.get('pixelWitness',{}); panels=witness.get('panels',[])
                             if [p.get('key') for p in panels]!=['center-before','center-held','center-after','center-settled','higher-before-close','higher-after-close'] or [p.get('edge') for p in panels]!=['edge','edge','absent','absent','edge','absent'] or [p.get('contact') for p in panels]!=[False,True,False,False,False,False]:raise RuntimeError('Missing matching actual-frame witness')
@@ -277,7 +283,7 @@ def main():
                         if tr.get('form')!='chibi' or tr.get('surfaceModel')!=expected_model or len(rr)!=2 or [r.get('label') for r in rr]!=['center','higher-interrupted']:raise RuntimeError('Unexpected native replay')
                         for clip,sc in zip(rr,flow['runs']):
                             fs=clip['frames'];ids=[(f['ms'],f['frameId']) for f in fs]
-                            if not (0<len(fs)<=1100 and len(fs)==sc['applied'] and all(a[0]<b[0] and a[1]<b[1] for a,b in zip(ids,ids[1:])) and all(f['present'] for f in fs if f['contact']) and any(f['contact'] for f in fs)==sc['contact'] and not fs[-1]['present'] and fs[-1]['stage']=='idle'):raise RuntimeError('Visible trace disagrees with the observed receipts')
+                            if not (0<len(fs)<=1100 and len(fs)==sc['applied'] and all(a[0]<b[0] and a[1]<b[1] for a,b in zip(ids,ids[1:])) and all(f['present'] for f in fs if f['contact']) and any(f['contact'] for f in fs)==sc['contact'] and (fs[-1]['present']==bool(opts.own_bubble_egress and sc['label']=='center')) and fs[-1]['stage']=='idle'):raise RuntimeError('Visible trace disagrees with the observed receipts')
                         tr['receipt']=flow  # Keep the matching accepted receipt even if the next attempt stops early.
                         (dst/'accepted-poses.json').write_text(json.dumps(tr,ensure_ascii=False,separators=(',',':')),encoding='utf-8')
                 if opts.support and result.value == 0 and not ledge_seen.is_set():

@@ -832,6 +832,11 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(flukes===undefined)flukes=createFlukeProbe(asset);
     const point=flukes?.outside(posedWorld,side,elasticProfile(asset,posedFrame));return point?{point,height:asset.height}:null;
   }
+  // Snapshot the exact visible debug camera, never the offscreen candidate camera.
+  function viewProjection(){
+    if(!traceSurface||!surfaceDraw||disposed||gl.isContextLost()||gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING)!==null)return null;
+    return {vp:Array.from(vp),frameId:surfaceDraw.id,meshEpoch:surfaceDraw.meshEpoch,width:canvas.width,height:canvas.height};
+  }
   function projectPoint(p){
     if(disposed||!posedWorld||p?.length!==3||!p.every(Number.isFinite))return null;
     const at=k=>vp[k]*p[0]+vp[k+4]*p[1]+vp[k+8]*p[2]+vp[k+12],w=at(3);
@@ -912,5 +917,5 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(!drawContact||disposed)return xs.map(()=>({part:null,alpha:0}));
     return (contactRowReader??=createContactReader(gl)).row(xs,y,canvas.width,canvas.height,drawContact);
   }
-  return { stageSurface,readDrawnSurface,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
+  return { stageSurface,readDrawnSurface,viewProjection,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }

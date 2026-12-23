@@ -17,7 +17,7 @@ function fixture(){
   if(req.op==='lean_fixture'){if(req.shift)shifted=true;else placed=true;return{};}
   if(req.op==='take_lean'){if(!armed)return{};armed=false;attempt++;return{leanSnapshot:snapshot()};}
   if(req.op==='sample_lean')return shifted||!opened?{}:{leanSnapshot:snapshot()};
-  if(req.op==='end_lean')return{};
+  if(req.op==='end_lean'||req.op==='end_clearance')return{};
   throw Error(req.op);
  }};
  return{h,calls};
@@ -34,3 +34,24 @@ test('changed native generation cannot renew the granted attempt',async()=>{
  const s=createBubbleLeanScene(h);await s.prime();await s.begin({label:'higher-interrupted',height:.501135,depth:{}});assert.equal((await s.read()).edge,null);assert.ok(calls.includes('end_lean'));assert.equal((await s.read()).edge,null);await s.close();await s.dispose();
 });
 
+
+test('exit-only sample binds the currently moved full region until actual close and then retires',async()=>{
+ const {h,calls}=fixture(),old=h.invoke;
+ const vp=[1.9,0,0,0,0,2.5,0,-.04,0,-.1,0,-1,0,-.9,0,2.3];
+ h.project=p=>{const r=i=>vp[i]*p[0]+vp[i+4]*p[1]+vp[i+8]*p[2]+vp[i+12];return [.5+.5*r(0)/r(3),.5-.5*r(1)/r(3)];};
+ h.canvas=()=>({width:400,height:600,getBoundingClientRect:()=>({left:0,top:0,width:320,height:480})});
+ h.viewProjection=()=>({vp,width:400,height:600,frameId:5,meshEpoch:1});h.rig=()=>({height:1.4});
+ let state='present',session=1,topDip=[24,295,170];
+ h.invoke=async(cmd,x)=>{
+   if(x?.req?.op==='sample_clearance'){calls.push('sample_clearance');return{clearance:{state,session,attempt:1,topDip,ownerDip:[320,480],dpi:120,validForMs:250}};}
+   return old(cmd,x);
+ };
+ const s=createBubbleLeanScene(h);await s.prime();await s.begin({label:'center',height:.496635,depth:{zMin:.14909,zMax:.28038,thickness:.025}});
+ assert.equal((await s.readClearance()).state,'unknown');assert.ok(!calls.includes('sample_clearance'));
+ await s.shift();const a=await s.readClearance();assert.equal(a.state,'present');assert.equal(a.frameId,5);
+ topDip=[24+17/1.25,295+17/1.25,170];const moved=await s.readClearance();assert.equal(moved.state,'present');assert.ok(moved.region.xMin>a.region.xMin&&moved.region.xMax>a.region.xMax);
+ state='absent';assert.equal((await s.readClearance()).state,'unknown');
+ state='present';session=2;assert.equal((await s.readClearance()).state,'unknown');session=1;
+ await s.close();state='absent';assert.equal((await s.readClearance()).state,'absent');
+ await s.disposeClearance();assert.equal((await s.readClearance()).state,'unknown');await s.dispose();
+});

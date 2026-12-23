@@ -10,6 +10,8 @@ const TTL: Duration = Duration::from_secs(300);
 const FRESH: Duration = Duration::from_millis(250);
 const STILL: Duration = Duration::from_millis(500);
 const LEAN_LIMIT: Duration = Duration::from_secs(12);
+// The recorded gentle return needs about 3.4 s; this never extends the original 12 s grant.
+const EXIT_LIMIT: Duration = Duration::from_millis(4500);
 type Rect = [i32; 4];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,6 +34,48 @@ impl LeanGeometry {
         let top = (t - y) / u;
         // Screen-space admission only. The overlap is not a 3D contact certificate.
         (hi - lo >= 16. && top >= 0. && top < (h - y) / u).then_some([lo, hi, top])
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExitPhase {
+    Active,
+    Exit,
+    Closing,
+    Absent,
+}
+#[derive(Clone, Copy)]
+struct ExitPermit {
+    attempt: u64,
+    session: u64,
+    deadline: Instant,
+    phase: ExitPhase,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Clearance {
+    attempt: u64,
+    session: u64,
+    state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    top_dip: Option<[f64; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner_dip: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dpi: Option<f64>,
+    valid_for_ms: u64,
+}
+impl LeanGeometry {
+    // Full straight segment, not an overlap/contact claim. Outside-owner coordinates remain local DIP.
+    fn clearance_top(self) -> Option<([f64; 3], [f64; 2], f64)> {
+        let [l, t, r, b] = self.bubble.map(f64::from);
+        let [x, y, w, h] = self.owner.map(f64::from);
+        let u = self.dpi;
+        if !u.is_finite() || u <= 0. || r <= l || b <= t || w <= x || h <= y || b - t <= r - l {
+            return None;
+        }
+        let lo = (l - x) / u + 31.;
+        let hi = (r - x) / u - 31.;
+        (hi - lo >= 16.).then_some(([lo, hi, (t - y) / u], [(w - x) / u, (h - y) / u], u * 96.))
     }
 }
 struct Lean {
@@ -93,6 +137,7 @@ pub(crate) struct Consent {
     version: u64,
     lease: Option<Lease>,
     lean: Option<Lean>,
+    clearance: Option<ExitPermit>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -113,6 +158,8 @@ pub(crate) struct View {
     bubble_absent: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     destroyed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    clearance: Option<Clearance>,
 }
 
 impl Consent {
@@ -120,6 +167,119 @@ impl Consent {
         self.version += 1;
         self.lease = None;
         self.lean = None;
+        self.clearance = None;
+    }
+    fn retreat_lean(&mut self, now: Instant) {
+        self.lean = None;
+        if let Some(c) = self.clearance.as_mut() {
+            if c.phase == ExitPhase::Active {
+                c.phase = ExitPhase::Exit;
+                c.deadline = c.deadline.min(now + EXIT_LIMIT);
+            }
+        }
+    }
+    // Explicit close distinguishes native actual destruction from a missing geometry sample.
+    fn close(&mut self, now: Instant, allowed: bool) {
+        self.sweep(now, allowed);
+        self.retreat_lean(now);
+        let c = self.clearance.filter(|c| {
+            c.phase == ExitPhase::Exit
+                && self
+                    .lease
+                    .as_ref()
+                    .is_some_and(|l| l.id == c.session && now < l.deadline)
+        });
+        self.invalidate();
+        self.expanded = false;
+        self.clearance = c.map(|mut c| {
+            c.phase = ExitPhase::Closing;
+            c
+        });
+    }
+    fn destroyed(&mut self, now: Instant) {
+        let c = self
+            .clearance
+            .filter(|c| c.phase == ExitPhase::Closing && now < c.deadline);
+        self.invalidate();
+        self.expanded = false;
+        self.clearance = c.map(|mut c| {
+            c.phase = ExitPhase::Absent;
+            c
+        });
+    }
+    fn clear_readable(&self, attempt: u64, now: Instant, allowed: bool) -> bool {
+        allowed
+            && self.clearance.is_some_and(|c| {
+                c.attempt == attempt
+                    && now < c.deadline
+                    && c.phase == ExitPhase::Exit
+                    && self.expanded
+                    && self.lease.as_ref().is_some_and(|l| {
+                        l.id == c.session
+                            && now < l.deadline
+                            && l.latest.as_ref().is_some_and(|e| {
+                                now >= e.last && now.duration_since(e.last) < FRESH
+                            })
+                    })
+            })
+    }
+    fn clearance_view(
+        &self,
+        attempt: u64,
+        now: Instant,
+        allowed: bool,
+        scene: Option<LeanGeometry>,
+        confirmed_destroyed: bool,
+    ) -> Clearance {
+        let mut v = Clearance {
+            attempt,
+            session: 0,
+            state: "unknown",
+            top_dip: None,
+            owner_dip: None,
+            dpi: None,
+            valid_for_ms: 0,
+        };
+        let Some(c) = self
+            .clearance
+            .filter(|c| c.attempt == attempt && now < c.deadline && allowed)
+        else {
+            return v;
+        };
+        v.session = c.session;
+        if c.phase == ExitPhase::Absent && confirmed_destroyed && self.lease.is_none() {
+            v.state = "absent";
+            v.valid_for_ms = c
+                .deadline
+                .saturating_duration_since(now)
+                .min(FRESH)
+                .as_millis() as u64;
+            return v;
+        }
+        if self.clear_readable(attempt, now, allowed) {
+            if let Some((top, owner, dpi)) = scene.and_then(LeanGeometry::clearance_top) {
+                v.state = "present";
+                v.top_dip = Some(top);
+                v.owner_dip = Some(owner);
+                v.dpi = Some(dpi);
+                let latest = self.lease.as_ref().unwrap().latest.as_ref().unwrap().last;
+                v.valid_for_ms = c
+                    .deadline
+                    .min(latest + FRESH)
+                    .min(now + FRESH)
+                    .saturating_duration_since(now)
+                    .as_millis() as u64;
+            }
+        }
+        v
+    }
+    fn end_clearance(&mut self, attempt: u64) {
+        if self
+            .clearance
+            .is_some_and(|c| c.attempt == attempt && c.phase != ExitPhase::Active)
+        {
+            self.clearance = None;
+        }
     }
     fn view_mode(&mut self, expanded: bool) {
         if self.expanded != expanded {
@@ -133,7 +293,13 @@ impl Consent {
             .as_ref()
             .is_some_and(|p| now >= p.expires || now.saturating_duration_since(p.last) >= FRESH)
         {
-            self.lean = None;
+            self.retreat_lean(now);
+        }
+        if self
+            .clearance
+            .is_some_and(|c| !allowed || now >= c.deadline)
+        {
+            self.clearance = None;
         }
         if self
             .lease
@@ -148,6 +314,7 @@ impl Consent {
             {
                 l.latest = None;
                 self.lean = None;
+                self.clearance = None;
                 if l.phase != Phase::Waiting {
                     l.phase = Phase::Waiting;
                     self.version += 1;
@@ -167,6 +334,7 @@ impl Consent {
             lean_snapshot: None,
             bubble_absent: None,
             destroyed: None,
+            clearance: None,
         }
     }
     fn lean_allowed(&self, id: u64, version: u64, now: Instant) -> bool {
@@ -196,6 +364,7 @@ impl Consent {
         let Some(generation) = self.version.checked_add(1) else {
             return false;
         };
+        self.clearance = None;
         self.version = generation; // old click IPC cannot create a new attempt
         let deadline = self.lease.as_ref().unwrap().deadline;
         self.lean = Some(Lean {
@@ -231,12 +400,20 @@ impl Consent {
             return None;
         }
         if !self.lean_readable(attempt, now) || geometry != Some(l.geometry) {
-            self.lean = None;
+            self.retreat_lean(now);
             return None;
         }
         let l = self.lean.as_mut()?;
         let g = geometry?;
         let top = g.top()?;
+        if !l.active {
+            self.clearance = Some(ExitPermit {
+                attempt: l.version,
+                session: l.session,
+                deadline: l.expires,
+                phase: ExitPhase::Active,
+            });
+        }
         l.active = true;
         l.last = now;
         let deadline = self.lease.as_ref()?.deadline;
@@ -270,7 +447,7 @@ impl Consent {
             .as_ref()
             .is_some_and(|l| l.version == attempt && l.active)
         {
-            self.lean = None;
+            self.retreat_lean(Instant::now());
         }
     }
     #[cfg(test)]
@@ -287,6 +464,7 @@ impl Consent {
         if !allowed || !self.expanded || self.version != version || self.lease.is_some() {
             return Err("窗口状态已变化，请在展开的状态页重新允许。".into());
         }
+        self.clearance = None;
         self.version += 1;
         let (send, receive) = mpsc::channel();
         self.lease = Some(Lease {
@@ -301,6 +479,8 @@ impl Consent {
     fn end(&mut self, id: u64) {
         if self.lease.as_ref().is_some_and(|l| l.id == id) {
             self.invalidate();
+        } else if self.clearance.is_some_and(|c| c.session == id) {
+            self.clearance = None;
         }
     }
     fn sample(
@@ -326,6 +506,12 @@ impl Consent {
             Some(e) if now.saturating_duration_since(e.last) < FRESH => {
                 if e.rect != r {
                     self.lean = None;
+                    if let Some(c) = self.clearance.as_mut() {
+                        if c.phase == ExitPhase::Active {
+                            c.phase = ExitPhase::Exit;
+                            c.deadline = c.deadline.min(now + EXIT_LIMIT);
+                        }
+                    }
                     e.rect = r;
                     e.since = now;
                     l.phase = Phase::Moving;
@@ -336,6 +522,7 @@ impl Consent {
             }
             _ => {
                 self.lean = None;
+                self.clearance = None;
                 l.latest = Some(Evidence {
                     rect: r,
                     since: now,
@@ -380,6 +567,12 @@ pub(crate) enum Request {
         attempt: u64,
     },
     EndLean {
+        attempt: u64,
+    },
+    SampleClearance {
+        attempt: u64,
+    },
+    EndClearance {
         attempt: u64,
     },
     // Fixed private-host geometry control, no caller-supplied position/HWND.
@@ -525,7 +718,13 @@ pub(crate) mod host {
     }
     pub(crate) fn cancel_lean(state: &DesktopHostState) {
         if let Ok(mut g) = state.bubble_edge.lock() {
-            g.lean = None;
+            g.retreat_lean(Instant::now());
+        }
+    }
+    pub(crate) fn close(state: &DesktopHostState) {
+        let permitted = allowed(state);
+        if let Ok(mut g) = state.bubble_edge.lock() {
+            g.close(Instant::now(), permitted);
         }
     }
     pub(crate) fn freeze_follow(state: &DesktopHostState) -> bool {
@@ -581,7 +780,11 @@ pub(crate) mod host {
                     ) {
                         if let Ok(mut g) = a.state::<DesktopHostState>().bubble_edge.lock() {
                             if g.owner_binding == Some(owner) {
-                                g.lean = None;
+                                if matches!(event, tauri::WindowEvent::Destroyed) {
+                                    g.invalidate();
+                                } else {
+                                    g.retreat_lean(Instant::now());
+                                }
                             }
                         }
                     }
@@ -603,8 +806,10 @@ pub(crate) mod host {
                 let state = app.state::<DesktopHostState>();
                 if let Ok(mut g) = state.bubble_edge.lock() {
                     if g.binding == Some(key) {
-                        g.lean = None;
-                        if ended || zero {
+                        g.retreat_lean(Instant::now());
+                        if ended {
+                            g.destroyed(Instant::now());
+                        } else if zero {
                             g.invalidate();
                         }
                         if ended {
@@ -636,6 +841,8 @@ pub(crate) mod host {
                 Request::TakeLean
                     | Request::SampleLean { .. }
                     | Request::EndLean { .. }
+                    | Request::SampleClearance { .. }
+                    | Request::EndClearance { .. }
                     | Request::VerifyBubbleAbsent
                     | Request::LeanFixture { .. }
             )
@@ -668,7 +875,7 @@ pub(crate) mod host {
                     return Err("需要实际展开的已许可对话窗。".into());
                 }
                 // It is the existing conversation HWND, not a surrogate window. Revoke before move.
-                g.lean = None;
+                g.retreat_lean(Instant::now());
                 drop(g);
                 let [x, y, r, bottom] = own_rect(&window).ok_or("本体不可见。")?.0;
                 let bb = own_rect(&b).ok_or("对话窗不可见。")?.0;
@@ -695,6 +902,31 @@ pub(crate) mod host {
             let mut g = state.bubble_edge.lock().map_err(|_| "无法读取本次授权。")?;
             let now = Instant::now();
             g.sweep(now, permitted);
+            if let Request::EndClearance { attempt } = req {
+                g.end_clearance(attempt);
+                return Ok(private_view(&g, permitted));
+            }
+            if let Request::SampleClearance { attempt } = req {
+                let owner = g.owner_binding == window.hwnd().ok().map(|h| h.0 as isize);
+                let scene = if owner && g.clear_readable(attempt, now, permitted) {
+                    bubble.as_ref().and_then(|b| {
+                        (g.binding == Some(b.hwnd().ok()?.0 as isize))
+                            .then(|| geometry(&app, b))
+                            .flatten()
+                    })
+                } else {
+                    None
+                };
+                let absent = owner
+                    && bubble.is_none()
+                    && g.binding.is_none()
+                    && g.witnessed_bubble_destroyed;
+                let witness =
+                    g.clearance_view(attempt, Instant::now(), owner && permitted, scene, absent);
+                let mut v = private_view(&g, permitted);
+                v.clearance = Some(witness);
+                return Ok(v);
+            }
             if let Request::EndLean { attempt } = req {
                 g.end_lean(attempt);
                 return Ok(private_view(&g, permitted));
@@ -759,6 +991,8 @@ pub(crate) mod host {
             Request::TakeLean
             | Request::SampleLean { .. }
             | Request::EndLean { .. }
+            | Request::SampleClearance { .. }
+            | Request::EndClearance { .. }
             | Request::VerifyBubbleAbsent
             | Request::LeanFixture { .. } => return Err("仅本体验收可领取。".into()),
             Request::Sample { session } => g.sample(session, now, permitted, || {
@@ -796,6 +1030,68 @@ mod tests {
                 .unwrap();
         }
         (consent, geom, id, t + Duration::from_millis(600))
+    }
+    #[test]
+    fn clearance_only_after_exit_with_fresh_original_grant_and_new_geometry() {
+        let (mut s, g, id, t) = stationary();
+        assert!(s.arm_lean(id, s.version, t, g));
+        let a = s.observe_lean(None, t, Some(g)).unwrap().attempt;
+        assert!(!s.clear_readable(a, t, true));
+        s.retreat_lean(t);
+        let shifted = LeanGeometry {
+            bubble: [-300, 490, 270, 1210],
+            ..g
+        };
+        let tick = t + Duration::from_millis(50);
+        s.sample(id, tick, true, || Some(shifted.bubble)).unwrap();
+        let c = s.clearance_view(a, tick, true, Some(shifted), false);
+        assert_eq!(c.state, "present");
+        assert!(c.top_dip.unwrap()[0] > 420.);
+        assert!(!s.clear_readable(a, tick, false));
+        assert_eq!(
+            s.clearance_view(a, tick, true, None, false).state,
+            "unknown"
+        );
+        assert!(s.observe_lean(Some(a), tick, Some(g)).is_none());
+        s.end(id);
+        assert!(!s.clear_readable(a, tick, true));
+        assert_eq!(
+            s.clearance_view(a, tick, true, Some(shifted), false).state,
+            "unknown"
+        );
+    }
+    #[test]
+    fn clearance_close_requires_tied_destroy_and_no_rebind() {
+        let (mut s, g, id, t) = stationary();
+        assert!(s.arm_lean(id, s.version, t, g));
+        let a = s.observe_lean(None, t, Some(g)).unwrap().attempt;
+        s.close(t, true);
+        assert_eq!(s.clearance_view(a, t, true, None, true).state, "unknown");
+        s.destroyed(t);
+        assert_eq!(s.clearance_view(a, t, true, None, true).state, "absent");
+        assert_eq!(s.clearance_view(a, t, false, None, true).state, "unknown");
+        assert_eq!(
+            s.clearance_view(a, t + EXIT_LIMIT, true, None, true).state,
+            "unknown"
+        );
+        s.invalidate();
+        assert_eq!(s.clearance_view(a, t, true, None, true).state, "unknown");
+    }
+    #[test]
+    fn clearance_old_attempt_cannot_query_or_end_new() {
+        let (mut s, g, id, t) = stationary();
+        assert!(s.arm_lean(id, s.version, t, g));
+        let a = s.observe_lean(None, t, Some(g)).unwrap().attempt;
+        s.retreat_lean(t);
+        assert!(s.arm_lean(id, s.version, t, g));
+        let b = s.observe_lean(None, t, Some(g)).unwrap().attempt;
+        s.retreat_lean(t);
+        s.end_clearance(a);
+        assert!(!s.clear_readable(a, t, true));
+        assert!(s.clear_readable(b, t, true));
+        assert!(!s.clear_readable(b, t + EXIT_LIMIT, true));
+        s.end_clearance(b);
+        assert!(!s.clear_readable(b, t, true));
     }
     #[test]
     fn lean_admits_only_a_clipped_flat_segment_inside_the_owner() {

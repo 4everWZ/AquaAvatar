@@ -89,7 +89,7 @@ pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String
                 .as_ref()
                 .is_some_and(|window| verifying || window.is_visible().unwrap_or(false)))
     {
-        super::bubble_edge::host::mode(&app.state::<DesktopHostState>(),false);
+        super::bubble_edge::host::close(&app.state::<DesktopHostState>());
         app.state::<DesktopHostState>().chat.revoke_voice();
         super::readback::revoke(&app,&app.state::<DesktopHostState>());
         if let Some(window) = existing {

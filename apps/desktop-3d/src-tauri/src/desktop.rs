@@ -549,6 +549,7 @@ pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::
         result["ledgePipeCheck"]=true.into();
         result["ledgeFlowCheck"]=std::env::args().any(|v|v=="--with-forearm-flow").into();
         result["bubbleLeanFlowCheck"]=(super::bubble_edge::host::lean_check() && surface_preview_requested() && std::env::args().any(|v|v=="--with-conversation-forearm-flow")).into();
+        result["bubbleEgressCheck"]=(super::bubble_edge::host::lean_check() && surface_preview_requested() && std::env::args().any(|v|v=="--with-conversation-forearm-egress")).into();
         result["ledgePipeSource"]=std::env::var("AQUA_VERIFY_SURFACE_SOURCE_SHA").ok().into();
         result["ledgePipeModel"]=(if surface_preview_requested(){"preview-989c260"}else{"original-r18-flow"}).into();
     }
