@@ -692,21 +692,46 @@ test('tail strokes express activity on the policy phase without inventing an idl
   assert.ok(expressiveSpan > 0.12 && expressiveSpan > 8 * quietSpan);
   assert.ok(run(0.95, false) < 0.002);
 
-  const policySpan = (prompt, mood) => {
-    const engine = createMotionEngine({ autoBlink: false });
-    engine.setIntent({ prompt, mood, spatialTarget: [0, 0, 0] });
-    const lateral = [];
-    for (let tick = 0; tick < 600; tick++) {
-      const frame = engine.step(DT);
-      const { origin } = tailSpan(frame);
-      const tip = frame.tailBones.at(-1);
-      if (tick > 120) lateral.push((tip.x - origin[0]) * Math.cos(frame.rootYaw) - (tip.z - origin[2]) * Math.sin(frame.rootYaw));
-    }
-    return Math.max(...lateral) - Math.min(...lateral);
+  // The low-level diagnostic remains phase-conditioned; the real engine's
+  // stationary affect is sustained in the face, not an indefinitely driven tail.
+  const lateral = frame => {
+    const { origin } = tailSpan(frame);
+    const tip = frame.tailBones.at(-1);
+    return (tip.x-origin[0])*Math.cos(frame.rootYaw)-(tip.z-origin[2])*Math.sin(frame.rootYaw);
   };
-  const quietPolicy = policySpan('idle', 'calm');
-  const wagPolicy = policySpan('happy wag tail', 'happy');
-  assert.ok(wagPolicy > 0.15 && wagPolicy > quietPolicy * 3);
+  const span = xs => Math.max(...xs)-Math.min(...xs);
+  for (const [prompt,mood] of [['idle','calm'],['idle','cheerful'],['idle','playful'],['read','curious']]) {
+    const engine=createMotionEngine({autoBlink:false});
+    engine.setIntent({prompt,mood,spatialTarget:[0,0,0]});
+    const samples=[],breath=[];
+    for(let tick=0;tick<3600;tick++){
+      // Match repeated desktop status polls, not synthetic one-time initialization.
+      if(tick%120===0)engine.setIntent({prompt,mood,spatialTarget:[0,0,0]});
+      const f=engine.step(DT);
+      if(tick>=300){samples.push(lateral(f));breath.push(f.secondary.breath);}
+    }
+    assert.ok(span(samples)<.0001, prompt+' '+mood+' leaked stationary gait');
+    assert.ok(span(breath)>.95);
+  }
+
+  const engine=createMotionEngine({autoBlink:false});
+  engine.setIntent({prompt:'idle',mood:'cheerful',spatialTarget:[0,0,0]});
+  for(let i=0;i<300;i++)engine.step(DT);
+  const gesture=()=>engine.setIntent({prompt:'happy wag tail',mood:'happy',spatialTarget:[0,0,0]});
+  gesture();
+  const event=[],settled=[];
+  for(let i=0;i<600;i++){
+    if(i===180 || i===360)gesture(); // the same held action/status cannot rearm the event
+    const f=engine.step(DT),x=lateral(f);
+    if(i<180)event.push(x);else if(i>=240)settled.push(x);
+  }
+  assert.ok(span(event)>.15,'explicit happy gesture is visible');
+  assert.ok(span(settled)<.0001,'gesture settles and duplicate intent does not repeat it');
+  engine.setIntent({prompt:'idle',mood:'cheerful',spatialTarget:[0,0,0]});
+  gesture(); // distinct action transition re-arms a finite gesture
+  const another=Array.from({length:180},()=>lateral(engine.step(DT)));
+  assert.ok(span(another)>.15 && Math.sign(another[50])!==Math.sign(event[50]));
+
 });
 
 test('independent tail intent extends, lifts, curls toward a point, retargets and releases continuously', () => {

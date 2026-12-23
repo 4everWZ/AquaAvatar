@@ -131,6 +131,28 @@ export function createMotionEngine(options = {}) {
   let finEar;
   const tactile=createTouchResponse();
   let tail;
+  // Sustained mood is an expression descriptor, not a stationary tail motor.
+  // A distinct action can contribute one local transient; physics supplies the settling.
+  let tailGesture = null;
+  let gestureDirection = -1;
+  const tailGestureFor = Object.freeze({
+    happy: {duration: 1.55, sway: .56, lift: .08},
+    look_interrupt: {duration: 1.0, sway: .18, lift: .045},
+    anticipate_feed: {duration: 1.12, sway: .30, lift: .11},
+    gulp_swallow: {duration: .85, sway: .14, lift: .055},
+    spit_undo: {duration: .70, sway: .28, lift: -.075},
+  });
+  function cancelTailGesture() { tailGesture = null; }
+  function expressionTailDrive(dt) {
+    if (!tailGesture || tail || tailSupport) return [0, 0];
+    const g = tailGesture;
+    g.elapsed += dt;
+    const u = Math.min(1, g.elapsed / g.duration);
+    // One finite smooth muscle pulse, no phase/clock cycle or spontaneous retrigger.
+    const bump = 16 * u*u * (1-u)*(1-u);
+    if (u >= 1) cancelTailGesture();
+    return [g.sway * bump, g.lift * bump];
+  }
   let urgency = 0.5;
   let lastFrame = null;
   let stepCount = 0;
@@ -180,6 +202,7 @@ export function createMotionEngine(options = {}) {
     postureGazeWeight = 1;
     finEar = undefined;tactile.clear();
     tail = undefined;
+    cancelTailGesture(); gestureDirection = -1;
     tailSupport = false;
     urgency = 0.5;
     activeIntent.set(initialIntent.vector);
@@ -264,6 +287,19 @@ export function createMotionEngine(options = {}) {
       targetZ = q[1];
     }
 
+    const nextSkill = encoded.dominantSkill;
+    // Desktop polls sometimes republish the same pose/mood. Holding an action,
+    // paraphrasing it, or changing only affect must not replenish its tail drive.
+    if (tail || (nextSkill !== currentMeta.dominantSkill && !tailGestureFor[nextSkill])) {
+      cancelTailGesture();
+    } else if (nextSkill !== currentMeta.dominantSkill && tailGestureFor[nextSkill]
+      && (encoded.skillWeights?.[nextSkill] ?? 1) >= .50) {
+      const g = tailGestureFor[nextSkill], lateral = encoded.spatialOffset[0];
+      const direction = Math.abs(lateral) > .15 ? Math.sign(lateral) : (gestureDirection *= -1);
+      const gain = .65 + .35 * encoded.vector[15];
+      tailGesture = { elapsed: 0, duration: g.duration, sway: direction * g.sway * gain, lift: g.lift * gain };
+    }
+
     const promptText = typeof input === 'string'
       ? input
       : (input && typeof input.prompt === 'string' ? input.prompt : currentMeta.prompt);
@@ -301,7 +337,7 @@ export function createMotionEngine(options = {}) {
 
   /** Change only the tail's continuous intent; null releases its controls. */
   function setTailIntent(intent) {
-    if(intent!==null)tailSupport=false;
+    if(intent!==null){tailSupport=false;cancelTailGesture();}
     tail = intent === null ? undefined : validateMotionIntent({ prompt: 'idle', tail: intent }).tail;
     return tail;
   }
@@ -430,6 +466,7 @@ export function createMotionEngine(options = {}) {
       touchLift:tail?.target?0:tailTouch*contactGain,
       urgency,
       tailActivity: activeIntent[15],
+      tailGesture: expressionTailDrive(dt),
       tail,
     });
     if (navigation) frame.navigation = { ...navigation };
@@ -504,6 +541,7 @@ export function createMotionEngine(options = {}) {
       throw new TypeError('relocate requires a finite [x, y, z] position.');
     }
     const previousPosition = [q[0], q[2], q[1]];
+    cancelTailGesture();
     explicitNavigation = true;
     setTarget(position);
     q[0] = targetX;
@@ -522,11 +560,11 @@ export function createMotionEngine(options = {}) {
     setIntent,
     setTarget,
     setGazeTarget,
-    noteTouch:(...args)=>{tailSupport=false;return tactile.accept(...args);},
+    noteTouch:(...args)=>{const accepted=tactile.accept(...args);if(accepted){tailSupport=false;cancelTailGesture();}return accepted;},
     clearTouch:tactile.clear,
     setTailTarget,
     setTailIntent,
-    setTailSupport:requested=>{tailSupport=requested===true&&!tail&&!activity;return tailSupport;},
+    setTailSupport:requested=>{tailSupport=requested===true&&!tail&&!activity;if(tailSupport)cancelTailGesture();return tailSupport;},
     getState,
     reset,
     relocate,

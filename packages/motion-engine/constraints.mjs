@@ -546,7 +546,7 @@ export function createConstraintsLayer(options = {}) {
     if (feet.L.planted && feet.R.planted) locomotion = 'ground';
   }
 
-  function updateTailDynamics(q, phase, dt, rootVelX, rootVelZ, tailActivity, tailControl, touchLift=0) {
+  function updateTailDynamics(q, phase, dt, rootVelX, rootVelZ, tailActivity, tailControl, touchLift=0, tailGesture) {
     const rootX = q[0];
     const rootZ = q[1];
     const rootYOff = q[2];
@@ -575,7 +575,14 @@ export function createConstraintsLayer(options = {}) {
     // The policy's phase supplies a stroke; intent and movement determine
     // how much of that stroke actually reaches the tail. Expressive intent
     // can move a resting tail without requiring the body to travel.
-    const expressive = clamp((activity - 0.20) / 0.80, 0, 1);
+    // The engine provides an event lane. A persistent affect must not turn
+    // the navigation phase into a stationary caudal oscillator. Explicit low
+    // level activity input remains available for policy/controller diagnostics.
+    const actualSpeed = Math.hypot(rootVelX, rootVelY, rootVelZ);
+    const expressive = clamp((activity - 0.20) / 0.80, 0, 1)
+      * (tailGesture ? Math.max(swimBlend, clamp((actualSpeed - .025) / .20, 0, 1)) : 1);
+    const gestureYaw = finiteOr(tailGesture?.[0]) * (1-bodyMotion);
+    const gesturePitch = finiteOr(tailGesture?.[1]) * (1-bodyMotion);
     const effort = Math.max(bodyMotion, expressive);
     // The learned gait runs continuously. A stationary, calm body releases it; explicit tail controls, touch and segment inertia still update.
     const phaseGain = clamp((effort - 0.025) / 0.25, 0, 1);
@@ -583,12 +590,12 @@ export function createConstraintsLayer(options = {}) {
     const rootYawDrive = clamp(
       baseYawCmd * 0.72 * phaseGain - yawRate * 0.18 - yawAccel * 0.015
         - lateralVel * 0.26 - lateralAccel * 0.055
-        + stroke * (0.20 + 0.80 * effort) * (1 - swimBlend * 0.5),
+        + stroke * (0.20 + 0.80 * effort) * (1 - swimBlend * 0.5) + gestureYaw,
       -0.72, 0.72,
     );
     const rootPitchDrive = clamp(
       (basePitchCmd * 0.58 + q[9] * 0.16) * phaseGain - forwardAccel * 0.045
-        - ay * 0.035 - rootVelY * 0.12 + stroke * (0.08 + 0.16 * effort + 0.95 * swimBlend),
+        - ay * 0.035 - rootVelY * 0.12 + stroke * (0.08 + 0.16 * effort + 0.95 * swimBlend) + gesturePitch,
       -0.36, 0.42,
     );
 
@@ -820,7 +827,7 @@ export function createConstraintsLayer(options = {}) {
 
     // 5. 7-bone whale tail 2nd-order dynamics + floor contact + anti-flip hard constraint.
     swimBlend = approach(swimBlend, clamp(q[2] / 0.12, 0, 1) * (locomotion !== 'ground' ? 1 : 0), dt * 3);
-    updateTailDynamics(q, phase, dt, actualDx / dt, actualDz / dt, controls.tailActivity, controls.tail, controls.touchLift);
+    updateTailDynamics(q, phase, dt, actualDx / dt, actualDz / dt, controls.tailActivity, controls.tail, controls.touchLift, controls.tailGesture);
 
     // 6. Hair / FinEar / Skirt SpringBone secondary dynamics.
     updateSecondarySprings(q, v, dt, actualDx / dt, actualDz / dt, controls.finEar);
