@@ -119,6 +119,45 @@ class PaintedFlukes:
         row0=mix(self.rgb[iy,ix],self.rgb[iy,ix+1],fx);row1=mix(self.rgb[iy+1,ix],self.rgb[iy+1,ix+1],fx)
         return mix(row0,row1,fy)
 
+
+def opposed_leaf_paint(points, old_rgb, chart, front_rgb, rear):
+    """Transfer the retained Mature fluke paintings onto both sides of a Chibi leaf.
+
+    The back reference supplies both lobes and the occluded middle of the front.
+    The front reference only samples the two unobstructed wings outside the shoes.
+    Both colours meet across the rounded thickness of each real leaf, in its local
+    height and depth coordinates. The returned weights keep the tail shaft intact.
+    """
+    p=np.asarray(points, dtype=float); old=np.asarray(old_rgb,dtype=float)
+    front=np.asarray(front_rgb)
+    if front.shape!=(1536,1024,3) or not np.isfinite(p).all() or old.shape!=p.shape:
+        raise ValueError('Expected the retained Mature front and finite Chibi RGB/positions')
+    dx,u,c,leaf,section=chart.sample(p);u=np.clip(u,0,1);c=np.clip(c,0,1)
+    height=np.clip((section[:,3]-p[:,1])/np.maximum(section[:,3]-section[:,2],.015*chart.h),0,1)
+    front_side=np.where(dx<0,-1,1);rear_side=-front_side
+    sx=511+front_side*np.where(front_side<0,300,299)*np.clip(u,.37,.974)
+    rows=np.arange(1285,1431)
+    r,g,b=front[rows].astype('int16').transpose(2,0,1)
+    blue=(b>132)&(b>g+7)&(b>r+20)&(g>r+2)
+    lo=np.min(np.where(blue,rows[:,None],np.inf),axis=0)
+    hi=np.max(np.where(blue,rows[:,None],-np.inf),axis=0)
+    if not np.isfinite(lo[np.r_[214:401,621:806]]).all():
+        raise ValueError('Front fluke silhouette does not meet the retained artwork landmarks')
+    ix=sx.astype(int);fx=sx-ix
+    top=(1-fx)*lo[ix]+fx*lo[ix+1]+2.1;bottom=(1-fx)*hi[ix]+fx*hi[ix+1]-2.6
+    if not np.all(np.isfinite(top)&np.isfinite(bottom)&(bottom>top)):
+        raise ValueError('Front material sample left the visible, unoccluded paint')
+    fh=np.clip(.85*height+.15*(1-c),0,1);bh=np.clip(.89*height+.11*c,0,1)
+    sy=top+(bottom-top)*(.025+.95*fh);iy=sy.astype(int);fy=sy-iy
+    front_color=mix(mix(front[iy,ix].astype(float),front[iy,ix+1].astype(float),fx),
+                    mix(front[iy+1,ix].astype(float),front[iy+1,ix+1].astype(float),fx),fy)
+    rear_color=rear.sample(np.clip(u,.014,.977),rear_side,bh)
+    fw=(1-smooth(.17,.83,c))*smooth(.355,.49,u)
+    color=mix(rear_color,front_color,fw)*.96+np.array([36.,77.,155.])*.04
+    coverage=leaf*smooth(.046,.26,u)*(1-.12*smooth(.966,1.,u))
+    return mix(old,color,coverage),coverage
+
+
 def pigment(info,reference):
     # RGB here is the actual sRGB-encoded glTF atlas. Widths below are relative to local leaf chord, not screen pixels.
     u,c,leaf,dorsal,up,along,lat,side,vertical=info.T

@@ -1,14 +1,16 @@
 """Bake separately sampled Aqua surface colors and tapered flowing marks into an existing, weighted private review GLB.
 
 python bake_flowing_marks.py --form chibi --slots <ImageGen>/output/imagegen/aqua-turnaround/slots.json
-The 180-degree master for each form supplies its palette; rejected side artwork is never read.
+The default palette atlas samples each form's retained 180-degree master. For the organic Chibi Y-tail,
+--method opposed-painted-surfaces maps Mature's retained 0/180 paint to the two sides of the true
+leaf and writes a private vertex-colour GLB. Rejected profile artwork is never read.
 """
 import argparse, io, json, os, struct, tempfile
 from pathlib import Path
 import numpy as np
 from PIL import Image
 from runtime_review_skin import RuntimeSkin
-from caudal_pigment import CaudalFrame, fields, smooth, mix
+from caudal_pigment import CaudalFrame, PaintedFlukes, fields, smooth, mix, opposed_leaf_paint
 from caudal_uv_atlas import raster
 
 def unit(v):
@@ -128,7 +130,71 @@ def run(form,slots,source,refresh=False):
  record={'form':form,'sourceVariant':source,'masterView':master,'masterYaw':180,'palette':palette,'duration':'static pigment only','surfacePixels':count,'imageBytes':len(data),'triangles':len(f)}
  save_atomic(out,'caudal-pigment.png',data);save_atomic(out,'pigment.json',(json.dumps(record,indent=2,ensure_ascii=False)+'\n').encode('utf8'));save_atomic(out,'Aqua.glb',result)
  print(json.dumps(record,ensure_ascii=False),flush=True)
+
+def retained_mature_paint(slots):
+    rows=json.loads(slots.read_text(encoding='utf-8'))['forms']['mature']
+    images={};names={}
+    for yaw in (0,180):
+        chosen=[r for r in rows if r.get('yaw')==yaw and r.get('category')=='turnaround' and r.get('review')=='retained']
+        if len(chosen)!=1:raise ValueError(f'Expected one retained Mature turnaround at {yaw} degrees')
+        path=(slots.parent/chosen[0]['source']).resolve(strict=True)
+        if not path.is_relative_to(slots.parent.parent.resolve()) or path.suffix.lower()!='.png':
+            raise ValueError('Expected selected local art in its own collection')
+        with Image.open(path) as im:images[yaw]=np.array(im.convert('RGB'))
+        names[yaw]=chosen[0]['source']
+    return images,names
+
+
+def paint_organic_chibi(slots,source,poses,out):
+    """Patch only the private skinned Y-tail's vertex RGB. The existing garment recipe and mesh bytes stay in place."""
+    root=Path(__file__).resolve().parents[4];source=source.resolve(strict=True);out=out.resolve()
+    if out.exists() or out.suffix.lower()!='.glb' or (out.is_relative_to(root) and not out.is_relative_to(root/'.local')):
+        raise ValueError('Choose a new private GLB, away from installed and tracked assets')
+    art,names=retained_mature_paint(slots.resolve(strict=True));skin=RuntimeSkin(source);j=skin.json
+    nodes=[n.get('name',f'Node_{i}') for i,n in enumerate(j['nodes'])]
+    meta=json.loads(poses.read_text(encoding='utf-8'))
+    if meta.get('form')!='chibi' or meta.get('nodeNames')!=nodes:raise ValueError('Pose and Chibi rig differ')
+    worlds=np.asarray(meta['poses']['neutral']['world'],dtype=float)
+    if worlds.shape!=(len(nodes),16) or not np.isfinite(worlds).all():raise ValueError('Invalid neutral matrices')
+    if nodes.count('Aqua Q reference caudal skin')!=1:raise ValueError('Expected one Chibi caudal surface')
+    node=j['nodes'][nodes.index('Aqua Q reference caudal skin')];prims=j['meshes'][node['mesh']]['primitives']
+    if len(prims)!=1 or 'skin' not in node or 'COLOR_0' not in prims[0]['attributes']:
+        raise ValueError('Expected one organic vertex-coloured weighted Chibi tail primitive')
+    pr=prims[0];mat=j['materials'][pr['material']]
+    if 'caudal cobalt' not in mat.get('name','') or 'baseColorTexture' in mat['pbrMetallicRoughness']:
+        raise ValueError('Unexpected tail material')
+    idx=pr['attributes']['COLOR_0'];acc=j['accessors'][idx];view=j['bufferViews'][acc['bufferView']]
+    if (acc.get('type')!='VEC4' or acc.get('componentType')!=5126 or acc.get('sparse') or
+            view.get('buffer')!=0 or view.get('byteStride',16)!=16):
+        raise ValueError('Unexpected tail vertex colour storage')
+    users=[(mi,pi,k) for mi,m in enumerate(j['meshes']) for pi,p in enumerate(m['primitives'])
+           for k,v in p['attributes'].items() if v==idx]
+    if users!=[(node['mesh'],0,'COLOR_0')] or any(a.get('bufferView')==acc['bufferView'] for i,a in enumerate(j['accessors']) if i!=idx):
+        raise ValueError('Tail colour storage is shared')
+    old=skin.a(idx).astype('<f4');p=skin.project(worlds)[node['name']][0]
+    world=worlds.reshape(-1,4,4).transpose(0,2,1)
+    fork=world[[nodes.index('Q fluke.L'),nodes.index('Q fluke.R')],:3,3].mean(0)
+    chart=CaudalFrame(np.unique(np.round(p,7),axis=0),fork)
+    rgb,weight=opposed_leaf_paint(p,old[:,:3].astype(float)*255,chart,art[0],PaintedFlukes(art[180]))
+    fresh=old.copy();fresh[:,:3]=np.clip(rgb/255,0,1);fresh[weight<1e-5]=old[weight<1e-5]
+    raw=source.read_bytes();n=struct.unpack_from('<I',raw,12)[0]
+    start=28+n+view.get('byteOffset',0)+acc.get('byteOffset',0);end=start+fresh.nbytes
+    if raw[start:end]!=old.tobytes():raise ValueError('Source range does not match the colour accessor')
+    out.parent.mkdir(parents=True,exist_ok=True)
+    with out.open('xb') as f:f.write(raw[:start]);f.write(fresh.tobytes());f.write(raw[end:])
+    return {'form':'chibi','art':names,'renderVertices':len(old),'painted':int(np.any(fresh!=old,axis=1).sum()),
+            'protected':int(np.count_nonzero(weight<1e-5)),'material':'local two-sided pigment; no change to normals, geometry, skin or live lighting'}
+
 if __name__=='__main__':
  ap=argparse.ArgumentParser();ap.add_argument('--form',choices=['chibi','mature'],required=True);ap.add_argument('--slots',type=Path,required=True);ap.add_argument('--source',default='water-silk',choices=['water-silk','cloth-lining'])
  ap.add_argument('--refresh',action='store_true',help='Update these three known files in the same private experiment in place')
- args=ap.parse_args();run(args.form,args.slots.resolve(strict=True),args.source,args.refresh)
+ ap.add_argument('--method',choices=['palette-atlas','opposed-painted-surfaces'],default='palette-atlas')
+ ap.add_argument('--input-glb',type=Path);ap.add_argument('--pose-file',type=Path);ap.add_argument('--output-glb',type=Path)
+ args=ap.parse_args()
+ if args.method=='opposed-painted-surfaces':
+  if args.form!='chibi' or args.refresh or not all([args.input_glb,args.pose_file,args.output_glb]):
+   ap.error('The two-sided method takes --form chibi, --input-glb, --pose-file and a new --output-glb')
+  print(json.dumps(paint_organic_chibi(args.slots,args.input_glb,args.pose_file,args.output_glb),ensure_ascii=False))
+ elif any([args.input_glb,args.pose_file,args.output_glb]):
+  ap.error('Private GLB/pose arguments belong to --method opposed-painted-surfaces')
+ else:run(args.form,args.slots.resolve(strict=True),args.source,args.refresh)
