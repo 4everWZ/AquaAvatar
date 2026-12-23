@@ -27,6 +27,52 @@ class PortableReview(unittest.TestCase):
             np.testing.assert_allclose(probes(63,68),[.35,.35,1,1],atol=.04)
             self.assertEqual(float(alpha[8,8]),0.)
 
+    def test_cpu_display_color0_is_object_local_and_opt_in(self):
+        blender=os.environ.get("AQUA_REVIEW_BLENDER") or shutil.which("blender")
+        if not blender:self.skipTest("Set AQUA_REVIEW_BLENDER for CPU color regression")
+        with tempfile.TemporaryDirectory() as d:
+            out=Path(d);gltf=self.color_fixture(out)
+            reg=out/"camera.json";reg.write_text(json.dumps({"axes":"gltf","scale_px_per_model_unit":60,"origin_forward_lateral_up":[0,0,0]}))
+            script=Path(__file__).resolve().parents[1]/"scripts"/"render_registered_material.py"
+            cmd=[blender,"-b","--factory-startup","--disable-autoexec","--threads","4","--python-exit-code","1","--python",str(script),"--","--mesh",str(gltf),"--registration",str(reg),"--size","160","--samples","8","--fixture"]
+            for label,args in (("raw",[]),("decoded",["--display-color0-node","target"])):
+                subprocess.run(cmd+["--out",str(out/label)]+args,check=True,capture_output=True)
+            raw,decoded=[np.asarray(Image.open(out/k/"front.png").convert("RGBA")).astype(int) for k in ("raw","decoded")]
+            # Both objects share a mesh and material. Camera interior avoids sampling edges.
+            self.assertTrue(np.all(raw[70:90,35:55,3]==255))
+            self.assertTrue(np.all(raw[70:90,105:125,3]==255))
+            np.testing.assert_array_equal(raw[:,:,3],decoded[:,:,3])
+            self.assertGreater(float((raw-decoded)[70:90,35:55,:3].mean()),20)
+            self.assertLessEqual(int(np.abs(raw-decoded)[70:90,105:125,:3].max()),1)
+            a,b=[json.loads((out/k/"material-render.json").read_text()) for k in ("raw","decoded")]
+            self.assertIsNone(a["display_color0_preview"]);self.assertEqual(b["display_color0_preview"]["node"],"target")
+            self.assertEqual(a["cameras"],b["cameras"])
+            result=subprocess.run(cmd+["--out",str(out/"bad"),"--display-color0-node","missing"],capture_output=True)
+            self.assertNotEqual(result.returncode,0)
+            textured=out/"color-textured.gltf"
+            spec=json.loads(gltf.read_text());spec["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]={"index":0}
+            buf=io.BytesIO();Image.new("RGBA",(1,1),(18,45,120,255)).save(buf,format="PNG")
+            spec["textures"]=[{"source":0}];spec["images"]=[{"uri":"data:image/png;base64,"+base64.b64encode(buf.getvalue()).decode()}]
+            textured.write_text(json.dumps(spec))
+            bad=subprocess.run([*cmd[:cmd.index("--mesh")+1],str(textured),*cmd[cmd.index("--mesh")+2:],"--out",str(out/"textured"),"--display-color0-node","target"],capture_output=True)
+            self.assertNotEqual(bad.returncode,0);self.assertIn(b"Only untextured",bad.stdout+bad.stderr)
+
+    @staticmethod
+    def color_fixture(out):
+        pos=[-.45,-.45,0,.45,-.45,0,.45,.45,0,-.45,.45,0]
+        color=[.15,.29,.64,1.]*4;index=[0,1,2,0,2,3]
+        uv=[0,0,1,0,1,1,0,1]
+        data=struct.pack("<"+"f"*len(pos+color+uv)+"H"*6,*(pos+color+uv+index))
+        spec={"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1]}],
+              "nodes":[{"name":"target","mesh":0,"translation":[-.58,0,0]},{"name":"control","mesh":0,"translation":[.58,0,0]}],
+              "meshes":[{"primitives":[{"attributes":{"POSITION":0,"COLOR_0":1,"TEXCOORD_0":2},"indices":3,"material":0}]}],
+              "materials":[{"name":"shared cobalt","pbrMetallicRoughness":{"metallicFactor":0,"roughnessFactor":.46}}],
+              "buffers":[{"byteLength":len(data),"uri":"data:application/octet-stream;base64,"+base64.b64encode(data).decode()}],
+              "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":64},{"buffer":0,"byteOffset":112,"byteLength":32},{"buffer":0,"byteOffset":144,"byteLength":12}],
+              "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-.45,-.45,0],"max":[.45,.45,0]},
+                           {"bufferView":1,"componentType":5126,"count":4,"type":"VEC4"},{"bufferView":2,"componentType":5126,"count":4,"type":"VEC2"},{"bufferView":3,"componentType":5123,"count":6,"type":"SCALAR"}]}
+        p=out/"color.gltf";p.write_text(json.dumps(spec));return p
+
     @staticmethod
     def alpha_fixture(out):
         data=bytearray();views=[];accessors=[]
