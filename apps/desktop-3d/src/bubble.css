@@ -75,6 +75,11 @@ footer > span { font-size: 11px; color: #617795; margin-right: auto; }
 .summary-head { display: flex; justify-content: space-between; align-items: center; gap: 4px; margin-bottom: 4px; }
 .summary-card p { margin: 0; white-space: pre-wrap; line-height: 1.5; }
 .setting-group { display: flex; flex-direction: column; gap: 8px; }
+.home-settings { align-items: stretch; flex-direction: column; gap: 6px; }
+.home-settings small { color: #4c6789; line-height: 1.4; }
+.home-settings input { min-width: 0; width: 100%; padding: 5px 7px; font: inherit; border: 1px solid #c4daf5; border-radius: 8px; background: #f5fbff; }
+.home-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+#home-note[data-phase="error"] { color: #9b3851; }
 .world-card dl { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin: 8px 0 0; }
 .world-card { order: -1; }
 .world-card dt { font-size: 11px; color: #647c9c; }

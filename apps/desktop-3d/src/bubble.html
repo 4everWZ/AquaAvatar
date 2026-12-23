@@ -54,6 +54,13 @@
         <div class="setting-row"><span>感知此对话窗的边缘<br><small id="bubble-edge-detail" role="status">只感知这个 Aqua 对话窗的位置和大小。</small></span><button type="button" class="toggle-btn" id="bubble-edge" aria-describedby="bubble-edge-detail" aria-pressed="false" disabled>允许 5 分钟</button></div>
         <div class="setting-row"><span>位置与大小</span><button type="button" class="toggle-btn" data-tray="edit">进入编辑</button></div>
         <div class="setting-row"><span>书架与暂存文件</span><button type="button" class="toggle-btn" data-tray="extras">打开</button></div>
+        <div class="setting-row home-settings">
+          <label for="home-address"><strong>家园</strong><br><small>填写你自己可信的私人 Tuber Studio 根地址。只有点击打开时才会访问。</small></label>
+          <input id="home-address" type="text" inputmode="url" autocomplete="off" spellcheck="false" maxlength="256" placeholder="http://127.0.0.1:端口" disabled>
+          <small>允许本机回环 HTTP、私有 HTTPS；支持 /dafeiyu/。浏览器独立登录，不传递 Aqua 的资料。</small>
+          <div class="home-actions"><button type="button" class="toggle-btn" id="home-save" disabled>授权并保存</button><button type="button" class="toggle-btn" id="home-open" disabled>打开家园</button><button type="button" class="toggle-btn" id="home-clear" disabled>撤销</button></div>
+          <small id="home-note" role="status">正在读取家园设置…</small>
+        </div>
       </div>
       <section class="world-card" id="world-card" aria-label="当前状态"><strong>当前状态</strong><dl id="world-state"><div><dt>生活状态</dt><dd>正在读取…</dd></div></dl></section>
     </section>

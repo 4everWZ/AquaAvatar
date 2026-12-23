@@ -1,12 +1,14 @@
 /* Thin DOM adapter for alpha.15's Bubble and BubbleTabs. Chat and memory
    remain in the personal Chat session, preferences remain in the main window. */
 import { bubbleEdgeControl } from './bubble_edge.mjs';
+import { homeSettings } from './home_settings.mjs';
 import { preparePhoto } from './chat_image.mjs';
 import { voiceComposer } from './chat_voice.mjs';
 import { systemReadback } from './chat_readback.mjs';
 const $ = selector => document.querySelector(selector);
 const $$ = selector => Array.from(document.querySelectorAll(selector));
 const { invoke } = window.__TAURI__.core;
+homeSettings({input:$('#home-address'),save:$('#home-save'),open:$('#home-open'),clear:$('#home-clear'),note:$('#home-note'),invoke});
 const { emit, listen } = window.__TAURI__.event;
 const root = document.documentElement;
 const params = new URLSearchParams(location.search);

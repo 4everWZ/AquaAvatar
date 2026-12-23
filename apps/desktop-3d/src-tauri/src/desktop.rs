@@ -263,6 +263,9 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         host.chat.verify_autonomy_daytime(1)?;
     }
     app.manage(host);
+    let home_fixture=super::bubble_edge::host::check() && std::env::args().any(|a|a=="--with-home-entry") && super::bubble_edge::host::private_test_desktop();
+    let home_path=app.path().app_local_data_dir().ok().map(|p|p.join("home-workbench.json"));
+    app.manage(super::home::HomeService::new(home_path,verifying(),home_fixture)?);
     if std::env::args().any(|arg| arg == "--verify-desktop") {
         let window = app.get_webview_window("main").ok_or("缺少主窗口")?;
         crate::tray::install(app.handle(), &window)?;

@@ -38,6 +38,7 @@ close = fn(K,'CloseHandle',W.BOOL,H)
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     modes=parser.add_mutually_exclusive_group()
+    modes.add_argument("--home-entry",action="store_true",help="Private native settings controls and owned loopback house dispatch; never launches system browser.")
     modes.add_argument("--stomach-drop",action="store_true",help="Private native drop receipt + actual WebView skin/explicit target gate with one disposable file.")
     modes.add_argument("--leaf-hold",action="store_true",help="Real private desktop controls and native receipts on allowlisted organic-Y candidates.")
     modes.add_argument("--gestures",action="store_true",help="Run real WebView input handlers on the private desktop; no injected OS clicks or native drag.")
@@ -53,6 +54,7 @@ def main():
     if opts.touch_at and not opts.self_play: parser.error('--touch-at requires --self-play')
     flag="--verify-toy-play --with-ledge-support" if opts.support else "--verify-toy-play --with-contact-surface" if opts.contact else "--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
     if opts.actions: flag='--verify-actions'
+    if opts.home_entry: flag='--verify-bubble-geometry --with-home-entry'
     if opts.editor_routing: flag="--verify-toy-play --with-editor-routing"
     if opts.gestures: flag="--verify-toy-play --with-editor-routing --with-gesture-check"
     if opts.leaf_hold: flag="--verify-toy-play --with-editor-routing --with-leaf-hold"
@@ -93,10 +95,13 @@ def main():
             finally:
                 os.close(w)
             close(child.thread)
+            home_seen=threading.Event()
             def report():
                 with os.fdopen(r,'rb') as source:
                     for line in source:
-                        print(line.decode('utf-8','replace').rstrip(),flush=True)
+                        text=line.decode('utf-8','replace').rstrip()
+                        if 'desktop verification true' in text and '"homeEntry":true' in text: home_seen.set()
+                        print(text,flush=True)
             reader=threading.Thread(target=report,daemon=True)
             reader.start()
             try:
@@ -110,6 +115,8 @@ def main():
                 result=D()
                 checked(exitcode(child.process,C.byref(result)),'read verification exit status')
                 reader.join(1)
+                if opts.home_entry and result.value==0 and not home_seen.is_set():
+                    raise RuntimeError('private home entry was not exercised')
                 return result.value
             finally:
                 close(child.process)

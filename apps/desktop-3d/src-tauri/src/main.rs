@@ -317,6 +317,8 @@ mod tray;
 #[cfg(feature = "desktop-tauri")]
 mod bubble;
 #[cfg(feature = "desktop-tauri")]
+mod home;
+#[cfg(feature = "desktop-tauri")]
 mod readback;
 #[cfg(feature = "desktop-tauri")]
 mod window_edge_fixture;
@@ -476,6 +478,7 @@ fn main() {
             ledge_fixture::verify_ledge_fixture,
             bubble::desktop_bubble,
             bubble::desktop_bubble_data,
+            home::desktop_home,
             readback::readback_voice,
             readback::readback_open,
             readback::readback_part,

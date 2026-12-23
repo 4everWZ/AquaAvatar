@@ -27,6 +27,8 @@ export async function bubbleGeometryCheck(){
           const v=await view();valid(!('rect'in v),'raw window geometry leaked into the status');
           if(v.session==null||v.phase!=='still')return false;detail=v.session;return true;
         });
+      }else if(op==='home-check'){
+        detail=(await (await import('./check_home_settings.mjs')).verifyHomeSettings())===true;
       }else if(op==='moving'){
         await until('no visible moving state',()=>note.dataset.phase==='moving');
         await until('no stable state after move',()=>note.dataset.phase==='still');detail='moving→still';
@@ -76,7 +78,14 @@ export async function checkBubbleGeometryHost({open,follow,getLife,refreshLife})
     valid(!(await status()).bubbleEdge.session,'initial grant');
     await open();await result(0);await command('off');
     let refused=false;try{await req({op:'allow',version:(await status()).bubbleEdge.version});}catch{refused=true;}valid(refused,'main could grant access');
-    const a=await command('allow'), move=command('moving');
+    const a=await command('allow');
+    const homeEntry=await command('home-check');
+    if(homeEntry){
+      let denied=false;try{await invoke('desktop_home',{action:'read'});}catch{denied=true;}valid(denied,'main window acquired home settings');
+      valid(JSON.stringify(home)===JSON.stringify(await invoke('window_location',{target:null})),'home entry moved desktop pet');
+      valid(await status().then(s=>s.bubbleEdge.session)===a,'home entry changed active grant');
+    }
+    const move=command('moving');
     await invoke('window_location',{target:[home[0]<.5?.85:.15,.48]});await follow();const movement=await move;
     await command('stop',a);
     const sameMark=l=>l.reading?.book.key.id===currentRead.reading.book.key.id&&l.reading.book.bookmark.through===bookmark.through&&l.reading.book.bookmark.offset===bookmark.offset;
@@ -101,6 +110,6 @@ export async function checkBubbleGeometryHost({open,follow,getLife,refreshLife})
     const b=await command('allow');await command('pause',b);const paired=await getLife();await command('resume');
     valid(paired.reading?.phase===baseline.reading.phase&&sameMark(paired),'geometry consent changed the DND outcome');
     return {source:'actual Aqua bubble HWND, private non-input desktop',controls:'default off, grant, stop, chat header stop, DND, resume, room, form, collapse, close/reopen',movement,
-      sessions:[a,b,c,d,e,f,g].length,dnd:{without:baseline.reading.phase,with:paired.reading.phase},reading:{through:bookmark.through,offset:bookmark.offset}};
+      homeEntry,sessions:[a,b,c,d,e,f,g].length,dnd:{without:baseline.reading.phase,with:paired.reading.phase},reading:{through:bookmark.through,offset:bookmark.offset}};
   }finally{unsubscribe();}
 }
