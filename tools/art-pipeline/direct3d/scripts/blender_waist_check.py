@@ -41,7 +41,37 @@ def show_section(name,v,tri,role,cutx,mat,H):
             s=cr.splines.new('POLY');s.points.add(1);s.points[0].co=(*line[0],1);s.points[1].co=(*line[1],1)
         q=bpy.data.objects.new(name+' cut edge',cr);bpy.context.scene.collection.objects.link(q)
 
-def render_pose(tmp,out,form,name,parts,support,H):
+def material_identity(sc,cam,out,name):
+    """First actual triangle under the same orthographic camera; useful for distinguishing a bare gap from dark cloth."""
+    import struct,zlib
+    w=sc.render.resolution_x;h=sc.render.resolution_y;frame=cam.data.view_frame(scene=sc)
+    xl,xr=min(v.x for v in frame),max(v.x for v in frame);yb,yt=min(v.y for v in frame),max(v.y for v in frame)
+    matrix=cam.matrix_world;forward=matrix.to_quaternion()@Vector((0,0,-1));graph=bpy.context.evaluated_depsgraph_get()
+    ix=np.zeros((h,w),dtype='<u2');lookup={};labels=['background'];roles=['background']
+    for yy in range(h):
+        y=yt-(yy+.5)*(yt-yb)/h;start=matrix@Vector((xl+(xr-xl)/(2*w),y,0));dx=matrix.to_3x3()@Vector(((xr-xl)/w,0,0))
+        for xx in range(w):
+            hit,_,_,fi,obj,_=sc.ray_cast(graph,start+dx*xx,forward,distance=cam.data.clip_end)
+            if not hit:continue
+            key=(obj.name,obj.data.polygons[fi].material_index)
+            if key not in lookup:
+                mi=key[1];material=obj.material_slots[mi].material if mi<len(obj.material_slots) else None;mn=material.name if material else ''
+                role=classify(obj.name) or ('seat' if obj.name.startswith('runtime support') else 'hair' if 'hair' in (obj.name+mn).lower() else 'body/other')
+                if obj.name.startswith('Mzkagami | Original full body') and '_Onepiece_' in mn:role='base onepiece'
+                lookup[key]=len(labels);labels.append(obj.name+' / '+mn);roles.append(role)
+            ix[yy,xx]=lookup[key]
+    np.savez_compressed(out/(name+'-identity.npz'),index=ix,labels=np.asarray(labels),roles=np.asarray(roles))
+    palette={'background':(246,248,250),'tail':(22,184,177),'rim':(244,142,28),'bloomers':(240,222,144),'overskirt':(38,60,140),
+             'lining':(137,53,154),'inner flounce':(193,117,200),'outer flounce':(223,182,227),'tier 1':(193,117,200),'tier 2':(223,182,227),
+             'seat':(56,108,121),'hair':(161,177,192),'body/other':(170,166,161),'base onepiece':(106,120,152),'edge trim':(83,102,150)}
+    rgb=np.array([palette[r] for r in roles],dtype=np.uint8)[ix]
+    def chunk(tag,raw):
+        return struct.pack('>I',len(raw))+tag+raw+struct.pack('>I',zlib.crc32(tag+raw)&0xffffffff)
+    raster=b''.join(b'\0'+line.tobytes() for line in rgb)
+    (out/(name+'-identity.png')).write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',w,h,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(raster))+chunk(b'IEND',b''))
+    return {'method':'first geometric triangle at actual camera pixel centre, before texture alpha','data':name+'-identity.npz','map':name+'-identity.png'}
+
+def render_pose(tmp,out,form,name,parts,support,H,ids=False):
     bpy.ops.wm.read_factory_settings(use_empty=True);bpy.ops.import_scene.gltf(filepath=str(tmp),import_pack_images=True)
     sc=bpy.context.scene;allobjs=[o for o in sc.objects if o.type=='MESH']
     mats={k:matte(k,v) for k,v in COL.items()}
@@ -68,6 +98,7 @@ def render_pose(tmp,out,form,name,parts,support,H):
     def draw(view):
         sc.render.filepath=str(out/f'{name}-{view}.png');bpy.ops.render.render(write_still=True)
     draw('dressed')
+    identity=material_identity(sc,cam,out,name) if ids else None
     for o in allobjs:
         if classify(o.name) in ('overskirt','edge trim'):o.hide_render=True
     draw('overskirt-hidden')
@@ -79,13 +110,13 @@ def render_pose(tmp,out,form,name,parts,support,H):
     for idx,s in enumerate(support):
         a=np.asarray(s['vertices']);show_section('support '+str(idx),a,np.arange(len(a)).reshape(-1,3),'seat',cutx,mats['seat'],H)
     draw('section')
-    return {'yawDeg':139,'trackedHoleCenterBlenderM':np.round(center,6).tolist(),'orthoScaleM':cd.ortho_scale,'sagittalSectionXM':cutx}
+    return {'yawDeg':139,'trackedHoleCenterBlenderM':np.round(center,6).tolist(),'orthoScaleM':cd.ortho_scale,'sagittalSectionXM':cutx,'firstHitIdentity':identity}
 
 def main():
-    cli=argparse.ArgumentParser();cli.add_argument('--form',choices=['chibi','mature'],required=True);cli.add_argument('--metrics-only',action='store_true');cli.add_argument('--socket',action='store_true');arg=cli.parse_args(sys.argv[sys.argv.index('--')+1:])
-    form=arg.form;base=REPO/'.local/reviews/volume-graft'/form;dest=base/'waist-fit' if arg.socket else base;out=dest/'waist';out.mkdir(exist_ok=True)
+    cli=argparse.ArgumentParser();cli.add_argument('--form',choices=['chibi','mature'],required=True);cli.add_argument('--metrics-only',action='store_true');cli.add_argument('--layer-ids',action='store_true');st=cli.add_mutually_exclusive_group();st.add_argument('--socket',action='store_true');st.add_argument('--outer',action='store_true');arg=cli.parse_args(sys.argv[sys.argv.index('--')+1:])
+    form=arg.form;base=REPO/'.local/reviews/volume-graft'/form;dest=base/'outer-flex' if arg.outer else base/'waist-fit' if arg.socket else base;out=dest/'waist';out.mkdir(exist_ok=True)
     src=REPO/'.local/models'/f'{form}_milestones/r18_flow';H=json.loads((src/'metrics.json').read_text(encoding='utf8'))['body_anchors']['crown_z_m']
-    old=RuntimeSkin(base/'Aqua.glb' if arg.socket else src/f'aqua_{form}_r18_flow.glb');new=RuntimeSkin(dest/'Aqua.glb')
+    old=RuntimeSkin(base/'waist-fit'/'Aqua.glb' if arg.outer else base/'Aqua.glb' if arg.socket else src/f'aqua_{form}_r18_flow.glb');new=RuntimeSkin(dest/'Aqua.glb')
     states={v:json.loads((dest/f'{v}-review-poses.json').read_text(encoding='utf8')) for v in ['original','guide']}
     for mesh,what in ((old,'original'),(new,'guide')):
         if states[what]['nodeNames']!=[n.get('name',f'Node_{i}') for i,n in enumerate(mesh.json['nodes'])]:raise ValueError('pose/GLB node identities changed')
@@ -98,7 +129,7 @@ def main():
             expected={'bloomers','rim','overskirt','lining','tail'}
             if not expected<={v[2] for v in b.values()}:raise ValueError('missing real layer')
             row={'liftSample':pn.get('liftSample'),'garments':compare(oh,nh),'cushion':{'present':bool(pn['support']),'original':oc,'working':nc},'physicalBloomerOpening':{'original':hole_test(a),'working':hole_test(b)}}
-            if not arg.metrics_only:row['camera']=render_pose(tmp,out,form,name,b,pn['support'],H)
+            if not arg.metrics_only:row['camera']=render_pose(tmp,out,form,name,b,pn['support'],H,arg.layer_ids)
             result['poses'][name]=row
             print('AQUA_WAIST',form,name,'layers',row['garments']['byLayer'],'hole',row['physicalBloomerOpening']['working'],flush=True)
     (out/'measurements.json').write_text(json.dumps(result,indent=2,ensure_ascii=False)+'\n',encoding='utf8')

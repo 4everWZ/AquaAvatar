@@ -34,15 +34,38 @@ function supportTriangles(anchors,task){
    layers.push({vertices,color:col});}}, {get(obj,key){return obj[key]??(()=>{});}});
  createActivityProps(gl,{}).draw(anchors,task);if(layers.length!==4)throw Error('expected only four actual cushion layers');return layers;
 }
-for(const form of ['chibi','mature']){
- const base=path.join(repo,'.local','reviews','volume-graft',form),socket=process.argv.includes('--socket');
+function capture(fn,form,version,out,sweep=false) {
+ const rig=parseGlbBrowser(fs.readFileSync(fn));prepareTailFloorSamples(rig);
+ const output={form,version,nodeNames:rig.nodes.map(n=>n.name),poses:{}};
+ const poses={neutral:{f:make('idle')},seated:{f:make('sit')},midlift:risingMidpoint(rig,form)};
+ for(const [name,sample] of Object.entries(poses)){const frame=sample.f,world=evaluatePoseWorldMatrices(rig.nodes,frame),anchors=getActivityAnchors(rig.nodes,world,frame);
+  if(!anchors||!world.every(m=>m.every(Number.isFinite)))throw Error('invalid world');
+  output.poses[name]={world:world.map(m=>Array.from(m)),support:supportTriangles(anchors,frame.activityPose),seated:frame.activityPose.seated,liftSample:sample.meta,seat:anchors.seat};}
+ if(sweep){
+  // One uninterrupted renderer action trace. Bytes = frame × node × 16 little-endian glTF column-major floats.
+  const e=createMotionEngine({autoBlink:false});e.setIntent({prompt:'idle',mood:'calm',spatialTarget:[0,0,0]});
+  let f;for(let i=0;i<180;i++)f=e.step(1/60);
+  const frames=193,nn=rig.nodes.length,a=new Float32Array(frames*nn*16);
+  for(let k=0;k<frames;k++){
+   if(k===1)e.setTailIntent({lift:1,extension:1});
+   if(k===97)e.setTailIntent({lift:0,extension:0});
+   if(k)f=e.step(1/60);
+   const w=evaluatePoseWorldMatrices(rig.nodes,f);w.forEach((m,i)=>a.set(m,(k*nn+i)*16));
+  }
+  const bin=path.basename(out,'.json')+'-sweep.bin';if(new Uint8Array(new Uint16Array([1]).buffer)[0]!==1)throw Error('little endian floats required');
+  fs.writeFileSync(path.join(path.dirname(out),bin),Buffer.from(a.buffer));output.sweep={bin,frames,nodes:nn,tickRate:60,liftFrom:1,releaseFrom:97};
+ }
+ fs.writeFileSync(out,JSON.stringify(output));console.log(form,version,rig.nodes.length,'nodes; neutral, seated, matched midlift'+(sweep?', lift/release trace':''));
+}
+const args=process.argv.slice(2),opt=k=>args[args.indexOf(k)+1];
+if(args.includes('--single')){
+ const form=opt('--form'),tick=Number(opt('--mid-tick'));
+ if(!['chibi','mature'].includes(form)||!Number.isInteger(tick)||tick<1||tick>150)throw Error('supply actual form and baseline midlift tick');
+ sampleTicks[form]=tick-1;
+ capture(opt('--single'),form,'candidate',opt('--output'),args.includes('--sweep'));
+}else for(const form of ['chibi','mature']){
+ const base=path.join(repo,'.local','reviews','volume-graft',form),socket=args.includes('--socket');
  const folder=socket?path.join(base,'waist-fit'):base;
- for(const [version,fn] of Object.entries({original:socket?path.join(base,'Aqua.glb'):path.join(repo,'.local','models',form+'_milestones','r18_flow','aqua_'+form+'_r18_flow.glb'),guide:path.join(folder,'Aqua.glb')})){
-  const rig=parseGlbBrowser(fs.readFileSync(fn));prepareTailFloorSamples(rig);
-  const output={form,version,nodeNames:rig.nodes.map(n=>n.name),poses:{}};
-  const poses={neutral:{f:make('idle')},seated:{f:make('sit')},midlift:risingMidpoint(rig,form)};
-  for(const [name,sample] of Object.entries(poses)){const frame=sample.f,world=evaluatePoseWorldMatrices(rig.nodes,frame),anchors=getActivityAnchors(rig.nodes,world,frame);
-   if(!anchors||!world.every(m=>m.every(Number.isFinite)))throw Error('invalid world');
-   output.poses[name]={world:world.map(m=>Array.from(m)),support:supportTriangles(anchors,frame.activityPose),seated:frame.activityPose.seated,liftSample:sample.meta,seat:anchors.seat};}
-  fs.writeFileSync(path.join(folder,version+'-review-poses.json'),JSON.stringify(output));console.log(form,version,rig.nodes.length,'nodes; neutral, seated, midlift');}
+ for(const [version,fn] of Object.entries({original:socket?path.join(base,'Aqua.glb'):path.join(repo,'.local','models',form+'_milestones','r18_flow','aqua_'+form+'_r18_flow.glb'),guide:path.join(folder,'Aqua.glb')}))
+  capture(fn,form,version,path.join(folder,version+'-review-poses.json'));
 }

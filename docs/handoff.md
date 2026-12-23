@@ -8,7 +8,7 @@
 
 研发分支已验证[双形态在独立原生测试窗沿落脚](../evaluations/results/desktop-autonomy.md#自有原生窗沿一只鞋先承重)。约一秒呼吸中鞋底距边 1.00 / 0.33 DIP，触碰、移窗及关窗会让出支撑。本项未启用私人工作窗口，也未装入上方日用包。
 
-隔离模型的[腰后装配与三姿实测](../evaluations/results/figure-review.md#尾根穿过现有裤孔)：现在两种形态站、坐、半抬尾时，尾根都能穿过原有南瓜裤孔，外裙无尾部穿插。Chibi 抬尾有折痕、Mature 靠腰有空隙，两者后衬仍需局部让位。复核 `.local/reviews/volume-graft/{chibi,mature}/waist-fit/waist/waist-contact.png` 与同目录碰撞数据，按较胖下段不变的原则迭代孔外起弯。日用资产未替换。
+隔离模型已做[孔外起弯与 193 帧实穿](../evaluations/results/figure-review.md#孔外起弯与完整抬放)：双形态的南瓜裤、外裙和包边都能让尾根自由穿过，三姿另有真实同机位图。待修的是两块不同的后衬，以及峰值动作的局部缩面和行程。看 `.local/reviews/volume-graft/{chibi,mature}/outer-flex/waist/waist-contact.png`，定位用同目录 `*-identity.png` 和真实截面。日用资产未替换。
 
 ## 先复验两项用户反馈
 

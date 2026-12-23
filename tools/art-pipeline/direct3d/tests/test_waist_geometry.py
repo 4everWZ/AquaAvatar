@@ -35,4 +35,18 @@ class WaistTest(unittest.TestCase):
     def test_same_total_intersection_can_move_to_other_faces(self):
         x=compare({'skirt':{'role':'outer','faces':{2,5}}},{'skirt':{'role':'outer','faces':{2,8}}})
         self.assertEqual(x['byLayer']['outer'],{'original':2,'working':2,'new':1,'cleared':1})
+    def test_authored_normals_follow_the_surface_delta(self):
+        from study_outer_pivot import PivotStudy
+        s=object.__new__(PivotStudy);s.idx=np.array([[0,1,2],[0,2,3]])
+        p=np.array([[0.,0,0],[1.,0,0],[1.,1.,0],[0.,1.,0]])
+        s.old_geonorm=s.surface_normals(p);s.old_norm=np.tile([.0,.6,.8],(4,1))
+        np.testing.assert_allclose(s.normal_target(p),s.old_norm,atol=1e-12)
+        rot=np.array([[1.,0,0],[0,0,-1],[0,1,0]])
+        np.testing.assert_allclose(s.normal_target(p@rot.T+3),s.old_norm@rot.T,atol=1e-10)
+    def test_glb_rest_translations_take_parent_rotation_into_account(self):
+        from study_outer_pivot import bind_world
+        s=np.sqrt(.5);j=[{'translation':[2.,3.,4.],'rotation':[0,0,s,s],'children':[1]}, {'translation':[1.,0,0],'children':[2]}, {'translation':[0,2.,0]}]
+        w,parents=bind_world(j)
+        self.assertEqual(parents,{1:0,2:1})
+        np.testing.assert_allclose(w[:, :3,3],[[2,3,4],[2,4,4],[0,4,4]],atol=1e-10)
 if __name__=='__main__':unittest.main()

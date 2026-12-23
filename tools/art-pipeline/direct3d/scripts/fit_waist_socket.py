@@ -117,6 +117,7 @@ class Fitter:
             else:fac.extend(zip_rims(prev,active))
             prev=active;vs.append(pos);rel.extend([factor]*len(pos))
         fac.extend(zip_rims(prev,ro));v=np.vstack(vs);rel=np.asarray(rel)
+        self.first_section=cap+1;self.section_count=len(rings)
         # Initial triangles copied from one clipped closed surface can include quads. Triangulate and keep vertex identity.
         m=bpy.data.meshes.new('candidate socket');m.from_pydata(v.tolist(),[],fac);bm=bmesh.new();bm.from_mesh(m);bpy.data.meshes.remove(m)
         bmesh.ops.triangulate(bm,faces=list(bm.faces));bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces))
@@ -211,7 +212,9 @@ class Fitter:
         if len(bm.verts)!=len(pts) or np.max(np.abs(np.array([v.co[:] for v in bm.verts])-bpts))>2e-6:raise ValueError('post-fit weights not in order')
         final=np.array([[v.index for v in ff.verts] for ff in bm.faces]);norm=np.asarray([v.normal[:] for v in bm.verts]);bm.free()
         entry=[[(int(b),float(w)) for b,w in zip(j,ws) if w>0] for j,ws in zip(joints,weights)]
-        return install_tail_glb(self.root/'Aqua.glb',self.out/'Aqua.glb',self.form,bpts,final,norm,entry,self.names)
+        export=install_tail_glb(self.root/'Aqua.glb',self.out/'Aqua.glb',self.form,bpts,final,norm,entry,self.names)
+        export['sections']={'first':int(self.first_section),'count':int(self.section_count),'stride':len(self.t),'aperture':4}
+        return export
 
 def main():
     args=argparse.ArgumentParser();args.add_argument('--form',choices=['chibi','mature'],required=True);args.add_argument('--saved-fit',action='store_true');cli=args.parse_args(sys.argv[sys.argv.index('--')+1:]);f=Fitter(cli.form)
