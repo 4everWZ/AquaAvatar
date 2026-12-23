@@ -16,6 +16,7 @@
 - P0 完成环境、设备与依赖盘点、素材授权和验证。当前授权从 P2 推进至双形态、Windows 桌宠和 Tuber Studio 本机交付。按可验证里程碑在本地提交。推送、对外发布及素材授权范围变更须另行明确。
 - Everything Plugin 由共享协议、元数据和注册表承载。宿主只在装配入口注册具体插件。核心依赖协议，单插件故障独立降级。L0–L4 新增源文件不得超过 1,000 行。
   - 统一控制面使用 `PluginMeta` / `PluginRegistry` / `PluginHub`（`packages/engine/plugin_hub.mjs`），提供 `runIsolated` / `arunIsolated` 异常与超时隔离、`degraded` 降级状态以及基于 `generation` 的授权失效（停用、改配置、替换、注销时递增世代号，防止旧授权复活）。
+  - Expose owner-adjustable system and decision settings to natural-language control through registered capabilities on each supported surface, including chat and owner-verified messaging. Route composed actions through the same domain services, check their permissions and current generation, and verify the observed effect. Introduce new primitives through reviewed plugins. See [state and execution](docs/architecture.md#状态与执行).
   - 核心编排器（`packages/engine/`、`packages/companion/src/`）禁止直接导入具体 IM、语音或其他插件适配器模块；该边界由 `packages/contracts/architecture.test.mjs` 守卫。
 - **全仓上下文与记忆五大不变量（所有分支与宿主共同遵守）：**
   1. **禁止固定轮数截断**：严禁按固定 `last N turns` 切片裁剪历史；所有上下文预算与压缩触发必须基于当前模型上报的上下文窗口 `W`。
