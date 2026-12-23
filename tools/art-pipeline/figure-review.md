@@ -11,6 +11,30 @@
 5. **复核动作和实际显示。** 静态过关后再补动作。原尺寸、桌面实际缩放、明暗背景、正常速度与逐帧分别看。检查头发、金线、鞋、手与道具、接触影、承重与尾鳍滞后，标记问题帧和相邻帧，检查回环。只抽看少量帧或仅做了网格检查，动作项仍待补证。
 6. **独立复核并回写。** 由另一名子代理对照原设和整组图复核。先纠正误判，再回到具体模型部位返工。下一版重新出图和填写，不能继承通过状态。审查未通过的图与审查页留在本机。用户主动要求看返工稿时再展示，并标清失败机位。
 
+## 四视体积与服装截面复验
+
+本机装配使用每形态的四视体积工作包和原始 r18 骨架。共享体积的坐标顺序为横向、离地高度、从鞋跟向后的深度，单位为角色身高。保留盆骨侧原尾根，移植实测下尾，比较多组连接长度，先排除新增静态穿插再比较过渡处曲率。不要直接把体积上盖当骨盆挂点。按渲染器相同的蒙皮矩阵与四通道权重在 CPU 复算原始网格，衣料、孔下留布和真实坐垫须分别验收；两张独立 90° 废稿不参与任何环节。
+
+从仓库根目录运行，`$blender` 指向已有 Blender，`$guides` 指向带两份 `*-caudal-volume.obj`、`*-fit.json` 的四视导引目录。
+
+```powershell
+$s = 'tools/art-pipeline/direct3d/scripts'
+foreach ($f in 'chibi','mature') {
+    $src = ".local/models/${f}_milestones/r18_flow/aqua_${f}_r18_flow.blend"
+    & $blender --background --disable-autoexec $src --threads 2 --python-exit-code 1 --python "$s/blender_shared_volume.py" -- --form $f --guides $guides
+    & $blender --background --factory-startup --disable-autoexec --threads 4 --python-exit-code 1 --python "$s/review_shared_volume.py" -- --form $f
+}
+node "$s/runtime_waist_poses.mjs"
+foreach ($f in 'chibi','mature') {
+    & $blender --background --factory-startup --disable-autoexec --threads 4 --python-exit-code 1 --python "$s/blender_waist_check.py" -- --form $f
+}
+python "$s/shared_volume_sheets.py" surface
+python "$s/shared_volume_sheets.py" waist
+python tools/art-pipeline/direct3d/tests/test_waist_geometry.py
+```
+
+来源 GLB、工作 GLB 与日用安装分开。接触面数比较使用不变的衣料三角 ID；记录新增和清除的面，合计相同也可能只是穿插位置移动了。隔离绘制的中立、坐姿和真实抬尾半程只测三个姿势。[本轮实测及下一步](../../evaluations/results/figure-review.md#四视共享体积与实际衣层2026-12-23)。
+
 ## 命令和产物
 
 在仓库根目录使用项目固定的 pnpm 和 uv 锁。用新的两位版号替换下方的 NN，保留已有审查结果。先按[工作流](../../.agents/skills/aqua-modeling-harness/references/image-to-rigged-aqua.md#当前原画与下一次有判别力的生成)准备两组 `current-<form>` 真实面板，再备好已有候选的五个全身机位。记录明确绑定原画组；旧记录只能对照。初始化只创建缺少的记录。
