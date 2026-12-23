@@ -1,12 +1,23 @@
 import test from'node:test';import assert from'node:assert/strict';import{createAirBallInteraction}from'./air_ball_interaction.mjs';
 function rig(){
- let time=0,ready=true,lease=1,prior=null,requests=[],ball;const c=createAirBallInteraction({now:()=>time,ready:()=>ready,request:async a=>{requests.push(a);if(a.kind==='offer'){ball={lease:lease++,revision:1,center:a.center,radius:a.radius,spent:false};return ball;}if(a.kind==='cancel')return null;if(a.kind==='nudge'||a.kind==='contact'){assert.equal(a.lease,ball.lease);assert.equal(a.revision,ball.revision);ball={...ball,revision:2,spent:true,from:ball.center,center:[.1,0,0]};return ball;}throw Error('action');}});
+ let time=0,ready=true,lease=1,prior=null,requests=[],notices=[],ball;const c=createAirBallInteraction({now:()=>time,ready:()=>ready,notice:x=>notices.push(x),request:async a=>{requests.push(a);if(a.kind==='offer'||a.kind==='self_offer'){ball={lease:lease++,revision:1,center:a.center,radius:a.radius,spent:false};return ball;}if(a.kind==='cancel')return null;if(a.kind==='nudge'||a.kind==='contact'){assert.equal(a.lease,ball.lease);assert.equal(a.revision,ball.revision);ball={...ball,revision:2,spent:true,from:ball.center,center:[.1,0,0]};return ball;}throw Error('action');}});
  const proposal={center:[0,0,0],target:[.1,.1,.1],radius:.02,side:'L'},far={distance:.023,point:[.023,0,0]},near={distance:.019,point:[.019,0,0],mesh:1,primitive:0,triangle:5,clearance:.03};
- return{c,proposal,far,near,requests,ball:()=>ball,time:t=>time=t,ready:x=>ready=x};
+ return{c,proposal,far,near,requests,ball:()=>ball,time:t=>time=t,ready:x=>ready=x,notices};
 }
 test('the offer gate follows visible idle readiness and is false while an active lease exists',async()=>{
  const f=rig();assert(f.c.canOffer());f.ready(false);assert(!f.c.canOffer());assert(!await f.c.offer(f.proposal,7));assert.equal(f.requests.length,0);
  f.ready(true);await f.c.offer(f.proposal,7);assert(!f.c.canOffer());f.c.cancel();assert(f.c.canOffer());
+});
+test('self-play requires a native ticket, measures the same surface and skips unobtainable play quietly',async()=>{
+ const f=rig();assert(!await f.c.offer(f.proposal,7,0));assert(!await f.c.offer(f.proposal,7,1.5));assert.equal(f.requests.length,0);
+ assert(await f.c.offer(f.proposal,7,17));assert.deepEqual(f.requests[0],{kind:'self_offer',ticket:17,life:7,center:f.proposal.center,radius:f.proposal.radius});
+ await f.c.afterRender(()=>f.far);assert(!await f.c.afterRender(()=>({...f.near,clearance:.001})));assert.equal(f.requests.length,1);assert.deepEqual(f.notices,[]);
+ const good=rig();assert(await good.c.offer(good.proposal,7,18));await good.c.afterRender(()=>good.far);assert(await good.c.afterRender(()=>good.near));assert.equal(good.requests.at(-1).kind,'contact');
+});
+test('a short hover invalidates a pending private offer but leaves an explicit toy alone',async()=>{
+ let release;const rows=[],c=createAirBallInteraction({ready:()=>true,request:async a=>{rows.push(a);return a.kind==='self_offer'?new Promise(ok=>{release=ok;}):null;}}),p=rig().proposal;
+ const pending=c.offer(p,7,12);c.cancelOwn();release({lease:27,revision:1,center:p.center,radius:p.radius,spent:false});assert(!await pending);assert(!c.active());assert.deepEqual(rows.map(v=>v.kind),['self_offer','cancel']);
+ const m=rig();await m.c.offer(m.proposal,7);m.c.cancelOwn();assert(m.c.active());
 });
 test('one actual crossing emits one current native receipt and differs from bare polling',async()=>{
  const f=rig();assert(await f.c.offer(f.proposal,7));f.time(550);assert(f.c.body({}).toyReach?.weight>0);

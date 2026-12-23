@@ -52,10 +52,12 @@ def main():
     modes.add_argument("--actions",action="store_true",help="Verify seven actual actions on both models with the current debug build on the private desktop.")
     modes.add_argument("--package",type=Path,help="Exercise seven real actions on both models inside a local packaged Aqua.exe on the same private desktop.")
     parser.add_argument('--test-package-air-ball',action='store_true',help='Exercise the two real hands of both original packaged rigs; the isolated preview identity is mandatory.')
+    parser.add_argument('--with-own-hand-journey',action='store_true',help='Observe the real offline walk, independently measured HWND arrival and one autonomous hand-toy contact after an owner demonstration. No clock advance or injected outcome.')
     parser.add_argument('--system-renderer',action='store_true',help='Use the WebView2 system graphics backend on the private desktop; report its observed adapter.')
     parser.add_argument('--touch-at',choices=('arrival','flight'),help='Touch Aqua once on arrival or during her spontaneous bubble; compare the rest of the same visit.')
     opts=parser.parse_args()
     if opts.test_package_air_ball and not opts.package: parser.error('--test-package-air-ball requires --package')
+    if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
     if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball): parser.error('--system-renderer is currently instrumented for the floating toy only')
     if opts.touch_at and not opts.self_play: parser.error('--touch-at requires --self-play')
     flag="--verify-toy-play --with-ledge-support" if opts.support else "--verify-toy-play --with-contact-surface" if opts.contact else "--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
@@ -78,6 +80,7 @@ def main():
         if opts.test_package_air_ball:
             if not exe.parent.name.endswith('-preview'): raise SystemExit('Packaged floating toy requires the isolated preview.')
             flag+=' --with-air-ball'
+    if opts.with_own_hand_journey: flag+=' --with-own-hand-journey'
     if not exe.is_file():
         raise SystemExit('Build the desktop-tauri debug executable first.')
     name = f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'
@@ -118,7 +121,7 @@ def main():
             try:
                 # Contact renders multi-angle occlusion/deformation controls on two full skins in software WebGL;
                 # this is the whole diagnostic budget, not the allowed latency of an individual input.
-                budget_ms=310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold else 90000
+                budget_ms=330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold else 90000
                 if wait(child.process,budget_ms)!=0:
                     checked(terminate(child.process,124),'stop timed-out verification host')
                     wait(child.process,3000)
@@ -136,7 +139,12 @@ def main():
                     witness=json.loads(receipt['report'])
                     for form in ('chibi','mature'):
                         entries={r['case']:r for r in witness['rows'] if r.get('form')==form}
-                        assert set(entries)=={'actual rendered touch','opposite visible hand','owner nudge','chat cancellation','expired display frame'},form
+                        expected={'actual rendered touch','opposite visible hand','owner nudge','chat cancellation','expired display frame'}
+                        if opts.with_own_hand_journey:
+                            expected.add('spontaneous hand play after real walk')
+                            own=entries['spontaneous hand play after real walk']
+                            assert own['source']=='offline' and own['arrival']['outcome']=='arrived' and own['actualWindowTravel']>.04 and own['ownLease']>own['ownerLease'] and own['chatTurnsAdded']==0 and own['contact']['distance']<=own['contact']['radius']<own['contact']['previous'],form
+                        assert set(entries)==expected,form
                         hits=[entries[k]['evidence'] for k in ('actual rendered touch','opposite visible hand')]
                         assert {h['side'] for h in hits}=={'L','R'} and all(h['visiblePixels']>0 and h['distance']<=h['radius']<h['previous'] for h in hits),form
                     sheet=Path(profile)/'air-ball-witness.png'

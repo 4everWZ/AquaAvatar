@@ -85,6 +85,12 @@ pub(crate) fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
+// The native workspace bottom is only a candidate for support. The renderer
+// must still observe its grounded locomotion and real current hand geometry.
+pub(crate) fn workspace_floor(point: [f64;2]) -> bool {
+    valid_point(point) && point[1]>=0.998
+}
+
 // The device can choose to keep still. When it chooses *move*, expose
 // precisely those grid points which Life can accept as a new destination.
 // Group columns by their allowed rows rather than enumerating 10k pairs.
@@ -318,8 +324,26 @@ pub(crate) fn offline_decision(world: &WorldStateSnapshot, context: AutonomyCont
     exploration_goal(world, context, seed).map_or(Decision::Keep, Decision::Move)
 }
 
+// An already selected local Move may favor the existing floor candidates
+// when a demonstrated local toy can physically be played there. Keep is
+// unchanged and all model/manual decisions bypass this function.
+pub(crate) fn prefer_floor_for_local_move(world:&WorldStateSnapshot,context:AutonomyContext,seed:u64,decision:Decision,affordance:bool)->Decision {
+    if !affordance || !matches!(decision,Decision::Move(_)) || world.autonomy_mode!="lively"
+        || world.life.energy<70 || world.life.motion.is_some() || world.life.posture!="idle"
+        || world.period=="深夜" || !context.eligible() || context.fullscreen
+        || context.pointer.is_some() || matches!(context.attention,Attention::Focused|Attention::Engaged)
+        || !workspace_floor(context.point) {
+        return decision;
+    }
+    exploration_goal_matching(world,context,seed,true).map_or(decision,Decision::Move)
+}
+
 /// Shared candidate selector for local exploration and an explicit walk request.
 pub(crate) fn exploration_goal(world: &WorldStateSnapshot, context: AutonomyContext, seed: u64) -> Option<StrollGoal> {
+    exploration_goal_matching(world,context,seed,false)
+}
+
+fn exploration_goal_matching(world:&WorldStateSnapshot,context:AutonomyContext,seed:u64,floor_only:bool)->Option<StrollGoal>{
     let start = ((seed % 1_000_003) as f64 * 2.399_963).rem_euclid(std::f64::consts::TAU);
     let candidates = (0..7).map(|index| {
         let angle = start + index as f64 * 2.399_963;
@@ -337,7 +361,8 @@ pub(crate) fn exploration_goal(world: &WorldStateSnapshot, context: AutonomyCont
     };
     // Edge clamping can collapse a candidate onto the current location.
     // Rank only reachable displacements, even with a busy travel history.
-    let point = candidates.filter(|p| distance(context.point, *p) >= 0.07)
+    let point = candidates.filter(|p| distance(context.point, *p) >= 0.07
+        && (!floor_only || p[1]==1.0 && (p[0]-context.point[0]).abs()>=0.07))
         .max_by(|a, b| score(*a).total_cmp(&score(*b)))?;
     Some(StrollGoal {
         point, prompt: if point[1] < 0.95 { "轻轻游向空闲处" } else { "慢慢走去看看" }.into(),
@@ -482,6 +507,57 @@ mod tests {
                 assert!(goal.valid() && distance(point,goal.point) >= 0.07);
             }
         }
+    }
+
+    #[test]
+    fn demonstrated_floor_affordance_ranks_only_existing_lateral_moves() {
+        let mut world=crate::world_state::WorldState::new("q",true).snapshot();
+        world.period="下午".into();world.autonomy_mode="lively".into();world.life.energy=80;
+        for point in [[0.0,1.0],[0.5,1.0],[1.0,1.0],[0.5,0.999]] {
+            let context=AutonomyContext{point,visible:true,allow_motion:true,attention:Attention::Free,fullscreen:false,category:None,pointer:None};
+            world.life.recent_motion=[[0.24,1.0],[0.7,1.0],[0.45,0.7]].map(|target|MotionRecord{point:target,target,outcome:MotionOutcome::Arrived,at:Some(1)}).to_vec();
+            for seed in (0..128).chain([u64::MAX]){
+                let baseline=offline_decision(&world,context,seed);
+                let actual=prefer_floor_for_local_move(&world,context,seed,baseline.clone(),true);
+                assert_eq!(prefer_floor_for_local_move(&world,context,seed,baseline.clone(),false),baseline);
+                if matches!(baseline,Decision::Keep){assert_eq!(actual,Decision::Keep);continue;}
+                let start=((seed%1_000_003) as f64*2.399_963).rem_euclid(std::f64::consts::TAU);
+                let mut original=(0..7).map(|i| {
+                    let angle=start+i as f64*2.399_963;
+                    [(point[0]+angle.cos()*0.30).clamp(0.02,0.98),(point[1]+angle.sin()*0.30).clamp(0.05,1.0)]
+                }).filter(|p|p[1]==1.0&&(p[0]-point[0]).abs()>=0.07).collect::<Vec<_>>();
+                let score=|p:[f64;2]|world.life.recent_motion.iter().map(|m|distance(m.point,p)).fold(1.0,f64::min)+distance(point,p)*0.5;
+                original.sort_by(|a,b|score(*a).total_cmp(&score(*b)));
+                let Some(expected)=original.last() else {
+                    assert_eq!(actual,baseline,"no existing floor candidate: retain original move");continue;
+                };
+                let Decision::Move(goal)=actual else {panic!("move was discarded");};
+                assert!(goal.valid()&&goal.point[1]==1.0&&(goal.point[0]-context.point[0]).abs()>=0.07);
+                assert_eq!(goal.point,*expected,"the original scored candidate wins, not a new teleport");
+            }
+        }
+    }
+
+    #[test]
+    fn demonstrated_floor_affordance_has_no_effect_in_ineligible_contexts(){
+        let mut world=crate::world_state::WorldState::new("q",true).snapshot();
+        world.period="下午".into();world.autonomy_mode="lively".into();world.life.energy=80;
+        let c=AutonomyContext{point:[0.5,1.0],visible:true,allow_motion:true,attention:Attention::Free,fullscreen:false,category:None,pointer:None};
+        for blocked in [
+            AutonomyContext{point:[0.5,0.729],..c},
+            AutonomyContext{pointer:Some(PointerCue::Passing),..c},
+            AutonomyContext{attention:Attention::Focused,..c},
+            AutonomyContext{allow_motion:false,..c},
+            AutonomyContext{fullscreen:true,..c},
+        ]{
+            for seed in 1..10{let original=offline_decision(&world,blocked,seed);assert_eq!(prefer_floor_for_local_move(&world,blocked,seed,original.clone(),true),original);}
+        }
+        for (mode,energy) in [("quiet",80),("lively",69)] {
+            world.autonomy_mode=mode.into();world.life.energy=energy;
+            for seed in 1..10{let original=offline_decision(&world,c,seed);assert_eq!(prefer_floor_for_local_move(&world,c,seed,original.clone(),true),original);}
+        }
+        assert!(!workspace_floor([0.372,0.729]));
+        assert!(workspace_floor([0.5,0.999]));
     }
 
     #[test]

@@ -493,7 +493,7 @@ fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], Strin
 pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
         "verifying": verifying(), "doubleClickMs": unsafe{windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime()}, "gestureCheck":toy_check() && std::env::args().any(|a|a=="--with-gesture-check"), "stomachDropCheck":toy_check() && std::env::args().any(|a|a=="--with-stomach-drop"), "bubbleGeometryCheck":super::bubble_edge::host::check(), "bubbleEdge":super::bubble_edge::host::status(&state)?, "edgeCheck":super::window_edge_fixture::enabled(), "edgeChoices":super::window_edge_fixture::choices(), "edgeModel":super::window_edge_fixture::live_choices(), "edgeTiming":super::window_edge_fixture::timing_choices(), "edgeContactPair":super::window_edge_fixture::paired_contact(), "liveCheck": live_check(), "imageCheck": image_check(), "readbackCheck": readback_check(), "readbackAllowed": readback_allowed(&state), "readbackActive": readback_check() && state.readback.active(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
-        "leafHoldCheck":leaf_hold_check(),"airBallAvailable":air_ball_available(&state),"airBallCheck":air_ball_check() || (state.preview_air_ball && packaged_air_ball_check()),"airBallLocalSheet":air_ball_check() || (state.preview_air_ball && packaged_air_ball_profile().is_some()), "toyCheck": toy_check(), "editorRoutingCheck":toy_check() && std::env::args().any(|a|a=="--with-editor-routing"), "ledgeSupportCheck":toy_check() && super::ledge_fixture::enabled(), "contactSurfaceCheck": toy_check() && std::env::args().any(|a|a=="--with-contact-surface"), "selfPlayCheck":natural_play_check(), "interruptPlayCheck":natural_play_touch(), "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
+        "leafHoldCheck":leaf_hold_check(),"airBallAvailable":air_ball_available(&state),"airBallCheck":air_ball_check() || (state.preview_air_ball && packaged_air_ball_check()),"ownAirJourneyCheck":(air_ball_check() || (state.preview_air_ball && packaged_air_ball_check())) && std::env::args().any(|a|a=="--with-own-hand-journey"),"airBallLocalSheet":air_ball_check() || (state.preview_air_ball && packaged_air_ball_profile().is_some()), "toyCheck": toy_check(), "editorRoutingCheck":toy_check() && std::env::args().any(|a|a=="--with-editor-routing"), "ledgeSupportCheck":toy_check() && super::ledge_fixture::enabled(), "contactSurfaceCheck": toy_check() && std::env::args().any(|a|a=="--with-contact-surface"), "selfPlayCheck":natural_play_check(), "interruptPlayCheck":natural_play_touch(), "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
         "actionCheck": std::env::args().any(|a| a == "--verify-actions"),
         "observeMotion": std::env::args().any(|a| a == "--observe-motion"),
         "arrivalTolerance": aqua_companion::autonomy::MOTION_ARRIVAL_TOLERANCE,
@@ -508,6 +508,7 @@ pub async fn desktop_life(
     window: Window,
     generation: u64,
     pointer: Option<PointerCue>,
+    private_pointer_quiet: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     if window.label()!="main" {return Err("只有角色窗口能接收自主生活反馈。".into());}
     // Read physical coordinates on the window thread before entering the model worker.
@@ -540,11 +541,15 @@ pub async fn desktop_life(
         }
         // Revoke stale grant before allowing the ordinary scheduler to continue.
         if air_ball_available(&state){let _=state.chat.air_ball(1,observation,epoch,aqua_companion::air_ball::AirBallRequest::Inspect)?;}
-        let life = state.chat.autonomy_in_view_if(
-            1,
-            observation,
-            mode.enabled() && mode.jetson,
-            Some(span_x),
+        // A private toy preference may use the existing visible-surface hit-test. It never
+        // enters the model observation. Missing or stale pointer information declines it.
+        let own_observation=air_ball_available(&state).then(|| {
+            let mut c=observation;
+            if private_pointer_quiet!=Some(true){ c.pointer=Some(PointerCue::Passing); }
+            c
+        });
+        let life = state.chat.autonomy_in_view_with_affordance_if(
+            1, observation, mode.enabled() && mode.jetson, Some(span_x), own_observation,
             || state.decision_epoch.load(Ordering::Acquire) == epoch,
         )?;
         let current = *state.control.lock().map_err(|_| "无法读取桌面授权。")?;
@@ -555,13 +560,18 @@ pub async fn desktop_life(
         latest.pointer=observation.pointer;
         let air=if air_ball_available(&state){state.chat.air_ball(1,latest,state.decision_epoch.load(Ordering::Acquire),aqua_companion::air_ball::AirBallRequest::Inspect)?}else{None};
         let play_bubble=air.is_none()&&state.chat.take_play_bubble_if(1,life.revision,latest,||state.decision_epoch.load(Ordering::Acquire)==epoch)?;
+        let own_air_ball=if air_ball_available(&state)&&air.is_none()&&!play_bubble {
+            let mut quiet_view=latest;
+            if private_pointer_quiet != Some(true) { quiet_view.pointer=Some(PointerCue::Passing); }
+            state.chat.take_own_air_ball_if(1,life.revision,quiet_view,epoch,||state.decision_epoch.load(Ordering::Acquire)==epoch)?
+        }else{None};
         if std::env::args().any(|arg| arg == "--observe-motion") {
             println!("motion {:?} {:?} {:?} {:?}", observation.pointer,
                 life.last_decision.map(|r| (r.source, r.action)), life.step, life.tail);
         }
         Ok(serde_json::json!({
             "life": life, "catalog": state.chat.reading_catalog(1),
-            "blocked": current.blocked, "play_bubble": play_bubble, "air_ball":air_ball_json(air),
+            "blocked": current.blocked, "play_bubble": play_bubble, "air_ball":air_ball_json(air), "own_air_ball":own_air_ball,
             "mood": state.chat.world_context(1).map(|(world, _)| world.mood)
         }))
     })
@@ -646,6 +656,7 @@ pub fn desktop_toys(window:Window,state:State<'_,DesktopHostState>, revision:u64
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
 pub enum AirBallAction {
     Offer{life:u64,center:[f64;3],radius:f64},
+    SelfOffer{life:u64,ticket:u64,center:[f64;3],radius:f64,pointer_quiet:bool},
     Contact{lease:u64,revision:u64,point:[f64;3],previous:[f64;3],mesh:u32,primitive:u32,triangle:u32,clearance:f64},
     Nudge{lease:u64,revision:u64},
     Cancel{lease:u64},
@@ -661,14 +672,19 @@ pub fn desktop_air_ball(window:Window,state:State<'_,DesktopHostState>,action:Ai
     if !air_ball_available(&state)||window.label()!="main" || !window.is_visible().unwrap_or(false){return Err("当前窗口不接受浮泡。".into());}
     let mode=state.control.lock().map_err(|_|"无法读取桌面授权。")?;
     let point=position(&window,None)?;
+    let mut observation=mode.observation(point);
     let request=match action{
         AirBallAction::Offer{life,center,radius}=>AirBallRequest::Offer{life,center,radius},
+        AirBallAction::SelfOffer{life,ticket,center,radius,pointer_quiet}=>{
+            if !pointer_quiet {observation.pointer=Some(PointerCue::Passing);}
+            AirBallRequest::SelfOffer{life,ticket,center,radius}
+        },
         AirBallAction::Contact{lease,revision,point,previous,mesh,primitive,triangle,clearance}=>AirBallRequest::Contact(Witness{lease,revision,point,previous,mesh,primitive,triangle,clearance}),
         AirBallAction::Nudge{lease,revision}=>AirBallRequest::Nudge{lease,revision},
         AirBallAction::Cancel{lease}=>AirBallRequest::Cancel{lease},
     };
     let epoch=state.decision_epoch.load(Ordering::Acquire);
-    let result=state.chat.air_ball(1,mode.observation(point),epoch,request)?;
+    let result=state.chat.air_ball(1,observation,epoch,request)?;
     Ok(air_ball_json(result))
 }
 

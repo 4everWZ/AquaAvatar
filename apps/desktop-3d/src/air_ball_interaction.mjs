@@ -8,18 +8,22 @@ const finite3=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
  * desktop_life.air_ball. Never let this controller own a conversation or a toy.
  */
 export function createAirBallInteraction({request,ready,notice=()=>{},now=()=>performance.now(),observe=()=>{},onChange=()=>{}}){
- let ball=null,proposal=null,serial=0,phase='idle',started=0,weight=0,shownWeight=0,releaseAt=0,releaseWeight=0,previous=null,outside=null,submitted=false,fadeAt=0;
+ let ball=null,proposal=null,quiet=false,pendingOwn=null,serial=0,phase='idle',started=0,weight=0,shownWeight=0,releaseAt=0,releaseWeight=0,previous=null,outside=null,submitted=false,fadeAt=0;
  function release(){if(phase==='reach'){releaseWeight=weight;releaseAt=now();phase='release';}previous=outside=null;}
  function cancel(){
-  const old=ball;serial++;release();ball=null;proposal=null;submitted=true;phase='idle';weight=0;if(old)onChange(null);
+  const old=ball;serial++;release();ball=null;proposal=null;pendingOwn=null;quiet=false;submitted=true;phase='idle';weight=0;if(old)onChange(null);
   if(old)Promise.resolve(request({kind:'cancel',lease:old.lease})).catch(()=>{});
  }
- async function offer(next,lifeRevision){
+ async function offer(next,lifeRevision,ticket=null){
+  if(ticket!=null&&(!Number.isSafeInteger(ticket)||ticket<=0))return false;
   if(ball||!ready()||!Number.isSafeInteger(lifeRevision)||!next||!['L','R'].includes(next.side)||!finite3(next.center)||!finite3(next.target)||!Number.isFinite(next.radius)||next.radius<=0)return false;
-  const token=++serial;const response=await request({kind:'offer',life:lifeRevision,center:next.center,radius:next.radius});
+  const token=++serial;const action=ticket==null?{kind:'offer'}:{kind:'self_offer',ticket};
+  if(ticket!=null)pendingOwn=token;
+  let response;try{response=await request({...action,life:lifeRevision,center:next.center,radius:next.radius});}
+  finally{if(pendingOwn===token)pendingOwn=null;}
   if(token!==serial||!ready()){if(response)await request({kind:'cancel',lease:response.lease}).catch(()=>{});return false;}
   if(!response||response.spent||!finite3(response.center)||dist(response.center,next.center)>.000001||response.radius!==next.radius){return false;}
-  ball=response;proposal=next;phase='reach';started=now();weight=shownWeight=0;submitted=false;previous=outside=null;onChange(ball.spent);return true;
+  ball=response;proposal=next;quiet=ticket!=null;phase='reach';started=now();weight=shownWeight=0;submitted=false;previous=outside=null;onChange(ball.spent);return true;
  }
  function update(next){
   if(!ball)return; // a poll cannot start or resurrect an interaction
@@ -55,14 +59,14 @@ export function createAirBallInteraction({request,ready,notice=()=>{},now=()=>pe
   // At first tangency the physical patch may be smaller than a visible pixel.
   // Keep the actual last outside pose, bounded travel and monotonic expiry.
   if(!verified){observe({stage:'no visible contact pixel',side:proposal.side,ms:now()-started});return false;}
-  const token=serial,expected=ball;
+  const token=serial,expected=ball,showNotices=!quiet;
   submitted=true;release();
-  if(!finite3(verified.point)||(!verified.previous&&dist(verified.point,current.point)>.0005)||(verified.previous&&!finite3(verified.previous))||!Number.isFinite(verified.clearance)||verified.clearance<=ball.radius||!Number.isInteger(verified.mesh)||!Number.isInteger(verified.primitive)||!Number.isInteger(verified.triangle)){observe({stage:'obscured',ms:now()-started,clearance:verified?.clearance??null});notice('浮泡被遮住了。');return false;}
+  if(!finite3(verified.point)||(!verified.previous&&dist(verified.point,current.point)>.0005)||(verified.previous&&!finite3(verified.previous))||!Number.isFinite(verified.clearance)||verified.clearance<=ball.radius||!Number.isInteger(verified.mesh)||!Number.isInteger(verified.primitive)||!Number.isInteger(verified.triangle)){observe({stage:'obscured',ms:now()-started,clearance:verified?.clearance??null});if(showNotices)notice('浮泡被遮住了。');return false;}
   try{
    const result=await request({kind:'contact',lease:expected.lease,revision:expected.revision,point:verified.point,previous:verified.previous??prior.point,mesh:verified.mesh,primitive:verified.primitive,triangle:verified.triangle,clearance:verified.clearance});
    if(token!==serial||!ball||!ready())return false;
    update(result);if(result?.spent)observe({stage:'contact',side:proposal?.side,ms:now()-started,distance:verified.distance,radius:expected.radius,previous:verified.previous?dist(verified.previous,expected.center):prior.distance,visiblePixels:verified.visiblePixels??null,clearance:verified.clearance,mesh:verified.mesh,primitive:verified.primitive,triangle:verified.triangle});return !!result?.spent;
-  }catch(error){observe({stage:'rejected',ms:now()-started,reason:String(error),distance:current.distance,old:prior.distance});notice('浮泡已离开。');return false;}
+  }catch(error){observe({stage:'rejected',ms:now()-started,reason:String(error),distance:current.distance,old:prior.distance});if(showNotices&&token===serial)notice('浮泡已离开。');return false;}
  }
  async function nudge(){
   if(!ball||ball.spent||!ready())return false;
@@ -75,5 +79,5 @@ export function createAirBallInteraction({request,ready,notice=()=>{},now=()=>pe
   if(!ready()){cancel();return null;}
   return {center:ball.spent&&finite3(ball.from)?mix(ball.from,ball.center,smooth((now()-fadeAt)/900)):ball.center,radius:ball.radius,handToy:true};
  }
- return {offer,update,body,afterRender,nudge,cancel,view,canOffer:()=>!ball&&!!ready(),active:()=>!!ball,state:()=>ball?structuredClone(ball):null};
+ return {offer,update,body,afterRender,nudge,cancel,cancelOwn:()=>{if((ball&&quiet)||pendingOwn===serial)cancel();},view,canOffer:()=>!ball&&!!ready(),active:()=>!!ball,state:()=>ball?structuredClone(ball):null};
 }

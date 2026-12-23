@@ -32,7 +32,7 @@ const engine = await loadEngine();
 let caudalLimiter;
 let nav, controls, editing = false, hidden = false;
 let currentPosture = 'idle', mood;
-let renderer, form, verifying, loading = false, paused = false, dragging = false, leafHoldCheck=false,airBallAvailable=false,airBallCheck=false,airBall,airBallReview,nextAirSide='L';
+let renderer, form, verifying, loading = false, paused = false, dragging = false, leafHoldCheck=false,airBallAvailable=false,airBallCheck=false,airBall,airBallReview,nextAirSide='L',privatePointerBusy=true,privatePointerEpoch=0;
 let frame = engine.getState().frame;
 let shelfVersion, currentLife, stroll = null, pollTimer, lastTime, toyLayer;
 let stage = 'startup', feedBlocked=false;
@@ -68,6 +68,14 @@ function launchBubble(quiet){
   if(flukeBubble.release(launch.point,launch.height))ownBubble=quiet;
   bubbleLabel();
 }
+async function placeHandBall(revision,ticket=null){
+  if(!airBall?.canOffer()||(ticket!=null&&privatePointerBusy))return 'unavailable';
+  const other=nextAirSide==='L'?'R':'L',proposal=renderer.airBallProposal(nextAirSide)??renderer.airBallProposal(other);
+  if(!proposal)return 'unreachable';
+  try{if(await airBall.offer(proposal,revision,ticket)){nextAirSide=proposal.side==='L'?'R':'L';return 'placed';}}
+  catch(error){if(ticket==null)throw error;} // A revoked private play opportunity is silently skipped.
+  return 'changed';
+}
 function offerBubble(){
   if(flukeBubble.phase()!=='idle'){clearBubble();return;}
   launchBubble(false);
@@ -81,7 +89,9 @@ function bubbleInFrame(view,dt){
 }
 let observeMotion, edgeSource, captureRig; // No ordinary startup source or watcher.
 
-function trackPointer(point) {
+function trackPointer(point,busy=true) {
+  if(busy&&!privatePointerBusy){privatePointerEpoch++;airBall?.cancelOwn();}
+  privatePointerBusy=busy;
   if (observeMotion) observeMotion.point = point;
   if (!point || !active() || manual || !$('#jetson').checked || $('#lock').checked) return attention.clear();
   const span = tailSpan(frame);
@@ -278,12 +288,17 @@ async function poll() {
   clearTimeout(pollTimer);
   const token = ++generation;
   try {
-    const observation = attention.observe(), sent=performance.now(), beforeTouch=touchSequence;
-    const result = await invoke('desktop_life', { generation: grant, pointer: observation.cue });
+    const observation = attention.observe(), sent=performance.now(), beforeTouch=touchSequence, beforePointer=privatePointerEpoch;
+    const result = await invoke('desktop_life', { generation: grant, pointer: observation.cue, privatePointerQuiet: !privatePointerBusy });
     if (token !== generation) return;
     await applyLife(result, {...observation,tailInterrupted:()=>beforeTouch!==touchSequence});
     if(result.play_bubble && token===generation && beforeTouch===touchSequence && !result.blocked && !$('#lock').checked && performance.now()-sent<=1500
        && result.life.toys?.initiator==='aqua' && result.life.toys.phase==='beside')launchBubble(true);
+    if(Number.isSafeInteger(result.own_air_ball)&&result.own_air_ball>0&&!result.play_bubble&&token===generation&&beforeTouch===touchSequence&&beforePointer===privatePointerEpoch&&!privatePointerBusy
+       &&!result.blocked&&!$('#lock').checked&&performance.now()-sent<=1500&&result.life.posture==='idle'&&!result.life.motion&&!result.life.toys){
+      const placement=await placeHandBall(result.life.revision,result.own_air_ball);
+      if(airBallReview&&airBallReview.length<200)airBallReview.push({stage:'private opportunity',result:placement,revision:result.life.revision,locomotion:frame.locomotion,speed:Math.hypot(...frame.rootVelocity),yaw:frame.rootYaw});
+    }
     return result.life;
   } catch (error) {
     if (verifying) throw error;
@@ -408,7 +423,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
   if(airBallAvailable&&!$('[data-action=air-ball]')){const b=document.createElement('button');b.type='button';b.dataset.action='air-ball';b.textContent='放个浮泡';b.title='把浮泡放在她手边';$('[data-action=fluke-bubble]').after(b);}
   toyLayer??=createToyLayer({invoke,measured:()=>nav.measured(),request:playAction,report:e=>notice(String(e))});
   controls = installControls({
-    toys:()=>playAction({kind:toyLayer.active()?'put_away':'offer'}),flukeBubble:offerBubble,airBall:async()=>{if(!airBallAvailable)return;if(airBall.active()){if(airBall.state()?.spent)return airBall.cancel();return airBall.nudge();}if(!airBall.canOffer())return notice($('#lock').checked?'位置已锁定，浮泡暂时收起。':'等她闲下来、站稳了再放吧。');const other=nextAirSide==='L'?'R':'L',proposal=renderer.airBallProposal(nextAirSide)??renderer.airBallProposal(other);if(proposal){if(await airBall.offer(proposal,shelfVersion))nextAirSide=proposal.side==='L'?'R':'L';else notice('她刚换了动作，等站稳再放吧。');return;}notice('眼前没有可安全碰到的浮泡。');},
+    toys:()=>playAction({kind:toyLayer.active()?'put_away':'offer'}),flukeBubble:offerBubble,airBall:async()=>{if(!airBallAvailable)return;if(airBall.active()){if(airBall.state()?.spent)return airBall.cancel();return airBall.nudge();}if(!airBall.canOffer())return notice($('#lock').checked?'位置已锁定，浮泡暂时收起。':'等她闲下来、站稳了再放吧。');const result=await placeHandBall(shelfVersion);if(result!=='placed')notice(result==='unreachable'?'眼前没有可安全碰到的浮泡。':'她刚换了动作，等站稳再放吧。');},
     verifying, prefs, doubleClickMs, posture:onPosture,
     bubble:async action=>{airBall?.cancel();if(gestureCheck&&action==='chat-open')gestureCheck.bubbleRequests++;await bubble(action);if(gestureCheck&&action==='chat-open')gestureCheck.bubbleReceipts++;},
     reflect:(kind,point)=>{const shown=reflectTouch(point);if(gestureCheck&&shown)gestureCheck.reflections++;},
@@ -598,7 +613,7 @@ try {
   doubleClickMs=status.doubleClickMs??500;
   if (status.observeMotion) observeMotion = (await diagnostics()).observeBodyMotion(diagnosticHost());
   verifying = status.verifying;leafHoldCheck=status.leafHoldCheck===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
-  if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>invoke('desktop_air_ball',{action}),ready:()=>!!renderer&&!document.hidden&&!paused&&!hidden&&!loading&&!editing&&!dragging&&!manual&&!feedBlocked&&!nav?.moving()&&!$('#lock').checked&&flukeBubble.phase()==='idle'&&currentPosture==='idle'&&!toyLayer?.active(),notice});}
+  if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>invoke('desktop_air_ball',{action:action.kind==='self_offer'?{...action,pointer_quiet:!privatePointerBusy}:action}),ready:()=>!!renderer&&!document.hidden&&!paused&&!hidden&&!loading&&!editing&&!dragging&&!manual&&!feedBlocked&&!nav?.moving()&&!$('#lock').checked&&flukeBubble.phase()==='idle'&&currentPosture==='idle'&&!toyLayer?.active(),notice});}
   if (status.imageCheck || status.voiceCheck || status.readbackCheck) {
     stage = 'hidden chat composer';
     if(status.readbackCheck) await window.__TAURI__.event.listen('aqua:readback-close-check',async({payload})=>{
@@ -629,7 +644,7 @@ try {
   if(airBallCheck){
     stage='private native air ball';wire();await permit(true);await poll();
     const {checkAirBall}=await import('./check_air_ball.mjs');
-    const result=await checkAirBall({form:()=>form,offerStatus:()=>({ready:airBall.canOffer(),next:nextAirSide,locked:$('#lock').checked,blocked:feedBlocked,posture:currentPosture,moving:nav.moving(),manual,grant,shelfVersion,life:currentLife,fluke:flukeBubble.phase(),toys:toyLayer?.active(),paused,hidden}),saveSheet:status.airBallLocalSheet===true,invoke,posture,switchForm,nav,poll,step:()=>stepBody(1/60),render:()=>render(renderer,$('canvas')),project:p=>renderer.projectPoint(p),trace:()=>airBallReview.splice(0),view:()=>airBall.view(),active:()=>airBall.active(),frame:()=>frame,controls,state:()=>airBall.state(),cancel:()=>airBall.cancel(),chat:()=>controls.command('chat'),close:()=>bubble('close')});
+    const result=await checkAirBall({form:()=>form,offerStatus:()=>({ready:airBall.canOffer(),next:nextAirSide,locked:$('#lock').checked,blocked:feedBlocked,posture:currentPosture,moving:nav.moving(),manual,grant,shelfVersion,life:currentLife,fluke:flukeBubble.phase(),toys:toyLayer?.active(),paused,hidden}),saveSheet:status.airBallLocalSheet===true,ownJourney:status.ownAirJourneyCheck===true,followTravel:async()=>{if(nav.moving())await nav.follow(frame);if(!nav.moving()&&stroll!=null&&!finishing)return finishMovement();return null;},invoke,posture,switchForm,nav,poll,step:(dt=1/60)=>stepBody(dt),render:()=>render(renderer,$('canvas')),project:p=>renderer.projectPoint(p),trace:()=>airBallReview.splice(0),view:()=>airBall.view(),active:()=>airBall.active(),frame:()=>frame,controls,state:()=>airBall.state(),cancel:()=>airBall.cancel(),chat:()=>controls.command('chat'),close:()=>bubble('close')});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
   }else if(status.stomachDropCheck){
     stage='private visible stomach drop';const files=wire();await permit(false);await files.ready;await files.refresh();

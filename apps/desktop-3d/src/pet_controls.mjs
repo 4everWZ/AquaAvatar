@@ -333,8 +333,8 @@ export function installControls(ui) {
       const dock = element?.closest('.pet-dock');
       const bridge = point && !toolbar.hidden && Math.abs(point[0] - .5) * innerWidth <= 94 && point[1] > .68;
       const controls = editorPoint(point) || pressed || grip || dock || bridge || element?.closest('#controls,.toy-bead,.editor .grip,.editor .edit-tools button');
-      ui.pointer(editing() || pressed || dock || element?.closest('#controls,.toy-bead') ? null : point);
       const ink = !editing() && !controls && point && ui.ink(...point);
+      ui.pointer(editing() || pressed || dock || element?.closest('#controls,.toy-bead') ? null : point,!!(editing()||controls||ink));
       hover(!!(dock || bridge || ink));
       // While outside, keep the window passive until the next confirmed hit.
       const ignore = !controls && !ink;
@@ -343,7 +343,7 @@ export function installControls(ui) {
     } catch (error) {
       if(leafSeed){leafConsumed=true;stopLeafHold();}
       if (ui.verifying) throw error;
-      ui.pointer(null);
+      ui.pointer(null,true); // An unknown hit cannot open an autonomous toy opportunity.
       if(editing()){ if(!pass)pass=await invoke('set_click_through',{enabled:true}).catch(()=>pass); }
       else if(pass)pass=await invoke('set_click_through',{enabled:false}).catch(()=>pass);
     } finally { pending = false; }

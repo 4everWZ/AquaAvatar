@@ -95,7 +95,15 @@ impl State {
                 s.autonomy.air_ball.cancel();
                 s.world.life.cancel_private_tail();
             }
+        } else if let Some(s)=owner.and_then(|id|id.checked_sub(1)).and_then(|i|self.sessions.get_mut(i)) {
+            // Explicit interruption (form, activity, user action) removes the
+            // opportunity even when it happens and ends between polls.
+            s.autonomy.air_ball.cancel();
         }
+        self.cancel_decision_run(owner);
+    }
+
+    fn cancel_decision_run(&mut self,owner:Option<usize>) {
         if self.autonomy_run.as_ref().is_some_and(|run| owner.is_none_or(|id| run.owner == id)) {
             if let Some(run) = self.autonomy_run.take() {
                 run.cancel.store(true, Ordering::Release);
@@ -105,6 +113,29 @@ impl State {
 }
 
 impl Session {
+    fn own_air_ball_credit_context(&self,context:AutonomyContext,foreground:bool)->bool {
+        let life=self.world.life_snapshot();
+        let phase_allowed=life.motion.is_none()&&life.posture=="idle" ||
+            life.motion.is_some()&&matches!(life.motion_source,Some(DecisionSource::Offline|DecisionSource::Jetson));
+        self.autonomy.desktop&&!self.restore_pending&&!foreground&&context.eligible()
+            &&autonomy::valid_point(context.point)&&!context.fullscreen&&phase_allowed
+            &&life.toys.is_none()&&life.pending.is_none()&&life.tail.is_none()
+            &&!life.reading.as_ref().is_some_and(|r|r.phase!=crate::reading::ReadingPhase::Shelved)
+    }
+
+    fn own_air_ball_context(&self, context:AutonomyContext, foreground:bool, now:Instant) -> bool {
+        let life=self.world.life_snapshot();
+        let clock=self.autonomy.clock(&self.world,foreground);
+        let quiet=self.world.last_direct_contact_age(now).is_none_or(|age|age.as_secs()>=crate::life::toys::QUIET_NAP_SECS);
+        let phase_allowed=life.motion.is_none()&&life.posture=="idle" ||
+            life.motion.is_some()&&matches!(life.motion_source,Some(DecisionSource::Offline|DecisionSource::Jetson));
+        self.autonomy.desktop&&!self.restore_pending&&!foreground&&clock.lively&&(6..23).contains(&clock.hour)
+            && quiet&&context.eligible()&&autonomy::valid_point(context.point)&&!context.fullscreen
+            &&context.pointer.is_none()&&!matches!(context.attention,autonomy::Attention::Focused|autonomy::Attention::Engaged)
+            &&phase_allowed&&life.energy>=70&&life.toys.is_none()&&life.pending.is_none()&&life.tail.is_none()
+            &&!life.reading.as_ref().is_some_and(|r|r.phase!=crate::reading::ReadingPhase::Shelved)
+    }
+
     pub(super) fn cancel_motion(&mut self, store: &ChatStore, id: usize) -> Result<(), String> {
         let clock = self.autonomy.clock(&self.world, false);
         let mut next = self.world.life.clone();
@@ -189,17 +220,34 @@ impl Chat {
         use crate::air_ball::{AirBallRequest,Grant};
         let mut state=self.state.lock().map_err(|_|"无法读取生活状态。")?;
         let foreground=state.active.is_some()||state.invitation.is_some();
-        let offering=matches!(&request,AirBallRequest::Offer{..});
+        let pending_decision=state.autonomy_run.is_some();
+        let offering=matches!(&request,AirBallRequest::Offer{..}|AirBallRequest::SelfOffer{..});
+        let own_request=matches!(&request,AirBallRequest::SelfOffer{..});
         let s=id.checked_sub(1).and_then(|i|state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
         let life=s.world.life_snapshot();
-        let g=Grant{life:life.revision,host_epoch:epoch,anchor:context.point,mature:s.world.body.form=="mature",
-            allowed:s.autonomy.desktop&&!foreground&&!s.restore_pending&&context.eligible()&&!context.fullscreen&&life.motion.is_none()&&life.toys.is_none()&&life.pending.is_none()&&life.posture=="idle"&&life.energy>25};
         let now=Instant::now();
+        let own_context=s.own_air_ball_context(context,foreground,now);
+        // A freshly observed local hit-test cue is authoritative; the ordinary
+        // autonomy cue may additionally reject but can never erase it.
+        let own_allowed=own_context&&!pending_decision&&autonomy::workspace_floor(context.point)
+            && !s.autonomy.context.is_some_and(|c|c.pointer.is_some())
+            &&life.motion.is_none()&&life.posture=="idle";
+        let mature=s.world.body.form=="mature";
+        let replay_allowed=if s.autonomy.air_ball.waiting_demo(){s.own_air_ball_credit_context(context,foreground)}else{own_context&&autonomy::workspace_floor(context.point)};
+        s.autonomy.air_ball.observe_replay(life.revision,context.point,mature,replay_allowed,now);
+        let g=Grant{life:life.revision,host_epoch:epoch,anchor:context.point,mature,
+            allowed:if own_request||s.autonomy.air_ball.own_active(){own_allowed}else{
+                s.autonomy.desktop&&!foreground&&!s.restore_pending&&context.eligible()&&!context.fullscreen&&life.motion.is_none()&&life.toys.is_none()&&life.pending.is_none()&&life.posture=="idle"&&life.energy>25}};
         let out=match request{
             AirBallRequest::Inspect=>s.autonomy.air_ball.inspect(g,now),
             AirBallRequest::Offer{life,center,radius}=>{
                 if life!=g.life{return Err("生活活动已变化。".into());}
                 let ball=s.autonomy.air_ball.offer(g,center,radius,now)?;
+                s.autonomy.bubble=Default::default();s.autonomy.dwell();Some(ball)
+            }
+            AirBallRequest::SelfOffer{life,ticket,center,radius}=>{
+                if life!=g.life{s.autonomy.air_ball.revoke_replay();return Err("生活活动已变化。".into());}
+                let ball=s.autonomy.air_ball.self_offer(g,ticket,center,radius,now)?;
                 s.autonomy.bubble=Default::default();s.autonomy.dwell();Some(ball)
             }
             AirBallRequest::Contact(w)=>Some(s.autonomy.air_ball.contact(g,w,now)?),
@@ -209,8 +257,29 @@ impl Chat {
                 None
             }
         };
-        if offering{state.cancel_autonomy_run(Some(id));}
+        if offering{state.cancel_decision_run(Some(id));}
         Ok(out)
+    }
+
+    /// Deliver a one-shot, short-lived local opportunity only after the exact
+    /// native arrival has stayed in the same location through permitted samples.
+    /// Repeated polls do not replay it and no chat/model/store call is involved.
+    pub fn take_own_air_ball_if(&self,id:usize,revision:u64,context:AutonomyContext,epoch:u64,authorized:impl Fn()->bool)->Result<Option<u64>,String>{
+        use crate::air_ball::Grant;
+        let mut state=self.state.lock().map_err(|_|"无法读取生活状态。")?;
+        let foreground=state.active.is_some()||state.invitation.is_some();
+        let pending=state.autonomy_run.is_some();
+        let s=id.checked_sub(1).and_then(|i|state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        let life=s.world.life_snapshot();
+        let now=Instant::now();let mature=s.world.body.form=="mature";
+        let permitted=authorized()&&s.own_air_ball_context(context,foreground,now)
+            &&autonomy::workspace_floor(context.point)&& !s.autonomy.context.is_some_and(|c|c.pointer.is_some());
+        let replay_allowed=authorized()&&if s.autonomy.air_ball.waiting_demo(){
+            s.own_air_ball_credit_context(context,foreground)
+        }else{permitted};
+        s.autonomy.air_ball.observe_replay(life.revision,context.point,mature,replay_allowed,now);
+        if life.revision!=revision||pending||life.motion.is_some()||life.posture!="idle" {return Ok(None);}
+        Ok(s.autonomy.air_ball.take_own(Grant{life:revision,host_epoch:epoch,anchor:context.point,mature,allowed:permitted},now))
     }
 
     pub fn cancel_air_ball(&self,id:usize){
@@ -265,9 +334,16 @@ impl Chat {
     /// destination. No frame update grants new motion or fabricates arrival.
     pub fn motion_receipt(&self, id: usize, revision: u64, point: [f64; 2], outcome: MotionOutcome) -> Result<LifeSnapshot, String> {
         let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
+        let foreground=state.active.is_some()||state.invitation.is_some();
         let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
         let clock = session.autonomy.clock(&session.world, false);
         session.resume_if_needed(&self.store, id, clock)?;
+        let before=session.world.life_snapshot();
+        let real_own_stroll=outcome==MotionOutcome::Arrived
+            && before.motion.as_ref().is_some_and(|goal|goal.point[1]==1.0)
+            && autonomy::workspace_floor(point)
+            && matches!(before.motion_source,Some(DecisionSource::Offline|DecisionSource::Jetson))
+            && before.toys.is_none();
         let mut next = session.world.life.clone();
         next.motion_receipt(revision, point, outcome, clock)?;
         session.commit_life(&self.store, id, clock, next)?;
@@ -277,7 +353,11 @@ impl Chat {
         let snapshot = session.world.life_snapshot();
         let beside=snapshot.toys.as_ref().is_some_and(|r|r.initiator==crate::life::toys::PlayInitiator::Aqua && r.phase==crate::life::toys::PlayPhase::Beside);
         session.autonomy.bubble.arrive(revision,snapshot.revision,beside,now);
-        state.cancel_autonomy_run(Some(id));
+        let allowed=real_own_stroll&&session.autonomy.context.is_some_and(|c|
+            session.own_air_ball_context(c,foreground,now));
+        session.autonomy.air_ball.arrive(snapshot.revision,point,session.world.body.form=="mature",allowed,now);
+        if !allowed {session.autonomy.air_ball.revoke_replay();}
+        state.cancel_decision_run(Some(id));
         Ok(snapshot)
     }
 
@@ -312,14 +392,21 @@ impl Chat {
 
     /// Measured extent of the authorized avatar window; not sent to the model.
     pub fn autonomy_in_view_if(&self, id: usize, context: AutonomyContext, use_model: bool, view_widths:Option<f64>, authorized: impl Fn() -> bool) -> Result<LifeSnapshot, String> {
+        self.autonomy_in_view_with_affordance_if(id,context,use_model,view_widths,None,authorized)
+    }
+
+    /// An additional coarse local-only observation may admit the floor toy
+    /// affordance; it never reaches the model or rewrites a model destination.
+    pub fn autonomy_in_view_with_affordance_if(&self,id:usize,context:AutonomyContext,use_model:bool,view_widths:Option<f64>,own_play_context:Option<AutonomyContext>,authorized:impl Fn()->bool)->Result<LifeSnapshot,String>{
         if !autonomy::valid_point(context.point) { return Err("工作区位置无效。".into()); }
-        let (cancel, revision, world, seed, residence_seconds, observed_at) = {
+        let (cancel, revision, world, seed, residence_seconds, observed_at, decision_started) = {
             let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
             let busy = state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send);
             let foreground = state.active.is_some() || state.invitation.is_some();
             let pending_decision = state.autonomy_run.is_some();
             let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
             if !authorized() {
+                session.autonomy.air_ball.revoke_replay();
                 return Ok(session.world.life_snapshot());
             }
             session.autonomy.desktop = true;
@@ -338,8 +425,13 @@ impl Chat {
             let now = Instant::now();
             // The explicit action reserves this small interval. Polling can't replace or repeat it.
             let life=session.world.life_snapshot();
-            let ball_allowed=!foreground&&!session.restore_pending&&context.eligible()&&!context.fullscreen&&life.motion.is_none()&&life.toys.is_none()&&life.pending.is_none()&&life.posture=="idle"&&life.energy>25;
-            if session.autonomy.air_ball.hold_for_poll(life.revision,context.point,session.world.body.form=="mature",ball_allowed,now){
+            let mature=session.world.body.form=="mature";
+            let own_context=session.own_air_ball_context(context,foreground,now);
+            let replay_allowed=if session.autonomy.air_ball.waiting_demo(){session.own_air_ball_credit_context(context,foreground)}else{own_context&&!pending_decision&&autonomy::workspace_floor(context.point)};
+            let reserved=session.autonomy.air_ball.observe_replay(life.revision,context.point,mature,replay_allowed,now);
+            let explicit_allowed=!foreground&&!session.restore_pending&&context.eligible()&&!context.fullscreen&&life.motion.is_none()&&life.toys.is_none()&&life.pending.is_none()&&life.posture=="idle"&&life.energy>25;
+            let ball_allowed=if session.autonomy.air_ball.own_active(){own_context&&!pending_decision&&life.motion.is_none()&&autonomy::workspace_floor(context.point)}else{explicit_allowed};
+            if session.autonomy.air_ball.hold_for_poll(life.revision,context.point,mature,ball_allowed,now)||reserved {
                 return Ok(life);
             }
             let observing = !foreground && !session.restore_pending && clock.lively && context.eligible() && !context.fullscreen
@@ -405,7 +497,7 @@ impl Chat {
             }
             let token = Arc::new(AtomicBool::new(false));
             state.autonomy_run = Some(AutonomyRun { owner: id, cancel: token.clone() });
-            (token, world.life.revision, world, seed, residence_seconds, clock.now)
+            (token, world.life.revision, world, seed, residence_seconds, clock.now, now)
         };
         let proposed = if use_model && authorized() && !cancel.load(Ordering::Acquire) {
             self.backend.as_deref().and_then(|backend| catch_unwind(AssertUnwindSafe(||
@@ -426,6 +518,27 @@ impl Chat {
             return Ok(session.world.life_snapshot());
         }
         let latest_context = session.autonomy.context.unwrap_or(context);
+        let now=Instant::now();
+        // Same native policy and same decision cycle: only an offline Move may
+        // rank the existing ground subset. A stale local sighting, a missing
+        // coarse cue or any loss of permission cannot bias navigation.
+        let floor_affordance=source==DecisionSource::Offline && matches!(decision,autonomy::Decision::Move(_))
+            && view_widths.is_some_and(|width|width.is_finite()&&width>0.0)
+            && now.saturating_duration_since(decision_started)<=Duration::from_millis(1500)
+            && session.autonomy.air_ball.waiting_demo()&&latest_context.pointer.is_none()
+            && own_play_context.is_some_and(|own|{
+                autonomy::workspace_floor(own.point)&&autonomy::workspace_floor(latest_context.point)
+                    && autonomy::distance(own.point,latest_context.point)<=0.002
+                    && session.own_air_ball_context(own,foreground,now)
+            });
+        if floor_affordance {
+            let mature=session.world.body.form=="mature";
+            let allowed=session.own_air_ball_credit_context(latest_context,foreground);
+            session.autonomy.air_ball.observe_replay(revision,latest_context.point,mature,allowed,now);
+        }
+        let decision=if floor_affordance&&session.autonomy.air_ball.waiting_demo(){
+            autonomy::prefer_floor_for_local_move(&world,latest_context,seed,decision,true)
+        }else{decision};
         let mut next = session.world.life.clone();
         next.apply_autonomy(decision, source, latest_context, clock)?;
         session.commit_life(&self.store, id, clock, next)?;
@@ -549,6 +662,58 @@ mod tests {
         chat.cancel_air_ball(1);
         assert!(chat.air_ball(1,g,epoch,AirBallRequest::Inspect).unwrap().is_none());
     }
+    #[test]
+    fn own_air_ball_needs_a_real_nonmanual_arrival_and_cannot_repeat(){
+        use crate::air_ball::{AirBall,AirBallRequest,Witness};
+        use crate::autonomy::{Decision,StrollGoal,PointerCue};
+        fn contact(b:AirBall)->Witness{
+            Witness{lease:b.lease,revision:b.revision,point:[b.center[0]+0.025,b.center[1],b.center[2]],
+                previous:[b.center[0]+0.029,b.center[1],b.center[2]],mesh:66,primitive:16,triangle:4822,clearance:0.031}
+        }
+        let chat=Chat::new(None,ChatStore::in_memory(),true,Arc::new(|_,_|{}));
+        chat.enable_desktop_actions(1).unwrap();chat.verify_autonomy_daytime(1).unwrap();
+        chat.set_autonomy(1,"lively");
+        let c=context();let epoch=10;let before=chat.state.lock().unwrap().sessions[0].turns.len();
+        let initial=chat.state.lock().unwrap().sessions[0].world.life_snapshot();
+        assert!(chat.take_own_air_ball_if(1,initial.revision,c,epoch,||true).unwrap().is_none());
+        let b=chat.air_ball(1,c,epoch,AirBallRequest::Offer{life:initial.revision,center:[-0.25,0.32,0.12],radius:0.026}).unwrap().unwrap();
+        std::thread::sleep(Duration::from_millis(125));
+        assert!(chat.air_ball(1,c,epoch,AirBallRequest::Contact(contact(b))).unwrap().unwrap().spent);
+        std::thread::sleep(Duration::from_millis(1150));
+        assert!(chat.air_ball(1,c,epoch,AirBallRequest::Inspect).unwrap().is_none());
+        assert!(chat.take_own_air_ball_if(1,initial.revision,AutonomyContext{pointer:Some(PointerCue::Passing),..c},epoch,||true).unwrap().is_none());
+        assert!(chat.take_own_air_ball_if(1,initial.revision,c,epoch,||true).unwrap().is_none(),"idle cannot trigger");
+        let target=[0.64,1.0];
+        let move_rev={
+            let mut state=chat.state.lock().unwrap();let s=&mut state.sessions[0];
+            let clock=s.autonomy.clock(&s.world,false);
+            let mut life=s.world.life.clone();
+            life.apply_autonomy(Decision::Move(StrollGoal{point:target,prompt:"探索角落".into(),urgency:0.3,gaze:None,mood:None}),DecisionSource::Offline,c,clock).unwrap();
+            s.commit_life(&chat.store,1,clock,life).unwrap();s.autonomy.context=Some(c);
+            s.world.life.revision()
+        };
+        assert!(chat.motion_receipt(1,move_rev,c.point,MotionOutcome::Arrived).is_err());
+        assert!(chat.take_own_air_ball_if(1,move_rev,c,epoch,||true).unwrap().is_none(),"request is not arrival");
+        let reached=chat.motion_receipt(1,move_rev,target,MotionOutcome::Arrived).unwrap();
+        let at=AutonomyContext{point:target,..c};let epoch=epoch+1;
+        assert!(chat.take_own_air_ball_if(1,reached.revision,at,epoch,||true).unwrap().is_none());
+        // Polling in the reserved, witnessed arrival must not launch inference or replace Life.
+        assert_eq!(chat.autonomy_tick(1,at,true).unwrap().revision,reached.revision);
+        std::thread::sleep(Duration::from_millis(1050));
+        let ticket=chat.take_own_air_ball_if(1,reached.revision,at,epoch,||true).unwrap().unwrap();
+        assert_eq!(ticket,b.lease);
+        assert!(chat.take_own_air_ball_if(1,reached.revision,at,epoch,||true).unwrap().is_none());
+        let req=||AirBallRequest::SelfOffer{life:reached.revision,ticket,center:[-0.25,0.32,0.12],radius:0.026};
+        let ball=chat.air_ball(1,at,epoch,req()).unwrap().unwrap();
+        assert!(ball.lease>ticket);
+        std::thread::sleep(Duration::from_millis(125));
+        assert!(chat.air_ball(1,at,epoch,AirBallRequest::Contact(contact(ball))).unwrap().unwrap().spent);
+        assert!(chat.air_ball(1,at,epoch,req()).is_err());
+        let state=chat.state.lock().unwrap();let s=&state.sessions[0];
+        assert_eq!(s.turns.len(),before);assert_eq!(s.world.life.revision(),reached.revision);
+        assert!(s.world.life_snapshot().toys.is_none());
+    }
+
     #[test]
     fn only_contiguous_authorized_own_window_nap_samples_count(){
         let mut session=AutonomySession::new();let t=Instant::now();

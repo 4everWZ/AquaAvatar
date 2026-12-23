@@ -49,6 +49,37 @@ export async function checkAirBall(h){
   while(performance.now()<until){const begin=performance.now();h.step();h.render();const drawn=performance.now();await sleep(16);const end=performance.now();ticks.push([Math.round(begin-start),Math.round(drawn-begin),Math.round(end-drawn)]);const r=h.state();if(r?.spent)return r;}
   const events=h.trace(),compact=events.length>12?[events[0],events[Math.floor(events.length/3)],events[Math.floor(events.length*2/3)],...events.slice(-6)]:events;throw Error('visible hand contact did not produce one native receipt '+JSON.stringify({samples:events.length,compact,state:h.state(),hidden:document.hidden,adapter:adapter(),notice:document.querySelector('#notice')?.textContent,cadence:ticks.slice(-5)}));
  }
+ async function ownJourney(form,ownerLease,before){
+  // The private fixture supplies daylight and cursor samples. All waits run on the real
+  // monotonic clock; the offline destination, measured HWND arrival and hand contact are real.
+  const started=performance.now(),limit=started+128000,t0=await h.invoke('window_location',{target:null});
+  const counter=before.messages.length;let motion=null,arrival=null,latest=null,offered=null,lastPoll=0,lastFrame=started,demonstrationFaded=false;const opportunities=[];
+  await h.controls.probe(null); // as if the cursor has left this window; no global input or window read
+  h.trace();
+  while(performance.now()<limit&&!offered){
+   const time=performance.now();let dt=Math.min(.1,(time-lastFrame)/1000);lastFrame=time;
+   while(dt>.0001){const d=Math.min(dt,1/60);h.step(d);dt-=d;}
+   // Driving the actual controller/host matters here: never feed its target back as arrival.
+   h.render();const ended=await h.followTravel();if(ended)arrival=ended;
+   if(!h.active())demonstrationFaded=true;
+   if(time-lastPoll>900){lastPoll=time;const life=await h.poll();if(life){latest=life;
+    if(life.motion){assert(life.toys==null&&life.motion_source==='offline','owner/pearl/model route was substituted for an autonomous offline stroll');motion??={from:t0,to:life.motion.point,revision:life.revision};}
+   }}
+   opportunities.push(...h.trace().filter(e=>e.stage==='private opportunity'));
+   const miss=opportunities.find(e=>e.result!=='placed');
+   if(miss)throw Error('valid invitation had no grounded visible hand reach '+JSON.stringify({form,from:t0,motion,arrivalRevision:arrival?.revision,miss}));
+   const b=h.state();
+   if(b&&b.lease!==ownerLease){assert(demonstrationFaded&&motion&&arrival,'hand toy placed without a prior real walk and arrival');offered=b;break;}
+   await sleep(motion?16:40);
+  }
+  if(!offered)throw Error('self-play did not produce a fresh local hand toy '+JSON.stringify({form,demonstrationFaded,motion,arrival,life:latest&&{posture:latest.posture,energy:latest.energy,revision:latest.revision,decision:latest.last_decision,recent:latest.recent_motion.slice(-1)},opportunities,events:h.trace().slice(-6)}));
+  const recorded=arrival.recent_motion.at(-1),at=await h.invoke('window_location',{target:null}),delta=Math.hypot(at[0]-t0[0],at[1]-t0[1]);
+  assert(recorded?.outcome==='arrived'&&delta>.04&&Math.hypot(at[0]-recorded.point[0],at[1]-recorded.point[1])<=.002,'no independently measured HWND arrival');
+  const spent=await playUntilSpent(),ev=h.trace(),hit=ev.find(e=>e.stage==='contact');
+  assert(opportunities.some(e=>e.result==='placed')&&hit&&spent.revision===2&&spent.lease===offered.lease,'own return did not use the same visible hand pipeline');
+  const after=(await h.invoke('desktop_status')).chat;assert(after.messages.length===counter,'autonomous play wrote into the conversation');
+  rows.push({form,case:'spontaneous hand play after real walk',input:'cursor leaves own isolated window after an explicit, visibly completed demonstration',source:'offline',durationSec:Math.round((performance.now()-started)/100)/10,ownerLease,ownLease:spent.lease,actualWindowTravel:delta,arrival:recorded,contact:hit,chatTurnsAdded:after.messages.length-counter});
+ }
  for(const form of ['chibi','mature']){
   await ready(form);h.trace();const start=await offer('first hand'),before=(await h.invoke('desktop_status')).chat;picture(form,0,'Offered',start.center);
   const receipt=await playUntilSpent();assert(receipt.revision===2&&receipt.spent&&!same(receipt.center,start.center)&&same(receipt.from,start.center),'invalid physical receipt');
@@ -61,6 +92,7 @@ export async function checkAirBall(h){
   const alternate=await offer('second hand'),other=await playUntilSpent(),otherHit=h.trace().find(e=>e.stage==='contact');
   assert(otherHit&&otherHit.side!==evidence.side&&other.revision===2,'opposite reachable hand not used by repeated play');
   rows.push({form,case:'opposite visible hand',start:alternate,receipt:other,evidence:otherHit});
+  if(h.ownJourney)await ownJourney(form,other.lease,before);
   h.cancel();await sleep(50);await h.poll();await ready(form);
   const old=await offer('owner nudge');await clickAction('air-ball');await waitFor(()=>h.state()?.spent,'native owner nudge timed out');const nudged=h.state();assert(nudged?.revision===2&&nudged.spent,'owner nudge missing');
   for(let i=0;i<24;i++){h.step();h.render();await sleep(16);}

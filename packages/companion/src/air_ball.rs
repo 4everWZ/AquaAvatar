@@ -45,15 +45,105 @@ struct Current {
     grant: Grant,
     opened: Instant,
     deadline: Instant,
+    own: bool,
+}
+const DEMO_LIFETIME: Duration = Duration::from_secs(180);
+const ARRIVAL_WINDOW: Duration = Duration::from_secs(8);
+const TICKET_LIFETIME: Duration = Duration::from_secs(3);
+const STANDING_DWELL: Duration = Duration::from_secs(1);
+const POLL_GAP: Duration = Duration::from_millis(2500);
+
+#[derive(Clone, Copy)]
+enum Replay {
+    Demonstrated { ticket: u64, mature: bool, expires: Instant },
+    Arrived { ticket: u64, mature: bool, life: u64, anchor: [f64; 2],
+        arrived: Instant, expires: Instant, observed: Option<(Instant, Instant)> },
+    Issued { ticket: u64, grant: Grant, issued: Instant, expires: Instant },
+}
+fn same_anchor(a: [f64; 2], b: [f64; 2]) -> bool {
+    a.iter().chain(b.iter()).all(|v| v.is_finite())
+        && (a[0]-b[0]).hypot(a[1]-b[1]) <= 0.002
 }
 #[derive(Default)]
 pub struct AirBallLease {
     serial: u64,
     current: Option<Current>,
+    replay: Option<Replay>,
 }
 impl AirBallLease {
     pub fn cancel(&mut self) {
         self.current = None;
+        self.replay = None;
+    }
+    pub fn revoke_replay(&mut self) { self.replay = None; }
+    pub fn own_active(&self) -> bool { self.current.as_ref().is_some_and(|c| c.own) }
+    pub fn waiting_demo(&self) -> bool { matches!(self.replay,Some(Replay::Demonstrated{..})) }
+
+    // Only a verified receipt from a demonstrated, non-manual stroll creates an
+    // arrival window. The current Life owner supplies the actual arrival revision
+    // and measured window position; ordinary idle cannot advance a credit.
+    pub fn arrive(&mut self, life: u64, anchor: [f64;2], mature: bool, eligible: bool, now: Instant) {
+        let Some(Replay::Demonstrated {ticket, mature: form, expires}) = self.replay.take() else {return;};
+        if eligible && form==mature && now<=expires && anchor.iter().all(|v|v.is_finite()) {
+            self.replay=Some(Replay::Arrived {ticket,mature,life,anchor,arrived:now,
+                expires:expires.min(now+ARRIVAL_WINDOW),observed:None});
+        }
+    }
+
+    // Invalidate on a changed life/position after arrival, or on any loss of
+    // permission at any stage. A demonstrated credit may survive an eligible stroll.
+    pub fn observe_replay(&mut self, life: u64, anchor: [f64;2], mature: bool, allowed: bool, now: Instant) -> bool {
+        let valid=allowed && match self.replay {
+            Some(Replay::Demonstrated{mature:form,expires,..})=>form==mature&&now<=expires,
+            Some(Replay::Arrived{mature:form,life:rev,anchor:p,arrived,expires,..})=>
+                form==mature&&rev==life&&same_anchor(p,anchor)&&now>=arrived&&now<=expires,
+            Some(Replay::Issued{grant,issued,expires,..})=>
+                grant.mature==mature&&grant.life==life&&same_anchor(grant.anchor,anchor)&&now>=issued&&now<=expires,
+            None=>false,
+        };
+        if !valid { self.revoke_replay(); }
+        // Reserve only the short, already-confirmed arrival/issued window, not
+        // the waiting credit; normal life/autonomous movement continues otherwise.
+        matches!(self.replay,Some(Replay::Arrived{..}|Replay::Issued{..}))
+    }
+
+    pub fn take_own(&mut self, g: Grant, now: Instant) -> Option<u64> {
+        if self.waiting_demo() { return None; }
+        self.observe_replay(g.life,g.anchor,g.mature,g.allowed,now);
+        let Some(Replay::Arrived {ticket,mature,life,anchor,arrived,expires,observed})=self.replay else {
+            if let Some(Replay::Issued{grant,..})=self.replay {
+                if grant.host_epoch!=g.host_epoch { self.revoke_replay(); }
+            }
+            return None;
+        };
+        if self.current.is_some() { self.revoke_replay(); return None; }
+        let since=match observed {
+            None=>now,
+            Some((since,last)) if now.checked_duration_since(last).is_some_and(|gap|gap<=POLL_GAP)=>since,
+            // Missing a permitted stationary sample discards this outing.
+            _=>{self.revoke_replay();return None;}
+        };
+        if now.saturating_duration_since(since)<STANDING_DWELL {
+            self.replay=Some(Replay::Arrived{ticket,mature,life,anchor,arrived,expires,observed:Some((since,now))});
+            return None;
+        }
+        // Store the observed anchor, not the slightly different arrival point.
+        self.replay=Some(Replay::Issued{ticket,grant:g,issued:now,expires:expires.min(now+TICKET_LIFETIME)});
+        Some(ticket)
+    }
+
+    pub fn self_offer(&mut self, g: Grant, ticket:u64, center:Point, radius:f64, now:Instant) -> Result<AirBall,&'static str> {
+        let Some(Replay::Issued{ticket:expected,grant,issued,expires})=self.replay else {
+            return Err("没有可用的自主浮泡机会。");
+        };
+        if ticket!=expected {return Err("自主浮泡机会已失效。");}
+        // Matching ticket is single-use even when placement or preflight fails.
+        self.revoke_replay();
+        if !g.allowed||grant.life!=g.life||grant.host_epoch!=g.host_epoch||grant.mature!=g.mature
+            || !same_anchor(grant.anchor,g.anchor)||now<issued||now>expires||self.current.is_some() {
+            return Err("自主浮泡机会已失效。");
+        }
+        self.offer_inner(g,center,radius,now,true)
     }
     pub fn hold_for_poll(
         &mut self,
@@ -76,18 +166,11 @@ impl AirBallLease {
         self.inspect(g, now).is_some()
     }
     pub fn inspect(&mut self, g: Grant, now: Instant) -> Option<AirBall> {
-        let valid = self.current.as_ref().is_some_and(|c| {
-            g.allowed
-                && g.life == c.grant.life
-                && g.host_epoch == c.grant.host_epoch
-                && g.mature == c.grant.mature
-                && g.anchor.iter().all(|v| v.is_finite())
-                && (g.anchor[0] - c.grant.anchor[0]).hypot(g.anchor[1] - c.grant.anchor[1]) <= 0.002
-                && now >= c.opened
-                && now <= c.deadline
-        });
-        if !valid {
-            self.cancel();
+        if let Some(c)=self.current.as_ref() {
+            let same=g.allowed&&g.life==c.grant.life&&g.host_epoch==c.grant.host_epoch&&g.mature==c.grant.mature
+                &&same_anchor(g.anchor,c.grant.anchor)&&now>=c.opened;
+            if !same { self.cancel(); }
+            else if now>c.deadline { self.current=None; } // normal fade preserves a successful owner's demo
         }
         self.current.as_ref().map(|c| c.ball)
     }
@@ -100,6 +183,11 @@ impl AirBallLease {
         radius: f64,
         now: Instant,
     ) -> Result<AirBall, &'static str> {
+        // An explicit request supersedes any earlier private opportunity.
+        self.revoke_replay();
+        self.offer_inner(g,center,radius,now,false)
+    }
+    fn offer_inner(&mut self,g:Grant,center:Point,radius:f64,now:Instant,own:bool)->Result<AirBall,&'static str>{
         if self.inspect(g, now).is_some() {
             return Err("已有浮泡。");
         }
@@ -139,6 +227,7 @@ impl AirBallLease {
             grant: g,
             opened: now,
             deadline: now + Duration::from_secs(3),
+            own,
         });
         Ok(ball)
     }
@@ -195,7 +284,11 @@ impl AirBallLease {
             ..ball
         };
         c.deadline = now + Duration::from_millis(1100);
-        Ok(c.ball)
+        let result=c.ball;
+        if !c.own {
+            self.replay=Some(Replay::Demonstrated{ticket:ball.lease,mature:g.mature,expires:now+DEMO_LIFETIME});
+        }
+        Ok(result)
     }
     // User menu action only. Once nudged an autonomous reach can't revive this lease.
     pub fn nudge(
@@ -249,6 +342,89 @@ mod tests {
             triangle: 4822,
             clearance: 0.031,
         }
+    }
+
+    fn demonstrated(t:Instant)->(AirBallLease,Grant,u64) {
+        let g=grant();let mut s=AirBallLease::default();
+        let b=offer(&mut s,g,t);
+        s.contact(g,witness(b),t+Duration::from_millis(500)).unwrap();
+        assert!(s.inspect(g,t+Duration::from_secs(2)).is_none());
+        (s,g,b.lease)
+    }
+    fn arrived(s:&mut AirBallLease,g:Grant,t:Instant)->Grant {
+        let n=Grant{life:g.life+1,host_epoch:g.host_epoch+1,anchor:[0.6,0.7],..g};
+        s.arrive(n.life,n.anchor,n.mature,true,t);
+        n
+    }
+    #[test]
+    fn one_real_demo_one_arrival_one_ticket_one_replay(){
+        let t=Instant::now();
+        let (mut s,g,ticket)=demonstrated(t);
+        assert_eq!(s.take_own(g,t+Duration::from_secs(3)),None,"idle cannot turn credit into an offer");
+        let at=t+Duration::from_secs(4);let n=arrived(&mut s,g,at);
+        assert_eq!(s.take_own(n,at),None);
+        assert_eq!(s.take_own(n,at+Duration::from_millis(900)),None);
+        let issued=at+Duration::from_secs(1);
+        assert_eq!(s.take_own(n,issued),Some(ticket));
+        assert_eq!(s.take_own(n,issued+Duration::from_millis(1)),None);
+        let b=s.self_offer(n,ticket,[-0.25,0.32,0.12],0.026,issued).unwrap();
+        assert!(b.lease>ticket&&s.own_active());
+        s.contact(n,witness(b),issued+Duration::from_millis(500)).unwrap();
+        assert!(s.inspect(n,issued+Duration::from_secs(2)).is_none());
+        let n2=arrived(&mut s,n,issued+Duration::from_secs(3));
+        assert_eq!(s.take_own(n2,issued+Duration::from_secs(5)),None,"autonomous contact cannot rearm itself");
+        assert!(s.self_offer(n,ticket,[-0.25,0.32,0.12],0.026,issued+Duration::from_secs(2)).is_err());
+    }
+    #[test]
+    fn failures_interruptions_and_skipping_consume_without_retry(){
+        let t=Instant::now();
+        let at=t+Duration::from_secs(4);
+        for kind in 0..7{
+            let (mut s,g,ticket)=demonstrated(t);
+            let n=arrived(&mut s,g,at);
+            assert_eq!(s.take_own(n,at),None);
+            let issued=at+Duration::from_secs(1);
+            assert_eq!(s.take_own(n,issued),Some(ticket));
+            match kind{
+                0=>{s.cancel();}
+                1=>{assert!(s.self_offer(Grant{host_epoch:n.host_epoch+1,..n},ticket,[-0.25,0.32,0.12],0.026,issued).is_err());}
+                2=>{assert!(s.self_offer(Grant{anchor:[0.603,0.7],..n},ticket,[-0.25,0.32,0.12],0.026,issued).is_err());}
+                3=>{assert!(s.self_offer(Grant{allowed:false,..n},ticket,[-0.25,0.32,0.12],0.026,issued).is_err());}
+                4=>{assert!(s.self_offer(Grant{mature:true,..n},ticket,[-0.25,0.32,0.12],0.026,issued).is_err());}
+                5=>{assert!(s.self_offer(n,ticket,[0.,0.,0.],0.026,issued).is_err());}
+                6=>{assert!(s.self_offer(n,ticket,[-0.25,0.32,0.12],0.026,issued+Duration::from_secs(4)).is_err());}
+                _=>unreachable!()
+            }
+            assert!(s.self_offer(n,ticket,[-0.25,0.32,0.12],0.026,issued+Duration::from_millis(1)).is_err());
+            assert!(s.take_own(n,issued+Duration::from_secs(2)).is_none());
+        }
+    }
+    #[test]
+    fn nudge_failed_contact_and_non_arrival_never_teach(){
+        let t=Instant::now();let g=grant();let mut s=AirBallLease::default();
+        let b=offer(&mut s,g,t);
+        s.nudge(g,b.lease,b.revision,t+Duration::from_millis(200)).unwrap();
+        s.inspect(g,t+Duration::from_secs(2));
+        let n=arrived(&mut s,g,t+Duration::from_secs(3));
+        assert!(s.take_own(n,t+Duration::from_secs(5)).is_none());
+        let (mut s,g,_)=demonstrated(t);
+        s.arrive(g.life+1,g.anchor,g.mature,false,t+Duration::from_secs(4));
+        let n=arrived(&mut s,g,t+Duration::from_secs(5));
+        assert!(s.take_own(n,t+Duration::from_secs(7)).is_none());
+        let (mut s,g,_)=demonstrated(t);let n=arrived(&mut s,g,t+Duration::from_secs(200));
+        assert!(s.take_own(n,t+Duration::from_secs(202)).is_none());
+    }
+    #[test]
+    fn standing_samples_cannot_bridge_a_gap_or_movement(){
+        let t=Instant::now();let at=t+Duration::from_secs(4);
+        let (mut s,g,_)=demonstrated(t);let n=arrived(&mut s,g,at);
+        assert!(s.take_own(n,at).is_none());
+        assert!(s.take_own(n,at+Duration::from_secs(3)).is_none());
+        assert!(s.take_own(n,at+Duration::from_secs(4)).is_none());
+        let (mut s,g,_)=demonstrated(t);let n=arrived(&mut s,g,at);
+        assert!(s.take_own(n,at).is_none());
+        assert!(!s.observe_replay(n.life,[0.603,0.7],n.mature,true,at+Duration::from_millis(500)));
+        assert!(s.take_own(n,at+Duration::from_secs(1)).is_none());
     }
     #[test]
     fn accepted_once() {
@@ -349,6 +525,12 @@ pub enum AirBallRequest {
     Offer {
         life: u64,
         center: [f64; 3],
+        radius: f64,
+    },
+    SelfOffer {
+        life: u64,
+        ticket: u64,
+        center: [f64;3],
         radius: f64,
     },
     Contact(Witness),
