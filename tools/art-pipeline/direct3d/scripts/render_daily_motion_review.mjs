@@ -11,11 +11,12 @@ import path from 'node:path';
 import os from 'node:os';
 
 const [rootArg,outArg,...extra]=process.argv.slice(2);
-const usage='Usage: node render_daily_motion_review.mjs <repository> <new review directory> [--soft-review=chibi|mature] [--source=<local-git-sha>] [--asset=<local-review-tag>]';
-if(!rootArg||!outArg||extra.some(x=>!/^--(?:soft-review=(?:chibi|mature)|source=[a-f0-9]{7,40}|asset=[a-z0-9][a-z0-9-]{0,40})$/.test(x)))throw Error(usage);
+const usage='Usage: node render_daily_motion_review.mjs <repository> <new review directory> [--soft-review=chibi|mature] [--source=<local-git-sha>] [--asset=<local-review-tag>] [--stimulus=local-press --response=on|off]';
+if(!rootArg||!outArg||extra.some(x=>!/^--(?:soft-review=(?:chibi|mature)|source=[a-f0-9]{7,40}|asset=[a-z0-9][a-z0-9-]{0,40}|stimulus=local-press|response=(?:on|off))$/.test(x)))throw Error(usage);
 const option=name=>extra.find(q=>q.startsWith('--'+name+'='))?.slice(name.length+3);
 const softForm=option('soft-review'),source=option('source')??'current',candidate=option('asset')??'water-silk';
-if(!softForm&&extra.length)throw Error(usage);
+const stimulus=option('stimulus')??'daily',response=option('response')??'on';
+if((!softForm&&extra.length)||(option('response')&&stimulus!=='local-press'))throw Error(usage);
 const root=await fs.realpath(rootArg), reviews=await fs.realpath(path.join(root,'.local','reviews'));
 const out=path.resolve(root,outArg), rel=path.relative(reviews,out);
 if(!rel||rel.startsWith('..')||path.isAbsolute(rel))throw Error('Output must be inside existing .local/reviews.');
@@ -25,7 +26,7 @@ const parentRel=path.relative(reviews,parent);
 if(parentRel.startsWith('..')||path.isAbsolute(parentRel))throw Error('Review parent escaped .local/reviews.');
 await fs.mkdir(out); // no recursive creation or overwrite
 const frames=path.join(out,'frames');await fs.mkdir(frames);
-const WIDTH=softForm?864:1980,HEIGHT=softForm?1152:1460,COUNT=softForm?461:241,FPS=softForm?60:30;
+const WIDTH=softForm?864:1980,HEIGHT=softForm?1152:1460,COUNT=stimulus==='local-press'?210:softForm?461:241,FPS=softForm?60:30;
 const engine='packages/motion-engine/index.mjs', renderer='packages/aqua-avatar-runtime/src/preview_gl.mjs';
 const inputs=new Map(),mimes=new Map();
 const add=(key,value,mime)=>{inputs.set(key,value);mimes.set(key,mime);};
@@ -172,7 +173,7 @@ import {createMotionEngine} from "./${engine}";
 import {parseGlbBrowser,createBrowserGlRenderer} from "./${renderer}";
 import {evaluatePoseWorldMatrices,getActivityAnchors,createCaudalFrameLimiter} from "./packages/aqua-avatar-runtime/src/pose_rotations.mjs";
 import {createActivityProps} from "./packages/aqua-avatar-runtime/src/activity_props.mjs";
-try {const result=await (${(softForm?captureSoftMotion:capture).toString()})({createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,getActivityAnchors,createActivityProps,createCaudalFrameLimiter},${JSON.stringify(softForm?{form:softForm,source,candidate}:candidate)});await fetch("./done",{method:"POST",body:JSON.stringify(result)});}catch(e){await fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.stack||e)})});}
+try {const result=await (${(softForm?captureSoftMotion:capture).toString()})({createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,getActivityAnchors,createActivityProps,createCaudalFrameLimiter},${JSON.stringify(softForm?{form:softForm,source,candidate,stimulus,response}:candidate)});await fetch("./done",{method:"POST",body:JSON.stringify(result)});}catch(e){await fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.stack||e)})});}
 </script>`;
 add('test.html',Buffer.from(html),'text/html; charset=utf-8');
 let finish,proc,timer,browserLog='';const done=new Promise(resolve=>finish=resolve), prefix='/'+randomUUID()+'/';const written=new Set();
@@ -224,6 +225,6 @@ report.encoded=info;
 const decode=spawnSync(process.env.FFMPEG||'ffmpeg',['-hide_banner','-nostdin','-v','error','-i',video,'-f','null','-'],{encoding:'utf8',windowsHide:true});
 if(decode.error||decode.status!==0)throw Error('Full-stream decode failed: '+(decode.error||decode.stderr));
 report.decoded=true;
-for(const [label,num] of (softForm?[['first',0],['release',85],['touch',265],['brake',367],['last',460]]:[['first',0],['response',60],['walk',140],['last',240]]))await fs.copyFile(path.join(frames,'frame-'+String(num).padStart(3,'0')+'.png'),path.join(out,label+'.png'));
+for(const [label,num] of (stimulus==='local-press'?[['first',0],['root',56],['tip',142],['settled',209]]:softForm?[['first',0],['release',85],['touch',265],['brake',367],['last',460]]:[['first',0],['response',60],['walk',140],['last',240]]))await fs.copyFile(path.join(frames,'frame-'+String(num).padStart(3,'0')+'.png'),path.join(out,label+'.png'));
 await fs.writeFile(path.join(out,'capture.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
 console.log(JSON.stringify({video,...report},null,2));

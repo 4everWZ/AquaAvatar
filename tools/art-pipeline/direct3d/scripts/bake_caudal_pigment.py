@@ -5,6 +5,7 @@ import bpy
 import numpy as np
 HERE=Path(__file__).resolve().parent;sys.path.insert(0,str(HERE))
 from runtime_review_skin import RuntimeSkin
+from caudal_uv_atlas import raster
 from study_outer_pivot import ROOT,FORMS,matrices,norm,skin_matrices,write_glb,capture
 from tailor_rear_lining import add,ease_chibi_turn_opening
 from caudal_pigment import CaudalFrame,PaintedFlukes,rounded_shape,fit_fluke_displacement,transferred_normals,fields,pigment,surface_normals
@@ -21,40 +22,6 @@ def unwrap(p,f):
     refs=np.empty(len(m.loops),dtype=np.int32);m.loops.foreach_get('vertex_index',refs)
     if not np.array_equal(refs.reshape(-1,3),f):raise ValueError('source triangle order changed at unwrap')
     return uv.reshape(-1,3,2)
-
-def raster(uv,f,attributes,size,reference):
-    # Group projected triangle extents so each NumPy batch has only useful pixels; evaluate the pigment on the surface rather than averaging stripes per vertex.
-    uv=uv*size;lo=np.clip(np.floor(uv.min(1)).astype(int),0,size-1);hi=np.clip(np.floor(uv.max(1)).astype(int),0,size-1)
-    ext=hi-lo+1;bin0=np.ceil(np.log2(ext)).astype(int);code=bin0[:,0]*32+bin0[:,1]
-    rgb=np.zeros((size,size,3),np.uint8);used=np.zeros((size,size),bool)
-    for key in np.unique(code):
-        ids=np.flatnonzero(code==key);dx,dy=ext[ids].max(0);batch=max(1,min(3000,170000//(dx*dy)))
-        offx=np.arange(dx)[None,:,None];offy=np.arange(dy)[None,None,:]
-        for start in range(0,len(ids),batch):
-            ii=ids[start:start+batch];a,b,c=uv[ii,0],uv[ii,1],uv[ii,2];x=lo[ii,0,None,None]+offx;y=lo[ii,1,None,None]+offy
-            den=(b[:,1]-c[:,1])*(a[:,0]-c[:,0])+(c[:,0]-b[:,0])*(a[:,1]-c[:,1])
-            safe=np.where(abs(den)>1e-8,den,1.);X=x+.5-c[:,0,None,None];Y=y+.5-c[:,1,None,None]
-            w0=((b[:,1]-c[:,1])[:,None,None]*X+(c[:,0]-b[:,0])[:,None,None]*Y)/safe[:,None,None]
-            w1=((c[:,1]-a[:,1])[:,None,None]*X+(a[:,0]-c[:,0])[:,None,None]*Y)/safe[:,None,None];w2=1-w0-w1
-            mask=(w0>=-1e-5)&(w1>=-1e-5)&(w2>=-1e-5)&(abs(den[:,None,None])>1e-8)&(x<size)&(y<size)
-            t,px,py=np.nonzero(mask)
-            if not len(t):continue
-            xs=lo[ii[t],0]+px;ys=lo[ii[t],1]+py;face=f[ii[t]];w=np.c_[w0[mask],w1[mask],w2[mask]]
-            va=np.einsum('nk,nkc->nc',w,attributes[face]);rgb[ys,xs]=pigment(va,reference);used[ys,xs]=True
-    count=used.sum()
-    for _ in range(7):
-        nr=rgb.copy();nu=used.copy()
-        for yy,xx in ((-1,0),(0,-1),(1,0),(0,1)):
-            neigh=np.roll(used,(yy,xx),(0,1));taking=neigh&~nu
-            if yy<0:taking[-1,:]=False
-            if yy>0:taking[0,:]=False
-            if xx<0:taking[:,-1]=False
-            if xx>0:taking[:,0]=False
-            nr[taking]=np.roll(rgb,(yy,xx),(0,1))[taking];nu|=taking
-        used=nu;rgb=nr
-    rgb[~used]=[33,68,150]
-    if count<.12*size*size:raise ValueError('insufficient atlas coverage')
-    return rgb,int(count)
 
 def png(rgb):
     h,w,_=rgb.shape
@@ -87,7 +54,7 @@ def run(form,size,reference_path):
     goal,sculpt=fit_fluke_displacement(p,shape,f);ns,worst=transferred_normals(p,goal,f,normal)
     if worst<=.15:raise ValueError('unstable surface normals')
     uv=unwrap(goal,f);info=fields(goal,ns,local,chain)
-    reference=load_reference(reference_path);rgb,painted=raster(uv,f,info,size,reference);im=png(rgb);(out/'caudal-pigment.png').write_bytes(im)
+    reference=load_reference(reference_path);rgb,painted=raster(uv,f,info,size,reference,pigment);im=png(rgb);(out/'caudal-pigment.png').write_bytes(im)
     # Write seams as standard glTF vertices so the file also renders correctly outside the desktop client.
     key=np.c_[f.ravel(),np.rint(uv.reshape(-1,2)*1e7).astype('int64')];uniq,fi,ix=np.unique(key,axis=0,return_index=True,return_inverse=True);pos=uniq[:,0]
     inv=np.linalg.inv(mp[:,:,:3]);nlocal=norm(np.einsum('nij,nj->ni',inv,ns));newp=np.einsum('nij,nj->ni',inv,goal-mp[:,:,3])
