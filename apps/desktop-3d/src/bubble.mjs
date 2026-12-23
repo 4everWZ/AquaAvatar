@@ -40,7 +40,7 @@ const voice = voiceComposer({ $, invoke, state:()=>chat, isCheck:()=>status?.voi
     if(status?.recordingAllowed!==true)throw Error('当前录音权限不可用。');return navigator.mediaDevices.getUserMedia({audio:true,video:false});},
   report:text=>{error=text;updateControls();}, redraw:()=>updateControls(), refresh, presentReply, clearPreview, reviewTranscript });
 
-const bubbleEdge=bubbleEdgeControl({button:$('#bubble-edge'),note:$('#bubble-edge-detail'),quickStop:$('#edge-stop'),invoke,refresh});
+const bubbleEdge=bubbleEdgeControl({button:$('#bubble-edge'),note:$('#bubble-edge-detail'),quickStop:$('#edge-stop'),lean:$('#bubble-lean'),leanRow:$('#bubble-lean-row'),leanNote:$('#bubble-lean-note'),invoke,refresh});
 const readback = systemReadback({ $, invoke, view:()=>({chat,tab,expanded,permitted:status?.readbackAllowed===true,voiceBusy:voice.engaged()||pending||!!confirming}),
   isCheck:()=>status?.readbackCheck===true, report:text=>{error=text;updateControls();} });
 const connectionLabels = { local: '本地试写', unknown: '正在连接', connecting: '连接 Jetson', ready: 'Jetson 在线', offline: '连接中断' };

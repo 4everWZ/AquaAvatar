@@ -126,6 +126,7 @@ pub fn desktop_touch(state: State<'_, DesktopHostState>, kind: String, revision:
     if !matches!(kind.as_str(), "pet" | "poke" | "tail") {
         return Err("未知接触。".into());
     }
+    super::bubble_edge::host::cancel_lean(&state);
     let (accepted,mood)=state.chat.record_touch_if_life(1,&kind,revision).ok_or_else(|| "状态不可用。".to_owned())?;
     Ok(serde_json::json!({"accepted":accepted,"mood":mood}))
 }

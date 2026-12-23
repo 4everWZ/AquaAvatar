@@ -112,6 +112,7 @@ pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String
     }
     let owner = app.get_webview_window("main").ok_or("桌宠窗口不可用。")?;
     if action == "follow" {
+        if super::bubble_edge::host::freeze_follow(&app.state::<DesktopHostState>()){return Ok(());}
         if let Some(window) = existing {
             let size = window.inner_size().map_err(|e| e.to_string())?;
             return layout(&window, &owner, size.height > size.width);

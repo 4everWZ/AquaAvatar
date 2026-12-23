@@ -27,6 +27,17 @@ export async function bubbleGeometryCheck(){
           const v=await view();valid(!('rect'in v),'raw window geometry leaked into the status');
           if(v.session==null||v.phase!=='still')return false;detail=v.session;return true;
         });
+      }else if(op==='lean'){
+        const lean=$('#bubble-lean'),ln=$('#bubble-lean-note'),pane=$('#settings-pane'),currentScroll=pane.scrollTop;
+        await until('lean button is not available',()=>lean.offsetWidth>0&&!lean.disabled);
+        const draft=$('#draft'),messages=$('#messages'),savedDraft=draft.value,scrollBefore=messages.scrollTop;
+        draft.value='私有验收：未发送草稿';draft.dispatchEvent(new Event('input',{bubbles:true}));const draftBefore=draft.value;
+        lean.scrollIntoView({block:'center'});const box=lean.getBoundingClientRect();
+        valid(box.top>=0&&box.bottom<=innerHeight&&document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===lean,'lean cannot be clicked in real bubble');
+        delete ln.dataset.result;lean.click();await until('lean click did not resolve',()=>!!ln.dataset.result);
+        detail=ln.dataset.result;pane.scrollTop=currentScroll;
+        valid(draft.value===draftBefore&&messages.scrollTop===scrollBefore,'lean changed current draft or scroll');
+        draft.value=savedDraft;draft.dispatchEvent(new Event('input',{bubbles:true}));
       }else if(op==='home-check'){
         detail=(await (await import('./check_home_settings.mjs')).verifyHomeSettings())===true;
       }else if(op==='moving'){
@@ -109,7 +120,31 @@ export async function checkBubbleGeometryHost({open,follow,getLife,refreshLife})
     valid(restored.reading?.phase==='reading'&&sameMark(restored),'could not restore the control reading context');
     const b=await command('allow');await command('pause',b);const paired=await getLife();await command('resume');
     valid(paired.reading?.phase===baseline.reading.phase&&sameMark(paired),'geometry consent changed the DND outcome');
-    return {source:'actual Aqua bubble HWND, private non-input desktop',controls:'default off, grant, stop, chat header stop, DND, resume, room, form, collapse, close/reopen',movement,
+    let leanGeometry=null;
+    if((await status()).bubbleEdge.leanCheck){
+      const chat=(await status()).chat,mainBefore=await invoke('window_location',{target:null}),read=()=>req({op:'take_lean'}),empty=async msg=>valid(!('leanTop'in await read()),msg);
+      await empty('unapproved lean was produced');
+      const session=await command('allow');await empty('geometry grant alone produced a lean');
+      valid(await command('lean')==='unavailable','default separated windows unexpectedly offered an overlapping straight edge');await empty('separate window granted a top');
+      let denied=false;try{await req({op:'lean',session,version:(await status()).bubbleEdge.version});}catch{denied=true;}valid(denied,'main could create lean');
+      await req({op:'lean_fixture',shift:false});await sleep(700);await until('own overlapping window not stable',async()=>(await status()).bubbleEdge.phase==='still');
+      await empty('arranging the real own bubble automatically requested lean');
+      valid(await command('lean')==='armed','explicit own bubble click did not admit an actual segment');
+      const receipt=await read();valid(receipt.leanTop?.length===3&&receipt.leanTop.every(Number.isFinite)&&receipt.leanTop[0]>=0&&receipt.leanTop[1]-receipt.leanTop[0]>=16&&receipt.leanTop[2]>=0,'invalid relative top evidence');
+      await empty('lean receipt replayed');
+      valid(await command('lean')==='armed','second explicit control did not arm');
+      await req({op:'lean_fixture',shift:true});await empty('moving real bubble kept lean');
+      await sleep(700);await until('own shifted window not stable',async()=>(await status()).bubbleEdge.phase==='still');
+      await empty('still after movement repeated lean');
+      valid(await command('lean')==='armed','explicit control did not arm before expiry');await sleep(310);await empty('expired click retained a top');
+      valid(await command('lean')==='armed','fifth explicit control did not arm');
+      await command('stop',session);await empty('revoked grant retained lean');
+      await follow();const afterChat=(await status()).chat;
+      valid(JSON.stringify(chat.messages)===JSON.stringify(afterChat.messages)&&JSON.stringify(chat.summary)===JSON.stringify(afterChat.summary)&&JSON.stringify(chat.memories)===JSON.stringify(afterChat.memories),'lean wrote conversation');
+      valid(JSON.stringify(mainBefore)===JSON.stringify(await invoke('window_location',{target:null})),'lean geometry selection moved main owner');
+      leanGeometry={top:receipt.leanTop,geometryOnly:true,explicitAttempts:5,consumed:1,unreachableDefault:1,automatic:0,repeated:0,afterMove:0,afterExpiry:0,afterStop:0,physicalContact:false};
+    }
+    return {source:'actual Aqua bubble HWND, private non-input desktop',leanGeometry,controls:'default off, grant, stop, chat header stop, DND, resume, room, form, collapse, close/reopen',movement,
       homeEntry,sessions:[a,b,c,d,e,f,g].length,dnd:{without:baseline.reading.phase,with:paired.reading.phase},reading:{through:bookmark.through,offset:bookmark.offset}};
   }finally{unsubscribe();}
 }

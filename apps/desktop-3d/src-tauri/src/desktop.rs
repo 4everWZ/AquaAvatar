@@ -313,7 +313,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         println!("hidden notification icon registered");
     }
     if (toy_check() && std::env::args().any(|a|a=="--with-editor-routing")
-        && super::bubble_edge::host::private_test_desktop()) || packaged_air_ball_check() || packaged_body_check() || packaged_editor_routing_check() {
+        && super::bubble_edge::host::private_test_desktop()) || super::bubble_edge::host::lean_check() || packaged_air_ball_check() || packaged_body_check() || packaged_editor_routing_check() {
         let window=app.get_webview_window("main").ok_or("缺少主窗口")?;
         window.set_position(tauri::PhysicalPosition::new(70,70))?;
         window.show()?;

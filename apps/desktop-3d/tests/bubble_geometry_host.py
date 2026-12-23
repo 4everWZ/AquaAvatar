@@ -85,6 +85,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     modes=parser.add_mutually_exclusive_group()
     modes.add_argument("--short-recording",action="store_true",help="Real WebView2 synthetic MediaStream short capture, no physical audio or model.")
+    modes.add_argument("--bubble-lean",action="store_true",help="Private actual conversation HWND, explicit top-edge geometry consent only; no placement or physical support.")
     modes.add_argument("--home-entry",action="store_true",help="Private native settings controls and owned loopback house dispatch; never launches system browser.")
     modes.add_argument("--air-ball",action="store_true",help="Private native rendered hand/3D sphere receipts with isolated candidate models.")
     modes.add_argument("--stomach-drop",action="store_true",help="Private native drop receipt + actual WebView skin/explicit target gate with one disposable file.")
@@ -128,6 +129,7 @@ def main():
     if opts.surface_trace: flag+=' --with-rendered-surface-trace'
     if opts.actions: flag='--verify-actions'
     if opts.home_entry: flag='--verify-bubble-geometry --with-home-entry'
+    if opts.bubble_lean: flag='--verify-bubble-geometry --with-bubble-lean'
     if opts.short_recording: flag='--verify-bubble-geometry --with-short-recording'
     if opts.editor_routing: flag="--verify-toy-play --with-editor-routing"
     if opts.gestures: flag="--verify-toy-play --with-editor-routing --with-gesture-check"
@@ -184,6 +186,7 @@ def main():
                 os.close(w)
             close(child.thread)
             home_seen=threading.Event()
+            lean_seen=threading.Event()
             recording_seen=threading.Event()
             ledge_seen=threading.Event()
             cadence_report=[];pose_replay=[]
@@ -192,6 +195,11 @@ def main():
                     for line in source:
                         text=line.decode('utf-8','replace').rstrip()
                         if 'desktop verification true' in text and '"homeEntry":true' in text: home_seen.set()
+                        if opts.bubble_lean and text.startswith('desktop verification true {'):
+                            try:
+                                v=json.loads(text.split(' ',3)[3])['leanGeometry'];top=v['top']
+                                if len(top)==3 and all(isinstance(t,(int,float)) for t in top) and top[1]-top[0]>=16 and v['geometryOnly'] is True and v['physicalContact'] is False and v['explicitAttempts']==5 and v['consumed']==1 and v['unreachableDefault']==1 and all(v[k]==0 for k in ('automatic','repeated','afterMove','afterExpiry','afterStop')):lean_seen.set()
+                            except (ValueError,KeyError,TypeError):pass
                         if opts.short_recording and text.startswith('desktop verification true {'):
                             try:
                                 receipt=json.loads(text.split(' ',3)[3]);m=receipt['measurements']
@@ -259,6 +267,8 @@ def main():
                         (dst/'accepted-poses.json').write_text(json.dumps(tr,ensure_ascii=False,separators=(',',':')),encoding='utf-8')
                 if opts.support and result.value == 0 and not ledge_seen.is_set():
                     raise RuntimeError('The two-form native sole and forearm target check did not run.')
+                if opts.bubble_lean and result.value==0 and not lean_seen.is_set():
+                    raise RuntimeError('Actual own-bubble lean geometry fixture did not complete.')
                 if opts.home_entry and result.value==0 and not home_seen.is_set():
                     raise RuntimeError('private home entry was not exercised')
                 if opts.test_package_editor:
