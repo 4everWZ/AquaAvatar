@@ -561,8 +561,150 @@ function caudalDesired(bind,pose,legPlan,profiles,seated){
 export function createCaudalFrameLimiter(asset){
   prepareTailFloorSamples(asset);
   const bind=bindCache.get(asset.nodes);
-  return createCaudalRateLimiter(pose=>caudalDesired(bind,pose,planLegs(bind,pose),tailPoseProfiles(pose),
+  const limiter=createCaudalRateLimiter(pose=>caudalDesired(bind,pose,planLegs(bind,pose),tailPoseProfiles(pose),
     Math.max(0,Math.min(1,finite(pose.activityPose?.seated)))));
+  let progress=0, cached=new WeakMap(), latest=null, observed=null, samples=null, clock=0, sequence=0, previous=null, measurement=null;
+  // Only the explicit local controller can request this posture. No desktop data
+  // or broad floor forces are involved. Calibrations are for the measured rigs.
+  const compact=asset.skins.length===1 && bind.shaft.length===6 && bind.tailLength>.32 && bind.tailLength<.53;
+  const long=asset.skins.length===1 && bind.shaft.length===7 && bind.tailLength>.75 && bind.tailLength<1.05;
+  const pattern=compact?[0,0,0,.16,.22,.28,.34]:[0,.08,.2,.28,.24,.16,.04];
+  const depth=(compact?-10:-15)*Math.PI/180;
+  const eligible=pose=>(compact||long)&&pose.tailSupport===true &&
+    pose.locomotion==='ground' && finite(pose.activityPose?.seated)<.01 &&
+    Math.hypot(...(pose.rootVelocity??[Infinity]))<.015 &&
+    ['L','R'].every(side=>pose.footContacts?.[side]?.planted===true);
+  return {
+    apply(pose,dt) {
+      if(cached.has(pose)) return cached.get(pose);
+      const requested=eligible(pose),tick=Math.max(0,Math.min(.05,finite(dt)));
+      progress=Math.max(0,Math.min(1,progress+(requested?1:-1)*tick/1.2));
+      const weight=progress*progress*(3-2*progress);
+      const input=weight>0?{...pose,tailLocalPitch:Array.from({length:7},(_,i)=>finite(pose.tailLocalPitch?.[i])+depth*weight*pattern[i])}:pose;
+      const frame=limiter.apply(input,dt);
+      if(frame.caudalKinematic) frame.caudalKinematic.supportWeight=weight;
+      clock+=tick;latest={frame,requested,tick,weight,clock,sequence:++sequence};cached.set(pose,frame);
+      return frame;
+    },
+    // Read once per body tick, after FK. Render/hit-test repeats do not evolve
+    // either the support controller or its measured settlement clock.
+    support(frame,world) {
+      if(latest?.frame!==frame)return {established:false,verified:false};
+      if(observed?.frame===frame)return observed.result;
+      const {requested,weight,tick,clock,sequence}=latest;
+      let result={established:false,verified:false,measuredAt:null,age:null};
+      if(!requested){previous=null;measurement=null;}
+      else {
+        samples??=supportWitnesses(asset,bind);
+        if(samples&&!samples.ready)samples.advance(1.25);
+        if(samples?.ready && weight>=.999){
+          if(!measurement||clock-measurement.at>=.15){
+            const minima=samples.minima(world);
+            measurement=minima.every(Number.isFinite)?{minima,at:clock,world}:null;
+          }
+          const consecutive=previous?.sequence===sequence-1;
+          if(measurement){
+            const age=clock-measurement.at,drift=samples.bound(world,measurement.world);
+            const speed=consecutive&&tick>0?samples.bound(world,previous.world)/tick:Infinity;
+            const verified=age<=.20&&Number.isFinite(drift);
+            // Each minimum lies within +/- drift of the last exact scan.
+            // If the bound is too loose, this instant is not established.
+            result={established:verified&&speed<=.015&&measurement.minima.every(y=>y-drift>=0&&y+drift<=.003),verified,measuredAt:measurement.at,age,minima:measurement.minima,drift,speed};
+          }
+        }
+        previous={world,sequence};
+      }
+      observed={frame,result};return result;
+    },
+    reset(){limiter.reset();progress=0;cached=new WeakMap();latest=null;observed=null;previous=null;measurement=null;clock=0;sequence=0;}
+
+  };
+}
+
+// Single-skin fixtures only: the current parser/renderer maps all skinned
+// meshes to skins[0]. Compile one shared packed set, incrementally, only for
+// an explicit support request. Mesh vertices are never expanded into JS objects.
+function supportWitnesses(asset,bind){
+  if(!bind.legs||asset.skins.length!==1)return null;
+  const skin=asset.skins[0],footRoots=[bind.legs.L.indexes[2],bind.legs.R.indexes[2]];
+  const masks=skin.joints.map(n=>{
+    const e=bind.entries[n];let flag=e.tail||e.fluke?1:0;
+    if(e.fluke?.side==='L')flag|=2;if(e.fluke?.side==='R')flag|=4;
+    for(let k=n;k>=0;k=asset.nodes[k].parent){
+      if(k===footRoots[0])flag|=8;if(k===footRoots[1])flag|=16;
+    }return flag;
+  });
+  const capacity=256,stride=17,blocks=[],extents=new Float64Array(skin.joints.length*3),active=new Uint8Array(skin.joints.length);
+  const counts=new Float64Array(5);
+  let block=null,used=0,ready=false;
+  function* build(){
+    for(const mesh of asset.meshes)for(const p of mesh.primitives){
+      if(!p.joints||!p.weights)continue;
+      const count=p.pos.length/3;
+      // An unused vertex cannot be a visible contact witness.
+      const visible=p.idx?new Uint8Array(count):null;
+      if(visible)for(const i of p.idx)visible[i]=1;
+      for(let i=0;i<count;i++){
+        if(i%64===0)yield;
+        if(visible&&!visible[i])continue;
+        counts.fill(0);let total=0;
+        for(let k=0;k<4;k++){
+          const q=4*i+k,j=p.joints[q],w=p.weights[q],f=masks[j]??0;
+          if(!w||!skin.ibms[j])continue;
+          total+=w;for(let g=0;g<5;g++)if(f&(1<<g))counts[g]+=w;
+        }
+        if(!total)continue;
+        let group=0;
+        if(counts[0]/total>=.8){group|=1;for(let g=1;g<=2;g++)if(counts[g]/total>=.5)group|=1<<g;}
+        for(let g=3;g<=4;g++)if(counts[g]/total>.98)group|=1<<g;
+        if(!group)continue;
+        if(!block||used===capacity){block=new Float32Array(capacity*stride);blocks.push({data:block,count:0});used=0;}
+        const base=used*stride;block[base]=group;
+        const x=p.pos[3*i],y=p.pos[3*i+1],z=p.pos[3*i+2];
+        // Joint index plus weighted xyz; weights occupy a parallel lane.
+        for(let k=0;k<4;k++){
+          const q=4*i+k,j=p.joints[q],w=p.weights[q]/total,m=skin.ibms[j],o=base+1+4*k;
+          if(!w||!m){block[o]=0;block[o+1]=0;block[o+2]=0;block[o+3]=0;continue;}
+          const px=m[0]*x+m[4]*y+m[8]*z+m[12],py=m[1]*x+m[5]*y+m[9]*z+m[13],pz=m[2]*x+m[6]*y+m[10]*z+m[14];
+          block[o]=j;block[o+1]=px*w;block[o+2]=py*w;block[o+3]=pz*w;
+          // weight retained separately; each block's weights allocated once.
+          const record=blocks.at(-1);(record.weights??=new Float32Array(capacity*4))[used*4+k]=w;
+          active[j]=1;
+          extents[3*j]=Math.max(extents[3*j],Math.abs(px));extents[3*j+1]=Math.max(extents[3*j+1],Math.abs(py));extents[3*j+2]=Math.max(extents[3*j+2],Math.abs(pz));
+        }
+        used++;blocks.at(-1).count=used;
+      }
+    }
+    ready=true;
+  }
+  const iterator=build();
+  return {
+    get ready(){return ready;},
+    advance(budgetMs){const finish=performance.now()+budgetMs;while(!ready&&performance.now()<finish)iterator.next();},
+    minima(world){
+      const minima=[Infinity,Infinity,Infinity,Infinity,Infinity];
+      for(const {data,count,weights} of blocks)for(let i=0;i<count;i++){
+        const base=i*stride,group=data[base];let y=0;
+        for(let k=0;k<4;k++){
+          const w=weights[i*4+k];if(!w)continue;
+          const o=base+1+4*k,m=world[skin.joints[data[o]]];
+          y+=m[1]*data[o+1]+m[5]*data[o+2]+m[9]*data[o+3]+m[13]*w;
+        }
+        for(let g=0;g<5;g++)if(group&(1<<g))minima[g]=Math.min(minima[g],y);
+      }return minima;
+    },
+    bound(world,other){
+      let bound=0;
+      // Every vertex is a convex weighted combination. Each per-bone affine
+      // movement has this conservative box bound over all its local points.
+      for(let j=0;j<active.length;j++)if(active[j]){
+        const a=world[skin.joints[j]],b=other[skin.joints[j]];
+        const dx=extents[3*j],dy=extents[3*j+1],dz=extents[3*j+2];
+        const row=k=>Math.abs(a[12+k]-b[12+k])+Math.abs(a[k]-b[k])*dx+Math.abs(a[k+4]-b[k+4])*dy+Math.abs(a[k+8]-b[k+8])*dz;
+        bound=Math.max(bound,Math.hypot(row(0),row(1),row(2)));
+      }return bound+1e-7;
+    }
+  };
 }
 
 function tailLocalOrientation(entry, parentWorld, profiles, rootYaw, groundLift = 0) {
@@ -969,22 +1111,24 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
   };
   const initial = evaluate(0);
   if (!tail.active || !tail.grounded || !bind.floorSamples?.length) return initial;
+  const weight=ownedCaudalProfile(pose.caudalKinematic,bind)?.supportWeight??0;
+  const supportFloor=bind.skinFloor+(Math.min(.001,bind.skinFloor)-bind.skinFloor)*weight;
   let lowLift = 0;
   let lowY = minimumSkinY(bind.floorSamples, initial);
-  if (lowY >= bind.skinFloor) return initial;
+  if (lowY >= supportFloor) return initial;
 
   // Solve the visible skin clearance, not just the joint centers. The
   // correction is confined to the shaft and its descendants.
   let highLift = .55;
   let highWorld = evaluate(highLift, initial);
   let highY = minimumSkinY(bind.floorSamples, highWorld);
-  if (highY < bind.skinFloor) return highY > lowY ? highWorld : initial;
+  if (highY < supportFloor) return highY > lowY ? highWorld : initial;
   for (let iteration = 0; iteration < 5; iteration++) {
-    const fraction = Math.max(.05, Math.min(.95, (bind.skinFloor - lowY) / (highY - lowY)));
+    const fraction = Math.max(.05, Math.min(.95, (supportFloor - lowY) / (highY - lowY)));
     const lift = lowLift + (highLift-lowLift) * fraction;
     const world = evaluate(lift, initial);
     const y = minimumSkinY(bind.floorSamples, world);
-    if (y >= bind.skinFloor) {
+    if (y >= supportFloor) {
       highLift = lift;
       highY = y;
       highWorld = world;

@@ -67,7 +67,10 @@ async function capture({createMotionEngine,parseGlbBrowser,createBrowserGlRender
     }
     const e=createMotionEngine({autoBlink:true,restYaw:0});
     e.relocate([0,0,0]);e.setIntent({prompt:'idle',mood:'calm',urgency:.18,spatialTarget:[0,0,0]});
-    const limiter=createCaudalFrameLimiter(model);let f=limiter.apply(e.getState().frame,0);for(let k=0;k<180;k++)f=limiter.apply(e.step(1/60),1/60);
+    if(!e.setTailSupport(true))throw Error('Standing-tail posture request rejected '+form);
+    const limiter=createCaudalFrameLimiter(model);let f=limiter.apply(e.getState().frame,0),brace=null;
+    for(let k=0;k<240;k++){f=limiter.apply(e.step(1/60),1/60);brace=limiter.support(f,evaluatePoseWorldMatrices(model.nodes,f));}
+    if(!brace?.established)throw Error('Warm standing posture never acquired verified floor contact '+form);
     const flukes=model.nodes.flatMap((n,i)=>/^(?:Q fluke|Aqua_fluke)\.[LR]$/i.test(n.name)?[i]:[]);
     if(flukes.length!==2)throw Error('Not full rig '+form);
     panels.push({form,subjectHeight,model,views,e,limiter,f,flukes,goal:[.20,0,0],stats:[],nn:model.nodes.length,worldBuffer:new Float32Array(481*model.nodes.length*16),contactFrames:[],keyPoses:{}});
@@ -108,7 +111,9 @@ async function capture({createMotionEngine,parseGlbBrowser,createBrowserGlRender
         const world=evaluatePoseWorldMatrices(p.model.nodes,p.f);world.forEach((m,i)=>p.worldBuffer.set(m,(k*p.nn+i)*16));
         if(world.some(m=>!m.every(Number.isFinite)))throw Error('Nonfinite world matrix');
         const anchors=getActivityAnchors(p.model.nodes,world,p.f);
-        const meta={tick:k,readinessPreStep:readiness,seatRequested:k>=345,seated:p.f.activityPose.seated,seatRendered:p.f.activityPose.seated>.01,seat:anchors?.seat??null,seatRadius:anchors?.seatRadius??null,forward:anchors?.forward??null,footContacts:p.f.footContacts??null,rootPosition:p.f.rootPosition,rootVelocity:p.f.rootVelocity};
+        const brace=p.limiter.support(p.f,world);
+        if((k<90)!==brace.established)throw Error('Unexpected floor-support receipt '+p.form+' tick '+k+' '+JSON.stringify(brace));
+        const meta={tick:k,tailGroundSupport:{established:brace.established,minima:brace.minima??null,age:brace.age??null},readinessPreStep:readiness,seatRequested:k>=345,seated:p.f.activityPose.seated,seatRendered:p.f.activityPose.seated>.01,seat:anchors?.seat??null,seatRadius:anchors?.seatRadius??null,forward:anchors?.forward??null,footContacts:p.f.footContacts??null,rootPosition:p.f.rootPosition,rootVelocity:p.f.rootVelocity};
         p.contactFrames.push(meta);
         const key={0:'neutral',120:'touchResponse',200:'released',300:'walking',480:'seated'}[k]??(p.f.activityPose.seated>=.95&&!p.keyPoses.firstFullSeat?'firstFullSeat':null);
         if(key)p.keyPoses[key]={world:world.map(m=>Array.from(m)),support:supportTriangles(anchors,p.f.activityPose),...meta};
@@ -116,8 +121,8 @@ async function capture({createMotionEngine,parseGlbBrowser,createBrowserGlRender
       }
       if(k%2)continue;
       ink.fillStyle=BG;ink.fillRect(0,0,FW,FH);
-      text('Aqua 日常动作 · 安静、触碰、回应、移动与坐下',18,29,24);
-      const label=k<90?'安静待机':k<104?'轻触尾巴':k<200?'身体和视线回应':k<240?'回到平静':k<345?'步态与转向':'平稳坐下';
+      text('Aqua 日常动作 · 撑尾站定、轻碰、转步、坐下',18,29,24);
+      const label=k<90?'站定 · 双脚双叶触地':k<104?'轻触尾巴':k<200?'身体和视线回应':k<240?'回到平静':k<345?'步态与转向':'平稳坐下';
       text(label+'　'+(k/60).toFixed(2)+'s / 8.00s　实际骨架控制 · 30fps',18,53,18);
       for(const [j,p] of panels.entries()){
         const w=evaluatePoseWorldMatrices(p.model.nodes,p.f),pt=p.flukes.map(i=>[12,13,14].map(a=>w[i][a]));
@@ -146,13 +151,13 @@ async function capture({createMotionEngine,parseGlbBrowser,createBrowserGlRender
     if(saved!==241)throw Error('Capture incomplete');
     for(const p of panels){
       const filename='daily-review-poses-sweep.bin';
-      for(const [name,data] of [[filename,p.worldBuffer.buffer],['daily-review-poses.json',JSON.stringify({form:p.form,version:candidate,nodeNames:p.model.nodes.map(n=>n.name),poses:p.keyPoses,sweep:{bin:filename,frames:481,nodes:p.nn,tickRate:60,touchAt:90,gazeAt:104,walkAt:240,sitAt:345},contacts:p.contactFrames,layout:'Little-endian tick × node × 16 column-major Float32. Readiness is exact pre-step updateActivity formula; planted is engine contact flag, not proof of actual shoe floor contact.'})]]){
+      for(const [name,data] of [[filename,p.worldBuffer.buffer],['daily-review-poses.json',JSON.stringify({form:p.form,version:candidate,nodeNames:p.model.nodes.map(n=>n.name),poses:p.keyPoses,sweep:{bin:filename,frames:481,nodes:p.nn,tickRate:60,steadyTailGroundSupportThrough:89,touchAt:90,gazeAt:104,walkAt:240,sitAt:345},contacts:p.contactFrames,layout:'Little-endian tick × node × 16 column-major Float32. Readiness is exact pre-step updateActivity formula; planted is engine contact flag, not proof of actual shoe floor contact.'})]]){
         const r=await fetch('./motion/'+p.form+'/'+name,{method:'POST',body:data});
         if(!r.ok)throw Error('Motion evidence write failed '+p.form+' '+name);
       }
     }
     for(const p of panels){const final=p.stats.at(-1);if(Math.hypot(...final.root.map((v,i)=>v-p.goal[i]))>.018||final.seated<.95)throw Error('Not settled: '+p.form+' '+JSON.stringify(final));}
-    return {width:FW,height:FH,fps:30,tickRate:60,ticks:481,frames:saved,firstTick:0,lastTick:480,touchOnly:true,coordinateSpace:'character-local; navigation window translation is not rendered',panels:panels.map(p=>({form:p.form,subjectHeightM:p.subjectHeight,camHeightM:p.model.height,fullMinMargin:p.views[0].minimum,detailCrop:p.views[1].crop,stats:p.stats}))};
+    return {width:FW,height:FH,fps:30,tickRate:60,ticks:481,frames:saved,firstTick:0,lastTick:480,touchOnly:true,standingFloorSupportVerified:true,coordinateSpace:'character-local; navigation window translation is not rendered',panels:panels.map(p=>({form:p.form,subjectHeightM:p.subjectHeight,camHeightM:p.model.height,fullMinMargin:p.views[0].minimum,detailCrop:p.views[1].crop,stats:p.stats}))};
   }finally{for(const p of panels)for(const v of p.views)v.view.dispose();}
 }
 const html=`<!doctype html><meta charset="utf-8"><script>addEventListener("error",e=>fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.message||"module error")})}));addEventListener("unhandledrejection",e=>fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.reason)})}));</script><script type="module">

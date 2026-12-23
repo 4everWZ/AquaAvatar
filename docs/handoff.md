@@ -2,7 +2,7 @@
 
 ## 本机联调
 
-两款新尾形已在各自实测骨长、双叶厚宽与腰高下限速。见[整段日常实测及尚存穿模](../evaluations/results/figure-review.md#真实体型下的日常动作及碰撞)。当前实验 GLB 与日用安装分开；长时间安静不会强制摆尾。
+两款新尾形已在各自实测骨长、双叶厚宽与腰高下限速。见[整段日常实测及尚存穿模](../evaluations/results/figure-review.md#真实体型下的日常动作及碰撞)。打开 `.local/reviews/volume-graft/motion-review/supported-daily/Aqua-daily-motion.mp4` 可对照双脚和尾叶贴地、受触松支点、转步与落座。当前实验 GLB 与日用安装分开；长时间安静不会强制摆尾。
 
 当前本机离线互动预览：`.local/deliveries/def99d1/Aqua.exe`，可试阅读时碰尾、「动作 → 吹个泡泡」，或在白天活泼模式下选一次小憩，等她醒来自己玩；到位或泡泡飞过时摸她，观察两种让路。此包包含[自主玩耍记录](../evaluations/results/desktop-autonomy.md#到位后三种结果)和[快速摆尾漏碰修复](../evaluations/results/desktop-autonomy.md#快摆尾两次显示之间的接触)。双形态、七项动作、移动与朝向已从这个打包可执行文件复验。原日用 `5192dee` 保留原位，没有切换设备服务或替换安装。[桌面宿主说明](../apps/desktop-3d/README.md)维护构建、配置、交互与复验命令。2026-12-22 本机严格 P0 核验通过，四张 v1 设定图均可定位。当前使用临时双形态绑定，美术和长时间陪伴仍待验收。
 
@@ -10,7 +10,7 @@
 
 研发分支已验证[双形态在独立原生测试窗沿落脚](../evaluations/results/desktop-autonomy.md#自有原生窗沿一只鞋先承重)。约一秒呼吸中鞋底距边 1.00 / 0.33 DIP，触碰、移窗及关窗会让出支撑。本项未启用私人工作窗口，也未装入上方日用包。
 
-隔离模型已完成[腰后实穿与 193 帧复验](../evaluations/results/figure-review.md#后衬裁口与成衣复验)。双形态的尾柄穿过南瓜裤、包边和外裙；两片后衬已各自裁口，孔下保留连续布桥。打开 `.local/reviews/volume-graft/motion-review/lining-final/Aqua-motion.mp4` 看同机位正常速度对照；`{chibi,mature}/lining-fit/waist/` 内有三姿成衣、隐藏外裙与剖面。下一轮处理坐垫穿裙、满幅局部伸缩和日常低幅动作。日用资产未替换。
+隔离模型已完成[腰后实穿与 193 帧复验](../evaluations/results/figure-review.md#后衬裁口与成衣复验)。双形态的尾柄穿过南瓜裤、包边和外裙；两片后衬已各自裁口，孔下保留连续布桥。打开 `.local/reviews/volume-graft/motion-review/lining-final/Aqua-motion.mp4` 看同机位正常速度对照；`{chibi,mature}/lining-fit/waist/` 内有三姿成衣、隐藏外裙与剖面。后续的日常动作与 Mature 坐垫校准见本页开头；剩余的是转步鞋底与坐垫局部接触。日用资产未替换。
 
 ## 先复验两项用户反馈
 

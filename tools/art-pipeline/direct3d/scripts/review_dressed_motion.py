@@ -32,7 +32,7 @@ def shoe_projector(s):
             a=pr['attributes'];v=s.a(a['POSITION']);ii=s.a(a['JOINTS_0']);w=s.a(a['WEIGHTS_0']).astype(float)
             w/=np.maximum(w.sum(1,keepdims=True),1e-10);used=np.unique(s.a(pr['indices']));jia=names[joint[ii]]
             for side in parts:
-                allowed=np.isin(jia,['J_Bip_'+side+'_Foot','J_Bip_'+side+'_ToeBase','foot.'+side,'toe.'+side])
+                allowed=np.isin(jia,['J_Bip_'+side+'_Foot','J_Bip_'+side+'_ToeBase','foot.'+side,'toe.'+side,'toes.'+side])
                 chosen=used[(w[used]*allowed[used]).sum(1)>.5]
                 if len(chosen):parts[side].append((joint,ib,ii[chosen],w[chosen],v[chosen]))
     if not all(parts.values()):raise ValueError('both independently identified original shoe materials required')
@@ -60,7 +60,7 @@ def run(form,meta_path):
     for tick,world in enumerate(aa):
         gg=body(world);leaves=gg[fn][1][mask];sole=shoes(world)
         rows.append({'tick':tick,'hipToHighestLeafMm':round(float(world[hip,1,3]-leaves[:,1].max())*1000,2),
-              'lowestLeafYMm':round(float(leaves[:,1].min())*1000,2),'soleRelativeToStandingMm':{k:round((v-ref[k])*1000,2) for k,v in sole.items()},
+              'lowestLeafYMm':round(float(leaves[:,1].min())*1000,2),'absoluteSoleYMm':{k:round(v*1000,2) for k,v in sole.items()},'soleRelativeToStandingMm':{k:round((v-ref[k])*1000,2) for k,v in sole.items()},
               'tailVsClothTriangles':intersections(gg,fn)})
     seat={}
     for k,p in meta.get('poses',{}).items():
@@ -71,6 +71,7 @@ def run(form,meta_path):
              'minHipAboveHighestLeafMm':min(q['hipToHighestLeafMm'] for q in rows),
              'lowestLeafYRangeMm':[min(q['lowestLeafYMm'] for q in rows),max(q['lowestLeafYMm'] for q in rows)],
              'relativeSoleRangeMm':{k:[min(q['soleRelativeToStandingMm'][k] for q in rows),max(q['soleRelativeToStandingMm'][k] for q in rows)] for k in ref},
+             'absoluteSoleRangeMm':{k:[min(q['absoluteSoleYMm'][k] for q in rows),max(q['absoluteSoleYMm'][k] for q in rows)] for k in ref},
              'contacts':{k:{'frames':sum(q['tailVsClothTriangles'][k]>0 for q in rows),'maxTriangles':max(q['tailVsClothTriangles'][k] for q in rows)} for k in categories},'renderedSeat':seat}
     (meta_path.parent/'dressed-motion.json').write_text(json.dumps({'summary':summary,'frames':rows},indent=2)+'\n',encoding='utf8')
     print('AQUA_DAILY_DRESSED',json.dumps(summary,ensure_ascii=True),flush=True)

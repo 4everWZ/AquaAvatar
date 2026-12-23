@@ -137,6 +137,7 @@ export function createMotionEngine(options = {}) {
   let timestampMs = 0;
   let respiration = 0;
   let activity = null;
+  let tailSupport = false;
   let activityPhase = -Math.PI / 2;
   const activityValue = new Float32Array(4); // seated, read, nap, eat
   const activityVelocity = new Float32Array(4);
@@ -179,6 +180,7 @@ export function createMotionEngine(options = {}) {
     postureGazeWeight = 1;
     finEar = undefined;tactile.clear();
     tail = undefined;
+    tailSupport = false;
     urgency = 0.5;
     activeIntent.set(initialIntent.vector);
     targetIntent.set(initialIntent.vector);
@@ -231,6 +233,7 @@ export function createMotionEngine(options = {}) {
     bodyGazeTarget = intent?.gazeTarget;
     finEar = intent?.finEar;
     tail = intent?.tail;
+    tailSupport = false;
     urgency = encoded.urgency ?? 0.5;
     const nextActivity = encoded.activity ?? null;
     if (nextActivity === 'eat' && activity !== 'eat' && activityValue[3] < .01) activityPhase = -Math.PI / 2;
@@ -298,6 +301,7 @@ export function createMotionEngine(options = {}) {
 
   /** Change only the tail's continuous intent; null releases its controls. */
   function setTailIntent(intent) {
+    if(intent!==null)tailSupport=false;
     tail = intent === null ? undefined : validateMotionIntent({ prompt: 'idle', tail: intent }).tail;
     return tail;
   }
@@ -306,6 +310,7 @@ export function createMotionEngine(options = {}) {
    * Update only the spatial target (meters, Y-up, Z-forward) without changing intent.
    */
   function setTarget(target) {
+    tailSupport=false;
     if (Array.isArray(target)) {
       if (Number.isFinite(target[0])) targetX = clamp(target[0], -3.5, 3.5);
       if (Number.isFinite(target[1])) targetY = clamp(target[1], explicitNavigation ? 0 : -1.0, 1.0);
@@ -434,6 +439,8 @@ export function createMotionEngine(options = {}) {
     activityPhase = (activityPhase + dt*clamp((navigation?.omega ?? pred.omega)*.24, 1.2, 2.7)*eat) % TWO_PI;
     const bite = eat * Math.pow(.5+.5*Math.sin(activityPhase), 2);
     frame.activityPose = { seated, read, nap, eat, bite };
+    if(seated>.01||frame.locomotion!=='ground'||Math.hypot(...frame.rootVelocity)>.015)tailSupport=false;
+    frame.tailSupport=tailSupport;
     // Breathing has its own clock, independent of strides and menu changes.
     // Keep the head level as the ribcage rises over the planted pelvis.
     if (controlledHeight) {
@@ -515,10 +522,11 @@ export function createMotionEngine(options = {}) {
     setIntent,
     setTarget,
     setGazeTarget,
-    noteTouch:tactile.accept,
+    noteTouch:(...args)=>{tailSupport=false;return tactile.accept(...args);},
     clearTouch:tactile.clear,
     setTailTarget,
     setTailIntent,
+    setTailSupport:requested=>{tailSupport=requested===true&&!tail&&!activity;return tailSupport;},
     getState,
     reset,
     relocate,
