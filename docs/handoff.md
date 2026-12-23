@@ -4,7 +4,9 @@
 
 两款新尾形已在各自实测骨长、双叶厚宽与腰高下限速。见[整段日常实测及尚存穿模](../evaluations/results/figure-review.md#真实体型下的日常动作及碰撞)。打开 `.local/reviews/volume-graft/motion-review/supported-daily/Aqua-daily-motion.mp4` 可对照双脚和尾叶贴地、受触松支点、转步与落座。当前实验 GLB 与日用安装分开；长时间安静不会强制摆尾。
 
-当前本机离线互动预览：`.local/deliveries/def99d1/Aqua.exe`，可试阅读时碰尾、「动作 → 吹个泡泡」，或在白天活泼模式下选一次小憩，等她醒来自己玩；到位或泡泡飞过时摸她，观察两种让路。此包包含[自主玩耍记录](../evaluations/results/desktop-autonomy.md#到位后三种结果)和[快速摆尾漏碰修复](../evaluations/results/desktop-autonomy.md#快摆尾两次显示之间的接触)。双形态、七项动作、移动与朝向已从这个打包可执行文件复验。原日用 `5192dee` 保留原位，没有切换设备服务或替换安装。[桌面宿主说明](../apps/desktop-3d/README.md)维护构建、配置、交互与复验命令。2026-12-22 本机严格 P0 核验通过，四张 v1 设定图均可定位。当前使用临时双形态绑定，美术和长时间陪伴仍待验收。
+当前本机隔离试用：稳定压缩包 `.local/deliveries/Aqua-Desktop-Preview.zip`，已交付的直接入口 `.local/deliveries/442a97e-preview/Aqua.exe`。双击角色会聚焦同一个聊天气泡并保留长草稿；已核实 840 字中英文草稿与回看位置、两形态编辑边界、常规版独立默认尺寸和静息停留。它使用隔离资料、原日用模型，不注册全局快捷键或连接私人设备。
+
+保留的旧身份离线回滚：`.local/deliveries/def99d1/Aqua.exe`，可试阅读时碰尾、「动作 → 吹个泡泡」，或在白天活泼模式下选一次小憩，等她醒来自己玩；到位或泡泡飞过时摸她，观察两种让路。此包包含[自主玩耍记录](../evaluations/results/desktop-autonomy.md#到位后三种结果)和[快速摆尾漏碰修复](../evaluations/results/desktop-autonomy.md#快摆尾两次显示之间的接触)。双形态、七项动作、移动与朝向已从这个打包可执行文件复验。原日用 `5192dee` 保留原位，没有切换设备服务或替换安装。[桌面宿主说明](../apps/desktop-3d/README.md)维护构建、配置、交互与复验命令。2026-12-22 本机严格 P0 核验通过，四张 v1 设定图均可定位。当前使用临时双形态绑定，美术和长时间陪伴仍待验收。
 
 研发分支已有新的[对话、注视与桌面输入连续性验收](../evaluations/results/desktop-autonomy.md#对话注视与桌面输入连续性)，源码 `f803ee3` 通过隐藏双 WebView 复验；`8059b46` 的 LFM3-Omni-2B GGUF 在工作站完成合成文字、图片、语音与带声视频对照，[设备说明](../tools/jetson-chat/README.md)记录复验及资源边界。原 Orin VL 服务和日用桌宠未切换。统一对话入口已通过单次显式图片、录音与控制朗读的宿主验证，中文双工与 Orin 共驻仍需单测。研发分支的两款原始绑定已经能[从实际皮肤表面区分摸头、碰尾和碰鞋](../evaluations/results/desktop-autonomy.md#鼠标实际碰到哪一部分)，并在被道具遮挡时拒绝误触。读书时碰尾只引起局部回弹，手掌和书签保留。还可从动作菜单[吹出三维泡泡](../evaluations/results/desktop-autonomy.md#三维泡泡与尾叶)：真实叶面碰到才破，抬尾避开就飞过。造型仍需多视角候选及双形态验收。
 
@@ -14,7 +16,7 @@
 
 ## 先复验两项用户反馈
 
-[编辑框过大与日常自主活动不足](../evaluations/results/desktop-autonomy.md#5192dee-用户回测)均未关闭。先复现 123% 坐姿下的透明留白，再分别观察编辑中、退出编辑后和从未进入编辑的日常会话。保留坐姿平视和自然呼吸。
+原[编辑框与自主活动反馈](../evaluations/results/desktop-autonomy.md#5192dee-用户回测)现已拆开。隔离试用包已按实际角色框复验透明留白、底窗点击穿透、形态切换、缩放锚点与单击/双击/拖动。日常自主行为仍需较长实机观察，编辑退出、锁定和免扰分别考察；不通过强制摇尾增加活动次数。
 
 ## 当前接入范围
 
