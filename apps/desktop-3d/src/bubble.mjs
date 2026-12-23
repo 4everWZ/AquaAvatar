@@ -33,6 +33,11 @@ let speechKey, draftLayoutKey, layoutFixture = false;
 const draft = $('#draft');
 const messages = $('#messages');
 const voice = voiceComposer({ $, invoke, state:()=>chat, isCheck:()=>status?.voiceCheck===true,
+  recordAvailable:()=>status?.recordingCheck===true||status?.recordingAllowed===true,
+  recordCheck:()=>status?.recordingCheck===true,
+  canRecord:()=>tab==='chat'&&(status?.recordingCheck===true||status?.recordingAllowed===true),
+  recordSource:async()=>{if(status?.recordingCheck===true)return (await import('./short_recording.mjs')).syntheticRecording();
+    if(status?.recordingAllowed!==true)throw Error('当前录音权限不可用。');return navigator.mediaDevices.getUserMedia({audio:true,video:false});},
   report:text=>{error=text;updateControls();}, redraw:()=>updateControls(), refresh, presentReply, clearPreview, reviewTranscript });
 
 const bubbleEdge=bubbleEdgeControl({button:$('#bubble-edge'),note:$('#bubble-edge-detail'),quickStop:$('#edge-stop'),invoke,refresh});
@@ -465,6 +470,8 @@ document.addEventListener('click', async event => {
 });
 
 $('#voice-pick').addEventListener('click',()=>void readback.stop(),{capture:true});
+$('#voice-record').addEventListener('click',()=>void readback.stop(),{capture:true});
+$('#voice-preview').addEventListener('click',()=>void readback.stop(),{capture:true});
 $('#image-file').addEventListener('change', event => { void selectPhoto(event.target.files?.[0]); });
 window.addEventListener('pagehide',()=>{discardPhoto();abandonTranscript();});
 $('#composer').addEventListener('submit', event => {
@@ -525,7 +532,8 @@ if (!draftChanged && typeof saved === 'string') draft.value = saved;
 updateControls();
 if (chat.connection === 'unknown' && !chat.busy && !status?.verifying) await perform('probe');
 await host('ready');
-if (status?.bubbleGeometryCheck) await (await import('./check_bubble_edge.mjs')).bubbleGeometryCheck();
+if(status?.recordingCheck) await import('./check_short_recording.mjs');
+else if (status?.bubbleGeometryCheck) await (await import('./check_bubble_edge.mjs')).bubbleGeometryCheck();
 else if (status?.readbackCheck) await import('./check_readback.mjs');
 else if (status?.voiceCheck) await import('./check_voice.mjs');
 else if (status?.imageCheck) await import('./check_image.mjs');

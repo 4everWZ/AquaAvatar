@@ -83,6 +83,7 @@ def verified_ledge_report(row):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     modes=parser.add_mutually_exclusive_group()
+    modes.add_argument("--short-recording",action="store_true",help="Real WebView2 synthetic MediaStream short capture, no physical audio or model.")
     modes.add_argument("--home-entry",action="store_true",help="Private native settings controls and owned loopback house dispatch; never launches system browser.")
     modes.add_argument("--air-ball",action="store_true",help="Private native rendered hand/3D sphere receipts with isolated candidate models.")
     modes.add_argument("--stomach-drop",action="store_true",help="Private native drop receipt + actual WebView skin/explicit target gate with one disposable file.")
@@ -113,6 +114,7 @@ def main():
     flag="--verify-toy-play --with-ledge-support" if opts.support else "--verify-toy-play --with-contact-surface" if opts.contact else "--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
     if opts.actions: flag='--verify-actions'
     if opts.home_entry: flag='--verify-bubble-geometry --with-home-entry'
+    if opts.short_recording: flag='--verify-bubble-geometry --with-short-recording'
     if opts.editor_routing: flag="--verify-toy-play --with-editor-routing"
     if opts.gestures: flag="--verify-toy-play --with-editor-routing --with-gesture-check"
     if opts.leaf_hold: flag="--verify-toy-play --with-editor-routing --with-leaf-hold"
@@ -150,6 +152,7 @@ def main():
             os.environ.update(AQUA_VERIFY_PRIVATE_DESKTOP=name, WEBVIEW2_USER_DATA_FOLDER=profile)
             if opts.system_renderer: os.environ.pop('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS',None)
             else: os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']='--use-angle=swiftshader --enable-unsafe-swiftshader'
+            if opts.short_recording: os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']+=' --autoplay-policy=no-user-gesture-required'
             r,w = os.pipe()
             os.set_inheritable(w,True)
             os.set_inheritable(null.fileno(),True)
@@ -167,12 +170,18 @@ def main():
                 os.close(w)
             close(child.thread)
             home_seen=threading.Event()
+            recording_seen=threading.Event()
             ledge_seen=threading.Event()
             def report():
                 with os.fdopen(r,'rb') as source:
                     for line in source:
                         text=line.decode('utf-8','replace').rstrip()
                         if 'desktop verification true' in text and '"homeEntry":true' in text: home_seen.set()
+                        if opts.short_recording and text.startswith('desktop verification true {'):
+                            try:
+                                receipt=json.loads(text.split(' ',3)[3]);m=receipt['measurements']
+                                if receipt['scope'].startswith('private real WebView2 synthetic MediaStream') and {tuple(v['viewport']) for v in m}=={(310,154),(380,480)} and len(m)==2 and all(1600<=v['samples']<=192000 and .04<v['rms']<.3 and 390<v['frequency']<490 for v in m) and receipt['timeout'] and receipt['cancel'] and receipt['tabChange'] and receipt['preSendTurns']==0 and not any(receipt[k] for k in ('networkBackend','physicalInput','physicalOutput')): recording_seen.set()
+                            except (ValueError,KeyError,TypeError): pass
                         if opts.support and text.startswith('desktop verification true {'):
                             try:
                                 if verified_ledge_report(json.loads(text.split(' ', 3)[3])): ledge_seen.set()
@@ -191,6 +200,8 @@ def main():
                 result=D()
                 checked(exitcode(child.process,C.byref(result)),'read verification exit status')
                 reader.join(1)
+                if opts.short_recording and result.value==0 and not recording_seen.is_set():
+                    raise RuntimeError('Private synthetic recording fixture did not complete.')
                 if opts.support and result.value == 0 and not ledge_seen.is_set():
                     raise RuntimeError('The two-form native sole and forearm target check did not run.')
                 if opts.home_entry and result.value==0 and not home_seen.is_set():

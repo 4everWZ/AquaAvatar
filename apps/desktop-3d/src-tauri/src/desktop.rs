@@ -45,7 +45,7 @@ use super::*;
 #[cfg(feature = "desktop-tauri")]
 use std::sync::atomic::Ordering;
 #[cfg(feature = "desktop-tauri")]
-use tauri::{Manager, State, Window};
+use tauri::{Emitter, Manager, State, Window};
 
 #[cfg(feature = "desktop-tauri")]
 use aqua_companion::{
@@ -409,6 +409,7 @@ pub fn avatar_form(
     super::readback::revoke(&app,&state);
     state.decision_epoch.fetch_add(1, Ordering::AcqRel);
     state.chat.set_form(1, &form);
+    let _=app.emit_to("bubble","aqua:voice-stop",());
     state
         .chat
         .world_context(1)
@@ -514,6 +515,7 @@ pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::
         "verifying": verifying(), "doubleClickMs": unsafe{windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime()}, "gestureCheck":toy_check() && std::env::args().any(|a|a=="--with-gesture-check") || state.preview_air_ball && packaged_body_check(), "packagedBodyCheck": state.preview_air_ball && packaged_body_check(), "stomachDropCheck":toy_check() && std::env::args().any(|a|a=="--with-stomach-drop"), "bubbleGeometryCheck":super::bubble_edge::host::check(), "bubbleEdge":super::bubble_edge::host::status(&state)?, "edgeCheck":super::window_edge_fixture::enabled(), "edgeChoices":super::window_edge_fixture::choices(), "edgeModel":super::window_edge_fixture::live_choices(), "edgeTiming":super::window_edge_fixture::timing_choices(), "edgeContactPair":super::window_edge_fixture::paired_contact(), "liveCheck": live_check(), "imageCheck": image_check(), "readbackCheck": readback_check(), "readbackAllowed": readback_allowed(&state), "readbackActive": readback_check() && state.readback.active(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
         "gestureSupportRig":gesture_support_check(),"leafHoldCheck":leaf_hold_check(),"airBallAvailable":air_ball_available(&state),"airBallCheck":air_ball_check() || (state.preview_air_ball && packaged_air_ball_check()),"ownAirJourneyCheck":(air_ball_check() || (state.preview_air_ball && packaged_air_ball_check())) && std::env::args().any(|a|a=="--with-own-hand-journey"),"airBallLocalSheet":air_ball_check() || (state.preview_air_ball && packaged_review_profile().is_some()), "toyCheck": toy_check(), "editorRoutingCheck":toy_check() && std::env::args().any(|a|a=="--with-editor-routing") || state.preview_air_ball && packaged_editor_routing_check(), "ledgeSupportCheck":toy_check() && super::ledge_fixture::enabled(), "contactSurfaceCheck": toy_check() && std::env::args().any(|a|a=="--with-contact-surface"), "selfPlayCheck":natural_play_check(), "interruptPlayCheck":natural_play_touch(), "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
         "actionCheck": std::env::args().any(|a| a == "--verify-actions"),
+        "recordingCheck":super::bubble_edge::host::check() && std::env::args().any(|a|a=="--with-short-recording") && super::bubble_edge::host::on_named_non_input_scratch_desktop(),
         "observeMotion": std::env::args().any(|a| a == "--observe-motion"),
         "arrivalTolerance": aqua_companion::autonomy::MOTION_ARRIVAL_TOLERANCE,
         "chat": state.chat.action(1, "state", "")?,

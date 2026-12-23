@@ -16,6 +16,8 @@ fn stage_webview() {
         "apps/desktop-3d/src/check_home_settings.mjs",
         "apps/desktop-3d/src/chat_image.mjs",
         "apps/desktop-3d/src/chat_voice.mjs",
+        "apps/desktop-3d/src/short_recording.mjs",
+        "apps/desktop-3d/src/check_short_recording.mjs",
         "apps/desktop-3d/src/check_voice.mjs",
         "apps/desktop-3d/src/chat_readback.mjs",
         "apps/desktop-3d/src/check_readback.mjs",

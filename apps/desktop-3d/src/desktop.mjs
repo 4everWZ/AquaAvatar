@@ -670,7 +670,7 @@ try {
       if(airBallReview&&captureAirReceipt&&action.kind==='contact')captureAirReceipt(action,$('canvas'),renderer.projectPoint(action.point));
       return invoke('desktop_air_ball',{action:action.kind==='self_offer'?{...action,pointer_quiet:!privatePointerBusy}:action});
     },ready:()=>!!renderer&&!document.hidden&&!paused&&!hidden&&!loading&&!editing&&!dragging&&!manual&&!feedBlocked&&!nav?.moving()&&!$('#lock').checked&&flukeBubble.phase()==='idle'&&currentPosture==='idle'&&!toyLayer?.active(),notice});}
-  if (status.imageCheck || status.voiceCheck || status.readbackCheck) {
+  if (status.imageCheck || status.voiceCheck || status.readbackCheck || status.recordingCheck) {
     stage = 'hidden chat composer';
     if(status.readbackCheck) await window.__TAURI__.event.listen('aqua:readback-close-check',async({payload})=>{
       try {if(!(await invoke('desktop_status')).readbackActive)throw Error('no active reader before close');
