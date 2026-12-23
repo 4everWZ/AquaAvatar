@@ -195,3 +195,36 @@ test('missing motion and a cancelled life activity produce no new navigation', (
   }, null), 2);
   assert.deepEqual(calls, [[[.5, 1], { prompt: 'walk', urgency: .2 }]]);
 });
+
+test('60 seconds of genuine pass-through samples produces no settled affordance or tail motion',()=>{
+  const calls=[];const t=createTailAttention({setTailTarget:p=>calls.push(p),setTailIntent:i=>calls.push(i)});
+  const span={origin:[0,0,0],length:1};let visits=0,passing=0;
+  for(let n=0;n<50;n++){
+    let seen=false;const start=n*1200,duration=300+(n%8)*50;
+    for(let k=0;k<1200;k+=50){
+      const x=k<=duration?-.94+1.88*k/duration:1.3;
+      t.sample([x,0,0],span,start+k);t.tick(start+k);
+      const cue=t.observe().cue;
+      if(cue==='passing'){passing++;seen=true;}
+      assert.ok(cue===null||cue==='passing');
+    }
+    if(seen)visits++;
+  }
+  assert.equal(visits,50);assert.deepEqual(calls,[]);
+  console.log(`50 continuously moving visits, 60 seconds, ${passing} passing samples, 0 settled, 0 engine calls`);
+  for(const x of [.55,.9]){
+    const start=60_000+(x===.55?0:2000);
+    for(let k=0;k<=400;k+=50)t.sample([x-.3+.3*k/400,0,0],span,start+k);
+    assert.equal(t.observe().cue,'passing');
+    for(let k=450;k<=800;k+=50)t.sample([x,0,0],span,start+k);
+    const observed=t.observe();assert.equal(observed.cue,x<.79?'nearby':'at_reach');
+    t.clear();t.sample([x,0,0],span,start+1000);t.sample([x,0,0],span,start+1400);
+    assert.notEqual(t.observe().revision,observed.revision);
+    const intent={lift:.1,extension:.1,curl:.2,pointer:true,seconds:2};
+    const lease={id:x===.55?1:2,until:104,wall:100000};
+    t.apply(intent,observed.revision,start+1410,lease);
+    t.apply(intent,t.observe().revision,start+1415,lease);
+    assert.deepEqual(calls,[],'a reply from a departed visit must not attach to the new visit');
+    t.apply(null,t.observe().revision,start+1420);t.clear();
+  }
+});

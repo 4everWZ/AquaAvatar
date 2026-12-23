@@ -410,8 +410,11 @@ impl Chat {
                 return Ok(session.world.life_snapshot());
             }
             session.autonomy.desktop = true;
-            let new_target = context.pointer.is_some()
-                && session.autonomy.context.is_some_and(|prior| prior.pointer.is_none());
+            // Moving through reach is occupancy, not a request for attention.
+            // A stopped visit may start one review even after a Passing sample.
+            let settled = |cue| matches!(cue, Some(autonomy::PointerCue::Nearby | autonomy::PointerCue::AtReach));
+            let new_target = settled(context.pointer)
+                && session.autonomy.context.is_some_and(|prior| !settled(prior.pointer));
             let changed = session.autonomy.context.is_some_and(|prior| context.changed(prior))
                 || session.autonomy.use_model != use_model;
             session.autonomy.context = Some(context);
@@ -492,7 +495,7 @@ impl Chat {
                 else if !clock.lively || world.period == "深夜" { 90 }
                 else { 42 };
             session.autonomy.next_due = now + Duration::from_secs(interval);
-            if context.pointer.is_some() {
+            if settled(context.pointer) {
                 session.autonomy.pointer_review = Some(session.autonomy.next_due);
             }
             let token = Arc::new(AtomicBool::new(false));
@@ -827,6 +830,61 @@ mod tests {
         restarted.enable_desktop_actions(1).unwrap();
         assert_eq!(restarted.action(1, "state", "").unwrap().world_state.life, persisted);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn passing_visits_do_not_advance_the_normal_model_cycle() {
+        use crate::autonomy::PointerCue::{Passing, Nearby, AtReach};
+        fn prepared() -> (Chat, Arc<Model>) {
+            let backend=Arc::new(Model{replies:Mutex::new(VecDeque::from([r#"{"action":"keep"}"#;8])),requests:Mutex::new(Vec::new())});
+            let chat=Chat::new(Some(backend.clone()),ChatStore::in_memory(),true,Arc::new(|_,_|{}));
+            chat.enable_desktop_actions(1).unwrap();chat.verify_autonomy_daytime(1).unwrap();chat.set_autonomy(1,"lively");
+            { let mut s=chat.state.lock().unwrap(); let a=&mut s.sessions[0].autonomy;
+              a.context=Some(context());a.use_model=true;a.next_due=Instant::now()+Duration::from_secs(42); }
+            (chat,backend)
+        }
+        let (quiet,q)=prepared();let (moving,m)=prepared();
+        let l0=quiet.state.lock().unwrap().sessions[0].turns.len();
+        // 50 visits in a 60-second sample trace. The isolated domain test
+        // advances only the normal evaluation deadline once, at virtual 42s.
+        for n in 0..50 {
+            if n==35 {quiet.verify_autonomy_due(1).unwrap();moving.verify_autonomy_due(1).unwrap();}
+            for cue in [None,Some(Passing),Some(Passing),None] {
+                quiet.autonomy_tick(1,context(),true).unwrap();
+                moving.autonomy_tick(1,AutonomyContext{pointer:cue,..context()},true).unwrap();
+            }
+        }
+        let count=|b:&Arc<Model>|b.requests.lock().unwrap().len();
+        eprintln!("quiet={}, passing={} (normal due once)",count(&q),count(&m));
+        assert_eq!(count(&q),1);assert_eq!(count(&m),1,"transit must not preempt the normal deadline");
+        assert_eq!(quiet.state.lock().unwrap().sessions[0].turns.len(),l0);
+        assert_eq!(moving.state.lock().unwrap().sessions[0].turns.len(),l0);
+        for landed in [Nearby,AtReach] {
+            let (chat,model)=prepared();
+            let c=|p|AutonomyContext{pointer:p,..context()};
+            chat.autonomy_tick(1,c(Some(Passing)),true).unwrap();
+            assert_eq!(count(&model),0);
+            chat.autonomy_tick(1,c(Some(landed)),true).unwrap();
+            assert_eq!(count(&model),1);
+            for p in [Some(landed),Some(AtReach),Some(Nearby),None,Some(Passing),Some(landed)] {
+                chat.autonomy_tick(1,c(p),true).unwrap();
+            }
+            assert_eq!(count(&model),1,"same visit or repeated visit in cooldown");
+            assert!(model.requests.lock().unwrap()[0].contains(match landed {Nearby=>"在尾巴可绕到的近处停留",_=>"停在尾巴伸展范围边缘"}));
+            assert_eq!(chat.state.lock().unwrap().sessions[0].turns.len(),0);
+        }
+        // An ordinary due tick that coincides with a passerby is not a
+        // settled opportunity. The owner can still stop there afterwards.
+        let (due,model)=prepared();
+        due.verify_autonomy_due(1).unwrap();
+        for cue in [Passing,Passing,Nearby,Nearby] {
+            due.autonomy_tick(1,AutonomyContext{pointer:Some(cue),..context()},true).unwrap();
+        }
+        assert_eq!(count(&model),2,"the normal tick and one actual stop");
+        let (chat,model)=prepared();
+        chat.autonomy_tick(1,AutonomyContext{pointer:Some(Passing),..context()},true).unwrap();
+        chat.autonomy_tick_if(1,AutonomyContext{pointer:Some(Nearby),..context()},true,||false).unwrap();
+        assert_eq!(count(&model),0,"revoked before the settled target is admitted");
     }
 
     #[test]
