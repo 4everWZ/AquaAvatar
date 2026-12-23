@@ -104,16 +104,20 @@ pub fn desktop_scale(window: Window, percent: f64,visual:Option<EditorVisual>) -
 // No global pointer coordinates go to the renderer or the model.
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
-pub fn desktop_cursor(window: Window) -> Option<[f64; 2]> {
+pub fn desktop_cursor(window: Window) -> Result<Option<[f64; 2]>, String> {
     if window.label() != "main" {
-        return None;
+        return Ok(None);
     }
-    let point = window.cursor_position().ok()?;
-    let origin = window.inner_position().ok()?;
-    let size = window.inner_size().ok()?;
+    // Outside is valid observation; native sampling errors are not.
+    let point = window.cursor_position().map_err(|e| e.to_string())?;
+    let origin = window.inner_position().map_err(|e| e.to_string())?;
+    let size = window.inner_size().map_err(|e| e.to_string())?;
+    if size.width == 0 || size.height == 0 || !point.x.is_finite() || !point.y.is_finite() {
+        return Err("当前鼠标位置不可用。".into());
+    }
     let px = (point.x - origin.x as f64) / size.width as f64;
     let py = (point.y - origin.y as f64) / size.height as f64;
-    ((0.0..1.0).contains(&px) && (0.0..1.0).contains(&py)).then_some([px, py])
+    Ok(((0.0..1.0).contains(&px) && (0.0..1.0).contains(&py)).then_some([px, py]))
 }
 
 #[cfg(feature = "desktop-tauri")]

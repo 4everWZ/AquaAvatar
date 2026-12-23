@@ -10,7 +10,7 @@ function fixture(t) {
     if (!elements.has(name)) {
       const node = {
         hidden: true, title: '', dataset: {}, style:{}, setAttribute() {}, append() {},
-        querySelectorAll: () => [], matches: s => name === s,
+        querySelectorAll: () => [], querySelector:()=>null, matches: s => name === s,
         getBoundingClientRect: () => ({left:0, top:0, width:640, height:520}),
         hasPointerCapture: () => false, closest: () => null,
       }
@@ -20,8 +20,10 @@ function fixture(t) {
   }
   doc.querySelector = element
   doc.createElement = element
+  doc.elementFromPoint=()=>element('canvas')
   doc.hidden = false
-  win.__TAURI__ = {core:{invoke:async () => null}, event:{listen:async () => {}, emit:async () => {}}}
+  const native=[],pointerSignals=[];let failBridge=false;
+  win.__TAURI__ = {core:{invoke:async (method,args) => {if(method!=='set_click_through')return null;native.push(args.enabled);if(failBridge)throw Error('bridge offline');return args.enabled;}}, event:{listen:async () => {}, emit:async () => {}}}
   for (const [key,value] of Object.entries({document:doc, window:win, innerWidth:640, innerHeight:520})) {
     const previous = Object.getOwnPropertyDescriptor(globalThis,key)
     Object.defineProperty(globalThis,key,{configurable:true,writable:true,value})
@@ -33,7 +35,7 @@ function fixture(t) {
     touch:async (kind,point) => {seen.touch.push(kind);points.push(point)},  drag:async () => {seen.drag++},
     bubble:async action => {seen.bubble.push(action)}, edit:async enabled => {seen.edit.push(enabled)},
     editorInk:()=>({left:.35,right:.65,top:.2,bottom:.8,hit:point=>Boolean(ink(point[0],point[1]))}),
-    visible:async () => {}, error:error => {throw error}}
+    visible:async () => {}, pointer:(p,busy)=>pointerSignals.push({p,busy}), error:error => {throw error}}
   const controls = installControls(ui)
   function pointer(type, x=320, y=310, opts={}) {
     const e = new Event(type, {bubbles:true,cancelable:true})
@@ -45,7 +47,7 @@ function fixture(t) {
   }
   const tap=(x,y) => {pointer('pointerdown',x,y); pointer('pointerup',x,y)}
   const settleSingles=()=>new Promise(resolve=>setTimeout(resolve,180)); // 100ms native pairing window + 40ms delivery margin
-  return {seen,points,pointer,tap,settleSingles,controls,setInk(fn){ink=fn},lock(){locked=true},replacement(){elements.delete('canvas')}}
+  return {seen,points,pointer,tap,settleSingles,controls,native,pointerSignals,failBridge(v){failBridge=v},setInk(fn){ink=fn},lock(){locked=true},replacement(){elements.delete('canvas')}}
 }
 
 test('a transparency or toolbar-bridge race cannot start a touch, edit, chat or pickup', t => {
@@ -97,3 +99,48 @@ test('locked body drag remains locked, right-click on the visible pet still enab
   await f.controls.command('hide'); await f.controls.command('show')
   assert.deepEqual(f.seen.bubble,[])
 })
+
+test('a failed or slow native cursor sample relinquishes the host; only a fresh hit recovers', async t => {
+  const f=fixture(t),body=[.5,.5],blank=[.01,.01];
+  for(const editing of [false,true]){
+    if(editing)await f.controls.command('edit');
+    assert.equal(await f.controls.probe(body),false);
+    assert.equal(await f.controls.probe(Promise.reject(Error('cursor unavailable'))),true);
+    assert.deepEqual(f.pointerSignals.at(-1),{p:null,busy:true});assert.equal(f.native.at(-1),true);
+    assert.equal(await f.controls.probe(body),false);
+    let late;const stuck=new Promise(r=>{late=r;});
+    assert.equal(await f.controls.probe(stuck),true);assert.equal(await f.controls.probe(body),undefined);
+    late(body);await Promise.resolve();await Promise.resolve();
+    assert.equal(f.native.at(-1),true);assert.equal(await f.controls.probe(body),false);
+    // Failed bridge acknowledgements are not reported as passing.
+    f.failBridge(true);assert.equal(await f.controls.probe(Promise.reject(Error('cursor unavailable'))),null);
+    f.failBridge(false);assert.equal(await f.controls.probe(blank),true);assert.equal(await f.controls.probe(body),false);
+  }
+  assert.deepEqual(f.seen.touch,[]);assert.deepEqual(f.seen.bubble,[]);assert.equal(f.seen.drag,0);
+});
+
+test('a temporarily unacknowledged handoff is retried without consuming a stale cursor result',async t=>{
+  const f=fixture(t),body=[.5,.5];let release;
+  assert.equal(await f.controls.probe(body),false);
+  f.failBridge(true);
+  const stuck=new Promise(resolve=>{release=resolve;});
+  assert.equal(await f.controls.probe(stuck),null);
+  assert.equal(await f.controls.probe(body),undefined);
+  f.failBridge(false);await new Promise(r=>setTimeout(r,240));
+  assert.equal(await f.controls.probe(body),true);
+  assert.deepEqual(f.native,[true,true]);
+  release(body);await Promise.resolve();await Promise.resolve();
+  assert.equal(f.native.at(-1),true);
+  assert.equal(await f.controls.probe(body),false);
+  assert.deepEqual(f.native,[true,true,false]);
+});
+
+test('broken hit projection cancels a still-pressed gesture but preserves its older completed tap',async t=>{
+  const f=fixture(t);f.tap();
+  f.setInk(()=>{throw Error('projection failed');});
+  assert.equal(await f.controls.probe([.5,.5]),true);
+  f.setInk(()=>'body');f.pointer('pointerdown');
+  assert.equal(await f.controls.probe(Promise.reject(Error('cursor unavailable'))),true);
+  f.pointer('pointermove',400,310);f.pointer('pointerup');f.pointer('dblclick');
+  await f.settleSingles();assert.deepEqual(f.seen.touch,['poke']);assert.equal(f.seen.drag,0);assert.deepEqual(f.seen.bubble,[]);
+});

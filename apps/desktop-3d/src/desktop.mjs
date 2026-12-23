@@ -752,8 +752,7 @@ try {
     stage='real private Win32 editor routing';wire();await permit(false);
     const rows=[];
     const wait=ms=>new Promise(r=>setTimeout(r,ms));
-    const test=async(form,name,p,ignore)=>{
-      if(await controls.probe(p)!==ignore)throw Error(form+' '+name+' JS policy wrong');
+    const verifyRoute=async(form,name,p,ignore)=>{
       await wait(100);
       const trace=await invoke('verify_editor_route',{point:p});
       rows.push({form,name,ignore,...trace});
@@ -761,6 +760,9 @@ try {
           (ignore ? trace.bottomNativeHitTests<1 : trace.bottomNativeHitTests!==0) ||
           trace.actualMouseDown!==0)throw Error(form+' '+name+' native routing '+JSON.stringify(trace));
     };
+    const test=async(form,name,p,ignore)=>{if(await controls.probe(p)!==ignore)throw Error(form+' '+name+' JS policy wrong');await verifyRoute(form,name,p,ignore);};
+    const {checkCursorFailure}=await import('./desktop_diagnostics.mjs');
+    const failure=(form,mode,point)=>checkCursorFailure({form,mode,point,probe:p=>controls.probe(p),test,verifyRoute,busy:()=>privatePointerBusy});
     const mid=e=>{const q=e.getBoundingClientRect();return [(q.left+q.width/2)/innerWidth,(q.top+q.height/2)/innerHeight];};
     for(const form of ['chibi','mature']){
       if(form==='mature')await switchForm(form);
@@ -783,9 +785,13 @@ try {
       await test(form,'top-drawn-line',[(box.left+box.width/2)/innerWidth,box.top/innerHeight],false);
       await test(form,'outside-margin',[.01,.01],true);
       await test(form,'done-button',mid($('.done')),false);
+      await failure(form,'edit',mid($('.grip.ne')));
       $('.done').click();await wait(50);
       if(controls.editing())throw Error('editor remained');
       await test(form,'exit-transparent',[.01,.01],true);
+      renderer.render(frame);const body=[ink,...Array.from({length:12},(_,i)=>[.5,.25+i*.04])].find(p=>renderer.contactAt(...p).part&&document.elementFromPoint(p[0]*innerWidth,p[1]*innerHeight)===$('canvas'));
+      if(!body)throw Error(form+' ordinary fixture lacks visible body');await failure(form,'ordinary',body);
+      await test(form,'ordinary-transparent',[.01,.01],true);
       const s=await invoke('desktop_status');
       if(s.bubbleEdge?.session!=null)throw Error('unapproved window sensing session');
     }

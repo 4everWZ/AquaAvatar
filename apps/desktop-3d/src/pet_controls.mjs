@@ -3,6 +3,25 @@
 import { base, gesture, petGesture, corners, handleScale, clampScale, relativePoint, editorRectangle, editorLine, tapArbiter } from './pet_gesture.mjs';
 
 const $ = selector => document.querySelector(selector);
+const CURSOR_PERIOD_MS = 45;
+
+// A timed-out sample is never reused, and an unresolved bridge request still
+// occupies its single slot. Only a new observation may restore input ownership.
+function cursorProbeGate(waitMs=3*CURSOR_PERIOD_MS) {
+  let flight=null;
+  return {
+    get busy(){return flight!==null;},
+    async read(readCursor){
+      if(flight)throw Error('cursor request already pending');
+      const job=Promise.resolve().then(readCursor);flight=job;
+      const finished=()=>{if(flight===job)flight=null;};
+      job.then(finished,finished);
+      let timer;
+      try{return await Promise.race([job,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('cursor sample unavailable')),waitMs);})]);}
+      finally{clearTimeout(timer);}
+    },
+  };
+}
 
 export function installControls(ui) {
   const { invoke } = window.__TAURI__.core;
@@ -319,12 +338,30 @@ export function installControls(ui) {
   }).catch(ui.error);
   // A static region would cut off moving extremities. Probe a single
   // sample of the current skinned surface only while the cursor is in the window.
-  let pass = false, pending = false;
+  let pass=false,pending=false,lost=false,retryAt=0;
+  const cursor=cursorProbeGate();
+  async function yieldUnknownRoute(){
+    if(lost&&(pass===true||pass===null&&performance.now()<retryAt))return pass;
+    lost=true;
+    try{pass=await invoke('set_click_through',{enabled:true})===true?true:null;}
+    catch{pass=null;}
+    if(pass===null)retryAt=performance.now()+5*CURSOR_PERIOD_MS;
+    return pass;
+  }
   async function probe(sample) {
     if (pending || (document.hidden && !ui.verifying)) return;
+    if(cursor.busy){
+      // The cursor RPC can still be stuck when its first passive-route acknowledgement failed.
+      // Retry only the route after a short backoff; never queue a second cursor request.
+      if(lost&&pass===null&&performance.now()>=retryAt){
+        pending=true;try{return await yieldUnknownRoute();}finally{pending=false;}
+      }
+      return;
+    }
     pending = true;
     try {
-      const point = ui.verifying ? sample : await invoke('desktop_cursor');
+      const point = await cursor.read(()=>ui.verifying ? sample : invoke('desktop_cursor'));
+      if(point!==null&&(!Array.isArray(point)||point.length!==2||!point.every(v=>Number.isFinite(v)&&v>=0&&v<1)))throw Error('invalid cursor sample');
       if(editing()&&!grip&&(editSize?.[0]!==innerWidth||editSize?.[1]!==innerHeight))refreshEditorBounds();
       const element = point && document.elementFromPoint(point[0] * innerWidth, point[1] * innerHeight);
       // Native cursor polling already exists: cancel if the window or pointer
@@ -339,17 +376,19 @@ export function installControls(ui) {
       // While outside, keep the window passive until the next confirmed hit.
       const ignore = !controls && !ink;
       if (pass !== ignore) pass = await invoke('set_click_through', { enabled: ignore });
-      return pass;
+      lost=false;return pass;
     } catch (error) {
-      if(leafSeed){leafConsumed=true;stopLeafHold();}
-      if (ui.verifying) throw error;
-      ui.pointer(null,true); // An unknown hit cannot open an autonomous toy opportunity.
-      if(editing()){ if(!pass)pass=await invoke('set_click_through',{enabled:true}).catch(()=>pass); }
-      else if(pass)pass=await invoke('set_click_through',{enabled:false}).catch(()=>pass);
+      // A lost sample or broken projection is not permission to capture pixels.
+      // Cancel only an unfinished press; a completed tap retains its own receipt.
+      grip=null;clearPress();close();
+      try{ui.pointer(null,true);}catch{} // Unknown cannot grant private play.
+      // Reassert the route on the first loss even if the last-known state was
+      // passive. An unanswered native write is not a successful handoff.
+      return await yieldUnknownRoute();
     } finally { pending = false; }
   }
   if (!ui.verifying) {
-    const timer = setInterval(probe, 45);
+    const timer = setInterval(probe, CURSOR_PERIOD_MS);
     window.addEventListener('pagehide', () => clearInterval(timer), { once: true });
   }
   sync();

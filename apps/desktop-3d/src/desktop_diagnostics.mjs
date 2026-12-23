@@ -265,3 +265,25 @@ export async function capturePoses(host) {
   await invoke('desktop_pose_sheet', { png: Array.from(new Uint8Array(await blob.arrayBuffer())) });
   await invoke('desktop_verify', { passed:true, stage:'pose sheet captured for visual review' });
 }
+
+// Only called on the existing private non-input Win32 editor-routing desktop.
+// Rejections/deferred samples exercise the same host routing path as normal
+// cursor failures; verifyRoute measures actual HWND style and WindowFromPoint.
+export async function checkCursorFailure({form,mode,point,probe,test,verifyRoute,busy}) {
+  const name=step=>mode+'-cursor-'+step;
+  await test(form,name('before'),point,false);
+  if(await probe(Promise.reject(Error('fixture cursor rejected')))!==true)throw Error(name('rejected'));
+  if(!busy())throw Error(name('unknown pointer was treated as quiet'));
+  await verifyRoute(form,name('rejected'),point,true);
+  await test(form,name('recover-rejected'),point,false);
+  let resolve;
+  const deferred=new Promise(r=>{resolve=r;});
+  const started=performance.now();
+  const timeout=await probe(deferred);
+  if(timeout!==true||performance.now()-started<100||!busy())throw Error(name('timeout'));
+  await verifyRoute(form,name('timeout'),point,true);
+  if(await probe(point)!==undefined)throw Error(name('overlapping cursor request'));
+  resolve(point);await new Promise(r=>setTimeout(r,60));
+  await verifyRoute(form,name('late-result'),point,true);
+  await test(form,name('recover-timeout'),point,false);
+}
