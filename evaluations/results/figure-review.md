@@ -145,6 +145,10 @@ Mature 原坐垫宽且高，同镜头只隐藏座具，裙侧两组浅蓝块消�
 
 每 150 ms 对候选蒙皮做一次精确距离测量，中间帧用关节运动的保守上界检查是否仍在 0–3 mm 内；超过 200 ms 的旧结果立即失效。仅显式申请时编制接触数据。在同一台 Windows 笔记本，站定后单次接触读取的 P95 为 Chibi 1.72 / Mature 0.97 ms；尚未做 Orin 长时资源实测。
 
+动作观感复核（2026-12-23）：作者退回了这段 8 秒工作样片。尾柄至叶缘随动和衣料相对腰身的变化不足，画面读成刚体。以上毫米级结论记录几何与接触子项；本轮外观与动作未通过，后续以同动作实拍渲染、全速、局部慢镜与独立复查再判断。
+
+将实录蒙皮按面面积取样，逐层做三维刚体配准，并用已安装 Lida `chain_metrics` 按髋固定点作参照。[表面审查工具](../../tools/art-pipeline/direct3d/scripts/audit_soft_surfaces.py)在首段触碰中测得 Chibi / Mature 整尾的最大刚配准 RMS 残差 6.69 / 11.40 mm，但每片末叶单独拟合都低于 0.001 mm。转步时 Q 外裙为 29.63 mm、Mature 左/右片为 13.88 / 11.64 mm；Q 的两层内衬、Mature 后衬均为零并固定于髋。记录按每片 400 个面面积样本、每三物理帧一次；单叶小区域另用高密采样复核。后续单独考查叶片[受尾柄弯曲产生的弦向曲率](https://pubmed.ncbi.nlm.nih.gov/17671317/)、局部受力和留孔布层的摆动。
+
 复现：[日常连续片](../../tools/art-pipeline/direct3d/scripts/render_daily_motion_review.mjs)、[逐帧衣物和足底核对](../../tools/art-pipeline/direct3d/scripts/review_dressed_motion.py)、[实际蒙皮边界](../../tools/art-pipeline/direct3d/scripts/audit_caudal_runtime.mjs)。
 
 ## Mature 独立眼动复验

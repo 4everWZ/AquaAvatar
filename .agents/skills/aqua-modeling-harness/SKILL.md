@@ -19,6 +19,7 @@ Use this skill whenever refining, auditing, or upgrading the 3D Blender assets a
    - Any **missing textures**, unweighted tail vertices, `> 4` bone influences per vertex on WebGL2-exported skins, or broken AI Care BlendShapes.
    - Any **muddy grey/lilac cast on snowy-white lace/bows**, Cycles noise on `Principled` bow knots mixed into `Emission` toon scenes, or EEVEE black-dot outline artifacts on fingers.
 5. **Mechanical pass never replaces visual sign-off.** Every milestone must be inspected across all 11 standard views, tail-junction macros (`fluke-side`, `fluke-top`, `fluke-rear-3q`), face close-up, AI Care 2x2 expression sheet, and posed deformation stress shots (`pose-wag-L`, `pose-wag-R`, `pose-lift`).
+6. **Review real movement before delivery.** A body can pass clearance tests and still look like a rigid prop. Follow the [matched reference, full-speed/slow-motion and independent review gate](references/milestone-protocol.md#motion-review-author-implementation-and-independent-sign-off) for each movement or deformation change.
 
 ## End-to-End Harness Workflow
 
