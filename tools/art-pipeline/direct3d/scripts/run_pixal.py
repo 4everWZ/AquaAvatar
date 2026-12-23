@@ -16,7 +16,7 @@ if a.art_source=='selected-turnaround':
  from prepare_selected_turnaround import check
  if a.matte=='shadow-separated':raise SystemExit('Shadow separation is a legacy control.')
  a.views=Path(a.views or L/'calibration'/('turnaround-'+a.asset.split('-')[0])).resolve()
- try:current_receipt=check(a.views,a.asset,a.condition)
+ try:current_receipt=check(a.views,a.asset,a.condition,require_alpha=True)
  except (ValueError,KeyError,OSError) as e:raise SystemExit(str(e)) from None
  if a.check_views:
   print(json.dumps(current_receipt,ensure_ascii=False,indent=2));raise SystemExit(0)

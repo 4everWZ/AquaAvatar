@@ -26,6 +26,14 @@ done
 # 去掉 --check-inputs 才会提交一次采样，已完成的同条件结果不会被覆盖。
 ```
 
+在生成的私有工作目录读取 `*-result.json`，取其中实际输出的 `subfolder/filename`。用 [四视图审查](../../../../tools/art-pipeline/direct3d/scripts/review_selected_mesh.py)生成 `four-angle-review.png` 和 `review.json`：
+
+```bash
+"$Q" "$T/scripts/review_selected_mesh.py" --repo "$PWD" --views "$W/calibration/turnaround-$form" --mesh "$MESH" --result-receipt "$RECEIPT" --scope new-sample --out "$W/reviews/selected-$form"
+```
+
+`--views` 内四张 RGB、相应的 `*-alpha.png` 和 `viewbook.json` 可随原配准跨机使用；未接受的 90° 无输入、无分数。真三角面的统一正交投影只用 0°/180° 定比例和位置，45°/135° 不再重配准。按留出角分别读轮廓 IoU 与双向边界误差（除以身体高 H）；深度、衣层、身份与外观仍以实际转台和原画检查。投影裁切或半透明材料未被模拟时，不把几何轮廓分数当作角色可见外观。
+
 先看各形态的 `$W/calibration/turnaround-<form>/registered-views.jpg`，再比同镜头下真实生成网格与两张斜视、已认可的尾根/衣层和形态各自的轮廓。仅在这次四视条件的生成实际完成后报告新结果。工作站已对两个形态分别核查实际输入、固定的 ComfyUI 提交和已有离线权重；当时两张 3090 都在运行其他计算，未开始本轮采样。下文保留历史三视结果与命令。
 
 ## 历史对照：12 月 18 日六张 4K 图与 Chibi 三视生成

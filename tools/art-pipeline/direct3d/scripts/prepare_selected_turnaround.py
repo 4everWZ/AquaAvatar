@@ -97,18 +97,19 @@ def prepare(slots,form,out,res=1024):
         if clipped:raise ValueError(f"Registered {name} would clip actual artwork; review landmarks before any generation.")
         black=Image.new("RGB",(res,res));black.paste(frame,mask=alpha)
         images[name]=black,frame
-        items[name]={"yaw":r["yaw"],"role":"input" if name in ("front","back") else "held-out","slot":r["id"],"source":r["source"],"review":r["review"],"landmarks":r["landmarks"],"source_size":list(mat.size),"rgb_digest":hashlib.sha256(black.tobytes()).hexdigest(),"ink_bounds":ink}
+        items[name]={"yaw":r["yaw"],"role":"input" if name in ("front","back") else "held-out","slot":r["id"],"source":r["source"],"review":r["review"],"landmarks":r["landmarks"],"source_size":list(mat.size),"rgb_digest":hashlib.sha256(black.tobytes()).hexdigest(),"alpha_digest":hashlib.sha256(alpha.tobytes()).hexdigest(),"ink_bounds":ink}
     book={"art_source":"selected-turnaround","set_id":PACK,"asset":form+"-fullbody","size":res,"pose":"neutral-standing","frame":{"width_per_stance_height":side,"vertical_centre_per_stance_height":y},"panels":items}
     out.mkdir(exist_ok=True,parents=True);plate=Image.new("RGB",(4*255,300),"#263041");draw=ImageDraw.Draw(plate)
     for i,(name,(black,frame)) in enumerate(images.items()):
         black.save(out/(name+".png"))
+        frame.getchannel("A").save(out/(name+"-alpha.png"))
         tile=Image.new("RGB",(245,245),"#999cab");mini=frame.resize((245,245),Image.Resampling.LANCZOS);tile.paste(mini,mask=mini.getchannel("A"))
         plate.paste(tile,(i*255,30));draw.text((i*255+4,8),f"{form}  {ANGLES[name]} deg  {items[name]['role']}",fill="white")
     plate.save(out/"registered-views.jpg",quality=93)
     (out/"viewbook.json").write_text(json.dumps(book,ensure_ascii=False,indent=2)+"\n",encoding="utf8")
-    return check(out,form+"-fullbody","front-back")
+    return check(out,form+"-fullbody","front-back",require_alpha=True)
 
-def check(folder,asset,condition):
+def check(folder,asset,condition,*,require_alpha=False):
     form,part=asset.split("-",1)
     if part!="fullbody":raise ValueError("Selected turnaround is dressed whole body; no same-pose isolated tail specimen was supplied.")
     if condition not in ("front-only","front-back"):raise ValueError("The selected turnaround has no accepted 90-degree conditioning view.")
@@ -116,6 +117,11 @@ def check(folder,asset,condition):
     if (book.get("art_source"),book.get("set_id"),book.get("asset"),book.get("pose"))!=("selected-turnaround",PACK,asset,"neutral-standing"):raise ValueError("Stale or cross-form selected-turnaround registration.")
     if set(book["panels"])!=set(ANGLES):raise ValueError("Selected camera registry must contain 0,45,135,180 only.")
     active=["front"] if condition=="front-only" else ["front","back"]
+    # Existing checked RGB-only viewbooks remain valid generation inputs.
+    # Portable review requires all four original registered alpha files.
+    alpha_present=[bool(book["panels"][name].get("alpha_digest")) or (path/(name+"-alpha.png")).exists() for name in ANGLES]
+    if (require_alpha or any(alpha_present)) and not all(alpha_present):
+        raise ValueError("Registered alpha pack is incomplete.")
     for name,yaw in ANGLES.items():
         r=book["panels"][name]
         if r.get("yaw")!=yaw or r.get("slot")!=f"{form}.{yaw}" or r.get("review") not in ("retained","review-ready") or r.get("role")!=("input" if name in ("front","back") else "held-out"):
@@ -123,7 +129,14 @@ def check(folder,asset,condition):
         with Image.open(path/(name+".png")) as im:
             if im.format!="PNG" or im.mode!="RGB" or im.size!=(book["size"],book["size"]) or hashlib.sha256(im.tobytes()).hexdigest()!=r.get("rgb_digest"):
                 raise ValueError(f"Registered input or holdout changed: {name}. Prepare again from the owner's selected source.")
-    return {"art_source":"selected-turnaround","set_id":PACK,"form":form,"pose":"neutral-standing","inputs":{name:ANGLES[name] for name in active},"held_out":{name:ANGLES[name] for name in ANGLES if name not in active}}
+        if require_alpha or all(alpha_present):
+            alpha_path=path/(name+"-alpha.png")
+            if not alpha_path.is_file() or not r.get("alpha_digest"):
+                raise ValueError(f"Missing registered alpha: {name}")
+            with Image.open(alpha_path) as im:
+                if im.format!="PNG" or im.mode!="L" or im.size!=(book["size"],book["size"]) or hashlib.sha256(im.tobytes()).hexdigest()!=r["alpha_digest"]:
+                    raise ValueError(f"Registered alpha changed: {name}. Recreate from the owner's selected source.")
+    return {"art_source":"selected-turnaround","set_id":PACK,"form":form,"pose":"neutral-standing","inputs":{name:ANGLES[name] for name in active},"held_out":{name:ANGLES[name] for name in ANGLES if name not in active},"conditioned_rgb":{name:book["panels"][name]["rgb_digest"] for name in active},"held_out_alpha":{name:book["panels"][name].get("alpha_digest") for name in ANGLES if name not in active}}
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--slots",type=Path,required=True);p.add_argument("--form",choices=["mature","chibi"],required=True);p.add_argument("--out",type=Path)

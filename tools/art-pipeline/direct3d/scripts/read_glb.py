@@ -21,4 +21,9 @@ def normals(vertices,faces):
  for i in range(0,len(faces),150000):
   f=faces[i:i+150000];a,b,c=(vertices[f[:,k]] for k in range(3));n=np.cross(b-a,c-a)
   for k in range(3):np.add.at(ns,f[:,k],n)
- ns/=np.maximum(1e-16,np.linalg.norm(ns,axis=1,keepdims=True));return ns
+ # Normalize in the same fixed-size blocks; avoid a mesh-wide squared
+ # temporary array on multi-million-vertex outputs.
+ for i in range(0,len(ns),150000):
+  n=ns[i:i+150000]
+  n/=np.maximum(1e-16,np.linalg.norm(n,axis=1,keepdims=True))
+ return ns
