@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createBodyTouchGate} from './body_touch_attention.mjs';
 import {tapArbiter} from './pet_gesture.mjs';
-import {touchSideFromEyes} from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
+import {touchSideFromEyes,aboveBookPoint} from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
 const point={part:'body',x:.4,y:.62},cue={side:'L',target:[-.1,.28,.36]};
 function context(){return {eligible:true,owner:{},limiter:{},epoch:3,revision:5,posture:'read'};}
 test('real eye projection chooses anatomical labels instead of hardcoding the screen side',()=>{
@@ -10,6 +10,14 @@ test('real eye projection chooses anatomical labels instead of hardcoding the sc
   assert.equal(touchSideFromEyes(.4,q),'L');assert.equal(touchSideFromEyes(.4,m),'R');
   assert.equal(touchSideFromEyes(.6,q),'R');assert.equal(touchSideFromEyes(.6,m),'L');
   assert.equal(touchSideFromEyes(.5,q),null);assert.equal(touchSideFromEyes(.4,[q[0],q[0]]),null);
+});
+test('reading cue keeps the actual lateral hit and uses only a visible pair of eyes and book hands',()=>{
+  const eyes=[[.47,.35],[.53,.37]],hands=[[.4,.54],[.6,.58]];
+  const p=aboveBookPoint(.592,eyes,hands);assert.equal(p[0],.592);assert.ok(Math.abs(p[1]-.26)<1e-6);
+  assert.equal(aboveBookPoint(.4,hands,eyes),null);
+  assert.equal(aboveBookPoint(.4,eyes,[[2,.6],hands[1]]),null);
+  assert.equal(aboveBookPoint(.4,[[.47,.1],[.53,.1]],hands),null);
+  assert.equal(aboveBookPoint(.4,eyes,null),null);
 });
 test('body tap capture is release-time, immutable, current and used once',()=>{
   const g=createBodyTouchGate(),c=context(),p={...cue,target:[...cue.target]},t=g.capture(point,c,p);

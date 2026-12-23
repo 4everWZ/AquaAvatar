@@ -44,9 +44,9 @@ let toySight=null,edgeSight=null,touchSight=null,touchSightTimer=null,doubleClic
 function updateSight(){engine.setGazeTarget(edgeSight??toySight??touchSight);}
 function sight(owner,p){if(owner==='edge')edgeSight=p;else toySight=p;updateSight();}
 function clearTouchSight(){clearTimeout(touchSightTimer);touchSightTimer=null;touchSight=null;updateSight();}
-function startTouchSight(target){
+function startTouchSight(target,raisedFromBook=false){
   clearTimeout(touchSightTimer);touchSight=target;updateSight();
-  touchSightTimer=setTimeout(clearTouchSight,230);return true;
+  touchSightTimer=setTimeout(clearTouchSight,raisedFromBook?19*1000/60:230);return true;
 }
 function reflectTouch(point){
   // Only a fleeting gaze overlay: no tactile/mood/interaction/life receipts.
@@ -490,7 +490,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
     prepareTouch:point=>{
       if(point.part==='body'){
         const context=bodyTouchContext();
-        const cue=context.eligible&&!edgeSight&&!toySight?renderer.bodyTouchSight([point.x,point.y],[frame.rootPosition[0],frame.rootPosition[1]+EYE_HEIGHT,frame.rootPosition[2]]):null;
+        const cue=context.eligible&&!edgeSight&&!toySight?renderer.bodyTouchSight([point.x,point.y],[frame.rootPosition[0],frame.rootPosition[1]+EYE_HEIGHT,frame.rootPosition[2]],form==='mature'&&currentPosture==='read'):null;
         const token=bodyTouchGate.capture(point,context,cue);return token?{...point,bodyAttention:token}:point;
       }
       if(point.part!=='tail')return point;
@@ -524,7 +524,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
         touchSequence++;attention.interruptPrivate();if(ownBubble)clearBubble();
         if(engine.noteTouch(kind,{attentionOnly:true,side:body.cue?.side??null})){
           if(gestureCheck)gestureCheck.directedTouches=(gestureCheck.directedTouches??0)+1;
-          if(body.cue&&!edgeSight&&!toySight){startTouchSight(body.cue.target);if(gestureCheck)gestureCheck.attentionPulses=(gestureCheck.attentionPulses??0)+1;}
+          if(body.cue&&!edgeSight&&!toySight){startTouchSight(body.cue.target,body.cue.raisedFromBook);if(gestureCheck)gestureCheck.attentionPulses=(gestureCheck.attentionPulses??0)+1;}
         }
       }else engine.noteTouch(kind);
     },
@@ -711,7 +711,7 @@ try {
     const {checkBodyAttention}=await import('./check_body_attention.mjs');
     const body=await checkBodyAttention({supportRig:gestureSupportRig,trace,invoke,doubleClickMs,switchForm,posture,canvas:()=>$('canvas'),rig:()=>checkRig,pose:()=>frame,
       hit:(x,y)=>renderer.contactAt(x,y).part,hitRow:(xs,y)=>renderer.contactsOnRow(xs,y).map(q=>q.part),
-      cue:point=>renderer.bodyTouchSight(point,[frame.rootPosition[0],frame.rootPosition[1]+EYE_HEIGHT,frame.rootPosition[2]]),
+      cue:point=>renderer.bodyTouchSight(point,[frame.rootPosition[0],frame.rootPosition[1]+EYE_HEIGHT,frame.rootPosition[2]],form==='mature'&&currentPosture==='read'),
       closeBubble:()=>bubble('close'),
       preparePair:async(prompt,supported)=>{
         clearTouchSight();const twin=await loadEngine(),twinLimiter=createCaudalFrameLimiter(checkRig,gestureSupportRig?{elastic:true,cloth:true,shaftTissue:true}:undefined);

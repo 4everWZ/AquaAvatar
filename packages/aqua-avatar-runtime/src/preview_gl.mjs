@@ -30,6 +30,15 @@ export function touchSideFromEyes(x,eyes){
   return x<lo.x?lo.side:x>hi.x?hi.side:null;
 }
 
+// The side is still the actual touched pixel. Only the vertical gaze target rises
+// relative to this particular posed face and the hands supporting its book.
+export function aboveBookPoint(x,eyes,hands){
+  const visible=q=>Array.isArray(q)&&q.length===2&&q.every(v=>Number.isFinite(v)&&v>=0&&v<=1);
+  if(!Number.isFinite(x)||x<0||x>=1||![eyes,hands].every(q=>Array.isArray(q)&&q.length===2&&q.every(visible)))return null;
+  const eye=(eyes[0][1]+eyes[1][1])*.5,hand=(hands[0][1]+hands[1][1])*.5;
+  const y=eye-.5*(hand-eye);return hand>eye&&y>0&&y<1?[x,y]:null;
+}
+
 // The toy is a flat desktop prop. Choose one consistent foreground depth for
 // its camera ray, relative to the two real eye pivots; it is not a 3-D contact.
 export function projectFaceTarget(point, vp, eye, height, solverEye) {
@@ -716,11 +725,18 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     return projectFaceTarget(point,vp,eye,asset.height,solverEye);
   }
   // Called at a completed visible body hit, before delayed single-tap arbitration.
-  function bodyTouchSight(point,solverEye){
+  function bodyTouchSight(point,solverEye,liftFromBook=false){
     if(disposed||!posedWorld||eyePivots.some(i=>i<0)||!Array.isArray(point)||point.length!==2||!point.every(Number.isFinite)||point.some(x=>x<0||x>=1))return null;
     const eyes=eyePivots.map((i,k)=>({side:k===0?'L':'R',point:projectPoint(Array.from(posedWorld[i].slice(12,15)))}));
     if(eyes.some(q=>!q.point))return null;const side=touchSideFromEyes(point[0],eyes.map(q=>({side:q.side,x:q.point[0]})));
-    const target=side&&gazeTarget(point,solverEye);return target?{side,target}:null;
+    if(!side)return null;
+    if(liftFromBook&&posedFrame?.activityPose?.read>.95){
+      const anchors=getActivityAnchors(asset.nodes,posedWorld,posedFrame);
+      const lifted=aboveBookPoint(point[0],eyes.map(q=>q.point),anchors?.hands?.map(projectPoint));
+      const target=lifted&&gazeTarget(lifted,solverEye);
+      if(target&&target[1]>solverEye[1])return {side,target,raisedFromBook:true};
+    }
+    const target=gazeTarget(point,solverEye);return target?{side,target}:null;
   }
   function flukeContact(center,radius){
     if(disposed||!posedWorld)return null;
