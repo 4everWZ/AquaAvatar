@@ -1,0 +1,138 @@
+// Private packaged native test. Ordinary UI and sampled runtime support are distinct from full mesh certificates.
+import {evaluatePoseWorldMatrices,getAirBallArmBindings} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));const need=(v,msg)=>{if(!v)throw Error(msg);};const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+export async function checkOwnDesk(h){
+ const rows=[],photos=[],sequence=[],video=[],sideSources=[];let captureFirst=false,sequenceStart=null,videoTick=0;
+ // Non-preserved WebGL drawing buffers may clear at an awaited task boundary. Read actual pixels immediately after normal render.
+ function rawCapture(){
+  h.render();const frame=snap().t,source=h.canvas(),g=source.getContext('webgl2'),w=source.width,ht=source.height;
+  const bytes=new Uint8Array(w*ht*4);g.readPixels(0,0,w,ht,g.RGBA,g.UNSIGNED_BYTE,bytes);need(g.getError()===g.NO_ERROR,'actual screenshot readPixels failed');
+  let count=0,top=ht,bottom=-1,left=w,right=-1;const data=new Uint8ClampedArray(bytes.length);
+  for(let y=0;y<ht;y++){const src=(ht-1-y)*w*4,dst=y*w*4;data.set(bytes.subarray(src,src+w*4),dst);for(let x=0;x<w;x++){if(data[dst+4*x+3]>180){count++;top=Math.min(top,y);bottom=Math.max(bottom,y);left=Math.min(left,x);right=Math.max(right,x);}}}
+  need(count>w*ht*.008&&count<w*ht*.95&&bottom-top>ht*.35&&right-left>w*.08,'empty/clipped actual Aqua raster '+JSON.stringify({id:frame.id,count,w,ht,top,bottom,left,right}));
+  const q=document.createElement('canvas');q.width=w;q.height=ht;q.getContext('2d').putImageData(new ImageData(data,w,ht),0,0);
+  return {q,frameId:frame.id,foreground:count,bodyLayers:frame.bodySurfaceLayers??frame.surfaceLayers,deskAttached:frame.deskAttached};
+ }
+ function videoFrame(tick,phase){
+  need(video.length<160,'first-action video exceeded bounded frame budget');
+  const cap=rawCapture(),q=document.createElement('canvas');q.width=640;q.height=520;const ctx=q.getContext('2d');
+  need(cap.q.width>=640&&cap.q.height>=520&&Math.abs(cap.q.width/cap.q.height-640/520)<.01,'native raster not at least daily size');
+  // MP4 has no alpha. Composite only after the raw Aqua-only alpha/extent check above, no crop or added character.
+  ctx.fillStyle='#eaf0f7';ctx.fillRect(0,0,640,520);ctx.drawImage(cap.q,0,0,640,520);
+  video.push({q,tick,phase,frameId:cap.frameId,foreground:cap.foreground,deskAttached:cap.deskAttached});
+ }
+ function videoStep(phase){if(!captureFirst)return;videoTick++;if(videoTick%4===0)videoFrame(videoTick,phase);}
+
+ function captureSequence(label,frame){
+  if(!captureFirst||sequence.some(v=>v.label===label)||sequence.length>=6)return;
+  const cap=rawCapture();sequenceStart??=performance.now();
+  sequence.push({label,phase:frame.phase,frameId:cap.frameId,foreground:cap.foreground,ms:Math.round(performance.now()-sequenceStart),q:cap.q});
+  if(['02 / Approach','04 / Held','05 / Withdraw'].includes(label)){
+    // No extra native draw/tick. Capture the actual prior ticket and same model/desk/pose at the just-read front frame.
+    const source=snap(),desk=state()?.desk;
+    if(source.t.id===cap.frameId&&desk?.pieces?.length===5&&source.t.deskAttached){
+      try{sideSources.push({label,phase:frame.phase,id:cap.frameId,asset:source.rig,pose:structuredClone(source.p),desk,matrices:source.t.matrices,morphs:source.t.morphs});}catch{/* Main validated capture remains independent. */}
+    }
+  }
+ }
+let c=h.canvas(),gl=c.getContext('webgl2'),menuCaptured=false;
+ const adapter=gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL??gl.RENDERER);
+ const counter=()=>({...h.trace}),ledger=async()=>(await h.invoke('desktop_status')).chat;
+ const before=await ledger(),location=await h.invoke('window_location',{target:null}),dimensions=[innerWidth,innerHeight,c.width,c.height];
+ const state=()=>h.deskState(),reading=()=>h.pose(),active=()=>Boolean(state()?.active||state()?.desk),ready=()=>state()?.phase==='held'&&state()?.contact===true&&state()?.sampleWitness?.clear===true;
+ const mid=e=>{const b=e.getBoundingClientRect();return [(b.left+b.width/2)/innerWidth,(b.top+b.height/2)/innerHeight];};
+ const accessible=e=>{if(!e||e.disabled||e.hidden)return false;const [u,v]=mid(e);return u>0&&v>0&&u<1&&v<1&&e.contains(document.elementFromPoint(u*innerWidth,v*innerHeight));};
+ async function route(point){need(await h.controls.probe(point)===false,'native pointer gate did not accept actual element');await sleep(80);const r=await h.invoke('verify_editor_route',{point});need(r.destination==='aqua'&&r.transparent===false&&r.bottomNativeHitTests===0&&r.actualMouseDown===0,'actual Win32 route incorrect '+JSON.stringify(r));return r;}
+ function actualBody(){const r=c.getBoundingClientRect();for(let y=.30;y<=.62;y+=.025)for(let x=.30;x<=.70;x+=.025){if(h.hit(x,y)==='body'&&document.elementFromPoint(r.left+x*r.width,r.top+y*r.height)===c)return [x,y];}throw Error('no actual visible body point');}
+ async function menu(action){h.render();await h.controls.probe(actualBody());const button=document.querySelector('[data-action=actions]');for(let i=0;i<60&&!accessible(button);i++)await sleep(15);need(accessible(button),'action menu not reachable');await route(mid(button));if(document.querySelector('#actions').hidden)button.click();const b=document.querySelector('[data-posture=own-desk]');if(!action)return {b,button};need(accessible(b),'desk action not visible in actual WebView');const want=active()?'收起小桌':'小桌边歇会儿';need(b.textContent.trim()===want,'stale desk action label '+b.textContent);await route(mid(b));if(!menuCaptured&&want==='小桌边歇会儿'){await h.invoke('verify_own_desk_menu');menuCaptured=true;}b.click();return b;}
+ function copy(label){const cap=rawCapture();photos.push({label,...cap});return cap.q;}
+ function pixels(){return (()=>{const a=new Uint8Array(c.width*c.height*4);gl.readPixels(0,0,c.width,c.height,gl.RGBA,gl.UNSIGNED_BYTE,a);return a;})();}
+ function deskPixels(base,desk){const actual=pixels(),counts=[];for(const pc of desk.pieces){const b=pc.bounds,uv=[];for(const x of [b.xMin,b.xMax])for(const y of [b.y-b.thickness,b.y])for(const z of [b.zMin,b.zMax])uv.push(h.project([x,y,z]));need(uv.every(v=>v?.length===2&&v.every(Number.isFinite)),'desk piece not projectable');const loX=Math.max(0,Math.floor(Math.min(...uv.map(v=>v[0]))*c.width)),hiX=Math.min(c.width,Math.ceil(Math.max(...uv.map(v=>v[0]))*c.width)),loY=Math.max(0,Math.floor(Math.min(...uv.map(v=>v[1]))*c.height)),hiY=Math.min(c.height,Math.ceil(Math.max(...uv.map(v=>v[1]))*c.height));let changed=0;for(let y=loY;y<hiY;y++)for(let x=loX;x<hiX;x++){const i=4*((c.height-1-y)*c.width+x);if(actual[i+3]>220&&Math.max(...[0,1,2,3].map(k=>Math.abs(actual[i+k]-base[i+k])))>18)changed++;}counts.push(changed);}need(counts[0]>50&&counts.slice(1).some(v=>v>20),'projected desk board/leg regions have no real visible pixel change '+counts);return counts;}
+ function snap(){const p=reading(),t=h.drawn(p);need(t&&((t.bodySurfaceLayers??t.surfaceLayers)===3)&&t.surfaceLayers===(t.deskAttached?7:3)&&t.matrices?.length>16,'real drawn surface absent');const rig=h.rig(),w=evaluatePoseWorldMatrices(rig.nodes,p);need(w.length*16===t.matrices.length&&w.every((m,j)=>m.every((v,i)=>Math.fround(v)===t.matrices[j*16+i])),'drawn skin palette differs from actual pose');return {p,t,rig};}
+ const joints=(a,regex)=>a.rig.nodes.flatMap((n,i)=>regex.test(n.name)?[Array.from(a.t.matrices.slice(16*i+12,16*i+15))]:[]);
+ const mm=(a,b)=>1000*Math.hypot(...a.map((v,i)=>v-b[i]));
+ function measure(base){const a=snap(),s=state(),w=s?.sampleWitness;
+  const feet=joints(a,/^J_Bip_[LR]_Foot$/),old=joints(base,/^J_Bip_[LR]_Foot$/);need(feet.length===2&&old.length===2,'wrong actual foot bones');
+  const drift=Math.max(...feet.map((v,i)=>mm(v,old[i])));need(drift<=1,'stance changed during desk '+drift);
+  need(a.t.deskAttached===Boolean(s?.desk),'drawn desk attachment differs from rendered state');
+  if(s?.contact){need(s.phase==='held'&&w?.clear===true&&['L','R'].every(k=>w.bands?.[k]?.valid===true),'invalid sampled bilateral support '+JSON.stringify(w));}
+  return {footDriftMm:drift,phase:s?.phase??'idle',contact:s?.contact===true,deskAttached:a.t.deskAttached,frameId:a.t.id,sampleWitness:w};}
+ async function pumpUntil(pred,base,limit=32000){const started=performance.now();let frames=0,peak=0,last;while(frames<650&&performance.now()-started<limit){h.step(1/60);h.render();last=measure(base);frames++;peak=Math.max(peak,last.footDriftMm);videoStep(last.phase);
+ if(captureFirst){
+  if(last.phase==='approach'&&frames>=3)captureSequence('02 / Approach',last);
+  else if(last.phase==='landing')captureSequence('03 / Landing',last);
+  else if(last.phase==='egress'&&frames>=3)captureSequence('05 / Withdraw',last);
+  else if(last.phase==='idle'&&!last.deskAttached&&sequence.some(v=>v.label==='05 / Withdraw'))captureSequence('06 / Desk removed',last);
+ }
+ if(pred())return {frames,elapsedMs:performance.now()-started,peakFootDriftMm:peak,last};await sleep(16);}throw Error('desk did not reach required phase '+JSON.stringify({steps:frames,simulationMs:Math.round(frames*1000/60),wallMs:Math.round(performance.now()-started),state:state()?.phase,last,notice:document.querySelector('#notice')?.textContent,deskDiagnostics:h.deskDiagnostics?.()}));}
+ async function held(label){need(!active(),'old desk remained before explicit start');h.render();const base=snap(),beforePixels=pixels();await menu(true);const a=await pumpUntil(ready,base);need(a.last.deskAttached===true,'desk not in visible held frame');const k=state(),w=k.sampleWitness;need(k.desk?.pieces?.length===5&&w.clear===true,'missing actual five-piece desk or sampled grip');const changedPixels=deskPixels(beforePixels,k.desk);let dwell=0;for(let i=0;i<(captureFirst?40:10);i++){h.step(1/60);h.render();const m=measure(base);need(m.contact&&m.deskAttached,'held desk vanished');videoStep(m.phase);dwell++;await sleep(16);}rows.push({case:label,phase:'held',drawnFrame:a.last.frameId,visibleDesk:true,contactSampled:true,feetDriftMm:a.peakFootDriftMm,heldFrames:dwell,bands:w.bands,actualFootSkin:w.feet,projectedPiecePixelChanges:changedPixels});return base;}
+ function pointer(type,p,id=71){const r=c.getBoundingClientRect(),x=r.left+p[0]*r.width,y=r.top+p[1]*r.height;c.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'mouse',isPrimary:true,pointerId:id,clientX:x,clientY:y,screenX:x,screenY:y,button:0,buttons:type==='pointerup'?0:1}));}
+ async function retired(label,base){const r=await pumpUntil(()=>!active()&&(state()?.phase??'idle')==='idle',base);need(!r.last.contact&&!r.last.deskAttached,'desk still rendered after exit');rows.push({case:label,phase:'idle',exitFrames:r.frames,footDriftMm:r.peakFootDriftMm,deskAttached:false});}
+ await h.switchForm('chibi');c=h.canvas();gl=c.getContext('webgl2');await h.posture('idle');for(let i=0;i<180;i++)h.step(1/60);h.render();copy('01 / Before selection');
+ captureFirst=true;const initial=snap();captureSequence('01 / Before selection',{phase:'idle',frameId:initial.t.id});videoFrame(0,'idle');
+ for(let i=0;i<16;i++){h.step(1/60);h.render();videoStep('idle');await sleep(16);}
+ let base=await held('first explicit selection');copy('02 / Held sampled support');const heldFrame=snap();captureSequence('04 / Held',{phase:'held',frameId:heldFrame.t.id});
+ await menu(true);await retired('explicit remove',base);copy('03 / Desk removed');
+ for(let i=0,n=16+(4-videoTick%4)%4;i<n;i++){h.step(1/60);h.render();need(!active(),'desk restarted without explicit click');videoStep('idle');await sleep(16);}captureFirst=false;
+ need(sequence.some(v=>v.label==='02 / Approach')&&sequence.some(v=>v.label==='04 / Held')&&sequence.some(v=>v.label==='05 / Withdraw')&&sequence.some(v=>v.label==='06 / Desk removed')&&sequence.every((v,i)=>i===0||v.frameId>sequence[i-1].frameId&&v.ms>=sequence[i-1].ms),'missing actual first action progression');
+ base=await held('restart after remove');let b=counter();let point=actualBody();await route(point);pointer('pointerdown',point);pointer('pointerup',point);
+ await retired('visible body touch',base);await sleep(h.doubleClickMs+150);let a=counter();need(a.receipts===b.receipts+1&&a.accepted===b.accepted+1&&a.bubbleRequests===b.bubbleRequests,'touch receipt missing or duplicated');
+ await sleep(2100);base=await held('restart after touch');b=counter();point=actualBody();await route(point);pointer('pointerdown',point);const moved=[Math.min(.96,point[0]+80/c.clientWidth),point[1]];pointer('pointermove',moved);pointer('pointerup',moved);
+ await retired('normal drag dispatch (no OS drag)',base);a=counter();need(a.dragRequests===b.dragRequests+1&&a.receipts===b.receipts,'drag became touch');
+ base=await held('restart after drag');const trigger=document.querySelector('[data-action=chat]');await h.controls.probe(actualBody());for(let i=0;i<60&&!accessible(trigger);i++)await sleep(15);need(accessible(trigger),'chat not reachable');await route(mid(trigger));b=counter();trigger.click();await retired('open chat',base);for(let i=0;i<60&&counter().bubbleReceipts===b.bubbleReceipts;i++)await sleep(30);a=counter();need(a.bubbleRequests===b.bubbleRequests+1&&a.bubbleReceipts===b.bubbleReceipts+1,'actual chat opening not confirmed');await h.closeBubble();
+ base=await held('restart after chat');await h.switchForm('mature');c=h.canvas();gl=c.getContext('webgl2');for(let i=0;i<180;i++)h.step(1/60);h.render();need(!active()&&!snap().t.deskAttached,'Q desk survived form switch');const m=await menu(false);need(!accessible(m.b),'Mature exposed unsupported desk action');rows.push({case:'switch to Mature',phase:'idle',deskAttached:false,actionAvailable:false});copy('04 / Mature no desk');
+ const final=await ledger();need(same(before.messages,final.messages)&&same(before.summary,final.summary)&&same(before.memories,final.memories),'desk changed conversation');need(same(location,await h.invoke('window_location',{target:null})),'desk or fixture moved actual HWND');need(same(dimensions,[innerWidth,innerHeight,c.width,c.height]),'desk expanded native scene');
+ const sheet=document.createElement('canvas');sheet.width=2*c.width;sheet.height=2*(c.height+28);const ctx=sheet.getContext('2d');ctx.fillStyle='#f3f6fa';ctx.fillRect(0,0,sheet.width,sheet.height);ctx.font='17px Segoe UI';ctx.fillStyle='#263d55';photos.forEach(({label,q},i)=>{const x=(i%2)*c.width,y=Math.floor(i/2)*(c.height+28);ctx.fillText(label,x+8,y+20);ctx.drawImage(q,x,y+28,c.width,c.height);});const png=await new Promise(ok=>sheet.toBlob(ok,'image/png'));need(png&&png.size<8e6,'invalid witness sheet');await h.invoke('desktop_pose_sheet',{kind:'own_desk',png:Array.from(new Uint8Array(await png.arrayBuffer()))});
+ // All scenarios already passed; stop capture before composing/encoding. At most six actual canvas frames, no desktop/menu/chat pixels.
+ const strip=document.createElement('canvas'),w=sequence[0].q.width,hgt=sequence[0].q.height;strip.width=w*sequence.length;strip.height=hgt+34;
+ const sx=strip.getContext('2d');sx.fillStyle='#f3f6fa';sx.fillRect(0,0,strip.width,strip.height);sx.font='17px Segoe UI';sx.fillStyle='#263d55';
+ for(const [i,v] of sequence.entries()){sx.fillText(v.label+' · '+(v.ms/1000).toFixed(2)+'s',i*w+8,23);sx.drawImage(v.q,i*w,34);}
+ const stripPng=await new Promise(ok=>strip.toBlob(ok,'image/png'));need(stripPng&&stripPng.size<8e6,'invalid first-action canvas strip');
+ await h.invoke('desktop_pose_sheet',{kind:'own_desk_sequence',png:Array.from(new Uint8Array(await stripPng.arrayBuffer()))});
+ const sequenceFrames=sequence.map(({label,phase,frameId,ms,foreground})=>({label,phase,frameId,ms,foreground}));
+ const witnessFrames=photos.map(({label,frameId,foreground,deskAttached})=>({label,frameId,foreground,deskAttached}));
+ need(video.length>=30&&video.every((v,i)=>v.tick===i*4&&(i===0||v.frameId>video[i-1].frameId))&&['idle','approach','held','egress'].every(s=>video.some(v=>v.phase===s))&&video.at(-1).phase==='idle','invalid actual simulation-tick video');
+ // No capture or simulation while encoding/uploading. Fixed scratch slot names, 160 max (10.67s at 15fps for the measured 278-tick approach and 200-tick withdrawal), only after complete positive scenario suite.
+ for(let i=0;i<video.length;i++){const png=await new Promise(ok=>video[i].q.toBlob(ok,'image/png'));need(png&&png.size<8e6,'invalid video source PNG');await h.invoke('desktop_pose_sheet',{kind:'own_desk_frame_'+String(i).padStart(3,'0'),png:Array.from(new Uint8Array(await png.arrayBuffer()))});video[i].q.width=0;video[i].q.height=0;}
+ const videoFrames=video.map(({tick,phase,frameId,foreground,deskAttached})=>({tick,phase,frameId,foreground,deskAttached}));
+ // Independent *view-only* geometry diagnosis, after all actual front captures and frame writing.
+ // It does not change the native scene, poses or camera, or add a motion step. Package acceptance also checks this separate result.
+ let sideDiagnostic={passed:false,reason:'missing same-source front frames'};
+ if(sideSources.length===3){let view;
+  try{
+    const {createBrowserGlRenderer}=await import('../../../packages/aqua-avatar-runtime/src/preview_gl.mjs');
+    const off=document.createElement('canvas');off.width=640;off.height=520;
+    const strip=document.createElement('canvas');strip.width=1920;strip.height=570;const ctx=strip.getContext('2d');ctx.fillStyle='#eaf0f7';ctx.fillRect(0,0,strip.width,strip.height);ctx.font='17px Segoe UI';ctx.fillStyle='#203447';
+    ctx.fillText('View-only 60° diagnostic · same native Q pose, same desk · not the daily camera',12,20);
+    view=createBrowserGlRenderer(off,{desktopFramingScale:1,traceSurface:true});view.setAsset(sideSources[0].asset);await view.whenTexturesReady();
+    const g=off.getContext('webgl2'),panels=[];const equalArray=(a,b)=>a?.length===b?.length&&a.every((v,i)=>v===b[i]);
+    for(const [i,s] of sideSources.entries()){
+      need(s.asset===sideSources[0].asset,'side diagnostic rig changed');view.setOwnDesk(s.desk);need(view.render(s.pose,Math.PI/3)!==false,'side diagnostic draw failed');
+      let drawn=view.readDrawnSurface(s.pose);
+      const matchPose=t=>t?.deskAttached===true&&t.bodySurfaceLayers===3&&t.surfaceLayers===7&&equalArray(t.matrices,s.matrices);
+      const matchMorph=t=>t?.morphs?.length===s.morphs.length&&t.morphs.every((m,j)=>m.mi===s.morphs[j].mi&&m.pi===s.morphs[j].pi&&equalArray(m.weights,s.morphs[j].weights));
+      const initial={deskAttached:drawn?.deskAttached,bodyLayers:drawn?.bodySurfaceLayers,layers:drawn?.surfaceLayers,matrixEqual:equalArray(drawn?.matrices,s.matrices),morphEqual:matchMorph(drawn),
+        firstMatrix:drawn?.matrices?.findIndex((v,j)=>v!==s.matrices[j])??null,morphCount:[drawn?.morphs?.length??null,s.morphs.length]};
+      const diff=drawn?.morphs?.find((m,j)=>m.mi!==s.morphs[j]?.mi||m.pi!==s.morphs[j]?.pi||!equalArray(m.weights,s.morphs[j]?.weights));
+      if(diff){const ref=s.morphs.find(m=>m.mi===diff.mi&&m.pi===diff.pi);const j=diff.weights.findIndex((v,k)=>v!==ref?.weights[k]);initial.firstMorph={mi:diff.mi,pi:diff.pi,index:j,side:diff.weights[j]??null,front:ref?.weights[j]??null};}
+      need(matchPose(drawn),'side pose or desk differs before expression replay '+JSON.stringify(initial));
+      if(!matchMorph(drawn)){
+        need(view.replayDrawnSurface(s.pose,Math.PI/3,s),'exact detached uploaded-morph replay rejected '+JSON.stringify(initial));
+        drawn=view.readDrawnSurface(s.pose);
+      }
+      need(matchPose(drawn)&&matchMorph(drawn),'exact side pose, morph or desk replay failed '+JSON.stringify(initial));
+      const rgba=new Uint8Array(off.width*off.height*4);g.readPixels(0,0,off.width,off.height,g.RGBA,g.UNSIGNED_BYTE,rgba);need(g.getError()===g.NO_ERROR,'side readPixels failed');
+      const flip=new Uint8ClampedArray(rgba.length);let fg=0,ymin=off.height,ymax=-1;for(let y=0;y<off.height;y++){const dst=y*off.width*4,src=(off.height-1-y)*off.width*4;flip.set(rgba.subarray(src,src+off.width*4),dst);for(let x=0;x<off.width;x++)if(flip[dst+4*x+3]>180){fg++;ymin=Math.min(ymin,y);ymax=Math.max(ymax,y);}}
+      need(fg>off.width*off.height*.008&&fg<off.width*off.height*.95&&ymax-ymin>off.height*.35,'empty side diagnostic render');
+      // Confirm the unchanged actual desktop pieces project into this diagnostic frame; not a contact assertion from a 2D image.
+      const pieceBounds=s.desk.pieces.map(pc=>{const b=pc.bounds,uv=[];for(const x of [b.xMin,b.xMax])for(const y of [b.y-b.thickness,b.y])for(const z of [b.zMin,b.zMax])uv.push(view.projectPoint([x,y,z]));need(uv.every(v=>v?.length===2&&v.every(Number.isFinite)),'desk piece not projectable in side view');return [Math.min(...uv.map(v=>v[0])),Math.min(...uv.map(v=>v[1])),Math.max(...uv.map(v=>v[0])),Math.max(...uv.map(v=>v[1]))];});
+      const image=document.createElement('canvas');image.width=off.width;image.height=off.height;image.getContext('2d').putImageData(new ImageData(flip,off.width,off.height),0,0);
+      ctx.fillText(s.label+' · actual source frame '+s.id,i*640+12,43);ctx.drawImage(image,i*640,50);
+      panels.push({label:s.label,sourceFrameId:s.id,diagnosticFrameId:drawn.id,foreground:fg,pieceBounds,matchingPoseAndMorphs:true,deskAttached:true,initialExpressionCache:initial});
+    }
+    const png=await new Promise(ok=>strip.toBlob(ok,'image/png'));need(png&&png.size<8e6,'invalid side diagnostic PNG');await h.invoke('desktop_pose_sheet',{kind:'own_desk_side',png:Array.from(new Uint8Array(await png.arrayBuffer()))});sideDiagnostic={passed:true,angleDegrees:60,viewOnly:true,panels};
+  }catch(e){sideDiagnostic={passed:false,reason:String(e)};}finally{view?.dispose();}
+ }
+
+ return {scope:'actual packaged private Win32/WebView2 hit-tested desk UI and sampled support',adapter,rows,windowUnchanged:true,chatUnchanged:true,dimensions,physicalOsInput:false,fullMeshCertified:false,sequenceFrames,witnessFrames,videoFrames,videoFps:15,simulationHz:60,sideDiagnostic};
+}

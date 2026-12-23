@@ -482,6 +482,7 @@ fn main() {
             interaction::desktop_posture,
             interaction::desktop_touch,
             desktop::desktop_verify,
+            desktop::verify_own_desk_menu,
             desktop::desktop_pose_sheet,
             ledge_fixture::verify_ledge_fixture,
             surface_fixture::verify_ledge_surface,

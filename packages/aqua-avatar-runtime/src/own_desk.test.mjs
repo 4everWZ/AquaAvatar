@@ -1,0 +1,17 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {ownDesk,ownDeskMesh} from './own_desk.mjs';
+const table={xMin:-.14,xMax:.14,y:.4972590851824759,zMin:.14909,zMax:.28038,thickness:.025};
+test('same slab outer size and integral rounded cap, fixed real floor and center strip',()=>{
+ const g=ownDesk(table),m=ownDeskMesh(g);assert.deepEqual(g.pieces[0].bounds,table);assert.equal(g.pieces.length,5);assert.equal(g.contactBounds.xMin,table.xMin+.006);
+ for(let i=0;i<m.vertices.length;i+=6){const [x,y,z,...n]=m.vertices.subarray(i,i+6);assert.ok(x>=table.xMin-1e-7&&x<=table.xMax+1e-7&&y>=-1e-7&&y<=table.y+1e-7&&z>=table.zMin-1e-7&&z<=table.zMax+1e-7);assert.ok(Math.abs(Math.hypot(...n)-1)<1e-6);}
+ assert.ok(m.vertices.some((v,i)=>i%6===1&&v===0));assert.ok(g.pieces.filter(p=>p.id.startsWith('sled')).every(p=>p.bounds.y-p.bounds.thickness===0));
+ for(const side of ['0','1']){const l=g.pieces.find(p=>p.id==='leg-'+side+'1').bounds,s=g.pieces.find(p=>p.id==='sled-'+side).bounds;assert.ok(Math.abs(l.y-l.thickness-s.y)<1e-12&&Math.abs(l.y-(table.y-table.thickness))<1e-12&&s.xMin<=l.xMin&&s.xMax>=l.xMax&&s.zMax>=l.zMax&&s.zMin<=l.zMin);}
+});
+test('source round cut corners are absent; true center strip top reaches full calibrated depth',()=>{
+ const g=ownDesk(table),m=ownDeskMesh(g),n=m.groups[0].count+m.groups[1].count;
+ let front=false,back=false;
+ for(let i=0;i<n*6;i+=6){const [x,y,z]=m.vertices.subarray(i,i+3);if(Math.abs(y-table.y)>1e-6)continue;
+  assert.ok(!(Math.abs(x-table.xMin)<1e-6&&Math.abs(z-table.zMin)<1e-6));assert.ok(!(Math.abs(x-table.xMax)<1e-6&&Math.abs(z-table.zMax)<1e-6));
+  if(Math.abs(z-table.zMin)<1e-6)front=true;if(Math.abs(z-table.zMax)<1e-6)back=true;
+ }
+ assert.ok(front&&back);
+});

@@ -102,6 +102,7 @@ def main():
     modes.add_argument("--actions",action="store_true",help="Verify seven actual actions on both models with the current debug build on the private desktop.")
     modes.add_argument("--package",type=Path,help="Exercise seven real actions on both models inside a local packaged Aqua.exe on the same private desktop.")
     parser.add_argument('--test-package-air-ball',action='store_true',help='Exercise the two real hands of both original packaged rigs; the isolated preview identity is mandatory.')
+    parser.add_argument('--test-package-desk',action='store_true',help='Actual own blue/gold desk in isolated packaged Q, physical input not injected.')
     parser.add_argument('--test-package-body',action='store_true',help='Test two-sided, low-latency reading response on the actual preview models, on the private desktop only.')
     parser.add_argument('--test-package-editor',action='store_true',help='Run the private native routing and scale-anchor fixture on the actual isolated preview executable.')
     parser.add_argument('--with-own-hand-journey',action='store_true',help='Observe the real offline walk, independently measured HWND arrival and one autonomous hand-toy contact after an owner demonstration. No clock advance or injected outcome.')
@@ -116,13 +117,14 @@ def main():
     if opts.own_bubble_egress:opts.own_bubble_flow=True
     if opts.own_bubble_flow:
         opts.ledge_cadence=opts.system_renderer=opts.surface_trace=opts.surface_pipe=opts.surface_flow=opts.surface_preview_model=True
+    if opts.test_package_desk and (not opts.package or opts.test_package_body or opts.test_package_air_ball or opts.test_package_editor):parser.error('--test-package-desk requires its own isolated --package replay')
     if opts.test_package_body and (not opts.package or opts.test_package_air_ball): parser.error('--test-package-body requires its own --package replay')
     if opts.test_package_editor and (not opts.package or opts.test_package_air_ball or opts.test_package_body): parser.error('--test-package-editor requires its own --package replay')
     if opts.test_package_air_ball and not opts.package: parser.error('--test-package-air-ball requires --package')
     if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
     if opts.gesture_support_rig and not opts.gestures: parser.error('--gesture-support-rig requires --gestures')
     if opts.surface_preview_model and not (opts.ledge_cadence and opts.system_renderer and opts.surface_trace and opts.surface_pipe and opts.surface_flow):parser.error('--surface-preview-model requires --ledge-cadence --system-renderer --surface-trace --surface-pipe --surface-flow')
-    if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.gestures or opts.leaf_hold or opts.ledge_cadence): parser.error('--system-renderer requires a renderer or cadence verification mode')
+    if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.test_package_desk or opts.gestures or opts.leaf_hold or opts.ledge_cadence): parser.error('--system-renderer requires a renderer or cadence verification mode')
     if opts.surface_flow and not opts.surface_pipe:parser.error('--surface-flow requires --surface-pipe')
     if opts.surface_pipe and not(opts.ledge_cadence and opts.surface_trace and opts.system_renderer): parser.error('--surface-pipe requires --ledge-cadence --surface-trace --system-renderer')
     if opts.surface_trace and not opts.ledge_cadence: parser.error('--surface-trace requires --ledge-cadence')
@@ -158,6 +160,9 @@ def main():
         if opts.test_package_body:
             if not exe.parent.name.endswith('-preview'): raise SystemExit('Body replay requires the isolated preview.')
             flag+=' --with-reading-body-tap'
+        if opts.test_package_desk:
+            if not exe.parent.name.endswith('-preview'):raise SystemExit('Desk requires isolated preview.')
+            flag+=' --with-editor-routing --with-own-desk-check'
         if opts.test_package_editor:
             if not exe.parent.name.endswith('-preview'): raise SystemExit('Editor routing requires the isolated preview.')
             flag+=' --with-editor-routing'
@@ -232,7 +237,7 @@ def main():
             try:
                 # Contact renders multi-angle occlusion/deformation controls on two full skins in software WebGL;
                 # this is the whole diagnostic budget, not the allowed latency of an individual input.
-                budget_ms=180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor else 90000
+                budget_ms=180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
                 if wait(child.process,budget_ms)!=0:
                     checked(terminate(child.process,124),'stop timed-out verification host')
                     wait(child.process,3000)
@@ -292,6 +297,32 @@ def main():
                     raise RuntimeError('Actual own-bubble lean geometry fixture did not complete.')
                 if opts.home_entry and result.value==0 and not home_seen.is_set():
                     raise RuntimeError('private home entry was not exercised')
+                if opts.test_package_desk:
+                    slip=Path(profile)/'own-desk-result.json';receipt=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None
+                    if result.value or not receipt or receipt.get('passed') is not True:raise RuntimeError('Packaged own desk did not pass: '+str((receipt or {}).get('report','missing')))
+                    report=json.loads(receipt['report']);rows=report['rows'];cases={r['case'] for r in rows};held=[r for r in rows if r['phase']=='held']
+                    if not({'explicit remove','visible body touch','normal drag dispatch (no OS drag)','open chat','switch to Mature'}<=cases and len(held)==5 and all(r['visibleDesk'] and r['contactSampled'] and r['heldFrames']>=10 and r['feetDriftMm']<=1 for r in held) and report['windowUnchanged'] and report['chatUnchanged'] and not report['physicalOsInput'] and not report['fullMeshCertified']):raise RuntimeError('Missing actual desk acceptance/restart evidence')
+                    sheet=Path(profile)/'Aqua-own-desk-witness.png';menu=Path(profile)/'Aqua-own-desk-menu.bmp'
+                    if not sheet.is_file() or sheet.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n' or not menu.is_file() or menu.read_bytes()[:2]!=b'BM':raise RuntimeError('Missing owned-window visual evidence')
+                    seq=Path(profile)/'Aqua-own-desk-sequence.png';frames=report.get('sequenceFrames',[])
+                    if not seq.is_file() or seq.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n' or not 5<=len(frames)<=6 or not {'idle','approach','held','egress'}<={f['phase'] for f in frames} or frames[-1]['phase']!='idle' or any(a['frameId']>=b['frameId'] or a['ms']>b['ms'] for a,b in zip(frames,frames[1:])):raise RuntimeError('Missing real first-action canvas sequence')
+                    vf=report.get('videoFrames',[]);n=len(vf)
+                    if report.get('videoFps')!=15 or report.get('simulationHz')!=60 or not 30<=n<=160 or any(f['tick']!=i*4 or f['foreground']<=0 or (i and f['frameId']<=vf[i-1]['frameId']) for i,f in enumerate(vf)) or not {'idle','approach','held','egress'}<={f['phase'] for f in vf} or vf[-1]['phase']!='idle':raise RuntimeError('Missing real actual-drawn simulation tick video frames')
+                    if any(not (Path(profile)/f'own-desk-frame-{i:03}.png').is_file() for i in range(n)):raise RuntimeError('Missing bounded private video image frames')
+                    import subprocess
+                    ffmpeg,ffprobe=shutil.which('ffmpeg'),shutil.which('ffprobe')
+                    if not ffmpeg or not ffprobe:raise RuntimeError('ffmpeg and ffprobe required for private actual-action playback')
+                    movie=Path(profile)/'Aqua-own-desk.mp4'
+                    subprocess.run([ffmpeg,'-hide_banner','-loglevel','error','-y','-framerate','15','-start_number','0','-i',str(Path(profile)/'own-desk-frame-%03d.png'),'-frames:v',str(n),'-an','-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',str(movie)],check=True,timeout=120)
+                    info=json.loads(subprocess.check_output([ffprobe,'-v','error','-count_frames','-show_streams','-show_format','-of','json',str(movie)],timeout=30));stream=info['streams'][0]
+                    if len(info['streams'])!=1 or stream['codec_type']!='video' or (stream['width'],stream['height'])!=(640,520) or stream['avg_frame_rate']!='15/1' or int(stream['nb_read_frames'])!=n or abs(float(info['format']['duration'])-n/15)>.12:raise RuntimeError('Encoded playback does not match actual simulation ticks')
+                    report['videoProbe']={'frames':n,'fps':15,'width':640,'height':520,'durationSeconds':float(info['format']['duration'])}
+                    dst=runtime/'own-desk'/'packaged';dst.mkdir(parents=True,exist_ok=True);shutil.copyfile(movie,dst/movie.name);shutil.copyfile(sheet,dst/sheet.name);shutil.copyfile(menu,dst/menu.name);shutil.copyfile(seq,dst/seq.name)
+                    sd=report.get('sideDiagnostic',{});side=Path(profile)/'Aqua-own-desk-side.png'
+                    if sd.get('passed') is not True:raise RuntimeError('Missing same-pose side review: '+str(sd.get('reason','unknown')))
+                    if not side.is_file() or side.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n' or len(sd.get('panels',[]))!=3 or any(not q['matchingPoseAndMorphs'] or q['sourceFrameId'] not in {f['frameId'] for f in frames} for q in sd['panels']):raise RuntimeError('Side diagnostic does not match actual front frame sources')
+                    shutil.copyfile(side,dst/side.name)
+                    (dst/'actual-native.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
                 if opts.test_package_editor:
                     slip=Path(profile)/'editor-route-result.json'
                     receipt=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None

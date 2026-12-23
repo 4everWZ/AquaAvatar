@@ -93,7 +93,7 @@ try {
 
     $deviceNote = if ($IsolatedPreview) { '独立预览：聊天、设置与 WebView 数据独立保存，不注册全局快捷键，不连接私人设备。' } elseif ($WithoutDeviceConfig) { '这个离线预览未附带设备配置；本机交互可直接使用。' } elseif ($hasJetsonConfig) { '此包包含本机设备设置。' } else { '此包没有附带设备设置。' }
     $toyNote = if ($IsolatedPreview) { '5. 她空闲站稳时，鼠标停在角色身上，点「动作」→「放个浮泡」。再次放置会尝试换手；在她碰到前点「把浮泡拨开」，她会收手。示范成功后把鼠标移开，白天气力充足时，她也可能在自己散步、站稳之后再玩一次。读书时单击露出的左侧或右侧袖身，她会看你一眼，再低头续读；双击打开聊天。' } else { '' }
-    $expressionNote = if ($ReviewedChibiExpression) { 'Q版已修复眨眼/说话时手部脱离书本和拿取目标的表情绑定。' } else { '' }
+    $expressionNote = if ($ReviewedChibiExpression) { 'Q 版眨眼和说话时手能继续托书、伸向玩具。她落地站稳后，点「动」→「小桌边歇会儿」，会在一张独立蓝金小桌上搭手；点「收起小桌」、摸她或打开聊天可打断。常规版不显示这张小桌。' } else { '' }
     $instructions = @"
 Aqua Avatar 本机运行包
 仓库版本 $version
@@ -133,6 +133,10 @@ if ($IsolatedPreview) {
     if ($LASTEXITCODE -ne 0) { throw '隔离包轻触双侧、持书与单双击复验未通过，已有压缩包保持不动。' }
     & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-editor --system-renderer
     if ($LASTEXITCODE -ne 0) { throw '隔离包鼠标穿透与失效恢复未通过，已有压缩包保持不动。' }
+    if ($ReviewedChibiExpression) {
+        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-desk --system-renderer
+        if ($LASTEXITCODE -ne 0) { throw '隔离包中的小桌、实际接触或可中断性未通过，保留已有压缩包。' }
+    }
     $items = @('Aqua.exe','models','README.txt') | ForEach-Object { Join-Path $delivery $_ }
     try {
         Compress-Archive -LiteralPath $items -DestinationPath $tmpZip -CompressionLevel Optimal

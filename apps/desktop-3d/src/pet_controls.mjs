@@ -264,6 +264,7 @@ export function installControls(ui) {
     const point=editing()?null:inkAt(e);
     if(!editing()&&!point){clearPress();return;}
     if(pressed)clearPress();
+    if(point)ui.onBodyPress?.(); // A real character hit; merely hovering a menu, a prop or a transparent pixel does not dismiss a rest.
     pressed=true;pressCanvas=e.target;pressPart=point?.part;pressStart=e;headSpan=strokePoint=null;
     const paired=point?taps.hold({canvas:pressCanvas,part:pressPart}):false;
     if(point)try{armLeafHold(e,point,paired);}catch(error){stopLeafHold();ui.error(error);}

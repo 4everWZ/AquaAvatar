@@ -155,6 +155,10 @@ pub(crate) fn packaged_editor_routing_check()->bool{
         && super::bubble_edge::host::on_named_non_input_scratch_desktop() && scratch_review_profile().is_some()
 }
 #[cfg(feature = "desktop-tauri")]
+pub(crate) fn packaged_own_desk_check()->bool{
+    packaged_preview_check("--with-own-desk-check")&&packaged_editor_routing_check()&&scratch_review_profile().is_some()&&super::bubble_edge::host::on_named_non_input_scratch_desktop()
+}
+#[cfg(feature = "desktop-tauri")]
 fn air_ball_available(state:&DesktopHostState)->bool{state.preview_air_ball || air_ball_check()}
 #[cfg(feature = "desktop-tauri")]
 fn gesture_support_check()->bool{toy_check() && std::env::args().any(|a|a=="--with-gesture-check") && std::env::args().any(|a|a=="--with-established-gesture-support") && super::bubble_edge::host::private_test_desktop() && packaged_models().is_none()}
@@ -536,7 +540,7 @@ fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], Strin
 pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::Value, String> {
     let mut result=serde_json::json!({
         "verifying": verifying(), "doubleClickMs": unsafe{windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime()}, "gestureCheck":toy_check() && std::env::args().any(|a|a=="--with-gesture-check") || state.preview_air_ball && packaged_body_check(), "packagedBodyCheck": state.preview_air_ball && packaged_body_check(), "stomachDropCheck":toy_check() && std::env::args().any(|a|a=="--with-stomach-drop"), "bubbleGeometryCheck":super::bubble_edge::host::check(), "bubbleEdge":super::bubble_edge::host::status(&state)?, "edgeCheck":super::window_edge_fixture::enabled(), "edgeChoices":super::window_edge_fixture::choices(), "edgeModel":super::window_edge_fixture::live_choices(), "edgeTiming":super::window_edge_fixture::timing_choices(), "edgeContactPair":super::window_edge_fixture::paired_contact(), "liveCheck": live_check(), "imageCheck": image_check(), "readbackCheck": readback_check(), "readbackAllowed": readback_allowed(&state), "readbackActive": readback_check() && state.readback.active(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
-        "gestureSupportRig":gesture_support_check(),"leafHoldCheck":leaf_hold_check(),"airBallAvailable":air_ball_available(&state),"airBallCheck":air_ball_check() || (state.preview_air_ball && packaged_air_ball_check()),"ownAirJourneyCheck":(air_ball_check() || (state.preview_air_ball && packaged_air_ball_check())) && std::env::args().any(|a|a=="--with-own-hand-journey"),"airBallLocalSheet":air_ball_check() || (state.preview_air_ball && packaged_review_profile().is_some()), "toyCheck": toy_check(), "editorRoutingCheck":toy_check() && std::env::args().any(|a|a=="--with-editor-routing") || state.preview_air_ball && packaged_editor_routing_check(), "ledgeSupportCheck":toy_check() && super::ledge_fixture::enabled(), "contactSurfaceCheck": toy_check() && std::env::args().any(|a|a=="--with-contact-surface"), "selfPlayCheck":natural_play_check(), "interruptPlayCheck":natural_play_touch(), "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
+        "gestureSupportRig":gesture_support_check(),"leafHoldCheck":leaf_hold_check(),"ownDeskCandidate":state.preview_air_ball,"airBallAvailable":air_ball_available(&state),"airBallCheck":air_ball_check() || (state.preview_air_ball && packaged_air_ball_check()),"ownAirJourneyCheck":(air_ball_check() || (state.preview_air_ball && packaged_air_ball_check())) && std::env::args().any(|a|a=="--with-own-hand-journey"),"airBallLocalSheet":air_ball_check() || (state.preview_air_ball && packaged_review_profile().is_some()), "toyCheck": toy_check(), "editorRoutingCheck":toy_check() && std::env::args().any(|a|a=="--with-editor-routing") || state.preview_air_ball && packaged_editor_routing_check(), "ledgeSupportCheck":toy_check() && super::ledge_fixture::enabled(), "contactSurfaceCheck": toy_check() && std::env::args().any(|a|a=="--with-contact-surface"), "selfPlayCheck":natural_play_check(), "interruptPlayCheck":natural_play_touch(), "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
         "actionCheck": std::env::args().any(|a| a == "--verify-actions"),
         "ledgeTraceCheck":toy_check() && super::ledge_fixture::enabled() && std::env::args().any(|v|v=="--with-rendered-surface-trace"),
         "ledgeCadenceCheck":toy_check() && super::ledge_fixture::enabled() && std::env::args().any(|v|v=="--with-single-view-cadence"),
@@ -545,6 +549,7 @@ pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::
         "arrivalTolerance": aqua_companion::autonomy::MOTION_ARRIVAL_TOLERANCE,
         "chat": state.chat.action(1, "state", "")?,
     });
+    result["ownDeskCheck"]=(state.preview_air_ball&&packaged_own_desk_check()).into();
     if super::surface_fixture::ready() {
         result["ledgePipeCheck"]=true.into();
         result["ledgeFlowCheck"]=std::env::args().any(|v|v=="--with-forearm-flow").into();
@@ -779,6 +784,26 @@ pub fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<String>) ->
         std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
         return std::fs::write(dir.join("Aqua-bubble-forearm-witness.png"),png).map_err(|e|e.to_string());
     }
+    if let Some(index)=kind.as_deref().and_then(|s|s.strip_prefix("own_desk_frame_")){
+        if !packaged_own_desk_check()||index.len()!=3||!index.bytes().all(|c|c.is_ascii_digit())||index.parse::<usize>().ok().is_none_or(|i|i>=160){return Err("仅隔离桌面固定帧号核验。".into());}
+        let dir=scratch_review_profile().ok_or("专用采集目录无效。")?;
+        return std::fs::write(dir.join(format!("own-desk-frame-{index}.png")),png).map_err(|e|e.to_string());
+    }
+    if kind.as_deref()==Some("own_desk_side"){
+        if !packaged_own_desk_check(){return Err("仅隔离桌面试用核验。".into());}
+        let dir=scratch_review_profile().ok_or("专用采集目录无效。")?;
+        return std::fs::write(dir.join("Aqua-own-desk-side.png"),png).map_err(|e|e.to_string());
+    }
+    if kind.as_deref()==Some("own_desk_sequence"){
+        if !packaged_own_desk_check(){return Err("仅隔离桌面试用核验。".into());}
+        let dir=scratch_review_profile().ok_or("专用采集目录无效。")?;
+        return std::fs::write(dir.join("Aqua-own-desk-sequence.png"),png).map_err(|e|e.to_string());
+    }
+    if kind.as_deref()==Some("own_desk"){
+        if !packaged_own_desk_check(){return Err("仅隔离桌面试用核验。".into());}
+        let dir=scratch_review_profile().ok_or("专用采集目录无效。")?;
+        return std::fs::write(dir.join("Aqua-own-desk-witness.png"),png).map_err(|e|e.to_string());
+    }
     if kind.as_deref()==Some("air_ball") && packaged_air_ball_check(){
         let dir=packaged_review_profile().ok_or("专用采集目录无效。")?;
         return std::fs::write(dir.join("air-ball-witness.png"),png).map_err(|e|e.to_string());
@@ -811,8 +836,39 @@ pub fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<String>) ->
 
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
+pub fn verify_own_desk_menu(window:Window,state:State<'_,DesktopHostState>)->Result<[i32;2],String>{
+    use windows_sys::Win32::{Graphics::Gdi::*,Storage::Xps::PrintWindow,UI::WindowsAndMessaging::{IsWindowVisible,IsIconic}};
+    if window.label()!="main"||!state.preview_air_ball||!packaged_own_desk_check(){return Err("仅隔离桌面试用核验。".into());}
+    let dir=scratch_review_profile().ok_or("专用采集目录无效。")?;
+    let hwnd=window.hwnd().map_err(|e|e.to_string())?.0 as windows_sys::Win32::Foundation::HWND;
+    let size=window.inner_size().map_err(|e|e.to_string())?;let (w,h)=(size.width as i32,size.height as i32);
+    if !(40..=4096).contains(&w)||!(40..=4096).contains(&h){return Err("无效自有窗画幅。".into());}
+    let pixels=unsafe{
+        if IsWindowVisible(hwnd)==0||IsIconic(hwnd)!=0{return Err("自有窗不可见。".into());}
+        let dc=GetDC(hwnd);if dc.is_null(){return Err("自有窗DC无效。".into());}
+        let mem=CreateCompatibleDC(dc);if mem.is_null(){ReleaseDC(hwnd,dc);return Err("捕获DC无效。".into());}
+        let bmp=CreateCompatibleBitmap(dc,w,h);if bmp.is_null(){DeleteDC(mem);ReleaseDC(hwnd,dc);return Err("捕获位图无效。".into());}
+        let prev=SelectObject(mem,bmp);let ok=!prev.is_null()&&PrintWindow(hwnd,mem,3)!=0;SelectObject(mem,prev);
+        let mut info:BITMAPINFO=std::mem::zeroed();info.bmiHeader.biSize=std::mem::size_of::<BITMAPINFOHEADER>() as u32;info.bmiHeader.biWidth=w;info.bmiHeader.biHeight=-h;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+        let mut bytes=vec![0u8;w as usize*h as usize*4];
+        let n=if ok{GetDIBits(dc,bmp,0,h as u32,bytes.as_mut_ptr().cast(),&mut info,DIB_RGB_COLORS)}else{0};
+        DeleteObject(bmp);DeleteDC(mem);ReleaseDC(hwnd,dc);
+        if n!=h{return Err("自有WebView菜单未捕获。".into());}bytes
+    };
+    if !pixels.chunks_exact(4).any(|p|p[0].abs_diff(p[2])>20){return Err("自有窗捕获无可辨图像。".into());}
+    // Only the owned client, never screen/desktop or another window. Uncompressed BMP, no dependency.
+    let mut bmp=Vec::with_capacity(54+pixels.len());bmp.extend(b"BM");bmp.extend(((54+pixels.len())as u32).to_le_bytes());bmp.extend([0;4]);bmp.extend(54u32.to_le_bytes());bmp.extend(40u32.to_le_bytes());bmp.extend(w.to_le_bytes());bmp.extend((-h).to_le_bytes());bmp.extend(1u16.to_le_bytes());bmp.extend(32u16.to_le_bytes());bmp.extend([0;24]);bmp.extend(pixels);
+    std::fs::write(dir.join("Aqua-own-desk-menu.bmp"),bmp).map_err(|e|e.to_string())?;Ok([w,h])
+}
+#[cfg(feature = "desktop-tauri")]
+#[tauri::command]
 pub fn desktop_verify(app: tauri::AppHandle, passed: bool, stage: String) {
     if verifying() {
+        if std::env::args().any(|a|a=="--with-own-desk-check") {
+            let valid=app.state::<DesktopHostState>().preview_air_ball&&packaged_own_desk_check();
+            let receipt=valid.then(scratch_review_profile).flatten().filter(|_|stage.len()<=32768).and_then(|dir|std::fs::write(dir.join("own-desk-result.json"),serde_json::json!({"passed":passed,"report":stage}).to_string()).ok());
+            println!("desktop verification {} packaged own desk",passed&&receipt.is_some());app.exit(if passed&&receipt.is_some(){0}else{1});return;
+        }
         if std::env::args().any(|a|a=="--with-editor-routing") && !toy_check(){
             let valid=app.state::<DesktopHostState>().preview_air_ball && packaged_editor_routing_check();
             let receipt=valid.then(scratch_review_profile).flatten().filter(|_|stage.len()<=32768).and_then(|dir|{

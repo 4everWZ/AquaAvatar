@@ -1,3 +1,4 @@
+import {ownDeskMesh} from './own_desk.mjs';
 // Shared local preview geometry. All placement comes from the posed skeleton.
 // An illustrated book is never a reading receipt or a change to a bookmark.
 const up = [0,1,0];
@@ -57,6 +58,23 @@ export function createActivityProps(gl, L) {
     for (const uniform of [L.skin,L.hcol,L.ht,L.am]) gl.uniform1i(uniform,0);
     gl.uniform1f(L.iso,0); gl.uniform1f(L.out,0);
   }
+  // For an explicitly selected, already validated own desk geometry. Static GPU
+  // buffers are recreated only when the host supplies a different geometry object.
+  let deskGeometry=null,deskVao=null,deskBuffer=null,deskGroups=null;
+  function drawDesk(geo){
+    if(geo!==deskGeometry){
+      const mesh=ownDeskMesh(geo);if(!mesh)return false;
+      if(!deskVao){deskVao=gl.createVertexArray();deskBuffer=gl.createBuffer();}
+      gl.bindVertexArray(deskVao);gl.bindBuffer(gl.ARRAY_BUFFER,deskBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER,mesh.vertices,gl.STATIC_DRAW);
+      for(const i of [0,1]){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,3,gl.FLOAT,false,24,i*12);}
+      deskGeometry=geo;deskGroups=mesh.groups;
+    }
+    if(!deskVao)return false;
+    prepare();gl.bindVertexArray(deskVao);gl.vertexAttribI4ui(3,0,0,0,0);
+    for(const g of deskGroups)piece([g.start,g.count],g.color,[0,0,0],[1,0,0],[0,1,0],[0,0,1]);
+    gl.bindVertexArray(null);return true;
+  }
   function drawSphere(center,r,inkRim=false){
     prepare();gl.enable(gl.CULL_FACE);gl.cullFace(gl.BACK);gl.enable(gl.BLEND);gl.depthMask(false);
     gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.uniform1f(L.iso,inkRim?-2:-1);
@@ -109,5 +127,5 @@ export function createActivityProps(gl, L) {
     }
     gl.bindVertexArray(null);
   }
-  return {draw,drawSphere, dispose() { gl.deleteVertexArray(vao); gl.deleteBuffer(buffer); }};
+  return {draw,drawSphere,drawDesk, dispose() { gl.deleteVertexArray(vao); gl.deleteBuffer(buffer); if(deskVao)gl.deleteVertexArray(deskVao);if(deskBuffer)gl.deleteBuffer(deskBuffer); }};
 }
