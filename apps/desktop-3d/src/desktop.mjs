@@ -33,7 +33,7 @@ const engine = await loadEngine();
 let caudalLimiter;
 let nav, controls, editing = false, hidden = false;
 let currentPosture = 'idle', mood;
-let renderer, form, verifying, loading = false, paused = false, dragging = false, leafHoldCheck=false,gestureSupportRig=false,airBallAvailable=false,airBallCheck=false,airBall,airBallReview,nextAirSide='L',privatePointerBusy=true,privatePointerEpoch=0;
+let renderer, form, verifying, loading = false, paused = false, dragging = false, leafHoldCheck=false,gestureSupportRig=false,traceSurface=false,airBallAvailable=false,airBallCheck=false,airBall,airBallReview,nextAirSide='L',privatePointerBusy=true,privatePointerEpoch=0;
 let frame = engine.getState().frame;
 let shelfVersion, currentLife, stroll = null, pollTimer, lastTime, toyLayer;
 let stage = 'startup', feedBlocked=false;
@@ -143,7 +143,7 @@ async function switchForm(next) {
     canvas.setAttribute('aria-label', 'Aqua');
     canvas.tabIndex = 0;
     stage = 'render ' + next;
-    view = createBrowserGlRenderer(canvas,{desktopFramingScale:next==='mature'?1.12:1,airBallCheck:airBallAvailable});
+    view = createBrowserGlRenderer(canvas,{desktopFramingScale:next==='mature'?1.12:1,airBallCheck:airBallAvailable,traceSurface});
     view.setAsset(asset);
     await view.whenTexturesReady();
     render(view,canvas,null,nextFrame);
@@ -663,7 +663,7 @@ try {
   const status = await invoke('desktop_status');
   doubleClickMs=status.doubleClickMs??500;
   if (status.observeMotion) observeMotion = (await diagnostics()).observeBodyMotion(diagnosticHost());
-  verifying = status.verifying;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
+  verifying = status.verifying;traceSurface=status.ledgeTraceCheck===true;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
   if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>{
       // Only the isolated journey check can install this callback. Capture the
       // already drawn visible skin frame before its verified receipt crosses IPC.
@@ -831,7 +831,7 @@ try {
     stage='isolated native ledge and skinned soles';wire();await permit(true);
     const {checkLedgeSupport,checkLedgeCadence}=await import('./check_ledge_support.mjs');
     const run=status.ledgeCadenceCheck?checkLedgeCadence:checkLedgeSupport;
-    const result=await run({invoke,doubleClickMs,posture,switchForm,currentForm:()=>form,canvas:()=>$('canvas'),rig:()=>checkRig,draw:p=>renderer.render(p,0,false,'#10244a',false),drawNative:()=>render(renderer,$('canvas')),project:p=>renderer.projectPoint(p),step:()=>stepBody(1/60),pose:()=>frame,touches:()=>touchSequence});
+    const result=await run({invoke,doubleClickMs,posture,switchForm,currentForm:()=>form,canvas:()=>$('canvas'),rig:()=>checkRig,draw:p=>renderer.render(p,0,false,'#10244a',false),drawNative:()=>render(renderer,$('canvas')),readDrawnSurface:traceSurface?p=>renderer.readDrawnSurface(p):null,project:p=>renderer.projectPoint(p),step:()=>stepBody(1/60),pose:()=>frame,touches:()=>touchSequence});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
   }else if(status.contactSurfaceCheck){
     stage='visible skinned contact';const check={current:null};wire(posture,check);await permit(true);

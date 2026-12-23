@@ -102,6 +102,7 @@ def main():
     parser.add_argument('--test-package-editor',action='store_true',help='Run the private native routing and scale-anchor fixture on the actual isolated preview executable.')
     parser.add_argument('--with-own-hand-journey',action='store_true',help='Observe the real offline walk, independently measured HWND arrival and one autonomous hand-toy contact after an owner demonstration. No clock advance or injected outcome.')
     parser.add_argument('--gesture-support-rig',action='store_true',help='Gestures only: use the two allowlisted private organic-Y rigs to exercise genuinely established tail support.')
+    parser.add_argument('--surface-trace',action='store_true',help='For the private single-view cadence fixture: observe the exact drawn original skin and morph upload frames.')
     parser.add_argument('--system-renderer',action='store_true',help='Use the WebView2 system graphics backend on the private desktop; report its observed adapter.')
     parser.add_argument('--touch-at',choices=('arrival','flight'),help='Touch Aqua once on arrival or during her spontaneous bubble; compare the rest of the same visit.')
     opts=parser.parse_args()
@@ -111,9 +112,11 @@ def main():
     if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
     if opts.gesture_support_rig and not opts.gestures: parser.error('--gesture-support-rig requires --gestures')
     if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.gestures or opts.ledge_cadence): parser.error('--system-renderer requires a renderer or cadence verification mode')
+    if opts.surface_trace and not opts.ledge_cadence: parser.error('--surface-trace requires --ledge-cadence')
     if opts.touch_at and not opts.self_play: parser.error('--touch-at requires --self-play')
     flag="--verify-toy-play --with-ledge-support" if opts.support else "--verify-toy-play --with-contact-surface" if opts.contact else "--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
     if opts.ledge_cadence: flag='--verify-toy-play --with-ledge-support --with-single-view-cadence'
+    if opts.surface_trace: flag+=' --with-rendered-surface-trace'
     if opts.actions: flag='--verify-actions'
     if opts.home_entry: flag='--verify-bubble-geometry --with-home-entry'
     if opts.short_recording: flag='--verify-bubble-geometry --with-short-recording'
@@ -213,7 +216,10 @@ def main():
                 if opts.ledge_cadence and result.value==0:
                     if len(cadence_report)!=1: raise RuntimeError('Missing native cadence report and rendered original skin.')
                     dst=ROOT/'.local/reviews/runtime/ledge-support';dst.mkdir(parents=True,exist_ok=True)
-                    name='native-single-view-system.json' if opts.system_renderer else 'native-single-view.json'
+                    if opts.surface_trace:
+                        surf=cadence_report[0].get('drawnSurface') or {}
+                        if not(surf.get('trackedPrimitives')==33 and surf.get('changedPrimitives',0)>0 and surf.get('surfaceLayers')==3 and surf.get('rejectedSupersededPose') and surf.get('subKeyCacheHeld')): raise RuntimeError('No live drawn morph and cache proof')
+                    name=('native-single-view-system' if opts.system_renderer else 'native-single-view')+('-surface.json' if opts.surface_trace else '.json')
                     (dst/name).write_text(json.dumps(cadence_report[0],ensure_ascii=False,indent=2),encoding='utf-8')
                 if opts.support and result.value == 0 and not ledge_seen.is_set():
                     raise RuntimeError('The two-form native sole and forearm target check did not run.')

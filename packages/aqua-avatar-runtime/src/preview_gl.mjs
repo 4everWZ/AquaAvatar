@@ -430,7 +430,7 @@ function mLook(o, e, t) {
   o[12]=-(xx*e[0]+xy*e[1]+xz*e[2]); o[13]=-(yx*e[0]+yy*e[1]+yz*e[2]); o[14]=-(zx*e[0]+zy*e[1]+zz*e[2]); o[15]=1;
 }
 
-export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallCheck=false}={}) {
+export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallCheck=false,traceSurface=false}={}) {
   const framing=Number.isFinite(desktopFramingScale)?Math.max(1,Math.min(1.2,desktopFramingScale)):1;
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
   if (!gl) return null;
@@ -448,6 +448,8 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     col:u('uCol'), tex:u('uTex'), ht:u('uHasTex'), am:u('uAMode'), ac:u('uACut'), l:u('uL'), cam:u('uCam'), iso:u('uIsOut'),
   };
   let asset = null, prims = [], texs = [], bufs = [], assetGen = 0, disposed = false, props;
+  // Opt in only on the explicitly measured local surface. No per-frame snapshots on the everyday path.
+  let surfaceDraw=null,surfaceOrdinal=0;
   let airArms,airProbe,drawHands,airFrame,drawnBall,airPatch;
   let editorSoles, rearTexture=null, rearPalette=null;
   const rearScratch=new Float32Array(16);
@@ -476,7 +478,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
   }
 
   function setAsset(next) {
-    posedWorld = posedFrame = null;editorSoles=undefined;drawContact=null;flukes=undefined;leafRay=undefined;
+    surfaceDraw=null;posedWorld = posedFrame = null;editorSoles=undefined;drawContact=null;flukes=undefined;leafRay=undefined;
     if (disposed) return;
     const gen = ++assetGen;
     clearGpu();
@@ -571,19 +573,24 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     }
     if (hash === p.lastMorph) return;
     p.lastMorph = hash;
+    const uploaded=traceSurface?new Float64Array(targets.length):null;
     p.blendedPos.set(p.src.pos);
     for (let ti = 0; ti < targets.length; ti++) {
       const w = resolveMorphWeightBrowser(targets[ti].name, bs, p.defW[ti] ?? 0);
       const d = targets[ti].posDelta;
+      if(uploaded)uploaded[ti]=w;
       if (w < 0.001 || !d) continue;
       for (let k = 0; k < p.blendedPos.length; k++) p.blendedPos[k] += d[k] * w;
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, p.posBuf);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, p.blendedPos);
+    if(uploaded){p.surfaceWeights=uploaded;p.surfaceUpload=(p.surfaceUpload??0)+1;}
   }
 
   function render(pose, orbitYaw = 0, spaceMode = false, bgHex = '#10244a', showProps=true, toySphere=null) {
+    if(traceSurface)surfaceDraw=null;
     if (disposed || !asset || !prims.length) return false;
+    const captureStarted=traceSurface?performance.now():0;
     gl.viewport(0, 0, canvas.width, canvas.height);
     if (spaceMode) {
       const n = parseInt(bgHex.replace('#', ''), 16) || 0x10244a;
@@ -697,11 +704,29 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       gl.uniform1i(L.contact,0);gl.bindVertexArray(null);
     }
     drawScene(false);
+    if(traceSurface){
+      const outline=opaque.some(p=>{const m=asset.materials[p.mat];return m?.alphaMode==='OPAQUE'&&!m.doubleSided&&m.outline!==false;});
+      const shape=prims.some(p=>p.src.targets?.length);
+      // Includes post-skin/outline and scene attachments if applicable; an LBS+morph consumer must decline these.
+      const extra=!!(elastic||corrected||outline||anchors||ball);
+      surfaceDraw={id:++surfaceOrdinal,stamp:captureStarted,meshEpoch:assetGen,surfaceLayers:1+(shape?2:0)+(extra?4:0),pose,world};
+    }
     drawContact=()=>drawScene(true);
     if(airArms&&!spaceMode&&!elastic&&!anchors&&pose.locomotion==='ground'&&Math.hypot(...(pose.rootVelocity??[Infinity]))<.03){
       airFrame=pose;drawHands=(side,center,radius)=>{gl.useProgram(prog);gl.uniform4f(L.airSphere,...center,radius);drawScene(side==='L'?4:5);};drawnBall=ball;
     }
     return true;
+  }
+
+  // Return a copy of the state actually submitted to GL, not weights resolved from a later intent.
+  // The caller supplies the pose object it drew. A picking pass, stale pose, or lost context cannot mint a new frame.
+  function readDrawnSurface(expected){
+    const f=surfaceDraw;if(!f||!expected||expected!==f.pose||disposed||gl.isContextLost())return null;
+    const morphs=[];
+    for(const p of prims){if(!p.src.targets?.length)continue;if(!p.surfaceWeights)return null;
+      morphs.push({mi:p.mi,pi:p.pi,upload:p.surfaceUpload,weights:p.surfaceWeights.slice()});}
+    const matrices=new Float32Array(f.world.length*16);f.world.forEach((m,i)=>matrices.set(m,i*16));
+    return {id:f.id,stamp:f.stamp,meshEpoch:f.meshEpoch,surfaceLayers:f.surfaceLayers,matrices,morphs};
   }
 
   function dispose() {
@@ -833,5 +858,5 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(!drawContact||disposed)return xs.map(()=>({part:null,alpha:0}));
     return (contactRowReader??=createContactReader(gl)).row(xs,y,canvas.width,canvas.height,drawContact);
   }
-  return { bodyTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
+  return { readDrawnSurface,bodyTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }

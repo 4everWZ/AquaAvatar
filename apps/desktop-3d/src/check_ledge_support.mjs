@@ -66,6 +66,23 @@ async function checkProjectedForearmTarget({h,rig,form,call}) {
     halfPixelToleranceMm:rounded(toleranceMm),endpointErrorDip:rounded(table.projectionErrorDip),withoutSurface:naked.phase,windowMoved:moved.phase,destroyed:true};
 }
 
+// A fresh shape target crosses the real GL upload cache once. A sub-key input
+// keeps the first buffer and its actual weights; a later draw cannot reuse its ticket.
+function checkDrawnSurface(h){
+  if(!h.readDrawnSurface)return null;
+  const base=h.pose(),neutral={...base,blendShapes:{}},changed={...base,blendShapes:{blink:.47,jawOpen:.3611}},near={...base,blendShapes:{blink:.4700001,jawOpen:.3611001}};
+  const draw=pose=>{need(h.draw(pose)!==false,'actual source draw failed');const s=h.readDrawnSurface(pose);
+    need(s&&s.surfaceLayers===3&&s.morphs.length===33&&s.matrices.length%16===0&&s.matrices.length>100*16,'missing actual Q mesh/shape palette');return s;};
+  const a=draw(neutral),b=draw(changed),c=draw(near);
+  const tags=s=>s.morphs.map(p=>[p.mi,p.pi,p.upload,p.weights.length]);
+  need(b.id===a.id+1&&c.id===b.id+1&&a.meshEpoch===b.meshEpoch&&b.meshEpoch===c.meshEpoch&&a.stamp<=b.stamp&&b.stamp<=c.stamp,'stale draw ticket');
+  need(h.readDrawnSurface(changed)===null,'old displayed pose still readable');
+  const moved=b.morphs.filter((p,i)=>p.upload>a.morphs[i].upload&&p.weights.some((v,j)=>Math.abs(v-a.morphs[i].weights[j])>.01)).length;
+  need(moved>0&&JSON.stringify(tags(b))===JSON.stringify(tags(c))&&c.morphs.every((p,i)=>p.weights.every((v,j)=>v===b.morphs[i].weights[j])),'did not retain actually bound sub-key shape weights');
+  const saved=c.matrices[3];c.matrices[3]=.123;const reread=h.readDrawnSurface(near);need(reread.matrices[3]===saved&&reread.id===c.id&&reread.stamp===c.stamp,'mutable alias or refreshed old proof');
+  return {changedPrimitives:moved,trackedPrimitives:c.morphs.length,nodes:c.matrices.length/16,surfaceLayers:c.surfaceLayers,subKeyCacheHeld:true,rejectedSupersededPose:true};
+}
+
 // Measure the normal one-view draw and the real owned-window observation path separately.
 // There is no arm retarget/geometry solver here; missing render or geometry stays observable.
 export async function checkLedgeCadence(h){
@@ -113,7 +130,8 @@ export async function checkLedgeCadence(h){
     const movedFrom=expired?'already-released':'current';await call('shift');const moved=await observe(),again=await observe();
     const closed=await call('close');need(closed.destroyed&&moved.phase==='released'&&again.phase==='released','cadence: moved or destroyed window kept a target');
     need(ink>50&&colors.size>=6&&observed.geometryIntervalMs.n>=2,'cadence: no actual geometry or colored original skin');
-    return {scope:'private native single-view cadence only',form:'chibi',surface:'original dressed r18',geometrySource:'owned HWND',skinReceipt:false,adapter,pageVisibility:document.visibilityState,
+    const drawnSurface=checkDrawnSurface(h);
+    return {scope:'private native single-view cadence only',form:'chibi',surface:'original dressed r18',geometrySource:'owned HWND',skinReceipt:false,adapter,drawnSurface,pageVisibility:document.visibilityState,
       viewport:[innerWidth,innerHeight],raster:[source.width,source.height],runtimeMs:rounded(stop-start),setupAfterModelReadyMs:rounded(start-began),
       renderFrames:drawCost.length,paintProofPixels:ink,skinColorBins:colors.size,renderCostMs:stats(drawCost),renderIntervalMs:stats(drawIntervals),...observed,
       readyCount:ready,alreadyExpiredBeforeShift:movedFrom==='already-released',
