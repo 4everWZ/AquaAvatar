@@ -33,6 +33,7 @@ fn stage_webview() {
         "apps/desktop-3d/src/check_fast_fluke.mjs",
         "apps/desktop-3d/src/pet_gesture.mjs",
         "apps/desktop-3d/src/desktop.mjs",
+        "apps/desktop-3d/src/desktop_diagnostics.mjs",
         "apps/desktop-3d/src/window_encounter.mjs",
         "apps/desktop-3d/src/check_window_host.mjs",
         "apps/desktop-3d/src/navigation.mjs",
