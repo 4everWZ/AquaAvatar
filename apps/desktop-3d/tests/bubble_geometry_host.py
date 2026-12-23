@@ -40,8 +40,9 @@ def main():
     modes=parser.add_mutually_exclusive_group()
     modes.add_argument("--toys",action="store_true",help="Verify two visible toy props and native route receipts on this non-input desktop.")
     modes.add_argument("--self-play",action="store_true",help="Watch one natural desktop nap and its result in real elapsed time, up to five minutes.")
+    modes.add_argument("--contact",action="store_true",help="Verify visible skinned head, shoe and tail contacts and occluding props on both original GLBs.")
     opts=parser.parse_args()
-    flag="--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
+    flag="--verify-toy-play --with-contact-surface" if opts.contact else "--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
     if not EXE.is_file():
         raise SystemExit('Build the desktop-tauri debug executable first.')
     name = f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'

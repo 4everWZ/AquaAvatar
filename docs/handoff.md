@@ -4,7 +4,7 @@
 
 Windows 联调包对应 `5192dee`。本机已有包可运行 `.local/deliveries/5192dee/Aqua.exe`。[桌面宿主说明](../apps/desktop-3d/README.md)维护构建、配置、交互与复验命令。2026-12-22 本机严格 P0 核验通过，四张 v1 设定图均可定位。当前使用临时双形态绑定，美术和长时间陪伴仍待验收。
 
-研发分支已有新的[对话、注视与桌面输入连续性验收](../evaluations/results/desktop-autonomy.md#对话注视与桌面输入连续性)，源码 `f803ee3` 通过隐藏双 WebView 复验；`8059b46` 的 LFM3-Omni-2B GGUF 在工作站完成合成文字、图片、语音与带声视频对照，[设备说明](../tools/jetson-chat/README.md)记录复验及资源边界。原 Orin VL 服务和日用桌宠未切换。当前优先接入统一对话入口；造型仍需多视角候选及双形态验收。
+研发分支已有新的[对话、注视与桌面输入连续性验收](../evaluations/results/desktop-autonomy.md#对话注视与桌面输入连续性)，源码 `f803ee3` 通过隐藏双 WebView 复验；`8059b46` 的 LFM3-Omni-2B GGUF 在工作站完成合成文字、图片、语音与带声视频对照，[设备说明](../tools/jetson-chat/README.md)记录复验及资源边界。原 Orin VL 服务和日用桌宠未切换。统一对话入口已通过单次显式图片、录音与控制朗读的宿主验证，中文双工与 Orin 共驻仍需单测。研发分支的两款原始绑定已经能[从实际皮肤表面区分摸头、碰尾和碰鞋](../evaluations/results/desktop-autonomy.md#鼠标实际碰到哪一部分)，并在被道具遮挡时拒绝误触。造型仍需多视角候选及双形态验收。
 
 ## 先复验两项用户反馈
 

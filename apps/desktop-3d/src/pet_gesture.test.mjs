@@ -13,7 +13,7 @@ test('regular gestures separate taps, a sustained stroke and a cancelled press',
   assert.equal(input.move(sample(54,20)), undefined)
   assert.equal(input.finish(sample(52,40)), 'tap')
   assert.equal(input.finish(sample(52,41)), undefined)
-  input.begin(sample(50,0), false, 320)
+  input.begin(sample(50,0),false,320,{part:'head'})
   assert.equal(input.move(sample(78,30,2)), undefined)
   assert.equal(input.move(sample(62,40)), undefined)
   assert.equal(input.move(sample(78,60)).action, 'stroke')
@@ -29,25 +29,25 @@ test('regular gestures separate taps, a sustained stroke and a cancelled press',
 
 test('zone-aware drag holds body after 16px, head after 40px, and respects locked state', () => {
   const input = petGesture(gesture())
-  // Body/tail zone (>=0.45): 18px triggers hold and drop on finish
-  input.begin(sample(100, 0), false, 320, { relY: 0.7, locked: false })
+  // A body click becoming an 18px drag drops on release
+  input.begin(sample(100, 0), false, 320, { part: 'body', locked: false })
   assert.equal(input.move(sample(110, 10)), undefined)
   assert.deepEqual(input.move(sample(118, 20)), { action: 'hold', delta: { x: 18, y: 0 } })
   assert.deepEqual(input.move(sample(125, 30)), { action: 'move', delta: { x: 25, y: 0 } })
   assert.equal(input.finish(sample(125, 40)), 'drop')
 
-  // Head zone (<0.45): short swipe strokes, >40px transitions to hold
-  input.begin(sample(100, 0), false, 320, { relY: 0.25, locked: false })
+  // A short head swipe strokes; >40px transitions to hold
+  input.begin(sample(100, 0), false, 320, { part: 'head', locked: false })
   assert.equal(input.move(sample(125, 20)).action, 'stroke')
   assert.deepEqual(input.move(sample(145, 40)), { action: 'hold', delta: { x: 45, y: 0 } })
   assert.equal(input.finish(sample(145, 50)), 'drop')
 
   // Locked: never triggers hold in either zone, head swipe still strokes
-  input.begin(sample(100, 0), false, 320, { relY: 0.7, locked: true })
+  input.begin(sample(100, 0), false, 320, { part: 'tail', locked: true })
   assert.equal(input.move(sample(180, 20)), undefined)
   assert.equal(input.finish(sample(180, 30)), undefined)
 
-  input.begin(sample(100, 0), false, 320, { relY: 0.2, locked: true })
+  input.begin(sample(100, 0), false, 320, { part: 'head', locked: true })
   assert.equal(input.move(sample(130, 20)).action, 'stroke')
   assert.equal(input.move(sample(180, 40)), undefined)
 })

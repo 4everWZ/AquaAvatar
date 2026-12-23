@@ -72,26 +72,20 @@ export function observeFace(h){
     return {eyes,cx:(regions[0][0]+regions[1][2])/2,cy:(regions[0][1]+regions[1][3])/2,width:(regions[1][2]-regions[0][0])*1.5};
   };
   function contactPoint(hit) {
-    const c=h.canvas(),a=pixels(h.readPose()), box=c.getBoundingClientRect(),w=c.width,ht=c.height;
-    // Match the vertical coordinate; only one spot has solid, currently rendered ink.
+    const c=h.canvas(),pose=h.readPose(),a=pixels(pose),box=c.getBoundingClientRect(),w=c.width,ht=c.height,model=h.rig();
+    const world=evaluatePoseWorldMatrices(model.nodes,pose);
+    const eyes=['L','R'].map(s=>model.nodes.findIndex(n=>n.name==='eye.'+s||n.name==='J_Adj_'+s+'_FaceEye'));
+    ensure(eyes.every(i=>i>=0),'no eye anchors for actual face contact');
+    const [X,Y,Z]=[12,13,14].map(k=>eyes.reduce((v,i)=>v+world[i][k]*.5,0));
+    const y=Y-.58*model.height,z=Z-2.45*model.height,zn=2.45/Math.hypot(2.45,.1),yn=.1/Math.hypot(2.45,.1),depth=-(y*yn+z*zn);
+    const scale=ht/(2*depth*Math.tan(17*Math.PI/180)),cx=Math.round(w/2+X*scale),cy=Math.round(ht/2-(y*zn-z*yn)*scale);
     const alpha=(x,y)=>a[4*((ht-1-y)*w+x)+3];
-    for(let y=Math.ceil(.34*ht); y<.45*ht; y+=2) {
-      const spot=p=>{
-        let start=-1,left=-1,len=0;
-        for(let x=0;x<=w;x++) {
-          const solid=x<w&&[-2,0,2].every(dy=>p(alpha(x,y+dy)));
-          if(solid&&start<0)start=x;
-          if(!solid&&start>=0){if(x-start>len){left=start;len=x-start;}start=-1;}
-        }
-        return len>=10?Math.floor(left+len/2):null;
-      };
-      const inside=spot(n=>n>220),empty=spot(n=>n===0);if(inside===null||empty===null)continue;
-      const chosen=hit?inside:empty;
-      const clientX=Math.round(box.left+(chosen+.5)*box.width/w),clientY=Math.round(box.top+(y+.5)*box.height/ht);
-      const xx=Math.floor((clientX-box.left)*w/box.width),yy=Math.floor((clientY-box.top)*ht/box.height);
-      if((hit&&alpha(xx,yy)>220)||(!hit&&alpha(xx,yy)===0))return {c,clientX,clientY};
+    for(const dy of [0,-2,2,-4,4]){
+      const row=cy+dy,clear=[4,w-5,Math.floor(w/8),Math.floor(w*7/8)].find(x=>[-2,0,2].every(i=>alpha(x+i,row)===0));
+      if(clear==null||![-2,0,2].every(i=>alpha(cx+i,row)>220))continue;
+      const x=hit?cx:clear;return {c,clientX:box.left+(x+.5)*box.width/w,clientY:box.top+(row+.5)*box.height/ht};
     }
-    throw Error('no matched visible contact and empty margin in current portrait');
+    throw Error('no visible eye-line contact and same-row empty margin in current portrait');
   }
   return {extent,counts,contactPoint};
 }

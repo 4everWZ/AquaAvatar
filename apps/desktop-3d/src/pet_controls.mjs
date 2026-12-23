@@ -8,11 +8,11 @@ export function installControls(ui) {
   const { invoke } = window.__TAURI__.core;
   const toolbar = $('.pet-dock'), editor = $('.editor'), more = $('#controls');
   const contact = petGesture(gesture());
-  let pressCanvas = null, tapCanvas = null, tapCount = 0;
+  let pressCanvas = null, pressPart = null, tapCanvas = null, tapCount = 0;
   function resetTaps() { tapCanvas = null; tapCount = 0; }
   function resetInput() {
     contact.cancel();
-    pressCanvas = null;
+    pressCanvas = pressPart = null;
     pressed = false;
     resetTaps();
   }
@@ -22,7 +22,7 @@ export function installControls(ui) {
     if (e.target !== $('canvas')) return null;
     const p = relativePoint(e.clientX, e.clientY, e.target.getBoundingClientRect());
     if (!p || !(p.x >= 0 && p.x < 1 && p.y >= 0 && p.y < 1)) return null;
-    try { return ui.ink(p.x, p.y) ? p : null; }
+    try { const part=ui.ink(p.x,p.y);return part?{...p,part}:null; }
     catch (error) { ui.error(error); return null; }
   }
   let openTimer, closeTimer, pressed = false, zoom = innerWidth * 100 / base.width, grip, nextZoom, resizing = false;
@@ -165,17 +165,18 @@ export function installControls(ui) {
     resetTaps();
     if (open) command('chat').catch(ui.error);
   });
-  const hit = (point, stroke) => ui.touch(stroke || point.y < .45 ? 'pet' : point.y > .75 ? 'tail' : 'poke').catch(ui.error);
+  const hit = point => ui.touch(point.part==='head'?'pet':point.part==='tail'?'tail':'poke').catch(ui.error);
   document.addEventListener('pointerdown', e => {
     if (!e.isPrimary) return;
     if (!e.target.matches('canvas') || e.button !== 0) { resetTaps(); return; }
     if (!more.hidden) { more.hidden = true; resetInput(); return; }
-    if (!editing() && !inkAt(e)) { resetInput(); return; }
+    const point=editing()?null:inkAt(e);
+    if (!editing() && !point) { resetInput(); return; }
     if (e.target !== tapCanvas) resetTaps();
     pressed = true;
-    pressCanvas = e.target;
+    pressCanvas = e.target;pressPart=point?.part;
     close();
-    contact.begin(e, editing(), innerWidth, { relY: e.clientY / innerHeight, locked: ui.prefs().lock });
+    contact.begin(e, editing(), innerWidth, { part:pressPart, locked: ui.prefs().lock });
     if (e.isTrusted) e.target.setPointerCapture(e.pointerId);
   });
   document.addEventListener('pointermove', e => {
@@ -185,11 +186,11 @@ export function installControls(ui) {
     if (move?.action === 'stroke') {
       resetTaps();
       const point = pressCanvas === e.target && inkAt(e);
-      if (point) hit(point, true);
+      if (point?.part==='head') hit(point);
     }
     if (move?.action === 'hold') {
       resetTaps();
-      pressCanvas = null;
+      pressCanvas = pressPart = null;
       contact.cancel();
       if (e.target.hasPointerCapture(e.pointerId)) e.target.releasePointerCapture(e.pointerId);
       ui.drag().catch(ui.error).finally(() => { pressed = false; });
@@ -199,11 +200,11 @@ export function installControls(ui) {
     if (!contact.matches(e)) return;
     pressed = false;
     const point = contact.finish(e) === 'tap' && pressCanvas === e.target && inkAt(e);
-    pressCanvas = null;
-    if (!point) { resetTaps(); return; }
+    const same=point&&point.part===pressPart;pressCanvas = pressPart = null;
+    if (!same) { resetTaps(); return; }
     tapCanvas = e.target;
     tapCount = Math.min(2, tapCount + 1);
-    hit(point, false);
+    hit(point);
   });
   for (const event of ['pointercancel','lostpointercapture']) document.addEventListener(event, e => {
     if (contact.matches(e)) resetInput();
@@ -227,8 +228,8 @@ export function installControls(ui) {
     if (e.payload === 'show') pass = false;
     command(e.payload).catch(ui.error);
   }).catch(ui.error);
-  // A static region would cut off moving extremities. Probe a single alpha
-  // pixel of the actual rendered frame only while the cursor is in the window.
+  // A static region would cut off moving extremities. Probe a single
+  // sample of the current skinned surface only while the cursor is in the window.
   let pass = false, pending = false;
   async function probe(sample) {
     if (pending || (document.hidden && !ui.verifying)) return;

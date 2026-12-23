@@ -3,6 +3,7 @@
 // COLOR_0, doubleSided, alphaMode (OPAQUE/MASK/BLEND) + alphaCutoff, non-skinned node transforms, and Chibi/Mature rigs.
 import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples, getActivityAnchors, faceWeights } from './pose_rotations.mjs';
 import { createActivityProps } from './activity_props.mjs';
+import { skinContactLabels, contactWeights, createContactReader } from './contact_surface.mjs';
 
 // Intersect a normalized portrait point's camera ray with a model-space depth plane.
 function portraitPlane(point, vp, z) {
@@ -262,6 +263,7 @@ const VS = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec2 aUv;
 layout(location=3) in uvec4 aJ; layout(location=4) in vec4 aW; layout(location=5) in vec4 aCol;
+layout(location=6) in vec2 aContact; out vec2 vContact;
 uniform mat4 uVP; uniform mat4 uModel; uniform sampler2D uJTex; uniform int uJCnt; uniform int uSkin; uniform int uHasCol; uniform float uOut;
 out vec3 vN; out vec3 vP; out vec2 vUv; out vec4 vCol;
 mat4 fJ(uint idx){
@@ -276,11 +278,12 @@ void main(){
   vec3 rawN=mat3(sm)*aNrm;
   vec3 wn=length(rawN)>1e-6?normalize(rawN):vec3(0.0,1.0,0.0);
   if(uOut>0.0) wp.xyz += wn*uOut;
-  vP=wp.xyz; vN=wn; vUv=aUv; vCol=uHasCol>0?aCol:vec4(1.0); gl_Position=uVP*wp;
+  vContact=aContact; vP=wp.xyz; vN=wn; vUv=aUv; vCol=uHasCol>0?aCol:vec4(1.0); gl_Position=uVP*wp;
 }`;
 const FS = `#version 300 es
 precision highp float;
-in vec3 vN; in vec3 vP; in vec2 vUv; in vec4 vCol;
+in vec3 vN; in vec3 vP; in vec2 vUv; in vec4 vCol; in vec2 vContact;
+uniform int uContact;
 uniform vec4 uCol; uniform sampler2D uTex; uniform int uHasTex;
 uniform int uAMode; uniform float uACut;
 uniform vec3 uL; uniform vec3 uCam; uniform float uIsOut;
@@ -291,6 +294,12 @@ void main(){
   if(uAMode==1){ if(a<uACut) discard; a=1.0; }
   else if(uAMode==2){ if(a<0.02) discard; }
   else { a=1.0; }
+  if(uContact>0){
+    if(a<=6.0/255.0)discard;
+    float body=max(0.0,1.0-vContact.x-vContact.y);
+    vec3 id=uContact==2?vec3(1.0):vContact.x>body&&vContact.x>=vContact.y?vec3(1,0,0):vContact.y>body?vec3(0,0,1):vec3(0,1,0);
+    fc=vec4(id,a);return;
+  }
   if(uIsOut>0.5){ fc=vec4(0.102,0.137,0.259,1.0); return; }
   vec3 alb=tc.rgb*uCol.rgb*vCol.rgb;
   vec3 N=normalize(vN); vec3 L=normalize(uL); vec3 V=normalize(uCam-vP);
@@ -327,11 +336,11 @@ export function createBrowserGlRenderer(canvas) {
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
   const u = (n) => gl.getUniformLocation(prog, n);
   const L = {
-    vp:u('uVP'), mod:u('uModel'), jtex:u('uJTex'), jcnt:u('uJCnt'), skin:u('uSkin'), hcol:u('uHasCol'), out:u('uOut'),
+    contact:u('uContact'), vp:u('uVP'), mod:u('uModel'), jtex:u('uJTex'), jcnt:u('uJCnt'), skin:u('uSkin'), hcol:u('uHasCol'), out:u('uOut'),
     col:u('uCol'), tex:u('uTex'), ht:u('uHasTex'), am:u('uAMode'), ac:u('uACut'), l:u('uL'), cam:u('uCam'), iso:u('uIsOut'),
   };
   let asset = null, prims = [], texs = [], bufs = [], assetGen = 0, disposed = false, props;
-  let posedWorld, eyePivots=[];
+  let posedWorld, eyePivots=[], drawContact=null, contactReader=null;
   let readyPromise = Promise.resolve();
   const jm = new Float32Array(MAX_JOINTS * 16), idM = mId(new Float32Array(16)), proj = new Float32Array(16), view = new Float32Array(16), vp = new Float32Array(16);
   const jTex = gl.createTexture();
@@ -351,7 +360,7 @@ export function createBrowserGlRenderer(canvas) {
   }
 
   function setAsset(next) {
-    posedWorld = null;
+    posedWorld = null;drawContact=null;
     if (disposed) return;
     const gen = ++assetGen;
     clearGpu();
@@ -381,6 +390,7 @@ export function createBrowserGlRenderer(canvas) {
       return tex;
     });
     readyPromise = Promise.all(pending).then(() => {});
+    const labels=skinContactLabels(next.nodes,next.skins[0]);
     const meshOwner = new Map();
     for (const n of next.nodes) if (n.mesh !== null && !meshOwner.has(n.mesh)) meshOwner.set(n.mesh, n.i);
     const mkBuf = (tgt, data, usage = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(tgt, b); gl.bufferData(tgt, data, usage); bufs.push(b); return b; };
@@ -398,6 +408,7 @@ export function createBrowserGlRenderer(canvas) {
         mkBuf(gl.ARRAY_BUFFER, s.weights ?? new Float32Array(s.pos.length / 3 * 4)); gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 0, 0);
         if (s.col) { mkBuf(gl.ARRAY_BUFFER, s.col); gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 0, 0); }
         else { gl.disableVertexAttribArray(5); gl.vertexAttrib4f(5, 1, 1, 1, 1); }
+        mkBuf(gl.ARRAY_BUFFER,contactWeights(s,owner,labels));gl.enableVertexAttribArray(6);gl.vertexAttribPointer(6,2,gl.UNSIGNED_BYTE,true,0,0);
         const ib = s.idx ? mkBuf(gl.ELEMENT_ARRAY_BUFFER, s.idx) : null;
         prims.push({
           vao, posBuf, blendedPos, src: s, defW: m.defaultWeights ?? [], lastMorph: '',
@@ -430,7 +441,7 @@ export function createBrowserGlRenderer(canvas) {
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, p.blendedPos);
   }
 
-  function render(pose, orbitYaw = 0, spaceMode = false, bgHex = '#10244a') {
+  function render(pose, orbitYaw = 0, spaceMode = false, bgHex = '#10244a', showProps=true) {
     if (disposed || !asset || !prims.length) return false;
     gl.viewport(0, 0, canvas.width, canvas.height);
     if (spaceMode) {
@@ -475,8 +486,8 @@ export function createBrowserGlRenderer(canvas) {
       if (mat?.alphaMode === 'BLEND') blend.push(p);
       else opaque.push(p);
     }
-    const drawP = (p, isBlend) => {
-      applyMorphs(p, pose);
+    const drawP = (p, isBlend, picking) => {
+      if(!picking)applyMorphs(p, pose);
       const mat = p.mat !== null ? asset.materials[p.mat] : null;
       const c = mat?.color ?? [0.85, 0.9, 0.98, 1];
       const t = mat?.tex !== null && mat?.tex !== undefined ? texs[mat.tex] : null;
@@ -497,25 +508,31 @@ export function createBrowserGlRenderer(canvas) {
         if (p.ib) gl.drawElements(gl.TRIANGLES, p.cnt, p.it, 0); else gl.drawArrays(gl.TRIANGLES, 0, p.cnt);
       }
     };
-    gl.disable(gl.BLEND); gl.depthMask(true);
-    for (const p of opaque) drawP(p, false);
-    if (pose.activityPose?.seated > .01) {
-      const anchors = getActivityAnchors(asset.nodes, world, pose);
-      if (anchors) (props ??= createActivityProps(gl, L)).draw(anchors, pose.activityPose);
+    const anchors=showProps&&pose.activityPose?.seated>.01?getActivityAnchors(asset.nodes,world,pose):null;
+    function drawScene(picking){
+      gl.useProgram(prog);gl.uniform1i(L.contact,picking?1:0);gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.depthMask(true);
+      for(const p of opaque)drawP(p,false,picking);
+      if(anchors){
+        if(picking)gl.uniform1i(L.contact,2); // depth-writing non-body book, food or cushion
+        (props??=createActivityProps(gl,L)).draw(anchors,pose.activityPose);
+        if(picking)gl.uniform1i(L.contact,1);
+      }
+      if(blend.length){
+        if(!picking){gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);}
+        for(const p of blend)drawP(p,true,picking);
+        gl.depthMask(true);gl.disable(gl.BLEND);
+      }
+      gl.uniform1i(L.contact,0);gl.bindVertexArray(null);
     }
-    if (blend.length) {
-      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-      for (const p of blend) drawP(p, true);
-      gl.depthMask(true); gl.disable(gl.BLEND);
-    }
-    gl.bindVertexArray(null);
+    drawScene(false);
+    drawContact=()=>drawScene(true);
     return true;
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
-    props?.dispose();
+    drawContact=null;contactReader?.dispose();props?.dispose();
     assetGen += 1;
     clearGpu();
     gl.deleteTexture(jTex);
@@ -532,5 +549,9 @@ export function createBrowserGlRenderer(canvas) {
     const eye=[12,13,14].map(k=>(l[k]+r[k])*.5);
     return projectFaceTarget(point,vp,eye,asset.height,solverEye);
   }
-  return { setAsset, whenTexturesReady: () => readyPromise, render, tailTarget, gazeTarget, dispose };
+  function contactAt(x,y){
+    if(!drawContact||disposed)return {part:null,alpha:0};
+    return (contactReader??=createContactReader(gl)).read(x,y,canvas.width,canvas.height,drawContact);
+  }
+  return { setAsset, whenTexturesReady: () => readyPromise, render, contactAt, tailTarget, gazeTarget, dispose };
 }

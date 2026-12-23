@@ -382,15 +382,9 @@ function wire(onPosture = posture, contactCheck = null) {
       }
     },
     ink: (x,y) => {
-      const canvas = $('canvas');
-      const gl = canvas.getContext('webgl2');
-      const pixel = new Uint8Array(4);
-      // WebGL invalidates the drawing buffer after presentation.
-      render(renderer, canvas);
-      gl.readPixels(Math.floor(x * canvas.width), canvas.height - 1 - Math.floor(y * canvas.height),
-        1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-      if(contactCheck?.current)contactCheck.current.alpha.push(pixel[3]);
-      return pixel[3] > 6;
+      const hit=renderer.contactAt(x,y);
+      if(contactCheck?.current)contactCheck.current.alpha.push(hit.alpha);
+      return hit.part==='prop'?null:hit.part;
     },
   });
   const files = connectStomach(window.__TAURI__, items => {
@@ -747,7 +741,14 @@ try {
   let checkRig;
   if(status.edgeCheck||status.toyCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
-  if(status.toyCheck){
+  if(status.contactSurfaceCheck){
+    stage='visible skinned contact';const check={current:null};wire(posture,check);await permit(true);
+    const {checkContactSurface}=await import('./check_contact_surface.mjs');
+    const result=await checkContactSurface({invoke,posture,switchForm,canvas:()=>$('canvas'),rig:()=>checkRig,step:()=>stepBody(1/60),readPose:()=>frame,
+      lift:()=>{engine.setTailIntent({lift:1,extension:1});for(let i=0;i<155;i++)stepBody(1/60);const raised=frame;engine.setTailIntent(null);return raised;},
+      draw:(p,yaw)=>renderer.render(p,yaw),capture:fn=>{const e={alpha:[],kind:null,returned:false};check.current=e;try{fn();}finally{check.current=null;}return e;}});
+    await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
+  }else if(status.toyCheck){
     stage='virtual toy play';wire();await permit(true);
     const {checkPlayToys}=await import('./check_play_toys.mjs');
     const result=await checkPlayToys({invoke,posture,nav,poll,autonomous:status.selfPlayCheck,step:()=>stepBody(1/60),render:()=>render(renderer,$('canvas')),
