@@ -1,5 +1,8 @@
 use std::path::PathBuf;
 
+#[cfg(feature = "desktop-tauri")]
+pub(crate) const PREVIEW_ID: &str = "local.aqua.desktop3d.preview";
+
 fn model_path(form: &str) -> Result<PathBuf, String> {
     let file = match form {
         "chibi" => "chibi_v1/aqua_chibi_v1.glb",
@@ -200,6 +203,17 @@ fn desktop_model(form: &str, packaged: Option<PathBuf>, legacy: bool) -> Result<
 #[cfg(feature = "desktop-tauri")]
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|a| matches!(a.as_str(), "--verify-bubble-geometry" | "--verify-toy-play")) && !super::bubble_edge::host::private_test_desktop(){return Err("请使用隔离桌面测试入口。".into());}
+    if std::env::args().any(|a| a == "--require-isolated-preview") {
+        if app.config().identifier != PREVIEW_ID || !std::env::args().any(|a| a == "--verify-actions") || !super::bubble_edge::host::on_named_scratch_desktop() {
+            return Err("Expected a private isolated preview package verification.".into());
+        }
+        // The default WebView2 user directory and the native store both resolve from this identifier.
+        let data = app.path().app_local_data_dir()?;
+        if data.file_name() != Some(std::ffi::OsStr::new(PREVIEW_ID)) {
+            return Err("Preview data path resolves to a different application.".into());
+        }
+        println!("isolated preview identity and app-local data verified; packaged models only");
+    }
     let mut host = DesktopHostState::new_ephemeral();
     #[cfg(debug_assertions)]
     if super::window_edge_fixture::timing_choices(){host.chat=super::window_edge_fixture::timing_chat();}
@@ -226,7 +240,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if !verifying() || live_check() {
         // Never silently switch to another device when an explicit override is invalid.
         let alias = std::env::current_exe()?.with_file_name("aqua-jetson.json");
-        let backend = if alias.try_exists()? || packaged_models().is_some() {
+        let backend = if app.config().identifier == PREVIEW_ID { None } else if alias.try_exists()? || packaged_models().is_some() {
             aqua_companion::jetson::configured_at(&alias)
         } else {
             aqua_companion::jetson::configured_at(&local_dir().join("jetson/aqua-jetson.json"))

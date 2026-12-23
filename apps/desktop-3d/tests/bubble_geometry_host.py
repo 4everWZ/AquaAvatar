@@ -57,6 +57,7 @@ def main():
         if exe.name.lower()!='aqua.exe' or exe.parent.parent!=deliveries:
             raise SystemExit('Choose an Aqua.exe in this checkout\'s .local/deliveries directory.')
         flag='--verify-actions'  # A non-input desktop has no Explorer notification tray.
+        if exe.parent.name.endswith('-preview'): flag+=' --require-isolated-preview'
     if not exe.is_file():
         raise SystemExit('Build the desktop-tauri debug executable first.')
     name = f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'

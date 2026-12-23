@@ -189,6 +189,10 @@ pub(crate) mod host {
         if !cfg!(debug_assertions) || !std::env::args().any(|a| matches!(a.as_str(), "--verify-bubble-geometry" | "--verify-toy-play")) {
             return false;
         }
+        on_named_scratch_desktop()
+    }
+    /// OS ownership test shared with the isolated release-package check. This alone grants no input/window capabilities.
+    pub(crate) fn on_named_scratch_desktop() -> bool {
         use windows_sys::Win32::System::{
             StationsAndDesktops::{GetThreadDesktop, GetUserObjectInformationW, UOI_NAME},
             Threading::GetCurrentThreadId,

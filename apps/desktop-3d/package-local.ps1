@@ -1,5 +1,5 @@
 ﻿#requires -Version 5.1
-param([switch]$WithoutDeviceConfig)
+param([switch]$WithoutDeviceConfig, [switch]$IsolatedPreview)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -16,8 +16,25 @@ if ($version -notmatch '^[0-9a-fA-F]{4,64}$') {
 
 $milestone = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'model-milestone.txt')).Trim()
 if ($milestone -notmatch '^[a-zA-Z0-9_-]{1,64}$') { throw '模型里程碑格式无效。' }
+$executable = 'apps/desktop-3d/src-tauri/target/release/aqua-desktop-3d.exe'
+if ($IsolatedPreview) {
+    $WithoutDeviceConfig = $true
+    # Distinct Tauri identifier isolates both native chat storage and WebView2 storage.
+    # Avoid rewriting the normal release executable that the original packaging workflow uses.
+    $previewBuild = Join-Path $repoRoot '.local/desktop-preview-build'
+    $priorConfig = [Environment]::GetEnvironmentVariable('TAURI_CONFIG', 'Process')
+    try {
+        [Environment]::SetEnvironmentVariable('TAURI_CONFIG', '{"identifier":"local.aqua.desktop3d.preview","productName":"Aqua Desktop Preview"}', 'Process')
+        & cargo build --offline --release --locked --manifest-path (Join-Path $PSScriptRoot 'src-tauri/Cargo.toml') --features desktop-tauri --target-dir $previewBuild
+        if ($LASTEXITCODE -ne 0) { throw '隔离预览未能构建。' }
+    } finally {
+        [Environment]::SetEnvironmentVariable('TAURI_CONFIG', $priorConfig, 'Process')
+    }
+    $executable = '.local/desktop-preview-build/release/aqua-desktop-3d.exe'
+}
+
 $files = @(
-    @{ Source = 'apps/desktop-3d/src-tauri/target/release/aqua-desktop-3d.exe'; Target = 'Aqua.exe' }
+    @{ Source = $executable; Target = 'Aqua.exe' }
     @{ Source = ".local/models/chibi_milestones/$milestone/aqua_chibi_$milestone.glb"; Target = 'models/chibi.glb' }
     @{ Source = ".local/models/mature_milestones/$milestone/aqua_mature_$milestone.glb"; Target = 'models/mature.glb' }
     @{ Source = '.local/models/navigation-policy.json'; Target = 'models/navigation-policy.json' }
@@ -41,7 +58,8 @@ if ($hasJetsonConfig -and -not (Test-Path -LiteralPath $jetsonConfig -PathType L
 $deliveriesRoot = Join-Path $repoRoot '.local/deliveries'
 [System.IO.Directory]::CreateDirectory($deliveriesRoot) | Out-Null
 $deliveriesRoot = (Resolve-Path -LiteralPath $deliveriesRoot).ProviderPath
-$delivery = Join-Path $deliveriesRoot $version
+$folder = if ($IsolatedPreview) { "$version-preview" } else { $version }
+$delivery = Join-Path $deliveriesRoot $folder
 if (Test-Path -LiteralPath $delivery) {
     throw "本地版本 $version 已存在，保留原包。"
 }
@@ -65,7 +83,7 @@ try {
         [System.IO.File]::Copy($jetsonConfig, (Join-Path $stage 'aqua-jetson.json'), $false)
     }
 
-    $deviceNote = if ($WithoutDeviceConfig) { '这个离线预览未附带设备配置；本机交互可直接使用。' } elseif ($hasJetsonConfig) { '此包包含本机设备设置。' } else { '此包没有附带设备设置。' }
+    $deviceNote = if ($IsolatedPreview) { '独立预览：聊天、设置与 WebView 数据独立保存，不注册全局快捷键，不连接私人设备。' } elseif ($WithoutDeviceConfig) { '这个离线预览未附带设备配置；本机交互可直接使用。' } elseif ($hasJetsonConfig) { '此包包含本机设备设置。' } else { '此包没有附带设备设置。' }
     $instructions = @"
 Aqua Avatar 本机运行包
 仓库版本 $version
@@ -91,4 +109,33 @@ Aqua Avatar 本机运行包
     }
 }
 
+if ($IsolatedPreview) {
+    # The output ZIP is the one stable local distribution name; the commit directory stays available for rollback.
+    $zip = Join-Path $deliveriesRoot 'Aqua-Desktop-Preview.zip'
+    $tmpZip = Join-Path $deliveriesRoot ('.preview-' + [guid]::NewGuid().ToString('N') + '.zip')
+    # The versioned candidate remains available for diagnosis if verification fails; never replace the last working ZIP in that case.
+    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe')
+    if ($LASTEXITCODE -ne 0) { throw '隔离预览未通过实际可执行文件验收，已有压缩包保持不动。' }
+    $items = @('Aqua.exe','models','README.txt') | ForEach-Object { Join-Path $delivery $_ }
+    try {
+        Compress-Archive -LiteralPath $items -DestinationPath $tmpZip -CompressionLevel Optimal
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = [IO.Compression.ZipFile]::OpenRead($tmpZip)
+        try {
+            $entries = @($archive.Entries | Where-Object { $_.Name.Length -ne 0 })
+            $expected = @('Aqua.exe', 'README.txt', 'models/chibi.glb', 'models/mature.glb', 'models/navigation-policy.json')
+            $actual = @($entries | ForEach-Object { $_.FullName.Replace('\', '/') })
+            if ($entries.Count -ne $expected.Count -or (Compare-Object $expected $actual)) { throw '压缩包文件列表与离线预览清单不一致。' }
+            foreach ($entry in $entries) {
+                $localFile = Join-Path $delivery $entry.FullName
+                if ($entry.Length -ne (Get-Item -LiteralPath $localFile).Length) { throw '包内文件不完整。' }
+            }
+        } finally { $archive.Dispose() }
+        if ([IO.File]::Exists($zip)) { [IO.File]::Replace($tmpZip, $zip, [System.Management.Automation.Language.NullString]::Value) }
+        else { [IO.File]::Move($tmpZip, $zip) }
+    } finally {
+        if ([IO.File]::Exists($tmpZip)) { [IO.File]::Delete($tmpZip) }
+    }
+    Write-Host "本地试用压缩包：$zip"
+}
 Write-Host "本地运行包已生成：$delivery"

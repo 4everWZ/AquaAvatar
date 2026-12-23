@@ -138,7 +138,7 @@ pub fn install(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
             eprintln!("Aqua tray callback unavailable; restoring the taskbar.");
             return taskbar_fallback(window);
         }
-        if !desktop::verifying() {
+        if !desktop::verifying() && app.config().identifier != desktop::PREVIEW_ID {
             (*state).hotkey_registered =
                 RegisterHotKey(hwnd, HOTKEY_ID, MOD_WIN | MOD_ALT | MOD_NOREPEAT, 0x41) != 0;
             if !(*state).hotkey_registered {

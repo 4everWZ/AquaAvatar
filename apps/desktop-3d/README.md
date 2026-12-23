@@ -76,6 +76,8 @@ pnpm run desktop:run -- --verify-desktop
 
 ## 从当前提交生成本机版本
 
+需要与日用版并行试用时，在当前提交执行 `./apps/desktop-3d/package-local.ps1 -IsolatedPreview`。生成 `.local/deliveries/Aqua-Desktop-Preview.zip`；解压后双击 `Aqua.exe`，使用 Windows 现有 WebView2。它使用独立的本地会话与浏览器资料，不注册全局热键、不连接私人设备。关闭其托盘即可退回原桌宠，无需替换或卸载日用版。私有测试桌面用 `python apps/desktop-3d/tests/bubble_geometry_host.py --package .local/deliveries/<提交短号>-preview/Aqua.exe` 复查内置身份、目录和实际启动。
+
 使用已验证的模型和导航权重。脚本以当前 Git 短版本号建目录，拒绝覆盖旧包。只体验本地动作可传 `-WithoutDeviceConfig`，不复制私人设备配置；含设备配置的包只供本人本机使用。打包后的预览可用 `python apps/desktop-3d/tests/bubble_geometry_host.py --package .local/deliveries/<提交短号>/Aqua.exe` 在隔离的 Windows 桌面复验包内两个模型的七项动作、实际移动与朝向。通知栏图标须在含系统托盘的桌面单独验收。
 
 ```powershell
