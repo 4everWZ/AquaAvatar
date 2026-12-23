@@ -1,10 +1,11 @@
+import {finite,soften,quatMul,quatEuler,quatInverse,quatAxisAngle,rotateVector,add,subtract,multiply,positionOf,mix,progress,transformPoint,matrixMultiply,matrixTRS,cross,unit,bindRotation,rejectAlong} from './pose_math.mjs';
+import {limbBinding,planLegs,planArm} from './limb_ik.mjs';
 import {createClothDynamics,ownedClothProfile} from './cloth_dynamics.mjs';
 import {prepareElasticGeometry,createElasticProfileController,elasticProfile,cacheElasticWorld,readElasticWorld} from './caudal_elastic.mjs';
 import {caudalEnvelope,compressAngle,createCaudalRateLimiter,ownedCaudalProfile} from './caudal_kinematics.mjs';
 // Humanoid deltas in model axes, followed by logical tail motion channels.
 // The controller's world tail pitch includes the sculpted rest bend; never
 // apply it twice.
-const finite = value => Number.isFinite(value) ? value : 0;
 const limit = (value, max) => Math.max(-max, Math.min(max, finite(value)));
 
 // A mesh can provide both a complete eyelid pose and partial tracking
@@ -98,104 +99,6 @@ for (const [name, names] of Object.entries(aliases)) {
   for (const alias of names) canonicalNames.set(alias, name);
 }
 
-function quatMul(a, b) {
-  return [
-    a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
-    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
-    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
-    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
-  ];
-}
-
-function quatEuler(x, y, z) {
-  const cx = Math.cos(x / 2), sx = Math.sin(x / 2);
-  const cy = Math.cos(y / 2), sy = Math.sin(y / 2);
-  const cz = Math.cos(z / 2), sz = Math.sin(z / 2);
-  return [sx*cy*cz + cx*sy*sz, cx*sy*cz - sx*cy*sz, cx*cy*sz + sx*sy*cz, cx*cy*cz - sx*sy*sz];
-}
-
-function quatInverse(q) {
-  return [-q[0], -q[1], -q[2], q[3]];
-}
-
-function quatAxisAngle(axis, angle) {
-  if (Math.hypot(...axis) < 1e-8) return [0, 0, 0, 1];
-  const half = angle / 2;
-  return [...axis.map(value => value * Math.sin(half)), Math.cos(half)];
-}
-
-function rotateVector(q, v) {
-  return quatMul(quatMul(q, [...v, 0]), quatInverse(q)).slice(0, 3);
-}
-
-function rotationBetween(from, to) {
-  const alignment = Math.max(-1, Math.min(1, dot(from, to)));
-  if (alignment < -.9999) {
-    const axis = unit(cross(from, Math.abs(from[0]) < .8 ? [1, 0, 0] : [0, 1, 0]));
-    return quatAxisAngle(axis, Math.PI);
-  }
-  return unit([...cross(from, to), 1 + alignment]);
-}
-
-const add = (a, b) => a.map((value, i) => value + b[i]);
-const subtract = (a, b) => a.map((value, i) => value - b[i]);
-const multiply = (v, scale) => v.map(value => value * scale);
-const positionOf = matrix => Array.from(matrix.slice(12, 15));
-const mix = (a, b, t) => a.map((value, i) => value + (b[i]-value)*t);
-const progress = (value, start, end) => {
-  const t = Math.max(0, Math.min(1, (value-start)/(end-start)));
-  return t*t*(3-2*t);
-};
-const transformPoint = (m, point) => [0, 1, 2].map(i => m[i]*point[0]+m[4+i]*point[1]+m[8+i]*point[2]+m[12+i]);
-
-function matrixMultiply(out, a, b) {
-  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
-    out[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
-  }
-}
-
-function matrixTRS(out, t, q, s) {
-  const [x, y, z, w] = q, x2 = x+x, y2 = y+y, z2 = z+z;
-  const xx = x*x2, xy = x*y2, xz = x*z2, yy = y*y2, yz = y*z2, zz = z*z2;
-  const wx = w*x2, wy = w*y2, wz = w*z2;
-  out[0]=(1-yy-zz)*s[0]; out[1]=(xy+wz)*s[0]; out[2]=(xz-wy)*s[0]; out[3]=0;
-  out[4]=(xy-wz)*s[1]; out[5]=(1-xx-zz)*s[1]; out[6]=(yz+wx)*s[1]; out[7]=0;
-  out[8]=(xz+wy)*s[2]; out[9]=(yz-wx)*s[2]; out[10]=(1-xx-yy)*s[2]; out[11]=0;
-  out[12]=t[0]; out[13]=t[1]; out[14]=t[2]; out[15]=1;
-}
-
-const dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
-const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
-const unit = a => a.map(value => value / (Math.hypot(...a) || 1));
-
-function bindRotation(m) {
-  // Extract an orthonormal proper rotation from the bind transform, including
-  // uniform model scaling. glTF matrix nodes may include a reflected scale.
-  const a = [m[0], m[1], m[2]], b = [m[4], m[5], m[6]], c = [m[8], m[9], m[10]];
-  const scales = [Math.hypot(...a), Math.hypot(...b), Math.hypot(...c)];
-  if (scales.some(s => s < 1e-8)) return { q: [0, 0, 0, 1], scales };
-  if (dot(cross(a, b), c) < 0) scales[0] *= -1;
-  const x = a.map(value => value / scales[0]);
-  const z = unit(cross(x, b));
-  const y = cross(z, x);
-  const trace = x[0] + y[1] + z[2];
-  let q;
-  if (trace > 0) {
-    const s = 2 * Math.sqrt(trace + 1);
-    q = [(y[2]-z[1])/s, (z[0]-x[2])/s, (x[1]-y[0])/s, s/4];
-  } else if (x[0] >= y[1] && x[0] >= z[2]) {
-    const s = 2 * Math.sqrt(1 + x[0] - y[1] - z[2]);
-    q = [s/4, (y[0]+x[1])/s, (z[0]+x[2])/s, (y[2]-z[1])/s];
-  } else if (y[1] >= z[2]) {
-    const s = 2 * Math.sqrt(1 + y[1] - x[0] - z[2]);
-    q = [(y[0]+x[1])/s, s/4, (z[1]+y[2])/s, (z[0]-x[2])/s];
-  } else {
-    const s = 2 * Math.sqrt(1 + z[2] - x[0] - y[1]);
-    q = [(z[0]+x[2])/s, (z[1]+y[2])/s, s/4, (x[1]-y[0])/s];
-  }
-  return { q: unit(q), scales };
-}
-
 const LEG_CHANNEL = /^(UpperLeg|LowerLeg|Foot)_[LR]$/;
 const ARM_CHANNEL = /^(UpperArm|LowerArm|Hand)_[LR]$/;
 const TAIL_SEGMENT = /^Tail_0[1-7]$/;
@@ -209,7 +112,6 @@ const GARMENT_ENVELOPES = {
   layered: { knee: .58, kneeGain: .5, stride: .30, strideResponse: .36, hip: .34, spine: .08, chest: .10 },
   short: { knee: .90, kneeGain: .7, stride: .38, strideResponse: .40, hip: .55, spine: .11, chest: .15 },
 };
-const soften = (value, maximum) => maximum * Math.tanh(finite(value) / maximum);
 
 function garmentPose(pose, envelope) {
   if (!envelope) return pose;
@@ -237,176 +139,6 @@ function garmentPose(pose, envelope) {
     display['legSwing' + side] = soften(step + bend / 2, envelope.hip);
   }
   return display;
-}
-
-function limbBinding(entries, world, channels) {
-  const indexes = channels.map(channel => entries.findIndex(entry => entry.channel === channel));
-  if (indexes.some(index => index < 0)) return null;
-  const positions = indexes.map(index => positionOf(world[index]));
-  const axes = [subtract(positions[1], positions[0]), subtract(positions[2], positions[1])];
-  const lengths = axes.map(v => Math.hypot(...v));
-  if (lengths.some(length => length < .001)) return null;
-  const chord = unit(subtract(positions[2], positions[0]));
-  const restBend = rejectAlong(axes[0], chord);
-  return {
-    indexes, positions, lengths, axes: axes.map(unit),
-    orientations: indexes.map(index => bindRotation(world[index]).q),
-    pole: unit(restBend), restHeight: Math.hypot(...restBend),
-  };
-}
-
-function solveLimb(binding, start, target, reference, forward) {
-  const [upper, lower] = binding.lengths;
-  const vector = subtract(target, start);
-  const measuredDistance = Math.hypot(...vector);
-  const direction = measuredDistance > 1e-6 ? unit(vector) : rotateVector(reference, binding.axes[0]);
-  const reach = Math.max(Math.abs(upper-lower) + 1e-5, Math.min(upper+lower-1e-5, measuredDistance));
-  const along = (upper*upper - lower*lower + reach*reach) / (2*reach);
-  const height = Math.sqrt(Math.max(0, upper*upper - along*along));
-  const restPole = unit(rejectAlong(rotateVector(reference, binding.pole), direction));
-  let forwardPole = unit(rejectAlong(forward, direction));
-  if (Math.hypot(...forwardPole) < 1e-6) forwardPole = restPole;
-  // Preserve the authored knee/elbow plane close to the rest extension.
-  // Deeper bends progressively use the anatomical flexion direction.
-  const bend = Math.max(0, Math.min(1, (height-binding.restHeight) / ((upper+lower)*.05)));
-  let pole = unit(add(multiply(restPole, 1-bend), multiply(forwardPole, bend)));
-  if (Math.hypot(...pole) < 1e-6) pole = Math.hypot(...forwardPole) > .5
-    ? forwardPole : unit(cross(direction, [1, 0, 0]));
-  const middle = add(add(start, multiply(direction, along)), multiply(pole, height));
-  const end = add(start, multiply(direction, reach));
-  const orientations = [binding.orientations[0], binding.orientations[1]].map((bindQ, i) => {
-    const restDirection = rotateVector(reference, binding.axes[i]);
-    const posedDirection = unit(i === 0 ? subtract(middle, start) : subtract(end, middle));
-    return quatMul(rotationBetween(restDirection, posedDirection), quatMul(reference, bindQ));
-  });
-  return { middle, end, orientations };
-}
-
-function planLegs(bind, pose) {
-  if (!bind.legs || pose.rootPosition?.length !== 3 || !pose.rootPosition.every(Number.isFinite)
-      || !['L', 'R'].every(side => {
-        const foot = pose.footContacts?.[side];
-        return foot && [foot.x, foot.y, foot.z].every(Number.isFinite);
-      })) return null;
-  const referenceWidth = Number.isFinite(pose.footReferenceHalfWidth) && pose.footReferenceHalfWidth > 0
-    ? pose.footReferenceHalfWidth : .062;
-  const reference = quatEuler(0, finite(pose.rootYaw), 0);
-  const forward = rotateVector(reference, [0, 0, 1]);
-  const right = rotateVector(reference, [1, 0, 0]);
-  const pivot = bind.legPivot;
-  const scale = Math.abs(bind.legs.R.positions[2][0] - bind.legs.L.positions[2][0]) / (2*referenceWidth);
-  const legLength = bind.legs.L.lengths[0] + bind.legs.L.lengths[1];
-  let pelvisOffset = soften(Math.min(0, pose.rootPosition[1]) * scale * .55, legLength*.10);
-  const seated = Math.max(0, Math.min(1, finite(pose.activityPose?.seated)));
-  const seatY = (['L', 'R'].reduce((sum, side) => {
-    const { positions, lengths } = bind.legs[side];
-    return sum + positions[2][1] + lengths[1]*.95 + lengths[0]*.08 + pivot[1]-positions[0][1];
-  }, 0) / 2);
-  const seatDrop = seatY-pivot[1];
-  pelvisOffset += (seatDrop-pelvisOffset)*progress(seated, .10, .97);
-  const targets = {};
-  for (const side of ['L', 'R']) {
-    const binding = bind.legs[side];
-    const ankle = binding.positions[2];
-    const foot = pose.footContacts[side];
-    const restX = side === 'L' ? -referenceWidth : referenceWidth;
-    const root = pose.rootPosition;
-    let footHeight = (foot.y - Math.max(0, root[1])) * scale;
-    if (!foot.planted && footHeight > 0) footHeight = soften(footHeight, legLength*.14);
-    let target = [ankle[0] + (foot.x-root[0]-restX)*scale, ankle[1]+footHeight, ankle[2]+(foot.z-root[2])*scale];
-    const hip = add(pivot, rotateVector(reference, subtract(binding.positions[0], pivot)));
-    const step = side === 'L' ? progress(seated, .025, .46) : progress(seated, .46, .895);
-    // Establish both feet in front of the seat by transferring one support
-    // at a time. Reversing the continuous progression also reverses this
-    // placement without teleporting a planted foot or replaying a clip.
-    const seatFoot = add(hip, add(multiply(forward, binding.lengths[0]*.94+binding.lengths[1]*.06),
-      multiply(right, ankle[0]-binding.positions[0][0])));
-    seatFoot[1] = ankle[1];
-    target = mix(target, seatFoot, step);
-    target[1] += legLength*.055*Math.sin(Math.PI*step);
-    const planted = step <= .001 ? foot.planted : step >= .999;
-    if (planted) {
-      const horizontal = Math.hypot(target[0]-hip[0], target[2]-hip[2]);
-      const reach = binding.lengths[0]+binding.lengths[1]-1e-5;
-      const maxHipHeight = target[1]+Math.sqrt(Math.max(0, reach*reach-horizontal*horizontal));
-      pelvisOffset = Math.min(pelvisOffset, maxHipHeight-hip[1]);
-    }
-    targets[side] = { binding, target, hip, foot, planted };
-  }
-  // A malformed or unreachable external contact must not collapse the body.
-  // The ordinary controller stays within this actual support envelope.
-  pelvisOffset = Math.max(Math.min(-legLength*.20, seatDrop*seated-legLength*.10), pelvisOffset);
-  const orientations = new Map();
-  const skirtSwing = {};
-  for (const side of ['L', 'R']) {
-    const { binding, target, hip, planted } = targets[side];
-    hip[1] += pelvisOffset;
-    const solved = solveLimb(binding, hip, target, reference, forward);
-    for (let i = 0; i < 2; i++) orientations.set(binding.indexes[i], solved.orientations[i]);
-    let ankleQ = quatMul(reference, binding.orientations[2]);
-    if (!planted) {
-      const axis = rotateVector(reference, [1, 0, 0]);
-      const swing = soften(pose['legSwing'+side] * .16, .12);
-      ankleQ = quatMul(quatAxisAngle(axis, swing), ankleQ);
-    }
-    orientations.set(binding.indexes[2], ankleQ);
-    const thigh = subtract(solved.middle, hip);
-    skirtSwing[side] = Math.max(0, Math.atan2(dot(thigh, forward), -thigh[1])
-      - Math.atan2(binding.axes[0][2], -binding.axes[0][1]));
-  }
-  return { pelvisOffset, orientations, skirtSwing };
-}
-
-function planArm(binding, upper, parentWorld, pose, side, folded, mouth) {
-  const reference = quatMul(bindRotation(parentWorld).q, binding.inverseParentBind);
-  const shoulder = [0, 1, 2].map(axis =>
-    parentWorld[axis]*upper.t[0]+parentWorld[4+axis]*upper.t[1]+parentWorld[8+axis]*upper.t[2]+parentWorld[12+axis]);
-  // The long dress's authored resting arms cradle the wrists in front of
-  // the body. Let motion shift the wrist and bend the elbow together, with
-  // smaller shoulder excursions than the shorter Chibi arm.
-  const pitch = soften(pose['armPitch'+side], folded ? .26 : .40);
-  const yaw = soften(pose['shoulderYaw'+side], folded ? .13 : .22);
-  const restReach = subtract(binding.positions[2], binding.positions[0]);
-  const rotatedReach = rotateVector(quatEuler(pitch, yaw, 0), restReach);
-  const reach = multiply(rotatedReach, 1 - Math.min(.08, Math.hypot(pitch, yaw)*.12));
-  let target = add(shoulder, rotateVector(reference, reach));
-  const task = pose.activityPose;
-  const armLength = binding.lengths[0]+binding.lengths[1];
-  const sign = side === 'L' ? -1 : 1;
-  let palmDirection;
-  if (task) {
-    const centerX = -binding.positions[0][0];
-    const lap = [centerX+sign*armLength*.22, -armLength*.58, armLength*.66];
-    const reading = [centerX+sign*armLength*.28, -armLength*.135, armLength*.77];
-    target = mix(target, add(shoulder, rotateVector(reference,lap)), finite(task.seated));
-    target = mix(target, add(shoulder, rotateVector(reference,reading)), finite(task.read));
-    if (mouth && side === 'R') {
-      const offered = add(mouth, rotateVector(reference, [armLength*.085, -armLength*.042, armLength*.10]));
-      target = mix(target, offered, finite(task.bite));
-      palmDirection = unit(subtract(mouth,target));
-    }
-  }
-  const elbow = mix(binding.pole, [sign*.52,-.86,.12],finite(task?.seated));
-  const solved = solveLimb(binding, shoulder, target, reference, rotateVector(reference, elbow));
-  const handDirection = unit(subtract(solved.end, solved.middle));
-  let handQ = quatMul(rotationBetween(rotateVector(reference, binding.axes[1]), handDirection),
-    quatMul(reference, binding.orientations[2]));
-  if (task && finite(task.seated) > 0) {
-    const direction = palmDirection && finite(task.bite) > .12 ? palmDirection
-      : rotateVector(reference, unit([-sign*.55*finite(task.read), -.15, 1]));
-    const hold = quatMul(rotationBetween(rotateVector(handQ,[0,1,0]), direction), handQ);
-    const blend = Math.max(finite(task.read), finite(task.bite), finite(task.seated)*.45);
-    handQ = unit(mix(handQ, dot(handQ,hold)<0?multiply(hold,-1):hold, blend));
-  }
-  return new Map([
-    [binding.indexes[0], solved.orientations[0]], [binding.indexes[1], solved.orientations[1]],
-    [binding.indexes[2], handQ],
-  ]);
-}
-
-function rejectAlong(vector, axis) {
-  const projection = dot(vector, axis);
-  return vector.map((value, i) => value - projection * axis[i]);
 }
 
 function directionFrame(pitch, yaw) {
@@ -886,6 +618,19 @@ function prepareBind(nodes) {
   const legs = Object.fromEntries(['L', 'R'].map(side => [
     side, limbBinding(entries, world, ['UpperLeg_', 'LowerLeg_', 'Foot_'].map(name => name+side)),
   ]));
+  const naturalStance=(layered||short)&&legs.L&&legs.R;
+  if(naturalStance){
+    for(const side of ['L','R']){
+      const leg=legs[side], ankle=leg.indexes[2];
+      const toe=nodes.findIndex(n=>n.parent===ankle && /toe/i.test(n.name));
+      if(toe<0) continue;
+      const ray=subtract(positionOf(world[toe]),leg.positions[2]);
+      if(Math.hypot(ray[0],ray[2])<.01) continue;
+      const sign=side==='L'?-1:1,rad=Math.PI/180;
+      // Controller L/R is the sign of the measured model X, not the bone's printed side.
+      leg.stance={sign,stand:(short?7:6)*rad,seated:(short?8:7)*rad,shoe:(short?4.5:6.5)*rad,bindToeYaw:Math.atan2(ray[0],ray[2])};
+    }
+  }
   const arms = Object.fromEntries(['L', 'R'].map(side => {
     const arm = limbBinding(entries, world, ['UpperArm_', 'LowerArm_', 'Hand_'].map(name => name+side));
     if (arm && nodes[arm.indexes[0]].parent >= 0) {
@@ -926,7 +671,7 @@ function prepareBind(nodes) {
     legPivot: hips >= 0 ? positionOf(world[hips]) : null,
     hips,
     envelope: layered ? GARMENT_ENVELOPES.layered : short ? GARMENT_ENVELOPES.short : undefined,
-    layered,
+    layered, naturalStance,
   };
 }
 
