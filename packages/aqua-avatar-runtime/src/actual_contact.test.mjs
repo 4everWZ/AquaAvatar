@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { evaluatePoseWorldMatrices, prepareTailFloorSamples } from './pose_rotations.mjs';
+import {createAirBallProbe} from './air_ball_probe.mjs';
+import { evaluatePoseWorldMatrices, prepareTailFloorSamples, getAirBallArmBindings } from './pose_rotations.mjs';
 import { parseGlbBrowser } from './preview_gl.mjs';
 import { createMotionEngine } from '../../motion-engine/index.mjs';
 
@@ -60,6 +61,28 @@ const localModels = ['chibi', 'mature'].map(form => {
   const previous = new URL(`../../../.local/models/${form}_milestones/r17_current/aqua_${form}_r17_current.glb`, import.meta.url);
   return { form, path: fs.existsSync(preferred) ? preferred : previous };
 }).filter(model => fs.existsSync(model.path));
+
+test('both actual hands retain a clear reachable toy region when a stationary r18 body turns', {
+  skip: !process.env.AQUA_VERIFY_AIR_BALL_RIG && 'opt in to full skinned r18 contact checks',
+}, () => {
+  assert.equal(localModels.filter(m=>m.path.pathname.includes('/r18_flow/')).length,2);
+  for(const {form,path} of localModels){
+    const asset=parseGlbBrowser(fs.readFileSync(path)),arms=getAirBallArmBindings(asset.nodes),prims=[];
+    for(const [mi,mesh] of asset.meshes.entries()){
+      const owner=asset.nodes.findIndex(n=>n.mesh===mi);
+      for(const [pi,src] of mesh.primitives.entries())prims.push({mi,pi,src,mat:src.mat,owner,skin:!!(src.joints&&src.weights),blendedPos:src.pos});
+    }
+    const evaluate=p=>evaluatePoseWorldMatrices(asset.nodes,p),p=createAirBallProbe(asset,prims,arms,evaluate),engine=createMotionEngine({restYaw:0});
+    engine.setIntent({prompt:'idle',spatialTarget:[0,0,0]});let pose;for(let i=0;i<180;i++)pose=engine.step(1/60);
+    for(const deg of [0,45,90,-90,135,180])for(const side of ['L','R']){
+      const f={...pose,rootYaw:deg*Math.PI/180},world=evaluate(f),target=p.proposal(world,f,side);
+      assert.ok(target,`${form} ${side} ${deg}°`);
+      const w=evaluate({...f,toyReach:{side,target:target.target,weight:target.contactWeight}});
+      assert.ok(p.hand(world,target.center,side).distance>target.radius);
+      assert.ok(p.hand(w,target.center,side).distance<=target.radius && p.clearance(w,target.center,target.radius,side)>target.radius);
+    }
+  }
+});
 
 function loadRig(model) {
   const asset = parseGlbBrowser(fs.readFileSync(model.path));

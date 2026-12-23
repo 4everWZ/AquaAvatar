@@ -58,8 +58,13 @@ export function createAirBallProbe(asset,prims,armBindings,evaluate){
   // usable lateral reach. Preserve their own measured proportions and limits.
   if(compact===mature)return null;
   const offset=compact?[sign*.12,.04,.03]:side==='L'?[-.16,.04,.02]:[.18,.06,.02];
-  // Candidate reference via the actual current arm length; neither fixed screenshot nor a hard-coded world point.
-  const aim=unit(add(subtract(w,s),multiply(offset,height))),target=add(s,multiply(aim,arm*.91)),center=add(target,multiply(aim,height*.05)),radius=height*.022;
+  // Reach stays lateral to this body after a turn, not to the desktop X axis.
+  // The two actual shoulders determine its yaw without assuming either rig's bone axes.
+  const across=subtract(positionOf(world[armBindings.R[0]]),positionOf(world[armBindings.L[0]]));
+  const span=Math.hypot(across[0],across[2]);if(!(span>.001))return null;
+  const x=across[0]/span,z=across[2]/span;
+  const bodyOffset=[x*offset[0]-z*offset[2],offset[1],z*offset[0]+x*offset[2]];
+  const aim=unit(add(subtract(w,s),multiply(bodyOffset,height))),target=add(s,multiply(aim,arm*.91)),center=add(target,multiply(aim,height*.05)),radius=height*.022;
   const start=hand(world,center,side);if(!start||start.distance<=radius||clearance(world,center,radius,side)<=radius)return null;
   // The actual animation stops on first contact, not fully inside the sphere.
   // Locate that crossing on the bounded approach before checking other meshes.
