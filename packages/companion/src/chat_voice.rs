@@ -33,7 +33,7 @@ impl Chat {
         if recognition && (s.connection()!=Connection::Ready || !s.mandarin_asr){return Err("当前连接不支持中文转写。".into());}
         if !recognition && (s.connection()!=Connection::Ready || !s.voice_cap){return Err("当前连接不支持模型原声回复。".into());}
         if s.active.is_some() {return Err("请先结束当前回复。".into());}
-        let before=s.connection(); s.cancel_invitation(); s.cancel_autonomy_run(None);
+        let before=s.connection(); s.cancel_invitation(); s.begin_foreground_turn(1);
         s.voice_serial=s.voice_serial.checked_add(1).ok_or("无法开始语音。")?;
         let token=s.voice_serial;
         s.active=Some(Active{owner:1,kind:Kind::Send,image:false,voice_id:Some(token),

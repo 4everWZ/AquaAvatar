@@ -77,9 +77,25 @@ pub(super) struct AutonomyRun {
 }
 
 impl State {
+    pub(super) fn begin_foreground_turn(&mut self, id: usize) {
+        // The device is shared, but a pearl outing belongs to the addressed pet.
+        // Discard its pending gesture even if the call ends before the next poll.
+        self.cancel_autonomy_run(None);
+        if let Some(s) = id.checked_sub(1).and_then(|i| self.sessions.get_mut(i)) {
+            s.autonomy.bubble = Default::default();
+        }
+    }
+
     pub(super) fn cancel_autonomy_run(&mut self, owner: Option<usize>) {
         // A foreground send or call can start and finish between desktop ticks.
-        if owner.is_none(){for s in &mut self.sessions{s.autonomy.watched_rest=None;s.autonomy.watched_tail=None;s.world.life.cancel_private_tail();s.autonomy.air_ball.cancel();}}
+        if owner.is_none() {
+            for s in &mut self.sessions {
+                s.autonomy.watched_rest = None;
+                s.autonomy.watched_tail = None;
+                s.autonomy.air_ball.cancel();
+                s.world.life.cancel_private_tail();
+            }
+        }
         if self.autonomy_run.as_ref().is_some_and(|run| owner.is_none_or(|id| run.owner == id)) {
             if let Some(run) = self.autonomy_run.take() {
                 run.cancel.store(true, Ordering::Release);
@@ -460,6 +476,54 @@ mod tests {
             emit(self.replies.lock().unwrap().pop_front().unwrap());
             Ok(ChatDoneMeta::default())
         }
+    }
+
+    #[test]
+    fn foreground_voice_context_drops_private_play_even_between_two_desktop_polls() {
+        use crate::life::toys::BubbleOpportunity;
+        let chat = Chat::new(None, ChatStore::in_memory(), true, Arc::new(|_, _| {}));
+        chat.enable_desktop_actions(1).unwrap();
+        chat.set_autonomy(1, "lively");
+        let rev = chat.verify_autonomy_daytime(1).unwrap().revision;
+        let arrived = Instant::now() - Duration::from_secs(4);
+        let arm = |walking| {
+            let mut s = chat.state.lock().unwrap();
+            s.sessions[0].autonomy.bubble = if walking {
+                BubbleOpportunity::Walking(rev)
+            } else {
+                BubbleOpportunity::Resting { revision: rev, arrived }
+            };
+        };
+        let take = || chat.take_play_bubble_if(1, rev, context(), || true).unwrap();
+        arm(false);
+        assert!(take(), "matched uninterrupted visit must still have its one play opportunity");
+        arm(false);
+        assert!(chat.action(1, "send", "  ").is_err());
+        assert!(chat.voice_context(99).is_none());
+        assert!(chat.voice_context(2).is_some());
+        assert!(take(), "rejected input or another pet cannot consume this private opportunity");
+        for walking in [false, true] {
+            arm(walking);
+            assert!(chat.voice_context(1).is_some());
+            if walking {
+                let mut s=chat.state.lock().unwrap();
+                s.sessions[0].autonomy.bubble.arrive(rev,rev,true,arrived);
+            }
+            assert!(!take(), "a completed foreground interruption must not replay the pending gesture");
+            assert_eq!(chat.state.lock().unwrap().sessions[0].turns.len(), 0);
+        }
+        arm(false);
+        chat.action(1, "send", "一会儿再玩").unwrap();
+        assert!(!take(), "an accepted offline text turn still interrupts the same pet");
+        arm(false);
+        {
+            let mut s=chat.state.lock().unwrap();
+            s.health=Connection::Ready;
+            s.voice_cap=true;
+        }
+        chat.open_voice().unwrap();
+        chat.revoke_voice();
+        assert!(!take(), "an opened and closed voice clip must not replay the old cue");
     }
 
     #[test]

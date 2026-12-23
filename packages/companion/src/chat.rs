@@ -647,8 +647,9 @@ impl Chat {
         if state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send) {
             return None;
         }
-        state.cancel_autonomy_run(None);
-        let session = state.sessions.get_mut(id.checked_sub(1)?)?;
+        if !(1..=state.sessions.len()).contains(&id) { return None; }
+        state.begin_foreground_turn(id);
+        let session = &mut state.sessions[id - 1];
         session.resume_if_needed(&self.store, id, session.world.clock(false)).ok()?;
         let world = &session.world;
         Some(world.compile_turn_directive(None, &[]))
@@ -933,13 +934,14 @@ impl Chat {
         if state.active.is_some() {
             return Err("Jetson 正在处理另一项请求，请稍后重试。".into());
         }
-        state.cancel_autonomy_run(None);
+        if kind != Kind::Send { state.cancel_autonomy_run(None); }
 
         if kind == Kind::Send {
             let trimmed = text.trim();
             if trimmed.is_empty() || trimmed.chars().take(MAX_INPUT + 1).count() > MAX_INPUT {
                 return Err("请输入 1 到 4000 字。".into());
             }
+            state.begin_foreground_turn(id);
             let needs_recall = ["之前", "上次", "还记得", "记得吗", "前几天"]
                 .iter()
                 .any(|kw| trimmed.contains(kw));
