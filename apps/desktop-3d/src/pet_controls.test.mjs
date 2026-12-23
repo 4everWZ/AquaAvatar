@@ -9,7 +9,7 @@ function fixture(t) {
   function element(name) {
     if (!elements.has(name)) {
       const node = {
-        hidden: true, title: '', dataset: {}, setAttribute() {}, append() {},
+        hidden: true, title: '', dataset: {}, style:{}, setAttribute() {}, append() {},
         querySelectorAll: () => [], matches: s => name === s,
         getBoundingClientRect: () => ({left:0, top:0, width:640, height:520}),
         hasPointerCapture: () => false, closest: () => null,
@@ -29,9 +29,10 @@ function fixture(t) {
   }
   let locked = false, ink = (x,y) => x >= .35 && x <= .65 && y >= .2 && y <= .8 ? 'body' : null
   const seen = {touch:[], drag:0, bubble:[], edit:[]}, points=[]
-  const ui = {verifying:true, prefs:() => ({lock:locked}), ink:(x,y) => ink(x,y),
+  const ui = {verifying:true, doubleClickMs:100, prefs:() => ({lock:locked}), ink:(x,y) => ink(x,y),
     touch:async (kind,point) => {seen.touch.push(kind);points.push(point)},  drag:async () => {seen.drag++},
     bubble:async action => {seen.bubble.push(action)}, edit:async enabled => {seen.edit.push(enabled)},
+    editorInk:()=>({left:.35,right:.65,top:.2,bottom:.8,hit:point=>Boolean(ink(point[0],point[1]))}),
     visible:async () => {}, error:error => {throw error}}
   const controls = installControls(ui)
   function pointer(type, x=320, y=310, opts={}) {
@@ -43,7 +44,8 @@ function fixture(t) {
     doc.dispatchEvent(e)
   }
   const tap=(x,y) => {pointer('pointerdown',x,y); pointer('pointerup',x,y)}
-  return {seen,points,pointer,tap,controls,setInk(fn){ink=fn},lock(){locked=true},replacement(){elements.delete('canvas')}}
+  const settleSingles=()=>new Promise(resolve=>setTimeout(resolve,180)); // 100ms native pairing window + 40ms delivery margin
+  return {seen,points,pointer,tap,settleSingles,controls,setInk(fn){ink=fn},lock(){locked=true},replacement(){elements.delete('canvas')}}
 }
 
 test('a transparency or toolbar-bridge race cannot start a touch, edit, chat or pickup', t => {
@@ -63,11 +65,12 @@ test('a moving silhouette, capture cancellation or replaced canvas cannot confir
   assert.equal(f.seen.drag,0)
 })
 
-test('an anatomically different surface moving into the same screen pixel cannot inherit a press', t => {
+test('an anatomically different surface moving into the same screen pixel cannot inherit a press', async t => {
   const f=fixture(t);
   f.setInk(()=>'head');f.pointer('pointerdown',320,201);
   f.setInk(()=>'tail');f.pointer('pointerup',320,201);assert.deepEqual(f.seen.touch,[]);
   f.tap(320,201);f.setInk(()=>'body');f.tap(320,201);f.setInk(()=>'head');f.tap(320,201);
+  assert.deepEqual(f.seen.touch,[]);await f.settleSingles();
   assert.deepEqual(f.seen.touch,['tail','poke','pet']);
   assert.equal(f.points.length,3);assert.deepEqual(f.points[0],{x:.5,y:201/520,part:'tail'});
 });
@@ -77,11 +80,12 @@ test('only completed visible taps permit native double-click; a drag ending back
   f.tap(); f.pointer('pointerdown'); f.pointer('pointermove',355,310)
   await Promise.resolve(); f.pointer('pointerup'); f.pointer('dblclick')
   assert.equal(f.seen.drag,1)
-  assert.deepEqual(f.seen.touch,['poke'])
+  await f.settleSingles();assert.deepEqual(f.seen.touch,['poke'])
   assert.deepEqual(f.seen.bubble,[])
   f.tap(); f.tap(); assert.deepEqual(f.seen.bubble,[])
   f.pointer('dblclick')
-  assert.deepEqual(f.seen.bubble,['chat'])
+  assert.deepEqual(f.seen.bubble,['chat-open']);await f.settleSingles()
+  assert.deepEqual(f.seen.touch,['poke']) // double-click opens exactly once and adds no touches
 })
 
 test('locked body drag remains locked, right-click on the visible pet still enables editing', async t => {
