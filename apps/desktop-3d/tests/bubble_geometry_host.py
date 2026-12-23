@@ -36,6 +36,33 @@ exitcode = fn(K,'GetExitCodeProcess',W.BOOL,H,C.POINTER(D))
 terminate = fn(K,'TerminateProcess',W.BOOL,H,W.UINT)
 close = fn(K,'CloseHandle',W.BOOL,H)
 
+def verify_packaged_editor_report(report):
+    """Reject a generic --verify-actions exit; require the same actual HWND fixture."""
+    if report.get('scope')!='own private main + bottom' or report.get('input')!='OS hit-test only, no physical click':
+        raise RuntimeError('Incorrect packaged editor verification scope.')
+    rows=report['rows'];anchors=report['anchors']
+    fixed={'opaque body','grip-ne','grip-nw','grip-se','grip-sw','top-drawn-line','outside-margin','done-button','exit-transparent','ordinary-transparent'}
+    phases={'before','rejected','recover-rejected','timeout','late-result','recover-timeout'}
+    pass_through={'outside-margin','exit-transparent','ordinary-transparent','inside-gap-0','inside-gap-1','inside-gap-2'} | {f'{mode}-cursor-{phase}' for mode in ('edit','ordinary') for phase in ('rejected','timeout','late-result')}
+    for form in ('chibi','mature'):
+        entries=[r for r in rows if r.get('form')==form]
+        names={r['name'] for r in entries}
+        required=fixed|{'inside-gap-0','inside-gap-1'}|{f'{mode}-cursor-{phase}' for mode in ('edit','ordinary') for phase in phases}
+        if len(entries)!=len(names) or not required<=names or names-required-{'inside-gap-2'}:
+            raise RuntimeError('Incomplete packaged editor routing cases.')
+        for row in entries:
+            ignore=row['name'] in pass_through
+            if (row.get('ignore') is not ignore or row.get('transparent') is not ignore or row.get('destination')!=('bottom' if ignore else 'aqua')
+                or row.get('actualMouseDown')!=0 or (row.get('bottomNativeHitTests',0)<1 if ignore else row.get('bottomNativeHitTests')!=0)):
+                raise RuntimeError('Wrong packaged native route or input receipt.')
+        cues=[r for r in anchors if r.get('form')==form]
+        expected={(f,v) for f in ('upper','ground','seat') for v in (85,100)}
+        if len(cues)!=len(expected) or {(r['fixture'],r['percent']) for r in cues}!=expected or not all(0<=r['drift']<=2 and r['before']['kind']==r['after']['kind'] for r in cues):
+            raise RuntimeError('Missing packaged support anchor or excessive drift.')
+    if len(rows)!=len([r for r in rows if r.get('form') in ('chibi','mature')]) or len(anchors)!=12:
+        raise RuntimeError('Unexpected packaged editor receipt.')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     modes=parser.add_mutually_exclusive_group()
@@ -53,16 +80,18 @@ def main():
     modes.add_argument("--package",type=Path,help="Exercise seven real actions on both models inside a local packaged Aqua.exe on the same private desktop.")
     parser.add_argument('--test-package-air-ball',action='store_true',help='Exercise the two real hands of both original packaged rigs; the isolated preview identity is mandatory.')
     parser.add_argument('--test-package-body',action='store_true',help='Test two-sided, low-latency reading response on the actual preview models, on the private desktop only.')
+    parser.add_argument('--test-package-editor',action='store_true',help='Run the private native routing and scale-anchor fixture on the actual isolated preview executable.')
     parser.add_argument('--with-own-hand-journey',action='store_true',help='Observe the real offline walk, independently measured HWND arrival and one autonomous hand-toy contact after an owner demonstration. No clock advance or injected outcome.')
     parser.add_argument('--gesture-support-rig',action='store_true',help='Gestures only: use the two allowlisted private organic-Y rigs to exercise genuinely established tail support.')
     parser.add_argument('--system-renderer',action='store_true',help='Use the WebView2 system graphics backend on the private desktop; report its observed adapter.')
     parser.add_argument('--touch-at',choices=('arrival','flight'),help='Touch Aqua once on arrival or during her spontaneous bubble; compare the rest of the same visit.')
     opts=parser.parse_args()
     if opts.test_package_body and (not opts.package or opts.test_package_air_ball): parser.error('--test-package-body requires its own --package replay')
+    if opts.test_package_editor and (not opts.package or opts.test_package_air_ball or opts.test_package_body): parser.error('--test-package-editor requires its own --package replay')
     if opts.test_package_air_ball and not opts.package: parser.error('--test-package-air-ball requires --package')
     if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
     if opts.gesture_support_rig and not opts.gestures: parser.error('--gesture-support-rig requires --gestures')
-    if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.gestures): parser.error('--system-renderer requires the floating-toy or visible-body gesture verification mode')
+    if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.gestures): parser.error('--system-renderer requires the floating-toy or visible-body gesture verification mode')
     if opts.touch_at and not opts.self_play: parser.error('--touch-at requires --self-play')
     flag="--verify-toy-play --with-ledge-support" if opts.support else "--verify-toy-play --with-contact-surface" if opts.contact else "--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
     if opts.actions: flag='--verify-actions'
@@ -87,6 +116,9 @@ def main():
         if opts.test_package_body:
             if not exe.parent.name.endswith('-preview'): raise SystemExit('Body replay requires the isolated preview.')
             flag+=' --with-reading-body-tap'
+        if opts.test_package_editor:
+            if not exe.parent.name.endswith('-preview'): raise SystemExit('Editor routing requires the isolated preview.')
+            flag+=' --with-editor-routing'
     if opts.gesture_support_rig: flag+=' --with-established-gesture-support'
     if opts.with_own_hand_journey: flag+=' --with-own-hand-journey'
     if not exe.is_file():
@@ -129,7 +161,7 @@ def main():
             try:
                 # Contact renders multi-angle occlusion/deformation controls on two full skins in software WebGL;
                 # this is the whole diagnostic budget, not the allowed latency of an individual input.
-                budget_ms=330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body else 90000
+                budget_ms=330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor else 90000
                 if wait(child.process,budget_ms)!=0:
                     checked(terminate(child.process,124),'stop timed-out verification host')
                     wait(child.process,3000)
@@ -139,6 +171,13 @@ def main():
                 reader.join(1)
                 if opts.home_entry and result.value==0 and not home_seen.is_set():
                     raise RuntimeError('private home entry was not exercised')
+                if opts.test_package_editor:
+                    slip=Path(profile)/'editor-route-result.json'
+                    receipt=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None
+                    if result.value or not receipt or receipt.get('passed') is not True:
+                        raise RuntimeError('Packaged editor-route verification failed or did not run.')
+                    verify_packaged_editor_report(json.loads(receipt['report']))
+                    print('Verified both packaged forms: native opaque/blank/failure/timeout/late/recovery routing and 12 scale anchors.',flush=True)
                 if opts.test_package_body:
                     slip=Path(profile)/'body-touch-result.json'
                     receipt=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None

@@ -144,7 +144,7 @@ pub fn desktop_posture(
 // with one known, own bottom window. No input desktop, external HWND or cursor.
 #[cfg(all(feature = "desktop-tauri", target_os = "windows"))]
 #[tauri::command]
-pub async fn verify_editor_route(window: Window, point:[f64;2]) -> Result<serde_json::Value,String> {
+pub async fn verify_editor_route(window: Window,state:State<'_,DesktopHostState>, point:[f64;2]) -> Result<serde_json::Value,String> {
     use windows_sys::Win32::{Foundation::{HWND, LPARAM, LRESULT, WPARAM, POINT, RECT},
         UI::WindowsAndMessaging::*};
     use std::sync::{atomic::{AtomicU32, Ordering}, mpsc};
@@ -155,8 +155,9 @@ pub async fn verify_editor_route(window: Window, point:[f64;2]) -> Result<serde_
         if msg==WM_LBUTTONDOWN {DOWNS.fetch_add(1,Ordering::Relaxed);}
         DefWindowProcW(hwnd,msg,w,l)
     }
-    if window.label()!="main" || !cfg!(debug_assertions)
-      || !std::env::args().any(|a|a=="--with-editor-routing")
+    let packaged=state.preview_air_ball && super::desktop::packaged_editor_routing_check();
+    let debug=cfg!(debug_assertions) && std::env::args().any(|a|a=="--with-editor-routing") && super::bubble_edge::host::private_test_desktop();
+    if window.label()!="main" || !(debug||packaged)
       || !point.iter().all(|v|v.is_finite() && *v>=0. && *v<1.) {
         return Err("private editor fixture only".into());
     }
@@ -164,7 +165,7 @@ pub async fn verify_editor_route(window: Window, point:[f64;2]) -> Result<serde_
     let (tx,rx)=mpsc::sync_channel(1);
     window.run_on_main_thread(move||{
         let run=||->Result<serde_json::Value,String>{
-            if !super::bubble_edge::host::private_test_desktop(){return Err("private desktop required".into());}
+            if !(debug && super::bubble_edge::host::private_test_desktop() || packaged && super::desktop::packaged_editor_routing_check()) {return Err("private desktop required".into());}
             let upper=main.hwnd().map_err(|e|e.to_string())?.0 as HWND;
             let origin=main.inner_position().map_err(|e|e.to_string())?;
             let size=main.inner_size().map_err(|e|e.to_string())?;

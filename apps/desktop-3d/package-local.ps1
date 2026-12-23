@@ -131,6 +131,8 @@ if ($IsolatedPreview) {
     if ($LASTEXITCODE -ne 0) { throw '两个形态的原包模型没有通过手拨浮泡与散步后主动玩耍验收，已有压缩包保持不动。' }
     & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-body --system-renderer
     if ($LASTEXITCODE -ne 0) { throw '隔离包轻触双侧、持书与单双击复验未通过，已有压缩包保持不动。' }
+    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-editor --system-renderer
+    if ($LASTEXITCODE -ne 0) { throw '隔离包鼠标穿透与失效恢复未通过，已有压缩包保持不动。' }
     $items = @('Aqua.exe','models','README.txt') | ForEach-Object { Join-Path $delivery $_ }
     try {
         Compress-Archive -LiteralPath $items -DestinationPath $tmpZip -CompressionLevel Optimal

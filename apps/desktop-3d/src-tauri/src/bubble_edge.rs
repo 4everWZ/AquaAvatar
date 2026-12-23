@@ -219,6 +219,17 @@ pub(crate) mod host {
             && bytes <= 256
             && String::from_utf16_lossy(&buf[..(bytes / 2 - 1) as usize]) == expected
     }
+    // Query only this thread's own desktop. A matching scratch name alone
+    // does not prove that the desktop is not currently receiving user input.
+    pub(crate) fn on_named_non_input_scratch_desktop() -> bool {
+        use windows_sys::Win32::System::{StationsAndDesktops::{GetThreadDesktop,GetUserObjectInformationW,UOI_IO},Threading::GetCurrentThreadId};
+        if !on_named_scratch_desktop(){return false;}
+        let mut receiving=1i32;
+        let mut needed=0u32;
+        let ok=unsafe{GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()),UOI_IO,
+            (&mut receiving as *mut i32).cast(),std::mem::size_of::<i32>() as u32,&mut needed)};
+        ok!=0 && needed==std::mem::size_of::<i32>() as u32 && receiving==0
+    }
     fn allowed(state: &DesktopHostState) -> bool {
         desktop::edge_allowed(state)
             && state
