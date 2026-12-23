@@ -113,7 +113,7 @@ def main():
     if opts.test_package_air_ball and not opts.package: parser.error('--test-package-air-ball requires --package')
     if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
     if opts.gesture_support_rig and not opts.gestures: parser.error('--gesture-support-rig requires --gestures')
-    if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.gestures or opts.ledge_cadence): parser.error('--system-renderer requires a renderer or cadence verification mode')
+    if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.gestures or opts.leaf_hold or opts.ledge_cadence): parser.error('--system-renderer requires a renderer or cadence verification mode')
     if opts.surface_pipe and not(opts.ledge_cadence and opts.surface_trace and opts.system_renderer): parser.error('--surface-pipe requires --ledge-cadence --surface-trace --system-renderer')
     if opts.surface_trace and not opts.ledge_cadence: parser.error('--surface-trace requires --ledge-cadence')
     if opts.touch_at and not opts.self_play: parser.error('--touch-at requires --self-play')

@@ -69,3 +69,31 @@ test('only token-owned preview is current; stale cue, occupied visual, repeat an
   g.discard(b);assert.equal(g.previewCurrent(b,{...c,epoch:4}),false);
   assert.equal(shown,2);
 });
+
+test('one verified leaf cue shares the real tap owner; a shaft or cancelled hold cannot revive it',()=>{
+  const c={...context(),form:'chibi'},g=createBodyTouchGate({now:()=>0}),leaf={...point,part:'tail'},direction={...cue,leaf:true};
+  assert.equal(g.capture(leaf,{...c,form:'mature'},direction),null);
+  assert.equal(g.capture(leaf,c,cue),null);assert.equal(g.capture(leaf,c,null),null);
+  const held=g.capture(leaf,c,direction),calls=[];assert.ok(held);
+  assert.equal(g.preview(held,c,()=>{calls.push('one');return true;}),true);
+  assert.equal(g.preview(held,c,()=>{calls.push('duplicate');return true;}),false);
+  g.discard(held);assert.equal(g.previewCurrent(held,c),false);assert.equal(g.claim(held,c),false);
+  const stale=g.capture(leaf,c,direction);assert.equal(g.claim(stale,{...c,epoch:c.epoch+1}),false);
+  const quiet=g.capture(leaf,c,{leaf:true});assert.equal(quiet.cue,null);assert.equal(g.preview(quiet,c,()=>true),false);
+  assert.equal(g.claim(quiet,c),true);assert.equal(g.finish(quiet,c,true),true);assert.equal(g.finish(quiet,c,true),false);
+  assert.deepEqual(calls,['one']);
+});
+
+test('actual tap arbiter preserves one accepted receipt and existing Mature body route',()=>{
+  for(const form of ['chibi','mature'])for(const part of ['tail','body']){
+    let ms=0,n=0;const c={...context(),form},gate=createBodyTouchGate({now:()=>ms}),timers=new Map(),events=[],canvas={};
+    const p={...point,part},direction={...cue,leaf:part==='tail'};
+    const tap=()=>{const token=gate.capture(p,c,direction);arb.tap({canvas,part,point:{...p,token}});};
+    const arb=tapArbiter({doubleClickMs:500,now:()=>ms,later:(fn,d)=>{timers.set(++n,{fn,due:ms+d});return n;},clear:n=>timers.delete(n),valid:e=>!e.point.token||gate.pendingCurrent(e.point.token,c),reflect:e=>{if(!e.point.token){events.push('legacy');return;}gate.preview(e.point.token,c,()=>{events.push('directed');return true;});},discard:e=>gate.discard(e.point.token),settle:e=>{const t=e.point.token;if(t&&!gate.claim(t,c))return;events.push('native');if(!t||gate.finish(t,c,true))events.push('accepted');},open:()=>events.push('chat')});
+    function advance(d){const end=ms+d;for(;;){const a=[...timers].filter(([,v])=>v.due<=end).sort((a,b)=>a[1].due-b[1].due)[0];if(!a)break;ms=a[1].due;timers.delete(a[0]);a[1].fn();}ms=end;}
+    const expected=form==='mature'&&part==='tail'?'legacy':'directed';
+    tap();advance(540);assert.deepEqual(events,[expected,'native','accepted']);
+    events.length=0;tap();advance(70);tap();assert.equal(arb.double({canvas,part}),true);advance(600);assert.deepEqual(events,[expected,'chat']);
+    events.length=0;tap();arb.cancel();advance(600);assert.deepEqual(events,[expected]);
+  }
+});

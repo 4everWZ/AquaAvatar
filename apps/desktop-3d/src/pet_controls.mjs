@@ -55,7 +55,7 @@ export function installControls(ui) {
       leafTimer=null;if(leafSeed!==seed)return;
       try{const now=performance.now(),point=leafPoint(seed);
         if(!point||now-seed.start>=3000){leafConsumed=true;stopLeafHold();return;}
-        if(!leafHold){leafHold=ui.beginLeafHold(seed.initial,point);if(!leafHold){leafConsumed=true;stopLeafHold();return;}leafConsumed=true;taps.release();glance(point);}
+        if(!leafHold){leafHold=ui.beginLeafHold(seed.initial,point);if(!leafHold){leafConsumed=true;stopLeafHold();return;}leafConsumed=true;taps.release();if(!leafHold.attention)glance(point);}
         else if(!ui.refreshLeafHold(leafHold,point)){stopLeafHold();return;}
         leafTimer=setTimeout(check,150);
       }catch(error){leafConsumed=true;stopLeafHold();ui.error(error);}

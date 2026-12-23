@@ -1,4 +1,5 @@
 import {elasticGeometry,elasticProfile} from './caudal_elastic.mjs';
+import {materialHit} from './leaf_indentation.mjs';
 import {createAirBallProbe,airBallHandWeights} from './air_ball_probe.mjs';
 import {prepareSeatedRear,seatedRearPalette} from './seated_rear.mjs';
 // Browser-native ESM WebGL2 GLB 2.0 SkinnedMesh + MorphTarget + NPR helper for preview.html (zero bundler/TS/Tauri).
@@ -763,6 +764,24 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     }
     const target=gazeTarget(point,solverEye);return target?{side,target}:null;
   }
+  // Acknowledgement is a small turn toward the actually contacted flank, not
+  // an impossible look behind the neck or a cursor ray on a foreground plane.
+  // The hit must come from the currently visible, material-identified leaf.
+  function leafTouchSight(hit,solverEye,reading=false,liftFromBook=false){
+    if(disposed||!posedWorld||!posedFrame||eyePivots.some(i=>i<0)||!solverEye?.every(Number.isFinite)||solverEye.length!==3||!hit?.point?.every(Number.isFinite)||hit.point.length!==3)return null;
+    const g=elasticGeometry(asset),yaw=posedFrame.rootYaw??0,mat=materialHit(g,hit,yaw,1);
+    if(!mat||!Number.isFinite(yaw)||!(asset.height>0))return null;
+    const eyes=eyePivots.map(i=>Array.from(posedWorld[i].slice(12,15))),mid=eyes[0].map((v,i)=>(v+eyes[1][i])*.5);
+    const cs=Math.cos(yaw),sn=Math.sin(yaw),lateral=p=>(p[0]-mid[0])*cs-(p[2]-mid[2])*sn;
+    const actual=lateral(hit.point),side=Math.sign(actual);
+    if(side!==mat.side||Math.abs(actual)<.045*asset.height)return null;
+    const e=eyes.map(lateral);if(Math.abs(e[0]-e[1])<1e-5)return null;
+    const label=(side*(e[0]-e[1])>0)?'L':'R';
+    // Existing brief head/eye steering envelope; orient toward the flank.
+    const turn=yaw+(posedFrame.chestYaw??0),c=Math.cos(turn),s=Math.sin(turn),x=side*.11,z=.36;
+    const raised=reading&&liftFromBook&&posedFrame.activityPose?.read>.95;
+    return {side:label,leaf:true,target:[solverEye[0]+x*c+z*s,solverEye[1]+(raised?.055:reading?-.015:-.035),solverEye[2]-x*s+z*c],raisedFromBook:raised};
+  }
   function flukeContact(center,radius){
     if(disposed||!posedWorld)return null;
     if(flukes===undefined)flukes=createFlukeProbe(asset);
@@ -858,5 +877,5 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(!drawContact||disposed)return xs.map(()=>({part:null,alpha:0}));
     return (contactRowReader??=createContactReader(gl)).row(xs,y,canvas.width,canvas.height,drawContact);
   }
-  return { readDrawnSurface,bodyTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
+  return { readDrawnSurface,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }

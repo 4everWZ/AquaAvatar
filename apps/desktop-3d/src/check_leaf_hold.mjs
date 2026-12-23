@@ -1,7 +1,7 @@
 // Private WebView2 native-host verification. Every hold enters via the live
 // desktop DOM and desktop.mjs wire; only fixture timing/angle and synthetic
 // DOM events are controlled. No SendInput, desktop switch, or real pointer move.
-import {evaluatePoseWorldMatrices} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
+import {evaluatePoseWorldMatrices,getActivityAnchors} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import {elasticGeometry} from '../../../packages/aqua-avatar-runtime/src/caudal_elastic.mjs';
 import {materialHit} from '../../../packages/aqua-avatar-runtime/src/leaf_indentation.mjs';
 
@@ -129,6 +129,44 @@ export async function checkLeafHold(h){
     assert(trace.leafReleases===before.leafReleases+1&&depth(h.readPose())<.00002,'form change orphaned active leaf pressure');
     pointer('pointerup',p);await sleep(h.doubleClickMs+100);noAccounting(before,'form-change late pointerup');
     rows.push({form,case:'switch form',release:1,receipt:0});
+  }
+  // The extra two directions run only inside the already opt-in private leaf
+  // verification. The orbit is fixed within each matched pair, not a root turn.
+  if(h.prepareReadingPair){
+    await h.switchForm('chibi');await h.invoke('window_location',{target:[.5,1],stroll:null});await h.nav.sync();
+    for(const wanted of [-1,1]){
+      await sleep(2100);await h.posture('read');const yaw=wanted*Math.PI/6,pair=await h.prepareReadingPair(yaw),asset=h.rig(),geom=elasticGeometry(asset),box=h.canvas().getBoundingClientRect();
+      assert(h.readPose().activityPose.read>.95,'reading leaf fixture lacks held book');
+      const center=[(wanted<0?204:435)*box.width/640,363*box.height/520],proposals=[center];
+      for(let r=4;r<=28;r+=4)for(const dx of [-r,0,r])for(const dy of [-r,0,r])if(dx||dy)proposals.push([center[0]+dx,center[1]+dy]);
+      proposals.push(...candidates(h,yaw,wanted).map(p=>p.point));
+      let selected;
+      for(const p of proposals){
+        if((p[0]/box.width-.5)*wanted<=.02||document.elementFromPoint(p[0]+box.left,p[1]+box.top)!==h.canvas())continue;
+        const uv=[p[0]/box.width,p[1]/box.height],hit=h.view().pickElasticLeaf(...uv),mat=materialHit(geom,hit,h.readPose().rootYaw??0,1),cue=hit&&h.cue(hit);
+        if(mat?.side===wanted&&cue?.leaf&&cue.side===(wanted<0?'L':'R')){selected={p,triangle:hit.triangle,cue:cue.side,material:{s:mat.s,c:mat.c,d:mat.d}};break;}
+      }
+      assert(selected,'no actual visible readable leaf '+wanted);
+      const before=copy(),chat=(await h.invoke('desktop_status')).chat,t0=performance.now();tap(selected.p);
+      assert(trace.attentionPulses===before.attentionPulses+1&&trace.attempts===before.attempts&&trace.directedTouches===before.directedTouches&&h.previewActive(),'Q leaf did not preview before accounting '+JSON.stringify(trace));
+      let head=0,hand=0,seat=0,root=0,last=0,at=null,received=null,recvAt=null,previous=t0;
+      const mm=(a,b)=>1000*Math.hypot(...a.map((v,i)=>v-b[i]));
+      for(let i=0;i<320&&performance.now()<(recvAt===null?t0+h.doubleClickMs+2700:recvAt+1750);i++){
+        const now=performance.now(),dt=i?Math.max(.001,Math.min(.05,(now-previous)/1000)):1/60;previous=now;
+        const {pose:a,quiet:b}=pair.step(dt),A=getActivityAnchors(asset.nodes,evaluatePoseWorldMatrices(asset.nodes,a),a),B=getActivityAnchors(asset.nodes,evaluatePoseWorldMatrices(asset.nodes,b),b);
+        assert(A&&B&&eq(a.activityPose,b.activityPose)&&eq(a.footContacts,b.footContacts),'leaf touch replaced reading');
+        hand=Math.max(hand,...A.hands.map((v,k)=>mm(v,B.hands[k])));seat=Math.max(seat,mm(A.seat,B.seat));root=Math.max(root,mm(a.rootPosition,b.rootPosition));
+        const angle=(a.headYaw-b.headYaw)*wanted*180/Math.PI;last=Math.abs(angle);
+        if(trace.attempts===before.attempts){head=Math.max(head,angle);if(at===null&&angle>.25)at=performance.now()-t0;}
+        if(!received&&trace.receipts===before.receipts+1){received=copy();recvAt=performance.now();}
+        await sleep(16);
+      }
+      const after=copy(),end=(await h.invoke('desktop_status')).chat;
+      assert(received&&after.attempts===before.attempts+1&&after.receipts===before.receipts+1&&after.accepted===before.accepted+1&&after.attentionPulses===before.attentionPulses+1&&after.directedTouches===before.directedTouches+1&&after.bubbleRequests===before.bubbleRequests,'leaf preview/receipt not exactly once '+JSON.stringify({before,after}));
+      assert(at!==null&&at<h.doubleClickMs&&head>2&&last<1.5&&hand<3&&seat<.02&&root<.02,'Q read leaf attention or retained book failed '+JSON.stringify({wanted,head,at,last,hand,seat,root}));
+      assert(eq(chat.messages,end.messages)&&eq(chat.summary,end.summary)&&eq(chat.memories,end.memories),'leaf attention polluted conversation');
+      rows.push({form:'chibi',case:'reading actual leaf quick tap',wanted,yaw,selected,preview:1,receipt:1,directedTouch:1,chatTurnsAdded:0,headDeg:head,preReceiptMs:at,endHeadDeg:last,handMm:hand,seatMm:seat,rootMm:root});
+    }
   }
   const final=await h.invoke('desktop_status');
   assert(eq(initial.chat.messages,final.chat.messages)&&eq(initial.chat.summary,final.chat.summary)&&eq(initial.chat.memories,final.chat.memories),'hold polluted persistent conversation');

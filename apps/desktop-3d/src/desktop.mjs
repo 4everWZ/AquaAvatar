@@ -71,6 +71,12 @@ function bodyTouchContext(){
   return {owner:renderer,limiter:caudalLimiter,epoch:touchEpoch,revision:shelfVersion,posture:currentPosture,
     eligible:Boolean((active()||verifying)&&renderer&&!loading&&!hidden&&!paused&&!editing&&!dragging&&!manual&&!finishing&&!nav?.moving()&&!feedBlocked&&currentLife===currentPosture&&['idle','read'].includes(currentPosture)&&!toyLayer?.active()&&!airBall?.active()&&flukeBubble.phase()==='idle')};
 }
+function leafAttentionToken(point,leaf){
+  if(form!=='chibi')return null;
+  const context={...bodyTouchContext(),form};if(!context.eligible||edgeSight||toySight||!leaf)return null;
+  const cue=renderer.leafTouchSight(leaf,[frame.rootPosition[0],frame.rootPosition[1]+EYE_HEIGHT,frame.rootPosition[2]],currentPosture==='read');
+  return bodyTouchGate.capture(point,context,cue??{leaf:true});
+}
 const flukeBubble=createFlukeBubble();
 function bubbleLabel(){const b=$('[data-action=fluke-bubble]');if(b)b.textContent=flukeBubble.phase()==='idle'?'吹个泡泡':'收起泡泡';}
 function clearBubble(){ownBubble=false;if(flukeBubble.phase()!=='idle'){flukeBubble.clear();bubbleLabel();}}
@@ -458,7 +464,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
       const body=point?.bodyAttention;
       if(body){
         if(bodyTouchGate.preview(body,bodyTouchContext(),cue=>!edgeSight&&!toySight&&startTouchSight(cue.target,cue.raisedFromBook,body))){
-          if(gestureCheck)gestureCheck.attentionPulses++;
+          if(gestureCheck)gestureCheck.attentionPulses=(gestureCheck.attentionPulses??0)+1;
         }
         return;
       }
@@ -506,10 +512,12 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
       if(!caudalLimiter.refreshElasticHold(ticket,next,frame?.rootYaw??0)){caudalLimiter.releaseElasticHold(ticket);return null;}
       // Local transient feedback only. The duration is an explicit press,
       // not measured mouse force or a second relationship/touch receipt.
-      if(gestureCheck&&"leafHolds" in gestureCheck)gestureCheck.leafHolds++;return {...initial,ticket};
+      const attention=leafAttentionToken(point,next);
+      if(attention&&bodyTouchGate.preview(attention,bodyTouchContext(),cue=>startTouchSight(cue.target,cue.raisedFromBook,attention))&&gestureCheck)gestureCheck.attentionPulses=(gestureCheck.attentionPulses??0)+1;
+      if(gestureCheck&&"leafHolds" in gestureCheck)gestureCheck.leafHolds++;return {...initial,ticket,attention};
     },
     refreshLeafHold:(entry,point)=>!!(active()&&!loading&&entry.epoch===touchEpoch&&entry.owner===renderer&&entry.limiter===caudalLimiter&&caudalLimiter.refreshElasticHold(entry.ticket,renderer.pickElasticLeaf(point.x,point.y),frame?.rootYaw??0)),
-    releaseLeafHold:entry=>{const released=entry?.limiter.releaseElasticHold(entry.ticket);if(released&&gestureCheck&&"leafReleases" in gestureCheck)gestureCheck.leafReleases++;return released;},
+    releaseLeafHold:entry=>{if(entry?.attention){bodyTouchGate.discard(entry.attention);clearTouchSight(entry.attention);}const released=entry?.limiter.releaseElasticHold(entry.ticket);if(released&&gestureCheck&&"leafReleases" in gestureCheck)gestureCheck.leafReleases++;return released;},
     prepareTouch:point=>{
       if(point.part==='body'){
         const context=bodyTouchContext();
@@ -519,7 +527,8 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
       if(point.part!=='tail')return point;
       const owner=renderer,limiter=caudalLimiter,yaw=frame?.rootYaw??0;
       const leaf=limiter?.supportsLeafPressure?owner?.pickElasticLeaf?.(point.x,point.y):null;
-      return {...point,localTouch:{epoch:touchEpoch,owner,limiter,yaw,leaf}};
+      const bodyAttention=leafAttentionToken(point,leaf);
+      return {...point,localTouch:{epoch:touchEpoch,owner,limiter,yaw,leaf},...(bodyAttention?{bodyAttention}:{})};
     },
     touch: async (kind,point) => {
       const saved=point?.localTouch,body=point?.bodyAttention;
@@ -719,10 +728,17 @@ try {
       panel:value=>{$('#controls').hidden=!value;$('#files').open=value;}});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
   }else if(leafHoldCheck){
-    stage="private native leaf hold";const trace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0,leafHolds:0,leafReleases:0};
+    stage="private native leaf hold";const trace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0,leafHolds:0,leafReleases:0,attentionPulses:0,directedTouches:0};
     wire(posture,null,trace);await permit(false);const {checkLeafHold}=await import("./check_leaf_hold.mjs");
     const result=await checkLeafHold({trace,invoke,doubleClickMs,switchForm,posture,nav,rig:()=>checkRig,canvas:()=>$("canvas"),view:()=>renderer,readPose:()=>frame,
-      advance:(n,yaw)=>{for(let i=0;i<n;i++)stepBody(1/60);renderer.render(frame,yaw);},probe:p=>controls.probe(p),closeBubble:()=>bubble("close")});
+      advance:(n,yaw)=>{for(let i=0;i<n;i++)stepBody(1/60);renderer.render(frame,yaw);},probe:p=>controls.probe(p),closeBubble:()=>bubble("close"),
+      previewActive:()=>!!touchSightOwner,cue:hit=>renderer.leafTouchSight(hit,[frame.rootPosition[0],frame.rootPosition[1]+EYE_HEIGHT,frame.rootPosition[2]],true),
+      prepareReadingPair:async yaw=>{
+        clearTouchSight();const twin=await loadEngine(),limiter=createCaudalFrameLimiter(checkRig,{elastic:true,cloth:true,shaftTissue:true});
+        caudalLimiter.reset();for(const e of [engine,twin]){e.reset();e.relocate([0,0,0]);e.setIntent({prompt:'read',mood:'calm',spatialTarget:[0,0,0]});}
+        let quiet;function step(dt,draw=true){frame=stepBody(dt);quiet=limiter.apply(twin.step(dt),dt);if(draw)renderer.render(frame,yaw);return {pose:frame,quiet};}
+        for(let i=0;i<180;i++)step(1/60,false);renderer.render(frame,yaw);return {step};
+      }});
     await invoke("desktop_verify",{passed:true,stage:JSON.stringify(result)});
   }else if(status.gestureCheck){
     stage='private WebView2 pointer gestures';
