@@ -51,9 +51,62 @@ function tap(c,p){
   const box=c.getBoundingClientRect(),x=box.left+(p[0]+.5)*box.width/c.width,y=box.top+(p[1]+.5)*box.height/c.height;
   for(const type of ['pointerdown','pointerup'])c.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:68,pointerType:'mouse',isPrimary:true,button:0,buttons:type==='pointerdown'?1:0,clientX:x,clientY:y}));
 }
+async function checkFlukeBubble(h,form,initial,lifted,angle,sheet){
+  const c=h.canvas(),w=c.width,ht=c.height,gl=c.getContext('webgl2'),button=document.querySelector('[data-action=fluke-bubble]');
+  const accessible=b=>{const r=b.getBoundingClientRect();return r.width>0&&r.height>0&&document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===b;};
+  const click=async()=>{h.draw(initial,angle);const mask=capture(),p=find(w,ht,q=>q[1]>ht*.26&&q[1]<ht*.64&&mask[offset(q,w,ht)+3]>245);need(p,form+': no solid hover target in current view');
+    const anchor=[(p[0]+.5)/w,(p[1]+.5)/ht];await h.probe(anchor);for(let i=0;i<35&&document.querySelector('.pet-dock').hidden;i++)await sleep(12);
+    const trigger=document.querySelector('[data-action=actions]');need(accessible(trigger),form+': action menu not physically reachable');trigger.click();
+    need(accessible(button),form+': bubble button covered or outside the actual viewport');button.click();};
+  const capture=()=>{const a=new Uint8Array(w*ht*4);gl.readPixels(0,0,w,ht,gl.RGBA,gl.UNSIGNED_BYTE,a);return a;};
+  const changed=(a,b)=>{let count=0;for(let i=0;i<a.length;i+=4)if(diff(a,b,i)>24)count++;return count;};
+  h.draw(initial,angle);const side=h.bubbleSide();
+  await click();need(h.bubblePhase()==='floating'&&button.textContent==='收起泡泡',form+': normal menu did not release bubble');
+  const start=Array.from(h.bubbleView().center);
+  // Choose the review angle by actual visibility; the pair will retain the same camera.
+  let painted=-1,best=angle;
+  for(const a of [angle,-angle,0,1.58,-1.58]){
+    h.draw(initial,a);const bg=capture();h.toyFrame(initial,a,0);const ink=changed(bg,capture());
+    if(ink>painted){best=a;painted=ink;}
+  }
+  angle=best;h.toyFrame(initial,angle,0);
+  const uv0=h.project(start),crop=Math.min(w,ht,.23*ht),left=Math.min(w-crop,Math.max(0,uv0[0]*w-.5*crop)),top=Math.min(ht-crop,Math.max(0,uv0[1]*ht-.52*crop));
+  const out=sheet.getContext('2d'),y=form==='chibi'?75:318;
+  function snap(column){const x=15+column*276,ball=h.bubbleView(),uv=ball&&h.project(ball.center);
+    out.fillStyle='#dce5eb';out.fillRect(x,y,249,204);out.drawImage(c,left,top,crop,crop,x+23,y,204,204);
+    if(uv){const px=x+23+(uv[0]*w-left)*204/crop,py=y+(uv[1]*ht-top)*204/crop;
+      out.strokeStyle='#318aad';out.lineWidth=1.5;out.beginPath();out.moveTo(px+12,py-8);out.lineTo(px+20,py-17);out.lineTo(px+31,py-17);out.stroke();}}
+  snap(0);
+  need(painted>12,form+': transparent sphere missing from normal WebGL color '+painted);
+  need(!h.flukeHit(start,h.bubbleView().radius),'bubble intersected a fluke at release');
+  let hitCenter=null,time=0,r;
+  for(let i=0;i<35;i++){h.toyFrame(initial,angle,.1);
+    if(h.bubblePhase()==='burst'){hitCenter=Array.from(h.bubbleView().center);r=h.bubbleView().radius;time=(i+1)/10;snap(1);break;}}
+  need(hitCenter,form+': released bubble missed the resting fluke in the positive control');
+  const camera=[Math.sin(angle)*2.45*h.rig().height,.58*h.rig().height,Math.cos(angle)*2.45*h.rig().height];
+  const dir=hitCenter.map((v,i)=>v-camera[i]),length=Math.hypot(...dir),uv=h.project(hitCenter);
+  for(const sign of [-1,1]){
+    const other=hitCenter.map((v,i)=>v+sign*.7*h.rig().height*dir[i]/length),p=h.project(other);
+    need(uv&&p&&Math.hypot(p[0]-uv[0],p[1]-uv[1])<1e-5,'unmatched projection');
+    need(!h.flukeHit(other,r),form+': different depth falsely acknowledged as a touch');
+  }
+  h.toyFrame(initial,angle,.1);h.toyFrame(initial,angle,.1);
+  need(h.bubblePhase()==='idle'&&button.textContent==='吹个泡泡','bubble did not settle');
+  // Cancel one throw to repeat with identical initial side, origin, velocity and camera.
+  h.draw(initial,angle);await click();await click();need(h.bubblePhase()==='idle'&&h.bubbleSide()===side,'dismissed throw not cleared');
+  h.draw(initial,angle);await click();need(Math.hypot(...h.bubbleView().center.map((v,i)=>v-start[i]))<1e-8,'unmatched throw');
+  let falsePops=0;for(let i=0;i<34;i++){h.toyFrame(lifted,angle,.1);if(i===Math.round(time*10)-1)snap(2);if(h.bubblePhase()==='burst')falsePops++;}
+  need(!falsePops&&h.bubblePhase()==='idle',form+': raised fluke did not clear the same throw, '+falsePops);
+  out.fillStyle='#193342';out.font='15px Segoe UI';out.fillText((form==='chibi'?'Chibi':'Mature')+'　|　同一发射位置与速度，'+time.toFixed(1)+' s，对照相机固定。',16,y+224);
+  return {cameraYaw:angle,paintedPixels:painted,restingHitS:time,raisedHit:false,sameRayWrongDepthHits:0};
+}
+
 export async function checkContactSurface(h){
   const chat=async()=>(await h.invoke('desktop_status')).chat, start=await chat(), report={};
   const forms=['chibi','mature'], sheet=document.createElement('canvas');sheet.width=1024;sheet.height=594;
+  const bubbleSheet=document.createElement('canvas');bubbleSheet.width=830;bubbleSheet.height=557;
+  const bctx=bubbleSheet.getContext('2d');bctx.fillStyle='#ecf0f3';bctx.fillRect(0,0,830,557);bctx.fillStyle='#193342';bctx.font='22px Segoe UI';bctx.fillText('Aqua / 三维泡泡与尾叶',15,28);
+  bctx.font='15px Segoe UI';['菜单释放','尾叶在位 · 发生接触','相同时刻抬尾 · 泡泡飞过'].forEach((s,i)=>bctx.fillText(s,15+i*276,57));
   const out=sheet.getContext('2d');out.fillStyle='#ecf0f3';out.fillRect(0,0,1024,594);
   const label=(s,x,y,size=16)=>{out.fillStyle='#193342';out.font=size+'px Segoe UI';out.fillText(s,x,y);};
   label('Aqua / 触碰与回弹',18,29,23);label('r18 工程绑定 · 同一时刻、姿态和相机',310,28);
@@ -152,12 +205,16 @@ export async function checkContactSurface(h){
       image(baseline,side,rect,348,322);image(maxFrame,side,rect,684,322);
       label(form==='chibi'?'Chibi':'Mature',20,rowY+199,18);label('蓝圈：鲸尾　橙圈：鞋',105,rowY+198,15);
       label('尾叶关节峰值位移 '+mmValue(peak)+' mm　|　手掌位移 '+mmValue(hand)+' mm　|　冷却内再次触碰：忽略',350,rowY+199,15);
-      report[form]={...row,samePointAfterLift:reverse,occluded:{...blocked,underlying:was},
+      await h.posture('idle');
+      const physicalBubble=await checkFlukeBubble(h,form,pose,moved,form==='chibi'?.55:1.05,bubbleSheet);
+      report[form]={...row,physicalBubble,samePointAfterLift:reverse,occluded:{...blocked,underlying:was},
         whileReading:{tailPixels:changed,peakFlukeMm:mmValue(peak),residualFlukeMm:mmValue(end),maxPalmMm:mmValue(hand),duplicateAccepted:again.accepted,readingKept:true}};
     }finally{ref.view.dispose();}
   }
   const blob=await new Promise(resolve=>sheet.toBlob(resolve,'image/png'));
   await h.invoke('desktop_pose_sheet',{png:Array.from(new Uint8Array(await blob.arrayBuffer()))});
+  const bblob=await new Promise(resolve=>bubbleSheet.toBlob(resolve,'image/png'));
+  await h.invoke('desktop_pose_sheet',{kind:'physical_bubble',png:Array.from(new Uint8Array(await bblob.arrayBuffer()))});
   const end=await chat();
   need(eq(start.messages,end.messages)&&eq(start.summary,end.summary)&&eq(start.memories,end.memories),'touch polluted permanent conversation');
   return {surface:report,chatTurnsAdded:end.messages.length-start.messages.length};

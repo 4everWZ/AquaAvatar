@@ -27,7 +27,15 @@ export function createActivityProps(gl, L) {
     }
     return [start,data.length/6-start];
   }
-  const box = prism(4), round = prism(32);
+  function sphere(){
+    const at=data.length/6,point=(a,b)=>[Math.cos(b)*Math.cos(a),Math.sin(b),Math.cos(b)*Math.sin(a)];
+    for(let j=0;j<10;j++)for(let i=0;i<20;i++){
+      const a=i*Math.PI/10,b=(j/10-.5)*Math.PI,da=Math.PI/10,db=Math.PI/10;
+      for(const p of [point(a,b),point(a,b+db),point(a+da,b),point(a,b+db),point(a+da,b+db),point(a+da,b)])data.push(...p,...p);
+    }
+    return [at,data.length/6-at];
+  }
+  const box=prism(4),round=prism(32),ball=sphere();
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
   for (const i of [0,1]) {
     gl.enableVertexAttribArray(i);
@@ -41,13 +49,22 @@ export function createActivityProps(gl, L) {
     gl.uniform4f(L.col,...color,1);
     gl.drawArrays(gl.TRIANGLES,...mesh);
   }
-  function draw({seat,seatRadius,hands,forward:f,scale}, task) {
+  function prepare() {
     gl.bindVertexArray(vao);
     // The skinning shader expects an unsigned joint attribute even for rigid draws.
     gl.vertexAttribI4ui(3,0,0,0,0);
     gl.disable(gl.CULL_FACE);
     for (const uniform of [L.skin,L.hcol,L.ht,L.am]) gl.uniform1i(uniform,0);
     gl.uniform1f(L.iso,0); gl.uniform1f(L.out,0);
+  }
+  function drawSphere(center,r){
+    prepare();gl.enable(gl.CULL_FACE);gl.cullFace(gl.BACK);gl.enable(gl.BLEND);gl.depthMask(false);
+    gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.uniform1f(L.iso,-1);
+    piece(ball,[1,1,1],center,[r,0,0],[0,r,0],[0,0,r]);
+    gl.uniform1f(L.iso,0);gl.depthMask(true);gl.disable(gl.BLEND);gl.disable(gl.CULL_FACE);gl.bindVertexArray(null);
+  }
+  function draw({seat,seatRadius,hands,forward:f,scale}, task) {
+    prepare();
     const right = [f[2],0,-f[0]];
     const h = Math.max(.001,seat[1]*Math.min(1,task.seated*1.4));
     const [rx,rz] = seatRadius;
@@ -92,5 +109,5 @@ export function createActivityProps(gl, L) {
     }
     gl.bindVertexArray(null);
   }
-  return {draw, dispose() { gl.deleteVertexArray(vao); gl.deleteBuffer(buffer); }};
+  return {draw,drawSphere, dispose() { gl.deleteVertexArray(vao); gl.deleteBuffer(buffer); }};
 }

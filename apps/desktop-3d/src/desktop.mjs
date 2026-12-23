@@ -6,6 +6,7 @@ import { followLife } from './autonomous_motion.mjs';
 import { installControls } from './pet_controls.mjs';
 import { connectStomach } from './stomach.mjs';
 import {createToyLayer,createToyGlance} from './play_toys.mjs';
+import {createFlukeBubble} from './fluke_bubble.mjs';
 import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 import { createNavigation, toWindow } from './navigation.mjs';
 
@@ -39,7 +40,23 @@ let toySight=null,edgeSight=null;
 function sight(owner,p){if(owner==='edge')edgeSight=p;else toySight=p;engine.setGazeTarget(edgeSight??toySight);}
 const toyGlance=createToyGlance({set:p=>sight('toy',p),project:(uv,root)=>renderer?.gazeTarget(uv,[root[0],root[1]+EYE_HEIGHT,root[2]])});
 let touchEpoch=0;
-function clearTouch(){touchEpoch++;engine.clearTouch();}
+const flukeBubble=createFlukeBubble();
+function bubbleLabel(){const b=$('[data-action=fluke-bubble]');if(b)b.textContent=flukeBubble.phase()==='idle'?'吹个泡泡':'收起泡泡';}
+function clearBubble(){if(flukeBubble.phase()!=='idle'){flukeBubble.clear();bubbleLabel();}}
+function clearTouch(){touchEpoch++;engine.clearTouch();clearBubble();}
+function offerBubble(){
+  if(flukeBubble.phase()!=='idle'){clearBubble();return;}
+  if((!active()&&!verifying)||paused||hidden||editing||dragging||loading||manual||nav.moving())return notice('等她停下来再吹泡泡吧。');
+  const launch=renderer.flukeLaunch(flukeBubble.side());if(!launch)return notice('当前绑定没有可用的尾叶。');
+  flukeBubble.release(launch.point,launch.height);bubbleLabel();
+}
+function bubbleInFrame(view,dt){
+  if(flukeBubble.phase()==='idle')return null;
+  if(manual||nav?.moving()){clearBubble();return null;}
+  if(dt!=null){const phase=flukeBubble.phase();if(flukeBubble.tick(dt,(p,r)=>view.flukeContact(p,r)))engine.noteTouch('tail');
+    if(flukeBubble.phase()!==phase)bubbleLabel();}
+  return flukeBubble.view();
+}
 let observeMotion, edgeSource, captureRig; // No ordinary startup source or watcher.
 
 function trackPointer(point) {
@@ -49,14 +66,15 @@ function trackPointer(point) {
   attention.sample(renderer.tailTarget(point, span), span, performance.now());
 }
 
-function render(view, canvas) {
+function render(view, canvas, seconds=null) {
   const scale = Math.min(devicePixelRatio, 2);
   const width = Math.round(innerWidth * scale), height = Math.round(innerHeight * scale);
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;
   }
-  view.render(frame);
+  if(flukeBubble.phase()==='idle')view.render(frame);
+  else view.render(frame,0,false,'#10244a',true,()=>bubbleInFrame(view,seconds));
 }
 
 async function switchForm(next) {
@@ -119,8 +137,9 @@ function stepBody(dt) {
 function tick(time) {
   if (active()) {
     attention.tick(time);
-    stepBody(Math.min(0.05, (time - (lastTime ?? time - 16)) / 1000));
-    render(renderer, $('canvas'));
+    const elapsed=(time-(lastTime??time-16))/1000;
+    stepBody(Math.min(.05,elapsed));
+    render(renderer,$('canvas'),elapsed);
     observeMotion?.frame(time);
     nav.follow(frame);
     if(toyLayer?.active())toyLayer.paint();
@@ -351,7 +370,7 @@ async function playAction(action,revision=shelfVersion){
 function wire(onPosture = posture, contactCheck = null) {
   toyLayer??=createToyLayer({invoke,measured:()=>nav.measured(),request:playAction,report:e=>notice(String(e))});
   controls = installControls({
-    toys:()=>playAction({kind:toyLayer.active()?'put_away':'offer'}),
+    toys:()=>playAction({kind:toyLayer.active()?'put_away':'offer'}),flukeBubble:offerBubble,
     verifying, prefs, bubble, posture: onPosture,
     pointer: trackPointer,
     error: () => notice('操作未确认，请重试。'),
@@ -755,7 +774,10 @@ try {
         return ()=>[frame=stepBody(1/60),twin.step(1/60)];
       },
       lift:()=>{engine.setTailIntent({lift:1,extension:1});for(let i=0;i<155;i++)stepBody(1/60);const raised=frame;engine.setTailIntent(null);return raised;},
-      draw:(p,yaw)=>renderer.render(p,yaw),capture:fn=>{const e={alpha:[],kind:null,returned:false};check.current=e;try{fn();}finally{check.current=null;}return e;}});
+      bubblePhase:()=>flukeBubble.phase(),bubbleView:()=>flukeBubble.view(),bubbleSide:()=>flukeBubble.side(),
+      toyFrame:(p,yaw,dt)=>renderer.render(p,yaw,false,'#10244a',true,()=>bubbleInFrame(renderer,dt)),
+      project:p=>renderer.projectPoint(p),flukeHit:(p,r)=>renderer.flukeContact(p,r),probe:p=>controls.probe(p),
+      draw:(p,yaw,ball=null)=>renderer.render(p,yaw,false,'#10244a',true,ball),capture:fn=>{const e={alpha:[],kind:null,returned:false};check.current=e;try{fn();}finally{check.current=null;}return e;}});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
   }else if(status.toyCheck){
     stage='virtual toy play';wire();await permit(true);

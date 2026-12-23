@@ -3,6 +3,7 @@
 // COLOR_0, doubleSided, alphaMode (OPAQUE/MASK/BLEND) + alphaCutoff, non-skinned node transforms, and Chibi/Mature rigs.
 import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples, getActivityAnchors, faceWeights } from './pose_rotations.mjs';
 import { createActivityProps } from './activity_props.mjs';
+import { createFlukeProbe } from './fluke_contact.mjs';
 import { skinContactLabels, contactWeights, createContactReader } from './contact_surface.mjs';
 
 // Intersect a normalized portrait point's camera ray with a model-space depth plane.
@@ -300,6 +301,12 @@ void main(){
     vec3 id=uContact==2?vec3(1.0):vContact.x>body&&vContact.x>=vContact.y?vec3(1,0,0):vContact.y>body?vec3(0,0,1):vec3(0,1,0);
     fc=vec4(id,a);return;
   }
+  if(uIsOut<-.5){
+    vec3 N=normalize(vN),V=normalize(uCam-vP),L=normalize(vec3(-.5,.75,.65));
+    float rim=pow(1.0-max(dot(N,V),0.0),1.7),glint=smoothstep(.962,.994,dot(N,normalize(V+L)));
+    vec3 film=mix(vec3(.48,.87,.99),vec3(.85,.7,1.),smoothstep(-.65,.55,N.x-N.y));
+    fc=vec4(mix(film,vec3(1.),glint),min(.95,.19+.68*rim+.70*glint));return;
+  }
   if(uIsOut>0.5){ fc=vec4(0.102,0.137,0.259,1.0); return; }
   vec3 alb=tc.rgb*uCol.rgb*vCol.rgb;
   vec3 N=normalize(vN); vec3 L=normalize(uL); vec3 V=normalize(uCam-vP);
@@ -340,7 +347,7 @@ export function createBrowserGlRenderer(canvas) {
     col:u('uCol'), tex:u('uTex'), ht:u('uHasTex'), am:u('uAMode'), ac:u('uACut'), l:u('uL'), cam:u('uCam'), iso:u('uIsOut'),
   };
   let asset = null, prims = [], texs = [], bufs = [], assetGen = 0, disposed = false, props;
-  let posedWorld, eyePivots=[], drawContact=null, contactReader=null;
+  let posedWorld, eyePivots=[], drawContact=null, contactReader=null, flukes;
   let readyPromise = Promise.resolve();
   const jm = new Float32Array(MAX_JOINTS * 16), idM = mId(new Float32Array(16)), proj = new Float32Array(16), view = new Float32Array(16), vp = new Float32Array(16);
   const jTex = gl.createTexture();
@@ -360,7 +367,7 @@ export function createBrowserGlRenderer(canvas) {
   }
 
   function setAsset(next) {
-    posedWorld = null;drawContact=null;
+    posedWorld = null;drawContact=null;flukes=undefined;
     if (disposed) return;
     const gen = ++assetGen;
     clearGpu();
@@ -441,7 +448,7 @@ export function createBrowserGlRenderer(canvas) {
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, p.blendedPos);
   }
 
-  function render(pose, orbitYaw = 0, spaceMode = false, bgHex = '#10244a', showProps=true) {
+  function render(pose, orbitYaw = 0, spaceMode = false, bgHex = '#10244a', showProps=true, toySphere=null) {
     if (disposed || !asset || !prims.length) return false;
     gl.viewport(0, 0, canvas.width, canvas.height);
     if (spaceMode) {
@@ -508,6 +515,7 @@ export function createBrowserGlRenderer(canvas) {
         if (p.ib) gl.drawElements(gl.TRIANGLES, p.cnt, p.it, 0); else gl.drawArrays(gl.TRIANGLES, 0, p.cnt);
       }
     };
+    const ball=typeof toySphere==='function'?toySphere():toySphere;
     const anchors=showProps&&pose.activityPose?.seated>.01?getActivityAnchors(asset.nodes,world,pose):null;
     function drawScene(picking){
       gl.useProgram(prog);gl.uniform1i(L.contact,picking?1:0);gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.depthMask(true);
@@ -521,6 +529,10 @@ export function createBrowserGlRenderer(canvas) {
         if(!picking){gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);}
         for(const p of blend)drawP(p,true,picking);
         gl.depthMask(true);gl.disable(gl.BLEND);
+      }
+      // The ephemeral bubble never steals mouse hits from the body or other windows.
+      if(!picking&&ball?.center?.length===3&&ball.center.every(Number.isFinite)&&Number.isFinite(ball.radius)&&ball.radius>0){
+        (props??=createActivityProps(gl,L)).drawSphere(ball.center,ball.radius);
       }
       gl.uniform1i(L.contact,0);gl.bindVertexArray(null);
     }
@@ -549,9 +561,24 @@ export function createBrowserGlRenderer(canvas) {
     const eye=[12,13,14].map(k=>(l[k]+r[k])*.5);
     return projectFaceTarget(point,vp,eye,asset.height,solverEye);
   }
+  function flukeContact(center,radius){
+    if(disposed||!posedWorld)return null;
+    if(flukes===undefined)flukes=createFlukeProbe(asset);
+    return flukes?.query(posedWorld,center,radius)??null;
+  }
+  function flukeLaunch(side){
+    if(disposed||!posedWorld)return null;
+    if(flukes===undefined)flukes=createFlukeProbe(asset);
+    const point=flukes?.outside(posedWorld,side);return point?{point,height:asset.height}:null;
+  }
+  function projectPoint(p){
+    if(disposed||!posedWorld||p?.length!==3||!p.every(Number.isFinite))return null;
+    const at=k=>vp[k]*p[0]+vp[k+4]*p[1]+vp[k+8]*p[2]+vp[k+12],w=at(3);
+    if(w<=0)return null;return [(.5+.5*at(0)/w),(.5-.5*at(1)/w)];
+  }
   function contactAt(x,y){
     if(!drawContact||disposed)return {part:null,alpha:0};
     return (contactReader??=createContactReader(gl)).read(x,y,canvas.width,canvas.height,drawContact);
   }
-  return { setAsset, whenTexturesReady: () => readyPromise, render, contactAt, tailTarget, gazeTarget, dispose };
+  return { setAsset, whenTexturesReady: () => readyPromise, render, contactAt, flukeContact, flukeLaunch, projectPoint, tailTarget, gazeTarget, dispose };
 }

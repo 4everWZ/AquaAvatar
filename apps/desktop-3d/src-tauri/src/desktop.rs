@@ -591,7 +591,7 @@ pub fn desktop_close(app: tauri::AppHandle, state: State<'_, DesktopHostState>) 
 
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
-pub fn desktop_pose_sheet(window: Window, png: Vec<u8>) -> Result<(), String> {
+pub fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<String>) -> Result<(), String> {
     let edge_check=super::window_edge_fixture::enabled();
     let toys = toy_check() && super::bubble_edge::host::private_test_desktop();
     if window.label() != "main"
@@ -601,10 +601,12 @@ pub fn desktop_pose_sheet(window: Window, png: Vec<u8>) -> Result<(), String> {
     {
         return Err("无效的姿态核验。".into());
     }
+    let contact_check=toys && std::env::args().any(|a|a=="--with-contact-surface");
+    if let Some(k)=kind.as_deref(){if !contact_check || k!="physical_bubble" {return Err("未知的预览图类型。".into());}}
     let dir = local_dir().join("reviews/runtime");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     if toys {
-        let name=if std::env::args().any(|a|a=="--with-contact-surface") {"skinned-touch.png"} else if natural_play_check() {"toy-play-after-nap.png"} else {"toy-play.png"};
+        let name=if kind.as_deref()==Some("physical_bubble") {"fluke-bubble.png"} else if contact_check {"skinned-touch.png"} else if natural_play_check() {"toy-play-after-nap.png"} else {"toy-play.png"};
         return std::fs::write(dir.join(name),png).map_err(|e|e.to_string());
     }
     if edge_check { return std::fs::write(dir.join("window-edge-reading.png"),png).map_err(|e|e.to_string()); }

@@ -98,6 +98,7 @@ export function installControls(ui) {
     if (action === 'prefs') return sync();
     if (action === 'actions') return submenu($('#actions').hidden);
     if (action === 'toys') {close();return ui.toys();}
+    if (action === 'fluke-bubble') {close();return ui.flukeBubble();}
     if (action === 'edit') return edit(true);
     if (action === 'hide' || action === 'show') {
       if (action === 'hide') {
