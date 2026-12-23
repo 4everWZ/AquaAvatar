@@ -271,8 +271,11 @@ layout(location=6) in vec2 aContact; out vec2 vContact;
 layout(location=7) in float aTailU;
 layout(location=8) in float aLeafArc;layout(location=9) in vec3 aGradTail;
 layout(location=10) in vec3 aGradArc;
+layout(location=11) in vec4 aLeafMaterial;
+layout(location=12) in vec3 aGradSpan;layout(location=13) in vec3 aGradChord;layout(location=14) in vec3 aGradDorsal;
+uniform int uPressCount;uniform vec4 uPressCenter[4],uPressShape[4];uniform vec3 uPressDir[4];
 uniform int uElEnabled,uElGround,uElN;
-uniform vec3 uElCenter;uniform vec2 uElYaw,uElFloor;
+uniform vec3 uElCenter;uniform vec2 uElYaw,uElFloor;uniform vec4 uElBow;
 uniform float uElChord,uElShaft[7];uniform vec4 uElLeaf[2];uniform sampler2D uElTable;
 uniform mat4 uVP; uniform mat4 uModel; uniform sampler2D uJTex; uniform int uJCnt; uniform int uSkin; uniform int uHasCol; uniform float uOut;
 out vec3 vN; out vec3 vP; out vec2 vUv; out vec4 vCol;
@@ -281,7 +284,19 @@ mat4 fJ(uint idx){
   return mat4(texelFetch(uJTex,ivec2(0,j),0), texelFetch(uJTex,ivec2(1,j),0), texelFetch(uJTex,ivec2(2,j),0), texelFetch(uJTex,ivec2(3,j),0));
 }
 float elEase(float x){x=clamp(x,0.,1.);return x*x*x*(10.+x*(-15.+6.*x));}
-vec3 elWarp(vec3 p,float u,float arc){
+vec3 localPress(vec4 m,float u){
+  vec3 outp=vec3(0.);float side=m.x<0.?-1.:1.,gate=elEase((u-.65)/.2)*elEase((abs(m.x)-.16)/.09);
+  for(int i=0;i<4;i++){
+    if(i>=uPressCount)break;
+    vec4 q=uPressCenter[i],s=uPressShape[i];if(q.x!=side)continue;
+    float r=length(vec2((abs(m.x)-q.y)/s.x,(m.y-q.z)/s.y));
+    float center=1.-elEase(r),ring=.12*elEase((r-.65)/.27)*(1.-elEase((r-.95)/.40));
+    float face=1.-elEase(abs(m.z-q.w)/.62);
+    float v=clamp(s.z,-m.w*.04,m.w*.16)*(center-ring)*face*gate;
+    outp+=uPressDir[i]*v;
+  }return outp;
+}
+vec3 elWarp(vec3 p,float u,float arc,vec4 material){
   vec3 d=p-uElCenter;
   float x=d.x*uElYaw.x-d.z*uElYaw.y,z=d.x*uElYaw.y+d.z*uElYaw.x,ax=abs(x);
   int l=x<0.?0:1;vec4 v=uElLeaf[l];
@@ -298,7 +313,10 @@ vec3 elWarp(vec3 p,float u,float arc){
   if(uElGround==0||y>=0.)y=ref+(y-ref)*(1.-c);
   if(uElGround>0&&y>=0.&&vert<0.)vert=y>1e-8?y*tanh(vert/y):0.;
   y+=vert;float xx=(x<0.?-1.:1.)*mix(ax,dv,region),zz=z*sc;
-  return vec3(uElCenter.x+xx*uElYaw.x+zz*uElYaw.y,y,uElCenter.z-xx*uElYaw.y+zz*uElYaw.x);
+  float t=clamp((u-uElBow.z)*uElBow.w,0.,1.);float b=16.*t*t*(1.-t)*(1.-t);
+  vec3 press=localPress(material,u);
+  if(uElGround>0&&y>=0.&&press.y<0.)press.y=y>1e-8?y*tanh(press.y/y):0.;
+  return vec3(uElCenter.x+(xx+press.x)*uElYaw.x+(zz+press.z)*uElYaw.y+b*uElBow.x,y+press.y,uElCenter.z-(xx+press.x)*uElYaw.y+(zz+press.z)*uElYaw.x+b*uElBow.y);
 }
 void main(){
   mat4 sm = uModel;
@@ -309,11 +327,14 @@ void main(){
   vec3 wn=length(rawN)>1e-6?normalize(rawN):vec3(0.0,1.0,0.0);
   if(uElEnabled>0&&aTailU>=0.){
     vec3 a=abs(wn.y)<.9?normalize(cross(wn,vec3(0.,1.,0.))):normalize(cross(wn,vec3(1.,0.,0.)));
-    vec3 b=cross(wn,a),p=elWarp(wp.xyz,aTailU,aLeafArc);
+    vec3 b=cross(wn,a),p=elWarp(wp.xyz,aTailU,aLeafArc,aLeafMaterial);
     mat3 linear=mat3(sm);mat3 cov=abs(determinant(linear))>1e-7?transpose(inverse(linear)):mat3(1.);
     vec3 du=cov*aGradTail,dc=cov*aGradArc;float e=.001;
-    vec3 pa=elWarp(wp.xyz+a*e,aTailU+dot(du,a)*e,aLeafArc<0.?-1.:max(0.,aLeafArc+dot(dc,a)*e));
-    vec3 pb=elWarp(wp.xyz+b*e,aTailU+dot(du,b)*e,aLeafArc<0.?-1.:max(0.,aLeafArc+dot(dc,b)*e));
+    vec3 ds=cov*aGradSpan,dh=cov*aGradChord,dd=cov*aGradDorsal;
+    vec4 ma=aLeafMaterial+vec4(dot(ds,a),dot(dh,a),dot(dd,a),0.)*e,mb=aLeafMaterial+vec4(dot(ds,b),dot(dh,b),dot(dd,b),0.)*e;
+    ma.xyz=clamp(ma.xyz,vec3(-1.,0.,0.),vec3(1.));mb.xyz=clamp(mb.xyz,vec3(-1.,0.,0.),vec3(1.));
+    vec3 pa=elWarp(wp.xyz+a*e,aTailU+dot(du,a)*e,aLeafArc<0.?-1.:max(0.,aLeafArc+dot(dc,a)*e),ma);
+    vec3 pb=elWarp(wp.xyz+b*e,aTailU+dot(du,b)*e,aLeafArc<0.?-1.:max(0.,aLeafArc+dot(dc,b)*e),mb);
     vec3 n=cross(pa-p,pb-p);
     if(length(n)>1e-10)wn=normalize(n);wp.xyz=p;
   }
@@ -382,12 +403,13 @@ export function createBrowserGlRenderer(canvas) {
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
   const u = (n) => gl.getUniformLocation(prog, n);
   const L = {
-    elFloor:u('uElFloor'),elEnabled:u('uElEnabled'),elGround:u('uElGround'),elN:u('uElN'),elCenter:u('uElCenter'),elYaw:u('uElYaw'),elChord:u('uElChord'),elShaft:u('uElShaft[0]'),elLeaf:u('uElLeaf[0]'),elTable:u('uElTable'),
+    pressCount:u('uPressCount'),pressCenter:u('uPressCenter[0]'),pressShape:u('uPressShape[0]'),pressDir:u('uPressDir[0]'),
+    elBow:u('uElBow'),elFloor:u('uElFloor'),elEnabled:u('uElEnabled'),elGround:u('uElGround'),elN:u('uElN'),elCenter:u('uElCenter'),elYaw:u('uElYaw'),elChord:u('uElChord'),elShaft:u('uElShaft[0]'),elLeaf:u('uElLeaf[0]'),elTable:u('uElTable'),
     contact:u('uContact'), vp:u('uVP'), mod:u('uModel'), jtex:u('uJTex'), jcnt:u('uJCnt'), skin:u('uSkin'), hcol:u('uHasCol'), out:u('uOut'),
     col:u('uCol'), tex:u('uTex'), ht:u('uHasTex'), am:u('uAMode'), ac:u('uACut'), l:u('uL'), cam:u('uCam'), iso:u('uIsOut'),
   };
   let asset = null, prims = [], texs = [], bufs = [], assetGen = 0, disposed = false, props;
-  let posedWorld, posedFrame, eyePivots=[], drawContact=null, contactReader=null, flukes;
+  let posedWorld, posedFrame, eyePivots=[], drawContact=null, contactReader=null, flukes, leafRay;
   let readyPromise = Promise.resolve();
   const jm = new Float32Array(MAX_JOINTS * 16), idM = mId(new Float32Array(16)), proj = new Float32Array(16), view = new Float32Array(16), vp = new Float32Array(16);
   const elTex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,elTex);
@@ -412,7 +434,7 @@ export function createBrowserGlRenderer(canvas) {
   }
 
   function setAsset(next) {
-    posedWorld = posedFrame = null;drawContact=null;flukes=undefined;
+    posedWorld = posedFrame = null;drawContact=null;flukes=undefined;leafRay=undefined;
     if (disposed) return;
     const gen = ++assetGen;
     clearGpu();
@@ -472,6 +494,10 @@ export function createBrowserGlRenderer(canvas) {
         }else{
           gl.disableVertexAttribArray(8);gl.vertexAttrib1f(8,-1);gl.disableVertexAttribArray(9);gl.vertexAttrib3f(9,0,0,0);gl.disableVertexAttribArray(10);gl.vertexAttrib3f(10,0,0,0);
         }
+        if(isElastic&&elGeometry.indentation){
+          mkBuf(gl.ARRAY_BUFFER,elGeometry.indentation.material);gl.enableVertexAttribArray(11);gl.vertexAttribPointer(11,4,gl.FLOAT,false,0,0);
+          for(let k=0;k<3;k++){mkBuf(gl.ARRAY_BUFFER,elGeometry.indentation.gradients[k]);gl.enableVertexAttribArray(12+k);gl.vertexAttribPointer(12+k,3,gl.FLOAT,false,0,0);}
+        }else{for(let k=11;k<=14;k++)gl.disableVertexAttribArray(k);gl.vertexAttrib4f(11,0,0,0,0);for(let k=12;k<=14;k++)gl.vertexAttrib3f(k,0,0,0);}
         const ib = s.idx ? mkBuf(gl.ELEMENT_ARRAY_BUFFER, s.idx) : null;
         prims.push({
           vao, isElastic, posBuf, blendedPos, src: s, defW: m.defaultWeights ?? [], lastMorph: '',
@@ -542,10 +568,13 @@ export function createBrowserGlRenderer(canvas) {
     gl.uniform1i(L.jcnt, jCnt);
     gl.uniform3f(L.l, 1.8, 2.8, 2.2);
     gl.uniform3f(L.cam, eye[0], eye[1], eye[2]);
-    gl.uniform1i(L.elEnabled,0);gl.uniform1i(L.elTable,2);gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,elTex);
+    gl.uniform1i(L.elEnabled,0);gl.uniform1i(L.pressCount,0);gl.uniform1i(L.elTable,2);gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,elTex);
     if(elastic){
       const {state,params,warp}=elastic;
+      const presses=state.presses??[];gl.uniform1i(L.pressCount,presses.length);
+      if(presses.length){gl.uniform4fv(L.pressCenter,presses.flatMap(e=>[e.side,e.s,e.c,e.d]));gl.uniform4fv(L.pressShape,presses.flatMap(e=>[e.spanRadius,e.chordRadius,e.depth,0]));gl.uniform3fv(L.pressDir,presses.flatMap(e=>e.dir));}
       gl.uniform3fv(L.elCenter,params.center);gl.uniform2f(L.elYaw,Math.cos(params.yaw),Math.sin(params.yaw));
+      const [ba,bb]=params.bowRange??[0,1];gl.uniform4f(L.elBow,...(state.bow??[0,0]),ba,1/(bb-ba));
       gl.uniform2fv(L.elFloor,params.floorMix);gl.uniform1f(L.elChord,params.chord);gl.uniform1i(L.elGround,+params.grounded);gl.uniform1i(L.elN,state.shaft.length);
       gl.uniform1fv(L.elShaft,state.shaft);gl.uniform4fv(L.elLeaf,state.leaves.flatMap((l,i)=>[l.compression,l.span,l.chord,params.span[i]]));
       elTables.set(warp.tables[0]);elTables.set(warp.tables[1],129);gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,elTex);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,129,2,gl.RED,gl.FLOAT,elTables);gl.uniform1i(L.elTable,2);
@@ -649,9 +678,23 @@ export function createBrowserGlRenderer(canvas) {
     const at=k=>vp[k]*p[0]+vp[k+4]*p[1]+vp[k+8]*p[2]+vp[k+12],w=at(3);
     if(w<=0)return null;return [(.5+.5*at(0)/w),(.5-.5*at(1)/w)];
   }
+  function pickElasticLeaf(x,y){
+    const geo=elasticGeometry(asset);if(!geo?.indentation||!posedWorld||disposed||contactAt(x,y).part!=='tail')return null;
+    if(leafRay===undefined)leafRay=createFlukeProbe(asset,{tailMesh:geo.mesh,tailPrimitive:geo.primitive});
+    // Solve the two unprojected camera planes using a general 4x4 inverse,
+    // since a side camera may be parallel to a fixed world-Z plane.
+    const m=Array.from({length:4},(_,r)=>Array.from({length:8},(_,c)=>c<4?vp[4*c+r]:+(c-4===r)));
+    for(let k=0;k<4;k++){let pivot=k;for(let i=k+1;i<4;i++)if(Math.abs(m[i][k])>Math.abs(m[pivot][k]))pivot=i;
+      if(Math.abs(m[pivot][k])<1e-10)return null;[m[k],m[pivot]]=[m[pivot],m[k]];const q=m[k][k];m[k]=m[k].map(v=>v/q);for(let r=0;r<4;r++)if(r!==k){const c=m[r][k];m[r]=m[r].map((v,i)=>v-c*m[k][i]);}}
+    // Match the actual clicked pixel's center (contact reader floors x/y).
+    const u=(Math.floor(x*canvas.width)+.5)/canvas.width*2-1,v=1-(Math.floor(y*canvas.height)+.5)/canvas.height*2;
+    const plane=z=>{const a=[u,v,z,1],b=m.map(row=>row.slice(4).reduce((s,x,i)=>s+x*a[i],0));return b.slice(0,3).map(x=>x/b[3]);};
+    const near=plane(-1),far=plane(1),dir=far.map((v,i)=>v-near[i]);
+    return leafRay?.ray(posedWorld,near,dir,elasticProfile(asset,posedFrame))??null;
+  }
   function contactAt(x,y){
     if(!drawContact||disposed)return {part:null,alpha:0};
     return (contactReader??=createContactReader(gl)).read(x,y,canvas.width,canvas.height,drawContact);
   }
-  return { setAsset, whenTexturesReady: () => readyPromise, render, contactAt, flukeContact, flukeContactAt, flukeLaunch, projectPoint, tailTarget, gazeTarget, dispose };
+  return { setAsset, whenTexturesReady: () => readyPromise, render, contactAt, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, tailTarget, gazeTarget, dispose };
 }

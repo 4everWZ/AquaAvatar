@@ -1,4 +1,6 @@
+import {prepareLeafIndentation,materialHit,createLeafPresses,indentationOffset} from './leaf_indentation.mjs';
 import {measureLeafSections,surfaceScalarGradient} from './leaf_material.mjs';
+import {createShaftTissue,shaftWeight} from './shaft_tissue.mjs';
 // Bounded secondary deformation field. Lengths are real model-space meters.
 // The state is owned by one rig and advances only on body ticks.
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,Number.isFinite(x)?x:0));
@@ -13,10 +15,11 @@ const spring=(state,target,w,z,dt,cap)=>{
   }
   return state.x;
 };
-export function createCaudalElasticity({length,thickness,span,segments}){
+export function createCaudalElasticity({length,thickness,span,segments,shaftTissue=false}){
   if(![length,thickness,...span].every(x=>Number.isFinite(x)&&x>0)||segments<4)throw Error('invalid measured rig');
   const averageSpan=(span[0]+span[1])*.5;
   const compact=length<.55,frequency=compact?2.6:1.75,passiveCompression=compact?.055:.07,maxCompression=compact?.15:.16;
+  const tissue=shaftTissue?createShaftTissue({length,thickness,segments}):null;
   const shaft=Array.from({length:segments},()=>({x:0,v:0}));
   const leaf=Array.from({length:2},()=>({c:{x:0,v:0},span:{x:0,v:0},chord:{x:0,v:0}}));
   let last=null,velocity=null,acceleration=null,clock=0,touch=[0,0],restFree=null;
@@ -64,13 +67,13 @@ export function createCaudalElasticity({length,thickness,span,segments}){
       const cap=Math.min(thickness*.09,span[l]*.029);
       spring(leaf[l].chord,clamp(-a[2]*.00155+thickness*.43*leaf[l].c.x-thickness*.125*touch[l],-cap,cap),f*.94,.83,dt,cap);
     }
-    return {clock,floorMix,shaft:shaft.map(s=>s.x),leaves:leaf.map(s=>({compression:Math.max(0,s.c.x),span:s.span.x,chord:s.chord.x}))};
-  },reset(){last=velocity=acceleration=null;clock=0;touch=[0,0];restFree=null;for(const s of [...shaft,...leaf.flatMap(l=>[l.c,l.span,l.chord])])s.x=s.v=0;}};
+    return {clock,floorMix,bow:tissue?.step({dt,shaftCenters,leafCenters,acceleration,floorMix,contactVerified:observed}),shaft:shaft.map(s=>s.x),leaves:leaf.map(s=>({compression:Math.max(0,s.c.x),span:s.span.x,chord:s.chord.x}))};
+  },reset(){last=velocity=acceleration=null;clock=0;touch=[0,0];restFree=null;tissue?.reset();for(const s of [...shaft,...leaf.flatMap(l=>[l.c,l.span,l.chord])])s.x=s.v=0;}};
 }
 // Leaf deformation in a real horizontal form frame, behind the waistband.
 // For compression alone, det(J)=1 in the continuous mapping: transverse
 // derivative and chord each scale 1/sqrt(1-c), thickness scales 1-c.
-export function makeCaudalWarp(state,{center,yaw,span,chord,grounded,measuredChord=false,floorMix=null}){
+export function makeCaudalWarp(state,{center,yaw,span,chord,grounded,measuredChord=false,floorMix=null,bowRange=null}){
   const cs=Math.cos(yaw),sn=Math.sin(yaw),table=state.leaves.map((leaf,l)=>{
     const n=128,values=new Float64Array(n+1),step=span[l]/n;
     const cAt=x=>leaf.compression*ease((x/span[l]-.19)/.72);
@@ -78,7 +81,7 @@ export function makeCaudalWarp(state,{center,yaw,span,chord,grounded,measuredCho
     return {values,n,step,cAt,leaf};
   });
   const sampleShaft=u=>{const a=clamp(u,0,1)*(state.shaft.length-1),i=Math.floor(a);return mix(state.shaft[i],state.shaft[Math.min(i+1,state.shaft.length-1)],a-i);};
-  const warp=(p,shaftU,materialArc)=>{
+  const warp=(p,shaftU,materialArc,material)=>{
     const x=(p[0]-center[0])*cs-(p[2]-center[2])*sn,z=(p[0]-center[0])*sn+(p[2]-center[2])*cs;
     const side=x<0?0:1,sign=x<0?-1:1,abs=Math.abs(x),t=table[side],u=abs/span[side],gate=ease((u-.19)/.72);
     const idx=Math.min(t.n-1,Math.floor(abs/t.step)),r=clamp(abs/t.step-idx,0,1),dist=mix(t.values[idx],t.values[idx+1],r)+Math.max(0,abs-span[side])/Math.sqrt(1-t.cAt(span[side]));
@@ -93,11 +96,14 @@ export function makeCaudalWarp(state,{center,yaw,span,chord,grounded,measuredCho
     else if(!grounded){y=center[1]+(y-center[1])*(1-c);}
     y+=vertical;
     const xx=sign*mix(abs,dist,region),zz=z*scale;
-    return [center[0]+xx*cs+zz*sn,y,center[2]-xx*sn+zz*cs];
+    const b=bowRange&&state.bow?shaftWeight(shaftU,bowRange):0;
+    let [px,dy,pz]=state.presses?.length?indentationOffset(state.presses,material,shaftU):[0,0,0];
+    if(grounded&&y>=0&&dy<0)dy=y>1e-8?y*Math.tanh(dy/y):0;
+    return [center[0]+(xx+px)*cs+(zz+pz)*sn+b*(state.bow?.[0]??0),y+dy,center[2]-(xx+px)*sn+(zz+pz)*cs+b*(state.bow?.[1]??0)];
   };
   // Scalar equivalent for the infrequent exact floor witness scan. Avoid
   // constructing a point, interpolating an x table, or returning an array.
-  function warpY(px,py,pz,shaftU,materialArc){
+  function warpY(px,py,pz,shaftU,materialArc,material){
     const x=(px-center[0])*cs-(pz-center[2])*sn,z=(px-center[0])*sn+(pz-center[2])*cs;
     const side=x<0?0:1,abs=Math.abs(x),t=table[side],u=abs/span[side],gate=ease((u-.19)/.72),region=ease((shaftU-.68)/.25);
     const c=t.cAt(abs)*region,ch=measuredChord&&Number.isFinite(materialArc)?materialArc:clamp(z/chord,-1,1);
@@ -106,7 +112,8 @@ export function makeCaudalWarp(state,{center,yaw,span,chord,grounded,measuredCho
     if(floorMix){const anchor=center[1]*(1-floorMix[side]);if(!grounded||y>=0)y=anchor+(y-anchor)*(1-c);if(grounded&&y>=0&&vertical<0)vertical=y>1e-8?y*Math.tanh(vertical/y):0;}
     else if(grounded&&y>=0){y*=1-c;if(vertical<0)vertical=y>1e-8?y*Math.tanh(vertical/y):0;}
     else if(!grounded)y=center[1]+(y-center[1])*(1-c);
-    return y+vertical;
+    y+=vertical;let dy=state.presses?.length?indentationOffset(state.presses,material,shaftU)[1]:0;
+    if(grounded&&y>=0&&dy<0)dy=y>1e-8?y*Math.tanh(dy/y):0;return y+dy;
   }
   return Object.assign(warp,{tables:table.map(t=>t.values),warpY});
 }
@@ -165,16 +172,23 @@ export function prepareElasticGeometry(asset,world){
     if(!Number.isSafeInteger(tri)||tri<0||tri*3+2>=p.idx.length)return null;
     const s=leafSide(p.idx[tri*3]);return s>=0&&s===leafSide(p.idx[tri*3+1])&&s===leafSide(p.idx[tri*3+2])?(s?'positive-x':'negative-x'):null;
   };
-  const geometry={mesh:tail.mesh,primitive:0,sideOfTriangle,axis,section,leaf,shaft,span,thickness,length,witness,range:asset.height+length};
+  // Archived material frames without a section version used the original weight-clipped measurements.
+  let legacy;const sectionForCapture=params=>{if(!params?.measuredChord)return null;if((params.sectionVersion??1)===2)return section;
+    if((params.sectionVersion??1)!==1)throw Error('Unknown recorded leaf section version');
+    return legacy??=measureLeafSections(p,skin,leaf,axis,mid,span,{version:1});
+  };
+  const indentation=prepareLeafIndentation(p,section,axis,mid,span);
+  if(indentation)indentation.gradients=[0,1,2].map(k=>surfaceScalarGradient(p.pos,p.idx,Float32Array.from({length:axis.length},(_,i)=>indentation.material[4*i+k])));
+  const geometry={mesh:tail.mesh,primitive:0,sideOfTriangle,indices:p.idx,axis,section,sectionForCapture,indentation,leaf,shaft,span,thickness,length,witness,range:asset.height+length};
   geometries.set(asset,geometry);return geometry;
 }
 export function elasticGeometry(asset){return geometries.get(asset)??null;}
 export function elasticProfile(asset,pose){const q=pose?.caudalElastic;return q&&profileOwners.get(q)===asset?q:null;}
 export function cacheElasticWorld(nodes,pose,world){worldCache.set(pose,{nodes,world});}
 export function readElasticWorld(nodes,pose){const v=worldCache.get(pose);return v?.nodes===nodes?v.world:null;}
-export function createElasticProfileController(asset,geometry){
-  const ctrl=createCaudalElasticity({...geometry,segments:geometry.shaft.length});
-  return {touch:e=>ctrl.touch(e?.side,e?.strength),reset:ctrl.reset,step(pose,world,dt){
+export function createElasticProfileController(asset,geometry,{shaftTissue=false}={}){
+  const ctrl=createCaudalElasticity({...geometry,segments:geometry.shaft.length,shaftTissue}),presses=createLeafPresses(geometry.length);
+  return {touch:e=>ctrl.touch(e?.side,e?.strength),hit:(hit,yaw,strength)=>presses.hit(materialHit(geometry,hit,yaw,strength)),reset(){ctrl.reset();presses.reset();},step(pose,world,dt){
     const shaftCenters=geometry.shaft.map(i=>position(world,i)),leafCenters=geometry.leaf.map(i=>position(world,i));
     const contactY=geometry.witness.map(g=>g.reduce((min,terms)=>{
       let y=0;for(const [j,v,q] of terms)y+=point(world[j],v)[1]*q;
@@ -182,12 +196,13 @@ export function createElasticProfileController(asset,geometry){
     },Infinity));
     const grounded=['ground','run','landing'].includes(pose.locomotion);
     const raw=ctrl.step({dt,shaftCenters,leafCenters,contactY,grounded,contactVerified:contactY.every(Number.isFinite)});
-    const state={shaft:raw.shaft.map(rounded),leaves:raw.leaves.map(l=>({compression:rounded(l.compression),span:rounded(l.span),chord:rounded(l.chord)}))};
-    if(state.shaft.every(x=>!x)&&state.leaves.every(l=>!l.compression&&!l.span&&!l.chord))return null;
+    const state={shaft:raw.shaft.map(rounded),leaves:raw.leaves.map(l=>({compression:rounded(l.compression),span:rounded(l.span),chord:rounded(l.chord)})),presses:presses.step(dt)};
+    if(raw.bow)state.bow=raw.bow.offset.map(rounded);
+    if(!state.bow?.some(x=>x)&&state.shaft.every(x=>!x)&&state.leaves.every(l=>!l.compression&&!l.span&&!l.chord)&&state.presses.every(e=>!e.depth))return null;
     const center=leafCenters[0].map((x,k)=>rounded((x+leafCenters[1][k])*.5)),yaw=rounded(pose.rootYaw??0),chord=geometry.thickness*2;
-    const params={center,yaw,span:geometry.span,chord,grounded,floorMix:raw.floorMix.map(rounded),measuredChord:!!geometry.section},warp=makeCaudalWarp(state,params);
-    const magnitude=Math.max(...state.leaves.map(l=>l.compression))*4*geometry.range+Math.max(...state.shaft.map(Math.abs))+Math.max(...state.leaves.map(l=>Math.abs(l.span)+Math.abs(l.chord)));
-    const profile={state,params,warp,geometry,magnitude,hash:JSON.stringify([state,params]),warpVertex(mi,pi,i,p){return mi===geometry.mesh&&pi===geometry.primitive?warp(p,geometry.axis[i],geometry.section?.basis[i]):p;}};
+    const params={center,yaw,span:geometry.span,chord,grounded,bowRange:raw.bow?.range,floorMix:raw.floorMix.map(rounded),measuredChord:!!geometry.section,sectionVersion:2},warp=makeCaudalWarp(state,params);
+    const magnitude=Math.hypot(...(state.bow??[0,0]))+Math.max(...state.leaves.map(l=>l.compression))*4*geometry.range+Math.max(...state.shaft.map(Math.abs))+Math.max(...state.leaves.map(l=>Math.abs(l.span)+Math.abs(l.chord)))+state.presses.reduce((a,e)=>a+Math.abs(e.depth)*1.2,0);
+    const profile={state,params,warp,geometry,magnitude,hash:JSON.stringify([state,params]),warpVertex(mi,pi,i,p){return mi===geometry.mesh&&pi===geometry.primitive?warp(p,geometry.axis[i],geometry.section?.basis[i],geometry.indentation?.material.subarray(4*i,4*i+4)):p;}};
     profileOwners.set(profile,asset);return profile;
   }};
 }

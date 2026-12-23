@@ -28,9 +28,9 @@ function fixture(t) {
     t.after(() => { if (previous) Object.defineProperty(globalThis,key,previous); else delete globalThis[key] })
   }
   let locked = false, ink = (x,y) => x >= .35 && x <= .65 && y >= .2 && y <= .8 ? 'body' : null
-  const seen = {touch:[], drag:0, bubble:[], edit:[]}
+  const seen = {touch:[], drag:0, bubble:[], edit:[]}, points=[]
   const ui = {verifying:true, prefs:() => ({lock:locked}), ink:(x,y) => ink(x,y),
-    touch:async kind => {seen.touch.push(kind)}, drag:async () => {seen.drag++},
+    touch:async (kind,point) => {seen.touch.push(kind);points.push(point)},  drag:async () => {seen.drag++},
     bubble:async action => {seen.bubble.push(action)}, edit:async enabled => {seen.edit.push(enabled)},
     visible:async () => {}, error:error => {throw error}}
   const controls = installControls(ui)
@@ -43,7 +43,7 @@ function fixture(t) {
     doc.dispatchEvent(e)
   }
   const tap=(x,y) => {pointer('pointerdown',x,y); pointer('pointerup',x,y)}
-  return {seen,pointer,tap,controls,setInk(fn){ink=fn},lock(){locked=true},replacement(){elements.delete('canvas')}}
+  return {seen,points,pointer,tap,controls,setInk(fn){ink=fn},lock(){locked=true},replacement(){elements.delete('canvas')}}
 }
 
 test('a transparency or toolbar-bridge race cannot start a touch, edit, chat or pickup', t => {
@@ -69,6 +69,7 @@ test('an anatomically different surface moving into the same screen pixel cannot
   f.setInk(()=>'tail');f.pointer('pointerup',320,201);assert.deepEqual(f.seen.touch,[]);
   f.tap(320,201);f.setInk(()=>'body');f.tap(320,201);f.setInk(()=>'head');f.tap(320,201);
   assert.deepEqual(f.seen.touch,['tail','poke','pet']);
+  assert.equal(f.points.length,3);assert.deepEqual(f.points[0],{x:.5,y:201/520,part:'tail'});
 });
 
 test('only completed visible taps permit native double-click; a drag ending back on the pet never opens it', async t => {

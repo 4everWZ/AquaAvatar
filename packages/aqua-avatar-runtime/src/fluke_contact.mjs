@@ -40,7 +40,29 @@ export function nearestTrianglePoint(p,a,b,c){
   return d<=db&&d<=da?ab:db<=da?bc:ca;
 }
 
-export function createFlukeProbe(asset){
+function barycentricPoint(p,a,b,c){
+  const u=sub(b,a),v=sub(c,a),w=sub(p,a),uu=dot(u,u),uv=dot(u,v),vv=dot(v,v),d=uu*vv-uv*uv;
+  if(!(d>Number.EPSILON*uu*vv*8))return null;
+  const q=(vv*dot(w,u)-uv*dot(w,v))/d,r=(uu*dot(w,v)-uv*dot(w,u))/d;
+  return [1-q-r,q,r];
+}
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+function rayTriangle(o,d,a,b,c){
+  const e1=sub(b,a),e2=sub(c,a),p=cross(d,e2),det=dot(e1,p);
+  if(Math.abs(det)<1e-12)return null;
+  const inv=1/det,t=sub(o,a),u=dot(t,p)*inv;if(u<0||u>1)return null;
+  const q=cross(t,e1),v=dot(d,q)*inv;if(v<0||u+v>1)return null;
+  const distance=dot(e2,q)*inv;return distance>0?{distance,barycentric:[1-u-v,u,v]}:null;
+}
+function rayBox(b,o,d,pad,best){
+  let lo=0,hi=best;
+  for(let k=0;k<3;k++){
+    if(Math.abs(d[k])<1e-12){if(o[k]<b[k]-pad||o[k]>b[k+3]+pad)return false;continue;}
+    let a=(b[k]-pad-o[k])/d[k],z=(b[k+3]+pad-o[k])/d[k];if(a>z)[a,z]=[z,a];
+    lo=Math.max(lo,a);hi=Math.min(hi,z);if(lo>hi)return false;
+  }return hi>=0;
+}
+export function createFlukeProbe(asset,{tailMesh=null,tailPrimitive=0}={}){
   const skin=asset.skins[0], groups=[],blocks=[];
   if(!skin)return null;
   const flags=skin.joints.map(node=>{
@@ -49,6 +71,7 @@ export function createFlukeProbe(asset){
   });
   let ntri=0;
   for(let mi=0;mi<asset.meshes.length;mi++)for(const [pi,p] of asset.meshes[mi].primitives.entries()){
+    const full=tailMesh!==null&&mi===tailMesh&&pi===tailPrimitive;if(tailMesh!==null&&!full)continue;
     if(!p.joints||!p.weights||!p.pos)continue;
     const nv=p.pos.length/3,indices=p.idx,ni=indices?.length??nv;
     const eligible=new Uint8Array(nv);
@@ -57,11 +80,11 @@ export function createFlukeProbe(asset){
       for(let j=4*i;j<4*i+4;j++){const w=p.weights[j];if(w>0){all+=w;if(flags[p.joints[j]])fluke+=w;}}
       eligible[i]=+(all>0&&fluke/all>=.5);
     }
-    if(!eligible.some(Boolean))continue;
+    if(!full&&!eligible.some(Boolean))continue;
     // Reject unsupported deformers explicitly rather than emitting a false physical hit.
     if(p.targets?.some(t=>t.posDelta?.some((v,i)=>eligible[Math.floor(i/3)]&&v!==0)))return null;
     const influences=new Array(nv), positions=new Float64Array(3*nv), stamps=new Uint32Array(nv);
-    const data={mi,pi,influences,positions,stamps};blocks.push(data);let group;
+    const data={mi,pi,influences,positions,stamps,eligible};blocks.push(data);let group;
     function vertex(i){
       if(influences[i])return influences[i];const a=[],x=p.pos[3*i],y=p.pos[3*i+1],z=p.pos[3*i+2];
       let total=0;
@@ -75,11 +98,12 @@ export function createFlukeProbe(asset){
     }
     for(let i=0;i+2<ni;i+=3){
       const a=indices?indices[i]:i,b=indices?indices[i+1]:i+1,c=indices?indices[i+2]:i+2;
-      if(!(eligible[a]&&eligible[b]&&eligible[c]))continue;
+      const leaf=Boolean(eligible[a]&&eligible[b]&&eligible[c]);
+      if(!full&&!leaf)continue;
       if(!group||group.triangles.length===64){
         group={data,triangles:[],local:new Map(),bounds:box(),stamp:0};groups.push(group);
       }
-      group.triangles.push([a,b,c,i/3]);ntri++;
+      group.triangles.push([a,b,c,i/3,leaf]);if(leaf)ntri++;
       for(const v of [a,b,c])for(const [node,x,y,z] of vertex(v)){
         if(!group.local.has(node))group.local.set(node,box());extend(group.local.get(node),x,y,z);
       }
@@ -109,10 +133,41 @@ export function createFlukeProbe(asset){
   function outside(world,side,profile=null){
     if(!Array.isArray(world)||!(side===-1||side===1))return null;pose(world,profile);
     let extent=-Infinity,best=null;
-    for(const d of blocks)for(let i=0;i<d.influences.length;i++)if(d.influences[i]){
+    for(const d of blocks)for(let i=0;i<d.influences.length;i++)if(d.influences[i]&&d.eligible[i]){
       const p=skinVertex(d,i),value=p[0]*side;if(value>extent){extent=value;best=p;}
     }
     return best?Array.from(best):null;
+  }
+  function detail(g,a,b,c,triangle,p,bary=null){
+    const vertices=[a,b,c].map(i=>Array.from(skinVertex(g.data,i)));
+    const n=cross(sub(vertices[1],vertices[0]),sub(vertices[2],vertices[0])),len=Math.hypot(...n);
+    const barycentric=bary??barycentricPoint(p,...vertices);
+    if(!barycentric||!(len>1e-12))return null;
+    return {mesh:g.data.mi,primitive:g.data.pi,triangle,indices:[a,b,c],point:Array.from(p),vertices,barycentric,normal:n.map(v=>v/len)};
+  }
+  function bounds(g){
+    if(g.stamp!==stamp){const b=box();for(const [bone,r] of g.local)boneLocalBounds(r,current[bone],b);g.bounds=b;g.stamp=stamp;}
+    return g.bounds;
+  }
+  function ray(world,origin,direction,profile=null){
+    if(!Array.isArray(world)||!origin?.every(Number.isFinite)||!direction?.every(Number.isFinite))return null;
+    const len=Math.hypot(...direction);if(!(len>1e-6))return null;
+    const d=direction.map(x=>x/len);pose(world,profile);
+    let best=null,distance=Infinity,bestLeaf=false;
+    for(const g of groups){
+      if(!rayBox(bounds(g),origin,d,elastic?.magnitude??0,distance))continue;
+      for(const [a,b,c,tri,leaf] of g.triangles){
+        const v=[a,b,c].map(i=>skinVertex(g.data,i)),hit=rayTriangle(origin,d,...v);
+        if(!hit||hit.distance>=distance)continue;
+        const p=sum(origin,d,hit.distance),result=detail(g,a,b,c,tri,p,hit.barycentric);
+        if(!result)continue;
+        // The live GLB's tail skin is front-face culled unless material is
+        // explicitly double-sided. Do not pick an invisible reverse wall.
+        const mat=asset.materials?.[asset.meshes[g.data.mi].primitives[g.data.pi].mat];
+        if(!mat?.doubleSided&&dot(result.normal,d)>=0)continue;
+        distance=hit.distance;best=result;bestLeaf=leaf;
+      }
+    }return bestLeaf?best:null;
   }
   function query(world,center,radius,profile=null){
     if(!Array.isArray(world)||center?.length!==3||!center.every(Number.isFinite)||!(radius>0&&Number.isFinite(radius)))return null;
@@ -123,12 +178,13 @@ export function createFlukeProbe(asset){
         g.bounds=bounds;g.stamp=stamp;
       }
       if(!boundsNear(g.bounds,center,radius+(elastic?.magnitude??0)+1e-8))continue;
-      for(const [a,b,c,triangle] of g.triangles){
+      for(const [a,b,c,triangle,leaf] of g.triangles){
+        if(!leaf)continue;
         const witness=nearestTrianglePoint(center,skinVertex(g.data,a),skinVertex(g.data,b),skinVertex(g.data,c));
-        if(distance2(center,witness)<=radius*radius)return {mesh:g.data.mi,primitive:g.data.pi,triangle,point:witness};
+        if(distance2(center,witness)<=radius*radius){const hit=detail(g,a,b,c,triangle,witness);if(hit)return hit;}
       }
     }
     return null;
   }
-  return {query,outside,triangles:ntri};
+  return {query,outside,ray,triangles:ntri};
 }

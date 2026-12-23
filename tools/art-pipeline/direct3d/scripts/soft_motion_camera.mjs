@@ -7,7 +7,7 @@ export async function captureSoftMotion(api, opts) {
   const ctx=canvas.getContext('2d'),resource=await fetch('./'+form+'-'+candidate+'.glb');
   if(!resource.ok)throw Error('Cannot open '+form+' '+candidate);
   const model=parseGlbBrowser(await resource.arrayBuffer()),height=model.height;
-  const engine=createMotionEngine({autoBlink:false,restYaw:0}),limiter=createCaudalFrameLimiter(model,{elastic:true,cloth:true});
+  const engine=createMotionEngine({autoBlink:false,restYaw:0}),limiter=createCaudalFrameLimiter(model,{elastic:true,cloth:true,shaftTissue:true});
   engine.relocate([0,0,0]);engine.setIntent({prompt:'idle',mood:'calm',urgency:.18,spatialTarget:[0,0,0]});
   let pose=limiter.apply(engine.getState().frame,0);
   for(let j=0;j<180;j++)pose=limiter.apply(engine.step(1/HZ),1/HZ);

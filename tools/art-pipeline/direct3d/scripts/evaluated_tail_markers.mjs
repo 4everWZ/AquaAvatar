@@ -15,6 +15,7 @@ if(sw.bin!=='daily-review-poses-sweep.bin')throw Error('Unexpected sweep filenam
 const mat=fs.readFileSync(path.join(folder,sw.bin));
 if(mat.byteLength!==sw.frames*sw.nodes*16*4||meta.nodeNames.some((v,i)=>v!==asset.nodes[i]?.name))throw Error('Invalid or unmatched matrix trace');
 const W=new Float32Array(mat.buffer.slice(mat.byteOffset,mat.byteOffset+mat.byteLength)), p=asset.meshes[geo.mesh].primitives[geo.primitive], skin=asset.skins[0];
+const captureSection=geo.sectionForCapture(meta.blendFrames.find(f=>f.surface?.params.measuredChord)?.surface.params);
 const f=manifest.parts[0].faces, ids=f.flatMap(i=>[p.idx[i*3],p.idx[i*3+1],p.idx[i*3+2]]);
 if(!f.every(i=>Number.isInteger(i)&&i>=0&&i<p.idx.length/3))throw Error('Invalid face');
 const precalc=ids.map(i=>{
@@ -23,15 +24,15 @@ const precalc=ids.map(i=>{
  if(sum<.0001)throw Error('Unexpected unweighted material sample');
  for(let j=i*4;j<i*4+4;j++){const weight=p.weights[j]/sum;if(!weight)continue;const jid=p.joints[j], m=skin.ibms[jid];
   terms.push([16*skin.joints[jid],weight, m[0]*x+m[4]*y+m[8]*z+m[12],m[1]*x+m[5]*y+m[9]*z+m[13],m[2]*x+m[6]*y+m[10]*z+m[14]]);
- }return {axis:geo.axis[i],arc:geo.section?.basis[i],terms};
+ }return {axis:geo.axis[i],arc:captureSection?.basis[i],material:geo.indentation?.material.subarray(4*i,4*i+4),terms};
 });
 const data=new Float32Array(manifest.ticks.length*f.length*3);
 for(let ti=0;ti<manifest.ticks.length;ti++){
  const tick=manifest.ticks[ti],start=tick*sw.nodes*16,field=meta.blendFrames[tick].surface;
  const warp=field?makeCaudalWarp(field.state,field.params):null;
- for(let j=0;j<precalc.length;j++){const {axis,arc,terms}=precalc[j], v=[0,0,0];
+ for(let j=0;j<precalc.length;j++){const {axis,arc,material,terms}=precalc[j], v=[0,0,0];
   for(const [offset,weight,x,y,z] of terms){const k=start+offset;for(let a=0;a<3;a++)v[a]+=weight*(W[k+a]*x+W[k+4+a]*y+W[k+8+a]*z+W[k+12+a]);}
-  const q=warp?warp(v,axis,arc):v, out=(ti*f.length+Math.floor(j/3))*3;
+  const q=warp?warp(v,axis,arc,material):v, out=(ti*f.length+Math.floor(j/3))*3;
   data[out]+=q[0]/3;data[out+1]+=q[1]/3;data[out+2]+=q[2]/3;
  }
 }

@@ -404,15 +404,18 @@ function wire(onPosture = posture, contactCheck = null) {
       if (!value) {editing = false; if(edgeSource) await edgeSource.close();}
       if (!verifying) await visibility();
     },
-    touch: async kind => {
+    touch: async (kind,point) => {
       touchSequence++;attention.interruptPrivate();if(ownBubble)clearBubble();
       const epoch=touchEpoch,owner=renderer,sample=contactCheck?.current;
+      const limiter=caudalLimiter,yaw=frame?.rootYaw??0;
+      const leaf=kind==='tail'&&point&&limiter?.supportsLeafPressure?owner?.pickElasticLeaf?.(point.x,point.y):null;
       if(sample)sample.kind=kind;
       const result=await invoke('desktop_touch',{kind});
       if(sample){sample.returned=true;sample.accepted=result.accepted;}
       if(!result.accepted||epoch!==touchEpoch||owner!==renderer||loading||hidden||paused||editing||dragging)return;
       // Record the mood for the next deliberate action; keep the currently carried
       // book, seated support, attention contract and current route intact.
+      if(leaf&&limiter===caudalLimiter)limiter.noteElasticHit(leaf,.65,yaw);
       mood=result.mood;toyGlance.cancel();engine.noteTouch(kind);
     },
     drag: async () => {

@@ -1,7 +1,7 @@
 // Extract an advected material coordinate from each original leaf's actual front/back profile.
 // Returning null keeps the rigid-body control path for unfamiliar assets.
 const unit=x=>Math.max(0,Math.min(1,x));
-export function measureLeafSections(primitive,skin,leaves,axis,mid,span){
+function legacyBoundStations(primitive,skin,leaves,axis,mid,span){
  const {pos,joints,weights}=primitive,n=pos.length/3,count=17;
  const sides=[[],[]];
  for(let i=0;i<n;i++){
@@ -18,6 +18,46 @@ export function measureLeafSections(primitive,skin,leaves,axis,mid,span){
   const filled=raw.map((v,k)=>v??raw[valid.reduce((a,b)=>Math.abs(k-a)<Math.abs(k-b)?a:b)]);
   return filled.map((v,k)=>v.map((q,j)=>.2*filled[Math.max(0,k-1)][j]+.6*q+.2*filled[Math.min(count-1,k+1)][j]));
  });
+
+ return stations;
+}
+
+// Intersect the original caudal surface, including material blended to the distal shaft. Bone weights alone truncate the underside.
+function fullSurfaceStations(primitive,mid,span,count){
+ const pos=primitive.pos, ix=primitive.idx;if(!ix?.length)return [null,null];
+ const N=count-1,first=Math.ceil(.31*N),ranges=Array.from({length:2},()=>Array.from({length:count},()=>[Infinity,-Infinity]));
+ // One face is visited only at stations within its x bounds. Original poses, weights and UV are unaffected.
+ for(let j=0;j+2<ix.length;j+=3){
+  const i0=3*ix[j],i1=3*ix[j+1],i2=3*ix[j+2], x0=pos[i0],x1=pos[i1],x2=pos[i2];
+  const lo=Math.min(x0,x1,x2),hi=Math.max(x0,x1,x2);
+  if(hi===lo)continue;
+  const vertices=[i0,i1,i2];
+  for(let side=0;side<2;side++){
+   const sign=side?1:-1, step=span[side]/N, origin=mid;
+   const t0=sign*(lo-origin)/step,t1=sign*(hi-origin)/step;
+   const begin=Math.max(first,Math.ceil(Math.min(t0,t1)-1e-6)),end=Math.min(N,Math.floor(Math.max(t0,t1)+1e-6));
+   for(let k=begin;k<=end;k++){
+    const cut=origin+sign*k*step, pair=ranges[side][k];
+    for(let e=0;e<3;e++){const a=vertices[e],b=vertices[(e+1)%3],dx=pos[b]-pos[a];if(Math.abs(dx)<1e-9)continue;
+     const u=(cut-pos[a])/dx;if(u<-.00001||u>1.00001)continue;const z=pos[a+2]+unit(u)*(pos[b+2]-pos[a+2]);pair[0]=Math.min(pair[0],z);pair[1]=Math.max(pair[1],z);
+    }
+   }
+  }
+ }
+ return ranges.map(row=>{
+  const valid=[];for(let k=first;k<=N;k++)if(Number.isFinite(row[k][0])&&row[k][1]>=row[k][0])valid.push(k);
+  if(valid.length< N-first-1)return null;
+  const extend=k=>row[valid.reduce((a,b)=>Math.abs(k-a)<Math.abs(k-b)?a:b)];
+  return row.map((p,k)=>{
+   const q=valid.includes(k)?p:extend(k),centre=(q[0]+q[1])*.5,half=Math.max(.0005,(q[1]-q[0])*.5);
+   return [centre-half,centre+half];
+  });
+ });
+}
+export function measureLeafSections(primitive,skin,leaves,axis,mid,span,{version=2}={}){
+ const {pos}=primitive,n=pos.length/3,count=17;
+ if(version!==1&&version!==2)throw Error('Unknown leaf section definition');
+ const stations=version===1?legacyBoundStations(primitive,skin,leaves,axis,mid,span):fullSurfaceStations(primitive,mid,span,count);
  if(stations.some(v=>!v))return null;
  const typical=stations.map(seq=>{const widths=seq.slice(5,14).map(s=>s[1]-s[0]).sort((a,b)=>a-b);return widths[Math.floor(widths.length/2)];});
  const basis=new Float32Array(n),material=new Float32Array(n);

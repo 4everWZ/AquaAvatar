@@ -47,10 +47,11 @@ const probes=[0,1].flatMap(l=>[.55,.75,.86].map(u=>sections(l,u)));
 const ids=new Set(probes.flatMap(h=>h.anchors.flat(1).flatMap(t=>t.id))),terms=new Map();
 for(const i of ids){const [x,y,z]=vec(p.pos,i),list=[];let sum=0;for(let j=4*i;j<4*i+4;j++)sum+=p.weights[j];
  for(let j=4*i;j<4*i+4;j++){const wt=p.weights[j]/sum;if(!wt)continue;const n=p.joints[j],m=skin.ibms[n];list.push([16*skin.joints[n],wt,m[0]*x+m[4]*y+m[8]*z+m[12],m[1]*x+m[5]*y+m[9]*z+m[13],m[2]*x+m[6]*y+m[10]*z+m[14]]);}terms.set(i,list);}
+const captureSection=g.sectionForCapture(meta.blendFrames.find(f=>f.surface?.params.measuredChord)?.surface.params);
 const track=probes.map(()=>[]),f32=x=>+x.toFixed(5);
 for(let tick=0;tick<sw.frames;tick++){const start=tick*sw.nodes*16,field=meta.blendFrames[tick]?.surface,warp=field?makeCaudalWarp(field.state,field.params):null;
  const positions=new Map();for(const [i,list] of terms){const q=[0,0,0];for(const [n,wt,x,y,z] of list){const j=start+n;for(let k=0;k<3;k++)q[k]+=wt*(W[j+k]*x+W[j+4+k]*y+W[j+8+k]*z+W[j+12+k]);}
- positions.set(i,warp?warp(q,g.axis[i],g.section?.basis[i]):q);}
+ positions.set(i,warp?warp(q,g.axis[i],captureSection?.basis[i],g.indentation?.material.subarray(4*i,4*i+4)):q);}
  for(let i=0;i<probes.length;i++){const v=probes[i].anchors.map(pair=>pair.map(({id,b})=>[0,1,2].map(k=>id.reduce((r,j,t)=>r+b[t]*positions.get(j)[k],0))));const [A,M,B]=v.map(pair=>interp(...pair,.5));
   const d=sub(B,A),length=norm(d),chord=d.map(q=>q/length),normal=sub(v[1][1],v[1][0]),tangent=dot(normal,chord),n=normal.map((x,k)=>x-tangent*chord[k]),nl=norm(n),unit=n.map(q=>q/nl);
   if(length<.01||nl<.001)throw Error('Collapsed material section');

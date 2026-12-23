@@ -6,7 +6,9 @@ import fs from 'node:fs';
 import {parseGlbBrowser} from './preview_gl.mjs';
 import {evaluatePoseWorldMatrices,createCaudalFrameLimiter} from './pose_rotations.mjs';
 import {elasticGeometry} from './caudal_elastic.mjs';
+import {createShaftTissue,shaftWeight} from './shaft_tissue.mjs';
 import {createFlukeProbe} from './fluke_contact.mjs';
+import {materialHit} from './leaf_indentation.mjs';
 import {createMotionEngine} from '../../motion-engine/index.mjs';
 
 const limit={length:.46,span:[.18,.16],thickness:.08,segments:6};
@@ -56,6 +58,22 @@ test('section material bends in the middle while its chord endpoints remain fixe
  assert.ok(Math.abs((w([mid[0],mid[1]+.006,mid[2]],1,1)[1]-w(mid,1,1)[1])-.006)<1e-10);
 });
 
+test('the free shaft bows under a supported curved bridge and stays taut on a straight one',()=>{
+ const ctrl=createShaftTissue(limit),curved=sample.shaftCenters.map((p,i)=>[p[0],p[1],-.014*i*i]);
+ const ends=[[-.09,.082,-.4],[.09,.082,-.4]],args={dt:1/60,shaftCenters:curved,leafCenters:ends,acceleration:null,contactVerified:true,floorMix:[0,0]};
+ assert.deepEqual(ctrl.step(args).offset,[0,0]);let op;for(let k=0;k<90;k++)op=ctrl.step({...args,floorMix:[1,1]});
+ assert.ok(op.offset[1]<-.003&&Math.hypot(...op.offset)<=op.limit);assert.ok(op.slack>0);assert.ok(shaftWeight(.22,op.range)===0&&shaftWeight(.99,op.range)===0);
+ const mid=.5*(op.range[0]+op.range[1]);assert.equal(shaftWeight(mid,op.range),1);
+ const zero={shaft:Array(limit.segments).fill(0),leaves:Array.from({length:2},()=>({span:0,chord:0,compression:0})),bow:op.offset};
+ const w=makeCaudalWarp(zero,{center:[0,.03,0],yaw:0,span:limit.span,chord:.16,grounded:true,floorMix:[1,1],bowRange:op.range});
+ const p=[0,.10,-.19];assert.equal(w(p,mid,0)[1],p[1]);assert.equal(w.warpY(...p,mid,0),p[1]);assert.ok(Math.abs(w(p,mid,0)[2]-p[2])>.003);
+ assert.deepEqual(w(p,.22,0),p);assert.deepEqual(w(p,.99,0),p);
+ for(let k=0;k<210;k++)op=ctrl.step(args);assert.deepEqual(op.offset,[0,0]);
+ const straight=sample.shaftCenters.map((p,i)=>[0,.35-.05*i,0]);ctrl.reset();
+ const tension=()=>ctrl.step({...args,shaftCenters:straight,leafCenters:[[-.09,.07,0],[.09,.07,0]],acceleration:Array(8).fill([2,0,0])});
+ for(let k=0;k<30;k++)op=tension();assert.ok(Math.hypot(...op.offset)<1e-8);
+});
+
 for(const form of ['chibi','mature']){
  const file=new URL('../../../.local/reviews/volume-graft/'+form+'/water-silk/Aqua.glb',import.meta.url);
  test(form+' single confirmed fluke triangle drives the anatomical side; the resting hip and floor remain protected',{skip:!fs.existsSync(file)},()=>{
@@ -63,12 +81,21 @@ for(const form of ['chibi','mature']){
   const e=createMotionEngine({autoBlink:false});e.setIntent({prompt:'idle',mood:'calm',spatialTarget:[0,0,0]});
   let raw,frame,W;function advance(){raw=e.step(1/60);frame=limiter.apply(raw,1/60);W=evaluatePoseWorldMatrices(a.nodes,frame);return frame;}
   for(let k=0;k<180;k++)advance();assert.equal(frame.caudalElastic,null);const g=elasticGeometry(a);
-  assert.ok(g.section?.typical.every(q=>q>.06&&q<.35));assert.ok(g.section.basis.every(x=>x>=0&&x<=1.16));
+  assert.ok(g.section?.typical.every(q=>q>.06&&q<.35));
+  const bounds=g.section.stations[0],width=(k)=>bounds[k][1]-bounds[k][0];
+  // Independent true-surface cuts at nearby spans (.55 ~249/235 mm, .75 ~180/179 mm).
+  assert.ok(width(9)>.215&&width(9)<.265);assert.ok(width(12)>.175&&width(12)<.185);
+  assert.equal(g.sectionForCapture({measuredChord:true,sectionVersion:2}),g.section);
+  assert.notEqual(g.sectionForCapture({measuredChord:true}),g.section);assert.ok(g.section.basis.every(x=>x>=0&&x<=1.16));
   assert.equal(limiter.noteElasticHit({mesh:g.mesh,primitive:g.primitive,triangle:-5,point:[0,0,0]},.5),false);
   const point=probe.outside(W,-1),hit=probe.query(W,point,.001);assert.ok(hit);assert.equal(g.sideOfTriangle(hit.triangle),'negative-x');assert.equal(limiter.noteElasticHit(hit,.65),true);
+  const tissue=materialHit(g,hit,frame.rootYaw??0,.65),cap=Math.min(.012,.16*tissue.thickness);
   let disp=0,other=0;for(let k=0;k<90;k++){advance();assert.equal(limiter.apply(raw,1/60),frame);const f=frame.caudalElastic;if(!f)continue;
-    disp=Math.max(disp,Math.abs(f.state.leaves[0].chord));other=Math.max(other,Math.abs(f.state.leaves[1].chord));
+    const contacts=f.state.presses;assert.ok(contacts.every(x=>x.side===-1));
+    disp=Math.max(disp,...contacts.map(x=>x.depth));other=Math.max(other,Math.abs(f.state.leaves[1].chord));
     assert.equal(f.params.measuredChord,true);assert.ok(f.params.floorMix.every(v=>v>=0&&v<=1));}
-  assert.ok(disp>.001&&other<.0001);
+  // The distal rim thins on the real Mature skin. Evaluate its transient against the actual local thickness, separately from the thick-site assay.
+  assert.ok(disp>.12*cap&&disp<=.65*cap+.00001&&other<.0001,JSON.stringify({disp,cap,other}));
+  for(let k=0;k<160;k++)advance();assert.ok(!frame.caudalElastic?.state.presses?.length);
  });
 }

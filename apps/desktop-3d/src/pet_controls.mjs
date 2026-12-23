@@ -166,7 +166,7 @@ export function installControls(ui) {
     resetTaps();
     if (open) command('chat').catch(ui.error);
   });
-  const hit = point => ui.touch(point.part==='head'?'pet':point.part==='tail'?'tail':'poke').catch(ui.error);
+  const hit = point => ui.touch(point.part==='head'?'pet':point.part==='tail'?'tail':'poke',point).catch(ui.error);
   document.addEventListener('pointerdown', e => {
     if (!e.isPrimary) return;
     if (!e.target.matches('canvas') || e.button !== 0) { resetTaps(); return; }

@@ -560,7 +560,7 @@ function caudalDesired(bind,pose,legPlan,profiles,seated){
   return {owner:bind,rate:limits.rate,segments,leaf};
 }
 
-export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false}={}){
+export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftTissue=false}={}){
   prepareTailFloorSamples(asset);
   const bind=bindCache.get(asset.nodes);
   const rest=elastic||cloth?evaluatePoseWorldMatrices(asset.nodes,{}):null;
@@ -570,7 +570,7 @@ export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false}={}){
     if(!root?.every(Number.isFinite)||!leg)return null;
     return [root[0],Math.max(0,root[1])+leg.pelvisOffset,root[2]];
   }):null;
-  const soft=geometry?createElasticProfileController(asset,geometry):null;
+  const soft=geometry?createElasticProfileController(asset,geometry,{shaftTissue}):null;
   const limiter=createCaudalRateLimiter(pose=>caudalDesired(bind,pose,planLegs(bind,pose),tailPoseProfiles(pose),
     Math.max(0,Math.min(1,finite(pose.activityPose?.seated)))));
   let progress=0, cached=new WeakMap(), latest=null, observed=null, samples=null, clock=0, sequence=0, previous=null, measurement=null,pendingScan=null;
@@ -604,12 +604,14 @@ export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false}={}){
     },
     // Read once per body tick, after FK. Render/hit-test repeats do not evolve
     // either the support controller or its measured settlement clock.
+    supportsLeafPressure:Boolean(soft&&geometry?.indentation),
     noteElasticTouch:event=>soft?.touch(event)??false,
     // Resolve anatomical side from the three original vertices of an actual narrow-phase hit.
     // Screen-left can denote either fluke after a turn.
-    noteElasticHit(hit,strength=1){
+    noteElasticHit(hit,strength=1,sampledYaw=latest?.frame?.rootYaw??0){
       if(!soft||hit?.mesh!==geometry.mesh||hit?.primitive!==geometry.primitive||!Array.isArray(hit?.point)||!hit.point.every(Number.isFinite))return false;
-      const side=geometry.sideOfTriangle(hit.triangle);return side?soft.touch({side,strength}):false;
+      if(!latest?.frame||!Number.isFinite(sampledYaw))return false;
+      return soft.hit(hit,sampledYaw,strength);
     },
     support(frame,world) {
       if(latest?.frame!==frame)return {established:false,verified:false};
@@ -706,6 +708,7 @@ function supportWitnesses(asset,bind,geometry){
           const entry=blocks.at(-1),tailVertex=mi===geometry.mesh&&pi===geometry.primitive;
           (entry.axis??=new Float32Array(capacity).fill(-1))[used]=tailVertex?geometry.axis[i]:-1;
           if(tailVertex&&geometry.section)(entry.arc??=new Float32Array(capacity))[used]=geometry.section.basis[i];
+          if(tailVertex&&geometry.indentation)(entry.press??=new Float32Array(capacity*4)).set(geometry.indentation.material.subarray(4*i,4*i+4),4*used);
         }
         const x=p.pos[3*i],y=p.pos[3*i+1],z=p.pos[3*i+2];
         // Joint index plus weighted xyz; weights occupy a parallel lane.
@@ -730,7 +733,7 @@ function supportWitnesses(asset,bind,geometry){
     advance(budgetMs){const finish=performance.now()+budgetMs;while(!ready&&performance.now()<finish)iterator.next();},
     minima(world,profile){
       const minima=[Infinity,Infinity,Infinity,Infinity,Infinity];
-      for(const {data,count,weights,axis,arc} of blocks)for(let i=0;i<count;i++){
+      for(const {data,count,weights,axis,arc,press} of blocks)for(let i=0;i<count;i++){
         const base=i*stride,group=data[base];let x=0,y=0,z=0;const warp=profile&&axis?.[i]>=0;
         for(let k=0;k<4;k++){
           const w=weights[i*4+k];if(!w)continue;
@@ -738,14 +741,14 @@ function supportWitnesses(asset,bind,geometry){
           y+=m[1]*data[o+1]+m[5]*data[o+2]+m[9]*data[o+3]+m[13]*w;
           if(warp){x+=m[0]*data[o+1]+m[4]*data[o+2]+m[8]*data[o+3]+m[12]*w;z+=m[2]*data[o+1]+m[6]*data[o+2]+m[10]*data[o+3]+m[14]*w;}
         }
-        if(warp)y=profile.warp.warpY(x,y,z,axis[i],arc?.[i]);
+        if(warp)y=profile.warp.warpY(x,y,z,axis[i],arc?.[i],press?.subarray(4*i,4*i+4));
         for(let g=0;g<5;g++)if(group&(1<<g))minima[g]=Math.min(minima[g],y);
       }return minima;
     },
     scan(world,profile){
       const minima=[Infinity,Infinity,Infinity,Infinity,Infinity];
       function* sweep(){
-        for(const {data,count,weights,axis,arc} of blocks)for(let i=0;i<count;i++){
+        for(const {data,count,weights,axis,arc,press} of blocks)for(let i=0;i<count;i++){
           if(i%64===0)yield;
           const base=i*stride,group=data[base];let x=0,y=0,z=0;const warp=profile&&axis?.[i]>=0;
           for(let k=0;k<4;k++){
@@ -754,7 +757,7 @@ function supportWitnesses(asset,bind,geometry){
             y+=m[1]*data[o+1]+m[5]*data[o+2]+m[9]*data[o+3]+m[13]*w;
             if(warp){x+=m[0]*data[o+1]+m[4]*data[o+2]+m[8]*data[o+3]+m[12]*w;z+=m[2]*data[o+1]+m[6]*data[o+2]+m[10]*data[o+3]+m[14]*w;}
           }
-          if(warp)y=profile.warp.warpY(x,y,z,axis[i],arc?.[i]);
+          if(warp)y=profile.warp.warpY(x,y,z,axis[i],arc?.[i],press?.subarray(4*i,4*i+4));
           for(let g=0;g<5;g++)if(group&(1<<g))minima[g]=Math.min(minima[g],y);
         }
         return minima;
