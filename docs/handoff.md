@@ -4,13 +4,13 @@
 
 两款新的[有机双叶候选](../evaluations/results/figure-review.md#可重建的双叶与腰后接合)按确认的立绘与结构图册继续建模。早期八秒片能查脚、尾和坐垫接触，衣裙和尾叶的柔软观感没有通过；该片保留作同输入对照。已复核的进步包括常规尾尖的硬凸点修型和 Q 裙的局部接缝，日常尺寸下的尾叶局部软压、裙衬收势及坐起时前裙跨膝仍按各自的[材质与裁片记录](../evaluations/results/figure-review.md)推进。试用包和日用安装均未替换为这些新尾形或服装候选。
 
-当前本机隔离试用：使用稳定归档 `.local/deliveries/Aqua-Desktop-Preview.zip`。本次验收的可执行文件为 `.local/deliveries/8eb7194-preview/Aqua.exe`。Q 与常规保留 r18_flow 工程形体；Q 的脸部表情不会再带动双手。实际打包版已复验[示范后自己散步、再玩浮泡](../evaluations/results/desktop-autonomy.md#示范一次散步回来自己再玩)，以及[读书时向轻碰的左侧或右侧短暂回望、继续托书](../evaluations/results/desktop-autonomy.md#读书时向碰到的那一侧看一眼)。双击打开同一个气泡，不额外记触碰。原输入、长草稿和滚动位置保留，常规版独立默认尺寸、编辑边界与静息策略沿用。隔离资料不连接私人设备，也不注册全局快捷键。
+当前本机隔离试用：使用稳定归档 `.local/deliveries/Aqua-Desktop-Preview.zip`。本次验收的可执行文件为 `.local/deliveries/989c260-preview/Aqua.exe`。Q 与常规保留 r18_flow 工程形体；Q 的脸部表情不会再带动双手。实际打包版已复验[示范后自己散步、再玩浮泡](../evaluations/results/desktop-autonomy.md#示范一次散步回来自己再玩)，以及[读书时向轻碰的左侧或右侧短暂回望、继续托书](../evaluations/results/desktop-autonomy.md#读书时向碰到的那一侧看一眼)。双击打开同一个气泡，不额外记触碰。发布前还在独立 Windows 桌面检查了普通／编辑模式的底窗路由：定位失败或迟回时让出鼠标，一次新的有效采样恢复，12 个缩放支点同时复验。原输入、长草稿和滚动位置保留，常规版独立默认尺寸、编辑边界与静息策略沿用。隔离资料不连接私人设备，也不注册全局快捷键。
 
 保留的旧身份离线回滚：`.local/deliveries/def99d1/Aqua.exe`，可试阅读时碰尾、「动作 → 吹个泡泡」，或在白天活泼模式下选一次小憩，等她醒来自己玩；到位或泡泡飞过时摸她，观察两种让路。此包包含[自主玩耍记录](../evaluations/results/desktop-autonomy.md#到位后三种结果)和[快速摆尾漏碰修复](../evaluations/results/desktop-autonomy.md#快摆尾两次显示之间的接触)。双形态、七项动作、移动与朝向已从这个打包可执行文件复验。原日用 `5192dee` 保留原位，没有切换设备服务或替换安装。[桌面宿主说明](../apps/desktop-3d/README.md)维护构建、配置、交互与复验命令。2026-12-22 本机严格 P0 核验通过，四张 v1 设定图均可定位。当前使用临时双形态绑定，美术和长时间陪伴仍待验收。
 
 研发分支已有新的[对话、注视与桌面输入连续性验收](../evaluations/results/desktop-autonomy.md#对话注视与桌面输入连续性)，源码 `f803ee3` 通过隐藏双 WebView 复验；`8059b46` 的 LFM3-Omni-2B GGUF 在工作站完成合成文字、图片、语音与带声视频对照，[设备说明](../tools/jetson-chat/README.md)记录复验及资源边界。原 Orin VL 服务和日用桌宠未切换。统一对话入口已通过单次显式图片、录音与控制朗读的宿主验证，中文双工与 Orin 共驻仍需单测。研发分支的两款原始绑定已经能[从实际皮肤表面区分摸头、碰尾和碰鞋](../evaluations/results/desktop-autonomy.md#鼠标实际碰到哪一部分)，并在被道具遮挡时拒绝误触。读书时碰尾只引起局部回弹，手掌和书签保留。还可从动作菜单[吹出三维泡泡](../evaluations/results/desktop-autonomy.md#三维泡泡与尾叶)：真实叶面碰到才破，抬尾避开就飞过。造型仍需多视角候选及双形态验收。
 
-研发分支已验证[双形态在独立原生测试窗沿落脚](../evaluations/results/desktop-autonomy.md#自有原生窗沿一只鞋先承重)。约一秒呼吸中鞋底距边 1.00 / 0.33 DIP，触碰、移窗及关窗会让出支撑。另一项[自有桌台的双前臂实验](../evaluations/results/desktop-autonomy.md#外置桌沿的双前臂目前哪一步能成立)发现 Q 保持姿仍有浅袖穿插，常规抬臂轨迹穿过桌面。支撑实验均未启用私人工作窗口或接入日用安装。
+研发分支已验证[双形态在独立原生测试窗沿落脚](../evaluations/results/desktop-autonomy.md#自有原生窗沿一只鞋先承重)。约一秒呼吸中鞋底距边 1.00 / 0.33 DIP，触碰、移窗及关窗会让出支撑。另一项[自有桌台的双前臂实验](../evaluations/results/desktop-autonomy.md#外置桌沿的双前臂目前哪一步能成立)已让 Q 先落近臂、胸肩跟近时让远臂加入；未见过的桌高和距离下重新求解 428 步，真实着衣网格均未穿台，正常尺寸双视角盲审选中这条轻搭。原生自有窗沿坐标映射及撤销均通过，8 ms 的在线全衣碰撞判定仍不足以在停靠时放行。常规版仍只擦到局部，缺少足够的前臂接触。支撑实验均未启用私人工作窗口或接入日用安装。
 
 隔离模型已完成[腰后实穿与 193 帧复验](../evaluations/results/figure-review.md#后衬裁口与成衣复验)。双形态的尾柄穿过南瓜裤、包边和外裙；两片后衬已各自裁口，孔下保留连续布桥。打开 `.local/reviews/volume-graft/motion-review/lining-final/Aqua-motion.mp4` 看同机位正常速度对照；`{chibi,mature}/lining-fit/waist/` 内有三姿成衣、隐藏外裙与剖面。后续的日常动作与 Mature 坐垫校准见本页开头；剩余的是转步鞋底与坐垫局部接触。日用资产未替换。
 

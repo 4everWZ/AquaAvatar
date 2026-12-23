@@ -3,6 +3,7 @@
 import {footSkinSamples,projectSoles} from '../../../packages/aqua-avatar-runtime/src/sole_probe.mjs';
 import {evaluatePoseWorldMatrices} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import {createSoleSupport} from './sole_support.mjs';
+import {createOwnedForearmLedge} from './forearm_ledge.mjs';
 import {reference} from './check_contact_surface.mjs';
 const need=(v,s)=>{if(!v)throw Error(s);},sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const rounded=v=>Math.round(v*100)/100;
@@ -30,6 +31,41 @@ function pointer(c,p){
   const x=c.getBoundingClientRect().left+(p[0]+.5)*c.clientWidth/c.width,y=c.getBoundingClientRect().top+(p[1]+.5)*c.clientHeight/c.height;
   for(const type of ['pointerdown','pointerup'])c.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:73,pointerType:'mouse',isPrimary:true,button:0,buttons:type==='pointerdown'?1:0,clientX:x,clientY:y}));
 }
+// Verify an independent native edge can define a finite model-space target on the
+// explicitly chosen virtual depth. Actual forearm support still needs skin readback.
+async function checkProjectedForearmTarget({h,rig,form,call}) {
+  const q=form==='chibi',source=q?{y:.496635,near:.14909,far:.28038}:{y:1.150855,near:.18353,far:.40708};
+  // Only the body-facing 28 cm test band is mapped; the native ledge is 164 DIP wide.
+  const depth={xMin:-.14,xMax:.14,zMin:source.near,zMax:source.far,thickness:.025};
+  const locator=createOwnedForearmLedge({project:h.project,modelHeight:rig.height,depth});
+  const grant={id:'own-ledge-fixture/'+form,revision:1,expires:performance.now()+10000};
+  async function observe(){
+    const geometry=await call('read'),now=performance.now();
+    return locator.observe({now,stamp:now,grant,owned:true,edge:geometry.edge,body:geometry.body,scale:geometry.scale});
+  }
+  await sleep(45);await call('create');
+  const initial=await call('read'),u=h.project([0,source.y,source.near]);
+  need(u?.length===2&&u.every(v=>Number.isFinite(v)&&v>0&&v<1),form+': test band not visible');
+  await call('approach',[Math.round(u[0]*initial.body[2]),Math.round(u[1]*initial.body[3])],0);
+  await sleep(50);let result=await observe();
+  need(result.phase==='settling'&&!result.contact,form+': forearm fixture claim before stability');
+  let n=0;
+  for(;n<60&&result.phase==='settling';n++){await sleep(24);result=await observe();}
+  need(result.phase==='ready-to-plan'&&!result.contact,form+': native edge has no forearm target '+JSON.stringify(result));
+  const {table}=result.target,verticalError=1000*Math.abs(table.y-source.y);
+  // A native top edge is rounded to a physical pixel. Unproject its independently
+  // projected half-pixel envelope at this rig and depth, rather than assuming metres/DIP.
+  const src=await call('read'),dy=.002,twoMmPx=Math.abs(h.project([0,source.y+dy,source.near])[1]-u[1])*src.body[3];
+  const toleranceMm=twoMmPx>1e-5?2*.6/twoMmPx:0;
+  need(verticalError<=toleranceMm+.01&&table.projectionErrorDip<=1,form+': native top edge unprojection mismatch '+JSON.stringify({verticalError,toleranceMm}));
+  const naked=await observe();need(naked.phase==='approach/unknown'&&!naked.contact,form+': geometry alone must not prove arms are resting');
+  await call('shift');const moved=await observe();need(moved.phase==='released'&&!moved.contact,form+': moved edge kept forearm target');
+  const stale=await observe();need(stale.phase==='released'&&!stale.contact,form+': old grant reacquired moved forearm edge');
+  const closed=await call('close');need(closed.destroyed,form+': secondary ledge did not close');
+  return {status:'target-only',samples:n+1,bandWidthM:depth.xMax-depth.xMin,depthM:source.near,verticalErrorMm:rounded(verticalError),
+    halfPixelToleranceMm:rounded(toleranceMm),endpointErrorDip:rounded(table.projectionErrorDip),withoutSurface:naked.phase,windowMoved:moved.phase,destroyed:true};
+}
+
 export async function checkLedgeSupport(h){
   let scene='start';
   const call=async(action,local=null,amount=null)=>{try{return await h.invoke('verify_ledge_fixture',{action,local,amount});}catch(e){throw Error(scene+' / native '+action+': '+e);}};
@@ -117,7 +153,8 @@ export async function checkLedgeSupport(h){
       need(far.phase==='unsupported',form+': large vertical gap not rejected');
       scene=form+' / close';await start('approach',8);await land();need((await call('close')).destroyed,form+': native handle not verified destroyed');const [closed,afterClose]=await observe();
       need(closed.edge===null&&afterClose.phase==='released',form+': destroyed HWND retained support');
-      stats.push({form,initialGap:rounded(firstGap),steps:lowered,loadFoot:settled.side,meshGap:rounded(settled.gap),renderedGap:activeGap,otherShoeGap:rasterGaps[1-active],contactColumns:width,breathingFrames:frames,heldInkRange:[holdMin,holdMax],rawTouch:true,moved:afterMove.phase,closed:afterClose.phase});
+      const forearmTarget=await checkProjectedForearmTarget({h,rig,form,call});
+      stats.push({form,forearmTarget,initialGap:rounded(firstGap),steps:lowered,loadFoot:settled.side,meshGap:rounded(settled.gap),renderedGap:activeGap,otherShoeGap:rasterGaps[1-active],contactColumns:width,breathingFrames:frames,heldInkRange:[holdMin,holdMax],rawTouch:true,moved:afterMove.phase,closed:afterClose.phase});
     }finally{ref.view.dispose();await call('close').catch(()=>{});}
   }
   const blob=await new Promise(r=>sheet.toBlob(r));await h.invoke('desktop_pose_sheet',{png:Array.from(new Uint8Array(await blob.arrayBuffer()))});
