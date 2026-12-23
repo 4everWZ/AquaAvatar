@@ -65,3 +65,22 @@ On the independent closed-loop evaluator (seed 27191):
 | Same unseen swim target final distance, trained / ablated | 0.00000104 m / 1.09046 m |
 
 These measurements use the simulated feet and Chibi reference proportions. They verify seeded continuous navigation, contact-state transitions and network dependence. Actual skinning, rendered contact and motion quality in both forms remain separate desktop and art acceptance work.
+
+## Jetson Orin Nano: CPU motion loop
+
+The two trained policies ran on an Orin Nano 8 GB using its existing GJS 1.72.4 runtime. The trial followed seven continuous stages: idle, walk, reverse, stop, sit and read, glance aside, return to the book. After 1,380 warm-up frames, 1,380 frames were paced at 60 Hz over 23.00 s. On one CPU core at low priority, the motion step took 0.351 / 0.527 / 0.689 ms (p50 / p95 / p99). Including the Chibi mapping for 41 bones and 56 expression channels, contract validation and per-frame fixture checks, p95 / p99 were 0.908 / 1.200 ms. The process used 1.20 CPU seconds (5.22% of one core) and peaked at 47.88 MiB RSS. This covers motion control and rig output; rendering the mesh and running an Omni model alongside it are separate tests.
+
+Use the tracked body weights and the local navigation weights described above. The packager copies the eight required modules and changes the JSON import syntax so the board's JavaScript engine can load the same body weights. Pass a **new** staging directory (its parent must exist). On the development machine, compare both module layouts before transferring the staged files:
+
+```sh
+node tools/motion-train/edge-portable/prepare.mjs . NEW_STAGING_DIR
+node tools/motion-train/edge-portable/node-equivalence.mjs . NEW_STAGING_DIR > node-result.json
+```
+
+On the board, use an idle core, at least 1 GiB available RAM, and a private scratch directory. From the **staged** directory, set CPU0 to a different idle core if needed:
+
+```sh
+AQUA_CLK_TCK=$(getconf CLK_TCK) timeout 50s nice -n 19 taskset -c 0 gjs -m gjs-bench.mjs > gjs-result.json
+```
+
+Copy the result back and run `node tools/motion-train/edge-portable/compare-checkpoints.mjs node-result.json gjs-result.json`. Original and packaged Node output matched exactly on 2,760 paired steps, including internal state and rig output. On the actual board, all seven stage-end checkpoints and the resulting behavior matched Node within 1.12 × 10⁻¹⁶ absolute difference on the recorded numeric fields. Detailed timings, raw samples and preflight records are in the private evaluation archive `.local/reviews/runtime/orin-motion-core.zip`.
