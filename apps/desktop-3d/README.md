@@ -50,7 +50,7 @@ pnpm run desktop:run
 
 调试验收 `--verify-chat-voice-live` 使用同一台专用测试机的独立 `aqua-companion-omni-pilot` 中继容器，要求 Node 提供原生 WebSocket、`AQUA_LLAMA_PORT` 指向该机的本地测试服务。验收机须有带 flite 的 ffmpeg 和 Windows 本地 Huihui 普通话语音。以 `AQUA_OMNI_CHECK_SSH` 指定测试机后，验证窗口用合成提问、离线 Web Audio 接收与中途停止核对实际送达样点；不使用真实麦克风和扬声器。正式设备仅在能力探测同时确认匹配的 Omni 模型、音频输入和中继运行环境时显示可用。
 
-短录音工作流另有原生合成输入验证。调试构建启用 `desktop-tauri` 后，运行 `python -B apps/desktop-3d/tests/bubble_geometry_host.py --short-recording`。310×154／380×480 的真实 WebView2 都可点「录一段」和「停止录音」、本地试听并丢弃；固定音源经 MediaRecorder 编解码、16 kHz PCM 和离线试听实测约 442 Hz。12 秒自动停止、切换标签和取消都会关闭源；确认前对话保持不变。这里不访问真实设备，日用版仍不显示麦克风入口。
+短录音工作流另有原生合成输入验证。调试构建启用 `desktop-tauri` 后，运行 `python -B apps/desktop-3d/tests/bubble_geometry_host.py --short-recording`。310×154／380×480 的真实 WebView2 都可点「录一段」和「停止录音」、本地试听并丢弃；固定音源经 MediaRecorder 编解码、16 kHz PCM 和离线试听实测约 442 Hz。12 秒自动停止、切换标签和取消都会关闭源；确认前对话保持不变。这里不访问真实设备，日用版仍不显示麦克风入口。正式开放前，应在当前气泡的本地来源和明确录音手势上请求一次设备许可，保留用户同意或拒绝的系统步骤，并验证取消、重开和重启都不会沿用上次授权。WebView2 的[单次请求不写入配置](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2permissionrequestedeventargs3)只解决持久化；仅按权限种类放行达不到这个要求。
 
 开发构建的 `--verify-chat-image-live` 使用隐藏 WebView 和内存会话。将 `AQUA_OMNI_CHECK_SSH` 设为专用测试机的 SSH 别名，先在该机回环地址 18082 启动支持视觉输入的测试模型，再运行 `pnpm run desktop:run -- --verify-chat-image-live`。验收从气泡中选择、移除、重选同一张合成蓝图，检查真实模型看图和不再附图的文字追问，默认设备配置不会更改。
 
