@@ -86,6 +86,7 @@ export interface GlbMaterial {
   alphaMode: 'OPAQUE' | 'MASK' | 'BLEND';
   alphaCutoff: number;
   doubleSided: boolean;
+  outline?: boolean;
 }
 
 export interface GlbTexture {
@@ -323,6 +324,7 @@ export function parseGlb(input: ArrayBuffer | Uint8Array): ParsedGlbAsset {
       alphaMode: m.alphaMode === 'MASK' || m.alphaMode === 'BLEND' ? m.alphaMode : 'OPAQUE',
       alphaCutoff: typeof m.alphaCutoff === 'number' && Number.isFinite(m.alphaCutoff) ? m.alphaCutoff : 0.5,
       doubleSided: Boolean(m.doubleSided),
+      outline: m.extras?.aquaOutline !== false,
     };
   });
 

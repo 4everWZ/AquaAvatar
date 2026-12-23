@@ -616,7 +616,7 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
         if (prim.indexBuffer) gl.drawElements(gl.TRIANGLES, prim.indexCount, prim.indexType, 0);
         else gl.drawArrays(gl.TRIANGLES, 0, prim.vertexCount);
 
-        if (!isBlend && mat?.alphaMode === 'OPAQUE' && !mat.doubleSided) {
+        if (!isBlend && mat?.alphaMode === 'OPAQUE' && !mat.doubleSided && mat.outline !== false) {
           gl.enable(gl.CULL_FACE);
           gl.cullFace(gl.FRONT);
           gl.uniform1f(uniforms.isOutline, 1);

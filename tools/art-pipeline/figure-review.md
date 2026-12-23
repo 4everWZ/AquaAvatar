@@ -86,6 +86,19 @@ node "$s/render_motion_review.mjs" . "$videos/lining-final" 139 lining-fit
 
 视频渲染需要本机的 Chrome/Edge 和 FFmpeg（也可以指定 `CHROME`、`FFMPEG`、`FFPROBE`）。从同一运动控制器逐帧绘制两套真实 GLB，60 Hz 更新、30 fps 采样；每一帧保留整个人物，并记录两叶间中心的行程。左为原腰部绑定，右为孔外起弯且重裁的后衬。只关注开口本身时，用 `lining-fit/waist/` 与 `outer-flex/waist/` 比对相同衣层与机位。录像输出目录须为空缺，已有录像保持原位。
 
+### 把已选绘图的双叶亮丝转到真实蒙皮
+
+从仓库根目录运行 Blender 5.3。将 `$reference` 指向 ImageGen 已选 `output/imagegen/aqua-assets/mature/new-back.png`；两款各用自己的 `lining-fit/Aqua.glb`。命令只生成本地隔离的 `water-silk` 评审件。
+
+```powershell
+foreach ($form in 'chibi','mature') {
+    blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python tools/art-pipeline/direct3d/scripts/bake_caudal_pigment.py -- --form $form --silk-reference $reference
+    blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python tools/art-pipeline/direct3d/scripts/outer_sweep.py -- --form $form --water-silk
+}
+```
+
+单个 GLB 内含原关节与权重、两个叶面各自的原画映射和标准 1024² 漫反射图。用着衣同机位看站、坐、转身与日常动作，分别对比上下表面、分叉和末端亮点；固定机位关闭单一材质描边，可辨别反壳黑线与真实穿插。
+
 ## 命令和产物
 
 在仓库根目录使用项目固定的 pnpm 和 uv 锁。用新的两位版号替换下方的 NN，保留已有审查结果。先按[工作流](../../.agents/skills/aqua-modeling-harness/references/image-to-rigged-aqua.md#当前原画与下一次有判别力的生成)准备两组 `current-<form>` 真实面板，再备好已有候选的五个全身机位。记录明确绑定原画组；旧记录只能对照。初始化只创建缺少的记录。

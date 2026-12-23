@@ -207,6 +207,7 @@ export function parseGlbBrowser(buffer) {
     alphaMode: m.alphaMode === 'MASK' || m.alphaMode === 'BLEND' ? m.alphaMode : 'OPAQUE',
     alphaCutoff: typeof m.alphaCutoff === 'number' && Number.isFinite(m.alphaCutoff) ? m.alphaCutoff : 0.5,
     doubleSided: Boolean(m.doubleSided),
+    outline: m.extras?.aquaOutline !== false,
   }));
   const skins = (json.skins ?? []).map((s) => {
     const ibmAll = readF32(json, bin, s.inverseBindMatrices);
@@ -510,7 +511,7 @@ export function createBrowserGlRenderer(canvas) {
       if (mat?.doubleSided) gl.disable(gl.CULL_FACE); else { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); }
       gl.uniform1f(L.iso, 0); gl.uniform1f(L.out, 0);
       if (p.ib) gl.drawElements(gl.TRIANGLES, p.cnt, p.it, 0); else gl.drawArrays(gl.TRIANGLES, 0, p.cnt);
-      if (!isBlend && mat?.alphaMode === 'OPAQUE' && !mat.doubleSided) {
+      if (!isBlend && mat?.alphaMode === 'OPAQUE' && !mat.doubleSided && mat.outline !== false) {
         gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); gl.uniform1f(L.iso, 1); gl.uniform1f(L.out, 0.0028);
         if (p.ib) gl.drawElements(gl.TRIANGLES, p.cnt, p.it, 0); else gl.drawArrays(gl.TRIANGLES, 0, p.cnt);
       }
