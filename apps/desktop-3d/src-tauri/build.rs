@@ -60,6 +60,8 @@ fn stage_webview() {
         "packages/aqua-avatar-runtime/src/pose_rotations.mjs",
         "packages/aqua-avatar-runtime/src/limb_ik.mjs",
         "packages/aqua-avatar-runtime/src/owned_forearm_flow.mjs",
+        "packages/aqua-avatar-runtime/src/shelf_egress.mjs",
+        "packages/aqua-avatar-runtime/src/forearm_bend_segment.mjs",
         "packages/aqua-avatar-runtime/src/pose_math.mjs",
         "packages/aqua-avatar-runtime/src/caudal_kinematics.mjs",
         "packages/aqua-avatar-runtime/src/caudal_elastic.mjs",

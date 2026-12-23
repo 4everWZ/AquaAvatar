@@ -4,7 +4,8 @@ import {createMotionEngine} from '../../../packages/motion-engine/index.mjs';
 import {evaluatePoseWorldMatrices,getAirBallArmBindings} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import {createOwnedForearmFlowAsync,prepareOwnedForearmRig} from '../../../packages/aqua-avatar-runtime/src/owned_forearm_flow.mjs';
 import {createOwnedForearmLedge} from './forearm_ledge.mjs';
-import {originalQSurfaceEncoder,matchesSurfaceReceipt,encodeSweptSurface,matchesSweptSurfaceReceipt} from './forearm_surface_packet.mjs';
+import {prepareShelfArmRegions,measureShelfSlideEnvelope,createShelfEgressPath} from '../../../packages/aqua-avatar-runtime/src/shelf_egress.mjs';
+import {originalQSurfaceEncoder,matchesSurfaceReceipt,encodeSweptSurface,matchesSweptSurfaceReceipt,armEnvelopeReceipt} from './forearm_surface_packet.mjs';
 
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const now=()=>performance.now(),sides=['L','R'];
@@ -71,7 +72,7 @@ export async function checkNativeForearmFlow({h,call,depth,stats,scene=null,pixe
   const engine=createMotionEngine({autoBlink:false});engine.setIntent({prompt:'idle',mood:'calm',spatialTarget:[0,0,0]});
   let p;for(let i=0;i<180;i++)p=engine.step(1/60);
   visible=p;visibleTicket=capture(visible);
-  const prepareAt=now();need(prepareOwnedForearmRig(asset,visibleTicket.meshEpoch),'cannot prewarm original Q arm samples');output.prewarmMs=now()-prepareAt;
+  const prepareAt=now();need(prepareOwnedForearmRig(asset,visibleTicket.meshEpoch),'cannot prewarm original Q arm samples');if(egress)need(prepareShelfArmRegions(asset),'cannot prewarm exact Q arm envelope regions');output.prewarmMs=now()-prepareAt;
   // Allocate the private FBO and its GL state before allocating a timed request.
   // Even this warm-up keeps the currently displayed raw pose intact.
   const warm=h.stageSurface(visible,visible);const restored=h.readDrawnSurface(visible);
@@ -95,7 +96,7 @@ export async function checkNativeForearmFlow({h,call,depth,stats,scene=null,pixe
   const absence=await currentGeometry();need(absence.data?.edge===null&&(!scene||absence.data.physicalAbsent),'initial own window not absent');
   const baseline=await acquireBaseline();output.standingFeetM=baseline.feet;
   const locator=createOwnedForearmLedge({project:h.project,modelHeight:asset.height,depth});
-  const flow=createOwnedForearmFlowAsync(asset);
+  let flow=createOwnedForearmFlowAsync(asset);
   let revision=0,geometryEpoch=0;
   async function run(label,height,interruptAt=null){
    const result={label,sourceHeightM:height,passed:false,phase:'setup',cause:null,preflightAccepted:false,contact:false,firstContact:null,contactWitnesses:0,visibleProofs:0,stagedProofs:0,applied:0,retired:false,failures:[],phases:{},nativeReasons:{},geometryScope:scene?'actual Aqua conversation HWND, explicitly selected on the private desktop':'owned fixture only'};
@@ -113,7 +114,7 @@ export async function checkNativeForearmFlow({h,call,depth,stats,scene=null,pixe
     return{foot,kin};
    };
    const openRetreat=egress&&interruptAt===null;
-   let retreatAt=null,clearanceIdentity=null,clearanceFrames=0;
+   let retreatAt=null,clearanceIdentity=null,clearanceFrames=0,presentPath=null,heldEnvelope=null,presentSerial=0;
    const prismKeys=['xMin','xMax','y','zMin','zMax','thickness'];
    function validClearance(c){return retreatAt!==null&&now()-retreatAt<=4500&&now()<grant.expires&&c?.attempt===grant.revision&&c?.state===(openRetreat?'present':'absent')&&Number.isFinite(c.validUntil)&&now()<c.validUntil&&Number.isSafeInteger(c.attempt)&&Number.isSafeInteger(c.session)&&(!openRetreat||prismKeys.every(k=>Number.isFinite(c.region?.[k]))&&c.region.xMax>c.region.xMin&&c.region.zMax>c.region.zMin&&c.region.thickness>0);}
    function equalClearance(a,b){return validClearance(a)&&validClearance(b)&&a.attempt===b.attempt&&a.session===b.session&&(!openRetreat||prismKeys.every(k=>a.region[k]===b.region[k]));}
@@ -160,15 +161,49 @@ export async function checkNativeForearmFlow({h,call,depth,stats,scene=null,pixe
      if(now()-started>77000){failure('scenario time budget');await withdraw(firstError);break;}
      const lap=now();if(egress&&retreat&&(lap-retreatAt>4500||lap>=grant.expires)){failure('bounded egress deadline exceeded');break;}if(prevTick!==null&&lap-prevTick>100&&!retreat){failure('live control interval stale',lap-prevTick);await withdraw(firstError);}
      const dt=prevTick===null?1/60:Math.min(.033333333333,Math.max(.001,(lap-prevTick)/1000));prevTick=lap;
-     const releaseGeo=egress&&retreat?await clearance():null;
+     let releaseGeo=egress&&retreat?await clearance():null;
      const geom=releaseGeo?{data:{edge:null,physicalAbsent:releaseGeo.state==='absent'},stamp:now(),at:now()}:await currentGeometry();accountGeometry(geom);
      if(!retreat&&(!fresh(geom.stamp,geom.at,250)||!sameGeometry(admittedGeometry,geom.data)||h.touches()!==touchStart||now()>=grant.expires)){
       const s=observe(geom);failure('native geometry or grant changed before candidate',s.reason);await withdraw(firstError);continue;}
      if(retreat&&!releaseGeo&&(geom.data?.edge!==null||scene&&!geom.data?.physicalAbsent)){failure('present or unknown own window during local egress');break;}
      const prior=h.readDrawnSurface(visible);need(prior&&prior.id===visibleTicket.id&&prior.stamp===visibleTicket.stamp,'prior visible surface replaced');
+     const present=releaseGeo?.state==='present';
+     if(present){
+      // The older approach core has already relinquished its target. This
+      // separate path never consumes the old goal or acquires another grant.
+      need(flow.state.phase==='egress'&&flow.state.targetId===null,'present clearance cannot be a reach target');
+      if(!presentPath){
+       need(heldEnvelope&&heldEnvelope.ticket.id===prior.id&&heldEnvelope.ticket.stamp===prior.stamp&&exactPayload(heldEnvelope.ticket,prior),'missing exact last visible arm envelope');
+       const initial=armEnvelopeReceipt(heldEnvelope.receipt,prior,prior.id),region={...releaseGeo.region};
+       const plannedAt=now(),envelope=initial&&measureShelfSlideEnvelope(asset,visible,prior,initial,region);
+       const path=envelope&&createShelfEgressPath(asset,visible,region,envelope);
+       need(path&&path.total<=3.5,'no physically bounded present-window egress path');
+       result.presentEgress={planningMs:now()-plannedAt,plannedSeconds:path.total,region,initialEnvelope:initial,plannedEnvelope:envelope,depthGates:{},stages:{}};
+       // CPU candidate planning may have consumed the original observation's
+       // time budget. Obtain a fresh observation, never refresh its timestamp.
+       const updated=await clearance();
+       need(prismKeys.every(k=>updated.region[k]===region[k]),'clearance moved during present-window planning');
+       need(h.readDrawnSurface(visible)?.id===prior.id&&h.readDrawnSurface(visible)?.stamp===prior.stamp,'visible source changed during egress planning');
+       releaseGeo=updated;
+       presentPath={path,region,elapsed:0,depth:{},lastVisibleId:prior.id};
+      }else{
+       need(prismKeys.every(k=>releaseGeo.region[k]===presentPath.region[k])&&presentPath.lastVisibleId===prior.id,'present obstacle or last visible pose changed');
+      }
+     }
      p=engine.step(dt);
      const commandStamp=now();const input={asset,basePose:p,dt,begin:revision,target:retreat?null:target,geometryEpoch,meshEpoch:prior.meshEpoch,grantGeneration:grant.revision,authorized:!retreat,interrupted:retreat,withdraw:retreat,frameId:prior.id+1,stamp:commandStamp,now:commandStamp,surfaceLayers:prior.surfaceLayers};
-     const proposed=flow.propose(input);const req=proposed.proposal;
+     let proposed;
+     if(present){
+      const candidate=presentPath.path.sample(p,Math.min(presentPath.path.total,presentPath.elapsed+dt),presentPath.depth);
+      if(!candidate){failure('no locally feasible present-window egress candidate');break;}
+      // No progress mutation here. Advance only after this same candidate is
+      // swept, rechecked, rendered and observed against the unchanged edge.
+      const req=Object.freeze({...candidate,stage:'egress',table:null,targetId:null,proposalId:++presentSerial,
+       frameId:input.frameId,stamp:input.stamp,meshEpoch:input.meshEpoch,geometryEpoch:input.geometryEpoch,
+       grantGeneration:input.grantGeneration,surfaceLayers:input.surfaceLayers});
+      proposed={status:'pending',proposal:req};
+     }else proposed=flow.propose(input);
+     const req=proposed.proposal;
      if(proposed.status!=='pending'||!req){
       if(retreat&&flow.state.phase==='idle'){result.retired=true;result.phase='idle';break;}
       failure('no independently verifiable candidate',proposed.reason??proposed.frame?.reason??proposed.status);await withdraw(firstError);if(flow.state.phase==='idle'){result.retired=true;break;}continue;
@@ -210,7 +245,16 @@ export async function checkNativeForearmFlow({h,call,depth,stats,scene=null,pixe
      const receipt={proposalId:req.proposalId,frameId:s.id,stamp:req.stamp,meshEpoch:s.meshEpoch,geometryEpoch:req.geometryEpoch,grantGeneration:req.grantGeneration,targetId:req.targetId,surfaceLayers:q.r?.evaluatedMask??0,triangleIntersections:certificate?q.r.triangleIntersections:null,verifiedInsideVertices:certificate?q.r.verifiedInsideVertices:null,footSupported:certificate&&checked.foot.supported,kinematicSafe:certificate&&checked.kin.safe,sides:certificate?q.r.sides:null};
      // Neither command nor source stamp is regenerated at return; the native
      // receipt's request/frame/weights/epoch and actual layer mask must agree.
-     const resolved=flow.settle(receipt,{...input,now:end});
+     let resolved,presentEnvelope=null;
+     if(present){
+      presentEnvelope=armEnvelopeReceipt(q.r,s,s.id,prior);
+      const behind=side=>presentEnvelope&&presentEnvelope[side].maxZ<prism.zMin-2e-6;
+      const depthOK=(!req.needsDepth||behind(req.needsDepth))&&req.lowering.every(behind)&&sides.filter(k=>presentPath.depth[k]).every(behind);
+      const exact=certificate&&swept&&checked.foot.supported&&checked.kin.safe&&presentEnvelope&&depthOK;
+      if(!exact){failure('present-window egress depth or actual motion proof failed',{stage:req.stages,needsDepth:req.needsDepth,lowering:req.lowering,envelope:presentEnvelope,certificate});break;}
+      resolved={status:'settled',proofAccepted:true,frame:{...req,phase:req.complete?'idle':'egress',
+       near:req.stages.R==='rest'?0:1,far:req.stages.L==='rest'?0:1,contact:false,mayWitness:false}};
+     }else resolved=flow.settle(receipt,{...input,now:end});
      if(resolved.status!=='settled'||!resolved.proofAccepted){
       const reason=!certificate?(q.error??(q.exact?'overdue source/command or replaced visible frame':q.r?.reason??'mismatched native echo')):!checked.foot.supported?'actual shoes moved':!checked.kin.safe?'joint/hip/knee or wrist target limit':resolved.frame?.reason??resolved.reason??'bilateral preflight/held band failed';
       failure(reason,{stage:req.stage,target:prism,sourceAgeMs:end-s.stamp,commandAgeMs:end-req.stamp,foot:q.r?.foot,sides:q.r?.sides,kinematics:checked.kin,frame:resolved.frame?.phase??resolved.status});
@@ -233,6 +277,28 @@ export async function checkNativeForearmFlow({h,call,depth,stats,scene=null,pixe
        clearanceFrames++;result.clearanceFrames=clearanceFrames;result.clearanceScope=releaseGeo.state;result.sweptFrames=(result.sweptFrames??0)+(swept?1:0);
       }
       visible=frame.pose;visibleTicket=next;result.applied++;
+      if(present){
+       // The gate comes from the exact staged draw whose effective weights,
+       // matrices and current geometry were just matched to actual visibility.
+       // Never promote a receipt for a rejected or undisplayed candidate.
+       need(frame.elapsed>=presentPath.elapsed&&next.meshEpoch===prior.meshEpoch,'present egress commit identity changed');
+       if(frame.needsDepth){
+        const side=frame.needsDepth,v=presentEnvelope[side];
+        const depth=Object.freeze({...v,nearEdge:prism.zMin,visibleFrameId:next.id});
+        presentPath.depth[side]=depth;result.presentEgress.depthGates[side]=depth;
+       }
+       presentPath.elapsed=frame.elapsed;presentPath.lastVisibleId=next.id;
+       const key=frame.stages.L+'/'+frame.stages.R;result.presentEgress.stages[key]=(result.presentEgress.stages[key]??0)+1;
+       if(frame.complete){
+        need(presentPath.elapsed>=presentPath.path.total-1e-6&&sides.every(k=>presentPath.depth[k])&&
+         !visible.ownedForearmSupport&&!visible.ownedForearmEgress&&flow.state.targetId===null,
+         'present egress lacks actual neutral completion');
+        // The old pursuit was already revoked; discard it only after the
+        // separately verified route has ACTUALLY returned to neutral. The next
+        // scenario must establish its own new grant with the idle controller.
+        flow=createOwnedForearmFlowAsync(asset);result.presentEgress.actualNeutralVisibleId=next.id;
+       }
+      }
       const atAbort=!retreat&&interruptAt!==null&&frame.phase==='approach'&&frame.near>=interruptAt;
       const pixelKey=retreat?(label==='center'&&frame.phase==='idle'?'center-settled':frame.phase==='egress'&&frame.far===0&&frame.near<=(label==='center'?.55:.055)?(label==='center'?'center-after':'higher-after-close'):null):atAbort?'higher-before-close':frame.phase==='held'&&result.visibleProofs>=2?'center-held':null;
       const copied=pixels&&pixelKey?pixels.take(pixelKey,{pose:visible,ticket:next,geometry:current.data}):null;
@@ -248,7 +314,7 @@ export async function checkNativeForearmFlow({h,call,depth,stats,scene=null,pixe
         const m=footAndPose(rendered,next,req);const witness=equal&&m.foot.supported&&m.kin.safe?{targetId:target.id,frameId:next.id,stamp:next.stamp,meshEpoch:next.meshEpoch,surfaceLayers:rendered.r.evaluatedMask,triangleIntersections:rendered.r.triangleIntersections,verifiedInsideVertices:rendered.r.verifiedInsideVertices,footSupported:m.foot.supported,sides:rendered.r.sides}:null;
         const state=observe(realGeo,next,witness);
         if(previousVisibleStamp!==null)samples.visibleGaps.push(next.stamp-previousVisibleStamp);previousVisibleStamp=next.stamp;
-        if(witness){result.contactWitnesses++;result.lastVisible={id:next.id,stamp:next.stamp,sides:witness.sides,feet:rendered.r.foot,sourceAgeMs:now()-next.stamp,phase:state.phase};}
+        if(witness){heldEnvelope={ticket:next,receipt:rendered.r};result.contactWitnesses++;result.lastVisible={id:next.id,stamp:next.stamp,sides:witness.sides,feet:rendered.r.foot,sourceAgeMs:now()-next.stamp,phase:state.phase};}
         if(state.contact&&copied)pixels.commit(copied,{ticket:next,geometry:realGeo.data,proof:!!witness,contact:true});
         if(state.contact){shown.contact=true;result.contact=true;result.firstContact??={id:next.id,elapsedMs:now()-started,phase:state.phase};stableSince??=next.stamp;}
         if(!equal||state.phase==='released'){failure('independent visible support proof unavailable',{reason:rendered.error??rendered.r?.reason,sourceAge:verAt-next.stamp,state:state.phase});await withdraw(firstError);}

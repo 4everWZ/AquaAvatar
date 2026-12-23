@@ -27,13 +27,33 @@ struct Influence{uint32_t j;double w;};struct Weights{unsigned n;array<Influence
 struct Delta{uint32_t i;F v;}; struct Target{P max;vector<Delta>d;};
 struct Block{vector<B<8>>b;vector<uint32_t>used,f;};
 struct Parent{vector<B<6>>b;vector<Block>blocks;vector<F>base,current;vector<Weights>w;vector<Target>d;vector<double>effective;vector<uint32_t>joints;uint32_t generation=0;P extent{};};
-struct Sample{uint32_t p,v;};struct Arm{array<uint32_t,3>j;vector<Sample>arm,foot;};
+struct Sample{uint32_t p,v;};struct Arm{array<uint32_t,3>j;vector<Sample>arm,foot,envelope;};
 struct Model{unsigned N,J,lastFrame=0,epoch=1;vector<uint32_t>jointNodes;vector<M>ibm;vector<Parent>parents;array<Arm,2>arm;};
 vector<Sample> samples(istream&f){vector<Sample>a(rd<uint32_t>(f));for(auto&x:a){x.p=rd<uint32_t>(f);x.v=rd<uint32_t>(f);}return a;}
 Model load(istream&f){Model m;m.J=rd<uint32_t>(f);m.N=rd<uint32_t>(f);m.jointNodes.resize(m.J);m.ibm.resize(m.J);for(unsigned j=0;j<m.J;j++){m.jointNodes[j]=rd<uint32_t>(f);for(auto&v:m.ibm[j])v=rd<double>(f);}
 m.parents.resize(rd<uint32_t>(f));for(auto&p:m.parents){p.b=rb<6>(f);p.blocks.resize(rd<uint32_t>(f));for(auto&b:p.blocks){b.b=rb<8>(f);b.used=ru(f);b.f=ru(f);}p.base.resize(rd<uint32_t>(f));p.w.resize(p.base.size());for(auto&v:p.base)for(auto&x:v)x=rd<float>(f);for(auto&w:p.w){w.n=rd<uint32_t>(f);if(w.n>4)throw runtime_error("weight count");for(unsigned j=0;j<w.n;j++){w.w[j].j=rd<uint32_t>(f);w.w[j].w=rd<double>(f);p.joints.push_back(w.w[j].j);}}sort(p.joints.begin(),p.joints.end());p.joints.erase(unique(p.joints.begin(),p.joints.end()),p.joints.end());
 p.d.resize(rd<uint32_t>(f));for(auto&t:p.d){t.d.resize(rd<uint32_t>(f));for(auto&v:t.max)v=rd<double>(f);for(auto&d:t.d){d.i=rd<uint32_t>(f);for(auto&x:d.v)x=rd<float>(f);}}p.effective.resize(p.d.size());p.current=p.base;}
 for(auto&a:m.arm){for(auto&j:a.j)j=rd<uint32_t>(f);a.arm=samples(f);a.foot=samples(f);}return m;}
+// Fixed certified Q profiles have the same actual 18-node upper-arm subtree
+// on each side (including all finger bones). Collect only referenced source
+// vertices with >1% total arm influence, not the old sparse bearing sample.
+// These node intervals are verified against the immutable source in the
+// private preparation test and checked against the certified arm bindings.
+void prepareArmEnvelopes(Model&m){
+ if(m.arm[0].j!=array<uint32_t,3>{84,83,82}||m.arm[1].j!=array<uint32_t,3>{103,102,101})throw runtime_error("unsupported Q arm envelope binding");
+ for(unsigned k=0;k<m.parents.size();k++){
+  const auto&p=m.parents[k];vector<uint8_t> used(p.base.size());for(const auto&b:p.blocks)for(auto i:b.used)used[i]=1;
+  for(unsigned i=0;i<used.size();i++)if(used[i]){
+   double weights[2]={};const auto&w=p.w[i];
+   for(unsigned j=0;j<w.n;j++){const auto&g=w.w[j];uint32_t node=g.j<m.J?m.jointNodes[g.j]:g.j-m.J;
+    if(node>=67&&node<=84)weights[0]+=g.w;
+    if(node>=86&&node<=103)weights[1]+=g.w;
+   }
+   for(unsigned s=0;s<2;s++)if(weights[s]>.01)m.arm[s].envelope.push_back({k,i});
+  }
+ }
+ if(m.arm[0].envelope.size()!=18988||m.arm[1].envelope.size()!=19011)throw runtime_error("unsupported Q arm envelope coverage");
+}
 M mul(const M&a,const M&b){M o{};for(int j=0;j<4;j++)for(int i=0;i<4;i++)for(int k=0;k<4;k++)o[i+4*j]+=a[i+4*k]*b[k+4*j];return o;}
 P skAt(const Parent&p,const vector<F>&positions,unsigned i,const vector<M>&pal){P r{};auto&v=positions[i];auto&w=p.w[i];for(unsigned j=0;j<w.n;j++){auto&t=w.w[j];auto&m=pal[t.j];for(int k=0;k<3;k++)r[k]+=(m[k]*v[0]+m[k+4]*v[1]+m[k+8]*v[2]+m[k+12])*t.w;}return r;}
 P sk(const Parent&p,unsigned i,const vector<M>&pal){return skAt(p,p.current,i,pal);}
@@ -46,13 +66,13 @@ bool blockOutside(const Block&p,const vector<M>&w,const P&lo,const P&hi,const P&
 bool inside(P p,P lo,P hi){for(int k=0;k<3;k++)if(p[k]<lo[k]-eps||p[k]>hi[k]+eps)return false;return true;}
 bool tri(P a,P b,P c,const P&lo,const P&hi){for(int k=0;k<3;k++)if(min({a[k],b[k],c[k]})>hi[k]+eps||max({a[k],b[k],c[k]})<lo[k]-eps)return false;array<P,16> v{},o{};v[0]=a;v[1]=b;v[2]=c;int n=3;for(int k=0;k<3;k++)for(int side=0;side<2;side++){int count=0;double bd=side?hi[k]+eps:lo[k]-eps;double sign=side?-1:1;for(int i=0;i<n;i++){auto&a=v[i];auto&b=v[(i+1)%n];double x=(a[k]-bd)*sign,y=(b[k]-bd)*sign;if(x>=0)o[count++]=a;if((x>=0)!=(y>=0)){double r=x/(x-y);for(int d=0;d<3;d++)o[count][d]=a[d]+(b[d]-a[d])*r;count++;}}if(!count)return false;n=count;swap(v,o);}return n>0;}
 struct InputWeight{uint32_t generation;vector<double>w;};
-struct Witness{vector<double>t;double minGap=INFINITY,tilt=0,foot=INFINITY;};struct Result{int phase=0,mask=0;const char*reason="unknown";uint32_t blocks=0,verts=0,faces=0,updates=0;double elapsed=0,updateMs=0;array<Witness,2>w;};
+struct Witness{vector<double>t;double minGap=INFINITY,tilt=0,foot=INFINITY,armMinY=INFINITY,armMaxZ=-INFINITY;uint32_t armVertices=0;};struct Result{int phase=0,mask=0;const char*reason="unknown";uint32_t blocks=0,verts=0,faces=0,updates=0;double elapsed=0,updateMs=0;array<Witness,2>w;};
 void applyWeights(Parent&p,const InputWeight&g){p.current=p.base;
  // Renderer accumulates each active target in source order, storing Float32 after every individual addition.
  for(unsigned t=0;t<p.d.size();t++){double v=g.w[t];if(v<.001)continue;for(auto&d:p.d[t].d)for(int k=0;k<3;k++)p.current[d.i][k]=float(double(p.current[d.i][k])+double(d.v[k])*v);}
  p.extent={};for(unsigned v=0;v<p.base.size();v++)for(int k=0;k<3;k++)p.extent[k]=max(p.extent[k],abs(double(p.current[v][k])-double(p.base[v][k])));p.generation=g.generation;p.effective=g.w;}
 bool readWitness(Model&m,const vector<M>&w,const vector<M>&pal,const P&lo,const P&hi,Result&r){ for(int s=0;s<2;s++){auto&a=m.arm[s];auto&v=r.w[s];if(a.arm.empty())continue;P e=pos(w[a.j[1]]),h=pos(w[a.j[2]]),axis=sub(h,e);double ll=dot(axis,axis);if(ll<1e-12)return false;v.tilt=asin(clamp(axis[1]/sqrt(ll),-1.,1.))*180/3.141592653589793;
- for(auto&z:a.arm){P p=sk(m.parents[z.p],z.v,pal);double t=dot(sub(p,e),axis)/ll,gap=(p[1]-hi[1])*1000;if(t<.04||t>.85||p[0]<lo[0]||p[0]>hi[0]||p[2]<lo[2]||p[2]>hi[2])continue;v.minGap=min(v.minGap,gap);if(gap>=-.3&&gap<=3.5)v.t.push_back(t);}for(auto&z:a.foot)v.foot=min(v.foot,sk(m.parents[z.p],z.v,pal)[1]);sort(v.t.begin(),v.t.end());}
+ for(auto&z:a.arm){P p=sk(m.parents[z.p],z.v,pal);double t=dot(sub(p,e),axis)/ll,gap=(p[1]-hi[1])*1000;if(t<.04||t>.85||p[0]<lo[0]||p[0]>hi[0]||p[2]<lo[2]||p[2]>hi[2])continue;v.minGap=min(v.minGap,gap);if(gap>=-.3&&gap<=3.5)v.t.push_back(t);}for(auto&z:a.foot)v.foot=min(v.foot,sk(m.parents[z.p],z.v,pal)[1]);sort(v.t.begin(),v.t.end());for(const auto&z:a.envelope){P p=sk(m.parents[z.p],z.v,pal);v.armMinY=min(v.armMinY,p[1]);v.armMaxZ=max(v.armMaxZ,p[2]);v.armVertices++;}}
  return true;
 }
 Result evaluate(Model&m,const vector<M>&w,const P&lo,const P&hi,const vector<InputWeight>&G,uint32_t mesh,uint32_t frame,uint32_t weightFrame,uint32_t demanded,uint32_t supplied,double budget){
@@ -130,6 +150,16 @@ void reply(const Identity&i,const Result&r,double elapsed,const Identity*from=nu
  if(!clear)cout<<"null,\"foot\":null";else{
  cout<<"{";for(int j=0;j<2;j++){if(j)cout<<",";auto&v=r.w[j];cout<<"\""<<(j?"R":"L")<<"\":{\"near\":"<<v.t.size()<<",\"span\":"<<(v.t.empty()?0:v.t.back()-v.t.front())<<",\"minGap\":";if(isfinite(v.minGap))cout<<v.minGap;else cout<<"null";cout<<",\"tilt\":"<<v.tilt<<",\"longitudinal\":[";for(unsigned k=0;k<v.t.size();k++){if(k)cout<<",";cout<<v.t[k];}cout<<"]}";}cout<<"},\"foot\":{\"L\":";if(isfinite(r.w[0].foot))cout<<r.w[0].foot;else cout<<"null";cout<<",\"R\":";if(isfinite(r.w[1].foot))cout<<r.w[1].foot;else cout<<"null";cout<<"}";
  }
+ if(clear){
+  cout<<",\"armEnvelope\":{";
+  for(int j=0;j<2;j++){
+   if(j)cout<<",";const auto&v=r.w[j];
+   cout<<"\""<<(j?"R":"L")<<"\":{\"frameId\":"<<i.frame<<",\"meshEpoch\":"<<i.epoch<<",\"count\":"<<v.armVertices<<",\"minY\":";
+   if(isfinite(v.armMinY))cout<<v.armMinY;else cout<<"null";
+   cout<<",\"maxZ\":";if(isfinite(v.armMaxZ))cout<<v.armMaxZ;else cout<<"null";
+   cout<<"}";
+  }cout<<"}";
+ }else cout<<",\"armEnvelope\":null";
  if(from)cout<<",\"swept\":true,\"sweptClear\":"<<(clear?"true":"false")<<",\"interpolation\":\"linear-vertex\",\"fromPoseFrameId\":"<<from->frame<<",\"fromWeightFrameId\":"<<from->weightFrame;
  cout<<"}\n"<<flush;
 }
@@ -172,7 +202,7 @@ int main(int argc,char**argv){
  _setmode(_fileno(stdin),_O_BINARY);ios::sync_with_stdio(false);cin.tie(nullptr);
  auto init=C::now();const string meshFile=string(argv[1])+"/morph-mesh.bin";auto m=loadVerified(meshFile);m.epoch=(uint32_t)epoch64;
  vector<unsigned> morph;size_t targets=0;for(unsigned p=0;p<m.parents.size();p++)if(!m.parents[p].d.empty()){morph.push_back(p);targets+=m.parents[p].d.size();}
- if(m.N!=329||m.parents.size()!=191||morph.size()!=33||targets!=4653)throw runtime_error("unsupported asset shape");
+ if(m.N!=329||m.parents.size()!=191||morph.size()!=33||targets!=4653)throw runtime_error("unsupported asset shape");prepareArmEnvelopes(m);
  const size_t payloadBytes=8*4+6*8+size_t(m.N)*16*4+morph.size()*12+targets*8;constexpr uint32_t magic=0x33465141,sweepMagic=0x53465141,version=1;
  const size_t frameBytes=12+payloadBytes,sweepBytes=2*frameBytes;
  vector<M>w(m.N);vector<InputWeight>g(m.parents.size());for(unsigned p:morph)g[p].w.resize(m.parents[p].d.size());

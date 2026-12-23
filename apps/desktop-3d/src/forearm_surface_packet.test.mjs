@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {originalQSurfaceEncoder,matchesSurfaceReceipt,encodeSweptSurface,matchesSweptSurfaceReceipt} from './forearm_surface_packet.mjs';
+import {originalQSurfaceEncoder,matchesSurfaceReceipt,encodeSweptSurface,matchesSweptSurfaceReceipt,armEnvelopeReceipt} from './forearm_surface_packet.mjs';
 const table={xMin:-.14,xMax:.14,y:.497,zMin:.149,zMax:.280,thickness:.025};
 function sample(){
   const rig={nodes:Array.from({length:329},(_,i)=>({mesh:i<191?190-i:null})),meshes:Array.from({length:191},(_,i)=>({primitives:[i<33?{targets:Array(141)}:{}]}))};
@@ -56,4 +56,18 @@ test('endpoint-only or wrong/missing swept receipt cannot authorize display',()=
     {...swept,interpolation:'samples'},{...swept,triangleIntersections:1},
     {...swept,evaluatedMask:1},{...swept,assetEpoch:2}])
     assert.equal(matchesSweptSurfaceReceipt(p,from,to,11),false);
+});
+
+test('full arm envelope is bound to the same exact frame and complete source region',()=>{
+ const {from,to,receipt,swept}=sweepSample(),armEnvelope={
+  L:{frameId:11,meshEpoch:1,count:18988,minY:.48,maxZ:.12},
+  R:{frameId:11,meshEpoch:1,count:19011,minY:.49,maxZ:.11}
+ };
+ assert.deepEqual(armEnvelopeReceipt({...receipt,armEnvelope},to,11),armEnvelope);
+ assert.deepEqual(armEnvelopeReceipt({...swept,armEnvelope},to,11,from),armEnvelope);
+ assert.equal(armEnvelopeReceipt({...receipt,armEnvelope},to,11,from),null);
+ for(const changes of [{frameId:10},{meshEpoch:2},{count:18987},{maxZ:NaN},{minY:Infinity}]){
+  assert.equal(armEnvelopeReceipt({...swept,armEnvelope:{...armEnvelope,L:{...armEnvelope.L,...changes}}},to,11,from),null);
+ }
+ assert.equal(armEnvelopeReceipt({...swept,phase:'unknown',armEnvelope},to,11,from),null);
 });

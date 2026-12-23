@@ -67,3 +67,17 @@ export function matchesSweptSurfaceReceipt(r,from,to,requestId){
     r.fromPoseFrameId===from.id&&r.fromWeightFrameId===from.id&&
     matchesSurfaceReceipt(r,to,requestId);
 }
+
+// These full actual arm envelopes are independent of the current prism and
+// bound to the candidate's exact certified pose, not the sparse bearing band.
+export function armEnvelopeReceipt(r,ticket,requestId,prior=null){
+ if(!(prior?matchesSweptSurfaceReceipt(r,prior,ticket,requestId):matchesSurfaceReceipt(r,ticket,requestId)))return null;
+ const result={};
+ for(const [s,count]of [['L',18988],['R',19011]]){
+  const v=r.armEnvelope?.[s];
+  if(!v||v.frameId!==ticket.id||v.meshEpoch!==ticket.meshEpoch||v.count!==count||
+      !Number.isFinite(v.minY)||!Number.isFinite(v.maxZ))return null;
+  result[s]=Object.freeze({frameId:v.frameId,meshEpoch:v.meshEpoch,count,minY:v.minY,maxZ:v.maxZ});
+ }
+ return Object.freeze(result);
+}
