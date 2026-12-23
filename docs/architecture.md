@@ -17,8 +17,8 @@
 
 ## 2. 两阶段神经骨骼运动
 
-- **阶段一（实时主线，`packages/motion-engine/`）**：轻量级 Phase-Conditioned MLP/GRU 自回归策略，纯本地 TypedArray 推理，CPU 单步延迟目标 `<1 ms @ 60Hz`。以 `(当前姿态 q, 速度 v, 相位 sin/cos, 自然语言意图向量 z_intent, 空间目标)` 连续驱动骨骼与 BlendShape，支持任意中途打断、反转与平滑衔接，杜绝 GIF/片段循环和帧索引回放。
-- **阶段二（离线蒸馏，`tools/motion-train/`）**：后续通过离线 Teacher-Trajectory / Text-to-Motion (T2M) 数据与 DAgger 风格调度采样蒸馏出更丰富的连续动作策略，并导出 `<2 MB` 权重包供阶段一运行时加载。
+- **实时运动**（`packages/motion-engine/`）：相位调制的残差 MLP 逐步读取姿态、速度、动作意图和空间目标，预测身体加速度。需要移动时，独立导航网络给出速度、转向与步态；宿主用实际角色的骨架、持物目标和逆运动学把指令落实到动作。显式注视能暂时占用头眼通道，同时保留读书时的双手和座点。计算范围和 Orin 实测见[动作基准](../tools/motion-train/README.md#jetson-orin-nano-cpu-motion-loop)。
+- **离线学习**（`tools/motion-train/`）：现有身体策略学习解析教师生成的轨迹，并对模型自己的状态做调度采样。可学到的动作与几何控制分开验证：[真实双骨架消融](../tools/motion-train/README.md#which-movement-comes-from-the-body-network)显示，转向时的头肩和开心时的手位受学习分量影响，落脚、坐读与事件触发的尾摆在同组对照中保留。新增道具或衣料动作先验证教师的姿态、接触和质量，再以完全未参与拟合的目标和动作复验。
 - **硬物理与审美约束**：支撑脚锁定防滑、关节限位与角速度上限、**7 骨鲸尾（`Tail_01..Tail_07` + `Tail_Fluke_L/R`）惯性链 + 地面防穿插 + 严格轴向防翻面约束**、发束/鳍耳/裙摆 SpringBone 次级动力学、BlendShape 严格钳制在 `[0, 1]`。
 
 ## 3. Blender 5.x 建模与资产导出

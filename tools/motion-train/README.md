@@ -66,6 +66,19 @@ On the independent closed-loop evaluator (seed 27191):
 
 These measurements use the simulated feet and Chibi reference proportions. They verify seeded continuous navigation, contact-state transitions and network dependence. Actual skinning, rendered contact and motion quality in both forms remain separate desktop and art acceptance work.
 
+## Which movement comes from the body network?
+
+Run `node tools/motion-train/evaluate_body_residual.mjs --out NEW_PRIVATE_DIRECTORY` with the local navigation weights and both r18 rigs available. Add `--traces` to save every step. Four fixed scenarios (idle, walk and reverse, read and glance, affect) compare the trained policy with a copy in which only the 22 skeletal acceleration outputs are zero. The original is repeated as a control. Both forms use the same weights, explicit targets, navigation, IK and body constraints.
+
+| Action | Paired result on actual Q / Mature r18 rigs |
+| --- | --- |
+| Reverse a walking target | Peak head-direction difference: 45.18° / 45.15°. Largest palm displacement relative to the pelvis: 131 / 126 mm. Both variants followed the same root path. |
+| Happy reaction | Peak palm difference: 67 / 85 mm. The event-driven tail swing remained identical. |
+| Read, glance aside, return | Both variants kept their seated support and produced the side glance. During the glance the head-direction difference was at most 0.74° and the palm differences at most 5.7 / 8.6 mm. |
+| Rest after settling | Head-direction differences stayed below 0.5°; palm differences stayed below 2.0 / 3.5 mm. |
+
+The two original-weight runs matched on every node matrix in all 4,200 paired steps. Across the ablation, root trajectory, phase, navigation commands, foot nodes and seat anchor remained the same. In a blind comparison of matched 400px clothed renders, the trained version had a clearly turned head and shoulders in both walking examples; the happy examples differed most in hand placement. At the peak of one reversal the trained head pointed about 35° past the current goal, so this test establishes causal influence on posture, not which head movement looks best. Source, full traces, representative matrices and the anonymized stills are in the private study `.local/reviews/runtime/body-policy-ablation.zip`.
+
 ## Jetson Orin Nano: CPU motion loop
 
 The two trained policies ran on an Orin Nano 8 GB using its existing GJS 1.72.4 runtime. The trial followed seven continuous stages: idle, walk, reverse, stop, sit and read, glance aside, return to the book. After 1,380 warm-up frames, 1,380 frames were paced at 60 Hz over 23.00 s. On one CPU core at low priority, the motion step took 0.351 / 0.527 / 0.689 ms (p50 / p95 / p99). Including the Chibi mapping for 41 bones and 56 expression channels, contract validation and per-frame fixture checks, p95 / p99 were 0.908 / 1.200 ms. The process used 1.20 CPU seconds (5.22% of one core) and peaked at 47.88 MiB RSS. This covers motion control and rig output; rendering the mesh and running an Omni model alongside it are separate tests.
