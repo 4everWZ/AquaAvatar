@@ -16,11 +16,12 @@ pub(super) struct AutonomySession {
     bubble: crate::life::toys::BubbleOpportunity,
     // Only consecutive permitted samples of this own desktop nap count.
     watched_rest: Option<(u64, Instant, Instant)>,
+    pub(super) watched_tail: Option<(u64, [f64;2], Instant, Instant)>,
 }
 
 impl AutonomySession {
     pub(super) fn new() -> Self {
-        Self { desktop: false, next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None, residence: None, pointer_review: None, watched_rest: None, bubble: Default::default() }
+        Self { desktop: false, next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None, residence: None, pointer_review: None, watched_rest: None, watched_tail: None, bubble: Default::default() }
     }
 
     fn clock(&self, world: &WorldState, busy: bool) -> Clock {
@@ -47,6 +48,16 @@ impl AutonomySession {
         };
         self.watched_rest=Some((rev,since,now));now.saturating_duration_since(since).as_secs()
     }
+    fn observe_tail(&mut self, now: Instant, rev: u64, point: [f64;2], allowed: bool) -> u64 {
+        if !allowed { self.watched_tail=None; return 0; }
+        let (anchor,since)=match self.watched_tail {
+            Some((prior,p,since,last)) if prior==rev && autonomy::distance(p,point)<0.012
+                && now.checked_duration_since(last).is_some_and(|age|age<=Duration::from_secs(3))=>(p,since),
+            _=>(point,now),
+        };
+        self.watched_tail=Some((rev,anchor,since,now));
+        now.saturating_duration_since(since).as_secs()
+    }
     fn observe_residence(&mut self, now: Instant, context: AutonomyContext, stationary: bool) -> u64 {
         if !context.visible || !stationary {
             self.residence = None;
@@ -67,7 +78,7 @@ pub(super) struct AutonomyRun {
 impl State {
     pub(super) fn cancel_autonomy_run(&mut self, owner: Option<usize>) {
         // A foreground send or call can start and finish between desktop ticks.
-        if owner.is_none(){for s in &mut self.sessions{s.autonomy.watched_rest=None;}}
+        if owner.is_none(){for s in &mut self.sessions{s.autonomy.watched_rest=None;s.autonomy.watched_tail=None;s.world.life.cancel_private_tail();}}
         if self.autonomy_run.as_ref().is_some_and(|run| owner.is_none_or(|id| run.owner == id)) {
             if let Some(run) = self.autonomy_run.take() {
                 run.cancel.store(true, Ordering::Release);
@@ -84,6 +95,7 @@ impl Session {
         self.autonomy.dwell();
         self.autonomy.residence = None;
         self.autonomy.watched_rest = None;
+        self.autonomy.watched_tail = None;
         self.autonomy.bubble = Default::default();
         if next != self.world.life {
             if let Err(error) = self.commit_life(store, id, clock, next.clone()) {
@@ -251,6 +263,7 @@ impl Chat {
             let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
             let busy = state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send);
             let foreground = state.active.is_some() || state.invitation.is_some();
+            let pending_decision = state.autonomy_run.is_some();
             let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
             if !authorized() {
                 return Ok(session.world.life_snapshot());
@@ -275,7 +288,16 @@ impl Chat {
             let contact_quiet = session.world.last_direct_contact_age(now).is_none_or(|age|age.as_secs()>=crate::life::toys::QUIET_NAP_SECS);
             next.autonomy_poll(context, clock);
             let own_outing=next.consider_own_play(view_widths,context,clock,quiet,observing && contact_quiet && authorized());
+            let can_micro = view_widths.is_some() && observing && contact_quiet && !pending_decision &&
+                next.autonomy_stationary() && next.autonomy_eligible(clock) && authorized();
+            if !can_micro { next.cancel_private_tail(); }
+            let still=session.autonomy.observe_tail(now,next.revision(),context.point,can_micro);
+            let own_tail=next.consider_own_tail(context,clock,still);
             session.commit_life(&self.store, id, clock, next)?;
+            if own_tail {
+                session.autonomy.next_due=session.autonomy.next_due.max(now+Duration::from_secs(3));
+                return Ok(session.world.life_snapshot());
+            }
             if own_outing {session.autonomy.bubble=crate::life::toys::BubbleOpportunity::Walking(session.world.life.revision());}
             session.reading_visible = context.visible && clock.can_read;
             if session.autonomy.daytime_verify { session.world.refresh_with_clock(Instant::now(), 14, 1); }
@@ -361,6 +383,19 @@ mod tests {
     use super::*;
     use crate::autonomy::{Attention, DecisionSource};
     use crate::care_perception::AppCategory;
+
+    #[test]
+    fn private_tail_dwell_resets_on_motion_gap_new_activity_or_lost_consent() {
+        let mut s=AutonomySession::new();
+        let start=Instant::now();
+        let pt=[0.4,0.8];
+        for sec in 0..=24 { assert_eq!(s.observe_tail(start+Duration::from_secs(sec),3,pt,true),sec); }
+        assert_eq!(s.observe_tail(start+Duration::from_secs(25),3,[0.45,0.8],true),0);
+        assert_eq!(s.observe_tail(start+Duration::from_secs(29),3,[0.45,0.8],true),0);
+        assert_eq!(s.observe_tail(start+Duration::from_secs(30),4,[0.45,0.8],true),0);
+        assert_eq!(s.observe_tail(start+Duration::from_secs(31),4,[0.45,0.8],false),0);
+        assert_eq!(s.observe_tail(start+Duration::from_secs(32),4,[0.45,0.8],true),0);
+    }
 
     fn context() -> AutonomyContext {
         AutonomyContext {

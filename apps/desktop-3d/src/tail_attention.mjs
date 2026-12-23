@@ -2,10 +2,10 @@
 // Reach is relative to the selected rig, not the desktop or its DPI.
 export function createTailAttention(engine) {
   let target, anchor, entered, settled, revision = 0;
-  let request, expires = 0, cue = null, discarded = false;
+  let request, expires = 0, cue = null, discarded = false, seen = 0, activeId = null, privateGesture = false;
   function release() {
     if (request) engine.setTailIntent(null);
-    request = null;
+    request = null;activeId=null;privateGesture=false;
   }
   function clear() {
     if (target) revision++;
@@ -30,10 +30,20 @@ export function createTailAttention(engine) {
       : distance < .79 ? 'nearby' : 'at_reach';
     if (request?.pointer) engine.setTailTarget(target);
   }
-  function apply(next, observation, now) {
+  function apply(next, observation, now, lease=null) {
     if (!next) {
       discarded = false;
       return release();
+    }
+    if (lease) {
+      if(request && now>=expires)release();
+      const remaining=lease.until*1000-lease.wall;
+      if(!Number.isSafeInteger(lease.id)||lease.id<=0||!Number.isFinite(remaining)||lease.id<seen)return;
+      if (!request && lease.id===seen) return; // spent/revoked/expired in this renderer
+      if (lease.id>seen) {seen=lease.id;release();}
+      if (remaining<=0 || lease.interrupted) return release();
+      if(activeId===null)expires=now+Math.min(next.seconds*1000,remaining);
+      activeId=lease.id;privateGesture=lease.private===true;
     }
     // Do not attach a delayed reply to a *new* visit to the same spot.
     if (next.pointer && (discarded || !target || observation !== revision)) {
@@ -42,7 +52,7 @@ export function createTailAttention(engine) {
     }
     discarded = false;
     const { lift, extension, curl, pointer, seconds } = next;
-    if (!request || ['lift','extension','curl','pointer','seconds'].some(k => next[k] !== request[k])) {
+    if (!lease && (!request || ['lift','extension','curl','pointer','seconds'].some(k => next[k] !== request[k]))) {
       expires = now + seconds * 1000;
     }
     request = next;
@@ -51,7 +61,11 @@ export function createTailAttention(engine) {
   return {
     sample, clear, apply,
     observe: () => ({ cue: discarded ? null : cue, revision }),
-    restore: now => { if (request) apply(request, revision, now); },
+    interruptPrivate: () => {if(privateGesture)release();},
+    restore: now => {
+      if(request && now<expires)engine.setTailIntent({lift:request.lift,extension:request.extension,curl:request.curl,...(request.pointer&&{target,wrapNormal:[0,0,1]})});
+      else if(request)release();
+    },
     tick: now => { if (request && now >= expires) release(); },
     reset: () => { clear(); release(); discarded = false; },
   };

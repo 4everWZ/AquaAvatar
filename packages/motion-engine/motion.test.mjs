@@ -28,6 +28,28 @@ import { AUTONOMY_MOODS } from './intent_encoder.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DT = 1 / 60;
 
+test('quiet, supported poses release the learned gait while one small tail intent remains visible', () => {
+  for (const prompt of ['idle', 'sit', 'read']) {
+    const e = createMotionEngine({ autoBlink: false });
+    e.setIntent({ prompt, mood:'calm', spatialTarget:[0,0,0] });
+    let f;
+    for (let t=0;t<300;t++) f=e.step(DT);
+    const abc=({x,y,z})=>[x,y,z];
+    const prev=abc(f.tailBones.at(-1));
+    let still=0;
+    for (let i=0;i<600;i++) { f=e.step(DT);const tip=abc(f.tailBones.at(-1));still=Math.max(still,Math.hypot(...tip.map((v,k)=>v-prev[k]))); }
+    assert.ok(still<.0001,prompt+' leaked gait: '+still);
+    e.setTailIntent({lift:.008,extension:.003,curl:.010});
+    for (let i=0;i<90;i++) f=e.step(DT);
+    const active=abc(f.tailBones.at(-1));
+    assert.ok(Math.hypot(...active.map((v,k)=>v-prev[k]))>.001,prompt+' suppressed explicit micro gesture');
+    e.setTailIntent(null);
+    for (let i=0;i<150;i++) f=e.step(DT);
+    const returned=abc(f.tailBones.at(-1));
+    assert.ok(Math.hypot(...returned.map((v,k)=>v-prev[k]))<.00015,prompt+' did not return to rest');
+  }
+});
+
 test('authorized Rust moods match continuous affect modifiers and change the actual neural pose', () => {
   const source = fs.readFileSync(path.join(__dirname, '../companion/src/autonomy.rs'), 'utf8');
   const list = source.match(/const\s+MOODS\s*:\s*&\[\s*&str\s*\]\s*=\s*&\[([\s\S]*?)\]\s*;/);

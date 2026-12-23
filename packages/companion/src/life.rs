@@ -71,6 +71,12 @@ pub struct LifeSnapshot {
     pub last_decision: Option<DecisionRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<crate::autonomy::TailIntent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail_serial: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail_until: Option<u64>,
+    #[serde(default)]
+    pub tail_private: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_motion: Vec<MotionRecord>,
     pub changed_at: u64,
@@ -293,6 +299,13 @@ pub struct Life {
     // A restart must never replay a transient aim at a different object.
     #[serde(skip)]
     tail: Option<(crate::autonomy::TailIntent, u64)>,
+    #[serde(skip)]
+    tail_serial: u64,
+    #[serde(skip)]
+    tail_private: bool,
+    // Native cooldown survives restarts; never persist the gesture itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_own_tail: Option<(u64, u64)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     recent_motion: Vec<MotionRecord>,
     #[serde(default)]
@@ -319,6 +332,9 @@ impl Life {
             last_play_at: None,
             last_decision: None,
             tail: None,
+            tail_serial: 0,
+            tail_private: false,
+            last_own_tail: None,
             recent_motion: Vec::new(),
             events: Vec::new(),
         }
@@ -433,6 +449,9 @@ impl Life {
             toys: self.toys.clone(),
             last_decision: self.last_decision,
             tail: self.tail.map(|(intent, _)| intent),
+            tail_serial: self.tail.map(|_| self.tail_serial),
+            tail_until: self.tail.map(|(_, until)| until),
+            tail_private: self.tail.is_some() && self.tail_private,
             recent_motion: self.recent_motion.clone(),
             changed_at: self.changed_at,
             next_at: self.next_at,
@@ -591,6 +610,33 @@ impl Life {
         self.poll_with_policy(clock, false);
     }
 
+    pub(crate) fn cancel_private_tail(&mut self) {
+        if self.tail_private { self.tail = None; }
+        self.tail_private = false;
+    }
+
+    pub(crate) fn consider_own_tail(&mut self, context: AutonomyContext, clock: Clock, quiet_seconds: u64) -> bool {
+        use crate::autonomy::{Attention, TailIntent};
+        if quiet_seconds < 24 || clock.busy || !clock.lively || clock.night() ||
+            context.fullscreen || !context.eligible() || context.pointer.is_some() ||
+            matches!(context.attention, Attention::Focused | Attention::Engaged) ||
+            !self.autonomy_stationary() || !self.autonomy_eligible(clock) || self.energy() < 65 ||
+            self.tail.is_some() ||
+            self.last_own_tail.is_some_and(|(rev, at)| rev == self.revision || clock.now.checked_sub(at).is_none_or(|age| age < 600))
+        { return false; }
+        // A quiet timer alone is not a reason to perform. A recent completed outing at this
+        // location gives the body one brief opportunity to shift away from the approached side.
+        let Some(arrival)=self.recent_motion.last().filter(|r| r.outcome==MotionOutcome::Arrived
+            && r.at.and_then(|at|clock.now.checked_sub(at)).is_some_and(|age|age<=150)
+            && crate::autonomy::distance(r.point,context.point)<0.035) else { return false; };
+        let sign=if arrival.point[0]<0.5 { 1. } else { -1. };
+        let intent=TailIntent { lift: 0.008, extension: 0.003, curl: sign * 0.010, pointer: false, seconds: 2 };
+        if self.apply_autonomy(Decision::Tail(intent),DecisionSource::Offline,context,clock).is_err() { return false; }
+        self.tail_private=true;
+        self.last_own_tail=Some((self.revision, clock.now));
+        true
+    }
+
     pub(crate) fn autonomy_eligible(&self, clock: Clock) -> bool {
         self.toys.is_none() && !clock.busy && self.autonomy_body_eligible()
     }
@@ -620,6 +666,8 @@ impl Life {
         match decision {
             Decision::Keep => (),
             Decision::Tail(tail) => {
+                self.tail_serial = self.tail_serial.saturating_add(1);
+                self.tail_private = false;
                 self.tail = Some((tail, clock.now.saturating_add(u64::from(tail.seconds))));
             }
             Decision::Stop => {

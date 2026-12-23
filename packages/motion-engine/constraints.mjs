@@ -577,15 +577,17 @@ export function createConstraintsLayer(options = {}) {
     // can move a resting tail without requiring the body to travel.
     const expressive = clamp((activity - 0.20) / 0.80, 0, 1);
     const effort = Math.max(bodyMotion, expressive);
-    const stroke = Math.sin(phase) * waveAmp * (0.045 + 0.70 * effort);
+    // The learned gait runs continuously. A stationary, calm body releases it; explicit tail controls, touch and segment inertia still update.
+    const phaseGain = clamp((effort - 0.025) / 0.25, 0, 1);
+    const stroke = Math.sin(phase) * waveAmp * (0.045 + 0.70 * effort) * phaseGain;
     const rootYawDrive = clamp(
-      baseYawCmd * 0.72 - yawRate * 0.18 - yawAccel * 0.015
+      baseYawCmd * 0.72 * phaseGain - yawRate * 0.18 - yawAccel * 0.015
         - lateralVel * 0.26 - lateralAccel * 0.055
         + stroke * (0.20 + 0.80 * effort) * (1 - swimBlend * 0.5),
       -0.72, 0.72,
     );
     const rootPitchDrive = clamp(
-      basePitchCmd * 0.58 + q[9] * 0.16 - forwardAccel * 0.045
+      (basePitchCmd * 0.58 + q[9] * 0.16) * phaseGain - forwardAccel * 0.045
         - ay * 0.035 - rootVelY * 0.12 + stroke * (0.08 + 0.16 * effort + 0.95 * swimBlend),
       -0.36, 0.42,
     );
@@ -622,13 +624,13 @@ export function createConstraintsLayer(options = {}) {
       // command shares the learned phase with a spatial lag down the chain;
       // this preserves the stroke at faster policy rhythms where the passive
       // propagation alone is naturally strongly attenuated.
-      const activeBend = i === 0 ? 0 : Math.sin(phase - 1.8 * t) * waveAmp * expressive * (0.14 + 0.16 * t);
+      const activeBend = i === 0 ? 0 : Math.sin(phase - 1.8 * t) * waveAmp * expressive * phaseGain * (0.14 + 0.16 * t);
       const targetYaw = clamp(control.yaw[i] + (dynamicsYaw + activeBend) * dynamicGain, -TAIL_MAX_LOCAL_YAW, TAIL_MAX_LOCAL_YAW);
       const restLocalPitch = i === 0 ? TAIL_REST_WORLD_PITCH[0] : (TAIL_REST_WORLD_PITCH[i] - TAIL_REST_WORLD_PITCH[i - 1]);
       const pitchBend = i === 0 ? tailDrivePitch[i] * 0.6
         : tailDrivePitch[i] * (0.15 + 0.12 * t) + (tailDrivePitch[i] - previousPitchDrive) * 0.86;
       const targetPitch = (tailShapeBlend > 0.001 ? control.pitch[i] : restLocalPitch)
-        + (pitchBend + (i === TAIL_BONE_COUNT - 1 ? flukeTrim : 0)) * dynamicGain
+        + (pitchBend + (i === TAIL_BONE_COUNT - 1 ? flukeTrim * phaseGain : 0)) * dynamicGain
         + touchLift*(.018+.072*t); // small distributed deflection, before spring/floor limits
 
       // Gentle banking roll driven by yaw turn & wave, tightly capped per-bone

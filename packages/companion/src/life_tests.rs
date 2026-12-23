@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn a_private_tail_is_one_lease_per_activity_and_cooldown() {
+    use crate::autonomy::Attention;
+    let c=AutonomyContext {point:[0.4,0.8],visible:true,allow_motion:true,attention:Attention::Free,fullscreen:false,category:None,pointer:None};
+    let mut life=Life::new(100);
+    let clock=Clock {lively:true,..at(124,14)};
+    assert!(!life.consider_own_tail(c,clock,90)); // standing still alone need never trigger a gesture
+    life.recent_motion.push(MotionRecord { point:c.point, target:c.point, outcome:MotionOutcome::Blocked, at:Some(99) });
+    assert!(!life.consider_own_tail(c,clock,24));
+    life.recent_motion.last_mut().unwrap().outcome=MotionOutcome::Arrived;
+    assert!(!life.consider_own_tail(AutonomyContext {point:[0.7,0.8],..c},clock,24));
+    assert!(!life.consider_own_tail(c,Clock {now:300,..clock},24)); // an old arrival is not a new reason
+    assert!(!life.consider_own_tail(c,clock,23));
+    assert!(!life.consider_own_tail(AutonomyContext {attention:Attention::Focused,..c},clock,24));
+    assert!(!life.consider_own_tail(AutonomyContext {fullscreen:true,..c},clock,24));
+    assert!(!life.consider_own_tail(AutonomyContext {allow_motion:false,..c},clock,24));
+    assert!(!life.consider_own_tail(c,Clock {busy:true,..clock},24));
+    assert!(life.consider_own_tail(c,clock,24));
+    let chosen=life.snapshot();
+    assert!(chosen.tail_private && chosen.tail_serial==Some(1) && chosen.tail_until==Some(126));
+    assert_eq!(chosen.tail.unwrap().lift,0.008);
+    assert!(!life.consider_own_tail(c,clock,24));
+    life.cancel_private_tail();
+    assert!(life.snapshot().tail.is_none());
+    assert!(!life.consider_own_tail(c,Clock {now:130,..clock},30));
+    let mut resumed:Life=serde_json::from_str(&serde_json::to_string(&life).unwrap()).unwrap();
+    assert!(resumed.snapshot().tail_serial.is_none());
+    assert!(!resumed.consider_own_tail(c,Clock {now:200,..clock},30));
+    life.autonomy_poll(c,Clock {now:126,..clock});
+    assert!(life.snapshot().tail.is_none());
+}
+
+#[test]
 fn tail_directive_does_not_replace_or_renew_navigation_and_cannot_resume_after_restart() {
     use crate::autonomy::{Attention, TailIntent};
     let mut life = Life::new(100);

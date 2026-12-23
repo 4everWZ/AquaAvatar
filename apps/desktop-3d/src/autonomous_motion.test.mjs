@@ -9,6 +9,39 @@ import { tailSpan } from '../../../packages/motion-engine/tail_control.mjs';
 import { createTailAttention } from './tail_attention.mjs';
 import { validateMotionIntent } from '../../../packages/contracts/motion.mjs';
 
+test('native tail leases do not renew, restore stale snapshots, or replay after touch', () => {
+  const calls=[];
+  const t=createTailAttention({setTailIntent:v=>calls.push(v),setTailTarget:()=>{}});
+  const intent={pointer:false,seconds:2,lift:.008,extension:.003,curl:.010};
+  const lease=(id,wall=100000,extra={})=>({id,until:102,wall,private:true,...extra});
+  t.apply(intent,0,0,lease(1));
+  assert.equal(calls.length,1);
+  t.apply(intent,0,1500,lease(1,101500));
+  t.tick(2001);
+  assert.equal(calls.at(-1),null);
+  const after=calls.length;
+  t.apply(intent,0,2100,lease(1,101900)); // even an apparently younger delayed frame is spent
+  t.restore(2200);
+  assert.equal(calls.length,after);
+  t.apply(intent,0,2300,lease(2,100000,{until:104,interrupted:true}));
+  t.apply(intent,0,2400,lease(2,100000,{until:104}));
+  assert.equal(calls.length,after);
+  t.apply(intent,0,2500,lease(3,100000,{until:105}));
+  assert.ok(calls.at(-1));
+  t.interruptPrivate();
+  assert.equal(calls.at(-1),null);
+  const interrupted=calls.length;
+  t.apply(intent,0,2600,lease(3,100000,{until:105}));
+  assert.equal(calls.length,interrupted);
+  t.apply(intent,0,2700,lease(4,100000,{until:105,private:false}));
+  const userTail=calls.length;
+  t.interruptPrivate();
+  assert.equal(calls.length,userTail); // do not disrupt deliberate tail controls
+  t.apply(null,0,2800);
+  t.apply(intent,0,2900,lease(4,100000,{until:105,private:false}));
+  assert.equal(calls.at(-1),null);
+});
+
 test('pointer presence cannot authorize a tail or revive a stale reply', () => {
   const calls = [];
   const tracker = createTailAttention({

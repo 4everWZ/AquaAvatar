@@ -247,7 +247,8 @@ async function applyLife(result, observation) {
       currentLife = currentPosture;
     }
   }
-  attention.apply(!blocked && !$('#lock').checked ? life.tail : null, observation.revision, performance.now());
+  attention.apply(!blocked && !$('#lock').checked ? life.tail : null, observation.revision, performance.now(),
+    life.tail ? {id:life.tail_serial,until:life.tail_until,wall:Date.now(),private:life.tail_private,interrupted:life.tail_private&&observation.tailInterrupted?.()} : null);
   observeMotion?.begin(life);
 }
 
@@ -258,7 +259,7 @@ async function poll() {
     const observation = attention.observe(), sent=performance.now(), beforeTouch=touchSequence;
     const result = await invoke('desktop_life', { generation: grant, pointer: observation.cue });
     if (token !== generation) return;
-    await applyLife(result, observation);
+    await applyLife(result, {...observation,tailInterrupted:()=>beforeTouch!==touchSequence});
     if(result.play_bubble && token===generation && beforeTouch===touchSequence && !result.blocked && !$('#lock').checked && performance.now()-sent<=1500
        && result.life.toys?.initiator==='aqua' && result.life.toys.phase==='beside')launchBubble(true);
     return result.life;
@@ -395,7 +396,7 @@ function wire(onPosture = posture, contactCheck = null) {
       if (!verifying) await visibility();
     },
     touch: async kind => {
-      touchSequence++;if(ownBubble)clearBubble();
+      touchSequence++;attention.interruptPrivate();if(ownBubble)clearBubble();
       const epoch=touchEpoch,owner=renderer,sample=contactCheck?.current;
       if(sample)sample.kind=kind;
       const result=await invoke('desktop_touch',{kind});

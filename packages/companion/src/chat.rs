@@ -628,6 +628,8 @@ impl Chat {
         world.refresh_clock(now);
         let accepted=world.record_touch(touch_type,now);
         if accepted {
+            world.life.cancel_private_tail();
+            session.autonomy.watched_tail=None;
             world.save_error=self.store.save_life(id,&world.life_record(now_unix_secs())).is_err();
             session.revision+=1;
         }
