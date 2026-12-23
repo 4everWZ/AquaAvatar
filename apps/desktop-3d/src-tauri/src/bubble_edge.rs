@@ -9,6 +9,7 @@ use std::{
 const TTL: Duration = Duration::from_secs(300);
 const FRESH: Duration = Duration::from_millis(250);
 const STILL: Duration = Duration::from_millis(500);
+const LEAN_LIMIT: Duration = Duration::from_secs(12);
 type Rect = [i32; 4];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,7 +38,25 @@ struct Lean {
     session: u64,
     version: u64,
     geometry: LeanGeometry,
+    started: Instant,
     expires: Instant,
+    last: Instant,
+    active: bool,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LeanSnapshot {
+    attempt: u64,
+    session: u64,
+    version: u64,
+    generation: u64,
+    viewport_width_dip: f64,
+    viewport_height_dip: f64,
+    dpi: f64,
+    top_dip: [f64; 3],
+    observed_ms: u64,
+    valid_for_ms: u64,
+    hard_remaining_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -67,6 +86,10 @@ pub(crate) struct Consent {
     expanded: bool,
     #[cfg(feature = "desktop-tauri")]
     binding: Option<isize>,
+    #[cfg(feature = "desktop-tauri")]
+    owner_binding: Option<isize>,
+    #[cfg(feature = "desktop-tauri")]
+    witnessed_bubble_destroyed: bool,
     version: u64,
     lease: Option<Lease>,
     lean: Option<Lean>,
@@ -84,6 +107,12 @@ pub(crate) struct View {
     lean_pending: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     lean_top: Option<[f64; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lean_snapshot: Option<LeanSnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bubble_absent: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    destroyed: Option<bool>,
 }
 
 impl Consent {
@@ -99,7 +128,11 @@ impl Consent {
         }
     }
     fn sweep(&mut self, now: Instant, allowed: bool) {
-        if self.lean.as_ref().is_some_and(|p| now >= p.expires) {
+        if self
+            .lean
+            .as_ref()
+            .is_some_and(|p| now >= p.expires || now.saturating_duration_since(p.last) >= FRESH)
+        {
             self.lean = None;
         }
         if self
@@ -131,6 +164,9 @@ impl Consent {
             lean_check: false,
             lean_pending: None,
             lean_top: None,
+            lean_snapshot: None,
+            bubble_absent: None,
+            destroyed: None,
         }
     }
     fn lean_allowed(&self, id: u64, version: u64, now: Instant) -> bool {
@@ -146,8 +182,8 @@ impl Consent {
             })
     }
     fn arm_lean(&mut self, id: u64, version: u64, now: Instant, g: LeanGeometry) -> bool {
-        self.lean = None;
-        if !self.lean_allowed(id, version, now)
+        if self.lean.is_some()
+            || !self.lean_allowed(id, version, now)
             || self
                 .lease
                 .as_ref()
@@ -157,23 +193,89 @@ impl Consent {
         {
             return false;
         }
+        let Some(generation) = self.version.checked_add(1) else {
+            return false;
+        };
+        self.version = generation; // old click IPC cannot create a new attempt
+        let deadline = self.lease.as_ref().unwrap().deadline;
         self.lean = Some(Lean {
             session: id,
-            version,
+            version: generation,
             geometry: g,
-            expires: now + FRESH,
+            started: now,
+            expires: (now + LEAN_LIMIT).min(deadline),
+            last: now,
+            active: false,
         });
         true
     }
-    fn take_lean(&mut self, now: Instant, geometry: Option<LeanGeometry>) -> Option<[f64; 3]> {
-        let l = self.lean.take()?;
-        if now >= l.expires
-            || !self.lean_allowed(l.session, l.version, now)
-            || geometry != Some(l.geometry)
-        {
+    fn lean_readable(&self, attempt: Option<u64>, now: Instant) -> bool {
+        self.lean.as_ref().is_some_and(|l| {
+            l.active == attempt.is_some()
+                && attempt.is_none_or(|a| a == l.version)
+                && now < l.expires
+                && now >= l.last
+                && now.duration_since(l.last) < FRESH
+                && self.lean_allowed(l.session, l.version, now)
+        })
+    }
+    fn observe_lean(
+        &mut self,
+        attempt: Option<u64>,
+        now: Instant,
+        geometry: Option<LeanGeometry>,
+    ) -> Option<LeanSnapshot> {
+        // A stale end/read or repeated begin must not clear a newer active attempt.
+        let l = self.lean.as_ref()?;
+        if l.active != attempt.is_some() || attempt.is_some_and(|a| a != l.version) {
             return None;
         }
-        l.geometry.top()
+        if !self.lean_readable(attempt, now) || geometry != Some(l.geometry) {
+            self.lean = None;
+            return None;
+        }
+        let l = self.lean.as_mut()?;
+        let g = geometry?;
+        let top = g.top()?;
+        l.active = true;
+        l.last = now;
+        let deadline = self.lease.as_ref()?.deadline;
+        let fresh_lease = self.lease.as_ref()?.latest.as_ref()?.last + FRESH;
+        let valid_for = (now + FRESH)
+            .min(l.expires)
+            .min(deadline)
+            .min(fresh_lease)
+            .saturating_duration_since(now);
+        Some(LeanSnapshot {
+            attempt: l.version,
+            session: l.session,
+            version: l.version,
+            generation: l.version,
+            viewport_width_dip: (f64::from(g.owner[2]) - f64::from(g.owner[0])) / g.dpi,
+            viewport_height_dip: (f64::from(g.owner[3]) - f64::from(g.owner[1])) / g.dpi,
+            dpi: g.dpi * 96.,
+            top_dip: top,
+            observed_ms: now.duration_since(l.started).as_millis() as u64,
+            valid_for_ms: valid_for.as_millis() as u64,
+            hard_remaining_ms: l
+                .expires
+                .min(deadline)
+                .saturating_duration_since(now)
+                .as_millis() as u64,
+        })
+    }
+    fn end_lean(&mut self, attempt: u64) {
+        if self
+            .lean
+            .as_ref()
+            .is_some_and(|l| l.version == attempt && l.active)
+        {
+            self.lean = None;
+        }
+    }
+    #[cfg(test)]
+    fn take_lean(&mut self, now: Instant, geometry: Option<LeanGeometry>) -> Option<[f64; 3]> {
+        self.observe_lean(None, now, geometry).map(|v| v.top_dip)
     }
     fn grant(
         &mut self,
@@ -251,15 +353,41 @@ impl Consent {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LeanPlacement {
+    Center,
+    Raised,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Request {
-    Allow { version: u64 },
-    Stop { session: u64 },
-    Sample { session: u64 },
-    Lean { session: u64, version: u64 },
+    Allow {
+        version: u64,
+    },
+    Stop {
+        session: u64,
+    },
+    Sample {
+        session: u64,
+    },
+    Lean {
+        session: u64,
+        version: u64,
+    },
     TakeLean,
+    SampleLean {
+        attempt: u64,
+    },
+    EndLean {
+        attempt: u64,
+    },
     // Fixed private-host geometry control, no caller-supplied position/HWND.
-    LeanFixture { shift: bool },
+    VerifyBubbleAbsent,
+    LeanFixture {
+        shift: bool,
+        placement: Option<LeanPlacement>,
+    },
 }
 
 #[cfg(feature = "desktop-tauri")]
@@ -391,7 +519,7 @@ pub(crate) mod host {
         let mut v = g.view(permitted);
         if lean_check() {
             v.lean_check = true;
-            v.lean_pending = Some(g.lean.is_some());
+            v.lean_pending = Some(g.lean.as_ref().is_some_and(|l| !l.active));
         }
         v
     }
@@ -429,6 +557,36 @@ pub(crate) mod host {
             g.invalidate();
             g.expanded = false;
             g.binding = Some(key);
+            g.witnessed_bubble_destroyed = false;
+        }
+        // Register the main owner events once per actual main HWND, not per bubble reopen.
+        if let Some(main) = app.get_webview_window("main") {
+            let owner = main.hwnd().map_err(|_| "本体未就绪。")?.0 as isize;
+            let state = app.state::<DesktopHostState>();
+            let install = {
+                let mut g = state.bubble_edge.lock().map_err(|_| "无法绑定本体。")?;
+                let changed = g.owner_binding != Some(owner);
+                g.owner_binding = Some(owner);
+                changed
+            };
+            if install {
+                let a = app.clone();
+                main.on_window_event(move |event| {
+                    if matches!(
+                        event,
+                        tauri::WindowEvent::Moved(_)
+                            | tauri::WindowEvent::Resized(_)
+                            | tauri::WindowEvent::ScaleFactorChanged { .. }
+                            | tauri::WindowEvent::Destroyed
+                    ) {
+                        if let Ok(mut g) = a.state::<DesktopHostState>().bubble_edge.lock() {
+                            if g.owner_binding == Some(owner) {
+                                g.lean = None;
+                            }
+                        }
+                    }
+                });
+            }
         }
         let app = app.clone();
         // Only lifecycle notifications of the window we just created; no desktop/window enumeration.
@@ -452,6 +610,7 @@ pub(crate) mod host {
                         if ended {
                             g.expanded = false;
                             g.binding = None;
+                            g.witnessed_bubble_destroyed = true;
                         }
                     }
                 };
@@ -472,14 +631,33 @@ pub(crate) mod host {
         req: Request,
     ) -> Result<View, String> {
         if window.label() == "main"
-            && matches!(req, Request::TakeLean | Request::LeanFixture { .. })
+            && matches!(
+                req,
+                Request::TakeLean
+                    | Request::SampleLean { .. }
+                    | Request::EndLean { .. }
+                    | Request::VerifyBubbleAbsent
+                    | Request::LeanFixture { .. }
+            )
         {
             if !lean_check() {
                 return Err("仅限独立非输入验收。".into());
             }
             let permitted = allowed(&state);
             let bubble = app.get_webview_window("bubble");
-            if let Request::LeanFixture { shift } = req {
+            if let Request::VerifyBubbleAbsent = req {
+                // The native destruction callback clears this exact registered binding. No OS enumeration.
+                let g = state
+                    .bubble_edge
+                    .lock()
+                    .map_err(|_| "无法确认对话窗寿命。")?;
+                let absent = bubble.is_none() && g.binding.is_none();
+                let mut v = private_view(&g, permitted);
+                v.bubble_absent = Some(absent);
+                v.destroyed = Some(absent && g.witnessed_bubble_destroyed);
+                return Ok(v);
+            }
+            if let Request::LeanFixture { shift, placement } = req {
                 let b = bubble.ok_or("对话窗未就绪。")?;
                 let mut g = state.bubble_edge.lock().map_err(|_| "无法读取本次授权。")?;
                 if !permitted
@@ -493,21 +671,42 @@ pub(crate) mod host {
                 g.lean = None;
                 drop(g);
                 let [x, y, r, bottom] = own_rect(&window).ok_or("本体不可见。")?.0;
-                let target = tauri::PhysicalPosition::new(
-                    x + (r - x) / 4 + if shift { 17 } else { 0 },
-                    y + (bottom - y) / 2,
-                );
+                let bb = own_rect(&b).ok_or("对话窗不可见。")?.0;
+                let target = if shift {
+                    tauri::PhysicalPosition::new(bb[0] + 17, bb[1])
+                } else if let Some(kind) = placement {
+                    // Prespecified test layout for the two actual windows. Same DIP height at any DPI,
+                    // no input request/GLB/collision data accepted here, never reposition the avatar.
+                    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+                    let top_dip = match kind {
+                        LeanPlacement::Center => 282.6666667,
+                        LeanPlacement::Raised => 281.3333333,
+                    };
+                    tauri::PhysicalPosition::new(
+                        x + (r - x - (bb[2] - bb[0])) / 2,
+                        y + (top_dip * scale).round() as i32,
+                    )
+                } else {
+                    tauri::PhysicalPosition::new(x + (r - x) / 4, y + (bottom - y) / 2)
+                };
                 b.set_position(target).map_err(|e| e.to_string())?;
                 return status(&state);
             }
             let mut g = state.bubble_edge.lock().map_err(|_| "无法读取本次授权。")?;
             let now = Instant::now();
             g.sweep(now, permitted);
-            // Never read geometry with no outstanding click, permit or matching HWND.
-            let fresh = g
-                .lean
-                .as_ref()
-                .is_some_and(|l| g.lean_allowed(l.session, l.version, now));
+            if let Request::EndLean { attempt } = req {
+                g.end_lean(attempt);
+                return Ok(private_view(&g, permitted));
+            }
+            let attempt = if let Request::SampleLean { attempt } = req {
+                Some(attempt)
+            } else {
+                None
+            };
+            // No OS geometry read on repeated begin, stale sample or stale end.
+            let fresh = g.lean_readable(attempt, now)
+                && g.owner_binding == window.hwnd().ok().map(|h| h.0 as isize);
             let scene = if fresh {
                 bubble.and_then(|b| {
                     (g.binding == Some(b.hwnd().ok()?.0 as isize))
@@ -517,9 +716,10 @@ pub(crate) mod host {
             } else {
                 None
             };
-            let top = g.take_lean(Instant::now(), scene);
+            let snap = g.observe_lean(attempt, Instant::now(), scene);
             let mut v = private_view(&g, permitted);
-            v.lean_top = top;
+            v.lean_top = snap.as_ref().map(|s| s.top_dip);
+            v.lean_snapshot = snap;
             return Ok(v);
         }
         if window.label() != "bubble" {
@@ -550,16 +750,17 @@ pub(crate) mod host {
                     return Err("仅限独立非输入验收。".into());
                 }
                 // Click and geometrical consent are separate. No extra read before valid authorization.
-                g.lean = None;
-                if g.lean_allowed(session, version, now) {
+                if g.lean.is_none() && g.lean_allowed(session, version, now) {
                     if let Some(scene) = geometry(&app, &window) {
                         g.arm_lean(session, version, Instant::now(), scene);
                     }
                 }
             }
-            Request::TakeLean | Request::LeanFixture { .. } => {
-                return Err("仅本体验收可领取。".into())
-            }
+            Request::TakeLean
+            | Request::SampleLean { .. }
+            | Request::EndLean { .. }
+            | Request::VerifyBubbleAbsent
+            | Request::LeanFixture { .. } => return Err("仅本体验收可领取。".into()),
             Request::Sample { session } => g.sample(session, now, permitted, || {
                 // The handle is the calling Aqua WebView; IPC has no handle, path or title field.
                 // WS_VISIBLE is not proof of an unobscured edge. No gaze/contact follows this measurement.
@@ -615,6 +816,60 @@ mod tests {
         assert!(s.arm_lean(id, s.version, t, g));
         assert_eq!(s.take_lean(t, Some(g)), g.top());
         assert!(s.take_lean(t, Some(g)).is_none());
+        let a = s.version;
+        assert!(s.observe_lean(Some(a), t, Some(g)).is_some());
+        s.end_lean(a);
+    }
+    #[test]
+    fn active_requires_fresh_native_reads_and_stale_end_is_inert() {
+        let (mut s, g, id, t) = stationary();
+        assert!(s.arm_lean(id, s.version, t, g));
+        let a = s.observe_lean(None, t, Some(g)).unwrap();
+        assert_eq!(a.viewport_width_dip, 420.);
+        assert_eq!(a.viewport_height_dip, 520.);
+        assert_eq!(a.dpi, 144.);
+        assert!(s.observe_lean(None, t, Some(g)).is_none());
+        s.end_lean(a.attempt - 1);
+        let tick = t + Duration::from_millis(100);
+        s.sample(id, tick, true, || Some(g.bubble)).unwrap();
+        let b = s.observe_lean(Some(a.attempt), tick, Some(g)).unwrap();
+        assert_eq!(b.observed_ms, 100);
+        assert_eq!(b.attempt, a.attempt);
+        assert!(!s.arm_lean(id, s.version, tick, g));
+        let late = tick + FRESH;
+        s.sample(id, late, true, || Some(g.bubble)).unwrap();
+        assert!(s.observe_lean(Some(a.attempt), late, Some(g)).is_none());
+        for n in [100, 200, 300, 400, 500] {
+            s.sample(id, late + Duration::from_millis(n), true, || Some(g.bubble))
+                .unwrap();
+        }
+        let next = late + STILL;
+        assert!(s.arm_lean(id, s.version, next, g));
+        let c = s.observe_lean(None, next, Some(g)).unwrap();
+        assert!(c.attempt > a.attempt);
+        s.end_lean(a.attempt);
+        assert!(s.observe_lean(Some(a.attempt), next, Some(g)).is_none());
+        assert!(s.observe_lean(Some(c.attempt), next, Some(g)).is_some());
+        let mut moved = g;
+        moved.owner[0] += 1;
+        assert!(s.observe_lean(Some(c.attempt), next, Some(moved)).is_none());
+        assert!(s.observe_lean(Some(c.attempt), next, Some(g)).is_none());
+    }
+    #[test]
+    fn active_hard_deadline_cannot_be_extended_by_samples() {
+        let (mut s, g, id, t) = stationary();
+        assert!(s.arm_lean(id, s.version, t, g));
+        let a = s.observe_lean(None, t, Some(g)).unwrap();
+        for k in 1..120 {
+            let tick = t + Duration::from_millis(k * 100);
+            s.sample(id, tick, true, || Some(g.bubble)).unwrap();
+            let v = s.observe_lean(Some(a.attempt), tick, Some(g)).unwrap();
+            assert_eq!(v.hard_remaining_ms, 12000 - k * 100);
+        }
+        let hard = t + LEAN_LIMIT;
+        s.sample(id, hard, true, || Some(g.bubble)).unwrap();
+        assert!(s.observe_lean(Some(a.attempt), hard, Some(g)).is_none());
+        assert!(s.take_lean(hard, Some(g)).is_none());
     }
     #[test]
     fn an_unconsumed_click_expires_or_rejects_changes_on_either_window() {

@@ -2,7 +2,7 @@
 // non-input Windows desktop. No fake visibility, arbitrary HWND or selected external app.
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const valid=(b,msg)=>{if(!b)throw Error(msg);};
-async function until(msg,test){const t=performance.now();while(!await test()){if(performance.now()-t>8500)throw Error(msg);await sleep(30);}}
+async function until(msg,test,timeout=8500){const t=performance.now();while(!await test()){if(performance.now()-t>timeout)throw Error(typeof msg==='function'?msg():msg);await sleep(30);}}
 const $=s=>document.querySelector(s);
 const {core:{invoke},event:{listen,emitTo}}=window.__TAURI__;
 const req=q=>invoke('bubble_edge_control',{req:q});
@@ -22,7 +22,7 @@ export async function bubbleGeometryCheck(){
       }else if(op==='allow'){
         button.scrollIntoView({block:'center'});const b=button.getBoundingClientRect();
         valid(!button.disabled&&button.getAttribute('aria-pressed')==='false'&&b.top>=0&&b.bottom<=innerHeight,'grant unavailable in actual settings');
-        button.click();await until('no matching visible and fresh native geometry '+note.textContent,async()=>{
+        button.click();await until(()=>`no matching visible and fresh native geometry: ${note.textContent}, pressed=${button.getAttribute('aria-pressed')}, disabled=${button.disabled}`,async()=>{
           if(button.getAttribute('aria-pressed')!=='true'||note.dataset.phase!=='still')return false;
           const v=await view();valid(!('rect'in v),'raw window geometry leaked into the status');
           if(v.session==null||v.phase!=='still')return false;detail=v.session;return true;
@@ -82,8 +82,8 @@ export async function checkBubbleGeometryHost({open,follow,getLife,refreshLife})
   const bookmark=currentRead.reading.book.bookmark;valid(currentRead.reading.phase==='reading'&&bookmark.offset===2,'no initial bookmark');
   const acks=new Map();const unsubscribe=await listen('aqua:edge-consent-result',({payload})=>acks.set(payload.id,payload));
   let seq=0;
-  async function result(id){await until('bubble reply '+id,()=>acks.has(id));const ack=acks.get(id);acks.delete(id);valid(ack.ok,ack.detail);return ack.detail;}
-  async function command(op,arg=null){const id=++seq;await emitTo('bubble','aqua:edge-consent-step',{id,op,arg});return result(id);}
+  async function result(id,op='ready'){await until(`bubble reply ${id} (${op})`,()=>acks.has(id),11000);const ack=acks.get(id);acks.delete(id);valid(ack.ok,ack.detail);return ack.detail;}
+  async function command(op,arg=null){const id=++seq;await emitTo('bubble','aqua:edge-consent-step',{id,op,arg});return result(id,op);}
   const home=await invoke('window_location',{target:null});
   try{
     valid(!(await status()).bubbleEdge.session,'initial grant');
@@ -131,9 +131,16 @@ export async function checkBubbleGeometryHost({open,follow,getLife,refreshLife})
       await empty('arranging the real own bubble automatically requested lean');
       valid(await command('lean')==='armed','explicit own bubble click did not admit an actual segment');
       const receipt=await read();valid(receipt.leanTop?.length===3&&receipt.leanTop.every(Number.isFinite)&&receipt.leanTop[0]>=0&&receipt.leanTop[1]-receipt.leanTop[0]>=16&&receipt.leanTop[2]>=0,'invalid relative top evidence');
+      const lease=receipt.leanSnapshot,sample=attempt=>req({op:'sample_lean',attempt}),end=attempt=>req({op:'end_lean',attempt});
+      valid(lease?.attempt>0&&lease.session===session&&lease.viewportWidthDip>0&&lease.viewportHeightDip>0&&lease.dpi>0&&lease.validForMs>0,'missing actual attempt observation');
       await empty('lean receipt replayed');
+      let previous=lease.observedMs;
+      for(let i=0;i<3;i++){await sleep(35);const r=(await sample(lease.attempt)).leanSnapshot;valid(r?.attempt===lease.attempt&&r.observedMs>=previous&&r.validForMs>0&&JSON.stringify(r.topDip)===JSON.stringify(lease.topDip),'active geometry did not refresh');previous=r.observedMs;}
+      await end(lease.attempt);await end(lease.attempt);valid(!(await sample(lease.attempt)).leanSnapshot,'ended attempt retained geometry');
       valid(await command('lean')==='armed','second explicit control did not arm');
-      await req({op:'lean_fixture',shift:true});await empty('moving real bubble kept lean');
+      const next=(await read()).leanSnapshot;valid(next?.attempt>lease.attempt,'new explicit click lacked new attempt');
+      await end(lease.attempt);valid((await sample(next.attempt)).leanSnapshot?.attempt===next.attempt,'old end canceled new attempt');
+      await req({op:'lean_fixture',shift:true});await empty('moving real bubble kept lean');valid(!(await sample(next.attempt)).leanSnapshot,'moved bubble retained active attempt');
       await sleep(700);await until('own shifted window not stable',async()=>(await status()).bubbleEdge.phase==='still');
       await empty('still after movement repeated lean');
       valid(await command('lean')==='armed','explicit control did not arm before expiry');await sleep(310);await empty('expired click retained a top');
@@ -142,7 +149,7 @@ export async function checkBubbleGeometryHost({open,follow,getLife,refreshLife})
       await follow();const afterChat=(await status()).chat;
       valid(JSON.stringify(chat.messages)===JSON.stringify(afterChat.messages)&&JSON.stringify(chat.summary)===JSON.stringify(afterChat.summary)&&JSON.stringify(chat.memories)===JSON.stringify(afterChat.memories),'lean wrote conversation');
       valid(JSON.stringify(mainBefore)===JSON.stringify(await invoke('window_location',{target:null})),'lean geometry selection moved main owner');
-      leanGeometry={top:receipt.leanTop,geometryOnly:true,explicitAttempts:5,consumed:1,unreachableDefault:1,automatic:0,repeated:0,afterMove:0,afterExpiry:0,afterStop:0,physicalContact:false};
+      leanGeometry={top:receipt.leanTop,geometryOnly:true,explicitAttempts:5,consumed:2,activeFreshSamples:3,oldEndInert:true,unreachableDefault:1,automatic:0,repeated:0,afterMove:0,afterExpiry:0,afterStop:0,physicalContact:false};
     }
     return {source:'actual Aqua bubble HWND, private non-input desktop',leanGeometry,controls:'default off, grant, stop, chat header stop, DND, resume, room, form, collapse, close/reopen',movement,
       homeEntry,sessions:[a,b,c,d,e,f,g].length,dnd:{without:baseline.reading.phase,with:paired.reading.phase},reading:{through:bookmark.through,offset:bookmark.offset}};

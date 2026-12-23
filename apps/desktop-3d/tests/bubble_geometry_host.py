@@ -85,6 +85,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     modes=parser.add_mutually_exclusive_group()
     modes.add_argument("--short-recording",action="store_true",help="Real WebView2 synthetic MediaStream short capture, no physical audio or model.")
+    modes.add_argument("--own-bubble-flow",action="store_true",help="Real chat controls and same owned conversation HWND drive the certified repaired Chibi surface on a non-input desktop.")
     modes.add_argument("--bubble-lean",action="store_true",help="Private actual conversation HWND, explicit top-edge geometry consent only; no placement or physical support.")
     modes.add_argument("--home-entry",action="store_true",help="Private native settings controls and owned loopback house dispatch; never launches system browser.")
     modes.add_argument("--air-ball",action="store_true",help="Private native rendered hand/3D sphere receipts with isolated candidate models.")
@@ -111,6 +112,8 @@ def main():
     parser.add_argument('--system-renderer',action='store_true',help='Use the WebView2 system graphics backend on the private desktop; report its observed adapter.')
     parser.add_argument('--touch-at',choices=('arrival','flight'),help='Touch Aqua once on arrival or during her spontaneous bubble; compare the rest of the same visit.')
     opts=parser.parse_args()
+    if opts.own_bubble_flow:
+        opts.ledge_cadence=opts.system_renderer=opts.surface_trace=opts.surface_pipe=opts.surface_flow=opts.surface_preview_model=True
     if opts.test_package_body and (not opts.package or opts.test_package_air_ball): parser.error('--test-package-body requires its own --package replay')
     if opts.test_package_editor and (not opts.package or opts.test_package_air_ball or opts.test_package_body): parser.error('--test-package-editor requires its own --package replay')
     if opts.test_package_air_ball and not opts.package: parser.error('--test-package-air-ball requires --package')
@@ -136,6 +139,7 @@ def main():
     if opts.leaf_hold: flag="--verify-toy-play --with-editor-routing --with-leaf-hold"
     if opts.air_ball: flag="--verify-toy-play --with-editor-routing --with-air-ball"
     if opts.stomach_drop: flag="--verify-toy-play --with-editor-routing --with-stomach-drop"
+    if opts.own_bubble_flow: flag+=' --verify-bubble-geometry --with-bubble-lean --with-conversation-forearm-flow'
     if opts.touch_at: flag+=f' --touch-at-{opts.touch_at}'
     exe=EXE
     if opts.package:
@@ -198,7 +202,7 @@ def main():
                         if opts.bubble_lean and text.startswith('desktop verification true {'):
                             try:
                                 v=json.loads(text.split(' ',3)[3])['leanGeometry'];top=v['top']
-                                if len(top)==3 and all(isinstance(t,(int,float)) for t in top) and top[1]-top[0]>=16 and v['geometryOnly'] is True and v['physicalContact'] is False and v['explicitAttempts']==5 and v['consumed']==1 and v['unreachableDefault']==1 and all(v[k]==0 for k in ('automatic','repeated','afterMove','afterExpiry','afterStop')):lean_seen.set()
+                                if len(top)==3 and all(isinstance(t,(int,float)) for t in top) and top[1]-top[0]>=16 and v['geometryOnly'] is True and v['physicalContact'] is False and v['explicitAttempts']==5 and v['consumed']==2 and v['activeFreshSamples']==3 and v['oldEndInert'] is True and v['unreachableDefault']==1 and all(v[k]==0 for k in ('automatic','repeated','afterMove','afterExpiry','afterStop')):lean_seen.set()
                             except (ValueError,KeyError,TypeError):pass
                         if opts.short_recording and text.startswith('desktop verification true {'):
                             try:
@@ -212,7 +216,8 @@ def main():
                                     tr=(v.get('forearmFlow') or {}).pop('poseTrace',None)
                                     if tr:pose_replay.append(tr)
                                     text=text.split(' {',1)[0]+' '+json.dumps(v,ensure_ascii=False,separators=(',',':'))
-                                if v.get('scope')=='private native single-view cadence only' and v.get('form')=='chibi' and v.get('geometrySource')=='owned HWND' and v.get('skinReceipt') is False and v['runtimeMs']>=6400 and v['paintProofPixels']>50 and v['nativeGeometryMs']['n']>=3 and isinstance(v.get('adapter'),str) and v['adapter'] and v['moved']==v['repeat']=='released' and v['destroyed'] is True: cadence_report.append(v)
+                                if opts.own_bubble_flow and v.get('scope')=='private native actual own conversation bubble' and v.get('geometrySource')=='explicitly selected chat HWND only' and v.get('surfaceModel')==PREVIEW_MODEL and v.get('adapter'):cadence_report.append(v)
+                                elif not opts.own_bubble_flow and v.get('scope')=='private native single-view cadence only' and v.get('form')=='chibi' and v.get('geometrySource')=='owned HWND' and v.get('skinReceipt') is False and v['runtimeMs']>=6400 and v['paintProofPixels']>50 and v['nativeGeometryMs']['n']>=3 and isinstance(v.get('adapter'),str) and v['adapter'] and v['moved']==v['repeat']=='released' and v['destroyed'] is True: cadence_report.append(v)
                             except (ValueError,KeyError,TypeError): pass
                         if opts.support and text.startswith('desktop verification true {'):
                             try:
@@ -238,6 +243,7 @@ def main():
                     if len(cadence_report)!=1: raise RuntimeError('Missing native cadence report and rendered original skin.')
                     dst=ROOT/'.local/reviews/runtime/ledge-support'
                     if opts.surface_preview_model:dst=dst/'preview'
+                    if opts.own_bubble_flow:dst=dst/'conversation'
                     dst.mkdir(parents=True,exist_ok=True)
                     if opts.surface_pipe:
                         expected_model=PREVIEW_MODEL if opts.surface_preview_model else 'original-r18-flow'
@@ -249,14 +255,19 @@ def main():
                         stage=cadence_report[0].get('candidateIsolation') or {}
                         if not(stage.get('visibleDifference')==0 and stage.get('positiveDifference',0)>50 and stage.get('restored')):raise RuntimeError('Undrawn pending endpoint was not isolated')
                         p=cadence_report[0].get('surfacePipe') or {}
-                        if not(p.get('surfaceModel')==expected_model and p.get('packets')==40 and p.get('matchingRenderedFrames')==40 and p.get('clear',0)>0 and p.get('badPrism') and p.get('extraShaderUnknown') and p.get('duplicateUnknown') and p.get('obsoleteRejected') and p.get('shifted')=='released' and p.get('contact') is False):raise RuntimeError('Missing live rendered skin/owned edge worker receipt')
+                        if not opts.own_bubble_flow and not(p.get('surfaceModel')==expected_model and p.get('packets')==40 and p.get('matchingRenderedFrames')==40 and p.get('clear',0)>0 and p.get('badPrism') and p.get('extraShaderUnknown') and p.get('duplicateUnknown') and p.get('obsoleteRejected') and p.get('shifted')=='released' and p.get('contact') is False):raise RuntimeError('Missing live rendered skin/owned edge worker receipt')
                     if opts.surface_flow:
                         flow=cadence_report[0].get('forearmFlow') or {}
-                        if flow.get('scope')!='native owned Q dynamic flow' or flow.get('surfaceModel')!=expected_model:raise RuntimeError('Missing two-phase report for the selected certified model')
+                        scope='actual conversation bubble Q dynamic flow' if opts.own_bubble_flow else 'native owned Q dynamic flow'
+                        if flow.get('scope')!=scope or flow.get('surfaceModel')!=expected_model:raise RuntimeError('Missing two-phase report for the selected certified model')
                     name=('native-single-view-system' if opts.system_renderer else 'native-single-view')+('-flow.json' if opts.surface_flow else '-pipe.json' if opts.surface_pipe else '-surface.json' if opts.surface_trace else '.json')
+                    if opts.own_bubble_flow:name='actual-conversation-flow.json'
                     (dst/name).write_text(json.dumps(cadence_report[0],ensure_ascii=False,indent=2),encoding='utf-8')
                     if opts.surface_flow:
                         if not flow.get('passed') or result.value:raise RuntimeError('Native owned-ledge flow did not pass: '+str(flow.get('cause')))
+                        if opts.own_bubble_flow:
+                            held,aborted=flow['runs']
+                            if not(all(s['realExplicitSelection'] and s['naturalPlacement']=='unreachable' and s['closed']['destroyed'] and s['closed']['absent'] and not s['closed']['contact'] for s in (held,aborted)) and held['contact'] and held['moved']['phase']=='released' and held['moved']['edgeChanged'] and not held['moved']['contact'] and not aborted['contact'] and not aborted['interruptedAt']['far'] and aborted['interruption']=='close while reaching'):raise RuntimeError('Incomplete actual chat selection, native destruction or interrupted reach')
                         if len(pose_replay)!=1:raise RuntimeError('Missing accepted visible pose trace')
                         tr=pose_replay[0];rr=tr.get('runs',[])
                         if tr.get('form')!='chibi' or tr.get('surfaceModel')!=expected_model or len(rr)!=2 or [r.get('label') for r in rr]!=['center','higher-interrupted']:raise RuntimeError('Unexpected native replay')

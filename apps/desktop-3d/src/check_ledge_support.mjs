@@ -148,6 +148,16 @@ export async function checkLedgeCadence(h){
   const sourceY=.496635,depth={xMin:-.14,xMax:.14,zMin:.14909,zMax:.28038,thickness:.025};
   const call=(action,local=null,amount=null)=>h.invoke('verify_ledge_fixture',{action,local,amount});
   const stats=values=>{const a=values.slice().sort((x,y)=>x-y);return {n:a.length,p50:a.length?rounded(a[Math.floor((a.length-1)*.50)]):null,p95:a.length?rounded(a[Math.floor((a.length-1)*.95)]):null,max:a.length?rounded(a.at(-1)):null};};
+  if(h.ownBubbleFlow){
+    need(h.certifiedModel==='preview-989c260'&&h.measureFlow&&typeof h.openBubble==='function','explicit conversation flow requires the certified preview Q');
+    if(h.currentForm()!=='chibi')await h.switchForm('chibi');await h.posture('idle');h.drawNative();
+    const source=h.canvas(),gl=source.getContext('webgl2'),driver=gl.getExtension('WEBGL_debug_renderer_info');
+    const {createBubbleLeanScene}=await import('./check_own_bubble_scene.mjs'),scene=createBubbleLeanScene(h);
+    // No independent ledge fixture is created here. Consent, geometry and closure come solely from the chat HWND.
+    const drawnSurface=checkDrawnSurface(h),candidateIsolation=checkCandidateIsolation(h),forearmFlow=await (await import('./check_native_forearm_flow.mjs')).checkNativeForearmFlow({h,depth,stats,scene});
+    return {scope:'private native actual own conversation bubble',geometrySource:'explicitly selected chat HWND only',form:'chibi',surfaceModel:h.certifiedModel,
+      adapter:String(gl.getParameter(driver?.UNMASKED_RENDERER_WEBGL??gl.RENDERER)),viewport:[innerWidth,innerHeight],raster:[source.width,source.height],drawnSurface,candidateIsolation,forearmFlow};
+  }
   const began=performance.now();let anim=0,running=false;
   try{
     if(h.currentForm()!=='chibi')await h.switchForm('chibi');
