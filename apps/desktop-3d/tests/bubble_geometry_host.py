@@ -63,6 +63,23 @@ def verify_packaged_editor_report(report):
         raise RuntimeError('Unexpected packaged editor receipt.')
 
 
+def verified_ledge_report(row):
+    """A wrapper or featureless binary can exit zero without opening a WebView2."""
+    if row.get('source') != 'fixed separate owned native fixture' or row.get('supports') != 'one standing sole':
+        return False
+    entries = row.get('forms', [])
+    if len(entries) != 2 or {item['form'] for item in entries} != {'chibi', 'mature'}:
+        return False
+    for item in entries:
+        target = item['forearmTarget']
+        if not (target['status'] == 'target-only' and target['destroyed'] is True and
+                target['windowMoved'] == 'released' and target['withoutSurface'] == 'approach/unknown' and
+                0 <= target['endpointErrorDip'] <= 1 and 0 <= target['verticalErrorMm'] <= target['halfPixelToleranceMm'] + .01 and
+                item['closed'] == 'released' and item['rawTouch'] is True and item['breathingFrames'] >= 30 and item['contactColumns'] >= 3):
+            return False
+    return True
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     modes=parser.add_mutually_exclusive_group()
@@ -150,11 +167,16 @@ def main():
                 os.close(w)
             close(child.thread)
             home_seen=threading.Event()
+            ledge_seen=threading.Event()
             def report():
                 with os.fdopen(r,'rb') as source:
                     for line in source:
                         text=line.decode('utf-8','replace').rstrip()
                         if 'desktop verification true' in text and '"homeEntry":true' in text: home_seen.set()
+                        if opts.support and text.startswith('desktop verification true {'):
+                            try:
+                                if verified_ledge_report(json.loads(text.split(' ', 3)[3])): ledge_seen.set()
+                            except (ValueError, KeyError, TypeError): pass
                         print(text,flush=True)
             reader=threading.Thread(target=report,daemon=True)
             reader.start()
@@ -169,6 +191,8 @@ def main():
                 result=D()
                 checked(exitcode(child.process,C.byref(result)),'read verification exit status')
                 reader.join(1)
+                if opts.support and result.value == 0 and not ledge_seen.is_set():
+                    raise RuntimeError('The two-form native sole and forearm target check did not run.')
                 if opts.home_entry and result.value==0 and not home_seen.is_set():
                     raise RuntimeError('private home entry was not exercised')
                 if opts.test_package_editor:
