@@ -6,7 +6,7 @@
 
 同一个永久桌宠对话入口已在工作站接入显式图片、短录音和语音回复。当前优先验证中文自由对话的实际播出与打断恢复，再在 Orin Nano 8GB 测单模型的延迟、内存与共享资源。现有 VL 日用服务仅在替代方案完成验证并可回退后切换。模型及复验命令见[对话设备说明](../tools/jetson-chat/README.md)。其它阶段并行，不能抢占 Omni 的设备或持久状态；角色造型以已选立绘和构造图册校准有机 Y 尾、衣层及材质；正背输入的开源全身生成已经过斜视留出对照，保留失败结果。旧绑定继续用于工程联调。
 
-Orin Nano 8GB 的[纯 CPU 动作环已实测](../tools/motion-train/README.md#jetson-orin-nano-cpu-motion-loop)：60 Hz 连续行走、反向、制动和读书回望时，动作控制连同骨骼映射与校验 P95 为 0.91 ms。整机角色渲染与 Omni 共驻仍待联测。
+Orin Nano 8GB 的[纯 CPU 动作环已实测](../tools/motion-train/README.md#jetson-orin-nano-cpu-motion-loop)：60 Hz 连续行走、反向、制动和读书回望时，动作控制连同骨骼映射与校验 P95 为 0.91 ms。板上已有 WebKitGTK 2.50.4；没有可用的独立无头显示后端。本轮未启动图形会话，整机角色渲染与 Omni 共驻仍待联测。
 
 ### 双形态的厚尾和裙料
 
