@@ -355,6 +355,15 @@ export async function checkPointerGestures(h){
       rows.push({form,case:'既开重复双击',mode,receipt:0,bubble:1,samePage:true,draftLength:actual.draft.length,
         scroll:[actual.draftTop,actual.speechTop,actual.historyTop],viewport:actual.viewport});
     }
+    for(const tab of ['settings','memory']){
+      const prior=await probePage('unchanged'),offChat=await probePage('select-'+tab),count=counters();
+      fail(offChat.tab===tab&&offChat.mode==='expanded'&&offChat.instance===prior.instance,'could not enter other panel');
+      tap(p);await wait(70);tap(p);dbl(p);await wait(delay);
+      await untilPage('re-activate chat',()=>counters().bubbleReceipts===count.bubbleReceipts+1);
+      const restored=await probePage('unchanged'),total=counters();
+      fail(readyCount===1&&restored.tab==='chat'&&restored.focus&&samePage(prior,restored)&&total.attempts===count.attempts,'could not return to intact draft from '+tab);
+      rows.push({form,case:'从其他页回到同一对话',tab,instancePreserved:true,draftLength:restored.draft.length,historyTop:restored.historyTop});
+    }
     stopReady();stopState();await h.closeBubble();await wait(100);
     // Actual head reversals, no gesture receipt during hold, one on release.
     await wait(2100);({p,span}=headChord());step=Math.max(10,Math.min(18,Math.floor(span/3)));

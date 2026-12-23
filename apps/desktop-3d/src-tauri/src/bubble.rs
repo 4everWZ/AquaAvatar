@@ -73,8 +73,8 @@ pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String
     let verifying = super::desktop::verifying();
     if action=="chat-open" {
         if let Some(window)=existing.as_ref(){
-            // Preserve the same WebView, mode, draft, selection and scroll.
-            // Only an explicit close/toggle can destroy the conversation.
+            // Focus the same conversation without toggling its window or discarding the current draft.
+            app.emit_to("bubble", "aqua:bubble-activate-chat", ()).map_err(|e|e.to_string())?;
             if !verifying {
                 window.show().map_err(|e|e.to_string())?;
                 window.set_focus().map_err(|e|e.to_string())?;

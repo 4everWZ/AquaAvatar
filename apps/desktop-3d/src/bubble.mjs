@@ -496,6 +496,12 @@ messages.addEventListener('scroll', () => {
 });
 $('#latest').addEventListener('click', () => { following = true; scrollLatest(); });
 
+// An explicit chat request returns from settings or memory. Reopening an already
+// visible chat leaves its current layout, history position and composition intact.
+await listen('aqua:bubble-activate-chat',()=>{
+  if(tab!=='chat')setView(expanded,'chat');
+  else if(document.activeElement!==draft)draft.focus({preventScroll:true});
+});
 await listen('aqua:bubble-view', ({ payload }) => {
   setView(payload.expanded, payload.tab);
   void tray('prefs');
@@ -532,12 +538,14 @@ else if(status?.gestureCheck){
   renderHistory();updateControls();draft.value=text;draft.dispatchEvent(new Event('input',{bubbles:true}));
   const raf=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
   await raf();speech.scrollTop=45;draft.scrollTop=60;await raf();
-  const inspect=()=>({instance,mode:root.dataset.mode,draft:draft.value,reply:speech.textContent,
+  const inspect=()=>({instance,mode:root.dataset.mode,tab:root.dataset.tab,focus:document.activeElement===draft,draft:draft.value,reply:speech.textContent,
       draftTop:draft.scrollTop,speechTop:speech.scrollTop,historyTop:messages.scrollTop,
       viewport:[innerWidth,innerHeight],draftHeight:draft.clientHeight,speechHeight:speech.clientHeight});
   await listen('aqua:gesture-bubble-probe',async({payload})=>{
     if(payload==='expanded'){
       await raf();messages.scrollTop=80;draft.scrollTop=55;await raf();root.dataset.gestureCapture='expanded';
+    }else if(payload==='select-settings'||payload==='select-memory'){
+      $('[data-tab="'+payload.slice(7)+'"]').click();await raf();
     }
     await emit('aqua:gesture-bubble-state',inspect());
   });
