@@ -328,7 +328,7 @@ def main():
             try:
                 # Contact renders multi-angle occlusion/deformation controls on two full skins in software WebGL;
                 # this is the whole diagnostic budget, not the allowed latency of an individual input.
-                budget_ms=300000 if opts.test_package_texture_pixels else 220000 if opts.test_package_resource else 180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
+                budget_ms=480000 if opts.with_idle_lifecycle else 300000 if opts.test_package_texture_pixels else 220000 if opts.test_package_resource else 180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
                 if wait(child.process,budget_ms)!=0:
                     checked(terminate(child.process,124),'stop timed-out verification host')
                     wait(child.process,3000)
@@ -342,7 +342,11 @@ def main():
                     rows=report.get('rows',[])
                     names={r.get('name') for r in rows}
                     required={'idle initially qualified','unknown pointer','known-away restores cadence','real chat opened','Escape destroyed own bubble','reopened chat','X destroyed own bubble','rapid close reopen','close after reopen restores cadence','tray restore with hidden bubble','tray retained hidden bubble','retained bubble closed','read keeps full cadence','stand restores cadence','Mature never reduced','Q restores after form switch'}
-                    good=result.value==0 and report.get('passed') is True and report.get('idleLifecycle') is True and names==required and not resource_errors and not resource_samples
+                    edge=report.get('edgeConsent') or {};read=report.get('activeRead') or {}
+                    sessions=edge.get('sessions',[])
+                    edge_ok=len(sessions)==3 and sessions[0]<sessions[1]<sessions[2] and 299000<=edge.get('expiryMs',0)<=315000 and edge.get('expiryDraws',0)>0 and edge.get('expiryBodySteps',0)>0 and edge.get('expiryPaired')==0 and all(edge.get(k) is True for k in ('oldSampleRejectedAfterStop','oldSampleRejectedAfterExpiry','destroyedGrantRevoked','freshPostCloseEvidence')) and all(edge.get(k,{}).get('draws',0)>0 and edge.get(k,{}).get('bodySteps',0)>0 and edge.get(k,{}).get('paired')==0 for k in ('granted','stopped','expired','unknown'))
+                    read_ok=read.get('draws',0)>0 and read.get('bodySteps',0)>0 and read.get('paired')==0
+                    good=result.value==0 and report.get('passed') is True and report.get('idleLifecycle') is True and names==required and not resource_errors and not resource_samples and edge_ok and read_ok
                     report.update({'passed':good,'hostPid':int(child.pid),'exitCode':result.value})
                     (runtime/('desktop-idle-lifecycle.json' if good else 'desktop-idle-lifecycle-rejected.json')).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
                     if not good:raise RuntimeError('Incomplete private idle lifecycle proof')

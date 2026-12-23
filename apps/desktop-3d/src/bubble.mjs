@@ -572,6 +572,8 @@ else if(status?.idleLifecycleCheck){
       if(r&&button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)))button.click();
     }
   });
+  // Reuse the existing actual settings/consent test controls; never grant via a test-only IPC.
+  await (await import('./check_bubble_edge.mjs')).bubbleGeometryCheck();
   await emit('aqua:idle-fixture-ready');
 }
 else if(status?.deskChatCheck){
