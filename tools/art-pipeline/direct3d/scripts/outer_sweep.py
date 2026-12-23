@@ -90,8 +90,8 @@ def inspect(form,key,path,capture):
     return out
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--form',required=True,choices=FORMS);args=p.parse_args(sys.argv[sys.argv.index('--')+1:])
-    base=ROOT/args.form;d=base/'outer-flex';report={}
-    for name,path in [('original',base/'waist-fit'/'Aqua.glb'),('guide',d/'Aqua.glb')]:
+    p=argparse.ArgumentParser();p.add_argument('--form',required=True,choices=FORMS);p.add_argument('--lining',action='store_true');args=p.parse_args(sys.argv[sys.argv.index('--')+1:])
+    base=ROOT/args.form;d=base/('lining-fit' if args.lining else 'outer-flex');report={}
+    for name,path in [('original',base/('outer-flex' if args.lining else 'waist-fit')/'Aqua.glb'),('guide',d/'Aqua.glb')]:
         report[name]=inspect(args.form,name,path,d/(name+'-review-poses.json'))
     (d/'continuous-motion.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')

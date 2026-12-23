@@ -95,10 +95,37 @@ def contacts(parts,support):
             pair=su.overlap(tree(v,f));seated[name]={'role':role,'touchedMeshTriangles':len({i for _,i in pair})}
     return hits,seated
 
-def compare(before,after):
+def fabric_bridges(vertices,faces,outline):
+    """Vertical cloth sections across the actual cut: report connected material below the U, not a global bounding-box height."""
+    vertices=np.asarray(vertices);outline=np.asarray(outline);f=vertices[np.asarray(faces),:2];result=[]
+    for frac in (.25,.5,.75):
+        probe=outline[:,0].min()+frac*np.ptp(outline[:,0]);cuts=[]
+        for p,q in zip(outline,np.roll(outline,-1,axis=0)):
+            if min(p[0],q[0])<=probe<max(p[0],q[0]):cuts.append(float(p[1]+(probe-p[0])/(q[0]-p[0])*(q[1]-p[1])))
+        if len(cuts)!=2:raise ValueError('expected a single open-notch profile')
+        expected=min(cuts);sample=f[(f[:,:,0].min(1)<=probe)&(f[:,:,0].max(1)>=probe)];segments=[]
+        for tri in sample:
+            val=[]
+            for p,q in zip(tri,np.roll(tri,-1,axis=0)):
+                if min(p[0],q[0])<=probe<max(p[0],q[0]):val.append(float(p[1]+(probe-p[0])/(q[0]-p[0])*(q[1]-p[1])))
+            if len(val)>=2:segments.append((min(val),max(val)))
+        merged=[]
+        for lo,hi in sorted(segments):
+            if not merged or lo>merged[-1][1]+2e-5:merged.append([lo,hi])
+            else:merged[-1][1]=max(merged[-1][1],hi)
+        cand=[(abs(hi-expected),lo,hi) for lo,hi in merged if lo<expected]
+        if not cand:raise ValueError('no contiguous material beneath the intended notch')
+        error,lo,hi=min(cand)
+        if error>.004:raise ValueError(f'fabric bridge does not meet pattern at {frac}: error {error*1000:.3f} mm')
+        result.append({'slotWidthFraction':frac,'xMm':round(float(probe)*1000,2),'continuousBelowCutMm':round((hi-lo)*1000,2),'edgeToPatternMm':round(error*1000,3)})
+    return result
+
+def compare(before,after,retopologized=()):
     if before.keys()!=after.keys():raise ValueError('garment identities changed')
     rows={};agg=defaultdict(lambda:{k:0 for k in ('original','working','new','cleared')})
     for k,x in before.items():
         a=x['faces'];b=after[k]['faces'];row=dict(role=x['role'],original=len(a),working=len(b),new=len(b-a),cleared=len(a-b));rows[k]=row
-        for key in agg[x['role']]:agg[x['role']][key]+=row[key]
+        if k in retopologized:row.update(new=None,cleared=None)
+        for key in agg[x['role']]:
+            old=agg[x['role']][key];val=row[key];agg[x['role']][key]=None if old is None or val is None else old+val
     return {'byLayer':dict(agg),'byObject':rows}

@@ -113,14 +113,16 @@ def render_pose(tmp,out,form,name,parts,support,H,ids=False):
     return {'yawDeg':139,'trackedHoleCenterBlenderM':np.round(center,6).tolist(),'orthoScaleM':cd.ortho_scale,'sagittalSectionXM':cutx,'firstHitIdentity':identity}
 
 def main():
-    cli=argparse.ArgumentParser();cli.add_argument('--form',choices=['chibi','mature'],required=True);cli.add_argument('--metrics-only',action='store_true');cli.add_argument('--layer-ids',action='store_true');st=cli.add_mutually_exclusive_group();st.add_argument('--socket',action='store_true');st.add_argument('--outer',action='store_true');arg=cli.parse_args(sys.argv[sys.argv.index('--')+1:])
-    form=arg.form;base=REPO/'.local/reviews/volume-graft'/form;dest=base/'outer-flex' if arg.outer else base/'waist-fit' if arg.socket else base;out=dest/'waist';out.mkdir(exist_ok=True)
+    cli=argparse.ArgumentParser();cli.add_argument('--form',choices=['chibi','mature'],required=True);cli.add_argument('--metrics-only',action='store_true');cli.add_argument('--layer-ids',action='store_true');st=cli.add_mutually_exclusive_group();st.add_argument('--socket',action='store_true');st.add_argument('--outer',action='store_true');st.add_argument('--lining',action='store_true');arg=cli.parse_args(sys.argv[sys.argv.index('--')+1:])
+    form=arg.form;base=REPO/'.local/reviews/volume-graft'/form;dest=base/'lining-fit' if arg.lining else base/'outer-flex' if arg.outer else base/'waist-fit' if arg.socket else base;out=dest/'waist';out.mkdir(exist_ok=True)
     src=REPO/'.local/models'/f'{form}_milestones/r18_flow';H=json.loads((src/'metrics.json').read_text(encoding='utf8'))['body_anchors']['crown_z_m']
-    old=RuntimeSkin(base/'waist-fit'/'Aqua.glb' if arg.outer else base/'Aqua.glb' if arg.socket else src/f'aqua_{form}_r18_flow.glb');new=RuntimeSkin(dest/'Aqua.glb')
+    old=RuntimeSkin(base/'outer-flex'/'Aqua.glb' if arg.lining else base/'waist-fit'/'Aqua.glb' if arg.outer else base/'Aqua.glb' if arg.socket else src/f'aqua_{form}_r18_flow.glb');new=RuntimeSkin(dest/'Aqua.glb')
     states={v:json.loads((dest/f'{v}-review-poses.json').read_text(encoding='utf8')) for v in ['original','guide']}
     for mesh,what in ((old,'original'),(new,'guide')):
         if states[what]['nodeNames']!=[n.get('name',f'Node_{i}') for i,n in enumerate(mesh.json['nodes'])]:raise ValueError('pose/GLB node identities changed')
     result={'form':form,'units':'millimetres unless field says otherwise','poses':{},'legacy':'Chibi native one-piece by material and Mature mixed upper-body atlas are independent source-geometry rows, not the authored overskirt. Outer-hidden removes the authored outer panels and edge trims only. Section isolates the named construction layers.', 'count':'unique posed garment triangles touching the tail; same unchanged garment topology across original and working. Derived from original physical primitives, no linework or outline shell.'}
+    recut=({'chibi':'Q05 skirt lining','mature':'06 | Pleated rear lining'}[form],) if arg.lining else ()
+    if recut:result['count']='Unique posed garment triangles touching the tail; before/after totals are independent for the recut lining. New/cleared face IDs are undefined there.'
     with tempfile.TemporaryDirectory(dir=out) as temp:
         for name in ('neutral','seated','midlift'):
             po=states['original']['poses'][name];pn=states['guide']['poses'][name];tmp=Path(temp)/'posed.glb'
@@ -128,7 +130,7 @@ def main():
             oh,oc=contacts(a,po['support']);nh,nc=contacts(b,pn['support'])
             expected={'bloomers','rim','overskirt','lining','tail'}
             if not expected<={v[2] for v in b.values()}:raise ValueError('missing real layer')
-            row={'liftSample':pn.get('liftSample'),'garments':compare(oh,nh),'cushion':{'present':bool(pn['support']),'original':oc,'working':nc},'physicalBloomerOpening':{'original':hole_test(a),'working':hole_test(b)}}
+            row={'liftSample':pn.get('liftSample'),'garments':compare(oh,nh,recut),'cushion':{'present':bool(pn['support']),'original':oc,'working':nc},'physicalBloomerOpening':{'original':hole_test(a),'working':hole_test(b)}}
             if not arg.metrics_only:row['camera']=render_pose(tmp,out,form,name,b,pn['support'],H,arg.layer_ids)
             result['poses'][name]=row
             print('AQUA_WAIST',form,name,'layers',row['garments']['byLayer'],'hole',row['physicalBloomerOpening']['working'],flush=True)

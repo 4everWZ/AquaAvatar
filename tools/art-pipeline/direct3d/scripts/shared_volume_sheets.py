@@ -28,7 +28,7 @@ def contact():
         frames.append(frame)
     frames[0].save(ROOT/'caudal-turntable.webp',save_all=True,append_images=frames[1:],duration=130,loop=0,quality=84,method=4)
 def waist(form,stage='waist'):
-    base=ROOT/form/({'socket':'waist-fit','outer':'outer-flex'}.get(stage,''));x=base/'waist';w,h=300,238;out=Image.new('RGB',(3*w,3*(h+21)+54),'#fbfcfd');d=ImageDraw.Draw(out)
+    base=ROOT/form/({'socket':'waist-fit','outer':'outer-flex','lining':'lining-fit'}.get(stage,''));x=base/'waist';w,h=300,238;out=Image.new('RGB',(3*w,3*(h+21)+54),'#fbfcfd');d=ImageDraw.Draw(out)
     d.text((6,3),f'{form.title()} | exported skin, tracked waist; same camera in each row',fill='#193345',font=font(17))
     for j,name in enumerate(('neutral','seated','midlift')):
         for i,stage in enumerate(('dressed','overskirt-hidden','section')):
@@ -37,7 +37,7 @@ def waist(form,stage='waist'):
     d.text((7,out.height-25),'Section: teal = tail; ivory = bloomers; orange = hole trim; purple = lining / petticoats; navy = overskirt.',fill='#193345',font=font(15))
     out.save(x/'waist-contact.png')
 if __name__=='__main__':
-    arg=argparse.ArgumentParser();arg.add_argument('kind',choices=['surface','waist','socket','outer']);a=arg.parse_args()
+    arg=argparse.ArgumentParser();arg.add_argument('kind',choices=['surface','waist','socket','outer','lining']);a=arg.parse_args()
     if a.kind=='surface':contact()
     else:
         for f in ['chibi','mature']:waist(f,a.kind)

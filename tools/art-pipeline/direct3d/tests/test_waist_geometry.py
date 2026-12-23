@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
-from waist_geometry import unique_boundary, hole_test, compare, slice_segments
+from waist_geometry import unique_boundary, hole_test, compare, slice_segments, fabric_bridges
 
 def tube(radius,zs,n=72):
     theta=np.arange(n)*2*np.pi/n
@@ -35,6 +35,20 @@ class WaistTest(unittest.TestCase):
     def test_same_total_intersection_can_move_to_other_faces(self):
         x=compare({'skirt':{'role':'outer','faces':{2,5}}},{'skirt':{'role':'outer','faces':{2,8}}})
         self.assertEqual(x['byLayer']['outer'],{'original':2,'working':2,'new':1,'cleared':1})
+    def test_actual_fabric_bridge_excludes_lower_side_hems(self):
+        v=[];f=[]
+        for x0,x1,y0,y1 in [(-1,-.5,-1,1),(-.5,.5,0,.6),(.5,1,-1,1)]:
+            start=len(v);v.extend([[x0,y0,0],[x1,y0,0],[x1,y1,0],[x0,y1,0]]);f.extend([[start,start+1,start+2],[start,start+2,start+3]])
+        rows=fabric_bridges(v,f,[[-.5,.6],[.5,.6],[.5,1.1],[-.5,1.1]])
+        self.assertEqual([x['continuousBelowCutMm'] for x in rows],[600.0]*3)
+        self.assertEqual([x['edgeToPatternMm'] for x in rows],[0]*3)
+    def test_cut_changes_triangle_identities_only_on_that_object(self):
+        old={'panel':{'role':'lining','faces':{9,10}},'hem':{'role':'lining','faces':{9}},'ring':{'role':'rim','faces':{3}}}
+        new={'panel':{'role':'lining','faces':{9}},'hem':{'role':'lining','faces':set()},'ring':{'role':'rim','faces':{3}}}
+        r=compare(old,new,['panel'])
+        self.assertEqual(r['byLayer']['lining'],{'original':3,'working':1,'new':None,'cleared':None})
+        self.assertEqual(r['byObject']['hem']['cleared'],1)
+        self.assertEqual(r['byLayer']['rim']['new'],0)
     def test_authored_normals_follow_the_surface_delta(self):
         from study_outer_pivot import PivotStudy
         s=object.__new__(PivotStudy);s.idx=np.array([[0,1,2],[0,2,3]])

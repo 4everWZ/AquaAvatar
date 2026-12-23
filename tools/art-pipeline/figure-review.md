@@ -68,6 +68,24 @@ python "$s/shared_volume_sheets.py" outer
 
 `outer-flex/study.json` 列出包含退回原因的逐项比较，`continuous-motion.json` 记录一整次 193 帧抬放逐帧的真实衣料相交、尾柄应变及尾叶行程；图在 `outer-flex/waist/`。固定步长记录不外推到其它极端动作。
 
+### 后衬开口、三姿与正常速度对照
+
+两件后衬分别裁：Chibi 在有厚度的布壳上开槽并封好新切边；Mature 沿原单层裙布的三角边裁出连续槽，不加假背面。槽形取自中立和坐姿真实相交线，留出目标 4 mm 缝量，保留两侧和孔下的原布与纹理。半抬和完整抬放作为独立检查；保留实际坐垫接触，单独数碰到尾柄的衣料。
+
+```powershell
+foreach ($f in 'chibi','mature') {
+    & $blender --background --factory-startup --disable-autoexec --threads 3 --python-exit-code 1 --python "$s/tailor_rear_lining.py" -- --form $f
+    & $blender --background --factory-startup --disable-autoexec --threads 3 --python-exit-code 1 --python "$s/outer_sweep.py" -- --form $f --lining
+    & $blender --background --factory-startup --disable-autoexec --threads 4 --python-exit-code 1 --python "$s/blender_waist_check.py" -- --form $f --lining --layer-ids
+}
+python "$s/shared_volume_sheets.py" lining
+$videos='.local/reviews/volume-graft/motion-review'
+New-Item -Type Directory -Force $videos | Out-Null
+node "$s/render_motion_review.mjs" . "$videos/lining-final" 139 lining-fit
+```
+
+视频渲染需要本机的 Chrome/Edge 和 FFmpeg（也可以指定 `CHROME`、`FFMPEG`、`FFPROBE`）。从同一运动控制器逐帧绘制两套真实 GLB，60 Hz 更新、30 fps 采样；每一帧保留整个人物，并记录两叶间中心的行程。左为原腰部绑定，右为孔外起弯且重裁的后衬。只关注开口本身时，用 `lining-fit/waist/` 与 `outer-flex/waist/` 比对相同衣层与机位。录像输出目录须为空缺，已有录像保持原位。
+
 ## 命令和产物
 
 在仓库根目录使用项目固定的 pnpm 和 uv 锁。用新的两位版号替换下方的 NN，保留已有审查结果。先按[工作流](../../.agents/skills/aqua-modeling-harness/references/image-to-rigged-aqua.md#当前原画与下一次有判别力的生成)准备两组 `current-<form>` 真实面板，再备好已有候选的五个全身机位。记录明确绑定原画组；旧记录只能对照。初始化只创建缺少的记录。
