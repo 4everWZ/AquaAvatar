@@ -64,7 +64,7 @@ B 两轮都在上限前结束，A 两轮均打满上限。b11960 的 [WebSocket 
 | B：只在 A 的系统消息末尾追加厂商文档的交错模式指令 | 文字仍原样复读；4.48 秒音频，68/192 token |
 | 触发后的唯一对照：与“只开文字输出”相同，把新输入从音频换成 ASR 正确转出的原句 | 「我想喝一杯清冷的绿茶，听起来很舒服。」18/192 token |
 
-[b11960 的 WebSocket](https://github.com/ggml-org/llama.cpp/blob/b11960/tools/server/server-realtime.cpp) 区分专用转写和回答会话，且会按请求选择文字、原声或混合输出。本例没有使用 ASR 指令诱导对话模型复述。A/B 的原声音轨都没有对齐转写；同模型回听生成的波形得到了与中文句子谐音的英语片段，独立 Windows 普通话开放听写则连已知的输入都听成「国际考察理想和什么」，不足以裁定实际发音。**能听写这句话，也能回答它的文字；失效的是当前搭配下直接对语音作答。** 一句测试不能据此拆分量化、模型与模板的贡献。
+[b11960 的 WebSocket](https://github.com/ggml-org/llama.cpp/blob/b11960/tools/server/server-realtime.cpp) 区分专用转写和回答会话。模型自己的回听只还原了与中文谐音的英语片段，Windows 普通话听写连已知输入也漏掉。随后用独立的 CPU 多语种 faster-whisper-small 对同一次实验的输入和两份原声作匿名复核，固定自动语言、强制中文两组条件，均不给提示词。两组都准确还原「我去泡茶，你想喝什么？」，均未从两份答复稳定还原出完整中文，其中一份只辨出「泡茶」。这例在原声直答时复读了输入的文字，输出的语音也难以识别；走普通话转写、再发文字时能回答想喝绿茶。三份原始音频、盲序和识别结果保存在本机 `.local/reviews/runtime/lfm3-voice-budget.zip` 的 `prior-zh-tea/`。
 
 复验：按桌面 [`zh-tea` 合成样本](../../apps/desktop-3d/src-tauri/src/bubble.rs)的固定文本、Huihui 音色及格式保存一份合成 PCM（非麦克风录音），运行 `node tools/jetson/check-omni-quality.mjs 18082 --zh-tea <synthetic.pcm> [已有的私有输出目录]`。只有当输入转写准确、两个 mixed 和语音→文字三个回答都逐字复读时，脚本才运行最后的文字对照。不要靠重抽改善记录。
 
