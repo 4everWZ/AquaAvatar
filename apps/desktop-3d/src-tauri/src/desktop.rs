@@ -503,7 +503,7 @@ fn preview_surface_asset(form:&str)->Result<PathBuf,String>{
         return Err("修复版形态仅用于指定的隔离窗沿证书验收。".into());
     }
     let root=local_dir().canonicalize().map_err(|_|"缺少本地验收目录。")?;
-    let expected=root.join("deliveries/989c260-preview/models/chibi.glb");
+    let expected=root.join("reviews/chibi-expression-basis/chibi-r18.glb");
     let file=expected.canonicalize().map_err(|_|"缺少指定的修复版模型。")?;
     if file!=expected{return Err("验收模型不能指向其他路径。".into());}
     Ok(file)

@@ -9,7 +9,7 @@ PROFILES={
     'original-q': ('kernel','.local/models/chibi_milestones/r18_flow/aqua_chibi_r18_flow.glb',26423708,
                    '6ddbb2e5f98ac204228ff98774fa953ba1e83e05f48e0fad718ea53faf98c10f',28540148,
                    '20406cb844c6cfddc0476c52930a7f2584fdbc6d320e0d1ad73882844ba1260d'),
-    PREVIEW_MODEL: ('preview-kernel','.local/deliveries/989c260-preview/models/chibi.glb',26423700,
+    PREVIEW_MODEL: ('preview-kernel','.local/reviews/chibi-expression-basis/chibi-r18.glb',26423700,
                    '6c7b0c0e6e1734377b569d24ccd01f36a27e5424ba38d0290bae2d7717488ab4',22102244,
                    '0ea81fd8b092c8aa9e16ce76ee506bd99492b06ebe30e5c7376e89ff27706fcb'),
 }

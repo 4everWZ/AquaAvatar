@@ -18,7 +18,7 @@ const runtime=path.join(repo,'packages/aqua-avatar-runtime/src');
 const {parseGlbBrowser}=await import(pathToFileURL(path.join(runtime,'preview_gl.mjs')));
 const {evaluatePoseWorldMatrices,faceWeights}=await import(pathToFileURL(path.join(runtime,'pose_rotations.mjs')));
 const {createMotionEngine}=await import(pathToFileURL(path.join(repo,'packages/motion-engine/index.mjs')));
-const src=path.join(repo,preview?'.local/deliveries/989c260-preview/models/chibi.glb':'.local/models/chibi_milestones/r18_flow/aqua_chibi_r18_flow.glb');
+const src=path.join(repo,preview?'.local/reviews/chibi-expression-basis/chibi-r18.glb':'.local/models/chibi_milestones/r18_flow/aqua_chibi_r18_flow.glb');
 const asset=parseGlbBrowser(fs.readFileSync(src)),encode=originalQSurfaceEncoder(asset);
 const aliases={eyeBlinkLeft:['blink'],eyeBlinkRight:['blink'],EA_blink:['blink'],EA_blink_L:['eyeBlinkLeft','blink'],EA_blink_R:['eyeBlinkRight','blink'],EA_aa:['jawOpen']};
 const clamp=x=>Number.isFinite(x)?Math.min(1,Math.max(0,x)):0, resolve=(n,b,d)=>clamp(b?.[n]??aliases[n]?.map(a=>b?.[a]).find(v=>v!==undefined)??d);
