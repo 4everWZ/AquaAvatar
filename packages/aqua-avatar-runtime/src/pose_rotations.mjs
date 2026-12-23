@@ -1,7 +1,7 @@
 import {finite,soften,quatMul,quatEuler,quatInverse,quatAxisAngle,rotateVector,add,subtract,multiply,positionOf,mix,progress,transformPoint,matrixMultiply,matrixTRS,cross,unit,bindRotation,rejectAlong} from './pose_math.mjs';
 import {limbBinding,planLegs,planArm} from './limb_ik.mjs';
 import {createClothDynamics,ownedClothProfile} from './cloth_dynamics.mjs';
-import {prepareElasticGeometry,createElasticProfileController,elasticProfile,cacheElasticWorld,readElasticWorld,groundedVerticalBound,groundedSkinLowerBound} from './caudal_elastic.mjs';
+import {bindLeafContact,prepareElasticGeometry,createElasticProfileController,elasticProfile,cacheElasticWorld,readElasticWorld,groundedVerticalBound,groundedSkinLowerBound} from './caudal_elastic.mjs';
 import {caudalEnvelope,compressAngle,createCaudalRateLimiter,ownedCaudalProfile} from './caudal_kinematics.mjs';
 // Humanoid deltas in model axes, followed by logical tail motion channels.
 // The controller's world tail pitch includes the sculpted rest bend; never
@@ -336,15 +336,7 @@ export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftT
     },
     // Read once per body tick, after FK. Render/hit-test repeats do not evolve
     // either the support controller or its measured settlement clock.
-    supportsLeafPressure:Boolean(soft&&geometry?.indentation),
-    noteElasticTouch:event=>soft?.touch(event)??false,
-    // Resolve anatomical side from the three original vertices of an actual narrow-phase hit.
-    // Screen-left can denote either fluke after a turn.
-    noteElasticHit(hit,strength=1,sampledYaw=latest?.frame?.rootYaw??0){
-      if(!soft||hit?.mesh!==geometry.mesh||hit?.primitive!==geometry.primitive||!Array.isArray(hit?.point)||!hit.point.every(Number.isFinite))return false;
-      if(!latest?.frame||!Number.isFinite(sampledYaw))return false;
-      return soft.hit(hit,sampledYaw,strength);
-    },
+    ...bindLeafContact(soft,geometry,()=>latest?.frame),
     support(frame,world) {
       if(latest?.frame!==frame)return {established:false,verified:false};
       if(observed?.frame===frame)return observed.result;

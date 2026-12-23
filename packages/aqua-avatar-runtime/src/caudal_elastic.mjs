@@ -186,9 +186,25 @@ export function elasticGeometry(asset){return geometries.get(asset)??null;}
 export function elasticProfile(asset,pose){const q=pose?.caudalElastic;return q&&profileOwners.get(q)===asset?q:null;}
 export function cacheElasticWorld(nodes,pose,world){worldCache.set(pose,{nodes,world});}
 export function readElasticWorld(nodes,pose){const v=worldCache.get(pose);return v?.nodes===nodes?v.world:null;}
+// Inputs are picked on the currently drawn, posed mesh. The geometry identifies
+// the anatomical leaf, while the stored contact token owns exactly one hold.
+export function bindLeafContact(soft,geometry,current){
+ const valid=(hit,yaw)=>soft&&current()&&hit?.mesh===geometry.mesh&&hit?.primitive===geometry.primitive&&Array.isArray(hit.point)&&hit.point.length===3&&hit.point.every(Number.isFinite)&&Number.isFinite(yaw);
+ return {
+  supportsLeafPressure:Boolean(soft&&geometry?.indentation),noteElasticTouch:event=>soft?.touch(event)??false,
+  noteElasticHit(hit,strength=1,yaw=current()?.rootYaw??0){return valid(hit,yaw)?soft.hit(hit,yaw,strength):false;},
+  beginElasticHold(hit,strength=.65,yaw=current()?.rootYaw??0){return valid(hit,yaw)?soft.hold(hit,yaw,strength):null;},
+  refreshElasticHold(entry,hit,yaw=current()?.rootYaw??0){return !!(valid(hit,yaw)&&soft.refreshHold(entry,hit,yaw));},
+  releaseElasticHold:entry=>soft?.releaseHold(entry)??false,
+ };
+}
+
 export function createElasticProfileController(asset,geometry,{shaftTissue=false}={}){
   const ctrl=createCaudalElasticity({...geometry,segments:geometry.shaft.length,shaftTissue}),presses=createLeafPresses(geometry.length);
-  return {touch:e=>ctrl.touch(e?.side,e?.strength),hit:(hit,yaw,strength)=>presses.hit(materialHit(geometry,hit,yaw,strength)),reset(){ctrl.reset();presses.reset();},step(pose,world,dt){
+  return {touch:e=>ctrl.touch(e?.side,e?.strength),hit:(hit,yaw,strength)=>presses.hit(materialHit(geometry,hit,yaw,strength)),
+    hold(hit,yaw,strength){const anchor=materialHit(geometry,hit,yaw,strength);const token=presses.hold(anchor);return token?{token,anchor}:null;},
+    refreshHold(entry,hit,yaw){const a=entry?.anchor,b=materialHit(geometry,hit,yaw,1);return !!(a&&b&&presses.held(entry.token)&&a.side===b.side&&Math.abs(a.d-b.d)<.20&&Math.hypot((a.s-b.s)/a.spanRadius,(a.c-b.c)/a.chordRadius)<.45);},
+    releaseHold:entry=>entry?presses.release(entry.token):false,reset(){ctrl.reset();presses.reset();},step(pose,world,dt){
     const shaftCenters=geometry.shaft.map(i=>position(world,i)),leafCenters=geometry.leaf.map(i=>position(world,i));
     const contactY=geometry.witness.map(g=>g.reduce((min,terms)=>{
       let y=0;for(const [j,v,q] of terms)y+=point(world[j],v)[1]*q;

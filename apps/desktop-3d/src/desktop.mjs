@@ -438,6 +438,22 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
       if (!value) {editing = false; if(edgeSource) await edgeSource.close();}
       if (!verifying) await visibility();
     },
+    prepareLeafHold:point=>{
+      if(!active()||loading||!caudalLimiter?.supportsLeafPressure)return null;
+      const leaf=renderer.pickElasticLeaf(point.x,point.y);if(!leaf)return null;
+      return {epoch:touchEpoch,owner:renderer,limiter:caudalLimiter,leaf,yaw:frame?.rootYaw??0};
+    },
+    beginLeafHold:(initial,point)=>{
+      if(!active()||loading||initial?.epoch!==touchEpoch||initial.owner!==renderer||initial.limiter!==caudalLimiter)return null;
+      const next=renderer.pickElasticLeaf(point.x,point.y);if(!next)return null;
+      const ticket=caudalLimiter.beginElasticHold(initial.leaf,.65,initial.yaw);if(!ticket)return null;
+      if(!caudalLimiter.refreshElasticHold(ticket,next,frame?.rootYaw??0)){caudalLimiter.releaseElasticHold(ticket);return null;}
+      // Local transient feedback only. The duration is an explicit press,
+      // not measured mouse force or a second relationship/touch receipt.
+      return {...initial,ticket};
+    },
+    refreshLeafHold:(entry,point)=>!!(active()&&!loading&&entry.epoch===touchEpoch&&entry.owner===renderer&&entry.limiter===caudalLimiter&&caudalLimiter.refreshElasticHold(entry.ticket,renderer.pickElasticLeaf(point.x,point.y),frame?.rootYaw??0)),
+    releaseLeafHold:entry=>entry?.limiter.releaseElasticHold(entry.ticket),
     prepareTouch:point=>{
       if(point.part!=='tail')return point;
       const owner=renderer,limiter=caudalLimiter,yaw=frame?.rootYaw??0;

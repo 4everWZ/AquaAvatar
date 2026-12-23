@@ -117,7 +117,7 @@ export function tapArbiter({doubleClickMs,settle,reflect,open,valid=()=>true,
   function hold(item){
     const last=pending.at(-1);
     held=Boolean(last&&same(last,item)&&now()-last.at<=interval+margin);
-    arm();
+    arm();return held;
   }
   function release(){held=false;arm();}
   function tap(item){

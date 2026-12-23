@@ -8,8 +8,24 @@ import {evaluatePoseWorldMatrices,createCaudalFrameLimiter} from './pose_rotatio
 import {elasticGeometry} from './caudal_elastic.mjs';
 import {createShaftTissue,shaftWeight} from './shaft_tissue.mjs';
 import {createFlukeProbe} from './fluke_contact.mjs';
-import {materialHit} from './leaf_indentation.mjs';
+import {createLeafPresses,materialHit} from './leaf_indentation.mjs';
 import {createMotionEngine} from '../../motion-engine/index.mjs';
+
+test('held pressure belongs to one contact and relaxes without another tap or unrestricted load',()=>{
+ const e={side:1,s:.70,c:.55,d:.9,thickness:.050,spanRadius:.18,chordRadius:.16,strength:.65,dir:[0,-1,0]};
+ const step=(p,n=1)=>{let a;for(let k=0;k<n;k++)a=p.step(1/60);return a};
+ for (const L of [.43,.96]){
+   const p=createLeafPresses(L);assert.equal(p.hit(e),true);assert.equal(p.release(undefined),false);
+   assert.ok(step(p,3)[0].depth>0);p.reset();
+   const t=p.hold(e);assert.ok(t);assert.equal(p.held(t),true);
+   assert.equal(p.hold({...e,side:-1}),null);assert.equal(p.hit(e),false);
+   const settled=step(p,50)[0].depth;assert.ok(settled>.004&&settled<.008);assert.ok(Math.abs(step(p,30)[0].depth-settled)<.00004);
+   assert.equal(p.release({}),false);assert.ok(p.held(t));assert.equal(p.release(t),true);assert.equal(p.release(t),false);
+   assert.ok(step(p,4)[0].depth<settled);assert.equal(step(p,160).length,0);
+   const stale=p.hold(e);step(p,192);assert.equal(p.held(stale),false);assert.equal(step(p,150).length,0);
+   const abandoned=p.hold(e);p.reset();assert.equal(p.release(abandoned),false);assert.deepEqual(step(p),[]);
+ }
+});
 
 const limit={length:.46,span:[.18,.16],thickness:.08,segments:6};
 const sample={dt:1/60,shaftCenters:Array.from({length:6},(_,i)=>[0,.35-i*.05,0]),leafCenters:[[-.12,.03,0],[.12,.03,0]],grounded:true,contactVerified:true,contactY:[.035,.035]};

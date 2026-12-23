@@ -55,19 +55,27 @@ export function materialHit(geometry,hit,yaw,strength=1){
 }
 export function createLeafPresses(length){
   let events=[];
+  const valid=event=>event&&Number.isFinite(event.thickness)&&event.dir?.every(Number.isFinite)&&event.strength;
+  const near=event=>events.find(e=>e.side===event.side&&Math.hypot((e.s-event.s)/e.spanRadius,(e.c-event.c)/e.chordRadius)<.35&&Math.abs(e.d-event.d)<.25);
+  function reserve(event){if(events.length>=4){const i=events.findIndex(e=>!e.hold&&Math.abs(e.x)<.00005&&e.drive<.01);if(i<0)return null;events.splice(i,1);}const e={...event,drive:event.strength,x:0,v:0};events.push(e);return e;}
   return {hit(event){
-    if(!event||!Number.isFinite(event.thickness)||!event.dir?.every(Number.isFinite)||!event.strength)return false;
-    const near=events.find(e=>e.side===event.side&&Math.hypot((e.s-event.s)/e.spanRadius,(e.c-event.c)/e.chordRadius)<.35&&Math.abs(e.d-event.d)<.25);
-    if(near){near.drive=Math.max(near.drive,event.strength);return true;}
-    if(events.length>=4){const i=events.findIndex(e=>Math.abs(e.x)<.00005&&e.drive<.01);if(i<0)return false;events.splice(i,1);}
-    events.push({...event,drive:event.strength,x:0,v:0});return true;
+    if(!valid(event))return false;
+    const e=near(event);if(e){if(e.hold)return false;e.drive=Math.max(e.drive,event.strength);return true;}
+    return !!reserve(event);
+  },hold(event){
+    if(!valid(event)||events.some(e=>e.hold))return null;
+    const e=near(event)??reserve(event);if(!e)return null;
+    const token=Object.freeze({});Object.assign(e,event,{hold:token,heldTime:0,drive:event.strength});return token;
+  },release(token){
+    if(!token)return false;const e=events.find(v=>v.hold===token);if(!e)return false;e.hold=null;e.drive=0;return true;
+  },held(token){return !!token&&events.some(e=>e.hold===token);
   },step(dt){dt=clamp(dt,0,.05);const n=Math.max(1,Math.ceil(dt*240)),h=dt/n,f=2*Math.PI*(length<.55?3.4:2.5),z=.82;
     for(const e of events)for(let k=0;k<n;k++){
-      e.drive*=Math.exp(-h/.18);
+      if(e.hold){e.heldTime+=h;if(e.heldTime>=3){e.hold=null;e.drive=0;}}else e.drive*=Math.exp(-h/.18);
       const max=Math.min(.012,e.thickness*.16),target=max*e.drive;
       e.v+=(f*f*(target-e.x)-2*z*f*e.v)*h;e.x+=e.v*h;e.x=clamp(e.x,-max*.04,max);
     }
-    events=events.filter(e=>e.drive>.001||Math.abs(e.x)>.00001||Math.abs(e.v)>.0001);
+    events=events.filter(e=>e.hold||e.drive>.001||Math.abs(e.x)>.00001||Math.abs(e.v)>.0001);
     return events.map(e=>({side:e.side,s:e.s,c:e.c,d:e.d,spanRadius:e.spanRadius,chordRadius:e.chordRadius,depth:Math.round(e.x*1e5)/1e5,dir:e.dir}));
   },reset(){events=[];}};
 }

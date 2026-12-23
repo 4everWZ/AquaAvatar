@@ -9,6 +9,7 @@ export function installControls(ui) {
   const toolbar = $('.pet-dock'), editor = $('.editor'), more = $('#controls');
   const contact = petGesture(gesture());
   let pressCanvas=null,pressPart=null,pressStart=null,headSpan=null,strokePoint=null;
+  let leafHold=null,leafTimer=null,leafSeed=null,leafConsumed=false;
   const kind=point=>point.part==='head'?'pet':point.part==='tail'?'tail':'poke';
   const live=entry=>entry.canvas===$('canvas')&&!editing()&&(!document.hidden||ui.verifying);
   const hit=point=>ui.touch(kind(point),point).catch(ui.error);
@@ -16,7 +17,34 @@ export function installControls(ui) {
   const taps=tapArbiter({doubleClickMs:ui.doubleClickMs,valid:live,
     settle:entry=>hit(entry.point),reflect:entry=>glance(entry.point),
     open:()=>command('chat').catch(ui.error)});
+  function stopLeafHold(){
+    clearTimeout(leafTimer);leafTimer=null;leafSeed=null;
+    if(leafHold){try{ui.releaseLeafHold?.(leafHold);}catch(error){ui.error(error);}leafHold=null;}
+  }
+  function leafPoint(seed){
+    if(!pressed||editing()||(document.hidden&&!ui.verifying)||seed.canvas!==$('canvas'))return null;
+    const box=seed.canvas.getBoundingClientRect(),{clientX:x,clientY:y}=seed;
+    if(document.elementFromPoint(x,y)!==seed.canvas)return null;
+    const point=relativePoint(x,y,box);if(!point||point.x<0||point.x>=1||point.y<0||point.y>=1)return null;
+    return {...point,part:'tail'};
+  }
+  function armLeafHold(e,point,paired){
+    if(paired||point?.part!=='tail'||!ui.prepareLeafHold)return;
+    const initial=ui.prepareLeafHold(point);if(!initial)return;
+    const seed={canvas:e.target,clientX:e.clientX,clientY:e.clientY,x:e.screenX,y:e.screenY,id:e.pointerId,start:performance.now(),initial};leafSeed=seed;
+    const check=()=>{
+      leafTimer=null;if(leafSeed!==seed)return;
+      try{const now=performance.now(),point=leafPoint(seed);
+        if(!point||now-seed.start>=3000){leafConsumed=true;stopLeafHold();return;}
+        if(!leafHold){leafHold=ui.beginLeafHold(seed.initial,point);if(!leafHold){leafConsumed=true;stopLeafHold();return;}leafConsumed=true;taps.release();glance(point);}
+        else if(!ui.refreshLeafHold(leafHold,point)){stopLeafHold();return;}
+        leafTimer=setTimeout(check,150);
+      }catch(error){leafConsumed=true;stopLeafHold();ui.error(error);}
+    };
+    leafTimer=setTimeout(check,Math.max(420,Math.min(1000,Number(ui.doubleClickMs)||500)));
+  }
   function clearPress(release=true) {
+    stopLeafHold();leafConsumed=false;
     contact.cancel();pressCanvas=pressPart=pressStart=headSpan=strokePoint=null;
     pressed=false;if(release)taps.release();
   }
@@ -217,14 +245,17 @@ export function installControls(ui) {
     if(!editing()&&!point){clearPress();return;}
     if(pressed)clearPress();
     pressed=true;pressCanvas=e.target;pressPart=point?.part;pressStart=e;headSpan=strokePoint=null;
-    if(point)taps.hold({canvas:pressCanvas,part:pressPart});
+    const paired=point?taps.hold({canvas:pressCanvas,part:pressPart}):false;
+    if(point)try{armLeafHold(e,point,paired);}catch(error){stopLeafHold();ui.error(error);}
     close();
     contact.begin(e,editing(),innerWidth,{part:pressPart,locked:ui.prefs().lock});
     if(e.isTrusted)e.target.setPointerCapture(e.pointerId);
   });
   document.addEventListener('pointermove',e=>{
-    if(!pressed||!(e.buttons&1)||!contact.matches(e))return;
+    if(!pressed||!contact.matches(e))return;
+    if(!(e.buttons&1)){clearPress();return;}
     if(pressCanvas!==$('canvas')||e.target!==pressCanvas){resetInput();return;}
+    if(leafSeed&&Math.hypot(e.screenX-leafSeed.x,e.screenY-leafSeed.y)>6){leafConsumed=true;stopLeafHold();}
     let point=null,inside=true;
     if(pressPart==='head'){
       if(headSpan===null&&Math.hypot(e.screenX-pressStart.screenX,e.screenY-pressStart.screenY)>=4){
@@ -248,9 +279,10 @@ export function installControls(ui) {
   });
   document.addEventListener('pointerup',e=>{
     if(!contact.matches(e))return;
-    const result=contact.finish(e),canvas=pressCanvas,part=pressPart,stroke=strokePoint;
+    const consumed=leafConsumed;const result=contact.finish(e),canvas=pressCanvas,part=pressPart,stroke=strokePoint;
     const point=result==='tap'&&canvas===e.target&&canvas===$('canvas')&&inkAt(e);
     clearPress(false);
+    if(consumed){taps.release();return;}
     if(result==='stroke'&&stroke&&canvas===$('canvas')){taps.release();hit(stroke);return;}
     if(point&&point.part===part){
       let committedPoint=point;
@@ -265,6 +297,7 @@ export function installControls(ui) {
   // Blur only cancels the still-pressed pointer gesture. Explicit hide/form/edit
   // changes continue to cancel the pending owner-specific tap queue.
   window.addEventListener('blur', ()=>clearPress());
+  window.addEventListener('pagehide', resetInput, {once:true});
   document.addEventListener('visibilitychange', () => { if (document.hidden) resetInput(); });
   window.addEventListener('keydown', e => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing || (e.key !== 'Escape' && e.target.matches?.('input,textarea'))) return;
@@ -293,6 +326,9 @@ export function installControls(ui) {
       const point = ui.verifying ? sample : await invoke('desktop_cursor');
       if(editing()&&!grip&&(editSize?.[0]!==innerWidth||editSize?.[1]!==innerHeight))refreshEditorBounds();
       const element = point && document.elementFromPoint(point[0] * innerWidth, point[1] * innerHeight);
+      // Native cursor polling already exists: cancel if the window or pointer
+      // moved under a held stationary finger, including no DOM pointermove.
+      if(leafSeed&&(!point||element!==leafSeed.canvas||Math.hypot(point[0]*innerWidth-leafSeed.clientX,point[1]*innerHeight-leafSeed.clientY)>6)){leafConsumed=true;stopLeafHold();}
       const dock = element?.closest('.pet-dock');
       const bridge = point && !toolbar.hidden && Math.abs(point[0] - .5) * innerWidth <= 94 && point[1] > .68;
       const controls = editorPoint(point) || pressed || grip || dock || bridge || element?.closest('#controls,.toy-bead,.editor .grip,.editor .edit-tools button');
@@ -304,6 +340,7 @@ export function installControls(ui) {
       if (pass !== ignore) pass = await invoke('set_click_through', { enabled: ignore });
       return pass;
     } catch (error) {
+      if(leafSeed){leafConsumed=true;stopLeafHold();}
       if (ui.verifying) throw error;
       ui.pointer(null);
       if(editing()){ if(!pass)pass=await invoke('set_click_through',{enabled:true}).catch(()=>pass); }
