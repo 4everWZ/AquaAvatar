@@ -120,6 +120,9 @@ def main():
     parser.add_argument('--with-own-desk-reload',action='store_true',help='Reload same private native Q WebView while desk held; confirm exact retirement and new ticket.')
     parser.add_argument('--with-own-desk-chat',action='store_true',help='Additional native typed chat and delayed classifier desk ticket replay; in-memory fixture only.')
     parser.add_argument('--transient-desk-evidence',action='store_true',help='Verify normal Q and disabled Mature as usual, preserve evidence only inside disposable private scratch.')
+    parser.add_argument('--test-package-texture-pixels',action='store_true',help='Separate isolated native offscreen actual Q/M all-vs-sampled RGBA comparison.')
+    parser.add_argument('--with-sampled-textures',action='store_true',help='Only private resource replay uses sampled model texture uploads; keep original cadence.')
+    parser.add_argument('--with-idle-30hz',action='store_true',help='Only private idle resource replay uses candidate paired cadence.')
     parser.add_argument('--test-package-resource',action='store_true',help='Native visible/hidden/restored idle resource windows in isolated preview only.')
     parser.add_argument('--test-package-desk',action='store_true',help='Actual own blue/gold desk in isolated packaged Q, physical input not injected.')
     parser.add_argument('--test-package-body',action='store_true',help='Test two-sided, low-latency reading response on the actual preview models, on the private desktop only.')
@@ -137,6 +140,9 @@ def main():
     if opts.own_bubble_flow:
         opts.ledge_cadence=opts.system_renderer=opts.surface_trace=opts.surface_pipe=opts.surface_flow=opts.surface_preview_model=True
     if opts.transient_desk_evidence and (not opts.test_package_desk or opts.with_mature_own_desk or opts.with_own_desk_chat or opts.with_own_desk_reload):parser.error('--transient-desk-evidence is for ordinary --test-package-desk only')
+    if opts.with_sampled_textures and (not opts.test_package_resource or opts.with_idle_30hz or not opts.system_renderer):parser.error('--with-sampled-textures requires its own system-renderer packaged resource replay')
+    if opts.test_package_texture_pixels and (not opts.package or not opts.system_renderer or opts.test_package_resource or opts.test_package_desk or opts.test_package_editor or opts.test_package_air_ball or opts.test_package_body):parser.error('--test-package-texture-pixels requires its own system-renderer isolated package')
+    if opts.with_idle_30hz and not opts.test_package_resource:parser.error('--with-idle-30hz requires its own packaged resource replay')
     if opts.test_package_resource and (not opts.package or opts.test_package_desk or opts.test_package_editor or opts.test_package_air_ball or opts.test_package_body):parser.error('--test-package-resource requires its own isolated --package replay')
     if opts.with_mature_own_desk and (not opts.test_package_desk or opts.with_own_desk_chat or opts.with_own_desk_reload):parser.error('--with-mature-own-desk requires separate isolated desk replay')
     if opts.with_own_desk_reload and (not opts.test_package_desk or opts.with_own_desk_chat):parser.error('--with-own-desk-reload needs its own --test-package-desk replay')
@@ -148,7 +154,7 @@ def main():
     if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
     if opts.gesture_support_rig and not opts.gestures: parser.error('--gesture-support-rig requires --gestures')
     if opts.surface_preview_model and not (opts.ledge_cadence and opts.system_renderer and opts.surface_trace and opts.surface_pipe and opts.surface_flow):parser.error('--surface-preview-model requires --ledge-cadence --system-renderer --surface-trace --surface-pipe --surface-flow')
-    if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.test_package_desk or opts.test_package_resource or opts.gestures or opts.leaf_hold or opts.ledge_cadence): parser.error('--system-renderer requires a renderer or cadence verification mode')
+    if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.test_package_desk or opts.test_package_resource or opts.test_package_texture_pixels or opts.gestures or opts.leaf_hold or opts.ledge_cadence): parser.error('--system-renderer requires a renderer or cadence verification mode')
     if opts.surface_flow and not opts.surface_pipe:parser.error('--surface-flow requires --surface-pipe')
     if opts.surface_pipe and not(opts.ledge_cadence and opts.surface_trace and opts.system_renderer): parser.error('--surface-pipe requires --ledge-cadence --surface-trace --system-renderer')
     if opts.surface_trace and not opts.ledge_cadence: parser.error('--surface-trace requires --ledge-cadence')
@@ -187,6 +193,11 @@ def main():
         if opts.test_package_resource:
             if not exe.parent.name.endswith('-preview'):raise SystemExit('Resource check requires isolated preview.')
             flag+=' --with-resource-check'
+            if opts.with_idle_30hz:flag+=' --with-idle-30hz'
+            if opts.with_sampled_textures:flag+=' --with-sampled-textures'
+        if opts.test_package_texture_pixels:
+            if not exe.parent.name.endswith('-preview'):raise SystemExit('Texture pixel replay requires isolated preview.')
+            flag+=' --with-texture-pixels'
         if opts.test_package_desk:
             if not exe.parent.name.endswith('-preview'):raise SystemExit('Desk requires isolated preview.')
             flag+=' --with-editor-routing --with-own-desk-check'
@@ -238,7 +249,7 @@ def main():
             recording_seen=threading.Event()
             ledge_seen=threading.Event()
             cadence_report=[];pose_replay=[]
-            resource_samples={};resource_lock=threading.Lock();resource_active=[None];resource_stop=threading.Event();resource_errors=[];resource_report=[]
+            resource_samples={};resource_lock=threading.Lock();resource_active=[None];resource_stop=threading.Event();resource_errors=[];resource_report=[];texture_report=[]
             def sample_resources():
                 while not resource_stop.wait(1):
                     with resource_lock:
@@ -264,6 +275,9 @@ def main():
                                         resource_samples[name].append(resource_job.snapshot());resource_active[0]=None
                                     else:raise ValueError('unexpected phase marker')
                             except Exception as ex:resource_errors.append(str(ex))
+                        if opts.test_package_texture_pixels and text.startswith(('desktop verification true {','desktop verification false {')):
+                            try:texture_report.append(json.loads(text.split(' ',3)[3]))
+                            except ValueError:pass
                         if resource_job and text.startswith('desktop verification true {'):
                             try:resource_report.append(json.loads(text.split(' ',3)[3]))
                             except ValueError as ex:resource_errors.append(str(ex))
@@ -298,7 +312,7 @@ def main():
             try:
                 # Contact renders multi-angle occlusion/deformation controls on two full skins in software WebGL;
                 # this is the whole diagnostic budget, not the allowed latency of an individual input.
-                budget_ms=220000 if opts.test_package_resource else 180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
+                budget_ms=300000 if opts.test_package_texture_pixels else 220000 if opts.test_package_resource else 180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
                 if wait(child.process,budget_ms)!=0:
                     checked(terminate(child.process,124),'stop timed-out verification host')
                     wait(child.process,3000)
@@ -314,7 +328,7 @@ def main():
                         for k,rows in resource_samples.items():
                             try:partial[k]=summarize_window(rows)
                             except (ValueError,IndexError) as err:partial[k]={'samples':len(rows),'reason':str(err)}
-                        (runtime/'desktop-idle-rejected.json').write_text(json.dumps({'passed':False,'exitCode':result.value,'phase':resource_active[0],'errors':resource_errors,'jobWindows':partial},indent=2),encoding='utf-8')
+                        (runtime/('desktop-idle-sampled-textures-rejected.json' if opts.with_sampled_textures else 'desktop-idle-30hz-rejected.json' if opts.with_idle_30hz else 'desktop-idle-rejected.json')).write_text(json.dumps({'passed':False,'exitCode':result.value,'phase':resource_active[0],'errors':resource_errors,'jobWindows':partial},indent=2),encoding='utf-8')
                         raise RuntimeError('Incomplete private idle resource proof: '+str(resource_errors))
                     report=resource_report[0];windows=report['windows']
                     if [x['name'] for x in windows]!=['a','b','a2'] or report['form']!='chibi':raise RuntimeError('Wrong actual resource windows')
@@ -323,9 +337,22 @@ def main():
                         if abs(summary['wallSeconds']-w['elapsedMs']/1000)>1:raise RuntimeError('Host and sampler phase durations differ')
                         if summary['activeProcesses'][0]<2:raise RuntimeError('WebView child tree absent from job')
                         w['resource']=summary;w['samples']=samples
+                    report['hostPid']=int(child.pid)
                     report['cpuScope']='job user + kernel CPU; 100% = one logical core; includes departed children';report['memoryScope']='sum private commit of actual job members; summed working sets may double-count shared pages';report['physicalInput']=False;report['screenFPS']=None
                     report['limitations']='Non-input Windows desktop; DWM/WebView background cadence can differ from foreground. No GPU whole-device metrics or Jetson inference.'
-                    (runtime/'desktop-idle-resources.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                    if bool(report.get('resourceIdle30'))!=opts.with_idle_30hz or bool(report.get('resourceSampledTextures'))!=opts.with_sampled_textures:raise RuntimeError('wrong isolated resource option')
+                    u=report.get('textureUploadInfo') or {}
+                    if u.get('policy')!=('sampled' if opts.with_sampled_textures else 'all') or u.get('failedUploads')!=0 or u.get('completedUploads')!=u.get('uniqueUploads') or u.get('textureSlots')!=116 or u.get('sampledSlots')!=58 or u.get('selectedSlots')!=(58 if opts.with_sampled_textures else 116) or u.get('uniqueUploads')!=(58 if opts.with_sampled_textures else 116):raise RuntimeError('invalid actual resource texture receipt')
+                    if opts.with_idle_30hz:
+                        touch=report.get('idleTouch') or {}
+                        if touch.get('receipts')!=1 or touch.get('accepted')!=1 or touch.get('feedback',0)<1 or touch.get('first',{}).get('reason')!='pointer-near' or touch.get('first',{}).get('wasReduced') is not True or any(touch.get(k,{}).get('rafOffset',999)>1 for k in ('first','press','reflect','native')) or any(w['paired']<=0 or w['steps']!=2*w['paired'] for w in windows if w['visible']):raise RuntimeError('missing real paired cadence or immediate body feedback')
+                    (runtime/('desktop-idle-sampled-textures.json' if opts.with_sampled_textures else 'desktop-idle-30hz-resources.json' if opts.with_idle_30hz else 'desktop-idle-resources.json')).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                if opts.test_package_texture_pixels:
+                    if len(texture_report)!=1:raise RuntimeError('Missing actual texture pixel report')
+                    report=texture_report[0];report['hostPid']=int(child.pid)
+                    dst=runtime/'desktop-texture-policy-pixels.json';dst.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf8')
+                    good=[f for f in report.get('forms',[]) if f.get('exactCounts') is True and len(f.get('pairs',[]))==4 and all(p['diff']['changed']==0 and p['diff']['maxDelta']==0 for p in f['pairs']) and f['uploads']['sampled']['uniqueUploads']<f['uploads']['all']['uniqueUploads']]
+                    if result.value or report.get('passed') is not True or {f['form'] for f in good}!={'chibi','mature'}:raise RuntimeError('Texture policy pixel/receipt mismatch; actual negative report retained')
                 if opts.short_recording and result.value==0 and not recording_seen.is_set():
                     raise RuntimeError('Private synthetic recording fixture did not complete.')
                 if opts.ledge_cadence and (result.value==0 or (opts.surface_flow and cadence_report)):
@@ -405,6 +432,10 @@ def main():
                     else:
                         report=json.loads(receipt['report']);rows=report['rows'];cases={r['case'] for r in rows};held=[r for r in rows if r['phase']=='held']
                         if not({'explicit remove','visible body touch','normal drag dispatch (no OS drag)','open chat','switch to Mature'}<=cases and len(held)==5 and all(r['visibleDesk'] and r['contactSampled'] and r['heldFrames']>=10 and r['feetDriftMm']<=1 for r in held) and report['windowUnchanged'] and report['chatUnchanged'] and not report['physicalOsInput'] and not report['fullMeshCertified']):raise RuntimeError('Missing actual desk acceptance/restart evidence')
+                        if not opts.with_own_desk_chat:
+                            receipts=report.get('sampledSwitches') or []
+                            expected={'chibi':(116,58),'mature':(48,24)}
+                            if {r.get('form') for r in receipts}!=set(expected) or any(r['policy']!='sampled' or r['failedUploads']!=0 or (r['textureSlots'],r['completedUploads'])!=expected[r['form']] or r['selectedSlots']!=r['uniqueUploads'] or r['uniqueUploads']!=r['completedUploads'] for r in receipts):raise RuntimeError('Desk form switch did not finish the sampled desktop material path for each actual model')
                         if opts.with_own_desk_chat:
                             flow=report.get('chatFlow') or {}
                             if flow.get('typedTurns')!=4 or flow.get('extraMessages')!=0 or flow.get('lateReturned')!=3 or not flow.get('newTicket',0)>flow.get('firstTicket',0)>0:raise RuntimeError('Missing native chat ticket and revoke chain')
@@ -419,6 +450,9 @@ def main():
                         if not side.is_file() or side.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n' or len(sd.get('panels',[]))!=3 or any(not q['matchingPoseAndMorphs'] or q['sourceFrameId'] not in {f['frameId'] for f in frames} for q in sd['panels']):raise RuntimeError('Side diagnostic does not match actual front frame sources')
                         shutil.copyfile(side,dst/side.name)
                         (dst/'actual-native.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                        if opts.transient_desk_evidence:
+                            summary={'scope':'same actual packaged desktop NPR material and own desk; private non-input WebView2','sampledSwitches':report['sampledSwitches'],'cases':sorted(cases),'held':[{k:row[k] for k in ('case','heldFrames','feetDriftMm','contactSampled')} for row in held],'windowUnchanged':report['windowUnchanged'],'chatUnchanged':report['chatUnchanged'],'sideDiagnosticPassed':sd['passed'],'recordedFrames':len(report['videoFrames']),'physicalOsInput':False}
+                            (runtime/'desktop-texture-policy-interaction.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
                 if opts.test_package_editor:
                     slip=Path(profile)/'editor-route-result.json'
                     receipt=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None

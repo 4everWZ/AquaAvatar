@@ -385,7 +385,34 @@ Q 在地面站稳后，动作栏的「小桌边歇会儿」会摆出一张深蓝
 
 原生宿主和 WebView2 子进程在启动时加入独立 Windows Job。CPU 累计本次进程树的用户态和内核态时间；每秒只读该 Job 成员，三段各 33 次完整内存样本。两个可见段各有 7 个成员；隐藏段有 7–8 个。各进程工作集相加可能重复计算共享页，私有提交也不等于常驻物理内存。每秒 165 次是应用成功提交 WebGL 绘制的次数，未量屏幕实际刷出的帧数。隐藏时绘制和生活轮询均为零，恢复后两者都重新运行。当前优先减少没有互动时的额外绘制，并分别测常驻内存由谁持有。
 
-复现：对使用预览身份的新隔离包运行 `python -B apps/desktop-3d/tests/bubble_geometry_host.py --package <项目内独立试用目录>/Aqua.exe --test-package-resource --system-renderer`。原始逐秒取样和两个真实层面的可见性：`.local/reviews/runtime/desktop-idle-resources.json`。
+复现：对使用预览身份的新隔离包运行 `python -B apps/desktop-3d/tests/bubble_geometry_host.py --package <项目内独立试用目录>/Aqua.exe --test-package-resource --system-renderer`。首次基线原始取样：`.local/reviews/runtime/idle-policy-control-first/standing-hidden-restored.json`。
+
+### 只上传桌面着色器实际读取的纹理
+
+当前 NPR 材质读取角色的基础颜色。对相同来源、相同 sampler 的纹理复用上传；保留原材质索引、透明通道和过滤方式。这两套真实模型都有不被当前着色器读取的重复贴图。用同一 Windows WebView2 的 D3D11 原生渲染器，在 960×780 上逐像素比较 0°/45°/135°/180° 下的完整衣着：Q 的实际解码、上传与 mipmap 从 116 次降到 58 次，Mature 从 48 次降到 24 次。八组 RGBA（包括衣边半透明像素）全部相同。
+
+同一 EXE、同一 Q、相同帧率和相同显示/隐藏/恢复操作的复测，每阶段 31 秒。下表列整个隔离程序及其 WebView2 子进程的中位数，单位 MiB。
+
+| 对照指标 | 显示 | 隐藏 | 恢复 |
+|---|---:|---:|---:|
+| 私有提交：全量 → 按实际采样 | 697.1 → 553.2 | 645.7 → 497.8 | 694.1 → 552.6 |
+| 工作集合计：全量 → 按实际采样 | 605.9 → 604.5 | 571.6 → 566.4 | 624.5 → 620.5 |
+
+这项修改少预留约 141–148 MiB 私有提交；本次工作集合计只少了约 1–5 MiB。两个可见段都维持约 165 次绘制提交/秒，隐藏段为零。没有测独占显存，也没有观察到可见段 CPU 下降。桌面采用新策略，其他运行时消费者不受影响。通过动作菜单召唤小桌后，显式收起、触碰、普通拖动分派、打开聊天及切换常规版五条路径均能中断；验收同时读取实际角色渲染器，Q、M 切换分别完成了 58、24 次纹理上传。
+
+复现时分别运行 `--test-package-resource --system-renderer` 与 `--test-package-resource --system-renderer --with-sampled-textures`，用同一隔离预览包。`--test-package-texture-pixels --system-renderer` 独立运行两款四视图实际像素对照。三份记录分别为 `.local/reviews/runtime/desktop-idle-resources.json`、`desktop-idle-sampled-textures.json`、`desktop-texture-policy-pixels.json`。小桌回归用 `--test-package-desk --system-renderer --transient-desk-evidence`，只另留 `desktop-texture-policy-interaction.json` 的回执。
+
+### 安静身体按需绘制，面部表情保持原节奏
+
+独立试验固定为 Q、相同衣着、全量纹理和相同的 31 秒显示 / 隐藏 / 恢复时长，只改绘制节奏。真正静立超过 2 秒时，每次更新推进两个 1/60 秒身体步，静止段最多每秒绘制约 30 次；眨眼、开口和触碰仍沿原窗口回调绘制。初版把每次自然眨眼都算成一次主人操作，连续两秒的门从未打开，实机仍每秒提交 165 次。分开面部表现和主人输入后，实测如下（CPU 的 100% 仍代表一个逻辑核）。
+
+| 相同场景 | 全速绘制 → 按需（次/秒） | 全速 CPU → 按需 CPU | 生活轮询次数 |
+|---|---:|---:|---:|
+| 显示站立 | 165.03 → 46.99 | 114.79% → 40.57% | 31 → 31 |
+| 隐藏 | 0 → 0 | 7.10% → 1.97% | 0 → 0 |
+| 恢复站立 | 165.03 → 42.76 | 113.03% → 44.90% | 31 → 31 |
+
+两个可见段分别实际运行 809 / 837 对身体步；静止与表情合计后的 46.99 / 42.76 是应用绘制提交率。回放从正在降频的真实身体网格命中点送入指针接近和 DOM 点击。接近后 10.2 ms 提交下一画面；按下、局部反应及宿主单击回执各自在随后第一个窗口帧得到绘制。单击回执仍遵守系统双击判别窗口；回执后的 2.5 ms 不代表端到端点击耗时。同一输入只出现一份被接受的回执，未替主人移动鼠标。该策略只在隔离试验启用；读书、持物、常规版、聊天/语音和漫游的完整日用回归是后续放行条件。复现：`--test-package-resource --system-renderer --with-idle-30hz`，原始记录 `.local/reviews/runtime/desktop-idle-30hz-resources.json`。
 
 ## 有起因的安静尾部小动作
 

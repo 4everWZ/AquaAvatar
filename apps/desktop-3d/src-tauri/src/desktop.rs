@@ -204,6 +204,11 @@ fn desk_chat_fixture()->super::Chat{
 
 
 #[cfg(feature = "desktop-tauri")]
+fn packaged_texture_pixel_check()->bool{
+    packaged_preview_check("--with-texture-pixels")&&scratch_review_profile().is_some()&&super::bubble_edge::host::on_named_non_input_scratch_desktop()&&
+    !std::env::args().any(|a|matches!(a.as_str(),"--with-resource-check"|"--with-sampled-textures"|"--with-idle-30hz"|"--with-own-desk-check"|"--with-air-ball"|"--with-reading-body-tap"|"--with-editor-routing"))
+}
+#[cfg(feature = "desktop-tauri")]
 fn packaged_resource_check()->bool{
     packaged_preview_check("--with-resource-check")&&scratch_review_profile().is_some()&&super::bubble_edge::host::on_named_non_input_scratch_desktop()&&
     !std::env::args().any(|a|matches!(a.as_str(),"--with-own-desk-check"|"--with-air-ball"|"--with-reading-body-tap"|"--with-editor-routing"))
@@ -328,6 +333,8 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         return Err("Expected a private non-input preview editor verification.".into());
     }
     if std::env::args().any(|a|a=="--with-resource-check") && (app.config().identifier!=PREVIEW_ID || !packaged_resource_check()){return Err("Expected a private resource verification.".into());}
+    if std::env::args().any(|a|a=="--with-texture-pixels")&&(app.config().identifier!=PREVIEW_ID||!packaged_texture_pixel_check()){return Err("Expected a private texture pixel verification.".into());}
+    if std::env::args().any(|a|a=="--with-sampled-textures")&&(app.config().identifier!=PREVIEW_ID||!packaged_resource_check()||std::env::args().any(|a|a=="--with-idle-30hz")){return Err("Sampled textures require a separate isolated resource trial.".into());}
     let mut host = DesktopHostState::new_ephemeral();
     host.preview_air_ball = app.config().identifier == PREVIEW_ID && packaged_models().is_some();
     if std::env::args().any(|a| a=="--with-mature-desk-trial"){
@@ -732,6 +739,9 @@ pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::
     });
     result["ownDeskCheck"]=(state.preview_air_ball&&packaged_own_desk_check()).into();
     result["resourceCheck"]=(state.preview_air_ball&&packaged_resource_check()).into();
+    result["resourceIdle30"]=(state.preview_air_ball&&packaged_resource_check()&&std::env::args().any(|a|a=="--with-idle-30hz")).into();
+    result["resourceSampledTextures"]=(state.preview_air_ball&&packaged_resource_check()&&std::env::args().any(|a|a=="--with-sampled-textures")&&!std::env::args().any(|a|a=="--with-idle-30hz")).into();
+    result["texturePixelsCheck"]=(state.preview_air_ball&&packaged_texture_pixel_check()).into();
     let desk_reload = state.preview_air_ball && packaged_own_desk_check() && std::env::args().any(|a|a=="--with-own-desk-reload");
     result["deskReloadCheck"]=desk_reload.into();
     if state.mature_desk_trial{
