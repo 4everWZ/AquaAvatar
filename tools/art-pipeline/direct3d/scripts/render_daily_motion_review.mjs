@@ -11,12 +11,13 @@ import path from 'node:path';
 import os from 'node:os';
 
 const [rootArg,outArg,...extra]=process.argv.slice(2);
-const usage='Usage: node render_daily_motion_review.mjs <repository> <new review directory> [--soft-review=chibi|mature] [--source=<local-git-sha>] [--asset=<local-review-tag>] [--stimulus=local-press --response=on|off]';
-if(!rootArg||!outArg||extra.some(x=>!/^--(?:soft-review=(?:chibi|mature)|source=[a-f0-9]{7,40}|asset=[a-z0-9][a-z0-9-]{0,40}|stimulus=local-press|response=(?:on|off))$/.test(x)))throw Error(usage);
+const usage='Usage: node render_daily_motion_review.mjs <repository> <new review directory> [--soft-review=chibi|mature] [--source=<local-git-sha>] [--asset=<local-review-tag>] [--stimulus=local-press --response=on|off --output=stills]';
+if(!rootArg||!outArg||extra.some(x=>!/^--(?:soft-review=(?:chibi|mature)|source=[a-f0-9]{7,40}|asset=[a-z0-9][a-z0-9-]{0,40}|stimulus=local-press|response=(?:on|off)|output=stills)$/.test(x)))throw Error(usage);
 const option=name=>extra.find(q=>q.startsWith('--'+name+'='))?.slice(name.length+3);
 const softForm=option('soft-review'),source=option('source')??'current',candidate=option('asset')??'water-silk';
 const stimulus=option('stimulus')??'daily',response=option('response')??'on';
-if((!softForm&&extra.length)||(option('response')&&stimulus!=='local-press'))throw Error(usage);
+const stills=option('output')==='stills'?[0,36,48,56,83,122,133,142,171,209]:null;
+if((!softForm&&extra.length)||((option('response')||stills)&&stimulus!=='local-press'))throw Error(usage);
 const root=await fs.realpath(rootArg), reviews=await fs.realpath(path.join(root,'.local','reviews'));
 const out=path.resolve(root,outArg), rel=path.relative(reviews,out);
 if(!rel||rel.startsWith('..')||path.isAbsolute(rel))throw Error('Output must be inside existing .local/reviews.');
@@ -173,7 +174,7 @@ import {createMotionEngine} from "./${engine}";
 import {parseGlbBrowser,createBrowserGlRenderer} from "./${renderer}";
 import {evaluatePoseWorldMatrices,getActivityAnchors,createCaudalFrameLimiter} from "./packages/aqua-avatar-runtime/src/pose_rotations.mjs";
 import {createActivityProps} from "./packages/aqua-avatar-runtime/src/activity_props.mjs";
-try {const result=await (${(softForm?captureSoftMotion:capture).toString()})({createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,getActivityAnchors,createActivityProps,createCaudalFrameLimiter},${JSON.stringify(softForm?{form:softForm,source,candidate,stimulus,response}:candidate)});await fetch("./done",{method:"POST",body:JSON.stringify(result)});}catch(e){await fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.stack||e)})});}
+try {const result=await (${(softForm?captureSoftMotion:capture).toString()})({createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,getActivityAnchors,createActivityProps,createCaudalFrameLimiter},${JSON.stringify(softForm?{form:softForm,source,candidate,stimulus,response,stills}:candidate)});await fetch("./done",{method:"POST",body:JSON.stringify(result)});}catch(e){await fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.stack||e)})});}
 </script>`;
 add('test.html',Buffer.from(html),'text/html; charset=utf-8');
 let finish,proc,timer,browserLog='';const done=new Promise(resolve=>finish=resolve), prefix='/'+randomUUID()+'/';const written=new Set();
@@ -187,7 +188,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&inputs.has(key)){res.writeHead(200,{'Content-Type':mimes.get(key),'Cache-Control':'no-store'}).end(inputs.get(key));return;}
     const hit=/^frame\/(\d{3})$/.exec(key);
     if(hit&&req.method==='POST'){
-      const n=Number(hit[1]);if(n<0||n>=COUNT||written.has(n)){res.writeHead(409).end();return;}
+      const n=Number(hit[1]);if(n<0||n>=COUNT||(stills&&!stills.includes(n))||written.has(n)){res.writeHead(409).end();return;}
       const b=await bytes(req,12_000_000);if(b.length<24||!b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||b.readUInt32BE(16)!==WIDTH||b.readUInt32BE(20)!==HEIGHT)throw Error('Invalid PNG frame dimensions');
       await fs.writeFile(path.join(frames,'frame-'+hit[1]+'.png'),b,{flag:'wx'});written.add(n);res.writeHead(200).end();return;
     }
@@ -209,11 +210,15 @@ try{
   proc.once('exit',(c,s)=>finish({error:'Browser exited '+(c??s)+': '+browserLog}));
   proc.on('error',e=>finish({error:String(e)}));timer=setTimeout(()=>finish({error:'Timeout after '+written.size+' frames: '+browserLog}),20*60*1000);
   report=await done;if(report.error)throw Error(report.error);
-  if(written.size!==COUNT||report.frames!==COUNT)throw Error('Missing frames: '+written.size);
+  if(written.size!==(stills?.length??COUNT)||report.frames!==(stills?.length??COUNT))throw Error('Missing frames: '+written.size);
 }finally{
   clearTimeout(timer);if(proc&&proc.exitCode===null)proc.kill();server.closeAllConnections();server.close();
   const resolved=await fs.realpath(profile).catch(()=>null);
   if(resolved&&path.dirname(resolved)===tmp&&path.basename(resolved).startsWith('aqua-motion-private-'))await fs.rm(resolved,{recursive:true,force:true,maxRetries:4,retryDelay:200}).catch(()=>{});
+}
+if(stills){
+  const result={...report,recording:'selected frames only; no animation supplied',renderedPhysicsTicks:stills};
+  await fs.writeFile(path.join(out,'capture.json'),JSON.stringify(result,null,2)+'\n',{flag:'wx'});console.log(JSON.stringify(result));process.exit(0);
 }
 const video=path.join(out,softForm?'Aqua-material-motion.mp4':'Aqua-daily-motion.mp4');
 const transcode=spawnSync(process.env.FFMPEG||'ffmpeg',['-hide_banner','-nostdin','-loglevel','error','-n','-framerate',String(FPS),'-start_number','0','-i',path.join(frames,'frame-%03d.png'),'-frames:v',String(COUNT),'-c:v','libx264','-crf','18','-preset','fast','-pix_fmt','yuv420p','-movflags','+faststart',video],{encoding:'utf8',windowsHide:true});

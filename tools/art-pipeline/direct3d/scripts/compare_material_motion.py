@@ -1,4 +1,4 @@
-"""Compose matched full-speed and local slow-motion review films from two genuine 60 Hz runtime captures."""
+"""Compare genuine matched captures: full-speed and slow-motion films, or native-pixel contact stills."""
 import argparse
 import json
 import os
@@ -25,12 +25,60 @@ def event_times(report):
     return by['release + ask to rest on the floor'],by['one tail touch'],by['brake']
 
 
+def contact_stills(control, candidate, out):
+    """Compare corresponding real PNGs from the quiet-body, same-point A/B. No motion judgment."""
+    import numpy as np
+    from PIL import Image
+    def load(folder):
+        meta=json.loads((folder/'capture.json').read_text(encoding='utf8'))
+        if (meta.get('mode')!='matched-material-only-press' or meta.get('ticks')!=210 or
+            meta.get('fps')!=60 or meta.get('recording')!='selected frames only; no animation supplied'):
+            raise ValueError(f'Expected a selected-frame, quiet-body contact replay: {folder}')
+        poses=json.loads((folder/meta['form']/'daily-review-poses.json').read_text(encoding='utf8'))
+        return meta,poses
+    a,p=load(control); b,q=load(candidate)
+    for key in ('form','fps','width','height','ticks','frames','renderedPhysicsTicks','cameras','events','source','candidate'):
+        if a[key]!=b[key]:raise ValueError(f'Unmatched contact control: {key}')
+    if (p['response'],q['response'])!=('off','on'):raise ValueError('Supply the response-off control first and the response-on candidate second.')
+    if len(p['hitWitnesses'])!=2 or len(q['hitWitnesses'])!=2:raise ValueError('Missing independent contact sites.')
+    for first,second in zip(p['hitWitnesses'],q['hitWitnesses']):
+        for key in ('tick','inputYaw','site','triangle','materialTriangle'):
+            if first[key]!=second[key]:raise ValueError(f'Unmatched actual point: {key}')
+        for key in ('barycentric','point','screen'):
+            if not np.allclose(first[key],second[key],rtol=0,atol=1e-6):raise ValueError(f'Unmatched actual point: {key}')
+    threshold=12; rows=[]
+    panels=[('whole_front_oblique',54,448),('side_91',455,783),('rear_180',790,1118)]
+    if a['height']!=1152 or a['width']!=864:raise ValueError('Recalibrate native camera-panel boundaries.')
+    for tick in a['renderedPhysicsTicks']:
+        key=f'frames/frame-{tick:03d}.png'; imgs=[]
+        for folder in (control,candidate):
+            with Image.open(folder/key) as im:
+                if im.size!=(a['width'],a['height']):raise ValueError(f'Unexpected native dimensions: {key}')
+                imgs.append(np.asarray(im.convert('RGB'),dtype=np.int16))
+        mask=np.abs(imgs[0]-imgs[1]).max(axis=2)>threshold
+        row={'tick':tick}
+        for name,y0,y1 in panels:
+            ys,xs=np.nonzero(mask[y0:y1]); row[name]={'pixels':int(xs.size),
+                'bbox':None if not xs.size else [int(xs.min()),int(ys.min())+y0,int(xs.max())+1,int(ys.max())+y0+1]}
+        rows.append(row)
+    report={'form':a['form'],'thresholdMaxChannel8bitExclusive':threshold,'fullDimensions':[a['width'],a['height']],
+            'physicsHz':a['fps'],'ticks':a['ticks'],'materialContacts':p['hitWitnesses'],'samples':rows,
+            'meaning':'Fixed-pose contact visibility at selected instants. Assess motion from separate uninterrupted footage.'}
+    with out.open('x',encoding='utf8') as f:json.dump(report,f,indent=2);f.write('\n')
+    return report
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('control',type=Path);p.add_argument('candidate',type=Path);p.add_argument('output',type=Path)
-    p.add_argument('--control-on',choices=('left','right'),required=True)
+    p.add_argument('--control-on',choices=('left','right'),help='Side of the control in a film.')
+    p.add_argument('--contact-stills',action='store_true',help='Write native-pixel contact diagnostics to a new JSON file; no film is made.')
     p.add_argument('--reveal',action='store_true',help='Label control/candidate; default is a blind A/B review.')
     a=p.parse_args()
+    if a.contact_stills:
+        if a.reveal or a.control_on:p.error('A numeric contact report has no display order or reveal option.')
+        contact_stills(a.control,a.candidate,a.output);return
+    if not a.control_on:p.error('--control-on left|right is required for films.')
     d0,v0=read(a.control);d1,v1=read(a.candidate)
     for key in ('form','fps','ticks','events','width','height'):
         if d0[key]!=d1[key]:raise ValueError(f'Unmatched comparison: {key}')

@@ -80,13 +80,24 @@ export async function captureSoftMotion(api, opts) {
       if(local){
         const m=k>=117?1:0,fire=m?133:48;
         if(k===fire-12||k===fire){
-          const target=sourceCenter(markers[m],evaluatePoseWorldMatrices(model.nodes,pose)),v=views[2].v,xy=v.projectPoint(target);
-          if(!xy)throw Error('Rear marker not projected');const hit=v.pickElasticLeaf(...xy);
-          if(!hit||Math.hypot(...hit.point.map((a,i)=>a-target[i]))>height*.017)throw Error('Rear material witness hidden: '+m+' '+JSON.stringify({target,hit:hit?.point}));
+          const target=sourceCenter(markers[m],evaluatePoseWorldMatrices(model.nodes,pose)),v=views[2].v;
+          // Confirm an actually visible material point. A hand cannot pass through the other leaf, shaft or a garment.
+          let xy,hit,inputYaw;
+          for(const degrees of [180,150,210,135,225]){
+            if(!v.render(pose,degrees*Math.PI/180,false))throw Error('Cannot refresh the camera at the input event');
+            const q=v.projectPoint(target);if(!q)continue;
+            for(const [dx,dy] of [[0,0],[0,-1.5],[0,1.5],[1.5,0],[-1.5,0]]){
+              xy=[q[0]+dx/C,q[1]+dy/H];if(xy.some(x=>x<0||x>=1))continue;
+              const h=v.pickElasticLeaf(...xy);if(h&&Math.hypot(...h.point.map((a,i)=>a-target[i]))<=height*.013){hit=h;inputYaw=degrees;break;}
+            }
+            if(hit)break;
+          }
+          if(!hit)throw Error('Named material site is hidden in all checked input views: '+m+' '+JSON.stringify(target));
           reticle.world=hit.point;reticle.expires=fire+3;
           if(k===fire){
             if(opts.response!=='off'&&!limiter.noteElasticHit(hit,1,pose.rootYaw??0))throw Error('Exact local point was rejected');
-            engine.noteTouch('tail');hitWitnesses.push({tick:k,site:m?'outer-leaf':'near-root',triangle:hit.triangle,materialTriangle:markers[m],barycentric:hit.barycentric,point:hit.point,screen:xy});
+            // The quiet-body counterfactual isolates the local surface; full desktop taps retain their behavioral reflex.
+            hitWitnesses.push({tick:k,inputYaw,site:m?'outer-leaf':'near-root',triangle:hit.triangle,materialTriangle:markers[m],barycentric:hit.barycentric,point:hit.point,screen:xy});
             record(k,'press '+(m?'outer leaf':'same leaf near its root'));
           }
         }
@@ -113,6 +124,7 @@ export async function captureSoftMotion(api, opts) {
       // Portable render-path state for pose-space corrections. Plain JSON values preserve negative weights.
       blendFrames.push({blendShapes:pose.blendShapes??{},surface:pose.caudalElastic?{state:pose.caudalElastic.state,params:pose.caudalElastic.params}:null});
       if((local?[0,47,56,95,132,142,180,209]:[0,77,160,251,275,330,380,460]).includes(k))keyPoses[String(k)]={world:world.map(m=>Array.from(m)),support:null};
+      if(opts.stills&&!opts.stills.includes(k))continue;
       ctx.fillStyle='#e6ece9';ctx.fillRect(0,0,WIDTH,HEIGHT);ctx.fillStyle='#243a3c';ctx.font='bold 20px "Microsoft YaHei", sans-serif';
       ctx.fillText(form==='chibi'?'Aqua · Chibi':'Aqua · Mature',12,23);
       ctx.font='15px "Microsoft YaHei", sans-serif';ctx.fillText(stage(k)+'   '+(k/HZ).toFixed(2)+' s',12,44);
@@ -124,6 +136,6 @@ export async function captureSoftMotion(api, opts) {
     const file='daily-review-poses-sweep.bin';
     const meta={form,version:candidate,source,stimulus:opts.stimulus??'daily',response:opts.response??'on',nodeNames:names,poses:keyPoses,sweep:{bin:file,frames:TICKS,nodes:nn,tickRate:HZ},contacts:contact,events,hitWitnesses,blendFrames,surfaceEvaluation:blendFrames.some(x=>x.surface)?'post-skin':'linear-blend'};
     for(const [name,data] of [[file,worldBuffer.buffer],['daily-review-poses.json',JSON.stringify(meta)]]){const a=await fetch('./motion/'+form+'/'+name,{method:'POST',body:data});if(!a.ok)throw Error('Failed to preserve benchmark pose trace');}
-    return {mode:local?'matched-local-press':'matched-deformation',form,candidate,source,width:WIDTH,height:HEIGHT,fps:HZ,frames:TICKS,ticks:TICKS,events,establishedTicks:contact.filter(q=>q.established).length,cameras:views.map(v=>({label:v.label,yaw:v.yaw,crop:v.roi}))};
+    return {mode:local?'matched-material-only-press':'matched-deformation',form,candidate,source,width:WIDTH,height:HEIGHT,fps:HZ,frames:opts.stills?.length??TICKS,ticks:TICKS,events,establishedTicks:contact.filter(q=>q.established).length,cameras:views.map(v=>({label:v.label,yaw:v.yaw,crop:v.roi}))};
   }finally{for(const v of views)v.v.dispose();}
 }
