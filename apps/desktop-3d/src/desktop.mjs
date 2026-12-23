@@ -87,7 +87,7 @@ function bubbleInFrame(view,dt){
     if(flukeBubble.phase()!==phase){if(flukeBubble.phase()==='idle')ownBubble=false;bubbleLabel();}}
   return flukeBubble.view();
 }
-let observeMotion, edgeSource, captureRig; // No ordinary startup source or watcher.
+let observeMotion, edgeSource, captureRig, captureAirReceipt; // No ordinary startup source or watcher.
 
 function trackPointer(point,busy=true) {
   if(busy&&!privatePointerBusy){privatePointerEpoch++;airBall?.cancelOwn();}
@@ -613,7 +613,12 @@ try {
   doubleClickMs=status.doubleClickMs??500;
   if (status.observeMotion) observeMotion = (await diagnostics()).observeBodyMotion(diagnosticHost());
   verifying = status.verifying;leafHoldCheck=status.leafHoldCheck===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
-  if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>invoke('desktop_air_ball',{action:action.kind==='self_offer'?{...action,pointer_quiet:!privatePointerBusy}:action}),ready:()=>!!renderer&&!document.hidden&&!paused&&!hidden&&!loading&&!editing&&!dragging&&!manual&&!feedBlocked&&!nav?.moving()&&!$('#lock').checked&&flukeBubble.phase()==='idle'&&currentPosture==='idle'&&!toyLayer?.active(),notice});}
+  if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>{
+      // Only the isolated journey check can install this callback. Capture the
+      // already drawn visible skin frame before its verified receipt crosses IPC.
+      if(airBallReview&&captureAirReceipt&&action.kind==='contact')captureAirReceipt(action,$('canvas'),renderer.projectPoint(action.point));
+      return invoke('desktop_air_ball',{action:action.kind==='self_offer'?{...action,pointer_quiet:!privatePointerBusy}:action});
+    },ready:()=>!!renderer&&!document.hidden&&!paused&&!hidden&&!loading&&!editing&&!dragging&&!manual&&!feedBlocked&&!nav?.moving()&&!$('#lock').checked&&flukeBubble.phase()==='idle'&&currentPosture==='idle'&&!toyLayer?.active(),notice});}
   if (status.imageCheck || status.voiceCheck || status.readbackCheck) {
     stage = 'hidden chat composer';
     if(status.readbackCheck) await window.__TAURI__.event.listen('aqua:readback-close-check',async({payload})=>{
@@ -644,7 +649,7 @@ try {
   if(airBallCheck){
     stage='private native air ball';wire();await permit(true);await poll();
     const {checkAirBall}=await import('./check_air_ball.mjs');
-    const result=await checkAirBall({form:()=>form,offerStatus:()=>({ready:airBall.canOffer(),next:nextAirSide,locked:$('#lock').checked,blocked:feedBlocked,posture:currentPosture,moving:nav.moving(),manual,grant,shelfVersion,life:currentLife,fluke:flukeBubble.phase(),toys:toyLayer?.active(),paused,hidden}),saveSheet:status.airBallLocalSheet===true,ownJourney:status.ownAirJourneyCheck===true,followTravel:async()=>{if(nav.moving())await nav.follow(frame);if(!nav.moving()&&stroll!=null&&!finishing)return finishMovement();return null;},invoke,posture,switchForm,nav,poll,step:(dt=1/60)=>stepBody(dt),render:()=>render(renderer,$('canvas')),project:p=>renderer.projectPoint(p),trace:()=>airBallReview.splice(0),view:()=>airBall.view(),active:()=>airBall.active(),frame:()=>frame,controls,state:()=>airBall.state(),cancel:()=>airBall.cancel(),chat:()=>controls.command('chat'),close:()=>bubble('close')});
+    const result=await checkAirBall({form:()=>form,offerStatus:()=>({ready:airBall.canOffer(),next:nextAirSide,locked:$('#lock').checked,blocked:feedBlocked,posture:currentPosture,moving:nav.moving(),manual,grant,shelfVersion,life:currentLife,fluke:flukeBubble.phase(),toys:toyLayer?.active(),paused,hidden}),saveSheet:status.airBallLocalSheet===true,ownJourney:status.ownAirJourneyCheck===true,captureContact:fn=>{captureAirReceipt=fn;},followTravel:async()=>{if(nav.moving())await nav.follow(frame);if(!nav.moving()&&stroll!=null&&!finishing)return finishMovement();return null;},invoke,posture,switchForm,nav,poll,step:(dt=1/60)=>stepBody(dt),render:()=>render(renderer,$('canvas')),project:p=>renderer.projectPoint(p),trace:()=>airBallReview.splice(0),view:()=>airBall.view(),active:()=>airBall.active(),frame:()=>frame,controls,state:()=>airBall.state(),cancel:()=>airBall.cancel(),chat:()=>controls.command('chat'),close:()=>bubble('close')});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
   }else if(status.stomachDropCheck){
     stage='private visible stomach drop';const files=wire();await permit(false);await files.ready;await files.refresh();

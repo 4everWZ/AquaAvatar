@@ -19,6 +19,62 @@ export async function checkAirBall(h){
  }
  const sheet=document.createElement('canvas');sheet.width=1020;sheet.height=790;
  const ctx=sheet.getContext('2d');ctx.fillStyle='#eaf0f7';ctx.fillRect(0,0,sheet.width,sheet.height);
+ const journeySheet=h.ownJourney?document.createElement('canvas'):null;
+ const jc=journeySheet?.getContext('2d');
+ if(journeySheet){
+  journeySheet.width=1260;journeySheet.height=1000;
+  jc.fillStyle='#eaf0f7';jc.fillRect(0,0,1260,1000);
+  jc.fillStyle='#152b45';jc.font='bold 29px sans-serif';jc.fillText('Aqua · A real autonomous hand-play journey',18,36);
+  jc.font='15px sans-serif';jc.fillText('Private daylight verification · actual elapsed waiting, native HWND arrival and visible hand receipt',18,61);
+ }
+ function cloneVisible(c){
+  const copy=document.createElement('canvas');copy.width=c.width;copy.height=c.height;
+  copy.getContext('2d').drawImage(c,0,0);
+  // An empty/compositor-cleared canvas is not evidence. This tiny read is
+  // solely a check on the recorded pixels, not a synthetic render.
+  const sample=document.createElement('canvas');sample.width=32;sample.height=26;
+  const sc=sample.getContext('2d');sc.drawImage(copy,0,0,32,26);
+  assert(sc.getImageData(0,0,32,26).data.some((v,i)=>i%4===3&&v>0),'empty private canvas capture');
+  return copy;
+ }
+ function journeyPicture(form,walk,placed,contact,recorded,start,at,hit,elapsed){
+  assert(jc&&walk?.canvas&&placed&&contact?.canvas&&contact.uv,'missing real journey image');
+  const y=form==='chibi'?79:537,cardW=404,cardH=330,xs=[18,428,838];
+  jc.fillStyle='#152b45';jc.font='bold 21px sans-serif';jc.fillText(form==='chibi'?'Chibi':'Mature',18,y+23);
+  const labels=['01 / Walking','02 / Own bubble offered','03 / Visible hand contact'];
+  for(let i=0;i<3;i++){
+   const x=xs[i],im=[walk.canvas,placed,contact.canvas][i];
+   jc.fillStyle='#f8fafc';jc.fillRect(x,y+35,cardW,cardH);
+   jc.fillStyle='#263f59';jc.font='bold 17px sans-serif';jc.fillText(labels[i],x+10,y+57);
+   const scale=Math.min(cardW/im.width,(cardH-28)/im.height),w=im.width*scale,ht=im.height*scale;
+   jc.drawImage(im,x+(cardW-w)/2,y+65,w,ht);
+  }
+  // Inset is an explicitly labelled crop of the exact submitted frame, never
+  // a second pose or a repeat of a requested motion.
+  const im=contact.canvas,uv=contact.uv,cw=im.width*.26,ch=im.height*.23;
+  const sx=Math.max(0,Math.min(im.width-cw,uv[0]*im.width-cw/2));
+  const sy=Math.max(0,Math.min(im.height-ch,uv[1]*im.height-ch/2));
+  const iz=uv[0]>.5?xs[2]+7:xs[2]+cardW-152,iy=y+273;
+  jc.fillStyle='#d9e4f1';jc.fillRect(iz,iy,145,87);
+  jc.drawImage(im,sx,sy,cw,ch,iz+3,iy+3,139,64);
+  jc.fillStyle='#263f59';jc.font='12px sans-serif';jc.fillText('Same frame, detail crop',iz+5,iy+81);
+  const fmt=n=>Number(n).toFixed(3);
+  jc.fillStyle='#263f59';jc.font='14px sans-serif';
+  jc.fillText('Measured HWND x (normalized workspace)',18,y+389);
+  const left=18,width=760,lineY=y+414;
+  jc.strokeStyle='#8a9daf';jc.lineWidth=1;jc.beginPath();jc.moveTo(left,lineY);jc.lineTo(left+width,lineY);jc.stroke();
+  jc.strokeStyle='#277b9a';jc.lineWidth=3;jc.beginPath();jc.moveTo(left+start[0]*width,lineY);jc.lineTo(left+at[0]*width,lineY);jc.stroke();
+  for(const [p,col] of [[start,'#50667e'],[walk.anchor,'#ee9e3c'],[at,'#277b9a']]){
+   jc.fillStyle=col;jc.beginPath();jc.arc(left+p[0]*width,lineY,5,0,2*Math.PI);jc.fill();
+  }
+  jc.fillStyle='#263f59';jc.font='13px sans-serif';
+  jc.fillText(`Start ${fmt(start[0])} → walking ${fmt(walk.anchor[0])} → arrived ${fmt(at[0])}   |   Δx ${fmt(Math.abs(at[0]-start[0]))}`,18,y+438);
+  jc.fillText(`Actual y: ${fmt(recorded.point[1])} · elapsed ${elapsed.toFixed(1)} s`,18,y+454);
+  jc.fillStyle='#263f59';jc.font='bold 15px sans-serif';
+  jc.fillText(`Native receipt r2 · ${Math.round(hit.ms)} ms after offer`,838,y+389);
+  jc.font='14px sans-serif';jc.fillText(`${hit.visiblePixels} visible contact samples · hand ${hit.side}`,838,y+413);
+  jc.fillText('No extra chat turns',838,y+438);
+ }
  function picture(form,col,caption,point){
   h.render();const c=document.querySelector('canvas'),uv=h.project(point),x=340*col,y=form==='chibi'?0:395;assert(uv,'floating toy not projectable');
   const px=Math.max(0,Math.min(c.width*.7,uv[0]*c.width-c.width*.15)),py=Math.max(0,Math.min(c.height*.77,uv[1]*c.height-c.height*.115));
@@ -54,13 +110,32 @@ export async function checkAirBall(h){
   // monotonic clock; the offline destination, measured HWND arrival and hand contact are real.
   const started=performance.now(),limit=started+128000,t0=await h.invoke('window_location',{target:null});
   const counter=before.messages.length;let motion=null,arrival=null,latest=null,offered=null,lastPoll=0,lastFrame=started,demonstrationFaded=false;const opportunities=[];
+  let walkImage=null,placedImage=null,contactImage=null;
+  h.captureContact?.((request,canvas,uv)=>{
+   // Executed at the verified winner frame, before native Contact is awaited.
+   // Accept it later only if this exact lease and triangle receive the receipt.
+   contactImage={canvas:cloneVisible(canvas),uv:uv&&[...uv],request:{...request}};
+  });
   await h.controls.probe(null); // as if the cursor has left this window; no global input or window read
   h.trace();
   while(performance.now()<limit&&!offered){
    const time=performance.now();let dt=Math.min(.1,(time-lastFrame)/1000);lastFrame=time;
    while(dt>.0001){const d=Math.min(dt,1/60);h.step(d);dt-=d;}
    // Driving the actual controller/host matters here: never feed its target back as arrival.
-   h.render();const ended=await h.followTravel();if(ended)arrival=ended;
+   h.render();
+   // Read the preceding accepted position from the real navigation adapter (its
+   // last native HWND response). Copy this canvas synchronously, before the next
+   // host move/compositor task can clear the visible WebGL drawing buffer.
+   if(motion&&h.nav.moving()){
+    const actual=h.nav.measured(),f=h.frame(),span=motion.to[0]-motion.from[0];
+    const progress=actual&&Math.abs(span)>.04?(actual[0]-motion.from[0])/span:-1;
+    const swing=Math.abs(f.legSwingL-f.legSwingR),speed=Math.hypot(...f.rootVelocity);
+    if(actual&&progress>.16&&progress<.84&&Math.abs(actual[0]-motion.from[0])>.012
+       &&f.locomotion==='ground'&&speed>.025&&(!walkImage||swing>walkImage.swing+.04)){
+     walkImage={canvas:cloneVisible(document.querySelector('canvas')),anchor:[...actual],swing,speed,legSwingL:f.legSwingL,legSwingR:f.legSwingR,progress};
+    }
+   }
+   const ended=await h.followTravel();if(ended)arrival=ended;
    if(!h.active())demonstrationFaded=true;
    if(time-lastPoll>900){lastPoll=time;const life=await h.poll();if(life){latest=life;
     if(life.motion){assert(life.toys==null&&life.motion_source==='offline','owner/pearl/model route was substituted for an autonomous offline stroll');motion??={from:t0,to:life.motion.point,revision:life.revision};}
@@ -69,16 +144,24 @@ export async function checkAirBall(h){
    const miss=opportunities.find(e=>e.result!=='placed');
    if(miss)throw Error('valid invitation had no grounded visible hand reach '+JSON.stringify({form,from:t0,motion,arrivalRevision:arrival?.revision,miss}));
    const b=h.state();
-   if(b&&b.lease!==ownerLease){assert(demonstrationFaded&&motion&&arrival,'hand toy placed without a prior real walk and arrival');offered=b;break;}
+   if(b&&b.lease!==ownerLease){assert(demonstrationFaded&&motion&&arrival,'hand toy placed without a prior real walk and arrival');offered=b;
+    h.render();placedImage=cloneVisible(document.querySelector('canvas'));break;}
    await sleep(motion?16:40);
   }
   if(!offered)throw Error('self-play did not produce a fresh local hand toy '+JSON.stringify({form,demonstrationFaded,motion,arrival,life:latest&&{posture:latest.posture,energy:latest.energy,revision:latest.revision,decision:latest.last_decision,recent:latest.recent_motion.slice(-1)},opportunities,events:h.trace().slice(-6)}));
   const recorded=arrival.recent_motion.at(-1),at=await h.invoke('window_location',{target:null}),delta=Math.hypot(at[0]-t0[0],at[1]-t0[1]);
   assert(recorded?.outcome==='arrived'&&delta>.04&&Math.hypot(at[0]-recorded.point[0],at[1]-recorded.point[1])<=.002,'no independently measured HWND arrival');
   const spent=await playUntilSpent(),ev=h.trace(),hit=ev.find(e=>e.stage==='contact');
+  h.captureContact?.(null);
   assert(opportunities.some(e=>e.result==='placed')&&hit&&spent.revision===2&&spent.lease===offered.lease,'own return did not use the same visible hand pipeline');
+  assert(walkImage&&placedImage&&contactImage&&contactImage.request.lease===spent.lease&&contactImage.request.revision===1
+      &&contactImage.request.mesh===hit.mesh&&contactImage.request.primitive===hit.primitive&&contactImage.request.triangle===hit.triangle
+      &&hit.visiblePixels>0&&walkImage.swing>.015,'missing matched real mid-walk or accepted contact capture');
+  const elapsed=Math.round((performance.now()-started)/100)/10;
+  journeyPicture(form,walkImage,placedImage,contactImage,recorded,t0,at,hit,elapsed);
   const after=(await h.invoke('desktop_status')).chat;assert(after.messages.length===counter,'autonomous play wrote into the conversation');
-  rows.push({form,case:'spontaneous hand play after real walk',input:'cursor leaves own isolated window after an explicit, visibly completed demonstration',source:'offline',durationSec:Math.round((performance.now()-started)/100)/10,ownerLease,ownLease:spent.lease,actualWindowTravel:delta,arrival:recorded,contact:hit,chatTurnsAdded:after.messages.length-counter});
+  rows.push({form,case:'spontaneous hand play after real walk',input:'cursor leaves own isolated window after an explicit, visibly completed demonstration',source:'offline',durationSec:elapsed,ownerLease,ownLease:spent.lease,actualWindowTravel:delta,arrival:recorded,contact:hit,chatTurnsAdded:after.messages.length-counter,
+   journeyPictures:{from:t0,walking:walkImage.anchor,duringLocomotion:'ground',legSwing:[walkImage.legSwingL,walkImage.legSwingR],speed:walkImage.speed,progress:walkImage.progress,offeredAt:at,receiptLease:contactImage.request.lease,receiptTriangle:contactImage.request.triangle,receiptProjected:contactImage.uv}});
  }
  for(const form of ['chibi','mature']){
   await ready(form);h.trace();const start=await offer('first hand'),before=(await h.invoke('desktop_status')).chat;picture(form,0,'Offered',start.center);
@@ -103,6 +186,6 @@ export async function checkAirBall(h){
   await ready(form);const delayed=await offer('late frame');await sleep(2050);h.step();h.render();await h.poll();assert(!h.active(),'late presentation revived an expired reach');
   assert(!(h.trace().some(e=>e.stage==='contact')),'delayed frame invented a surface receipt');rows.push({form,case:'expired display frame',lease:delayed.lease,active:false});
  }
- if(h.saveSheet){const png=await new Promise(ok=>sheet.toBlob(ok,'image/png'));assert(png&&png.size<8_000_000,'invalid private witness sheet');await h.invoke('desktop_pose_sheet',{kind:'air_ball',png:Array.from(new Uint8Array(await png.arrayBuffer()))});}
+ if(h.saveSheet){const png=await new Promise(ok=>(journeySheet??sheet).toBlob(ok,'image/png'));assert(png&&png.size<8_000_000,'invalid private witness sheet');await h.invoke('desktop_pose_sheet',{kind:'air_ball',png:Array.from(new Uint8Array(await png.arrayBuffer()))});}
  return {adapter:adapter(),scope:'real private WebView2 visible action buttons, main native Life lease and rendered hand witness; no OS pointer injection',rows};
 }

@@ -226,6 +226,8 @@ Windows 144 DPI 原生 WebView2 在隔离桌面经过自有底窗验证：两形
 
 首次 Win32 回放选中了空中目的地，确实走到了，却没有可接球的地面支撑。保留这份失败对照后，地面候选修正通过：在私有 14:00 白天/离线场景中，等待、导航、独立读取的窗口到达和蒙皮接触均使用真实时钟与 D3D11 WebView2。Q／常规分别在示范后 16.4／15.7 秒自发拨球，窗口实际横移 0.284／0.286 个归一化工作区宽度，两次各有 11／51 个可见手面像素确认触球，均未新增对话。六种实际身体朝向 × 两手 × 两形态均先在球外、再用同一手面触到球。无示范、手动目的地、静音、悬停及未到达的反例见同分支 Rust 和交互测试。
 
+同一台 RTX 3060 的隔离发布构建把散步途中、到达后主动放球、真实碰到球的三个时刻从同一趟连续行程截成一张对照图：`Aqua-autonomous-hand-play.png`。途中地面步态和窗口前进均已发生；Q 和常规分别在拨球动作开始后 706／947 ms 碰球，可见同一手面采样数 20／24。两形均无新聊天。图片是三个真实时刻及同帧触点放大，完整过程的回执在同目录 `illustrated-contacts-and-journeys.json`。
+
 重放：`python -B apps/desktop-3d/tests/bubble_geometry_host.py --air-ball --with-own-hand-journey --system-renderer`；同参数可用于隔离包的 `--test-package-air-ball` 入口。逐动作原生回执和截图：`.local/reviews/runtime/hand-play-initiative/`。
 
 ### 快摆尾：两次显示之间的接触
