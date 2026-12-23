@@ -4,7 +4,9 @@
  */
 export function ownDesk(table,design='rear-cantilever',scale=1,sledSpans=null){
  const {xMin,xMax,y,zMin,zMax,thickness}=table??{};
- if(![xMin,xMax,y,zMin,zMax,thickness].every(Number.isFinite)||xMax-xMin<.20||zMax-zMin<.10||y<=thickness||thickness<=0)return null;
+ // Equivalent local-space intervals can straddle a decimal minimum after translation. This metre tolerance is for dimension admission only; render and contact use the unmodified bounds.
+ const dimensionRoundoff=1e-12;
+ if(![xMin,xMax,y,zMin,zMax,thickness].every(Number.isFinite)||xMax-xMin<.20-dimensionRoundoff||zMax-zMin<.10-dimensionRoundoff||y<=thickness||thickness<=0)return null;
  if(!Number.isFinite(scale)||scale<=0)return null;const r=.006*scale,legHalf=.006*scale,footHalf=.009*scale,footH=.012*scale,inset=.013*scale;
  const box=(id,x0,x1,y0,y1,z0,z1,color)=>({id,shape:'box',bounds:{xMin:x0,xMax:x1,y:y1,zMin:z0,zMax:z1,thickness:y1-y0},color});
  const board={id:'board',shape:'rounded-box',radius:r,bounds:{xMin,xMax,y,zMin,zMax,thickness},color:[.15,.22,.47],rim:[1,.78,.4]};
