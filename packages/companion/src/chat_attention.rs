@@ -233,6 +233,17 @@ mod tests {
         }
     }
     #[test]
+    fn delayed_body_touch_checks_the_observed_life_revision_before_accounting() {
+        let c=fixture(None);
+        let before=c.world_context(1).unwrap().0;
+        let rev=before.life.revision;
+        assert!(!c.record_touch_if_life(1,"poke",Some(rev+1)).unwrap().0);
+        assert_eq!(c.world_context(1).unwrap().0.interactions,before.interactions);
+        assert!(c.record_touch_if_life(1,"poke",Some(rev)).unwrap().0);
+        assert!(!c.record_touch_if_life(1,"poke",Some(rev)).unwrap().0);
+        assert_eq!(c.world_context(1).unwrap().0.interactions,vec!["poke"]);
+    }
+    #[test]
     fn contact_pair_differs_by_one_observation_and_does_not_prescribe_a_choice() {
         let m=Arc::new(Fixture{out:r#"{"action":"ignore"}"#, inputs:Mutex::new(vec![])});
         let c=fixture(Some(m.clone()));

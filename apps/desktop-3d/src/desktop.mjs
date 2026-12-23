@@ -1,7 +1,8 @@
 import { createMotionEngine } from '../../../packages/motion-engine/index.mjs';
-import {createCaudalFrameLimiter} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
+import {createCaudalFrameLimiter,evaluatePoseWorldMatrices} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import { tailSpan } from '../../../packages/motion-engine/tail_control.mjs';
 import { createTailAttention } from './tail_attention.mjs';
+import {createBodyTouchGate} from './body_touch_attention.mjs';
 import { parseGlbBrowser, createBrowserGlRenderer } from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
 import { followLife } from './autonomous_motion.mjs';
 import { installControls } from './pet_controls.mjs';
@@ -32,7 +33,7 @@ const engine = await loadEngine();
 let caudalLimiter;
 let nav, controls, editing = false, hidden = false;
 let currentPosture = 'idle', mood;
-let renderer, form, verifying, loading = false, paused = false, dragging = false, leafHoldCheck=false,airBallAvailable=false,airBallCheck=false,airBall,airBallReview,nextAirSide='L',privatePointerBusy=true,privatePointerEpoch=0;
+let renderer, form, verifying, loading = false, paused = false, dragging = false, leafHoldCheck=false,gestureSupportRig=false,airBallAvailable=false,airBallCheck=false,airBall,airBallReview,nextAirSide='L',privatePointerBusy=true,privatePointerEpoch=0;
 let frame = engine.getState().frame;
 let shelfVersion, currentLife, stroll = null, pollTimer, lastTime, toyLayer;
 let stage = 'startup', feedBlocked=false;
@@ -43,17 +44,27 @@ let toySight=null,edgeSight=null,touchSight=null,touchSightTimer=null,doubleClic
 function updateSight(){engine.setGazeTarget(edgeSight??toySight??touchSight);}
 function sight(owner,p){if(owner==='edge')edgeSight=p;else toySight=p;updateSight();}
 function clearTouchSight(){clearTimeout(touchSightTimer);touchSightTimer=null;touchSight=null;updateSight();}
+function startTouchSight(target){
+  clearTimeout(touchSightTimer);touchSight=target;updateSight();
+  touchSightTimer=setTimeout(clearTouchSight,230);return true;
+}
 function reflectTouch(point){
   // Only a fleeting gaze overlay: no tactile/mood/interaction/life receipts.
   // Never steal the existing book, authorized edge or autonomous toy attention.
   if(!renderer||loading||hidden||paused||editing||dragging||edgeSight||toySight||currentPosture==='read')return false;
   const target=renderer.gazeTarget([point.x,point.y],[frame.rootPosition[0],frame.rootPosition[1]+EYE_HEIGHT,frame.rootPosition[2]]);
   if(!target)return false;
-  clearTimeout(touchSightTimer);touchSight=target;updateSight();
-  touchSightTimer=setTimeout(clearTouchSight,230);return true;
+  return startTouchSight(target);
 }
 const toyGlance=createToyGlance({set:p=>sight('toy',p),project:(uv,root)=>renderer?.gazeTarget(uv,[root[0],root[1]+EYE_HEIGHT,root[2]])});
 let touchEpoch=0, touchSequence=0, ownBubble=false;
+const bodyTouchGate=createBodyTouchGate();
+function bodyTouchContext(){
+  // Only a stationary completed body tap in the two proven contexts uses the
+  // attention-only route. Other gestures and active toys keep their old path.
+  return {owner:renderer,limiter:caudalLimiter,epoch:touchEpoch,revision:shelfVersion,posture:currentPosture,
+    eligible:Boolean((active()||verifying)&&renderer&&!loading&&!hidden&&!paused&&!editing&&!dragging&&!manual&&!finishing&&!nav?.moving()&&!feedBlocked&&currentLife===currentPosture&&['idle','read'].includes(currentPosture)&&!toyLayer?.active()&&!airBall?.active()&&flukeBubble.phase()==='idle')};
+}
 const flukeBubble=createFlukeBubble();
 function bubbleLabel(){const b=$('[data-action=fluke-bubble]');if(b)b.textContent=flukeBubble.phase()==='idle'?'吹个泡泡':'收起泡泡';}
 function clearBubble(){ownBubble=false;if(flukeBubble.phase()!=='idle'){flukeBubble.clear();bubbleLabel();}}
@@ -120,7 +131,7 @@ async function switchForm(next) {
     stage = 'read ' + next;
     const asset = parseGlbBrowser(await invoke('avatar_asset', { form: next }));
     // One rate history belongs to exactly this loaded rig; no state crosses forms.
-    const nextLimiter=createCaudalFrameLimiter(asset,leafHoldCheck?{elastic:true,cloth:true,shaftTissue:true}:undefined);
+    const nextLimiter=createCaudalFrameLimiter(asset,(leafHoldCheck||gestureSupportRig)?{elastic:true,cloth:true,shaftTissue:true}:undefined);
     const nextFrame=nextLimiter.apply(engine.getState().frame,0);
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-label', 'Aqua');
@@ -426,7 +437,12 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
     toys:()=>playAction({kind:toyLayer.active()?'put_away':'offer'}),flukeBubble:offerBubble,airBall:async()=>{if(!airBallAvailable)return;if(airBall.active()){if(airBall.state()?.spent)return airBall.cancel();return airBall.nudge();}if(!airBall.canOffer())return notice($('#lock').checked?'位置已锁定，浮泡暂时收起。':'等她闲下来、站稳了再放吧。');const result=await placeHandBall(shelfVersion);if(result!=='placed')notice(result==='unreachable'?'眼前没有可安全碰到的浮泡。':'她刚换了动作，等站稳再放吧。');},
     verifying, prefs, doubleClickMs, posture:onPosture,
     bubble:async action=>{airBall?.cancel();if(gestureCheck&&action==='chat-open')gestureCheck.bubbleRequests++;await bubble(action);if(gestureCheck&&action==='chat-open')gestureCheck.bubbleReceipts++;},
-    reflect:(kind,point)=>{const shown=reflectTouch(point);if(gestureCheck&&shown)gestureCheck.reflections++;},
+    reflect:(kind,point)=>{
+      // This tap waits for the single native acceptance. Do not glance here
+      // and renew the same cue again when the receipt arrives. Head/tail and
+      // ordinary move/hold routes retain their existing immediate feedback.
+      if(point?.bodyAttention)return;const shown=reflectTouch(point);if(gestureCheck&&shown)gestureCheck.reflections++;
+    },
     pointer: trackPointer,
     editorInk: () => {
       const canvas=$('canvas');
@@ -472,30 +488,45 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
     refreshLeafHold:(entry,point)=>!!(active()&&!loading&&entry.epoch===touchEpoch&&entry.owner===renderer&&entry.limiter===caudalLimiter&&caudalLimiter.refreshElasticHold(entry.ticket,renderer.pickElasticLeaf(point.x,point.y),frame?.rootYaw??0)),
     releaseLeafHold:entry=>{const released=entry?.limiter.releaseElasticHold(entry.ticket);if(released&&gestureCheck&&"leafReleases" in gestureCheck)gestureCheck.leafReleases++;return released;},
     prepareTouch:point=>{
+      if(point.part==='body'){
+        const context=bodyTouchContext();
+        const cue=context.eligible&&!edgeSight&&!toySight?renderer.bodyTouchSight([point.x,point.y],[frame.rootPosition[0],frame.rootPosition[1]+EYE_HEIGHT,frame.rootPosition[2]]):null;
+        const token=bodyTouchGate.capture(point,context,cue);return token?{...point,bodyAttention:token}:point;
+      }
       if(point.part!=='tail')return point;
       const owner=renderer,limiter=caudalLimiter,yaw=frame?.rootYaw??0;
       const leaf=limiter?.supportsLeafPressure?owner?.pickElasticLeaf?.(point.x,point.y):null;
       return {...point,localTouch:{epoch:touchEpoch,owner,limiter,yaw,leaf}};
     },
     touch: async (kind,point) => {
-      const saved=point?.localTouch;
+      const saved=point?.localTouch,body=point?.bodyAttention;
       if(saved&&(saved.epoch!==touchEpoch||saved.owner!==renderer||saved.limiter!==caudalLimiter))return;
+      if(body&&!bodyTouchGate.claim(body,bodyTouchContext()))return;
       if(gestureCheck)gestureCheck.attempts++;
-      touchSequence++;attention.interruptPrivate();if(ownBubble)clearBubble();
+      if(!body){touchSequence++;attention.interruptPrivate();if(ownBubble)clearBubble();}
+      const beforeTouch=touchSequence;
       const epoch=touchEpoch,owner=renderer,sample=contactCheck?.current;
       const limiter=caudalLimiter,yaw=saved?.yaw??frame?.rootYaw??0;
       // Use the hit tested at release, rather than raycasting the moved tail
       // again after the platform's double-click window has elapsed.
       const leaf=saved?saved.leaf:kind==='tail'&&point&&limiter?.supportsLeafPressure?owner?.pickElasticLeaf?.(point.x,point.y):null;
       if(sample)sample.kind=kind;
-      const result=await invoke('desktop_touch',{kind});
+      const result=await invoke('desktop_touch',body?{kind,revision:body.revision}:{kind});
       if(gestureCheck){gestureCheck.receipts++;if(result.accepted)gestureCheck.accepted++;}
       if(sample){sample.returned=true;sample.accepted=result.accepted;}
-      if(!result.accepted||epoch!==touchEpoch||owner!==renderer||loading||hidden||paused||editing||dragging)return;
+      const currentBody=!body||bodyTouchGate.finish(body,bodyTouchContext(),result.accepted&&beforeTouch===touchSequence);
+      if(!currentBody||!result.accepted||epoch!==touchEpoch||owner!==renderer||loading||hidden||paused||editing||dragging)return;
       // Record the mood for the next deliberate action; keep the currently carried
       // book, seated support, attention contract and current route intact.
       if(leaf&&limiter===caudalLimiter)limiter.noteElasticHit(leaf,.65,yaw);
-      mood=result.mood;toyGlance.cancel();engine.noteTouch(kind);
+      mood=result.mood;toyGlance.cancel();
+      if(body){
+        touchSequence++;attention.interruptPrivate();if(ownBubble)clearBubble();
+        if(engine.noteTouch(kind,{attentionOnly:true,side:body.cue?.side??null})){
+          if(gestureCheck)gestureCheck.directedTouches=(gestureCheck.directedTouches??0)+1;
+          if(body.cue&&!edgeSight&&!toySight){startTouchSight(body.cue.target);if(gestureCheck)gestureCheck.attentionPulses=(gestureCheck.attentionPulses??0)+1;}
+        }
+      }else engine.noteTouch(kind);
     },
     drag: async () => {
       if (dragging || ($('#lock').checked && !editing)) return;
@@ -612,7 +643,7 @@ try {
   const status = await invoke('desktop_status');
   doubleClickMs=status.doubleClickMs??500;
   if (status.observeMotion) observeMotion = (await diagnostics()).observeBodyMotion(diagnosticHost());
-  verifying = status.verifying;leafHoldCheck=status.leafHoldCheck===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
+  verifying = status.verifying;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
   if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>{
       // Only the isolated journey check can install this callback. Capture the
       // already drawn visible skin frame before its verified receipt crosses IPC.
@@ -644,7 +675,7 @@ try {
   await nav.sync();
   frame = engine.getState().frame;
   let checkRig;
-  if(status.edgeCheck||status.toyCheck)captureRig=asset=>{checkRig=asset;};
+  if(status.edgeCheck||status.toyCheck||status.gestureCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
   if(airBallCheck){
     stage='private native air ball';wire();await permit(true);await poll();
@@ -669,15 +700,34 @@ try {
     await invoke("desktop_verify",{passed:true,stage:JSON.stringify(result)});
   }else if(status.gestureCheck){
     stage='private WebView2 pointer gestures';
-    const trace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0};
+    const trace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0,directedTouches:0,attentionPulses:0};
     wire(posture,null,trace);await permit(false);
     const {checkPointerGestures}=await import('./check_contact_surface.mjs');
-    const result=await checkPointerGestures({trace,invoke,doubleClickMs,switchForm,posture,
+    const result=gestureSupportRig?{}:await checkPointerGestures({trace,invoke,doubleClickMs,switchForm,posture,
       settle:()=>{for(let i=0;i<180;i++)stepBody(1/60);render(renderer,$('canvas'));},
       nav,canvas:()=>$('canvas'),hit:(x,y)=>renderer.contactAt(x,y).part,hitRow:(xs,y)=>renderer.contactsOnRow(xs,y).map(hit=>hit.part),
       lock:value=>{if($('#lock').checked!==value)$('#lock').click();},
       closeBubble:()=>bubble('close')});
-    await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
+    const {checkBodyAttention}=await import('./check_body_attention.mjs');
+    const body=await checkBodyAttention({supportRig:gestureSupportRig,trace,invoke,doubleClickMs,switchForm,posture,canvas:()=>$('canvas'),rig:()=>checkRig,pose:()=>frame,
+      hit:(x,y)=>renderer.contactAt(x,y).part,hitRow:(xs,y)=>renderer.contactsOnRow(xs,y).map(q=>q.part),
+      cue:point=>renderer.bodyTouchSight(point,[frame.rootPosition[0],frame.rootPosition[1]+EYE_HEIGHT,frame.rootPosition[2]]),
+      closeBubble:()=>bubble('close'),
+      preparePair:async(prompt,supported)=>{
+        clearTouchSight();const twin=await loadEngine(),twinLimiter=createCaudalFrameLimiter(checkRig,gestureSupportRig?{elastic:true,cloth:true,shaftTissue:true}:undefined);
+        caudalLimiter.reset();for(const e of [engine,twin]){e.reset();e.relocate([0,0,0]);e.setIntent({prompt,mood:'calm',spatialTarget:[0,0,0]});}
+        let quiet,receipt;
+        function advance(dt,draw=false){
+          frame=stepBody(dt);quiet=twinLimiter.apply(twin.step(dt),dt);
+          if(supported)receipt=caudalLimiter.support(frame,evaluatePoseWorldMatrices(checkRig.nodes,frame));
+          if(draw)render(renderer,$('canvas'));
+          return {pose:frame,quiet,receipt};
+        }
+        for(let i=0;i<180;i++)advance(1/60);
+        if(supported){for(const e of [engine,twin])if(!e.setTailSupport(true))throw Error('support fixture request rejected');for(let i=0;i<210;i++)advance(1/60);}
+        render(renderer,$('canvas'));return {before:receipt,step:dt=>advance(dt,true)};
+      }});
+    await invoke('desktop_verify',{passed:true,stage:JSON.stringify({...result,body})});
   }else if(status.editorRoutingCheck){
     stage='real private Win32 editor routing';wire();await permit(false);
     const rows=[];

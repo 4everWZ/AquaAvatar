@@ -621,9 +621,18 @@ impl Chat {
 
     /// One atomic ledger result. A cooldown hit cannot renew a visual reflex or a chat revision.
     pub fn record_touch(&self, id: usize, touch_type: &str) -> Option<(bool,String)> {
+        self.record_touch_if_life(id, touch_type, None)
+    }
+
+    /// A completed, delayed renderer-side body tap belongs to one observed life
+    /// revision. Other explicit contact paths may retain the original contract.
+    pub fn record_touch_if_life(&self, id: usize, touch_type: &str, revision: Option<u64>) -> Option<(bool,String)> {
         let mut state=self.state.lock().ok()?;
         let session=state.sessions.get_mut(id.checked_sub(1)?)?;
         let world=&mut session.world;
+        if revision.is_some_and(|expected| world.life.revision()!=expected) {
+            return Some((false,world.mood.clone()));
+        }
         let now=Instant::now();
         world.refresh_clock(now);
         let accepted=world.record_touch(touch_type,now);

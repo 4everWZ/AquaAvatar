@@ -29,3 +29,14 @@ test('a held tail target keeps its caudal solution through a touch',()=>{
   for(let i=0;i<45;i++){const x=a.step(1/60),y=b.step(1/60);assert.deepEqual(x.tailLocalPitch,y.tailLocalPitch);ear=Math.max(ear,Math.abs(x.secondary.finEarL-y.secondary.finEarL));}
   assert.ok(ear>.01);assert.deepEqual(a.getState().tail.target,[.12,.25,-.34]);
 });
+
+test('attention-only body touch cannot revoke an established support request or lift the tail',()=>{
+  const a=createMotionEngine({autoBlink:false,restYaw:0}),b=createMotionEngine({autoBlink:false,restYaw:0});
+  for(const e of [a,b]){e.relocate([0,0,0]);e.setIntent({prompt:'idle',spatialTarget:[0,0,0]});for(let i=0;i<180;i++)e.step(1/60);assert.equal(e.setTailSupport(true),true);}
+  assert.equal(a.noteTouch('poke',{attentionOnly:true,side:'bogus'}),false);
+  assert.equal(a.noteTouch('poke',{attentionOnly:true,side:'R'}),true);
+  let ear=0;for(let i=0;i<120;i++){const x=a.step(1/60),y=b.step(1/60);assert.equal(x.tailSupport,true);assert.deepEqual(x.tailLocalPitch,y.tailLocalPitch);assert.deepEqual(x.rootPosition,y.rootPosition);ear=Math.max(ear,Math.abs(x.secondary.finEarR-y.secondary.finEarR));}
+  assert.ok(ear>.01);
+  assert.equal(a.noteTouch('poke',{attentionOnly:true,side:null}),true);assert.equal(a.step(1/60).tailSupport,true);
+  a.noteTouch('poke');assert.equal(a.step(1/60).tailSupport,false);
+});

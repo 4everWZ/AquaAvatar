@@ -455,7 +455,7 @@ export function createMotionEngine(options = {}) {
     const rootVelX = navigation?.rootVelX ?? pred.rootVelX;
     const rootVelZ = navigation?.rootVelZ ?? pred.rootVelZ;
     const [tailTouch,earTouch]=tactile.step(dt),contactGain=1-.7*activityValue[2];
-    const ears=earTouch?{left:clamp((finEar?.left??0)+earTouch*contactGain,-1,1),right:clamp((finEar?.right??0)+earTouch*contactGain,-1,1)}:finEar;
+    const touchSide=tactile.side();const ears=earTouch?{left:clamp((finEar?.left??0)+earTouch*contactGain*(touchSide==="R"?.35:1),-1,1),right:clamp((finEar?.right??0)+earTouch*contactGain*(touchSide==="L"?.35:1),-1,1)}:finEar;
     const frame = constraints.apply(q, v, phase, rootVelX, rootVelZ, dt, autoBlink, {
       navHeight: controlledHeight ? (explicitNavigation ? targetY : 0) : undefined,
       navigation,
@@ -560,7 +560,7 @@ export function createMotionEngine(options = {}) {
     setIntent,
     setTarget,
     setGazeTarget,
-    noteTouch:(...args)=>{const accepted=tactile.accept(...args);if(accepted){tailSupport=false;cancelTailGesture();}return accepted;},
+    noteTouch:(kind,opts)=>{const accepted=tactile.accept(kind,opts);if(accepted&&opts?.attentionOnly!==true){tailSupport=false;cancelTailGesture();}return accepted;},
     clearTouch:tactile.clear,
     setTailTarget,
     setTailIntent,

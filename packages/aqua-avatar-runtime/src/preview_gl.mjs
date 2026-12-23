@@ -22,6 +22,14 @@ function portraitPlane(point, vp, z) {
   return [(r * f - b * s) / det, (a * s - e * r) / det, z];
 }
 
+// A body tap selects the actual lateral side of the current posed face. A central
+// tap has no lateral gaze target; do not guess anatomical labels from screen left.
+export function touchSideFromEyes(x,eyes){
+  if(!Number.isFinite(x)||!Array.isArray(eyes)||eyes.length!==2||eyes.some(q=>!['L','R'].includes(q.side)||!Number.isFinite(q.x))||eyes[0].side===eyes[1].side)return null;
+  const [lo,hi]=eyes.slice().sort((a,b)=>a.x-b.x);if(hi.x-lo.x<1e-4)return null;
+  return x<lo.x?lo.side:x>hi.x?hi.side:null;
+}
+
 // The toy is a flat desktop prop. Choose one consistent foreground depth for
 // its camera ray, relative to the two real eye pivots; it is not a 3-D contact.
 export function projectFaceTarget(point, vp, eye, height, solverEye) {
@@ -707,6 +715,13 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     const eye=[12,13,14].map(k=>(l[k]+r[k])*.5);
     return projectFaceTarget(point,vp,eye,asset.height,solverEye);
   }
+  // Called at a completed visible body hit, before delayed single-tap arbitration.
+  function bodyTouchSight(point,solverEye){
+    if(disposed||!posedWorld||eyePivots.some(i=>i<0)||!Array.isArray(point)||point.length!==2||!point.every(Number.isFinite)||point.some(x=>x<0||x>=1))return null;
+    const eyes=eyePivots.map((i,k)=>({side:k===0?'L':'R',point:projectPoint(Array.from(posedWorld[i].slice(12,15)))}));
+    if(eyes.some(q=>!q.point))return null;const side=touchSideFromEyes(point[0],eyes.map(q=>({side:q.side,x:q.point[0]})));
+    const target=side&&gazeTarget(point,solverEye);return target?{side,target}:null;
+  }
   function flukeContact(center,radius){
     if(disposed||!posedWorld)return null;
     if(flukes===undefined)flukes=createFlukeProbe(asset);
@@ -802,5 +817,5 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(!drawContact||disposed)return xs.map(()=>({part:null,alpha:0}));
     return (contactRowReader??=createContactReader(gl)).row(xs,y,canvas.width,canvas.height,drawContact);
   }
-  return { airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
+  return { bodyTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }

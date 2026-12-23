@@ -147,6 +147,8 @@ pub(crate) fn packaged_air_ball_check()->bool{
 }
 #[cfg(feature = "desktop-tauri")]
 fn air_ball_available(state:&DesktopHostState)->bool{state.preview_air_ball || air_ball_check()}
+#[cfg(feature = "desktop-tauri")]
+fn gesture_support_check()->bool{toy_check() && std::env::args().any(|a|a=="--with-gesture-check") && std::env::args().any(|a|a=="--with-established-gesture-support") && super::bubble_edge::host::private_test_desktop() && packaged_models().is_none()}
 
 // Only the release test runner owns this single-use profile. Nothing from a normal
 // preview, the daily install, the model, or user-selected destinations can be saved here.
@@ -358,7 +360,7 @@ pub fn avatar_asset(form: String) -> Result<tauri::ipc::Response, String> {
     let study =
         std::env::args().find_map(|arg| arg.strip_prefix("--verify-model=").map(str::to_owned));
     let path = match study {
-        _ if leaf_hold_check()||air_ball_check() => {
+        _ if leaf_hold_check()||air_ball_check()||gesture_support_check() => {
             model_path(&form)?; // reject every form except the two supported names
             let root=local_dir().join("reviews/volume-graft").canonicalize().map_err(|_|"缺少有机尾叶验收目录。")?;
             let expected=root.join(&form).join("organic-y").join("Aqua.glb");
@@ -493,7 +495,7 @@ fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], Strin
 pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
         "verifying": verifying(), "doubleClickMs": unsafe{windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime()}, "gestureCheck":toy_check() && std::env::args().any(|a|a=="--with-gesture-check"), "stomachDropCheck":toy_check() && std::env::args().any(|a|a=="--with-stomach-drop"), "bubbleGeometryCheck":super::bubble_edge::host::check(), "bubbleEdge":super::bubble_edge::host::status(&state)?, "edgeCheck":super::window_edge_fixture::enabled(), "edgeChoices":super::window_edge_fixture::choices(), "edgeModel":super::window_edge_fixture::live_choices(), "edgeTiming":super::window_edge_fixture::timing_choices(), "edgeContactPair":super::window_edge_fixture::paired_contact(), "liveCheck": live_check(), "imageCheck": image_check(), "readbackCheck": readback_check(), "readbackAllowed": readback_allowed(&state), "readbackActive": readback_check() && state.readback.active(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
-        "leafHoldCheck":leaf_hold_check(),"airBallAvailable":air_ball_available(&state),"airBallCheck":air_ball_check() || (state.preview_air_ball && packaged_air_ball_check()),"ownAirJourneyCheck":(air_ball_check() || (state.preview_air_ball && packaged_air_ball_check())) && std::env::args().any(|a|a=="--with-own-hand-journey"),"airBallLocalSheet":air_ball_check() || (state.preview_air_ball && packaged_air_ball_profile().is_some()), "toyCheck": toy_check(), "editorRoutingCheck":toy_check() && std::env::args().any(|a|a=="--with-editor-routing"), "ledgeSupportCheck":toy_check() && super::ledge_fixture::enabled(), "contactSurfaceCheck": toy_check() && std::env::args().any(|a|a=="--with-contact-surface"), "selfPlayCheck":natural_play_check(), "interruptPlayCheck":natural_play_touch(), "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
+        "gestureSupportRig":gesture_support_check(),"leafHoldCheck":leaf_hold_check(),"airBallAvailable":air_ball_available(&state),"airBallCheck":air_ball_check() || (state.preview_air_ball && packaged_air_ball_check()),"ownAirJourneyCheck":(air_ball_check() || (state.preview_air_ball && packaged_air_ball_check())) && std::env::args().any(|a|a=="--with-own-hand-journey"),"airBallLocalSheet":air_ball_check() || (state.preview_air_ball && packaged_air_ball_profile().is_some()), "toyCheck": toy_check(), "editorRoutingCheck":toy_check() && std::env::args().any(|a|a=="--with-editor-routing"), "ledgeSupportCheck":toy_check() && super::ledge_fixture::enabled(), "contactSurfaceCheck": toy_check() && std::env::args().any(|a|a=="--with-contact-surface"), "selfPlayCheck":natural_play_check(), "interruptPlayCheck":natural_play_touch(), "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
         "actionCheck": std::env::args().any(|a| a == "--verify-actions"),
         "observeMotion": std::env::args().any(|a| a == "--observe-motion"),
         "arrivalTolerance": aqua_companion::autonomy::MOTION_ARRIVAL_TOLERANCE,

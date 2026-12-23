@@ -2,11 +2,12 @@
 // Attacks and releases smooth independently of the render rate. No body action,
 // animation clip, timer, speech turn or model request is scheduled here.
 export function createTouchResponse(){
-  const drive=[0,0],position=[0,0];
-  function clear(){drive.fill(0);position.fill(0);}
-  function accept(kind){
+  const drive=[0,0],position=[0,0];let side=null;
+  function clear(){drive.fill(0);position.fill(0);side=null;}
+  function accept(kind,options={}){
     if(!['pet','tail','poke'].includes(kind))return false;
-    const tail=kind==='tail'?1:0,ear=kind==='pet'?.80:kind==='tail'?-.45:-.32;
+    const attention=options?.attentionOnly===true;if(attention&&options.side!=null&&!['L','R'].includes(options.side))return false;side=attention?(options.side??null):null;
+    const tail=!attention&&kind==='tail'?1:0,ear=kind==='pet'?.80:kind==='tail'?-.45:-.32;
     // The most recent ear stimulus may change sign while current deflection is continuous.
     if(tail)drive[0]=1;
     drive[1]=ear;
@@ -21,5 +22,5 @@ export function createTouchResponse(){
     }
     return position;
   }
-  return {clear,accept,step};
+  return {clear,accept,step,side:()=>side};
 }
