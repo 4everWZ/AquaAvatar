@@ -36,8 +36,8 @@
 
 ## Copyright and Licensing
 
-- Determine licensing obligations from the actual provenance of each asset or dependency. Do not infer obligations from thematic similarity, character concepts, community conventions, or unverified third-party claims.
-- Preserve applicable licenses and attribution requirements for third-party materials actually used. Keep notices centralized where permitted.
+- A community license declaration alone does not establish ownership of a jointly developed character concept or exclusive rights over independent work. For research references, cite the project name and link; do not import its asset license into Aqua's code, original artwork, or development rules.
+- For third-party files or dependencies actually reused, verify their source and preserve applicable licenses and attribution. Centralize notices where permitted.
 - Do not introduce speculative copyright claims, unsolicited disclaimers, non-commercial restrictions, or license inheritance.
 - Do not assign licenses to project-owned materials or change the project's licensing policy without explicit instruction.
 - Report unresolved licensing questions to the user instead of embedding defensive language throughout the codebase.
