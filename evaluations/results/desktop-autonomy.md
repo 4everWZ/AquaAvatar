@@ -214,7 +214,9 @@ Windows 144 DPI 原生 WebView2 在隔离桌面经过自有底窗验证：两形
 
 在独立 Windows 桌面的真实 WebView2（RTX 3060 Laptop、D3D11）中，用实际悬浮菜单驱动两份研究绑定。Chibi 左、右掌同一处蒙皮从球外 29.2、27.7 mm 进入球心距 21.7、24.5 mm（半径 25.9 mm）；Mature 为 42.0、38.5 → 35.9、33.1 mm（半径 36.6 mm）。四次分别有 20、8、13、55 个可见皮肤片元；遮住手的衣层写入深度，不能代替手签发接触。球每次只接受一次回执，随后移动约 12 cm。两款各自另做主人抢先拨走、聊天打断、2.05 秒迟帧三种反例，过期动作不能再移动球。图：`.local/reviews/runtime/air-ball.png`。长时纯软件渲染若卡过时限就收手；Orin 尚未实测。
 
-复验：`node --test apps/desktop-3d/src/air_ball_interaction.test.mjs packages/aqua-avatar-runtime/src/air_ball_bounds.test.mjs`；本机工程绑定用 `python -B apps/desktop-3d/tests/bubble_geometry_host.py --air-ball --system-renderer`。独立包发布门另用自带的两份原版模型，而非研究绑定。
+复验：`node --test apps/desktop-3d/src/air_ball_interaction.test.mjs packages/aqua-avatar-runtime/src/air_ball_bounds.test.mjs`；本机工程绑定用 `python -B apps/desktop-3d/tests/bubble_geometry_host.py --air-ball --system-renderer`。独立包 `d367d54` 另用自带的 r18_flow 两形态重跑：Q 左／右在 0.677／0.684 s、常规版在 0.958／0.986 s 触球，同一手面都有从外到内的深度证据。实际发布窗口的十种情境和既有七个菜单动作均通过。图与逐次回执：`.local/reviews/runtime/air-ball-packaged.png`、`air-ball-packaged.json`。
+
+同姿态原始网格对照另查手与衣服。65 个关键时刻（10 Hz 采样并加实际触碰与释放端点），Mature 左右手未新增裙或袖交叉。Q 两手各有 5 个起落时刻与藏蓝外裙或金边形成新交叉，最深局部三角面跨越代理值为 6.92 / 6.40 mm；原站姿已有 7.99 mm，触球时未增加。下一步修 Q 的进出手轨迹，保留两处可达目标。
 
 ### 快摆尾：两次显示之间的接触
 
