@@ -51,15 +51,15 @@ function kinematics(s,req,baseline,bones,hips,legs){
 function footProof(native,baseline){const drift=finiteFeet(native?.foot)&&finiteFeet(baseline.feet)?1000*Math.max(...sides.map(s=>Math.abs(native.foot[s]-baseline.feet[s]))):null;return{supported:drift!==null&&drift<=1,driftMm:drift};}
 
 export async function checkNativeForearmFlow({h,call,depth,stats}){
- const output={scope:'native owned Q dynamic flow',passed:false,phase:'setup',cause:null,runs:[]};
+ const output={scope:'native owned Q dynamic flow',surfaceModel:h.certifiedModel,passed:false,phase:'setup',cause:null,runs:[]};
  let visible=null,visibleTicket=null,fixtureOpen=false;
- const trace={version:1,form:'chibi',source:'accepted native fixture poses; original Q',runs:[]};
+ const trace={version:1,form:'chibi',surfaceModel:h.certifiedModel,source:'accepted native fixture poses on selected certified Q',runs:[]};
  const asset=h.rig();
  const capture=pose=>{need(h.draw(pose)!==false,'actual native draw failed');const v=h.readDrawnSurface(pose);need(v&&v.surfaceLayers===3,'uncovered or missing actual surface');return v;};
  const cleanup=async()=>{if(!fixtureOpen)return null;const r=await call('close');fixtureOpen=false;need(r?.destroyed===true,'native fixture was not destroyed');return r;};
  const currentGeometry=async()=>{const stamp=now(),data=await call('read'),at=now();return{data,stamp,at};};
  try{
-  need(h.certifiedSource&&h.currentForm()==='chibi'&&typeof h.stageSurface==='function','original-Q native surface fixture unavailable');
+  need(h.certifiedSource&&['original-r18-flow','preview-989c260'].includes(h.certifiedModel)&&h.currentForm()==='chibi'&&typeof h.stageSurface==='function','certified Q native surface fixture unavailable');
   const encode=originalQSurfaceEncoder(asset),bones=getAirBallArmBindings(asset.nodes),hips=asset.nodes.findIndex(n=>n.name==='J_Bip_C_Hips');
   const legs=Object.fromEntries(sides.map(side=>[side,['UpperLeg','LowerLeg','Foot'].map(n=>asset.nodes.findIndex(b=>b.name===`J_Bip_${side}_${n}`))]));
   need(bones&&hips>=0&&Object.values(legs).flat().every(i=>i>=0),'actual Q limb binding unavailable');

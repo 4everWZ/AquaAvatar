@@ -15,7 +15,7 @@ from pathlib import Path
 import tempfile
 import threading
 import time
-from owned_surface_worker import own_surface_worker
+from owned_surface_worker import own_surface_worker, PREVIEW_MODEL
 from owned_window_encounter import K, fn, checked, create_desktop, close_desktop
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -103,7 +103,8 @@ def main():
     parser.add_argument('--test-package-editor',action='store_true',help='Run the private native routing and scale-anchor fixture on the actual isolated preview executable.')
     parser.add_argument('--with-own-hand-journey',action='store_true',help='Observe the real offline walk, independently measured HWND arrival and one autonomous hand-toy contact after an owner demonstration. No clock advance or injected outcome.')
     parser.add_argument('--gesture-support-rig',action='store_true',help='Gestures only: use the two allowlisted private organic-Y rigs to exercise genuinely established tail support.')
-    parser.add_argument('--surface-flow',action='store_true',help='Run the private staged, target-relative original-Q approach and independently measured visible support.')
+    parser.add_argument('--surface-flow',action='store_true',help='Run the private staged, target-relative Q approach and independently measured visible support.')
+    parser.add_argument('--surface-preview-model',action='store_true',help='Use only the registered repaired preview Q and its independently paired certificate/worker.')
     parser.add_argument('--surface-pipe',action='store_true',help='Test the measured original Q single-view source against its own native surface certificate (no network).')
     parser.add_argument('--surface-trace',action='store_true',help='For the private single-view cadence fixture: observe the exact drawn original skin and morph upload frames.')
     parser.add_argument('--system-renderer',action='store_true',help='Use the WebView2 system graphics backend on the private desktop; report its observed adapter.')
@@ -114,6 +115,7 @@ def main():
     if opts.test_package_air_ball and not opts.package: parser.error('--test-package-air-ball requires --package')
     if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
     if opts.gesture_support_rig and not opts.gestures: parser.error('--gesture-support-rig requires --gestures')
+    if opts.surface_preview_model and not (opts.ledge_cadence and opts.system_renderer and opts.surface_trace and opts.surface_pipe and opts.surface_flow):parser.error('--surface-preview-model requires --ledge-cadence --system-renderer --surface-trace --surface-pipe --surface-flow')
     if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.gestures or opts.leaf_hold or opts.ledge_cadence): parser.error('--system-renderer requires a renderer or cadence verification mode')
     if opts.surface_flow and not opts.surface_pipe:parser.error('--surface-flow requires --surface-pipe')
     if opts.surface_pipe and not(opts.ledge_cadence and opts.surface_trace and opts.system_renderer): parser.error('--surface-pipe requires --ledge-cadence --surface-trace --system-renderer')
@@ -122,7 +124,7 @@ def main():
     flag="--verify-toy-play --with-ledge-support" if opts.support else "--verify-toy-play --with-contact-surface" if opts.contact else "--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
     if opts.ledge_cadence: flag='--verify-toy-play --with-ledge-support --with-single-view-cadence'
     if opts.surface_flow: flag+=' --with-forearm-flow'
-    if opts.surface_pipe: flag+=' --with-forearm-surface-pipe --verify-model=r18_flow'
+    if opts.surface_pipe: flag+=' --with-forearm-surface-pipe'+(' --surface-preview-model' if opts.surface_preview_model else ' --verify-model=r18_flow')
     if opts.surface_trace: flag+=' --with-rendered-surface-trace'
     if opts.actions: flag='--verify-actions'
     if opts.home_entry: flag='--verify-bubble-geometry --with-home-entry'
@@ -160,7 +162,7 @@ def main():
     runtime.mkdir(parents=True,exist_ok=True)
     profile = None
     try:
-        with own_surface_worker(ROOT,opts.surface_pipe), tempfile.TemporaryDirectory(prefix='bubble-edge-check-',dir=runtime,ignore_cleanup_errors=True) as profile, open(os.devnull,'rb') as null:
+        with own_surface_worker(ROOT,opts.surface_pipe,opts.surface_preview_model), tempfile.TemporaryDirectory(prefix='bubble-edge-check-',dir=runtime,ignore_cleanup_errors=True) as profile, open(os.devnull,'rb') as null:
             os.environ.update(AQUA_VERIFY_PRIVATE_DESKTOP=name, WEBVIEW2_USER_DATA_FOLDER=profile)
             if opts.system_renderer: os.environ.pop('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS',None)
             else: os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']='--use-angle=swiftshader --enable-unsafe-swiftshader'
@@ -226,7 +228,12 @@ def main():
                     raise RuntimeError('Private synthetic recording fixture did not complete.')
                 if opts.ledge_cadence and (result.value==0 or (opts.surface_flow and cadence_report)):
                     if len(cadence_report)!=1: raise RuntimeError('Missing native cadence report and rendered original skin.')
-                    dst=ROOT/'.local/reviews/runtime/ledge-support';dst.mkdir(parents=True,exist_ok=True)
+                    dst=ROOT/'.local/reviews/runtime/ledge-support'
+                    if opts.surface_preview_model:dst=dst/'preview'
+                    dst.mkdir(parents=True,exist_ok=True)
+                    if opts.surface_pipe:
+                        expected_model=PREVIEW_MODEL if opts.surface_preview_model else 'original-r18-flow'
+                        if cadence_report[0].get('surfaceModel')!=expected_model:raise RuntimeError('Cadence report used the wrong certified Q source.')
                     if opts.surface_trace:
                         surf=cadence_report[0].get('drawnSurface') or {}
                         if not(surf.get('trackedPrimitives')==33 and surf.get('changedPrimitives',0)>0 and surf.get('surfaceLayers')==3 and surf.get('rejectedSupersededPose') and surf.get('subKeyCacheHeld')): raise RuntimeError('No live drawn morph and cache proof')
@@ -234,17 +241,17 @@ def main():
                         stage=cadence_report[0].get('candidateIsolation') or {}
                         if not(stage.get('visibleDifference')==0 and stage.get('positiveDifference',0)>50 and stage.get('restored')):raise RuntimeError('Undrawn pending endpoint was not isolated')
                         p=cadence_report[0].get('surfacePipe') or {}
-                        if not(p.get('packets')==40 and p.get('matchingRenderedFrames')==40 and p.get('clear',0)>0 and p.get('badPrism') and p.get('extraShaderUnknown') and p.get('duplicateUnknown') and p.get('obsoleteRejected') and p.get('shifted')=='released' and p.get('contact') is False):raise RuntimeError('Missing live rendered skin/owned edge worker receipt')
+                        if not(p.get('surfaceModel')==expected_model and p.get('packets')==40 and p.get('matchingRenderedFrames')==40 and p.get('clear',0)>0 and p.get('badPrism') and p.get('extraShaderUnknown') and p.get('duplicateUnknown') and p.get('obsoleteRejected') and p.get('shifted')=='released' and p.get('contact') is False):raise RuntimeError('Missing live rendered skin/owned edge worker receipt')
                     if opts.surface_flow:
                         flow=cadence_report[0].get('forearmFlow') or {}
-                        if flow.get('scope')!='native owned Q dynamic flow':raise RuntimeError('Missing native two-phase flow report')
+                        if flow.get('scope')!='native owned Q dynamic flow' or flow.get('surfaceModel')!=expected_model:raise RuntimeError('Missing two-phase report for the selected certified model')
                     name=('native-single-view-system' if opts.system_renderer else 'native-single-view')+('-flow.json' if opts.surface_flow else '-pipe.json' if opts.surface_pipe else '-surface.json' if opts.surface_trace else '.json')
                     (dst/name).write_text(json.dumps(cadence_report[0],ensure_ascii=False,indent=2),encoding='utf-8')
                     if opts.surface_flow:
                         if not flow.get('passed') or result.value:raise RuntimeError('Native owned-ledge flow did not pass: '+str(flow.get('cause')))
                         if len(pose_replay)!=1:raise RuntimeError('Missing accepted visible pose trace')
                         tr=pose_replay[0];rr=tr.get('runs',[])
-                        if tr.get('form')!='chibi' or len(rr)!=2 or [r.get('label') for r in rr]!=['center','higher-interrupted']:raise RuntimeError('Unexpected native replay')
+                        if tr.get('form')!='chibi' or tr.get('surfaceModel')!=expected_model or len(rr)!=2 or [r.get('label') for r in rr]!=['center','higher-interrupted']:raise RuntimeError('Unexpected native replay')
                         for clip,sc in zip(rr,flow['runs']):
                             fs=clip['frames'];ids=[(f['ms'],f['frameId']) for f in fs]
                             if not (0<len(fs)<=1100 and len(fs)==sc['applied'] and all(a[0]<b[0] and a[1]<b[1] for a,b in zip(ids,ids[1:])) and all(f['present'] for f in fs if f['contact']) and any(f['contact'] for f in fs)==sc['contact'] and not fs[-1]['present'] and fs[-1]['stage']=='idle'):raise RuntimeError('Visible trace disagrees with the observed receipts')

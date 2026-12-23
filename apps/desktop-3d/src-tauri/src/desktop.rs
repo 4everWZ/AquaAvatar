@@ -371,12 +371,35 @@ fn verification_asset(form: &str, milestone: &str) -> Result<PathBuf, String> {
         .join(format!("aqua_{form}_{milestone}.glb")))
 }
 
+// The repaired preview certificate is for one admitted local Q file only.
+// The private Python launcher selects the matching worker; the normal WebView
+// digest check still validates the actual bytes returned below.
+#[cfg(feature = "desktop-tauri")]
+fn surface_preview_requested()->bool{std::env::args().any(|a|a=="--surface-preview-model")}
+#[cfg(feature = "desktop-tauri")]
+fn preview_surface_asset(form:&str)->Result<PathBuf,String>{
+    let args:Vec<String>=std::env::args().collect();
+    let required=["--verify-toy-play","--with-ledge-support","--with-single-view-cadence","--with-rendered-surface-trace","--with-forearm-surface-pipe","--with-forearm-flow","--surface-preview-model"];
+    let sha="6c7b0c0e6e1734377b569d24ccd01f36a27e5424ba38d0290bae2d7717488ab4";
+    if !cfg!(debug_assertions)||form!="chibi"||packaged_models().is_some()||!super::surface_fixture::ready()||
+        !required.iter().all(|flag|args.iter().any(|a|a==flag))||args.iter().any(|arg|arg.starts_with("--verify-model=")||matches!(arg.as_str(),"--legacy-model"|"--with-leaf-hold"|"--with-air-ball"|"--with-gesture-check"|"--require-isolated-preview"))||
+        std::env::var("AQUA_VERIFY_SURFACE_SOURCE_SHA").ok().as_deref()!=Some(sha){
+        return Err("修复版形态仅用于指定的隔离窗沿证书验收。".into());
+    }
+    let root=local_dir().canonicalize().map_err(|_|"缺少本地验收目录。")?;
+    let expected=root.join("deliveries/989c260-preview/models/chibi.glb");
+    let file=expected.canonicalize().map_err(|_|"缺少指定的修复版模型。")?;
+    if file!=expected{return Err("验收模型不能指向其他路径。".into());}
+    Ok(file)
+}
+
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
 pub fn avatar_asset(form: String) -> Result<tauri::ipc::Response, String> {
     let study =
         std::env::args().find_map(|arg| arg.strip_prefix("--verify-model=").map(str::to_owned));
     let path = match study {
+        _ if surface_preview_requested()=>preview_surface_asset(&form)?,
         _ if leaf_hold_check()||air_ball_check()||gesture_support_check() => {
             model_path(&form)?; // reject every form except the two supported names
             let root=local_dir().join("reviews/volume-graft").canonicalize().map_err(|_|"缺少有机尾叶验收目录。")?;
@@ -526,6 +549,7 @@ pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::
         result["ledgePipeCheck"]=true.into();
         result["ledgeFlowCheck"]=std::env::args().any(|v|v=="--with-forearm-flow").into();
         result["ledgePipeSource"]=std::env::var("AQUA_VERIFY_SURFACE_SOURCE_SHA").ok().into();
+        result["ledgePipeModel"]=(if surface_preview_requested(){"preview-989c260"}else{"original-r18-flow"}).into();
     }
     Ok(result)
 }

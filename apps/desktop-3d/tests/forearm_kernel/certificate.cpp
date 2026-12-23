@@ -15,20 +15,22 @@
 #include <io.h>
 #include <cstring>
 #include <filesystem>
+#include <bcrypt.h>
+#include <streambuf>
 using namespace std;using C=chrono::steady_clock;using P=array<double,3>;using M=array<double,16>;using F=array<float,3>;
 double ms(C::time_point a){return chrono::duration<double,milli>(C::now()-a).count();}
-template<class T>T rd(ifstream&f){T x{};f.read((char*)&x,sizeof x);if(!f)throw runtime_error("read");return x;}
+template<class T>T rd(istream&f){T x{};f.read((char*)&x,sizeof x);if(!f)throw runtime_error("read");return x;}
 template<int N>struct B{uint32_t j;array<double,N>a;};
-template<int N>vector<B<N>> rb(ifstream&f){vector<B<N>>v(rd<uint32_t>(f));for(auto&b:v){b.j=rd<uint32_t>(f);for(auto&x:b.a)x=rd<double>(f);}return v;}
-vector<uint32_t> ru(ifstream&f){vector<uint32_t>a(rd<uint32_t>(f));for(auto&v:a)v=rd<uint32_t>(f);return a;}
+template<int N>vector<B<N>> rb(istream&f){vector<B<N>>v(rd<uint32_t>(f));for(auto&b:v){b.j=rd<uint32_t>(f);for(auto&x:b.a)x=rd<double>(f);}return v;}
+vector<uint32_t> ru(istream&f){vector<uint32_t>a(rd<uint32_t>(f));for(auto&v:a)v=rd<uint32_t>(f);return a;}
 struct Influence{uint32_t j;double w;};struct Weights{unsigned n;array<Influence,4>w;};
 struct Delta{uint32_t i;F v;}; struct Target{P max;vector<Delta>d;};
 struct Block{vector<B<8>>b;vector<uint32_t>used,f;};
 struct Parent{vector<B<6>>b;vector<Block>blocks;vector<F>base,current;vector<Weights>w;vector<Target>d;vector<double>effective;vector<uint32_t>joints;uint32_t generation=0;P extent{};};
 struct Sample{uint32_t p,v;};struct Arm{array<uint32_t,3>j;vector<Sample>arm,foot;};
 struct Model{unsigned N,J,lastFrame=0,epoch=1;vector<uint32_t>jointNodes;vector<M>ibm;vector<Parent>parents;array<Arm,2>arm;};
-vector<Sample> samples(ifstream&f){vector<Sample>a(rd<uint32_t>(f));for(auto&x:a){x.p=rd<uint32_t>(f);x.v=rd<uint32_t>(f);}return a;}
-Model load(const string&p){ifstream f(p,ios::binary);Model m;m.J=rd<uint32_t>(f);m.N=rd<uint32_t>(f);m.jointNodes.resize(m.J);m.ibm.resize(m.J);for(unsigned j=0;j<m.J;j++){m.jointNodes[j]=rd<uint32_t>(f);for(auto&v:m.ibm[j])v=rd<double>(f);}
+vector<Sample> samples(istream&f){vector<Sample>a(rd<uint32_t>(f));for(auto&x:a){x.p=rd<uint32_t>(f);x.v=rd<uint32_t>(f);}return a;}
+Model load(istream&f){Model m;m.J=rd<uint32_t>(f);m.N=rd<uint32_t>(f);m.jointNodes.resize(m.J);m.ibm.resize(m.J);for(unsigned j=0;j<m.J;j++){m.jointNodes[j]=rd<uint32_t>(f);for(auto&v:m.ibm[j])v=rd<double>(f);}
 m.parents.resize(rd<uint32_t>(f));for(auto&p:m.parents){p.b=rb<6>(f);p.blocks.resize(rd<uint32_t>(f));for(auto&b:p.blocks){b.b=rb<8>(f);b.used=ru(f);b.f=ru(f);}p.base.resize(rd<uint32_t>(f));p.w.resize(p.base.size());for(auto&v:p.base)for(auto&x:v)x=rd<float>(f);for(auto&w:p.w){w.n=rd<uint32_t>(f);if(w.n>4)throw runtime_error("weight count");for(unsigned j=0;j<w.n;j++){w.w[j].j=rd<uint32_t>(f);w.w[j].w=rd<double>(f);p.joints.push_back(w.w[j].j);}}sort(p.joints.begin(),p.joints.end());p.joints.erase(unique(p.joints.begin(),p.joints.end()),p.joints.end());
 p.d.resize(rd<uint32_t>(f));for(auto&t:p.d){t.d.resize(rd<uint32_t>(f));for(auto&v:t.max)v=rd<double>(f);for(auto&d:t.d){d.i=rd<uint32_t>(f);for(auto&x:d.v)x=rd<float>(f);}}p.effective.resize(p.d.size());p.current=p.base;}
 for(auto&a:m.arm){for(auto&j:a.j)j=rd<uint32_t>(f);a.arm=samples(f);a.foot=samples(f);}return m;}
@@ -59,6 +61,55 @@ Result evaluate(Model&m,const vector<M>&w,const P&lo,const P&hi,const vector<Inp
  for(auto&z:a.arm){P p=sk(m.parents[z.p],z.v,pal);double t=dot(sub(p,e),axis)/ll,gap=(p[1]-hi[1])*1000;if(t<.04||t>.85||p[0]<lo[0]||p[0]>hi[0]||p[2]<lo[2]||p[2]>hi[2])continue;v.minGap=min(v.minGap,gap);if(gap>=-.3&&gap<=3.5)v.t.push_back(t);}for(auto&z:a.foot)v.foot=min(v.foot,sk(m.parents[z.p],z.v,pal)[1]);sort(v.t.begin(),v.t.end());}
  return done(1,"clear");
 }
+// Build selector is fixed at compile time; no request or CLI can switch the asset.
+#ifndef AQUA_FOREARM_PROFILE
+#define AQUA_FOREARM_PROFILE 0
+#endif
+#if AQUA_FOREARM_PROFILE == 0
+constexpr const char* assetProfile="original-q";
+constexpr size_t certificateBytes=28540148;
+constexpr const char* certificateSha256="20406cb844c6cfddc0476c52930a7f2584fdbc6d320e0d1ad73882844ba1260d";
+#elif AQUA_FOREARM_PROFILE == 1
+constexpr const char* assetProfile="preview-989c260";
+constexpr size_t certificateBytes=22102244;
+constexpr const char* certificateSha256="0ea81fd8b092c8aa9e16ce76ee506bd99492b06ebe30e5c7376e89ff27706fcb";
+#else
+#error Unsupported AQF3 asset profile
+#endif
+
+// Hash exactly the bytes that will be parsed, avoiding a second path open
+// between verification and load. The input copy is released after startup.
+string sha256(vector<char>& bytes) {
+ struct Handles {
+  BCRYPT_ALG_HANDLE alg=nullptr; BCRYPT_HASH_HANDLE hash=nullptr;
+  vector<UCHAR> object;
+  ~Handles(){if(hash)BCryptDestroyHash(hash);if(alg)BCryptCloseAlgorithmProvider(alg,0);}
+ } h;
+ if(BCryptOpenAlgorithmProvider(&h.alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)!=0)throw runtime_error("SHA256 provider unavailable");
+ DWORD n=0,got=0;
+ if(BCryptGetProperty(h.alg,BCRYPT_OBJECT_LENGTH,reinterpret_cast<PUCHAR>(&n),sizeof(n),&got,0)!=0||got!=sizeof(n))throw runtime_error("SHA256 object unavailable");
+ h.object.resize(n);
+ if(BCryptCreateHash(h.alg,&h.hash,h.object.data(),n,nullptr,0,0)!=0||
+    BCryptHashData(h.hash,reinterpret_cast<PUCHAR>(bytes.data()),static_cast<ULONG>(bytes.size()),0)!=0)throw runtime_error("SHA256 update failed");
+ array<UCHAR,32> digest{};
+ if(BCryptFinishHash(h.hash,digest.data(),static_cast<ULONG>(digest.size()),0)!=0)throw runtime_error("SHA256 result failed");
+ constexpr char hex[]="0123456789abcdef";string value;value.reserve(64);
+ for(auto c:digest){value+=hex[c>>4];value+=hex[c&15];}
+ return value;
+}
+struct MemoryStreamBuf:streambuf {
+ explicit MemoryStreamBuf(vector<char>&bytes){auto p=bytes.data();setg(p,p,p+bytes.size());}
+};
+Model loadVerified(const string&file) {
+ if(filesystem::file_size(file)!=certificateBytes)throw runtime_error("unsupported certificate size");
+ ifstream input(file,ios::binary);vector<char> bytes(certificateBytes);
+ input.read(bytes.data(),bytes.size());
+ if(size_t(input.gcount())!=bytes.size()||input.peek()!=char_traits<char>::eof())throw runtime_error("certificate length mismatch");
+ if(sha256(bytes)!=certificateSha256)throw runtime_error("unsupported certificate digest");
+ MemoryStreamBuf buffer(bytes);istream stream(&buffer);auto model=load(stream);
+ if(stream.peek()!=char_traits<char>::eof())throw runtime_error("certificate trailing data");
+ return model;
+}
 struct Cursor {
  const vector<uint8_t>& b;size_t o=0;bool ok=true;
  template<class T>T read(){T x{};if(o+sizeof(T)>b.size()){ok=false;return x;}memcpy(&x,b.data()+o,sizeof(T));o+=sizeof(T);return x;}
@@ -81,12 +132,12 @@ int main(int argc,char**argv){
  try{
  const auto epoch64=stoull(argv[3]);if(epoch64==0||epoch64>UINT32_MAX||to_string(epoch64)!=argv[3])return 2;
  _setmode(_fileno(stdin),_O_BINARY);ios::sync_with_stdio(false);cin.tie(nullptr);
- auto init=C::now();const string meshFile=string(argv[1])+"/morph-mesh.bin";if(std::filesystem::file_size(meshFile)!=28540148)throw runtime_error("unsupported certificate size");auto m=load(meshFile);m.epoch=(uint32_t)epoch64;
+ auto init=C::now();const string meshFile=string(argv[1])+"/morph-mesh.bin";auto m=loadVerified(meshFile);m.epoch=(uint32_t)epoch64;
  vector<unsigned> morph;size_t targets=0;for(unsigned p=0;p<m.parents.size();p++)if(!m.parents[p].d.empty()){morph.push_back(p);targets+=m.parents[p].d.size();}
  if(m.N!=329||m.parents.size()!=191||morph.size()!=33||targets!=4653)throw runtime_error("unsupported asset shape");
  const size_t payloadBytes=8*4+6*8+size_t(m.N)*16*4+morph.size()*12+targets*8;constexpr uint32_t magic=0x33465141,version=1;
  vector<M>w(m.N);vector<InputWeight>g(m.parents.size());for(unsigned p:morph)g[p].w.resize(m.parents[p].d.size());
- cout<<"{\"ready\":true,\"protocol\":1,\"magic\":\"AQF3\",\"assetEpoch\":"<<m.epoch<<",\"matrixCount\":"<<m.N<<",\"morphPrimitiveCount\":"<<morph.size()<<",\"weightCount\":"<<targets<<",\"payloadBytes\":"<<payloadBytes<<",\"setupMs\":"<<ms(init)<<"}\n"<<flush;
+ cout<<"{\"ready\":true,\"protocol\":1,\"magic\":\"AQF3\",\"assetProfile\":\""<<assetProfile<<"\",\"certificateSha256\":\""<<certificateSha256<<"\",\"certificateBytes\":"<<certificateBytes<<",\"assetEpoch\":"<<m.epoch<<",\"matrixCount\":"<<m.N<<",\"morphPrimitiveCount\":"<<morph.size()<<",\"weightCount\":"<<targets<<",\"payloadBytes\":"<<payloadBytes<<",\"setupMs\":"<<ms(init)<<"}\n"<<flush;
  vector<uint8_t>b(payloadBytes);uint32_t lastId=0,lastSeenFrame=0;
  for(;;){
  array<uint32_t,3>head{};cin.read((char*)head.data(),sizeof(head));if(cin.gcount()==0&&cin.eof())return 0;

@@ -1,5 +1,5 @@
-/** Rebuild the private, approved original-Q collision certificate from the
- * repository's real GLB parser. No saved pose or offline review is an input.
+/** Rebuild one approved Q surface profile from the real, private GLB and the
+ * repository GLB parser. No saved pose or offline review is an input.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,22 +7,32 @@ import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 
 const [repoArg, sourceArg, outArg, ...rest] = process.argv.slice(2);
-if (!repoArg || !sourceArg || !outArg || rest.length) throw Error('Usage: node export.mjs <repo-root> <original-Q.glb> <private-output>');
-const repo=fs.realpathSync(repoArg), source=fs.realpathSync(sourceArg), out=path.resolve(outArg);
-const expected={
-  sourceBytes:26423708,
-  sourceSha:'6ddbb2e5f98ac204228ff98774fa953ba1e83e05f48e0fad718ea53faf98c10f',
-  certBytes:28540148,
-  certSha:'20406cb844c6cfddc0476c52930a7f2584fdbc6d320e0d1ad73882844ba1260d'
+const usage='Usage: node export.mjs <repo-root> <approved-Q.glb> <private-output> [--profile original-q|preview-989c260]';
+if(!repoArg||!sourceArg||!outArg||rest.length!==0&&(rest.length!==2||rest[0]!=='--profile'))throw Error(usage);
+const profile=rest.length?rest[1]:'original-q';
+const profiles={
+  'original-q':{
+    sourceBytes:26423708,sourceSha:'6ddbb2e5f98ac204228ff98774fa953ba1e83e05f48e0fad718ea53faf98c10f',
+    certBytes:28540148,certSha:'20406cb844c6cfddc0476c52930a7f2584fdbc6d320e0d1ad73882844ba1260d',
+    nonzeroTargets:1836,sparseEntries:532036
+  },
+  'preview-989c260':{
+    sourceBytes:26423700,sourceSha:'6c7b0c0e6e1734377b569d24ccd01f36a27e5424ba38d0290bae2d7717488ab4',
+    certBytes:22102244,certSha:'0ea81fd8b092c8aa9e16ce76ee506bd99492b06ebe30e5c7376e89ff27706fcb',
+    nonzeroTargets:466,sparseEntries:129667
+  }
 };
+if(!Object.hasOwn(profiles,profile))throw Error(usage);
+const expected=profiles[profile];
+const repo=fs.realpathSync(repoArg),source=fs.realpathSync(sourceArg),out=path.resolve(outArg);
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const bytes=fs.readFileSync(source);
-if (bytes.length!==expected.sourceBytes || sha(bytes)!==expected.sourceSha) throw Error('This is not the independently verified original Q R18 asset.');
+if (bytes.length!==expected.sourceBytes || sha(bytes)!==expected.sourceSha) throw Error('The selected asset profile does not match this GLB.');
 const runtime=path.join(repo,'packages','aqua-avatar-runtime','src');
 const {parseGlbBrowser}=await import(pathToFileURL(path.join(runtime,'preview_gl.mjs')));
 const {evaluatePoseWorldMatrices}=await import(pathToFileURL(path.join(runtime,'pose_rotations.mjs')));
 const rig=parseGlbBrowser(bytes);
-if(rig.nodes.length!==329||rig.skins.length!==1||rig.skins[0].joints.length!==177)throw Error('Original Q structure changed.');
+if(rig.nodes.length!==329||rig.skins.length!==1||rig.skins[0].joints.length!==177)throw Error('Selected Q structure changed.');
 const point=(m,x,y,z)=>[0,1,2].map(k=>m[k]*x+m[k+4]*y+m[k+8]*z+m[k+12]);
 
 // Each bind-space triangle enters exactly one 25 mm spatial block. Parent and
@@ -63,7 +73,7 @@ for(const [i,P]of parents.entries()){
 const mapping=parents.map((P,parentIndex)=>({parentIndex,nodeIndex:P.node.i,nodeName:P.node.name,mi:P.node.mesh,pi:P.mesh.primitives.indexOf(P.p),targetCount:P.p.targets.length,targetNames:P.p.targets.map(x=>x.name)}));
 const morph=mapping.filter(p=>p.targetCount);
 const unique=(a,f)=>new Set(a.map(f)).size===a.length;
-if(mapping.length!==191||morph.length!==33||morph.some(x=>x.targetCount!==141)||!unique(mapping,p=>p.nodeIndex+':'+p.pi)||!unique(mapping,p=>p.mi+':'+p.pi)||c.faces!==354407||nonzeroTargets!==1836||sparseEntries!==532036||arms.L.length!==553||arms.R.length!==566||feet.L.length!==282||feet.R.length!==282)throw Error('Original-Q certificate mapping changed.');
+if(mapping.length!==191||morph.length!==33||morph.some(x=>x.targetCount!==141)||!unique(mapping,p=>p.nodeIndex+':'+p.pi)||!unique(mapping,p=>p.mi+':'+p.pi)||c.faces!==354407||nonzeroTargets!==expected.nonzeroTargets||sparseEntries!==expected.sparseEntries||arms.L.length!==553||arms.R.length!==566||feet.L.length!==282||feet.R.length!==282)throw Error('Original-Q certificate mapping changed.');
 
 fs.mkdirSync(out,{recursive:true});
 const tmp=path.join(out,'morph-mesh.bin.tmp'),cert=path.join(out,'morph-mesh.bin');
@@ -84,18 +94,18 @@ try{
  flush();
 }finally{fs.closeSync(fd);}
  const generated=fs.readFileSync(tmp),digest=sha(generated);
- if(generated.length!==expected.certBytes||digest!==expected.certSha)throw Error('Rebuilt certificate differs from the independently validated original Q.');
+ if(generated.length!==expected.certBytes||digest!==expected.certSha)throw Error('Rebuilt certificate differs from the selected approved binding.');
  const existing=fs.existsSync(cert);
  if(existing&&!generated.equals(fs.readFileSync(cert)))throw Error('Output already contains a different certificate; use a separate private directory.');
  if(!existing)fs.renameSync(tmp,cert);
  const binding={
-   verified:true,source:{path:source,byteLength:bytes.length,sha256:expected.sourceSha},
+   verified:true,assetProfile:profile,source:{path:source,byteLength:bytes.length,sha256:expected.sourceSha},
    cert:{path:cert,byteLength:generated.length,sha256:digest},
    rebuiltCert:{byteLength:generated.length,sha256:digest,byteIdentical:true,comparison:existing?'exact existing bytes and approved identity':'approved byte length and SHA-256'},
    mappingEvidence:{allParents:mapping.length,uniqueParentIds:mapping.length,uniqueNodePrimitiveIds:mapping.length,uniqueMeshPrimitiveIds:mapping.length,morphParents:morph.length,uniqueMorphMeshPrimitiveIds:morph.length},
-   manifest:{protocol:1,matrixCount:329,morphPrimitiveCount:33,weightCount:4653,payloadBytes:58756,matrixOrder:rig.nodes.map(n=>({nodeIndex:n.i,name:n.name})),parents:mapping,morph},
-   scope:'Verified original-Q joint and POSITION morph private source binding; other deformation channels remain unknown.'
+   manifest:{protocol:1,assetProfile:profile,matrixCount:329,morphPrimitiveCount:33,weightCount:4653,payloadBytes:58756,matrixOrder:rig.nodes.map(n=>({nodeIndex:n.i,name:n.name})),parents:mapping,morph},
+   scope:'Verified source/certificate binding for selected Q profile only; no new motion or permission proof; other deformation channels remain unknown.'
  };
  fs.writeFileSync(path.join(out,'surface-binding.json'),JSON.stringify(binding,null,2));
- console.log('Original Q source and rebuilt certificate match the approved identity.');
+ console.log('Selected Q source and rebuilt certificate match the approved identity.');
 }finally{if(fs.existsSync(tmp))fs.unlinkSync(tmp);}

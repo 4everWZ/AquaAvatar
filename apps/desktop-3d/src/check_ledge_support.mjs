@@ -138,7 +138,7 @@ async function checkLivePipe(h,call,depth,stats){
   const repeated=await h.invoke('verify_ledge_surface',extra.payload);duplicateUnknown=repeated.phase==='unknown'&&repeated.evaluatedMask===0;
   await call('shift');const moved=await observe(),again=await observe();await call('close');
   need(badPrism&&extraShaderUnknown&&duplicateUnknown&&moved.phase==='released'&&again.phase==='released','pipe: guard negative controls '+JSON.stringify({badPrism,extraShaderUnknown,duplicateUnknown,moved,again,deep:deep.r}));
-  return {protocol:1,source:'verified against loaded original Q',packets:40,matchingRenderedFrames:matches,clear:clears,inBudget,phases,byReason,
+  return {protocol:1,source:'verified against the selected loaded Q',surfaceModel:h.certifiedModel,packets:40,matchingRenderedFrames:matches,clear:clears,inBudget,phases,byReason,
     ipcMs:stats(round),sourceAgeMs:stats(age),kernelMs:stats(kernel),badPrism,extraShaderUnknown,duplicateUnknown,obsoleteRejected,shifted:moved.phase,contact:false};
 }
 
@@ -191,7 +191,7 @@ export async function checkLedgeCadence(h){
     need(ink>50&&colors.size>=6&&observed.geometryIntervalMs.n>=2,'cadence: no actual geometry or colored original skin');
     const drawnSurface=checkDrawnSurface(h),candidateIsolation=checkCandidateIsolation(h),surfacePipe=await checkLivePipe(h,call,depth,stats);
     const forearmFlow=h.measureFlow?await (await import('./check_native_forearm_flow.mjs')).checkNativeForearmFlow({h,call,depth,stats}):null;
-    return {scope:'private native single-view cadence only',form:'chibi',surface:'original dressed r18',geometrySource:'owned HWND',skinReceipt:false,adapter,drawnSurface,candidateIsolation,surfacePipe,forearmFlow,pageVisibility:document.visibilityState,
+    return {scope:'private native single-view cadence only',form:'chibi',surfaceModel:h.certifiedModel,surface:h.certifiedModel==='preview-989c260'?'repaired preview Q':h.certifiedModel==='original-r18-flow'?'original dressed r18':'uncertified loaded Q',geometrySource:'owned HWND',skinReceipt:false,adapter,drawnSurface,candidateIsolation,surfacePipe,forearmFlow,pageVisibility:document.visibilityState,
       viewport:[innerWidth,innerHeight],raster:[source.width,source.height],runtimeMs:rounded(stop-start),setupAfterModelReadyMs:rounded(start-began),
       renderFrames:drawCost.length,paintProofPixels:ink,skinColorBins:colors.size,renderCostMs:stats(drawCost),renderIntervalMs:stats(drawIntervals),...observed,
       readyCount:ready,alreadyExpiredBeforeShift:movedFrom==='already-released',
