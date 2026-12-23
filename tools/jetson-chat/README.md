@@ -24,6 +24,10 @@ CUDA_VISIBLE_DEVICES=0 AQUA_SERVER_MODE=foreground AQUA_LLAMA_PORT=18082 \
 
 **Orin Nano 8GB 的切换条件。** 正在使用的 VL 服务独立保留；不将两个模型挤进同一块板。维护窗口内先记录原容器名、挂载、启动/重启策略并保留原容器，准备能在本机 JetPack/CUDA 上加载此模型的 aarch64 引擎。在停旧服务后，用专用容器 `AQUA_CONTAINER=aqua-companion-omni-pilot`、W=4096、batch=128、ubatch=32、单 slot、无 RAM 前缀缓存起试；测单模型最低 MemAvailable、swap 的增量、正确性、30 分钟交互温度与掉音。若可用内存不足 1 GiB、换页持续增加或声音失效则停止试验容器、恢复原容器；不在 RTX 工作站记录上推断板端能跑，也不借机改正式桌宠指向。
 
+### 原声上下文：满库仍可发一段话
+
+桌面显式发送一段 0.1–12 秒 PCM，先保留静态角色、本轮身体上下文、音频时长及 192 个输出 token。近期已完成的问答按整轮从近到远装配，摘要与确认卡按完整记录加入；没有查询文字时，超出预算的记忆库不任意抽卡。Node 中继读取 `/props` 的实际槽长，在发送语音和引用的文字之前检查估算。只作普通话转写时没有历史和记忆。可运行 `node --test tools/jetson/omni-voice-budget.test.mjs` 核对请求边界，真实语音对照见[桌面实验记录](../../evaluations/results/desktop-autonomy.md#模型越过压缩边界后还记得什么)。
+
 ### 原声质量：同一问题，只切换输出模式
 
 在 RTX 3090、上述 Q4_K_M + Q8 投影器、llama.cpp b11960 上复测 3.39 秒的合成语音：“What is two plus four? Answer only with the number.” 先用官方实时 ASR 转写，再让模型对同一录音只答文字：提示词未给答案，转写完整，文字答案为 `6`。接着每次开新会话，固定这段 PCM、Aqua 人设、引用的上轮对话、4096 上下文、192 输出 token 上限，按 A→B→B→A 顺序测试。唯一变量是 `session.update.session.output_modalities`。从仓库根目录运行 `node tools/jetson/check-omni-quality.mjs 18082`；可在端口之后追加一个已有的私有目录，用于保存合成 WAV 和 JSON。默认不保存音频。本轮在容器中只合成一次并复用同一 PCM；之前 Windows 桌面验收的 flite 用了同一句话但波形不同，不跨批比较。

@@ -112,13 +112,28 @@ pub trait Backend: Send + Sync {
     fn compact(&self, prior_summary: &str, turns: &[CompactTurn], cancel: &AtomicBool) -> Result<String, Failure>;
 }
 
-pub fn estimate_tokens(text: &str) -> usize {
-    if text.is_empty() { return 0; }
-    let (mut cjk, mut ascii) = (0usize, 0usize);
-    for ch in text.chars() {
-        if ch.is_ascii() { ascii += 1; } else { cjk += 1; }
+#[derive(Clone, Copy, Default)]
+struct TextTokenEstimate {
+    ascii: usize,
+    other: usize,
+}
+
+impl TextTokenEstimate {
+    fn add(&mut self, text: &str) {
+        for ch in text.chars() {
+            if ch.is_ascii() { self.ascii += 1; } else { self.other += 1; }
+        }
     }
-    ((cjk * 3).div_ceil(2) + ascii.div_ceil(4)).max(1)
+
+    fn tokens(self) -> usize {
+        (self.other * 3).div_ceil(2) + self.ascii.div_ceil(4)
+    }
+}
+
+pub fn estimate_tokens(text: &str) -> usize {
+    let mut size = TextTokenEstimate::default();
+    size.add(text);
+    size.tokens()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -432,17 +447,6 @@ impl Session {
             est
         };
         ((est * 100) / ctx_size.max(1)).min(100) as u8
-    }
-
-    // Existing voice request carries full memory reference and has no text query.
-    // Its separate transport contract stays unchanged.
-    fn build_outbound(&self, ctx_size: usize, persona_tokens: usize, include_pending: bool) -> Vec<Message> {
-        self.build_outbound_projected(
-            ctx_size,
-            persona_tokens,
-            include_pending,
-            self.memory_total_tokens,
-        )
     }
 
     fn build_outbound_projected(

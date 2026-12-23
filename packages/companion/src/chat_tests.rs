@@ -434,7 +434,7 @@ fn short_history_survives_over_one_hundred_turns_under_model_window() {
     let window = 32768;
     let budget = session.compaction_budget(window, 100, true).unwrap();
     assert!(!budget.should_compact(session.estimated_tokens(window,100,true) + reply_reserve(window)));
-    let messages = session.build_outbound(window, 100, true);
+    let messages = session.build_outbound_projected(window, 100, true, session.memory_total_tokens);
     assert_eq!(messages.len(), 301);
     assert_eq!(messages[0].text, "q0");
     store.save_state(1, &session.to_persisted()).unwrap();
@@ -879,4 +879,60 @@ fn memory_projection_overflow_no_match_and_true_image_path_preserve_card_order()
     action(&chat,1,"send","蓝鲸故障？");let (_,retry)=rx.recv_timeout(TIMEOUT).unwrap();wait_for_slot(&chat);
     assert_eq!(failure.memories,retry.memories);assert!(retry.reset_cache);
     assert_eq!(action(&chat,1,"state","").memories,cards);
+}
+
+#[test]
+fn voice_context_projection_real_request_keeps_small_cards_and_recent_turns_without_query(){
+    use base64::{engine::general_purpose::STANDARD,Engine};
+    struct Capture(Sender<serde_json::Value>);
+    impl Backend for Capture{
+        fn probe(&self,_:&AtomicBool)->Result<ProbeMeta,Failure>{Ok(ProbeMeta{ctx_size:Some(4096),persona_tokens:Some(120),voice_clip:true,mandarin_asr:true,..Default::default()})}
+        fn run(&self,_:&ChatRequest,_:&AtomicBool,_:&mut dyn FnMut(&str))->Result<ChatDoneMeta,Failure>{unreachable!()}
+        fn compact(&self,_:&str,_:&[CompactTurn],_:&AtomicBool)->Result<String,Failure>{unreachable!()}
+        fn voice(&self,r:&serde_json::Value,_:&AtomicBool)->Result<VoiceWire,Failure>{
+            self.0.send(r.clone()).unwrap();Err(Failure::Reply("capture only"))
+        }
+        fn transcribe_zh(&self,r:&serde_json::Value,_:&AtomicBool)->Result<String,Failure>{self.0.send(r.clone()).unwrap();Ok("短句".into())}
+    }
+    let(tx,rx)=mpsc::channel();let chat=Chat::new(Some(Arc::new(Capture(tx))),ChatStore::in_memory(),true,Arc::new(|_,_|{}));
+    action(&chat,1,"probe","");wait_for_slot(&chat);
+    chat.memory_action(1,"add","称呼为伙伴",None).unwrap();
+    chat.memory_action(1,"add","喜欢蓝鲸",None).unwrap();
+    let capture=|samples:usize|{let id=chat.open_voice().unwrap();
+        assert!(chat.render_voice(id,STANDARD.encode(vec![0u8;samples*2])).is_err());
+        rx.recv_timeout(TIMEOUT).unwrap()};
+    let small=capture(1600);
+    assert_eq!(small["reference"]["memories"],serde_json::json!(["称呼为伙伴","喜欢蓝鲸"]));
+    // Full count with short cards is still small enough; no arbitrary limit by count.
+    for i in 2..30{chat.memory_action(1,"add",&format!("卡{i}"),None).unwrap();}
+    assert_eq!(capture(1600)["reference"]["memories"].as_array().unwrap().len(),30);
+    // Fill the existing cards with legal long content. No trustworthy text query
+    // exists for raw speech, so the oversized collection is omitted in full.
+    let cards=action(&chat,1,"state","").memories;
+    for m in &cards{chat.memory_edit(1,m.id,&m.text,&format!("卡{:02}{}",m.id,"字".repeat(250))).unwrap();}
+    let full=action(&chat,1,"state","").memories;
+    assert!(capture(1600)["reference"]["memories"].as_array().unwrap().is_empty());
+    {
+        let mut state=chat.state.lock().unwrap();let room=&mut state.sessions[0];
+        room.summary="摘要".repeat(2200);
+        for i in 0..12{room.push(format!("旧轮{i}{}", "中".repeat(140)));let t=room.turns.back_mut().unwrap();t.assistant="答".repeat(140);t.completed=true;}
+    }
+    let before=action(&chat,1,"state","");let short=capture(1600);let long=capture(192000);
+    for req in [&short,&long]{
+        assert_eq!(req["reference"]["summary"],"");
+        assert!(req["reference"]["memories"].as_array().unwrap().is_empty());
+        assert!(req["history"].as_array().unwrap().iter().any(|m|m["text"].as_str().is_some_and(|t|t.starts_with("旧轮11"))));
+        assert_eq!(req["history"].as_array().unwrap().len()%2,0);
+    }
+    assert!(long["history"].as_array().unwrap().len()<short["history"].as_array().unwrap().len());
+    let after=action(&chat,1,"state","");assert_eq!(after.memories,full);
+    assert_eq!(after.messages,before.messages);assert_eq!(after.summary,before.summary);
+    let asr=chat.open_transcription().unwrap();assert_eq!(chat.transcribe_voice(asr,STANDARD.encode(vec![0u8;3200])).unwrap(),"短句");
+    let r=rx.recv_timeout(TIMEOUT).unwrap();assert_eq!(r.as_object().unwrap().len(),3);assert!(r.get("reference").is_none());assert!(r.get("history").is_none());
+    chat.revoke_voice();
+    chat.state.lock().unwrap().ctx_size=256;
+    let id=chat.open_voice().unwrap();
+    assert!(chat.render_voice(id,STANDARD.encode(vec![0u8;3200])).is_err());
+    assert!(rx.try_recv().is_err());
+    assert!(chat.state.lock().unwrap().active.is_none());
 }
