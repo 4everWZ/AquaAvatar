@@ -245,6 +245,7 @@ def repair_geometry():
 
     for vi, mats in vmats.items():
         co = basis[vi].co
+        before = co.copy()
         if mats == {"N00_000_00_Body_00_SKIN"} and 0.56 <= co.z <= 0.68 and abs(co.x) > 0.088:
             co.x, co.y = co.x * 0.90, 0.012 + (co.y - 0.012) * 0.88
         elif mats <= {"N00_000_Hair_00_HAIR_03", "N00_000_Hair_00_HAIR_04"}:
@@ -272,6 +273,13 @@ def repair_geometry():
                 co.y = co.y * (1.0 - 0.82 * t) + (loc.y - 0.013) * (0.82 * t)
         elif mats == {"N00_000_Hair_00_HAIR_08"} and co.z < 0.62 and co.y > 0.16:
             co.y = min(co.y, 0.34 + (co.y - 0.34) * 0.65)
+        # Static sculpt refinements must translate every expression key with
+        # the Basis; otherwise a blink or viseme restores the old mesh.
+        delta = co - before
+        if delta.length_squared:
+            for key in me.shape_keys.key_blocks:
+                if key.name != "Basis":
+                    key.data[vi].co += delta
         me.vertices[vi].co = co.copy()
     me.update()
 
