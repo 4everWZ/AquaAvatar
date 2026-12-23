@@ -307,6 +307,13 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut host = DesktopHostState::new_ephemeral();
     host.preview_air_ball = app.config().identifier == PREVIEW_ID && packaged_models().is_some();
+    if std::env::args().any(|a| a=="--with-mature-desk-trial"){
+        let mixed=std::env::args().any(|a| a=="--with-own-desk-chat" || a=="--with-own-desk-reload");
+        if !host.preview_air_ball || !packaged_own_desk_check() || mixed {
+            return Err("常规版单臂小桌诊断仅在单独的非输入试用桌面上开放。".into());
+        }
+        host.mature_desk_trial=true;
+    }
     #[cfg(debug_assertions)]
     if super::window_edge_fixture::timing_choices(){host.chat=super::window_edge_fixture::timing_chat();}
     #[cfg(debug_assertions)]
@@ -483,17 +490,20 @@ impl DeskLoad{
     }
 }
 #[cfg(feature = "desktop-tauri")]
-// Exact Q asset + verified dual-arm controller. Known Mature bytes by themselves are not a verified reach.
-fn profile_for_digest(form:DeskForm,sha:&str)->Option<DeskProfile>{
-    (form==DeskForm::Q && sha=="6c7b0c0e6e1734377b569d24ccd01f36a27e5424ba38d0290bae2d7717488ab4")
-        .then_some(DeskProfile::QRepairedDualArm)
+// Each controller belongs to its measured rig. The single-arm study also requires native isolation.
+fn profile_for_digest(form:DeskForm,sha:&str,isolated_mature_trial:bool)->Option<DeskProfile>{
+    match (form,sha) {
+        (DeskForm::Q,"6c7b0c0e6e1734377b569d24ccd01f36a27e5424ba38d0290bae2d7717488ab4")=>Some(DeskProfile::QRepairedDualArm),
+        (DeskForm::Mature,"95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe") if isolated_mature_trial=>Some(DeskProfile::MatureSingleArm),
+        _=>None,
+    }
 }
 #[cfg(feature = "desktop-tauri")]
-fn actual_desk_profile(form:DeskForm,bytes:&[u8])->Option<DeskProfile>{
+fn actual_desk_profile(form:DeskForm,bytes:&[u8],isolated_mature_trial:bool)->Option<DeskProfile>{
     use sha2::{Sha256,Digest};
-    if form!=DeskForm::Q{return None;}
+    if form==DeskForm::Mature && !isolated_mature_trial{return None;}
     let sha=Sha256::digest(bytes).iter().map(|b|format!("{b:02x}")).collect::<String>();
-    profile_for_digest(form,&sha)
+    profile_for_digest(form,&sha,isolated_mature_trial)
 }
 #[cfg(all(feature = "desktop-tauri",test))]
 #[test]
@@ -501,9 +511,13 @@ fn actual_desk_load_generation_and_digest_gate(){
     use DeskForm::*;use DeskProfile::*;
     const QH:&str="6c7b0c0e6e1734377b569d24ccd01f36a27e5424ba38d0290bae2d7717488ab4";
     const MH:&str="95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe";
-    assert_eq!(profile_for_digest(Q,QH),Some(QRepairedDualArm));
-    assert_eq!(profile_for_digest(Mature,MH),None);assert_eq!(profile_for_digest(Q,MH),None);assert_eq!(profile_for_digest(Mature,QH),None);
-    assert_eq!(actual_desk_profile(Q,b"pretend glb"),None);
+    for trial in [false,true]{
+        assert_eq!(profile_for_digest(Q,QH,trial),Some(QRepairedDualArm));
+        assert_eq!(profile_for_digest(Q,MH,trial),None);assert_eq!(profile_for_digest(Mature,QH,trial),None);
+        assert_eq!(actual_desk_profile(Q,b"unmatched glb",trial),None);assert_eq!(actual_desk_profile(Mature,b"unmatched glb",trial),None);
+    }
+    assert_eq!(profile_for_digest(Mature,MH,false),None);
+    assert_eq!(profile_for_digest(Mature,MH,true),Some(MatureSingleArm));
     let mut s=DeskLoad::default();assert_eq!(s.begin(Q),Some(1));assert!(!s.read(1,Q,Some(QRepairedDualArm)));
     assert!(s.claim_read(1,Q));assert!(!s.claim_read(1,Q));assert!(s.read(1,Q,Some(QRepairedDualArm)));assert!(s.commit(1,Q));assert!(!s.commit(1,Q));
     // A recreated WebView (no previous JS epoch) gets a fresh native serial.
@@ -553,7 +567,7 @@ pub fn avatar_asset(window:Window,state:State<'_,DesktopHostState>,form: String,
     };
     let bytes=std::fs::read(path).map_err(|_|"本地模型不可用。")?;
     if let Some((g,f))=load{
-        let profile=actual_desk_profile(f,&bytes);
+        let profile=actual_desk_profile(f,&bytes,state.mature_desk_trial);
         let mut gate=state.desk_load.lock().map_err(|_|"无法读取形态装载状态。")?;
         if !gate.read(g,f,profile){return Err("旧形态装载结果。".into());}
     }
@@ -696,6 +710,10 @@ pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::
     result["ownDeskCheck"]=(state.preview_air_ball&&packaged_own_desk_check()).into();
     let desk_reload = state.preview_air_ball && packaged_own_desk_check() && std::env::args().any(|a|a=="--with-own-desk-reload");
     result["deskReloadCheck"]=desk_reload.into();
+    if state.mature_desk_trial{
+        result["matureDeskTrial"]=true.into();
+        result["matureDeskTicket"]=serde_json::to_value(state.chat.desktop_desk_view(1)?).map_err(|_|"无法读取常规版诊断桌状态。")?;
+    }
     if desk_reload { result["deskReloadTicket"]=serde_json::to_value(state.chat.desktop_desk_view(1)?).map_err(|_|"无法读取当前小桌状态。")?; }
     if state.preview_air_ball&&desk_chat_check(){
         use std::sync::atomic::Ordering;
@@ -880,12 +898,12 @@ fn air_ball_json(value:Option<aqua_companion::air_ball::AirBall>)->serde_json::V
     value.map(|b|serde_json::json!({"lease":b.lease,"revision":b.revision,"center":b.center,"radius":b.radius,"spent":b.spent,"from":b.from})).unwrap_or(serde_json::Value::Null)
 }
 #[cfg(feature = "desktop-tauri")]
-// Existing Q renderer checks exact loaded GLB bytes before reporting repaired_q.
-// Mature remains closed until its independently reviewed renderer and model admission are wired.
+// First-party renderer profile must agree with the already committed native load; the old repaired_q flag can only nominate Q.
 fn admitted_desk_profile(actual:Option<DeskProfile>,legacy:Option<bool>,profile:Option<DeskProfile>)->Option<DeskProfile>{
     use DeskProfile::*;
     match (actual,legacy,profile){
         (Some(QRepairedDualArm),Some(true),None|Some(QRepairedDualArm))|(Some(QRepairedDualArm),None,Some(QRepairedDualArm))=>Some(QRepairedDualArm),
+        (Some(MatureSingleArm),None|Some(false),Some(MatureSingleArm))=>Some(MatureSingleArm),
         _=>None
     }
 }
@@ -894,7 +912,10 @@ fn admitted_desk_profile(actual:Option<DeskProfile>,legacy:Option<bool>,profile:
 fn desktop_desk_registration_legacy_and_profile_gate(){
     use DeskProfile::*;
     assert_eq!(admitted_desk_profile(Some(QRepairedDualArm),Some(true),None),Some(QRepairedDualArm));
-    assert_eq!(admitted_desk_profile(Some(MatureSingleArm),None,Some(MatureSingleArm)),None);
+    assert_eq!(admitted_desk_profile(Some(MatureSingleArm),None,Some(MatureSingleArm)),Some(MatureSingleArm));
+    assert_eq!(admitted_desk_profile(Some(MatureSingleArm),Some(false),Some(MatureSingleArm)),Some(MatureSingleArm));
+    assert_eq!(admitted_desk_profile(Some(MatureSingleArm),None,None),None);
+    assert_eq!(admitted_desk_profile(None,Some(false),Some(MatureSingleArm)),None);
     assert_eq!(admitted_desk_profile(None,Some(true),None),None);
     assert_eq!(admitted_desk_profile(Some(QRepairedDualArm),None,Some(MatureSingleArm)),None);
     assert_eq!(admitted_desk_profile(Some(MatureSingleArm),Some(true),Some(MatureSingleArm)),None);
@@ -914,7 +935,7 @@ pub fn desktop_desk(window:Window,state:State<'_,DesktopHostState>,req:DeskReque
     use aqua_companion::desk_lease::{DrawState,Registration};
     if window.label()!="main"||!state.preview_air_ball{return Err("当前窗口没有小桌能力。".into());}
     let visible=window.is_visible().unwrap_or(false)&&!window.is_minimized().unwrap_or(true)&&edge_allowed(&state);
-    // Main's first-party renderer reports its actual compiled asset and posed state; native independently checks current window/host, domain checks Q/current revision and ticket.
+    // The renderer reports its rig/pose; native verifies the load and window, then the domain verifies revision and ticket.
     Ok(match req{
         DeskRequest::Register{epoch,model_epoch,repaired_q,profile,visible:shown,grounded_idle,conflict,enabled}=>{
             let gate=state.desk_load.lock().map_err(|_|"无法读取形态装载状态。")?;

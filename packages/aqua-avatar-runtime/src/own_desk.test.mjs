@@ -15,3 +15,15 @@ test('source round cut corners are absent; true center strip top reaches full ca
  }
  assert.ok(front&&back);
 });
+test('scaled five-piece profile retains a grounded independent sled footprint',()=>{
+ const scale=1.5,spans=[[.10,.30],[.14,.30]],g=ownDesk({...table,zMin:.14,zMax:.28},'rear-cantilever',scale,spans);
+ assert.equal(g.pieces.length,5);assert.equal(g.contactBounds.xMin,table.xMin+.006*scale);
+ for(const [i,span] of spans.entries()){
+  const l=g.pieces.find(p=>p.id==='leg-'+i+'1').bounds,s=g.pieces.find(p=>p.id==='sled-'+i).bounds;
+  assert.equal(s.y-s.thickness,0);assert.equal(s.zMin,span[0]);assert.equal(s.zMax,span[1]);
+  assert.ok(l.zMin>s.zMin&&l.zMax<s.zMax);assert.ok(Math.abs(l.y-l.thickness-s.y)<1e-12);
+ }
+ const m=ownDeskMesh(g);assert.ok(m.vertices.some((v,i)=>i%6===1&&v===0));
+ assert.equal(ownDesk(table,'rear-cantilever',0),null);
+ assert.equal(ownDesk(table,'rear-cantilever',scale,[[.28,.29],[.10,.3]]),null);
+});

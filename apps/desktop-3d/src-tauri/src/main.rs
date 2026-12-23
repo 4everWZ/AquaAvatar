@@ -88,6 +88,8 @@ pub struct DesktopHostState {
     #[cfg(feature = "desktop-tauri")]
     preview_air_ball: bool,
     #[cfg(feature = "desktop-tauri")]
+    mature_desk_trial: bool,
+    #[cfg(feature = "desktop-tauri")]
     desk_load: Mutex<desktop::DeskLoad>,
     #[cfg(feature = "desktop-tauri")]
     decision_epoch: std::sync::atomic::AtomicU64,
@@ -151,6 +153,8 @@ impl DesktopHostState {
             control: Mutex::default(),
             #[cfg(feature = "desktop-tauri")]
             preview_air_ball: false,
+            #[cfg(feature = "desktop-tauri")]
+            mature_desk_trial: false,
             #[cfg(feature = "desktop-tauri")]
             desk_load: Mutex::default(),
             #[cfg(feature = "desktop-tauri")]

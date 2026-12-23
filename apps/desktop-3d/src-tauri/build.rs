@@ -78,6 +78,7 @@ fn stage_webview() {
         "packages/aqua-avatar-runtime/src/activity_props.mjs",
         "packages/aqua-avatar-runtime/src/own_desk.mjs",
         "packages/aqua-avatar-runtime/src/desk_candidate.mjs",
+        "packages/aqua-avatar-runtime/src/mature_desk_flow.mjs",
         "packages/aqua-avatar-runtime/src/contact_surface.mjs",
         "packages/aqua-avatar-runtime/src/fluke_contact.mjs",
         "packages/contracts/motion.mjs",

@@ -2,10 +2,10 @@
  * Rounded board lies INSIDE its original calibrated slab, with no changed outer dimensions.
  * Each straight leg is a solid box reaching the actual virtual ground y=0.
  */
-export function ownDesk(table,design='rear-cantilever'){
+export function ownDesk(table,design='rear-cantilever',scale=1,sledSpans=null){
  const {xMin,xMax,y,zMin,zMax,thickness}=table??{};
  if(![xMin,xMax,y,zMin,zMax,thickness].every(Number.isFinite)||xMax-xMin<.20||zMax-zMin<.10||y<=thickness||thickness<=0)return null;
- const r=.006,legHalf=.006,footHalf=.009,footH=.012, inset=.013;
+ if(!Number.isFinite(scale)||scale<=0)return null;const r=.006*scale,legHalf=.006*scale,footHalf=.009*scale,footH=.012*scale,inset=.013*scale;
  const box=(id,x0,x1,y0,y1,z0,z1,color)=>({id,shape:'box',bounds:{xMin:x0,xMax:x1,y:y1,zMin:z0,zMax:z1,thickness:y1-y0},color});
  const board={id:'board',shape:'rounded-box',radius:r,bounds:{xMin,xMax,y,zMin,zMax,thickness},color:[.15,.22,.47],rim:[1,.78,.4]};
  const pieces=[board];
@@ -14,7 +14,11 @@ export function ownDesk(table,design='rear-cantilever'){
   if(design==='rear-cantilever'&&iz===0)continue;
   pieces.push(box('leg-'+ix+iz,x-legHalf,x+legHalf,footH,y-thickness,z-legHalf,z+legHalf,[.15,.22,.47]));
   if(design==='four-leg')pieces.push(box('foot-'+ix+iz,x-footHalf,x+footHalf,0,footH,z-footHalf,z+footHalf,[1,.78,.4]));
-  else pieces.push(box('sled-'+ix,x-footHalf,x+footHalf,0,footH,zMin+inset-footHalf,z+footHalf,[1,.78,.4]));
+  else{
+   const span=sledSpans?.[ix]??[zMin+inset-footHalf,z+footHalf];
+   if(!Array.isArray(span)||span.length!==2||!span.every(Number.isFinite)||span[0]>=z-legHalf||span[1]<=z+legHalf)return null;
+   pieces.push(box('sled-'+ix,x-footHalf,x+footHalf,0,footH,span[0],span[1],[1,.78,.4]));
+  }
  }
  // The full rounded cap is contained in board.bounds (collision proof).
  // This center strip is wholly real material, including z-front/back. Independent support
@@ -51,7 +55,7 @@ export function ownDeskMesh(geo){
   const b=piece.bounds;
   if(piece.shape==='rounded-box'){
    // Gold band integral to the same body, not a separate protrusion.
-   const rim=Math.min(.002,b.thickness/4);
+   const rim=Math.min(piece.radius/3,b.thickness/4);
    prism({...b,y:b.y-b.thickness+rim,thickness:rim},piece.rim,piece.radius);
    prism({...b,thickness:b.thickness-rim},piece.color,piece.radius);
   }else prism(b,piece.color);
