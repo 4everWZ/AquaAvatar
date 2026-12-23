@@ -174,7 +174,7 @@ pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String
             json!({ "expanded": expanded, "tab": tab }),
         )
         .map_err(|e| e.to_string())?;
-    if !verifying || super::bubble_edge::host::private_test_desktop() || super::desktop::packaged_air_ball_check() { window.show().map_err(|e|e.to_string())?; }
+    if !verifying || super::bubble_edge::host::private_test_desktop() || super::desktop::packaged_air_ball_check() || super::desktop::packaged_body_check() { window.show().map_err(|e|e.to_string())?; }
     if !verifying { window.set_focus().map_err(|e| e.to_string())?; }
     Ok(())
 }

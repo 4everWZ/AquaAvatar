@@ -139,12 +139,16 @@ fn leaf_hold_check()->bool{toy_check() && std::env::args().any(|a|a=="--with-lea
 #[cfg(feature = "desktop-tauri")]
 fn air_ball_check()->bool{toy_check() && std::env::args().any(|a|a=="--with-air-ball") && super::bubble_edge::host::private_test_desktop() && packaged_models().is_none()}
 #[cfg(feature = "desktop-tauri")]
-pub(crate) fn packaged_air_ball_check()->bool{
-    std::env::args().any(|a|a=="--with-air-ball") &&
+fn packaged_preview_check(flag:&str)->bool{
+    std::env::args().any(|a|a==flag) &&
         std::env::args().any(|a|a=="--require-isolated-preview") &&
         std::env::args().any(|a|a=="--verify-actions") &&
         packaged_models().is_some() && super::bubble_edge::host::on_named_scratch_desktop()
 }
+#[cfg(feature = "desktop-tauri")]
+pub(crate) fn packaged_air_ball_check()->bool{packaged_preview_check("--with-air-ball")}
+#[cfg(feature = "desktop-tauri")]
+pub(crate) fn packaged_body_check()->bool{packaged_preview_check("--with-reading-body-tap")}
 #[cfg(feature = "desktop-tauri")]
 fn air_ball_available(state:&DesktopHostState)->bool{state.preview_air_ball || air_ball_check()}
 #[cfg(feature = "desktop-tauri")]
@@ -153,8 +157,8 @@ fn gesture_support_check()->bool{toy_check() && std::env::args().any(|a|a=="--wi
 // Only the release test runner owns this single-use profile. Nothing from a normal
 // preview, the daily install, the model, or user-selected destinations can be saved here.
 #[cfg(feature = "desktop-tauri")]
-fn packaged_air_ball_profile()->Option<PathBuf>{
-    if !packaged_air_ball_check(){return None;}
+fn packaged_review_profile()->Option<PathBuf>{
+    if !(packaged_air_ball_check() || packaged_body_check()){return None;}
     let root=local_dir().join("reviews/runtime").canonicalize().ok()?;
     let profile=PathBuf::from(std::env::var_os("WEBVIEW2_USER_DATA_FOLDER")?).canonicalize().ok()?;
     (profile.parent()==Some(root.as_path()) && profile.file_name()?.to_str()?.starts_with("bubble-edge-check-")).then_some(profile)
@@ -296,7 +300,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         println!("hidden notification icon registered");
     }
     if (toy_check() && std::env::args().any(|a|a=="--with-editor-routing")
-        && super::bubble_edge::host::private_test_desktop()) || packaged_air_ball_check() {
+        && super::bubble_edge::host::private_test_desktop()) || packaged_air_ball_check() || packaged_body_check() {
         let window=app.get_webview_window("main").ok_or("缺少主窗口")?;
         window.set_position(tauri::PhysicalPosition::new(70,70))?;
         window.show()?;
@@ -494,8 +498,8 @@ fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], Strin
 #[tauri::command]
 pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
-        "verifying": verifying(), "doubleClickMs": unsafe{windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime()}, "gestureCheck":toy_check() && std::env::args().any(|a|a=="--with-gesture-check"), "stomachDropCheck":toy_check() && std::env::args().any(|a|a=="--with-stomach-drop"), "bubbleGeometryCheck":super::bubble_edge::host::check(), "bubbleEdge":super::bubble_edge::host::status(&state)?, "edgeCheck":super::window_edge_fixture::enabled(), "edgeChoices":super::window_edge_fixture::choices(), "edgeModel":super::window_edge_fixture::live_choices(), "edgeTiming":super::window_edge_fixture::timing_choices(), "edgeContactPair":super::window_edge_fixture::paired_contact(), "liveCheck": live_check(), "imageCheck": image_check(), "readbackCheck": readback_check(), "readbackAllowed": readback_allowed(&state), "readbackActive": readback_check() && state.readback.active(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
-        "gestureSupportRig":gesture_support_check(),"leafHoldCheck":leaf_hold_check(),"airBallAvailable":air_ball_available(&state),"airBallCheck":air_ball_check() || (state.preview_air_ball && packaged_air_ball_check()),"ownAirJourneyCheck":(air_ball_check() || (state.preview_air_ball && packaged_air_ball_check())) && std::env::args().any(|a|a=="--with-own-hand-journey"),"airBallLocalSheet":air_ball_check() || (state.preview_air_ball && packaged_air_ball_profile().is_some()), "toyCheck": toy_check(), "editorRoutingCheck":toy_check() && std::env::args().any(|a|a=="--with-editor-routing"), "ledgeSupportCheck":toy_check() && super::ledge_fixture::enabled(), "contactSurfaceCheck": toy_check() && std::env::args().any(|a|a=="--with-contact-surface"), "selfPlayCheck":natural_play_check(), "interruptPlayCheck":natural_play_touch(), "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
+        "verifying": verifying(), "doubleClickMs": unsafe{windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime()}, "gestureCheck":toy_check() && std::env::args().any(|a|a=="--with-gesture-check") || state.preview_air_ball && packaged_body_check(), "packagedBodyCheck": state.preview_air_ball && packaged_body_check(), "stomachDropCheck":toy_check() && std::env::args().any(|a|a=="--with-stomach-drop"), "bubbleGeometryCheck":super::bubble_edge::host::check(), "bubbleEdge":super::bubble_edge::host::status(&state)?, "edgeCheck":super::window_edge_fixture::enabled(), "edgeChoices":super::window_edge_fixture::choices(), "edgeModel":super::window_edge_fixture::live_choices(), "edgeTiming":super::window_edge_fixture::timing_choices(), "edgeContactPair":super::window_edge_fixture::paired_contact(), "liveCheck": live_check(), "imageCheck": image_check(), "readbackCheck": readback_check(), "readbackAllowed": readback_allowed(&state), "readbackActive": readback_check() && state.readback.active(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
+        "gestureSupportRig":gesture_support_check(),"leafHoldCheck":leaf_hold_check(),"airBallAvailable":air_ball_available(&state),"airBallCheck":air_ball_check() || (state.preview_air_ball && packaged_air_ball_check()),"ownAirJourneyCheck":(air_ball_check() || (state.preview_air_ball && packaged_air_ball_check())) && std::env::args().any(|a|a=="--with-own-hand-journey"),"airBallLocalSheet":air_ball_check() || (state.preview_air_ball && packaged_review_profile().is_some()), "toyCheck": toy_check(), "editorRoutingCheck":toy_check() && std::env::args().any(|a|a=="--with-editor-routing"), "ledgeSupportCheck":toy_check() && super::ledge_fixture::enabled(), "contactSurfaceCheck": toy_check() && std::env::args().any(|a|a=="--with-contact-surface"), "selfPlayCheck":natural_play_check(), "interruptPlayCheck":natural_play_touch(), "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
         "actionCheck": std::env::args().any(|a| a == "--verify-actions"),
         "observeMotion": std::env::args().any(|a| a == "--observe-motion"),
         "arrivalTolerance": aqua_companion::autonomy::MOTION_ARRIVAL_TOLERANCE,
@@ -720,8 +724,17 @@ pub fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<String>) ->
         return Err("无效的姿态核验。".into());
     }
     if kind.as_deref()==Some("air_ball") && packaged_air_ball_check(){
-        let dir=packaged_air_ball_profile().ok_or("专用采集目录无效。")?;
+        let dir=packaged_review_profile().ok_or("专用采集目录无效。")?;
         return std::fs::write(dir.join("air-ball-witness.png"),png).map_err(|e|e.to_string());
+    }
+    if kind.as_deref()==Some("body_attention"){
+        let dir=if packaged_body_check(){
+            packaged_review_profile().ok_or("专用采集目录无效。")?
+        }else if toys && std::env::args().any(|a|a=="--with-gesture-check"){
+            local_dir().join("reviews/runtime/body-directed-attention")
+        }else{return Err("非独立轻触核验。".into());};
+        std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
+        return std::fs::write(dir.join("Aqua-reading-touch-response.png"),png).map_err(|e|e.to_string());
     }
     let contact_check=toys && std::env::args().any(|a|a=="--with-contact-surface");
     if let Some(k)=kind.as_deref(){if !(contact_check && k=="physical_bubble" || leaf_hold_check() && k=="leaf_hold" || air_ball_check() && k=="air_ball") {return Err("未知的预览图类型。".into());}}
@@ -744,10 +757,10 @@ pub fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<String>) ->
 #[tauri::command]
 pub fn desktop_verify(app: tauri::AppHandle, passed: bool, stage: String) {
     if verifying() {
-        if packaged_air_ball_check(){
-            let result=packaged_air_ball_profile().filter(|_|stage.len()<=32768).and_then(|dir|{
+        if packaged_air_ball_check() || packaged_body_check(){
+            let result=packaged_review_profile().filter(|_|stage.len()<=32768).and_then(|dir|{
                 let json=serde_json::json!({"passed":passed,"report":stage});
-                std::fs::write(dir.join("air-ball-result.json"),json.to_string()).ok()
+                std::fs::write(dir.join(if packaged_body_check(){"body-touch-result.json"}else{"air-ball-result.json"}),json.to_string()).ok()
             });
             if result.is_none(){app.exit(1);return;}
         }

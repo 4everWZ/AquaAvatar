@@ -52,15 +52,17 @@ def main():
     modes.add_argument("--actions",action="store_true",help="Verify seven actual actions on both models with the current debug build on the private desktop.")
     modes.add_argument("--package",type=Path,help="Exercise seven real actions on both models inside a local packaged Aqua.exe on the same private desktop.")
     parser.add_argument('--test-package-air-ball',action='store_true',help='Exercise the two real hands of both original packaged rigs; the isolated preview identity is mandatory.')
+    parser.add_argument('--test-package-body',action='store_true',help='Test two-sided, low-latency reading response on the actual preview models, on the private desktop only.')
     parser.add_argument('--with-own-hand-journey',action='store_true',help='Observe the real offline walk, independently measured HWND arrival and one autonomous hand-toy contact after an owner demonstration. No clock advance or injected outcome.')
     parser.add_argument('--gesture-support-rig',action='store_true',help='Gestures only: use the two allowlisted private organic-Y rigs to exercise genuinely established tail support.')
     parser.add_argument('--system-renderer',action='store_true',help='Use the WebView2 system graphics backend on the private desktop; report its observed adapter.')
     parser.add_argument('--touch-at',choices=('arrival','flight'),help='Touch Aqua once on arrival or during her spontaneous bubble; compare the rest of the same visit.')
     opts=parser.parse_args()
+    if opts.test_package_body and (not opts.package or opts.test_package_air_ball): parser.error('--test-package-body requires its own --package replay')
     if opts.test_package_air_ball and not opts.package: parser.error('--test-package-air-ball requires --package')
     if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
     if opts.gesture_support_rig and not opts.gestures: parser.error('--gesture-support-rig requires --gestures')
-    if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.gestures): parser.error('--system-renderer requires the floating-toy or visible-body gesture verification mode')
+    if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.gestures): parser.error('--system-renderer requires the floating-toy or visible-body gesture verification mode')
     if opts.touch_at and not opts.self_play: parser.error('--touch-at requires --self-play')
     flag="--verify-toy-play --with-ledge-support" if opts.support else "--verify-toy-play --with-contact-surface" if opts.contact else "--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
     if opts.actions: flag='--verify-actions'
@@ -82,6 +84,9 @@ def main():
         if opts.test_package_air_ball:
             if not exe.parent.name.endswith('-preview'): raise SystemExit('Packaged floating toy requires the isolated preview.')
             flag+=' --with-air-ball'
+        if opts.test_package_body:
+            if not exe.parent.name.endswith('-preview'): raise SystemExit('Body replay requires the isolated preview.')
+            flag+=' --with-reading-body-tap'
     if opts.gesture_support_rig: flag+=' --with-established-gesture-support'
     if opts.with_own_hand_journey: flag+=' --with-own-hand-journey'
     if not exe.is_file():
@@ -124,7 +129,7 @@ def main():
             try:
                 # Contact renders multi-angle occlusion/deformation controls on two full skins in software WebGL;
                 # this is the whole diagnostic budget, not the allowed latency of an individual input.
-                budget_ms=330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures else 90000
+                budget_ms=330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body else 90000
                 if wait(child.process,budget_ms)!=0:
                     checked(terminate(child.process,124),'stop timed-out verification host')
                     wait(child.process,3000)
@@ -134,6 +139,23 @@ def main():
                 reader.join(1)
                 if opts.home_entry and result.value==0 and not home_seen.is_set():
                     raise RuntimeError('private home entry was not exercised')
+                if opts.test_package_body:
+                    slip=Path(profile)/'body-touch-result.json'
+                    receipt=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None
+                    if result.value or not receipt or receipt.get('passed') is not True:
+                        raise RuntimeError('Packaged touch replay failed: '+str((receipt or {}).get('report','no verified receipt')))
+                    body=json.loads(receipt['report'])['body']; rows=body['rows']
+                    for form in ('chibi','mature'):
+                        taps=[r for r in rows if r.get('form')==form and r.get('posture')=='read']
+                        assert {r['side'] for r in taps}=={-1,1} and all(r['earlyHeadDeg']>2 and r['earlyFirstMs']<r['receiptMs'] and r['pulses']==r['received']==1 and r['handMm']<3 for r in taps),form
+                    assert any(r.get('case')=='double' and r['chat']==1 and r['receipt']==0 and r['previewCleared'] for r in rows)
+                    assert any(r.get('case')=='changed life' and r['receipt']==0 and r['previewCleared'] for r in rows)
+                    sheet=Path(profile)/'Aqua-reading-touch-response.png'
+                    if not sheet.is_file() or sheet.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n': raise RuntimeError('Missing paired native reading image')
+                    dst=runtime/'body-directed-attention'/'packaged';dst.mkdir(parents=True,exist_ok=True)
+                    shutil.copyfile(sheet,dst/sheet.name)
+                    (dst/'actual-native.json').write_text(json.dumps(body,ensure_ascii=False,indent=2),encoding='utf-8')
+                    print('Verified early two-sided native reading response and single/double/revision receipts in both packaged rigs.',flush=True)
                 if opts.test_package_air_ball:
                     slip=Path(profile)/'air-ball-result.json'
                     receipt=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None

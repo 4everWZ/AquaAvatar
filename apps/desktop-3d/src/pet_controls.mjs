@@ -11,11 +11,11 @@ export function installControls(ui) {
   let pressCanvas=null,pressPart=null,pressStart=null,headSpan=null,strokePoint=null;
   let leafHold=null,leafTimer=null,leafSeed=null,leafConsumed=false;
   const kind=point=>point.part==='head'?'pet':point.part==='tail'?'tail':'poke';
-  const live=entry=>entry.canvas===$('canvas')&&!editing()&&(!document.hidden||ui.verifying);
+  const live=entry=>entry.canvas===$('canvas')&&!editing()&&(!document.hidden||ui.verifying)&&(ui.validTouch?.(entry.point)??true);
   const hit=point=>ui.touch(kind(point),point).catch(ui.error);
   const glance=point=>{try{ui.reflect?.(kind(point),point);}catch(error){ui.error(error);}};
   const taps=tapArbiter({doubleClickMs:ui.doubleClickMs,valid:live,
-    settle:entry=>hit(entry.point),reflect:entry=>glance(entry.point),
+    settle:entry=>hit(entry.point),reflect:entry=>glance(entry.point),discard:entry=>ui.discardTouch?.(entry.point),
     open:()=>command('chat').catch(ui.error)});
   function stopLeafHold(){
     clearTimeout(leafTimer);leafTimer=null;leafSeed=null;

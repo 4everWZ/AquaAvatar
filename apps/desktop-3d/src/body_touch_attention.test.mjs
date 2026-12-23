@@ -38,13 +38,34 @@ test('stale/revoked/duplicate receipt cannot start another pulse; latest accepte
   const rejected=g.capture(point,c,cue);assert.equal(g.claim(rejected,c),true);assert.equal(g.finish(rejected,c,false),false);
   const a=g.capture(point,c,cue),b=g.capture(point,c,cue);assert.equal(g.claim(a,c),true);assert.equal(g.claim(b,c),true);assert.equal(g.finish(a,c,true),false);assert.equal(g.finish(b,c,true),true);
 });
-test('delayed body single has one native acceptance and one cue, while double or changed revision has no body receipt/feedback',()=>{
-  let ms=0,n=0,ctx=context(),events=[];const timers=new Map(),g=createBodyTouchGate(),canvas={};
-  const queue=tapArbiter({doubleClickMs:500,now:()=>ms,later:(fn,d)=>{timers.set(++n,{fn,due:ms+d});return n;},clear:n=>timers.delete(n),reflect:e=>{if(!e.point.bodyAttention)events.push('old reflect');},
-    settle:e=>{const t=e.point.bodyAttention;if(!g.claim(t,ctx))return;events.push('native');if(g.finish(t,ctx,true))events.push('cue');},open:()=>events.push('chat')});
+test('release-time visual anticipation precedes one native single; double and revocation cannot settle',()=>{
+  let ms=0,n=0,ctx=context(),events=[];const timers=new Map(),g=createBodyTouchGate({now:()=>ms}),canvas={};
+  const queue=tapArbiter({doubleClickMs:500,now:()=>ms,later:(fn,d)=>{timers.set(++n,{fn,due:ms+d});return n;},clear:n=>timers.delete(n),
+    valid:e=>g.pendingCurrent(e.point.bodyAttention,ctx),
+    reflect:e=>{g.preview(e.point.bodyAttention,ctx,()=>{events.push('preview');return true;});},
+    discard:e=>{g.discard(e.point.bodyAttention);events.push('discard');},
+    settle:e=>{const t=e.point.bodyAttention;if(!g.claim(t,ctx))return;events.push('native');if(g.finish(t,ctx,true))events.push('accepted');},open:()=>events.push('chat')});
   const tap=()=>queue.tap({canvas,part:'body',point:{...point,bodyAttention:g.capture(point,ctx,cue)}});
   function advance(d){const end=ms+d;for(;;){const a=[...timers].filter(([,v])=>v.due<=end).sort((a,b)=>a[1].due-b[1].due)[0];if(!a)break;ms=a[1].due;timers.delete(a[0]);a[1].fn();}ms=end;}
-  tap();assert.deepEqual(events,[]);advance(540);assert.deepEqual(events,['native','cue']);
-  events=[];tap();advance(70);tap();assert.equal(queue.double({canvas,part:'body'}),true);advance(600);assert.deepEqual(events,['chat']);
-  events=[];tap();ctx={...ctx,revision:ctx.revision+1};advance(600);assert.deepEqual(events,[]);
+  tap();assert.deepEqual(events,['preview']);advance(539);assert.deepEqual(events,['preview']);advance(1);assert.deepEqual(events,['preview','native','accepted']);
+  events=[];tap();advance(70);tap();assert.equal(queue.double({canvas,part:'body'}),true);advance(600);assert.deepEqual(events,['preview','discard','discard','chat']);
+  events=[];tap();ctx={...ctx,revision:ctx.revision+1};advance(600);assert.deepEqual(events,['preview','discard']);
+  events=[];tap();queue.cancel();advance(600);assert.deepEqual(events,['preview','discard']);
+  events=[];tap();advance(540);tap();advance(540);assert.deepEqual(events,['preview','native','accepted','preview','native','accepted']);
+});
+test('only token-owned preview is current; stale cue, occupied visual, repeat and cooldown cannot restart it',()=>{
+  let t=0;const g=createBodyTouchGate({now:()=>t}),c=context();let shown=0;
+  const show=()=>{shown++;return true;};
+  let a=g.capture(point,c,{...cue,raisedFromBook:true});
+  assert.equal(a.cue.raisedFromBook,true);
+  assert.equal(g.preview(a,c,show),true);assert.equal(g.preview(a,c,show),false);
+  assert.equal(g.previewCurrent(a,c),true);assert.equal(g.previewCurrent(a,{...c,revision:6}),false);
+  assert.equal(g.claim(a,c),true);assert.equal(g.previewCurrent(a,c),true);
+  assert.equal(g.finish(a,c,false),false);assert.equal(g.previewCurrent(a,c),false);
+  t=80;a=g.capture(point,c,cue);assert.equal(g.preview(a,c,show),false);g.discard(a);
+  assert.equal(g.claim(a,c),false);
+  t=241;a=g.capture(point,c,cue);assert.equal(g.preview(a,c,()=>false),false);assert.equal(g.preview(a,c,show),false);
+  const b=g.capture(point,{...c,epoch:4},cue);assert.equal(g.preview(b,{...c,epoch:4},show),true);
+  g.discard(b);assert.equal(g.previewCurrent(b,{...c,epoch:4}),false);
+  assert.equal(shown,2);
 });

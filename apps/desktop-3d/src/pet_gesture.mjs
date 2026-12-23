@@ -98,29 +98,31 @@ export function gesture() {
 // Deferred single-click accounting. The WebView's actual dblclick event is
 // authoritative; no guessed coordinate/duration match opens a conversation.
 // The configured platform interval only determines when an unmatched click settles.
-export function tapArbiter({doubleClickMs,settle,reflect,open,valid=()=>true,
+export function tapArbiter({doubleClickMs,settle,reflect,open,discard=()=>{},valid=()=>true,
     now=()=>performance.now(),later=(f,ms)=>setTimeout(f,ms),clear=id=>clearTimeout(id)}){
   const interval=Math.max(100,Math.min(5000,Number(doubleClickMs)||500));
   const margin=40;
   let pending=[], held=false, timer=null;
   const same=(a,b)=>a?.canvas===b?.canvas&&a?.part===b?.part;
   function stop(){if(timer!==null)clear(timer);timer=null;}
+  function prune(){const kept=[];for(const entry of pending){if(valid(entry))kept.push(entry);else discard(entry);}pending=kept;}
   function arm(){
     stop();if(held||!pending.length)return;
     timer=later(()=>{
       timer=null;const t=now(),due=pending.filter(e=>e.deadline<=t);
       pending=pending.filter(e=>e.deadline>t);
-      for(const entry of due)if(valid(entry))settle(entry);
+      for(const entry of due){if(valid(entry))settle(entry);else discard(entry);}
       arm();
     },Math.max(0,Math.min(...pending.map(e=>e.deadline))-now()));
   }
   function hold(item){
-    const last=pending.at(-1);
+    prune();const last=pending.at(-1);
     held=Boolean(last&&same(last,item)&&now()-last.at<=interval+margin);
     arm();return held;
   }
   function release(){held=false;arm();}
   function tap(item){
+    prune();if(!valid(item)){discard(item);held=false;arm();return;}
     const t=now(),prior=pending.at(-1);
     const pair=prior&&same(prior,item)&&(held||t-prior.at<=interval+margin);
     held=false;
@@ -130,11 +132,11 @@ export function tapArbiter({doubleClickMs,settle,reflect,open,valid=()=>true,
     arm();
   }
   function double(item){
-    const first=pending.at(-2),second=pending.at(-1);
+    prune();const first=pending.at(-2),second=pending.at(-1);
     if(!first||!second||!same(first,second)||!same(second,item)||!valid(first)||!valid(second))return false;
-    pending.splice(-2,2);held=false;arm();open();return true;
+    for(const entry of pending.splice(-2,2))discard(entry);held=false;arm();open();return true;
   }
-  return {hold,release,tap,double,cancel(){pending=[];held=false;stop();}};
+  return {hold,release,tap,double,cancel(){for(const entry of pending)discard(entry);pending=[];held=false;stop();}};
 }
 
 // A head rub is a short path inside the visible head with a genuine reversal.

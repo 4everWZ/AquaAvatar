@@ -40,13 +40,19 @@ let stage = 'startup', feedBlocked=false;
 const active = () => renderer && !paused && !dragging && !editing && !hidden && !document.hidden;
 const attention = createTailAttention(engine);
 // A granted window glance takes priority over an optional toy look.
-let toySight=null,edgeSight=null,touchSight=null,touchSightTimer=null,doubleClickMs=500;
+let toySight=null,edgeSight=null,touchSight=null,touchSightTimer=null,touchSightOwner=null,doubleClickMs=500;
 function updateSight(){engine.setGazeTarget(edgeSight??toySight??touchSight);}
-function sight(owner,p){if(owner==='edge')edgeSight=p;else toySight=p;updateSight();}
-function clearTouchSight(){clearTimeout(touchSightTimer);touchSightTimer=null;touchSight=null;updateSight();}
-function startTouchSight(target,raisedFromBook=false){
-  clearTimeout(touchSightTimer);touchSight=target;updateSight();
-  touchSightTimer=setTimeout(clearTouchSight,raisedFromBook?19*1000/60:230);return true;
+function sight(owner,p){if(owner==='edge')edgeSight=p;else toySight=p;if(p&&touchSightOwner)clearTouchSight(touchSightOwner);else updateSight();}
+function clearTouchSight(expected){
+  if(arguments.length&&touchSightOwner!==expected)return false;
+  clearTimeout(touchSightTimer);touchSightTimer=null;touchSight=null;touchSightOwner=null;updateSight();return true;
+}
+function startTouchSight(target,raisedFromBook=false,owner=null){
+  clearTimeout(touchSightTimer);touchSight=target;touchSightOwner=owner;updateSight();
+  touchSightTimer=setTimeout(()=>clearTouchSight(owner),raisedFromBook?19*1000/60:230);return true;
+}
+function refreshBodyPreview(){
+  if(touchSightOwner&&(!bodyTouchGate.previewCurrent(touchSightOwner,bodyTouchContext())||edgeSight||toySight))clearTouchSight(touchSightOwner);
 }
 function reflectTouch(point){
   // Only a fleeting gaze overlay: no tactile/mood/interaction/life receipts.
@@ -178,6 +184,7 @@ async function switchForm(next) {
 }
 
 function stepBody(dt) {
+  refreshBodyPreview();
   if(toyLayer?.active())toyGlance.advance(toyLayer.target(),frame.rootPosition);
   edgeSource?.advance(frame.rootPosition);
   // Advance the caudal clock only at this body tick. Drawing, hit tests and
@@ -220,6 +227,7 @@ function showShelf({ catalog, life }) {
   toyGlance.update(observed ? [observed.id,...observed.point].join('/') : null);
   shelfVersion = life.revision;
   currentPosture = life.display_posture ?? life.posture;
+  refreshBodyPreview();
   $('[data-posture=invite]').textContent = life.pending ? '取消邀请' : '邀她休息';
   if (catalog) $('#shelf').replaceChildren(...catalog.map(book => {
     const line = document.createElement('div');
@@ -438,11 +446,20 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
     verifying, prefs, doubleClickMs, posture:onPosture,
     bubble:async action=>{airBall?.cancel();if(gestureCheck&&action==='chat-open')gestureCheck.bubbleRequests++;await bubble(action);if(gestureCheck&&action==='chat-open')gestureCheck.bubbleReceipts++;},
     reflect:(kind,point)=>{
-      // This tap waits for the single native acceptance. Do not glance here
-      // and renew the same cue again when the receipt arrives. Head/tail and
-      // ordinary move/hold routes retain their existing immediate feedback.
-      if(point?.bodyAttention)return;const shown=reflectTouch(point);if(gestureCheck&&shown)gestureCheck.reflections++;
+      // A release-time body token may anticipate the owner's touch with only
+      // its existing visual cue. Native accounting still waits for single-click
+      // arbitration. True tactile feedback remains on the accepted receipt.
+      const body=point?.bodyAttention;
+      if(body){
+        if(bodyTouchGate.preview(body,bodyTouchContext(),cue=>!edgeSight&&!toySight&&startTouchSight(cue.target,cue.raisedFromBook,body))){
+          if(gestureCheck)gestureCheck.attentionPulses++;
+        }
+        return;
+      }
+      const shown=reflectTouch(point);if(gestureCheck&&shown)gestureCheck.reflections++;
     },
+    validTouch:point=>!point?.bodyAttention||bodyTouchGate.pendingCurrent(point.bodyAttention,bodyTouchContext()),
+    discardTouch:point=>{const t=point?.bodyAttention;if(t){bodyTouchGate.discard(t);clearTouchSight(t);}},
     pointer: trackPointer,
     editorInk: () => {
       const canvas=$('canvas');
@@ -501,7 +518,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
     touch: async (kind,point) => {
       const saved=point?.localTouch,body=point?.bodyAttention;
       if(saved&&(saved.epoch!==touchEpoch||saved.owner!==renderer||saved.limiter!==caudalLimiter))return;
-      if(body&&!bodyTouchGate.claim(body,bodyTouchContext()))return;
+      if(body&&!bodyTouchGate.claim(body,bodyTouchContext())){clearTouchSight(body);return;}
       if(gestureCheck)gestureCheck.attempts++;
       if(!body){touchSequence++;attention.interruptPrivate();if(ownBubble)clearBubble();}
       const beforeTouch=touchSequence;
@@ -511,10 +528,13 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
       // again after the platform's double-click window has elapsed.
       const leaf=saved?saved.leaf:kind==='tail'&&point&&limiter?.supportsLeafPressure?owner?.pickElasticLeaf?.(point.x,point.y):null;
       if(sample)sample.kind=kind;
-      const result=await invoke('desktop_touch',body?{kind,revision:body.revision}:{kind});
+      let result;
+      try{result=await invoke('desktop_touch',body?{kind,revision:body.revision}:{kind});}
+      catch(error){if(body){bodyTouchGate.finish(body,bodyTouchContext(),false);clearTouchSight(body);}throw error;}
       if(gestureCheck){gestureCheck.receipts++;if(result.accepted)gestureCheck.accepted++;}
       if(sample){sample.returned=true;sample.accepted=result.accepted;}
       const currentBody=!body||bodyTouchGate.finish(body,bodyTouchContext(),result.accepted&&beforeTouch===touchSequence);
+      if(body)clearTouchSight(body);
       if(!currentBody||!result.accepted||epoch!==touchEpoch||owner!==renderer||loading||hidden||paused||editing||dragging)return;
       // Record the mood for the next deliberate action; keep the currently carried
       // book, seated support, attention contract and current route intact.
@@ -524,7 +544,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
         touchSequence++;attention.interruptPrivate();if(ownBubble)clearBubble();
         if(engine.noteTouch(kind,{attentionOnly:true,side:body.cue?.side??null})){
           if(gestureCheck)gestureCheck.directedTouches=(gestureCheck.directedTouches??0)+1;
-          if(body.cue&&!edgeSight&&!toySight){startTouchSight(body.cue.target,body.cue.raisedFromBook);if(gestureCheck)gestureCheck.attentionPulses=(gestureCheck.attentionPulses??0)+1;}
+          // The owned release-time cue is never re-launched on settlement.
         }
       }else engine.noteTouch(kind);
     },
@@ -703,13 +723,13 @@ try {
     const trace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0,directedTouches:0,attentionPulses:0};
     wire(posture,null,trace);await permit(false);
     const {checkPointerGestures}=await import('./check_contact_surface.mjs');
-    const result=gestureSupportRig?{}:await checkPointerGestures({trace,invoke,doubleClickMs,switchForm,posture,
+    const result=gestureSupportRig||status.packagedBodyCheck?{}:await checkPointerGestures({trace,invoke,doubleClickMs,switchForm,posture,
       settle:()=>{for(let i=0;i<180;i++)stepBody(1/60);render(renderer,$('canvas'));},
       nav,canvas:()=>$('canvas'),hit:(x,y)=>renderer.contactAt(x,y).part,hitRow:(xs,y)=>renderer.contactsOnRow(xs,y).map(hit=>hit.part),
       lock:value=>{if($('#lock').checked!==value)$('#lock').click();},
       closeBubble:()=>bubble('close')});
     const {checkBodyAttention}=await import('./check_body_attention.mjs');
-    const body=await checkBodyAttention({supportRig:gestureSupportRig,trace,invoke,doubleClickMs,switchForm,posture,canvas:()=>$('canvas'),rig:()=>checkRig,pose:()=>frame,
+    const body=await checkBodyAttention({supportRig:gestureSupportRig,trace,invoke,doubleClickMs,switchForm,posture,canvas:()=>$('canvas'),rig:()=>checkRig,pose:()=>frame,previewActive:()=>!!touchSightOwner,draw:p=>renderer.render(p),
       hit:(x,y)=>renderer.contactAt(x,y).part,hitRow:(xs,y)=>renderer.contactsOnRow(xs,y).map(q=>q.part),
       cue:point=>renderer.bodyTouchSight(point,[frame.rootPosition[0],frame.rootPosition[1]+EYE_HEIGHT,frame.rootPosition[2]],form==='mature'&&currentPosture==='read'),
       closeBubble:()=>bubble('close'),
