@@ -20,46 +20,7 @@ const soleHeight = (samples, world) => {
   return minimum;
 };
 
-function footSkinSamples(asset, feet) {
-  const skin = asset.skins[0];
-  const descendant = (index, root) => {
-    while (index >= 0) {
-      if (index === root) return true;
-      index = asset.nodes[index].parent;
-    }
-    return false;
-  };
-  const masks = Object.fromEntries(['L', 'R'].map(side => [side, skin.joints.map(index => descendant(index, feet[side]))]));
-  const result = { L: [], R: [] };
-  for (const mesh of asset.meshes) for (const primitive of mesh.primitives) {
-    if (!primitive.joints || !primitive.weights) continue;
-    for (let i = 0; i < primitive.pos.length / 3; i++) {
-      let total = 0, left = 0, right = 0;
-      for (let channel = 0; channel < 4; channel++) {
-        const j = primitive.joints[i*4+channel], w = primitive.weights[i*4+channel];
-        total += w;
-        if (masks.L[j]) left += w;
-        if (masks.R[j]) right += w;
-      }
-      if (total <= 1e-6) continue;
-      const side = left / total > .98 ? 'L' : right / total > .98 ? 'R' : null;
-      if (!side) continue;
-      const [x, y, z] = primitive.pos.subarray(i*3, i*3+3);
-      const influences = [];
-      for (let channel = 0; channel < 4; channel++) {
-        const j = primitive.joints[i*4+channel], w = primitive.weights[i*4+channel] / total;
-        if (!w) continue;
-        const m = skin.ibms[j];
-        influences.push([skin.joints[j],
-          (m[0]*x+m[4]*y+m[8]*z+m[12])*w,
-          (m[1]*x+m[5]*y+m[9]*z+m[13])*w,
-          (m[2]*x+m[6]*y+m[10]*z+m[14])*w, w]);
-      }
-      result[side].push(influences);
-    }
-  }
-  return result;
-}
+import { footSkinSamples } from './sole_probe.mjs';
 
 const neutral = {
   rootPosition: [0, 0, 0], rootYaw: 0, footReferenceHalfWidth: .062, locomotion: 'ground',

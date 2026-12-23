@@ -40,12 +40,13 @@ def main():
     modes=parser.add_mutually_exclusive_group()
     modes.add_argument("--toys",action="store_true",help="Verify two visible toy props and native route receipts on this non-input desktop.")
     modes.add_argument("--self-play",action="store_true",help="Watch one natural desktop nap and its result in real elapsed time, up to five minutes.")
+    modes.add_argument("--support",action="store_true",help="Measure the actual skinned shoe against a second independently positioned native test window on the private desktop.")
     modes.add_argument("--contact",action="store_true",help="Verify visible skinned head, shoe and tail contacts and occluding props on both original GLBs.")
     modes.add_argument("--package",type=Path,help="Exercise seven real actions on both models inside a local packaged Aqua.exe on the same private desktop.")
     parser.add_argument('--touch-at',choices=('arrival','flight'),help='Touch Aqua once on arrival or during her spontaneous bubble; compare the rest of the same visit.')
     opts=parser.parse_args()
     if opts.touch_at and not opts.self_play: parser.error('--touch-at requires --self-play')
-    flag="--verify-toy-play --with-contact-surface" if opts.contact else "--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
+    flag="--verify-toy-play --with-ledge-support" if opts.support else "--verify-toy-play --with-contact-surface" if opts.contact else "--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
     if opts.touch_at: flag+=f' --touch-at-{opts.touch_at}'
     exe=EXE
     if opts.package:

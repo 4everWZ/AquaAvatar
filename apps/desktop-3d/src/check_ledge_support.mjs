@@ -1,0 +1,125 @@
+// Two real Aqua HWNDs on a never-activated desktop: the body and a separate fixed ledge.
+// CPU skin projection drives approach; an independent depth-tested shoe-material render checks contact.
+import {footSkinSamples,projectSoles} from '../../../packages/aqua-avatar-runtime/src/sole_probe.mjs';
+import {evaluatePoseWorldMatrices} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
+import {createSoleSupport} from './sole_support.mjs';
+import {reference} from './check_contact_surface.mjs';
+const need=(v,s)=>{if(!v)throw Error(s);},sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const rounded=v=>Math.round(v*100)/100;
+const pixel=(a,w,h,x,y)=>4*((h-1-y)*w+x);
+const shoeMaterial=m=>Boolean(m && /Patent shoes|Shoes_01_CLOTH/i.test(m.name));
+async function keepShoeAlpha(rig){
+  // Retain the source alpha cutouts; dark painted rubber must remain visible in the material witness.
+  const images=rig.images.slice(), ids=new Set(rig.materials.filter(shoeMaterial).filter(m=>m.alphaMode!=='OPAQUE' && m.tex!=null).map(m=>rig.textures[m.tex]?.source).filter(i=>i!=null));
+  for(const i of ids){const data=images[i],bmp=await createImageBitmap(new Blob([data.bytes],{type:data.mimeType}));
+    const c=document.createElement('canvas');c.width=bmp.width;c.height=bmp.height;const cx=c.getContext('2d');cx.drawImage(bmp,0,0);bmp.close();cx.globalCompositeOperation='source-in';cx.fillStyle='white';cx.fillRect(0,0,c.width,c.height);
+    const blob=await new Promise(r=>c.toBlob(r));images[i]={mimeType:'image/png',bytes:new Uint8Array(await blob.arrayBuffer())};}
+  return {...rig,images};
+}
+function materialShoes(ref,frame,c,split){
+  const a=ref.draw(frame,0,false),w=c.width,h=c.height;
+  const cols=[[],[]],hits=[];
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const q=pixel(a,w,h,x,y);
+    if(a[q+3]>210&&a[q+1]>128&&a[q]<65&&a[q+2]<85){cols[x<split*w?0:1].push([x,y]);hits.push([x,y]);}
+  }
+  need(cols.every(q=>q.length>=8),'no independent shoe ink on each side');
+  return {bottom:cols.map(arr=>arr.reduce((p,q)=>p[1]>q[1]?p:q)),hits};
+}
+function pointer(c,p){
+  const x=c.getBoundingClientRect().left+(p[0]+.5)*c.clientWidth/c.width,y=c.getBoundingClientRect().top+(p[1]+.5)*c.clientHeight/c.height;
+  for(const type of ['pointerdown','pointerup'])c.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:73,pointerType:'mouse',isPrimary:true,button:0,buttons:type==='pointerdown'?1:0,clientX:x,clientY:y}));
+}
+export async function checkLedgeSupport(h){
+  let scene='start';
+  const call=async(action,local=null,amount=null)=>{try{return await h.invoke('verify_ledge_fixture',{action,local,amount});}catch(e){throw Error(scene+' / native '+action+': '+e);}};
+  const sheet=document.createElement('canvas');sheet.width=1020;sheet.height=565;
+  const out=sheet.getContext('2d');out.fillStyle='#eaf1f3';out.fillRect(0,0,sheet.width,sheet.height);
+  const label=(s,x,y,size=15)=>{out.fillStyle='#203945';out.font=size+'px Segoe UI';out.fillText(s,x,y);};
+  label('Aqua / 单脚承重 · 自有原生测试窗沿',20,30,23);label('r18 工程绑定 / 细线为独立 HWND 顶边的实测投影',20,54,14);
+  ['接近前','承重脚接触','窗沿移走'].forEach((s,i)=>label(s,65+330*i,79));
+  const stats=[];
+  for(const form of ['chibi','mature']){
+    scene=form+' / load';if(form!=='chibi')await h.switchForm(form);
+    await h.posture('idle');for(let i=0;i<160;i++)h.step();
+    const rig=h.rig(),c=h.canvas(),control=createSoleSupport();let frame=h.pose();
+    const indices=Object.fromEntries(['L','R'].map(s=>[s,rig.nodes.findIndex(n=>n.name===(form==='chibi'?'J_Bip_'+s+'_Foot':'foot.'+s))]));
+    need(Object.values(indices).every(v=>v>=0),form+': missing foot binding');
+    const samples=footSkinSamples(rig,indices,shoeMaterial),ref=reference(await keepShoeAlpha(rig),c);
+    try{
+      await ref.view.whenTexturesReady();h.draw(frame);
+      const geometry=()=>projectSoles(samples,evaluatePoseWorldMatrices(rig.nodes,frame),h.project);let local=geometry();
+      const sorted=Object.entries(local).sort((a,b)=>a[1][0]-b[1][0]),low=Object.entries(local).sort((a,b)=>b[1][1]-a[1][1])[0];
+      const ink=()=>materialShoes(ref,frame,c,(local.L[0]+local.R[0])/2);let raw=ink();h.draw(frame);
+      const onScreen=(host,p)=>[host.body[0]+p[0]*host.body[2],host.body[1]+p[1]*host.body[3]];
+      const feet=host=>Object.fromEntries(Object.entries(local).map(([side,p])=>[side,onScreen(host,p)]));
+      const marker=(host,arr)=>onScreen(host,[(arr[0]+.5)/c.width,(arr[1]+.5)/c.height]);
+      const gap=(r,pt)=>(r.edge[1]-pt[1])/r.scale;
+      const visible=host=>raw.bottom.map(p=>rounded(gap(host,marker(host,p))));
+      function panel(host,col){const x=16+col*334,y=form==='chibi'?97:325,w=306,ht=184;
+        const crop={x:Math.round(c.width*.235),y:Math.round(c.height*.69),w:Math.round(c.width*.52),h:Math.round(c.height*.25)};
+        h.draw(frame);out.fillStyle='#cedde1';out.fillRect(x,y,w,ht);out.drawImage(c,crop.x,crop.y,crop.w,crop.h,x,y,w,ht);
+        if(host.edge){const [el,et,ew]=host.edge;const xx=v=>x+(((v-host.body[0])/host.body[2])*c.width-crop.x)/crop.w*w;
+          const yy=y+(((et-host.body[1])/host.body[3])*c.height-crop.y)/crop.h*ht;
+          out.save();out.beginPath();out.rect(x,y,w,ht);out.clip();out.strokeStyle='#1e6472';out.lineWidth=2;out.beginPath();out.moveTo(xx(el),yy);out.lineTo(xx(el+ew),yy);out.stroke();out.restore();}
+        label(form==='chibi'?'Chibi':'Mature',x+9,y+17,13);}
+      let grant=1,before=h.touches(),previousStamp=null,lastInterval=0;
+      const observe=async()=>{
+        const stamp=performance.now();lastInterval=previousStamp===null?0:stamp-previousStamp;previousStamp=stamp;const r=await call('read');const now=performance.now();
+        return [r,control.sample({now,stamp,grant,edge:r.edge,feet:feet(r),scale:r.scale,interrupted:h.touches()!==before})];
+      };
+      const start=async(mode,drop)=>{
+        const cur=await call('read');const point=[Math.round((mode==='miss'?Math.max(local.L[0],local.R[0]):local[low[0]][0])*cur.body[2]),Math.round(local[low[0]][1]*cur.body[3])];
+        await call(mode,point,drop);before=h.touches();control.release();grant++;await sleep(35);
+      };
+      scene=form+' / standing';await call('create');await start('approach',8);
+      const approach=(await observe())[0],edge=[...approach.edge],firstGap=gap(approach,feet(approach)[low[0]]);panel(approach,0);
+      need(firstGap>5&&firstGap<10,form+': initial foot must actually clear fixed ledge, gap='+firstGap);
+      let held=null,lowered=0,settled;
+      async function land(){
+        let n=0;
+        for(let i=0;i<70;i++){const [r,s]=await observe();
+          if(s.phase==='lower'){await call('lower',null,s.by);n++;}
+          if(s.phase==='standing')return {r,s,n};
+          if(s.phase==='unsupported')throw Error(form+': unsupported expected approach, feet='+JSON.stringify(feet(r))+' ledge='+JSON.stringify(r.edge));
+          await sleep(32);
+        }
+        throw Error(form+': missing standing readback');
+      }
+      ({r:held,s:settled,n:lowered}=await land());
+      need(JSON.stringify(held.edge)===JSON.stringify(edge)&&lowered>=2,form+': ledge moved or approach was bypassed');
+      const active=sorted.findIndex(([s])=>s===settled.side),rasterGaps=visible(held),activeGap=rasterGaps[active];
+      need(activeGap>=-1.3&&activeGap<=1.8,form+': independently rendered load-bearing shoe misses native edge '+JSON.stringify({rasterGaps,local,ink:raw.bottom,w:c.width,h:c.height,body:held.body,edge:held.edge}));
+      const width=new Set(raw.hits.filter(p=>{const q=marker(held,p),d=gap(held,q);return q[0]>=edge[0]+5*held.scale && q[0]<=edge[0]+edge[2]-5*held.scale && d>=-1.3 && d<=2.1;}).map(p=>p[0])).size;
+      need(width>=3,form+': contact lacks a visible patch of shoe material '+width);
+      // Keep the actual breathing pose running against the same unmoved independent window. Do not read the held pose back as its own witness.
+      let holdMin=activeGap,holdMax=activeGap,frames=0,previous=performance.now(),began=previous,midPose=null;
+      while(performance.now()-began<1050){await sleep(28);const now=performance.now(),elapsed=Math.min(6,Math.max(1,Math.round((now-previous)*.06)));previous=now;
+        for(let i=0;i<elapsed;i++)frame=h.step();frames+=elapsed;local=geometry();const [r,s]=await observe();
+        need(JSON.stringify(r.edge)===JSON.stringify(edge)&&s.phase==='standing'&&s.side===settled.side,form+': animated stance lost load foot '+JSON.stringify({s,intervalMs:lastInterval}));
+        if(!midPose&&performance.now()-began>510)midPose=frame;}
+      // Read three independently shaded frames outside the leased sample loop, so software readPixels cannot block observation of the surface.
+      const endPose=frame;for(const p of [midPose,endPose]){frame=p;h.draw(frame);raw=ink();const g=visible(held)[active];holdMin=Math.min(holdMin,g);holdMax=Math.max(holdMax,g);}panel(held,1);
+      need(frames>=30&&holdMin>=-1.3&&holdMax<=1.8,form+': live raster stance drift '+JSON.stringify({frames,holdMin,holdMax}));
+      // Tap a known visible shoe pixel via the normal body pointer path.
+      const touches0=h.touches();h.draw(frame);pointer(c,raw.hits[Math.floor(raw.hits.length*.65)]);
+      for(let i=0;i<25&&h.touches()===touches0;i++)await sleep(15);
+      need(h.touches()>touches0,form+': normal body did not observe elected touch');
+      const touch=(await observe())[1];need(touch.phase==='released',form+': body touch retained standing');
+      scene=form+' / moving';await start('approach',8);await land();
+      await call('shift');const [moved,afterMove]=await observe();panel(moved,2);
+      need(afterMove.phase==='settling'&&Math.abs(moved.edge[1]-edge[1])>=10*moved.scale,form+': native edge move retained old contact');
+      await start('miss',8);let miss;
+      for(let i=0;i<18;i++){miss=(await observe())[1];need(miss.phase!=='standing'&&miss.phase!=='lower',form+': horizontal miss attracted the body');await sleep(39);}
+      need(miss.phase==='unsupported',form+': horizontal miss never reached geometric rejection');
+      await start('approach',22);let far;
+      for(let i=0;i<18;i++){far=(await observe())[1];need(far.phase!=='standing'&&far.phase!=='lower',form+': distant floor snapped');await sleep(39);}
+      need(far.phase==='unsupported',form+': large vertical gap not rejected');
+      scene=form+' / close';await start('approach',8);await land();need((await call('close')).destroyed,form+': native handle not verified destroyed');const [closed,afterClose]=await observe();
+      need(closed.edge===null&&afterClose.phase==='released',form+': destroyed HWND retained support');
+      stats.push({form,initialGap:rounded(firstGap),steps:lowered,loadFoot:settled.side,meshGap:rounded(settled.gap),renderedGap:activeGap,otherShoeGap:rasterGaps[1-active],contactColumns:width,breathingFrames:frames,heldInkRange:[holdMin,holdMax],rawTouch:true,moved:afterMove.phase,closed:afterClose.phase});
+    }finally{ref.view.dispose();await call('close').catch(()=>{});}
+  }
+  const blob=await new Promise(r=>sheet.toBlob(r));await h.invoke('desktop_pose_sheet',{png:Array.from(new Uint8Array(await blob.arrayBuffer()))});
+  return {source:'fixed separate owned native fixture',supports:'one standing sole',forms:stats};
+}

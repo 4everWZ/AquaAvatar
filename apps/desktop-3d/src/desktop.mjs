@@ -777,7 +777,12 @@ try {
   let checkRig;
   if(status.edgeCheck||status.toyCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
-  if(status.contactSurfaceCheck){
+  if(status.ledgeSupportCheck){
+    stage='isolated native ledge and skinned soles';wire();await permit(true);
+    const {checkLedgeSupport}=await import('./check_ledge_support.mjs');
+    const result=await checkLedgeSupport({invoke,posture,switchForm,canvas:()=>$('canvas'),rig:()=>checkRig,draw:p=>renderer.render(p,0,false,'#10244a',false),project:p=>renderer.projectPoint(p),step:()=>stepBody(1/60),pose:()=>frame,touches:()=>touchSequence});
+    await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
+  }else if(status.contactSurfaceCheck){
     stage='visible skinned contact';const check={current:null};wire(posture,check);await permit(true);
     const {checkContactSurface}=await import('./check_contact_surface.mjs');
     const result=await checkContactSurface({invoke,posture,switchForm,canvas:()=>$('canvas'),rig:()=>checkRig,step:()=>stepBody(1/60),readPose:()=>frame,

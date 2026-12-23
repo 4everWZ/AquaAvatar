@@ -316,6 +316,8 @@ mod bubble;
 mod readback;
 #[cfg(feature = "desktop-tauri")]
 mod window_edge_fixture;
+#[cfg(feature = "desktop-tauri")]
+mod ledge_fixture;
 #[cfg(any(feature = "desktop-tauri", test))]
 mod bubble_edge;
 #[cfg(any(feature = "desktop-tauri", test))]
@@ -459,6 +461,7 @@ fn main() {
             interaction::desktop_touch,
             desktop::desktop_verify,
             desktop::desktop_pose_sheet,
+            ledge_fixture::verify_ledge_fixture,
             bubble::desktop_bubble,
             bubble::desktop_bubble_data,
             readback::readback_voice,

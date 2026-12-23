@@ -6,7 +6,7 @@ import {checkFastFluke} from './check_fast_fluke.mjs';
 const need=(v,s)=>{if(!v)throw Error(s);};
 const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-function reference(asset,canvas){
+export function reference(asset,canvas){
   const c=document.createElement('canvas');c.width=canvas.width;c.height=canvas.height;
   const view=createBrowserGlRenderer(c),gl=c.getContext('webgl2');
   const keep={tail:0,shoe:0,face:0};

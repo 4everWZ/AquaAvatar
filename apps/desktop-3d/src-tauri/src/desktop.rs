@@ -437,7 +437,7 @@ fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], Strin
 pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
         "verifying": verifying(), "bubbleGeometryCheck":super::bubble_edge::host::check(), "bubbleEdge":super::bubble_edge::host::status(&state)?, "edgeCheck":super::window_edge_fixture::enabled(), "edgeChoices":super::window_edge_fixture::choices(), "edgeModel":super::window_edge_fixture::live_choices(), "edgeTiming":super::window_edge_fixture::timing_choices(), "edgeContactPair":super::window_edge_fixture::paired_contact(), "liveCheck": live_check(), "imageCheck": image_check(), "readbackCheck": readback_check(), "readbackAllowed": readback_allowed(&state), "readbackActive": readback_check() && state.readback.active(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
-        "toyCheck": toy_check(), "contactSurfaceCheck": toy_check() && std::env::args().any(|a|a=="--with-contact-surface"), "selfPlayCheck":natural_play_check(), "interruptPlayCheck":natural_play_touch(), "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
+        "toyCheck": toy_check(), "ledgeSupportCheck":toy_check() && super::ledge_fixture::enabled(), "contactSurfaceCheck": toy_check() && std::env::args().any(|a|a=="--with-contact-surface"), "selfPlayCheck":natural_play_check(), "interruptPlayCheck":natural_play_touch(), "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
         "actionCheck": std::env::args().any(|a| a == "--verify-actions"),
         "observeMotion": std::env::args().any(|a| a == "--observe-motion"),
         "arrivalTolerance": aqua_companion::autonomy::MOTION_ARRIVAL_TOLERANCE,
@@ -616,7 +616,7 @@ pub fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<String>) ->
     let dir = local_dir().join("reviews/runtime");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     if toys {
-        let name=if kind.as_deref()==Some("physical_bubble") {"fluke-bubble.png"} else if contact_check {"skinned-touch.png"} else if let Some(stage)=natural_play_touch() {if stage=="arrival" {"toy-play-after-touch.png"} else {"toy-play-interrupted-bubble.png"}} else if natural_play_check() {"toy-play-after-nap.png"} else {"toy-play.png"};
+        let name=if kind.as_deref()==Some("physical_bubble") {"fluke-bubble.png"} else if super::ledge_fixture::enabled() {"ledge-support.png"} else if contact_check {"skinned-touch.png"} else if let Some(stage)=natural_play_touch() {if stage=="arrival" {"toy-play-after-touch.png"} else {"toy-play-interrupted-bubble.png"}} else if natural_play_check() {"toy-play-after-nap.png"} else {"toy-play.png"};
         return std::fs::write(dir.join(name),png).map_err(|e|e.to_string());
     }
     if edge_check { return std::fs::write(dir.join("window-edge-reading.png"),png).map_err(|e|e.to_string()); }
