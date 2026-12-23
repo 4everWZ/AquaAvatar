@@ -84,6 +84,21 @@ function checkDrawnSurface(h){
   return {changedPrimitives:moved,trackedPrimitives:c.morphs.length,nodes:c.matrices.length/16,surfaceLayers:c.surfaceLayers,subKeyCacheHeld:true,rejectedSupersededPose:true};
 }
 
+// A pending endpoint must not flash on the desktop. Compare the visible default
+// framebuffer around a private candidate, then deliberately draw the comparison in this test.
+function checkCandidateIsolation(h){
+  if(!h.certifiedSource)return null;
+  const gl=h.canvas().getContext('webgl2'),seed={...h.pose(),blendShapes:{blink:.47,jawOpen:.3611}},visible={...h.pose(),blendShapes:{blink:.4700001,jawOpen:.3611001}},candidate={...h.pose(),blendShapes:{blink:.99,jawOpen:.73}};
+  const image=()=>{const p=new Uint8Array(gl.drawingBufferWidth*gl.drawingBufferHeight*4);gl.readPixels(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight,gl.RGBA,gl.UNSIGNED_BYTE,p);return p;};
+  const pixels=(a,b)=>{let n=0;for(let i=0;i<a.length;i+=4)if(a[i]!==b[i]||a[i+1]!==b[i+1]||a[i+2]!==b[i+2]||a[i+3]!==b[i+3])n++;return n;};
+  h.draw(seed);h.draw(visible);const orig=h.readDrawnSurface(visible),a=image(),proposed=h.stageSurface(candidate,visible),restored=h.readDrawnSurface(visible),b=image();
+  need(proposed&&restored&&proposed.id===orig.id+1&&restored.id===proposed.id+1&&h.readDrawnSurface(candidate)===null,'candidate leaked into visible submission');
+  need(orig.morphs.every((v,i)=>v.weights.every((w,j)=>w===restored.morphs[i].weights[j]))&&proposed.morphs.some((v,i)=>v.weights.some((w,j)=>Math.abs(w-orig.morphs[i].weights[j])>.1)),'candidate did not use the submitted, distinct shape buffers');
+  const visibleDifference=pixels(a,b);h.draw(candidate);const positiveDifference=pixels(a,image());h.draw(visible);
+  need(visibleDifference===0&&positiveDifference>50,'candidate framebuffer did not isolate a visibly different pose '+JSON.stringify({visibleDifference,positiveDifference}));
+  return {visibleDifference,positiveDifference,offscreenTicket:proposed.id,restored:true};
+}
+
 // Send only the private original-Q palette of the visible frame through a fixed anonymous pipe.
 // Own-window geometry and the drawn mesh have separate leases; geometry alone never proves support.
 async function checkLivePipe(h,call,depth,stats){
@@ -128,7 +143,7 @@ async function checkLivePipe(h,call,depth,stats){
 }
 
 // Measure the normal one-view draw and the real owned-window observation path separately.
-// There is no arm retarget/geometry solver here; missing render or geometry stays observable.
+// The cadence path alone has no arm solver; opt-in probes exercise their own measured frames.
 export async function checkLedgeCadence(h){
   const sourceY=.496635,depth={xMin:-.14,xMax:.14,zMin:.14909,zMax:.28038,thickness:.025};
   const call=(action,local=null,amount=null)=>h.invoke('verify_ledge_fixture',{action,local,amount});
@@ -174,8 +189,9 @@ export async function checkLedgeCadence(h){
     const movedFrom=expired?'already-released':'current';await call('shift');const moved=await observe(),again=await observe();
     const closed=await call('close');need(closed.destroyed&&moved.phase==='released'&&again.phase==='released','cadence: moved or destroyed window kept a target');
     need(ink>50&&colors.size>=6&&observed.geometryIntervalMs.n>=2,'cadence: no actual geometry or colored original skin');
-    const drawnSurface=checkDrawnSurface(h),surfacePipe=await checkLivePipe(h,call,depth,stats);
-    return {scope:'private native single-view cadence only',form:'chibi',surface:'original dressed r18',geometrySource:'owned HWND',skinReceipt:false,adapter,drawnSurface,surfacePipe,pageVisibility:document.visibilityState,
+    const drawnSurface=checkDrawnSurface(h),candidateIsolation=checkCandidateIsolation(h),surfacePipe=await checkLivePipe(h,call,depth,stats);
+    const forearmFlow=h.measureFlow?await (await import('./check_native_forearm_flow.mjs')).checkNativeForearmFlow({h,call,depth,stats}):null;
+    return {scope:'private native single-view cadence only',form:'chibi',surface:'original dressed r18',geometrySource:'owned HWND',skinReceipt:false,adapter,drawnSurface,candidateIsolation,surfacePipe,forearmFlow,pageVisibility:document.visibilityState,
       viewport:[innerWidth,innerHeight],raster:[source.width,source.height],runtimeMs:rounded(stop-start),setupAfterModelReadyMs:rounded(start-began),
       renderFrames:drawCost.length,paintProofPixels:ink,skinColorBins:colors.size,renderCostMs:stats(drawCost),renderIntervalMs:stats(drawIntervals),...observed,
       readyCount:ready,alreadyExpiredBeforeShift:movedFrom==='already-released',

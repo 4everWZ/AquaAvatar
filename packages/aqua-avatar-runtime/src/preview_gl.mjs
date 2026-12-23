@@ -450,7 +450,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
   };
   let asset = null, prims = [], texs = [], bufs = [], assetGen = 0, disposed = false, props;
   // Opt in only on the explicitly measured local surface. No per-frame snapshots on the everyday path.
-  let surfaceDraw=null,surfaceOrdinal=0;
+  let surfaceDraw=null,surfaceOrdinal=0,surfaceStage=null;
   let airArms,airProbe,drawHands,airFrame,drawnBall,airPatch;
   let editorSoles, rearTexture=null, rearPalette=null;
   const rearScratch=new Float32Array(16);
@@ -564,20 +564,21 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     gl.bindVertexArray(null);
   }
 
-  function applyMorphs(p, pose) {
+  function applyMorphs(p, pose, restore=null) {
     const targets = p.src.targets;
     if (!targets || !targets.length) return;
-    const bs = faceWeights(targets,pose?.blendShapes);
-    let hash = '';
-    for (let ti = 0; ti < targets.length; ti++) {
+    const bs = restore?null:faceWeights(targets,pose?.blendShapes);
+    let hash = restore?.key??'';
+    if(!restore)for (let ti = 0; ti < targets.length; ti++) {
       hash += resolveMorphWeightBrowser(targets[ti].name, bs, p.defW[ti] ?? 0).toFixed(2) + ',';
     }
-    if (hash === p.lastMorph) return;
+    // The rounded cache key can represent an older, genuinely different buffer.
+    if (hash === p.lastMorph && (!restore || restore.weights===p.surfaceWeights)) return;
     p.lastMorph = hash;
     const uploaded=traceSurface?new Float64Array(targets.length):null;
     p.blendedPos.set(p.src.pos);
     for (let ti = 0; ti < targets.length; ti++) {
-      const w = resolveMorphWeightBrowser(targets[ti].name, bs, p.defW[ti] ?? 0);
+      const w = restore?restore.weights[ti]:resolveMorphWeightBrowser(targets[ti].name, bs, p.defW[ti] ?? 0);
       const d = targets[ti].posDelta;
       if(uploaded)uploaded[ti]=w;
       if (w < 0.001 || !d) continue;
@@ -588,7 +589,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(uploaded){p.surfaceWeights=uploaded;p.surfaceUpload=(p.surfaceUpload??0)+1;}
   }
 
-  function render(pose, orbitYaw = 0, spaceMode = false, bgHex = '#10244a', showProps=true, toySphere=null) {
+  function render(pose, orbitYaw = 0, spaceMode = false, bgHex = '#10244a', showProps=true, toySphere=null, restoreMorphs=null) {
     if(traceSurface)surfaceDraw=null;
     if (disposed || !asset || !prims.length) return false;
     const captureStarted=traceSurface?performance.now():0;
@@ -658,7 +659,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       else opaque.push(p);
     }
     const drawP = (p, isBlend, picking) => {
-      if(!picking)applyMorphs(p, pose);
+      if(!picking)applyMorphs(p, pose, restoreMorphs?.get(p));
       const mat = p.mat !== null ? asset.materials[p.mat] : null;
       const c = mat?.color ?? [0.85, 0.9, 0.98, 1];
       const t = mat?.tex !== null && mat?.tex !== undefined ? texs[mat.tex] : null;
@@ -710,7 +711,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       const shape=prims.some(p=>p.src.targets?.length);
       // Includes post-skin/outline and scene attachments if applicable; an LBS+morph consumer must decline these.
       const extra=!!(elastic||corrected||outline||anchors||ball);
-      surfaceDraw={id:++surfaceOrdinal,stamp:captureStarted,meshEpoch:assetGen,surfaceLayers:1+(shape?2:0)+(extra?4:0),pose,world};
+      surfaceDraw={id:++surfaceOrdinal,stamp:captureStarted,meshEpoch:assetGen,surfaceLayers:1+(shape?2:0)+(extra?4:0),pose,world,args:[orbitYaw,spaceMode,bgHex,showProps,toySphere]};
     }
     drawContact=()=>drawScene(true);
     if(airArms&&!spaceMode&&!elastic&&!anchors&&pose.locomotion==='ground'&&Math.hypot(...(pose.rootVelocity??[Infinity]))<.03){
@@ -730,8 +731,42 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     return {id:f.id,stamp:f.stamp,meshEpoch:f.meshEpoch,surfaceLayers:f.surfaceLayers,matrices,morphs};
   }
 
+  // Run a proposed posture through the actual GPU submission without ever drawing
+  // it to the visible framebuffer. Restore the last accepted pose's joint texture,
+  // effective morphs and picking callbacks synchronously, before returning to the event loop.
+  // This debug surface is only created on demand by an explicitly enabled private fixture.
+  function stageSurface(candidate,visible){
+    const prior=surfaceDraw;
+    if(!traceSurface||!prior||prior.pose!==visible||!candidate||disposed||gl.isContextLost()||
+      gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING)!==null||gl.getParameter(gl.READ_FRAMEBUFFER_BINDING)!==null)return null;
+    const savedRenderbuffer=gl.getParameter(gl.RENDERBUFFER_BINDING),savedMorphs=new Map();
+    for(const p of prims)if(p.src.targets?.length){if(!p.surfaceWeights)return null;savedMorphs.set(p,{key:p.lastMorph,weights:p.surfaceWeights});}
+    let sample=null,restored=false;
+    try{
+      if(!surfaceStage){
+        const fb=gl.createFramebuffer(),color=gl.createRenderbuffer(),depth=gl.createRenderbuffer();
+        surfaceStage={fb,color,depth,ok:false};
+        if(!fb||!color||!depth)return null;
+        gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+        for(const [attachment,format,rb] of [[gl.COLOR_ATTACHMENT0,gl.RGBA8,color],[gl.DEPTH_ATTACHMENT,gl.DEPTH_COMPONENT16,depth]]){
+          gl.bindRenderbuffer(gl.RENDERBUFFER,rb);gl.renderbufferStorage(gl.RENDERBUFFER,format,1,1);
+          gl.framebufferRenderbuffer(gl.FRAMEBUFFER,attachment,gl.RENDERBUFFER,rb);
+        }
+        surfaceStage.ok=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;
+      }
+      if(!surfaceStage.ok)return null;
+      gl.bindFramebuffer(gl.FRAMEBUFFER,surfaceStage.fb);
+      if(render(candidate,...prior.args))sample=readDrawnSurface(candidate);
+    }finally{
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.bindRenderbuffer(gl.RENDERBUFFER,savedRenderbuffer);
+      if(!disposed&&!gl.isContextLost())restored=render(visible,...prior.args,savedMorphs);
+    }
+    return restored&&surfaceDraw?.pose===visible?sample:null;
+  }
+
   function dispose() {
     if (disposed) return;
+    if(surfaceStage){gl.deleteFramebuffer(surfaceStage.fb);gl.deleteRenderbuffer(surfaceStage.color);gl.deleteRenderbuffer(surfaceStage.depth);surfaceStage=null;}
     disposed = true;
     drawContact=null;contactReader?.dispose();contactRowReader?.dispose();airPatch?.dispose();props?.dispose();
     assetGen += 1;
@@ -877,5 +912,5 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(!drawContact||disposed)return xs.map(()=>({part:null,alpha:0}));
     return (contactRowReader??=createContactReader(gl)).row(xs,y,canvas.width,canvas.height,drawContact);
   }
-  return { readDrawnSurface,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
+  return { stageSurface,readDrawnSurface,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }

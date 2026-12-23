@@ -1,0 +1,247 @@
+/** Isolated debug native Q move-to-owned-ledge replay. Candidate and visible
+ * frame certificates are deliberately separate. Never call from the daily host. */
+import {createMotionEngine} from '../../../packages/motion-engine/index.mjs';
+import {evaluatePoseWorldMatrices,getAirBallArmBindings} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
+import {createOwnedForearmFlowAsync,prepareOwnedForearmRig} from '../../../packages/aqua-avatar-runtime/src/owned_forearm_flow.mjs';
+import {createOwnedForearmLedge} from './forearm_ledge.mjs';
+import {originalQSurfaceEncoder,matchesSurfaceReceipt} from './forearm_surface_packet.mjs';
+
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const now=()=>performance.now(),sides=['L','R'];
+const need=(v,msg)=>{if(!v)throw Error(msg);};
+const sub=(a,b)=>a.map((v,i)=>v-b[i]),dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0),norm=a=>Math.hypot(...a);
+const clamp=x=>Math.max(-1,Math.min(1,x)),deg=x=>x*180/Math.PI;
+const position=(s,j)=>Array.from(s.matrices.subarray(j*16+12,j*16+15));
+const matrixPoint=(w,j)=>Array.from(w[j].slice(12,15));
+function sameArray(a,b){if(!a||a.length!==b?.length)return false;for(let i=0;i<a.length;i++)if(!Number.isFinite(a[i])||a[i]!==b[i])return false;return true;}
+const exactPayload=(a,b)=>a?.meshEpoch===b?.meshEpoch&&a?.surfaceLayers===b?.surfaceLayers&&sameArray(a?.matrices,b?.matrices)&&a?.morphs?.length===b?.morphs?.length&&a.morphs.every((m,i)=>{const v=b.morphs[i]?.mi===m.mi&&b.morphs[i]?.pi===m.pi?b.morphs[i]:b.morphs.find(x=>x.mi===m.mi&&x.pi===m.pi);return v&&sameArray(m.weights,v.weights);});
+const exactWorld=(s,w)=>s?.matrices?.length===w?.length*16&&w.every((m,j)=>m.length===16&&m.every((x,i)=>Number.isFinite(x)&&Math.fround(x)===s.matrices[j*16+i]));
+const fresh=(stamp,t=now(),max=50)=>Number.isFinite(stamp)&&t>=stamp&&t-stamp<=max;
+const sameGeometry=(a,b)=>a?.scale===b?.scale&&sameArray(a?.edge,b?.edge)&&sameArray(a?.body,b?.body);
+const finiteFeet=f=>sides.every(s=>Number.isFinite(f?.[s]));
+const positionsOf=(w,ids)=>ids.map(i=>matrixPoint(w,i));
+const pairLengths=p=>[norm(sub(p[1],p[0])),norm(sub(p[2],p[1]))];
+const maxOrNull=a=>a.length?Math.max(...a):null;
+function firstPayloadDifference(a,b){
+ if(!a||!b)return 'missing';
+ if(a.meshEpoch!==b.meshEpoch||a.surfaceLayers!==b.surfaceLayers)return 'asset/layer';
+ const mi=a.matrices?.findIndex((v,i)=>v!==b.matrices?.[i]);if(mi>=0)return ['matrix',mi,a.matrices[mi],b.matrices?.[mi]];
+ if(a.morphs?.length!==b.morphs?.length)return 'morph-count';
+ for(const m of a.morphs){const n=b.morphs.find(x=>x.mi===m.mi&&x.pi===m.pi);if(!n)return ['primitive',m.mi,m.pi];const wi=m.weights.findIndex((w,i)=>w!==n.weights[i]);if(wi>=0)return ['weight',m.mi,m.pi,wi,m.weights[wi],n.weights[wi]];}
+ return null;
+}
+function kinematics(s,req,baseline,bones,hips,legs){
+ const p=position(s,hips),hipMm=1000*norm(sub(p,baseline.hip));
+ let maxLimbLengthMm=0,maxLegDriftMm=0,maxWristErrorMm=0,angular=true;const measures={};
+ for(const side of sides){
+  const arm=bones[side].map(i=>position(s,i)),u=sub(arm[1],arm[0]),v=sub(arm[2],arm[1]),U=norm(u),D=norm(v);
+  const elbowDeg=deg(Math.acos(clamp(dot(u,v)/(U*D)))),upperDeg=deg(Math.acos(clamp(-u[1]/U))),wristAboveMm=1000*(arm[2][1]-arm[0][1]);
+  const err=req.arms?.[side]?.active?1000*norm(sub(req.arms[side].target,arm[2])):0;
+  const lens=pairLengths(arm),leg=legs[side].map(i=>position(s,i));
+  maxLimbLengthMm=Math.max(maxLimbLengthMm,...lens.map((x,i)=>1000*Math.abs(x-baseline.lengths[side][i])));
+  maxLegDriftMm=Math.max(maxLegDriftMm,...leg.map((x,i)=>1000*norm(sub(x,baseline.legs[side][i]))));
+  maxWristErrorMm=Math.max(maxWristErrorMm,err);
+  angular=angular&&[U,D,elbowDeg,upperDeg,wristAboveMm,err].every(Number.isFinite)&&U>.03&&D>.03&&elbowDeg<=125&&upperDeg<=80&&wristAboveMm<=25&&err<=2;
+  measures[side]={elbowDeg,upperDeg,wristAboveMm,wristErrorMm:err,wrist:arm[2]};
+ }
+ return {safe:angular&&hipMm<=1&&maxLimbLengthMm<=1&&maxLegDriftMm<=1,hipMm,maxLimbLengthMm,maxLegDriftMm,maxWristErrorMm,arms:measures};
+}
+// The native worker's shoe observations are model-space lower shoe skin in metres.
+// Compare to the independently certified warmed stance, not its own candidate joints.
+function footProof(native,baseline){const drift=finiteFeet(native?.foot)&&finiteFeet(baseline.feet)?1000*Math.max(...sides.map(s=>Math.abs(native.foot[s]-baseline.feet[s]))):null;return{supported:drift!==null&&drift<=1,driftMm:drift};}
+
+export async function checkNativeForearmFlow({h,call,depth,stats}){
+ const output={scope:'native owned Q dynamic flow',passed:false,phase:'setup',cause:null,runs:[]};
+ let visible=null,visibleTicket=null,fixtureOpen=false;
+ const trace={version:1,form:'chibi',source:'accepted native fixture poses; original Q',runs:[]};
+ const asset=h.rig();
+ const capture=pose=>{need(h.draw(pose)!==false,'actual native draw failed');const v=h.readDrawnSurface(pose);need(v&&v.surfaceLayers===3,'uncovered or missing actual surface');return v;};
+ const cleanup=async()=>{if(!fixtureOpen)return null;const r=await call('close');fixtureOpen=false;need(r?.destroyed===true,'native fixture was not destroyed');return r;};
+ const currentGeometry=async()=>{const stamp=now(),data=await call('read'),at=now();return{data,stamp,at};};
+ try{
+  need(h.certifiedSource&&h.currentForm()==='chibi'&&typeof h.stageSurface==='function','original-Q native surface fixture unavailable');
+  const encode=originalQSurfaceEncoder(asset),bones=getAirBallArmBindings(asset.nodes),hips=asset.nodes.findIndex(n=>n.name==='J_Bip_C_Hips');
+  const legs=Object.fromEntries(sides.map(side=>[side,['UpperLeg','LowerLeg','Foot'].map(n=>asset.nodes.findIndex(b=>b.name===`J_Bip_${side}_${n}`))]));
+  need(bones&&hips>=0&&Object.values(legs).flat().every(i=>i>=0),'actual Q limb binding unavailable');
+  // This far-away finite empty region is used only AFTER the native fixture has
+  // been proven absent, or during baseline with no fixture. It exercises the
+  // worker's independent shoe/skin path without claiming any obstacle contact.
+  const emptyRegion={xMin:10*asset.height,xMax:11*asset.height,y:10*asset.height,zMin:10*asset.height,zMax:11*asset.height,thickness:.025};
+  const engine=createMotionEngine({autoBlink:false});engine.setIntent({prompt:'idle',mood:'calm',spatialTarget:[0,0,0]});
+  let p;for(let i=0;i<180;i++)p=engine.step(1/60);
+  visible=p;visibleTicket=capture(visible);
+  const prepareAt=now();need(prepareOwnedForearmRig(asset,visibleTicket.meshEpoch),'cannot prewarm original Q arm samples');output.prewarmMs=now()-prepareAt;
+  // Allocate the private FBO and its GL state before allocating a timed request.
+  // Even this warm-up keeps the currently displayed raw pose intact.
+  const warm=h.stageSurface(visible,visible);const restored=h.readDrawnSurface(visible);
+  need(warm&&restored&&warm.id===visibleTicket.id+1&&restored.id===warm.id+1&&exactPayload(visibleTicket,restored),'candidate FBO failed to restore original visible frame');
+  visibleTicket=restored;
+  async function native(s,prism){
+   const sent=now();let r=null,error=null;
+   try{r=await h.invoke('verify_ledge_surface',encode(s,prism,s.id));}catch(e){error=String(e);}
+   const received=now();return{r,error,cost:received-sent,age:received-s.stamp,received,exact:matchesSurfaceReceipt(r,s,s.id)};
+  }
+  const acquireBaseline=async()=>{
+   visibleTicket=capture(visible);const q=await native(visibleTicket,emptyRegion),current=h.readDrawnSurface(visible);
+   need(q.exact&&fresh(visibleTicket.stamp)&&current?.id===visibleTicket.id&&current.stamp===visibleTicket.stamp&&finiteFeet(q.r?.foot),'native warmed stance baseline failed: '+(q.error??q.r?.reason??'stale'));
+   // The original standing shoes have a small positive lower-sole coordinate.
+   need(sides.every(s=>Math.abs(q.r.foot[s])<=.03),'warmed source shoes are not at the standing floor');
+   const w=evaluatePoseWorldMatrices(asset.nodes,visible);
+   need(exactWorld(visibleTicket,w),'native baseline palette differs from actual rig pose');
+   return {feet:q.r.foot,hip:position(visibleTicket,hips),lengths:Object.fromEntries(sides.map(s=>[s,pairLengths(positionsOf(w,bones[s]))])),legs:Object.fromEntries(sides.map(s=>[s,positionsOf(w,legs[s])]))};
+  };
+  const absence=await currentGeometry();need(absence.data?.edge===null,'initial fixture not absent');
+  const baseline=await acquireBaseline();output.standingFeetM=baseline.feet;
+  const locator=createOwnedForearmLedge({project:h.project,modelHeight:asset.height,depth});
+  const flow=createOwnedForearmFlowAsync(asset);
+  let revision=0,geometryEpoch=0;
+  async function run(label,height,interruptAt=null){
+   const result={label,sourceHeightM:height,passed:false,phase:'setup',cause:null,preflightAccepted:false,contact:false,firstContact:null,contactWitnesses:0,visibleProofs:0,stagedProofs:0,applied:0,retired:false,failures:[],phases:{},nativeReasons:{},geometryScope:'owned fixture only'};
+   const samples={ipc:[],sourceAge:[],commandAge:[],kernel:[],geometry:[],intervals:[],visibleGaps:[],wristSteps:[],footDrift:[],hipDrift:[],legDrift:[],wristError:[],lengthDrift:[]};
+   const clip={label,table:null,frames:[]};trace.runs.push(clip);let clipStart=null;
+   const started=now();let grant=null,target=null,admittedGeometry=null,previousGeometry=null,previousVisibleStamp=null,retreat=false,closing=false,firstError=null,stableSince=null,prevTick=null,lastMeasure=null,noProgress=0,afterReleaseFrames=0;
+   const failure=(cause,detail=null)=>{firstError??=cause;result.failures.length<12&&result.failures.push({phase:flow.state.phase,cause,detail});};
+   function accountGeometry(g){samples.geometry.push(g.at-g.stamp);if(previousGeometry!==null)samples.intervals.push(g.stamp-previousGeometry);previousGeometry=g.stamp;}
+   const observe=(g,pose=null,witness=null)=>locator.observe({now:now(),stamp:g.stamp,grant,owned:g.data?.edge!=null,edge:g.data?.edge,body:g.data?.body,scale:g.data?.scale,interrupted:h.touches()!==touchStart,pose,witness});
+   const addNative=(q,s)=>{samples.ipc.push(q.cost);samples.sourceAge.push(q.age);if(Number.isFinite(q.r?.kernelMs))samples.kernel.push(q.r.kernelMs);const r=q.error?'transport':q.r?.reason??'no receipt';result.nativeReasons[r]=(result.nativeReasons[r]??0)+1;};
+   const footAndPose=(q,s,req)=>{
+    const foot=footProof(q.r,baseline),kin=kinematics(s,req,baseline,bones,hips,legs);
+    if(foot.driftMm!==null)samples.footDrift.push(foot.driftMm);
+    samples.hipDrift.push(kin.hipMm);samples.legDrift.push(kin.maxLegDriftMm);samples.wristError.push(kin.maxWristErrorMm);samples.lengthDrift.push(kin.maxLimbLengthMm);
+    return{foot,kin};
+   };
+   let touchStart=h.touches();
+   async function withdraw(why,{shift=false}={}){
+    if(retreat)return;
+    retreat=true;result.releaseReason=why;
+    flow.release(why);result.oldTargetAfterRelease=flow.state.targetId;
+    // Exercise physical movement, invalidate the old grant through the same
+    // locator, then destroy this exact fixture. No old geometry is requested
+    // as an egress goal, and no other HWND is inspected.
+    if(shift&&fixtureOpen){await call('shift');const moved=await currentGeometry();accountGeometry(moved);const s=observe(moved);result.moved={phase:s.phase,contact:s.contact,edgeChanged:!sameGeometry(admittedGeometry,moved.data)};need(s.phase==='released'&&!s.contact,'moved native edge retained support');}
+    else locator.release();
+    target=null;geometryEpoch++;
+    closing=Boolean(await cleanup());
+    const gone=await currentGeometry();accountGeometry(gone);const s=observe(gone);result.closed={destroyed:closing,absent:gone.data?.edge===null,phase:s.phase,contact:s.contact};
+    need(gone.data?.edge===null&&s.phase==='released'&&!s.contact,'destroyed fixture retained support');
+   }
+   try{
+    // Refresh actual owned HWND observation; the y projection is evaluated
+    // with THIS form/camera and its actual window size and DPI.
+    const created=await call('create');fixtureOpen=true;
+    const g=created?.body?created:(await currentGeometry()).data,uv=h.project([0,height,depth.zMin]);
+    need(uv?.length===2&&uv.every(x=>Number.isFinite(x)&&x>0&&x<1),'requested target outside native camera');
+    await call('approach',[Math.round(uv[0]*g.body[2]),Math.round(uv[1]*g.body[3])],0);
+    touchStart=h.touches();grant={id:'native-q-flow/'+label,revision:++revision,expires:now()+85000};geometryEpoch++;
+    let admission;
+    for(let k=0;k<80;k++){const z=await currentGeometry();accountGeometry(z);admission=observe(z);if(admission.phase==='ready-to-plan'){admittedGeometry=z.data;target=admission.target;break;}if(admission.phase==='released')break;await sleep(24);}
+    result.admission=admission?.phase??'missing';
+    if(!target){failure('no stable admissible native geometry',admission?.reason);await withdraw(firstError);return result;}
+    result.table={...target.table};clip.table={...target.table};result.geometry={edge:[...admittedGeometry.edge],body:[...admittedGeometry.body],scale:admittedGeometry.scale};
+    for(let i=0;i<1100;i++){
+     if(now()-started>77000){failure('scenario time budget');await withdraw(firstError);break;}
+     const lap=now();if(prevTick!==null&&lap-prevTick>100&&!retreat){failure('live control interval stale',lap-prevTick);await withdraw(firstError);}
+     const dt=prevTick===null?1/60:Math.min(.033333333333,Math.max(.001,(lap-prevTick)/1000));prevTick=lap;
+     const geom=await currentGeometry();accountGeometry(geom);
+     if(!retreat&&(!fresh(geom.stamp,geom.at,250)||!sameGeometry(admittedGeometry,geom.data)||h.touches()!==touchStart||now()>=grant.expires)){
+      const s=observe(geom);failure('native geometry or grant changed before candidate',s.reason);await withdraw(firstError);continue;}
+     if(retreat&&geom.data?.edge!==null){failure('unexpected fixture remains during local egress');break;}
+     const prior=h.readDrawnSurface(visible);need(prior&&prior.id===visibleTicket.id&&prior.stamp===visibleTicket.stamp,'prior visible surface replaced');
+     p=engine.step(dt);
+     const commandStamp=now();const input={asset,basePose:p,dt,begin:revision,target:retreat?null:target,geometryEpoch,meshEpoch:prior.meshEpoch,grantGeneration:grant.revision,authorized:!retreat,interrupted:retreat,withdraw:retreat,frameId:prior.id+1,stamp:commandStamp,now:commandStamp,surfaceLayers:prior.surfaceLayers};
+     const proposed=flow.propose(input);const req=proposed.proposal;
+     if(proposed.status!=='pending'||!req){
+      if(retreat&&flow.state.phase==='idle'){result.retired=true;result.phase='idle';break;}
+      failure('no independently verifiable candidate',proposed.reason??proposed.frame?.reason??proposed.status);await withdraw(firstError);if(flow.state.phase==='idle'){result.retired=true;break;}continue;
+     }
+     if(retreat&&!(req.stage==='egress'&&req.targetId===null&&req.table===null)){failure('stale target reached local egress');break;}
+     if(!retreat&&req.targetId!==target.id){failure('candidate target mismatch');await withdraw(firstError);continue;}
+     const s=h.stageSurface(req.pose,visible),back=h.readDrawnSurface(visible);
+     if(!s||!back||s.id!==req.frameId||back.id!==s.id+1||s.meshEpoch!==req.meshEpoch||s.surfaceLayers!==req.surfaceLayers||!exactWorld(s,req.world)||!exactPayload(prior,back)||s.stamp<req.stamp||!fresh(s.stamp,now())){
+      failure('offscreen source or restoration mismatch',{expected:req.frameId,actual:s?.id??null,restored:back?.id??null,sourceAge:s?now()-s.stamp:null,restoredDifference:firstPayloadDifference(prior,back),matchingWorld:s?exactWorld(s,req.world):false,epochs:[req.meshEpoch,s?.meshEpoch],layers:[req.surfaceLayers,s?.surfaceLayers],sourceMinusCommand:(s?.stamp??0)-req.stamp});if(back)visibleTicket=back;
+      const wasRetreat=retreat,trustedBack=back&&back.id>=prior.id&&exactPayload(prior,back)&&h.readDrawnSurface(visible)?.id===back.id;
+      flow.release(firstError);await withdraw(firstError);
+      if(trustedBack&&!wasRetreat)continue; // Unshown failed candidate: withdraw from the still-verifiable visible pose.
+      break;
+     }
+     visibleTicket=back;
+     const prism=retreat?emptyRegion:req.table;
+     const q=await native(s,prism);result.stagedProofs++;addNative(q,s);
+     const current=await currentGeometry();accountGeometry(current);
+     const clock=now();samples.commandAge.push(clock-req.stamp);
+     const geomOK=fresh(current.stamp,clock,250)&&(retreat?current.data?.edge===null:sameGeometry(admittedGeometry,current.data)&&h.touches()===touchStart&&clock<grant.expires);
+     if(!geomOK){if(!retreat)observe(current);failure('native geometry changed while proof in flight');flow.release(firstError);await withdraw(firstError);continue;}
+     const still=h.readDrawnSurface(visible),sameRestore=still?.id===back.id&&still?.stamp===back.stamp;
+     const checked=footAndPose(q,s,req);
+     const end=now();
+     const certificate=q.exact&&sameRestore&&fresh(req.stamp,end)&&fresh(s.stamp,end);
+     const receipt={proposalId:req.proposalId,frameId:s.id,stamp:req.stamp,meshEpoch:s.meshEpoch,geometryEpoch:req.geometryEpoch,grantGeneration:req.grantGeneration,targetId:req.targetId,surfaceLayers:q.r?.evaluatedMask??0,triangleIntersections:certificate?q.r.triangleIntersections:null,verifiedInsideVertices:certificate?q.r.verifiedInsideVertices:null,footSupported:certificate&&checked.foot.supported,kinematicSafe:certificate&&checked.kin.safe,sides:certificate?q.r.sides:null};
+     // Neither command nor source stamp is regenerated at return; the native
+     // receipt's request/frame/weights/epoch and actual layer mask must agree.
+     const resolved=flow.settle(receipt,{...input,now:end});
+     if(resolved.status!=='settled'||!resolved.proofAccepted){
+      const reason=!certificate?(q.error??(q.exact?'overdue source/command or replaced visible frame':q.r?.reason??'mismatched native echo')):!checked.foot.supported?'actual shoes moved':!checked.kin.safe?'joint/hip/knee or wrist target limit':resolved.frame?.reason??resolved.reason??'bilateral preflight/held band failed';
+      failure(reason,{stage:req.stage,target:prism,sourceAgeMs:end-s.stamp,commandAgeMs:end-req.stamp,foot:q.r?.foot,sides:q.r?.sides,kinematics:checked.kin,frame:resolved.frame?.phase??resolved.status});
+      if(!retreat)await withdraw(reason);else if(++noProgress>=3)break;
+      if(flow.state.phase==='idle'){result.retired=true;break;}continue;
+     }
+     noProgress=0;const frame=resolved.frame;
+     result.phases[frame.phase]=(result.phases[frame.phase]??0)+1;
+     if(req.stage==='preflight'){
+      // Endpoint stays in FBO: it is never rendered to the native window.
+      need(frame.preflightVerified&&frame.near===0&&frame.far===0&&!frame.mayWitness&&!frame.contact,'endpoint preflight advanced displayed progress');
+      result.preflightAccepted=true;observe(current);
+     }else{
+      const priorPose=visible,next=capture(frame.pose);
+      if(!exactPayload(s,next)||!exactWorld(next,req.world)||next.id!==back.id+1){visibleTicket=capture(priorPose);failure('visible draw did not match accepted staged candidate');await withdraw(firstError);break;}
+      visible=frame.pose;visibleTicket=next;result.applied++;
+      clipStart??=next.stamp;const shown={ms:next.stamp-clipStart,stage:frame.phase,present:!retreat,contact:false,frameId:next.id,pose:structuredClone(frame.pose)};clip.frames.push(shown);
+      if(retreat)afterReleaseFrames++;
+      const wrists=sides.map(s=>position(next,bones[s][2]));if(lastMeasure)samples.wristSteps.push(1000*Math.max(...wrists.map((w,j)=>norm(sub(w,lastMeasure[j])))));lastMeasure=wrists;
+      if(!retreat){
+       if(frame.phase==='held'){
+        const rendered=await native(next,target.table);result.visibleProofs++;addNative(rendered,next);
+        const realGeo=await currentGeometry();accountGeometry(realGeo);const verAt=now(),reRead=h.readDrawnSurface(visible);
+        const equal=rendered.exact&&fresh(next.stamp,verAt)&&reRead?.id===next.id&&reRead?.stamp===next.stamp&&sameGeometry(admittedGeometry,realGeo.data)&&fresh(realGeo.stamp,verAt,250)&&h.touches()===touchStart&&verAt<grant.expires;
+        const m=footAndPose(rendered,next,req);const witness=equal&&m.foot.supported&&m.kin.safe?{targetId:target.id,frameId:next.id,stamp:next.stamp,meshEpoch:next.meshEpoch,surfaceLayers:rendered.r.evaluatedMask,triangleIntersections:rendered.r.triangleIntersections,verifiedInsideVertices:rendered.r.verifiedInsideVertices,footSupported:m.foot.supported,sides:rendered.r.sides}:null;
+        const state=observe(realGeo,next,witness);
+        if(previousVisibleStamp!==null)samples.visibleGaps.push(next.stamp-previousVisibleStamp);previousVisibleStamp=next.stamp;
+        if(witness){result.contactWitnesses++;result.lastVisible={id:next.id,stamp:next.stamp,sides:witness.sides,feet:rendered.r.foot,sourceAgeMs:now()-next.stamp,phase:state.phase};}
+        if(state.contact){shown.contact=true;result.contact=true;result.firstContact??={id:next.id,elapsedMs:now()-started,phase:state.phase};stableSince??=next.stamp;}
+        if(!equal||state.phase==='released'){failure('independent visible support proof unavailable',{reason:rendered.error??rendered.r?.reason,sourceAge:verAt-next.stamp,state:state.phase});await withdraw(firstError);}
+        else if(state.contact&&next.stamp-stableSince>=120&&interruptAt===null){await withdraw('held dwell completed, shift and close',{shift:true});}
+        else if(result.visibleProofs>=30&&!result.contact){failure('no fresh 120ms bilateral visible dwell',state.phase);await withdraw(firstError);}
+       }else if(frame.phase==='egress'){failure('controller withdrew before visible support',frame.reason);await withdraw(firstError);}
+       else{const state=observe(current);if(state.phase==='released'){failure('geometry lease released during approach',state.reason);await withdraw(firstError);}}
+       if(!retreat&&interruptAt!==null&&frame.phase==='approach'&&frame.near>=interruptAt){result.interruptedAt={near:frame.near,far:frame.far,phase:frame.phase};await withdraw('mid-reach native geometry shift',{shift:true});}
+      }
+      if(retreat&&frame.phase==='idle'){result.retired=true;break;}
+     }
+     // Keep actual elapsed intervals, avoid forcing a simulated frame rate or
+     // filling gaps with fabricated pose timestamps.
+     if(now()-lap<16)await sleep(16-(now()-lap));
+    }
+    if(!retreat){failure('scenario did not withdraw');await withdraw(firstError);}
+    const released=result.oldTargetAfterRelease===null&&result.closed?.destroyed&&result.closed?.absent&&!result.closed?.contact;
+    result.passed=!firstError&&result.preflightAccepted&&result.retired&&released&&result.moved?.phase==='released'&&result.applied>0&&afterReleaseFrames>0&&(interruptAt===null?result.contact:!!result.interruptedAt&&!result.contact);
+    return result;
+   }catch(e){failure(String(e));return result;}
+   finally{
+    result.cause=firstError;result.phase=flow.state.phase;result.retired=result.retired&&flow.state.phase==='idle';
+    result.elapsedMs=now()-started;result.afterReleaseFrames=afterReleaseFrames;
+    result.metrics={ipcMs:stats(samples.ipc),sourceAgeMs:stats(samples.sourceAge),commandAgeMs:stats(samples.commandAge),kernelMs:stats(samples.kernel),geometryMs:stats(samples.geometry),geometryIntervalMs:stats(samples.intervals),visibleProofIntervalMs:stats(samples.visibleGaps),maxWristStepMm:maxOrNull(samples.wristSteps),maxFootDriftMm:maxOrNull(samples.footDrift),maxHipDriftMm:maxOrNull(samples.hipDrift),maxLegDriftMm:maxOrNull(samples.legDrift),maxWristErrorMm:maxOrNull(samples.wristError),maxLimbLengthDriftMm:maxOrNull(samples.lengthDrift)};
+    if(fixtureOpen){try{await cleanup();}catch(e){result.cleanupError=String(e);result.passed=false;}}
+   }
+  }
+  output.runs.push(await run('center',.496635, null));
+  // Separate grant and genuine changed-height owned window. A partial reach
+  // must retreat from its own current pose; never recreate a failed mesh or
+  // retry a stale candidate under the old grant.
+  if(output.runs[0].retired&&flow.state.phase==='idle')output.runs.push(await run('higher-interrupted',.501135,.28));
+  output.passed=output.runs.length===2&&output.runs.every(x=>x.passed);
+  if(output.passed)output.poseTrace=trace;
+  output.phase=flow.state.phase;output.cause=output.runs.find(x=>!x.passed)?.cause??(output.passed?null:'complete dynamic acceptance not reached');
+  return output;
+ }catch(e){output.cause=String(e);return output;}
+ finally{if(fixtureOpen)try{await cleanup();}catch(e){output.cleanupError=String(e);output.passed=false;}}
+}

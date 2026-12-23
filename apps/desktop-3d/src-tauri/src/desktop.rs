@@ -524,6 +524,7 @@ pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::
     });
     if super::surface_fixture::ready() {
         result["ledgePipeCheck"]=true.into();
+        result["ledgeFlowCheck"]=std::env::args().any(|v|v=="--with-forearm-flow").into();
         result["ledgePipeSource"]=std::env::var("AQUA_VERIFY_SURFACE_SOURCE_SHA").ok().into();
     }
     Ok(result)
