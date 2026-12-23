@@ -39,14 +39,25 @@ let stage = 'startup';
 const active = () => renderer && !paused && !dragging && !editing && !hidden && !document.hidden;
 const attention = createTailAttention(engine);
 // A granted window glance takes priority over an optional toy look.
-let toySight=null,edgeSight=null;
-function sight(owner,p){if(owner==='edge')edgeSight=p;else toySight=p;engine.setGazeTarget(edgeSight??toySight);}
+let toySight=null,edgeSight=null,touchSight=null,touchSightTimer=null,doubleClickMs=500;
+function updateSight(){engine.setGazeTarget(edgeSight??toySight??touchSight);}
+function sight(owner,p){if(owner==='edge')edgeSight=p;else toySight=p;updateSight();}
+function clearTouchSight(){clearTimeout(touchSightTimer);touchSightTimer=null;touchSight=null;updateSight();}
+function reflectTouch(point){
+  // Only a fleeting gaze overlay: no tactile/mood/interaction/life receipts.
+  // Never steal the existing book, authorized edge or autonomous toy attention.
+  if(!renderer||loading||hidden||paused||editing||dragging||edgeSight||toySight||currentPosture==='read')return false;
+  const target=renderer.gazeTarget([point.x,point.y],[frame.rootPosition[0],frame.rootPosition[1]+EYE_HEIGHT,frame.rootPosition[2]]);
+  if(!target)return false;
+  clearTimeout(touchSightTimer);touchSight=target;updateSight();
+  touchSightTimer=setTimeout(clearTouchSight,230);return true;
+}
 const toyGlance=createToyGlance({set:p=>sight('toy',p),project:(uv,root)=>renderer?.gazeTarget(uv,[root[0],root[1]+EYE_HEIGHT,root[2]])});
 let touchEpoch=0, touchSequence=0, ownBubble=false;
 const flukeBubble=createFlukeBubble();
 function bubbleLabel(){const b=$('[data-action=fluke-bubble]');if(b)b.textContent=flukeBubble.phase()==='idle'?'吹个泡泡':'收起泡泡';}
 function clearBubble(){ownBubble=false;if(flukeBubble.phase()!=='idle'){flukeBubble.clear();bubbleLabel();}}
-function clearTouch(){touchEpoch++;engine.clearTouch();clearBubble();}
+function clearTouch(){touchEpoch++;controls?.cancelInput();clearTouchSight();engine.clearTouch();clearBubble();}
 function launchBubble(quiet){
   if(flukeBubble.phase()!=='idle')return;
   if((!active()&&!verifying)||paused||hidden||editing||dragging||loading||manual||nav.moving()){
@@ -392,11 +403,13 @@ async function playAction(action,revision=shelfVersion){
   finally{if(token===generation)schedulePoll();}
 }
 
-function wire(onPosture = posture, contactCheck = null) {
+function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
   toyLayer??=createToyLayer({invoke,measured:()=>nav.measured(),request:playAction,report:e=>notice(String(e))});
   controls = installControls({
     toys:()=>playAction({kind:toyLayer.active()?'put_away':'offer'}),flukeBubble:offerBubble,
-    verifying, prefs, bubble, posture: onPosture,
+    verifying, prefs, doubleClickMs, posture:onPosture,
+    bubble:async action=>{if(gestureCheck&&action==='chat-open')gestureCheck.bubbleRequests++;await bubble(action);if(gestureCheck&&action==='chat-open')gestureCheck.bubbleReceipts++;},
+    reflect:(kind,point)=>{const shown=reflectTouch(point);if(gestureCheck&&shown)gestureCheck.reflections++;},
     pointer: trackPointer,
     editorInk: () => {
       const canvas=$('canvas');
@@ -425,13 +438,25 @@ function wire(onPosture = posture, contactCheck = null) {
       if (!value) {editing = false; if(edgeSource) await edgeSource.close();}
       if (!verifying) await visibility();
     },
+    prepareTouch:point=>{
+      if(point.part!=='tail')return point;
+      const owner=renderer,limiter=caudalLimiter,yaw=frame?.rootYaw??0;
+      const leaf=limiter?.supportsLeafPressure?owner?.pickElasticLeaf?.(point.x,point.y):null;
+      return {...point,localTouch:{epoch:touchEpoch,owner,limiter,yaw,leaf}};
+    },
     touch: async (kind,point) => {
+      const saved=point?.localTouch;
+      if(saved&&(saved.epoch!==touchEpoch||saved.owner!==renderer||saved.limiter!==caudalLimiter))return;
+      if(gestureCheck)gestureCheck.attempts++;
       touchSequence++;attention.interruptPrivate();if(ownBubble)clearBubble();
       const epoch=touchEpoch,owner=renderer,sample=contactCheck?.current;
-      const limiter=caudalLimiter,yaw=frame?.rootYaw??0;
-      const leaf=kind==='tail'&&point&&limiter?.supportsLeafPressure?owner?.pickElasticLeaf?.(point.x,point.y):null;
+      const limiter=caudalLimiter,yaw=saved?.yaw??frame?.rootYaw??0;
+      // Use the hit tested at release, rather than raycasting the moved tail
+      // again after the platform's double-click window has elapsed.
+      const leaf=saved?saved.leaf:kind==='tail'&&point&&limiter?.supportsLeafPressure?owner?.pickElasticLeaf?.(point.x,point.y):null;
       if(sample)sample.kind=kind;
       const result=await invoke('desktop_touch',{kind});
+      if(gestureCheck){gestureCheck.receipts++;if(result.accepted)gestureCheck.accepted++;}
       if(sample){sample.returned=true;sample.accepted=result.accepted;}
       if(!result.accepted||epoch!==touchEpoch||owner!==renderer||loading||hidden||paused||editing||dragging)return;
       // Record the mood for the next deliberate action; keep the currently carried
@@ -441,6 +466,9 @@ function wire(onPosture = posture, contactCheck = null) {
     },
     drag: async () => {
       if (dragging || ($('#lock').checked && !editing)) return;
+      // This isolated synthetic DOM fixture proves the normal drag route was
+      // selected, not an OS drag on the user's active input desktop.
+      if(gestureCheck){gestureCheck.dragRequests++;return;}
       dragging = true;
       try {
         await interrupt();
@@ -782,6 +810,7 @@ async function capturePoses() {
 
 try {
   const status = await invoke('desktop_status');
+  doubleClickMs=status.doubleClickMs??500;
   if (status.observeMotion) observeMotion = observeBodyMotion();
   verifying = status.verifying;
   if (status.imageCheck || status.voiceCheck || status.readbackCheck) {
@@ -811,7 +840,18 @@ try {
   let checkRig;
   if(status.edgeCheck||status.toyCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
-  if(status.editorRoutingCheck){
+  if(status.gestureCheck){
+    stage='private WebView2 pointer gestures';
+    const trace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0};
+    wire(posture,null,trace);await permit(false);
+    const {checkPointerGestures}=await import('./check_contact_surface.mjs');
+    const result=await checkPointerGestures({trace,invoke,doubleClickMs,switchForm,posture,
+      settle:()=>{for(let i=0;i<180;i++)stepBody(1/60);render(renderer,$('canvas'));},
+      nav,canvas:()=>$('canvas'),hit:(x,y)=>renderer.contactAt(x,y).part,
+      lock:value=>{if($('#lock').checked!==value)$('#lock').click();},
+      closeBubble:()=>bubble('close')});
+    await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
+  }else if(status.editorRoutingCheck){
     stage='real private Win32 editor routing';wire();await permit(false);
     const rows=[];
     const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -887,7 +927,7 @@ try {
   }else if(status.ledgeSupportCheck){
     stage='isolated native ledge and skinned soles';wire();await permit(true);
     const {checkLedgeSupport}=await import('./check_ledge_support.mjs');
-    const result=await checkLedgeSupport({invoke,posture,switchForm,canvas:()=>$('canvas'),rig:()=>checkRig,draw:p=>renderer.render(p,0,false,'#10244a',false),project:p=>renderer.projectPoint(p),step:()=>stepBody(1/60),pose:()=>frame,touches:()=>touchSequence});
+    const result=await checkLedgeSupport({invoke,doubleClickMs,posture,switchForm,canvas:()=>$('canvas'),rig:()=>checkRig,draw:p=>renderer.render(p,0,false,'#10244a',false),project:p=>renderer.projectPoint(p),step:()=>stepBody(1/60),pose:()=>frame,touches:()=>touchSequence});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
   }else if(status.contactSurfaceCheck){
     stage='visible skinned contact';const check={current:null};wire(posture,check);await permit(true);
@@ -911,7 +951,7 @@ try {
       },
       toyFrame:(p,yaw,dt)=>renderer.render(p,yaw,false,'#10244a',true,()=>bubbleInFrame(renderer,dt)),
       project:p=>renderer.projectPoint(p),flukeHit:(p,r)=>renderer.flukeContact(p,r),flukeAt:(f,p,r)=>renderer.flukeContactAt(f,p,r),probe:p=>controls.probe(p),
-      draw:(p,yaw,ball=null)=>renderer.render(p,yaw,false,'#10244a',true,ball),capture:fn=>{const e={alpha:[],kind:null,returned:false};check.current=e;try{fn();}finally{check.current=null;}return e;}});
+      draw:(p,yaw,ball=null)=>renderer.render(p,yaw,false,'#10244a',true,ball),capture:async fn=>{const e={alpha:[],kind:null,returned:false};check.current=e;try{fn();await new Promise(r=>setTimeout(r,doubleClickMs+100));for(let i=0;e.kind&&!e.returned&&i<60;i++)await new Promise(r=>setTimeout(r,15));}finally{check.current=null;}return e;}});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
   }else if(status.toyCheck){
     stage='virtual toy play';wire();await permit(true);
@@ -941,9 +981,9 @@ try {
     try{
       const contactCheck=status.edgeContactPair?{current:null}:null;
       wire(posture,contactCheck);await permit(false);await poll();
-      const host={captureTap:fn=>{
+      const host={doubleClickMs,captureTap:async fn=>{
         const evidence={alpha:[],kind:null,returned:false};contactCheck.current=evidence;
-        try{fn();}finally{contactCheck.current=null;}return evidence;
+        try{fn();await new Promise(r=>setTimeout(r,doubleClickMs+100));for(let i=0;evidence.kind&&!evidence.returned&&i<60;i++)await new Promise(r=>setTimeout(r,15));}finally{contactCheck.current=null;}return evidence;
       },source:edgeSource,rig:()=>checkRig,invoke,posture,switchForm,refreshLife:poll,authorizeMotion:()=>permit(true),
         prepareContactFrame:()=>render(renderer,$('canvas')),readPose:()=>frame,step:()=>stepBody(1/60),canvas:()=>$('canvas'),draw:p=>renderer.render(p),
         body:()=>({grant,generation,stroll,target:[...engine.getState().target],moving:nav.moving()}),

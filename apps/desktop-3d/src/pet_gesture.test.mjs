@@ -3,55 +3,66 @@ import { readFileSync } from 'node:fs'
 import { base } from './pet_gesture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { corners, gesture, handleScale, relativePoint, petGesture, visibleInkBounds, editorRectangle, inEditorRectangle, editorInkSnapshot, editorLine } from './pet_gesture.mjs'
+import { corners, gesture, handleScale, relativePoint, petGesture, visibleInkBounds, editorRectangle, inEditorRectangle, editorInkSnapshot, editorLine, tapArbiter } from './pet_gesture.mjs'
 
 const sample = (x, ms, id = 1, y = 140) => ({ screenX: x, screenY: y, timeStamp: ms, pointerId: id })
 
-test('regular gestures separate taps, a sustained stroke and a cancelled press', () => {
-  const input = petGesture(gesture())
-  input.begin(sample(50,0), false, 320)
-  assert.equal(input.move(sample(54,20)), undefined)
-  assert.equal(input.finish(sample(52,40)), 'tap')
-  assert.equal(input.finish(sample(52,41)), undefined)
-  input.begin(sample(50,0),false,320,{part:'head'})
-  assert.equal(input.move(sample(78,30,2)), undefined)
-  assert.equal(input.move(sample(62,40)), undefined)
-  assert.equal(input.move(sample(78,60)).action, 'stroke')
-  assert.equal(input.move(sample(52,90)), undefined)
-  assert.equal(input.move(sample(71,150)).action, 'stroke')
-  assert.equal(input.finish(sample(50,180)), undefined)
-  input.begin(sample(50,0), false, 320)
-  assert.equal(input.finish(sample(100,2)), undefined)
-  input.begin(sample(50,0), false, 320)
-  input.cancel()
-  assert.equal(input.finish(sample(50,2)), undefined)
-})
+test('single directional movement never becomes a pet; real visible reversal does',()=>{
+  const input=petGesture(gesture());
+  input.begin(sample(50,0),false,640,{part:'head',headSpan:80});
+  assert.equal(input.move(sample(62,20)),undefined);
+  assert.equal(input.move(sample(72,40)),undefined);
+  assert.equal(input.move(sample(60,80)).action,'stroke');
+  assert.equal(input.move(sample(75,100)),undefined);
+  assert.equal(input.move(sample(55,270)).action,'stroke');
+  assert.equal(input.finish(sample(50,310)),'stroke');
+  input.begin(sample(50,0),false,640,{part:'head',headSpan:80});
+  assert.equal(input.move(sample(70,20)),undefined);
+  assert.equal(input.move(sample(90,40)).action,'hold');
+  assert.equal(input.finish(sample(90,60)),'drop');
+  input.begin(sample(50,0),false,640,{part:'head',headSpan:80});
+  assert.equal(input.move(sample(72,50),{headInside:false}),undefined);
+  assert.equal(input.move(sample(55,100),{headInside:false}),undefined);
+  assert.equal(input.finish(sample(50,130)),undefined);
+  input.begin(sample(50,0),false,640,{part:'head',headSpan:80});
+  input.move(sample(72,40));input.cancel();
+  assert.equal(input.finish(sample(50,80)),undefined);
+});
 
-test('zone-aware drag holds body after 16px, head after 40px, and respects locked state', () => {
-  const input = petGesture(gesture())
-  // A body click becoming an 18px drag drops on release
-  input.begin(sample(100, 0), false, 320, { part: 'body', locked: false })
-  assert.equal(input.move(sample(110, 10)), undefined)
-  assert.deepEqual(input.move(sample(118, 20)), { action: 'hold', delta: { x: 18, y: 0 } })
-  assert.deepEqual(input.move(sample(125, 30)), { action: 'move', delta: { x: 25, y: 0 } })
-  assert.equal(input.finish(sample(125, 40)), 'drop')
+test('body drag, small head tap, wrong pointer and locked rubbing are distinct',()=>{
+  const input=petGesture(gesture());
+  input.begin(sample(100,0),false,640,{part:'body'});
+  assert.equal(input.move(sample(110,10)),undefined);
+  assert.equal(input.move(sample(118,20)).action,'hold');
+  assert.equal(input.finish(sample(125,40)),'drop');
+  input.begin(sample(100,0),false,640,{part:'head',headSpan:45});
+  assert.equal(input.move(sample(104,20)),undefined);
+  assert.equal(input.finish(sample(102,40,2)),undefined);
+  assert.equal(input.finish(sample(102,40)),'tap');
+  input.begin(sample(100,0),false,640,{part:'tail',locked:true});
+  assert.equal(input.move(sample(180,20)),undefined);
+  assert.equal(input.finish(sample(180,30)),undefined);
+  input.begin(sample(100,0),false,640,{part:'head',headSpan:45,locked:true});
+  assert.equal(input.move(sample(112,40)).action,'stroke');
+  assert.equal(input.move(sample(180,60),{headInside:false}),undefined);
+  assert.equal(input.finish(sample(180,80)),'stroke');
+});
 
-  // A short head swipe strokes; >40px transitions to hold
-  input.begin(sample(100, 0), false, 320, { part: 'head', locked: false })
-  assert.equal(input.move(sample(125, 20)).action, 'stroke')
-  assert.deepEqual(input.move(sample(145, 40)), { action: 'hold', delta: { x: 45, y: 0 } })
-  assert.equal(input.finish(sample(145, 50)), 'drop')
-
-  // Locked: never triggers hold in either zone, head swipe still strokes
-  input.begin(sample(100, 0), false, 320, { part: 'tail', locked: true })
-  assert.equal(input.move(sample(180, 20)), undefined)
-  assert.equal(input.finish(sample(180, 30)), undefined)
-
-  input.begin(sample(100, 0), false, 320, { part: 'head', locked: true })
-  assert.equal(input.move(sample(130, 20)).action, 'stroke')
-  assert.equal(input.move(sample(180, 40)), undefined)
-})
-
+test('native double click timing arbitrates pending receipts, including held-second and cancellation',()=>{
+  let t=0,next=0;const timers=new Map(),events=[],canvas={},head={canvas,part:'head'},other={canvas,part:'body'};
+  const queue=tapArbiter({doubleClickMs:600,now:()=>t,later:(fn,ms)=>{const id=++next;timers.set(id,{due:t+ms,fn});return id;},
+    clear:id=>timers.delete(id),settle:e=>events.push('receipt '+e.part),reflect:e=>events.push('reflect '+e.part),open:()=>events.push('chat')});
+  const advance=ms=>{const target=t+ms;for(;;){const ready=[...timers].filter(([,v])=>v.due<=target).sort((a,b)=>a[1].due-b[1].due)[0];if(!ready)break;
+    t=ready[1].due;timers.delete(ready[0]);ready[1].fn();}t=target;};
+  queue.tap(head);assert.deepEqual(events,['reflect head']);advance(639);
+  assert.deepEqual(events,['reflect head']);advance(1);assert.deepEqual(events,['reflect head','receipt head']);
+  events.length=0;queue.tap(head);advance(500);queue.hold(head);advance(700);
+  queue.tap(head);assert.equal(queue.double(head),true);assert.equal(queue.double(head),false);
+  advance(1000);assert.deepEqual(events,['reflect head','chat']);
+  events.length=0;queue.tap(head);advance(50);queue.hold(other);queue.tap(other);advance(1000);
+  assert.deepEqual(events,['reflect head','reflect body','receipt head','receipt body']);
+  events.length=0;queue.tap(head);queue.cancel();advance(1000);assert.deepEqual(events,['reflect head']);
+});
 test('editing has one pickup, a series of absolute offsets and one drop, never chat', () => {
   const input = petGesture(gesture())
   input.begin(sample(-40,0), true, 320)

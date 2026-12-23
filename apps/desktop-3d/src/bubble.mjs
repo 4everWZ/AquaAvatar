@@ -521,6 +521,28 @@ if (status?.bubbleGeometryCheck) await (await import('./check_bubble_edge.mjs'))
 else if (status?.readbackCheck) await import('./check_readback.mjs');
 else if (status?.voiceCheck) await import('./check_voice.mjs');
 else if (status?.imageCheck) await import('./check_image.mjs');
+else if(status?.gestureCheck){
+  // Private native fixture only: actual DOM, synthetic text. Never creates an
+  // assistant turn or reads the user's persistent chat store.
+  layoutFixture=true;++sequence;clearTimeout(timer);
+  const instance=String(performance.timeOrigin)+'-'+Math.random();
+  const reply=('第一段中文回复，换行后继续阅读。\n这是一条用于检验长回复阅读体验的完整消息。\n').repeat(22)+'回复完整结束标记';
+  const text=('中文输入草稿：保留换行和长文本。\nhttps://example.test/'+'a'.repeat(100)+'\n').repeat(6)+'末尾编辑标记';
+  chat={...chat,busy:false,messages:[...Array.from({length:6},(_,i)=>({role:i%2?'assistant':'user',text:'旧消息 '+i+'\n'+'旧记录。'.repeat(40)})),{role:'assistant',text:reply}]};
+  renderHistory();updateControls();draft.value=text;draft.dispatchEvent(new Event('input',{bubbles:true}));
+  const raf=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+  await raf();speech.scrollTop=45;draft.scrollTop=60;await raf();
+  const inspect=()=>({instance,mode:root.dataset.mode,draft:draft.value,reply:speech.textContent,
+      draftTop:draft.scrollTop,speechTop:speech.scrollTop,historyTop:messages.scrollTop,
+      viewport:[innerWidth,innerHeight],draftHeight:draft.clientHeight,speechHeight:speech.clientHeight});
+  await listen('aqua:gesture-bubble-probe',async({payload})=>{
+    if(payload==='expanded'){
+      await raf();messages.scrollTop=80;draft.scrollTop=55;await raf();root.dataset.gestureCapture='expanded';
+    }
+    await emit('aqua:gesture-bubble-state',inspect());
+  });
+  root.dataset.gestureCapture='compact';await emit('aqua:gesture-bubble-ready',inspect());
+}
 else if (status?.verifying) {
   const { checkBubble } = await import('./check_bubble.mjs');
   await checkBubble(async run => {

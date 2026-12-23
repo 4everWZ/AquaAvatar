@@ -95,78 +95,116 @@ export function gesture() {
   }
 }
 
-// Screen positions stay stable across native moves and changes of scale.
-// A visible body or tail drags after >16px; hair/head can be stroked
-// on short swipes and drags after >40px when unlocked.
+// Deferred single-click accounting. The WebView's actual dblclick event is
+// authoritative; no guessed coordinate/duration match opens a conversation.
+// The configured platform interval only determines when an unmatched click settles.
+export function tapArbiter({doubleClickMs,settle,reflect,open,valid=()=>true,
+    now=()=>performance.now(),later=(f,ms)=>setTimeout(f,ms),clear=id=>clearTimeout(id)}){
+  const interval=Math.max(100,Math.min(5000,Number(doubleClickMs)||500));
+  const margin=40;
+  let pending=[], held=false, timer=null;
+  const same=(a,b)=>a?.canvas===b?.canvas&&a?.part===b?.part;
+  function stop(){if(timer!==null)clear(timer);timer=null;}
+  function arm(){
+    stop();if(held||!pending.length)return;
+    timer=later(()=>{
+      timer=null;const t=now(),due=pending.filter(e=>e.deadline<=t);
+      pending=pending.filter(e=>e.deadline>t);
+      for(const entry of due)if(valid(entry))settle(entry);
+      arm();
+    },Math.max(0,Math.min(...pending.map(e=>e.deadline))-now()));
+  }
+  function hold(item){
+    const last=pending.at(-1);
+    held=Boolean(last&&same(last,item)&&now()-last.at<=interval+margin);
+    arm();
+  }
+  function release(){held=false;arm();}
+  function tap(item){
+    const t=now(),prior=pending.at(-1);
+    const pair=prior&&same(prior,item)&&(held||t-prior.at<=interval+margin);
+    held=false;
+    if(!pair)reflect(item);
+    if(pair)prior.deadline=Math.max(prior.deadline,t+margin);
+    pending.push({...item,at:t,deadline:t+interval+margin});
+    arm();
+  }
+  function double(item){
+    const first=pending.at(-2),second=pending.at(-1);
+    if(!first||!second||!same(first,second)||!same(second,item)||!valid(first)||!valid(second))return false;
+    pending.splice(-2,2);held=false;arm();open();return true;
+  }
+  return {hold,release,tap,double,cancel(){pending=[];held=false;stop();}};
+}
+
+// A head rub is a short path inside the visible head with a genuine reversal.
+// A directed path instead becomes a drag before it has any touch accounting.
+// Local thresholds are derived from the actual on-screen head chord (DIP),
+// independent of transparent HWND width. Locked head strokes remain available.
 export function petGesture(pointer) {
-  let start
-  let last
-  let moving = false
-  let edit = false
-  let held = false
-  let locked = false
-  let head = false
-  let travel = 0
-  let minTravel = 0
-  let emitted = -Infinity
-  const displacement = (a, b) => Math.hypot(a.screenX - b.screenX, a.screenY - b.screenY)
-  const matches = (e) => !!start && start.pointerId === e.pointerId
-
-  function clear() {
-    pointer.cancel()
-    start = last = undefined
-    moving = false
-    held = false
-  }
-
+  let start,last,edit,held,locked,head,stroke=false;
+  let travel=0,axis=null,reversal=0,emitted=-Infinity,headSpan=64;
+  const length=(a,b)=>Math.hypot(a.screenX-b.screenX,a.screenY-b.screenY);
+  const matches=e=>!!start&&e.pointerId===start.pointerId;
+  const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+  function clear(){pointer.cancel();start=last=undefined;held=false;stroke=false;}
   return {
-    begin(e, editing, width, options = {}) {
-      start = last = e
-      edit = editing
-      moving = false
-      held = false
-      locked = Boolean(options.locked)
-      head = options.part==='head'
-      travel = 0
-      minTravel = Math.max(12, width * .065)
-      emitted = -Infinity
-      pointer.begin(e.screenX, e.screenY, e.pointerId)
+    begin(e,editing,_width,options={}){
+      start=last=e;edit=editing;held=false;locked=Boolean(options.locked);head=options.part==='head';
+      travel=0;axis=null;reversal=0;emitted=-Infinity;stroke=false;
+      headSpan=clamp(Number(options.headSpan)||64,20,240);
+      pointer.begin(e.screenX,e.screenY,e.pointerId);
     },
-    move(e) {
-      if (!matches(e) || !start || !last) return
-      const first = pointer.move(e.screenX, e.screenY, e.pointerId)
-      moving ||= first
-      const delta = { x: e.screenX - start.screenX, y: e.screenY - start.screenY }
-      if (edit) return moving ? { action: first ? 'hold' : 'move', delta } : undefined
-
-      if (held) return { action: 'move', delta }
-      const distFromStart = displacement(e, start)
-      const holdThreshold = head ? 40 : 16
-      if (!locked && distFromStart > holdThreshold) {
-        held = true
-        return { action: 'hold', delta }
+    move(e,{headInside=true,headSpan:observed}={}){
+      if(!matches(e))return;
+      const first=pointer.move(e.screenX,e.screenY,e.pointerId);
+      const delta={x:e.screenX-start.screenX,y:e.screenY-start.screenY};
+      const d=length(e,start);
+      if(edit){
+        if(first)held=true;
+        return held?{action:first?'hold':'move',delta}:undefined;
       }
-      if (!head) {
-        last = e
-        return
+      if(held)return {action:'move',delta};
+      if(Number.isFinite(observed))headSpan=clamp(observed,20,240);
+      if(!head){
+        if(!locked&&d>16){held=true;return {action:'hold',delta};}
+        last=e;return;
       }
-      if (e.timeStamp - last.timeStamp > 300) travel = 0
-      travel += displacement(e, last)
-      last = e
-      if (!moving || travel < minTravel || e.timeStamp - emitted < 75) return
-      travel = 0
-      emitted = e.timeStamp
-      return { action: 'stroke', delta }
+      const segment=[e.screenX-last.screenX,e.screenY-last.screenY],step=Math.hypot(...segment);
+      if(e.timeStamp-last.timeStamp>300&&!stroke){travel=0;axis=null;reversal=0;}
+      last=e;
+      const rub=clamp(headSpan*.18,10,28),drag=clamp(headSpan*.42,22,55),reverse=clamp(headSpan*.07,4,10);
+      if(!headInside){
+        // A transparent boundary cannot contribute travel or reverse direction.
+        travel=0;axis=null;reversal=0;
+        if(!stroke&&!locked&&d>drag){held=true;return {action:'hold',delta};}
+        return;
+      }
+      if(step<1)return;
+      travel+=step;
+      if(!axis&&d>=Math.min(8,rub*.5))axis=[delta.x/d,delta.y/d];
+      if(axis){
+        const projection=segment[0]*axis[0]+segment[1]*axis[1];
+        if(projection<-.35*step)reversal+=-projection;
+        else if(projection>.35*step)reversal=0;
+      }
+      // Sticky classification: once a visible rub starts, a later move cannot
+      // silently become both a drag and a pet. A directed unlocked drag emits no stroke.
+      if(!stroke&&!locked&&d>drag&&reversal<reverse){held=true;return {action:'hold',delta};}
+      if(travel>=rub&&(locked||reversal>=reverse||stroke)&&e.timeStamp-emitted>=180){
+        stroke=true;travel=0;emitted=e.timeStamp;
+        return {action:'stroke',delta};
+      }
     },
-    finish(e) {
-      if (!matches(e)) return
-      pointer.move(e.screenX, e.screenY, e.pointerId)
-      const tap = pointer.finish(e.pointerId)
-      const drop = (edit && moving) || held
-      clear()
-      if (drop) return 'drop'
-      if (tap && !edit) return 'tap'
+    finish(e){
+      if(!matches(e))return;
+      pointer.move(e.screenX,e.screenY,e.pointerId);
+      const tap=pointer.finish(e.pointerId),drop=held,pet=stroke;
+      clear();
+      if(drop)return 'drop';
+      if(pet&&!edit)return 'stroke';
+      if(tap&&!edit)return 'tap';
     },
-    matches, cancel: clear,
-  }
+    matches,cancel:clear,
+  };
 }

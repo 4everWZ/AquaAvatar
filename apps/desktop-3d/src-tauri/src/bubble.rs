@@ -71,6 +71,17 @@ fn layout(bubble: &WebviewWindow, owner: &WebviewWindow, expanded: bool) -> Resu
 pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String> {
     let existing = app.get_webview_window("bubble");
     let verifying = super::desktop::verifying();
+    if action=="chat-open" {
+        if let Some(window)=existing.as_ref(){
+            // Preserve the same WebView, mode, draft, selection and scroll.
+            // Only an explicit close/toggle can destroy the conversation.
+            if !verifying {
+                window.show().map_err(|e|e.to_string())?;
+                window.set_focus().map_err(|e|e.to_string())?;
+            }
+            return Ok(());
+        }
+    }
     if action == "close"
         || (action == "chat"
             && existing
@@ -107,7 +118,7 @@ pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String
         return Ok(());
     }
     let (expanded, tab) = match action.as_str() {
-        "chat" | "compact" => (false, "chat"),
+        "chat" | "chat-open" | "compact" => (false, "chat"),
         "details" => (true, "chat"),
         "settings" => (true, "settings"),
         _ => return Err("未知的气泡操作。".into()),

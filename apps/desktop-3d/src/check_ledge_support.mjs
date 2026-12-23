@@ -45,7 +45,7 @@ export async function checkLedgeSupport(h){
     const rig=h.rig(),c=h.canvas(),control=createSoleSupport();let frame=h.pose();
     const indices=Object.fromEntries(['L','R'].map(s=>[s,rig.nodes.findIndex(n=>n.name===(form==='chibi'?'J_Bip_'+s+'_Foot':'foot.'+s))]));
     need(Object.values(indices).every(v=>v>=0),form+': missing foot binding');
-    const samples=footSkinSamples(rig,indices,shoeMaterial),ref=reference(await keepShoeAlpha(rig),c);
+    const samples=footSkinSamples(rig,indices,shoeMaterial),ref=reference(await keepShoeAlpha(rig),c,form);
     try{
       await ref.view.whenTexturesReady();h.draw(frame);
       const geometry=()=>projectSoles(samples,evaluatePoseWorldMatrices(rig.nodes,frame),h.project);let local=geometry();
@@ -103,7 +103,7 @@ export async function checkLedgeSupport(h){
       need(frames>=30&&holdMin>=-1.3&&holdMax<=1.8,form+': live raster stance drift '+JSON.stringify({frames,holdMin,holdMax}));
       // Tap a known visible shoe pixel via the normal body pointer path.
       const touches0=h.touches();h.draw(frame);pointer(c,raw.hits[Math.floor(raw.hits.length*.65)]);
-      for(let i=0;i<25&&h.touches()===touches0;i++)await sleep(15);
+      for(let i=0;i<Math.ceil(((h.doubleClickMs??500)+600)/15)&&h.touches()===touches0;i++)await sleep(15);
       need(h.touches()>touches0,form+': normal body did not observe elected touch');
       const touch=(await observe())[1];need(touch.phase==='released',form+': body touch retained standing');
       scene=form+' / moving';await start('approach',8);await land();

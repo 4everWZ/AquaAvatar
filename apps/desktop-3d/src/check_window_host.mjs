@@ -246,11 +246,12 @@ export async function checkWindowChoices(h,review,liveModel,timing,paired=false)
       priorReceipts=await interactions();
       const hit=control==='hit',{c,clientX,clientY}=contactPoint(hit);
       tapAt=performance.now();
-      gesture=h.captureTap(()=>{
+      gesture=await h.captureTap(()=>{
         for(const type of ['pointerdown','pointerup'])c.dispatchEvent(new PointerEvent(type,{bubbles:true,
           pointerType:'mouse',isPrimary:true,pointerId:21,button:0,buttons:type==='pointerdown'?1:0,clientX,clientY}));
       });
-      await sleep(Math.max(0,240-(performance.now()-tapAt)));
+      const receiptDelay=(h.doubleClickMs??500)+40;
+      await sleep(Math.max(0,receiptDelay+240-(performance.now()-tapAt)));
       ensure(hit?gesture.alpha.length===2&&gesture.alpha.every(n=>n>220)&&gesture.kind==='pet'
         :gesture.alpha.length===1&&gesture.alpha[0]===0&&gesture.kind===null,'renderer gesture mismatch '+JSON.stringify({trial:rows.length+1,control,gesture}));
       const touched=await readLife();
@@ -260,7 +261,7 @@ export async function checkWindowChoices(h,review,liveModel,timing,paired=false)
       ensure(eq(body,h.body()),'touch changed the navigation target or body owner: '+JSON.stringify({before:body,after:h.body()}));
       // The skin path samples the renderer twice; a miss samples it once. Move at the
       // same scheduled time in either arm. Refresh the still-far window just beforehand.
-      const due=tapAt+550;
+      const due=tapAt+receiptDelay+550;
       await sleep(Math.max(0,due-100-performance.now()));await s.pull();
       await sleep(Math.max(0,due-performance.now()));
     }
@@ -299,7 +300,7 @@ export async function checkWindowChoices(h,review,liveModel,timing,paired=false)
       ensure(hit?(Number.isFinite(r.touchAgeMs)&&r.touchAgeMs>=500&&r.touchAgeMs<2000):r.touchAgeMs===null,
         'touch was not current at review '+JSON.stringify({trial:rows.length+1,gesture,current:r}));
       ensure(minRead>.95,'rendered pose left its reading activity: '+minRead);
-      ensure(nearestAt-tapAt>=545&&nearestAt-tapAt<=590,'arm missed its scheduled contact-to-window interval: '+Math.round(nearestAt-tapAt));
+      ensure(nearestAt-tapAt>=((h.doubleClickMs??500)+40+545)&&nearestAt-tapAt<=((h.doubleClickMs??500)+40+590),'arm missed its scheduled contact-to-window interval: '+Math.round(nearestAt-tapAt));
       receipt=hit?after.at(-1):null;
     }
     const final=await readLife();

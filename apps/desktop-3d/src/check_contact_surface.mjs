@@ -6,9 +6,9 @@ import {checkFastFluke} from './check_fast_fluke.mjs';
 const need=(v,s)=>{if(!v)throw Error(s);};
 const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-export function reference(asset,canvas){
+export function reference(asset,canvas,form){
   const c=document.createElement('canvas');c.width=canvas.width;c.height=canvas.height;
-  const view=createBrowserGlRenderer(c),gl=c.getContext('webgl2');
+  const view=createBrowserGlRenderer(c,{desktopFramingScale:form==='mature'?1.12:1}),gl=c.getContext('webgl2');
   const keep={tail:0,shoe:0,face:0};
   const materials=asset.materials.map(m=>{
     const key=/Sapphire whale tail|sapphire silk and sky fluke/i.test(m.name)?'tail':
@@ -157,7 +157,7 @@ export async function checkContactSurface(h){
   for(const form of forms){
     if(form!=='chibi')await h.switchForm(form);
     await h.posture('idle');for(let i=0;i<160;i++)h.step();
-    const pose=h.readPose(), c=h.canvas(),w=c.width,ht=c.height,ref=reference(h.rig(),c);
+    const pose=h.readPose(), c=h.canvas(),w=c.width,ht=c.height,ref=reference(h.rig(),c,form);
     try{
       await ref.view.whenTexturesReady();let pair, yaw, colors;
       const moved=h.lift();
@@ -174,7 +174,7 @@ export async function checkContactSurface(h){
         // Rendering buffers may be discarded across an await; redraw before both the ordinary and contact readback.
         h.draw(frame,angle);const rgba=new Uint8Array(4);
         gl.readPixels(p[0],ht-1-p[1],1,1,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
-        const evidence=h.capture(()=>tap(c,p));
+        const evidence=await h.capture(()=>tap(c,p));
         for(let i=0;expected&&!evidence.returned&&i<120;i++)await sleep(15);
         const after=(await chat()).world_state.interactions;
         need(evidence.kind===expected,form+': wrong gesture '+JSON.stringify({p,expected,actual:evidence,rgba:[...rgba]}));
@@ -210,7 +210,7 @@ export async function checkContactSurface(h){
         if(visible){side=a;break;}
       }
       need(visible,form+': no exposed reading-tail surface');await checkedTap(visible,'tail',startPose,side);
-      h.draw(startPose,side);const again=h.capture(()=>tap(c,visible));
+      h.draw(startPose,side);const again=await h.capture(()=>tap(c,visible));
       for(let i=0;i<100&&!again.returned;i++)await sleep(10);
       need(again.returned&&again.kind==='tail'&&again.accepted===false,'repeat tail tap was accepted');
       const rig=h.rig(),ids=patterns=>patterns.map(re=>{const i=rig.nodes.findIndex(n=>re.test(n.name));need(i>=0,'missing expected joint '+re);return i;});
@@ -272,4 +272,111 @@ export async function checkContactSurface(h){
   const end=await chat();
   need(eq(start.messages,end.messages)&&eq(start.summary,end.summary)&&eq(start.memories,end.memories),'touch polluted permanent conversation');
   return {surface:report,chatTurnsAdded:end.messages.length-start.messages.length};
+}
+// Actual native WebView on its private non-input desktop: DOM PointerEvent
+// fixtures reach the production gesture handlers and real native ledger.
+// Native drag is intercepted only at its OS call boundary; no input injection.
+export async function checkPointerGestures(h){
+  const wait=ms=>new Promise(r=>setTimeout(r,ms)),rows=[],delay=h.doubleClickMs+100;
+  const counters=()=>({...h.trace});
+  const state=async()=>(await h.invoke('desktop_status')).chat;
+  const fail=(cond,text)=>{if(!cond)throw Error(text+' '+JSON.stringify(h.trace));};
+  function pointer(type,p,id=81){
+    const c=h.canvas(),box=c.getBoundingClientRect();
+    const x=box.left+p[0],y=box.top+p[1];
+    c.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'mouse',isPrimary:true,pointerId:id,
+      clientX:x,clientY:y,screenX:x,screenY:y,button:0,buttons:type==='pointerdown'||type==='pointermove'?1:0}));
+  }
+  function tap(p,id=81){pointer('pointerdown',p,id);pointer('pointerup',p,id);}
+  function dbl(p){const c=h.canvas(),box=c.getBoundingClientRect();c.dispatchEvent(new MouseEvent('dblclick',{
+      bubbles:true,clientX:box.left+p[0],clientY:box.top+p[1],detail:2,button:0}));}
+  function headChord(){
+    const c=h.canvas(),w=c.clientWidth,ht=c.clientHeight;
+    let best=[];
+    for(const y of [.20,.24,.28,.32,.36]){
+      const yy=Math.round(y*ht),xs=[];
+      // Start at the center and bracket the actual same-row visible head.
+      const mid=Math.round(w/2);
+      if(h.hit(mid/w,yy/ht)!=='head')continue;
+      let lo=mid,hi=mid;
+      for(let x=mid-5;x>=0&&h.hit(x/w,yy/ht)==='head';x-=5)lo=x;
+      for(let x=mid+5;x<w&&h.hit(x/w,yy/ht)==='head';x+=5)hi=x;
+      xs.push(lo,hi,yy);if(!best.length||hi-lo>best[1]-best[0])best=xs;
+    }
+    fail(best.length&&best[1]-best[0]>=30,'no real head chord');
+    return {p:[(best[0]+best[1])/2,best[2]],span:best[1]-best[0],w,ht};
+  }
+  const unchanged=(a,b)=>['attempts','receipts','accepted','dragRequests','bubbleRequests','bubbleReceipts'].every(k=>a[k]===b[k]);
+  for(const form of ['chibi','mature']){
+    await h.switchForm(form);await h.invoke('window_location',{target:[.5,1],stroll:null});await h.nav.sync();
+    await h.posture('idle');h.settle();
+    const {p,span}=headChord(),step=Math.max(10,Math.min(18,Math.floor(span/3)));
+    const transcript=(await state()).messages.length;
+    const {listen,emit}=window.__TAURI__.event;
+    let page=null,last=null,readyCount=0;
+    const stopReady=await listen('aqua:gesture-bubble-ready',({payload})=>{page=payload;readyCount++;});
+    const stopState=await listen('aqua:gesture-bubble-state',({payload})=>{last=payload;});
+    async function untilPage(which,condition){for(let i=0;i<150;i++){if(condition())return;await wait(30);}throw Error(which+' bubble state unavailable');}
+    async function probePage(mode){last=null;await emit('aqua:gesture-bubble-probe',mode);await untilPage('probe',()=>last!==null);return last;}
+    function samePage(a,b){return a.instance===b.instance&&a.mode===b.mode&&a.draft===b.draft&&
+      a.reply===b.reply&&Math.abs(a.draftTop-b.draftTop)<=1&&Math.abs(a.speechTop-b.speechTop)<=1&&Math.abs(a.historyTop-b.historyTop)<=1;}
+    // First local glance is immediate; only after native interval does the single touch settle.
+    await wait(2100);let before=counters();const ledger=(await state()).world_state.interactions;
+    tap(p);let instant=counters();
+    fail(instant.reflections===before.reflections+1&&unchanged(before,instant),'single micro reflection was not isolated');
+    await wait(delay);let after=counters(),native=(await state()).world_state.interactions;
+    fail(after.attempts===before.attempts+1&&after.receipts===before.receipts+1&&after.accepted===before.accepted+1,'single receipt not exactly once');
+    fail(JSON.stringify(native)===JSON.stringify([...ledger,'pet'].slice(-3)),'single native ledger mismatch');
+    rows.push({form,case:'单点',span,immediate:instant.reflections-before.reflections,receipt:after.accepted-before.accepted});
+    before=counters();tap(p);await wait(75);tap(p);dbl(p);dbl(p);await wait(delay);
+    after=counters();
+    fail(after.attempts===before.attempts&&after.accepted===before.accepted&&after.bubbleRequests===before.bubbleRequests+1&&after.bubbleReceipts===before.bubbleReceipts+1,'double did not open exactly once without receipt');
+    fail(after.reflections===before.reflections+1,'double micro reflection repeated');
+    rows.push({form,case:'双击',receipt:0,bubble:1,reflection:1});
+    await untilPage('ready',()=>page!==null);
+    const compact=await probePage('compact');
+    fail(compact.instance===page.instance&&compact.draft.endsWith('末尾编辑标记')&&compact.reply.endsWith('回复完整结束标记')&&compact.speechTop>0&&compact.draftTop>0,'native compact fixture missing scrollable text');
+    for(const mode of ['compact','expanded']){
+      if(mode==='expanded')await h.invoke('desktop_bubble',{action:'details'});
+      const old=await probePage(mode),count=counters();
+      if(mode==='expanded')fail(old.mode==='expanded'&&old.historyTop>0,'expanded fixture not actually scrolled');
+      tap(p);await wait(70);tap(p);dbl(p);await wait(delay);
+      const actual=await probePage('unchanged'),total=counters();
+      fail(readyCount===1&&samePage(old,actual)&&total.bubbleRequests===count.bubbleRequests+1&&
+        total.bubbleReceipts===count.bubbleReceipts+1&&total.attempts===count.attempts,'open bubble was recreated, changed, or double-accounted');
+      rows.push({form,case:'既开重复双击',mode,receipt:0,bubble:1,samePage:true,draftLength:actual.draft.length,
+        scroll:[actual.draftTop,actual.speechTop,actual.historyTop],viewport:actual.viewport});
+    }
+    stopReady();stopState();await h.closeBubble();await wait(100);
+    // Actual head reversals, no gesture receipt during hold, one on release.
+    await wait(2100);before=counters();pointer('pointerdown',p);pointer('pointermove',[p[0]+step,p[1]]);
+    await wait(40);pointer('pointermove',[p[0]-step,p[1]]);await wait(200);
+    pointer('pointermove',[p[0]+step,p[1]]);fail(counters().attempts===before.attempts,'rub accounted while held');
+    pointer('pointerup',p);await wait(150);after=counters();
+    fail(after.attempts===before.attempts+1&&after.receipts===before.receipts+1&&after.accepted===before.accepted+1&&after.dragRequests===before.dragRequests,'rub did not settle exactly once');
+    rows.push({form,case:'往复摸头',receipt:1,drag:0});
+    before=counters();pointer('pointerdown',p);pointer('pointermove',[p[0]+80,p[1]]);pointer('pointerup',[p[0]+80,p[1]]);await wait(delay);
+    after=counters();fail(after.dragRequests===before.dragRequests+1&&after.attempts===before.attempts,'directed drag selected touch');
+    rows.push({form,case:'单向拖',request:1,receipt:0});
+    before=counters();pointer('pointerdown',p);pointer('pointermove',[p[0]+step,p[1]]);pointer('pointercancel',p);pointer('pointerup',p);await wait(delay);
+    fail(unchanged(before,counters()),'cancelled press produced receipt or chat');rows.push({form,case:'取消',receipt:0});
+    before=counters();tap([1,1]);dbl([1,1]);await wait(delay);fail(unchanged(before,counters()),'transparent margin captured touch');rows.push({form,case:'透明边',receipt:0});
+    await wait(2100);before=counters();tap(p);window.dispatchEvent(new Event('blur'));await wait(delay);
+    after=counters();fail(after.accepted===before.accepted+1&&after.attempts===before.attempts+1,'completed tap was lost or duplicated after blur');
+    rows.push({form,case:'点完失焦',receipt:1});
+    // Native prefs lock still permits a real head contact, but no movement.
+    await wait(2100);h.lock(true);const location=await h.invoke('window_location',{target:null,stroll:null});
+    before=counters();pointer('pointerdown',p);pointer('pointermove',[p[0]+step,p[1]]);
+    pointer('pointermove',[p[0]-step,p[1]]);pointer('pointerup',p);await wait(150);
+    after=counters();fail(after.accepted===before.accepted+1&&after.dragRequests===before.dragRequests,'lock suppressed touch or requested movement');
+    fail(JSON.stringify(location)===JSON.stringify(await h.invoke('window_location',{target:null,stroll:null})),'locked rub moved native window');
+    h.lock(false);rows.push({form,case:'锁定摸头',receipt:1,moved:false});
+    // A pending real single tap cannot land in the next model.
+    before=counters();tap(p);
+    await h.switchForm(form==='chibi'?'mature':'chibi');await wait(delay);
+    after=counters();fail(after.attempts===before.attempts&&after.bubbleRequests===before.bubbleRequests,'form switch leaked pending tap');
+    rows.push({form,case:'换形',receipt:0});
+    fail((await state()).messages.length===transcript,'gestures created a conversation turn');
+  }
+  return {scope:'private real WebView2; DOM pointer events and native receipts, drag route only, no OS pointer injection',doubleClickMs:h.doubleClickMs,rows,trace:h.trace};
 }
