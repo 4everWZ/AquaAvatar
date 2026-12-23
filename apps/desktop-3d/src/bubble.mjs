@@ -553,7 +553,9 @@ else if(status?.gestureCheck){
   });
   root.dataset.gestureCapture='compact';await emit('aqua:gesture-bubble-ready',inspect());
 }
-else if (status?.verifying) {
+// The owner-action replay opens the real conversation to interrupt a toy. It
+// must not start the separate settings exercise that toggles the owner's lock.
+else if (status?.verifying && !status.airBallCheck) {
   const { checkBubble } = await import('./check_bubble.mjs');
   await checkBubble(async run => {
     // The isolated verification host owns the real native window. Supply text fixtures

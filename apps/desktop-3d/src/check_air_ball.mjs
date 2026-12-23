@@ -34,9 +34,13 @@ export async function checkAirBall(h){
   assert(!h.active(),'previous lease still active');
   assert(h.frame().locomotion==='ground'&&Math.hypot(...h.frame().rootVelocity)<.03,form+' did not settle into a real grounded idle '+JSON.stringify({actual:h.nav.measured(),root:h.frame().rootPosition,locomotion:h.frame().locomotion,velocity:h.frame().rootVelocity}));
  }
- async function offer(){
+ async function offer(scenario){
   await clickAction('air-ball');
-  await waitFor(()=>h.active(),'no real candidate proposal/lease for this rig after toolbar click');
+  try {await waitFor(()=>h.active(),'no proposal/lease');}
+  catch(error){
+   const status=await h.invoke('desktop_status'),life=status.chat?.world_state?.life,n=document.querySelector('#notice')?.textContent;
+   throw Error(h.form()+' '+scenario+': '+String(error)+'; '+JSON.stringify({notice:n,local:h.offerStatus(),life:{posture:life?.posture,revision:life?.revision,energy:life?.energy}}));
+  }
   const start=h.state();assert(start.revision===1&&!start.spent,'native offer invalid');
   h.render();return start;
  }
@@ -46,7 +50,7 @@ export async function checkAirBall(h){
   const events=h.trace(),compact=events.length>12?[events[0],events[Math.floor(events.length/3)],events[Math.floor(events.length*2/3)],...events.slice(-6)]:events;throw Error('visible hand contact did not produce one native receipt '+JSON.stringify({samples:events.length,compact,state:h.state(),hidden:document.hidden,adapter:adapter(),notice:document.querySelector('#notice')?.textContent,cadence:ticks.slice(-5)}));
  }
  for(const form of ['chibi','mature']){
-  await ready(form);h.trace();const start=await offer(),before=(await h.invoke('desktop_status')).chat;picture(form,0,'Offered',start.center);
+  await ready(form);h.trace();const start=await offer('first hand'),before=(await h.invoke('desktop_status')).chat;picture(form,0,'Offered',start.center);
   const receipt=await playUntilSpent();assert(receipt.revision===2&&receipt.spent&&!same(receipt.center,start.center)&&same(receipt.from,start.center),'invalid physical receipt');
   picture(form,1,'Hand contact',start.center);await h.poll();assert(h.state()?.revision===2,'native poll did not retain the receipt');
   assert((await h.invoke('desktop_status')).chat.messages.length===before.messages.length,'unexpected chat turn');
@@ -54,17 +58,17 @@ export async function checkAirBall(h){
   for(let j=0;j<15;j++){h.step();h.render();await sleep(16);}picture(form,2,'After contact',receipt.center);
   rows.push({form,case:'actual rendered touch',start,receipt,evidence});
   h.cancel();await sleep(50);await h.poll();await ready(form);h.trace();
-  const alternate=await offer(),other=await playUntilSpent(),otherHit=h.trace().find(e=>e.stage==='contact');
+  const alternate=await offer('second hand'),other=await playUntilSpent(),otherHit=h.trace().find(e=>e.stage==='contact');
   assert(otherHit&&otherHit.side!==evidence.side&&other.revision===2,'opposite reachable hand not used by repeated play');
   rows.push({form,case:'opposite visible hand',start:alternate,receipt:other,evidence:otherHit});
   h.cancel();await sleep(50);await h.poll();await ready(form);
-  const old=await offer();await clickAction('air-ball');await waitFor(()=>h.state()?.spent,'native owner nudge timed out');const nudged=h.state();assert(nudged?.revision===2&&nudged.spent,'owner nudge missing');
+  const old=await offer('owner nudge');await clickAction('air-ball');await waitFor(()=>h.state()?.spent,'native owner nudge timed out');const nudged=h.state();assert(nudged?.revision===2&&nudged.spent,'owner nudge missing');
   for(let i=0;i<24;i++){h.step();h.render();await sleep(16);}
   assert(h.state()?.revision===2&&same(h.state().center,nudged.center),'stale reach after user nudge');
   rows.push({form,case:'owner nudge',old,nudged});h.cancel();await sleep(50);await h.poll();
-  await ready(form);await offer();await clickAction('chat');await waitFor(()=>!h.active(),'chat did not revoke local interaction');await h.close();await h.poll();
+  await ready(form);await offer('open chat');const beforeLock=h.offerStatus().locked;await clickAction('chat');await waitFor(()=>!h.active(),'chat did not revoke local interaction');await h.close();await h.poll();assert(h.offerStatus().locked===beforeLock,'opening the conversation changed the owner lock');
   rows.push({form,case:'chat cancellation',active:h.active()});
-  await ready(form);const delayed=await offer();await sleep(2050);h.step();h.render();await h.poll();assert(!h.active(),'late presentation revived an expired reach');
+  await ready(form);const delayed=await offer('late frame');await sleep(2050);h.step();h.render();await h.poll();assert(!h.active(),'late presentation revived an expired reach');
   assert(!(h.trace().some(e=>e.stage==='contact')),'delayed frame invented a surface receipt');rows.push({form,case:'expired display frame',lease:delayed.lease,active:false});
  }
  if(h.saveSheet){const png=await new Promise(ok=>sheet.toBlob(ok,'image/png'));assert(png&&png.size<8_000_000,'invalid private witness sheet');await h.invoke('desktop_pose_sheet',{kind:'air_ball',png:Array.from(new Uint8Array(await png.arrayBuffer()))});}

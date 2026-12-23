@@ -629,7 +629,7 @@ try {
   if(airBallCheck){
     stage='private native air ball';wire();await permit(true);await poll();
     const {checkAirBall}=await import('./check_air_ball.mjs');
-    const result=await checkAirBall({form:()=>form,saveSheet:status.airBallLocalSheet===true,invoke,posture,switchForm,nav,poll,step:()=>stepBody(1/60),render:()=>render(renderer,$('canvas')),project:p=>renderer.projectPoint(p),trace:()=>airBallReview.splice(0),view:()=>airBall.view(),active:()=>airBall.active(),frame:()=>frame,controls,state:()=>airBall.state(),cancel:()=>airBall.cancel(),chat:()=>controls.command('chat'),close:()=>bubble('close')});
+    const result=await checkAirBall({form:()=>form,offerStatus:()=>({ready:airBall.canOffer(),next:nextAirSide,locked:$('#lock').checked,blocked:feedBlocked,posture:currentPosture,moving:nav.moving(),manual,grant,shelfVersion,life:currentLife,fluke:flukeBubble.phase(),toys:toyLayer?.active(),paused,hidden}),saveSheet:status.airBallLocalSheet===true,invoke,posture,switchForm,nav,poll,step:()=>stepBody(1/60),render:()=>render(renderer,$('canvas')),project:p=>renderer.projectPoint(p),trace:()=>airBallReview.splice(0),view:()=>airBall.view(),active:()=>airBall.active(),frame:()=>frame,controls,state:()=>airBall.state(),cancel:()=>airBall.cancel(),chat:()=>controls.command('chat'),close:()=>bubble('close')});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
   }else if(status.stomachDropCheck){
     stage='private visible stomach drop';const files=wire();await permit(false);await files.ready;await files.refresh();
