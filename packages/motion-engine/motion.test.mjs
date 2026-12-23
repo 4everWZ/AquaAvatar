@@ -24,6 +24,14 @@ import { AUTONOMY_MOODS } from './intent_encoder.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DT = 1 / 60;
 
+test('only registered affect keys influence a gesture', () => {
+  const base = encodeIntent({prompt:'read', mood:'unregistered-mood'}).vector;
+  for (const key of ['constructor', 'toString', 'hasOwnProperty']) {
+    assert.deepEqual(encodeIntent({prompt:'read', mood:key}).vector, base);
+  }
+  assert.notDeepEqual(encodeIntent({prompt:'read', mood:'cheerful'}).vector, base);
+});
+
 test('authorized Rust moods match continuous affect modifiers and change the actual neural pose', () => {
   const source = fs.readFileSync(path.join(__dirname, '../companion/src/autonomy.rs'), 'utf8');
   const list = source.match(/const\s+MOODS\s*:\s*&\[\s*&str\s*\]\s*=\s*&\[([\s\S]*?)\]\s*;/);

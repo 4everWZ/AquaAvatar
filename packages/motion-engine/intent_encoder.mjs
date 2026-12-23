@@ -425,7 +425,7 @@ export function encodeIntent(input, options = {}) {
   }
 
   // Preserve skill weights; adapt existing affect descriptors for known moods.
-  const affect = Object.hasOwn(AUTONOMY_AFFECTS, explicitMood)
+  const affect = Object.prototype.hasOwnProperty.call(AUTONOMY_AFFECTS, explicitMood)
     ? AUTONOMY_AFFECTS[explicitMood]
     : Object.values(SKILL_PROTOTYPES).find(proto => proto.mood === explicitMood);
   if (affect) {
