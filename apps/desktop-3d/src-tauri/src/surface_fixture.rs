@@ -7,6 +7,7 @@ use tauri::WebviewWindow;
 type Job = (Vec<u8>, mpsc::SyncSender<Result<Value, String>>);
 static SENDER: OnceLock<mpsc::SyncSender<Job>> = OnceLock::new();
 const WIRE: usize = 58768;
+const SWEPT_WIRE: usize = 12 + 2 * WIRE;
 fn permitted() -> bool {
     cfg!(debug_assertions)
         && super::ledge_fixture::enabled()
@@ -86,6 +87,30 @@ pub(crate) fn initialize() {
 }
 #[cfg(not(windows))]
 pub(crate) fn initialize() {}
+fn valid_frame(body: &[u8]) -> bool {
+    body.len() == WIRE
+        && body[..4] == *b"AQF3"
+        && u32::from_le_bytes(body[4..8].try_into().unwrap()) == 1
+        && u32::from_le_bytes(body[8..12].try_into().unwrap()) as usize == WIRE - 12
+}
+fn valid_swept_frame(body: &[u8]) -> bool {
+    body.len() == SWEPT_WIRE
+        && body[..4] == *b"AQFS"
+        && u32::from_le_bytes(body[4..8].try_into().unwrap()) == 1
+        && u32::from_le_bytes(body[8..12].try_into().unwrap()) as usize == SWEPT_WIRE - 12
+        && valid_frame(&body[12..12 + WIRE])
+        && valid_frame(&body[12 + WIRE..])
+}
+async fn ask_worker(body: Vec<u8>) -> Result<Value, String> {
+    let tx = SENDER.get().ok_or("表面证书未开启。")?;
+    let (reply, rx) = mpsc::sync_channel(1);
+    tx.try_send((body, reply))
+        .map_err(|_| "表面证书忙或已关闭。")?;
+    tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(Duration::from_millis(60)))
+        .await
+        .map_err(|_| "表面证书任务已结束。")?
+        .map_err(|_| "表面证书已超时。")?
+}
 #[tauri::command]
 pub(crate) async fn verify_ledge_surface(
     window: WebviewWindow,
@@ -97,19 +122,25 @@ pub(crate) async fn verify_ledge_surface(
     let tauri::ipc::InvokeBody::Raw(body) = request.body() else {
         return Err("需要当前帧的二进制观测。".into());
     };
-    if body.len() != WIRE
-        || body[..4] != *b"AQF3"
-        || u32::from_le_bytes(body[4..8].try_into().unwrap()) != 1
-        || u32::from_le_bytes(body[8..12].try_into().unwrap()) as usize != WIRE - 12
-    {
+    if !valid_frame(body) {
         return Err("当前帧观测长度或版本错误。".into());
     }
-    let tx = SENDER.get().ok_or("表面证书未开启。")?;
-    let (reply, rx) = mpsc::sync_channel(1);
-    tx.try_send((body.clone(), reply))
-        .map_err(|_| "表面证书忙或已关闭。")?;
-    tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(Duration::from_millis(60)))
-        .await
-        .map_err(|_| "表面证书任务已结束。")?
-        .map_err(|_| "表面证书已超时。")?
+    ask_worker(body.clone()).await
+}
+
+#[tauri::command]
+pub(crate) async fn verify_ledge_swept_surface(
+    window: WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Value, String> {
+    if window.label() != "main" || !ready() {
+        return Err("扫掠证书仅限本机隔离验收。".into());
+    }
+    let tauri::ipc::InvokeBody::Raw(body) = request.body() else {
+        return Err("需要相邻帧的二进制观测。".into());
+    };
+    if !valid_swept_frame(body) {
+        return Err("相邻帧观测长度或版本错误。".into());
+    }
+    ask_worker(body.clone()).await
 }

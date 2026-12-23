@@ -50,7 +50,7 @@ def registered_pair(root,profile):
 
 
 @contextmanager
-def own_surface_worker(root, enabled, preview_model=False):
+def own_surface_worker(root, enabled, preview_model=False, require_sweep=False):
     if preview_model and not enabled:
         raise RuntimeError('Repaired preview requires the private surface worker.')
     if not enabled:
@@ -74,6 +74,8 @@ def own_surface_worker(root, enabled, preview_model=False):
                 and ready.get('certificateSha256')==bind['cert']['sha256']
                 and ready.get('certificateBytes')==bind['cert']['byteLength'] and all(ready.get(k)==v for k,v in PROTOCOL.items())):
             raise RuntimeError('Unexpected surface worker, protocol or certificate profile.')
+        if require_sweep and not (ready.get('sweptMagic')=='AQFS' and ready.get('sweptProtocol')==1 and ready.get('sweptPacketBytes')==117548):
+            raise RuntimeError('Rebuild this private worker with the two-frame surface sweep before open-window egress.')
         handles=[msvcrt.get_osfhandle(proc.stdout.fileno()),msvcrt.get_osfhandle(proc.stdin.fileno())]
         for k,h in zip(envkeys,handles):os.set_handle_inheritable(h,True);os.environ[k]=str(h)
         os.environ[envkeys[2]]=bind['source']['sha256']

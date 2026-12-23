@@ -485,6 +485,7 @@ fn main() {
             desktop::desktop_pose_sheet,
             ledge_fixture::verify_ledge_fixture,
             surface_fixture::verify_ledge_surface,
+            surface_fixture::verify_ledge_swept_surface,
             bubble::desktop_bubble,
             bubble::desktop_bubble_data,
             home::desktop_home,

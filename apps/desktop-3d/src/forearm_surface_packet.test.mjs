@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {originalQSurfaceEncoder,matchesSurfaceReceipt} from './forearm_surface_packet.mjs';
+import {originalQSurfaceEncoder,matchesSurfaceReceipt,encodeSweptSurface,matchesSweptSurfaceReceipt} from './forearm_surface_packet.mjs';
 const table={xMin:-.14,xMax:.14,y:.497,zMin:.149,zMax:.280,thickness:.025};
 function sample(){
   const rig={nodes:Array.from({length:329},(_,i)=>({mesh:i<191?190-i:null})),meshes:Array.from({length:191},(_,i)=>({primitives:[i<33?{targets:Array(141)}:{}]}))};
@@ -25,4 +25,35 @@ test('a receipt binds its request, asset, frame and all demanded surface layers'
  assert.equal(matchesSurfaceReceipt(r,s,8),true);
  for(const wrong of [{assetEpoch:2},{poseFrameId:8},{weightFrameId:6},{evaluatedMask:1},{phase:'unknown'},{countsExact:false},{triangleIntersections:1}])assert.equal(matchesSurfaceReceipt({...r,...wrong},s,8),false);
  assert.equal(matchesSurfaceReceipt(r,s,9),false);assert.equal(matchesSurfaceReceipt(r,{...s,surfaceLayers:7},8),false);
+});
+
+function sweepSample(){
+ const {rig,s}=sample(),encode=originalQSurfaceEncoder(rig),from={...s,id:10,stamp:42},to={...s,id:11,stamp:45};
+ const receipt={requestId:11,assetEpoch:1,poseFrameId:11,weightFrameId:11,demandedMask:3,suppliedMask:3,evaluatedMask:3,phase:'clear',countsExact:true,triangleIntersections:0,verifiedInsideVertices:0};
+ return {encode,from,to,receipt,swept:{...receipt,swept:true,sweptClear:true,interpolation:'linear-vertex',fromPoseFrameId:10,fromWeightFrameId:10}};
+}
+test('sweep retains exactly two complete unchanged single-frame wire packets',()=>{
+ const {encode,from,to}=sweepSample(),wire=encodeSweptSurface(encode,from,to,table,11),h=new DataView(wire.buffer);
+ assert.equal(wire.length,117548);assert.equal(h.getUint32(0,true),0x53465141);
+ assert.equal(h.getUint32(4,true),1);assert.equal(h.getUint32(8,true),117536);
+ assert.deepEqual(wire.slice(12,58780),encode(from,table,11));
+ assert.deepEqual(wire.slice(58780),encode(to,table,11));
+});
+test('sweep rejects stale order, different source/layers, and wrong request identity',()=>{
+ const {encode,from,to}=sweepSample();
+ for(const [a,b,id] of [[from,{...to,id:12},12],[from,{...to,meshEpoch:2},11],
+    [from,{...to,surfaceLayers:7},11],[{...from,surfaceLayers:7},to,11],
+    [from,{...to,stamp:41},11],[from,to,10],[to,from,10]])
+    assert.throws(()=>encodeSweptSurface(encode,a,b,table,id));
+});
+test('endpoint-only or wrong/missing swept receipt cannot authorize display',()=>{
+ const {from,to,receipt,swept}=sweepSample();
+ assert.equal(matchesSurfaceReceipt(receipt,to,11),true);
+ assert.equal(matchesSweptSurfaceReceipt(receipt,from,to,11),false);
+ assert.equal(matchesSweptSurfaceReceipt(swept,from,to,11),true);
+ for(const p of [{...swept,sweptClear:false},{...swept,phase:'unknown'},
+    {...swept,fromPoseFrameId:9},{...swept,fromWeightFrameId:9},
+    {...swept,interpolation:'samples'},{...swept,triangleIntersections:1},
+    {...swept,evaluatedMask:1},{...swept,assetEpoch:2}])
+    assert.equal(matchesSweptSurfaceReceipt(p,from,to,11),false);
 });

@@ -53,6 +53,8 @@ def main() -> None:
                             creationflags=subprocess.CREATE_NO_WINDOW)
     reply = json.loads(result.stdout)
     manifest = binding["manifest"]
+    if any(reply.get(k)!=v for k,v in {"sweptMagic":"AQFS","sweptProtocol":1,"sweptPacketBytes":117548}.items()):
+        raise RuntimeError("Rebuilt worker lacks the bounded two-endpoint sweep.")
     if not reply.get("ready") or reply.get("protocol") != manifest["protocol"] or reply.get("assetEpoch") != 1 or reply.get("assetProfile") != args.profile or reply.get("certificateSha256") != binding["cert"]["sha256"] or reply.get("certificateBytes") != binding["cert"]["byteLength"] or any(
         reply.get(k) != manifest[k] for k in ("matrixCount", "morphPrimitiveCount", "weightCount", "payloadBytes")
     ):

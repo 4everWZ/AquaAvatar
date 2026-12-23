@@ -39,3 +39,31 @@ export function matchesSurfaceReceipt(r,s,requestId){
   return !!r&&!!s&&r.requestId===requestId&&r.assetEpoch===s.meshEpoch&&r.poseFrameId===s.id&&r.weightFrameId===s.id&&
     r.demandedMask===s.surfaceLayers&&r.suppliedMask===3&&r.phase==='clear'&&r.evaluatedMask===s.surfaceLayers&&r.countsExact===true&&r.triangleIntersections===0&&r.verifiedInsideVertices===0;
 }
+
+// Private two-frame transport. Each endpoint remains an ordinary, complete
+// original AQF3 packet; preserve its actual palette and effective morphs.
+// Caller supplies the last visible draw and the immediately following staged
+// candidate against the same unchanged finite prism. This asks no permission
+// and does not certify a frame until an exact native reply is observed.
+const SINGLE_WIRE=58768,SWEEP_WIRE=12+2*SINGLE_WIRE;
+export function encodeSweptSurface(encode,from,to,table,requestId){
+  if(typeof encode!=='function'||!uint(from?.id)||!uint(to?.id)||to.id!==from.id+1||
+     requestId!==to.id||!uint(from.meshEpoch)||from.meshEpoch!==to.meshEpoch||
+     from.surfaceLayers!==3||to.surfaceLayers!==3||
+     !Number.isFinite(from.stamp)||!Number.isFinite(to.stamp)||to.stamp<from.stamp)fail();
+  const a=encode(from,table,requestId),b=encode(to,table,requestId);
+  if(a?.byteLength!==SINGLE_WIRE||b?.byteLength!==SINGLE_WIRE)fail();
+  const out=new Uint8Array(SWEEP_WIRE),view=new DataView(out.buffer);
+  view.setUint32(0,0x53465141,true); // AQFS
+  view.setUint32(4,1,true);
+  view.setUint32(8,SWEEP_WIRE-12,true);
+  out.set(a,12);out.set(b,12+SINGLE_WIRE);
+  return out;
+}
+export function matchesSweptSurfaceReceipt(r,from,to,requestId){
+  return !!from&&!!to&&requestId===to.id&&to.id===from.id+1&&
+    from.meshEpoch===to.meshEpoch&&from.surfaceLayers===3&&to.surfaceLayers===3&&
+    r?.swept===true&&r.sweptClear===true&&r.interpolation==='linear-vertex'&&
+    r.fromPoseFrameId===from.id&&r.fromWeightFrameId===from.id&&
+    matchesSurfaceReceipt(r,to,requestId);
+}
