@@ -13,13 +13,14 @@ pub(super) struct AutonomySession {
     verify_idle_seconds: Option<u64>,
     residence: Option<(Instant, [f64; 2])>,
     pointer_review: Option<Instant>,
+    bubble: crate::life::toys::BubbleOpportunity,
     // Only consecutive permitted samples of this own desktop nap count.
     watched_rest: Option<(u64, Instant, Instant)>,
 }
 
 impl AutonomySession {
     pub(super) fn new() -> Self {
-        Self { desktop: false, next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None, residence: None, pointer_review: None, watched_rest: None }
+        Self { desktop: false, next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None, residence: None, pointer_review: None, watched_rest: None, bubble: Default::default() }
     }
 
     fn clock(&self, world: &WorldState, busy: bool) -> Clock {
@@ -83,6 +84,7 @@ impl Session {
         self.autonomy.dwell();
         self.autonomy.residence = None;
         self.autonomy.watched_rest = None;
+        self.autonomy.bubble = Default::default();
         if next != self.world.life {
             if let Err(error) = self.commit_life(store, id, clock, next.clone()) {
                 // Cancellation revokes local authorization even if the disk is
@@ -142,6 +144,7 @@ impl Chat {
         next.toy_action(span_x,revision,action,context,clock)?;
         session.commit_life(&self.store,id,clock,next)?;
         session.autonomy.context=Some(context);
+        session.autonomy.bubble=Default::default();
         session.autonomy.dwell();
         let out=session.world.life_snapshot();
         state.cancel_autonomy_run(Some(id));
@@ -203,10 +206,29 @@ impl Chat {
         next.motion_receipt(revision, point, outcome, clock)?;
         session.commit_life(&self.store, id, clock, next)?;
         session.autonomy.motion_dwell(clock.lively, outcome);
-        session.autonomy.residence = Some((Instant::now(), point));
+        let now=Instant::now();
+        session.autonomy.residence = Some((now, point));
         let snapshot = session.world.life_snapshot();
+        let beside=snapshot.toys.as_ref().is_some_and(|r|r.initiator==crate::life::toys::PlayInitiator::Aqua && r.phase==crate::life::toys::PlayPhase::Beside);
+        session.autonomy.bubble.arrive(revision,snapshot.revision,beside,now);
         state.cancel_autonomy_run(Some(id));
         Ok(snapshot)
+    }
+
+    /// A transient visual cue for the authorized main window only. Nothing is
+    /// added to life history or chat, including when the renderer drops it.
+    pub fn take_play_bubble_if(&self, id: usize, revision: u64, context: AutonomyContext, authorized: impl Fn() -> bool) -> Result<bool,String> {
+        use autonomy::Attention::{Engaged, Focused};
+        let mut state=self.state.lock().map_err(|_|"无法读取生活状态。")?;
+        let foreground=state.active.is_some() || state.invitation.is_some();
+        let s=id.checked_sub(1).and_then(|i|state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        if s.world.life.revision()!=revision || !authorized() {return Ok(false);}
+        let now=Instant::now();
+        let clock=s.autonomy.clock(&s.world,foreground);
+        let quiet=s.world.last_direct_contact_age(now).is_none_or(|age|age.as_secs()>=crate::life::toys::QUIET_NAP_SECS);
+        let allowed=quiet && !foreground && !s.restore_pending && clock.lively && (6..23).contains(&clock.hour)
+            && context.eligible() && !context.fullscreen && context.pointer.is_none() && !matches!(context.attention,Focused|Engaged);
+        Ok(s.autonomy.bubble.take(revision,allowed,s.world.life.energy(),now))
     }
 
     /// Poll the life scheduler and optionally run one bounded decision.
@@ -252,8 +274,9 @@ impl Chat {
             let quiet = session.autonomy.observe_rest(now, next.watched_nap(), observing);
             let contact_quiet = session.world.last_direct_contact_age(now).is_none_or(|age|age.as_secs()>=crate::life::toys::QUIET_NAP_SECS);
             next.autonomy_poll(context, clock);
-            next.consider_own_play(view_widths,context,clock,quiet,observing && contact_quiet && authorized());
+            let own_outing=next.consider_own_play(view_widths,context,clock,quiet,observing && contact_quiet && authorized());
             session.commit_life(&self.store, id, clock, next)?;
+            if own_outing {session.autonomy.bubble=crate::life::toys::BubbleOpportunity::Walking(session.world.life.revision());}
             session.reading_visible = context.visible && clock.can_read;
             if session.autonomy.daytime_verify { session.world.refresh_with_clock(Instant::now(), 14, 1); }
             let stationary = session.world.life.autonomy_stationary();

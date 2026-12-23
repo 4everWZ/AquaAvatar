@@ -107,6 +107,17 @@ export async function checkPlayToys(h){
     const raster=layer.querySelector('canvas'),maxW=cellW-10,maxH=cellH-84,ratio=Math.min(maxW/innerWidth,maxH/innerHeight),
       dw=innerWidth*ratio,dh=innerHeight*ratio,x=ox+(cellW-dw)/2,y=oy+6+(maxH-dh)/2;
     art.drawImage(character,x,y,dw,dh);if(!layer.hidden)art.drawImage(raster,x,y,dw,dh);
+    if(h.autonomous&&sceneIndex===3){
+      // Enlarge the same part of each actual scene, including the interrupted control.
+      const uv=h.flukeTip(),zoomW=104,zoomH=78,sw=Math.min(character.width,character.height)*.26,sh=sw*zoomH/zoomW;
+      if(uv){
+        const x=Math.max(0,Math.min(character.width-sw,uv[0]*character.width-sw*.43)),y=Math.max(0,Math.min(character.height-sh,uv[1]*character.height-sh*.5));
+        const zx=ox+cellW-zoomW-13,zy=oy+11;
+        art.fillStyle='#e7f1f3';art.fillRect(zx,zy,zoomW,zoomH);
+        art.drawImage(character,x,y,sw,sh,zx,zy,zoomW,zoomH);art.strokeStyle='#80a0a3';art.strokeRect(zx,zy,zoomW,zoomH);
+        art.fillStyle='#385266';art.font='12px "Microsoft YaHei", sans-serif';art.fillText('尾叶局部',zx+3,zy+zoomH-3);
+      }
+    }
     art.fillStyle='#f5fbfb';art.font='bold 18px "Microsoft YaHei", sans-serif';art.fillText(label,ox+14,oy+cellH-47);
     art.fillStyle='#bad5dd';art.font='14px "Microsoft YaHei", sans-serif';
     art.fillText(sub+' ｜ HWND ('+at.map(n=>n.toFixed(3)).join(', ')+')',ox+14,oy+cellH-20);
@@ -134,17 +145,45 @@ export async function checkPlayToys(h){
     const initialRGBA=[pixels('pearl').rgba,pixels('coral').rgba];
     for(let n=0;n<18&&h.nav.moving();n++)await h.nav.follow(h.step());
     sample('02　自己睡醒、出发','实际等了 '+slept+' 秒，自动选中珍珠',await actual());
-    const visited=await arrive(chosen);sample('03　在玩具旁停下','角色到位，原生窗口已回读',visited.at);
-    const t=performance.now();let ended=null;
+    const visited=await arrive(chosen),t=performance.now(),initialTouches=(await status()).world_state.interactions;
+    assert(h.bubblePhase()==='idle'&&chosen.energy>=70,'bubble preceded confirmed arrival or expected rested fixture');
+    async function touchHead(){
+      const {c,clientX,clientY}=face.contactPoint(true);
+      for(const type of ['pointerdown','pointerup'])c.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'mouse',isPrimary:true,pointerId:24,button:0,buttons:type==='pointerdown'?1:0,clientX,clientY}));
+      await wait(async()=>eq((await status()).world_state.interactions,[...initialTouches,'pet'].slice(-3)),'accepted touch on the pet');
+    }
+    if(h.interrupt==='arrival'){
+      await touchHead();sample('03　被主人摸了摸','继续陪在玩具旁，不再吹泡泡',visited.at);
+    }
+    let ended=null,launches=0,elapsed=null,ink=0,settled=false;
     while((performance.now()-t)<30000){
-      const l=await h.poll();if(!l.toys){ended=l;break;}assert(l.toys.phase==='beside'&&!l.motion,'interrupted instead of dwelling');await sleep(950);
+      const l=await h.poll();if(!l.toys){ended=l;break;}assert(l.toys.phase==='beside'&&!l.motion,'interrupted instead of dwelling');
+      if(h.bubblePhase()!=='idle'){
+        launches++;assert(h.interrupt!=='arrival'&&launches===1,'unexpected autonomous repeat or post-touch bubble');
+        elapsed=+((performance.now()-t)/1000).toFixed(3);
+        const c=h.canvas(),gl=c.getContext('webgl2'),buf=()=>{const a=new Uint8Array(c.width*c.height*4);gl.readPixels(0,0,c.width,c.height,gl.RGBA,gl.UNSIGNED_BYTE,a);return a;};
+        h.draw(h.readPose());const off=buf();h.bubbleFrame(0);const on=buf();
+        for(let k=0;k<on.length;k+=4)if(Math.max(...[0,1,2,3].map(i=>Math.abs(on[k+i]-off[k+i])))>12)ink++;
+        assert(ink>=10,'free bubble was hidden at the normal camera angle: '+ink);
+        if(h.interrupt==='flight'){
+          await touchHead();assert(h.bubblePhase()==='idle','actual touch left the autonomous bubble floating');
+          sample('03　泡泡玩到一半','摸她一次，她收回注意力',visited.at);
+        }else{
+          sample('03　自己吹了个泡泡','先看珍珠，再玩一会；没有点菜单',visited.at);
+          for(let i=0;i<38&&h.bubblePhase()!=='idle';i++){h.step();h.bubbleFrame(.1);}
+        }
+        settled=h.bubblePhase()==='idle';assert(settled,'sphere or pop retained after its finite flight');
+      }
+      await sleep(850);
     }
     const dwell=Math.round((performance.now()-t)/100)/10,after=await status();
+    assert(launches===(h.interrupt==='arrival'?0:1),'expected a single optional bubble after arrival, got '+launches);
+    assert(eq(after.world_state.interactions,h.interrupt?[...initialTouches,'pet'].slice(-3):initialTouches),'private play wrote a user touch');
     assert(ended?.posture==='idle'&&!ended.motion&&!h.nav.moving()&&document.querySelector('.toy-stage').hidden&&dwell>=22.5,'round did not end at rest after its actual dwell '+JSON.stringify({dwell,ended}));
     assert(eq(transcripts.messages,after.messages)&&eq(transcripts.memories,after.memories)&&eq(transcripts.summary,after.summary),'automatic play wrote chat');
     sample('04　自己收起，回到空闲','实际停留 '+dwell+' 秒，没有新路线',await actual());
     await saveSheet();return {source:chosen.toys.initiator,menuOffers:0,actualNapSeconds:slept,scheduledNapSeconds:due,napPolls:polls,stateEvents:chosen.recent_events,atStart:initial,bodyEnergy:chosen.energy,
-      selected:chosen.toys.target,beadRGBA:initialRGBA,visit:visited,actualDwellSeconds:dwell,endedPosture:ended.posture,chatTurnsAdded:after.messages.length-transcripts.messages.length};
+      selected:chosen.toys.target,beadRGBA:initialRGBA,visit:visited,bubble:{launches,elapsed,visiblePixels:ink,settled,interrupted:h.interrupt},actualDwellSeconds:dwell,endedPosture:ended.posture,chatTurnsAdded:after.messages.length-transcripts.messages.length};
   }
   const center=x=>x+.08/spanX;
   const startA=await start([center(.305)+.045,.65]);const {l:a,ink}=await offer();

@@ -50,6 +50,42 @@ pub enum ToyAction {
     PutAway,
 }
 
+/// A private-life gesture can follow one native self-initiated visit. This lease
+/// is not persisted or included in snapshots, transcripts or model prompts.
+#[derive(Default)]
+pub(crate) enum BubbleOpportunity {
+    #[default]
+    None,
+    Walking(u64),
+    Resting { revision: u64, arrived: std::time::Instant },
+}
+
+impl BubbleOpportunity {
+    pub(crate) fn arrive(&mut self, walk: u64, rest: u64, beside: bool, now: std::time::Instant) {
+        *self = if beside && matches!(self, Self::Walking(r) if *r == walk) {
+            Self::Resting { revision: rest, arrived: now }
+        } else { Self::None };
+    }
+
+    pub(crate) fn take(&mut self, revision: u64, allowed: bool, energy: u8, now: std::time::Instant) -> bool {
+        // A refreshed pet may have energy for the pearls (60) but skip the extra play (70).
+        if !allowed || energy < 70 { *self = Self::None; return false; }
+        match self {
+            Self::Walking(r) if *r == revision => return false,
+            Self::Resting { revision: r, arrived } if *r == revision => {
+                let Some(age) = now.checked_duration_since(*arrived) else { *self=Self::None; return false; };
+                // Let her look at the pearl first. A sleeping/stalled view gets no replay.
+                if age < std::time::Duration::from_secs(3) { return false; }
+                *self = Self::None;
+                return age <= std::time::Duration::from_secs(8);
+            }
+            _ => {}
+        }
+        *self=Self::None;
+        false
+    }
+}
+
 impl ToyRound {
     fn laid(at: [f64; 2]) -> Self {
         // The same local patch has the same two locations, independent of the
@@ -296,6 +332,34 @@ mod tests {
         assert_eq!(l.posture(), "idle");
         assert!(l.snapshot().recent_events.iter().any(|x| x == "睡醒了"));
         (l, due)
+    }
+    #[test]
+    fn only_a_current_undisturbed_rested_visit_can_release_one_bubble() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let lease = || {
+            let mut v = BubbleOpportunity::Walking(9);
+            assert!(!v.take(9, true, 70, now));
+            v.arrive(9, 10, true, now);
+            v
+        };
+        let mut v=lease();
+        assert!(!v.take(10,true,70,now+Duration::from_millis(2999)));
+        assert!(v.take(10,true,70,now+Duration::from_secs(3)));
+        assert!(!v.take(10,true,70,now+Duration::from_secs(4)));
+        for (revision, allowed, energy, seconds) in [(10,false,74,1),(10,true,69,3),(10,true,70,9),(11,true,70,3)] {
+            let mut x=lease();
+            assert!(!x.take(revision,allowed,energy,now+Duration::from_secs(seconds)));
+            assert!(!x.take(10,true,72,now+Duration::from_secs(5)),"a lost opportunity returned");
+        }
+        for (walk, beside) in [(8,true),(9,false)] {
+            let mut x=BubbleOpportunity::Walking(9);
+            x.arrive(walk,10,beside,now);
+            assert!(!x.take(10,true,72,now+Duration::from_secs(3)));
+        }
+        let mut restarted=BubbleOpportunity::default();
+        restarted.arrive(9,10,true,now);
+        assert!(!restarted.take(10,true,72,now+Duration::from_secs(3)));
     }
     #[test]
     fn the_same_observed_nap_can_yield_play_or_leave_normal_choices_open() {

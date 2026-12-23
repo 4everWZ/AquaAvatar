@@ -1,4 +1,4 @@
-// One owner-initiated bubble in Aqua's local 3-D scene. Its trajectory is set
+// One bubble in Aqua's local 3-D scene. Its trajectory is set
 // once at release. Skin motion may catch it or miss it; screen overlap has no vote.
 export function createFlukeBubble(){
   let phase='idle',ball=null,origin=null,travel=0,lived=0,burst=0,side=1;

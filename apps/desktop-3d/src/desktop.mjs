@@ -39,22 +39,30 @@ const attention = createTailAttention(engine);
 let toySight=null,edgeSight=null;
 function sight(owner,p){if(owner==='edge')edgeSight=p;else toySight=p;engine.setGazeTarget(edgeSight??toySight);}
 const toyGlance=createToyGlance({set:p=>sight('toy',p),project:(uv,root)=>renderer?.gazeTarget(uv,[root[0],root[1]+EYE_HEIGHT,root[2]])});
-let touchEpoch=0;
+let touchEpoch=0, touchSequence=0, ownBubble=false;
 const flukeBubble=createFlukeBubble();
 function bubbleLabel(){const b=$('[data-action=fluke-bubble]');if(b)b.textContent=flukeBubble.phase()==='idle'?'吹个泡泡':'收起泡泡';}
-function clearBubble(){if(flukeBubble.phase()!=='idle'){flukeBubble.clear();bubbleLabel();}}
+function clearBubble(){ownBubble=false;if(flukeBubble.phase()!=='idle'){flukeBubble.clear();bubbleLabel();}}
 function clearTouch(){touchEpoch++;engine.clearTouch();clearBubble();}
+function launchBubble(quiet){
+  if(flukeBubble.phase()!=='idle')return;
+  if((!active()&&!verifying)||paused||hidden||editing||dragging||loading||manual||nav.moving()){
+    if(!quiet)notice('等她停下来再吹泡泡吧。');return;
+  }
+  const launch=renderer.flukeLaunch(flukeBubble.side());
+  if(!launch){if(!quiet)notice('当前绑定没有可用的尾叶。');return;}
+  if(flukeBubble.release(launch.point,launch.height))ownBubble=quiet;
+  bubbleLabel();
+}
 function offerBubble(){
   if(flukeBubble.phase()!=='idle'){clearBubble();return;}
-  if((!active()&&!verifying)||paused||hidden||editing||dragging||loading||manual||nav.moving())return notice('等她停下来再吹泡泡吧。');
-  const launch=renderer.flukeLaunch(flukeBubble.side());if(!launch)return notice('当前绑定没有可用的尾叶。');
-  flukeBubble.release(launch.point,launch.height);bubbleLabel();
+  launchBubble(false);
 }
 function bubbleInFrame(view,dt){
   if(flukeBubble.phase()==='idle')return null;
   if(manual||nav?.moving()){clearBubble();return null;}
   if(dt!=null){const phase=flukeBubble.phase();if(flukeBubble.tick(dt,(p,r)=>view.flukeContact(p,r)))engine.noteTouch('tail');
-    if(flukeBubble.phase()!==phase)bubbleLabel();}
+    if(flukeBubble.phase()!==phase){if(flukeBubble.phase()==='idle')ownBubble=false;bubbleLabel();}}
   return flukeBubble.view();
 }
 let observeMotion, edgeSource, captureRig; // No ordinary startup source or watcher.
@@ -244,10 +252,12 @@ async function poll() {
   clearTimeout(pollTimer);
   const token = ++generation;
   try {
-    const observation = attention.observe();
+    const observation = attention.observe(), sent=performance.now(), beforeTouch=touchSequence;
     const result = await invoke('desktop_life', { generation: grant, pointer: observation.cue });
     if (token !== generation) return;
     await applyLife(result, observation);
+    if(result.play_bubble && token===generation && beforeTouch===touchSequence && !result.blocked && !$('#lock').checked && performance.now()-sent<=1500
+       && result.life.toys?.initiator==='aqua' && result.life.toys.phase==='beside')launchBubble(true);
     return result.life;
   } catch (error) {
     if (verifying) throw error;
@@ -382,6 +392,7 @@ function wire(onPosture = posture, contactCheck = null) {
       if (!verifying) await visibility();
     },
     touch: async kind => {
+      touchSequence++;if(ownBubble)clearBubble();
       const epoch=touchEpoch,owner=renderer,sample=contactCheck?.current;
       if(sample)sample.kind=kind;
       const result=await invoke('desktop_touch',{kind});
@@ -782,7 +793,9 @@ try {
   }else if(status.toyCheck){
     stage='virtual toy play';wire();await permit(true);
     const {checkPlayToys}=await import('./check_play_toys.mjs');
-    const result=await checkPlayToys({invoke,posture,nav,poll,autonomous:status.selfPlayCheck,step:()=>stepBody(1/60),render:()=>render(renderer,$('canvas')),
+    const result=await checkPlayToys({invoke,posture,nav,poll,autonomous:status.selfPlayCheck,interrupt:status.interruptPlayCheck,
+      bubblePhase:()=>flukeBubble.phase(),bubbleFrame:dt=>render(renderer,$('canvas'),dt),
+      flukeTip:()=>{const v=renderer.flukeLaunch(1);return v&&renderer.projectPoint(v.point);},step:()=>stepBody(1/60),render:()=>render(renderer,$('canvas')),
       probe:p=>controls.probe(p),paint:()=>toyLayer.paint(),finish:finishMovement,glancing:()=>toyGlance.active(),
       canvas:()=>$('canvas'),rig:()=>checkRig,readPose:()=>frame,draw:p=>renderer.render(p),switchForm,
       refresh:async()=>{const s=await invoke('desktop_status');await applyLife({life:s.chat.world_state.life,mood:s.chat.world_state.mood,blocked:false},attention.observe());}});
