@@ -4,6 +4,19 @@
   "redistribution_allowed": false,
   "current_art": {
     "id": "owner-4k-2026-12-18",
+    "modeling_base": {
+      "confirmed": "2026-12-23",
+      "rule": "Iterate both forms from the existing owner illustrations and the ten-page construction atlas; preserve this design across changes.",
+      "repository": "ImageGen",
+      "atlas_path": "exports/Aqua-body-construction.pdf",
+      "atlas_source_revision": "99a06af",
+      "source_index": "output/imagegen/aqua-turnaround/body-construction.md",
+      "pages": {"mature_body_head_layers_rig": [1, 2, 3, 4], "chibi_body_head_layers_rig": [5, 6, 7, 8], "mature_crown": 9, "chibi_crown": 10},
+      "primary_view_angles_degrees_per_form": [0, 45, 135, 180],
+      "working_geometry": "output/imagegen/aqua-turnaround/guides/shared-volume/{form}-caudal-volume.obj",
+      "profile_policy": "Generate the side profile from the mesh. Exclude both rejected standalone 90-degree images from fit and evaluation.",
+      "crown_use": "Qualitative layering, not a calibrated camera or a measurement of the covered ear socket."
+    },
     "native_png_size": {
       "chibi": {
         "3view": [
