@@ -4,30 +4,50 @@
 // Requires Chromium/Chrome/Edge, FFmpeg and FFprobe; set CHROME, FFMPEG or FFPROBE to override.
 import http from 'node:http';
 import {captureSoftMotion,rankLeafSites} from './soft_motion_camera.mjs';
+import {captureGarmentAB} from './garment_blind_camera.mjs';
 import {spawn,spawnSync} from 'node:child_process';
-import {randomUUID,createHash} from 'node:crypto';
+import {randomUUID,createHash,randomInt} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 
 const [rootArg,outArg,...extra]=process.argv.slice(2);
 const usage='Usage: node render_daily_motion_review.mjs <repository> <new review directory> [--soft-review=chibi|mature] [--source=<local-git-sha>] [--asset=<local-review-tag>] [--stimulus=local-press --response=on|off --output=stills]';
-if(!rootArg||!outArg||extra.some(x=>!/^--(?:soft-review=(?:chibi|mature)|source=[a-f0-9]{7,40}|asset=[a-z0-9][a-z0-9-]{0,40}|stimulus=local-press|response=(?:on|off)|output=stills)$/.test(x)))throw Error(usage);
+const garment=extra.includes('--garment-ab');
+const garmentUsage='Usage: node render_daily_motion_review.mjs <repository> <new review directory> --garment-ab --baseline=<GLB> --candidate=<GLB> --capture=<60Hz capture JSON> --ticks=<first:last> --yaw=<degrees> [--fps=20]';
+if(!rootArg||!outArg||extra.some(x=>garment?!/^--(?:garment-ab|(?:baseline|candidate|capture|ticks|yaw|fps)=.+)$/.test(x):!/^--(?:soft-review=(?:chibi|mature)|source=[a-f0-9]{7,40}|asset=[a-z0-9][a-z0-9-]{0,40}|stimulus=local-press|response=(?:on|off)|output=stills)$/.test(x)))throw Error(garment?garmentUsage:usage);
 const option=name=>extra.find(q=>q.startsWith('--'+name+'='))?.slice(name.length+3);
 const softForm=option('soft-review'),source=option('source')??'current',candidate=option('asset')??'water-silk';
 const stimulus=option('stimulus')??'daily',response=option('response')??'on';
 const stills=option('output')==='stills'?[0,36,48,56,83,122,133,142,171,209]:null;
-if((!softForm&&extra.length)||((option('response')||stills)&&stimulus!=='local-press'))throw Error(usage);
+if(!garment&&((!softForm&&extra.length)||((option('response')||stills)&&stimulus!=='local-press')))throw Error(usage);
 const root=await fs.realpath(rootArg), reviews=await fs.realpath(path.join(root,'.local','reviews'));
-const out=path.resolve(root,outArg), rel=path.relative(reviews,out);
-if(!rel||rel.startsWith('..')||path.isAbsolute(rel))throw Error('Output must be inside existing .local/reviews.');
+const out=path.resolve(root,outArg);
+const within=(parent,child)=>{const p=path.relative(parent,child);return !!p&&p!=='..'&&!p.startsWith('..'+path.sep)&&!path.isAbsolute(p);};
+if(!within(reviews,out))throw Error('Output must be inside existing .local/reviews.');
 // Avoid overwriting an existing review or following a junction out of this private directory.
 const parent=await fs.realpath(path.dirname(out));
-const parentRel=path.relative(reviews,parent);
-if(parentRel.startsWith('..')||path.isAbsolute(parentRel))throw Error('Review parent escaped .local/reviews.');
-await fs.mkdir(out); // no recursive creation or overwrite
+if(parent!==reviews&&!within(reviews,parent))throw Error('Review parent escaped .local/reviews.');
+const FPS=garment?Number(option('fps')??20):softForm?60:30;
+let garmentConfig=null,garmentInputs=null;
+if(garment){
+  if(!['baseline','candidate','capture','ticks','yaw'].every(k=>option(k))||![10,12,15,20,30,60].includes(FPS))throw Error(garmentUsage);
+  const [first,last,...rest]=option('ticks').split(':').map(Number),yaw=Number(option('yaw'));
+  if(rest.length||![first,last].every(Number.isSafeInteger)||first<0||last<first||!Number.isFinite(yaw)||Math.abs(yaw)>360)throw Error(garmentUsage);
+  const take=async p=>{const real=await fs.realpath(path.resolve(root,p));if(!within(reviews,real))throw Error('Input must be in the private review root');return real;};
+  const baseline=await take(option('baseline')),alt=await take(option('candidate')),capture=await take(option('capture'));
+  const m=JSON.parse(await fs.readFile(capture,'utf8')),s=m.sweep;
+  if(s?.tickRate!==60||!Number.isInteger(s.frames)||!Number.isInteger(s.nodes)||last>=s.frames||s.nodes<1||s.nodes>4096||s.frames<1||s.frames>36000||path.basename(s.bin)!==s.bin)throw Error('Invalid capture sweep');
+  const sweep=await take(path.join(path.dirname(capture),s.bin));
+  const ticks=Array.from({length:Math.floor((last-first)/(60/FPS))+1},(_,i)=>first+i*(60/FPS));
+  if(!ticks.length||ticks.length>999)throw Error('Choose a segment of at most 999 rendered frames');
+  const order=randomInt(2)?[0,1]:[1,0];
+  // The separate key is intentionally excluded from capture.json and the video.
+  garmentConfig={ticks,yaw,order};garmentInputs={baseline,alt,capture,sweep,meta:{sweep:s,nodeNames:m.nodeNames,poseFrames:m.poseFrames,contacts:m.contacts}};
+}
+await fs.mkdir(out); // no recursive creation or overwrite after parsing the replay inputs
 const frames=path.join(out,'frames');await fs.mkdir(frames);
-const WIDTH=softForm?864:1980,HEIGHT=softForm?1152:1460,COUNT=stimulus==='local-press'?210:softForm?461:241,FPS=softForm?60:30;
+const WIDTH=garment?1280:softForm?864:1980,HEIGHT=garment?520:softForm?1152:1460,COUNT=garment?garmentConfig.ticks.length:stimulus==='local-press'?210:softForm?461:241;
 const engine='packages/motion-engine/index.mjs', renderer='packages/aqua-avatar-runtime/src/preview_gl.mjs';
 const inputs=new Map(),mimes=new Map();
 const add=(key,value,mime)=>{inputs.set(key,value);mimes.set(key,mime);};
@@ -37,13 +57,29 @@ async function allowModule(rel){
   let code;
   if(source==='current')code=await fs.readFile(path.join(root,rel),'utf8');
   else{const r=spawnSync('git',['-C',root,'show',source+':'+rel],{encoding:'utf8',maxBuffer:16*1024*1024,windowsHide:true});if(r.status!==0)throw Error('Cannot read committed '+rel+' at '+source+' '+r.stderr);code=r.stdout;}
+  // Only this one private HTTP module is instrumented for an archived pose.
+  // Renderer source on disk and all runtime/desktop inputs remain unchanged.
+  if(garment&&rel===renderer){
+    const anchor='const world = evaluatePoseWorldMatrices(asset.nodes, pose);';
+    if(code.split(anchor).length!==2)throw Error('Renderer replay anchor changed');
+    code=code.replace(anchor,'const world = pose.qaCapturedWorld;');
+  }
   add(rel,Buffer.from(code),'text/javascript');
   for(const m of code.matchAll(/(?:from|import)\s*['"](\.[^'"]+\.mjs)['"]/g))
     await allowModule(path.posix.normalize(path.posix.join(path.posix.dirname(rel),m[1])));
 }
 for(const p of [engine,renderer,'packages/aqua-avatar-runtime/src/pose_rotations.mjs'])await allowModule(p);
 const weights='packages/motion-engine/weights.json';add(weights,await fs.readFile(path.join(root,weights)),'application/json');
-for(const form of (softForm?[softForm]:['chibi','mature']))for(const version of [candidate]){
+if(garment){
+  const {baseline,alt,capture,sweep,meta}=garmentInputs,bytes=await fs.readFile(sweep);
+  if(bytes.length!==meta.sweep.frames*meta.sweep.nodes*64)throw Error('Capture matrix byte count mismatch');
+  add('garment-source.glb',await fs.readFile(baseline),'model/gltf-binary');
+  add('garment-candidate.glb',await fs.readFile(alt),'model/gltf-binary');
+  add('garment-capture.json',Buffer.from(JSON.stringify(meta)),'application/json');
+  add('garment-sweep.bin',bytes,'application/octet-stream');
+  await fs.writeFile(path.join(out,'private-blind-key.json'),JSON.stringify({left:garmentConfig.order[0]===0?'baseline':'candidate',right:garmentConfig.order[1]===0?'baseline':'candidate',baseline,alt,capture},null,2),{flag:'wx'});
+}
+if(!garment)for(const form of (softForm?[softForm]:['chibi','mature']))for(const version of [candidate]){
   const rel=path.join(root,'.local/reviews/volume-graft',form,version,'Aqua.glb');
   const real=await fs.realpath(rel), within=path.relative(reviews,real);
   if(within.startsWith('..')||path.isAbsolute(within))throw Error('Candidate path escaped review root');
@@ -182,7 +218,7 @@ const local=${JSON.stringify(stimulus==='local-press')};
 const elasticGeometry=local?(await import("./packages/aqua-avatar-runtime/src/caudal_elastic.mjs")).elasticGeometry:null;
 const materialHit=local?(await import("./packages/aqua-avatar-runtime/src/leaf_indentation.mjs")).materialHit:null;
 const rankLeafSites=(${rankLeafSites.toString()});
-try {const result=await (${(softForm?captureSoftMotion:capture).toString()})({createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,getActivityAnchors,createActivityProps,createCaudalFrameLimiter,elasticGeometry,materialHit,rankLeafSites},${JSON.stringify(softForm?{form:softForm,source,candidate,stimulus,response,stills,identity}:candidate)});await fetch("./done",{method:"POST",body:JSON.stringify(result)});}catch(e){await fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.stack||e)})});}
+try {const result=await (${(garment?captureGarmentAB:softForm?captureSoftMotion:capture).toString()})({createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,getActivityAnchors,createActivityProps,createCaudalFrameLimiter,elasticGeometry,materialHit,rankLeafSites},${JSON.stringify(garment?garmentConfig:softForm?{form:softForm,source,candidate,stimulus,response,stills,identity}:candidate)});await fetch("./done",{method:"POST",body:JSON.stringify(result)});}catch(e){await fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.stack||e)})});}
 </script>`;
 add('test.html',Buffer.from(html),'text/html; charset=utf-8');
 let finish,proc,timer,browserLog='';const done=new Promise(resolve=>finish=resolve), prefix='/'+randomUUID()+'/';const written=new Set();
@@ -228,7 +264,7 @@ if(stills){
   const result={...report,recording:'selected frames only; no animation supplied',renderedPhysicsTicks:stills};
   await fs.writeFile(path.join(out,'capture.json'),JSON.stringify(result,null,2)+'\n',{flag:'wx'});console.log(JSON.stringify(result));process.exit(0);
 }
-const video=path.join(out,softForm?'Aqua-material-motion.mp4':'Aqua-daily-motion.mp4');
+const video=path.join(out,garment?'Aqua-garment-blind.mp4':softForm?'Aqua-material-motion.mp4':'Aqua-daily-motion.mp4');
 const transcode=spawnSync(process.env.FFMPEG||'ffmpeg',['-hide_banner','-nostdin','-loglevel','error','-n','-framerate',String(FPS),'-start_number','0','-i',path.join(frames,'frame-%03d.png'),'-frames:v',String(COUNT),'-c:v','libx264','-crf','18','-preset','fast','-pix_fmt','yuv420p','-movflags','+faststart',video],{encoding:'utf8',windowsHide:true});
 if(transcode.error||transcode.status!==0)throw Error('ffmpeg failed: '+(transcode.error||transcode.stderr));
 const probe=spawnSync(process.env.FFPROBE||'ffprobe',['-v','error','-select_streams','v:0','-show_entries','stream=codec_name,width,height,r_frame_rate,nb_frames,duration','-of','json',video],{encoding:'utf8',windowsHide:true});
@@ -238,6 +274,6 @@ report.encoded=info;
 const decode=spawnSync(process.env.FFMPEG||'ffmpeg',['-hide_banner','-nostdin','-v','error','-i',video,'-f','null','-'],{encoding:'utf8',windowsHide:true});
 if(decode.error||decode.status!==0)throw Error('Full-stream decode failed: '+(decode.error||decode.stderr));
 report.decoded=true;
-for(const [label,num] of (stimulus==='local-press'?[['first',0],['root',56],['tip',142],['settled',209]]:softForm?[['first',0],['release',85],['touch',265],['brake',367],['last',460]]:[['first',0],['response',60],['walk',140],['last',240]]))await fs.copyFile(path.join(frames,'frame-'+String(num).padStart(3,'0')+'.png'),path.join(out,label+'.png'));
+for(const [label,num] of (garment?[['first',0],['last',COUNT-1]]:stimulus==='local-press'?[['first',0],['root',56],['tip',142],['settled',209]]:softForm?[['first',0],['release',85],['touch',265],['brake',367],['last',460]]:[['first',0],['response',60],['walk',140],['last',240]]))await fs.copyFile(path.join(frames,'frame-'+String(num).padStart(3,'0')+'.png'),path.join(out,label+'.png'));
 await fs.writeFile(path.join(out,'capture.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
 console.log(JSON.stringify({video,...report},null,2));

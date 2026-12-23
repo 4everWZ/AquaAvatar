@@ -11,11 +11,11 @@ from study_outer_pivot import FORMS,ROOT
 from runtime_review_skin import RuntimeSkin, classify
 from waist_geometry import tree
 
-def by_mesh(s,world,all_layers=False):
+def by_mesh(s,world,all_layers=False,extra_roles=None):
     # Decode once; project the same normalized four influences as the visible WebGL surface.
     j=s.json; groups=[]
     for i,n in enumerate(j['nodes']):
-        role=classify(n.get('name',''))
+        role=classify(n.get('name','')) or (extra_roles or {}).get(n.get('name',''))
         if not role or (not all_layers and role not in ('tail','rim','bloomers','overskirt','lining')):continue
         out=[]
         for pr in j['meshes'][n['mesh']]['primitives']:

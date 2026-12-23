@@ -53,6 +53,7 @@ fn stage_webview() {
         "packages/aqua-avatar-runtime/src/shaft_tissue.mjs",
         "packages/aqua-avatar-runtime/src/leaf_indentation.mjs",
         "packages/aqua-avatar-runtime/src/preview_gl.mjs",
+        "packages/aqua-avatar-runtime/src/seated_rear.mjs",
         "packages/aqua-avatar-runtime/src/activity_props.mjs",
         "packages/aqua-avatar-runtime/src/contact_surface.mjs",
         "packages/aqua-avatar-runtime/src/fluke_contact.mjs",

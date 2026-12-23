@@ -1,4 +1,5 @@
 import {elasticGeometry,elasticProfile} from './caudal_elastic.mjs';
+import {prepareSeatedRear,seatedRearPalette} from './seated_rear.mjs';
 // Browser-native ESM WebGL2 GLB 2.0 SkinnedMesh + MorphTarget + NPR helper for preview.html (zero bundler/TS/Tauri).
 // Supports up to 256 joints via RGBA32F DataTexture, glTF 2.0 sparse accessors, runtime BlendShapes + aliases,
 // COLOR_0, doubleSided, alphaMode (OPAQUE/MASK/BLEND) + alphaCutoff, non-skinned node transforms, and Chibi/Mature rigs.
@@ -195,7 +196,7 @@ export function parseGlbBrowser(buffer) {
     seatFit: n.extras?.aquaSeatFit ?? null,
     t: n.translation ?? [0, 0, 0], r: n.rotation ?? [0, 0, 0, 1], s: n.scale ?? [1, 1, 1],
     m: n.matrix ? new Float32Array(n.matrix) : null,
-    mesh: typeof n.mesh === 'number' ? n.mesh : null,
+    mesh: typeof n.mesh === 'number' ? n.mesh : null, skin: n.skin ?? null,
   }));
   for (const n of nodes) for (const c of n.children) if (nodes[c]) nodes[c].parent = n.i;
   const images = (json.images ?? []).map((img) => {
@@ -261,7 +262,9 @@ export function parseGlbBrowser(buffer) {
       }).filter(Boolean),
     };
   });
-  return { nodes, skins, images, textures, materials, meshes, height: Number.isFinite(minY) ? Math.max(0.3, maxY - minY) : 0.85 };
+  const asset = { nodes, skins, images, textures, materials, meshes, height: Number.isFinite(minY) ? Math.max(0.3, maxY - minY) : 0.85 };
+  asset.seatedRear=prepareSeatedRear(asset,json.asset?.extras?.aquaSeatedRear);
+  return asset;
 }
 
 const VS = `#version 300 es
@@ -411,7 +414,8 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
     col:u('uCol'), tex:u('uTex'), ht:u('uHasTex'), am:u('uAMode'), ac:u('uACut'), l:u('uL'), cam:u('uCam'), iso:u('uIsOut'),
   };
   let asset = null, prims = [], texs = [], bufs = [], assetGen = 0, disposed = false, props;
-  let editorSoles;
+  let editorSoles, rearTexture=null, rearPalette=null;
+  const rearScratch=new Float32Array(16);
   let posedWorld, posedFrame, eyePivots=[], drawContact=null, contactReader=null, contactRowReader=null, flukes, leafRay;
   let readyPromise = Promise.resolve();
   const jm = new Float32Array(MAX_JOINTS * 16), idM = mId(new Float32Array(16)), proj = new Float32Array(16), view = new Float32Array(16), vp = new Float32Array(16);
@@ -442,6 +446,14 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
     const gen = ++assetGen;
     clearGpu();
     asset = next;
+    if(rearTexture){gl.deleteTexture(rearTexture);rearTexture=null;rearPalette=null;}
+    if(next.seatedRear){
+      rearTexture=gl.createTexture();rearPalette=new Float32Array(jm.length);
+      gl.activeTexture(gl.TEXTURE3);gl.bindTexture(gl.TEXTURE_2D,rearTexture);
+      for(const k of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.NEAREST);
+      for(const k of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,k,gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,4,MAX_JOINTS,0,gl.RGBA,gl.FLOAT,null);
+    }
     eyePivots=['L','R'].map(side=>asset.nodes.findIndex(n=>n.name==='J_Adj_'+side+'_FaceEye'||n.name==='eye.'+side));
     prepareTailFloorSamples(next);
     const pending = [];
@@ -573,6 +585,8 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
     gl.bindTexture(gl.TEXTURE_2D, jTex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, Math.max(1, jCnt), gl.RGBA, gl.FLOAT, jm);
 
+    const corrected=rearPalette&&seatedRearPalette(asset.seatedRear,world,jm,pose,rearPalette,rearScratch,spaceMode);
+    if(corrected){gl.activeTexture(gl.TEXTURE3);gl.bindTexture(gl.TEXTURE_2D,rearTexture);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,4,jCnt,gl.RGBA,gl.FLOAT,corrected);}
     gl.useProgram(prog);
     gl.uniformMatrix4fv(L.vp, false, vp);
     gl.uniform1i(L.jtex, 1);
@@ -605,6 +619,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
       const t = mat?.tex !== null && mat?.tex !== undefined ? texs[mat.tex] : null;
       const am = mat?.alphaMode === 'MASK' ? 1 : mat?.alphaMode === 'BLEND' ? 2 : 0;
       gl.uniform1i(L.elEnabled,+(!!elastic&&!!p.isElastic));
+      if(corrected)gl.uniform1i(L.jtex,asset.seatedRear.surfaces.has(p.src)?3:1);
       gl.bindVertexArray(p.vao);
       gl.uniformMatrix4fv(L.mod, false, !p.skin && p.owner >= 0 ? world[p.owner] : idM);
       gl.uniform1i(L.skin, p.skin ? 1 : 0);
@@ -655,7 +670,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
     drawContact=null;contactReader?.dispose();contactRowReader?.dispose();props?.dispose();
     assetGen += 1;
     clearGpu();
-    gl.deleteTexture(jTex);gl.deleteTexture(elTex);
+    gl.deleteTexture(jTex);gl.deleteTexture(elTex);if(rearTexture)gl.deleteTexture(rearTexture);
     gl.deleteProgram(prog);
   }
 
