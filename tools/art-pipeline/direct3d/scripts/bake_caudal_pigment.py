@@ -6,7 +6,7 @@ import numpy as np
 HERE=Path(__file__).resolve().parent;sys.path.insert(0,str(HERE))
 from runtime_review_skin import RuntimeSkin
 from study_outer_pivot import ROOT,FORMS,matrices,norm,skin_matrices,write_glb,capture
-from tailor_rear_lining import add
+from tailor_rear_lining import add,ease_chibi_turn_opening
 from caudal_pigment import CaudalFrame,PaintedFlukes,rounded_shape,fit_fluke_displacement,transferred_normals,fields,pigment,surface_normals
 
 def unwrap(p,f):
@@ -97,6 +97,8 @@ def run(form,size,reference_path):
     ts=j.setdefault('textures',[]);ts.append({'source':len(images)-1})
     m=j['materials'];m.append({'name':'Aqua | caudal cobalt, pearl and water silk','pbrMetallicRoughness':{'baseColorTexture':{'index':len(ts)-1},'metallicFactor':0.,'roughnessFactor':.46},'doubleSided':False,'extras':{'aquaOutline':False}})
     pr.update(attributes=attrs,indices=idx,material=len(m)-1)
+    seam=ease_chibi_turn_opening(r,j,buf,rest) if form=='chibi' else None
+    if form=='mature':j['nodes'][names.index('hips')].setdefault('extras',{})['aquaSeatFit']={'radiusPerThigh':.527,'dropPerThigh':.53}
     j['buffers'][0]['byteLength']=len(buf);write_glb(out/'Aqua.glb',j,buf)
     # Match the renderer's actual weights, unmodified rig and pose input via reprojecting the exported triangles by original material-corner correspondence.
     new=RuntimeSkin(out/'Aqua.glb');v2,f2,_=new.project(ref['poses']['neutral']['world'])[name]
@@ -107,7 +109,7 @@ def run(form,size,reference_path):
     envelope={}
     for at in (.35,.55,.75,.90):
         sel=(u>at-.025)&(u<at+.025)&(leaf>.5);envelope[str(at)]={'priorXYZmm':marker(p[sel]),'workingXYZmm':marker(goal[sel])}
-    packed={'form':form,'source':'lining-fit','pigmentReference':reference_path.name,'realTriangles':len(f),'sourceVertices':len(old),'uvSplitVertices':len(pos),'atlasSize':size,'surfacePixels':painted,'addedPNGBytes':len(im),'localSculpt':sculpt,'minNormalFanDot':round(worst,5),'maxDistalChangeMm':round(float(shift.max())*1000,3),'maxProximalChangeMm':round(float(shift[body].max())*1000,5),'exportPosedCornerMaxMm':round(corner_error*1000,5),'priorXYZmm':marker(p),'workingXYZmm':marker(goal),'spanSections':envelope}
+    packed={'form':form,'source':'lining-fit','pigmentReference':reference_path.name,'realTriangles':len(f),'sourceVertices':len(old),'uvSplitVertices':len(pos),'atlasSize':size,'surfacePixels':painted,'addedPNGBytes':len(im),'localSculpt':sculpt,'outerSkirtTurnEase':seam,'minNormalFanDot':round(worst,5),'maxDistalChangeMm':round(float(shift.max())*1000,3),'maxProximalChangeMm':round(float(shift[body].max())*1000,5),'exportPosedCornerMaxMm':round(corner_error*1000,5),'priorXYZmm':marker(p),'workingXYZmm':marker(goal),'spanSections':envelope}
     (out/'surface.json').write_text(json.dumps(packed,indent=2)+'\n',encoding='utf8')
     measured=capture(base/'Aqua.glb',form,None,out/'original-review-poses.json',sweep=True)
     capture(out/'Aqua.glb',form,measured['poses']['midlift']['liftSample']['tick60Hz'],out/'guide-review-poses.json',sweep=True)

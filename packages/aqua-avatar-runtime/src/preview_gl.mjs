@@ -190,6 +190,7 @@ export function parseGlbBrowser(buffer) {
 
   const nodes = (json.nodes ?? []).map((n, i) => ({
     i, name: n.name ?? `Node_${i}`, parent: -1, children: n.children ?? [],
+    seatFit: n.extras?.aquaSeatFit ?? null,
     t: n.translation ?? [0, 0, 0], r: n.rotation ?? [0, 0, 0, 1], s: n.scale ?? [1, 1, 1],
     m: n.matrix ? new Float32Array(n.matrix) : null,
     mesh: typeof n.mesh === 'number' ? n.mesh : null,

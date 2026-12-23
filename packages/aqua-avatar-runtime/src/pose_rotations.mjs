@@ -747,7 +747,11 @@ export function getActivityAnchors(nodes, world, pose) {
   const pelvis = positionOf(world[bind.hips]);
   const [thigh, shin] = bind.legs.L.lengths;
   const forward = rotateVector(quatEuler(0,finite(pose.rootYaw),0),[0,0,1]);
-  const seat = add(pelvis,[0,-thigh*.23,0]);
+  // A fitted costume carries measured dressed-seat proportions on its pelvis. Older GLBs retain their original seat.
+  const fit=nodes[bind.hips].seatFit;
+  const calibrated=Number.isFinite(fit?.radiusPerThigh) && fit.radiusPerThigh>=.3 && fit.radiusPerThigh<=.8 &&
+    Number.isFinite(fit?.dropPerThigh) && fit.dropPerThigh>=.15 && fit.dropPerThigh<=.7;
+  const seat=add(pelvis,[0,-thigh*(calibrated?fit.dropPerThigh:.23),0]);
   const width = Math.abs(bind.legs.L.positions[0][0]-bind.legs.R.positions[0][0]);
   const hands = ['L','R'].map(side => {
     const arm = bind.arms[side], m = world[arm.indexes[2]];
@@ -755,7 +759,7 @@ export function getActivityAnchors(nodes, world, pose) {
   });
   const mouth = bind.mouthLocal ? transformPoint(world[bind.head],bind.mouthLocal)
     : positionOf(world[bind.head]);
-  return { seat, seatRadius:[Math.max(width*.85,thigh*.62),thigh*.52], hands, mouth, forward, scale:thigh+shin };
+  return { seat, seatRadius:[Math.max(width*.85,thigh*(calibrated?fit.radiusPerThigh:.62)),thigh*.52], hands, mouth, forward, scale:thigh+shin };
 }
 
 function skinnedPoint(influences, world) {

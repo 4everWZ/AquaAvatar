@@ -64,6 +64,7 @@ export interface GlbNode {
   matrix: Float32Array | null;
   meshIndex: number | null;
   skinIndex: number | null;
+  seatFit?: { radiusPerThigh: number; dropPerThigh: number } | null;
 }
 
 export interface GlbSkin {
@@ -271,6 +272,7 @@ export function parseGlb(input: ArrayBuffer | Uint8Array): ParsedGlbAsset {
     name: typeof n.name === 'string' && n.name ? n.name : `Node_${index}`,
     parent: -1,
     children: Array.isArray(n.children) ? [...n.children] : [],
+    seatFit: n.extras?.aquaSeatFit ?? null,
     translation: Array.isArray(n.translation) && n.translation.length === 3
       ? [n.translation[0], n.translation[1], n.translation[2]]
       : [0, 0, 0],

@@ -541,7 +541,7 @@ function buildSyntheticGlb() {
       pbrMetallicRoughness: { baseColorFactor: [0.2, 0.5, 0.9, 1], baseColorTexture: { index: 0 } },
     }],
     nodes: [
-      { name: 'Hips', children: [1], translation: [0, 0.25, 0] },
+      { name: 'Hips', children: [1], translation: [0, 0.25, 0], extras:{aquaSeatFit:{radiusPerThigh:.527,dropPerThigh:.53}} },
       { name: 'Head', matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0.4, 0, 1] },
       { name: 'AquaMesh', mesh: 0, skin: 0 },
     ],
@@ -588,6 +588,8 @@ test('GLB 2.0 binary parser extracts geometry, skin, textures, morph targets, an
   const synthetic = buildSyntheticGlb();
   const asset = parseGlb(synthetic);
   const browserAsset = parseGlbBrowser(synthetic);
+  assert.deepEqual(asset.nodes[0].seatFit,{radiusPerThigh:.527,dropPerThigh:.53});
+  assert.deepEqual(browserAsset.nodes[0].seatFit,asset.nodes[0].seatFit);
   assert.equal(asset.meshes.length, 1);
   assert.equal(asset.jointCount, 2);
   assert.equal(asset.images.length, 1);

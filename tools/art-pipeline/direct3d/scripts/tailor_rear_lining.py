@@ -19,6 +19,32 @@ from waist_geometry import tree, fabric_bridges
 
 NAMES={'chibi':'Q05 skirt lining','mature':'06 | Pleated rear lining'}
 
+def ease_chibi_turn_opening(r,j,buf,rest):
+    """Ease both side lips of the existing outer-skirt opening for the Chibi turning stride."""
+    from caudal_pigment import transferred_normals
+    from study_outer_pivot import replace,skin_matrices
+    names=[n.get('name','') for n in j['nodes']]
+    node=next(n for n in j['nodes'] if n.get('name','').startswith('Pleated navy overskirt'))
+    prim,=j['meshes'][node['mesh']]['primitives'];a=prim['attributes'];sk=j['skins'][node['skin']]
+    for attr in ('POSITION','NORMAL'):
+        if sum(q['attributes'].get(attr)==a[attr] for m in j['meshes'] for q in m['primitives'])!=1:raise ValueError('shared skirt stream')
+    ids=r.a(a['JOINTS_0']);ww=r.a(a['WEIGHTS_0']).astype(float);ww/=np.maximum(ww.sum(1,keepdims=True),1.e-12)
+    m=skin_matrices(rest[np.array(sk['joints'])]@r.a(sk['inverseBindMatrices']).reshape(-1,4,4).transpose(0,2,1),ids,ww)
+    mat=m[:,:,:3];inv=np.linalg.inv(mat);xyz=r.a(a['POSITION']);p=np.einsum('nij,nj->ni',mat,xyz)+m[:,:,3];f=r.a(prim['indices']).reshape(-1,3)
+    hip=rest[names.index('J_Bip_C_Hips'),:3,3];tail=rest[names.index('J_Opt_C_FoxTail1_01'),:3,3]
+    # Turn/reversal contacts straddle the two welded skins of one lip. Keep the rest of the waist and all folds unchanged.
+    region=np.c_[np.abs(p[:,0]-hip[0])-.073,p[:,1]-(hip[1]-.0074),p[:,2]-(tail[2]+.0175)]/np.array([.025,.032,.034])
+    w=np.maximum(0,1-(region*region).sum(1))**2
+    d=np.zeros_like(p);d[:,0]=.002*w*np.sign(p[:,0]-hip[0]);q=p+d
+    faces=np.any(w[f]>0,axis=1);old=np.cross(p[f[faces,1]]-p[f[faces,0]],p[f[faces,2]]-p[f[faces,0]]);new=np.cross(q[f[faces,1]]-q[f[faces,0]],q[f[faces,2]]-q[f[faces,0]])
+    good=np.linalg.norm(old,axis=1)>1.e-10;cos=(norm(old[good])*norm(new[good])).sum(1)
+    if w.max()<.75 or not good.any() or cos.min()<.94:raise ValueError('unexpected skirt patch or folded front')
+    orig=r.a(a['NORMAL']);world_n=norm(np.einsum('nij,nj->ni',mat,orig));world_after,_=transferred_normals(p,q,f,world_n)
+    norm_after=np.array(orig);active=w>0
+    norm_after[active]=norm(np.einsum('nij,nj->ni',inv[active],world_after[active]))
+    replace(j,buf,a['POSITION'],xyz+np.einsum('nij,nj->ni',inv,d));replace(j,buf,a['NORMAL'],norm_after)
+    return {'maxMm':round(float(np.linalg.norm(d,axis=1).max())*1000,3),'vertices':int(active.sum()),'triangles':int(faces.sum()),'minFaceDot':round(float(cos.min()),5)}
+
 def convex_hull(points):
     pts=sorted(set(tuple(v) for v in np.round(points,9)))
     def cross(o,a,b):return (a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0])
