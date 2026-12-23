@@ -381,6 +381,10 @@ def classify_invitation(opener, text, desk_state=None):
     desk_enabled = desk_ready or desk_active
     desk_noun = any(word in compact for word in ("小桌", "桌边", "桌子", "书托", "收桌"))
     desk_mentioned = desk_noun or re.search(r"(?<![a-z])(?:desk|table)(?![a-z])", text, re.IGNORECASE) is not None
+    # An unavailable prop cannot silently turn a desk request or self-report into a generic nap.
+    # This veto affects optional action suggestions only; the ordinary text reply is already complete.
+    if desk_mentioned and not desk_enabled:
+        return "none"
     desk_stop_language = desk_mentioned and any(
         word in compact for word in ("取消", "停下", "收起", "收桌", "收掉", "撤下", "putaway", "stop")
     )

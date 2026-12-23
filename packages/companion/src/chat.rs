@@ -95,6 +95,8 @@ pub trait Backend: Send + Sync {
         Err(Failure::Reply("当前连接不支持语音回复。"))
     }
     fn invite(&self, _text: &str, _cancel: &AtomicBool) -> Option<String> { None }
+    /// Admission is explicit per tested backend. A normal chat reply or a model label cannot opt itself in.
+    fn accepts_desk_language(&self) -> bool { false }
     /// Old backends keep their classifier. No capability hint means no desk action.
     fn invite_with_desk_state(&self,text:&str,_desk_state:Option<&str>,cancel:&AtomicBool)->Option<String>{
         self.invite(text,cancel)
@@ -1149,7 +1151,7 @@ impl Worker {
                         // but keep touches received after Send for the next turn.
                         s.world.refresh_clock(Instant::now());
                         let mut directive=s.world.compile_turn_directive(s.pending_recall.as_deref(),&s.pending_interactions);
-                        if let Some(desk)=s.desk_directive(){directive=directive.replace("</runtime_directive>",&format!("{desk}\n</runtime_directive>"));}
+                        if let Some(desk)=s.desk_directive(backend.accepts_desk_language()){directive=directive.replace("</runtime_directive>",&format!("{desk}\n</runtime_directive>"));}
                         s.pending_directive=Some(directive);
                         let reserve = reply_reserve(ctx_size);
                         if s.fixed_tokens(persona, true) + estimate_tokens(&s.summary) + reserve >= ctx_size {
@@ -1198,7 +1200,8 @@ impl Worker {
             let session=&mut state.sessions[id-1];
             let Some(turn)=session.turns.back() else{return;};
             let text=turn.user.clone();
-            (text,session.desk_classify_snapshot())
+            let desk = if backend.accepts_desk_language() { session.desk_classify_snapshot() } else { None };
+            (text, desk)
         };
         let (text,desk_before)=text;
         let target = catch_unwind(AssertUnwindSafe(|| backend.invite_with_desk_state(&text,desk_before.map(|d|d.state),&self.cancel)))

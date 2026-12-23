@@ -178,6 +178,7 @@ fn desk_chat_fixture()->super::Chat{
         "再去小桌边歇一会儿吧。"=>Some((3,"ready","desk_start")),
         "现在可以再靠一下小桌吗？"=>Some((4,"ready","desk_start")),_=>None}}
     impl Backend for Local{
+        fn accepts_desk_language(&self)->bool{true}
         fn probe(&self,_:&AtomicBool)->Result<ProbeMeta,Failure>{Ok(ProbeMeta{ctx_size:Some(4096),..Default::default()})}
         fn run(&self,req:&ChatRequest,_:&AtomicBool,emit:&mut dyn FnMut(&str))->Result<ChatDoneMeta,Failure>{
             // Real foreground requests prepend the current runtime directive to the user turn.

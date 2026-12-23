@@ -157,11 +157,11 @@ impl Session {
         let Some(c)=self.desk_context() else{return desk_lease::Outcome::Unavailable};
         self.autonomy.desk.request(action,c,now)
     }
-    pub(super) fn desk_directive(&mut self)->Option<&'static str>{
+    pub(super) fn desk_directive(&mut self, language_available: bool)->Option<&'static str>{
         let now=self.desk_now();
         if let Some(c)=self.desk_context(){self.autonomy.desk.observe(c,now);
             if let Some(text)=self.autonomy.desk.directive(){return Some(text);}
-            if c.eligible_for_registration(now){return Some("可邀请：小桌边歇会儿；是否开始由生活状态和实际画面确认。");}
+            if language_available && c.eligible_for_registration(now){return Some("可邀请：小桌边歇会儿；是否开始由生活状态和实际画面确认。");}
         }
         None
     }

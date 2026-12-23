@@ -4,6 +4,7 @@ use std::time::Duration;
 const LIMIT: Duration = Duration::from_secs(3);
 
 struct Model {
+    admits_desk_language: bool,
     proposals: Mutex<mpsc::Receiver<String>>,
     requested: Sender<String>,
     desk_state:Sender<Option<String>>,
@@ -11,6 +12,7 @@ struct Model {
 }
 
 impl Backend for Model {
+    fn accepts_desk_language(&self) -> bool { self.admits_desk_language }
     fn probe(&self, _: &AtomicBool) -> Result<ProbeMeta, Failure> {
         Ok(ProbeMeta { ctx_size: Some(32_768), persona_tokens: Some(120), ..Default::default() })
     }
@@ -51,13 +53,16 @@ struct Harness {
 }
 
 impl Harness {
-    fn new(store: ChatStore) -> Self {
+    fn new(store: ChatStore) -> Self { Self::admitting_desk(store, true) }
+
+    fn admitting_desk(store: ChatStore, admits_desk_language: bool) -> Self {
         let (tx, requested) = mpsc::channel();
         let (outbound, messages) = mpsc::channel();
         let (proposals, rx) = mpsc::channel();
         let (notify, updates) = mpsc::channel();
         let (state_tx,desk_state)=mpsc::channel();
         let model = Model {
+            admits_desk_language,
             proposals: Mutex::new(rx),
             requested: tx,
             desk_state:state_tx,
@@ -258,6 +263,35 @@ fn desk_menu_and_completed_chat_share_one_ephemeral_offer(){
     assert!(t2.id>t.id);assert_eq!(t2.phase,Phase::Offered);
     h.chat.set_form(1,"mature");assert!(h.chat.desktop_desk_view(1).unwrap().is_none());
     let _=std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn unqualified_classifier_cannot_start_or_withdraw_an_available_manual_desk() {
+    use crate::desk_lease::{Action, DrawState, Outcome, Phase, Registration};
+    let h = Harness::admitting_desk(ChatStore::in_memory(), false);
+    h.chat.enable_desktop_actions(1).unwrap();
+    let reg = Registration { epoch: 1, model_epoch: 1, repaired_q: true, visible: true, grounded_idle: true, conflict: false, enabled: true };
+    h.chat.desktop_desk_register(1, reg).unwrap();
+    let prompt = h.send("我去小桌旁歇会儿。");
+    assert!(!prompt.iter().any(|m| m.text.contains("可邀请：小桌")));
+    assert_eq!(h.desk_state.recv_timeout(LIMIT).unwrap(), None);
+    h.proposals.send("desk_start".into()).unwrap();
+    assert!(h.updates.recv_timeout(Duration::from_millis(150)).is_err());
+    assert!(h.chat.desktop_desk_view(1).unwrap().is_none());
+
+    assert_eq!(h.chat.desktop_desk_request(1, Action::Invite).unwrap(), Outcome::Pending);
+    let manual = h.chat.desktop_desk_view(1).unwrap().unwrap();
+    assert!(h.chat.desktop_desk_claim(1, manual.id).unwrap());
+    assert!(h.chat.desktop_desk_receipt(1, manual.id, 1, DrawState::Started).unwrap());
+    assert!(h.chat.desktop_desk_receipt(1, manual.id, 2, DrawState::SampledHeld).unwrap());
+    let prompt = h.send("我在说小桌。");
+    assert!(prompt.iter().any(|m| m.text.contains("已显示袖面采样轻搭")));
+    assert!(!prompt.iter().any(|m| m.text.contains("可邀请：小桌")));
+    assert_eq!(h.desk_state.recv_timeout(LIMIT).unwrap(), None);
+    h.proposals.send("desk_stop".into()).unwrap();
+    assert!(h.updates.recv_timeout(Duration::from_millis(150)).is_err());
+    let kept = h.chat.desktop_desk_view(1).unwrap().unwrap();
+    assert_eq!((kept.id, kept.phase), (manual.id, Phase::Held));
 }
 
 #[test]

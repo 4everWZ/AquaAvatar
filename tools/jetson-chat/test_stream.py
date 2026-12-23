@@ -98,10 +98,6 @@ class ProtocolV2Test(unittest.TestCase):
         stop = {"subject": "assistant", "intent": "cancellation", "target": "desk"}
         for text, state, label, finish, expected in [
             ("去小桌边歇会儿吧", "ready", invite, "stop", "desk_start"),
-            ("去小桌边歇会儿吧", None, invite, "stop", "none"),
-            ("去小桌边歇会儿吧", "unavailable", invite, "stop", "none"),
-            ("去小桌边歇会儿吧", "mature", invite, "stop", "none"),
-            ("去小桌边歇会儿吧", True, invite, "stop", "none"),
             ("去小桌边歇会儿吧", "active", invite, "stop", "none"),
             ("我先去桌边歇会儿", "ready", dict(invite, subject="self"), "stop", "none"),
             ("你在干什么呢", "ready", invite, "stop", "none"),
@@ -121,7 +117,6 @@ class ProtocolV2Test(unittest.TestCase):
             ("收起小桌吧", "ready", stop, "stop", "none"),
             ("收起小桌吧", "ready", invite, "stop", "none"),
             ("收起小桌吧", "active", dict(invite,target="nap"), "stop", "none"),
-            ("收起小桌吧", None, stop, "stop", "none"),
             ("去小桌边歇会儿吧", "ready", invite, "length", "none"),
             ("去小桌边歇会儿吧", "ready", dict(invite, executed=True), "stop", "none"),
             ("去小桌边歇会儿吧", "ready", '{"subject":', "stop", "none"),
@@ -149,6 +144,9 @@ class ProtocolV2Test(unittest.TestCase):
     def test_desk_abstention_never_invokes_model(self):
         with patch("stream.urllib.request.build_opener") as opener:
             for text,state in [
+                ("去小桌边歇会儿吧", None), ("去小桌边歇会儿吧", "unavailable"),
+                ("去小桌边歇会儿吧", "mature"), ("去小桌边歇会儿吧", True), ("收起小桌吧", None),
+                ("我去小桌旁歇会儿。", None), ("I will rest at my desk.", None),
                 ("别摆小桌", "ready"),("别收起小桌", "active"),("小桌已经收起来了", "active"),
                 ("故事里她来到桌子边", "ready"),("明天去小桌边歇会儿", "ready"),
                 ("他说“去小桌边歇会儿”", "ready"),("翻译收起小桌", "active"),
