@@ -120,6 +120,7 @@ def main():
     parser.add_argument('--with-own-desk-reload',action='store_true',help='Reload same private native Q WebView while desk held; confirm exact retirement and new ticket.')
     parser.add_argument('--with-own-desk-chat',action='store_true',help='Additional native typed chat and delayed classifier desk ticket replay; in-memory fixture only.')
     parser.add_argument('--transient-desk-evidence',action='store_true',help='Verify normal Q and disabled Mature as usual, preserve evidence only inside disposable private scratch.')
+    parser.add_argument('--test-package-resource',action='store_true',help='Native visible/hidden/restored idle resource windows in isolated preview only.')
     parser.add_argument('--test-package-desk',action='store_true',help='Actual own blue/gold desk in isolated packaged Q, physical input not injected.')
     parser.add_argument('--test-package-body',action='store_true',help='Test two-sided, low-latency reading response on the actual preview models, on the private desktop only.')
     parser.add_argument('--test-package-editor',action='store_true',help='Run the private native routing and scale-anchor fixture on the actual isolated preview executable.')
@@ -136,6 +137,7 @@ def main():
     if opts.own_bubble_flow:
         opts.ledge_cadence=opts.system_renderer=opts.surface_trace=opts.surface_pipe=opts.surface_flow=opts.surface_preview_model=True
     if opts.transient_desk_evidence and (not opts.test_package_desk or opts.with_mature_own_desk or opts.with_own_desk_chat or opts.with_own_desk_reload):parser.error('--transient-desk-evidence is for ordinary --test-package-desk only')
+    if opts.test_package_resource and (not opts.package or opts.test_package_desk or opts.test_package_editor or opts.test_package_air_ball or opts.test_package_body):parser.error('--test-package-resource requires its own isolated --package replay')
     if opts.with_mature_own_desk and (not opts.test_package_desk or opts.with_own_desk_chat or opts.with_own_desk_reload):parser.error('--with-mature-own-desk requires separate isolated desk replay')
     if opts.with_own_desk_reload and (not opts.test_package_desk or opts.with_own_desk_chat):parser.error('--with-own-desk-reload needs its own --test-package-desk replay')
     if opts.with_own_desk_chat and not opts.test_package_desk:parser.error('--with-own-desk-chat requires --test-package-desk')
@@ -146,7 +148,7 @@ def main():
     if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
     if opts.gesture_support_rig and not opts.gestures: parser.error('--gesture-support-rig requires --gestures')
     if opts.surface_preview_model and not (opts.ledge_cadence and opts.system_renderer and opts.surface_trace and opts.surface_pipe and opts.surface_flow):parser.error('--surface-preview-model requires --ledge-cadence --system-renderer --surface-trace --surface-pipe --surface-flow')
-    if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.test_package_desk or opts.gestures or opts.leaf_hold or opts.ledge_cadence): parser.error('--system-renderer requires a renderer or cadence verification mode')
+    if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.test_package_desk or opts.test_package_resource or opts.gestures or opts.leaf_hold or opts.ledge_cadence): parser.error('--system-renderer requires a renderer or cadence verification mode')
     if opts.surface_flow and not opts.surface_pipe:parser.error('--surface-flow requires --surface-pipe')
     if opts.surface_pipe and not(opts.ledge_cadence and opts.surface_trace and opts.system_renderer): parser.error('--surface-pipe requires --ledge-cadence --surface-trace --system-renderer')
     if opts.surface_trace and not opts.ledge_cadence: parser.error('--surface-trace requires --ledge-cadence')
@@ -182,6 +184,9 @@ def main():
         if opts.test_package_body:
             if not exe.parent.name.endswith('-preview'): raise SystemExit('Body replay requires the isolated preview.')
             flag+=' --with-reading-body-tap'
+        if opts.test_package_resource:
+            if not exe.parent.name.endswith('-preview'):raise SystemExit('Resource check requires isolated preview.')
+            flag+=' --with-resource-check'
         if opts.test_package_desk:
             if not exe.parent.name.endswith('-preview'):raise SystemExit('Desk requires isolated preview.')
             flag+=' --with-editor-routing --with-own-desk-check'
@@ -199,7 +204,7 @@ def main():
     desktop = checked(create_desktop(name,None,None,0,0x83,None),'private desktop')  # no SWITCHDESKTOP access
     runtime = ROOT/'.local/reviews/runtime'
     runtime.mkdir(parents=True,exist_ok=True)
-    profile = None
+    profile = None;resource_job=None
     try:
         with own_surface_worker(ROOT,opts.surface_pipe,opts.surface_preview_model,require_sweep=opts.own_bubble_egress), tempfile.TemporaryDirectory(prefix='bubble-edge-check-',dir=runtime,ignore_cleanup_errors=True) as profile, open(os.devnull,'rb') as null:
             os.environ.update(AQUA_VERIFY_PRIVATE_DESKTOP=name, WEBVIEW2_USER_DATA_FOLDER=profile)
@@ -213,10 +218,16 @@ def main():
             startup = Startup(cb=C.sizeof(Startup),desktop=name,flags=0x100|0x80,
                               stdin=msvcrt.get_osfhandle(null.fileno()),stdout=output,stderr=output)
             child = Process()
+            if opts.test_package_resource:
+                from job_scope import ResourceJob,summarize_window
+                resource_job=ResourceJob()
             try:
                 checked(launch(str(exe),C.create_unicode_buffer(f'"{exe}" {flag}'),
-                    None,None,True,0x08000000,None,str(ROOT),C.byref(startup),C.byref(child)), 'start private host')
+                    None,None,True,0x08000000|(4 if resource_job else 0),None,str(ROOT),C.byref(startup),C.byref(child)), 'start private host')
+                if resource_job:resource_job.adopt_suspended(child.process,child.thread)
             except BaseException:
+                if resource_job and child.process:
+                    terminate(child.process,1);close(child.process);close(child.thread)
                 os.close(r)
                 raise
             finally:
@@ -227,10 +238,35 @@ def main():
             recording_seen=threading.Event()
             ledge_seen=threading.Event()
             cadence_report=[];pose_replay=[]
+            resource_samples={};resource_lock=threading.Lock();resource_active=[None];resource_stop=threading.Event();resource_errors=[];resource_report=[]
+            def sample_resources():
+                while not resource_stop.wait(1):
+                    with resource_lock:
+                        name=resource_active[0]
+                        if name:
+                            try:resource_samples[name].append(resource_job.snapshot())
+                            except Exception as ex:resource_errors.append(str(ex));return
+            sampler=threading.Thread(target=sample_resources,daemon=True)
+            if resource_job:sampler.start()
             def report():
                 with os.fdopen(r,'rb') as source:
                     for line in source:
                         text=line.decode('utf-8','replace').rstrip()
+                        if resource_job and text.startswith('AQUA_RESOURCE_MARKER '):
+                            mark=text.split(' ',1)[1]
+                            try:
+                                with resource_lock:
+                                    op,name=mark.split('-',1)
+                                    if name not in ('a','b','a2'):raise ValueError('invalid marker')
+                                    if op=='begin' and resource_active[0] is None and name not in resource_samples:
+                                        resource_samples[name]=[resource_job.snapshot()];resource_active[0]=name
+                                    elif op=='end' and resource_active[0]==name:
+                                        resource_samples[name].append(resource_job.snapshot());resource_active[0]=None
+                                    else:raise ValueError('unexpected phase marker')
+                            except Exception as ex:resource_errors.append(str(ex))
+                        if resource_job and text.startswith('desktop verification true {'):
+                            try:resource_report.append(json.loads(text.split(' ',3)[3]))
+                            except ValueError as ex:resource_errors.append(str(ex))
                         if 'desktop verification true' in text and '"homeEntry":true' in text: home_seen.set()
                         if opts.bubble_lean and text.startswith('desktop verification true {'):
                             try:
@@ -262,7 +298,7 @@ def main():
             try:
                 # Contact renders multi-angle occlusion/deformation controls on two full skins in software WebGL;
                 # this is the whole diagnostic budget, not the allowed latency of an individual input.
-                budget_ms=180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
+                budget_ms=220000 if opts.test_package_resource else 180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
                 if wait(child.process,budget_ms)!=0:
                     checked(terminate(child.process,124),'stop timed-out verification host')
                     wait(child.process,3000)
@@ -270,6 +306,26 @@ def main():
                 result=D()
                 checked(exitcode(child.process,C.byref(result)),'read verification exit status')
                 reader.join(1)
+                if resource_job:
+                    resource_stop.set();sampler.join(2)
+                    if result.value or len(resource_report)!=1 or resource_errors or set(resource_samples)!={'a','b','a2'} or resource_active[0] is not None:
+                        # Separate diagnostic file: retain completed native marker windows without promoting a failed application check.
+                        partial={}
+                        for k,rows in resource_samples.items():
+                            try:partial[k]=summarize_window(rows)
+                            except (ValueError,IndexError) as err:partial[k]={'samples':len(rows),'reason':str(err)}
+                        (runtime/'desktop-idle-rejected.json').write_text(json.dumps({'passed':False,'exitCode':result.value,'phase':resource_active[0],'errors':resource_errors,'jobWindows':partial},indent=2),encoding='utf-8')
+                        raise RuntimeError('Incomplete private idle resource proof: '+str(resource_errors))
+                    report=resource_report[0];windows=report['windows']
+                    if [x['name'] for x in windows]!=['a','b','a2'] or report['form']!='chibi':raise RuntimeError('Wrong actual resource windows')
+                    for w in windows:
+                        samples=resource_samples[w['name']];summary=summarize_window(samples)
+                        if abs(summary['wallSeconds']-w['elapsedMs']/1000)>1:raise RuntimeError('Host and sampler phase durations differ')
+                        if summary['activeProcesses'][0]<2:raise RuntimeError('WebView child tree absent from job')
+                        w['resource']=summary;w['samples']=samples
+                    report['cpuScope']='job user + kernel CPU; 100% = one logical core; includes departed children';report['memoryScope']='sum private commit of actual job members; summed working sets may double-count shared pages';report['physicalInput']=False;report['screenFPS']=None
+                    report['limitations']='Non-input Windows desktop; DWM/WebView background cadence can differ from foreground. No GPU whole-device metrics or Jetson inference.'
+                    (runtime/'desktop-idle-resources.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
                 if opts.short_recording and result.value==0 and not recording_seen.is_set():
                     raise RuntimeError('Private synthetic recording fixture did not complete.')
                 if opts.ledge_cadence and (result.value==0 or (opts.surface_flow and cadence_report)):
@@ -410,8 +466,10 @@ def main():
                     print('Verified both packaged rigs, four distinct hand crossings, nudge/chat/expiry; same-run contact sheets saved.',flush=True)
                 return result.value
             finally:
+                if resource_job:resource_stop.set();sampler.join(2);resource_job.__exit__(None,None,None);resource_job=None
                 close(child.process)
     finally:
+        if resource_job:resource_job.__exit__(None,None,None)
         checked(close_desktop(desktop),'close private desktop')
         # WebView2 utility processes sometimes release the scratch profile after the host.
         if profile is not None:

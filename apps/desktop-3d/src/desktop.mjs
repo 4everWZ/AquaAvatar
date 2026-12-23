@@ -38,7 +38,7 @@ let currentPosture = 'idle', mood;
 let renderer, form, verifying, loading = false, paused = false, dragging = false, leafHoldCheck=false,gestureSupportRig=false,traceSurface=false,surfacePipeSource=null,airBallAvailable=false,airBallCheck=false,airBall,airBallReview,nextAirSide='L',privatePointerBusy=true,privatePointerEpoch=0;
 let frame = engine.getState().frame;
 let shelfVersion, currentLife, stroll = null, pollTimer, lastTime, toyLayer;
-let stage = 'startup', feedBlocked=false;
+let stage = 'startup', feedBlocked=false,resourceCheck=false,resourceRaf=0,resourceDraws=0,resourcePolls=0,resourceNonIdle=0;
 const active = () => renderer && !paused && !dragging && !editing && !hidden && !document.hidden;
 const attention = createTailAttention(engine);
 // A granted window glance takes priority over an optional toy look.
@@ -163,9 +163,11 @@ function render(view, canvas, seconds=null, displayPose=frame) {
     canvas.height = height;
   }
   view.setOwnDesk(deskFrame?.desk??null);
-  if(airBall?.active()){view.render(displayPose,0,false,'#10244a',true,airBall.view());airBall.afterRender((...args)=>view.airBallWitness(...args)).catch(()=>{});}
-  else if(flukeBubble.phase()==='idle')view.render(displayPose);
-  else view.render(displayPose,0,false,'#10244a',true,()=>bubbleInFrame(view,seconds));
+  let drew;
+  if(airBall?.active()){drew=view.render(displayPose,0,false,'#10244a',true,airBall.view());airBall.afterRender((...args)=>view.airBallWitness(...args)).catch(()=>{});}
+  else if(flukeBubble.phase()==='idle')drew=view.render(displayPose);
+  else drew=view.render(displayPose,0,false,'#10244a',true,()=>bubbleInFrame(view,seconds));
+  if(resourceCheck&&drew===true&&view===renderer&&canvas.isConnected)resourceDraws++;
   if(deskBridge&&view===renderer&&canvas.isConnected){
     const r=view.deskDrawReceipt(displayPose);
     if(r){
@@ -266,6 +268,7 @@ function stepBody(dt) {
 }
 function tick(time) {
   if (active()) {
+    if(resourceCheck)resourceRaf++;
     attention.tick(time);
     const elapsed=(time-(lastTime??time-16))/1000;
     if(manual||nav.moving())clearBubble();
@@ -329,7 +332,7 @@ function describeMotion(life, blocked) {
 
 function schedulePoll() {
   clearTimeout(pollTimer);
-  if (active() && !verifying) pollTimer = setTimeout(poll, 1000);
+  if (active() && (!verifying||resourceCheck)) pollTimer = setTimeout(poll, 1000);
 }
 
 async function permit(allowed) {
@@ -383,6 +386,7 @@ async function poll() {
   try {
     const observation = attention.observe(), sent=performance.now(), beforeTouch=touchSequence, beforePointer=privatePointerEpoch;
     const result = await invoke('desktop_life', { generation: grant, pointer: observation.cue, privatePointerQuiet: !privatePointerBusy });
+    if(resourceCheck){resourcePolls++;const l=result.life;if((l.display_posture??l.posture)!=='idle'||l.motion||l.toys)resourceNonIdle++;}
     if (token !== generation) return;
     await applyLife(result, {...observation,tailInterrupted:()=>beforeTouch!==touchSequence});
     if(result.play_bubble && token===generation && beforeTouch===touchSequence && !result.blocked && !$('#lock').checked && performance.now()-sent<=1500
@@ -460,7 +464,7 @@ async function visibility() {
     if(hidden||document.hidden)dismissHiddenDesk();
   }
   if (active()) {
-    if (!await permit(true)) return;
+    if (!await permit(!resourceCheck)) return;
     cancelAnimationFrame(animation);
     animation = requestAnimationFrame(tick);
     await poll();
@@ -575,7 +579,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
       if (hidden === !value) return;
       hidden = !value;
       if (!value) {editing = false; if(edgeSource) await edgeSource.close();}
-      if (!verifying) await visibility();
+      if (!verifying||resourceCheck) await visibility();
     },
     prepareLeafHold:point=>{
       if(!active()||loading||!caudalLimiter?.supportsLeafPressure)return null;
@@ -760,6 +764,7 @@ try {
   if (status.observeMotion) observeMotion = (await diagnostics()).observeBodyMotion(diagnosticHost());
   deskEnabled=status.ownDeskCandidate===true;matureDeskTrial=deskEnabled&&status.matureDeskTrial===true;
   if(deskEnabled)deskBridge=createDeskTicketBridge({invoke,context:deskRegistration,start:startDeskFromTicket,release:releaseDeskLocal,onRecovered:status.deskReloadCheck===true?w=>{deskRecoverProof=w;}:undefined});
+  resourceCheck=status.resourceCheck===true;
   verifying = status.verifying;traceSurface=status.ledgeTraceCheck===true||status.ownDeskCheck===true;surfacePipeSource=status.ledgePipeCheck===true?String(status.ledgePipeSource??''):null;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
   if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>{
       // Only the isolated journey check can install this callback. Capture the
@@ -794,7 +799,30 @@ try {
   let checkRig;
   if(status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
-  if(status.ownDeskCheck){deskCheckTrace=[];
+  if(resourceCheck){
+    stage='private actual idle desktop resource windows';wire();$('#lively').checked=false;
+    const control=action=>invoke('desktop_resource_probe',{action});const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+    const require=(v,m)=>{if(!v)throw Error(m);};const counts=()=>({raf:resourceRaf,draws:resourceDraws,polls:resourcePolls,nonIdlePolls:resourceNonIdle});
+    const visibleState=()=>({documentHidden:document.hidden,hidden,active:!!active(),posture:currentPosture,moving:nav.moving(),toy:!!toyLayer?.active(),desk:!!deskController?.active});
+    const actual=()=>{const gl=$('canvas').getContext('webgl2');return {adapter:gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL??gl.RENDERER),raster:[$('canvas').width,$('canvas').height],dpi:devicePixelRatio};};
+    async function waitVisible(v){const until=performance.now()+10000;while(performance.now()<until){if(!!active()===v&&hidden===!v&&(!v||!document.hidden))return;await sleep(100);}throw Error('private background visibility refused '+JSON.stringify(visibleState()));}
+    // Use existing native tray show/hide and production RAF, explicit lock on autonomy (not rendering).
+    await control('show');await waitVisible(true);await invoke('window_location',{target:[.5,1],stroll:null});await nav.sync();await permit(false);await visibility();
+    const windows=[];
+    for(const [name,visible] of [['a',true],['b',false],['a2',true]]){
+      stage='isolated idle resource '+name;const warmFrom=counts();await control(visible?'show':'hide');await waitVisible(visible);
+      // Give the real tray/visibility path time to resume before issuing the stand command; it shares the same life generation.
+      await sleep(name==='a'?12000:5000);if(visible){const warm=counts();require(warm.draws>warmFrom.draws&&warm.polls>warmFrom.polls,'restore missing native draws or life polls '+JSON.stringify({warmFrom,warm,state:visibleState(),completed:windows}));await permit(false);await posture('idle');await sleep(1500);}
+      const from=counts(),stateBefore=visibleState(),t0=performance.now(),nativeBefore=await control('begin-'+name);
+      await sleep(31000);const nativeAfter=await control('end-'+name),t1=performance.now(),to=counts(),stateAfter=visibleState();
+      const delta=Object.fromEntries(Object.keys(to).map(k=>[k,to[k]-from[k]]));
+      require(stateBefore.active===visible&&stateAfter.active===visible&&nativeBefore.visible===visible&&nativeAfter.visible===visible&&!nativeBefore.minimized&&!nativeAfter.minimized,'native or page visibility not stable');
+      require(!stateBefore.moving&&!stateAfter.moving&&!stateBefore.toy&&!stateAfter.toy&&!stateBefore.desk&&!stateAfter.desk&&stateBefore.posture==='idle'&&stateAfter.posture==='idle'&&delta.nonIdlePolls===0,'activity contaminated fixed idle '+JSON.stringify({stateBefore,stateAfter,delta}));
+      require(visible?delta.raf>0&&delta.draws>0&&delta.polls>0:delta.raf===0&&delta.draws===0&&delta.polls===0,'production draw/poll visibility gate failed '+JSON.stringify({delta,stateBefore,stateAfter,completed:windows}));
+      windows.push({name,visible,elapsedMs:t1-t0,nativeBefore,nativeAfter,stateBefore,stateAfter,...delta});
+    }
+    await invoke('desktop_verify',{passed:true,stage:JSON.stringify({scope:'private non-input native Q standing; same owner rest command at each visible start, normal quiet life cadence, no model or system pointer polling; DWM background',form,windows,...actual(),counts:'successful WebGL render submissions; not compositor FPS'})});
+  }else if(status.ownDeskCheck){deskCheckTrace=[];
     stage='private packaged desk and supported interruption';const trace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0,directedTouches:0,attentionPulses:0};
     wire(posture,null,trace);await permit(false);
     // Only the named, verified non-input desktop starts with a mock floating HWND at (70,70).

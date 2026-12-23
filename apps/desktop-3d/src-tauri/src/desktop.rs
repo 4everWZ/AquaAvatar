@@ -202,6 +202,28 @@ fn desk_chat_fixture()->super::Chat{
     super::Chat::new(Some(Arc::new(Local)),super::ChatStore::in_memory(),true,Arc::new(|_,_|{}))
 }
 
+
+#[cfg(feature = "desktop-tauri")]
+fn packaged_resource_check()->bool{
+    packaged_preview_check("--with-resource-check")&&scratch_review_profile().is_some()&&super::bubble_edge::host::on_named_non_input_scratch_desktop()&&
+    !std::env::args().any(|a|matches!(a.as_str(),"--with-own-desk-check"|"--with-air-ball"|"--with-reading-body-tap"|"--with-editor-routing"))
+}
+#[cfg(feature = "desktop-tauri")]
+#[tauri::command]
+pub fn desktop_resource_probe(app:tauri::AppHandle,window:Window,state:State<'_,DesktopHostState>,action:String)->Result<serde_json::Value,String>{
+    if window.label()!="main"||!state.preview_air_ball||!packaged_resource_check(){return Err("仅隔离桌面资源验收。".into());}
+    let w=app.get_webview_window("main").ok_or("缺少主窗。")?;
+    match action.as_str(){
+        "show"=>super::tray::show(&app,&w)?,"hide"=>super::tray::hide(&app,&w)?,
+        "begin-a"|"end-a"|"begin-b"|"end-b"|"begin-a2"|"end-a2"=>{
+            let expected=action!="begin-b"&&action!="end-b";
+            if w.is_visible().map_err(|e|e.to_string())?!=expected{return Err("实际窗口可见性不匹配。".into());}
+            println!("AQUA_RESOURCE_MARKER {action}");
+        },_=>return Err("无效验收阶段。".into())
+    }
+    Ok(serde_json::json!({"visible":w.is_visible().map_err(|e|e.to_string())?,"minimized":w.is_minimized().map_err(|e|e.to_string())?}))
+}
+
 #[cfg(feature = "desktop-tauri")]
 fn air_ball_available(state:&DesktopHostState)->bool{state.preview_air_ball || air_ball_check()}
 #[cfg(feature = "desktop-tauri")]
@@ -305,6 +327,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         && (app.config().identifier!=PREVIEW_ID || !packaged_editor_routing_check()) {
         return Err("Expected a private non-input preview editor verification.".into());
     }
+    if std::env::args().any(|a|a=="--with-resource-check") && (app.config().identifier!=PREVIEW_ID || !packaged_resource_check()){return Err("Expected a private resource verification.".into());}
     let mut host = DesktopHostState::new_ephemeral();
     host.preview_air_ball = app.config().identifier == PREVIEW_ID && packaged_models().is_some();
     if std::env::args().any(|a| a=="--with-mature-desk-trial"){
@@ -708,6 +731,7 @@ pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::
         "chat": state.chat.action(1, "state", "")?,
     });
     result["ownDeskCheck"]=(state.preview_air_ball&&packaged_own_desk_check()).into();
+    result["resourceCheck"]=(state.preview_air_ball&&packaged_resource_check()).into();
     let desk_reload = state.preview_air_ball && packaged_own_desk_check() && std::env::args().any(|a|a=="--with-own-desk-reload");
     result["deskReloadCheck"]=desk_reload.into();
     if state.mature_desk_trial{
