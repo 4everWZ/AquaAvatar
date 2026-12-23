@@ -27,27 +27,52 @@ function corridor(knots){
 const pathNear=corridor(NEAR),pathFar=corridor(FAR);
 const vertexPoint=(m,p)=>[0,1,2].map(k=>m[k]*p[0]+m[k+4]*p[1]+m[k+8]*p[2]+m[k+12]);
 
-function calibrate(asset,pose){
+const rigSources=new WeakMap();
+function rigSource(asset,epoch){
+ const previous=rigSources.get(asset);
+ if(previous?.epoch===epoch)return previous;
  if(asset.skins?.length!==1||!asset.nodes.some(n=>n.name==='J_Bip_C_Hips'))return null;
  const bones=getAirBallArmBindings(asset.nodes);if(!bones)return null;
- const w=evaluatePoseWorldMatrices(asset.nodes,baseOnly(pose)),skin=asset.skins[0];
- const out={};for(const s of sides){
-  const ids=bones[s],a=ids.map(i=>pos(w,i)),U=norm(sub(a[1],a[0])),D=norm(sub(a[2],a[1]));
-  const axis=unit(sub(a[2],a[1])),q=rotationBetween(axis,[0,0,1]),radial=[];
-  for(const mesh of asset.meshes)for(const p of mesh.primitives){
-   if(!p.joints||!p.weights)continue;
-   const used=p.idx?new Set(p.idx):new Set(Array.from({length:p.pos.length/3},(_,i)=>i));
-   for(const i of used){
-    let total=0,fore=0,v=[0,0,0];
-    for(let k=0;k<4;k++){
-     const j=p.joints[i*4+k],wt=p.weights[i*4+k];if(!wt)continue;
-     total+=wt;if(skin.joints[j]===ids[1])fore+=wt;
-     v=add(v,mul(vertexPoint(w[skin.joints[j]],vertexPoint(skin.ibms[j],p.pos.subarray(i*3,i*3+3))),wt));
-    }
-    if(total<.001||fore/total<.65)continue;
-    v=mul(v,1/total);const d=sub(v,a[1]),t=dot(d,axis);
-    if(t>.045*D&&t<.76*D)radial.push(-rotateVector(q,sub(d,mul(axis,t)))[1]);
+ const skin=asset.skins[0],samples={L:[],R:[]};
+ // Only collect actual referenced forearm-dominant vertices, once per
+ // immutable rig epoch. No full geometry transform at each activity start.
+ for(const mesh of asset.meshes)for(const p of mesh.primitives){
+  if(!p.joints||!p.weights)continue;
+  const used=p.idx?new Set(p.idx):new Set(Array.from({length:p.pos.length/3},(_,i)=>i));
+  for(const i of used){
+   let total=0,L=0,R=0;
+   for(let k=0;k<4;k++){
+    const j=p.joints[i*4+k],wt=p.weights[i*4+k];total+=wt;
+    if(skin.joints[j]===bones.L[1])L+=wt;if(skin.joints[j]===bones.R[1])R+=wt;
    }
+   if(total<.001||Math.max(L,R)/total<.65)continue;
+   const terms=[];
+   for(let k=0;k<4;k++){
+    const j=p.joints[i*4+k],wt=p.weights[i*4+k];if(!wt)continue;
+    terms.push([skin.joints[j],vertexPoint(skin.ibms[j],p.pos.subarray(i*3,i*3+3)),wt]);
+   }
+   if(L/total>=.65)samples.L.push({terms,total});
+   if(R/total>=.65)samples.R.push({terms,total});
+  }
+ }
+ const source={epoch,bones,samples};rigSources.set(asset,source);return source;
+}
+// Optional asset-load prewarm. All physical directions/radii still measured
+// from the fresh pose at each activity start. A new mesh epoch rebuilds.
+export function prepareOwnedForearmRig(asset,meshEpoch){
+ return Number.isSafeInteger(meshEpoch)&&meshEpoch>=0&&Boolean(rigSource(asset,meshEpoch));
+}
+function calibrate(asset,pose,epoch){
+ const source=rigSource(asset,epoch);if(!source)return null;
+ const w=evaluatePoseWorldMatrices(asset.nodes,baseOnly(pose)),out={};
+ for(const s of sides){
+  const ids=source.bones[s],a=ids.map(i=>pos(w,i)),U=norm(sub(a[1],a[0])),D=norm(sub(a[2],a[1]));
+  const axis=unit(sub(a[2],a[1])),q=rotationBetween(axis,[0,0,1]),radial=[];
+  for(const sample of source.samples[s]){
+   let v=[0,0,0];
+   for(const [j,point,wt]of sample.terms)v=add(v,mul(vertexPoint(w[j],point),wt));
+   v=mul(v,1/sample.total);const d=sub(v,a[1]),t=dot(d,axis);
+   if(t>.045*D&&t<.76*D)radial.push(-rotateVector(q,sub(d,mul(axis,t)))[1]);
   }
   radial.sort((x,y)=>x-y);const radius=radial[Math.floor((radial.length-1)*.995)];
   if(!Number.isFinite(radius)||radius<=0||!Number.isFinite(U+D)||U<.03||D<.03)return null;
@@ -75,8 +100,7 @@ function stampTarget(input){
 }
 function matches(a,b){return a&&b&&a.id===b.id&&a.geometryEpoch===b.geometryEpoch&&a.meshEpoch===b.meshEpoch&&a.grantGeneration===b.grantGeneration&&tableKeys.every(k=>a.table[k]===b.table[k]);}
 
-export function createOwnedForearmFlow(asset,{validatePose}) {
- if(typeof validatePose!=='function')throw Error('Independent physical pose validator required');
+function createFlowCore(asset) {
  let phase='idle',lease=null,cal=null,near=0,far=0,lean=0,lift=0,hover=1,frozen=null,last=null,consumed=-1,blockedGrant=-1,reason=null;
  const hips=asset.nodes.findIndex(n=>n.name==='J_Bip_C_Hips');
  const clear=()=>{phase='idle';lease=null;near=far=lean=lift=0;hover=1;frozen=null;last=null;reason=null;};
@@ -108,13 +132,13 @@ export function createOwnedForearmFlow(asset,{validatePose}) {
   const pose=withdraw?{...fp,ownedForearmEgress:req}:{...fp,ownedForearmSupport:req};
   return {pose,world:evaluatePoseWorldMatrices(asset.nodes,pose),arms,goalDirs};
  }
- function check(c,base,stage,t){
+ function* check(c,base,stage,t){
   if(!c)return {safe:false,reason:'out-of-reach'};
-  let q;try{q=validatePose({...c,basePose:base,stage,table:t,calibration:cal});}catch{return {safe:false,reason:'physical validator failed'};}
+  const q=yield {...c,basePose:base,stage,table:t,calibration:cal};
   return q?.safe===true?q:{safe:false,reason:q?.reason??'unverified pose'};
  }
  function result(c,extra={}){return {...c,phase,near,far,lean,lift,hover,reason,targetId:lease?.id??null,mayWitness:phase!=='egress'&&phase!=='idle'&&!!lease,contact:false,...extra};}
- function step(input){
+ function* stepPlan(input,splitPreflight=false){
   const {basePose:p,dt,authorized,interrupted,begin,withdraw}=input??{};
   if(!p||typeof p!=='object'){retreat('missing current pose');return {phase,pose:null,world:null,contact:false,mayWitness:false,reason:'missing current pose'};}
   const bare=baseOnly(p),fresh=stampTarget(input);
@@ -125,12 +149,13 @@ export function createOwnedForearmFlow(asset,{validatePose}) {
   if(phase==='idle'){
    if(!Number.isSafeInteger(begin)||begin<=consumed)return result({pose:bare,world:null,arms:null});
    consumed=begin;if(!authorized||interrupted||withdraw||!fresh||fresh.grantGeneration<=blockedGrant||!validDt)return result({pose:bare,world:null,arms:null},{reason:'not admitted'});
-   cal=calibrate(asset,bare);if(!cal||hips<0)return result({pose:bare,world:null,arms:null},{reason:'unsupported rig'});
+   cal=calibrate(asset,bare,fresh.meshEpoch);if(!cal||hips<0)return result({pose:bare,world:null,arms:null},{reason:'unsupported rig'});
    // Preflight current shoulder geometry, physical sleeve support, and the
    // actual finite target; no clamped unreachable points.
-   const end=build(bare,1,1,1,fresh.table),ok=check(end,bare,'preflight',fresh.table);
+   const end=build(bare,1,1,1,fresh.table),ok=yield* check(end,bare,'preflight',fresh.table);
    if(!ok.safe||!ok.bothSupported)return result({pose:bare,world:null,arms:null},{reason:ok.reason??'no bilateral reachable support'});
    lease=fresh;phase='approach';last=build(bare,0,0,0,lease.table);frozen=null;
+   if(splitPreflight)return result(last,{preflightVerified:true,mayWitness:false});
    // Hold an analytic full goal direction only once this real current pose
    // first admits a step. No storage of historical matrices or old target.
   }
@@ -156,7 +181,7 @@ export function createOwnedForearmFlow(asset,{validatePose}) {
    l=Math.max(Math.min(wanted,l),l-h*1.4);
    if(n===0&&f===0)l=Math.max(0,l-h*1.4);
   }
-  const t=phase==='egress'?null:lease.table,c=build(bare,n,f,l,t,phase==='egress',releaseLift,phase==='egress'?0:H),ok=check(c,bare,phase,t);
+  const t=phase==='egress'?null:lease.table,c=build(bare,n,f,l,t,phase==='egress',releaseLift,phase==='egress'?0:H),ok=yield* check(c,bare,phase,t);
   if(!ok.safe||(phase==='held'&&!ok.bothSupported)){
    if(phase!=='egress')retreat(ok.reason??'physical guard rejected');
    // Candidate was NOT applied; do not send its target/witness. Next step
@@ -172,5 +197,121 @@ export function createOwnedForearmFlow(asset,{validatePose}) {
   if(phase==='egress'&&n===0&&f===0&&l===0){clear();return result(c,{verification:ok,mayWitness:false});}
   return result(c,{verification:ok,mayWitness:!!lease&&phase!=='egress'});
  }
- return {step,release:why=>retreat(why??'explicit withdraw'),get phase(){return phase;}};
+ return {stepPlan,release:why=>retreat(why??'explicit withdraw'),snapshot:()=>({phase,near,far,lean,lift,hover,targetId:lease?.id??null,reason,contact:false,mayWitness:false})};
+}
+
+
+// Existing synchronous caller: same control path and validation order.
+export function createOwnedForearmFlow(asset,{validatePose}){
+ if(typeof validatePose!=='function')throw Error('Independent physical pose validator required');
+ const core=createFlowCore(asset);
+ function step(input){
+  const run=core.stepPlan(input,false);let it=run.next();
+  while(!it.done){let q;try{q=validatePose(it.value);}catch{q={safe:false,reason:'physical validator failed'};}it=run.next(q);}
+  return it.value;
+ }
+ return {step,release:core.release,get phase(){return core.snapshot().phase;}};
+}
+
+const finiteId=x=>Number.isSafeInteger(x)&&x>=0;
+const layerMask=x=>finiteId(x)&&x>=1&&x<=7&&(x&1)!==0;
+const MAX_PROOF_AGE_MS=50;
+function broadActual(s){
+ if(!s||!Number.isFinite(s.near)||s.near<4||!Number.isFinite(s.span)||s.span<1/3||!Number.isFinite(s.minGap)||s.minGap<-.3||s.minGap>3.5||!Number.isFinite(s.tilt)||Math.abs(s.tilt)>8||!Array.isArray(s.longitudinal)||s.longitudinal.length<4)return false;
+ let lo=Infinity,hi=-Infinity,pLo=Infinity,pHi=-Infinity,dLo=Infinity,dHi=-Infinity;
+ for(const t of s.longitudinal){if(!Number.isFinite(t)||t<.04||t>.85)return false;lo=Math.min(lo,t);hi=Math.max(hi,t);if(t<=.35){pLo=Math.min(pLo,t);pHi=Math.max(pHi,t);}if(t>=.5){dLo=Math.min(dLo,t);dHi=Math.max(dHi,t);}}
+ return hi-lo>=1/3&&pHi-pLo>=.025&&dHi-dLo>=.025;
+}
+function contextFor(input,asset){
+ if(!input||input.asset!==asset||!finiteId(input.frameId)||!Number.isFinite(input.stamp)||!Number.isFinite(input.now)||input.stamp>input.now||input.now-input.stamp>MAX_PROOF_AGE_MS||
+    !finiteId(input.meshEpoch)||!finiteId(input.geometryEpoch)||!finiteId(input.grantGeneration)||!layerMask(input.surfaceLayers))return null;
+ return {asset,basePose:input.basePose,frameId:input.frameId,stamp:input.stamp,meshEpoch:input.meshEpoch,geometryEpoch:input.geometryEpoch,grantGeneration:input.grantGeneration,surfaceLayers:input.surfaceLayers,target:stampTarget(input),authorized:input.authorized===true&&!input.interrupted&&!input.withdraw};
+}
+// The actual candidate and physical packet share all identifiers. The kernel
+// must echo the ticket from this dispatch, not attach a fresh ID to an old result.
+function sameContext(a,b,stage){
+ return a&&b&&a.asset===b.asset&&a.basePose===b.basePose&&a.frameId===b.frameId&&a.stamp===b.stamp&&a.meshEpoch===b.meshEpoch&&a.geometryEpoch===b.geometryEpoch&&a.grantGeneration===b.grantGeneration&&a.surfaceLayers===b.surfaceLayers&&
+   (stage==='egress'||a.authorized&&b.authorized&&matches(a.target,b.target));
+}
+// Snapshot the small POSITION-driving frame payload, not model geometry.
+// A host must not mutate the candidate after dispatch. Same JS reference
+// and ticket alone cannot detect reuse of mutable matrix/morph buffers.
+function physicalInput(req){
+ return {world:req.world.map(m=>Array.from(m)),blend:{...req.pose.blendShapes},activity:{...req.pose.activityPose},locomotion:req.pose.locomotion,rootYaw:req.pose.rootYaw,
+  offsetProfile:req.pose.caudalElastic};
+}
+function samePhysical(req,s){
+ const equalFields=(a,b)=>{a=a??{};return Object.keys(a).length===Object.keys(b).length&&Object.entries(b).every(([k,v])=>Object.is(a[k],v));};
+ return req.world.length===s.world.length&&req.world.every((m,j)=>m.length===s.world[j].length&&m.every((x,i)=>Number.isFinite(x)&&x===s.world[j][i]))
+   &&equalFields(req.pose.blendShapes,s.blend)&&equalFields(req.pose.activityPose,s.activity)&&Object.is(req.pose.locomotion,s.locomotion)&&Object.is(req.pose.rootYaw,s.rootYaw)&&req.pose.caudalElastic===s.offsetProfile;
+}
+function receiptMatches(req,w,now){
+ return w&&w.proposalId===req.proposalId&&w.frameId===req.frameId&&w.stamp===req.stamp&&w.meshEpoch===req.meshEpoch&&w.geometryEpoch===req.geometryEpoch&&w.grantGeneration===req.grantGeneration&&w.targetId===req.targetId&&
+   layerMask(w.surfaceLayers)&&(w.surfaceLayers&req.surfaceLayers)===req.surfaceLayers&&Number.isFinite(now)&&now>=w.stamp&&now-w.stamp<=MAX_PROOF_AGE_MS;
+}
+function measuredReceipt(req,w,now){
+ if(!receiptMatches(req,w,now))return {safe:false,bothSupported:false,reason:'stale or mismatched candidate proof'};
+ // Numeric mesh evidence plus candidate's measured feet/limb validity,
+ // never a provisional safe flag or the previous renderer frame.
+ const safe=w.triangleIntersections===0&&w.verifiedInsideVertices===0&&w.footSupported===true&&w.kinematicSafe===true;
+ const bothSupported=safe&&sides.every(s=>broadActual(w.sides?.[s]));
+ return {safe,bothSupported,reason:safe?undefined:'physical mesh or kinematic guard rejected',receipt:w};
+}
+
+/** One outstanding candidate at a time, for a real asynchronous mesh worker.
+ * Input frameId/stamp are allocated by the host for this exact candidate.
+ * A preflight is a separate proposal, and its endpoint is never applied.
+ * Only a same-candidate fresh receipt may resume the generator/commit progress.
+ * The calling host retains the last applied physical pose while awaiting proof.
+ */
+export function createOwnedForearmFlowAsync(asset){
+ const core=createFlowCore(asset);
+ let pending=null,serial=0,lastFrame=-1,lastStamp=-Infinity,blockedGrant=-1;
+ const state=(status,extra={})=>({status,state:core.snapshot(),...extra});
+ function cancel(why){
+  if(pending){if(pending.req.stage!=='egress')blockedGrant=Math.max(blockedGrant,pending.req.grantGeneration);pending.run.return();pending=null;}
+  core.release(why);
+  return state('cancelled',{reason:why});
+ }
+ function propose(input){
+  let ctx=contextFor(input,asset);
+  if(pending){
+   // Subsequent observations may revoke/replace a frame, never mutate the
+   // in-flight candidate. Same still-valid ticket simply remains pending.
+   if(ctx&&sameContext(pending.ctx,ctx,pending.req.stage)&&samePhysical(pending.req,pending.physical))return state('pending',{proposal:pending.req});
+   cancel('pending candidate superseded or revoked');
+  }
+  if(input?.asset!==asset){core.release('asset replacement');if(!input?.asset)return state('cancelled',{reason:'asset identity required'});const run=core.stepPlan(input,true),r=run.next();return state('settled',{frame:r.done?r.value:null});}
+  if(!ctx||ctx.frameId<=lastFrame||ctx.stamp<lastStamp){
+   core.release('stale or missing candidate observation');return state('cancelled',{reason:'fresh unique candidate frame required'});
+  }
+  const effective=ctx.grantGeneration<=blockedGrant?{...input,authorized:false}:input;
+  const run=core.stepPlan(effective,true),n=run.next();
+  if(n.done)return state('settled',{frame:n.value});
+  // The exact candidate world and pose are the data sent to the physical
+  // kernel; the worker must use these, not recompute another frame.
+  const c=n.value,stage=c.stage,targetId=stage==='egress'?null:ctx.target?.id;
+  const req=Object.freeze({...c,proposalId:++serial,frameId:ctx.frameId,stamp:ctx.stamp,meshEpoch:ctx.meshEpoch,geometryEpoch:ctx.geometryEpoch,grantGeneration:ctx.grantGeneration,surfaceLayers:ctx.surfaceLayers,targetId});
+  lastFrame=ctx.frameId;lastStamp=ctx.stamp;pending={run,req,ctx,physical:physicalInput(req)};
+  return state('pending',{proposal:req});
+ }
+ function settle(receipt,current){
+  if(!pending)return state('ignored',{reason:'no pending candidate'});
+  const ctx=contextFor(current,asset),p=pending;
+  if(!ctx||!sameContext(p.ctx,ctx,p.req.stage))return cancel('proof expired, moved, interrupted, or source frame replaced');
+  if(!samePhysical(p.req,p.physical))return cancel('candidate POSITION inputs changed after dispatch');
+  if(receipt?.proposalId!==p.req.proposalId)return state('ignored',{reason:'not the current candidate',proposal:p.req});
+  // Same ID with wrong frame/layers/epochs is a rejected proof. The
+  // generator handles safe failure and local retreat, without advancement.
+  const q=measuredReceipt(p.req,receipt,current.now);pending=null;
+  if(!q.safe&&p.req.stage!=='egress')blockedGrant=Math.max(blockedGrant,p.req.grantGeneration);
+  const next=p.run.next(q);
+  if(!next.done){p.run.return();core.release('unexpected extra proof');return state('cancelled',{reason:'one proof per asynchronously proposed epoch'});}
+  return state('settled',{frame:next.value,proofAccepted:q.safe&&!next.value?.guardRejected&&(p.req.stage!=='preflight'||q.bothSupported),reason:q.reason});
+ }
+ function expire(current){
+  if(!pending)return state('ready');
+  const ctx=contextFor(current,asset);return ctx&&sameContext(pending.ctx,ctx,pending.req.stage)&&samePhysical(pending.req,pending.physical)?state('pending',{proposal:pending.req}):cancel('pending proof expired or no longer authorized');
+ }
+ return {propose,settle,expire,release:why=>cancel(why??'explicit release'),get state(){return core.snapshot();}};
 }

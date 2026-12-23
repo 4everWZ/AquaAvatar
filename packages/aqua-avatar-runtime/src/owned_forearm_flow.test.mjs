@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createOwnedForearmFlow} from './owned_forearm_flow.mjs';
+import {createOwnedForearmFlow,createOwnedForearmFlowAsync} from './owned_forearm_flow.mjs';
 
 const asset={nodes:[],skins:[]},other={nodes:[],skins:[]};
 const p={locomotion:'ground',rootYaw:0,rootVelocity:[0,0,0],activityPose:{seated:0,read:0,nap:0,eat:0}};
@@ -30,4 +30,22 @@ test('unsupported rig fails closed before model/geometry computation',()=>{
 test('missing pose and missing physical validator cannot emit support',()=>{
  noRequest(fresh().step({...input,basePose:null}));
  assert.throws(()=>createOwnedForearmFlow(asset,{}),/validator required/);
+});
+
+const candidateContext={...input,frameId:1,stamp:100,now:100,surfaceLayers:3};
+test('a late receipt before a request cannot create progress',()=>{
+ const f=createOwnedForearmFlowAsync(asset);
+ const r=f.settle({proposalId:1,frameId:1,safe:true},candidateContext);
+ assert.equal(r.status,'ignored');assert.equal(f.state.near,0);assert.equal(f.state.targetId,null);
+});
+test('missing, aged or unlayered candidate observations fail before planning',()=>{
+ for(const change of [{asset:undefined},{now:151},{frameId:undefined},{surfaceLayers:2}]){
+  const f=createOwnedForearmFlowAsync(asset),r=f.propose({...candidateContext,...change});
+  assert.equal(r.status,'cancelled');assert(!r.proposal);assert.equal(f.state.near,0);
+ }
+});
+test('unknown rig endpoint does not let async acknowledgement bypass admission',()=>{
+ const f=createOwnedForearmFlowAsync(asset),r=f.propose(candidateContext);
+ assert.equal(r.status,'settled');assert.equal(r.frame.reason,'unsupported rig');assert.equal(r.frame.contact,false);
+ assert.equal(f.settle({proposalId:1},candidateContext).status,'ignored');
 });
