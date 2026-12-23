@@ -33,6 +33,33 @@ export function contactWeights(p, owner, labels) {
 
 // Use a 1x1 depth + color target. The translated viewport still covers the
 // original camera frustum; we only rasterize the single requested sample.
+// The floating toy needs the actual depth-winning hand/sphere intersection at a pixel
+// centre. Its little framebuffer is allocated only on the first physical crossing;
+// it never reads the desktop, main framebuffer or other windows.
+export function createAirContactPatch(gl){
+  const edge=17,fb=gl.createFramebuffer(),color=gl.createRenderbuffer(),depth=gl.createRenderbuffer();
+  const data=new Uint8Array(edge*edge*4),before=gl.getParameter(gl.FRAMEBUFFER_BINDING);
+  const dispose=()=>{gl.deleteFramebuffer(fb);gl.deleteRenderbuffer(color);gl.deleteRenderbuffer(depth);};
+  try{
+    gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.bindRenderbuffer(gl.RENDERBUFFER,color);
+    gl.renderbufferStorage(gl.RENDERBUFFER,gl.RGBA8,edge,edge);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.RENDERBUFFER,color);
+    gl.bindRenderbuffer(gl.RENDERBUFFER,depth);gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,edge,edge);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,depth);
+    if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('incomplete toy contact surface');
+  }catch(e){dispose();throw e;}finally{gl.bindRenderbuffer(gl.RENDERBUFFER,null);gl.bindFramebuffer(gl.FRAMEBUFFER,before);}
+  return {dispose,read(uv,w,h,draw,center,radius){
+    if(!uv||uv.some(v=>!Number.isFinite(v)||v<0||v>=1)||w<edge||h<edge)return [];
+    const x=Math.min(w-edge,Math.max(0,Math.floor(uv[0]*w)-8)),y=Math.min(h-edge,Math.max(0,h-1-Math.floor(uv[1]*h)-8));
+    const dither=gl.isEnabled(gl.DITHER);gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+    try{gl.disable(gl.DITHER);gl.viewport(-x,-y,w,h);gl.depthMask(true);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+      draw();gl.readPixels(0,0,edge,edge,gl.RGBA,gl.UNSIGNED_BYTE,data);
+    }finally{if(dither)gl.enable(gl.DITHER);gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,w,h);}
+    const points=[];for(let i=0;i<data.length;i+=4)if(data[i+3]===255)points.push(center.map((v,k)=>v+radius*(data[i+k]/127.5-1)));
+    return points;
+  }};
+}
+
 export function createContactReader(gl) {
   const fb=gl.createFramebuffer(),color=gl.createRenderbuffer(),depth=gl.createRenderbuffer(),rgba=new Uint8Array(4);
   const previous=gl.getParameter(gl.FRAMEBUFFER_BINDING);

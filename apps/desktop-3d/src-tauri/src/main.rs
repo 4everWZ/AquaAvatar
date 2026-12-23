@@ -86,6 +86,8 @@ pub struct DesktopHostState {
     #[cfg(feature = "desktop-tauri")]
     control: Mutex<desktop::Control>,
     #[cfg(feature = "desktop-tauri")]
+    preview_air_ball: bool,
+    #[cfg(feature = "desktop-tauri")]
     decision_epoch: std::sync::atomic::AtomicU64,
     pub mode: Mutex<HostAvatarMode>,
     pub click_through: Mutex<bool>,
@@ -145,6 +147,8 @@ impl DesktopHostState {
             bubble_edge: Mutex::default(),
             #[cfg(feature = "desktop-tauri")]
             control: Mutex::default(),
+            #[cfg(feature = "desktop-tauri")]
+            preview_air_ball: false,
             #[cfg(feature = "desktop-tauri")]
             decision_epoch: Default::default(),
             mode: Mutex::new(HostAvatarMode::DesktopCutout),
@@ -457,6 +461,7 @@ fn main() {
             desktop::window_location,
             desktop::toy_scale,
             desktop::desktop_toys,
+            desktop::desktop_air_ball,
             desktop::desktop_life,
             desktop::desktop_control,
             desktop::motion_receipt,

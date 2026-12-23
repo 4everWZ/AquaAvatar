@@ -57,9 +57,9 @@ export function createActivityProps(gl, L) {
     for (const uniform of [L.skin,L.hcol,L.ht,L.am]) gl.uniform1i(uniform,0);
     gl.uniform1f(L.iso,0); gl.uniform1f(L.out,0);
   }
-  function drawSphere(center,r){
+  function drawSphere(center,r,inkRim=false){
     prepare();gl.enable(gl.CULL_FACE);gl.cullFace(gl.BACK);gl.enable(gl.BLEND);gl.depthMask(false);
-    gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.uniform1f(L.iso,-1);
+    gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.uniform1f(L.iso,inkRim?-2:-1);
     piece(ball,[1,1,1],center,[r,0,0],[0,r,0],[0,0,r]);
     gl.uniform1f(L.iso,0);gl.depthMask(true);gl.disable(gl.BLEND);gl.disable(gl.CULL_FACE);gl.bindVertexArray(null);
   }

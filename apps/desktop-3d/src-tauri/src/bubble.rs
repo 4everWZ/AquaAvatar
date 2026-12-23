@@ -69,6 +69,7 @@ fn layout(bubble: &WebviewWindow, owner: &WebviewWindow, expanded: bool) -> Resu
 
 #[tauri::command]
 pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String> {
+    if matches!(action.as_str(),"chat-open"|"chat"|"compact"|"expanded"|"settings"){app.state::<DesktopHostState>().chat.cancel_air_ball(1);}
     let existing = app.get_webview_window("bubble");
     let verifying = super::desktop::verifying();
     if action=="chat-open" {
@@ -173,7 +174,7 @@ pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String
             json!({ "expanded": expanded, "tab": tab }),
         )
         .map_err(|e| e.to_string())?;
-    if !verifying || super::bubble_edge::host::private_test_desktop() { window.show().map_err(|e|e.to_string())?; }
+    if !verifying || super::bubble_edge::host::private_test_desktop() || super::desktop::packaged_air_ball_check() { window.show().map_err(|e|e.to_string())?; }
     if !verifying { window.set_focus().map_err(|e| e.to_string())?; }
     Ok(())
 }

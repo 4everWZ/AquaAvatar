@@ -84,6 +84,7 @@ try {
     }
 
     $deviceNote = if ($IsolatedPreview) { '独立预览：聊天、设置与 WebView 数据独立保存，不注册全局快捷键，不连接私人设备。' } elseif ($WithoutDeviceConfig) { '这个离线预览未附带设备配置；本机交互可直接使用。' } elseif ($hasJetsonConfig) { '此包包含本机设备设置。' } else { '此包没有附带设备设置。' }
+    $toyNote = if ($IsolatedPreview) { '5. 她空闲站稳时，鼠标停在角色身上，点「动作」→「放个浮泡」。再次放置会尝试换手；在她碰到前点「把浮泡拨开」，她会收手。' } else { '' }
     $instructions = @"
 Aqua Avatar 本机运行包
 仓库版本 $version
@@ -92,6 +93,7 @@ Aqua Avatar 本机运行包
 2. 需要 Windows 和已安装的 WebView2 Runtime。通过程序内的互动设置管理自主移动和 Jetson。
 3. 两种形态均使用 $milestone 临时建模成果，日常可使用，造型和动态观感仍待正式美术验收。
 4. 本包仅供本机使用，包含未发布的模型和本地权重。请勿上传或公开分发。
+$toyNote
 "@
     $utf8Bom = New-Object System.Text.UTF8Encoding($true)
     [System.IO.File]::WriteAllText((Join-Path $stage 'README.txt'), $instructions, $utf8Bom)
@@ -116,6 +118,8 @@ if ($IsolatedPreview) {
     # The versioned candidate remains available for diagnosis if verification fails; never replace the last working ZIP in that case.
     & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe')
     if ($LASTEXITCODE -ne 0) { throw '隔离预览未通过实际可执行文件验收，已有压缩包保持不动。' }
+    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-air-ball --system-renderer
+    if ($LASTEXITCODE -ne 0) { throw '两个形态的原包模型没有通过手拨浮泡验收，已有压缩包保持不动。' }
     $items = @('Aqua.exe','models','README.txt') | ForEach-Object { Join-Path $delivery $_ }
     try {
         Compress-Archive -LiteralPath $items -DestinationPath $tmpZip -CompressionLevel Optimal

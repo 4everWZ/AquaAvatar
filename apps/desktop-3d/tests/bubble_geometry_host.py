@@ -5,6 +5,7 @@ Only the two windows created by the verification process are used; the program r
 to show the bubble for this test if the native thread is not on the named private desktop.
 """
 import argparse
+import json
 import ctypes as C
 from ctypes import wintypes as W
 import msvcrt
@@ -39,6 +40,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     modes=parser.add_mutually_exclusive_group()
     modes.add_argument("--home-entry",action="store_true",help="Private native settings controls and owned loopback house dispatch; never launches system browser.")
+    modes.add_argument("--air-ball",action="store_true",help="Private native rendered hand/3D sphere receipts with isolated candidate models.")
     modes.add_argument("--stomach-drop",action="store_true",help="Private native drop receipt + actual WebView skin/explicit target gate with one disposable file.")
     modes.add_argument("--leaf-hold",action="store_true",help="Real private desktop controls and native receipts on allowlisted organic-Y candidates.")
     modes.add_argument("--gestures",action="store_true",help="Run real WebView input handlers on the private desktop; no injected OS clicks or native drag.")
@@ -49,8 +51,12 @@ def main():
     modes.add_argument("--contact",action="store_true",help="Verify visible skinned head, shoe and tail contacts and occluding props on both original GLBs.")
     modes.add_argument("--actions",action="store_true",help="Verify seven actual actions on both models with the current debug build on the private desktop.")
     modes.add_argument("--package",type=Path,help="Exercise seven real actions on both models inside a local packaged Aqua.exe on the same private desktop.")
+    parser.add_argument('--test-package-air-ball',action='store_true',help='Exercise the two real hands of both original packaged rigs; the isolated preview identity is mandatory.')
+    parser.add_argument('--system-renderer',action='store_true',help='Use the WebView2 system graphics backend on the private desktop; report its observed adapter.')
     parser.add_argument('--touch-at',choices=('arrival','flight'),help='Touch Aqua once on arrival or during her spontaneous bubble; compare the rest of the same visit.')
     opts=parser.parse_args()
+    if opts.test_package_air_ball and not opts.package: parser.error('--test-package-air-ball requires --package')
+    if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball): parser.error('--system-renderer is currently instrumented for the floating toy only')
     if opts.touch_at and not opts.self_play: parser.error('--touch-at requires --self-play')
     flag="--verify-toy-play --with-ledge-support" if opts.support else "--verify-toy-play --with-contact-surface" if opts.contact else "--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
     if opts.actions: flag='--verify-actions'
@@ -58,6 +64,7 @@ def main():
     if opts.editor_routing: flag="--verify-toy-play --with-editor-routing"
     if opts.gestures: flag="--verify-toy-play --with-editor-routing --with-gesture-check"
     if opts.leaf_hold: flag="--verify-toy-play --with-editor-routing --with-leaf-hold"
+    if opts.air_ball: flag="--verify-toy-play --with-editor-routing --with-air-ball"
     if opts.stomach_drop: flag="--verify-toy-play --with-editor-routing --with-stomach-drop"
     if opts.touch_at: flag+=f' --touch-at-{opts.touch_at}'
     exe=EXE
@@ -68,6 +75,9 @@ def main():
             raise SystemExit('Choose an Aqua.exe in this checkout\'s .local/deliveries directory.')
         flag='--verify-actions'  # A non-input desktop has no Explorer notification tray.
         if exe.parent.name.endswith('-preview'): flag+=' --require-isolated-preview'
+        if opts.test_package_air_ball:
+            if not exe.parent.name.endswith('-preview'): raise SystemExit('Packaged floating toy requires the isolated preview.')
+            flag+=' --with-air-ball'
     if not exe.is_file():
         raise SystemExit('Build the desktop-tauri debug executable first.')
     name = f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'
@@ -77,8 +87,9 @@ def main():
     profile = None
     try:
         with tempfile.TemporaryDirectory(prefix='bubble-edge-check-',dir=runtime,ignore_cleanup_errors=True) as profile, open(os.devnull,'rb') as null:
-            os.environ.update(AQUA_VERIFY_PRIVATE_DESKTOP=name, WEBVIEW2_USER_DATA_FOLDER=profile,
-                              WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--use-angle=swiftshader --enable-unsafe-swiftshader')
+            os.environ.update(AQUA_VERIFY_PRIVATE_DESKTOP=name, WEBVIEW2_USER_DATA_FOLDER=profile)
+            if opts.system_renderer: os.environ.pop('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS',None)
+            else: os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']='--use-angle=swiftshader --enable-unsafe-swiftshader'
             r,w = os.pipe()
             os.set_inheritable(w,True)
             os.set_inheritable(null.fileno(),True)
@@ -117,6 +128,22 @@ def main():
                 reader.join(1)
                 if opts.home_entry and result.value==0 and not home_seen.is_set():
                     raise RuntimeError('private home entry was not exercised')
+                if opts.test_package_air_ball:
+                    slip=Path(profile)/'air-ball-result.json'
+                    receipt=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None
+                    if result.value or not receipt or receipt.get('passed') is not True:
+                        raise RuntimeError('Packaged hand-toy interaction failed: '+str((receipt or {}).get('report','no verified receipt')))
+                    witness=json.loads(receipt['report'])
+                    for form in ('chibi','mature'):
+                        entries={r['case']:r for r in witness['rows'] if r.get('form')==form}
+                        assert set(entries)=={'actual rendered touch','opposite visible hand','owner nudge','chat cancellation','expired display frame'},form
+                        hits=[entries[k]['evidence'] for k in ('actual rendered touch','opposite visible hand')]
+                        assert {h['side'] for h in hits}=={'L','R'} and all(h['visiblePixels']>0 and h['distance']<=h['radius']<h['previous'] for h in hits),form
+                    sheet=Path(profile)/'air-ball-witness.png'
+                    if not sheet.is_file() or not sheet.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n': raise RuntimeError('Missing packaged witness sheet')
+                    shutil.copyfile(sheet,runtime/'air-ball-packaged.png')
+                    (runtime/'air-ball-packaged.json').write_text(json.dumps(witness,ensure_ascii=False,indent=2),encoding='utf-8')
+                    print('Verified both packaged rigs, four distinct hand crossings, nudge/chat/expiry; same-run contact sheets saved.',flush=True)
                 return result.value
             finally:
                 close(child.process)

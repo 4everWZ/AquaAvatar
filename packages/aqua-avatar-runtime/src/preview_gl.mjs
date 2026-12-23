@@ -1,13 +1,14 @@
 import {elasticGeometry,elasticProfile} from './caudal_elastic.mjs';
+import {createAirBallProbe,airBallHandWeights} from './air_ball_probe.mjs';
 import {prepareSeatedRear,seatedRearPalette} from './seated_rear.mjs';
 // Browser-native ESM WebGL2 GLB 2.0 SkinnedMesh + MorphTarget + NPR helper for preview.html (zero bundler/TS/Tauri).
 // Supports up to 256 joints via RGBA32F DataTexture, glTF 2.0 sparse accessors, runtime BlendShapes + aliases,
 // COLOR_0, doubleSided, alphaMode (OPAQUE/MASK/BLEND) + alphaCutoff, non-skinned node transforms, and Chibi/Mature rigs.
-import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples, getActivityAnchors, faceWeights } from './pose_rotations.mjs';
+import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples, getActivityAnchors, faceWeights, getAirBallArmBindings } from './pose_rotations.mjs';
 import { createActivityProps } from './activity_props.mjs';
 import {footSkinSamples,projectSoles} from './sole_probe.mjs';
 import { createFlukeProbe } from './fluke_contact.mjs';
-import { skinContactLabels, contactWeights, createContactReader } from './contact_surface.mjs';
+import { skinContactLabels, contactWeights, createContactReader, createAirContactPatch } from './contact_surface.mjs';
 
 // Intersect a normalized portrait point's camera ray with a model-space depth plane.
 function portraitPlane(point, vp, z) {
@@ -272,6 +273,7 @@ precision highp float;
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec2 aUv;
 layout(location=3) in uvec4 aJ; layout(location=4) in vec4 aW; layout(location=5) in vec4 aCol;
 layout(location=6) in vec2 aContact; out vec2 vContact;
+layout(location=15) in vec2 aHand;out vec2 vHand;
 layout(location=7) in float aTailU;
 layout(location=8) in float aLeafArc;layout(location=9) in vec3 aGradTail;
 layout(location=10) in vec3 aGradArc;
@@ -343,12 +345,13 @@ void main(){
     if(length(n)>1e-10)wn=normalize(n);wp.xyz=p;
   }
   if(uOut>0.0) wp.xyz += wn*uOut;
-  vContact=aContact; vP=wp.xyz; vN=wn; vUv=aUv; vCol=uHasCol>0?aCol:vec4(1.0); gl_Position=uVP*wp;
+  vHand=aHand;vContact=aContact; vP=wp.xyz; vN=wn; vUv=aUv; vCol=uHasCol>0?aCol:vec4(1.0); gl_Position=uVP*wp;
 }`;
 const FS = `#version 300 es
 precision highp float;
-in vec3 vN; in vec3 vP; in vec2 vUv; in vec4 vCol; in vec2 vContact;
+in vec3 vN; in vec3 vP; in vec2 vUv; in vec4 vCol; in vec2 vContact;in vec2 vHand;
 uniform int uContact;
+uniform vec4 uAirSphere;
 uniform vec4 uCol; uniform sampler2D uTex; uniform int uHasTex;
 uniform int uAMode; uniform float uACut;
 uniform vec3 uL; uniform vec3 uCam; uniform float uIsOut;
@@ -361,6 +364,13 @@ void main(){
   else { a=1.0; }
   if(uContact>0){
     if(a<=6.0/255.0)discard;
+    if(uContact==4||uContact==5){
+      vec3 q=(vP-uAirSphere.xyz)/uAirSphere.w;
+      // Other opaque skin/clothes still write depth and zero alpha, so a hidden
+      // hand, a back-facing outline or a projected near-miss cannot pass.
+      bool hit=(uContact==4?vHand.x:vHand.y)>.99&&dot(q,q)<=1.0;
+      fc=hit?vec4(q*.5+.5,1.):vec4(0.);return;
+    }
     float body=max(0.0,1.0-vContact.x-vContact.y);
     vec3 id=uContact==2?vec3(1.0):vContact.x>body&&vContact.x>=vContact.y?vec3(1,0,0):vContact.y>body?vec3(0,0,1):vec3(0,1,0);
     fc=vec4(id,a);return;
@@ -369,6 +379,13 @@ void main(){
     vec3 N=normalize(vN),V=normalize(uCam-vP),L=normalize(vec3(-.5,.75,.65));
     float rim=pow(1.0-max(dot(N,V),0.0),1.7),glint=smoothstep(.962,.994,dot(N,normalize(V+L)));
     vec3 film=mix(vec3(.48,.87,.99),vec3(.85,.7,1.),smoothstep(-.65,.55,N.x-N.y));
+    if(uIsOut < -1.5){
+      // A split dark/light film rim stays legible on the desktop at a few pixels across.
+      // Its transparent interior and the original colliding sphere are unchanged.
+      float edge=smoothstep(.02,.53,rim),lit=smoothstep(-.35,.55,dot(N,L));
+      film=mix(film,mix(vec3(.14,.31,.55),vec3(.35,.78,.93),lit),edge);
+      fc=vec4(mix(film,vec3(1.),glint),min(.96,.16+.70*edge+.80*glint));return;
+    }
     fc=vec4(mix(film,vec3(1.),glint),min(.95,.19+.68*rim+.70*glint));return;
   }
   if(uIsOut>0.5){ fc=vec4(0.102,0.137,0.259,1.0); return; }
@@ -396,7 +413,7 @@ function mLook(o, e, t) {
   o[12]=-(xx*e[0]+xy*e[1]+xz*e[2]); o[13]=-(yx*e[0]+yy*e[1]+yz*e[2]); o[14]=-(zx*e[0]+zy*e[1]+zz*e[2]); o[15]=1;
 }
 
-export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
+export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallCheck=false}={}) {
   const framing=Number.isFinite(desktopFramingScale)?Math.max(1,Math.min(1.2,desktopFramingScale)):1;
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
   if (!gl) return null;
@@ -410,10 +427,11 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
   const L = {
     pressCount:u('uPressCount'),pressCenter:u('uPressCenter[0]'),pressShape:u('uPressShape[0]'),pressDir:u('uPressDir[0]'),
     elBow:u('uElBow'),elFloor:u('uElFloor'),elEnabled:u('uElEnabled'),elGround:u('uElGround'),elN:u('uElN'),elCenter:u('uElCenter'),elYaw:u('uElYaw'),elChord:u('uElChord'),elShaft:u('uElShaft[0]'),elLeaf:u('uElLeaf[0]'),elTable:u('uElTable'),
-    contact:u('uContact'), vp:u('uVP'), mod:u('uModel'), jtex:u('uJTex'), jcnt:u('uJCnt'), skin:u('uSkin'), hcol:u('uHasCol'), out:u('uOut'),
+    airSphere:u('uAirSphere'),contact:u('uContact'), vp:u('uVP'), mod:u('uModel'), jtex:u('uJTex'), jcnt:u('uJCnt'), skin:u('uSkin'), hcol:u('uHasCol'), out:u('uOut'),
     col:u('uCol'), tex:u('uTex'), ht:u('uHasTex'), am:u('uAMode'), ac:u('uACut'), l:u('uL'), cam:u('uCam'), iso:u('uIsOut'),
   };
   let asset = null, prims = [], texs = [], bufs = [], assetGen = 0, disposed = false, props;
+  let airArms,airProbe,drawHands,airFrame,drawnBall,airPatch;
   let editorSoles, rearTexture=null, rearPalette=null;
   const rearScratch=new Float32Array(16);
   let posedWorld, posedFrame, eyePivots=[], drawContact=null, contactReader=null, contactRowReader=null, flukes, leafRay;
@@ -445,7 +463,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
     if (disposed) return;
     const gen = ++assetGen;
     clearGpu();
-    asset = next;
+    asset = next;airProbe=null;drawHands=null;airFrame=null;drawnBall=null;airArms=airBallCheck&&getAirBallArmBindings(next.nodes);
     if(rearTexture){gl.deleteTexture(rearTexture);rearTexture=null;rearPalette=null;}
     if(next.seatedRear){
       rearTexture=gl.createTexture();rearPalette=new Float32Array(jm.length);
@@ -513,9 +531,11 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
           mkBuf(gl.ARRAY_BUFFER,elGeometry.indentation.material);gl.enableVertexAttribArray(11);gl.vertexAttribPointer(11,4,gl.FLOAT,false,0,0);
           for(let k=0;k<3;k++){mkBuf(gl.ARRAY_BUFFER,elGeometry.indentation.gradients[k]);gl.enableVertexAttribArray(12+k);gl.vertexAttribPointer(12+k,3,gl.FLOAT,false,0,0);}
         }else{for(let k=11;k<=14;k++)gl.disableVertexAttribArray(k);gl.vertexAttrib4f(11,0,0,0,0);for(let k=12;k<=14;k++)gl.vertexAttrib3f(k,0,0,0);}
+        if(airArms&&s.joints&&s.weights&&/skin/i.test(next.materials[s.mat]?.name??'')){mkBuf(gl.ARRAY_BUFFER,airBallHandWeights(next,s,airArms));gl.enableVertexAttribArray(15);gl.vertexAttribPointer(15,2,gl.UNSIGNED_BYTE,true,0,0);}
+        else{gl.disableVertexAttribArray(15);gl.vertexAttrib2f(15,0,0);}
         const ib = s.idx ? mkBuf(gl.ELEMENT_ARRAY_BUFFER, s.idx) : null;
         prims.push({
-          vao, isElastic, posBuf, blendedPos, src: s, defW: m.defaultWeights ?? [], lastMorph: '',
+          mi,pi,vao, isElastic, posBuf, blendedPos, src: s, defW: m.defaultWeights ?? [], lastMorph: '',
           ib, cnt: s.idx ? s.idx.length : s.pos.length / 3, it: s.idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
           skin: !!(s.joints && s.weights && next.skins.length), hasCol: Boolean(s.col), owner, mat: s.mat,
         });
@@ -570,7 +590,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
     mMul(vp, proj, view);
 
     const world = evaluatePoseWorldMatrices(asset.nodes, pose);
-    posedWorld = world;posedFrame=pose;
+    posedWorld = world;posedFrame=pose;airFrame=null;drawnBall=null;
     const elastic=elasticProfile(asset,pose);
     const skin = asset.skins[0];
     const jCnt = skin ? Math.min(skin.joints.length, MAX_JOINTS) : 0;
@@ -631,7 +651,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
       if (mat?.doubleSided) gl.disable(gl.CULL_FACE); else { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); }
       gl.uniform1f(L.iso, 0); gl.uniform1f(L.out, 0);
       if (p.ib) gl.drawElements(gl.TRIANGLES, p.cnt, p.it, 0); else gl.drawArrays(gl.TRIANGLES, 0, p.cnt);
-      if (!isBlend && mat?.alphaMode === 'OPAQUE' && !mat.doubleSided && mat.outline !== false) {
+      if (!isBlend && !(picking>=4) && mat?.alphaMode === 'OPAQUE' && !mat.doubleSided && mat.outline !== false) {
         gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); gl.uniform1f(L.iso, 1); gl.uniform1f(L.out, 0.0028);
         if (p.ib) gl.drawElements(gl.TRIANGLES, p.cnt, p.it, 0); else gl.drawArrays(gl.TRIANGLES, 0, p.cnt);
       }
@@ -639,13 +659,13 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
     const ball=typeof toySphere==='function'?toySphere():toySphere;
     const anchors=showProps&&pose.activityPose?.seated>.01?getActivityAnchors(asset.nodes,world,pose):null;
     function drawScene(picking){
-      gl.useProgram(prog);gl.uniform1i(L.contact,picking?1:0);gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.depthMask(true);
+      gl.useProgram(prog);gl.uniform1i(L.contact,picking>=4?picking:picking?1:0);gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.depthMask(true);
       for(const p of opaque)drawP(p,false,picking);
       gl.uniform1i(L.elEnabled,0);
       if(anchors){
         if(picking)gl.uniform1i(L.contact,2); // depth-writing non-body book, food or cushion
         (props??=createActivityProps(gl,L)).draw(anchors,pose.activityPose);
-        if(picking)gl.uniform1i(L.contact,1);
+        if(picking)gl.uniform1i(L.contact,picking>=4?picking:1);
       }
       if(blend.length){
         if(!picking){gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);}
@@ -655,19 +675,22 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
       // The ephemeral bubble never steals mouse hits from the body or other windows.
       gl.uniform1i(L.elEnabled,0);
       if(!picking&&ball?.center?.length===3&&ball.center.every(Number.isFinite)&&Number.isFinite(ball.radius)&&ball.radius>0){
-        (props??=createActivityProps(gl,L)).drawSphere(ball.center,ball.radius);
+        (props??=createActivityProps(gl,L)).drawSphere(ball.center,ball.radius,ball.handToy===true);
       }
       gl.uniform1i(L.contact,0);gl.bindVertexArray(null);
     }
     drawScene(false);
     drawContact=()=>drawScene(true);
+    if(airArms&&!spaceMode&&!elastic&&!anchors&&pose.locomotion==='ground'&&Math.hypot(...(pose.rootVelocity??[Infinity]))<.03){
+      airFrame=pose;drawHands=(side,center,radius)=>{gl.useProgram(prog);gl.uniform4f(L.airSphere,...center,radius);drawScene(side==='L'?4:5);};drawnBall=ball;
+    }
     return true;
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
-    drawContact=null;contactReader?.dispose();contactRowReader?.dispose();props?.dispose();
+    drawContact=null;contactReader?.dispose();contactRowReader?.dispose();airPatch?.dispose();props?.dispose();
     assetGen += 1;
     clearGpu();
     gl.deleteTexture(jTex);gl.deleteTexture(elTex);if(rearTexture)gl.deleteTexture(rearTexture);
@@ -747,6 +770,30 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
     const near=plane(-1),far=plane(1),dir=far.map((v,i)=>v-near[i]);
     return leafRay?.ray(posedWorld,near,dir,elasticProfile(asset,posedFrame))??null;
   }
+  function airBallProposal(side='L'){
+    if(!airFrame||!airArms||disposed)return null;
+    airProbe??=createAirBallProbe(asset,prims,airArms,p=>evaluatePoseWorldMatrices(asset.nodes,p));
+    return airProbe?.proposal(posedWorld,airFrame,side)??null;
+  }
+  function airBallWitness(center,radius,side,verify=false,outsideFrame=null){
+    if(!airFrame||!airProbe||!drawnBall||drawnBall.radius!==radius||drawnBall.center.some((v,i)=>Math.abs(v-center[i])>1e-8))return null;
+    const hit=airProbe.hand(posedWorld,center,side);if(!hit)return null;
+    if(!verify)return {...hit,frame:airFrame};
+    if(!outsideFrame||!drawHands)return null;
+    const clearance=airProbe.clearance(posedWorld,center,radius,side);
+    if(!(clearance>radius))return {...hit,frame:airFrame,clearance};
+    const samples=(airPatch??=createAirContactPatch(gl)).read(projectPoint(hit.point),canvas.width,canvas.height,()=>drawHands(side,center,radius),center,radius);
+    const near=(a,b)=>Math.hypot(...a.map((x,k)=>x-b[k]));
+    samples.sort((a,b)=>near(a,hit.point)-near(b,hit.point));
+    if(!samples.length)return null;
+    const prior=evaluatePoseWorldMatrices(asset.nodes,outsideFrame);
+    for(const sample of samples.slice(0,12)){
+      const actual=airProbe.hand(posedWorld,sample,side,prior);
+      if(!actual||actual.distance>radius*.009||near(actual.point,center)>radius||near(actual.previous,center)<=radius)continue;
+      return {...actual,distance:near(actual.point,center),clearance,frame:airFrame,visiblePixels:samples.length};
+    }
+    return null;
+  }
   function contactAt(x,y){
     if(!drawContact||disposed)return {part:null,alpha:0};
     return (contactReader??=createContactReader(gl)).read(x,y,canvas.width,canvas.height,drawContact);
@@ -755,5 +802,5 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
     if(!drawContact||disposed)return xs.map(()=>({part:null,alpha:0}));
     return (contactRowReader??=createContactReader(gl)).row(xs,y,canvas.width,canvas.height,drawContact);
   }
-  return { setAsset, whenTexturesReady: () => readyPromise, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
+  return { airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }

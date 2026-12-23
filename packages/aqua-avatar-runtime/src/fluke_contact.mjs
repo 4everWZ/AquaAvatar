@@ -40,7 +40,7 @@ export function nearestTrianglePoint(p,a,b,c){
   return d<=db&&d<=da?ab:db<=da?bc:ca;
 }
 
-function barycentricPoint(p,a,b,c){
+export function barycentricPoint(p,a,b,c){
   const u=sub(b,a),v=sub(c,a),w=sub(p,a),uu=dot(u,u),uv=dot(u,v),vv=dot(v,v),d=uu*vv-uv*uv;
   if(!(d>Number.EPSILON*uu*vv*8))return null;
   const q=(vv*dot(w,u)-uv*dot(w,v))/d,r=(uu*dot(w,v)-uv*dot(w,u))/d;

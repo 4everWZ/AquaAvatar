@@ -14,6 +14,7 @@ pub(super) struct AutonomySession {
     residence: Option<(Instant, [f64; 2])>,
     pointer_review: Option<Instant>,
     bubble: crate::life::toys::BubbleOpportunity,
+    air_ball: crate::air_ball::AirBallLease,
     // Only consecutive permitted samples of this own desktop nap count.
     watched_rest: Option<(u64, Instant, Instant)>,
     pub(super) watched_tail: Option<(u64, [f64;2], Instant, Instant)>,
@@ -21,7 +22,7 @@ pub(super) struct AutonomySession {
 
 impl AutonomySession {
     pub(super) fn new() -> Self {
-        Self { desktop: false, next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None, residence: None, pointer_review: None, watched_rest: None, watched_tail: None, bubble: Default::default() }
+        Self { desktop: false, next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None, residence: None, pointer_review: None, watched_rest: None, watched_tail: None, bubble: Default::default(), air_ball: Default::default() }
     }
 
     fn clock(&self, world: &WorldState, busy: bool) -> Clock {
@@ -78,7 +79,7 @@ pub(super) struct AutonomyRun {
 impl State {
     pub(super) fn cancel_autonomy_run(&mut self, owner: Option<usize>) {
         // A foreground send or call can start and finish between desktop ticks.
-        if owner.is_none(){for s in &mut self.sessions{s.autonomy.watched_rest=None;s.autonomy.watched_tail=None;s.world.life.cancel_private_tail();}}
+        if owner.is_none(){for s in &mut self.sessions{s.autonomy.watched_rest=None;s.autonomy.watched_tail=None;s.world.life.cancel_private_tail();s.autonomy.air_ball.cancel();}}
         if self.autonomy_run.as_ref().is_some_and(|run| owner.is_none_or(|id| run.owner == id)) {
             if let Some(run) = self.autonomy_run.take() {
                 run.cancel.store(true, Ordering::Release);
@@ -97,6 +98,7 @@ impl Session {
         self.autonomy.watched_rest = None;
         self.autonomy.watched_tail = None;
         self.autonomy.bubble = Default::default();
+        self.autonomy.air_ball.cancel();
         if next != self.world.life {
             if let Err(error) = self.commit_life(store, id, clock, next.clone()) {
                 // Cancellation revokes local authorization even if the disk is
@@ -136,6 +138,7 @@ impl Chat {
         let seed = session.autonomy.sequence ^ clock.now.rotate_left(7) ^ id as u64;
         let goal = (action == "stroll").then(|| autonomy::exploration_goal(&session.world.snapshot(), context, seed)).flatten();
         next.desktop_menu(action, goal, context, clock)?;
+        session.autonomy.air_ball.cancel();
         session.commit_life(&self.store, id, clock, next)?;
         session.autonomy.context = Some(context);
         session.autonomy.residence = None;
@@ -154,6 +157,7 @@ impl Chat {
         let clock=session.autonomy.clock(&session.world,false);
         let mut next=session.world.life.clone();
         next.toy_action(span_x,revision,action,context,clock)?;
+        session.autonomy.air_ball.cancel();
         session.commit_life(&self.store,id,clock,next)?;
         session.autonomy.context=Some(context);
         session.autonomy.bubble=Default::default();
@@ -161,6 +165,40 @@ impl Chat {
         let out=session.world.life_snapshot();
         state.cancel_autonomy_run(Some(id));
         Ok(out)
+    }
+
+    /// An explicitly offered own-window 3D sphere uses the existing session lock.
+    /// This transient lease never enters the prompt, persisted Life or 2D toy round.
+    pub fn air_ball(&self,id:usize,context:AutonomyContext,epoch:u64,request:crate::air_ball::AirBallRequest)->Result<Option<crate::air_ball::AirBall>,String>{
+        use crate::air_ball::{AirBallRequest,Grant};
+        let mut state=self.state.lock().map_err(|_|"无法读取生活状态。")?;
+        let foreground=state.active.is_some()||state.invitation.is_some();
+        let offering=matches!(&request,AirBallRequest::Offer{..});
+        let s=id.checked_sub(1).and_then(|i|state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
+        let life=s.world.life_snapshot();
+        let g=Grant{life:life.revision,host_epoch:epoch,anchor:context.point,mature:s.world.body.form=="mature",
+            allowed:s.autonomy.desktop&&!foreground&&!s.restore_pending&&context.eligible()&&!context.fullscreen&&life.motion.is_none()&&life.toys.is_none()&&life.pending.is_none()&&life.posture=="idle"&&life.energy>25};
+        let now=Instant::now();
+        let out=match request{
+            AirBallRequest::Inspect=>s.autonomy.air_ball.inspect(g,now),
+            AirBallRequest::Offer{life,center,radius}=>{
+                if life!=g.life{return Err("生活活动已变化。".into());}
+                let ball=s.autonomy.air_ball.offer(g,center,radius,now)?;
+                s.autonomy.bubble=Default::default();s.autonomy.dwell();Some(ball)
+            }
+            AirBallRequest::Contact(w)=>Some(s.autonomy.air_ball.contact(g,w,now)?),
+            AirBallRequest::Nudge{lease,revision}=>Some(s.autonomy.air_ball.nudge(g,lease,revision,now)?),
+            AirBallRequest::Cancel{lease}=>{
+                if s.autonomy.air_ball.inspect(g,now).is_some_and(|b|b.lease==lease){s.autonomy.air_ball.cancel();}
+                None
+            }
+        };
+        if offering{state.cancel_autonomy_run(Some(id));}
+        Ok(out)
+    }
+
+    pub fn cancel_air_ball(&self,id:usize){
+        if let Ok(mut state)=self.state.lock(){if let Some(s)=id.checked_sub(1).and_then(|i|state.sessions.get_mut(i)){s.autonomy.air_ball.cancel();}}
     }
 
     /// Synthetic daytime setup only for the isolated desktop verification.
@@ -282,6 +320,12 @@ impl Chat {
                 next.recover_desktop(clock);
             }
             let now = Instant::now();
+            // The explicit action reserves this small interval. Polling can't replace or repeat it.
+            let life=session.world.life_snapshot();
+            let ball_allowed=!foreground&&!session.restore_pending&&context.eligible()&&!context.fullscreen&&life.motion.is_none()&&life.toys.is_none()&&life.pending.is_none()&&life.posture=="idle"&&life.energy>25;
+            if session.autonomy.air_ball.hold_for_poll(life.revision,context.point,session.world.body.form=="mature",ball_allowed,now){
+                return Ok(life);
+            }
             let observing = !foreground && !session.restore_pending && clock.lively && context.eligible() && !context.fullscreen
                 && !matches!(context.attention, autonomy::Attention::Focused | autonomy::Attention::Engaged) && context.pointer.is_none();
             let quiet = session.autonomy.observe_rest(now, next.watched_nap(), observing);
@@ -418,6 +462,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn explicit_air_ball_keeps_same_life_and_chat_and_is_revoked(){
+        use crate::air_ball::AirBallRequest;
+        let chat=Chat::new(None,ChatStore::in_memory(),true,Arc::new(|_,_|{}));
+        chat.enable_desktop_actions(1).unwrap();
+        let initial=chat.verify_autonomy_daytime(1).unwrap();
+        assert_eq!(initial.posture,"idle");
+        let turns=chat.state.lock().unwrap().sessions[0].turns.len();
+        let g=context();let epoch=11;
+        let b=chat.air_ball(1,g,epoch,AirBallRequest::Offer{life:initial.revision,center:[-0.25,0.32,0.12],radius:0.026}).unwrap().unwrap();
+        assert_eq!(chat.autonomy_tick(1,g,false).unwrap().revision,initial.revision);
+        assert_eq!(chat.air_ball(1,g,epoch,AirBallRequest::Inspect).unwrap(),Some(b));
+        let n=chat.air_ball(1,g,epoch,AirBallRequest::Nudge{lease:b.lease,revision:b.revision}).unwrap().unwrap();
+        assert!(n.spent&&n.revision==2);
+        assert!(chat.air_ball(1,g,epoch,AirBallRequest::Nudge{lease:b.lease,revision:b.revision}).is_err());
+        let state=chat.state.lock().unwrap();
+        assert_eq!(state.sessions[0].turns.len(),turns);
+        assert_eq!(state.sessions[0].world.life.revision(),initial.revision);
+        assert!(state.sessions[0].world.life_snapshot().toys.is_none());
+        drop(state);
+        chat.cancel_air_ball(1);
+        assert!(chat.air_ball(1,g,epoch,AirBallRequest::Inspect).unwrap().is_none());
+    }
     #[test]
     fn only_contiguous_authorized_own_window_nap_samples_count(){
         let mut session=AutonomySession::new();let t=Instant::now();

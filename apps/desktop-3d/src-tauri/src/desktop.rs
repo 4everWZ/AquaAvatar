@@ -136,6 +136,27 @@ fn toy_check() -> bool {
 }
 #[cfg(feature = "desktop-tauri")]
 fn leaf_hold_check()->bool{toy_check() && std::env::args().any(|a|a=="--with-leaf-hold") && super::bubble_edge::host::private_test_desktop() && packaged_models().is_none()}
+#[cfg(feature = "desktop-tauri")]
+fn air_ball_check()->bool{toy_check() && std::env::args().any(|a|a=="--with-air-ball") && super::bubble_edge::host::private_test_desktop() && packaged_models().is_none()}
+#[cfg(feature = "desktop-tauri")]
+pub(crate) fn packaged_air_ball_check()->bool{
+    std::env::args().any(|a|a=="--with-air-ball") &&
+        std::env::args().any(|a|a=="--require-isolated-preview") &&
+        std::env::args().any(|a|a=="--verify-actions") &&
+        packaged_models().is_some() && super::bubble_edge::host::on_named_scratch_desktop()
+}
+#[cfg(feature = "desktop-tauri")]
+fn air_ball_available(state:&DesktopHostState)->bool{state.preview_air_ball || air_ball_check()}
+
+// Only the release test runner owns this single-use profile. Nothing from a normal
+// preview, the daily install, the model, or user-selected destinations can be saved here.
+#[cfg(feature = "desktop-tauri")]
+fn packaged_air_ball_profile()->Option<PathBuf>{
+    if !packaged_air_ball_check(){return None;}
+    let root=local_dir().join("reviews/runtime").canonicalize().ok()?;
+    let profile=PathBuf::from(std::env::var_os("WEBVIEW2_USER_DATA_FOLDER")?).canonicalize().ok()?;
+    (profile.parent()==Some(root.as_path()) && profile.file_name()?.to_str()?.starts_with("bubble-edge-check-")).then_some(profile)
+}
 
 #[cfg(feature = "desktop-tauri")]
 fn natural_play_check()->bool{toy_check() && std::env::args().any(|a|a=="--with-autonomous-wake")}
@@ -218,6 +239,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         println!("isolated preview identity and app-local data verified; packaged models only");
     }
     let mut host = DesktopHostState::new_ephemeral();
+    host.preview_air_ball = app.config().identifier == PREVIEW_ID && packaged_models().is_some();
     #[cfg(debug_assertions)]
     if super::window_edge_fixture::timing_choices(){host.chat=super::window_edge_fixture::timing_chat();}
     #[cfg(debug_assertions)]
@@ -271,8 +293,8 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         crate::tray::install(app.handle(), &window)?;
         println!("hidden notification icon registered");
     }
-    if toy_check() && std::env::args().any(|a|a=="--with-editor-routing")
-        && super::bubble_edge::host::private_test_desktop() {
+    if (toy_check() && std::env::args().any(|a|a=="--with-editor-routing")
+        && super::bubble_edge::host::private_test_desktop()) || packaged_air_ball_check() {
         let window=app.get_webview_window("main").ok_or("缺少主窗口")?;
         window.set_position(tauri::PhysicalPosition::new(70,70))?;
         window.show()?;
@@ -336,7 +358,7 @@ pub fn avatar_asset(form: String) -> Result<tauri::ipc::Response, String> {
     let study =
         std::env::args().find_map(|arg| arg.strip_prefix("--verify-model=").map(str::to_owned));
     let path = match study {
-        _ if leaf_hold_check() => {
+        _ if leaf_hold_check()||air_ball_check() => {
             model_path(&form)?; // reject every form except the two supported names
             let root=local_dir().join("reviews/volume-graft").canonicalize().map_err(|_|"缺少有机尾叶验收目录。")?;
             let expected=root.join(&form).join("organic-y").join("Aqua.glb");
@@ -471,7 +493,7 @@ fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], Strin
 pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({
         "verifying": verifying(), "doubleClickMs": unsafe{windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime()}, "gestureCheck":toy_check() && std::env::args().any(|a|a=="--with-gesture-check"), "stomachDropCheck":toy_check() && std::env::args().any(|a|a=="--with-stomach-drop"), "bubbleGeometryCheck":super::bubble_edge::host::check(), "bubbleEdge":super::bubble_edge::host::status(&state)?, "edgeCheck":super::window_edge_fixture::enabled(), "edgeChoices":super::window_edge_fixture::choices(), "edgeModel":super::window_edge_fixture::live_choices(), "edgeTiming":super::window_edge_fixture::timing_choices(), "edgeContactPair":super::window_edge_fixture::paired_contact(), "liveCheck": live_check(), "imageCheck": image_check(), "readbackCheck": readback_check(), "readbackAllowed": readback_allowed(&state), "readbackActive": readback_check() && state.readback.active(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
-        "leafHoldCheck":leaf_hold_check(), "toyCheck": toy_check(), "editorRoutingCheck":toy_check() && std::env::args().any(|a|a=="--with-editor-routing"), "ledgeSupportCheck":toy_check() && super::ledge_fixture::enabled(), "contactSurfaceCheck": toy_check() && std::env::args().any(|a|a=="--with-contact-surface"), "selfPlayCheck":natural_play_check(), "interruptPlayCheck":natural_play_touch(), "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
+        "leafHoldCheck":leaf_hold_check(),"airBallAvailable":air_ball_available(&state),"airBallCheck":air_ball_check() || (state.preview_air_ball && packaged_air_ball_check()),"airBallLocalSheet":air_ball_check() || (state.preview_air_ball && packaged_air_ball_profile().is_some()), "toyCheck": toy_check(), "editorRoutingCheck":toy_check() && std::env::args().any(|a|a=="--with-editor-routing"), "ledgeSupportCheck":toy_check() && super::ledge_fixture::enabled(), "contactSurfaceCheck": toy_check() && std::env::args().any(|a|a=="--with-contact-surface"), "selfPlayCheck":natural_play_check(), "interruptPlayCheck":natural_play_touch(), "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
         "actionCheck": std::env::args().any(|a| a == "--verify-actions"),
         "observeMotion": std::env::args().any(|a| a == "--observe-motion"),
         "arrivalTolerance": aqua_companion::autonomy::MOTION_ARRIVAL_TOLERANCE,
@@ -502,7 +524,7 @@ pub async fn desktop_life(
             return Err("已撤回桌面授权。".to_owned());
         }
         if verifying()
-            && !roam_check() && !toy_check()
+            && !roam_check() && !toy_check() && !packaged_air_ball_check()
             && mode.enabled()
             && state
                 .chat
@@ -516,6 +538,8 @@ pub async fn desktop_life(
         if mode.enabled() && mode.jetson {
             observation.pointer = pointer;
         }
+        // Revoke stale grant before allowing the ordinary scheduler to continue.
+        if air_ball_available(&state){let _=state.chat.air_ball(1,observation,epoch,aqua_companion::air_ball::AirBallRequest::Inspect)?;}
         let life = state.chat.autonomy_in_view_if(
             1,
             observation,
@@ -529,14 +553,15 @@ pub async fn desktop_life(
         }
         let mut latest=current.observation(point);
         latest.pointer=observation.pointer;
-        let play_bubble=state.chat.take_play_bubble_if(1,life.revision,latest,||state.decision_epoch.load(Ordering::Acquire)==epoch)?;
+        let air=if air_ball_available(&state){state.chat.air_ball(1,latest,state.decision_epoch.load(Ordering::Acquire),aqua_companion::air_ball::AirBallRequest::Inspect)?}else{None};
+        let play_bubble=air.is_none()&&state.chat.take_play_bubble_if(1,life.revision,latest,||state.decision_epoch.load(Ordering::Acquire)==epoch)?;
         if std::env::args().any(|arg| arg == "--observe-motion") {
             println!("motion {:?} {:?} {:?} {:?}", observation.pointer,
                 life.last_decision.map(|r| (r.source, r.action)), life.step, life.tail);
         }
         Ok(serde_json::json!({
             "life": life, "catalog": state.chat.reading_catalog(1),
-            "blocked": current.blocked, "play_bubble": play_bubble,
+            "blocked": current.blocked, "play_bubble": play_bubble, "air_ball":air_ball_json(air),
             "mood": state.chat.world_context(1).map(|(world, _)| world.mood)
         }))
     })
@@ -617,6 +642,37 @@ pub fn desktop_toys(window:Window,state:State<'_,DesktopHostState>, revision:u64
 }
 
 #[cfg(feature = "desktop-tauri")]
+#[derive(serde::Deserialize)]
+#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
+pub enum AirBallAction {
+    Offer{life:u64,center:[f64;3],radius:f64},
+    Contact{lease:u64,revision:u64,point:[f64;3],previous:[f64;3],mesh:u32,primitive:u32,triangle:u32,clearance:f64},
+    Nudge{lease:u64,revision:u64},
+    Cancel{lease:u64},
+}
+#[cfg(feature = "desktop-tauri")]
+fn air_ball_json(value:Option<aqua_companion::air_ball::AirBall>)->serde_json::Value{
+    value.map(|b|serde_json::json!({"lease":b.lease,"revision":b.revision,"center":b.center,"radius":b.radius,"spent":b.spent,"from":b.from})).unwrap_or(serde_json::Value::Null)
+}
+#[cfg(feature = "desktop-tauri")]
+#[tauri::command]
+pub fn desktop_air_ball(window:Window,state:State<'_,DesktopHostState>,action:AirBallAction)->Result<serde_json::Value,String>{
+    use aqua_companion::air_ball::{AirBallRequest,Witness};
+    if !air_ball_available(&state)||window.label()!="main" || !window.is_visible().unwrap_or(false){return Err("当前窗口不接受浮泡。".into());}
+    let mode=state.control.lock().map_err(|_|"无法读取桌面授权。")?;
+    let point=position(&window,None)?;
+    let request=match action{
+        AirBallAction::Offer{life,center,radius}=>AirBallRequest::Offer{life,center,radius},
+        AirBallAction::Contact{lease,revision,point,previous,mesh,primitive,triangle,clearance}=>AirBallRequest::Contact(Witness{lease,revision,point,previous,mesh,primitive,triangle,clearance}),
+        AirBallAction::Nudge{lease,revision}=>AirBallRequest::Nudge{lease,revision},
+        AirBallAction::Cancel{lease}=>AirBallRequest::Cancel{lease},
+    };
+    let epoch=state.decision_epoch.load(Ordering::Acquire);
+    let result=state.chat.air_ball(1,mode.observation(point),epoch,request)?;
+    Ok(air_ball_json(result))
+}
+
+#[cfg(feature = "desktop-tauri")]
 pub fn apply_desktop_posture(window: &Window, state: &DesktopHostState, action: &str) -> Result<aqua_companion::life::LifeSnapshot, String> {
     if window.label() != "main" { return Err("仅主窗口能执行生活动作。".into()); }
     let control = state.control.lock().map_err(|_| "无法读取桌面授权。")?;
@@ -645,12 +701,16 @@ pub fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<String>) ->
     {
         return Err("无效的姿态核验。".into());
     }
+    if kind.as_deref()==Some("air_ball") && packaged_air_ball_check(){
+        let dir=packaged_air_ball_profile().ok_or("专用采集目录无效。")?;
+        return std::fs::write(dir.join("air-ball-witness.png"),png).map_err(|e|e.to_string());
+    }
     let contact_check=toys && std::env::args().any(|a|a=="--with-contact-surface");
-    if let Some(k)=kind.as_deref(){if !(contact_check && k=="physical_bubble" || leaf_hold_check() && k=="leaf_hold") {return Err("未知的预览图类型。".into());}}
+    if let Some(k)=kind.as_deref(){if !(contact_check && k=="physical_bubble" || leaf_hold_check() && k=="leaf_hold" || air_ball_check() && k=="air_ball") {return Err("未知的预览图类型。".into());}}
     let dir = local_dir().join("reviews/runtime");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     if toys {
-        let name=if kind.as_deref()==Some("leaf_hold") {"leaf-hold.png"} else if kind.as_deref()==Some("physical_bubble") {"fluke-bubble.png"} else if super::ledge_fixture::enabled() {"ledge-support.png"} else if contact_check {"skinned-touch.png"} else if let Some(stage)=natural_play_touch() {if stage=="arrival" {"toy-play-after-touch.png"} else {"toy-play-interrupted-bubble.png"}} else if natural_play_check() {"toy-play-after-nap.png"} else {"toy-play.png"};
+        let name=if kind.as_deref()==Some("air_ball") {"air-ball.png"} else if kind.as_deref()==Some("leaf_hold") {"leaf-hold.png"} else if kind.as_deref()==Some("physical_bubble") {"fluke-bubble.png"} else if super::ledge_fixture::enabled() {"ledge-support.png"} else if contact_check {"skinned-touch.png"} else if let Some(stage)=natural_play_touch() {if stage=="arrival" {"toy-play-after-touch.png"} else {"toy-play-interrupted-bubble.png"}} else if natural_play_check() {"toy-play-after-nap.png"} else {"toy-play.png"};
         return std::fs::write(dir.join(name),png).map_err(|e|e.to_string());
     }
     if edge_check { return std::fs::write(dir.join("window-edge-reading.png"),png).map_err(|e|e.to_string()); }
@@ -666,6 +726,13 @@ pub fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<String>) ->
 #[tauri::command]
 pub fn desktop_verify(app: tauri::AppHandle, passed: bool, stage: String) {
     if verifying() {
+        if packaged_air_ball_check(){
+            let result=packaged_air_ball_profile().filter(|_|stage.len()<=32768).and_then(|dir|{
+                let json=serde_json::json!({"passed":passed,"report":stage});
+                std::fs::write(dir.join("air-ball-result.json"),json.to_string()).ok()
+            });
+            if result.is_none(){app.exit(1);return;}
+        }
         println!("desktop verification {passed} {stage}");
         app.exit(if passed { 0 } else { 1 });
     }

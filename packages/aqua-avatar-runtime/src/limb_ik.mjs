@@ -159,6 +159,13 @@ export function planArm(binding, upper, parentWorld, pose, side, folded, mouth) 
       palmDirection = unit(subtract(mouth,target));
     }
   }
+  const request=pose.toyReach;
+  if(request?.side===side&&request.target?.length===3&&request.target.every(Number.isFinite)&&Number.isFinite(request.weight)&&pose.locomotion==='ground'&&finite(task?.read)<.01&&finite(task?.eat)<.01&&finite(task?.nap)<.01&&Math.hypot(...(pose.rootVelocity??[0,0,0]))<.03){
+    const aim=subtract(request.target,shoulder), base=subtract(target,shoulder),d=Math.hypot(...aim);
+    if(d>.35*armLength&&d<.98*armLength&&dot(unit(base),unit(aim))>Math.cos(.70)){
+      target=mix(target,request.target,Math.max(0,Math.min(1,request.weight)));
+    }
+  }
   const elbow = mix(binding.pole, [sign*.52,-.86,.12],finite(task?.seated));
   const solved = solveLimb(binding, shoulder, target, reference, rotateVector(reference, elbow));
   const handDirection = unit(subtract(solved.end, solved.middle));

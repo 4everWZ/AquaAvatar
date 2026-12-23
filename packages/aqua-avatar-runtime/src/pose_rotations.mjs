@@ -719,6 +719,12 @@ export function getTailSpan(nodes, world) {
   return { origin: position(shaft[0]), length, pelvis: bind.hips >= 0 ? position(bind.hips) : null };
 }
 
+/** Actual left/right upper arm, forearm and wrist nodes used by the skin probe. */
+export function getAirBallArmBindings(nodes){
+  let bind=bindCache.get(nodes);if(!bind){bind=prepareBind(nodes);bindCache.set(nodes,bind);}
+  return bind.arms.L&&bind.arms.R?{L:bind.arms.L.indexes,R:bind.arms.R.indexes}:null;
+}
+
 /** Live model-space support and grasp anchors used by local prop renderers. */
 export function getActivityAnchors(nodes, world, pose) {
   let bind = bindCache.get(nodes);

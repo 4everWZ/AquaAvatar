@@ -32,7 +32,7 @@ const engine = await loadEngine();
 let caudalLimiter;
 let nav, controls, editing = false, hidden = false;
 let currentPosture = 'idle', mood;
-let renderer, form, verifying, loading = false, paused = false, dragging = false, leafHoldCheck=false;
+let renderer, form, verifying, loading = false, paused = false, dragging = false, leafHoldCheck=false,airBallAvailable=false,airBallCheck=false,airBall,airBallReview,nextAirSide='L';
 let frame = engine.getState().frame;
 let shelfVersion, currentLife, stroll = null, pollTimer, lastTime, toyLayer;
 let stage = 'startup', feedBlocked=false;
@@ -57,7 +57,7 @@ let touchEpoch=0, touchSequence=0, ownBubble=false;
 const flukeBubble=createFlukeBubble();
 function bubbleLabel(){const b=$('[data-action=fluke-bubble]');if(b)b.textContent=flukeBubble.phase()==='idle'?'吹个泡泡':'收起泡泡';}
 function clearBubble(){ownBubble=false;if(flukeBubble.phase()!=='idle'){flukeBubble.clear();bubbleLabel();}}
-function clearTouch(){touchEpoch++;controls?.cancelInput();clearTouchSight();engine.clearTouch();clearBubble();}
+function clearTouch(){airBall?.cancel();touchEpoch++;controls?.cancelInput();clearTouchSight();engine.clearTouch();clearBubble();}
 function launchBubble(quiet){
   if(flukeBubble.phase()!=='idle')return;
   if((!active()&&!verifying)||paused||hidden||editing||dragging||loading||manual||nav.moving()){
@@ -95,7 +95,8 @@ function render(view, canvas, seconds=null, displayPose=frame) {
     canvas.width = width;
     canvas.height = height;
   }
-  if(flukeBubble.phase()==='idle')view.render(displayPose);
+  if(airBall?.active()){view.render(displayPose,0,false,'#10244a',true,airBall.view());airBall.afterRender((...args)=>view.airBallWitness(...args)).catch(()=>{});}
+  else if(flukeBubble.phase()==='idle')view.render(displayPose);
   else view.render(displayPose,0,false,'#10244a',true,()=>bubbleInFrame(view,seconds));
 }
 
@@ -115,7 +116,7 @@ async function switchForm(next) {
     canvas.setAttribute('aria-label', 'Aqua');
     canvas.tabIndex = 0;
     stage = 'render ' + next;
-    view = createBrowserGlRenderer(canvas,{desktopFramingScale:next==='mature'?1.12:1});
+    view = createBrowserGlRenderer(canvas,{desktopFramingScale:next==='mature'?1.12:1,airBallCheck:airBallAvailable});
     view.setAsset(asset);
     await view.whenTexturesReady();
     render(view,canvas,null,nextFrame);
@@ -142,7 +143,7 @@ async function switchForm(next) {
     view = null;
     $('canvas').replaceWith(canvas);
     old?.dispose();
-    form = next;
+    form = next;nextAirSide='L';
     attention.restore(performance.now());
     $('#form').textContent = form === 'chibi' ? '常规版' : 'Q 版';
     if (!verifying) localStorage.setItem('aqua.form', form);
@@ -160,7 +161,7 @@ function stepBody(dt) {
   edgeSource?.advance(frame.rootPosition);
   // Advance the caudal clock only at this body tick. Drawing, hit tests and
   // contact subframe queries consume these same immutable physical offsets.
-  frame=caudalLimiter.apply(engine.step(dt),dt);
+  const raw=engine.step(dt);frame=caudalLimiter.apply(airBall?.body(raw)??raw,dt);
   return frame;
 }
 function tick(time) {
@@ -245,7 +246,7 @@ async function permit(allowed) {
 }
 
 async function applyLife(result, observation) {
-  const { life, blocked } = result;feedBlocked=Boolean(blocked);
+  const { life, blocked } = result;feedBlocked=Boolean(blocked);if('air_ball' in result)airBall?.update(result.air_ball);else airBall?.cancel();
   if(blocked && edgeSource) await edgeSource.close();
   showShelf(result);
   if(blocked){clearTouch();toyGlance.cancel();toyLayer?.clear();}
@@ -404,11 +405,12 @@ async function playAction(action,revision=shelfVersion){
 }
 
 function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
+  if(airBallAvailable&&!$('[data-action=air-ball]')){const b=document.createElement('button');b.type='button';b.dataset.action='air-ball';b.textContent='放个浮泡';b.title='把浮泡放在她手边';$('[data-action=fluke-bubble]').after(b);}
   toyLayer??=createToyLayer({invoke,measured:()=>nav.measured(),request:playAction,report:e=>notice(String(e))});
   controls = installControls({
-    toys:()=>playAction({kind:toyLayer.active()?'put_away':'offer'}),flukeBubble:offerBubble,
+    toys:()=>playAction({kind:toyLayer.active()?'put_away':'offer'}),flukeBubble:offerBubble,airBall:async()=>{if(!airBallAvailable)return;if(airBall.active()){if(airBall.state()?.spent)return airBall.cancel();return airBall.nudge();}if(!airBall.canOffer())return notice($('#lock').checked?'位置已锁定，浮泡暂时收起。':'等她闲下来、站稳了再放吧。');const other=nextAirSide==='L'?'R':'L',proposal=renderer.airBallProposal(nextAirSide)??renderer.airBallProposal(other);if(proposal){if(await airBall.offer(proposal,shelfVersion))nextAirSide=proposal.side==='L'?'R':'L';else notice('她刚换了动作，等站稳再放吧。');return;}notice('眼前没有可安全碰到的浮泡。');},
     verifying, prefs, doubleClickMs, posture:onPosture,
-    bubble:async action=>{if(gestureCheck&&action==='chat-open')gestureCheck.bubbleRequests++;await bubble(action);if(gestureCheck&&action==='chat-open')gestureCheck.bubbleReceipts++;},
+    bubble:async action=>{airBall?.cancel();if(gestureCheck&&action==='chat-open')gestureCheck.bubbleRequests++;await bubble(action);if(gestureCheck&&action==='chat-open')gestureCheck.bubbleReceipts++;},
     reflect:(kind,point)=>{const shown=reflectTouch(point);if(gestureCheck&&shown)gestureCheck.reflections++;},
     pointer: trackPointer,
     editorInk: () => {
@@ -595,7 +597,8 @@ try {
   const status = await invoke('desktop_status');
   doubleClickMs=status.doubleClickMs??500;
   if (status.observeMotion) observeMotion = (await diagnostics()).observeBodyMotion(diagnosticHost());
-  verifying = status.verifying;leafHoldCheck=status.leafHoldCheck===true;
+  verifying = status.verifying;leafHoldCheck=status.leafHoldCheck===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
+  if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>invoke('desktop_air_ball',{action}),ready:()=>!!renderer&&!document.hidden&&!paused&&!hidden&&!loading&&!editing&&!dragging&&!manual&&!feedBlocked&&!nav?.moving()&&!$('#lock').checked&&flukeBubble.phase()==='idle'&&currentPosture==='idle'&&!toyLayer?.active(),notice});}
   if (status.imageCheck || status.voiceCheck || status.readbackCheck) {
     stage = 'hidden chat composer';
     if(status.readbackCheck) await window.__TAURI__.event.listen('aqua:readback-close-check',async({payload})=>{
@@ -623,7 +626,12 @@ try {
   let checkRig;
   if(status.edgeCheck||status.toyCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
-  if(status.stomachDropCheck){
+  if(airBallCheck){
+    stage='private native air ball';wire();await permit(true);await poll();
+    const {checkAirBall}=await import('./check_air_ball.mjs');
+    const result=await checkAirBall({form:()=>form,saveSheet:status.airBallLocalSheet===true,invoke,posture,switchForm,nav,poll,step:()=>stepBody(1/60),render:()=>render(renderer,$('canvas')),project:p=>renderer.projectPoint(p),trace:()=>airBallReview.splice(0),view:()=>airBall.view(),active:()=>airBall.active(),frame:()=>frame,controls,state:()=>airBall.state(),cancel:()=>airBall.cancel(),chat:()=>controls.command('chat'),close:()=>bubble('close')});
+    await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
+  }else if(status.stomachDropCheck){
     stage='private visible stomach drop';const files=wire();await permit(false);await files.ready;await files.refresh();
     const {checkStomachDrop}=await import('./check_contact_surface.mjs');
     const result=await checkStomachDrop({invoke,files,nav,switchForm,posture,rig:()=>checkRig,
