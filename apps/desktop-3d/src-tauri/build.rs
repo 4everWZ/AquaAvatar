@@ -26,6 +26,7 @@ fn stage_webview() {
         "apps/desktop-3d/src/fluke_bubble.mjs",
         "apps/desktop-3d/src/check_play_toys.mjs",
         "apps/desktop-3d/src/check_contact_surface.mjs",
+        "apps/desktop-3d/src/check_fast_fluke.mjs",
         "apps/desktop-3d/src/pet_gesture.mjs",
         "apps/desktop-3d/src/desktop.mjs",
         "apps/desktop-3d/src/window_encounter.mjs",

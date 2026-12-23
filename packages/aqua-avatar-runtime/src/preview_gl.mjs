@@ -566,6 +566,11 @@ export function createBrowserGlRenderer(canvas) {
     if(flukes===undefined)flukes=createFlukeProbe(asset);
     return flukes?.query(posedWorld,center,radius)??null;
   }
+  function flukeContactAt(pose,center,radius){
+    if(disposed||!asset||!pose)return null;
+    if(flukes===undefined)flukes=createFlukeProbe(asset);
+    return flukes?.query(evaluatePoseWorldMatrices(asset.nodes,pose),center,radius)??null;
+  }
   function flukeLaunch(side){
     if(disposed||!posedWorld)return null;
     if(flukes===undefined)flukes=createFlukeProbe(asset);
@@ -580,5 +585,5 @@ export function createBrowserGlRenderer(canvas) {
     if(!drawContact||disposed)return {part:null,alpha:0};
     return (contactReader??=createContactReader(gl)).read(x,y,canvas.width,canvas.height,drawContact);
   }
-  return { setAsset, whenTexturesReady: () => readyPromise, render, contactAt, flukeContact, flukeLaunch, projectPoint, tailTarget, gazeTarget, dispose };
+  return { setAsset, whenTexturesReady: () => readyPromise, render, contactAt, flukeContact, flukeContactAt, flukeLaunch, projectPoint, tailTarget, gazeTarget, dispose };
 }

@@ -6,7 +6,7 @@ import { followLife } from './autonomous_motion.mjs';
 import { installControls } from './pet_controls.mjs';
 import { connectStomach } from './stomach.mjs';
 import {createToyLayer,createToyGlance} from './play_toys.mjs';
-import {createFlukeBubble} from './fluke_bubble.mjs';
+import {advanceFlukeScene,createFlukeBubble} from './fluke_bubble.mjs';
 import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 import { createNavigation, toWindow } from './navigation.mjs';
 
@@ -146,8 +146,11 @@ function tick(time) {
   if (active()) {
     attention.tick(time);
     const elapsed=(time-(lastTime??time-16))/1000;
-    stepBody(Math.min(.05,elapsed));
-    render(renderer,$('canvas'),elapsed);
+    if(manual||nav.moving())clearBubble();
+    const before=flukeBubble.phase();
+    advanceFlukeScene(elapsed,stepBody,flukeBubble,(pose,c,r)=>renderer.flukeContactAt(pose,c,r),()=>engine.noteTouch('tail'));
+    if(flukeBubble.phase()!==before){if(flukeBubble.phase()==='idle')ownBubble=false;bubbleLabel();}
+    render(renderer,$('canvas'));
     observeMotion?.frame(time);
     nav.follow(frame);
     if(toyLayer?.active())toyLayer.paint();
@@ -787,7 +790,7 @@ try {
       lift:()=>{engine.setTailIntent({lift:1,extension:1});for(let i=0;i<155;i++)stepBody(1/60);const raised=frame;engine.setTailIntent(null);return raised;},
       bubblePhase:()=>flukeBubble.phase(),bubbleView:()=>flukeBubble.view(),bubbleSide:()=>flukeBubble.side(),
       toyFrame:(p,yaw,dt)=>renderer.render(p,yaw,false,'#10244a',true,()=>bubbleInFrame(renderer,dt)),
-      project:p=>renderer.projectPoint(p),flukeHit:(p,r)=>renderer.flukeContact(p,r),probe:p=>controls.probe(p),
+      project:p=>renderer.projectPoint(p),flukeHit:(p,r)=>renderer.flukeContact(p,r),flukeAt:(f,p,r)=>renderer.flukeContactAt(f,p,r),probe:p=>controls.probe(p),
       draw:(p,yaw,ball=null)=>renderer.render(p,yaw,false,'#10244a',true,ball),capture:fn=>{const e={alpha:[],kind:null,returned:false};check.current=e;try{fn();}finally{check.current=null;}return e;}});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
   }else if(status.toyCheck){

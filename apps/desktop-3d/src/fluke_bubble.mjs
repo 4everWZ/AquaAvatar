@@ -32,3 +32,20 @@ export function createFlukeBubble(){
   }
   return {release,clear,tick,side:()=>side,view:()=>ball,phase:()=>phase};
 }
+
+// Simulate free play on the body's clock. Slow display frames get intermediate
+// articulated poses, not a sphere sampled repeatedly against the final frozen mesh.
+export function advanceFlukeScene(seconds,stepBody,bubble,contact,onHit=()=>{}){
+  if(!(seconds>0&&Number.isFinite(seconds)))return;
+  const phase=bubble.phase();
+  if(phase==='idle')return stepBody(Math.min(.05,seconds));
+  if(seconds>.15){bubble.clear();return stepBody(Math.min(.05,seconds));}
+  if(phase==='burst'){const frame=stepBody(Math.min(.05,seconds));bubble.tick(seconds,()=>false);return frame;}
+  const samples=Math.max(1,Math.min(18,Math.ceil(seconds*120-1e-9))),dt=seconds/samples;
+  let frame;
+  for(let i=0;i<samples;i++){
+    frame=stepBody(dt);
+    if(bubble.tick(dt,(center,radius)=>contact(frame,center,radius)))onHit(frame);
+  }
+  return frame;
+}

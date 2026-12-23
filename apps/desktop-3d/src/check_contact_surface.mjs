@@ -2,6 +2,7 @@
 // it never receives the skin classifier or reads its contact IDs to choose a point.
 import {evaluatePoseWorldMatrices} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import {createBrowserGlRenderer} from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
+import {checkFastFluke} from './check_fast_fluke.mjs';
 const need=(v,s)=>{if(!v)throw Error(s);};
 const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -207,7 +208,18 @@ export async function checkContactSurface(h){
       label('尾叶关节峰值位移 '+mmValue(peak)+' mm　|　手掌位移 '+mmValue(hand)+' mm　|　冷却内再次触碰：忽略',350,rowY+199,15);
       await h.posture('idle');
       const physicalBubble=await checkFlukeBubble(h,form,pose,moved,form==='chibi'?.55:1.05,bubbleSheet);
-      report[form]={...row,physicalBubble,samePointAfterLift:reverse,occluded:{...blocked,underlying:was},
+      const rapid=checkFastFluke(h.rig(),h.flukeAt,(p,ball)=>{
+        const gl=c.getContext('webgl2'),buf=()=>{const a=new Uint8Array(c.width*c.height*4);gl.readPixels(0,0,c.width,c.height,gl.RGBA,gl.UNSIGNED_BYTE,a);return a;};
+        let best=0;
+        for(const yaw of [0,.8,-.8,1.58,-1.58]){
+          h.draw(p,yaw);const off=buf();h.draw(p,yaw,ball);const on=buf();let count=0;
+          for(let i=0;i<off.length;i+=4)if(Math.max(...[0,1,2,3].map(k=>Math.abs(on[i+k]-off[i+k])))>12)count++;
+          best=Math.max(best,count);
+        }
+        need(best>=12,form+': rapid physical contact was not visible in any tested view');
+        return best;
+      });
+      report[form]={...row,physicalBubble,rapid,samePointAfterLift:reverse,occluded:{...blocked,underlying:was},
         whileReading:{tailPixels:changed,peakFlukeMm:mmValue(peak),residualFlukeMm:mmValue(end),maxPalmMm:mmValue(hand),duplicateAccepted:again.accepted,readingKept:true}};
     }finally{ref.view.dispose();}
   }
