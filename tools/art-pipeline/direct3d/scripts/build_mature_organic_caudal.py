@@ -15,7 +15,10 @@ capture viewport/crop, relative eye/target, half-FOV and output review rectangle
 registration names waist/floor ordinates and original rear span/floor; shaft rows
 are t, span fraction, centre-depth metres, depth radius metres and x-centre
 fraction; fluke rows are |x|/span, upper/lower art ordinates, centre-depth metres
-and depth radius metres. saddle gives the aperture and tangents; support gives
+and depth radius metres.
+Optional outer_controls change only centre-depth and radius at sampled half-spans;
+foil.section_rows set local obliquity, fore bias and arch. smooth_cap retains
+finite endpoint curvature; material.cap_pigment continues same-side rim colour. saddle gives the aperture and tangents; support gives
 the fore-aft shift, local floor camber and onset; rig names the hip, seven shaft
 joints and negative-/positive-chart fluke joints in the original skin. Either
 pass --slots for the retained 180 image, --rear-art for that image directly, or
@@ -81,6 +84,30 @@ def profile_arrays(cal):
         raise ValueError('Invalid collar, shaft end or weight width')
     if len(sc['weight_centres']) != 8 or not 0 < slot['aperture_halfspan'] < slot['box_halfspan'] < .48:
         raise ValueError('Invalid chain weight centres or saddle aperture')
+    fc = cal['fluke']
+    if 'world_span_m' in fc and (not np.isfinite(fc['world_span_m']) or fc['world_span_m'] <= 0):
+        raise ValueError('world_span_m must be a positive finite metre extent')
+    if 'outer_controls' in fc:
+        a = np.asarray(fc['outer_controls'], dtype=float)
+        if a.ndim != 2 or a.shape[1] != 3 or len(a) < 2 or not np.isfinite(a).all() or np.any(np.diff(a[:,0]) <= 0) or a[0,0] != 0 or a[-1,0] != .5 or np.min(a[:,2]) <= 0:
+            raise ValueError('outer_controls: increasing |x|/span, centre-depth shift m and positive radius scale')
+    if 'foil' in fc:
+        q = fc['foil']
+        a = np.asarray(q['section_rows'], dtype=float)
+        if not 0 <= q['start'] < q['full'] <= .5 or a.ndim != 2 or a.shape[1] != 4 or len(a) < 2 or not np.isfinite(a).all() or np.any(np.diff(a[:,0]) <= 0) or np.max(abs(a[:,1:3])) >= 1:
+            raise ValueError('foil: increasing half-span, obliquity, fore bias and arch; transition inside half-span')
+    if 'cap_pigment' in cal['material']:
+        q = cal['material']['cap_pigment']
+        if not (0 <= q['start'] < q['full'] <= 1 and 0 <= q['sample_radius'] <= 1 and ('pole_chord' not in q or 0 <= q['pole_chord'] <= 1 and 0 <= q['pole_start'] < 1)):
+            raise ValueError('cap_pigment blend or chord sample outside normalised chart')
+    if 'edge_roll' in cal['material']:
+        q = cal['material']['edge_roll']
+        if not (0 <= q['start'] < q['start']+q['ramp'] <= .5 and all(0 <= q[k] <= 1 for k in ['lip_chord','strength','fork'])):
+            raise ValueError('edge_roll: positive local span ramp and normalised lip/strength/fork parameters')
+    if 'round_blade' in fc:
+        q = fc['round_blade']
+        if not 0 < q.get('blend_start',q['station']) <= q['station'] < q['fully_rolled'] < .5 or not -1 < q['radial_tangent'] <= 0:
+            raise ValueError('Round blade must terminate within half-span with a real elliptical cap')
     return shaft, leaf
 
 
@@ -396,6 +423,14 @@ def build(source, pose_data, pose_key, cal, paint, output, capture=None, save_su
     # Full transverse lobe tube; spans are camera-units. Every artist-marked outer end remains at +/-0.5 W.
     AK=fr[0]
     Ytop,Ybot,Zbase,ZR=(pchip(AK,a) for a in fr[1:])
+    if 'outer_controls' in fc:
+        # All corrections are identically zero inside the marked outer band.
+        outer=np.asarray(fc['outer_controls'])
+        shift=pchip(outer[:,0],outer[:,1])
+        gain=pchip(outer[:,0],outer[:,2])
+        authored_z,authored_r=Zbase,ZR
+        Zbase=lambda u: authored_z(u)+shift(u)
+        ZR=lambda u: authored_r(u)*gain(u)
     def profile(u):
         z=np.abs(u)
         top,bot,cz,zr=Ytop(z),Ybot(z),Zbase(z),ZR(z)
@@ -408,10 +443,44 @@ def build(source, pose_data, pose_key, cal, paint, output, capture=None, save_su
         end=fc['end_y']
         rad=np.sqrt(np.maximum(0,1-d*d))
         cm=me+(end-me)*d
-        top=np.where(tip,cm-am*rad,top)
-        bot=np.where(tip,cm+am*rad,bot)
-        zr=np.where(tip,ZR(k)*rad,zr)
+        bottom_amp=am*rad
+        depth_amp=ZR(k)*rad
+        if fc.get('smooth_cap',False):
+            # Match both centre and boundary derivatives to the last authored sections;
+            # a square-root pole closes the rim round rather than pinching it to a cone.
+            dl=.5-k
+            e=1e-5
+            atop=(Ytop(k+e)-Ytop(k-e))/(2*e)
+            abot=(Ybot(k+e)-Ybot(k-e))/(2*e)
+            m0=(atop+abot)*.5*dl
+            m1=fc.get('cap_end_tangent',.12)*m0
+            cm=(2*d**3-3*d*d+1)*me+(d**3-2*d*d+d)*m0+(-2*d**3+3*d*d)*end+(d**3-d*d)*m1
+            def rounded_radius(start,start_derivative):
+                s=max(-.82,1+2*dl*start_derivative/max(start,1e-8))
+                return start*np.sqrt(np.maximum(0.,(1-d)*(1+s*d)))
+            bottom_amp=rounded_radius(am,(abot-atop)*.5)
+            depth_amp=rounded_radius(ZR(k),(ZR(k+e)-ZR(k-e))/(2*e))
+        top=np.where(tip,cm-bottom_amp,top)
+        bot=np.where(tip,cm+bottom_amp,bot)
+        zr=np.where(tip,depth_amp,zr)
         return top,bot,cz,zr
+    def blade_section(u,co,si):
+        corr=fc['cross_camber'][0]-fc['cross_camber'][1]*ease(abs(u)/.48)
+        shape=(np.sqrt(1-corr**2)*si+corr*co)
+        if 'foil' in fc:
+            # Hold the annular joint exactly. The outer lobe keeps its image-space height,
+            # but the true section becomes a cambered blade with a narrow trailing edge.
+            cfg = fc['foil']
+            uu = np.abs(u)
+            knots = np.asarray(cfg['section_rows'])
+            blend = ease((uu-cfg['start'])/(cfg['full']-cfg['start']))
+            obliquity = np.interp(uu,knots[:,0],knots[:,1])
+            fore = np.interp(uu,knots[:,0],knots[:,2])
+            arch = np.interp(uu,knots[:,0],knots[:,3])
+            thickness = np.sqrt(1-obliquity**2)*si*(1+fore*co)
+            foil = obliquity*co+thickness-arch*(1-co*co)
+            shape = (1-blend)*shape+blend*foil
+        return shape
     def fluke(u,phi):
         u,phi=np.broadcast_arrays(u,phi)
         a,b,cz,rz=profile(u)
@@ -419,9 +488,28 @@ def build(source, pose_data, pose_key, cal, paint, output, capture=None, save_su
         si=np.sin(phi)
         # Nearer, slightly fuller leading edge and a tapered rear edge. Area centroid moves continuously along the leaf.
         py=.5*(a+b)-.5*(b-a)*co
-        corr=fc['cross_camber'][0]-fc['cross_camber'][1]*ease(abs(u)/.48)
-        shape=(np.sqrt(1-corr**2)*si+corr*co)
-        return np.stack([u,FLOOR+(py-art_floor)*W/art_span,cz+rz*shape],axis=-1)
+        shape=blade_section(u,co,si)
+        pz=cz+rz*shape
+        if 'round_blade' in fc:
+            # A homothetic rolled foil, with a single elliptical pole shared by the
+            # leading and trailing edges, is convex when seen edge-on. Blend only
+            # after the measured mid-wing section without changing the full span.
+            cap = fc['round_blade']
+            k = cap['station']
+            ku = np.full_like(u,k)
+            a0,b0,z0,r0 = profile(ku)
+            mid = (a0+b0)*.5
+            start = cap.get("blend_start",k)
+            d = np.clip((np.abs(u)-k)/(.5-k),(start-k)/(.5-k),1)
+            e = ease((np.abs(u)-start)/(cap['fully_rolled']-start))
+            rr = np.sqrt(np.maximum(0.,(1-d)*(1+(1+2*cap['radial_tangent'])*d)))
+            end_z = Zbase(.5)+cap.get('tip_shift_m',0.)
+            cp_y = mid+d*(fc['end_y']-mid)
+            cp_z = z0+d*(end_z-z0)
+            py = (1-e)*py + e*(cp_y-(b0-a0)*.5*co*rr)
+            pz = (1-e)*pz + e*(cp_z+r0*blade_section(ku,co,si)*rr)
+        return np.stack([u,FLOOR+(py-art_floor)*W/art_span,pz],axis=-1)
+
     def fweight(u):
         us=np.atleast_1d(u)
         z=np.repeat(sweight(fc['articulation_t'])[None],len(us),axis=0)
@@ -510,6 +598,14 @@ def build(source, pose_data, pose_key, cal, paint, output, capture=None, save_su
     u=np.abs(V[:,0])
     lift=(contact['minimum_m']+contact['pad_m']*np.exp(-((u-contact['pad_at_span'])/contact['pad_sigma'])**2)+contact['tip_m']*ease((u-contact['tip_onset'])/contact['tip_ramp']))*ease(((V[:,1]-Y0)/H-.775)/.072)
     gp[:,1]+=lift+contact['vertical_setback_compensation']*dz*ease((tc-.60)/.24)
+    if 'world_span_m' in fc:
+        # Perspective calibration alone fixes the image span, not world-space X
+        # after the original camera's height/depth mapping. Lock the delivered
+        # three-dimensional extent using only the last, still-rounded samples.
+        width = float(np.ptp(gp[:,0]))
+        axis_mid = .5*(gp[:,0].min()+gp[:,0].max())
+        limit = (tag==2)*ease((u-.44)/.045)
+        gp[:,0] += .5*(fc['world_span_m']-width)*np.sign(gp[:,0]-axis_mid)*limit
     V=toplane(gp)
     # Restore exact untouched coordinates by using the original model's clipping collar, within projective roundoff.
     edges=defaultdict(list)
@@ -581,6 +677,24 @@ def build(source, pose_data, pose_key, cal, paint, output, capture=None, save_su
         rows=art_floor+(V[:,1]-FLOOR)*art_span/W
         ratio=np.clip((rows-tt)/np.maximum(bb-tt,3),0,1)
         refl=ref.sample(ux,np.sign(V[:,0]),ratio)/255
+        if 'cap_pigment' in cal['material']:
+            # A thin source endpoint has only a few painted pixels. Continue both
+            # side-specific neighbouring chord colours through the round cap.
+            cap = cal['material']['cap_pigment']
+            blend = ease((ux-cap['start'])/(cap['full']-cap['start']))
+            section_u = np.minimum(ux,cap['sample_radius'])
+            side = np.sign(V[:,0])
+            if 'pole_chord' in cap:
+                # A closed pole has no unique chord coordinate. Carry the neighbouring
+                # diffuse, side-specific rim pigment into it instead of sampling one hot row.
+                settle = ease((ux-cap['pole_start'])/(1-cap['pole_start']))
+                ratio = ratio*(1-settle)+cap['pole_chord']*settle
+            pigment_r = np.stack([ref.sample(np.clip(section_u+du,0,1),side,
+                                     np.clip(ratio*.79+.08+dr,0,1))
+                                 for du,dr in [(-.025,-.07),(-.01,.07),(.02,-.04),(.015,.10)]])
+            continuation = np.mean(pigment_r,axis=0)/255
+            continuation *= np.asarray(cap['gain'])
+            refl = refl*(1-blend[:,None])+continuation*blend[:,None]
         # Distal lobes retain cool blue-violet below; light pearl stays on the transition from shaft belly to proximal underside.
         front=np.clip(ng[:,2],-1,1)
         height_t=(V[:,1]-Y0)/H
@@ -597,6 +711,21 @@ def build(source, pose_data, pose_key, cal, paint, output, capture=None, save_su
         t=(V[:,1]-Y0)/H
         isleaf=ease((t-.77)/.135)
         isleaf=np.maximum(isleaf,ease((u-.042)/.095)*ease((t-.72)/.11))
+        if 'edge_roll' in pigment:
+            # The upper lip retains the asymmetric streaks of the dorsal original.
+            # Its unobserved underside borrows each side's own cobalt instead of a
+            # uniform black edge or a second specular line on the hidden skin.
+            q=pigment['edge_roll']
+            field=ease((u-q['start'])/q['ramp'])*ease((.40-ng[:,1])/.68)
+            light_lip=np.exp(-((ratio-q['lip_chord'])/.095)**2)
+            field*=q['strength']*(1-.82*light_lip)
+            sample=ref.sample(np.minimum(ux,.81),np.sign(V[:,0]),.07+.13*ratio)/255
+            blade=blade*(1-field[:,None])+sample*field[:,None]
+            # The fork takes only its local source cobalt; shaft, top rim and outer
+            # dorsal original are outside this small transitional field.
+            valley=(1-ease(u/.145))*ease((t-.795)/.095)*(1-ease((t-.94)/.06))
+            col=ref.sample(np.clip(ux,.06,.24),np.sign(V[:,0]),np.full_like(u,.12))/255
+            blade=blade*(1-q['fork']*valley[:,None])+col*(q['fork']*valley[:,None])
         return np.clip(shaft*(1-isleaf[:,None])+blade*isleaf[:,None],0,1)
     cols=pigment()
     def append_glb():
@@ -652,7 +781,7 @@ def build(source, pose_data, pose_key, cal, paint, output, capture=None, save_su
     output.parent.mkdir(parents=True,exist_ok=True)
     append_glb()
     stats=geo_stats()
-    output.with_suffix('.metrics.json').write_text(json.dumps(stats,indent=2)+'\\n',encoding='utf-8')
+    output.with_suffix('.metrics.json').write_text(json.dumps(stats,indent=2)+'\n',encoding='utf-8')
     if save_surface:
         np.savez_compressed(output.with_suffix('.surface.npz'),plane=V,posed=gp,rest=bp,faces=FF,normals=ng,tag=tag,colors=cols,joints=jj,weights=ws)
     return stats
@@ -662,6 +791,7 @@ def main(argv=None):
     if list(argv) == ['--describe-profile']:
         print(json.dumps({'schema': 1, 'retained_yaws': [0,45,135,180],
                           'object_fields': {k: v.split() for k,v in PROFILE_KEYS.items()},
+                          'optional_distal_fields': {'fluke.outer_controls': ['half_span','depth_shift_m','depth_radius_scale'], 'fluke.foil.section_rows': ['half_span','obliquity','fore_bias','camber'], 'fluke.round_blade': ['station','blend_start','fully_rolled','radial_tangent','tip_shift_m'], 'material.cap_pigment': ['start','full','sample_radius','gain','pole_chord','pole_start'], 'material.edge_roll':['start','ramp','lip_chord','strength','fork']},
                           'shaft_rows': ['t','width_per_span','centre_depth_m','radius_depth_m','centre_x_per_span'],
                           'fluke_rows': ['abs_x_per_span','upper_art_y','lower_art_y','centre_depth_m','radius_depth_m']}, indent=2))
         return 0
@@ -671,6 +801,7 @@ def main(argv=None):
         parser.add_argument('--'+flag, type=Path, required=True)
     parser.add_argument('--pose', default='0')
     parser.add_argument('--capture', type=Path, help='Optional original capture.json; overrides only the review crop')
+    parser.add_argument('--terminal-rim', action='store_true', help='Apply the reviewed blunt distal-rim corrective for this Mature calibration; omit for the unchanged organic-Y control.')
     parser.add_argument('--surface', action='store_true', help='Also export the indexed bind/neutral surface and joint weights as NPZ')
     choices = parser.add_mutually_exclusive_group(required=True)
     choices.add_argument('--slots', type=Path)
@@ -680,7 +811,14 @@ def main(argv=None):
     out = owned_output(args.out)
     if out == args.source.resolve() or out.suffix.lower() != '.glb':
         parser.error('Output must be a separate private .glb')
-    stats = build(args.source, read_json(args.poses), args.pose, read_json(args.calibration),
+    cal = read_json(args.calibration)
+    if args.terminal_rim:
+        recipe = read_json(Path(__file__).resolve().parents[1]/'manifests/mature-terminal-rim.json')
+        for section, fields in recipe.items():
+            if section not in ('fluke', 'support', 'material'):
+                raise ValueError('Terminal correction must not replace the crown, rig, waist or shaft.')
+            cal[section].update(fields)
+    stats = build(args.source, read_json(args.poses), args.pose, cal,
                   load_paint(args), out, read_json(args.capture) if args.capture else None, args.surface)
     print(f"{out.name}: {stats['vertices']} welded vertices, {stats['triangles']} faces, Euler {stats['genus0_Euler']}")
     return 0
