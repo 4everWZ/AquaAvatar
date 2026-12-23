@@ -1,6 +1,6 @@
 // desktop-v2 PetToolbar / Editor / interaction.ts, using the live 3D canvas.
 // The canvas is replaced on a form change, so input belongs to the document.
-import { base, gesture, petGesture, corners, handleScale, clampScale, relativePoint } from './pet_gesture.mjs';
+import { base, gesture, petGesture, corners, handleScale, clampScale, relativePoint, editorRectangle, editorLine } from './pet_gesture.mjs';
 
 const $ = selector => document.querySelector(selector);
 
@@ -28,6 +28,21 @@ export function installControls(ui) {
   let openTimer, closeTimer, pressed = false, zoom = innerWidth * 100 / base.width, grip, nextZoom, resizing = false;
   $('.percent').textContent = Math.round(zoom) + '%';
   const editing = () => !editor.hidden;
+  let editRect=null, editInk=null, editSize=null;
+  function refreshEditorBounds() {
+    editRect=editInk=editSize=null;
+    const ink=ui.editorInk(),rect=editorRectangle(ink,innerWidth,innerHeight);
+    if(!rect||typeof ink?.hit!=='function')return false;
+    editInk=ink;editSize=[innerWidth,innerHeight];editRect=rect;
+    Object.assign(editor.style,{left:(rect.left*100)+'%',top:(rect.top*100)+'%',
+      right:((1-rect.right)*100)+'%',bottom:((1-rect.bottom)*100)+'%'});
+    return true;
+  }
+  const editorPoint = point => {
+    if(!editing()||!point||!editInk||!editRect||editSize?.[0]!==innerWidth||editSize?.[1]!==innerHeight)return false;
+    const outline=editor.querySelector('.outline')?.getBoundingClientRect();
+    return editInk.hit(point)||editorLine(point,outline,innerWidth,innerHeight);
+  };
   function submenu(open) {
     $('#actions').hidden = !open;
     $('[data-action=actions]').setAttribute('aria-expanded', String(open));
@@ -84,15 +99,24 @@ export function installControls(ui) {
         if (!ui.verifying) localStorage.setItem('aqua.scale', String(zoom));
       }
       await ui.bubble('follow');
+      if(editing()) requestAnimationFrame(()=>{if(editing())refreshEditorBounds();});
     } finally { resizing = false; }
   }
   function edit(value) {
     close();
     more.hidden = true;
-    editor.hidden = !value;
     grip = null;
     resetInput();
-    ui.edit(value).catch(ui.error);
+    if(value){
+      // ui.edit freezes the current body frame synchronously before the owned-canvas measurement.
+      const freeze=ui.edit(true);
+      if(!refreshEditorBounds()){
+        editor.hidden=true;editRect=editInk=editSize=null;ui.edit(false).catch(ui.error);ui.error();return;
+      }
+      editor.hidden=false;freeze.catch(ui.error);
+    }else{
+      editor.hidden=true;editRect=editInk=editSize=null;ui.edit(false).catch(ui.error);
+    }
   }
   async function command(action) {
     if (action === 'prefs') return sync();
@@ -104,7 +128,7 @@ export function installControls(ui) {
       if (action === 'hide') {
         close();
         more.hidden = true;
-        editor.hidden = true;
+        editor.hidden = true;editRect=editInk=editSize=null;
         resetInput();
       }
       return ui.visible(action === 'show');
@@ -145,11 +169,13 @@ export function installControls(ui) {
       if (event.button !== 0) return;
       event.preventDefault();
       if (event.isTrusted) button.setPointerCapture(event.pointerId);
-      grip = { x: event.screenX, y: event.screenY, zoom, id: event.pointerId };
+      const rect=editor.getBoundingClientRect();
+      grip = { x: event.screenX, y: event.screenY, zoom, id: event.pointerId,
+        size:{width:rect.width*100/zoom,height:rect.height*100/zoom} };
     };
     button.onpointermove = event => {
       if (grip?.id === event.pointerId) scale(handleScale(grip.zoom, event.screenX - grip.x,
-        event.screenY - grip.y, corner)).catch(ui.error);
+        event.screenY - grip.y, corner, grip.size)).catch(ui.error);
     };
     button.onpointerup = button.onpointercancel = button.onlostpointercapture = () => { grip = null; };
     editor.append(button);
@@ -157,7 +183,7 @@ export function installControls(ui) {
   document.addEventListener('contextmenu', event => {
     if (!event.target.matches('canvas')) return;
     event.preventDefault();
-    if (editing() || inkAt(event)) edit(true);
+    if (editorPoint([event.clientX/innerWidth,event.clientY/innerHeight]) || inkAt(event)) edit(true);
   });
   document.addEventListener('dblclick', event => {
     // Only the platform decides its double-click timing and distance. A
@@ -171,6 +197,7 @@ export function installControls(ui) {
     if (!e.isPrimary) return;
     if (!e.target.matches('canvas') || e.button !== 0) { resetTaps(); return; }
     if (!more.hidden) { more.hidden = true; resetInput(); return; }
+    if(editing()&&!editorPoint([e.clientX/innerWidth,e.clientY/innerHeight])){resetTaps();return;}
     const point=editing()?null:inkAt(e);
     if (!editing() && !point) { resetInput(); return; }
     if (e.target !== tapCanvas) resetTaps();
@@ -237,12 +264,13 @@ export function installControls(ui) {
     pending = true;
     try {
       const point = ui.verifying ? sample : await invoke('desktop_cursor');
+      if(editing()&&!grip&&(editSize?.[0]!==innerWidth||editSize?.[1]!==innerHeight))refreshEditorBounds();
       const element = point && document.elementFromPoint(point[0] * innerWidth, point[1] * innerHeight);
       const dock = element?.closest('.pet-dock');
       const bridge = point && !toolbar.hidden && Math.abs(point[0] - .5) * innerWidth <= 94 && point[1] > .68;
-      const controls = editing() || pressed || dock || bridge || element?.closest('#controls,.toy-bead');
+      const controls = editorPoint(point) || pressed || grip || dock || bridge || element?.closest('#controls,.toy-bead,.editor .grip,.editor .edit-tools button');
       ui.pointer(editing() || pressed || dock || element?.closest('#controls,.toy-bead') ? null : point);
-      const ink = !controls && point && ui.ink(...point);
+      const ink = !editing() && !controls && point && ui.ink(...point);
       hover(!!(dock || bridge || ink));
       // While outside, keep the window passive until the next confirmed hit.
       const ignore = !controls && !ink;
@@ -251,7 +279,8 @@ export function installControls(ui) {
     } catch (error) {
       if (ui.verifying) throw error;
       ui.pointer(null);
-      if (pass) pass = await invoke('set_click_through', { enabled: false }).catch(() => pass);
+      if(editing()){ if(!pass)pass=await invoke('set_click_through',{enabled:true}).catch(()=>pass); }
+      else if(pass)pass=await invoke('set_click_through',{enabled:false}).catch(()=>pass);
     } finally { pending = false; }
   }
   if (!ui.verifying) {
@@ -259,5 +288,5 @@ export function installControls(ui) {
     window.addEventListener('pagehide', () => clearInterval(timer), { once: true });
   }
   sync();
-  return { sync, probe, command, scale, editing };
+  return { sync, probe, command, scale, editing, refreshEditorBounds:()=>editing()&&refreshEditorBounds() };
 }

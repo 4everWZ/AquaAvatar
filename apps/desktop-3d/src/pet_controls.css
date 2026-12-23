@@ -2,7 +2,7 @@
 .editor,.outline{position:absolute;inset:0;pointer-events:none}
 .outline{
   inset:11px;border-radius:17px;border:1.5px solid #548cff;
-  background:linear-gradient(140deg,#8accff14,transparent 32%,#409fff0a);
+  background:transparent;
   box-shadow:0 0 0 1px #f7fdffce,inset 0 0 0 1px #f7fdffcc;
 }
 .grip,.edit-tools{position:absolute;pointer-events:auto;touch-action:none}

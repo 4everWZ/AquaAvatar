@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { base } from './pet_gesture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { corners, gesture, handleScale, relativePoint, petGesture } from './pet_gesture.mjs'
+import { corners, gesture, handleScale, relativePoint, petGesture, visibleInkBounds, editorRectangle, inEditorRectangle, editorInkSnapshot, editorLine } from './pet_gesture.mjs'
 
 const sample = (x, ms, id = 1, y = 140) => ({ screenX: x, screenY: y, timeStamp: ms, pointerId: id })
 
@@ -73,7 +73,7 @@ test('an outside point keeps its direction, including after a move or resize', (
   assert.equal(relativePoint(240, 260, {...bounds, width:0}), null)
 })
 
-test('the edit frame and the transparent native canvas reserve the same tail clearance', () => {
+test('the scale baseline matches the transparent native canvas; editor bounds are independent', () => {
   const config = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url)))
   const main = config.app.windows.find(win => win.label === 'main')
   for (const key of ['width','height']) {
@@ -111,3 +111,34 @@ test('a tap with jitter can chat, a drag cannot turn back into a tap', () => {
   pointer.cancel()
   assert.equal(pointer.finish(4), false)
 })
+
+test('editor alpha respects holes, bottom-up coordinates, invalid samples, and only the drawn outline',()=>{
+  const w=8,h=6,rgba=new Uint8Array(w*h*4);
+  for(const [x,y] of [[1,1],[6,4],[3,4]])rgba[(y*w+x)*4+3]=255;
+  const ink=editorInkSnapshot(rgba,w,h);
+  assert.ok(ink.hit([1.5/w,4.5/h]));
+  assert.ok(ink.hit([6.5/w,1.5/h]));
+  assert.equal(ink.hit([4.5/w,2.5/h]),false);
+  assert.equal(ink.hit([NaN,.4]),false);assert.equal(ink.hit([1,.5]),false);
+  rgba.fill(0);assert.ok(ink.hit([1.5/w,4.5/h]));
+  assert.equal(editorInkSnapshot(rgba,w,h),null);
+  const box={left:120,top:80,width:300,height:300};
+  assert.equal(editorLine([.5,80/520],box,640,520),true);
+  assert.equal(editorLine([.5,.5],box,640,520),false);
+  assert.equal(editorLine([120/640,80/520],box,640,520),false);
+});
+test('editor uses visible owned-canvas ink, not transparent host dimensions',()=>{
+  const w=640,h=520,rgba=new Uint8Array(w*h*4);
+  // OpenGL bottom-up: rendered silhouette x=200..439, client y=60..439.
+  for(let y=80;y<460;y++)for(let x=200;x<440;x++)rgba[(y*w+x)*4+3]=255;
+  const ink=visibleInkBounds(rgba,w,h);
+  assert.deepEqual(ink,{left:200/640,right:440/640,top:60/520,bottom:440/520});
+  const edit=editorRectangle(ink,w,h);
+  assert.ok((edit.right-edit.left)*w<320);
+  assert.equal(inEditorRectangle([.01,.01],edit),false);
+  assert.equal(inEditorRectangle([.5,.5],edit),true);
+  assert.equal(visibleInkBounds(new Uint8Array(w*h*4),w,h),null);
+  // High-DPI and narrow hosts are normalized, with no negative or outside bounds.
+  const tight=editorRectangle({left:0,top:0,right:.4,bottom:.25},140,100);
+  assert.equal(tight.left,0);assert.ok(tight.right<=1&&tight.bottom<=1);
+});

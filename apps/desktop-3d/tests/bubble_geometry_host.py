@@ -38,6 +38,7 @@ close = fn(K,'CloseHandle',W.BOOL,H)
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     modes=parser.add_mutually_exclusive_group()
+    modes.add_argument("--editor-routing",action="store_true",help="Exercise actual private WebView editor hit routes against an owned native bottom window (no input injection).")
     modes.add_argument("--toys",action="store_true",help="Verify two visible toy props and native route receipts on this non-input desktop.")
     modes.add_argument("--self-play",action="store_true",help="Watch one natural desktop nap and its result in real elapsed time, up to five minutes.")
     modes.add_argument("--support",action="store_true",help="Measure the actual skinned shoe against a second independently positioned native test window on the private desktop.")
@@ -47,6 +48,7 @@ def main():
     opts=parser.parse_args()
     if opts.touch_at and not opts.self_play: parser.error('--touch-at requires --self-play')
     flag="--verify-toy-play --with-ledge-support" if opts.support else "--verify-toy-play --with-contact-surface" if opts.contact else "--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
+    if opts.editor_routing: flag="--verify-toy-play --with-editor-routing"
     if opts.touch_at: flag+=f' --touch-at-{opts.touch_at}'
     exe=EXE
     if opts.package:

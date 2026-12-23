@@ -456,6 +456,8 @@ fn main() {
             window_edge_fixture::review_window_encounter,
             desktop::desktop_close,
             interaction::desktop_cursor,
+            #[cfg(target_os="windows")]
+            interaction::verify_editor_route,
             interaction::desktop_scale,
             interaction::desktop_posture,
             interaction::desktop_touch,

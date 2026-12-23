@@ -392,7 +392,8 @@ function mLook(o, e, t) {
   o[12]=-(xx*e[0]+xy*e[1]+xz*e[2]); o[13]=-(yx*e[0]+yy*e[1]+yz*e[2]); o[14]=-(zx*e[0]+zy*e[1]+zz*e[2]); o[15]=1;
 }
 
-export function createBrowserGlRenderer(canvas) {
+export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
+  const framing=Number.isFinite(desktopFramingScale)?Math.max(1,Math.min(1.2,desktopFramingScale)):1;
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
   if (!gl) return null;
   const mk = (t, s) => { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); return gl.getShaderParameter(sh, gl.COMPILE_STATUS) ? sh : null; };
@@ -544,6 +545,14 @@ export function createBrowserGlRenderer(canvas) {
     const eye = [Math.sin(orbitYaw) * dist, h * 0.58, Math.cos(orbitYaw) * dist];
     mPersp(proj, 34 * Math.PI / 180, canvas.width / Math.max(1, canvas.height), 0.05, 30);
     mLook(view, eye, [0, h * 0.48, 0]);
+    // Make the slim mature form clearer at the same native host dimensions.
+    // Maintain the projected ground origin while framing closer; the same VP
+    // is shared by the real color render, picking, and projected contact points.
+    // Explicit stage/room views keep their independent framing.
+    if(!spaceMode&&framing!==1){
+      const groundNdc=proj[5]*view[13]/(-view[14]);
+      proj[0]*=framing;proj[5]*=framing;proj[9]=(framing-1)*groundNdc;
+    }
     mMul(vp, proj, view);
 
     const world = evaluatePoseWorldMatrices(asset.nodes, pose);

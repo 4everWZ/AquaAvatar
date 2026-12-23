@@ -94,6 +94,74 @@ pub fn desktop_posture(
     super::desktop::apply_desktop_posture(&window, &state, &action)
 }
 
+// Test-only native OS hit resolution. WindowFromPoint runs on the UI thread
+// with one known, own bottom window. No input desktop, external HWND or cursor.
+#[cfg(all(feature = "desktop-tauri", target_os = "windows"))]
+#[tauri::command]
+pub async fn verify_editor_route(window: Window, point:[f64;2]) -> Result<serde_json::Value,String> {
+    use windows_sys::Win32::{Foundation::{HWND, LPARAM, LRESULT, WPARAM, POINT, RECT},
+        UI::WindowsAndMessaging::*};
+    use std::sync::{atomic::{AtomicU32, Ordering}, mpsc};
+    static HITS:AtomicU32=AtomicU32::new(0);
+    static DOWNS:AtomicU32=AtomicU32::new(0);
+    unsafe extern "system" fn bottom_proc(hwnd:HWND,msg:u32,w:WPARAM,l:LPARAM)->LRESULT {
+        if msg==WM_NCHITTEST {HITS.fetch_add(1,Ordering::Relaxed);return HTCLIENT as LRESULT;}
+        if msg==WM_LBUTTONDOWN {DOWNS.fetch_add(1,Ordering::Relaxed);}
+        DefWindowProcW(hwnd,msg,w,l)
+    }
+    if window.label()!="main" || !cfg!(debug_assertions)
+      || !std::env::args().any(|a|a=="--with-editor-routing")
+      || !point.iter().all(|v|v.is_finite() && *v>=0. && *v<1.) {
+        return Err("private editor fixture only".into());
+    }
+    let main=window.clone();
+    let (tx,rx)=mpsc::sync_channel(1);
+    window.run_on_main_thread(move||{
+        let run=||->Result<serde_json::Value,String>{
+            if !super::bubble_edge::host::private_test_desktop(){return Err("private desktop required".into());}
+            let upper=main.hwnd().map_err(|e|e.to_string())?.0 as HWND;
+            let origin=main.inner_position().map_err(|e|e.to_string())?;
+            let size=main.inner_size().map_err(|e|e.to_string())?;
+            let mut rect:RECT=unsafe{std::mem::zeroed()};
+            let static_class:Vec<u16>="STATIC".encode_utf16().chain(Some(0)).collect();
+            unsafe {
+                if IsWindowVisible(upper)==0 || GetWindowRect(upper,&mut rect)==0 {
+                    return Err("real main HWND must be visible on private desktop".into());
+                }
+                let bottom=CreateWindowExW(0,static_class.as_ptr(),std::ptr::null(),
+                    WS_POPUP|0x100,rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top,
+                    std::ptr::null_mut(),std::ptr::null_mut(),std::ptr::null_mut(),std::ptr::null());
+                if bottom.is_null(){return Err("owned test bottom creation failed".into());}
+                let run_probe=||->Result<serde_json::Value,String>{
+                    let prev=SetWindowLongPtrW(bottom,GWLP_WNDPROC,bottom_proc as *const () as isize);
+                    if prev==0 {return Err("bottom wndproc not installed".into());}
+                    ShowWindow(bottom,SW_SHOWNOACTIVATE);
+                    if SetWindowPos(bottom,HWND_BOTTOM,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE)==0 {
+                        return Err("bottom positioning failed".into());
+                    }
+                    let p=POINT{x:origin.x+(point[0]*size.width as f64).floor() as i32,
+                        y:origin.y+(point[1]*size.height as f64).floor() as i32};
+                    let style=GetWindowLongPtrW(upper,GWL_EXSTYLE);
+                    HITS.store(0,Ordering::Relaxed);DOWNS.store(0,Ordering::Relaxed);
+                    let hwnd=WindowFromPoint(p);
+                    let root=if hwnd.is_null(){hwnd}else{GetAncestor(hwnd,GA_ROOT)};
+                    let dest=if root==bottom {"bottom"} else if root==upper {"aqua"} else {"unexpected"};
+                    Ok(serde_json::json!({"destination":dest,
+                        "transparent":style&(WS_EX_TRANSPARENT as isize)!=0,
+                        "bottomNativeHitTests":HITS.load(Ordering::Relaxed),
+                        "actualMouseDown":DOWNS.load(Ordering::Relaxed),
+                        "physical":[size.width,size.height]}))
+                };
+                let result=run_probe();DestroyWindow(bottom);result
+            }
+        };
+        let _=tx.send(run());
+    }).map_err(|e|e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move||rx.recv_timeout(std::time::Duration::from_secs(5)))
+        .await.map_err(|e|e.to_string())?
+        .map_err(|e|e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

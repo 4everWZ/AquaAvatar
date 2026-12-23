@@ -5,6 +5,7 @@ import { createTailAttention } from './tail_attention.mjs';
 import { parseGlbBrowser, createBrowserGlRenderer } from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
 import { followLife } from './autonomous_motion.mjs';
 import { installControls } from './pet_controls.mjs';
+import { editorInkSnapshot } from './pet_gesture.mjs';
 import { connectStomach } from './stomach.mjs';
 import {createToyLayer,createToyGlance} from './play_toys.mjs';
 import {advanceFlukeScene,createFlukeBubble} from './fluke_bubble.mjs';
@@ -103,7 +104,7 @@ async function switchForm(next) {
     canvas.setAttribute('aria-label', 'Aqua');
     canvas.tabIndex = 0;
     stage = 'render ' + next;
-    view = createBrowserGlRenderer(canvas);
+    view = createBrowserGlRenderer(canvas,{desktopFramingScale:next==='mature'?1.12:1});
     view.setAsset(asset);
     await view.whenTexturesReady();
     render(view,canvas,null,nextFrame);
@@ -135,6 +136,7 @@ async function switchForm(next) {
     $('#form').textContent = form === 'chibi' ? '常规版' : 'Q 版';
     if (!verifying) localStorage.setItem('aqua.form', form);
     controls?.sync();
+    controls?.refreshEditorBounds();
     notice('');
   } finally {
     view?.dispose();
@@ -396,6 +398,17 @@ function wire(onPosture = posture, contactCheck = null) {
     toys:()=>playAction({kind:toyLayer.active()?'put_away':'offer'}),flukeBubble:offerBubble,
     verifying, prefs, bubble, posture: onPosture,
     pointer: trackPointer,
+    editorInk: () => {
+      const canvas=$('canvas');
+      if(!renderer || !canvas) return null;
+      // Render only current character + its own carried activity prop, never scene/toy-stage or another window.
+      // The edit freeze avoids sampling a moving silhouette each frame.
+      renderer.render(frame);
+      const gl=canvas.getContext('webgl2'), rgba=new Uint8Array(canvas.width*canvas.height*4);
+      gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
+      if(gl.getError()!==gl.NO_ERROR)return null;
+      return editorInkSnapshot(rgba,canvas.width,canvas.height);
+    },
     error: () => notice('操作未确认，请重试。'),
     edit: async value => { editing = value; if(value && edgeSource)await edgeSource.close(); if (!verifying) await visibility(); },
     visible: async value => {
@@ -790,7 +803,49 @@ try {
   let checkRig;
   if(status.edgeCheck||status.toyCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
-  if(status.ledgeSupportCheck){
+  if(status.editorRoutingCheck){
+    stage='real private Win32 editor routing';wire();await permit(false);
+    const rows=[];
+    const wait=ms=>new Promise(r=>setTimeout(r,ms));
+    const test=async(form,name,p,ignore)=>{
+      if(await controls.probe(p)!==ignore)throw Error(form+' '+name+' JS policy wrong');
+      await wait(100);
+      const trace=await invoke('verify_editor_route',{point:p});
+      rows.push({form,name,ignore,...trace});
+      if(trace.transparent!==ignore || trace.destination!==(ignore?'bottom':'aqua') ||
+          (ignore ? trace.bottomNativeHitTests<1 : trace.bottomNativeHitTests!==0) ||
+          trace.actualMouseDown!==0)throw Error(form+' '+name+' native routing '+JSON.stringify(trace));
+    };
+    const mid=e=>{const q=e.getBoundingClientRect();return [(q.left+q.width/2)/innerWidth,(q.top+q.height/2)/innerHeight];};
+    for(const form of ['chibi','mature']){
+      if(form==='mature')await switchForm(form);
+      await controls.command('edit');
+      if(!controls.editing())throw Error('editor missing');
+      const c=$('canvas'),g=c.getContext('webgl2'),rgba=new Uint8Array(c.width*c.height*4);
+      renderer.render(frame);g.readPixels(0,0,c.width,c.height,g.RGBA,g.UNSIGNED_BYTE,rgba);
+      const snapshot=editorInkSnapshot(rgba,c.width,c.height);
+      const box=$('.outline').getBoundingClientRect();
+      let blanks=[],ink=null;
+      for(let y=Math.ceil(box.top)+20;y<box.bottom-45;y+=5)for(let x=Math.ceil(box.left)+8;x<box.right-8;x+=5){
+        const q=[x/innerWidth,y/innerHeight];
+        if(document.elementFromPoint(x,y)!==c)continue;
+        if(snapshot?.hit(q)){if(!ink)ink=q;}else if(blanks.length<3&&blanks.every(a=>Math.hypot((a[0]-q[0])*innerWidth,(a[1]-q[1])*innerHeight)>24))blanks.push(q);
+      }
+      if(!ink||blanks.length<2)throw Error(form+' editor fixture lacks real ink/interior blanks');
+      await test(form,'opaque body',ink,false);
+      for(const [i,p] of blanks.entries())await test(form,'inside-gap-'+i,p,true);
+      for(const side of ['ne','nw','se','sw'])await test(form,'grip-'+side,mid($('.grip.'+side)),false);
+      await test(form,'top-drawn-line',[(box.left+box.width/2)/innerWidth,box.top/innerHeight],false);
+      await test(form,'outside-margin',[.01,.01],true);
+      await test(form,'done-button',mid($('.done')),false);
+      $('.done').click();await wait(50);
+      if(controls.editing())throw Error('editor remained');
+      await test(form,'exit-transparent',[.01,.01],true);
+      const s=await invoke('desktop_status');
+      if(s.bubbleEdge?.session!=null)throw Error('unapproved window sensing session');
+    }
+    await invoke('desktop_verify',{passed:true,stage:JSON.stringify({scope:'own private main + bottom',input:'OS hit-test only, no physical click',rows})});
+  }else if(status.ledgeSupportCheck){
     stage='isolated native ledge and skinned soles';wire();await permit(true);
     const {checkLedgeSupport}=await import('./check_ledge_support.mjs');
     const result=await checkLedgeSupport({invoke,posture,switchForm,canvas:()=>$('canvas'),rig:()=>checkRig,draw:p=>renderer.render(p,0,false,'#10244a',false),project:p=>renderer.projectPoint(p),step:()=>stepBody(1/60),pose:()=>frame,touches:()=>touchSequence});
@@ -954,8 +1009,19 @@ try {
     $('canvas').dispatchEvent(new MouseEvent('contextmenu', { bubbles:true, cancelable:true,
       clientX:innerWidth*.5, clientY:innerHeight*.48, button:2 }));
     if (!controls.editing()) throw Error('edit unavailable');
+    const editBox=$('.editor').getBoundingClientRect();
+    if(!(editBox.width>0&&editBox.width<innerWidth-20&&editBox.height>0&&editBox.height<=innerHeight))throw Error('editor includes the whole transparent canvas');
+    if(!await controls.probe([.01,.01]))throw Error('editor captured a blank margin');
+    if(await controls.probe([.5,.48]))throw Error('visible body not reachable in edit');
+    const interiorBlank=[(editBox.left+16)/innerWidth,(editBox.top+56)/innerHeight];
+    if(!await controls.probe(interiorBlank))throw Error('editor captured interior transparent point');
+    const outline=$('.outline').getBoundingClientRect();
+    if(await controls.probe([(outline.left+outline.width/2)/innerWidth,outline.top/innerHeight]))throw Error('drawn editor border unreachable');
+    const grip=$('.grip.ne').getBoundingClientRect();
+    if(await controls.probe([(grip.left+grip.width/2)/innerWidth,(grip.top+grip.height/2)/innerHeight]))throw Error('editor corner unreachable');
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true }));
     if (controls.editing()) throw Error('edit remained');
+    if(!await controls.probe([.01,.01]))throw Error('blank margin did not pass after edit exit');
     await controls.command('extras');
     if ($('#controls').hidden || $('#jetson').disabled === status.liveCheck) throw Error('offline controls');
     $('#panel').click();
