@@ -64,12 +64,13 @@ footer > span { font-size: 11px; color: #617795; margin-right: auto; }
 #image-preview img { width:24px; height:24px; object-fit:contain; background:#fff; border-radius:6px; }
 #image-preview b { font-size:14px; line-height:1; }
 .memory-form { flex: none; display: flex; gap: 6px; padding: 6px 8px; }
-.memory-form input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; }
+.memory-form textarea { flex: 1; min-width: 0; max-height: 100px; resize: vertical; border: 0; outline: 0; background: transparent; font: inherit; color: inherit; }
 .memory-form button, .memory-meta button, .memory-list button, .toggle-btn, .segmented button { flex-shrink: 0; padding: 4px 10px; border-radius: 10px; font-size: 12px; color: #1a4ea8; background: #eef5ff; border: 1px solid #c4daf5; }
 .memory-meta { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #4c6789; }
 .memory-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .memory-list li, .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 12px; background: #fff; border: 1px solid #d7e6f7; overflow-wrap: anywhere; }
-.memory-list li > span { min-width: 0; }
+.memory-list li > span { min-width: 0; flex: 1; white-space: pre-wrap; }
+.memory-list .memory-actions { flex: none; display: flex; flex-direction: column; gap: 4px; }
 .memory-empty { color: #677f9e; justify-content: center !important; }
 .summary-card, .world-card { padding: 10px 12px; border-radius: 14px; background: #ffffffd9; border: 1px solid #cfe1f5; font-size: 12px; color: #2b476b; overflow-wrap: anywhere; }
 .summary-head { display: flex; justify-content: space-between; align-items: center; gap: 4px; margin-bottom: 4px; }

@@ -819,6 +819,17 @@ impl Chat {
         text: &str,
         mem_id: Option<u64>,
     ) -> Result<Snapshot, String> {
+        self.memory_action_checked(id,action,text,mem_id,None)
+    }
+
+    // A user's explicit correction preserves the card identity. Compare the
+    // original text within the same state lock; unrelated chat revisions do not
+    // invalidate a local edit and stale edits cannot overwrite a changed card.
+    pub fn memory_edit(&self,id:usize,mem_id:u64,expected:&str,text:&str)->Result<Snapshot,String>{
+        self.memory_action_checked(id,"edit",text,Some(mem_id),Some(expected))
+    }
+
+    fn memory_action_checked(&self,id:usize,action:&str,text:&str,mem_id:Option<u64>,expected:Option<&str>)->Result<Snapshot,String>{
         if !(1..=PET_COUNT).contains(&id) {
             return Err("无效的桌宠编号。".into());
         }
@@ -841,6 +852,14 @@ impl Chat {
                     text: clean.to_owned(),
                     created_at: now_unix_secs(),
                 });
+            }
+            "edit" => {
+                let clean=text.trim();
+                if clean.is_empty()||clean.chars().count()>MAX_MEMORY_CHARS{return Err("记忆内容须在 1 到 256 字之间。".into());}
+                let target=mem_id.ok_or("缺少记忆编号。")?;
+                let card=cards.iter_mut().find(|m|m.id==target).ok_or("这张记忆卡已不存在。")?;
+                if expected!=Some(card.text.as_str()){return Err("记忆卡已修改，请取消后重新打开。".into());}
+                card.text=clean.to_owned();
             }
             "delete" => {
                 let target = mem_id.ok_or("缺少记忆编号。")?;

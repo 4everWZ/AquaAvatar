@@ -26,6 +26,7 @@ let draftQueue = Promise.resolve();
 let draftChanged = false;
 let beforeTranscript = null; // Unconfirmed recognition and edits stay in this WebView until ordinary Send.
 let composing = false;
+let memoryEdit=null,memoryComposing=false;
 let following = true;
 let photo = null, preparing = false, photoEpoch = 0, submittedPhotoText = null;
 let messageSignature, memorySignature, worldSignature, voicePreview='';
@@ -62,7 +63,7 @@ function block(tag, className, text) {
 }
 const host = action => invoke('desktop_bubble', { action });
 const tray = action => emit('aqua:tray', action);
-const data = (action, text = null, memoryId = null) => invoke('desktop_bubble_data', { action, text, memoryId });
+const data = (action, text = null, memoryId = null, expectedText = null) => invoke('desktop_bubble_data', { action, text, memoryId, expectedText });
 const canSend = () => !pending && !chat.busy && ['ready', 'local'].includes(chat.connection)
   && !voice.engaged() && !confirming && !preparing && (!photo || chat.image_input === true) && (!!draft.value.trim() || !!photo);
 
@@ -127,9 +128,11 @@ function updateControls() {
   $('[data-action="stop"]').disabled = pending;
   $('[data-action="clear"]').disabled = pending || busy || !chat.messages.length;
   $('[data-action="compact-chat"]').disabled = pending || busy || !chat.messages.length || chat.connection !== 'ready';
-  $('[data-action="clear-memories"]').disabled = pending || !(chat.memories?.length);
-  $('#memory-form button').disabled = pending || !$('#memory-text').value.trim() || chat.revision < 0 || (chat.memories?.length ?? 0) >= 30;
-  $$('#memory-list button').forEach(button => { button.disabled = pending; });
+  $('[data-action="clear-memories"]').disabled = pending || !!memoryEdit || !(chat.memories?.length);
+  $('#memory-submit').disabled = pending || memoryComposing || !$('#memory-text').value.trim() || chat.revision < 0 || (!memoryEdit&&(chat.memories?.length ?? 0) >= 30);
+  $('[data-action="memory-cancel"]').disabled=pending;
+  $('#memory-text').disabled=pending;
+  $$('#memory-list button').forEach(button => { button.disabled = pending || !!memoryEdit; });
   const message = error || chat.error || (offline ? '暂时连不上，草稿还在。' : '');
   $('#error-box').hidden = !message;
   setText('#error', message);
@@ -236,11 +239,14 @@ function renderMemory() {
   setText('#memory-count', chat.revision < 0 ? '正在读取…' : '长期记忆 ' + memories.length + ' / 30');
   const list = memories.map(memory => {
     const row = block('li');
-    const button = block('button', '', '删除');
+    const edit=block('button','','修改');
+    edit.type='button';edit.dataset.memoryEditId=memory.id;edit.setAttribute('aria-label','修改记忆卡 '+memory.text);
+    const button = block('button', '', '删除记忆卡');
     button.type = 'button';
     button.dataset.memoryId = memory.id;
-    button.setAttribute('aria-label', '删除记忆 ' + memory.text);
-    row.append(block('span', '', memory.text), button);
+    button.setAttribute('aria-label', '删除记忆卡 ' + memory.text);
+    const actions=block('div','memory-actions');actions.append(edit,button);
+    row.append(block('span', '', memory.text), actions);
     return row;
   });
   $('#memory-list').replaceChildren(...(list.length ? list : [block('li', 'memory-empty', chat.revision < 0 ? '正在读取…' : '暂无已确认的长期记忆')]));
@@ -362,7 +368,17 @@ function saveDraft(text) {
   return draftQueue;
 }
 
-async function perform(action, text = null, memoryId = null) {
+function setMemoryEdit(card=null){
+  memoryEdit=card?{id:card.id,expected:card.text}:null;
+  const input=$('#memory-text');input.value=card?.text??'';
+  input.setAttribute('aria-label',card?'修改长期记忆卡':'新增长期记忆');
+  $('#memory-submit').textContent=card?'保存':'添加';
+  $('[data-action="memory-cancel"]').hidden=!card;
+  updateControls();
+  if(card)input.focus({preventScroll:true});
+}
+
+async function perform(action, text = null, memoryId = null, expectedText = null) {
   if (pending || (action === 'send' && (!canSend() || composing))) return;
   pending = true;
   await readback.stop();
@@ -374,7 +390,7 @@ async function perform(action, text = null, memoryId = null) {
     await draftQueue;
     const result = action === 'send'
       ? await invoke('chat_send', { petId: 1, text: text.trim() || '看看这张图。', ...(photo ? { imagePng: photo.data } : {}) })
-      : await data(action, text, memoryId);
+      : await data(action, text, memoryId, expectedText);
     if (action === 'send' && photo && !result.error) submittedPhotoText = text;
     publish(result);
     if (action === 'send' && !result.error) {
@@ -392,7 +408,7 @@ async function perform(action, text = null, memoryId = null) {
       await saveDraft('');
       following = true;
     }
-    if (action === 'memory_add') $('#memory-text').value = '';
+    if (action === 'memory_add' || action === 'memory_edit') setMemoryEdit();
     if (following) scrollLatest();
   } catch (cause) {
     error = String(cause);
@@ -435,7 +451,7 @@ function setView(nextExpanded, nextTab = 'chat') {
 document.addEventListener('click', async event => {
   const button = event.target.closest('button');
   if (!button || button.disabled) return;
-  const { action, tab: selectedTab, tray: trayAction, pref, memoryId } = button.dataset;
+  const { action, tab: selectedTab, tray: trayAction, pref, memoryId, memoryEditId } = button.dataset;
   try {
     if (selectedTab) return setView(expanded, selectedTab);
     if (trayAction) {
@@ -444,7 +460,14 @@ document.addEventListener('click', async event => {
       if (trayAction === 'edit' || trayAction === 'extras') await host('close');
       return;
     }
+    if (memoryEditId != null) {
+      if(memoryEdit)return; // Save or cancel this local edit before selecting another.
+      const card=chat.memories?.find(m=>m.id===Number(memoryEditId));
+      if(card)setMemoryEdit(card);
+      return;
+    }
     if (memoryId != null) return perform('memory_delete', '', Number(memoryId));
+    if(action==='memory-cancel')return setMemoryEdit();
     switch (action) {
       case 'expand': await host('details'); break;
       case 'collapse': await host('compact'); break;
@@ -481,9 +504,13 @@ $('#composer').addEventListener('submit', event => {
 $('#memory-form').addEventListener('submit', event => {
   event.preventDefault();
   const text = $('#memory-text').value.trim();
-  if (text) void perform('memory_add', text);
+  if(!text||memoryComposing||pending)return;
+  if(memoryEdit)void perform('memory_edit',text,memoryEdit.id,memoryEdit.expected);
+  else void perform('memory_add',text);
 });
 $('#memory-text').addEventListener('input', updateControls);
+$('#memory-text').addEventListener('compositionstart',()=>{memoryComposing=true;updateControls();});
+$('#memory-text').addEventListener('compositionend',()=>{memoryComposing=false;updateControls();});
 draft.addEventListener('input', () => { if(beforeTranscript===null)saveDraft(draft.value); updateControls(); });
 draft.addEventListener('compositionstart', () => { composing = true; });
 draft.addEventListener('compositionend', () => { composing = false; draftLayoutKey = undefined; fitDraft(); });
@@ -494,8 +521,9 @@ draft.addEventListener('keydown', event => {
   if (!event.repeat) void perform('send', draft.value);
 });
 window.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || composing) return;
+  if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || composing || memoryComposing) return;
   if (confirming) confirmation('');
+  else if(tab==='memory'&&memoryEdit&&!pending)setMemoryEdit();
   else void draftQueue.then(() => host('close'));
 });
 messages.addEventListener('scroll', () => {
@@ -532,7 +560,10 @@ if (!draftChanged && typeof saved === 'string') draft.value = saved;
 updateControls();
 if (chat.connection === 'unknown' && !chat.busy && (!status?.verifying || status?.deskChatCheck)) await perform('probe');
 await host('ready');
-if(status?.idleLifecycleCheck){
+if(status?.memoryEditCheck){
+  await (await import('./check_memory_edit.mjs')).checkMemoryEditBubble();
+}
+else if(status?.idleLifecycleCheck){
   // Only the strict private native lifecycle fixture; use the real DOM entry.
   await listen('aqua:idle-fixture-close',({payload})=>{
     if(payload==='bubble-escape')window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));

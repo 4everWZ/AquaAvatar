@@ -357,11 +357,38 @@ fn memory_card_disk_failures_leave_the_durable_selection_in_the_ui_and_next_requ
         assert_eq!(action(&chat, 1, "state", "").memories, original);
         assert_eq!(store.load_memories(1), original);
     }
+    assert!(chat.memory_edit(1,id,"蓝色书签","未保存的修改").is_err());
+    assert_eq!(action(&chat,1,"state","").memories,original);
+    assert_eq!(store.load_memories(1),original);
     action(&chat, 1, "send", "在吗");
     assert_eq!(rx.recv_timeout(TIMEOUT).unwrap().memories, ["蓝色书签"]);
     wait_for_slot(&chat);
     assert_eq!(action(&make_chat(), 1, "state", "").memories, original);
     std::fs::remove_dir(blocker).unwrap();
+    let before=action(&chat,1,"state","");
+    let corrected=chat.memory_edit(1,id,"蓝色书签","绿色书签").unwrap();
+    assert_eq!(corrected.memories[0].id,id);
+    assert_eq!(corrected.memories[0].created_at,original[0].created_at);
+    assert_eq!(corrected.summary,before.summary);
+    assert_eq!(corrected.messages.len(),before.messages.len());
+    assert!(chat.memory_edit(1,id,"蓝色书签","过时修改").is_err());
+    assert!(chat.memory_edit(2,id,"绿色书签","跨实例").is_err());
+    assert!(chat.memory_edit(1,id,"绿色书签"," ").is_err());
+    assert!(chat.memory_edit(1,id,"绿色书签",&"字".repeat(257)).is_err());
+    assert_eq!(action(&make_chat(),1,"state","").memories,corrected.memories);
+    action(&chat,1,"send","看看更新后的记忆");
+    let req=rx.recv_timeout(TIMEOUT).unwrap();
+    assert_eq!(req.memories,["绿色书签"]);
+    assert!(req.reset_cache);
+    // Change the card while the former request is in flight (or already done).
+    // The already captured request is immutable; only the next request changes.
+    chat.memory_edit(1,id,"绿色书签","再次更新").unwrap();
+    wait_for_slot(&chat);
+    action(&chat,1,"send","再看一次");
+    let req=rx.recv_timeout(TIMEOUT).unwrap();
+    assert_eq!(req.memories,["再次更新"]);
+    assert!(req.reset_cache);
+    wait_for_slot(&chat);
     let added = chat.memory_action(1, "add", "另一张卡", None).unwrap().memories;
     assert_eq!(added[1].id, id + 1);
     chat.memory_action(1, "delete", "", Some(id)).unwrap();
@@ -740,4 +767,41 @@ fn failed_life_write_preserves_last_position_and_revision() {
     std::fs::remove_dir(&blocked).unwrap();
     assert_eq!(chat.life_snapshot(1), reading);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn memory_edit_full_cards_and_inflight_request_keep_identity_and_next_prompt(){
+    struct Gate { requests:Sender<ChatRequest>, proceed:Mutex<mpsc::Receiver<()>> }
+    impl Backend for Gate {
+        fn probe(&self,_:&AtomicBool)->Result<ProbeMeta,Failure>{Ok(ProbeMeta{ctx_size:Some(8192),persona_tokens:Some(120),..Default::default()})}
+        fn compact(&self,_:&str,_:&[CompactTurn],_:&AtomicBool)->Result<String,Failure>{unreachable!()}
+        fn run(&self,req:&ChatRequest,_:&AtomicBool,emit:&mut dyn FnMut(&str))->Result<ChatDoneMeta,Failure>{
+            self.requests.send(req.clone()).unwrap();
+            self.proceed.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+            emit("确认。");Ok(ChatDoneMeta::default())
+        }
+    }
+    let (tx,rx)=mpsc::channel();let (go,proceed)=mpsc::channel();
+    let chat=Chat::new(Some(Arc::new(Gate{requests:tx,proceed:Mutex::new(proceed)})),ChatStore::in_memory(),true,Arc::new(|_,_|{}));
+    for i in 0..MAX_MEMORIES{chat.memory_action(1,"add",&format!("卡{i}"),None).unwrap();}
+    let full=action(&chat,1,"state","");let id=full.memories[0].id;
+    assert!(chat.memory_action(1,"add","溢出",None).is_err());
+    chat.memory_action(2,"add","另一实例",None).unwrap();
+    assert!(chat.memory_edit(2,id,"卡0","跨实例误改").is_err());
+    action(&chat,1,"send","第一轮");
+    let first=rx.recv_timeout(TIMEOUT).unwrap();
+    assert_eq!(first.memories[0],"卡0");
+    let amended=chat.memory_edit(1,id,"卡0","改后的卡").unwrap();
+    assert_eq!(amended.memories.len(),MAX_MEMORIES);
+    assert_eq!(amended.memories[0].id,id);
+    assert_eq!(amended.memories[0].created_at,full.memories[0].created_at);
+    assert_eq!(action(&chat,2,"state","").memories[0].text,"另一实例");
+    assert_eq!(first.memories[0],"卡0");
+    go.send(()).unwrap();wait_for_slot(&chat);
+    action(&chat,1,"send","第二轮");
+    let next=rx.recv_timeout(TIMEOUT).unwrap();
+    assert_eq!(next.memories.len(),MAX_MEMORIES);
+    assert_eq!(next.memories[0],"改后的卡");
+    assert!(next.reset_cache);
+    go.send(()).unwrap();wait_for_slot(&chat);
 }

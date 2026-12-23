@@ -102,6 +102,7 @@ def main():
     modes.add_argument("--own-bubble-egress",action="store_true",help="Private actual conversation remains open through independent swept egress.")
     modes.add_argument("--own-bubble-flow",action="store_true",help="Real chat controls and same owned conversation HWND drive the certified repaired Chibi surface on a non-input desktop.")
     modes.add_argument("--bubble-lean",action="store_true",help="Private actual conversation HWND, explicit top-edge geometry consent only; no placement or physical support.")
+    modes.add_argument("--memory-edit",action="store_true",help="Actual private native memory-card edit, close and reopen with same draft/card.")
     modes.add_argument("--home-entry",action="store_true",help="Private native settings controls and owned loopback house dispatch; never launches system browser.")
     modes.add_argument("--air-ball",action="store_true",help="Private native rendered hand/3D sphere receipts with isolated candidate models.")
     modes.add_argument("--stomach-drop",action="store_true",help="Private native drop receipt + actual WebView skin/explicit target gate with one disposable file.")
@@ -124,6 +125,7 @@ def main():
     parser.add_argument('--with-sampled-textures',action='store_true',help='Only private resource replay uses sampled model texture uploads; keep original cadence.')
     parser.add_argument('--with-idle-lifecycle',action='store_true',help='Separate private 30Hz interaction lifecycle (no A/B/A timing).')
     parser.add_argument('--with-idle-30hz',action='store_true',help='Only private idle resource replay uses candidate paired cadence.')
+    parser.add_argument('--test-package-memory-edit',action='store_true',help='Native edit, close/reopen on isolated preview with disposable profile.')
     parser.add_argument('--test-package-resource',action='store_true',help='Native visible/hidden/restored idle resource windows in isolated preview only.')
     parser.add_argument('--test-package-desk',action='store_true',help='Actual own blue/gold desk in isolated packaged Q, physical input not injected.')
     parser.add_argument('--test-package-body',action='store_true',help='Test two-sided, low-latency reading response on the actual preview models, on the private desktop only.')
@@ -145,6 +147,7 @@ def main():
     if opts.test_package_texture_pixels and (not opts.package or not opts.system_renderer or opts.test_package_resource or opts.test_package_desk or opts.test_package_editor or opts.test_package_air_ball or opts.test_package_body):parser.error('--test-package-texture-pixels requires its own system-renderer isolated package')
     if opts.with_idle_lifecycle and not (opts.test_package_resource and opts.with_idle_30hz and opts.system_renderer and not opts.with_sampled_textures):parser.error('--with-idle-lifecycle requires isolated 30Hz system renderer resource route')
     if opts.with_idle_30hz and not opts.test_package_resource:parser.error('--with-idle-30hz requires its own packaged resource replay')
+    if opts.test_package_memory_edit and (not opts.package or not opts.system_renderer or opts.test_package_resource or opts.test_package_texture_pixels or opts.test_package_desk or opts.test_package_editor or opts.test_package_air_ball or opts.test_package_body):parser.error("--test-package-memory-edit requires its own isolated preview --package and --system-renderer")
     if opts.test_package_resource and (not opts.package or opts.test_package_desk or opts.test_package_editor or opts.test_package_air_ball or opts.test_package_body):parser.error('--test-package-resource requires its own isolated --package replay')
     if opts.with_mature_own_desk and (not opts.test_package_desk or opts.with_own_desk_chat or opts.with_own_desk_reload):parser.error('--with-mature-own-desk requires separate isolated desk replay')
     if opts.with_own_desk_reload and (not opts.test_package_desk or opts.with_own_desk_chat):parser.error('--with-own-desk-reload needs its own --test-package-desk replay')
@@ -156,7 +159,7 @@ def main():
     if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
     if opts.gesture_support_rig and not opts.gestures: parser.error('--gesture-support-rig requires --gestures')
     if opts.surface_preview_model and not (opts.ledge_cadence and opts.system_renderer and opts.surface_trace and opts.surface_pipe and opts.surface_flow):parser.error('--surface-preview-model requires --ledge-cadence --system-renderer --surface-trace --surface-pipe --surface-flow')
-    if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.test_package_desk or opts.test_package_resource or opts.test_package_texture_pixels or opts.gestures or opts.leaf_hold or opts.ledge_cadence): parser.error('--system-renderer requires a renderer or cadence verification mode')
+    if opts.system_renderer and not (opts.test_package_memory_edit or opts.memory_edit or opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.test_package_desk or opts.test_package_resource or opts.test_package_texture_pixels or opts.gestures or opts.leaf_hold or opts.ledge_cadence): parser.error('--system-renderer requires a renderer or cadence verification mode')
     if opts.surface_flow and not opts.surface_pipe:parser.error('--surface-flow requires --surface-pipe')
     if opts.surface_pipe and not(opts.ledge_cadence and opts.surface_trace and opts.system_renderer): parser.error('--surface-pipe requires --ledge-cadence --surface-trace --system-renderer')
     if opts.surface_trace and not opts.ledge_cadence: parser.error('--surface-trace requires --ledge-cadence')
@@ -168,6 +171,7 @@ def main():
     if opts.surface_trace: flag+=' --with-rendered-surface-trace'
     if opts.actions: flag='--verify-actions'
     if opts.home_entry: flag='--verify-bubble-geometry --with-home-entry'
+    if opts.memory_edit: flag='--verify-bubble-geometry --with-memory-edit'
     if opts.bubble_lean: flag='--verify-bubble-geometry --with-bubble-lean'
     if opts.short_recording: flag='--verify-bubble-geometry --with-short-recording'
     if opts.editor_routing: flag="--verify-toy-play --with-editor-routing"
@@ -192,6 +196,9 @@ def main():
         if opts.test_package_body:
             if not exe.parent.name.endswith('-preview'): raise SystemExit('Body replay requires the isolated preview.')
             flag+=' --with-reading-body-tap'
+        if opts.test_package_memory_edit:
+            if not exe.parent.name.endswith('-preview'):raise SystemExit('Memory edit requires isolated preview.')
+            flag+=' --with-memory-edit'
         if opts.test_package_resource:
             if not exe.parent.name.endswith('-preview'):raise SystemExit('Resource check requires isolated preview.')
             flag+=' --with-resource-check'
@@ -248,6 +255,7 @@ def main():
                 os.close(w)
             close(child.thread)
             home_seen=threading.Event()
+            memory_report=[]
             lean_seen=threading.Event()
             recording_seen=threading.Event()
             ledge_seen=threading.Event()
@@ -286,6 +294,9 @@ def main():
                             except ValueError as ex:
                                 if opts.with_idle_lifecycle:resource_report.append({'passed':False,'error':text.split(' ',3)[3],'rows':[]})
                                 else:resource_errors.append(str(ex))
+                        if (opts.memory_edit or opts.test_package_memory_edit) and text.startswith(('desktop verification true ','desktop verification false ')):
+                            try:memory_report.append(json.loads(text.split(' ',3)[3]))
+                            except ValueError:memory_report.append({'passed':False,'error':text})
                         if 'desktop verification true' in text and '"homeEntry":true' in text: home_seen.set()
                         if opts.bubble_lean and text.startswith('desktop verification true {'):
                             try:
@@ -418,6 +429,14 @@ def main():
                     raise RuntimeError('The two-form native sole and forearm target check did not run.')
                 if opts.bubble_lean and result.value==0 and not lean_seen.is_set():
                     raise RuntimeError('Actual own-bubble lean geometry fixture did not complete.')
+                if opts.memory_edit or opts.test_package_memory_edit:
+                    report=memory_report[0] if len(memory_report)==1 else {'error':'missing/duplicate native result'}
+                    keys=('createdAtSame','actualDestroyBeforeReopen','actualDestroyAfterReopen','cardReopened','draftSame','cancelled','ime','historySame')
+                    valid=result.value==0 and report.get('memoryEdit') is True and report.get('passed') is True and report.get('cardCount')==1 and all(report.get(k) is True for k in keys)
+                    report.update({'passed':valid,'exitCode':result.value})
+                    stem='memory-edit-native-packaged' if opts.test_package_memory_edit else 'memory-edit-native'
+                    (runtime/(stem+('.json' if valid else '-rejected.json'))).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf8')
+                    if not valid:raise RuntimeError('Incomplete native memory edit/reopen: '+str(report.get('error')))
                 if opts.home_entry and result.value==0 and not home_seen.is_set():
                     raise RuntimeError('private home entry was not exercised')
                 if opts.test_package_desk:

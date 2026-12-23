@@ -212,7 +212,7 @@ pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String
             json!({ "expanded": expanded, "tab": tab }),
         )
         .map_err(|e| e.to_string())?;
-    if !verifying || super::bubble_edge::host::private_test_desktop() || super::desktop::packaged_air_ball_check() || super::desktop::packaged_body_check() || super::desktop::packaged_own_desk_check() || idle_trial(&app) { window.show().map_err(|e|e.to_string())?; }
+    if !verifying || super::bubble_edge::host::private_test_desktop() || super::desktop::packaged_air_ball_check() || super::desktop::packaged_body_check() || super::desktop::packaged_own_desk_check() || (app.state::<DesktopHostState>().preview_air_ball&&super::desktop::packaged_memory_edit_check()) || idle_trial(&app) { window.show().map_err(|e|e.to_string())?; }
     if !verifying { window.set_focus().map_err(|e| e.to_string())?; }
     Ok(())
 }
@@ -291,6 +291,7 @@ pub fn desktop_bubble_data(
     action: String,
     text: Option<String>,
     memory_id: Option<u64>,
+    expected_text: Option<String>,
 ) -> Result<Value, String> {
     if window.label() != "bubble" {
         return Err("记忆和对话编辑需要个人会话窗口。".into());
@@ -302,6 +303,7 @@ pub fn desktop_bubble_data(
     let snapshot = match action.as_str() {
         "stop" | "clear" | "probe" | "compact" => state.chat.action(1, &action, text)?,
         "memory_add" => state.chat.memory_action(1, "add", text, None)?,
+        "memory_edit" => state.chat.memory_edit(1,memory_id.ok_or("缺少记忆编号。")?,expected_text.as_deref().ok_or("缺少编辑时的原记忆内容。")?,text)?,
         "memory_delete" => state.chat.memory_action(1, "delete", "", memory_id)?,
         "memory_clear" => state.chat.memory_action(1, "clear", "", None)?,
         _ => return Err("未知的对话操作。".into()),

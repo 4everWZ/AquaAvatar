@@ -218,6 +218,20 @@ pub(super) fn idle_resource_trial()->bool {packaged_resource_check()&&std::env::
 #[cfg(feature = "desktop-tauri")]
 fn idle_lifecycle_trial()->bool{idle_resource_trial()&&std::env::args().any(|a|a=="--with-idle-lifecycle")}
 #[cfg(feature = "desktop-tauri")]
+pub(crate) fn packaged_memory_edit_check()->bool{
+    packaged_preview_check("--with-memory-edit")&&scratch_review_profile().is_some()
+        && super::bubble_edge::host::on_named_non_input_scratch_desktop()
+        && std::env::args().skip(1).all(|a|matches!(a.as_str(),"--verify-actions"|"--require-isolated-preview"|"--with-memory-edit"))
+}
+#[cfg(feature = "desktop-tauri")]
+fn memory_edit_check()->bool{
+    if packaged_memory_edit_check(){return true;}
+    super::bubble_edge::host::check()&&super::bubble_edge::host::on_named_non_input_scratch_desktop()
+        && std::env::args().any(|a|a=="--with-memory-edit")
+        && !std::env::args().any(|a|a=="--with-home-entry"||a=="--with-bubble-lean"||a=="--with-short-recording"||a=="--verify-desktop"||a.starts_with("--verify-chat")||a=="--verify-toy-play"||a=="--verify-live"||a=="--with-resource-check")
+        && !live_check()&&!voice_check()&&!image_check()&&!readback_check()
+}
+#[cfg(feature = "desktop-tauri")]
 #[tauri::command]
 pub fn desktop_resource_probe(app:tauri::AppHandle,window:Window,state:State<'_,DesktopHostState>,action:String)->Result<serde_json::Value,String>{
     if window.label()!="main"||!state.preview_air_ball||!packaged_resource_check(){return Err("仅隔离桌面资源验收。".into());}
@@ -360,6 +374,12 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
     if std::env::args().any(|a|a=="--with-resource-check") && (app.config().identifier!=PREVIEW_ID || !packaged_resource_check()){return Err("Expected a private resource verification.".into());}
     if std::env::args().any(|a|a=="--with-texture-pixels")&&(app.config().identifier!=PREVIEW_ID||!packaged_texture_pixel_check()){return Err("Expected a private texture pixel verification.".into());}
+    if std::env::args().any(|a|a=="--with-memory-edit"){
+        let packaged=std::env::args().any(|a|a=="--require-isolated-preview"||a=="--verify-actions");
+        if !memory_edit_check()||packaged&&(app.config().identifier!=PREVIEW_ID||!packaged_memory_edit_check()){
+            return Err("Memory edit requires its own private debug or isolated preview desktop.".into());
+        }
+    }
     if std::env::args().any(|a|a=="--with-idle-lifecycle")&&(app.config().identifier!=PREVIEW_ID||!idle_lifecycle_trial()){return Err("Idle lifecycle requires the private 30Hz trial.".into());}
     if std::env::args().any(|a|a=="--with-sampled-textures")&&(app.config().identifier!=PREVIEW_ID||!packaged_resource_check()||std::env::args().any(|a|a=="--with-idle-30hz")){return Err("Sampled textures require a separate isolated resource trial.".into());}
     let mut host = DesktopHostState::new_ephemeral();
@@ -752,7 +772,7 @@ fn position(window: &Window, target: Option<[f64; 2]>) -> Result<[f64; 2], Strin
 
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
-pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::Value, String> {
+pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -> Result<serde_json::Value, String> {
     let mut result=serde_json::json!({
         "verifying": verifying(), "doubleClickMs": unsafe{windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime()}, "gestureCheck":toy_check() && std::env::args().any(|a|a=="--with-gesture-check") || state.preview_air_ball && packaged_body_check(), "packagedBodyCheck": state.preview_air_ball && packaged_body_check(), "stomachDropCheck":toy_check() && std::env::args().any(|a|a=="--with-stomach-drop"), "bubbleGeometryCheck":super::bubble_edge::host::check(), "bubbleEdge":super::bubble_edge::host::status(&state)?, "edgeCheck":super::window_edge_fixture::enabled(), "edgeChoices":super::window_edge_fixture::choices(), "edgeModel":super::window_edge_fixture::live_choices(), "edgeTiming":super::window_edge_fixture::timing_choices(), "edgeContactPair":super::window_edge_fixture::paired_contact(), "liveCheck": live_check(), "imageCheck": image_check(), "readbackCheck": readback_check(), "readbackAllowed": readback_allowed(&state), "readbackActive": readback_check() && state.readback.active(), "voiceCheck": voice_check(), "transcriptionCheck": voice_check() && std::env::args().any(|a|a=="--verify-chat-transcription-live"), "roam": roam_check(),
         "gestureSupportRig":gesture_support_check(),"leafHoldCheck":leaf_hold_check(),"ownDeskCandidate":state.preview_air_ball,"airBallAvailable":air_ball_available(&state),"airBallCheck":air_ball_check() || (state.preview_air_ball && packaged_air_ball_check()),"ownAirJourneyCheck":(air_ball_check() || (state.preview_air_ball && packaged_air_ball_check())) && std::env::args().any(|a|a=="--with-own-hand-journey"),"airBallLocalSheet":air_ball_check() || (state.preview_air_ball && packaged_review_profile().is_some()), "toyCheck": toy_check(), "editorRoutingCheck":toy_check() && std::env::args().any(|a|a=="--with-editor-routing") || state.preview_air_ball && packaged_editor_routing_check(), "ledgeSupportCheck":toy_check() && super::ledge_fixture::enabled(), "contactSurfaceCheck": toy_check() && std::env::args().any(|a|a=="--with-contact-surface"), "selfPlayCheck":natural_play_check(), "interruptPlayCheck":natural_play_touch(), "poseCheck": std::env::args().any(|a| a == "--verify-poses"),
@@ -767,6 +787,14 @@ pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::
     result["ownDeskCheck"]=(state.preview_air_ball&&packaged_own_desk_check()).into();
     result["resourceCheck"]=(state.preview_air_ball&&packaged_resource_check()).into();
     result["resourceIdle30"]=(state.preview_air_ball&&packaged_resource_check()&&std::env::args().any(|a|a=="--with-idle-30hz")).into();
+    let memory_check=memory_edit_check()&&(!packaged_memory_edit_check()||state.preview_air_ball);
+    result["memoryEditCheck"]=memory_check.into();
+    if memory_check{
+        let bubble=app.get_webview_window("bubble");
+        let binding=super::bubble_edge::host::idle_absence(&state);
+        let visible=bubble.as_ref().and_then(|w|w.is_visible().ok());
+        result["memoryEditBubble"]=serde_json::json!({"exists":bubble.is_some(),"visible":visible,"destroyed":matches!(binding,Some((true,true)))});
+    }
     result["idleLifecycleCheck"]=(state.preview_air_ball&&idle_lifecycle_trial()).into();
     result["resourceSampledTextures"]=(state.preview_air_ball&&packaged_resource_check()&&std::env::args().any(|a|a=="--with-sampled-textures")&&!std::env::args().any(|a|a=="--with-idle-30hz")).into();
     result["texturePixelsCheck"]=(state.preview_air_ball&&packaged_texture_pixel_check()).into();

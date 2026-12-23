@@ -1061,6 +1061,11 @@ try {
       canvas:()=>$('canvas'),rig:()=>checkRig,readPose:()=>frame,draw:p=>renderer.render(p),switchForm,
       refresh:async()=>{const s=await invoke('desktop_status');await applyLife({life:s.chat.world_state.life,mood:s.chat.world_state.mood,blocked:false},attention.observe());}});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
+  }else if(status.memoryEditCheck){
+    stage='private actual memory card edit and native reopen';wire();
+    const {checkMemoryEditHost}=await import('./check_memory_edit.mjs');
+    const result=await checkMemoryEditHost({invoke,open:()=>controls.command('chat')});
+    await invoke('desktop_verify',{passed:result.passed===true,stage:JSON.stringify(result)});
   }else if(status.bubbleGeometryCheck){
     stage='private desktop, own bubble geometry';wire();await permit(false);await poll();
     const {checkBubbleGeometryHost}=await import('./check_bubble_edge.mjs');

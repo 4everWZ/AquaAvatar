@@ -39,7 +39,7 @@
       <button type="button" id="latest" class="latest" aria-label="回到最新消息" hidden>↓</button>
     </section>
     <section class="tab-pane expanded-only" id="memory-pane" role="tabpanel" aria-label="长期记忆与摘要" hidden>
-      <form id="memory-form" class="memory-form"><input id="memory-text" aria-label="新增长期记忆" placeholder="添加称呼、偏好等长期记忆" maxlength="256"><button type="submit">添加</button></form>
+      <form id="memory-form" class="memory-form"><textarea id="memory-text" rows="2" aria-label="新增长期记忆" placeholder="添加称呼、偏好等长期记忆" maxlength="256"></textarea><button type="submit" id="memory-submit">添加</button><button type="button" data-action="memory-cancel" hidden>取消</button></form>
       <div class="memory-meta"><span id="memory-count">—</span><button type="button" data-action="clear-memories">清空记忆</button></div>
       <ul class="memory-list" id="memory-list"></ul>
       <section class="summary-card"><div class="summary-head"><strong id="summary-title">前情摘要</strong><small id="archive-count"></small></div><p id="summary">正在读取…</p></section>
