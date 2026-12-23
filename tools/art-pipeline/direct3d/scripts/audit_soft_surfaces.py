@@ -1,13 +1,14 @@
 """Inspect local surface motion in a matched Aqua take, separating rigid translations from changes of shape.
 
 Inputs: actual private GLB and runtime camera trace folder for one form. A reconstruction from FK alone
-cannot include a post-skin shader. Supply exported evaluated markers for such a take before using it to
-claim leaf or cloth deformation. The optional Lida path executes the installed reference's public numeric
+cannot include a post-skin shader. For supported Aqua takes, replay the exact recorded runtime material
+field at triangle vertices; alternatively supply matching independently exported evaluated markers. The optional Lida path executes the installed reference's public numeric
 chain_metrics on these same marker trajectories; no Blender scene, asset or remote service is modified.
 """
 import argparse
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 import numpy as np
 from runtime_review_skin import RuntimeSkin, classify
@@ -91,8 +92,9 @@ def process(glb, folder, stride, points, lida=None, evaluated=None):
     matrices = np.memmap(folder/sweep['bin'], dtype='<f4', mode='r',
                          shape=(sweep['frames'], sweep['nodes'], 4, 4)).transpose(0,1,3,2)
     source = None if not evaluated else np.load(evaluated, allow_pickle=False)
-    if meta.get('surfaceEvaluation') == 'post-skin' and source is None:
-        raise ValueError('Render used a post-skin field. Supply matching evaluated surface markers.')
+    post = meta.get('surfaceEvaluation') == 'post-skin'
+    if post and (len(meta.get('blendFrames', [])) != sweep['frames'] or not any(q.get('surface') for q in meta['blendFrames'])):
+        raise ValueError('Missing the material field actually used in the recorded frames.')
     motions = [(q['tick'], q['action']) for q in meta.get('events', [])]
     if not motions:  # Published 8 s predecessor.
         motions = [(90,'touch'),(200,'release'),(240,'turn and step'),(345,'sit')]
@@ -103,7 +105,7 @@ def process(glb, folder, stride, points, lida=None, evaluated=None):
               for i,(t,label) in enumerate(events)]
     worlds = np.asarray(matrices[ts,hip])
     evidence = {'form':meta['form'],'ticks':len(matrices),'clockHz':sweep['tickRate'],
-                'sampledTicks':ts.tolist(),'samplesPerSurface':points,'source':('evaluated render' if source else 'linear blend skin'),
+                'sampledTicks':ts.tolist(),'samplesPerSurface':points,'source':('evaluated render' if source is not None else 'recorded post-skin field and FK' if post else 'linear blend skin'),
                 'units':'millimetres','regions':{}}
     for i,n in enumerate(mesh.json['nodes']):
         if 'mesh' not in n:continue
@@ -117,6 +119,15 @@ def process(glb, folder, stride, points, lida=None, evaluated=None):
             if key not in source or not np.array_equal(source['ticks'], ts) or source[key].shape != X.shape:
                 raise ValueError('Missing or mismatched evaluated samples: '+key)
             X = source[key]  # exact renderer positions for the identical material-triangle samples
+        elif post and role=='tail':
+            # The shader changes only this known caudal primitive. Its per-vertex warp
+            # is nonlinear: transform all three corners, then average, exactly as rendered.
+            req = json.dumps({'node':i,'parts':[q[2] for q in parts],'ticks':ts.tolist()}).encode()
+            packet = subprocess.run(['node',str(Path(__file__).with_name('evaluated_tail_markers.mjs')),str(glb),str(folder)],
+                                    input=req,stdout=subprocess.PIPE,check=True).stdout
+            exact=np.frombuffer(packet,dtype='<f4')
+            if exact.size!=X.size or not np.isfinite(exact).all():raise ValueError('Incomplete evaluated material marker data.')
+            X=exact.reshape(X.shape)
         work = {'whole':np.ones(X.shape[1],dtype=bool)}
         if role=='tail':
             for k,side in enumerate(('L','R')):work['leafBone.'+side] = leaf[:,k]>=.5

@@ -1,0 +1,37 @@
+// Reproduce the runtime post-skin shape for the specified captured material triangles.
+// Input is an in-process JSON manifest; stdout is packed f32 tick × face × xyz in exact input order.
+import fs from 'node:fs';
+import path from 'node:path';
+import {parseGlbBrowser} from '../../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
+import {prepareElasticGeometry,makeCaudalWarp} from '../../../../packages/aqua-avatar-runtime/src/caudal_elastic.mjs';
+import {evaluatePoseWorldMatrices} from '../../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
+const [glb,folder]=process.argv.slice(2);
+const manifest=JSON.parse(fs.readFileSync(0,'utf8')), raw=fs.readFileSync(glb);
+const asset=parseGlbBrowser(raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.byteLength));
+const geo=prepareElasticGeometry(asset,evaluatePoseWorldMatrices(asset.nodes,{}));
+const meta=JSON.parse(fs.readFileSync(path.join(folder,'daily-review-poses.json'),'utf8')), sw=meta.sweep;
+if(!geo||manifest.node<0||asset.nodes[manifest.node]?.mesh!==geo.mesh||manifest.parts.length!==1||manifest.parts[0].primitive!==geo.primitive||meta.surfaceEvaluation!=='post-skin')throw Error('Recorded deformation does not match the selected material triangles.');
+const mat=fs.readFileSync(path.join(folder,sw.bin));
+if(!/^daily-review-poses-sweep\.bin$/.test(sw.bin)||mat.byteLength!==sw.frames*sw.nodes*16*4||meta.nodeNames.some((v,i)=>v!==asset.nodes[i]?.name))throw Error('Invalid or unmatched matrix trace');
+const W=new Float32Array(mat.buffer.slice(mat.byteOffset,mat.byteOffset+mat.byteLength)), p=asset.meshes[geo.mesh].primitives[geo.primitive], skin=asset.skins[0];
+const f=manifest.parts[0].faces, ids=f.flatMap(i=>[p.idx[i*3],p.idx[i*3+1],p.idx[i*3+2]]);
+if(!f.every(i=>Number.isInteger(i)&&i>=0&&i<p.idx.length/3))throw Error('Invalid face');
+const precalc=ids.map(i=>{
+ const x=p.pos[i*3],y=p.pos[i*3+1],z=p.pos[i*3+2], terms=[];let sum=0;
+ for(let j=i*4;j<i*4+4;j++)sum+=p.weights[j];
+ if(sum<.0001)throw Error('Unexpected unweighted material sample');
+ for(let j=i*4;j<i*4+4;j++){const weight=p.weights[j]/sum;if(!weight)continue;const jid=p.joints[j], m=skin.ibms[jid];
+  terms.push([16*skin.joints[jid],weight, m[0]*x+m[4]*y+m[8]*z+m[12],m[1]*x+m[5]*y+m[9]*z+m[13],m[2]*x+m[6]*y+m[10]*z+m[14]]);
+ }return {axis:geo.axis[i],terms};
+});
+const data=new Float32Array(manifest.ticks.length*f.length*3);
+for(let ti=0;ti<manifest.ticks.length;ti++){
+ const tick=manifest.ticks[ti],start=tick*sw.nodes*16,field=meta.blendFrames[tick].surface;
+ const warp=field?makeCaudalWarp(field.state,field.params):null;
+ for(let j=0;j<precalc.length;j++){const {axis,terms}=precalc[j], v=[0,0,0];
+  for(const [offset,weight,x,y,z] of terms){const k=start+offset;for(let a=0;a<3;a++)v[a]+=weight*(W[k+a]*x+W[k+4+a]*y+W[k+8+a]*z+W[k+12+a]);}
+  const q=warp?warp(v,axis):v, out=(ti*f.length+Math.floor(j/3))*3;
+  data[out]+=q[0]/3;data[out+1]+=q[1]/3;data[out+2]+=q[2]/3;
+ }
+}
+process.stdout.write(Buffer.from(data.buffer));

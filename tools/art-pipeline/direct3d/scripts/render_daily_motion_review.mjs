@@ -3,6 +3,7 @@
 // Inputs: .local/reviews/volume-graft/{chibi,mature}/water-silk/Aqua.glb.
 // Requires Chromium/Chrome/Edge, FFmpeg and FFprobe; set CHROME, FFMPEG or FFPROBE to override.
 import http from 'node:http';
+import {captureSoftMotion} from './soft_motion_camera.mjs';
 import {spawn,spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -10,8 +11,11 @@ import path from 'node:path';
 import os from 'node:os';
 
 const [rootArg,outArg,...extra]=process.argv.slice(2);
-if(!rootArg||!outArg||extra.length)throw Error('Usage: node render_daily_motion_review.mjs <repository> <new review directory>');
-const candidate='water-silk';
+const usage='Usage: node render_daily_motion_review.mjs <repository> <new review directory> [--soft-review=chibi|mature] [--source=<local-git-sha>] [--asset=<local-review-tag>]';
+if(!rootArg||!outArg||extra.some(x=>!/^--(?:soft-review=(?:chibi|mature)|source=[a-f0-9]{7,40}|asset=[a-z0-9][a-z0-9-]{0,40})$/.test(x)))throw Error(usage);
+const option=name=>extra.find(q=>q.startsWith('--'+name+'='))?.slice(name.length+3);
+const softForm=option('soft-review'),source=option('source')??'current',candidate=option('asset')??'water-silk';
+if(!softForm&&extra.length)throw Error(usage);
 const root=await fs.realpath(rootArg), reviews=await fs.realpath(path.join(root,'.local','reviews'));
 const out=path.resolve(root,outArg), rel=path.relative(reviews,out);
 if(!rel||rel.startsWith('..')||path.isAbsolute(rel))throw Error('Output must be inside existing .local/reviews.');
@@ -21,20 +25,23 @@ const parentRel=path.relative(reviews,parent);
 if(parentRel.startsWith('..')||path.isAbsolute(parentRel))throw Error('Review parent escaped .local/reviews.');
 await fs.mkdir(out); // no recursive creation or overwrite
 const frames=path.join(out,'frames');await fs.mkdir(frames);
-const WIDTH=1980,HEIGHT=1460,COUNT=241,FPS=30;
+const WIDTH=softForm?864:1980,HEIGHT=softForm?1152:1460,COUNT=softForm?461:241,FPS=softForm?60:30;
 const engine='packages/motion-engine/index.mjs', renderer='packages/aqua-avatar-runtime/src/preview_gl.mjs';
 const inputs=new Map(),mimes=new Map();
 const add=(key,value,mime)=>{inputs.set(key,value);mimes.set(key,mime);};
 async function allowModule(rel){
   if(inputs.has(rel))return;
   if(!/^packages\/(?:aqua-avatar-runtime\/src|motion-engine|contracts)\/.*\.mjs$/.test(rel))throw Error('unexpected source import '+rel);
-  const code=await fs.readFile(path.join(root,rel),'utf8');add(rel,Buffer.from(code),'text/javascript');
+  let code;
+  if(source==='current')code=await fs.readFile(path.join(root,rel),'utf8');
+  else{const r=spawnSync('git',['-C',root,'show',source+':'+rel],{encoding:'utf8',maxBuffer:16*1024*1024,windowsHide:true});if(r.status!==0)throw Error('Cannot read committed '+rel+' at '+source+' '+r.stderr);code=r.stdout;}
+  add(rel,Buffer.from(code),'text/javascript');
   for(const m of code.matchAll(/(?:from|import)\s*['"](\.[^'"]+\.mjs)['"]/g))
     await allowModule(path.posix.normalize(path.posix.join(path.posix.dirname(rel),m[1])));
 }
 for(const p of [engine,renderer,'packages/aqua-avatar-runtime/src/pose_rotations.mjs'])await allowModule(p);
 const weights='packages/motion-engine/weights.json';add(weights,await fs.readFile(path.join(root,weights)),'application/json');
-for(const form of ['chibi','mature'])for(const version of [candidate]){
+for(const form of (softForm?[softForm]:['chibi','mature']))for(const version of [candidate]){
   const rel=path.join(root,'.local/reviews/volume-graft',form,version,'Aqua.glb');
   const real=await fs.realpath(rel), within=path.relative(reviews,real);
   if(within.startsWith('..')||path.isAbsolute(within))throw Error('Candidate path escaped review root');
@@ -165,7 +172,7 @@ import {createMotionEngine} from "./${engine}";
 import {parseGlbBrowser,createBrowserGlRenderer} from "./${renderer}";
 import {evaluatePoseWorldMatrices,getActivityAnchors,createCaudalFrameLimiter} from "./packages/aqua-avatar-runtime/src/pose_rotations.mjs";
 import {createActivityProps} from "./packages/aqua-avatar-runtime/src/activity_props.mjs";
-try {const result=await (${capture.toString()})({createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,getActivityAnchors,createActivityProps,createCaudalFrameLimiter},${JSON.stringify(candidate)});await fetch("./done",{method:"POST",body:JSON.stringify(result)});}catch(e){await fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.stack||e)})});}
+try {const result=await (${(softForm?captureSoftMotion:capture).toString()})({createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,getActivityAnchors,createActivityProps,createCaudalFrameLimiter},${JSON.stringify(softForm?{form:softForm,source,candidate}:candidate)});await fetch("./done",{method:"POST",body:JSON.stringify(result)});}catch(e){await fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.stack||e)})});}
 </script>`;
 add('test.html',Buffer.from(html),'text/html; charset=utf-8');
 let finish,proc,timer,browserLog='';const done=new Promise(resolve=>finish=resolve), prefix='/'+randomUUID()+'/';const written=new Set();
@@ -207,16 +214,16 @@ try{
   const resolved=await fs.realpath(profile).catch(()=>null);
   if(resolved&&path.dirname(resolved)===tmp&&path.basename(resolved).startsWith('aqua-motion-private-'))await fs.rm(resolved,{recursive:true,force:true,maxRetries:4,retryDelay:200}).catch(()=>{});
 }
-const video=path.join(out,'Aqua-daily-motion.mp4');
+const video=path.join(out,softForm?'Aqua-material-motion.mp4':'Aqua-daily-motion.mp4');
 const transcode=spawnSync(process.env.FFMPEG||'ffmpeg',['-hide_banner','-nostdin','-loglevel','error','-n','-framerate',String(FPS),'-start_number','0','-i',path.join(frames,'frame-%03d.png'),'-frames:v',String(COUNT),'-c:v','libx264','-crf','18','-preset','fast','-pix_fmt','yuv420p','-movflags','+faststart',video],{encoding:'utf8',windowsHide:true});
 if(transcode.error||transcode.status!==0)throw Error('ffmpeg failed: '+(transcode.error||transcode.stderr));
 const probe=spawnSync(process.env.FFPROBE||'ffprobe',['-v','error','-select_streams','v:0','-show_entries','stream=codec_name,width,height,r_frame_rate,nb_frames,duration','-of','json',video],{encoding:'utf8',windowsHide:true});
 if(probe.error||probe.status!==0)throw Error('ffprobe failed: '+(probe.error||probe.stderr));
-const info=JSON.parse(probe.stdout).streams[0];if(info.width!==WIDTH||info.height!==HEIGHT||info.r_frame_rate!=='30/1'||Number(info.nb_frames)!==COUNT)throw Error('Unexpected encoded output '+JSON.stringify(info));
+const info=JSON.parse(probe.stdout).streams[0];if(info.width!==WIDTH||info.height!==HEIGHT||info.r_frame_rate!==String(FPS)+'/1'||Number(info.nb_frames)!==COUNT)throw Error('Unexpected encoded output '+JSON.stringify(info));
 report.encoded=info;
 const decode=spawnSync(process.env.FFMPEG||'ffmpeg',['-hide_banner','-nostdin','-v','error','-i',video,'-f','null','-'],{encoding:'utf8',windowsHide:true});
 if(decode.error||decode.status!==0)throw Error('Full-stream decode failed: '+(decode.error||decode.stderr));
 report.decoded=true;
-for(const [label,num] of [['first',0],['response',60],['walk',140],['last',240]])await fs.copyFile(path.join(frames,'frame-'+String(num).padStart(3,'0')+'.png'),path.join(out,label+'.png'));
+for(const [label,num] of (softForm?[['first',0],['release',85],['touch',265],['brake',367],['last',460]]:[['first',0],['response',60],['walk',140],['last',240]]))await fs.copyFile(path.join(frames,'frame-'+String(num).padStart(3,'0')+'.png'),path.join(out,label+'.png'));
 await fs.writeFile(path.join(out,'capture.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
 console.log(JSON.stringify({video,...report},null,2));

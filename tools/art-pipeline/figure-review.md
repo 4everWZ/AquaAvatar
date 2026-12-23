@@ -115,3 +115,14 @@ pnpm run art:review NN --accept
 - 普通生成仅供内部对照。正式检查 `--accept` 会对两形态查缺项、版号、返工、待补证、缺图、动作序列、初始化占位文字和晚于记录的证据文件，有问题返回非零。修改时间只用于提醒过期，复制文件也可能触发。程序不能判断“画得像不像”，也不能证明有人逐帧看完。最终结论须有真实观察、独立复核和用户反馈支持。
 
 每版结论与对应清单存入[造型复核记录](../../evaluations/results/figure-review.md)。
+### 实时软体与衣料对照片
+
+从同一真实模型与同一物理输入录取 60 Hz 全程：安静站定、低幅抬尾、释放着地、局部触碰、转步、刹停、落座。三个固定镜头分别覆盖全身日用尺寸、正侧面腰至地面、后三分之四裙摆和双叶。参考片取可复现的提交；候选用同一原仓库的实验分支。局部放慢后仍保留每秒 30 个不同的物理样本。不移动镜头来放大一边的变化。
+
+```powershell
+node tools/art-pipeline/direct3d/scripts/render_daily_motion_review.mjs . .local/reviews/volume-graft/motion-review/control-chibi --soft-review=chibi --source=<对照提交>
+node tools/art-pipeline/direct3d/scripts/render_daily_motion_review.mjs . .local/reviews/volume-graft/motion-review/candidate-chibi --soft-review=chibi --asset=<私有候选目录>
+python tools/art-pipeline/direct3d/scripts/compare_material_motion.py <对照目录> <候选目录> <盲审视频.mp4> --control-on right
+```
+
+Mature 独立重复。本地随机决定对照在左或右，完整视频交独立审查者，判定前不揭晓。记录侧别、时刻、视角和一条可见差异：尾柄延迟、单片尾叶弓度、裙撑和自由边停止时的相对运动。若只能从数值或像素差辨别，视觉项仍待修。对硬件和帧率另记设备与工况。
