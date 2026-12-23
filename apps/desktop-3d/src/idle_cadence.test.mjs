@@ -1,4 +1,15 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {createIdleCadence} from './idle_cadence.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {createIdleCadence,createIdleAdmission} from './idle_cadence.mjs';
+test('unknown pointer, actual known outside, stale native response and revocation',()=>{
+ const a=createIdleAdmission();let t=a.ticket();
+ assert.equal(a.busy(1),true);assert.equal(a.observe(t,false,1,2),true);assert.equal(a.busy(2),true);
+ a.pointer(false);assert.equal(a.busy(2),false);
+ a.invalidate();assert.equal(a.observe(t,false,3,4),false);assert.equal(a.busy(4),true);
+ t=a.ticket();assert.equal(a.observe(t,true,4,5),false);assert.equal(a.busy(5),true);
+ assert.equal(a.observe(t,false,6,7),true);assert.equal(a.busy(7),false);
+ assert.equal(a.busy(2507),true);a.pointer(null);assert.equal(a.busy(8),true);
+ a.reset();assert.equal(a.observe(t,false,9,10),false);assert.equal(a.busy(10),true);
+ assert.equal(a.observe(a.ticket(),false,10,2011),false);assert.equal(a.busy(2011),true);
+});
 test('quiet entry delay and approximate 30Hz from 165Hz callbacks',()=>{const c=createIdleCadence();let after=0,total=0;for(let i=0;i<1650;i++){const t=i*1000/165;const x=c.tick(t,true);if(t<2000)assert.equal(x,'normal');if(t>=2000){total++;after+=+(x==='paired');}}assert.ok(total>1200);assert.ok(after>=239&&after<=241);});
 test('real wake and phase change resume next callback without backlog',()=>{const c=createIdleCadence();for(let i=0;i<200;i++)c.tick(i*15,true);assert.equal(c.reduced,true);c.wake(3001);assert.equal(c.tick(3002,true),'normal');assert.equal(c.tick(3010,false),'normal');assert.equal(c.tick(3020,true),'normal');});
 test('long gap and reset never replay old timer or hold stale reduced state',()=>{const c=createIdleCadence();for(let i=0;i<200;i++)c.tick(i*15,true);assert.ok(c.reduced);assert.equal(c.tick(3400,true),'normal');assert.equal(c.reduced,false);for(let i=0;i<200;i++)c.tick(3400+i*15,true);assert.ok(c.reduced);c.reset();assert.equal(c.tick(10000,true),'normal');assert.equal(c.reduced,false);assert.equal(c.tick(9000,true),'normal');});

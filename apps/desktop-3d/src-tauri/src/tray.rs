@@ -166,6 +166,7 @@ pub(super) fn show(app: &AppHandle, window: &WebviewWindow) -> Result<(), String
 }
 
 pub(super) fn hide(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
+    let _idle=super::bubble::idle_transition(app,true);
     app.state::<super::DesktopHostState>().chat.revoke_voice();
     super::readback::revoke(app,&app.state::<DesktopHostState>());
     if let Some(bubble)=app.get_webview_window("bubble"){let _=bubble.emit("aqua:voice-stop",());}

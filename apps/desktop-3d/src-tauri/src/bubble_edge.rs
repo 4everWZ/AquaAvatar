@@ -737,6 +737,17 @@ pub(crate) mod host {
             g.lean.is_some()
         })
     }
+    // No geometry or title lookup; the consent object already tracks the own bubble.
+    pub(crate) fn idle_absence(state:&DesktopHostState)->Option<(bool,bool)>{
+        let g=state.bubble_edge.lock().ok()?;
+        Some((g.binding.is_none(),g.witnessed_bubble_destroyed))
+    }
+    pub(crate) fn idle_busy(state:&DesktopHostState)->Option<bool>{
+        let permitted=allowed(state);
+        let mut g=state.bubble_edge.lock().ok()?;
+        g.sweep(Instant::now(),permitted);
+        Some(g.lease.is_some()||g.lean.is_some()||g.clearance.is_some())
+    }
     pub(crate) fn status(state: &DesktopHostState) -> Result<View, String> {
         let permitted = allowed(state);
         let mut g = state.bubble_edge.lock().map_err(|_| "无法读取本次授权。")?;
@@ -803,6 +814,7 @@ pub(crate) mod host {
                     | tauri::WindowEvent::ScaleFactorChanged { .. }
             );
             if ended || zero || moved {
+                super::super::bubble::idle_window_changed(&app);
                 let state = app.state::<DesktopHostState>();
                 if let Ok(mut g) = state.bubble_edge.lock() {
                     if g.binding == Some(key) {
@@ -835,6 +847,7 @@ pub(crate) mod host {
         state: State<'_, DesktopHostState>,
         req: Request,
     ) -> Result<View, String> {
+        let _idle=super::super::bubble::idle_transition(&app,matches!(&req,Request::Allow{..}|Request::Stop{..}|Request::Lean{..}));
         if window.label() == "main"
             && matches!(
                 req,

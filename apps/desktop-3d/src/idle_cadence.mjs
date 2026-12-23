@@ -1,4 +1,22 @@
 // Private measured candidate: only complete quiet frames use a paired 60Hz step / 30Hz draw.
+// Admission evidence is deliberately separate from the simulation clock. A late
+// poll may never restore a revoked/unknown fact. No pointer sample is inferred.
+export function createIdleAdmission(){
+ let revision=0,quietAt=null,pointer=null;
+ return {
+   invalidate(){revision++;quietAt=null;},
+   reset(){revision++;quietAt=null;pointer=null;},
+   ticket(){return revision;},
+   observe(ticket,busy,sent,received){
+     if(ticket!==revision)return false;
+     quietAt=busy===false&&Number.isFinite(sent)&&received>=sent&&received-sent<=2000?sent:null;
+     return quietAt!==null;
+   },
+   pointer(near){pointer=typeof near==='boolean'?near:null;},
+   busy(now){return pointer!==false||quietAt===null||!Number.isFinite(now)||now<quietAt||now-quietAt>2500;},
+   state(){return {pointer,quietAt,revision};}
+ };
+}
 const INTERVAL=1000/30,WAIT=2000,BOOST=800;
 export function createIdleCadence(){
  let quietSince=null,last=null,next=null,boostUntil=-Infinity,reduced=false;

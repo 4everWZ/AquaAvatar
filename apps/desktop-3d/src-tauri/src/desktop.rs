@@ -214,10 +214,36 @@ fn packaged_resource_check()->bool{
     !std::env::args().any(|a|matches!(a.as_str(),"--with-own-desk-check"|"--with-air-ball"|"--with-reading-body-tap"|"--with-editor-routing"))
 }
 #[cfg(feature = "desktop-tauri")]
+pub(super) fn idle_resource_trial()->bool {packaged_resource_check()&&std::env::args().any(|a|a=="--with-idle-30hz")}
+#[cfg(feature = "desktop-tauri")]
+fn idle_lifecycle_trial()->bool{idle_resource_trial()&&std::env::args().any(|a|a=="--with-idle-lifecycle")}
+#[cfg(feature = "desktop-tauri")]
 #[tauri::command]
 pub fn desktop_resource_probe(app:tauri::AppHandle,window:Window,state:State<'_,DesktopHostState>,action:String)->Result<serde_json::Value,String>{
     if window.label()!="main"||!state.preview_air_ball||!packaged_resource_check(){return Err("仅隔离桌面资源验收。".into());}
     let w=app.get_webview_window("main").ok_or("缺少主窗。")?;
+    if idle_lifecycle_trial()&&matches!(action.as_str(),"bubble-state"|"bubble-escape"|"bubble-x"){
+        use tauri::Emitter;
+        let bubble=app.get_webview_window("bubble");
+        if action!="bubble-state" {
+            if bubble.as_ref().is_none_or(|b|!b.is_visible().unwrap_or(false)){return Err("隔离对话窗不可见。".into());}
+            app.emit_to("bubble","aqua:idle-fixture-close",action.as_str()).map_err(|e|e.to_string())?;
+            // The bubble may destroy itself before the emit returns. Dispatch is
+            // not a visibility or destruction receipt; never query that handle again.
+            return Ok(serde_json::json!({"dispatched":true,"action":action}));
+        }
+        let binding=super::bubble_edge::host::idle_absence(&state);
+        let (visible,minimized)=match bubble.as_ref(){
+            Some(b)=>match (b.is_visible(),b.is_minimized()){
+                (Ok(v),Ok(m))=>(v,m),
+                _=>return Ok(serde_json::json!({"known":false,"busy":true})),
+            },
+            None=>(false,false),
+        };
+        let destroyed=matches!(binding,Some((true,true)));
+        let known=bubble.is_some()||matches!(binding,Some((true,_)));
+        return Ok(serde_json::json!({"known":known,"exists":bubble.is_some(),"visible":visible,"minimized":minimized,"destroyed":destroyed,"busy":super::bubble::idle_interaction(&app)}));
+    }
     match action.as_str(){
         "show"=>super::tray::show(&app,&w)?,"hide"=>super::tray::hide(&app,&w)?,
         "begin-a"|"end-a"|"begin-b"|"end-b"|"begin-a2"|"end-a2"=>{
@@ -334,6 +360,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
     if std::env::args().any(|a|a=="--with-resource-check") && (app.config().identifier!=PREVIEW_ID || !packaged_resource_check()){return Err("Expected a private resource verification.".into());}
     if std::env::args().any(|a|a=="--with-texture-pixels")&&(app.config().identifier!=PREVIEW_ID||!packaged_texture_pixel_check()){return Err("Expected a private texture pixel verification.".into());}
+    if std::env::args().any(|a|a=="--with-idle-lifecycle")&&(app.config().identifier!=PREVIEW_ID||!idle_lifecycle_trial()){return Err("Idle lifecycle requires the private 30Hz trial.".into());}
     if std::env::args().any(|a|a=="--with-sampled-textures")&&(app.config().identifier!=PREVIEW_ID||!packaged_resource_check()||std::env::args().any(|a|a=="--with-idle-30hz")){return Err("Sampled textures require a separate isolated resource trial.".into());}
     let mut host = DesktopHostState::new_ephemeral();
     host.preview_air_ball = app.config().identifier == PREVIEW_ID && packaged_models().is_some();
@@ -740,6 +767,7 @@ pub fn desktop_status(state: State<'_, DesktopHostState>) -> Result<serde_json::
     result["ownDeskCheck"]=(state.preview_air_ball&&packaged_own_desk_check()).into();
     result["resourceCheck"]=(state.preview_air_ball&&packaged_resource_check()).into();
     result["resourceIdle30"]=(state.preview_air_ball&&packaged_resource_check()&&std::env::args().any(|a|a=="--with-idle-30hz")).into();
+    result["idleLifecycleCheck"]=(state.preview_air_ball&&idle_lifecycle_trial()).into();
     result["resourceSampledTextures"]=(state.preview_air_ball&&packaged_resource_check()&&std::env::args().any(|a|a=="--with-sampled-textures")&&!std::env::args().any(|a|a=="--with-idle-30hz")).into();
     result["texturePixelsCheck"]=(state.preview_air_ball&&packaged_texture_pixel_check()).into();
     let desk_reload = state.preview_air_ball && packaged_own_desk_check() && std::env::args().any(|a|a=="--with-own-desk-reload");
@@ -784,6 +812,7 @@ pub async fn desktop_life(
         .decision_epoch
         .load(Ordering::Acquire);
     let (point,span_x) = body_and_toy_view(&window)?;
+    let idle_interaction=super::bubble::idle_interaction(&app);
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<DesktopHostState>();
         let mode = *state.control.lock().map_err(|_| "无法读取桌面授权。")?;
@@ -835,11 +864,13 @@ pub async fn desktop_life(
             println!("motion {:?} {:?} {:?} {:?}", observation.pointer,
                 life.last_decision.map(|r| (r.source, r.action)), life.step, life.tail);
         }
-        Ok(serde_json::json!({
+        let mut result=serde_json::json!({
             "life": life, "catalog": state.chat.reading_catalog(1),
             "blocked": current.blocked, "play_bubble": play_bubble, "air_ball":air_ball_json(air), "own_air_ball":own_air_ball,
             "mood": state.chat.world_context(1).map(|(world, _)| world.mood)
-        }))
+        });
+        if let Some(busy)=idle_interaction {result["idleInteraction"]=busy.into();}
+        Ok(result)
     })
     .await
     .map_err(|_| "自主决策服务不可用。")?

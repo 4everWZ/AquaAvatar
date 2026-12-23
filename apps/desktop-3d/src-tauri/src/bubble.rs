@@ -8,6 +8,42 @@ use tauri::{
     WebviewWindowBuilder,
 };
 
+// Private cadence trial only: no external windows, no additional normal-mode polling.
+static IDLE_TRANSITIONS: std::sync::Mutex<(u64,u32)> = std::sync::Mutex::new((0,0));
+pub(super) fn idle_trial(app:&AppHandle)->bool {
+    super::desktop::idle_resource_trial() && app.state::<DesktopHostState>().preview_air_ball
+}
+fn idle_changed(app:&AppHandle, delta:i8) {
+    if let Ok(mut s)=IDLE_TRANSITIONS.lock(){
+        s.0=s.0.saturating_add(1);
+        if delta>0 {s.1=s.1.saturating_add(1);}
+        else if delta<0 {s.1=s.1.saturating_sub(1);}
+    }
+    let _=app.emit_to("main","aqua:idle-interaction-changed",());
+}
+pub(super) struct IdleTransition(Option<AppHandle>);
+impl Drop for IdleTransition {
+    fn drop(&mut self){if let Some(app)=self.0.as_ref(){idle_changed(app,-1);}}
+}
+pub(super) fn idle_transition(app:&AppHandle, changes:bool)->IdleTransition {
+    if changes&&idle_trial(app){idle_changed(app,1);IdleTransition(Some(app.clone()))}
+    else {IdleTransition(None)}
+}
+pub(super) fn idle_window_changed(app:&AppHandle){if idle_trial(app){idle_changed(app,0);}}
+pub(super) fn idle_interaction(app:&AppHandle)->Option<bool>{
+    if !idle_trial(app){return None;}
+    let before=*IDLE_TRANSITIONS.lock().ok()?;
+    if before.1!=0{return Some(true);}
+    // Only the application's own registered conversation window.
+    let visible=match app.get_webview_window("bubble"){
+        Some(w)=>w.is_visible().ok()?&&!w.is_minimized().ok()?,
+        None=>!super::bubble_edge::host::idle_absence(&app.state::<DesktopHostState>())?.0,
+    };
+    let edge=super::bubble_edge::host::idle_busy(&app.state::<DesktopHostState>())?;
+    let after=*IDLE_TRANSITIONS.lock().ok()?;
+    Some(before!=after||visible||edge)
+}
+
 const COMPACT: (f64, f64) = (310., 154.);
 const EXPANDED: (f64, f64) = (380., 480.);
 
@@ -70,15 +106,16 @@ fn layout(bubble: &WebviewWindow, owner: &WebviewWindow, expanded: bool) -> Resu
 #[tauri::command]
 pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String> {
     if matches!(action.as_str(),"chat-open"|"chat"|"compact"|"expanded"|"settings"){app.state::<DesktopHostState>().chat.cancel_air_ball(1);}
+    let _idle=idle_transition(&app,!matches!(action.as_str(),"follow"|"ready"));
     let existing = app.get_webview_window("bubble");
     let verifying = super::desktop::verifying();
     if action=="chat-open" {
         if let Some(window)=existing.as_ref(){
             // Focus the same conversation without toggling its window or discarding the current draft.
             app.emit_to("bubble", "aqua:bubble-activate-chat", ()).map_err(|e|e.to_string())?;
-            if !verifying {
+            if !verifying || idle_trial(&app) {
                 window.show().map_err(|e|e.to_string())?;
-                window.set_focus().map_err(|e|e.to_string())?;
+                if !verifying {window.set_focus().map_err(|e|e.to_string())?;}
             }
             return Ok(());
         }
@@ -175,7 +212,7 @@ pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String
             json!({ "expanded": expanded, "tab": tab }),
         )
         .map_err(|e| e.to_string())?;
-    if !verifying || super::bubble_edge::host::private_test_desktop() || super::desktop::packaged_air_ball_check() || super::desktop::packaged_body_check() || super::desktop::packaged_own_desk_check() { window.show().map_err(|e|e.to_string())?; }
+    if !verifying || super::bubble_edge::host::private_test_desktop() || super::desktop::packaged_air_ball_check() || super::desktop::packaged_body_check() || super::desktop::packaged_own_desk_check() || idle_trial(&app) { window.show().map_err(|e|e.to_string())?; }
     if !verifying { window.set_focus().map_err(|e| e.to_string())?; }
     Ok(())
 }

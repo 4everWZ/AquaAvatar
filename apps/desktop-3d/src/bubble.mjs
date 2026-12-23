@@ -532,7 +532,18 @@ if (!draftChanged && typeof saved === 'string') draft.value = saved;
 updateControls();
 if (chat.connection === 'unknown' && !chat.busy && (!status?.verifying || status?.deskChatCheck)) await perform('probe');
 await host('ready');
-if(status?.deskChatCheck){
+if(status?.idleLifecycleCheck){
+  // Only the strict private native lifecycle fixture; use the real DOM entry.
+  await listen('aqua:idle-fixture-close',({payload})=>{
+    if(payload==='bubble-escape')window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    else if(payload==='bubble-x'){
+      const button=$('[data-action="close"]'),r=button?.getBoundingClientRect();
+      if(r&&button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)))button.click();
+    }
+  });
+  await emit('aqua:idle-fixture-ready');
+}
+else if(status?.deskChatCheck){
   // Fixed synthetic text only; normal composer, draft, send button and IPC.
   const asks=['小桌边歇会儿吧。','收起小桌吧。','再去小桌边歇一会儿吧。','现在可以再靠一下小桌吗？'];
   const seen=new Set();
@@ -576,7 +587,7 @@ else if(status?.gestureCheck){
 }
 // The owner-action replay opens the real conversation to interrupt a toy. It
 // must not start the separate settings exercise that toggles the owner's lock.
-else if (status?.verifying && !status.airBallCheck) {
+else if (status?.verifying && !status.airBallCheck && !status.resourceCheck) {
   const { checkBubble } = await import('./check_bubble.mjs');
   await checkBubble(async run => {
     // The isolated verification host owns the real native window. Supply text fixtures

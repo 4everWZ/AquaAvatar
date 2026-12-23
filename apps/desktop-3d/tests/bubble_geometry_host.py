@@ -122,6 +122,7 @@ def main():
     parser.add_argument('--transient-desk-evidence',action='store_true',help='Verify normal Q and disabled Mature as usual, preserve evidence only inside disposable private scratch.')
     parser.add_argument('--test-package-texture-pixels',action='store_true',help='Separate isolated native offscreen actual Q/M all-vs-sampled RGBA comparison.')
     parser.add_argument('--with-sampled-textures',action='store_true',help='Only private resource replay uses sampled model texture uploads; keep original cadence.')
+    parser.add_argument('--with-idle-lifecycle',action='store_true',help='Separate private 30Hz interaction lifecycle (no A/B/A timing).')
     parser.add_argument('--with-idle-30hz',action='store_true',help='Only private idle resource replay uses candidate paired cadence.')
     parser.add_argument('--test-package-resource',action='store_true',help='Native visible/hidden/restored idle resource windows in isolated preview only.')
     parser.add_argument('--test-package-desk',action='store_true',help='Actual own blue/gold desk in isolated packaged Q, physical input not injected.')
@@ -142,6 +143,7 @@ def main():
     if opts.transient_desk_evidence and (not opts.test_package_desk or opts.with_mature_own_desk or opts.with_own_desk_chat or opts.with_own_desk_reload):parser.error('--transient-desk-evidence is for ordinary --test-package-desk only')
     if opts.with_sampled_textures and (not opts.test_package_resource or opts.with_idle_30hz or not opts.system_renderer):parser.error('--with-sampled-textures requires its own system-renderer packaged resource replay')
     if opts.test_package_texture_pixels and (not opts.package or not opts.system_renderer or opts.test_package_resource or opts.test_package_desk or opts.test_package_editor or opts.test_package_air_ball or opts.test_package_body):parser.error('--test-package-texture-pixels requires its own system-renderer isolated package')
+    if opts.with_idle_lifecycle and not (opts.test_package_resource and opts.with_idle_30hz and opts.system_renderer and not opts.with_sampled_textures):parser.error('--with-idle-lifecycle requires isolated 30Hz system renderer resource route')
     if opts.with_idle_30hz and not opts.test_package_resource:parser.error('--with-idle-30hz requires its own packaged resource replay')
     if opts.test_package_resource and (not opts.package or opts.test_package_desk or opts.test_package_editor or opts.test_package_air_ball or opts.test_package_body):parser.error('--test-package-resource requires its own isolated --package replay')
     if opts.with_mature_own_desk and (not opts.test_package_desk or opts.with_own_desk_chat or opts.with_own_desk_reload):parser.error('--with-mature-own-desk requires separate isolated desk replay')
@@ -194,6 +196,7 @@ def main():
             if not exe.parent.name.endswith('-preview'):raise SystemExit('Resource check requires isolated preview.')
             flag+=' --with-resource-check'
             if opts.with_idle_30hz:flag+=' --with-idle-30hz'
+            if opts.with_idle_lifecycle:flag+=' --with-idle-lifecycle'
             if opts.with_sampled_textures:flag+=' --with-sampled-textures'
         if opts.test_package_texture_pixels:
             if not exe.parent.name.endswith('-preview'):raise SystemExit('Texture pixel replay requires isolated preview.')
@@ -278,9 +281,11 @@ def main():
                         if opts.test_package_texture_pixels and text.startswith(('desktop verification true {','desktop verification false {')):
                             try:texture_report.append(json.loads(text.split(' ',3)[3]))
                             except ValueError:pass
-                        if resource_job and text.startswith('desktop verification true {'):
+                        if resource_job and (text.startswith('desktop verification true {') or opts.with_idle_lifecycle and text.startswith('desktop verification false ')):
                             try:resource_report.append(json.loads(text.split(' ',3)[3]))
-                            except ValueError as ex:resource_errors.append(str(ex))
+                            except ValueError as ex:
+                                if opts.with_idle_lifecycle:resource_report.append({'passed':False,'error':text.split(' ',3)[3],'rows':[]})
+                                else:resource_errors.append(str(ex))
                         if 'desktop verification true' in text and '"homeEntry":true' in text: home_seen.set()
                         if opts.bubble_lean and text.startswith('desktop verification true {'):
                             try:
@@ -320,7 +325,17 @@ def main():
                 result=D()
                 checked(exitcode(child.process,C.byref(result)),'read verification exit status')
                 reader.join(1)
-                if resource_job:
+                if resource_job and opts.with_idle_lifecycle:
+                    resource_stop.set();sampler.join(2)
+                    report=resource_report[0] if len(resource_report)==1 else {}
+                    rows=report.get('rows',[])
+                    names={r.get('name') for r in rows}
+                    required={'idle initially qualified','unknown pointer','known-away restores cadence','real chat opened','Escape destroyed own bubble','reopened chat','X destroyed own bubble','rapid close reopen','close after reopen restores cadence','tray restore with hidden bubble','tray retained hidden bubble','retained bubble closed','read keeps full cadence','stand restores cadence','Mature never reduced','Q restores after form switch'}
+                    good=result.value==0 and report.get('passed') is True and report.get('idleLifecycle') is True and names==required and not resource_errors and not resource_samples
+                    report.update({'passed':good,'hostPid':int(child.pid),'exitCode':result.value})
+                    (runtime/('desktop-idle-lifecycle.json' if good else 'desktop-idle-lifecycle-rejected.json')).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                    if not good:raise RuntimeError('Incomplete private idle lifecycle proof')
+                elif resource_job:
                     resource_stop.set();sampler.join(2)
                     if result.value or len(resource_report)!=1 or resource_errors or set(resource_samples)!={'a','b','a2'} or resource_active[0] is not None:
                         # Separate diagnostic file: retain completed native marker windows without promoting a failed application check.
