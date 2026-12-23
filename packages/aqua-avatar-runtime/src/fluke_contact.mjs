@@ -1,0 +1,133 @@
+// Sphere contact against the two imported whale flukes in model coordinates (metres).
+// The cheap broad phase bounds the convex hull of every influencing joint; the narrow
+// phase tests actual posed triangles. A screen-space overlap or joint pivot is insufficient.
+const isFluke = /^(?:Q fluke[.]|Aqua_fluke[.]|tail_fluke_)/i;
+const box = () => [Infinity,Infinity,Infinity,-Infinity,-Infinity,-Infinity];
+function extend(b,x,y,z){
+  b[0]=Math.min(b[0],x);b[1]=Math.min(b[1],y);b[2]=Math.min(b[2],z);
+  b[3]=Math.max(b[3],x);b[4]=Math.max(b[4],y);b[5]=Math.max(b[5],z);
+}
+function boundsNear(b,p,r){
+  let d=0;for(let k=0;k<3;k++){const e=Math.max(0,b[k]-p[k],p[k]-b[k+3]);d+=e*e;}return d<=r*r;
+}
+function boneLocalBounds(b,m,out){
+  const x=(b[0]+b[3])*.5,y=(b[1]+b[4])*.5,z=(b[2]+b[5])*.5;
+  const hx=(b[3]-b[0])*.5,hy=(b[4]-b[1])*.5,hz=(b[5]-b[2])*.5;
+  for(let k=0;k<3;k++){
+    const v=m[k]*x+m[4+k]*y+m[8+k]*z+m[12+k];
+    const h=Math.abs(m[k])*hx+Math.abs(m[4+k])*hy+Math.abs(m[8+k])*hz;
+    out[k]=Math.min(out[k],v-h);out[k+3]=Math.max(out[k+3],v+h);
+  }
+}
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const sum=(a,b,t)=>[a[0]+t*b[0],a[1]+t*b[1],a[2]+t*b[2]];
+const distance2=(a,b)=>(a[0]-b[0])**2+(a[1]-b[1])**2+(a[2]-b[2])**2;
+function edgePoint(p,a,b){
+  const e=sub(b,a),l=dot(e,e);return sum(a,e,l?Math.max(0,Math.min(1,dot(sub(p,a),e)/l)):0);
+}
+// Orthogonal projection inside the face; points outside or on a collapsed face
+// resolve against its three closed segments.
+export function nearestTrianglePoint(p,a,b,c){
+  const u=sub(b,a),v=sub(c,a),w=sub(p,a),uu=dot(u,u),uv=dot(u,v),vv=dot(v,v),wu=dot(w,u),wv=dot(w,v);
+  const den=uu*vv-uv*uv;
+  if(den>Number.EPSILON*uu*vv*8){
+    const j=(vv*wu-uv*wv)/den,k=(uu*wv-uv*wu)/den;
+    if(j>=0&&k>=0&&j+k<=1)return sum(sum(a,u,j),v,k);
+  }
+  const ab=edgePoint(p,a,b),bc=edgePoint(p,b,c),ca=edgePoint(p,c,a);
+  const db=distance2(p,bc),da=distance2(p,ca),d=distance2(p,ab);
+  return d<=db&&d<=da?ab:db<=da?bc:ca;
+}
+
+export function createFlukeProbe(asset){
+  const skin=asset.skins[0], groups=[],blocks=[];
+  if(!skin)return null;
+  const flags=skin.joints.map(node=>{
+    for(let n=node;n>=0&&asset.nodes[n];n=asset.nodes[n].parent)if(isFluke.test(asset.nodes[n].name))return true;
+    return false;
+  });
+  let ntri=0;
+  for(let mi=0;mi<asset.meshes.length;mi++)for(const [pi,p] of asset.meshes[mi].primitives.entries()){
+    if(!p.joints||!p.weights||!p.pos)continue;
+    const nv=p.pos.length/3,indices=p.idx,ni=indices?.length??nv;
+    const eligible=new Uint8Array(nv);
+    for(let i=0;i<nv;i++){
+      let fluke=0,all=0;
+      for(let j=4*i;j<4*i+4;j++){const w=p.weights[j];if(w>0){all+=w;if(flags[p.joints[j]])fluke+=w;}}
+      eligible[i]=+(all>0&&fluke/all>=.5);
+    }
+    if(!eligible.some(Boolean))continue;
+    // Reject unsupported deformers explicitly rather than emitting a false physical hit.
+    if(p.targets?.some(t=>t.posDelta?.some((v,i)=>eligible[Math.floor(i/3)]&&v!==0)))return null;
+    const influences=new Array(nv), positions=new Float64Array(3*nv), stamps=new Uint32Array(nv);
+    const data={mi,pi,influences,positions,stamps};blocks.push(data);let group;
+    function vertex(i){
+      if(influences[i])return influences[i];const a=[],x=p.pos[3*i],y=p.pos[3*i+1],z=p.pos[3*i+2];
+      let total=0;
+      for(let j=4*i;j<4*i+4;j++)if(p.weights[j]>0)total+=p.weights[j];
+      for(let j=4*i;j<4*i+4;j++){
+        const w=p.weights[j]/total;if(!(w>0))continue;
+        const k=p.joints[j],m=skin.ibms[k];if(!m)throw Error('missing inverse bind for a whale fluke');
+        a.push([skin.joints[k],m[0]*x+m[4]*y+m[8]*z+m[12],m[1]*x+m[5]*y+m[9]*z+m[13],m[2]*x+m[6]*y+m[10]*z+m[14],w]);
+      }
+      influences[i]=a;return a;
+    }
+    for(let i=0;i+2<ni;i+=3){
+      const a=indices?indices[i]:i,b=indices?indices[i+1]:i+1,c=indices?indices[i+2]:i+2;
+      if(!(eligible[a]&&eligible[b]&&eligible[c]))continue;
+      if(!group||group.triangles.length===64){
+        group={data,triangles:[],local:new Map(),bounds:box(),stamp:0};groups.push(group);
+      }
+      group.triangles.push([a,b,c,i/3]);ntri++;
+      for(const v of [a,b,c])for(const [node,x,y,z] of vertex(v)){
+        if(!group.local.has(node))group.local.set(node,box());extend(group.local.get(node),x,y,z);
+      }
+    }
+  }
+  if(!ntri)return null;
+  let current=null, stamp=0;
+  function skinVertex(data,i){
+    const offset=3*i, p=data.positions;
+    if(data.stamps[i]!==stamp){
+      let x=0,y=0,z=0;
+      for(const [n,a,b,c,w] of data.influences[i]){
+        const m=current[n];x+=w*(m[0]*a+m[4]*b+m[8]*c+m[12]);y+=w*(m[1]*a+m[5]*b+m[9]*c+m[13]);z+=w*(m[2]*a+m[6]*b+m[10]*c+m[14]);
+      }
+      p[offset]=x;p[offset+1]=y;p[offset+2]=z;data.stamps[i]=stamp;
+    }
+    return p.subarray(offset,offset+3);
+  }
+  function pose(world){
+    if(current!==world){
+      current=world;stamp=(stamp+1)>>>0;
+      if(!stamp){for(const b of blocks)b.stamps.fill(0);for(const g of groups)g.stamp=0;stamp=1;}
+    }
+  }
+  // Read once at release. Never attach a free toy to a moving lobe afterwards.
+  function outside(world,side){
+    if(!Array.isArray(world)||!(side===-1||side===1))return null;pose(world);
+    let extent=-Infinity,best=null;
+    for(const d of blocks)for(let i=0;i<d.influences.length;i++)if(d.influences[i]){
+      const p=skinVertex(d,i),value=p[0]*side;if(value>extent){extent=value;best=p;}
+    }
+    return best?Array.from(best):null;
+  }
+  function query(world,center,radius){
+    if(!Array.isArray(world)||center?.length!==3||!center.every(Number.isFinite)||!(radius>0&&Number.isFinite(radius)))return null;
+    pose(world);
+    for(const g of groups){
+      if(g.stamp!==stamp){
+        const bounds=box();for(const [bone,b] of g.local)boneLocalBounds(b,current[bone],bounds);
+        g.bounds=bounds;g.stamp=stamp;
+      }
+      if(!boundsNear(g.bounds,center,radius+1e-8))continue;
+      for(const [a,b,c,triangle] of g.triangles){
+        const witness=nearestTrianglePoint(center,skinVertex(g.data,a),skinVertex(g.data,b),skinVertex(g.data,c));
+        if(distance2(center,witness)<=radius*radius)return {mesh:g.data.mi,primitive:g.data.pi,triangle,point:witness};
+      }
+    }
+    return null;
+  }
+  return {query,outside,triangles:ntri};
+}
