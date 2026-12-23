@@ -23,6 +23,7 @@ canvas { touch-action: none; user-select: none; cursor: pointer }
 }
 section button, input, textarea { color: inherit; border: 0; border-radius: 10px; font: inherit; padding: 5px 9px; background: #e3f5ff16 }
 button, summary { cursor: pointer }
+.stomach-feed { margin: 6px 0; padding: 8px; border: 1px dashed #a4e3ff8a; border-radius: 8px; background: #203d55; }
 section button:hover, [aria-expanded=true] { background: #9ce9f1; color: #10273b }
 button:disabled { opacity: .5 }
 section { top: 10px; max-height: calc(100vh - 24px); overflow: auto; width: min(304px, 93vw); padding: 14px }

@@ -6,7 +6,7 @@ import { parseGlbBrowser, createBrowserGlRenderer } from '../../../packages/aqua
 import { followLife } from './autonomous_motion.mjs';
 import { installControls } from './pet_controls.mjs';
 import { editorInkSnapshot } from './pet_gesture.mjs';
-import { connectStomach } from './stomach.mjs';
+import { connectStomach, resolveStomachDrop } from './stomach.mjs';
 import {createToyLayer,createToyGlance} from './play_toys.mjs';
 import {advanceFlukeScene,createFlukeBubble} from './fluke_bubble.mjs';
 import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
@@ -35,7 +35,7 @@ let currentPosture = 'idle', mood;
 let renderer, form, verifying, loading = false, paused = false, dragging = false;
 let frame = engine.getState().frame;
 let shelfVersion, currentLife, stroll = null, pollTimer, lastTime, toyLayer;
-let stage = 'startup';
+let stage = 'startup', feedBlocked=false;
 const active = () => renderer && !paused && !dragging && !editing && !hidden && !document.hidden;
 const attention = createTailAttention(engine);
 // A granted window glance takes priority over an optional toy look.
@@ -245,7 +245,7 @@ async function permit(allowed) {
 }
 
 async function applyLife(result, observation) {
-  const { life, blocked } = result;
+  const { life, blocked } = result;feedBlocked=Boolean(blocked);
   if(blocked && edgeSource) await edgeSource.close();
   showShelf(result);
   if(blocked){clearTouch();toyGlance.cancel();toyLayer?.clear();}
@@ -485,6 +485,12 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
       return hit.part==='prop'?null:hit.part;
     },
   });
+  // This is the only explicit off-character feeding target; its enclosing
+  // details/section remains hidden until the user opens the files panel.
+  const feed=document.createElement('div');
+  feed.dataset.stomachFeedTarget='';feed.className='stomach-feed';
+  feed.textContent='投喂区：把文件拖到这里（原件留在原处）';
+  $('#items').before(feed);
   const files = connectStomach(window.__TAURI__, items => {
     $('#count').textContent = items.length;
     $('#items').replaceChildren(...items.map(item => {
@@ -493,7 +499,15 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
       button.onclick = () => files.release(item.id);
       return button;
     }));
-  }, notice);
+  }, notice, position=>{
+    const canvas=$('canvas'),dpr=devicePixelRatio;
+    const rendered=canvas&&canvas.width===Math.round(innerWidth*Math.min(dpr,2))&&
+      canvas.height===Math.round(innerHeight*Math.min(dpr,2));
+    const enabled=Boolean(renderer&&rendered&&!loading&&!hidden&&!paused&&!editing&&!dragging&&!feedBlocked&&
+      (verifying||!document.hidden));
+    return resolveStomachDrop(position,{enabled,dpr,width:innerWidth,height:innerHeight,canvas,
+      elementAt:(x,y)=>document.elementFromPoint(x,y),hit:(x,y)=>renderer.contactAt(x,y)});
+  });
   files.refresh();
   for (const option of ['jetson', 'lock', 'lively']) {
     const input = $('#' + option);
@@ -544,6 +558,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
       await poll();
     } catch { notice('赠书未确认，请检查内容和书架。'); }
   };
+  return files;
 }
 
 async function checkBubble() {
@@ -840,7 +855,17 @@ try {
   let checkRig;
   if(status.edgeCheck||status.toyCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
-  if(status.gestureCheck){
+  if(status.stomachDropCheck){
+    stage='private visible stomach drop';const files=wire();await permit(false);await files.ready;await files.refresh();
+    const {checkStomachDrop}=await import('./check_contact_surface.mjs');
+    const result=await checkStomachDrop({invoke,files,nav,switchForm,posture,rig:()=>checkRig,
+      settle:()=>{for(let i=0;i<180;i++)stepBody(1/60);render(renderer,$('canvas'));},
+      draw:(p,yaw=0)=>renderer.render(p,yaw),readPose:()=>frame,
+      canvas:()=>$('canvas'),hit:(x,y)=>renderer.contactAt(x,y),
+      unready:value=>{loading=value;},
+      panel:value=>{$('#controls').hidden=!value;$('#files').open=value;}});
+    await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
+  }else if(status.gestureCheck){
     stage='private WebView2 pointer gestures';
     const trace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0};
     wire(posture,null,trace);await permit(false);

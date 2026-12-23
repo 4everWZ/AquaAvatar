@@ -71,6 +71,7 @@ pnpm run desktop:run -- --verify-desktop
 - `--verify-jetson` 使用真实设备和合成白天状态，最多提供六次决策机会，必须观察到设备自主选点、神经导航和到达。调试构建可以追加 `--verify-model=里程碑名` 核对本地候选，不改变日常入口。
 - `--verify-roam` 使用真实时钟和设备，最多观察 125 秒，首个目标到达后换形。要求两次来自设备的目标及两次实际到达。停留或入睡可导致未达标。两项验证均不读取个人生活存档，不代表造型、步态观感或长期陪伴通过。
 
+- 文件投喂在松手时按当前可见蒙皮或已展开的专用投喂区判定。透明留白、遮挡道具和普通 UI 不登记文件，聊天图片继续按单轮预览。`python -B apps/desktop-3d/tests/bubble_geometry_host.py --stomach-drop` 在真实私有 WebView2、144 DPI 下用一份合成文件复验两形态、阻止区和原件保留；原生事件在测试中注入，物理系统拖放另测。
 - `python -B apps/desktop-3d/tests/bubble_geometry_host.py --support` 在非输入桌面用独立 Aqua 测试窗沿验证蒙皮鞋底承重、触碰打断和关窗回执；实测图写入 `.local/reviews/runtime/ledge-support.png`。
 - `python apps/desktop-3d/tests/bubble_geometry_host.py --contact` 复验双形态的可见尾/鞋/脸遮挡、阅读时的局部回弹及重复触碰冷却，以及动作菜单里的三维泡泡，生成 `.local/reviews/runtime/skinned-touch.png` 与 `fluke-bubble.png`。需要先重编调试宿主，全程只接触测试自己创建的窗口。
 

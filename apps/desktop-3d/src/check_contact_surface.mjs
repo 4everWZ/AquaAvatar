@@ -380,3 +380,82 @@ export async function checkPointerGestures(h){
   }
   return {scope:'private real WebView2; DOM pointer events and native receipts, drag route only, no OS pointer injection',doubleClickMs:h.doubleClickMs,rows,trace:h.trace};
 }
+// Isolated synthetic native drag receipts + actual current rendered WebView targets.
+// The only filesystem item is the fixture's disposable text file.
+export async function checkStomachDrop(h){
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms)),rows=[];
+  const native=(action,position=null)=>h.invoke('verify_stomach_drop',{action,position});
+  const physical=(clientX,clientY)=>[clientX*devicePixelRatio,clientY*devicePixelRatio];
+  const targetPoint=el=>{const q=el.getBoundingClientRect();return physical(q.left+q.width/2,q.top+q.height/2);};
+  const point=(u,v)=>{const q=h.canvas().getBoundingClientRect();return physical(q.left+u*q.width,q.top+v*q.height);};
+  const inspect=()=>native('inspect');
+  const assert=(yes,message)=>{if(!yes)throw Error(message);};
+  async function receipt(label,position,expected){
+    const before=await inspect();await native('drop',position);
+    await sleep(220);
+    let after=await inspect();
+    if(expected)for(let i=0;i<80&&after.items.length===before.items.length;i++){await sleep(25);after=await inspect();}
+    assert(after.attempts===before.attempts+Number(expected)&&after.items.length===before.items.length+Number(expected),
+      label+' unexpected ingest '+JSON.stringify({before:before.attempts,after:after.attempts,items:after.items.length}));
+    assert(after.unchanged,'fixture original changed');
+    if(expected){
+      const item=after.items.at(-1);
+      assert(item.file_name==='aqua-drop-probe.txt'&&item.byte_len>0&&item.preview_hash.length>0,label+' missing native hash/metadata');
+      await h.files.release(item.item_id);
+      const released=await inspect();assert(released.items.length===before.items.length&&released.unchanged,'release changed file');
+    }
+    rows.push({case:label,request:expected?1:0,receipt:expected?'metadata+hash':'none',originalUnchanged:true});
+  }
+  for(const form of ['chibi','mature']){
+    await h.switchForm(form);await h.invoke('window_location',{target:[.5,1],stroll:null});await h.nav.sync();await h.posture('idle');h.settle();
+    let body=null;
+    for(const v of [.20,.25,.30,.35,.40,.45,.50])for(const u of [.5,.48,.52]){
+      const sample=h.hit(u,v);
+      if(!body&&sample.alpha>6&&['head','body','tail'].includes(sample.part))body=point(u,v);
+    }
+    assert(body,form+' no actual visible body sample');
+    await receipt(form+' 可见身体',body,true);
+    await receipt(form+' 透明空白',[1,1],false);
+    // Enter on a visible character but release off the body: no ingest.
+    await native('enter',body);await sleep(100);
+    await receipt(form+' 身上进入、空白松手',[1,1],false);
+    h.unready(true);try{await receipt(form+' 未就绪',body,false);}finally{h.unready(false);}
+  }
+  // Independent material render selects a real body pixel hidden by an
+  // activity prop. The production classifier must see the prop, never the
+  // covered skin. The reference uses the same per-form render camera.
+  const form='mature';await h.posture('read');h.settle();
+  const c=h.canvas(),w=c.width,ht=c.height,pose=h.readPose(),ref=reference(h.rig(),c,form);
+  await ref.view.whenTexturesReady();
+  let covered=null;
+  try{
+    for(const angle of [0,.6,-.6,1,-1]){
+      const hidden=ref.draw(pose,angle,false),shown=ref.draw(pose,angle,true);
+      h.draw(pose,angle);
+      for(const behind of ['tail','shoe','face','other']){
+        const p=find(w,ht,q=>{const i=offset(q,w,ht);return tag(hidden,i)===behind&&shown[i+3]>220&&diff(hidden,shown,i)>100;});
+        if(!p)continue;
+        const part=h.hit((p[0]+.5)/w,(p[1]+.5)/ht);
+        if(part.part==='prop'){covered={p,behind};break;}
+      }
+      if(covered)break;
+    }
+    assert(covered,'no actual masked character point behind an ordinary activity prop');
+    await receipt('普通道具遮住身体',point((covered.p[0]+.5)/w,(covered.p[1]+.5)/ht),false);
+  }finally{ref.view.dispose();}
+  h.panel(true);
+  try{
+    const target=document.querySelector('[data-stomach-feed-target]'),undo=document.querySelector('#undo');
+    target.scrollIntoView({block:'center'});await sleep(100);
+    assert(document.elementFromPoint(...targetPoint(target).map(n=>n/devicePixelRatio))?.closest('[data-stomach-feed-target]')===target,'explicit target not actually visible');
+    await receipt('专用投喂区',targetPoint(target),true);
+    undo.scrollIntoView({block:'center'});await sleep(50);
+    await receipt('普通撤销按钮',targetPoint(undo),false);
+  }finally{h.panel(false);}
+  // A forged invocation, even with correct-looking coordinates, cannot read a path.
+  const before=await inspect();let rejected=false;
+  try{await h.invoke('stomach_ingest',{dropId:999999,position:[1,1]});}catch{rejected=true;}
+  const after=await inspect();assert(rejected&&after.attempts===before.attempts+1&&after.items.length===before.items.length,'native receipt bypass accepted');
+  await native('finish');
+  return {scope:'private native fixture -> real WebView release gate -> real native file metadata/hash; synthetic event, no OS OLE',dpr:devicePixelRatio,rows,forgedDirectRejected:true,remainingItems:after.items.length,originalUnchanged:after.unchanged};
+}

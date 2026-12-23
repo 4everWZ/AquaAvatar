@@ -91,6 +91,8 @@ pub struct DesktopHostState {
     pub click_through: Mutex<bool>,
     pub policy_guard: PolicyGuard,
     pub stomach: Mutex<StomachQueue>,
+    #[cfg(feature = "desktop-tauri")]
+    drop_gate: Mutex<stomach_drop::DropGate>,
     pub undo_ledger: Mutex<UndoLedger>,
     pub care: Mutex<CarePerception>,
 }
@@ -149,6 +151,8 @@ impl DesktopHostState {
             click_through: Mutex::new(false),
             policy_guard,
             stomach: Mutex::new(StomachQueue::new()),
+            #[cfg(feature = "desktop-tauri")]
+            drop_gate: Default::default(),
             undo_ledger: Mutex::new(undo_ledger),
             care: Mutex::new(CarePerception::new(CareConfig::default())),
         }
@@ -318,6 +322,8 @@ mod readback;
 mod window_edge_fixture;
 #[cfg(feature = "desktop-tauri")]
 mod ledge_fixture;
+#[cfg(feature = "desktop-tauri")]
+mod stomach_drop;
 #[cfg(any(feature = "desktop-tauri", test))]
 mod bubble_edge;
 #[cfg(any(feature = "desktop-tauri", test))]
@@ -330,9 +336,12 @@ mod tauri_ipc {
 
     #[tauri::command]
     pub fn stomach_ingest(
+        window: Window,
         state: State<'_, DesktopHostState>,
-        paths: Vec<PathBuf>,
+        drop_id: u64,
+        position:[f64;2],
     ) -> Result<Vec<StomachItem>, String> {
+        let paths=super::stomach_drop::take(&window,&state,drop_id,position)?;
         state.stomach_ingest(paths)
     }
 
@@ -439,6 +448,7 @@ mod tauri_ipc {
 fn main() {
     tauri::Builder::default()
         .setup(desktop::setup)
+        .on_window_event(stomach_drop::window_event)
         .invoke_handler(tauri::generate_handler![
             desktop::avatar_asset,
             desktop::avatar_form,
@@ -477,6 +487,7 @@ fn main() {
             bubble::bubble_voice_finish,
             bubble::bubble_voice_fixture,
             tauri_ipc::stomach_ingest,
+            stomach_drop::verify_stomach_drop,
             tauri_ipc::stomach_items,
             tauri_ipc::stomach_release,
             tauri_ipc::stomach_plan_organize,
