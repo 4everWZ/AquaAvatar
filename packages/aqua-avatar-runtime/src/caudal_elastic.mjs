@@ -1,0 +1,160 @@
+// Bounded secondary deformation field. Lengths are real model-space meters.
+// The state is owned by one rig and advances only on body ticks.
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,Number.isFinite(x)?x:0));
+const ease=x=>{x=clamp(x,0,1);return x*x*x*(10+x*(-15+6*x));};
+const mix=(a,b,t)=>a+(b-a)*t;
+const spring=(state,target,w,z,dt,cap)=>{
+  const n=Math.max(1,Math.ceil(dt*240)),h=dt/n;
+  for(let i=0;i<n;i++){
+    state.v+=(w*w*(target-state.x)-2*z*w*state.v)*h;
+    state.x+=state.v*h;
+    if(Math.abs(state.x)>cap){state.x=clamp(state.x,-cap,cap);state.v=0;}
+  }
+  return state.x;
+};
+export function createCaudalElasticity({length,thickness,span,segments}){
+  if(![length,thickness,...span].every(x=>Number.isFinite(x)&&x>0)||segments<4)throw Error('invalid measured rig');
+  const compact=length<.55,frequency=compact?2.6:1.75,maxCompression=compact?.055:.07;
+  const shaft=Array.from({length:segments},()=>({x:0,v:0}));
+  const leaf=Array.from({length:2},()=>({c:{x:0,v:0},span:{x:0,v:0},chord:{x:0,v:0}}));
+  let last=null,velocity=null,acceleration=null,clock=0,touch=[0,0];
+  return {touch(side,strength=1){const i=side==="negative-x"?0:side==="positive-x"?1:-1;if(i<0||!Number.isFinite(strength))return false;touch[i]=Math.max(touch[i],clamp(strength,0,1));return true;},step({dt,shaftCenters,leafCenters,contactY,grounded,contactVerified}){
+    dt=clamp(dt,0,.05);if(!Array.isArray(shaftCenters)||shaftCenters.length!==segments||leafCenters?.length!==2)throw Error('wrong rig samples');
+    const centers=[...shaftCenters,...leafCenters];
+    if(!centers.every(p=>p.length===3&&p.every(Number.isFinite)))throw Error('nonfinite rig samples');
+    if(dt>0&&last){
+      const v=centers.map((p,i)=>p.map((x,k)=>(x-last[i][k])/dt));
+      const raw=velocity?v.map((p,i)=>p.map((x,k)=>clamp((x-velocity[i][k])/dt,-8,8))):v.map(()=>[0,0,0]);
+      acceleration=raw.map((p,i)=>p.map((x,k)=>mix(acceleration?.[i]?.[k]??0,x,1-Math.exp(-dt/.085))));
+      velocity=v;
+    }
+    last=centers.map(p=>[...p]);clock+=dt;touch=touch.map(x=>x*Math.exp(-dt/.15));
+    const wanted=leaf.map((_,l)=>grounded&&contactVerified&&Number.isFinite(contactY?.[l])?maxCompression*clamp((.006-contactY[l])/.005,0,1):0);
+    for(let i=0;i<segments;i++){
+      const u=i/(segments-1),a=acceleration?.[i]?.[1]??0;
+      const gate=ease((u-.20)/.60);
+      // Root and seam remain fixed; distal inertia propagates from an adjacent,
+      // already-filtered segment. Very small floor reaction near distal shaft.
+      const target=gate*clamp(-(a-(acceleration?.[i-1]?.[1]??a))*.0008+.30*(shaft[i-1]?.x??0)+thickness*.20*(wanted[0]+wanted[1])*u*u,-thickness*.045,thickness*.045);
+      spring(shaft[i],target,2*Math.PI*frequency*(1.35-.35*u),.84,dt,thickness*.045);
+    }
+    for(let l=0;l<2;l++){
+      const a=acceleration?.[segments+l]??[0,0,0],f=2*Math.PI*frequency*(l? .88:1);
+      // Separate per-leaf contact observations and inertial states. No oscillator
+      // forcing while settled except contact load. Recovery is a damped response.
+      spring(leaf[l].c,wanted[l],f,.84,dt,maxCompression*1.08);
+      spring(leaf[l].span,clamp(-a[1]*.0018+thickness*.30*leaf[l].c.x-thickness*.075*touch[l],-thickness*.055,thickness*.055),f*.82,.8,dt,thickness*.055);
+      spring(leaf[l].chord,clamp(-a[2]*.0011+thickness*.12*leaf[l].c.x+thickness*.025*touch[l],-thickness*.03,thickness*.03),f*.94,.83,dt,thickness*.03);
+    }
+    return {clock,shaft:shaft.map(s=>s.x),leaves:leaf.map(s=>({compression:Math.max(0,s.c.x),span:s.span.x,chord:s.chord.x}))};
+  },reset(){last=velocity=acceleration=null;clock=0;touch=[0,0];for(const s of [...shaft,...leaf.flatMap(l=>[l.c,l.span,l.chord])])s.x=s.v=0;}};
+}
+// Leaf deformation in a real horizontal form frame, behind the waistband.
+// For compression alone, det(J)=1 in the continuous mapping: transverse
+// derivative and chord each scale 1/sqrt(1-c), thickness scales 1-c.
+export function makeCaudalWarp(state,{center,yaw,span,chord,grounded}){
+  const cs=Math.cos(yaw),sn=Math.sin(yaw),table=state.leaves.map((leaf,l)=>{
+    const n=128,values=new Float64Array(n+1),step=span[l]/n;
+    const cAt=x=>leaf.compression*ease((x/span[l]-.19)/.72);
+    for(let i=1;i<=n;i++)values[i]=values[i-1]+step/Math.sqrt(1-cAt((i-.5)*step));
+    return {values,n,step,cAt,leaf};
+  });
+  const sampleShaft=u=>{const a=clamp(u,0,1)*(state.shaft.length-1),i=Math.floor(a);return mix(state.shaft[i],state.shaft[Math.min(i+1,state.shaft.length-1)],a-i);};
+  const warp=(p,shaftU)=>{
+    const x=(p[0]-center[0])*cs-(p[2]-center[2])*sn,z=(p[0]-center[0])*sn+(p[2]-center[2])*cs;
+    const side=x<0?0:1,sign=x<0?-1:1,abs=Math.abs(x),t=table[side],u=abs/span[side],gate=ease((u-.19)/.72);
+    const idx=Math.min(t.n-1,Math.floor(abs/t.step)),r=clamp(abs/t.step-idx,0,1),dist=mix(t.values[idx],t.values[idx+1],r)+Math.max(0,abs-span[side])/Math.sqrt(1-t.cAt(span[side]));
+    const region=ease((shaftU-.68)/.25),c=t.cAt(abs)*region,scale=1/Math.sqrt(1-c),ch=clamp(z/chord,-1,1);
+    let vertical=(1-gate*region)*sampleShaft(shaftU)*ease((shaftU-.22)/.20)+gate*region*(t.leaf.span*clamp(u,0,1)**2+t.leaf.chord*ch);
+    // Ground compression is anchored to the plane, not a translating object.
+    // Nonpenetration acts only on already-legal points; never hides baseline
+    // penetrating geometry. Smooth limit negative vertical offset above floor.
+    let y=p[1];
+    if(grounded&&y>=0){y*=1-c;if(vertical<0)vertical=y>1e-8?y*Math.tanh(vertical/y):0;}
+    else if(!grounded){y=center[1]+(y-center[1])*(1-c);}
+    y+=vertical;
+    const xx=sign*mix(abs,dist,region),zz=z*scale;
+    return [center[0]+xx*cs+zz*sn,y,center[2]-xx*sn+zz*cs];
+  };
+  // Scalar equivalent for the infrequent exact floor witness scan. Avoid
+  // constructing a point, interpolating an x table, or returning an array.
+  function warpY(px,py,pz,shaftU){
+    const x=(px-center[0])*cs-(pz-center[2])*sn,z=(px-center[0])*sn+(pz-center[2])*cs;
+    const side=x<0?0:1,abs=Math.abs(x),t=table[side],u=abs/span[side],gate=ease((u-.19)/.72),region=ease((shaftU-.68)/.25);
+    const c=t.cAt(abs)*region,ch=clamp(z/chord,-1,1);
+    let vertical=(1-gate*region)*sampleShaft(shaftU)*ease((shaftU-.22)/.20)+gate*region*(t.leaf.span*clamp(u,0,1)**2+t.leaf.chord*ch);
+    let y=py;
+    if(grounded&&y>=0){y*=1-c;if(vertical<0)vertical=y>1e-8?y*Math.tanh(vertical/y):0;}
+    else if(!grounded)y=center[1]+(y-center[1])*(1-c);
+    return y+vertical;
+  }
+  return Object.assign(warp,{tables:table.map(t=>t.values),warpY});
+}
+
+
+
+// Shared, model-owned field. The tail mesh is a known single-skin, no-morph
+// primitive; unrelated assets keep the original rendering path.
+const geometries=new WeakMap(),profileOwners=new WeakMap(),worldCache=new WeakMap();
+const point=(m,p)=>[0,1,2].map(k=>m[k]*p[0]+m[k+4]*p[1]+m[k+8]*p[2]+m[k+12]);
+const position=(world,i)=>Array.from(world[i].slice(12,15));
+const rounded=x=>Math.round(x*1e5)/1e5;
+export function prepareElasticGeometry(asset,world){
+  if(geometries.has(asset))return geometries.get(asset);
+  const nodes=asset.nodes,skin=asset.skins[0],tail=nodes.find(n=>n.name==='Aqua Q reference caudal skin'||n.name==='Aqua Mature | Pelvis-to-flukes');
+  const leaf=nodes.map((n,i)=>/^(Q fluke\.[LR]|Aqua_fluke\.[LR])$/.test(n.name)?i:-1).filter(i=>i>=0).sort((a,b)=>world[a][12]-world[b][12]);
+  const shaft=nodes.map((n,i)=>/^(Aqua_caudal_0[1-7]|J_Opt_C_FoxTail[1-5]_01|J_Opt_C_FoxTail5_end_01)$/.test(n.name)?i:-1).filter(i=>i>=0);
+  const order=n=>n.name.includes('_end_')?6:Number(n.name.match(/[1-7](?=_01$|$)/)?.[0]??0);
+  shaft.sort((a,b)=>order(nodes[a])-order(nodes[b]));
+  const p=tail&&asset.meshes[tail.mesh]?.primitives?.[0];
+  if(asset.skins.length!==1||leaf.length!==2||shaft.length<6||shaft.length>7||!p?.weights||p.targets?.length||asset.meshes[tail.mesh].primitives.length!==1){geometries.set(asset,null);return null;}
+  const mid=(world[leaf[0]][12]+world[leaf[1]][12])/2,span=[0,0],ext=[Infinity,-Infinity],rootY=world[shaft[0]][13],cells=[new Map(),new Map()];let floor=Infinity;
+  for(let i=0;i<p.pos.length/3;i++){
+    const x=p.pos[3*i],y=p.pos[3*i+1],z=p.pos[3*i+2];floor=Math.min(floor,y);
+    let total=0,w=[0,0];
+    for(let k=4*i;k<4*i+4;k++){const q=p.weights[k],j=skin.joints[p.joints[k]];total+=q;for(let l=0;l<2;l++)if(j===leaf[l])w[l]+=q;}
+    for(let l=0;l<2;l++)if(total>0&&w[l]/total>=.5){
+      span[l]=Math.max(span[l],Math.abs(x-mid));ext[0]=Math.min(ext[0],y);ext[1]=Math.max(ext[1],y);
+      const key=Math.floor(x/.018)+','+Math.floor(z/.018),old=cells[l].get(key);
+      if(old==null||p.pos[3*old+1]>y)cells[l].set(key,i);
+    }
+  }
+  const length=shaft.slice(1).reduce((a,i,k)=>a+Math.hypot(...position(world,i).map((x,j)=>x-position(world,shaft[k])[j])),0);
+  const thickness=ext[1]-ext[0];
+  if(![...span,thickness,length].every(x=>Number.isFinite(x)&&x>.02)||rootY<=floor){geometries.set(asset,null);return null;}
+  const axis=new Float32Array(p.pos.length/3);
+  for(let i=0;i<axis.length;i++){
+    const x=p.pos[3*i],y=p.pos[3*i+1],h=clamp((rootY-y)/(rootY-floor),0,1),s=span[x<mid?0:1],w=ease((Math.abs(x-mid)/s-.1)/.5)*ease((h-.45)/.25);
+    axis[i]=1-(1-h)*(1-w);
+  }
+  const witness=cells.map(c=>[...c.values()].map(i=>{
+    const xyz=p.pos.subarray(3*i,3*i+3),a=[];let total=0;
+    for(let k=4*i;k<4*i+4;k++){const q=p.weights[k],j=p.joints[k];if(q&&skin.ibms[j]){a.push([skin.joints[j],point(skin.ibms[j],xyz),q]);total+=q;}}
+    return a.map(([j,v,q])=>[j,v,q/total]);
+  }));
+  const geometry={mesh:tail.mesh,primitive:0,axis,leaf,shaft,span,thickness,length,witness,range:asset.height+length};
+  geometries.set(asset,geometry);return geometry;
+}
+export function elasticGeometry(asset){return geometries.get(asset)??null;}
+export function elasticProfile(asset,pose){const q=pose?.caudalElastic;return q&&profileOwners.get(q)===asset?q:null;}
+export function cacheElasticWorld(nodes,pose,world){worldCache.set(pose,{nodes,world});}
+export function readElasticWorld(nodes,pose){const v=worldCache.get(pose);return v?.nodes===nodes?v.world:null;}
+export function createElasticProfileController(asset,geometry){
+  const ctrl=createCaudalElasticity({...geometry,segments:geometry.shaft.length});
+  return {touch:e=>ctrl.touch(e?.side,e?.strength),reset:ctrl.reset,step(pose,world,dt){
+    const shaftCenters=geometry.shaft.map(i=>position(world,i)),leafCenters=geometry.leaf.map(i=>position(world,i));
+    const contactY=geometry.witness.map(g=>g.reduce((min,terms)=>{
+      let y=0;for(const [j,v,q] of terms)y+=point(world[j],v)[1]*q;
+      return Math.min(min,y);
+    },Infinity));
+    const grounded=['ground','run','landing'].includes(pose.locomotion);
+    const raw=ctrl.step({dt,shaftCenters,leafCenters,contactY,grounded,contactVerified:contactY.every(Number.isFinite)});
+    const state={shaft:raw.shaft.map(rounded),leaves:raw.leaves.map(l=>({compression:rounded(l.compression),span:rounded(l.span),chord:rounded(l.chord)}))};
+    if(state.shaft.every(x=>!x)&&state.leaves.every(l=>!l.compression&&!l.span&&!l.chord))return null;
+    const center=leafCenters[0].map((x,k)=>rounded((x+leafCenters[1][k])*.5)),yaw=rounded(pose.rootYaw??0),chord=geometry.thickness*2;
+    const params={center,yaw,span:geometry.span,chord,grounded},warp=makeCaudalWarp(state,params);
+    const magnitude=Math.max(...state.leaves.map(l=>l.compression))*4*geometry.range+Math.max(...state.shaft.map(Math.abs))+Math.max(...state.leaves.map(l=>Math.abs(l.span)+Math.abs(l.chord)));
+    const profile={state,params,warp,geometry,magnitude,hash:JSON.stringify([state,params]),warpVertex(mi,pi,i,p){return mi===geometry.mesh&&pi===geometry.primitive?warp(p,geometry.axis[i]):p;}};
+    profileOwners.set(profile,asset);return profile;
+  }};
+}

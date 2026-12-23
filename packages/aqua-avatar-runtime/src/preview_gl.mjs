@@ -1,3 +1,4 @@
+import {elasticGeometry,elasticProfile} from './caudal_elastic.mjs';
 // Browser-native ESM WebGL2 GLB 2.0 SkinnedMesh + MorphTarget + NPR helper for preview.html (zero bundler/TS/Tauri).
 // Supports up to 256 joints via RGBA32F DataTexture, glTF 2.0 sparse accessors, runtime BlendShapes + aliases,
 // COLOR_0, doubleSided, alphaMode (OPAQUE/MASK/BLEND) + alphaCutoff, non-skinned node transforms, and Chibi/Mature rigs.
@@ -267,11 +268,34 @@ precision highp float;
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec2 aUv;
 layout(location=3) in uvec4 aJ; layout(location=4) in vec4 aW; layout(location=5) in vec4 aCol;
 layout(location=6) in vec2 aContact; out vec2 vContact;
+layout(location=7) in float aTailU;
+uniform int uElEnabled,uElGround,uElN;
+uniform vec3 uElCenter;uniform vec2 uElYaw;
+uniform float uElChord,uElShaft[7];uniform vec4 uElLeaf[2];uniform sampler2D uElTable;
 uniform mat4 uVP; uniform mat4 uModel; uniform sampler2D uJTex; uniform int uJCnt; uniform int uSkin; uniform int uHasCol; uniform float uOut;
 out vec3 vN; out vec3 vP; out vec2 vUv; out vec4 vCol;
 mat4 fJ(uint idx){
   int j = int(min(idx, uint(max(0, uJCnt - 1))));
   return mat4(texelFetch(uJTex,ivec2(0,j),0), texelFetch(uJTex,ivec2(1,j),0), texelFetch(uJTex,ivec2(2,j),0), texelFetch(uJTex,ivec2(3,j),0));
+}
+float elEase(float x){x=clamp(x,0.,1.);return x*x*x*(10.+x*(-15.+6.*x));}
+vec3 elWarp(vec3 p,float u){
+  vec3 d=p-uElCenter;
+  float x=d.x*uElYaw.x-d.z*uElYaw.y,z=d.x*uElYaw.y+d.z*uElYaw.x,ax=abs(x);
+  int l=x<0.?0:1;vec4 v=uElLeaf[l];
+  float us=ax/v.w,gate=elEase((us-.19)/.72),region=elEase((u-.68)/.25);
+  float c=v.x*gate*region,sc=inversesqrt(1.-c),base=ax/v.w*128.;
+  int i=int(clamp(floor(base),0.,127.));float a=clamp(base-float(i),0.,1.);
+  float dv=mix(texelFetch(uElTable,ivec2(i,l),0).r,texelFetch(uElTable,ivec2(i+1,l),0).r,a);
+  dv+=max(0.,ax-v.w)*inversesqrt(1.-v.x);
+  float q=clamp(u,0.,1.)*float(uElN-1);int k=int(floor(q));
+  float shaft=mix(uElShaft[k],uElShaft[min(k+1,uElN-1)],q-float(k));
+  float vert=(1.-gate*region)*shaft*elEase((u-.22)/.20)+gate*region*(v.y*pow(clamp(us,0.,1.),2.)+v.z*clamp(z/uElChord,-1.,1.));
+  float y=p.y;
+  if(uElGround>0&&y>=0.){y*=1.-c;if(vert<0.)vert=y>1e-8?y*tanh(vert/y):0.;}
+  else if(uElGround==0)y=uElCenter.y+(y-uElCenter.y)*(1.-c);
+  y+=vert;float xx=(x<0.?-1.:1.)*mix(ax,dv,region),zz=z*sc;
+  return vec3(uElCenter.x+xx*uElYaw.x+zz*uElYaw.y,y,uElCenter.z-xx*uElYaw.y+zz*uElYaw.x);
 }
 void main(){
   mat4 sm = uModel;
@@ -280,6 +304,12 @@ void main(){
   vec4 wp=sm*vec4(aPos,1.0);
   vec3 rawN=mat3(sm)*aNrm;
   vec3 wn=length(rawN)>1e-6?normalize(rawN):vec3(0.0,1.0,0.0);
+  if(uElEnabled>0&&aTailU>=0.){
+    vec3 a=abs(wn.y)<.9?normalize(cross(wn,vec3(0.,1.,0.))):normalize(cross(wn,vec3(1.,0.,0.)));
+    vec3 b=cross(wn,a),p=elWarp(wp.xyz,aTailU);
+    vec3 n=cross(elWarp(wp.xyz+a*.001,aTailU)-p,elWarp(wp.xyz+b*.001,aTailU)-p);
+    if(length(n)>1e-10)wn=normalize(n);wp.xyz=p;
+  }
   if(uOut>0.0) wp.xyz += wn*uOut;
   vContact=aContact; vP=wp.xyz; vN=wn; vUv=aUv; vCol=uHasCol>0?aCol:vec4(1.0); gl_Position=uVP*wp;
 }`;
@@ -345,13 +375,19 @@ export function createBrowserGlRenderer(canvas) {
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
   const u = (n) => gl.getUniformLocation(prog, n);
   const L = {
+    elEnabled:u('uElEnabled'),elGround:u('uElGround'),elN:u('uElN'),elCenter:u('uElCenter'),elYaw:u('uElYaw'),elChord:u('uElChord'),elShaft:u('uElShaft[0]'),elLeaf:u('uElLeaf[0]'),elTable:u('uElTable'),
     contact:u('uContact'), vp:u('uVP'), mod:u('uModel'), jtex:u('uJTex'), jcnt:u('uJCnt'), skin:u('uSkin'), hcol:u('uHasCol'), out:u('uOut'),
     col:u('uCol'), tex:u('uTex'), ht:u('uHasTex'), am:u('uAMode'), ac:u('uACut'), l:u('uL'), cam:u('uCam'), iso:u('uIsOut'),
   };
   let asset = null, prims = [], texs = [], bufs = [], assetGen = 0, disposed = false, props;
-  let posedWorld, eyePivots=[], drawContact=null, contactReader=null, flukes;
+  let posedWorld, posedFrame, eyePivots=[], drawContact=null, contactReader=null, flukes;
   let readyPromise = Promise.resolve();
   const jm = new Float32Array(MAX_JOINTS * 16), idM = mId(new Float32Array(16)), proj = new Float32Array(16), view = new Float32Array(16), vp = new Float32Array(16);
+  const elTex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,elTex);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,129,2,0,gl.RED,gl.FLOAT,null);
+  const elTables=new Float32Array(258);
   const jTex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, jTex);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -369,7 +405,7 @@ export function createBrowserGlRenderer(canvas) {
   }
 
   function setAsset(next) {
-    posedWorld = null;drawContact=null;flukes=undefined;
+    posedWorld = posedFrame = null;drawContact=null;flukes=undefined;
     if (disposed) return;
     const gen = ++assetGen;
     clearGpu();
@@ -400,13 +436,14 @@ export function createBrowserGlRenderer(canvas) {
     });
     readyPromise = Promise.all(pending).then(() => {});
     const labels=skinContactLabels(next.nodes,next.skins[0]);
+    const elGeometry=elasticGeometry(next);
     const meshOwner = new Map();
     for (const n of next.nodes) if (n.mesh !== null && !meshOwner.has(n.mesh)) meshOwner.set(n.mesh, n.i);
     const mkBuf = (tgt, data, usage = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(tgt, b); gl.bufferData(tgt, data, usage); bufs.push(b); return b; };
     for (let mi = 0; mi < next.meshes.length; mi++) {
       const m = next.meshes[mi];
       const owner = meshOwner.get(mi) ?? -1;
-      for (const s of m.primitives) {
+      for (const [pi,s] of m.primitives.entries()) {
         const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
         const blendedPos = new Float32Array(s.pos);
         const posBuf = mkBuf(gl.ARRAY_BUFFER, blendedPos, s.targets?.length ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
@@ -418,9 +455,12 @@ export function createBrowserGlRenderer(canvas) {
         if (s.col) { mkBuf(gl.ARRAY_BUFFER, s.col); gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 0, 0); }
         else { gl.disableVertexAttribArray(5); gl.vertexAttrib4f(5, 1, 1, 1, 1); }
         mkBuf(gl.ARRAY_BUFFER,contactWeights(s,owner,labels));gl.enableVertexAttribArray(6);gl.vertexAttribPointer(6,2,gl.UNSIGNED_BYTE,true,0,0);
+        const isElastic=elGeometry?.mesh===mi&&elGeometry?.primitive===pi;
+        if(isElastic){mkBuf(gl.ARRAY_BUFFER,elGeometry.axis);gl.enableVertexAttribArray(7);gl.vertexAttribPointer(7,1,gl.FLOAT,false,0,0);}
+        else {gl.disableVertexAttribArray(7);gl.vertexAttrib1f(7,-1);}
         const ib = s.idx ? mkBuf(gl.ELEMENT_ARRAY_BUFFER, s.idx) : null;
         prims.push({
-          vao, posBuf, blendedPos, src: s, defW: m.defaultWeights ?? [], lastMorph: '',
+          vao, isElastic, posBuf, blendedPos, src: s, defW: m.defaultWeights ?? [], lastMorph: '',
           ib, cnt: s.idx ? s.idx.length : s.pos.length / 3, it: s.idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
           skin: !!(s.joints && s.weights && next.skins.length), hasCol: Boolean(s.col), owner, mat: s.mat,
         });
@@ -467,7 +507,8 @@ export function createBrowserGlRenderer(canvas) {
     mMul(vp, proj, view);
 
     const world = evaluatePoseWorldMatrices(asset.nodes, pose);
-    posedWorld = world;
+    posedWorld = world;posedFrame=pose;
+    const elastic=elasticProfile(asset,pose);
     const skin = asset.skins[0];
     const jCnt = skin ? Math.min(skin.joints.length, MAX_JOINTS) : 0;
     if (skin) {
@@ -487,6 +528,14 @@ export function createBrowserGlRenderer(canvas) {
     gl.uniform1i(L.jcnt, jCnt);
     gl.uniform3f(L.l, 1.8, 2.8, 2.2);
     gl.uniform3f(L.cam, eye[0], eye[1], eye[2]);
+    gl.uniform1i(L.elEnabled,0);gl.uniform1i(L.elTable,2);gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,elTex);
+    if(elastic){
+      const {state,params,warp}=elastic;
+      gl.uniform3fv(L.elCenter,params.center);gl.uniform2f(L.elYaw,Math.cos(params.yaw),Math.sin(params.yaw));
+      gl.uniform1f(L.elChord,params.chord);gl.uniform1i(L.elGround,+params.grounded);gl.uniform1i(L.elN,state.shaft.length);
+      gl.uniform1fv(L.elShaft,state.shaft);gl.uniform4fv(L.elLeaf,state.leaves.flatMap((l,i)=>[l.compression,l.span,l.chord,params.span[i]]));
+      elTables.set(warp.tables[0]);elTables.set(warp.tables[1],129);gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,elTex);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,129,2,gl.RED,gl.FLOAT,elTables);gl.uniform1i(L.elTable,2);
+    }
 
     const opaque = [], blend = [];
     for (const p of prims) {
@@ -501,6 +550,7 @@ export function createBrowserGlRenderer(canvas) {
       const c = mat?.color ?? [0.85, 0.9, 0.98, 1];
       const t = mat?.tex !== null && mat?.tex !== undefined ? texs[mat.tex] : null;
       const am = mat?.alphaMode === 'MASK' ? 1 : mat?.alphaMode === 'BLEND' ? 2 : 0;
+      gl.uniform1i(L.elEnabled,+(!!elastic&&!!p.isElastic));
       gl.bindVertexArray(p.vao);
       gl.uniformMatrix4fv(L.mod, false, !p.skin && p.owner >= 0 ? world[p.owner] : idM);
       gl.uniform1i(L.skin, p.skin ? 1 : 0);
@@ -522,6 +572,7 @@ export function createBrowserGlRenderer(canvas) {
     function drawScene(picking){
       gl.useProgram(prog);gl.uniform1i(L.contact,picking?1:0);gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.depthMask(true);
       for(const p of opaque)drawP(p,false,picking);
+      gl.uniform1i(L.elEnabled,0);
       if(anchors){
         if(picking)gl.uniform1i(L.contact,2); // depth-writing non-body book, food or cushion
         (props??=createActivityProps(gl,L)).draw(anchors,pose.activityPose);
@@ -533,6 +584,7 @@ export function createBrowserGlRenderer(canvas) {
         gl.depthMask(true);gl.disable(gl.BLEND);
       }
       // The ephemeral bubble never steals mouse hits from the body or other windows.
+      gl.uniform1i(L.elEnabled,0);
       if(!picking&&ball?.center?.length===3&&ball.center.every(Number.isFinite)&&Number.isFinite(ball.radius)&&ball.radius>0){
         (props??=createActivityProps(gl,L)).drawSphere(ball.center,ball.radius);
       }
@@ -549,7 +601,7 @@ export function createBrowserGlRenderer(canvas) {
     drawContact=null;contactReader?.dispose();props?.dispose();
     assetGen += 1;
     clearGpu();
-    gl.deleteTexture(jTex);
+    gl.deleteTexture(jTex);gl.deleteTexture(elTex);
     gl.deleteProgram(prog);
   }
 
@@ -566,17 +618,17 @@ export function createBrowserGlRenderer(canvas) {
   function flukeContact(center,radius){
     if(disposed||!posedWorld)return null;
     if(flukes===undefined)flukes=createFlukeProbe(asset);
-    return flukes?.query(posedWorld,center,radius)??null;
+    return flukes?.query(posedWorld,center,radius,elasticProfile(asset,posedFrame))??null;
   }
   function flukeContactAt(pose,center,radius){
     if(disposed||!asset||!pose)return null;
     if(flukes===undefined)flukes=createFlukeProbe(asset);
-    return flukes?.query(evaluatePoseWorldMatrices(asset.nodes,pose),center,radius)??null;
+    return flukes?.query(evaluatePoseWorldMatrices(asset.nodes,pose),center,radius,elasticProfile(asset,pose))??null;
   }
   function flukeLaunch(side){
     if(disposed||!posedWorld)return null;
     if(flukes===undefined)flukes=createFlukeProbe(asset);
-    const point=flukes?.outside(posedWorld,side);return point?{point,height:asset.height}:null;
+    const point=flukes?.outside(posedWorld,side,elasticProfile(asset,posedFrame));return point?{point,height:asset.height}:null;
   }
   function projectPoint(p){
     if(disposed||!posedWorld||p?.length!==3||!p.every(Number.isFinite))return null;

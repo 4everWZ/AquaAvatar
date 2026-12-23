@@ -86,7 +86,7 @@ export function createFlukeProbe(asset){
     }
   }
   if(!ntri)return null;
-  let current=null, stamp=0;
+  let current=null, elastic=null, stamp=0;
   function skinVertex(data,i){
     const offset=3*i, p=data.positions;
     if(data.stamps[i]!==stamp){
@@ -94,34 +94,35 @@ export function createFlukeProbe(asset){
       for(const [n,a,b,c,w] of data.influences[i]){
         const m=current[n];x+=w*(m[0]*a+m[4]*b+m[8]*c+m[12]);y+=w*(m[1]*a+m[5]*b+m[9]*c+m[13]);z+=w*(m[2]*a+m[6]*b+m[10]*c+m[14]);
       }
-      p[offset]=x;p[offset+1]=y;p[offset+2]=z;data.stamps[i]=stamp;
+      const v=elastic?elastic.warpVertex(data.mi,data.pi,i,[x,y,z]):[x,y,z];
+      p[offset]=v[0];p[offset+1]=v[1];p[offset+2]=v[2];data.stamps[i]=stamp;
     }
     return p.subarray(offset,offset+3);
   }
-  function pose(world){
-    if(current!==world){
-      current=world;stamp=(stamp+1)>>>0;
+  function pose(world,profile){
+    if(current!==world||elastic!==profile){
+      current=world;elastic=profile;stamp=(stamp+1)>>>0;
       if(!stamp){for(const b of blocks)b.stamps.fill(0);for(const g of groups)g.stamp=0;stamp=1;}
     }
   }
   // Read once at release. Never attach a free toy to a moving lobe afterwards.
-  function outside(world,side){
-    if(!Array.isArray(world)||!(side===-1||side===1))return null;pose(world);
+  function outside(world,side,profile=null){
+    if(!Array.isArray(world)||!(side===-1||side===1))return null;pose(world,profile);
     let extent=-Infinity,best=null;
     for(const d of blocks)for(let i=0;i<d.influences.length;i++)if(d.influences[i]){
       const p=skinVertex(d,i),value=p[0]*side;if(value>extent){extent=value;best=p;}
     }
     return best?Array.from(best):null;
   }
-  function query(world,center,radius){
+  function query(world,center,radius,profile=null){
     if(!Array.isArray(world)||center?.length!==3||!center.every(Number.isFinite)||!(radius>0&&Number.isFinite(radius)))return null;
-    pose(world);
+    pose(world,profile);
     for(const g of groups){
       if(g.stamp!==stamp){
         const bounds=box();for(const [bone,b] of g.local)boneLocalBounds(b,current[bone],bounds);
         g.bounds=bounds;g.stamp=stamp;
       }
-      if(!boundsNear(g.bounds,center,radius+1e-8))continue;
+      if(!boundsNear(g.bounds,center,radius+(elastic?.magnitude??0)+1e-8))continue;
       for(const [a,b,c,triangle] of g.triangles){
         const witness=nearestTrianglePoint(center,skinVertex(g.data,a),skinVertex(g.data,b),skinVertex(g.data,c));
         if(distance2(center,witness)<=radius*radius)return {mesh:g.data.mi,primitive:g.data.pi,triangle,point:witness};

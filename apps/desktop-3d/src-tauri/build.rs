@@ -41,6 +41,8 @@ fn stage_webview() {
         "apps/desktop-3d/src/stomach.mjs",
         "packages/aqua-avatar-runtime/src/pose_rotations.mjs",
         "packages/aqua-avatar-runtime/src/caudal_kinematics.mjs",
+        "packages/aqua-avatar-runtime/src/caudal_elastic.mjs",
+        "packages/aqua-avatar-runtime/src/cloth_dynamics.mjs",
         "packages/aqua-avatar-runtime/src/preview_gl.mjs",
         "packages/aqua-avatar-runtime/src/activity_props.mjs",
         "packages/aqua-avatar-runtime/src/contact_surface.mjs",

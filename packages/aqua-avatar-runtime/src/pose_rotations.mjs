@@ -1,3 +1,5 @@
+import {createClothDynamics,ownedClothProfile} from './cloth_dynamics.mjs';
+import {prepareElasticGeometry,createElasticProfileController,elasticProfile,cacheElasticWorld,readElasticWorld} from './caudal_elastic.mjs';
 import {caudalEnvelope,compressAngle,createCaudalRateLimiter,ownedCaudalProfile} from './caudal_kinematics.mjs';
 // Humanoid deltas in model axes, followed by logical tail motion channels.
 // The controller's world tail pitch includes the sculpted rest bend; never
@@ -558,12 +560,20 @@ function caudalDesired(bind,pose,legPlan,profiles,seated){
   return {owner:bind,rate:limits.rate,segments,leaf};
 }
 
-export function createCaudalFrameLimiter(asset){
+export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false}={}){
   prepareTailFloorSamples(asset);
   const bind=bindCache.get(asset.nodes);
+  const rest=elastic||cloth?evaluatePoseWorldMatrices(asset.nodes,{}):null;
+  const geometry=elastic?prepareElasticGeometry(asset,rest):null;
+  const skirts=cloth?createClothDynamics(asset.nodes,rest,bind.hips,rest.map(m=>bindRotation(m).q),pose=>{
+    const root=pose.rootPosition,leg=planLegs(bind,pose);
+    if(!root?.every(Number.isFinite)||!leg)return null;
+    return [root[0],Math.max(0,root[1])+leg.pelvisOffset,root[2]];
+  }):null;
+  const soft=geometry?createElasticProfileController(asset,geometry):null;
   const limiter=createCaudalRateLimiter(pose=>caudalDesired(bind,pose,planLegs(bind,pose),tailPoseProfiles(pose),
     Math.max(0,Math.min(1,finite(pose.activityPose?.seated)))));
-  let progress=0, cached=new WeakMap(), latest=null, observed=null, samples=null, clock=0, sequence=0, previous=null, measurement=null;
+  let progress=0, cached=new WeakMap(), latest=null, observed=null, samples=null, clock=0, sequence=0, previous=null, measurement=null,pendingScan=null;
   // Only the explicit local controller can request this posture. No desktop data
   // or broad floor forces are involved. Calibrations are for the measured rigs.
   const compact=asset.skins.length===1 && bind.shaft.length===6 && bind.tailLength>.32 && bind.tailLength<.53;
@@ -581,42 +591,68 @@ export function createCaudalFrameLimiter(asset){
       progress=Math.max(0,Math.min(1,progress+(requested?1:-1)*tick/1.2));
       const weight=progress*progress*(3-2*progress);
       const input=weight>0?{...pose,tailLocalPitch:Array.from({length:7},(_,i)=>finite(pose.tailLocalPitch?.[i])+depth*weight*pattern[i])}:pose;
-      const frame=limiter.apply(input,dt);
+      // Cloth reads the physical body tick. FK, support and repeated renders then share the same frame.
+      const frame=limiter.apply(skirts?skirts.apply(input,dt):input,dt);
       if(frame.caudalKinematic) frame.caudalKinematic.supportWeight=weight;
+      if(soft){
+        const w=evaluatePoseWorldMatrices(asset.nodes,frame);
+        frame.caudalElastic=soft.step(frame,w,tick);
+        cacheElasticWorld(asset.nodes,frame,w);
+      }
       clock+=tick;latest={frame,requested,tick,weight,clock,sequence:++sequence};cached.set(pose,frame);
       return frame;
     },
     // Read once per body tick, after FK. Render/hit-test repeats do not evolve
     // either the support controller or its measured settlement clock.
+    noteElasticTouch:event=>soft?.touch(event)??false,
     support(frame,world) {
       if(latest?.frame!==frame)return {established:false,verified:false};
       if(observed?.frame===frame)return observed.result;
       const {requested,weight,tick,clock,sequence}=latest;
       let result={established:false,verified:false,measuredAt:null,age:null};
-      if(!requested){previous=null;measurement=null;}
+      if(!requested){previous=null;measurement=null;pendingScan=null;}
       else {
-        samples??=supportWitnesses(asset,bind);
+        samples??=supportWitnesses(asset,bind,geometry);
+        const profile=elasticProfile(asset,frame),hash=profile?.hash??null;
         if(samples&&!samples.ready)samples.advance(1.25);
         if(samples?.ready && weight>=.999){
-          if(!measurement||clock-measurement.at>=.15){
-            const minima=samples.minima(world);
-            measurement=minima.every(Number.isFinite)?{minima,at:clock,world}:null;
+          if(profile){
+            if(!pendingScan&&(!measurement||clock-measurement.at>=.07))pendingScan={scan:samples.scan(world,profile),at:clock,world,hash};
+            if(pendingScan){
+              const minima=pendingScan.scan.advance(2.2);
+              if(minima){measurement=minima.every(Number.isFinite)?{minima,at:pendingScan.at,world:pendingScan.world,hash:pendingScan.hash}:null;pendingScan=null;}
+            }
+          }else{
+            pendingScan=null;
+            if(!measurement||measurement.hash!==null||clock-measurement.at>=.15){
+              const minima=samples.minima(world,null);
+              measurement=minima.every(Number.isFinite)?{minima,at:clock,world,hash}:null;
+            }
           }
           const consecutive=previous?.sequence===sequence-1;
           if(measurement){
-            const age=clock-measurement.at,drift=samples.bound(world,measurement.world);
-            const speed=consecutive&&tick>0?samples.bound(world,previous.world)/tick:Infinity;
-            const verified=age<=.20&&Number.isFinite(drift);
+            const age=clock-measurement.at;
+            // A changing elastic field invalidates the cached proof. Do not
+            // reuse a bone-only motion bound for nonrigid deformation. Even
+            // with the same profile, use fresh exact sample only, rather than
+            // an unverified Lipschitz approximation. No repeated full scan.
+            const same=measurement.hash===hash,baseDrift=samples.bound(world,measurement.world),baseSpeed=consecutive&&tick>0?samples.bound(world,previous.world):Infinity;
+            // Equal quantized field and zero actual affine motion: the exact
+            // measured warped points remain equal. Otherwise fail closed.
+            const exactProfile=!profile||(same&&baseDrift<=1.00001e-7&&previous?.hash===hash&&baseSpeed<=1.00001e-7);
+            const drift=profile?(exactProfile?0:Infinity):baseDrift;
+            const speed=consecutive&&tick>0&&previous.hash===hash?(profile?(exactProfile?0:Infinity):baseSpeed/tick):Infinity;
+            const verified=age<=.20&&same&&exactProfile&&Number.isFinite(drift);
             // Each minimum lies within +/- drift of the last exact scan.
             // If the bound is too loose, this instant is not established.
             result={established:verified&&speed<=.015&&measurement.minima.every(y=>y-drift>=0&&y+drift<=.003),verified,measuredAt:measurement.at,age,minima:measurement.minima,drift,speed};
           }
         }
-        previous={world,sequence};
+        previous={world,sequence,hash};
       }
       observed={frame,result};return result;
     },
-    reset(){limiter.reset();progress=0;cached=new WeakMap();latest=null;observed=null;previous=null;measurement=null;clock=0;sequence=0;}
+    reset(){limiter.reset();skirts?.reset();soft?.reset();progress=0;cached=new WeakMap();latest=null;observed=null;previous=null;measurement=null;pendingScan=null;clock=0;sequence=0;}
 
   };
 }
@@ -624,7 +660,7 @@ export function createCaudalFrameLimiter(asset){
 // Single-skin fixtures only: the current parser/renderer maps all skinned
 // meshes to skins[0]. Compile one shared packed set, incrementally, only for
 // an explicit support request. Mesh vertices are never expanded into JS objects.
-function supportWitnesses(asset,bind){
+function supportWitnesses(asset,bind,geometry){
   if(!bind.legs||asset.skins.length!==1)return null;
   const skin=asset.skins[0],footRoots=[bind.legs.L.indexes[2],bind.legs.R.indexes[2]];
   const masks=skin.joints.map(n=>{
@@ -638,7 +674,7 @@ function supportWitnesses(asset,bind){
   const counts=new Float64Array(5);
   let block=null,used=0,ready=false;
   function* build(){
-    for(const mesh of asset.meshes)for(const p of mesh.primitives){
+    for(const [mi,mesh] of asset.meshes.entries())for(const [pi,p] of mesh.primitives.entries()){
       if(!p.joints||!p.weights)continue;
       const count=p.pos.length/3;
       // An unused vertex cannot be a visible contact witness.
@@ -660,6 +696,7 @@ function supportWitnesses(asset,bind){
         if(!group)continue;
         if(!block||used===capacity){block=new Float32Array(capacity*stride);blocks.push({data:block,count:0});used=0;}
         const base=used*stride;block[base]=group;
+        if(geometry){const entry=blocks.at(-1);(entry.axis??=new Float32Array(capacity).fill(-1))[used]=mi===geometry.mesh&&pi===geometry.primitive?geometry.axis[i]:-1;}
         const x=p.pos[3*i],y=p.pos[3*i+1],z=p.pos[3*i+2];
         // Joint index plus weighted xyz; weights occupy a parallel lane.
         for(let k=0;k<4;k++){
@@ -681,17 +718,39 @@ function supportWitnesses(asset,bind){
   return {
     get ready(){return ready;},
     advance(budgetMs){const finish=performance.now()+budgetMs;while(!ready&&performance.now()<finish)iterator.next();},
-    minima(world){
+    minima(world,profile){
       const minima=[Infinity,Infinity,Infinity,Infinity,Infinity];
-      for(const {data,count,weights} of blocks)for(let i=0;i<count;i++){
-        const base=i*stride,group=data[base];let y=0;
+      for(const {data,count,weights,axis} of blocks)for(let i=0;i<count;i++){
+        const base=i*stride,group=data[base];let x=0,y=0,z=0;const warp=profile&&axis?.[i]>=0;
         for(let k=0;k<4;k++){
           const w=weights[i*4+k];if(!w)continue;
           const o=base+1+4*k,m=world[skin.joints[data[o]]];
           y+=m[1]*data[o+1]+m[5]*data[o+2]+m[9]*data[o+3]+m[13]*w;
+          if(warp){x+=m[0]*data[o+1]+m[4]*data[o+2]+m[8]*data[o+3]+m[12]*w;z+=m[2]*data[o+1]+m[6]*data[o+2]+m[10]*data[o+3]+m[14]*w;}
         }
+        if(warp)y=profile.warp.warpY(x,y,z,axis[i]);
         for(let g=0;g<5;g++)if(group&(1<<g))minima[g]=Math.min(minima[g],y);
       }return minima;
+    },
+    scan(world,profile){
+      const minima=[Infinity,Infinity,Infinity,Infinity,Infinity];
+      function* sweep(){
+        for(const {data,count,weights,axis} of blocks)for(let i=0;i<count;i++){
+          if(i%64===0)yield;
+          const base=i*stride,group=data[base];let x=0,y=0,z=0;const warp=profile&&axis?.[i]>=0;
+          for(let k=0;k<4;k++){
+            const w=weights[i*4+k];if(!w)continue;
+            const o=base+1+4*k,m=world[skin.joints[data[o]]];
+            y+=m[1]*data[o+1]+m[5]*data[o+2]+m[9]*data[o+3]+m[13]*w;
+            if(warp){x+=m[0]*data[o+1]+m[4]*data[o+2]+m[8]*data[o+3]+m[12]*w;z+=m[2]*data[o+1]+m[6]*data[o+2]+m[10]*data[o+3]+m[14]*w;}
+          }
+          if(warp)y=profile.warp.warpY(x,y,z,axis[i]);
+          for(let g=0;g<5;g++)if(group&(1<<g))minima[g]=Math.min(minima[g],y);
+        }
+        return minima;
+      }
+      const iterator=sweep();
+      return {advance(ms){const deadline=performance.now()+ms;while(performance.now()<deadline){const v=iterator.next();if(v.done)return v.value;}return null;}};
     },
     bound(world,other){
       let bound=0;
@@ -992,6 +1051,7 @@ function minimumSkinY(samples, world) {
 
 /** Evaluate the imported rig in model space, shared by both GLB renderers. */
 export function evaluatePoseWorldMatrices(nodes, pose) {
+  const shared=readElasticWorld(nodes,pose);if(shared)return shared;
   let bind = bindCache.get(nodes);
   if (!bind) {
     bind = prepareBind(nodes);
@@ -1001,6 +1061,7 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
   const display = garmentPose(pose, envelope);
   const legPlan = planLegs(bind, pose);
   const rotations = poseRotations(display);
+  const cloth=ownedClothProfile(pose.clothKinematic,nodes);
   if (envelope) {
     // Imported face rigs already attenuate shared gaze by the bilateral blink in garmentPose.
     // A wink closes only its own iris. Do not apply the same closure twice for hosts sending both forms.
@@ -1087,6 +1148,12 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
         delta = quatEuler(x, y, entry.channel?.startsWith('FinEar_') ? -z : z);
         // Express the model-space motion in the actual bone's bind basis.
         if (entry.bind) delta = quatMul(entry.inverseBind, quatMul(delta, entry.bind));
+      }
+      const clothEntry=cloth?.[i];
+      if(clothEntry&&(clothEntry.angles[0]!==0||clothEntry.angles[1]!==0)){
+        const qModel=quatMul(quatAxisAngle(clothEntry.radialAxis,clothEntry.angles[0]),quatAxisAngle(clothEntry.tangentAxis,clothEntry.angles[1]));
+        const qLocal=quatMul(quatInverse(clothEntry.bind),quatMul(qModel,clothEntry.bind));
+        delta=delta?quatMul(delta,qLocal):qLocal;
       }
       if (delta) {
         matrixTRS(local, entry.t, quatMul(entry.r, delta), entry.s);
