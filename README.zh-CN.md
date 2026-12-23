@@ -31,9 +31,3 @@ cargo test --locked --manifest-path packages/companion/Cargo.toml
 ```
 
 `--manifest-only` 只校验公开清单。用 `AQUA_ART_REFERENCE_DIR` 指定当前六图目录，或沿用已有私有定位，然后运行 `pnpm run p0` 核对六张原画。[原四图绑定](tools/art-pipeline/references.local.example.json)只用于显式旧版重放。原画、模型源文件、权重、设备标识、凭据和运行原始记录留在本机。
-
-## 大肥鱼的形象与署名
-
-我们认为，仅凭“确立了角色的视觉基础”就要求所有相似作品沿用非商业或相同方式共享条款，缺乏依据。蓝色渐变长发、鲸鳍耳、深蓝白色女仆装等共同特征，本身不能证明使用了某一幅画。判断许可义务时，我们逐项核对实际使用的作品、来源、修改和许可，保留适用的署名与声明。
-
-按美国版权局的说明，[角色的一般构想与具体表达有别](https://www.copyright.gov/comp3/chap900/ch900-visual-art.pdf#page=27)。具体造型的原创表达可能受保护。对于 [AI 辅助创作](https://www.copyright.gov/newsnet/2025/1060.html)，单靠提示词通常不足以确立对生成部分的人类作者身份。人类创作的表达、独创性的编排或修改可单独受到保护。

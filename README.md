@@ -31,9 +31,3 @@ cargo test --locked --manifest-path packages/companion/Cargo.toml
 ```
 
 The manifest check only validates public metadata. Point `AQUA_ART_REFERENCE_DIR` at the six current original sheets and run `pnpm run p0` (the existing private locator is also supported). The [four historical bindings](tools/art-pipeline/references.local.example.json) are for explicit legacy replay. Keep artwork, source models, weights, device identifiers, credentials and raw logs local.
-
-## Aqua artwork and attribution
-
-We consider it unjustified to impose noncommercial or share-alike terms on every similar work solely because someone claims to have established a character’s visual identity. Shared features such as blue ombré hair, fin-shaped ears and a navy-and-white maid dress do not establish use of a specific work. We check each asset and dependency against its source, modifications and terms, and retain the applicable credits and notices.
-
-The U.S. Copyright Office [distinguishes a character concept from its original visual expression](https://www.copyright.gov/comp3/chap900/ch900-visual-art.pdf#page=27). For [AI-assisted work](https://www.copyright.gov/newsnet/2025/1060.html), prompting alone generally does not establish human authorship of generated material. Human-authored expression, creative arrangements and modifications can qualify for protection.
