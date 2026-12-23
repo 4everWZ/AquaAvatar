@@ -2,7 +2,7 @@
   "id": "aa77013b-18f1-4679-9678-6d455d3536c5",
   "revision": 0,
   "last_node_id": 383,
-  "last_link_id": 1448,
+  "last_link_id": 1454,
   "nodes": [
     {
       "id": 91,
@@ -358,7 +358,7 @@
         {
           "name": "mesh",
           "type": "MESH",
-          "link": 1447
+          "link": 1453
         },
         {
           "name": "voxel_colors",
@@ -371,7 +371,7 @@
           "name": "mesh",
           "type": "MESH",
           "links": [
-            1448
+            1454
           ]
         }
       ],
@@ -867,7 +867,7 @@
           "name": "mesh",
           "type": "MESH",
           "links": [
-            1447
+            1453
           ]
         },
         {
@@ -962,7 +962,7 @@
         {
           "name": "mesh",
           "type": "MESH",
-          "link": 1448
+          "link": 1454
         }
       ],
       "outputs": [
@@ -970,7 +970,7 @@
           "name": "model_3d",
           "type": "FILE_3D_GLB",
           "links": [
-            1446
+            1452
           ]
         }
       ],
@@ -1159,19 +1159,19 @@
           "name": "front",
           "shape": 7,
           "type": "IMAGE",
-          "link": 1443
+          "link": 1449
         },
         {
           "name": "left",
           "shape": 7,
           "type": "IMAGE",
-          "link": 1444
+          "link": null
         },
         {
           "name": "back",
           "shape": 7,
           "type": "IMAGE",
-          "link": 1445
+          "link": 1451
         },
         {
           "name": "right",
@@ -1226,7 +1226,7 @@
         {
           "name": "model_3d",
           "type": "FILE_3D_GLB,FILE_3D_GLTF,FILE_3D_FBX,FILE_3D_OBJ,FILE_3D_STL,FILE_3D_USDZ,FILE_3D",
-          "link": 1446
+          "link": 1452
         },
         {
           "name": "model_3d_info",
@@ -1272,13 +1272,13 @@
         "Node name for S&R": "Save3DAdvanced"
       },
       "widgets_values": [
-        "mature-pixal/colored1024",
+        "mature-pixal/colored1024-front-back",
         "",
         1024,
         1024
       ],
       "widgets_values_named": {
-        "filename_prefix": "mature-pixal/colored1024",
+        "filename_prefix": "mature-pixal/colored1024-front-back",
         "viewport_state": "",
         "width": 1024,
         "height": 1024
@@ -1305,7 +1305,7 @@
           "name": "IMAGE",
           "type": "IMAGE",
           "links": [
-            1443
+            1449
           ]
         },
         {
@@ -1328,48 +1328,6 @@
       "title": "Aqua | front (real view)"
     },
     {
-      "id": 382,
-      "type": "LoadImage",
-      "pos": [
-        -2800,
-        890
-      ],
-      "size": [
-        500,
-        470
-      ],
-      "flags": {},
-      "order": 8,
-      "mode": 0,
-      "inputs": [],
-      "outputs": [
-        {
-          "name": "IMAGE",
-          "type": "IMAGE",
-          "links": [
-            1444
-          ]
-        },
-        {
-          "name": "MASK",
-          "type": "MASK",
-          "links": null
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "LoadImage"
-      },
-      "widgets_values": [
-        "left.png",
-        "image"
-      ],
-      "widgets_values_named": {
-        "image": "left.png",
-        "upload": "image"
-      },
-      "title": "Aqua | left (real view)"
-    },
-    {
       "id": 383,
       "type": "LoadImage",
       "pos": [
@@ -1389,7 +1347,7 @@
           "name": "IMAGE",
           "type": "IMAGE",
           "links": [
-            1445
+            1451
           ]
         },
         {
@@ -1734,7 +1692,7 @@
       "CONDITIONING"
     ],
     [
-      1443,
+      1449,
       381,
       0,
       324,
@@ -1742,15 +1700,7 @@
       "IMAGE"
     ],
     [
-      1444,
-      382,
-      0,
-      324,
-      2,
-      "IMAGE"
-    ],
-    [
-      1445,
+      1451,
       383,
       0,
       324,
@@ -1758,7 +1708,7 @@
       "IMAGE"
     ],
     [
-      1446,
+      1452,
       282,
       0,
       372,
@@ -1766,7 +1716,7 @@
       "FILE_3D_GLB"
     ],
     [
-      1447,
+      1453,
       92,
       0,
       252,
@@ -1774,7 +1724,7 @@
       "MESH"
     ],
     [
-      1448,
+      1454,
       252,
       0,
       282,

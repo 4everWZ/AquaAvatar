@@ -70,14 +70,23 @@ class Direct3DContract(unittest.TestCase):
   self.assertEqual(run(),[.06]*4)
   self.assertEqual(run(True),[None]*4)
 
+ def test_directly_openable_gui_matches_current_two_camera_default(self):
+  official=S.parent/'workflows/aqua-pixal-multiview.json'
+  def pins(path):
+   graph=json.loads(path.read_text());node=next(n for n in graph['nodes'] if n['id']==324)
+   return {i['name'] for i in node['inputs'] if i['name'] in ('front','left','back','right') and i.get('link') is not None}
+  self.assertEqual(pins(official),{'front','back'})
+  with tempfile.TemporaryDirectory() as d:
+   out=Path(d)/'gui.json';r=cli('build_pixal_workflow.py','--ui',out);self.assertEqual(r.returncode,0,r.stderr)
+   self.assertEqual(pins(out),pins(official))
  def test_graph_modes_and_true_camera_slots(self):
   with tempfile.TemporaryDirectory() as d:
    out=Path(d)/'graph.json'
    for asset in ('mature-fullbody','mature-tail','chibi-fullbody','chibi-tail'):
     for mode in ('colored1024','shape512'):
-     for cond in ('front-left-back','front-only'):
+     for cond in ('front-left-back','front-back','front-only'):
       r=cli('build_pixal_workflow.py','--asset',asset,'--mode',mode,'--condition',cond,'--api',out);self.assertEqual(r.returncode,0,r.stderr)
-      a=json.loads(out.read_text());inputs=a['324']['inputs'];views={'front','left','back'} if cond=='front-left-back' else {'front'};self.assertEqual(set(inputs)&{'front','left','back','right'},views)
+      a=json.loads(out.read_text());inputs=a['324']['inputs'];views={'front-left-back':{'front','left','back'},'front-back':{'front','back'},'front-only':{'front'}}[cond];self.assertEqual(set(inputs)&{'front','left','back','right'},views)
       for v in views:self.assertEqual(a[inputs[v][0]]['inputs']['image'],v+'.png')
       self.assertEqual(inputs['fov'],20);self.assertTrue(a['372']['inputs']['filename_prefix'].startswith(('mature-pixal' if asset=='mature-fullbody' else asset)+'/'))
       self.assertEqual(a['3']['inputs']['seed'],56);self.assertEqual(a['18']['inputs']['steps'],20)
@@ -106,8 +115,8 @@ class Direct3DContract(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    root=Path(d);env=dict(os.environ,AQUA_3D_WORKSPACE=d);path=root/"views";path.mkdir()
    (path/"viewbook.json").write_text(json.dumps({"form":"chibi","panels":{}}))
-   r=cli("run_pixal.py","--asset","chibi-fullbody","--views",path,"--check-views",env=env);self.assertNotEqual(r.returncode,0);self.assertIn("stale or cross-form",r.stderr)
-   r=cli("run_pixal.py","--asset","chibi-tail","--views",path,"--check-views",env=env);self.assertNotEqual(r.returncode,0);self.assertIn("No current same-pose",r.stderr)
+   r=cli("run_pixal.py","--art-source","sheet-control","--asset","chibi-fullbody","--views",path,"--check-views",env=env);self.assertNotEqual(r.returncode,0);self.assertIn("stale or cross-form",r.stderr)
+   r=cli("run_pixal.py","--art-source","sheet-control","--asset","chibi-tail","--views",path,"--check-views",env=env);self.assertNotEqual(r.returncode,0);self.assertIn("No current same-pose",r.stderr)
    self.assertEqual(sorted(p.name for p in root.iterdir()),["views"])
 
  def test_registered_current_route_selects_semantics_and_checks_actual_pixels(self):

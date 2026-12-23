@@ -4,13 +4,33 @@
 
 从两种形态各自的最新 4K 原画提取真实机位、生成可旋转的候选，再评价布线、材质及绑定。§2–5 保留早期旧图实验的命令和观察，供对照复现。
 
-- **能直接打开的工作流：**[多视图 Pixal3D ComfyUI 图](../../../../tools/art-pipeline/direct3d/workflows/aqua-pixal-multiview.json)。它使用 ComfyUI 官方核心节点，不需社区自定义节点；输入为已抠好的三张真实视图。图中没有为缺失侧面放入生成图。
-- **当前输入：**同形态的整身正、侧、背，前后斜角留出审查。结构页用于裙裤、尾孔和配色，抬尾/截面图不充当站姿机位。
+- **能直接打开的工作流：**[多视图 Pixal3D ComfyUI 图](../../../../tools/art-pipeline/direct3d/workflows/aqua-pixal-multiview.json)。它使用 ComfyUI 官方核心节点，不需社区自定义节点；当前直接打开时仅连接已归一的正面和背面。历史三视可用下方显式参数重建。
+- **当前输入：**同形态已选四视 0°、45°、135°、180°；如何区分生成条件与留出验证见下节。结构页用于裙裤、尾孔和配色。
 - **怎样判定可用：**先对照原画、固定机位素模、尾叶截面和临时形变。只有造型通过[逐图审查](../../../../tools/art-pipeline/figure-review.md)才进入现有绑定与打包。接着走[美术约束](../../../../docs/mature-art.md)、[动作规范](../../../../docs/pet-animation.md)及本 skill 的 [G1–G5](../SKILL.md#five-alignment-gates)。原始网格、局部对照与桌宠正在使用的资产是三个不同对象。
 
-## 当前原画与 Chibi 三视生成
+## 本轮开源 3D 对照：正背输入、斜视留出
 
-默认艺术源是 12 月 18 日绘制的六张 4K 原画：Chibi 和 Mature 各自使用一套三视转面、五视细节和结构页。[清单](../../../../assets/references.json)登记原生尺寸，[面板表](../../../../tools/art-pipeline/harness/ref_calibration.py)是唯一裁框来源。旧四图留给显式 `legacy-control` 重放。后文历史数值说明旧输入下的得失，不能给新版角色定造型、尺寸或阈值。
+使用 ImageGen 当前 `slots.json` 中各形态的 0°、180° 作为 Pixal 的 front/back。固定版本的 [ComfyUI 多视节点源码](https://github.com/Comfy-Org/ComfyUI/blob/ea055412d7c3bc86773d5a12e877d39ea66ac3cb/comfy_extras/nodes_trellis2.py)按前、左、后、右四个方向分配相机；45°、135° 单独留给验证。已退回的 90° 绘图和 3D 推测侧面都不进入条件、拟合或分数。立绘按各自标好的头顶、鞋底、双脚中心归一到同一个身体尺度，并检查实际无遮挡时的自由尾叶。裙裤和被遮处用十页图册理解分层；旋转生成几何，记录真实侧深的不确定性。
+
+```bash
+T=tools/art-pipeline/direct3d
+# SLOTS 指向已维护的 ImageGen/output/imagegen/aqua-turnaround/slots.json。
+for form in chibi mature; do
+  "$Q" "$T/scripts/prepare_selected_turnaround.py" --form "$form" --slots "$SLOTS"
+  "$Q" "$T/scripts/run_pixal.py" --asset "$form-fullbody" --check-views
+done
+# 本地 ComfyUI 的「打开工作流」可载入这个双针图；只往 front / back 放对应已归一 PNG。
+"$Q" "$T/scripts/build_pixal_workflow.py" --asset chibi-fullbody --condition front-back --ui "$W/aqua-pixal-multiview.json"
+# 在既有离线 Comfy 环境，确认单卡空闲后才运行。此命令先只检查输入和已缓存权重。
+"$C" "$T/scripts/run_pixal.py" --asset chibi-fullbody --gpu "$GPU" --check-inputs
+# 去掉 --check-inputs 才会提交一次采样，已完成的同条件结果不会被覆盖。
+```
+
+先看各形态的 `$W/calibration/turnaround-<form>/registered-views.jpg`，再比同镜头下真实生成网格与两张斜视、已认可的尾根/衣层和形态各自的轮廓。仅在这次四视条件的生成实际完成后报告新结果。工作站已对两个形态分别核查实际输入、固定的 ComfyUI 提交和已有离线权重；当时两张 3090 都在运行其他计算，未开始本轮采样。下文保留历史三视结果与命令。
+
+## 历史对照：12 月 18 日六张 4K 图与 Chibi 三视生成
+
+此对照使用 12 月 18 日绘制的六张 4K 原画：Chibi 和 Mature 各自使用一套三视转面、五视细节和结构页。[清单](../../../../assets/references.json)登记原生尺寸，[面板表](../../../../tools/art-pipeline/harness/ref_calibration.py)是唯一裁框来源。旧四图留给显式 `legacy-control` 重放。后文历史数值说明旧输入下的得失，不能给新版角色定造型、尺寸或阈值。
 
 **相机与用途。** 站姿正面用五视页的 `front`；左侧与正后用三视转面的 `side`、`rear`。三视页的中间格是后斜，不是侧面或正面。前斜和后斜留出审形。作者另批准了 Chibi 中立低角度补图，登记为 `supplementary / author-approved-generated`，用于侧后下方的双叶腹色、前后缘与尾口衣层观感；它不替换六张作者原画，不计入相机条件或截面测量。面板登记形态、原图、区域、姿势和用途；跨画页按可见头顶至落地边缘归一，不单独缩放双叶。原画是画家转面，不宣称相机外参已实测。
 
@@ -22,7 +42,7 @@
 "$Q" tools/art-pipeline/preflight.py
 "$Q" "$T/scripts/prepare_current_views.py" --form chibi
 "$Q" "$T/scripts/prepare_current_views.py" --form mature
-"$Q" "$T/scripts/run_pixal.py" --asset chibi-fullbody --check-views
+"$Q" "$T/scripts/run_pixal.py" --art-source sheet-control --asset chibi-fullbody --check-views
 ~~~
 
 实际 RGB/透明度/灰底、五个完整机位放在 `$W/calibration/current-<form>/current-views-review.jpg`；`current-structure-review.jpg` 按姿态分列十二个结构格，`viewbook.json` 保留原生尺寸、裁框、输入/留出、四阶段顺序。重编码但解码后像素相同仍可重放；把同名的左右、前后或旧 PNG 错拷进来会被拦。缺少同姿的独立尾背/侧/腹图时，当前路由不运行 `*-tail`；立起的浅腹不能冒充中立底视。
@@ -33,7 +53,7 @@
 
 **局部美术。** 中立侧影的尾柄已经沿腿后下垂再向后展开。低机位素模下，两叶宽、棱直、底面像两块平翼；四个露出后叶位置的真实截面均不闭合，肉厚是未知值。脚印和尾叶低层区仍能分辨，勿笼统标作鞋尾粘连。低机位着色接近均匀的蓝紫色；对照作者认可的补图，要保留深蓝至青色、浅色集中在梢缘、中心与两叶夹缝保蓝。耳鳍与侧脸轮廓靠近原画，虹膜则偏青、侧脸线条粗，后腰蝴蝶结缺少清晰的独立轮廓。1164 万三角只有一个顶点色 primitive、零 skin、零 morph；裙后开缝、南瓜裤尾孔、尾柄穿出和外层遮挡还不能按层验证。下一步只取整体底稿作背景，依据当前原画和批准的低角图独立构造封闭双叶、尾根与衣物层；逐截面验厚，变姿验擦碰，再单独验眼动/表情。详见[这轮实测](../../../../tools/art-pipeline/direct3d/evidence/chibi-direct3d.json)的 `owner_4k_neutral_fullbody`；未替换日用模型。
 
-复现：先执行 `"$C" "$T/scripts/run_pixal.py" --asset chibi-fullbody --gpu "$GPU" --check-inputs`；正式运行同令去掉 `--check-inputs`。固定私有候选目录后，在 CPU 审查环境执行 `"$PY_REVIEW" "$T/scripts/review_chibi_pair.py" --runs "$W/runs/pixal-chibi-shadow-separated" --current-runs "$W/runs/pixal-owner-4k-2026-12-18-chibi-fullbody" --views "$W/calibration/current-chibi" --device-label "RTX 3090 24GiB"`。输出含真实全周着色/素模、−28° 素模与着色、两张留出角、最低层面积、四条远端截面及角色通道统计。
+复现 12 月 18 日的六图对照：先执行 `"$C" "$T/scripts/run_pixal.py" --art-source sheet-control --asset chibi-fullbody --gpu "$GPU" --check-inputs`；正式运行同令去掉 `--check-inputs`。固定私有候选目录后，在 CPU 审查环境执行 `"$PY_REVIEW" "$T/scripts/review_chibi_pair.py" --runs "$W/runs/pixal-chibi-shadow-separated" --current-runs "$W/runs/pixal-owner-4k-2026-12-18-chibi-fullbody" --views "$W/calibration/current-chibi" --device-label "RTX 3090 24GiB"`。输出含真实全周着色/素模、−28° 素模与着色、两张留出角、最低层面积、四条远端截面及角色通道统计。
 
 ### 当前 Chibi 的闭合尾壳与软接触（CPU）
 
@@ -41,7 +61,7 @@
 
 `side-envelope-control` 把侧图总包络沿宽度分配；`rounded` 另为每片叶放样连续的椭圆截面，两者共用同一后视轮廓、曲线、顶点拓扑和审查相机。**本轮留作可动粗形，不作美术定稿。** 正后原输入 IoU 0.98736，独立后视细节最大边差从误含反光的 0.2201W 降到 0.0176W；W 为中立整尾的横向展宽。圆叶两个 25/50/75% 局部切面序列均实际闭合，三条测深线各击中两面；中线厚分别为 19.78/18.37/13.37% W 和 19.90/19.10/13.31% W。实际网格有肉，但在低斜素模下近侧叶仍像折起，侧画最差外缘偏差由 3.66% 增至 6.69% 侧图宽，在图高 88% 处伸得过后。圆叶腹色不再零碎，但浅青色占中立向下外叶面积 53.77%，超过原作窄浅色边的观感；蓝色中央夹缝可留。
 
-独立的九骨 Blender 夹具实测八个姿态：中立、后展、抬起、自由左右配重、根下沉轻触、左右配重时有地面。每姿都得到六组有效截面且无非邻面自交。后展两尖约后移 0.066W；抬尾时两尖上移约 0.418/0.420W。自由左右配重相对中立平面最低为 −0.06438/−0.05807W；有地面时由下段与踝段弯曲补偿，17 个连续控制值采样的最大贴地误差为 0.000013W。它说明局部蒙皮可动且这条运动路径可触地，不模拟承重，也未测试鞋、裤或骨盆碰撞。等作者选定侧视后只调整叶缘的前后分配与浅色边宽，再对同机位低视和衣物层；不因闭壳通过而替换日用 GLB。
+独立的九骨 Blender 夹具实测八个姿态：中立、后展、抬起、自由左右配重、根下沉轻触、左右配重时有地面。每姿都得到六组有效截面且无非邻面自交。后展两尖约后移 0.066W；抬尾时两尖上移约 0.418/0.420W。自由左右配重相对中立平面最低为 −0.06438/−0.05807W；有地面时由下段与踝段弯曲补偿，17 个连续控制值采样的最大贴地误差为 0.000013W。它说明局部蒙皮可动且这条运动路径可触地，不模拟承重，也未测试鞋、裤或骨盆碰撞。当时叶缘前后分配未定；12 月 23 日起按本页开头的四视和共享体积，从真实转台和衣层复验这一项。闭壳通过只证明该阶段几何。
 
 ~~~bash
 S="$T/scripts"; O="$W/current-chibi-tail"
@@ -102,7 +122,7 @@ C="$W/venvs/comfy/bin/python"
 "$Q" "$T/scripts/prepare_views.py" --sheet "$W/refs/mature-design-sheet.png" --out "$W/calibration/mature"
 "$Q" "$T/scripts/prepare_tail_views.py" --sheet "$W/refs/mature-anatomy-sheet.png" --out "$W/calibration/mature-tail"
 # 无需权重即可生成可审查的 UI 图和 native API 图。
-"$Q" "$T/scripts/build_pixal_workflow.py" --asset mature-tail --mode colored1024 --ui "$W/tail-workflow.json" --api "$W/tail-api.json"
+"$Q" "$T/scripts/build_pixal_workflow.py" --asset mature-tail --condition front-left-back --mode colored1024 --ui "$W/tail-workflow.json" --api "$W/tail-api.json"
 ~~~
 
 全身输入将正、侧、背对齐到同一头顶/鞋底坐标；两张斜视图只用来验收。独立尾部三个原始图的根尖高度是 139、137、139 像素，保留在同一 153 像素方框中再缩放。根朝上，背深腹浅；画家视图不是带标定的扫描，背腹斜下方无真值。换成不同动作或明显不一致的转面时，应停在对齐步骤，而不是编造一个视角。
