@@ -166,8 +166,32 @@ export function planArm(binding, upper, parentWorld, pose, side, folded, mouth) 
       target=mix(target,request.target,Math.max(0,Math.min(1,request.weight)));
     }
   }
+  // Host-owned, body-local reach and egress. The independent physical
+  // witness determines contact; this only chooses a reachable wrist/pole.
+  const support=pose.ownedForearmSupport??pose.ownedForearmEgress;
+  const q=support?.arms?.[side];
+  const finitePoint=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
+  const eligible=pose.locomotion==='ground'&&!pose.toyReach
+    &&Math.max(finite(task?.read),finite(task?.eat),finite(task?.nap),finite(task?.seated))<.01
+    &&Math.hypot(...(pose.rootVelocity??[0,0,0]))<.03;
+  const admitted=pose.ownedForearmSupport===support&&support?.authorized===true
+    &&support.stable===true&&!support.interrupted;
+  const withdrawing=pose.ownedForearmEgress===support&&support?.egress===true
+    &&support.contact===false&&support.authorized===false;
+  let explicitPole=null;
+  if(eligible&&(admitted||withdrawing)&&['L','R'].every(k=>finitePoint(support.arms?.[k]?.target)&&finitePoint(support.arms?.[k]?.elbow))&&q.active!==false){
+    const aim=subtract(q.target,shoulder),distance=Math.hypot(...aim);
+    if(distance>Math.abs(binding.lengths[0]-binding.lengths[1])+.005&&distance<armLength*.999){
+      const f=Math.max(0,Math.min(1,finite(support.weight)));
+      const pole=unit(rejectAlong(subtract(q.elbow,shoulder),unit(aim)));
+      if(Math.hypot(...pole)>.5){
+        target=mix(target,q.target,f);
+        explicitPole=unit(mix(rotateVector(reference,binding.pole),pole,f));
+      }
+    }
+  }
   const elbow = mix(binding.pole, [sign*.52,-.86,.12],finite(task?.seated));
-  const solved = solveLimb(binding, shoulder, target, reference, rotateVector(reference, elbow));
+  const solved = solveLimb(binding, shoulder, target, reference, explicitPole??rotateVector(reference, elbow),Boolean(explicitPole));
   const handDirection = unit(subtract(solved.end, solved.middle));
   let handQ = quatMul(rotationBetween(rotateVector(reference, binding.axes[1]), handDirection),
     quatMul(reference, binding.orientations[2]));
