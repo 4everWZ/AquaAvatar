@@ -32,11 +32,14 @@ function broadForearmBand(v){
  }
  return hi-lo>=1/3&&pHi-pLo>=.025&&dHi-dLo>=.025;
 }
+// The palette includes skinned and parented source geometry. Vertex offsets outside it need independent coverage.
+export const forearmSurfaceLayers=Object.freeze({jointSkin:1,morphTargets:2,vertexOffsets:4});
+const supportedLayerMask=n=>Number.isSafeInteger(n)&&n>=1&&n<=7&&(n&forearmSurfaceLayers.jointSkin)!==0;
 export function createOwnedForearmLedge({project,modelHeight,depth}) {
- let activeGrant=null,rect=null,bodyRect=null,geometryScale=null,quiet=null,last=null,target=null,serial=0,blockedRevision=-1,latestRevision=-1,latestId=null,contactSince=null,lastSkin=null;
- const clear=()=>{activeGrant=rect=bodyRect=geometryScale=quiet=last=target=contactSince=lastSkin=null;};
+ let activeGrant=null,rect=null,bodyRect=null,geometryScale=null,quiet=null,last=null,target=null,serial=0,blockedRevision=-1,latestRevision=-1,latestId=null,contactSince=null,lastSkin=null,lastFrame=null,frameStamp=null;
+ const clear=()=>{activeGrant=rect=bodyRect=geometryScale=quiet=last=target=contactSince=lastSkin=lastFrame=frameStamp=null;};
  const drop=(revision,reason)=>{const old=target?.id??null;blockedRevision=Math.max(blockedRevision,revision??latestRevision);clear();return{phase:'released',contact:false,reason,egressTargetId:old};};
- function observe({now,stamp,grant,owned=false,edge,body,scale=1,interrupted=false,witness=null}){
+ function observe({now,stamp,grant,owned=false,edge,body,scale=1,interrupted=false,witness=null,pose=null}){
   // Revisions are trusted, issuer-monotonic capabilities for this adapter lifetime. Neither id reuse nor delayed packets can restore old permissions.
   if(grant&&(!Number.isSafeInteger(grant.revision)||grant.revision<0||typeof grant.id!=='string'||!grant.id))return drop(latestRevision,'invalid grant');
   if(grant&&grant.revision<latestRevision){contactSince=lastSkin=null;return{phase:'ignored',contact:false,reason:'obsolete grant'};}
@@ -50,7 +53,14 @@ export function createOwnedForearmLedge({project,modelHeight,depth}) {
   last=stamp;
   if(stamp-quiet<500)return{phase:'settling',contact:false};
   if(!target){const t=targetFromOwnedEdge({edge,body,scale,project,depth,modelHeight});if(!t)return drop(grant.revision,'unprojectable own edge');target=Object.freeze({id:++serial,table:Object.freeze(t)});return{phase:'ready-to-plan',contact:false,target};}
-  const good=witness&&witness.targetId===target.id&&Number.isFinite(witness.stamp)&&witness.stamp<=now&&now-witness.stamp<=50&&witness.triangleIntersections===0&&witness.verifiedInsideVertices===0&&witness.footSupported===true&&['L','R'].every(s=>{const side=witness.sides?.[s];return side&&['near','span','minGap','tilt'].every(k=>Number.isFinite(side[k]))&&side.near>=4&&side.span>=1/3&&broadForearmBand(side.longitudinal)&&side.minGap>=-.3&&side.minGap<=3.5&&Math.abs(side.tilt)<=8;});
+  // Match the immutable capture stamp and frame ticket, not the time an IPC reply arrived.
+  const id=pose?.id,capturedAt=pose?.stamp;
+  const validFrame=Number.isSafeInteger(id)&&id>=0&&Number.isFinite(capturedAt)&&capturedAt<=now&&now-capturedAt<=50&&
+    (lastFrame===null||id>lastFrame&&capturedAt>=frameStamp||id===lastFrame&&capturedAt===frameStamp);
+  if(validFrame){lastFrame=id;frameStamp=capturedAt;}
+  const sameSurface=witness&&Number.isSafeInteger(pose?.meshEpoch)&&pose.meshEpoch>=0&&witness.meshEpoch===pose.meshEpoch&&
+    supportedLayerMask(pose.surfaceLayers)&&supportedLayerMask(witness.surfaceLayers)&&(witness.surfaceLayers&pose.surfaceLayers)===pose.surfaceLayers;
+  const good=validFrame&&sameSurface&&witness.frameId===id&&witness.stamp===capturedAt&&witness.targetId===target.id&&witness.triangleIntersections===0&&witness.verifiedInsideVertices===0&&witness.footSupported===true&&['L','R'].every(s=>{const side=witness.sides?.[s];return side&&['near','span','minGap','tilt'].every(k=>Number.isFinite(side[k]))&&side.near>=4&&side.span>=1/3&&broadForearmBand(side.longitudinal)&&side.minGap>=-.3&&side.minGap<=3.5&&Math.abs(side.tilt)<=8;});
   if(!good||lastSkin!==null&&witness.stamp<lastSkin){contactSince=lastSkin=null;return{phase:'approach/unknown',contact:false,target};}
   // Dwell belongs to a series of real skin measurements, not the geometry polling clock.
   // A suspended renderer or several copies of one good pose cannot create contact time.
