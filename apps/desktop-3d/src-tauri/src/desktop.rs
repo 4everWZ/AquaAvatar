@@ -494,7 +494,13 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
     host.chat.enable_desktop_actions(1)?;
     if verifying() && !roam_check() {
-        host.chat.verify_autonomy_daytime(1)?;
+        let hand_replay = (air_ball_check() || (host.preview_air_ball && packaged_air_ball_check()))
+            && std::env::args().any(|a| a == "--with-own-hand-journey");
+        if hand_replay {
+            host.chat.verify_autonomy_daytime_with_random_epoch(1, Some(42))?;
+        } else {
+            host.chat.verify_autonomy_daytime(1)?;
+        }
     }
     app.manage(host);
     let home_fixture=super::bubble_edge::host::check() && std::env::args().any(|a|a=="--with-home-entry") && super::bubble_edge::host::private_test_desktop();

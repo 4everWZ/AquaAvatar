@@ -106,8 +106,8 @@ export async function checkAirBall(h){
   const events=h.trace(),compact=events.length>12?[events[0],events[Math.floor(events.length/3)],events[Math.floor(events.length*2/3)],...events.slice(-6)]:events;throw Error('visible hand contact did not produce one native receipt '+JSON.stringify({samples:events.length,compact,state:h.state(),hidden:document.hidden,adapter:adapter(),notice:document.querySelector('#notice')?.textContent,cadence:ticks.slice(-5)}));
  }
  async function ownJourney(form,ownerLease,before){
-  // The private fixture supplies daylight and cursor samples. All waits run on the real
-  // monotonic clock; the offline destination, measured HWND arrival and hand contact are real.
+  // Daylight, the selector's random epoch and the pointer sample are registered.
+  // Time, ordinary offline policy, real HWND arrival and hand contact run normally.
   const started=performance.now(),limit=started+128000,t0=await h.invoke('window_location',{target:null});
   const counter=before.messages.length;let motion=null,arrival=null,latest=null,offered=null,lastPoll=0,lastFrame=started,demonstrationFaded=false;const opportunities=[];
   let walkImage=null,placedImage=null,contactImage=null;
@@ -116,7 +116,9 @@ export async function checkAirBall(h){
    // Accept it later only if this exact lease and triangle receive the receipt.
    contactImage={canvas:cloneVisible(canvas),uv:uv&&[...uv],request:{...request}};
   });
-  await h.controls.probe(null); // as if the cursor has left this window; no global input or window read
+  assert(t0?.[1]>=.998,'native starting location is not on the floor: '+JSON.stringify(t0));
+  const initialRoute = await h.controls.probe(null); // known pointer outside Aqua
+  assert(initialRoute===true && h.privatePointerOutside(),'no confirmed outside-pointer pass-through before private outing');
   h.trace();
   while(performance.now()<limit&&!offered){
    const time=performance.now();let dt=Math.min(.1,(time-lastFrame)/1000);lastFrame=time;
@@ -138,7 +140,7 @@ export async function checkAirBall(h){
    const ended=await h.followTravel();if(ended)arrival=ended;
    if(!h.active())demonstrationFaded=true;
    if(time-lastPoll>900){lastPoll=time;const life=await h.poll();if(life){latest=life;
-    if(life.motion){assert(life.toys==null&&life.motion_source==='offline','owner/pearl/model route was substituted for an autonomous offline stroll');motion??={from:t0,to:life.motion.point,revision:life.revision};}
+    if(life.motion){assert(life.toys==null&&life.motion_source==='offline','owner/pearl/model route was substituted for an autonomous offline stroll');if(!motion){motion={from:t0,to:life.motion.point,revision:life.revision};assert(motion.to[1]===1,'registered outing chose an unsupported destination '+JSON.stringify({form,t0,initialRoute,motion}));}else{assert(same(life.motion.point,motion.to),'the verified outing changed destination before earning a toy');}}
    }}
    opportunities.push(...h.trace().filter(e=>e.stage==='private opportunity'));
    const miss=opportunities.find(e=>e.result!=='placed');
@@ -148,9 +150,9 @@ export async function checkAirBall(h){
     h.render();placedImage=cloneVisible(document.querySelector('canvas'));break;}
    await sleep(motion?16:40);
   }
-  if(!offered)throw Error('self-play did not produce a fresh local hand toy '+JSON.stringify({form,demonstrationFaded,motion,arrival,life:latest&&{posture:latest.posture,energy:latest.energy,revision:latest.revision,decision:latest.last_decision,recent:latest.recent_motion.slice(-1)},opportunities,events:h.trace().slice(-6)}));
+  if(!offered)throw Error('self-play did not produce a fresh local hand toy '+JSON.stringify({form,t0,initialRoute:initialRoute??null,demonstrationFaded,motion,arrival,life:latest&&{posture:latest.posture,energy:latest.energy,revision:latest.revision,decision:latest.last_decision,recent:latest.recent_motion.slice(-1)},opportunities,events:h.trace().slice(-6)}));
   const recorded=arrival.recent_motion.at(-1),at=await h.invoke('window_location',{target:null}),delta=Math.hypot(at[0]-t0[0],at[1]-t0[1]);
-  assert(recorded?.outcome==='arrived'&&delta>.04&&Math.hypot(at[0]-recorded.point[0],at[1]-recorded.point[1])<=.002,'no independently measured HWND arrival');
+  assert(recorded?.outcome==='arrived'&&same(recorded.target,motion.to)&&recorded.point?.[1]>=.998&&delta>.04&&Math.hypot(at[0]-recorded.point[0],at[1]-recorded.point[1])<=.002,'no independently measured HWND arrival');
   const spent=await playUntilSpent(),ev=h.trace(),hit=ev.find(e=>e.stage==='contact');
   h.captureContact?.(null);
   assert(opportunities.some(e=>e.result==='placed')&&hit&&spent.revision===2&&spent.lease===offered.lease,'own return did not use the same visible hand pipeline');

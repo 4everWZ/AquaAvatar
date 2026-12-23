@@ -11,6 +11,7 @@ pub(super) struct AutonomySession {
     use_model: bool,
     sequence: u64,
     daytime_verify: bool,
+    verify_random_epoch: Option<u64>,
     verify_idle_seconds: Option<u64>,
     residence: Option<(Instant, [f64; 2])>,
     pointer_review: Option<Instant>,
@@ -27,7 +28,7 @@ pub(super) struct AutonomySession {
 
 impl AutonomySession {
     pub(super) fn new() -> Self {
-        Self { desktop: false, next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_idle_seconds: None, residence: None, pointer_review: None, watched_rest: None, watched_tail: None, bubble: Default::default(), air_ball: Default::default(), desk: Default::default(), desk_registration: None, desk_registration_serial:0, desk_clock: Instant::now() }
+        Self { desktop: false, next_due: Instant::now(), context: None, use_model: false, sequence: 0, daytime_verify: false, verify_random_epoch: None, verify_idle_seconds: None, residence: None, pointer_review: None, watched_rest: None, watched_tail: None, bubble: Default::default(), air_ball: Default::default(), desk: Default::default(), desk_registration: None, desk_registration_serial:0, desk_clock: Instant::now() }
     }
 
     fn clock(&self, world: &WorldState, busy: bool) -> Clock {
@@ -412,6 +413,12 @@ impl Chat {
 
     /// Synthetic daytime setup only for the isolated desktop verification.
     pub fn verify_autonomy_daytime(&self, id: usize) -> Result<LifeSnapshot, String> {
+        self.verify_autonomy_daytime_with_random_epoch(id, None)
+    }
+
+    /// A private replay may freeze only the salt of the offline selector. Time,
+    /// eligibility, native motion/arrival and visible skin contacts still run normally.
+    pub fn verify_autonomy_daytime_with_random_epoch(&self, id: usize, random_epoch: Option<u64>) -> Result<LifeSnapshot, String> {
         let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
         state.cancel_autonomy_run(Some(id));
         let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
@@ -419,6 +426,7 @@ impl Chat {
         session.autonomy = AutonomySession::new();
         session.autonomy.desktop = desktop;
         session.autonomy.daytime_verify = true;
+        session.autonomy.verify_random_epoch = random_epoch;
         let day = session.autonomy.clock(&session.world, false);
         let mut idle = Life::new(day.now);
         idle.stagger(id);
@@ -619,7 +627,8 @@ impl Chat {
             }
             let session = &mut state.sessions[id - 1];
             session.autonomy.sequence += 1;
-            let seed = session.autonomy.sequence ^ clock.now.rotate_left(7) ^ id as u64;
+            let random_epoch = session.autonomy.verify_random_epoch.unwrap_or(clock.now);
+            let seed = session.autonomy.sequence ^ random_epoch.rotate_left(7) ^ id as u64;
             let interval = if world.life.motion.is_some() { 8 }
                 else if !clock.lively || world.period == "深夜" { 90 }
                 else { 42 };
