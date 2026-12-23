@@ -66,6 +66,61 @@ async function checkProjectedForearmTarget({h,rig,form,call}) {
     halfPixelToleranceMm:rounded(toleranceMm),endpointErrorDip:rounded(table.projectionErrorDip),withoutSurface:naked.phase,windowMoved:moved.phase,destroyed:true};
 }
 
+// Measure the normal one-view draw and the real owned-window observation path separately.
+// There is no arm retarget/geometry solver here; missing render or geometry stays observable.
+export async function checkLedgeCadence(h){
+  const sourceY=.496635,depth={xMin:-.14,xMax:.14,zMin:.14909,zMax:.28038,thickness:.025};
+  const call=(action,local=null,amount=null)=>h.invoke('verify_ledge_fixture',{action,local,amount});
+  const stats=values=>{const a=values.slice().sort((x,y)=>x-y);return {n:a.length,p50:a.length?rounded(a[Math.floor((a.length-1)*.50)]):null,p95:a.length?rounded(a[Math.floor((a.length-1)*.95)]):null,max:a.length?rounded(a.at(-1)):null};};
+  const began=performance.now();let anim=0,running=false;
+  try{
+    if(h.currentForm()!=='chibi')await h.switchForm('chibi');
+    need(h.currentForm()==='chibi','cadence: selected rig is not Q');
+    await h.posture('idle');h.drawNative();await call('create');
+    const first=await call('read'),uv=h.project([0,sourceY,depth.zMin]);
+    need(uv?.length===2&&uv.every(x=>Number.isFinite(x)&&x>0&&x<1),'cadence: expected Q band not in native view');
+    await call('approach',[Math.round(uv[0]*first.body[2]),Math.round(uv[1]*first.body[3])],0);
+    // Acquire once after the GL surface is ready. Do not regenerate the lease after a missing interval.
+    const start=performance.now(),grant={id:'cadence-owned-edge',revision:1,expires:start+30000};
+    const locator=createOwnedForearmLedge({project:h.project,modelHeight:h.rig().height,depth});
+    const intervals=[],geometryRoundTrip=[],drawIntervals=[],drawCost=[],phases={};
+    let lastDraw=null,lastSample=null,ready=0,expired=false,largeGaps=0;
+    async function observe(){
+      const stamp=performance.now(),v=await call('read'),now=performance.now();
+      const s=locator.observe({now,stamp,grant,owned:true,edge:v.edge,body:v.body,scale:v.scale});
+      if(lastSample!==null){intervals.push(stamp-lastSample);if(stamp-lastSample>250)largeGaps++;}
+      lastSample=stamp;geometryRoundTrip.push(now-stamp);phases[s.phase]=(phases[s.phase]??0)+1;
+      if(s.phase==='ready-to-plan')ready++;if(s.phase==='released')expired=true;
+      need(!s.contact,'cadence: a window read claimed skin contact');return s;
+    }
+    function draw(now){
+      if(!running)return;const t=performance.now();
+      if(lastDraw!==null)drawIntervals.push(now-lastDraw);
+      const steps=lastDraw===null?1:Math.min(4,Math.max(1,Math.round((now-lastDraw)*.06)));
+      for(let i=0;i<steps;i++)h.step();
+      h.drawNative();drawCost.push(performance.now()-t);lastDraw=now;anim=requestAnimationFrame(draw);
+    }
+    running=true;anim=requestAnimationFrame(draw);
+    do{await observe();await sleep(40);}while(performance.now()-start<6500);
+    running=false;cancelAnimationFrame(anim);const stop=performance.now(),observed={nativeGeometryMs:stats(geometryRoundTrip),geometryIntervalMs:stats(intervals),largeObservationGaps:largeGaps,phases:{...phases}};
+    // Sample one on-screen-size real native render, outside the timed path.
+    h.drawNative();const source=h.canvas(),probe=document.createElement('canvas');probe.width=128;probe.height=104;
+    const ctx=probe.getContext('2d',{willReadFrequently:true});ctx.drawImage(source,0,0,probe.width,probe.height);
+    const d=ctx.getImageData(0,0,probe.width,probe.height).data,colors=new Set();let ink=0;
+    for(let k=0;k<d.length;k+=4){if(d[k+3]>32&&[0,1,2,3].some(i=>Math.abs(d[k+i]-d[i])>25)){ink++;colors.add((d[k]>>5)*64+(d[k+1]>>5)*8+(d[k+2]>>5));}}
+    const gl=source.getContext('webgl2'),driver=gl.getExtension('WEBGL_debug_renderer_info');
+    const adapter=String(gl.getParameter(driver?.UNMASKED_RENDERER_WEBGL??gl.RENDERER));
+    const movedFrom=expired?'already-released':'current';await call('shift');const moved=await observe(),again=await observe();
+    const closed=await call('close');need(closed.destroyed&&moved.phase==='released'&&again.phase==='released','cadence: moved or destroyed window kept a target');
+    need(ink>50&&colors.size>=6&&observed.geometryIntervalMs.n>=2,'cadence: no actual geometry or colored original skin');
+    return {scope:'private native single-view cadence only',form:'chibi',surface:'original dressed r18',geometrySource:'owned HWND',skinReceipt:false,adapter,pageVisibility:document.visibilityState,
+      viewport:[innerWidth,innerHeight],raster:[source.width,source.height],runtimeMs:rounded(stop-start),setupAfterModelReadyMs:rounded(start-began),
+      renderFrames:drawCost.length,paintProofPixels:ink,skinColorBins:colors.size,renderCostMs:stats(drawCost),renderIntervalMs:stats(drawIntervals),...observed,
+      readyCount:ready,alreadyExpiredBeforeShift:movedFrom==='already-released',
+      moved:moved.phase,repeat:again.phase,destroyed:closed.destroyed};
+  }finally{running=false;cancelAnimationFrame(anim);await call('close').catch(()=>{});}
+}
+
 export async function checkLedgeSupport(h){
   let scene='start';
   const call=async(action,local=null,amount=null)=>{try{return await h.invoke('verify_ledge_fixture',{action,local,amount});}catch(e){throw Error(scene+' / native '+action+': '+e);}};

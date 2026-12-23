@@ -829,8 +829,9 @@ try {
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify({scope:'own private main + bottom',input:'OS hit-test only, no physical click',rows,anchors})});
   }else if(status.ledgeSupportCheck){
     stage='isolated native ledge and skinned soles';wire();await permit(true);
-    const {checkLedgeSupport}=await import('./check_ledge_support.mjs');
-    const result=await checkLedgeSupport({invoke,doubleClickMs,posture,switchForm,canvas:()=>$('canvas'),rig:()=>checkRig,draw:p=>renderer.render(p,0,false,'#10244a',false),project:p=>renderer.projectPoint(p),step:()=>stepBody(1/60),pose:()=>frame,touches:()=>touchSequence});
+    const {checkLedgeSupport,checkLedgeCadence}=await import('./check_ledge_support.mjs');
+    const run=status.ledgeCadenceCheck?checkLedgeCadence:checkLedgeSupport;
+    const result=await run({invoke,doubleClickMs,posture,switchForm,currentForm:()=>form,canvas:()=>$('canvas'),rig:()=>checkRig,draw:p=>renderer.render(p,0,false,'#10244a',false),drawNative:()=>render(renderer,$('canvas')),project:p=>renderer.projectPoint(p),step:()=>stepBody(1/60),pose:()=>frame,touches:()=>touchSequence});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
   }else if(status.contactSurfaceCheck){
     stage='visible skinned contact';const check={current:null};wire(posture,check);await permit(true);

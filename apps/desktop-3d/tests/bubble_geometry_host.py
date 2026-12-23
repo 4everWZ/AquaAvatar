@@ -92,6 +92,7 @@ def main():
     modes.add_argument("--editor-routing",action="store_true",help="Exercise actual private WebView editor hit routes against an owned native bottom window (no input injection).")
     modes.add_argument("--toys",action="store_true",help="Verify two visible toy props and native route receipts on this non-input desktop.")
     modes.add_argument("--self-play",action="store_true",help="Watch one natural desktop nap and its result in real elapsed time, up to five minutes.")
+    modes.add_argument("--ledge-cadence",action="store_true",help="Measure a normal single original-Q draw plus independently polled owned-window geometry; no skin solver or new permissions.")
     modes.add_argument("--support",action="store_true",help="Measure the actual skinned shoe against a second independently positioned native test window on the private desktop.")
     modes.add_argument("--contact",action="store_true",help="Verify visible skinned head, shoe and tail contacts and occluding props on both original GLBs.")
     modes.add_argument("--actions",action="store_true",help="Verify seven actual actions on both models with the current debug build on the private desktop.")
@@ -109,9 +110,10 @@ def main():
     if opts.test_package_air_ball and not opts.package: parser.error('--test-package-air-ball requires --package')
     if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
     if opts.gesture_support_rig and not opts.gestures: parser.error('--gesture-support-rig requires --gestures')
-    if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.gestures): parser.error('--system-renderer requires the floating-toy or visible-body gesture verification mode')
+    if opts.system_renderer and not (opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.gestures or opts.ledge_cadence): parser.error('--system-renderer requires a renderer or cadence verification mode')
     if opts.touch_at and not opts.self_play: parser.error('--touch-at requires --self-play')
     flag="--verify-toy-play --with-ledge-support" if opts.support else "--verify-toy-play --with-contact-surface" if opts.contact else "--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
+    if opts.ledge_cadence: flag='--verify-toy-play --with-ledge-support --with-single-view-cadence'
     if opts.actions: flag='--verify-actions'
     if opts.home_entry: flag='--verify-bubble-geometry --with-home-entry'
     if opts.short_recording: flag='--verify-bubble-geometry --with-short-recording'
@@ -172,6 +174,7 @@ def main():
             home_seen=threading.Event()
             recording_seen=threading.Event()
             ledge_seen=threading.Event()
+            cadence_report=[]
             def report():
                 with os.fdopen(r,'rb') as source:
                     for line in source:
@@ -181,6 +184,11 @@ def main():
                             try:
                                 receipt=json.loads(text.split(' ',3)[3]);m=receipt['measurements']
                                 if receipt['scope'].startswith('private real WebView2 synthetic MediaStream') and {tuple(v['viewport']) for v in m}=={(310,154),(380,480)} and len(m)==2 and all(1600<=v['samples']<=192000 and .04<v['rms']<.3 and 390<v['frequency']<490 for v in m) and receipt['timeout'] and receipt['cancel'] and receipt['tabChange'] and receipt['preSendTurns']==0 and not any(receipt[k] for k in ('networkBackend','physicalInput','physicalOutput')): recording_seen.set()
+                            except (ValueError,KeyError,TypeError): pass
+                        if opts.ledge_cadence and text.startswith('desktop verification true {'):
+                            try:
+                                v=json.loads(text.split(' ',3)[3]);
+                                if v.get('scope')=='private native single-view cadence only' and v.get('form')=='chibi' and v.get('geometrySource')=='owned HWND' and v.get('skinReceipt') is False and v['runtimeMs']>=6400 and v['paintProofPixels']>50 and v['nativeGeometryMs']['n']>=3 and isinstance(v.get('adapter'),str) and v['adapter'] and v['moved']==v['repeat']=='released' and v['destroyed'] is True: cadence_report.append(v)
                             except (ValueError,KeyError,TypeError): pass
                         if opts.support and text.startswith('desktop verification true {'):
                             try:
@@ -202,6 +210,11 @@ def main():
                 reader.join(1)
                 if opts.short_recording and result.value==0 and not recording_seen.is_set():
                     raise RuntimeError('Private synthetic recording fixture did not complete.')
+                if opts.ledge_cadence and result.value==0:
+                    if len(cadence_report)!=1: raise RuntimeError('Missing native cadence report and rendered original skin.')
+                    dst=ROOT/'.local/reviews/runtime/ledge-support';dst.mkdir(parents=True,exist_ok=True)
+                    name='native-single-view-system.json' if opts.system_renderer else 'native-single-view.json'
+                    (dst/name).write_text(json.dumps(cadence_report[0],ensure_ascii=False,indent=2),encoding='utf-8')
                 if opts.support and result.value == 0 and not ledge_seen.is_set():
                     raise RuntimeError('The two-form native sole and forearm target check did not run.')
                 if opts.home_entry and result.value==0 and not home_seen.is_set():
