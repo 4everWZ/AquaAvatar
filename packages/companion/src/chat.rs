@@ -619,13 +619,19 @@ impl Chat {
         }
     }
 
-    pub fn record_touch(&self, id: usize, touch_type: &str) {
-        self.with_world(id, |w, now| {
-            w.refresh_clock(now);
-            if w.record_touch(touch_type, now) {
-                w.save_error = self.store.save_life(id, &w.life_record(now_unix_secs())).is_err();
-            }
-        });
+    /// One atomic ledger result. A cooldown hit cannot renew a visual reflex or a chat revision.
+    pub fn record_touch(&self, id: usize, touch_type: &str) -> Option<(bool,String)> {
+        let mut state=self.state.lock().ok()?;
+        let session=state.sessions.get_mut(id.checked_sub(1)?)?;
+        let world=&mut session.world;
+        let now=Instant::now();
+        world.refresh_clock(now);
+        let accepted=world.record_touch(touch_type,now);
+        if accepted {
+            world.save_error=self.store.save_life(id,&world.life_record(now_unix_secs())).is_err();
+            session.revision+=1;
+        }
+        Some((accepted,world.mood.clone()))
     }
 
     pub fn life_snapshot(&self, id: usize) -> LifeSnapshot {

@@ -42,6 +42,7 @@ fn stage_webview() {
         "packages/motion-engine/intent_encoder.mjs",
         "packages/motion-engine/constraints.mjs",
         "packages/motion-engine/tail_control.mjs",
+        "packages/motion-engine/touch_response.mjs",
         "packages/motion-engine/neural_policy.mjs",
         "packages/motion-engine/rig_adapter.mjs",
         "packages/motion-engine/weights.json",

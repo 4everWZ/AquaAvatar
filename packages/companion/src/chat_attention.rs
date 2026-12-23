@@ -240,7 +240,9 @@ mod tests {
         let cancel=AtomicBool::new(false);
         let (a,age)=c.consider_window_edge_contact(1,rev,&cancel);
         assert_eq!((a.decision,age),(Some(EdgePreference::Ignore),None));
-        c.record_touch(1,"pet");
+        let (accepted,_)=c.record_touch(1,"pet").unwrap();assert!(accepted);
+        let (again,_)=c.record_touch(1,"pet").unwrap();assert!(!again);
+        assert_eq!(c.world_context(1).unwrap().0.interactions,vec!["pet"]);
         let (b,age)=c.consider_window_edge_contact(1,rev,&cancel);
         assert_eq!(b.decision,Some(EdgePreference::Ignore));assert!(age.is_some());
         c.consider_window_edge(1,rev,&cancel);

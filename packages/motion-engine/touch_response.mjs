@@ -1,0 +1,25 @@
+// A bounded tactile input to the existing continuous ear/tail controllers.
+// Attacks and releases smooth independently of the render rate. No body action,
+// animation clip, timer, speech turn or model request is scheduled here.
+export function createTouchResponse(){
+  const drive=[0,0],position=[0,0];
+  function clear(){drive.fill(0);position.fill(0);}
+  function accept(kind){
+    if(!['pet','tail','poke'].includes(kind))return false;
+    const tail=kind==='tail'?1:0,ear=kind==='pet'?.80:kind==='tail'?-.45:-.32;
+    // The most recent ear stimulus may change sign while current deflection is continuous.
+    if(tail)drive[0]=1;
+    drive[1]=ear;
+    return true;
+  }
+  function step(dt){
+    for(let i=0;i<2;i++){
+      const a=Math.exp(-dt/.30),b=Math.exp(-dt/.075),d=drive[i];
+      position[i]=position[i]*b+d*(a-b)/(.075*(1/.075-1/.30));
+      drive[i]*=a;
+      if(Math.abs(position[i])<.0005&&Math.abs(drive[i])<.0005)position[i]=drive[i]=0;
+    }
+    return position;
+  }
+  return {clear,accept,step};
+}

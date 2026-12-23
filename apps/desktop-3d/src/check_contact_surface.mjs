@@ -1,5 +1,6 @@
 // Verification only. A second ordinary shaded render tags known export materials;
 // it never receives the skin classifier or reads its contact IDs to choose a point.
+import {evaluatePoseWorldMatrices} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import {createBrowserGlRenderer} from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
 const need=(v,s)=>{if(!v)throw Error(s);};
 const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -52,7 +53,11 @@ function tap(c,p){
 }
 export async function checkContactSurface(h){
   const chat=async()=>(await h.invoke('desktop_status')).chat, start=await chat(), report={};
-  const forms=['chibi','mature'];
+  const forms=['chibi','mature'], sheet=document.createElement('canvas');sheet.width=1024;sheet.height=594;
+  const out=sheet.getContext('2d');out.fillStyle='#ecf0f3';out.fillRect(0,0,1024,594);
+  const label=(s,x,y,size=16)=>{out.fillStyle='#193342';out.font=size+'px Segoe UI';out.fillText(s,x,y);};
+  label('Aqua / 触碰与回弹',18,29,23);label('r18 工程绑定 · 同一时刻、姿态和相机',310,28);
+  ['同一行：尾巴和鞋','读书 · 对照','读书 · 碰尾后'].forEach((v,i)=>label(v,[18,362,690][i],57));
   for(const form of forms){
     if(form!=='chibi')await h.switchForm(form);
     await h.posture('idle');for(let i=0;i<160;i++)h.step();
@@ -77,7 +82,7 @@ export async function checkContactSurface(h){
         for(let i=0;expected&&!evidence.returned&&i<120;i++)await sleep(15);
         const after=(await chat()).world_state.interactions;
         need(evidence.kind===expected,form+': wrong gesture '+JSON.stringify({p,expected,actual:evidence,rgba:[...rgba]}));
-        need(expected?evidence.returned&&eq(after,[...before,expected].slice(-3)):eq(before,after),form+': native touch ledger mismatch: '+JSON.stringify({before,after,expected}));
+        need(expected?evidence.returned&&evidence.accepted&&eq(after,[...before,expected].slice(-3)):eq(before,after),form+': native touch ledger mismatch: '+JSON.stringify({before,after,expected}));
         need(gl.getError()===gl.NO_ERROR,form+': contact GL error');
         return {xy:p,alpha:rgba[3],receipt:evidence.kind};
       }
@@ -99,9 +104,60 @@ export async function checkContactSurface(h){
         if(blocked)break;
       }
       need(blocked&&blocked.alpha>200,form+': no visible prop blocking otherwise visible skin');
-      report[form]={...row,samePointAfterLift:reverse,occluded:{...blocked,underlying:was}};
+      // The ordinary host remains the driven engine. A second instance starts with identical
+      // weights, pose, phase, target and held task and receives no input. One real tail tap
+      // enters the native affect ledger, then the ordinary handler drives only the local reflex.
+      const runPair=await h.matchedReader(),startPose=h.readPose(),lifeBefore=(await chat()).world_state.life;
+      await sleep(2100); // same-kind cooldown is part of the host contract
+      let visible,side;for(const a of (form==='mature'?[1.05,-1.05,0]:[0,1.05,-1.05])){
+        const rgb=ref.draw(startPose,a);visible=find(w,ht,p=>tag(rgb,offset(p,w,ht))==='tail');
+        if(visible){side=a;break;}
+      }
+      need(visible,form+': no exposed reading-tail surface');await checkedTap(visible,'tail',startPose,side);
+      h.draw(startPose,side);const again=h.capture(()=>tap(c,visible));
+      for(let i=0;i<100&&!again.returned;i++)await sleep(10);
+      need(again.returned&&again.kind==='tail'&&again.accepted===false,'repeat tail tap was accepted');
+      const rig=h.rig(),ids=patterns=>patterns.map(re=>{const i=rig.nodes.findIndex(n=>re.test(n.name));need(i>=0,'missing expected joint '+re);return i;});
+      const flukes=ids([/^(?:Q fluke|Aqua_fluke)\.L$/i,/^(?:Q fluke|Aqua_fluke)\.R$/i]);
+      const hands=ids([/^(?:J_Bip_L_Hand|hand\.L)$/i,/^(?:J_Bip_R_Hand|hand\.R)$/i]);
+      const displacement=(a,b,list)=>Math.max(...list.map(i=>Math.hypot(...[12,13,14].map(k=>a[i][k]-b[i][k]))));
+      let peak=0,hand=0,end=0,maxFrame,baseline;
+      for(let i=0;i<220;i++){
+        const [a,b]=runPair();need(eq(a.rootPosition,b.rootPosition)&&eq(a.activityPose,b.activityPose)&&eq(a.gaze,b.gaze),'changed locomotion or held reading action');
+        const wa=evaluatePoseWorldMatrices(rig.nodes,a),wb=evaluatePoseWorldMatrices(rig.nodes,b);
+        end=displacement(wa,wb,flukes);hand=Math.max(hand,displacement(wa,wb,hands));
+        if(end>peak){peak=end;maxFrame=a;baseline=b;}
+      }
+      need(peak>.001&&end<.001&&hand<.002,form+': unbounded or whole-body response '+JSON.stringify({peak,end,hand}));
+      const actual=p=>{h.draw(p,side);const a=new Uint8Array(w*ht*4),gl=c.getContext('webgl2');gl.readPixels(0,0,w,ht,gl.RGBA,gl.UNSIGNED_BYTE,a);return a;};
+      const aa=actual(maxFrame),bb=actual(baseline),mm=ref.draw(maxFrame,side),mn=ref.draw(baseline,side);let changed=0;
+      for(let i=0;i<aa.length;i+=4)if((tag(mm,i)==='tail'||tag(mn,i)==='tail')&&diff(aa,bb,i)>20)changed++;
+      const lifeAfter=(await chat()).world_state.life;
+      need(changed>10&&lifeAfter.revision===lifeBefore.revision&&eq(lifeBefore.reading,lifeAfter.reading),'visible tail response or reading continuity failed: '+changed);
+      const mmValue=x=>+(x*1000).toFixed(3);
+      // Retain ordinary color, not the ID buffer. The two reading crops use one
+      // shared rectangle around the independently identified visible tail pixels.
+      let loX=w,loY=ht,hiX=0,hiY=0;for(let i=0;i<mm.length;i+=4)if(tag(mm,i)==='tail'||tag(mn,i)==='tail'){
+        const px=(i/4)%w,py=ht-1-Math.floor(i/(4*w));loX=Math.min(loX,px);hiX=Math.max(hiX,px);loY=Math.min(loY,py);hiY=Math.max(hiY,py);}
+      const rect=[Math.max(0,loX-32),Math.max(0,loY-36),Math.min(w,hiX+33)-Math.max(0,loX-32),Math.min(ht,hiY+37)-Math.max(0,loY-36)];
+      const rowY=form==='chibi'?68:329;
+      function image(pose,rot,box,left,width){
+        h.draw(pose,rot);const factor=Math.min(width/box[2],178/box[3]),widthPx=box[2]*factor,heightPx=box[3]*factor;
+        const xx=left+(width-widthPx)/2,yy=rowY+(178-heightPx)/2;
+        out.fillStyle='#dce5eb';out.fillRect(left,rowY,width,178);out.drawImage(c,...box,xx,yy,widthPx,heightPx);
+        return (p,color)=>{out.beginPath();out.strokeStyle=color;out.lineWidth=2.1;
+          out.arc(xx+(p[0]-box[0])*factor,yy+(p[1]-box[1])*factor,4.5,0,Math.PI*2);out.stroke();};
+      }
+      const mark=image(pose,yaw,[0,0,w,ht],14,318);mark(pair.shoe,'#d9831b');mark(pair.tail,'#147bbb');
+      image(baseline,side,rect,348,322);image(maxFrame,side,rect,684,322);
+      label(form==='chibi'?'Chibi':'Mature',20,rowY+199,18);label('蓝圈：鲸尾　橙圈：鞋',105,rowY+198,15);
+      label('尾叶关节峰值位移 '+mmValue(peak)+' mm　|　手掌位移 '+mmValue(hand)+' mm　|　冷却内再次触碰：忽略',350,rowY+199,15);
+      report[form]={...row,samePointAfterLift:reverse,occluded:{...blocked,underlying:was},
+        whileReading:{tailPixels:changed,peakFlukeMm:mmValue(peak),residualFlukeMm:mmValue(end),maxPalmMm:mmValue(hand),duplicateAccepted:again.accepted,readingKept:true}};
     }finally{ref.view.dispose();}
   }
+  const blob=await new Promise(resolve=>sheet.toBlob(resolve,'image/png'));
+  await h.invoke('desktop_pose_sheet',{png:Array.from(new Uint8Array(await blob.arrayBuffer()))});
   const end=await chat();
   need(eq(start.messages,end.messages)&&eq(start.summary,end.summary)&&eq(start.memories,end.memories),'touch polluted permanent conversation');
   return {surface:report,chatTurnsAdded:end.messages.length-start.messages.length};

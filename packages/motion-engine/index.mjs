@@ -4,6 +4,7 @@
 
 import { encodeIntent, blendIntents, getSkillPrototypeVector, INTENT_DIM, SKILL_NAMES, SKILL_PROTOTYPES } from './intent_encoder.mjs';
 import { createNeuralPolicy, createNavigationPolicy, POSE_DIM, POSE_NAMES, BLENDSHAPE_START } from './neural_policy.mjs';
+import { createTouchResponse } from './touch_response.mjs';
 import { validateMotionIntent } from '../contracts/motion.mjs';
 import {
   createConstraintsLayer,
@@ -128,6 +129,7 @@ export function createMotionEngine(options = {}) {
   let gazeOverride;
   let postureGazeWeight = 1;
   let finEar;
+  const tactile=createTouchResponse();
   let tail;
   let urgency = 0.5;
   let lastFrame = null;
@@ -175,7 +177,7 @@ export function createMotionEngine(options = {}) {
     bodyGazeTarget = undefined;
     gazeOverride = undefined;
     postureGazeWeight = 1;
-    finEar = undefined;
+    finEar = undefined;tactile.clear();
     tail = undefined;
     urgency = 0.5;
     activeIntent.set(initialIntent.vector);
@@ -411,12 +413,16 @@ export function createMotionEngine(options = {}) {
     timestampMs += dt * 1000;
     const rootVelX = navigation?.rootVelX ?? pred.rootVelX;
     const rootVelZ = navigation?.rootVelZ ?? pred.rootVelZ;
+    const [tailTouch,earTouch]=tactile.step(dt),contactGain=1-.7*activityValue[2];
+    const ears=earTouch?{left:clamp((finEar?.left??0)+earTouch*contactGain,-1,1),right:clamp((finEar?.right??0)+earTouch*contactGain,-1,1)}:finEar;
     const frame = constraints.apply(q, v, phase, rootVelX, rootVelZ, dt, autoBlink, {
       navHeight: controlledHeight ? (explicitNavigation ? targetY : 0) : undefined,
       navigation,
       restYaw: explicitNavigation && Math.hypot(...relative) < .012 ? options.restYaw : undefined,
       gazeTarget,
-      finEar,
+      finEar:ears,
+      // Preserve an explicit spatial tail target; a short ear response is still available.
+      touchLift:tail?.target?0:tailTouch*contactGain,
       urgency,
       tailActivity: activeIntent[15],
       tail,
@@ -509,6 +515,8 @@ export function createMotionEngine(options = {}) {
     setIntent,
     setTarget,
     setGazeTarget,
+    noteTouch:tactile.accept,
+    clearTouch:tactile.clear,
     setTailTarget,
     setTailIntent,
     getState,

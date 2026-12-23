@@ -38,6 +38,8 @@ const attention = createTailAttention(engine);
 let toySight=null,edgeSight=null;
 function sight(owner,p){if(owner==='edge')edgeSight=p;else toySight=p;engine.setGazeTarget(edgeSight??toySight);}
 const toyGlance=createToyGlance({set:p=>sight('toy',p),project:(uv,root)=>renderer?.gazeTarget(uv,[root[0],root[1]+EYE_HEIGHT,root[2]])});
+let touchEpoch=0;
+function clearTouch(){touchEpoch++;engine.clearTouch();}
 let observeMotion, edgeSource, captureRig; // No ordinary startup source or watcher.
 
 function trackPointer(point) {
@@ -62,7 +64,7 @@ async function switchForm(next) {
   loading = $('#form').disabled = true;
   let view;
   try {
-    toyGlance.cancel();
+    clearTouch();toyGlance.cancel();
     if(edgeSource) await edgeSource.close();
     stage = 'read ' + next;
     const asset = parseGlbBrowser(await invoke('avatar_asset', { form: next }));
@@ -195,7 +197,7 @@ async function applyLife(result, observation) {
   const { life, blocked } = result;
   if(blocked && edgeSource) await edgeSource.close();
   showShelf(result);
-  if(blocked){toyGlance.cancel();toyLayer?.clear();}
+  if(blocked){clearTouch();toyGlance.cancel();toyLayer?.clear();}
   describeMotion(life, blocked);
   if (manual || (!active() && !verifying)) return;
   if (mood !== result.mood) {
@@ -270,7 +272,7 @@ async function finishMovement() {
 }
 
 async function interrupt() {
-  toyGlance.cancel();toyLayer?.clear();
+  clearTouch();toyGlance.cancel();toyLayer?.clear();
   if(edgeSource) await edgeSource.close();
   attention.reset();
   const old = stroll;
@@ -361,13 +363,14 @@ function wire(onPosture = posture, contactCheck = null) {
       if (!verifying) await visibility();
     },
     touch: async kind => {
-      toyGlance.cancel();
-      const sample=contactCheck?.current;
+      const epoch=touchEpoch,owner=renderer,sample=contactCheck?.current;
       if(sample)sample.kind=kind;
-      mood = await invoke('desktop_touch', { kind });
-      if(sample)sample.returned=true;
-      if (!nav.moving()) engine.setIntent({ prompt: currentPosture, mood, spatialTarget: [...engine.getState().frame.rootPosition] });
-      attention.restore(performance.now());
+      const result=await invoke('desktop_touch',{kind});
+      if(sample){sample.returned=true;sample.accepted=result.accepted;}
+      if(!result.accepted||epoch!==touchEpoch||owner!==renderer||loading||hidden||paused||editing||dragging)return;
+      // Record the mood for the next deliberate action; keep the currently carried
+      // book, seated support, attention contract and current route intact.
+      mood=result.mood;toyGlance.cancel();engine.noteTouch(kind);
     },
     drag: async () => {
       if (dragging || ($('#lock').checked && !editing)) return;
@@ -745,6 +748,12 @@ try {
     stage='visible skinned contact';const check={current:null};wire(posture,check);await permit(true);
     const {checkContactSurface}=await import('./check_contact_surface.mjs');
     const result=await checkContactSurface({invoke,posture,switchForm,canvas:()=>$('canvas'),rig:()=>checkRig,step:()=>stepBody(1/60),readPose:()=>frame,
+      matchedReader:async()=>{
+        const twin=await loadEngine();
+        for(const e of [engine,twin]){e.reset();e.relocate([0,0,0]);e.setIntent({prompt:'read',mood:'calm',spatialTarget:[0,0,0]});}
+        for(let i=0;i<170;i++){frame=engine.step(1/60);twin.step(1/60);}
+        return ()=>[frame=stepBody(1/60),twin.step(1/60)];
+      },
       lift:()=>{engine.setTailIntent({lift:1,extension:1});for(let i=0;i<155;i++)stepBody(1/60);const raised=frame;engine.setTailIntent(null);return raised;},
       draw:(p,yaw)=>renderer.render(p,yaw),capture:fn=>{const e={alpha:[],kind:null,returned:false};check.current=e;try{fn();}finally{check.current=null;}return e;}});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});

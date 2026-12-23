@@ -546,7 +546,7 @@ export function createConstraintsLayer(options = {}) {
     if (feet.L.planted && feet.R.planted) locomotion = 'ground';
   }
 
-  function updateTailDynamics(q, phase, dt, rootVelX, rootVelZ, tailActivity, tailControl) {
+  function updateTailDynamics(q, phase, dt, rootVelX, rootVelZ, tailActivity, tailControl, touchLift=0) {
     const rootX = q[0];
     const rootZ = q[1];
     const rootYOff = q[2];
@@ -628,7 +628,8 @@ export function createConstraintsLayer(options = {}) {
       const pitchBend = i === 0 ? tailDrivePitch[i] * 0.6
         : tailDrivePitch[i] * (0.15 + 0.12 * t) + (tailDrivePitch[i] - previousPitchDrive) * 0.86;
       const targetPitch = (tailShapeBlend > 0.001 ? control.pitch[i] : restLocalPitch)
-        + (pitchBend + (i === TAIL_BONE_COUNT - 1 ? flukeTrim : 0)) * dynamicGain;
+        + (pitchBend + (i === TAIL_BONE_COUNT - 1 ? flukeTrim : 0)) * dynamicGain
+        + touchLift*(.018+.072*t); // small distributed deflection, before spring/floor limits
 
       // Gentle banking roll driven by yaw turn & wave, tightly capped per-bone
       const targetRoll = clamp(
@@ -817,7 +818,7 @@ export function createConstraintsLayer(options = {}) {
 
     // 5. 7-bone whale tail 2nd-order dynamics + floor contact + anti-flip hard constraint.
     swimBlend = approach(swimBlend, clamp(q[2] / 0.12, 0, 1) * (locomotion !== 'ground' ? 1 : 0), dt * 3);
-    updateTailDynamics(q, phase, dt, actualDx / dt, actualDz / dt, controls.tailActivity, controls.tail);
+    updateTailDynamics(q, phase, dt, actualDx / dt, actualDz / dt, controls.tailActivity, controls.tail, controls.touchLift);
 
     // 6. Hair / FinEar / Skirt SpringBone secondary dynamics.
     updateSecondarySprings(q, v, dt, actualDx / dt, actualDz / dt, controls.finEar);

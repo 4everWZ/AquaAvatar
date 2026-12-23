@@ -76,16 +76,12 @@ pub fn desktop_cursor(window: Window) -> Option<[f64; 2]> {
 
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
-pub fn desktop_touch(state: State<'_, DesktopHostState>, kind: String) -> Result<String, String> {
+pub fn desktop_touch(state: State<'_, DesktopHostState>, kind: String) -> Result<serde_json::Value, String> {
     if !matches!(kind.as_str(), "pet" | "poke" | "tail") {
         return Err("未知接触。".into());
     }
-    state.chat.record_touch(1, &kind);
-    state
-        .chat
-        .world_context(1)
-        .map(|(world, _)| world.mood)
-        .ok_or_else(|| "状态不可用。".into())
+    let (accepted,mood)=state.chat.record_touch(1,&kind).ok_or_else(|| "状态不可用。".to_owned())?;
+    Ok(serde_json::json!({"accepted":accepted,"mood":mood}))
 }
 
 #[cfg(feature = "desktop-tauri")]

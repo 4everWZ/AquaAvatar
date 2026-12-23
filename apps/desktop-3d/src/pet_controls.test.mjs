@@ -27,7 +27,7 @@ function fixture(t) {
     Object.defineProperty(globalThis,key,{configurable:true,writable:true,value})
     t.after(() => { if (previous) Object.defineProperty(globalThis,key,previous); else delete globalThis[key] })
   }
-  let locked = false, ink = (x,y) => x >= .35 && x <= .65 && y >= .2 && y <= .8
+  let locked = false, ink = (x,y) => x >= .35 && x <= .65 && y >= .2 && y <= .8 ? 'body' : null
   const seen = {touch:[], drag:0, bubble:[], edit:[]}
   const ui = {verifying:true, prefs:() => ({lock:locked}), ink:(x,y) => ink(x,y),
     touch:async kind => {seen.touch.push(kind)}, drag:async () => {seen.drag++},
@@ -57,11 +57,19 @@ test('a transparency or toolbar-bridge race cannot start a touch, edit, chat or 
 test('a moving silhouette, capture cancellation or replaced canvas cannot confirm an old press', t => {
   const f=fixture(t)
   f.pointer('pointerdown'); f.setInk(() => false); f.pointer('pointerup')
-  f.setInk(() => true); f.pointer('pointerdown'); f.pointer('pointercancel'); f.pointer('pointerup')
+  f.setInk(() => 'body'); f.pointer('pointerdown'); f.pointer('pointercancel'); f.pointer('pointerup')
   f.pointer('pointerdown'); f.replacement(); f.pointer('pointermove',355,310); f.pointer('pointerup')
   assert.deepEqual(f.seen.touch,[])
   assert.equal(f.seen.drag,0)
 })
+
+test('an anatomically different surface moving into the same screen pixel cannot inherit a press', t => {
+  const f=fixture(t);
+  f.setInk(()=>'head');f.pointer('pointerdown',320,201);
+  f.setInk(()=>'tail');f.pointer('pointerup',320,201);assert.deepEqual(f.seen.touch,[]);
+  f.tap(320,201);f.setInk(()=>'body');f.tap(320,201);f.setInk(()=>'head');f.tap(320,201);
+  assert.deepEqual(f.seen.touch,['tail','poke','pet']);
+});
 
 test('only completed visible taps permit native double-click; a drag ending back on the pet never opens it', async t => {
   const f=fixture(t)

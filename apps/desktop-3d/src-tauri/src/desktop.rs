@@ -603,7 +603,10 @@ pub fn desktop_pose_sheet(window: Window, png: Vec<u8>) -> Result<(), String> {
     }
     let dir = local_dir().join("reviews/runtime");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    if toys { return std::fs::write(dir.join(if natural_play_check() {"toy-play-after-nap.png"} else {"toy-play.png"}),png).map_err(|e|e.to_string()); }
+    if toys {
+        let name=if std::env::args().any(|a|a=="--with-contact-surface") {"skinned-touch.png"} else if natural_play_check() {"toy-play-after-nap.png"} else {"toy-play.png"};
+        return std::fs::write(dir.join(name),png).map_err(|e|e.to_string());
+    }
     if edge_check { return std::fs::write(dir.join("window-edge-reading.png"),png).map_err(|e|e.to_string()); }
     let name = format!(
         "poses-{}-{}.png",
