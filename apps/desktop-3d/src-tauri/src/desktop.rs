@@ -203,6 +203,62 @@ fn desk_chat_fixture()->super::Chat{
 }
 
 
+// Only used by the already authorized in-memory two-HWND memory edit fixture.
+// Reply describes the received ChatRequest cards, never guesses from user text.
+#[cfg(feature = "desktop-tauri")]
+fn memory_budget_fixture()->super::Chat {
+    use aqua_companion::chat::{estimate_tokens, Backend, ChatDoneMeta, ChatRequest, CompactTurn, Failure, ProbeMeta};
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    struct Local;
+    impl Backend for Local {
+        fn probe(&self, _: &AtomicBool)->Result<ProbeMeta,Failure>{
+            Ok(ProbeMeta{ctx_size:Some(4096),persona_tokens:Some(120),..Default::default()})
+        }
+        fn run(&self,req:&ChatRequest,cancel:&AtomicBool,emit:&mut dyn FnMut(&str))->Result<ChatDoneMeta,Failure>{
+            if cancel.load(Ordering::Relaxed){return Err(Failure::Reply("隔离记忆验收已取消。"));}
+            // Gate the four synthetic foreground turns. Their words do not
+            // supply any reply identifiers or affect the receipt calculation.
+            let message=req.messages.last().filter(|m|m.role=="user")
+                .ok_or(Failure::Reply("隔离验收：缺少前台用户消息。"))?;
+            let user=message.text.rsplit_once("\n\n").map_or(message.text.as_str(),|(_,text)|text);
+            if !matches!(user,"琥珀天球 松木陀螺 绿色书签"|"早安呀"|"靛蓝纸鹤"|"绿色书签"){
+                return Err(Failure::Reply("隔离验收：意外的前台请求。"));
+            }
+            let mem_tokens:usize=req.memories.iter().map(|s|estimate_tokens(s)+4).sum();
+            // Use the same text estimator; this upper estimate includes scene and
+            // six framing tokens for every individual message (conservative).
+            let total=120+mem_tokens+estimate_tokens(&req.scene)
+                +req.summary.as_deref().map_or(0,estimate_tokens)
+                +req.messages.iter().map(|m|estimate_tokens(&m.text)+6).sum::<usize>()
+                +req.max_tokens;
+            if mem_tokens>1024||total>4096||req.max_tokens!=512{
+                return Err(Failure::Reply("隔离验收：实际请求超出记忆或总窗口预算。"));
+            }
+            let mut ids=Vec::new();
+            for text in &req.memories{
+                let id=if text.starts_with("绿色书签，后来更喜欢在安静的下午阅读海洋故事。"){"GREEN"}
+                    else{
+                        let token=text.split_whitespace().next().unwrap_or("");
+                        if token.len()!=5||!token.starts_with("MEM")||!token[3..].parse::<usize>().is_ok_and(|n|(1..=29).contains(&n)){
+                            return Err(Failure::Reply("隔离验收：实际请求含意外记忆卡。"));
+                        }
+                        token
+                    };
+                ids.push(format!("{}:{}",id,text.chars().count()));
+            }
+            emit(&format!("记忆核对｜{}｜条数={}｜记忆估算={}｜总估算={}｜窗口=4096",
+                if ids.is_empty(){"无".into()}else{ids.join(",")},req.memories.len(),mem_tokens,total));
+            Ok(ChatDoneMeta::default())
+        }
+        fn compact(&self,_:&str,_:&[CompactTurn],_:&AtomicBool)->Result<String,Failure>{
+            Err(Failure::Reply("隔离短对话验收不应压缩历史。"))
+        }
+    }
+    super::Chat::new(Some(Arc::new(Local)),super::ChatStore::in_memory(),true,Arc::new(|_,_|{}))
+}
+
+
+
 #[cfg(feature = "desktop-tauri")]
 fn packaged_texture_pixel_check()->bool{
     packaged_preview_check("--with-texture-pixels")&&scratch_review_profile().is_some()&&super::bubble_edge::host::on_named_non_input_scratch_desktop()&&
@@ -431,6 +487,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         };
         host.chat = Chat::new(backend, store, true, Arc::new(|_, _| {}));
     }
+    if memory_edit_check(){host.chat=memory_budget_fixture();}
     if desk_chat_check(){
         if app.config().identifier!=PREVIEW_ID||!host.preview_air_ball{return Err("Expected private preview desk chat verification".into());}
         host.chat=desk_chat_fixture();

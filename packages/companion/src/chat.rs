@@ -207,6 +207,8 @@ struct Session {
     last_cached_tokens: usize,
     memories: Vec<MemoryEntry>,
     next_memory_id: u64,
+    last_memory_projection: Option<Vec<u64>>,
+    memory_total_tokens: usize,
     world: WorldState,
     life_initialized: bool,
     restore_pending: bool,
@@ -231,6 +233,7 @@ impl Session {
         }
         let memories = store.load_memories(id);
         let next_memory_id = memories.iter().map(|m| m.id).max().unwrap_or(0) + 1;
+        let memory_total_tokens = memories.iter().map(|m| estimate_tokens(&m.text) + 4).sum();
         let persisted = store.load_state(id).unwrap_or_default();
         world.epoch = persisted.epoch;
         let turns = persisted.turns.into_iter().filter(|t| t.completed).map(Turn::from_stored).collect();
@@ -238,7 +241,7 @@ impl Session {
             draft: String::new(), revision: 0, turns, error: None, epoch: persisted.epoch,
             summary: persisted.summary, compaction_count: persisted.compaction_count, compaction_warning: None,
             last_prompt_tokens: persisted.last_prompt_tokens, last_cached_tokens: 0,
-            memories, next_memory_id, world, life_initialized, restore_pending: life_initialized,
+            memories, next_memory_id, last_memory_projection: None, memory_total_tokens, world, life_initialized, restore_pending: life_initialized,
             reading_visible: false,
             autonomy: AutonomySession::new(),
             pending_directive: None,
@@ -324,34 +327,134 @@ impl Session {
         }
     }
 
-    fn estimated_tokens(&self, persona_tokens: usize) -> usize {
-        self.fixed_tokens(persona_tokens, false) + estimate_tokens(&self.summary)
+    fn fixed_without_memory(&self, persona_tokens: usize, has_pending: bool) -> usize {
+        persona_tokens
+            + self.pending_directive.as_deref().map_or(0, estimate_tokens)
+            + if has_pending {
+                self.turns.back().map_or(0, Turn::tokens)
+            } else {
+                0
+            }
+    }
+
+    // Project whole confirmed cards into at most a quarter of the text context.
+    // Keep the current turn, persona, summary and output reserve ahead of cards.
+    // Reuse the archive's lexical query tokens; ties retain established card order.
+    fn memory_projection(
+        &self,
+        window: usize,
+        persona_tokens: usize,
+        has_pending: bool,
+    ) -> (Vec<&MemoryEntry>, usize) {
+        let available = window.saturating_sub(
+            reply_reserve(window)
+                + self.fixed_without_memory(persona_tokens, has_pending)
+                + estimate_tokens(&self.summary)
+                + 1,
+        );
+        let cap = available.min(window / 4);
+        // Most personal profiles are small; no query parsing, lowercasing,
+        // scoring, sorting or per-card token scan on that compatible path.
+        if self.memory_total_tokens <= cap {
+            return (self.memories.iter().collect(), self.memory_total_tokens);
+        }
+        let query = self
+            .turns
+            .back()
+            .map(|t| t.user.strip_prefix("〔附图〕\n").unwrap_or(&t.user))
+            .unwrap_or("");
+        let tokens: Vec<_> = crate::chat_store::query_tokens(query)
+            .into_iter()
+            .filter(|t| t.chars().all(char::is_alphanumeric))
+            .collect();
+        if tokens.is_empty() {
+            return (Vec::new(), 0);
+        }
+        // No explicit pin/importance field exists. For overflow profiles do not
+        // substitute unrelated oldest cards merely to fill a token allowance.
+        let mut ranked: Vec<_> = self
+            .memories
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| {
+                let hay = m.text.to_lowercase();
+                let score = tokens.iter().filter(|t| hay.contains(t.as_str())).count();
+                (score > 0).then(|| (i, score, estimate_tokens(&m.text) + 4))
+            })
+            .collect();
+        ranked.sort_by_key(|(i, score, _)| (std::cmp::Reverse(*score), *i));
+        let mut used = 0usize;
+        let mut selected = Vec::new();
+        for (i, _, cost) in ranked {
+            if cost <= cap.saturating_sub(used) {
+                used += cost;
+                selected.push(i);
+            }
+        }
+        selected.sort_unstable();
+        (selected.into_iter().map(|i| &self.memories[i]).collect(), used)
+    }
+
+    fn estimated_tokens(&self, window: usize, persona_tokens: usize, has_pending: bool) -> usize {
+        self.estimated_with_memory(
+            persona_tokens,
+            self.memory_projection(window, persona_tokens, has_pending).1,
+        )
+    }
+
+    fn estimated_with_memory(&self, persona_tokens: usize, memory_cost: usize) -> usize {
+        self.fixed_without_memory(persona_tokens, false)
+            + memory_cost
+            + estimate_tokens(&self.summary)
             + self.turns.iter().map(Turn::tokens).sum::<usize>()
     }
 
-    fn fixed_tokens(&self, persona_tokens: usize, has_pending: bool) -> usize {
-        persona_tokens
-            + self.memories.iter().map(|m| estimate_tokens(&m.text) + 4).sum::<usize>()
-            + self.pending_directive.as_deref().map_or(0, estimate_tokens)
-            + if has_pending { self.turns.back().map_or(0, Turn::tokens) } else { 0 }
-    }
-
-    fn compaction_budget(&self, window: usize, persona_tokens: usize, has_pending: bool) -> Result<CompactionBudget, Failure> {
-        CompactionBudget::compute(window, self.fixed_tokens(persona_tokens, has_pending), reply_reserve(window))
+    fn compaction_budget(
+        &self,
+        window: usize,
+        persona_tokens: usize,
+        has_pending: bool,
+    ) -> Result<CompactionBudget, Failure> {
+        let fixed = self.fixed_without_memory(persona_tokens, has_pending)
+            + self.memory_projection(window, persona_tokens, has_pending).1;
+        CompactionBudget::compute(window, fixed, reply_reserve(window))
             .map_err(|_| Failure::Reply("当前输入与固定上下文超出模型窗口。"))
     }
 
     fn occupancy_pct(&self, ctx_size: usize, persona_tokens: usize) -> u8 {
-        let est = self.estimated_tokens(persona_tokens).max(self.last_prompt_tokens);
+        let pending = self.turns.back().is_some_and(|t| !t.completed);
+        let (cards, cost) = self.memory_projection(ctx_size, persona_tokens, pending);
+        let est = self.estimated_with_memory(persona_tokens, cost);
+        let projected: Vec<_> = cards.iter().map(|m| m.id).collect();
+        let est = if self.last_memory_projection.as_ref() == Some(&projected) {
+            est.max(self.last_prompt_tokens)
+        } else {
+            est
+        };
         ((est * 100) / ctx_size.max(1)).min(100) as u8
     }
 
+    // Existing voice request carries full memory reference and has no text query.
+    // Its separate transport contract stays unchanged.
     fn build_outbound(&self, ctx_size: usize, persona_tokens: usize, include_pending: bool) -> Vec<Message> {
+        self.build_outbound_projected(
+            ctx_size,
+            persona_tokens,
+            include_pending,
+            self.memory_total_tokens,
+        )
+    }
+
+    fn build_outbound_projected(
+        &self,
+        ctx_size: usize,
+        persona_tokens: usize,
+        include_pending: bool,
+        memory_cost: usize,
+    ) -> Vec<Message> {
         let mut iter = self.turns.iter().rev();
         let current = if include_pending { iter.next() } else { None };
-        let base = persona_tokens
-            + self.memories.iter().map(|m| estimate_tokens(&m.text) + 4).sum::<usize>()
-            + estimate_tokens(&self.summary);
+        let base = persona_tokens + memory_cost + estimate_tokens(&self.summary);
         let dir_tokens = self.pending_directive.as_deref().map_or(0, estimate_tokens);
         let emergency_cap = ctx_size.saturating_sub(reply_reserve(ctx_size));
         let mut used = base + current.map_or(0, Turn::tokens) + dir_tokens;
@@ -870,7 +973,10 @@ impl Chat {
         }
         if cards != s.memories {
             self.store.save_memories(id, &cards).map_err(|_| "无法保存记忆卡，仍保留上次内容。")?;
+            s.memory_total_tokens = cards.iter().map(|m| estimate_tokens(&m.text) + 4).sum();
             s.memories = cards;
+            s.last_prompt_tokens = 0;
+            s.last_cached_tokens = 0;
             if action == "add" { s.next_memory_id += 1; } else { s.reset_cache = true; }
             s.revision += 1;
         }
@@ -916,6 +1022,7 @@ impl Chat {
                 }
                 let mut changed = false;
                 let cancel_image = state.live().is_some_and(|r| r.owner == id && r.image);
+                let cancel_send = state.live().is_some_and(|r| r.owner == id && r.kind == Kind::Send);
                 if let Some(run) = state.live().filter(|run| run.owner == id) {
                     run.cancel.store(true, Ordering::Release);
                     if run.phase != ActivityPhase::Idle {
@@ -925,6 +1032,7 @@ impl Chat {
                 }
                 let s = &mut state.sessions[id - 1];
                 if cancel_image { s.drop_unanswered_image(); }
+                if cancel_send { s.reset_cache = true; }
                 changed |= s.error.take().is_some();
                 s.pending_directive = None;
                 s.pending_interactions.clear();
@@ -1127,7 +1235,7 @@ impl Worker {
             let state = self.state.lock().map_err(|_| Failure::Offline("状态锁定失败。"))?;
             let s = &state.sessions[id - 1];
             (s.compaction_budget(state.ctx_size, state.persona_tokens, has_pending)?,
-                s.estimated_tokens(state.persona_tokens) + reply_reserve(state.ctx_size))
+                s.estimated_tokens(state.ctx_size, state.persona_tokens, has_pending) + reply_reserve(state.ctx_size))
         };
         // Plain dialogue has no tool/vision blocks eligible for L1 pruning.
         if kind != Kind::Compact && !budget.should_compact(est) { return Ok(()); }
@@ -1173,20 +1281,26 @@ impl Worker {
                         if let Some(desk)=s.desk_directive(backend.accepts_desk_language()){directive=directive.replace("</runtime_directive>",&format!("{desk}\n</runtime_directive>"));}
                         s.pending_directive=Some(directive);
                         let reserve = reply_reserve(ctx_size);
-                        if s.fixed_tokens(persona, true) + estimate_tokens(&s.summary) + reserve >= ctx_size {
+                        let (cards, memory_cost) = s.memory_projection(ctx_size, persona, true);
+                        let chosen: Vec<u64> = cards.iter().map(|m| m.id).collect();
+                        let memories = cards.iter().map(|m| m.text.clone()).collect();
+                        if s.fixed_without_memory(persona, true) + memory_cost + estimate_tokens(&s.summary) + reserve >= ctx_size {
                             return Err(Failure::Reply("当前输入、摘要与固定上下文超出模型窗口。"));
                         }
-                        if compact_err && s.estimated_tokens(persona) + reserve >= ctx_size {
+                        if compact_err && s.estimated_with_memory(persona, memory_cost) + reserve >= ctx_size {
                             s.compaction_warning = Some("自动压缩失败，本次发送已临时裁剪最早历史。".into());
                         }
-                        let reset_cache = std::mem::take(&mut s.reset_cache);
+                        let projection_changed = s.last_memory_projection.as_ref().is_some_and(|old| old != &chosen)
+                            || (s.last_memory_projection.is_none() && chosen.len() != s.memories.len());
+                        s.last_memory_projection = Some(chosen);
+                        let reset_cache = std::mem::take(&mut s.reset_cache) || projection_changed;
                         // Never reuse a media turn's visual KV for a subsequent text or another pet.
                         if image.is_some() { s.reset_cache = true; }
                         ChatRequest {
-                            messages: s.build_outbound(ctx_size, persona, true),
+                            messages: s.build_outbound_projected(ctx_size, persona, true, memory_cost),
                             scene: s.world.scene().as_str().to_owned(),
                             summary: (!s.summary.is_empty()).then(|| s.summary.clone()),
-                            memories: s.memories.iter().map(|m| m.text.clone()).collect(),
+                            memories,
                             max_tokens: reserve,
                             reset_cache,
                         }
@@ -1358,6 +1472,7 @@ impl Worker {
             Err(Failure::Reply(message)) => { state.health = Connection::Ready; Some(message.to_owned()) }
         };
         let s = &mut state.sessions[id - 1];
+        if active.kind == Kind::Send && error.is_some() { s.reset_cache = true; }
         if active.image && error.is_some() { s.drop_unanswered_image(); }
         s.error = error;
         if active.kind == Kind::Send {

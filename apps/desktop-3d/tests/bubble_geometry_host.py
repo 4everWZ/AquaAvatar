@@ -437,6 +437,13 @@ def main():
                     report=memory_report[0] if len(memory_report)==1 else {'error':'missing/duplicate native result'}
                     keys=('createdAtSame','actualDestroyBeforeReopen','actualDestroyAfterReopen','cardReopened','draftSame','cancelled','ime','historySame')
                     valid=result.value==0 and report.get('memoryEdit') is True and report.get('passed') is True and report.get('cardCount')==1 and all(report.get(k) is True for k in keys)
+                    receipts=report.get('budgetReceipts', [])
+                    budget_ok=(report.get('budgetCardCount')==30 and report.get('budgetHistoryCount')==8 and
+                               report.get('budgetArchivePreserved') is True and report.get('budgetDraftCleared') is True and
+                               [r.get('count') for r in receipts]==[3,0,1,1] and
+                               all(r.get('rendered') is True and 0<=r.get('memoryEstimate',-1)<=1024 and
+                                   0<r.get('totalEstimate',0)<=4096 for r in receipts))
+                    valid=valid and budget_ok
                     report.update({'passed':valid,'exitCode':result.value})
                     stem='memory-edit-native-packaged' if opts.test_package_memory_edit else 'memory-edit-native'
                     (runtime/(stem+('.json' if valid else '-rejected.json'))).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf8')

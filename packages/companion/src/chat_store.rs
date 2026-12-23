@@ -292,7 +292,7 @@ impl ChatStore {
     }
 }
 
-fn query_tokens(query: &str) -> Vec<String> {
+pub(crate) fn query_tokens(query: &str) -> Vec<String> {
     let mut set = HashSet::new();
     let non_ascii: Vec<char> = query
         .chars()

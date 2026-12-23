@@ -433,7 +433,7 @@ fn short_history_survives_over_one_hundred_turns_under_model_window() {
     session.push("last".into());
     let window = 32768;
     let budget = session.compaction_budget(window, 100, true).unwrap();
-    assert!(!budget.should_compact(session.estimated_tokens(100) + reply_reserve(window)));
+    assert!(!budget.should_compact(session.estimated_tokens(window,100,true) + reply_reserve(window)));
     let messages = session.build_outbound(window, 100, true);
     assert_eq!(messages.len(), 301);
     assert_eq!(messages[0].text, "q0");
@@ -804,4 +804,79 @@ fn memory_edit_full_cards_and_inflight_request_keep_identity_and_next_prompt(){
     assert_eq!(next.memories[0],"改后的卡");
     assert!(next.reset_cache);
     go.send(()).unwrap();wait_for_slot(&chat);
+}
+
+#[test]
+fn memory_projection_full_cards_fit_small_text_model_and_keep_query_and_identity(){
+    struct Capture(Sender<ChatRequest>);
+    impl Backend for Capture {
+        fn probe(&self,_:&AtomicBool)->Result<ProbeMeta,Failure>{Ok(ProbeMeta{ctx_size:Some(4096),persona_tokens:Some(120),..Default::default()})}
+        fn compact(&self,_:&str,_:&[CompactTurn],_:&AtomicBool)->Result<String,Failure>{Err(Failure::Reply("unused"))}
+        fn run(&self,r:&ChatRequest,_:&AtomicBool,emit:&mut dyn FnMut(&str))->Result<ChatDoneMeta,Failure>{self.0.send(r.clone()).unwrap();emit("好。");Ok(Default::default())}
+    }
+    let(tx,rx)=mpsc::channel();
+    let chat=Chat::new(Some(Arc::new(Capture(tx))),ChatStore::in_memory(),true,Arc::new(|_,_|{}));
+    for i in 0..30 {let topic=if i==27{"蓝鲸"}else if i==29{"赤狐"}else{"石头"};
+        let card=format!("{topic}{i:02}{}","中".repeat(250));
+        chat.memory_action(1,"add",&card,None).unwrap();}
+    let all=action(&chat,1,"state","").memories;
+    action(&chat,1,"send","蓝鲸是什么？");let a=rx.recv_timeout(TIMEOUT).unwrap();wait_for_slot(&chat);
+    assert!(a.memories.contains(&all[27].text));assert!(!a.memories.contains(&all[29].text));
+    assert!(a.messages.last().unwrap().text.ends_with("蓝鲸是什么？"));
+    assert!(a.memories.iter().map(|m|estimate_tokens(m)+4).sum::<usize>()<=4096/4);
+    assert!(action(&chat,1,"state","").occupancy_pct<100);
+    action(&chat,1,"send","赤狐是什么？");let b=rx.recv_timeout(TIMEOUT).unwrap();wait_for_slot(&chat);
+    assert!(b.memories.contains(&all[29].text));assert!(!b.memories.contains(&all[27].text));assert!(b.reset_cache);
+    action(&chat,1,"send","蓝鲸是什么？");let c=rx.recv_timeout(TIMEOUT).unwrap();wait_for_slot(&chat);
+    assert_eq!(a.memories,c.memories);assert!(c.reset_cache);
+    let changed=chat.memory_edit(1,all[27].id,&all[27].text,"蓝鲸更新").unwrap();
+    assert_eq!(changed.memories.len(),30);assert_eq!(changed.memories[27].id,all[27].id);
+    action(&chat,1,"send","蓝鲸是什么？");let d=rx.recv_timeout(TIMEOUT).unwrap();wait_for_slot(&chat);
+    assert!(d.memories.contains(&"蓝鲸更新".to_owned()));assert!(d.reset_cache);
+    assert!(!d.memories.contains(&all[27].text));
+    action(&chat,1,"send",&"长".repeat(3000));wait_for_slot(&chat);
+    assert!(rx.try_recv().is_err());assert!(action(&chat,1,"state","").error.is_some());
+}
+
+#[test]
+fn memory_projection_overflow_no_match_and_true_image_path_preserve_card_order(){
+    struct Capture {tx:Sender<(bool,ChatRequest)>,failed:AtomicBool}
+    impl Backend for Capture {
+        fn probe(&self,_:&AtomicBool)->Result<ProbeMeta,Failure>{Ok(ProbeMeta{ctx_size:Some(4096),persona_tokens:Some(120),vision:true,..Default::default()})}
+        fn compact(&self,_:&str,_:&[CompactTurn],_:&AtomicBool)->Result<String,Failure>{Err(Failure::Reply("unused"))}
+        fn run(&self,r:&ChatRequest,_:&AtomicBool,emit:&mut dyn FnMut(&str))->Result<ChatDoneMeta,Failure>{
+            self.tx.send((false,r.clone())).unwrap();
+            if r.messages.last().is_some_and(|m|m.text.ends_with("蓝鲸故障？"))&&!self.failed.swap(true,Ordering::AcqRel){return Err(Failure::Reply("synthetic transport failure"));}
+            emit("确认。");Ok(Default::default())
+        }
+        fn run_image(&self,r:&ChatRequest,_:&SelectedPng,_:&AtomicBool,emit:&mut dyn FnMut(&str))->Result<ChatDoneMeta,Failure>{
+            self.tx.send((true,r.clone())).unwrap();emit("图片回复。");Ok(Default::default())
+        }
+    }
+    let(tx,rx)=mpsc::channel();let chat=Chat::new(Some(Arc::new(Capture{tx,failed:AtomicBool::new(false)})),ChatStore::in_memory(),true,Arc::new(|_,_|{}));
+    // Small card collections retain prior complete order, even without matches.
+    let small=["短卡A", "短卡B！","正常偏好"];
+    for s in small{chat.memory_action(1,"add",s,None).unwrap();}
+    action(&chat,1,"send","早上好！");let (_,small_req)=rx.recv_timeout(TIMEOUT).unwrap();wait_for_slot(&chat);
+    assert_eq!(small_req.memories,small);
+    for i in 0..27{
+        let prefix=if i==23||i==25{"蓝鲸"}else if i==26{"赤狐"}else{"石块"};
+        let card=format!("{prefix}{i:02}{}",if i==23{"甲".repeat(180)}else{"中".repeat(248)});
+        chat.memory_action(1,"add",&card,None).unwrap();
+    }
+    let cards=action(&chat,1,"state","").memories;
+    action(&chat,1,"send","你好？！");let (_,greeting)=rx.recv_timeout(TIMEOUT).unwrap();wait_for_slot(&chat);
+    assert!(greeting.memories.is_empty());assert!(greeting.reset_cache);
+    assert!(greeting.messages.last().unwrap().text.ends_with("你好？！"));
+    action(&chat,1,"send","蓝鲸？");let (_,before)=rx.recv_timeout(TIMEOUT).unwrap();wait_for_slot(&chat);
+    assert_eq!(before.memories,[cards[26].text.clone(),cards[28].text.clone()]);
+    chat.send_image(1,"赤狐？",SelectedPng::new(SMALL_PNG.into()).unwrap()).unwrap();
+    let (image,photo)=rx.recv_timeout(TIMEOUT).unwrap();wait_for_slot(&chat);
+    assert!(image);assert_eq!(photo.memories,[cards[29].text.clone()]);assert!(photo.reset_cache);
+    assert!(photo.messages.last().unwrap().text.ends_with("赤狐？"));
+    action(&chat,1,"send","蓝鲸故障？");let (_,failure)=rx.recv_timeout(TIMEOUT).unwrap();wait_for_slot(&chat);
+    assert!(action(&chat,1,"state","").error.is_some());
+    action(&chat,1,"send","蓝鲸故障？");let (_,retry)=rx.recv_timeout(TIMEOUT).unwrap();wait_for_slot(&chat);
+    assert_eq!(failure.memories,retry.memories);assert!(retry.reset_cache);
+    assert_eq!(action(&chat,1,"state","").memories,cards);
 }
