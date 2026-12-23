@@ -3,9 +3,9 @@
 // Inputs: .local/reviews/volume-graft/{chibi,mature}/water-silk/Aqua.glb.
 // Requires Chromium/Chrome/Edge, FFmpeg and FFprobe; set CHROME, FFMPEG or FFPROBE to override.
 import http from 'node:http';
-import {captureSoftMotion} from './soft_motion_camera.mjs';
+import {captureSoftMotion,rankLeafSites} from './soft_motion_camera.mjs';
 import {spawn,spawnSync} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -49,6 +49,10 @@ for(const form of (softForm?[softForm]:['chibi','mature']))for(const version of 
   if(within.startsWith('..')||path.isAbsolute(within))throw Error('Candidate path escaped review root');
   add(form+'-'+version+'.glb',await fs.readFile(real),'model/gltf-binary');
 }
+const identity=stimulus==='local-press'?{
+  asset:createHash('sha256').update(inputs.get(softForm+'-'+candidate+'.glb')).digest('hex'),
+  runtime:createHash('sha256').update(Buffer.concat([...inputs].filter(([name])=>name.startsWith('packages/')).sort(([a],[b])=>a.localeCompare(b)).flatMap(([name,buffer])=>[Buffer.from(name+'\\0'),buffer]))).digest('hex')
+}:null;
 let browser;
 const systemBrowsers=process.platform==='win32'
   ? [path.join(process.env.ProgramFiles||'C:/Program Files','Google/Chrome/Application/chrome.exe'),
@@ -174,7 +178,11 @@ import {createMotionEngine} from "./${engine}";
 import {parseGlbBrowser,createBrowserGlRenderer} from "./${renderer}";
 import {evaluatePoseWorldMatrices,getActivityAnchors,createCaudalFrameLimiter} from "./packages/aqua-avatar-runtime/src/pose_rotations.mjs";
 import {createActivityProps} from "./packages/aqua-avatar-runtime/src/activity_props.mjs";
-try {const result=await (${(softForm?captureSoftMotion:capture).toString()})({createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,getActivityAnchors,createActivityProps,createCaudalFrameLimiter},${JSON.stringify(softForm?{form:softForm,source,candidate,stimulus,response,stills}:candidate)});await fetch("./done",{method:"POST",body:JSON.stringify(result)});}catch(e){await fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.stack||e)})});}
+const local=${JSON.stringify(stimulus==='local-press')};
+const elasticGeometry=local?(await import("./packages/aqua-avatar-runtime/src/caudal_elastic.mjs")).elasticGeometry:null;
+const materialHit=local?(await import("./packages/aqua-avatar-runtime/src/leaf_indentation.mjs")).materialHit:null;
+const rankLeafSites=(${rankLeafSites.toString()});
+try {const result=await (${(softForm?captureSoftMotion:capture).toString()})({createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,getActivityAnchors,createActivityProps,createCaudalFrameLimiter,elasticGeometry,materialHit,rankLeafSites},${JSON.stringify(softForm?{form:softForm,source,candidate,stimulus,response,stills,identity}:candidate)});await fetch("./done",{method:"POST",body:JSON.stringify(result)});}catch(e){await fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.stack||e)})});}
 </script>`;
 add('test.html',Buffer.from(html),'text/html; charset=utf-8');
 let finish,proc,timer,browserLog='';const done=new Promise(resolve=>finish=resolve), prefix='/'+randomUUID()+'/';const written=new Set();

@@ -1,7 +1,20 @@
+export function rankLeafSites(g,p,site){
+  const root=site==='near-root',target=root?.40:.79,lo=root?.28:.70,hi=root?.53:.91,m=g.indentation.material,out=[];
+  for(let triangle=0;triangle<p.idx.length/3;triangle++){
+    if(g.sideOfTriangle(triangle)!=='negative-x')continue;
+    const indices=Array.from(p.idx.subarray(3*triangle,3*triangle+3)),v=[0,1,2,3].map(k=>indices.reduce((a,i)=>a+m[4*i+k]/3,0)),s=-v[0],c=v[1],d=v[2];
+    if(!(s>=lo&&s<=hi&&c>=.22&&c<=.78&&d>=.62&&v[3]>=.008))continue;
+    const q=indices.map(i=>p.pos.subarray(3*i,3*i+3)),a=Array.from(q[1],(x,k)=>x-q[0][k]),b=Array.from(q[2],(x,k)=>x-q[0][k]);
+    const area=.5*Math.hypot(a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]);
+    if(area<1e-9)continue;
+    out.push({triangle,indices,score:((s-target)/.14)**2+((c-.50)/.28)**2+((d-.85)/.32)**2+.0000003/area});
+  }
+  return out.sort((a,b)=>a.score-b.score||a.triangle-b.triangle);
+}
 // A matched, local-only diagnostic stimulus. The same callback drives both Git revisions.
 // One form per 60 fps take: front-oblique whole body, side + rear-oblique waist-to-ground.
 export async function captureSoftMotion(api, opts) {
-  const {createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,createCaudalFrameLimiter}=api;
+  const {createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,createCaudalFrameLimiter,elasticGeometry,materialHit,rankLeafSites}=api;
   const {form,candidate,source}=opts,local=opts.stimulus==='local-press',WIDTH=864,HEIGHT=1152,TICKS=local?210:461,HZ=60;
   const canvas=document.createElement('canvas');canvas.width=WIDTH;canvas.height=HEIGHT;
   const ctx=canvas.getContext('2d'),resource=await fetch('./'+form+'-'+candidate+'.glb');
@@ -58,16 +71,54 @@ export async function captureSoftMotion(api, opts) {
     if(local&&reticle.world&&activeTick<=reticle.expires){const q=project(reticle.world);if(q){ctx.strokeStyle='#973314';ctx.lineWidth=1.3;ctx.beginPath();ctx.arc(q[0],q[1],7,0,2*Math.PI);ctx.stroke();}}
     ctx.restore();
   }
-  const markerPrims=[];for(const [mi,m] of model.meshes.entries())for(const [ri,p] of m.primitives.entries())if(model.materials[p.mat]?.name?.includes('caudal cobalt'))markerPrims.push({mi,ri,p});
-  if(local&&markerPrims.length!==1)throw Error('A local contact audit requires a single known tail surface');
-  const markers=form==='chibi'?[17014,854]:[40964,25300];
-  function sourceCenter(tri,world){
-    const p=markerPrims[0].p,skin=model.skins[0],out=[0,0,0];
-    if(p.idx.length/3!==(form==='chibi'?97034:61548))throw Error('Unknown tail topology: calibrate new witnesses before a material audit');
-    for(const i of p.idx.subarray(tri*3,tri*3+3)){const pos=p.pos.subarray(i*3,i*3+3);let sum=0;for(let j=i*4;j<i*4+4;j++)sum+=p.weights[j];
-      for(let j=i*4;j<i*4+4;j++){const w=p.weights[j]/sum;if(!w)continue;const n=p.joints[j],m=skin.ibms[n],a=world[skin.joints[n]],v=[0,1,2].map(k=>m[k]*pos[0]+m[k+4]*pos[1]+m[k+8]*pos[2]+m[k+12]);
-        for(let k=0;k<3;k++)out[k]+=w*(a[k]*v[0]+a[k+4]*v[1]+a[k+8]*v[2]+a[k+12])/3;}
-    }return out;
+  const geometry=local?elasticGeometry(model):null,primitive=geometry&&model.meshes[geometry.mesh].primitives[geometry.primitive],plans=[];
+  if(local&&(!geometry?.indentation||!limiter.supportsLeafPressure||!primitive))throw Error('Missing genuine pressure-capable leaf geometry');
+  const semantic=(m,site)=>m&&m.side===-1&&m.s>=(site==='near-root'?.28:.70)&&m.s<=(site==='near-root'?.53:.91)&&m.c>=.22&&m.c<=.78&&m.d>=.62&&m.thickness>=.008;
+  function materialPoint(witness,world){
+    const {indices,barycentric}=witness,skin=model.skins[0];
+    const vertices=indices.map(i=>{
+      const pos=primitive.pos.subarray(i*3,i*3+3),out=[0,0,0];let total=0;
+      for(let j=i*4;j<i*4+4;j++)total+=primitive.weights[j];
+      if(!(total>0))throw Error('Unweighted material witness');
+      for(let j=i*4;j<i*4+4;j++){
+        const w=primitive.weights[j]/total;if(!w)continue;
+        const k=primitive.joints[j],m=skin.ibms[k],a=world[skin.joints[k]],v=[0,1,2].map(q=>m[q]*pos[0]+m[q+4]*pos[1]+m[q+8]*pos[2]+m[q+12]);
+        for(let q=0;q<3;q++)out[q]+=w*(a[q]*v[0]+a[q+4]*v[1]+a[q+8]*v[2]+a[q+12]);
+      }
+      return pose.caudalElastic?.warpVertex(geometry.mesh,geometry.primitive,i,out)??out;
+    });
+    const a=vertices[1].map((x,k)=>x-vertices[0][k]),b=vertices[2].map((x,k)=>x-vertices[0][k]),n=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],len=Math.hypot(...n);
+    if(!(len>1e-12))throw Error('Degenerate pressure triangle');
+    return {mesh:geometry.mesh,primitive:geometry.primitive,triangle:witness.triangle,indices,vertices,barycentric,normal:n.map(x=>x/len),point:[0,1,2].map(k=>vertices.reduce((a,v,i)=>a+barycentric[i]*v[k],0))};
+  }
+  function visibleAt(v,target,accept){
+    const q=v.projectPoint(target);if(!q)return null;
+    for(const [dx,dy] of [[0,0],[0,-1],[0,1],[-1,0],[1,0],[1,1],[-1,-1],[1,-1],[-1,1]]){
+      const screen=[q[0]+dx/C,q[1]+dy/H];if(screen.some(x=>x<0||x>=1))continue;
+      const hit=v.pickElasticLeaf(...screen);
+      if(hit&&hit.mesh===geometry.mesh&&hit.primitive===geometry.primitive&&Math.hypot(...hit.point.map((a,i)=>a-target[i]))<=height*.007&&accept(hit))return {hit,screen};
+    }
+    return null;
+  }
+  if(local){
+    // Both sites are selected before any response on the same deterministic calm frame.
+    const v=views[2].v,world=evaluatePoseWorldMatrices(model.nodes,pose);
+    for(const site of ['near-root','outer-leaf']){
+      const ranked=rankLeafSites(geometry,primitive,site).slice(0,160);let plan=null;
+      for(const inputYaw of [180,150,210,135,225]){
+        if(!v.render(pose,inputYaw*Math.PI/180,false))throw Error('Cannot refresh selection camera');
+        for(const trial of ranked){
+          const target=materialPoint({...trial,barycentric:[1/3,1/3,1/3]},world).point;
+          const seen=visibleAt(v,target,h=>h.barycentric.every(x=>x>=.06)&&semantic(materialHit(geometry,h,pose.rootYaw??0,1),site));
+          if(!seen)continue;
+          const h=seen.hit,m=materialHit(geometry,h,pose.rootYaw??0,1);
+          plan={site,inputYaw,mesh:h.mesh,primitive:h.primitive,triangle:h.triangle,indices:h.indices,barycentric:h.barycentric,material:{side:m.side,s:m.s,c:m.c,d:m.d,thickness:m.thickness},initialPoint:h.point,initialScreen:seen.screen};break;
+        }
+        if(plan)break;
+      }
+      if(!plan)throw Error('No visible anatomical material point: '+site);plans.push(plan);
+    }
+    if(plans[0].triangle===plans[1].triangle||plans[1].material.s-plans[0].material.s<.17)throw Error('Material witnesses must be independent');
   }
   const reticle={world:null,expires:-1};let activeTick=0;
   const nn=names.length,worldBuffer=new Float32Array(TICKS*nn*16),contact=[],hitWitnesses=[],keyPoses={},blendFrames=[],events=[];
@@ -80,24 +131,15 @@ export async function captureSoftMotion(api, opts) {
       if(local){
         const m=k>=117?1:0,fire=m?133:48;
         if(k===fire-12||k===fire){
-          const target=sourceCenter(markers[m],evaluatePoseWorldMatrices(model.nodes,pose)),v=views[2].v;
-          // Confirm an actually visible material point. A hand cannot pass through the other leaf, shaft or a garment.
-          let xy,hit,inputYaw;
-          for(const degrees of [180,150,210,135,225]){
-            if(!v.render(pose,degrees*Math.PI/180,false))throw Error('Cannot refresh the camera at the input event');
-            const q=v.projectPoint(target);if(!q)continue;
-            for(const [dx,dy] of [[0,0],[0,-1.5],[0,1.5],[1.5,0],[-1.5,0]]){
-              xy=[q[0]+dx/C,q[1]+dy/H];if(xy.some(x=>x<0||x>=1))continue;
-              const h=v.pickElasticLeaf(...xy);if(h&&Math.hypot(...h.point.map((a,i)=>a-target[i]))<=height*.013){hit=h;inputYaw=degrees;break;}
-            }
-            if(hit)break;
-          }
-          if(!hit)throw Error('Named material site is hidden in all checked input views: '+m+' '+JSON.stringify(target));
+          const plan=plans[m],v=views[2].v,hit=materialPoint(plan,evaluatePoseWorldMatrices(model.nodes,pose));
+          if(!v.render(pose,plan.inputYaw*Math.PI/180,false))throw Error('Cannot refresh planned input camera');
+          // Verify that the exact stored material triangle is still hit by the visible surface ray.
+          const seen=visibleAt(v,hit.point,h=>h.triangle===plan.triangle&&semantic(materialHit(geometry,h,pose.rootYaw??0,1),plan.site));
+          if(!seen||!semantic(materialHit(geometry,hit,pose.rootYaw??0,1),plan.site))throw Error('Planned pressure site is occluded or invalid: '+plan.site);
           reticle.world=hit.point;reticle.expires=fire+3;
           if(k===fire){
-            if(opts.response!=='off'&&!limiter.noteElasticHit(hit,1,pose.rootYaw??0))throw Error('Exact local point was rejected');
-            // The quiet-body counterfactual isolates the local surface; full desktop taps retain their behavioral reflex.
-            hitWitnesses.push({tick:k,inputYaw,site:m?'outer-leaf':'near-root',triangle:hit.triangle,materialTriangle:markers[m],barycentric:hit.barycentric,point:hit.point,screen:xy});
+            const applied=opts.response!=='off';if(applied&&!limiter.noteElasticHit(hit,1,pose.rootYaw??0))throw Error('Exact local point rejected');
+            hitWitnesses.push({...plan,tick:k,point:hit.point,screen:seen.screen,visibleTriangle:seen.hit.triangle,visibleBarycentric:seen.hit.barycentric,visiblePoint:seen.hit.point,applied,strength:1});
             record(k,'press '+(m?'outer leaf':'same leaf near its root'));
           }
         }
@@ -134,8 +176,8 @@ export async function captureSoftMotion(api, opts) {
       const n=String(k).padStart(3,'0'),res=await fetch('./frame/'+n,{method:'POST',body:blob});if(!res.ok)throw Error('Frame write '+n);
     }
     const file='daily-review-poses-sweep.bin';
-    const meta={form,version:candidate,source,stimulus:opts.stimulus??'daily',response:opts.response??'on',nodeNames:names,poses:keyPoses,sweep:{bin:file,frames:TICKS,nodes:nn,tickRate:HZ},contacts:contact,events,hitWitnesses,blendFrames,surfaceEvaluation:blendFrames.some(x=>x.surface)?'post-skin':'linear-blend'};
+    const meta={form,version:candidate,source,stimulus:opts.stimulus??'daily',response:opts.response??'on',...(local?{contactProtocol:2,identity:opts.identity,plan:plans,initialization:{warmupTicks:180,autoBlink:false,restYaw:0,seed:null,clock:'deterministic fixed-step'}}:{}),nodeNames:names,poses:keyPoses,sweep:{bin:file,frames:TICKS,nodes:nn,tickRate:HZ},contacts:contact,events,hitWitnesses,blendFrames,cameras:views.map(v=>({label:v.label,yaw:v.yaw,crop:v.roi})),surfaceEvaluation:blendFrames.some(x=>x.surface)?'post-skin':'linear-blend'};
     for(const [name,data] of [[file,worldBuffer.buffer],['daily-review-poses.json',JSON.stringify(meta)]]){const a=await fetch('./motion/'+form+'/'+name,{method:'POST',body:data});if(!a.ok)throw Error('Failed to preserve benchmark pose trace');}
-    return {mode:local?'matched-material-only-press':'matched-deformation',form,candidate,source,width:WIDTH,height:HEIGHT,fps:HZ,frames:opts.stills?.length??TICKS,ticks:TICKS,events,establishedTicks:contact.filter(q=>q.established).length,cameras:views.map(v=>({label:v.label,yaw:v.yaw,crop:v.roi}))};
+    return {mode:local?'matched-material-only-press':'matched-deformation',form,candidate,source,width:WIDTH,height:HEIGHT,fps:HZ,frames:opts.stills?.length??TICKS,ticks:TICKS,events,...(local?{contactProtocol:2,response:opts.response??'on',identity:opts.identity,hitWitnesses,plan:plans}:{}),establishedTicks:contact.filter(q=>q.established).length,cameras:views.map(v=>({label:v.label,yaw:v.yaw,crop:v.roi}))};
   }finally{for(const v of views)v.v.dispose();}
 }
