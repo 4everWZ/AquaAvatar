@@ -4,7 +4,7 @@
 
 两款新尾形已在各自实测骨长、双叶厚宽与腰高下限速。见[整段日常实测及尚存穿模](../evaluations/results/figure-review.md#真实体型下的日常动作及碰撞)。打开 `.local/reviews/volume-graft/motion-review/supported-daily/Aqua-daily-motion.mp4` 可对照双脚和尾叶贴地、受触松支点、转步与落座。当前实验 GLB 与日用安装分开；长时间安静不会强制摆尾。
 
-当前本机隔离试用：稳定压缩包 `.local/deliveries/Aqua-Desktop-Preview.zip`，已交付的直接入口 `.local/deliveries/442a97e-preview/Aqua.exe`。双击角色会聚焦同一个聊天气泡并保留长草稿；已核实 840 字中英文草稿与回看位置、两形态编辑边界、常规版独立默认尺寸和静息停留。它使用隔离资料、原日用模型，不注册全局快捷键或连接私人设备。
+当前本机隔离试用：稳定压缩包 `.local/deliveries/Aqua-Desktop-Preview.zip`，当前直接入口 `.local/deliveries/d367d54-preview/Aqua.exe`（此前交付的 `442a97e-preview` 和 `6f6a717-preview` 仍可打开）。该包已在 RTX 3060 / WebView2 实测两款、两手共四次触球，以及拨开、聊天与过期撤销。双击角色会聚焦同一个聊天气泡并保留长草稿；已核实 840 字中英文草稿与回看位置、两形态编辑边界、常规版独立默认尺寸和静息停留。它使用隔离资料、原日用模型，不注册全局快捷键或连接私人设备。
 
 保留的旧身份离线回滚：`.local/deliveries/def99d1/Aqua.exe`，可试阅读时碰尾、「动作 → 吹个泡泡」，或在白天活泼模式下选一次小憩，等她醒来自己玩；到位或泡泡飞过时摸她，观察两种让路。此包包含[自主玩耍记录](../evaluations/results/desktop-autonomy.md#到位后三种结果)和[快速摆尾漏碰修复](../evaluations/results/desktop-autonomy.md#快摆尾两次显示之间的接触)。双形态、七项动作、移动与朝向已从这个打包可执行文件复验。原日用 `5192dee` 保留原位，没有切换设备服务或替换安装。[桌面宿主说明](../apps/desktop-3d/README.md)维护构建、配置、交互与复验命令。2026-12-22 本机严格 P0 核验通过，四张 v1 设定图均可定位。当前使用临时双形态绑定，美术和长时间陪伴仍待验收。
 
