@@ -41,7 +41,7 @@ def main():
     modes.add_argument("--toys",action="store_true",help="Verify two visible toy props and native route receipts on this non-input desktop.")
     modes.add_argument("--self-play",action="store_true",help="Watch one natural desktop nap and its result in real elapsed time, up to five minutes.")
     modes.add_argument("--contact",action="store_true",help="Verify visible skinned head, shoe and tail contacts and occluding props on both original GLBs.")
-    modes.add_argument("--package",type=Path,help="Run --verify-desktop on a local packaged Aqua.exe on the same private desktop.")
+    modes.add_argument("--package",type=Path,help="Exercise seven real actions on both models inside a local packaged Aqua.exe on the same private desktop.")
     opts=parser.parse_args()
     flag="--verify-toy-play --with-contact-surface" if opts.contact else "--verify-toy-play --with-autonomous-wake" if opts.self_play else "--verify-toy-play" if opts.toys else "--verify-bubble-geometry"
     exe=EXE
@@ -50,7 +50,7 @@ def main():
         deliveries=(ROOT/'.local/deliveries').resolve()
         if exe.name.lower()!='aqua.exe' or exe.parent.parent!=deliveries:
             raise SystemExit('Choose an Aqua.exe in this checkout\'s .local/deliveries directory.')
-        flag='--verify-desktop'
+        flag='--verify-actions'  # A non-input desktop has no Explorer notification tray.
     if not exe.is_file():
         raise SystemExit('Build the desktop-tauri debug executable first.')
     name = f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'
