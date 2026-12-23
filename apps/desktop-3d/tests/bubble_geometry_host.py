@@ -98,7 +98,10 @@ def main():
             reader=threading.Thread(target=report,daemon=True)
             reader.start()
             try:
-                if wait(child.process,310000 if opts.self_play else 90000)!=0:
+                # Contact renders multi-angle occlusion/deformation controls on two full skins in software WebGL;
+                # this is the whole diagnostic budget, not the allowed latency of an individual input.
+                budget_ms=310000 if opts.self_play else 240000 if opts.contact else 90000
+                if wait(child.process,budget_ms)!=0:
                     checked(terminate(child.process,124),'stop timed-out verification host')
                     wait(child.process,3000)
                     raise RuntimeError('private desktop verification timed out')

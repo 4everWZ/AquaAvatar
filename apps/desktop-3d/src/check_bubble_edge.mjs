@@ -22,8 +22,11 @@ export async function bubbleGeometryCheck(){
       }else if(op==='allow'){
         button.scrollIntoView({block:'center'});const b=button.getBoundingClientRect();
         valid(!button.disabled&&button.getAttribute('aria-pressed')==='false'&&b.top>=0&&b.bottom<=innerHeight,'grant unavailable in actual settings');
-        button.click();await until('no stable geometry '+note.textContent,()=>button.getAttribute('aria-pressed')==='true'&&note.dataset.phase==='still');
-        const v=await view();valid(v.session!=null&&v.phase==='still'&&!('rect'in v),'native state mismatch');detail=v.session;
+        button.click();await until('no matching visible and fresh native geometry '+note.textContent,async()=>{
+          if(button.getAttribute('aria-pressed')!=='true'||note.dataset.phase!=='still')return false;
+          const v=await view();valid(!('rect'in v),'raw window geometry leaked into the status');
+          if(v.session==null||v.phase!=='still')return false;detail=v.session;return true;
+        });
       }else if(op==='moving'){
         await until('no visible moving state',()=>note.dataset.phase==='moving');
         await until('no stable state after move',()=>note.dataset.phase==='still');detail='moving→still';

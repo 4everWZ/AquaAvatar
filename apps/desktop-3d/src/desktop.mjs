@@ -479,6 +479,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
         await bubble('follow');
       }
     },
+    inkRow:(xs,y)=>renderer.contactsOnRow(xs,y).map(hit=>hit.part==='prop'?null:hit.part),
     ink: (x,y) => {
       const hit=renderer.contactAt(x,y);
       if(contactCheck?.current)contactCheck.current.alpha.push(hit.alpha);
@@ -623,7 +624,7 @@ try {
     const {checkPointerGestures}=await import('./check_contact_surface.mjs');
     const result=await checkPointerGestures({trace,invoke,doubleClickMs,switchForm,posture,
       settle:()=>{for(let i=0;i<180;i++)stepBody(1/60);render(renderer,$('canvas'));},
-      nav,canvas:()=>$('canvas'),hit:(x,y)=>renderer.contactAt(x,y).part,
+      nav,canvas:()=>$('canvas'),hit:(x,y)=>renderer.contactAt(x,y).part,hitRow:(xs,y)=>renderer.contactsOnRow(xs,y).map(hit=>hit.part),
       lock:value=>{if($('#lock').checked!==value)$('#lock').click();},
       closeBubble:()=>bubble('close')});
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});

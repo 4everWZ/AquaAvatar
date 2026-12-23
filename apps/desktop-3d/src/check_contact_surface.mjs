@@ -297,10 +297,16 @@ export async function checkPointerGestures(h){
       const yy=Math.round(y*ht),xs=[];
       // Start at the center and bracket the actual same-row visible head.
       const mid=Math.round(w/2);
-      if(h.hit(mid/w,yy/ht)!=='head')continue;
-      let lo=mid,hi=mid;
-      for(let x=mid-5;x>=0&&h.hit(x/w,yy/ht)==='head';x-=5)lo=x;
-      for(let x=mid+5;x<w&&h.hit(x/w,yy/ht)==='head';x+=5)hi=x;
+      const coordinates=Array.from({length:2*Math.floor((w/2-1)/5)+1},(_,i)=>mid+5*(i-Math.floor((w/2-1)/5)));
+      const parts=h.hitRow(coordinates.map(x=>x/w),yy/ht),center=coordinates.indexOf(mid);
+      if(parts[center]!=='head')continue;
+      let left=center,right=center;
+      while(left>0&&parts[left-1]==='head')left--;
+      while(right+1<parts.length&&parts[right+1]==='head')right++;
+      for(const j of new Set([0,Math.max(0,left-1),left,center,right,Math.min(right+1,parts.length-1),parts.length-1])){
+        fail(parts[j]===h.hit(coordinates[j]/w,yy/ht),'batched material read disagrees with a single true ray ('+coordinates[j]+','+yy+')');
+      }
+      const lo=coordinates[left],hi=coordinates[right];
       xs.push(lo,hi,yy);if(!best.length||hi-lo>best[1]-best[0])best=xs;
     }
     fail(best.length&&best[1]-best[0]>=30,'no real head chord');
@@ -310,7 +316,7 @@ export async function checkPointerGestures(h){
   for(const form of ['chibi','mature']){
     await h.switchForm(form);await h.invoke('window_location',{target:[.5,1],stroll:null});await h.nav.sync();
     await h.posture('idle');h.settle();
-    const {p,span}=headChord(),step=Math.max(10,Math.min(18,Math.floor(span/3)));
+    let {p,span}=headChord(),step=Math.max(10,Math.min(18,Math.floor(span/3)));
     const transcript=(await state()).messages.length;
     const {listen,emit}=window.__TAURI__.event;
     let page=null,last=null,readyCount=0;
@@ -328,11 +334,13 @@ export async function checkPointerGestures(h){
     fail(after.attempts===before.attempts+1&&after.receipts===before.receipts+1&&after.accepted===before.accepted+1,'single receipt not exactly once');
     fail(JSON.stringify(native)===JSON.stringify([...ledger,'pet'].slice(-3)),'single native ledger mismatch');
     rows.push({form,case:'单点',span,immediate:instant.reflections-before.reflections,receipt:after.accepted-before.accepted});
-    before=counters();tap(p);await wait(75);tap(p);dbl(p);dbl(p);await wait(delay);
+    before=counters();tap(p);await wait(75);tap(p);const openAt=performance.now();dbl(p);dbl(p);await wait(delay);
+    // A first native WebView can still be constructing after the OS double-click interval. Wait for its actual receipt, while keeping the single-touch rejection window above.
+    await untilPage('native chat-open receipt',()=>counters().bubbleReceipts>before.bubbleReceipts);
     after=counters();
     fail(after.attempts===before.attempts&&after.accepted===before.accepted&&after.bubbleRequests===before.bubbleRequests+1&&after.bubbleReceipts===before.bubbleReceipts+1,'double did not open exactly once without receipt');
     fail(after.reflections===before.reflections+1,'double micro reflection repeated');
-    rows.push({form,case:'双击',receipt:0,bubble:1,reflection:1});
+    rows.push({form,case:'双击',receipt:0,bubble:1,reflection:1,observedOpenMs:Math.round(performance.now()-openAt)});
     await untilPage('ready',()=>page!==null);
     const compact=await probePage('compact');
     fail(compact.instance===page.instance&&compact.draft.endsWith('末尾编辑标记')&&compact.reply.endsWith('回复完整结束标记')&&compact.speechTop>0&&compact.draftTop>0,'native compact fixture missing scrollable text');
@@ -349,7 +357,8 @@ export async function checkPointerGestures(h){
     }
     stopReady();stopState();await h.closeBubble();await wait(100);
     // Actual head reversals, no gesture receipt during hold, one on release.
-    await wait(2100);before=counters();pointer('pointerdown',p);pointer('pointermove',[p[0]+step,p[1]]);
+    await wait(2100);({p,span}=headChord());step=Math.max(10,Math.min(18,Math.floor(span/3)));
+    before=counters();pointer('pointerdown',p);pointer('pointermove',[p[0]+step,p[1]]);
     await wait(40);pointer('pointermove',[p[0]-step,p[1]]);await wait(200);
     pointer('pointermove',[p[0]+step,p[1]]);fail(counters().attempts===before.attempts,'rub accounted while held');
     pointer('pointerup',p);await wait(150);after=counters();

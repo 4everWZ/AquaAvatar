@@ -202,14 +202,10 @@ export function installControls(ui) {
   // has a small threshold; an open transparent margin contributes nothing.
   function horizontalHeadChord(start,canvas){
     const box=canvas.getBoundingClientRect(),step=Math.max(6,Math.min(22,12*zoom/100));
-    let extent=0;
-    for(const sign of [-1,1]){
-      for(let i=1;i<=5;i++){
-        const p=relativePoint(start.clientX+sign*i*step,start.clientY,box);
-        if(!p||p.x<0||p.x>=1||p.y<0||p.y>=1||ui.ink(p.x,p.y)!=='head')break;
-        extent+=step;
-      }
-    }
+    const center=relativePoint(start.clientX,start.clientY,box);if(!center)return 20;
+    const us=[-1,1].flatMap(sign=>Array.from({length:5},(_,i)=>center.x+sign*(i+1)*step/box.width));
+    const parts=ui.inkRow(us,center.y);let extent=0;
+    for(let side=0;side<2;side++)for(let i=0;i<5&&parts[side*5+i]==='head';i++)extent+=step;
     return Math.max(20,extent+step);
   }
   document.addEventListener('pointerdown',e=>{

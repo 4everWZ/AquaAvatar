@@ -48,6 +48,7 @@ export function createContactReader(gl) {
   } catch(error){dispose();throw error;}
   finally{gl.bindRenderbuffer(gl.RENDERBUFFER,null);gl.bindFramebuffer(gl.FRAMEBUFFER,previous);}
   function dispose(){gl.deleteRenderbuffer(depth);gl.deleteRenderbuffer(color);gl.deleteFramebuffer(fb);}
+  function decode(data,i=0){const r=data[i],g=data[i+1],b=data[i+2],alpha=data[i+3];return {part:alpha<=6?null:r&&g&&b?'prop':r?'head':b?'tail':g?'body':null,alpha};}
   function read(u,v,w,h,draw) {
     if(!Number.isFinite(u)||!Number.isFinite(v)||u<0||u>=1||v<0||v>=1||!w||!h||!draw)return {part:null,alpha:0};
     const x=Math.floor(u*w),y=h-1-Math.floor(v*h);
@@ -57,8 +58,38 @@ export function createContactReader(gl) {
       gl.clearColor(0,0,0,0);gl.depthMask(true);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
       draw();gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
     }finally{gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,w,h);}
-    const [r,g,b,alpha]=rgba;
-    return {part:alpha<=6?null:r&&g&&b?'prop':r?'head':b?'tail':g?'body':null,alpha};
+    return decode(rgba);
   }
-  return {read,dispose};
+  // Batch horizontal material samples at one Y into one geometry pass and one readback.
+  // The normal pointer probe owns its separate 1px reader, so a stroked head never
+  // enlarges the steady-state target. Keep a strip budget even on a very wide display.
+  let capacity=1,strip=rgba;
+  function row(xs,v,w,h,draw){
+    const result=Array.from(xs,()=>({part:null,alpha:0}));
+    if(!Number.isFinite(v)||v<0||v>=1||!w||!h||!draw)return result;
+    const hits=xs.flatMap((u,i)=>Number.isFinite(u)&&u>=0&&u<1?[{i,x:Math.floor(u*w)}]:[]).sort((a,b)=>a.x-b.x);
+    const y=h-1-Math.floor(v*h);
+    try{
+      for(let begin=0;begin<hits.length;){
+        const x=hits[begin].x;let end=begin+1;
+        while(end<hits.length&&hits[end].x-x<1024)end++;
+        const width=hits[end-1].x-x+1;
+        gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+        if(width>capacity){
+          const next=2**Math.ceil(Math.log2(width));
+          gl.bindRenderbuffer(gl.RENDERBUFFER,color);gl.renderbufferStorage(gl.RENDERBUFFER,gl.RGBA8,next,1);
+          gl.bindRenderbuffer(gl.RENDERBUFFER,depth);gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,next,1);
+          gl.bindRenderbuffer(gl.RENDERBUFFER,null);
+          if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('incomplete contact strip');
+          capacity=next;strip=new Uint8Array(next*4);
+        }
+        gl.viewport(-x,-y,w,h);gl.clearColor(0,0,0,0);gl.depthMask(true);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+        draw();gl.readPixels(0,0,width,1,gl.RGBA,gl.UNSIGNED_BYTE,strip);
+        for(let k=begin;k<end;k++)result[hits[k].i]=decode(strip,(hits[k].x-x)*4);
+        begin=end;
+      }
+    }finally{gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,w,h);}
+    return result;
+  }
+  return {read,row,dispose};
 }

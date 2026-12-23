@@ -412,7 +412,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
   };
   let asset = null, prims = [], texs = [], bufs = [], assetGen = 0, disposed = false, props;
   let editorSoles;
-  let posedWorld, posedFrame, eyePivots=[], drawContact=null, contactReader=null, flukes, leafRay;
+  let posedWorld, posedFrame, eyePivots=[], drawContact=null, contactReader=null, contactRowReader=null, flukes, leafRay;
   let readyPromise = Promise.resolve();
   const jm = new Float32Array(MAX_JOINTS * 16), idM = mId(new Float32Array(16)), proj = new Float32Array(16), view = new Float32Array(16), vp = new Float32Array(16);
   const elTex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,elTex);
@@ -652,7 +652,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
   function dispose() {
     if (disposed) return;
     disposed = true;
-    drawContact=null;contactReader?.dispose();props?.dispose();
+    drawContact=null;contactReader?.dispose();contactRowReader?.dispose();props?.dispose();
     assetGen += 1;
     clearGpu();
     gl.deleteTexture(jTex);gl.deleteTexture(elTex);
@@ -736,5 +736,9 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1}={}) {
     if(!drawContact||disposed)return {part:null,alpha:0};
     return (contactReader??=createContactReader(gl)).read(x,y,canvas.width,canvas.height,drawContact);
   }
-  return { setAsset, whenTexturesReady: () => readyPromise, render, contactAt, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
+  function contactsOnRow(xs,y){
+    if(!drawContact||disposed)return xs.map(()=>({part:null,alpha:0}));
+    return (contactRowReader??=createContactReader(gl)).row(xs,y,canvas.width,canvas.height,drawContact);
+  }
+  return { setAsset, whenTexturesReady: () => readyPromise, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }
