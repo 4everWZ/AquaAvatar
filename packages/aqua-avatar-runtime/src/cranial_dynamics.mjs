@@ -33,8 +33,8 @@ function extremes(points){
   }
   return [...set].map(i=>points[i]);
 }
-function spring(state,target,omega,dt){
-  const e=state.x-target,b=state.v+omega*e,d=Math.exp(-omega*dt);
+function spring(state,target,omega,dt,d){
+  const e=state.x-target,b=state.v+omega*e;
   state.x=target+(e+b*dt)*d;
   state.v=(state.v-omega*b*dt)*d;
 }
@@ -124,10 +124,9 @@ export function createCranialDynamics(asset,rest){
     const touched=typeof touch.region==='string'&&/head|hair|ear|fin/i.test(touch.region);
     const amount=touched?clamp(touch.amount,0,1):0;
     const read=clamp(pose.activityPose?.read,0,1),nap=clamp(pose.activityPose?.nap,0,1);
-    const records=new Map();
+    const calm=1-.25*read-.6*nap,records=new Map();
     for(const b of binding.bindings){
       const contact=amount*(touchSide===0?.4:touchSide===b.side?1:b.isEar?0:.12);
-      const calm=1-.25*read-.6*nap;
       const channel=b.side<0?finite(sec.hairL):b.side>0?finite(sec.hairR):finite(sec.hairBack);
       const depth=b.depth;
       // Distinct drive on front fringe vs long rear locks; forelock pitch
@@ -142,9 +141,10 @@ export function createCranialDynamics(asset,rest){
         if(b.front){pitch=Math.min(pitch-contact*.045,0);roll*=.58;}
         yaw=clamp(finite(pose.headYaw)*-.07+contact*b.side*.024,-rad(5),rad(5));
       }
-      const target=[pitch,yaw,roll].map(x=>calm*x/Math.sqrt(depth));
-      const omega=(b.isEar?18:12)/(1+.22*(depth-1));
-      for(let k=0;k<3;k++)spring(b.state[k],target[k],omega,dt);
+      const omega=(b.isEar?18:12)/(1+.22*(depth-1)),depthNorm=Math.sqrt(depth),decay=Math.exp(-omega*dt);
+      spring(b.state[0],calm*pitch/depthNorm,omega,dt,decay);
+      spring(b.state[1],calm*yaw/depthNorm,omega,dt,decay);
+      spring(b.state[2],calm*roll/depthNorm,omega,dt,decay);
       const angles=b.state.map(s=>Math.abs(s.x)<1e-5?0:s.x);
       if(angles.some(x=>x!==0))records.set(b.i,{angles,bind:b.bind,inv:b.inv,witness:b.witness});
     }
@@ -161,15 +161,81 @@ export function ownedCranialProfile(profile,nodes){
 export function cranialColliders(profile,world){
   const b=profile.binding,h=world[b.head],s=b.shoulders.map(i=>positionOf(world[i])),a=s[0],ab=diff(s[1],a);
   const {q,scales}=bindRotation(h),inv=quatInverse(q),pos=positionOf(h),rest=b.restHead;
-  return p=>{
+  const minRadius=Math.min(...b.radii);
+  const abSquared=Math.max(1e-8,dot(ab,ab));
+  const clearance=p=>{
     const restP=transformPoint(rest,rotateVector(inv,diff(p,pos)).map((v,k)=>v/scales[k]));
     const dh=norm(diff(restP,b.faceCenter).map((v,k)=>v/b.radii[k]))-1;
-    const t=clamp(dot(diff(p,a),ab)/Math.max(1e-8,dot(ab,ab)),0,1),on=a.map((v,k)=>v+ab[k]*t);
-    return [dh*Math.min(...b.radii),norm(diff(p,on))-b.shoulderRadius];
+    const t=clamp(dot(diff(p,a),ab)/abSquared,0,1),on=a.map((v,k)=>v+ab[k]*t);
+    return [dh*minRadius,norm(diff(p,on))-b.shoulderRadius];
   };
+
+  // Precompute the current-head inverse, authored rest transform and
+  // ellipsoid-normalization as one linear chart. The same physical head
+  // and shoulder colliders are reused for every local bone in this FK pass.
+  const axes=[[1,0,0],[0,1,0],[0,0,1]].map(e=>rotateVector(inv,e));
+  const c=new Float64Array(9),shift=new Float64Array(3);
+  for(let row=0;row<3;row++){
+    shift[row]=(rest[12+row]-b.faceCenter[row])/b.radii[row];
+    for(let col=0;col<3;col++){
+      const u=axes[col];
+      c[row*3+col]=(rest[row]*(u[0]/scales[0])+rest[4+row]*(u[1]/scales[1])+
+        rest[8+row]*(u[2]/scales[2]))/b.radii[row];
+    }
+  }
+  const [px,py,pz]=pos,[ax,ay,az]=a,[dx,dy,dz]=ab;
+  let headSquared=0,shoulderSquared=0;
+  function squared(m,p){
+    const [x,y,z]=p;
+    const wx=m[0]*x+m[4]*y+m[8]*z+m[12],wy=m[1]*x+m[5]*y+m[9]*z+m[13],wz=m[2]*x+m[6]*y+m[10]*z+m[14];
+    const vx=wx-px,vy=wy-py,vz=wz-pz;
+    const hx=c[0]*vx+c[1]*vy+c[2]*vz+shift[0],hy=c[3]*vx+c[4]*vy+c[5]*vz+shift[1],hz=c[6]*vx+c[7]*vy+c[8]*vz+shift[2];
+    headSquared=hx*hx+hy*hy+hz*hz;
+    const t=clamp(((wx-ax)*dx+(wy-ay)*dy+(wz-az)*dz)/abSquared,0,1);
+    const sx=wx-(ax+dx*t),sy=wy-(ay+dy*t),sz=wz-(az+dz*t);
+    shoulderSquared=sx*sx+sy*sy+sz*sz;
+  }
+  // A chain's extremal witness set has at most six points. Reuse the
+  // Float32 transforms (same rounding as the previous solver), and retain
+  // double precision for squared monotone distance thresholds.
+  const local=new Float32Array(16),before=new Float32Array(16),after=new Float32Array(16);
+  const headMin=new Float64Array(6),shoulderMin=new Float64Array(6);
+  clearance.fastLimit=(record,entry,baseQ,parentWorld)=>{
+    const marks=record.witness;
+    matrixTRS(local,entry.t,baseQ,entry.s);
+    if(parentWorld)matrixMultiply(before,parentWorld,local);else before.set(local);
+    for(let i=0;i<marks.length;i++){
+      squared(before,marks[i]);
+      const h=Math.max(0,Math.min(1,Math.sqrt(headSquared))-.0005/minRadius);
+      const s=Math.max(0,Math.min(b.shoulderRadius,Math.sqrt(shoulderSquared))-.0005);
+      headMin[i]=h*h;shoulderMin[i]=s*s;
+    }
+    for(const factor of [1,.5,.25,.125]){
+      const delta=quatMul(record.inv,quatMul(qScale(record.angles,factor),record.bind));
+      matrixTRS(local,entry.t,quatMul(baseQ,delta),entry.s);
+      if(parentWorld)matrixMultiply(after,parentWorld,local);else after.set(local);
+      let safe=true;
+      for(let i=0;i<marks.length;i++){
+        squared(after,marks[i]);
+        const h=headSquared-headMin[i],s=shoulderSquared-shoulderMin[i];
+        // Squaring is equivalent to the original signed threshold, except
+        // for floating-point round-off exactly at its boundary. Resolve
+        // that narrow case with the original signed calculation, never
+        // grant an extra penetration tolerance.
+        if(!Number.isFinite(h)||!Number.isFinite(s)||Math.abs(h)<=1e-10||Math.abs(s)<=1e-10){
+          const base=clearance(transformPoint(before,marks[i]));
+          if(!clearance(transformPoint(after,marks[i])).every((d,j)=>d>=Math.min(0,base[j])-0.0005)){safe=false;break;}
+        }else if(h<0||s<0){safe=false;break;}
+      }
+      if(safe)return delta;
+    }
+    return null;
+  };
+  return clearance;
 }
 export function limitCranialDelta(record,entry,baseQ,parentWorld,clearance){
   if(!record)return null;
+  if(clearance.fastLimit&&record.witness.length<=6)return clearance.fastLimit(record,entry,baseQ,parentWorld);
   const local=new Float32Array(16),before=new Float32Array(16),after=new Float32Array(16);
   matrixTRS(local,entry.t,baseQ,entry.s);
   if(parentWorld)matrixMultiply(before,parentWorld,local);else before.set(local);
