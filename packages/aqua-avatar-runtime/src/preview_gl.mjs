@@ -255,6 +255,7 @@ export function parseGlbBrowser(buffer) {
             targets.push({
               name: targetNames[ti] ?? `target_${ti}`,
               posDelta: readF32(json, bin, p.targets[ti]?.POSITION),
+              nrmDelta: p.attributes?.NORMAL === undefined ? null : readF32(json, bin, p.targets[ti]?.NORMAL),
             });
           }
         }
@@ -554,7 +555,10 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
         const blendedPos = new Float32Array(s.pos);
         const posBuf = mkBuf(gl.ARRAY_BUFFER, blendedPos, s.targets?.length ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
         gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-        mkBuf(gl.ARRAY_BUFFER, s.nrm ?? new Float32Array(s.pos.length)); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+        // Only author-supplied normal targets need a mutable shading buffer.
+        const blendedNrm = s.nrm && s.targets?.some(t => t.nrmDelta?.length === s.nrm.length) ? new Float32Array(s.nrm) : null;
+        const nrmBuf = mkBuf(gl.ARRAY_BUFFER, blendedNrm ?? s.nrm ?? new Float32Array(s.pos.length), blendedNrm ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
         mkBuf(gl.ARRAY_BUFFER, s.uv ?? new Float32Array(s.pos.length / 3 * 2)); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0);
         mkBuf(gl.ARRAY_BUFFER, s.joints ?? new Uint16Array(s.pos.length / 3 * 4)); gl.enableVertexAttribArray(3); gl.vertexAttribIPointer(3, 4, gl.UNSIGNED_SHORT, 0, 0);
         mkBuf(gl.ARRAY_BUFFER, s.weights ?? new Float32Array(s.pos.length / 3 * 4)); gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 0, 0);
@@ -579,7 +583,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
         else{gl.disableVertexAttribArray(15);gl.vertexAttrib2f(15,0,0);}
         const ib = s.idx ? mkBuf(gl.ELEMENT_ARRAY_BUFFER, s.idx) : null;
         prims.push({
-          mi,pi,vao, isElastic, posBuf, blendedPos, src: s, defW: m.defaultWeights ?? [], lastMorph: '',
+          mi,pi,vao, isElastic, posBuf, blendedPos, nrmBuf, blendedNrm, src: s, defW: m.defaultWeights ?? [], lastMorph: '',
           ib, cnt: s.idx ? s.idx.length : s.pos.length / 3, it: s.idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
           skin: !!(s.joints && s.weights && next.skins.length), hasCol: Boolean(s.col), owner, mat: s.mat,
         });
@@ -601,15 +605,23 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     p.lastMorph = hash;
     const uploaded=traceSurface?new Float64Array(targets.length):null;
     p.blendedPos.set(p.src.pos);
+    p.blendedNrm?.set(p.src.nrm);
     for (let ti = 0; ti < targets.length; ti++) {
       const w = restore?restore.weights[ti]:resolveMorphWeightBrowser(targets[ti].name, bs, p.defW[ti] ?? 0);
       const d = targets[ti].posDelta;
       if(uploaded)uploaded[ti]=w;
-      if (w < 0.001 || !d) continue;
-      for (let k = 0; k < p.blendedPos.length; k++) p.blendedPos[k] += d[k] * w;
+      if (w < 0.001) continue;
+      if (d) for (let k = 0; k < p.blendedPos.length; k++) p.blendedPos[k] += d[k] * w;
+      const n = targets[ti].nrmDelta;
+      if (p.blendedNrm && n?.length === p.blendedNrm.length)
+        for (let k = 0; k < n.length; k++) p.blendedNrm[k] += n[k] * w;
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, p.posBuf);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, p.blendedPos);
+    if (p.blendedNrm) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, p.nrmBuf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, p.blendedNrm);
+    }
     if(uploaded){p.surfaceWeights=uploaded;p.surfaceUpload=(p.surfaceUpload??0)+1;}
   }
 
