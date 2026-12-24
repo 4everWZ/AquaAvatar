@@ -111,6 +111,10 @@ foreach ($form in 'chibi','mature') {
 
 ## 命令和产物
 
+已换过网格或贴图的私有候选，检查是否还带着旧二进制块：运行 `python tools/art-pipeline/direct3d/scripts/compact_review_glb.py 源.glb 新位置.glb`。工具仅重排仍有引用的缓冲和索引；重叠区、对齐、蒙皮、形态和图像字节保留。它接受单一内置二进制和已知的核心字段，有外部资源或未识别扩展时停止。原文件没有可清理的数据时不产生新文件。用 `node tools/art-pipeline/direct3d/scripts/compare_compact_glb.mjs . 源.glb 新位置.glb chibi`（或 `mature`）复核正式加载器和动作，两款仍作为私有工程候选。
+
+本次 Q 已选配色从 46,374,872 缩至 29,856,120 字节，常规有机尾从 22,977,796 缩至 13,952,072 字节；原 r18 Q 无需重写。两款的全身待机、坐姿、阅读各在四个方向做 640×520 WebView2 软件渲染，24 对原始 RGBA 均逐像素一致。按单模型普通 ZIP 分别节省 9,417,260 和 4,715,848 字节。这个结果针对文件和传输体积；日用包保持原样。图和重放命令随现有私有 `chibi/opposed-paint/preview-color-transfer.zip/lossless-working-export/` 保存。
+
 在仓库根目录使用项目固定的 pnpm 和 uv 锁。用新的两位版号替换下方的 NN，保留已有审查结果。先按[工作流](../../.agents/skills/aqua-modeling-harness/references/image-to-rigged-aqua.md#当前原画与下一次有判别力的生成)准备两组 `current-<form>` 真实面板，再备好已有候选的五个全身机位。记录明确绑定原画组；旧记录只能对照。初始化只创建缺少的记录。
 
 ```powershell
