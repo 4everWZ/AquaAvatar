@@ -218,3 +218,33 @@ test('a temporary fixation neither cancels travel nor restores a stale body targ
   assert.ok(reset.activityPose.seated > .99 && Math.abs(reset.headYaw + reset.gaze.yaw) < .08);
 });
 
+test('Mature page target yields to explicit gaze, revokes and leaves Q unchanged',()=>{
+  const point=[.01,.24,.38],home=[0,0,0],intent=prompt=>({prompt,spatialTarget:home});
+  const e=createMotionEngine({autoBlink:false,restYaw:0}),q=createMotionEngine({autoBlink:false,restYaw:0});
+  e.setIntent(intent('idle'));e.setReadingPageTarget(point,'mature');
+  assert(Math.abs(ticks(e,120).headPitch)<.1,'no page without read owner');
+  e.setIntent(intent('read'));ticks(e,130);q.setIntent(intent('read'));ticks(q,130);
+  assert.equal(q.setReadingPageTarget(point,'chibi'),false);
+  const qHead=ticks(q,90).headPitch;
+  const control=createMotionEngine({autoBlink:false,restYaw:0});control.setIntent(intent('read'));ticks(control,130);
+  assert.equal(qHead,ticks(control,90).headPitch,'Q never acquires page target');
+  assert.equal(e.setReadingPageTarget(point,'mature'),true);
+  const page=ticks(e,90);
+  assert(page.activityPose.read>.99&&page.headPitch>.34&&Math.abs(page.gaze.pitch)<.01);
+  e.setGazeTarget([.16,.65,.38]);const lift=ticks(e,20);
+  assert(page.headPitch-lift.headPitch>.15&&lift.headYaw>.04,'external cue takes existing priority');
+  e.setGazeTarget(null);const back=ticks(e,90);
+  assert(Math.abs(back.headPitch-page.headPitch)<.025,'released cue returns to current page');
+  // Current book plan withdrawn while raw read weights are still one.
+  e.setReadingPageTarget(null,'mature');const noBook=ticks(e,90);
+  assert(noBook.activityPose.read>.99&&Math.abs(noBook.headPitch)<.08);
+  e.setReadingPageTarget(point,'mature');ticks(e,90);e.step(1/60,null,{footHeld:true});
+  assert(Math.abs(ticks(e,90).headPitch)<.08,'exclusive foot owner revokes page without replay');
+  e.setReadingPageTarget(point,'mature');ticks(e,90);
+  assert.equal(e.setReadingPageTarget(point,'chibi'),false);
+  assert(Math.abs(ticks(e,90).headPitch)<.08,'changed form cannot replay page');
+  e.setReadingPageTarget(point,'mature');let previous=ticks(e,90),max=0;
+  e.setIntent(intent('idle'));
+  for(let i=0;i<90;i++){const f=e.step(1/60);max=Math.max(max,Math.abs(f.headPitch-previous.headPitch));previous=f;}
+  assert(max<.045&&previous.activityPose.read<.001&&Math.abs(previous.headPitch)<.06,'read exit retires head through bounded solver');
+});

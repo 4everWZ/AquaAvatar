@@ -148,6 +148,7 @@ def main():
     parser.add_argument('--with-anatomical-touch',action='store_true',help='Private packaged real anatomy detail and owned child mouse message/receipt verifier; no global input.')
     parser.add_argument('--with-anatomical-live-path',action='store_true',help='Same private anatomy gate, ordinary actual RAF torso, carried sleeve and early regional face/fin responses instead of fixed-heading replay.')
     parser.add_argument('--with-anatomical-cheek-path',action='store_true',help='One private live Mature sided cheek acknowledgement: real accepted clicks and generation cancellation (Python test selector only).')
+    parser.add_argument('--with-anatomical-reading-page',action='store_true',help='One private ordinary Mature read/book/sleeve/return gate using the existing trusted live path.')
     parser.add_argument('--expect-foot-anatomical',action='store_true',help='Require actual ordinary RAF foot response on both anatomical sides and both models.')
     parser.add_argument('--with-anatomical-passive-path',action='store_true',help='Independent ordinary RAF no-button native mousemove and passive permission witness.')
     parser.add_argument('--with-q-affection',action='store_true',help='Short actual private Q head-rub phrase and held-book negative on existing passive browser input lane.')
@@ -203,6 +204,7 @@ def main():
     if opts.with_anatomical_touch and not (opts.test_package_body and opts.package and opts.system_renderer): parser.error('--with-anatomical-touch requires --test-package-body --package --system-renderer')
     if opts.with_anatomical_live_path and not opts.with_anatomical_touch:parser.error('--with-anatomical-live-path requires the existing anatomical touch gate')
     if opts.with_anatomical_cheek_path and (not opts.with_anatomical_live_path or opts.expect_foot_anatomical or opts.with_anatomical_passive_path or opts.with_anatomical_passive_diagnostic or opts.with_anatomical_passive_browser_input):parser.error('--with-anatomical-cheek-path requires exclusive existing live anatomy gate')
+    if opts.with_anatomical_reading_page and (not opts.with_anatomical_live_path or opts.with_anatomical_cheek_path or opts.expect_foot_anatomical or opts.with_anatomical_passive_path or opts.with_anatomical_passive_diagnostic or opts.with_anatomical_passive_browser_input):parser.error('--with-anatomical-reading-page requires exclusive existing live anatomy gate')
     if opts.expect_foot_anatomical and not opts.with_anatomical_live_path:parser.error('--expect-foot-anatomical requires --with-anatomical-live-path')
     if opts.with_anatomical_passive_path and (not opts.with_anatomical_live_path or opts.expect_foot_anatomical):parser.error('--with-anatomical-passive-path requires live anatomy and is separate from the foot gate')
     if opts.with_q_affection and not (opts.with_anatomical_passive_path and opts.with_anatomical_passive_browser_input and not opts.with_anatomical_passive_diagnostic and opts.system_renderer):parser.error('--with-q-affection requires the exact native passive browser semantic lane, no diagnostic')
@@ -305,6 +307,8 @@ def main():
             else:os.environ.pop("AQUA_ANATOMICAL_LIVE_PATH",None)
             if opts.with_anatomical_cheek_path:os.environ["AQUA_ANATOMICAL_CHEEK_PATH"]="1"
             else:os.environ.pop("AQUA_ANATOMICAL_CHEEK_PATH",None)
+            if opts.with_anatomical_reading_page:os.environ["AQUA_VERIFY_MATURE_READING_PAGE"]="1"
+            else:os.environ.pop("AQUA_VERIFY_MATURE_READING_PAGE",None)
             if opts.with_anatomical_passive_path:os.environ["AQUA_ANATOMICAL_PASSIVE_PATH"]="1"
             else:os.environ.pop("AQUA_ANATOMICAL_PASSIVE_PATH",None)
             if opts.with_q_affection:os.environ["AQUA_VERIFY_Q_AFFECTION"]="1"
@@ -855,6 +859,30 @@ def main():
                     if image.is_file() and image.read_bytes()[:8]==bytes.fromhex('89504e470d0a1a0a'):shutil.copyfile(image,dst/image.name)
                     if not verified:raise RuntimeError('Private Mature cheek click/owner gate failed; retained: '+str(dst/'actual-live.json'))
                     print('Verified actual accepted right-face clicks, visible near-side hand and native generation cancellation.',flush=True)
+                elif opts.with_anatomical_reading_page:
+                    slip=Path(profile)/'anatomical-live-result.json'
+                    saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else {}
+                    try:report=json.loads(saved.get('report','null'))
+                    except (TypeError,ValueError):report={'error':saved.get('report')}
+                    if not isinstance(report,dict):report={'error':'No structured private Mature read-page witness'}
+                    report['nativeExitCode']=int(result.value);report['nativePassed']=saved.get('passed',False)
+                    rows=report.get('cases',[]);row=rows[0] if len(rows)==1 else {}
+                    page=row.get('pageAttention') or {};exit_page=report.get('pageExit') or {}
+                    image=Path(profile)/'Aqua-anatomical-live-mature.png'
+                    verified=(result.value==0 and saved.get('passed') is True and report.get('inputMode')=='native-owned-child'
+                        and report.get('pageOnly') is True and report.get('verifiedReadProfile')=='r18-contact-phase-mature-rounded' and not report.get('issues')
+                        and row.get('form')=='mature' and row.get('posture')=='read' and row.get('detail',{}).get('region')=='sleeve'
+                        and row.get('raw',{}).get('trusted') is True and row.get('counts',{}).get('accepted')==1 and not row.get('fail')
+                        and all(row.get('readingGates',{}).get(k) is True for k in ('control','actual','samePhase'))
+                        and page.get('ok') is True and page.get('bookCurrent') is True and exit_page.get('ok') is True
+                        and image.is_file() and image.read_bytes()[:8]==bytes.fromhex('89504e470d0a1a0a'))
+                    dst=ROOT/'.local/reviews/reading-attention/native'
+                    if not verified:dst=dst/'rejected'
+                    dst.mkdir(parents=True,exist_ok=True)
+                    (dst/'actual-live.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                    if image.is_file() and image.read_bytes()[:8]==bytes.fromhex('89504e470d0a1a0a'):shutil.copyfile(image,dst/image.name)
+                    if not verified:raise RuntimeError('Mature reading page native gate failed; retained: '+str(dst/'actual-live.json'))
+                    print('Verified actual standing Mature book-page aim, one trusted sleeve cue, recovery and page owner retirement.',flush=True)
                 elif opts.with_anatomical_live_path:
                     slip=Path(profile)/'anatomical-live-result.json'
                     saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else {}

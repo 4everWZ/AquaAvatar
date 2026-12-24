@@ -144,6 +144,7 @@ export function createMotionEngine(options = {}) {
   let explicitNavigation = false;
   let bodyGazeTarget;
   let gazeOverride;
+  let readingPage=null,readingPageRelease=false;
   let postureGazeWeight = 1;
   let finEar;
   const tactile=createTouchResponse(), embodiedTouch=createEmbodiedTouch();
@@ -224,7 +225,7 @@ export function createMotionEngine(options = {}) {
     targetZ = 0;
     explicitNavigation = false;
     bodyGazeTarget = undefined;
-    gazeOverride = undefined;
+    gazeOverride = undefined;readingPage=null;readingPageRelease=false;
     postureGazeWeight = 1;
     finEar = undefined;tactile.clear();embodiedTouch.clear();contactBase=null;
     tail = undefined;
@@ -352,6 +353,14 @@ export function createMotionEngine(options = {}) {
     gazeOverride = target === null ? undefined : validateMotionIntent({ prompt: 'gaze', gazeTarget: target }).gazeTarget;
   }
 
+  // Subordinate activity target from the actual displayed book. External
+  // attention retains the existing world-space gaze override and priority.
+  function setReadingPageTarget(target,form){
+    if(form!=='mature'){readingPage=null;readingPageRelease=false;return false;}
+    if(target===null){if(readingPage)readingPageRelease=true;readingPage=null;return false;}
+    readingPage={target:validateMotionIntent({prompt:'gaze',gazeTarget:target}).gazeTarget,form};readingPageRelease=false;return true;
+  }
+
   /** Update the tracked point of an existing tail intent without touching the body target. */
   function setTailTarget(target) {
     if (!tail) return false;
@@ -393,6 +402,15 @@ export function createMotionEngine(options = {}) {
     const dt = clamp(Number.isFinite(dtInput) ? dtInput : DEFAULT_DT, MIN_DT, MAX_DT);
     updateActivity(dt);
     const gazeTarget = gazeOverride ?? bodyGazeTarget;
+    if(readingPage&&(activity!=='read'||activityValue[1]<=.70||footHeld||lastFrame.locomotion!=='ground'||!lastFrame.footContacts?.L?.planted||!lastFrame.footContacts?.R?.planted)){readingPage=null;readingPageRelease=true;}
+    const pageGaze=!gazeTarget?readingPage:null;
+    const activeGazeTarget=gazeTarget??pageGaze?.target;
+    // An actual page can be retired before the old raw read weights settle.
+    // Return the already-steered head through the same neck solver, not the
+    // former abrupt high-stiffness locomotion/rest spring.
+    const releasingPage=!activeGazeTarget&&readingPageRelease;
+    if(releasingPage&&Math.max(Math.abs(q[4]),Math.abs(q[5]))<.012&&Math.max(Math.abs(v[4]),Math.abs(v[5]))<.08)readingPageRelease=false;
+    const steeringGaze=activeGazeTarget||releasingPage;
 
     // 1. Exponentially blend activeIntent -> targetIntent (smooth mid-motion switching).
     const blendAlpha = 1 - Math.exp(-dt / intentSmoothSec);
@@ -475,7 +493,7 @@ export function createMotionEngine(options = {}) {
     const rest = controlledHeight ? 1 - travel : 0;
     for (let i = 2; i < POSE_DIM; i++) {
       if (controlledHeight && (i === 2 || i === 3 || (i >= 14 && i <= 17))) continue;
-      if (gazeTarget && [4, 5, BLENDSHAPE_START + 6, BLENDSHAPE_START + 7].includes(i)) continue;
+      if (steeringGaze && [4, 5, BLENDSHAPE_START + 6, BLENDSHAPE_START + 7].includes(i)) continue;
       let velocity = v[i] + accel[i] * dt;
       if (controlledHeight && i === BLENDSHAPE_START + 4) {
         // Learned partial blinks recur on every stride, even while standing.
@@ -527,7 +545,8 @@ export function createMotionEngine(options = {}) {
       navigation,
       restYaw: routeDecision?routeDecision.parkYaw:(explicitNavigation && Math.hypot(...relative) < .012 ? options.restYaw : undefined),
       routeSupport:routeDecision,
-      gazeTarget,
+      gazeTarget:activeGazeTarget,
+      readingGazeForm:pageGaze?.form,readingGazeRelease:releasingPage,
       finEar:ears,
       // Preserve an explicit spatial tail target; a short ear response is still available.
       touchLift:tail?.target?0:tailTouch*contactGain,
@@ -558,7 +577,7 @@ export function createMotionEngine(options = {}) {
     }
     // Hand off the visible head/eye pose, not just the underlying policy state:
     // an instant switch would snap the irises between a held object and a cue.
-    const postureGoal = gazeTarget ? 0 : 1;
+    const postureGoal = steeringGaze ? 0 : 1;
     if (postureGazeWeight !== postureGoal) {
       postureGazeWeight += (postureGoal - postureGazeWeight) * -Math.expm1(-dt / .12);
       if (Math.abs(postureGoal - postureGazeWeight) < 1e-4) postureGazeWeight = postureGoal;
@@ -652,6 +671,7 @@ export function createMotionEngine(options = {}) {
     setIntent,
     setTarget,
     setGazeTarget,
+    setReadingPageTarget,
     requestRestFacing:(yaw=options.restYaw)=>routeCalibrated&&(routeSupport?.face(yaw,lastFrame)??false),
     setRouteSupportFeet:(calibration,handoffWitness,measuredFootfalls=false,makeStride=null)=>{
       const ok=routeSupport?.setFeet(calibration,handoffWitness,measuredFootfalls)??false;

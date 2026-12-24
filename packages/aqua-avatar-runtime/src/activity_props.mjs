@@ -17,6 +17,22 @@ export function activityBookFrame({hands,forward:f,scale}, read) {
   return {w,vertical,outward,spine};
 }
 
+// One actual readable point on the inner upper part of the open page.
+// The page slab is the same material at normal*(-.075-.065)*w as draw();
+// the point is inside its actual edge/vertical extents, not a screen ray.
+export function activityBookPagePoint(anchors,read){
+  const {w,vertical,outward,spine}=activityBookFrame(anchors,read);
+  const f=anchors.forward,right=[f[2],0,-f[0]];
+  const edge=offset(times(right,.94),outward,-.34),normal=offset(times(outward,.94),right,.34);
+  return offset(offset(offset(spine,edge,.12*w),normal,-.14*w),vertical,.30*w);
+}
+export function bookPageGazeTarget(anchors,read,eye,height,solverEye){
+  if(!anchors||!Number.isFinite(read)||read<=.05||!Number.isFinite(height)||height<=0||
+     !eye?.every(Number.isFinite)||eye.length!==3||!solverEye?.every(Number.isFinite)||solverEye.length!==3)return null;
+  const page=activityBookPagePoint(anchors,read);
+  return page.every(Number.isFinite)?page.map((v,i)=>solverEye[i]+(v-eye[i])/height):null;
+}
+
 export function createActivityProps(gl, L) {
   const vao = gl.createVertexArray(), buffer = gl.createBuffer();
   gl.bindVertexArray(vao);

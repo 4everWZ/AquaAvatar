@@ -11,7 +11,7 @@ import {prepareSeatedRear,seatedRearPalette} from './seated_rear.mjs';
 // Supports up to 256 joints via RGBA32F DataTexture, glTF 2.0 sparse accessors, runtime BlendShapes + aliases,
 // COLOR_0, doubleSided, alphaMode (OPAQUE/MASK/BLEND) + alphaCutoff, non-skinned node transforms, and Chibi/Mature rigs.
 import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples, prepareSwingSoleClearance, getActivityAnchors, faceWeights, getAirBallArmBindings } from './pose_rotations.mjs';
-import { createActivityProps, activityBookFrame } from './activity_props.mjs';
+import { createActivityProps, activityBookFrame, bookPageGazeTarget } from './activity_props.mjs';
 import {footSkinSamples,projectSoles} from './sole_probe.mjs';
 import { createFlukeProbe } from './fluke_contact.mjs';
 import {createRegionBinding,detailedContactAttribute} from './contact_regions.mjs';
@@ -798,6 +798,18 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     const eye=[12,13,14].map(k=>(l[k]+r[k])*.5);
     return projectFaceTarget(point,vp,eye,asset.height,solverEye);
   }
+  // Only the actual previously submitted object on the current owner is a
+  // valid reading target. No fabricated page for a revoked/hidden book.
+  function readingPageTarget(plan,solverEye){
+    if(disposed||!posedWorld||!posedFrame||lastActivityPose!==posedFrame||
+       plan?.status!=='selected'||plan.activity!=='read'||plan.support!=='feet'||plan.motor!=='read'||plan.object!=='book'||lastActivityDraw?.plan!==plan||lastActivityDraw.object!=='book'||eyePivots.some(i=>i<0))return null;
+    const read=presentedHandActivity(posedFrame.activityPose,plan).read;
+    if(read<.70)return null; // hand ownership and actual page extent must be established
+    const anchors=getActivityAnchors(asset.nodes,posedWorld,posedFrame);
+    const eye=[12,13,14].map(k=>(posedWorld[eyePivots[0]][k]+posedWorld[eyePivots[1]][k])*.5);
+    return bookPageGazeTarget(anchors,read,eye,asset.height,solverEye);
+  }
+
   // Called at a completed visible body hit, before delayed single-tap arbitration.
   function bodyTouchSight(point,solverEye,liftFromBook=false){
     if(disposed||!posedWorld||eyePivots.some(i=>i<0)||!Array.isArray(point)||point.length!==2||!point.every(Number.isFinite)||point.some(x=>x<0||x>=1))return null;
@@ -948,5 +960,5 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(!traceSurface||!skinOnly||!asset||disposed||privateClassicSkin)return false;
     privateClassicSkin=true;try{return render(...args);}finally{privateClassicSkin=false;}
   }
-  return { activityDrawReceipt:expected=>!disposed&&lastActivityPose===expected?lastActivityDraw:null, figureFinish, swingSoleClearance, diagnosticClassicMatureSkin, figureEffectInfo:()=>skinOnly?finish.info():null, diagnosticClassicRearPaint, deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,matureFloorRestInfo,replayDrawnSurface,viewProjection,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, textureUploadInfo:()=>textureInfo&&{...textureInfo}, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
+  return { activityDrawReceipt:expected=>!disposed&&lastActivityPose===expected?lastActivityDraw:null, figureFinish, swingSoleClearance, diagnosticClassicMatureSkin, figureEffectInfo:()=>skinOnly?finish.info():null, diagnosticClassicRearPaint, deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,matureFloorRestInfo,replayDrawnSurface,viewProjection,bodyTouchSight,readingPageTarget,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, textureUploadInfo:()=>textureInfo&&{...textureInfo}, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }

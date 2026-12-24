@@ -491,6 +491,7 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
             _=>serde_json::Value::Null,
         };
     }
+    result["anatomicalReadingPage"]=(app.config().identifier==PREVIEW_ID && state.preview_air_ball && verification::anatomical_touch_live_path() && state.anatomical_rest_profile==Some(walking_profile::CONTACT_PHASE_ROUNDED) && std::env::var("AQUA_VERIFY_MATURE_READING_PAGE").as_deref()==Ok("1")).into();
     result["anatomicalPassiveLivePath"]=(state.preview_air_ball && verification::anatomical_touch_live_path() && std::env::var("AQUA_ANATOMICAL_PASSIVE_PATH").ok().as_deref()==Some("1")).into();
     result["anatomicalQAffection"]=(state.preview_air_ball && verification::anatomical_touch_live_path() && state.anatomical_rest_profile==Some(walking_profile::CONTACT_PHASE_ROUNDED) && std::env::var("AQUA_ANATOMICAL_PASSIVE_PATH").as_deref()==Ok("1") && std::env::var("AQUA_ANATOMICAL_PASSIVE_BROWSER").as_deref()==Ok("1") && std::env::var("AQUA_VERIFY_Q_AFFECTION").as_deref()==Ok("1")).into();
     result["anatomicalPassiveDiagnostic"]=(state.preview_air_ball && verification::anatomical_touch_live_path() && std::env::var("AQUA_ANATOMICAL_PASSIVE_PATH").ok().as_deref()==Some("1") && std::env::var("AQUA_ANATOMICAL_PASSIVE_DIAGNOSTIC").ok().as_deref()==Some("1")).into();

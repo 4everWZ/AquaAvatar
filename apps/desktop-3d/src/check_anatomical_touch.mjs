@@ -1,7 +1,8 @@
 // Private actual renderer/ordinary handlers, not a second touch implementation.
 import {evaluatePoseWorldMatrices,getActivityAnchors} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import {footSkinSamples,skinSoleWitness} from '../../../packages/aqua-avatar-runtime/src/sole_probe.mjs';
-import {bindRotation,quatMul,quatInverse} from '../../../packages/aqua-avatar-runtime/src/pose_math.mjs';
+import {activityBookPagePoint} from '../../../packages/aqua-avatar-runtime/src/activity_props.mjs';
+import {bindRotation,quatMul,quatInverse,rotateVector,unit,subtract} from '../../../packages/aqua-avatar-runtime/src/pose_math.mjs';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)),need=(v,s)=>{if(!v)throw Error(s);};
 const key=q=>q?.detail? q.detail.region+':'+(q.detail.side??''):q?.part??'blank';
 const wanted=[
@@ -304,7 +305,8 @@ export async function checkAnatomicalTouch(h){
  // The ordinary RAF branch never advances, retimes or redraws a pose itself.
  // Capture witnesses only in the actual tick after the production render.
  async function livePath(){
-  const live=h.live, cases=[], headCases=[], footCases=[], sheets=new Map();let last=null,request=null,area=null,fault=null,draws=0,readStableSince=null;
+  const live=h.live,pageOnly=live.readingPageOnly===true, cases=[], headCases=[], footCases=[], sheets=new Map();let last=null,request=null,area=null,fault=null,draws=0,readStableSince=null,pageExit=null;
+  const restHead=new WeakMap();
   const awaitIt=async(fn,ms,label)=>{
    const t=performance.now();while(!fn()&&performance.now()-t<ms){if(fault)throw fault;await sleep(10)}
    if(fault)throw fault;need(fn(),'ordinary RAF timeout: '+label);
@@ -312,7 +314,7 @@ export async function checkAnatomicalTouch(h){
   const shot=draw=>{
    const b=draw.canvas.getBoundingClientRect(),c=document.createElement('canvas');c.width=Math.round(b.width);c.height=Math.round(b.height);
    c.getContext('2d').drawImage(draw.canvas,0,0,c.width,c.height);
-   const p=draw.pose;return {pic:c,t:draw.t,id:draw.id,meshEpoch:draw.meshEpoch,readingAnchor:p.readingAnchor===true,footContacts:p.footContacts,root:[...p.rootPosition],yaw:p.rootYaw,activity:{...p.activityPose},head:[p.headYaw,p.headPitch,p.headRoll],tactile:p.tactile?{...p.tactile}:null,anchors:measures(p,draw.view.readDrawnSurface(p))};
+   const p=draw.pose;return {pic:c,t:draw.t,id:draw.id,meshEpoch:draw.meshEpoch,readingAnchor:p.readingAnchor===true,footContacts:p.footContacts,root:[...p.rootPosition],yaw:p.rootYaw,activity:{...p.activityPose},head:[p.headYaw,p.headPitch,p.headRoll],tactile:p.tactile?{...p.tactile}:null,anchors:measures(p,draw.view.readDrawnSurface(p)),shown:draw.view.activityDrawReceipt(p)};
   };
   function measures(p,actualDraw=null){
    const rig=h.rig(),W=actualDraw?rig.nodes.map((_,i)=>actualDraw.matrices.subarray(i*16,i*16+16)):evaluatePoseWorldMatrices(rig.nodes,p),A=getActivityAnchors(rig.nodes,W,p);
@@ -321,7 +323,18 @@ export async function checkAnatomicalTouch(h){
    const ids=rig.nodes.filter(n=>/^(?:J_Bip_[LR]_Hand|hand\.[LR])$/.test(n.name)).map(n=>n.i);
    need(ids.length===2,'two real wrist bones missing');
    const pos=(w,i)=>Array.from(w[i].slice(12,15));
-   return {hands:A.hands.map(q=>[...q]),seat:[...A.seat],pelvis:readPelvis(rig,W),wrist:ids.map(i=>pos(W,i)),ids,book:readingBookFrame(A,p.activityPose?.read??0)};
+   let pageLook=null;
+   if(pageOnly&&actualDraw?.activityDraws?.book===11&&p.activityPose?.read>=.999){
+    const head=rig.nodes.findIndex(n=>n.name==='head'),eyes=['L','R'].map(s=>rig.nodes.findIndex(n=>n.name==='eye.'+s));
+    need(head>=0&&eyes.every(i=>i>=0),'actual Mature book/head pivot unavailable');
+    let rest=restHead.get(rig);if(!rest){rest=bindRotation(evaluatePoseWorldMatrices(rig.nodes,{})[head]).q;restHead.set(rig,rest);}
+    const origin=[12,13,14].map(k=>(W[eyes[0]][k]+W[eyes[1]][k])*.5),page=activityBookPagePoint(A,p.activityPose.read);
+    const forward=rotateVector(quatMul(bindRotation(W[head]).q,quatInverse(rest)),[0,0,1]);
+    const ray=unit(subtract(page,origin));
+    pageLook={angleDeg:deg(Math.acos(Math.max(-1,Math.min(1,forward.reduce((x,v,k)=>x+v*ray[k],0))))),
+      pitchDeg:deg(Math.atan2(-forward[1],Math.hypot(forward[0],forward[2]))),page,origin};
+   }
+   return {pageLook,drawnBook:actualDraw?.activityDraws?.book??null,hands:A.hands.map(q=>[...q]),seat:[...A.seat],pelvis:readPelvis(rig,W),wrist:ids.map(i=>pos(W,i)),ids,book:readingBookFrame(A,p.activityPose?.read??0)};
   }
   function isolatedShelter(p,m){
    const q=p.tactile?{...p,tactile:{...p.tactile,shelter:0}}:p,
@@ -349,6 +362,11 @@ export async function checkAnatomicalTouch(h){
     if(area.startEventSeq!==null&&!area.released){
      const up=events.findLast(e=>e.seq>area.startEventSeq&&e.type==='pointerup'&&e.trusted&&e.canvas);
      if(up)area.released=up.at;
+    }
+    if(pageOnly&&area.quiet&&area.released&&d.previewActive){
+     const actual=d.view.readDrawnSurface(p);need(actual,'actual page cue surface absent');
+     const m=measures(p,actual),angle=m.pageLook?.angleDeg;
+     if(Number.isFinite(angle)&&angle>(area.pagePeak?.anchors.pageLook?.angleDeg??-1))area.pagePeak=shot(last);
     }
     if(area.released&&d.previewActive&&!area.firstPreviewDraw)area.firstPreviewDraw={at:last.t,id:last.id,head:[p.headYaw,p.headPitch,p.headRoll]};
     if(area.released&&matches&&area.cranial&&(t.amount??0)>.003){
@@ -419,13 +437,13 @@ export async function checkAnatomicalTouch(h){
    (posture==='idle'?Math.max(...Object.values(p.activityPose??{invalid:1}))<.01:standingReadSupported(p,.95))&&
    (p.tactile?.amount??0)<.01;
   const publicShot=({pic,...rest})=>rest;
-  for(const form of ['chibi','mature']){
+  for(const form of pageOnly?['mature']:['chibi','mature']){
    const images=[];sheets.set(form,images);
    try{
     live.stop();last=null;fault=null;readStableSince=null;await h.switchForm(form);await live.placeGround();await h.posture('idle');
     live.start(probe,record);
     let lastPosture='idle',calibrationForBook=null;
-    for(const [posture,region] of [['idle','torso'],['idle','foot:L'],['idle','foot:R'],['read','sleeve'],['read','face'],['read','fin']]){
+    for(const [posture,region] of pageOnly?[['read','sleeve']]:[['idle','torso'],['idle','foot:L'],['idle','foot:R'],['read','sleeve'],['read','face'],['read','fin']]){
      const cranial=region==='face'||region==='fin',footSide=region.startsWith('foot:')?region.at(-1):null;
      area=null;await h.controls.probe(null);await sleep(2100);
      if(!cranial||lastPosture!==posture)await h.posture(posture);
@@ -434,7 +452,7 @@ export async function checkAnatomicalTouch(h){
      // Actual depth/material scan only; no fixed body yaw or saved target.
      const data=scan().data;
      const test=footSide?q=>q.detail?.region==='foot'&&q.detail.side===footSide:region==='torso'?q=>q.detail?.region==='torso'&&q.detail.side==null
-        :region==='sleeve'?q=>['hand','sleeve'].includes(q.detail?.region)
+        :region==='sleeve'?q=>pageOnly?q.detail?.region==='sleeve'&&['L','R'].includes(q.detail.side):['hand','sleeve'].includes(q.detail?.region)
         :q=>q.detail?.broadPart==='head'&&q.detail.region===region&&['L','R'].includes(q.detail.side);
      if(posture==='idle')data.sort((a,b)=>Math.abs(a.p[0]-.5)-Math.abs(b.p[0]-.5)||b.neighbors-a.neighbors);
      let point=pick(data,test);need(point,'no normal-camera exposed '+posture+' '+region+' on '+form);
@@ -513,13 +531,30 @@ export async function checkAnatomicalTouch(h){
         ...c,earlyPixels:local,amountMax:area.amountMax,recoveredAmount:recovered.tactile?.amount??0,bookUnchanged:same(later.world_state.life.reading?.book,state.world_state.life.reading?.book),
         reading:area.readingGates,actualReading:area.actual,samePhaseReading:area.samePhase,maxRoot:area.maxRoot,fail:f});
      }
-     const pics=[area.quiet,cranial?(area.fastShot??pressed):pressed,area.peak,recovered];
+     let pageAttention=null;
+     if(pageOnly){
+      const drawBook=s=>s?.anchors.drawnBook===11&&s?.shown?.object==='book'&&s.shown.plan?.status==='selected'&&s.shown.plan.activity==='read'&&
+        s.shown.plan.revision===area.quiet.shown?.plan?.revision&&s.shown.plan.modelEpoch===area.quiet.shown?.plan?.modelEpoch&&s.shown.plan.generation===area.quiet.shown?.plan?.generation;
+      const q=area.quiet.anchors.pageLook,peak=area.pagePeak?.anchors.pageLook,back=recovered.anchors.pageLook;
+      pageAttention={quiet:q,peak,back,drawIds:[area.quiet.id,area.pagePeak?.id??null,recovered.id],bookCurrent:[area.quiet,area.pagePeak,recovered].every(drawBook)};
+      pageAttention.ok=!!(q&&peak&&back&&pageAttention.bookCurrent&&q.angleDeg<12&&peak.angleDeg-q.angleDeg>8&&q.pitchDeg-peak.pitchDeg>8&&back.angleDeg<12&&Math.abs(back.angleDeg-q.angleDeg)<5);
+      if(!pageAttention.ok)f.push('Mature actual book aim, visible sleeve gaze priority or return to page missing');
+     }
+     const pics=[area.quiet,cranial?(area.fastShot??pressed):pressed,pageOnly?(area.pagePeak??area.peak):area.peak,recovered];
      if(!pics.every((p,i)=>!i||p.id>pics[i-1].id))f.push('missing ordered actual drawn phases');
      if(!cranial&&!footSide)cases.push({form,posture,freeArmAtRecovery:h.pose()?.emptyHandLayout===1,point:point.p,detail:point.q.detail,counts,ledger,pixels,amountMax:area.amountMax,shelterMax:area.shelterMax,firstMs:area.firstMs,
-      peakCounterfactual:area.peakCounterfactual,maxHand:area.maxHand,maxSeat:area.maxSeat,maxRoot:area.maxRoot,readMin:area.readMin,standingRead:area.standingRead,calibration,actualReading:area.actual,samePhaseReading:area.samePhaseN?area.samePhase:null,samePhaseN:area.samePhaseN,readingGates:area.readingGates,provisional,timing,timingEvents:area.timeline,firstPreviewDraw:area.firstPreviewDraw,
+      pageAttention,peakCounterfactual:area.peakCounterfactual,maxHand:area.maxHand,maxSeat:area.maxSeat,maxRoot:area.maxRoot,readMin:area.readMin,standingRead:area.standingRead,calibration,actualReading:area.actual,samePhaseReading:area.samePhaseN?area.samePhase:null,samePhaseN:area.samePhaseN,readingGates:area.readingGates,provisional,timing,timingEvents:area.timeline,firstPreviewDraw:area.firstPreviewDraw,
       raw:{move:raw.move.seq,down:raw.down.seq,up:raw.up.seq,trusted:raw.up.trusted,route:raw.move.route},maxDrawGapMs:area.maxGap,
       stages:pics.map(publicShot),fail:f});
      for(const why of f)issues.push({form,posture,region,reason:why});images.push({posture:posture+' '+region,cranial,pics});area=null;
+    }
+    if(pageOnly){
+     await h.controls.probe(null);area=null;await h.posture('idle');
+     await awaitIt(()=>last&&eligible(last.pose,'idle')&&Math.abs(last.pose.headPitch)<.08,6000,'Mature page owner release');
+     const idle=await next('Mature book retired'),readback=idle.shown;
+     pageExit={drawId:idle.id,book:idle.anchors.drawnBook,selectedObject:readback?.object??null,headPitch:idle.head[1],read:idle.activity.read};
+     pageExit.ok=idle.anchors.drawnBook===0&&readback?.object!== 'book'&&idle.activity.read<.01&&Math.abs(idle.head[1])<.08;
+     if(!pageExit.ok)issues.push({form,reason:'Mature retired book page carried into idle'});
     }
    }catch(error){issues.push({form,reason:String(error)});h.controls.cancelInput();if(downAttempt)await rawEvent('pointerup',downAttempt,0);}
    finally{live.stop();area=null;request=null;last=null;await h.controls.probe(null);}
@@ -533,7 +568,7 @@ export async function checkAnatomicalTouch(h){
    }
   }
   const gl=h.canvas().getContext('webgl2'),ext=gl.getExtension('WEBGL_debug_renderer_info');
-  return {scope:'ordinary RAF tick/render + actual private owned native mouse, no forced yaw or manual step',verifiedReadProfile:live.verifiedReadProfile,inputMode,adapter:gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL??gl.RENDERER),draws,relocations,cases,headCases,footCases,issues,receipts,passed:cases.length===4&&headCases.length===4&&footCases.length===4&&issues.length===0&&receipts.length===2};
+  return {scope:'ordinary RAF tick/render + actual private owned native mouse, no forced yaw or manual step',verifiedReadProfile:live.verifiedReadProfile,inputMode,adapter:gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL??gl.RENDERER),draws,relocations,cases,headCases,footCases,issues,receipts,pageOnly,pageExit,passed:pageOnly?cases.length===1&&cases[0].pageAttention?.ok===true&&pageExit?.ok===true&&issues.length===0&&receipts.length===1:cases.length===4&&headCases.length===4&&footCases.length===4&&issues.length===0&&receipts.length===2};
  }
 
  try{

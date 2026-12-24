@@ -725,10 +725,10 @@ export function createConstraintsLayer(options = {}) {
     }
   }
 
-  function updateGaze(q, v, dt, target) {
-    const dx = target[0] - q[0];
-    const dy = target[1] - q[2] - EYE_HEIGHT;
-    const dz = target[2] - q[1];
+  function updateGaze(q, v, dt, target, readingForm, release=false) {
+    const dx = release?0:target[0] - q[0];
+    const dy = release?0:target[1] - q[2] - EYE_HEIGHT;
+    const dz = release?0:target[2] - q[1];
     // Near coincidence the azimuth is undefined. Let the eyes return to
     // center instead of turning the head 180 degrees as a point passes.
     const horizontal = Math.hypot(dx, dz);
@@ -737,10 +737,15 @@ export function createConstraintsLayer(options = {}) {
     const targetPitch = Math.atan2(-dy, Math.max(.18, horizontal)) - q[8] - q[9];
     // Use the head for larger rotations; keep the eye command independent of the
     // root destination and bounded in the eye's local frame.
+    const page=readingForm==='mature';
+    // The accepted Mature iris is not weighted to its eye nodes. Allocate
+    // the page direction to the existing finite head/neck rate limiter.
+    const headYaw=release?0:page?clamp(targetYaw,-.28,.28):.65*Math.tanh(targetYaw);
+    const headPitch=release?0:page?clamp(targetPitch,-.20,.49):.34*Math.tanh(targetPitch*1.5);
     const desired = [
-      [4, .65 * Math.tanh(targetYaw)], [5, .34 * Math.tanh(targetPitch * 1.5)],
-      [BLENDSHAPE_START + 6, 0.5 + angleDelta(targetYaw, q[4]) / (2 * MAX_GAZE_YAW)],
-      [BLENDSHAPE_START + 7, 0.5 + (targetPitch - q[5]) / (2 * MAX_GAZE_PITCH)],
+      [4, headYaw], [5, headPitch],
+      [BLENDSHAPE_START + 6, release||page ? .5 : 0.5 + angleDelta(targetYaw, q[4]) / (2 * MAX_GAZE_YAW)],
+      [BLENDSHAPE_START + 7, release||page ? .5 : 0.5 + (targetPitch - q[5]) / (2 * MAX_GAZE_PITCH)],
     ];
     for (const [index, angle] of desired) {
       const [lo, hi, maxV] = JOINT_LIMITS[index];
@@ -795,7 +800,7 @@ export function createConstraintsLayer(options = {}) {
       v[i] = safeV;
       q[i] = clamp(finiteOr(q[i], 0), lo, hi);
     }
-    if (controls.gazeTarget) updateGaze(q, v, dt, controls.gazeTarget);
+    if (controls.gazeTarget||controls.readingGazeRelease) updateGaze(q, v, dt, controls.gazeTarget,controls.readingGazeForm,controls.readingGazeRelease);
 
     // 3. Natural autonomous blink overlay (additive max into blink blendshape).
     let autoBlinkAmt = 0;

@@ -27,7 +27,7 @@ import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 import { createNavigation } from './navigation.mjs';
 import {createGroundPresentation,groundPresentationDts} from './ground_presentation.mjs';
 import { createGroundCalibration } from './ground_scale.mjs';
-import {canResumeWalkingForm,selectWalking,selectRestProfile} from './walking_profile.mjs';
+import {canResumeWalkingForm,selectWalking,selectRestProfile,MATURE_ROUNDED_SHA} from './walking_profile.mjs';
 
 import {createDeskTicketBridge,createDeskApproach,deskFacingReady} from './desk_ticket_bridge.mjs';
 import {createIdleCadence,createIdleAdmission,pairedBodyDts,selectOrdinaryIdle,ordinaryIdleBody,ordinaryIdleReadback,idleModelDigest} from './idle_cadence.mjs';
@@ -43,7 +43,7 @@ const contactPolicy=installContactMotionPolicy(desktopPlugins,[regionalContact],
 const attachActivity=p=>{const plan=activityDisplay.current();return p.activityPlan===plan?p:{...p,activityPlan:plan};};
 let lastActivityMotor='';
 const floorSitOwner=createFloorSitOwner(),floorSitTrial=previewStatus?.floorSitCheck===true;
-let floorActionSerial=0,pendingFloorAction=0,readingAnchorReady=false,emptyArmReady=false;
+let floorActionSerial=0,pendingFloorAction=0,readingAnchorReady=false,readingPageReady=false,emptyArmReady=false;
 const presentEmptyArms=(p,enabled)=>enabled?{...p,emptyHandLayout:1}:p;
 const rearHairStatus=previewStatus?.rearHairPaint;
 const rearHairQuietIdleTrial=rearHairStatus?.quietIdleTrial===true;
@@ -271,7 +271,7 @@ async function switchForm(next) {
   if (loading) return;
   groundPresentation.reset();
   loading = $('#form').disabled = true;
-  engine.setCheekPhraseEnabled(false);engine.setQAffectionEnabled(false);idleModelBound=false;idleAdmission?.reset();wakeIdle("form");
+  engine.setCheekPhraseEnabled(false);engine.setQAffectionEnabled(false);engine.setReadingPageTarget(null,next);readingPageReady=false;idleModelBound=false;idleAdmission?.reset();wakeIdle("form");
   let view;
   const rebind=walking.ordinary&&!!renderer,previous={granted:lastPermitAllowed,epoch:ownerControlEpoch};
   let committed=false,revoked=false;
@@ -368,7 +368,7 @@ async function switchForm(next) {
     form=next;deskModelEpoch=nextEpoch;
     floorSitOwner.bind(nextRest.floor?(pose=>getFloorSquatReadiness(asset.nodes,pose)):matureRest?(pose=>getMatureFloorRestReadiness(asset.nodes,pose)):null,
       matureRest?{makeController:()=>createMatureFloorRestController(matureRest.route),releaseMs:6000,requireRestoredDraw:true}:undefined);
-    readingAnchorReady=nextRest.reading;emptyArmReady=nextRest.emptyArms;
+    readingAnchorReady=nextRest.reading;readingPageReady=next==='mature'&&nextRest.reading&&await modelDigest()===MATURE_ROUNDED_SHA;emptyArmReady=nextRest.emptyArms;
     currentRearHairOwner={view:renderer,form:next,epoch:nextEpoch,sourceSha256:paintSource,chartSha256:qRearHairPaint?rearHairStatus.chartSha256:null};
     if(walkReview?.mode!=='baseline')await groundCalibration.setRig(getGroundStepReference(asset.nodes));
     if(walking.ordinary&&!groundCalibration.verified())throw Error('Actual workspace chart unavailable.');
@@ -404,6 +404,7 @@ async function switchForm(next) {
 function stepBody(dt) {
   if(measureIdle)resourceBodySteps++;
   if(deskController?.active){
+    engine.setReadingPageTarget(null,form);
     const allowed=deskEligible()&&touchSequence===deskTouch;
     const base=presentEmptyArms(engine.step(dt,null,{footHeld:true}),emptyArmReady);deskFrame=deskController.step(base,dt,allowed);
     if(deskCheckTrace&&(deskFrame.phase!==deskLastPhase||deskFrame.failed||!allowed)){deskDiagnostic('step',{allowed,phase:deskFrame.phase??null,failed:!!deskFrame.failed,reason:deskFrame.failedReason??null,touchChanged:touchSequence!==deskTouch,base:deskDiagnosticPose(base)});deskLastPhase=deskFrame.phase;}
@@ -420,6 +421,14 @@ function stepBody(dt) {
   // contact subframe queries consume these same immutable physical offsets.
   const floorCanBegin=floorSitOwner.claimed()&&!engine.cheekPhraseBlocksActivity();
   const footHeld=floorCanBegin||!!airBall?.active()||!!toyLayer?.active();
+  // Same last body submission, same current activity owner. Revoke on a
+  // model/plan change or a missing page; never replace an explicit glance.
+  const plan=activityDisplay.current(),receipt=activityDisplay.receipt();
+  const page=readingPageReady&&form==='mature'&&active()&&!manual&&!finishing&&!feedBlocked&&!nav.moving()&&!footHeld&&currentLife==='read'&&currentPosture==='read'&&
+    plan.modelEpoch===deskModelEpoch&&receipt?.plan===plan&&receipt.object==='book'&&frame?.readingAnchor===true&&frame.locomotion==='ground'&&
+    frame.activityPose?.seated<.001&&['L','R'].every(side=>frame.footContacts?.[side]?.planted&&Math.abs(frame.footContacts[side].y)<.001)&&
+    Math.hypot(...frame.rootVelocity)<.015?renderer.readingPageTarget(plan,[frame.rootPosition[0],frame.rootPosition[1]+EYE_HEIGHT,frame.rootPosition[2]]):null;
+  engine.setReadingPageTarget(page??null,form);
   const step=engine.step(dt,ordinaryAnatomicalDraw?w=>{ordinaryEmbodiedWitness=w;}:null,{footHeld}), stepSupport=step.routeSupport;
   // All Q garment roots share one pelvis frame from preparation until a single
   // measured, geometrically continuous release. No per-piece fade or extra clock.
@@ -658,7 +667,7 @@ async function finishMovement() {
 }
 
 async function interrupt(rebinding=false,preserveDrag=false) {
-  ++floorActionSerial;pendingFloorAction=0;floorSitOwner.reset();activityDisplay.reset();lastActivityMotor='';
+  ++floorActionSerial;pendingFloorAction=0;floorSitOwner.reset();activityDisplay.reset();engine.setReadingPageTarget(null,form);lastActivityMotor='';
   groundPresentation.reset();
   if(!rebinding)++ownerControlEpoch;
   revokeOrdinaryIdle('interrupt');
