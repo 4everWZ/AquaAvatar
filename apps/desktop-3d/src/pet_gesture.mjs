@@ -103,7 +103,8 @@ export function tapArbiter({doubleClickMs,settle,reflect,open,discard=()=>{},val
   const interval=Math.max(100,Math.min(5000,Number(doubleClickMs)||500));
   const margin=40;
   let pending=[], held=false, timer=null;
-  const same=(a,b)=>a?.canvas===b?.canvas&&a?.part===b?.part;
+  const same=(a,b)=>a?.canvas===b?.canvas&&a?.part===b?.part&&
+    contactIdentity(a?.point?.detail)===contactIdentity(b?.point?.detail);
   function stop(){if(timer!==null)clear(timer);timer=null;}
   function prune(){const kept=[];for(const entry of pending){if(valid(entry))kept.push(entry);else discard(entry);}pending=kept;}
   function arm(){
@@ -136,7 +137,7 @@ export function tapArbiter({doubleClickMs,settle,reflect,open,discard=()=>{},val
     if(!first||!second||!same(first,second)||!same(second,item)||!valid(first)||!valid(second))return false;
     for(const entry of pending.splice(-2,2))discard(entry);held=false;arm();open();return true;
   }
-  return {hold,release,tap,double,cancel(){for(const entry of pending)discard(entry);pending=[];held=false;stop();}};
+  return {hold,release,tap,double,busy:()=>held||pending.length>0,cancel(){for(const entry of pending)discard(entry);pending=[];held=false;stop();}};
 }
 
 // A head rub is a short path inside the visible head with a genuine reversal.
@@ -209,4 +210,62 @@ export function petGesture(pointer) {
     },
     matches,cancel:clear,
   };
+}
+
+// The 45 ms cursor probe proves present skin ownership; a trusted mouse move
+// separately proves the person moved. A stationary pointer cannot acquire a
+// new episode just because Aqua or its window moved beneath it.
+export function contactIdentity(detail) {
+  return detail && ['head','body','tail'].includes(detail.broadPart) &&
+    typeof detail.region==='string' && detail.region.length>0
+    ? JSON.stringify([detail.broadPart,detail.region,detail.side??null]) : null;
+}
+
+export function passivePetGesture({hoverMs=1200,hoverCooldown=45000,rubCooldown=8000,
+    sampleGap=225,rubGap=450,rubWindow=1500}={}) {
+  let owner=null,lastAt=null,hover=null,head=null,lastHover=-Infinity,lastRub=-Infinity;
+  const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+  const reset=()=>{owner=null;lastAt=null;hover=null;head=null;};
+  function sample({at,canvas,position,detail,moved=false,headSpan=64}) {
+    const key=contactIdentity(detail);
+    if(!canvas||!key||!Number.isFinite(at)||!Array.isArray(position)||
+       position.length!==2||!position.every(Number.isFinite)){reset();return null;}
+    if(owner!==canvas||lastAt===null||at<lastAt||at-lastAt>sampleGap)reset();
+    owner=canvas;lastAt=at;
+    const span=Math.max(20,Math.min(240,Number(headSpan)||64));
+    const slop=Math.max(5,Math.min(12,span*.045));
+    if(hover&&(hover.key!==key||distance(hover.anchor,position)>slop))hover=null;
+    if(!hover&&moved)hover={key,anchor:position.slice(),start:at,fired:false};
+    if(detail.broadPart!=='head'){head=null;}
+    else if(head&&(at-head.lastMotion>rubGap||at-head.start>rubWindow))head=null;
+    if(detail.broadPart==='head'&&moved){
+      // Track a real, visible horizontal rub. Reversals use the last extreme,
+      // not frame-to-frame noise; a partial sweep or repeated jitter never wins.
+      const x=position[0],threshold=Math.max(6,Math.min(24,span*.14));
+      if(!head)head={start:at,lastMotion:at,origin:x,extreme:x,direction:0,turns:0};
+      else {
+        head.lastMotion=at;
+        if(!head.direction&&Math.abs(x-head.origin)>=threshold){
+          head.direction=Math.sign(x-head.origin);head.extreme=x;
+        }else if(head.direction){
+          const dx=(x-head.extreme)*head.direction;
+          if(dx>0)head.extreme=x;
+          else if(dx<=-threshold){head.direction*=-1;head.extreme=x;head.turns++;}
+        }
+        if(head.turns>=2&&at-head.start>=110){
+          const dwellMs=at-head.start;
+          head=null;hover=null; // no stale hover queued behind the stronger gesture
+          if(at-lastRub>=rubCooldown){lastRub=at;return {kind:'rub',dwellMs};}
+          return null;
+        }
+      }
+    }
+    if(hover&&!hover.fired&&at-hover.start>=hoverMs){
+      // Latch at the threshold even during cooldown; it is not a queued event.
+      hover.fired=true;
+      if(at-lastHover>=hoverCooldown){lastHover=at;return {kind:'hover',dwellMs:at-hover.start};}
+    }
+    return null;
+  }
+  return {sample,reset};
 }

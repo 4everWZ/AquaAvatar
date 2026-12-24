@@ -1,6 +1,6 @@
 // desktop-v2 PetToolbar / Editor / interaction.ts, using the live 3D canvas.
 // The canvas is replaced on a form change, so input belongs to the document.
-import { base, gesture, petGesture, corners, handleScale, clampScale, relativePoint, editorRectangle, editorLine, tapArbiter } from './pet_gesture.mjs';
+import { base, gesture, petGesture, corners, handleScale, clampScale, relativePoint, editorRectangle, editorLine, tapArbiter, contactIdentity, passivePetGesture } from './pet_gesture.mjs';
 
 const $ = selector => document.querySelector(selector);
 const CURSOR_PERIOD_MS = 45;
@@ -27,7 +27,37 @@ export function installControls(ui) {
   const { invoke } = window.__TAURI__.core;
   const toolbar = $('.pet-dock'), editor = $('.editor'), more = $('#controls');
   const contact = petGesture(gesture());
-  let pressCanvas=null,pressPart=null,pressStart=null,headSpan=null,strokePoint=null;
+  let pressCanvas=null,pressPart=null,pressPoint=null,pressStart=null,headSpan=null,strokePoint=null,pressAt=0;
+  const passive=passivePetGesture();
+  let mouse=null,motionSerial=0,usedMotion=0,passiveSpan=null;
+  const reactionNow=()=>ui.verifying&&ui.passiveNow?ui.passiveNow():performance.now();
+  const hasPassive=()=>typeof ui.contactDetail==='function'&&typeof ui.onPassiveGesture==='function';
+  const resetPassive=()=>{passive.reset();mouse=null;usedMotion=motionSerial;passiveSpan=null;};
+  // A detail belongs to the same visible skin ray as its coarse part. Keep
+  // the legacy point shape when a richer region cannot be established.
+  function contactDetail(point) {
+    const detail=ui.contactDetail?.(point);
+    return contactIdentity(detail)&&detail.broadPart===point.part?detail:null;
+  }
+  function detailed(point,gesture) {
+    return point.detail?{...point,gesture,dwellMs:Math.max(0,reactionNow()-pressAt)}:point;
+  }
+  function rememberMouse(e) {
+    // Verification supplies a fake clock only in the existing isolated fixture.
+    const trusted=e.isTrusted||(ui.verifying&&typeof ui.passiveNow==='function');
+    if(!hasPassive()||!trusted||e.pointerType!=='mouse'||!e.isPrimary||e.buttons!==0||
+        e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||e.target!==$('canvas')||
+        ![e.clientX,e.clientY,e.screenX,e.screenY].every(Number.isFinite)){
+      resetPassive();return;
+    }
+    const client=[e.clientX,e.clientY],screen=[e.screenX,e.screenY];
+    const origin=[screen[0]-client[0],screen[1]-client[1]];
+    // Moving/resizing the host can change local coordinates while the real
+    // mouse stays still. Such movement cannot count toward a rub.
+    if(mouse&&(mouse.canvas!==e.target||Math.hypot(origin[0]-mouse.origin[0],origin[1]-mouse.origin[1])>3))resetPassive();
+    if(mouse&&Math.hypot(screen[0]-mouse.screen[0],screen[1]-mouse.screen[1])>=1)motionSerial++;
+    mouse={canvas:e.target,client,screen,origin,serial:motionSerial};
+  }
   let leafHold=null,leafTimer=null,leafSeed=null,leafConsumed=false;
   const kind=point=>point.part==='head'?'pet':point.part==='tail'?'tail':'poke';
   const live=entry=>entry.canvas===$('canvas')&&!editing()&&(!document.hidden||ui.verifying)&&(ui.validTouch?.(entry.point)??true);
@@ -64,17 +94,22 @@ export function installControls(ui) {
   }
   function clearPress(release=true) {
     stopLeafHold();leafConsumed=false;
-    contact.cancel();pressCanvas=pressPart=pressStart=headSpan=strokePoint=null;
+    contact.cancel();pressCanvas=pressPart=pressPoint=pressStart=headSpan=strokePoint=null;
     pressed=false;if(release)taps.release();
   }
-  function resetInput(){taps.cancel();clearPress();}
+  function resetInput(){resetPassive();taps.cancel();clearPress();}
   // The toolbar bridge and a recent hover sample can route a transparent
   // pixel to this WebView. Check current coverage before accepting contact.
   function inkAt(e) {
     if (e.target !== $('canvas')) return null;
     const p = relativePoint(e.clientX, e.clientY, e.target.getBoundingClientRect());
     if (!p || !(p.x >= 0 && p.x < 1 && p.y >= 0 && p.y < 1)) return null;
-    try { const part=ui.ink(p.x,p.y);return part?{...p,part}:null; }
+    try {
+      const part=ui.ink(p.x,p.y);
+      if(!part)return null;
+      const point={...p,part},detail=contactDetail(point);
+      return detail?{...point,detail}:point;
+    }
     catch (error) { ui.error(error); return null; }
   }
   let openTimer, closeTimer, pressed = false, zoom = innerWidth * 100 / base.width, grip, nextZoom, resizing = false;
@@ -173,6 +208,7 @@ export function installControls(ui) {
     }
   }
   async function command(action) {
+    resetPassive();
     if (action === 'prefs') return sync();
     if (action === 'actions') return submenu($('#actions').hidden);
     if (action === 'toys') {close();return ui.toys();}
@@ -241,9 +277,9 @@ export function installControls(ui) {
     if (editorPoint([event.clientX/innerWidth,event.clientY/innerHeight]) || inkAt(event)) edit(true);
   });
   document.addEventListener('dblclick',event=>{
-    if(editing()||pressed||event.target!==$('canvas'))return;
+    resetPassive();if(editing()||pressed||event.target!==$('canvas'))return;
     const point=inkAt(event);
-    if(point)taps.double({canvas:event.target,part:point.part});
+    if(point)taps.double({canvas:event.target,part:point.part,point});
   });
   // Lazily bracket the actual horizontal head chord on the first meaningful
   // move, with at most ten one-pixel contact probes per gesture. A narrow fringe
@@ -258,6 +294,7 @@ export function installControls(ui) {
   }
   document.addEventListener('pointerdown',e=>{
     if(!e.isPrimary)return;
+    resetPassive();
     if(!e.target.matches('canvas')||e.button!==0){clearPress();return;}
     if(!more.hidden){more.hidden=true;resetInput();return;}
     if(editing()&&!editorPoint([e.clientX/innerWidth,e.clientY/innerHeight])){clearPress();return;}
@@ -265,15 +302,16 @@ export function installControls(ui) {
     if(!editing()&&!point){clearPress();return;}
     if(pressed)clearPress();
     if(point)ui.onBodyPress?.(); // A real character hit; merely hovering a menu, a prop or a transparent pixel does not dismiss a rest.
-    pressed=true;pressCanvas=e.target;pressPart=point?.part;pressStart=e;headSpan=strokePoint=null;
-    const paired=point?taps.hold({canvas:pressCanvas,part:pressPart}):false;
+    pressed=true;pressCanvas=e.target;pressPart=point?.part;pressPoint=point;pressStart=e;pressAt=reactionNow();headSpan=strokePoint=null;
+    const paired=point?taps.hold({canvas:pressCanvas,part:pressPart,point}):false;
     if(point)try{armLeafHold(e,point,paired);}catch(error){stopLeafHold();ui.error(error);}
     close();
     contact.begin(e,editing(),innerWidth,{part:pressPart,locked:ui.prefs().lock});
     if(e.isTrusted)e.target.setPointerCapture(e.pointerId);
   });
   document.addEventListener('pointermove',e=>{
-    if(!pressed||!contact.matches(e))return;
+    if(!pressed){rememberMouse(e);return;}
+    if(!contact.matches(e))return;
     if(!(e.buttons&1)){clearPress();return;}
     if(pressCanvas!==$('canvas')||e.target!==pressCanvas){resetInput();return;}
     if(leafSeed&&Math.hypot(e.screenX-leafSeed.x,e.screenY-leafSeed.y)>6){leafConsumed=true;stopLeafHold();}
@@ -287,7 +325,7 @@ export function installControls(ui) {
     const move=contact.move(e,{headInside:inside,headSpan:headSpan??undefined});
     if(move?.action==='stroke'&&inside){
       if(!strokePoint)taps.release();
-      strokePoint=point;glance(point);
+      strokePoint=detailed(point,'rub');glance(strokePoint);
     }
     if(move?.action==='hold'){
       clearPress();
@@ -300,24 +338,28 @@ export function installControls(ui) {
   });
   document.addEventListener('pointerup',e=>{
     if(!contact.matches(e))return;
-    const consumed=leafConsumed;const result=contact.finish(e),canvas=pressCanvas,part=pressPart,stroke=strokePoint;
+    resetPassive();
+    const consumed=leafConsumed;const result=contact.finish(e),canvas=pressCanvas,part=pressPart,stroke=strokePoint,initial=pressPoint;
     const point=result==='tap'&&canvas===e.target&&canvas===$('canvas')&&inkAt(e);
+    const accepted=point&&point.part===part&&contactIdentity(point.detail)===contactIdentity(initial?.detail)?detailed(point,'tap'):null;
     clearPress(false);
     if(consumed){taps.release();return;}
     if(result==='stroke'&&stroke&&canvas===$('canvas')){taps.release();hit(stroke);return;}
-    if(point&&point.part===part){
-      let committedPoint=point;
-      try{committedPoint=ui.prepareTouch?.(point)??point;}catch(error){ui.error(error);}
+    if(accepted){
+      let committedPoint=accepted;
+      try{committedPoint=ui.prepareTouch?.(accepted)??accepted;}catch(error){ui.error(error);}
       taps.tap({canvas,part,point:committedPoint});
     }else taps.release();
   });
   for(const event of ['pointercancel','lostpointercapture'])document.addEventListener(event,e=>{
-    if(contact.matches(e))clearPress();
+    resetPassive();if(contact.matches(e))clearPress();
   });
   // A completed tap remains an eligible single while focus moves elsewhere.
   // Blur only cancels the still-pressed pointer gesture. Explicit hide/form/edit
   // changes continue to cancel the pending owner-specific tap queue.
-  window.addEventListener('blur', ()=>clearPress());
+  window.addEventListener('blur', ()=>{resetPassive();clearPress();});
+  document.addEventListener('pointerout',e=>{if(e.target===$('canvas')&&e.relatedTarget!==e.target)resetPassive();});
+  document.addEventListener('dragenter',resetPassive);
   window.addEventListener('pagehide', resetInput, {once:true});
   document.addEventListener('visibilitychange', () => { if (document.hidden) resetInput(); });
   window.addEventListener('keydown', e => {
@@ -349,9 +391,30 @@ export function installControls(ui) {
     if(pass===null)retryAt=performance.now()+5*CURSOR_PERIOD_MS;
     return pass;
   }
+  function reactToPassive(point,ink,element){
+    if(!hasPassive()||!point||!ink||element!==$('canvas')||!mouse||
+       mouse.canvas!==element||taps.busy()||!more.hidden||
+       ui.canPassiveGesture?.()!==true){resetPassive();return;}
+    const position=[point[0]*innerWidth,point[1]*innerHeight];
+    if(Math.hypot(position[0]-mouse.client[0],position[1]-mouse.client[1])>4){resetPassive();return;}
+    const moved=mouse.serial>usedMotion;usedMotion=mouse.serial;
+    const p={x:point[0],y:point[1],part:ink},detail=contactDetail(p);
+    if(!detail){resetPassive();return;}
+    if(ink==='head'&&moved&&passiveSpan===null){
+      passiveSpan=typeof ui.inkRow==='function'?horizontalHeadChord({clientX:position[0],clientY:position[1]},element):64;
+    }else if(ink!=='head')passiveSpan=null;
+    const event=passive.sample({at:reactionNow(),canvas:element,position,detail,moved,headSpan:passiveSpan??64});
+    if(!event)return;
+    // No synthetic button, tap, relationship receipt, raw screen coordinate,
+    // drag, or model call. The runtime verifies the local owner before posing.
+    try { Promise.resolve(ui.onPassiveGesture({...event,gesture:event.kind,point:p,detail})).catch(ui.error); }
+    catch(error){ui.error(error);}
+  }
   async function probe(sample) {
-    if (pending || (document.hidden && !ui.verifying)) return;
+    if (document.hidden&&!ui.verifying){resetPassive();return;}
+    if (pending) return;
     if(cursor.busy){
+      resetPassive();
       // The cursor RPC can still be stuck when its first passive-route acknowledgement failed.
       // Retry only the route after a short backoff; never queue a second cursor request.
       if(lost&&pass===null&&performance.now()>=retryAt){
@@ -380,11 +443,14 @@ export function installControls(ui) {
       // While outside, keep the window passive until the next confirmed hit.
       const ignore = !controls && !ink;
       if (pass !== ignore) pass = await invoke('set_click_through', { enabled: ignore });
+      if(pass===false&&!controls&&!ignore){
+        try{reactToPassive(point,ink,element);}catch(error){resetPassive();ui.error(error);}
+      }else resetPassive();
       lost=false;return pass;
     } catch (error) {
       // A lost sample or broken projection is not permission to capture pixels.
       // Cancel only an unfinished press; a completed tap retains its own receipt.
-      grip=null;clearPress();close();
+      resetPassive();grip=null;clearPress();close();
       try{ui.pointer(null,true,idleSample(false));}catch{} // Unknown cannot grant private play.
       // Reassert the route on the first loss even if the last-known state was
       // passive. An unanswered native write is not a successful handoff.

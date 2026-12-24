@@ -4,7 +4,7 @@ import { installControls } from './pet_controls.mjs'
 
 // Drive the very same delegated handlers as the 3D package. Only the native
 // cursor, WebGL coverage and OS commands are fixtures; no user's screen or pet.
-function fixture(t) {
+function fixture(t,{passiveTest=false}={}) {
   const doc = new EventTarget(), win = new EventTarget(), elements = new Map()
   function element(name) {
     if (!elements.has(name)) {
@@ -29,6 +29,7 @@ function fixture(t) {
     Object.defineProperty(globalThis,key,{configurable:true,writable:true,value})
     t.after(() => { if (previous) Object.defineProperty(globalThis,key,previous); else delete globalThis[key] })
   }
+  let clock=0,allowed=true,detail=point=>({broadPart:point.part,region:point.part==='head'?'head-top':'torso',side:'center'});
   let locked = false, ink = (x,y) => x >= .35 && x <= .65 && y >= .2 && y <= .8 ? 'body' : null
   const seen = {touch:[], drag:0, bubble:[], edit:[]}, points=[]
   const ui = {verifying:true, doubleClickMs:100, prefs:() => ({lock:locked}), ink:(x,y) => ink(x,y),
@@ -36,18 +37,25 @@ function fixture(t) {
     bubble:async action => {seen.bubble.push(action)}, edit:async enabled => {seen.edit.push(enabled)},
     editorInk:()=>({left:.35,right:.65,top:.2,bottom:.8,hit:point=>Boolean(ink(point[0],point[1]))}),
     visible:async () => {}, pointer:(p,busy)=>pointerSignals.push({p,busy}), error:error => {throw error}}
+  const passive=[];
+  if(passiveTest)Object.assign(ui,{passiveNow:()=>clock,canPassiveGesture:()=>allowed,
+    contactDetail:point=>detail(point),onPassiveGesture:event=>passive.push(event)});
   const controls = installControls(ui)
   function pointer(type, x=320, y=310, opts={}) {
     const e = new Event(type, {bubbles:true,cancelable:true})
     const {target=element('canvas'), ...fields} = opts
     const common = {target, clientX:x, clientY:y, screenX:x, screenY:y,
-      button:0, buttons:type === 'pointerdown' || type === 'pointermove' ? 1 : 0, isPrimary:true, pointerId:1 }
+      button:0, pointerType:'mouse', buttons:type === 'pointerdown' || type === 'pointermove' ? 1 : 0, isPrimary:true, pointerId:1 }
     for (const [k,v] of Object.entries({...common,...fields})) Object.defineProperty(e,k,{value:v})
     doc.dispatchEvent(e)
   }
   const tap=(x,y) => {pointer('pointerdown',x,y); pointer('pointerup',x,y)}
   const settleSingles=()=>new Promise(resolve=>setTimeout(resolve,180)); // 100ms native pairing window + 40ms delivery margin
-  return {seen,points,pointer,tap,settleSingles,controls,native,pointerSignals,failBridge(v){failBridge=v},setInk(fn){ink=fn},lock(){locked=true},replacement(){elements.delete('canvas')}}
+  return {seen,points,pointer,tap,settleSingles,controls,native,pointerSignals,passive,
+    setTime(v){clock=v},setAllowed(v){allowed=v},setDetail(fn){detail=fn},
+    async free(x,y,at,opts={}){clock=at;pointer('pointermove',x,y,{buttons:0,...opts});return controls.probe([x/640,y/520]);},
+    async sample(x,y,at){clock=at;return controls.probe([x/640,y/520]);},
+    failBridge(v){failBridge=v},setInk(fn){ink=fn},lock(){locked=true},replacement(){elements.delete('canvas')}}
 }
 
 test('a transparency or toolbar-bridge race cannot start a touch, edit, chat or pickup', t => {
@@ -143,4 +151,71 @@ test('broken hit projection cancels a still-pressed gesture but preserves its ol
   assert.equal(await f.controls.probe(Promise.reject(Error('cursor unavailable'))),true);
   f.pointer('pointermove',400,310);f.pointer('pointerup');f.pointer('dblclick');
   await f.settleSingles();assert.deepEqual(f.seen.touch,['poke']);assert.equal(f.seen.drag,0);assert.deepEqual(f.seen.bubble,[]);
+});
+
+test('native probe and free mouse movement cooperate: stable real hover once, never repeated while stationary',async t=>{
+  const f=fixture(t,{passiveTest:true});f.setInk(()=> 'head');
+  await f.free(290,180,0);await f.free(310,180,50);
+  for(let at=150;at<1250;at+=100)await f.sample(310,180,at);
+  await f.sample(310,180,1249);assert.deepEqual(f.passive,[]);
+  await f.sample(310,180,1250);
+  assert.equal(f.passive.length,1);assert.equal(f.passive[0].kind,'hover');
+  assert.equal(f.passive[0].dwellMs,1200);assert.equal(f.passive[0].detail.region,'head-top');
+  assert.deepEqual(f.seen.touch,[]);assert.equal(f.seen.drag,0);assert.deepEqual(f.seen.bubble,[]);
+  for(let at=1450;at<=48250;at+=200)await f.sample(310,180,at);
+  assert.equal(f.passive.length,1);
+});
+
+test('real head sweeps with two reversals produce one rub, while jitter and body sweeps do not',async t=>{
+  const f=fixture(t,{passiveTest:true});f.setInk(()=> 'head');
+  for(const [x,at] of [[290,0],[310,50],[326,100],[310,150],[330,200]])await f.free(x,180,at);
+  assert.deepEqual(f.passive.map(e=>e.kind),['rub']);assert.equal(f.passive[0].detail.broadPart,'head');
+  for(const [x,at] of [[310,250],[330,300],[310,350],[330,400]])await f.free(x,180,at);
+  assert.equal(f.passive.length,1); // rub cooldown
+  assert.deepEqual(f.seen.touch,[]);assert.equal(f.seen.drag,0);
+  f.controls.cancelInput();f.setInk(()=> 'body');
+  for(const [x,at] of [[290,9000],[310,9050],[326,9100],[310,9150],[330,9200]])await f.free(x,180,at);
+  assert.equal(f.passive.length,1);
+  f.controls.cancelInput();f.setInk(()=> 'head');
+  for(const [x,at] of [[300,10000],[302,10050],[300,10100],[303,10150],[301,10200],[305,10250]])await f.free(x,180,at);
+  assert.equal(f.passive.length,1);
+});
+
+test('blank and moving host/skin, stale cursor, buttons and denied scenes cannot acquire a free gesture',async t=>{
+  const f=fixture(t,{passiveTest:true});f.setInk(()=>null);
+  await f.free(290,180,0);await f.free(310,180,50);assert.equal(f.native.at(-1),true);
+  f.setInk(()=> 'head'); // Aqua moved under an unmoving pointer
+  for(let at=100;at<=1500;at+=100)await f.sample(310,180,at);
+  assert.deepEqual(f.passive,[]);
+  await f.free(290,180,1550);await f.free(310,180,1600);
+  // The host moved its local origin beneath the same real screen coordinates.
+  await f.free(330,180,1650,{screenX:310});
+  for(let at=1700;at<=3100;at+=100)await f.sample(330,180,at);
+  assert.deepEqual(f.passive,[]);
+  f.setAllowed(false);await f.free(290,180,3200);await f.free(310,180,3250);
+  f.setAllowed(true);for(let at=3350;at<=4700;at+=100)await f.sample(310,180,at);
+  assert.deepEqual(f.passive,[]);
+  await f.free(290,180,4800);await f.free(310,180,4850);
+  await f.free(326,180,4900,{buttons:1});
+  for(let at=4950;at<=6450;at+=100)await f.sample(326,180,at);
+  assert.deepEqual(f.passive,[]);
+  await f.free(290,180,6550);await f.free(310,180,6600);
+  await f.controls.probe(Promise.reject(Error('unknown')));
+  for(let at=6650;at<=8100;at+=100)await f.sample(310,180,at);
+  assert.deepEqual(f.passive,[]);
+});
+
+test('detailed release-time skin identity preserves tap/double/drag arbitration and rejects a switched side', async t=>{
+  const f=fixture(t,{passiveTest:true});
+  f.setDetail(p=>({broadPart:p.part,region:'hand',side:'left'}));
+  f.setTime(10);f.pointer('pointerdown');f.setTime(35);f.pointer('pointerup');
+  await f.settleSingles();
+  assert.deepEqual(f.seen.touch,['poke']);assert.equal(f.points[0].detail.region,'hand');
+  assert.equal(f.points[0].detail.side,'left');assert.equal(f.points[0].dwellMs,25);
+  f.pointer('pointerdown');f.setDetail(p=>({broadPart:p.part,region:'hand',side:'right'}));f.pointer('pointerup');
+  await f.settleSingles();assert.deepEqual(f.seen.touch,['poke']);
+  f.tap();f.tap();f.pointer('dblclick');await f.settleSingles();
+  assert.deepEqual(f.seen.bubble,['chat-open']);assert.deepEqual(f.seen.touch,['poke']);
+  f.pointer('pointerdown');f.pointer('pointermove',355,310);f.pointer('pointerup');await f.settleSingles();
+  assert.equal(f.seen.drag,1);assert.deepEqual(f.seen.touch,['poke']);assert.deepEqual(f.passive,[]);
 });
