@@ -1,5 +1,5 @@
 import {floorSquatChart,floorSquatRigReady} from './floor_squat.mjs';
-import {createCranialDynamics,ownedCranialProfile,cranialColliders,limitCranialDelta} from './cranial_dynamics.mjs';
+import {createCranialDynamics,ownedCranialProfile,cranialColliders,limitCranialDelta,cranialContactAmount} from './cranial_dynamics.mjs';
 import {finite,soften,quatMul,quatEuler,quatInverse,quatAxisAngle,rotateVector,add,subtract,multiply,positionOf,mix,progress,transformPoint,matrixMultiply,matrixTRS,cross,unit,bindRotation,rejectAlong} from './pose_math.mjs';
 import {bindPelvisDrape,restorePelvisDrape,measurePelvisDrape} from "./pelvis_drape.mjs";
 import {limbBinding,planLegs,planArm} from './limb_ik.mjs';
@@ -1049,7 +1049,7 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
         // its original fused head has no such joint and is unaffected.
         if(/^FinEar_[LR]$/.test(nodes[i].name)&&nodes[i].children.some(j=>/^FinEar_[LR]_Distal$/.test(nodes[j].name))){
           const isL=nodes[i].name.endsWith('L'),t=pose.tactile??{},s=String(t.side??'').toLowerCase(),side=isL?['l','left']:['r','right'];
-          const touched=/head|hair|ear|fin/i.test(String(t.region??''))&&side.includes(s)?Math.max(0,Math.min(1,finite(t.amount))):0;
+          const touched=side.includes(s)?cranialContactAmount(t):0;
           const a=Math.max(0,Math.min(.12,(isL?z:-z)*.25+.12*touched));
           x=0;y=a*.45;z=(isL?1:-1)*a;
         }

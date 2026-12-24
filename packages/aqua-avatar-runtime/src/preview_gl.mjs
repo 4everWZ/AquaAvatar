@@ -980,7 +980,8 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     return {kind:planted.length?(planted.length===2?'both soles':'sole '+planted[0]):'visible soles',point};
   }
   function pickElasticLeaf(x,y){
-    const geo=elasticGeometry(asset);if(!geo?.indentation||!posedWorld||disposed||contactAt(x,y).part!=='tail')return null;
+    const geo=elasticGeometry(asset);if(!geo?.indentation||!posedWorld||disposed)return null;
+    const visible=contactAt(x,y);if(visible.part!=='tail')return null;
     if(leafRay===undefined)leafRay=createFlukeProbe(asset,{tailMesh:geo.mesh,tailPrimitive:geo.primitive});
     // Solve the two unprojected camera planes using a general 4x4 inverse,
     // since a side camera may be parallel to a fixed world-Z plane.
@@ -991,7 +992,10 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     const u=(Math.floor(x*canvas.width)+.5)/canvas.width*2-1,v=1-(Math.floor(y*canvas.height)+.5)/canvas.height*2;
     const plane=z=>{const a=[u,v,z,1],b=m.map(row=>row.slice(4).reduce((s,x,i)=>s+x*a[i],0));return b.slice(0,3).map(x=>x/b[3]);};
     const near=plane(-1),far=plane(1),dir=far.map((v,i)=>v-near[i]);
-    return leafRay?.ray(posedWorld,near,dir,elasticProfile(asset,posedFrame))??null;
+    const hit=leafRay?.ray(posedWorld,near,dir,elasticProfile(asset,posedFrame));
+    // Reuse the depth-winning tag from this very query. A stationary hold's
+    // timer has no fresh DOM event, and a cached screen side is not skin.
+    return hit?{...hit,surface:visible.detail??null}:null;
   }
   function airBallProposal(side='L'){
     if(!airFrame||!airArms||disposed)return null;

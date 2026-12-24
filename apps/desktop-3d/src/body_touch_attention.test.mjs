@@ -1,8 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createBodyTouchGate} from './body_touch_attention.mjs';
+import {createBodyTouchGate,confirmedHeadRegion,heldLeafRegion} from './body_touch_attention.mjs';
 import {tapArbiter} from './pet_gesture.mjs';
 import {touchSideFromEyes,aboveBookPoint} from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
+test('a held leaf receives transient regional feedback only while both depth-winning skin rays agree',()=>{
+  const old={broadPart:'tail',region:'leaf',side:'R'},now={...old,materialAt:.71};
+  assert.equal(heldLeafRegion(old,now),now);
+  for(const bad of [null,{...old,side:'L'},{...old,side:null},{...old,broadPart:'head'},{...old,region:'shaft'}]){
+    assert.equal(heldLeafRegion(bad,now),null);assert.equal(heldLeafRegion(old,bad),null);
+  }
+});
 const point={part:'body',x:.4,y:.62},cue={side:'L',target:[-.1,.28,.36]};
 function context(){return {eligible:true,owner:{},limiter:{},epoch:3,revision:5,posture:'read'};}
 test('real eye projection chooses anatomical labels instead of hardcoding the screen side',()=>{
@@ -96,4 +103,18 @@ test('actual tap arbiter preserves one accepted receipt and existing Mature body
     events.length=0;tap();advance(70);tap();assert.equal(arb.double({canvas,part}),true);advance(600);assert.deepEqual(events,[expected,'chat']);
     events.length=0;tap();arb.cancel();advance(600);assert.deepEqual(events,[expected]);
   }
+});
+
+test('only an owned head surface previews its own gesture, never a generic cursor glance',()=>{
+ const c=context(),g=createBodyTouchGate(),head={...point,part:'head'};
+ for(const region of ['face','crown','hair','fin'])for(const side of [null,'L','R']){
+  const p={...head,detail:{broadPart:'head',region,side}};
+  assert.ok(confirmedHeadRegion(p));
+  const t=g.capture(p,c,cue);assert.ok(t);assert.equal(t.cue,null);
+  assert.equal(g.preview(t,c,()=>{throw Error('a local head reflex cannot borrow a cursor target')}),false);
+  assert.ok(g.reflexCurrent(t,c));assert.ok(g.claim(t,c));
+  assert.equal(g.finish(t,{...c,revision:c.revision+1},true),false);
+ }
+ for(const detail of [{broadPart:'body',region:'face',side:'L'},{broadPart:'head',region:'torso',side:'R'},{broadPart:'head',region:'hair',side:'unknown'},null])
+  assert.equal(g.capture({...head,detail},c,cue),null);
 });

@@ -53,8 +53,8 @@ function candidates(h,yaw,wantedSide=-1){
       if(q[0]<0||q[1]<0||q[0]>=box.width||q[1]>=box.height||out.some(e=>Math.hypot(e.point[0]-q[0],e.point[1]-q[1])<3))continue;
       if(document.elementFromPoint(q[0]+box.left,q[1]+box.top)!==h.canvas())continue;
       const hit=view.pickElasticLeaf(q[0]/box.width,q[1]/box.height),mat=materialHit(geom,hit,pose.rootYaw??0,1);
-      if(mat?.side!==wantedSide||mat.s<.65||mat.s>.93||mat.d<.65)continue;
-      out.push({point:q,triangle:hit.triangle,material:{side:mat.side,s:mat.s,c:mat.c,d:mat.d}});
+      if(hit?.surface?.region!=='leaf'||!['L','R'].includes(hit.surface.side)||mat?.side!==wantedSide||mat.s<.65||mat.s>.93||mat.d<.65)continue;
+      out.push({point:q,skinSide:hit.surface.side,triangle:hit.triangle,material:{side:mat.side,s:mat.s,c:mat.c,d:mat.d}});
       if(out.length>=5)return out;
     }
   }
@@ -87,14 +87,15 @@ export async function checkLeafHold(h){
         if(!h.view().pickElasticLeaf(proposal.point[0]/h.canvas().clientWidth,proposal.point[1]/h.canvas().clientHeight))continue;
         const before=copy(),beforeFrame=captureImage();
         pointer('pointerdown',proposal.point);
-        await sleep(delay);h.advance(12,yaw);const ramp=depth(h.readPose());
+        await sleep(delay);h.advance(12,yaw);const ramp=depth(h.readPose()),tactile=h.readPose().tactile;
+        const localHeld=tactile?.region==='leaf'&&tactile.side===proposal.skinSide&&tactile.gesture==='hold'&&tactile.amount>.001;
         await sleep(170);h.advance(24,yaw);const held=depth(h.readPose()),heldFrame=captureImage();
-        const established=trace.leafHolds===before.leafHolds+1&&trace.leafReleases===before.leafReleases&&ramp>.0005&&held>.0005&&side(h.readPose())===proposal.material.side;
+        const established=localHeld&&trace.leafHolds===before.leafHolds+1&&trace.leafReleases===before.leafReleases&&ramp>.0005&&held>.0005&&side(h.readPose())===proposal.material.side;
         // Always release this actual gesture, even if it lost its eligible surface.
         pointer('pointerup',proposal.point);h.advance(18,yaw);const release=depth(h.readPose());h.advance(110,yaw);const settled=depth(h.readPose()),releasedFrame=captureImage();
         await sleep(h.doubleClickMs+100);
         noAccounting(before,'long press issued native touch/chat');
-        attempted.push({triangle:proposal.triangle,yaw,rampMm:ramp*1000,heldMm:held*1000,releaseMm:release*1000,settledMm:settled*1000,established,holdCount:trace.leafHolds-before.leafHolds,releaseCount:trace.leafReleases-before.leafReleases});
+        attempted.push({triangle:proposal.triangle,yaw,localHeld,skinSide:proposal.skinSide,rampMm:ramp*1000,heldMm:held*1000,releaseMm:release*1000,settledMm:settled*1000,established,holdCount:trace.leafHolds-before.leafHolds,releaseCount:trace.leafReleases-before.leafReleases});
         if(established&&trace.leafReleases===before.leafReleases+1&&release<held&&settled<.00002){
           screenshot(row,0,form+' / before',beforeFrame);screenshot(row,1,form+' / sustained '+(held*1000).toFixed(2)+' mm',heldFrame);screenshot(row,2,form+' / released + settled',releasedFrame);
           chosen={...proposal,yaw,depthMm:[ramp,held,release,settled].map(x=>x*1000)};break;

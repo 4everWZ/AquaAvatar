@@ -142,7 +142,7 @@ def main():
     parser.add_argument('--test-package-desk',action='store_true',help='Actual own blue/gold desk in isolated packaged Q, physical input not injected.')
     parser.add_argument('--test-package-body',action='store_true',help='Test two-sided, low-latency reading response on the actual preview models, on the private desktop only.')
     parser.add_argument('--with-anatomical-touch',action='store_true',help='Private packaged real anatomy detail and owned child mouse message/receipt verifier; no global input.')
-    parser.add_argument('--with-anatomical-live-path',action='store_true',help='Same private anatomy gate, ordinary actual RAF torso/read witness instead of fixed-heading 36-case fixture.')
+    parser.add_argument('--with-anatomical-live-path',action='store_true',help='Same private anatomy gate, ordinary actual RAF torso, carried sleeve and early regional face/fin responses instead of fixed-heading replay.')
     parser.add_argument('--test-package-editor',action='store_true',help='Run the private native routing and scale-anchor fixture on the actual isolated preview executable.')
     parser.add_argument('--with-own-hand-journey',action='store_true',help='Observe the real offline walk, independently measured HWND arrival and one autonomous hand-toy contact after an owner demonstration. No clock advance or injected outcome.')
     parser.add_argument('--gesture-support-rig',action='store_true',help='Gestures only: use the two allowlisted private organic-Y rigs to exercise genuinely established tail support.')
@@ -703,23 +703,33 @@ def main():
                     print('Verified both packaged forms: native opaque/blank/failure/timeout/late/recovery routing and 12 scale anchors.',flush=True)
                 if opts.with_anatomical_live_path:
                     slip=Path(profile)/'anatomical-live-result.json'
-                    dst=ROOT/'.local/reviews/body-region-touch/live';dst.mkdir(parents=True,exist_ok=True)
-                    saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None
-                    if saved is None:raise RuntimeError('Ordinary anatomical RAF returned no receipt')
-                    try:report=json.loads(saved['report'])
+                    saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else {}
+                    try:report=json.loads(saved.get('report','null'))
                     except (TypeError,ValueError):report={'error':saved.get('report')}
-                    report['nativeExitCode']=int(result.value);report['nativePassed']=saved['passed']
+                    if not isinstance(report,dict):report={'error':'Ordinary anatomical RAF returned no structured report'}
+                    report['nativeExitCode']=int(result.value);report['nativePassed']=saved.get('passed',False)
+                    forms=('chibi','mature'); rows=report.get('cases',[]); head=report.get('headCases',[])
+                    images=[Path(profile)/f'Aqua-anatomical-live-{f}.png' for f in forms]
+                    verified=(result.value==0 and saved.get('passed') is True and report.get('inputMode')=='native-owned-child'
+                        and not report.get('issues') and len(rows)==4 and report.get('draws',0)>0
+                        and {(x['form'],x['posture']) for x in rows}=={(f,p) for f in forms for p in ('idle','read')}
+                        and all(x['raw']['trusted'] and x['counts']['accepted']==1 and not x['fail'] and len(x['stages'])==4 for x in rows)
+                        and len(head)==4 and {(x['form'],x['region']) for x in head}=={(f,p) for f in forms for p in ('face','fin')}
+                        and all(x['trusted'] and not x['fail'] and x['ledger'] and x['bookUnchanged'] and
+                            all(x['reading'].values()) and x['counts']['accepted']==1 and x['counts']['receipts']==1 and
+                            not x['unexpectedCursorLook'] and x['side'] in ('L','R') and
+                            x['firstDrawMs'] is not None and 0<=x['firstDrawMs']<=150 and x['firstDrawMs']<x['fullDrawMs'] for x in head)
+                        and all(i.is_file() and i.read_bytes()[:8]==bytes.fromhex('89504e470d0a1a0a') for i in images))
+                    # Keep the original torso/sleeve witness and the last verified cranial
+                    # result when a new run cannot establish the same measurement.
+                    dst=ROOT/'.local/reviews/body-region-touch/live/cranial-release'
+                    if not verified:dst=dst/'rejected'
+                    dst.mkdir(parents=True,exist_ok=True)
                     (dst/'actual-live.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
-                    for form in ('chibi','mature'):
-                        sheet=Path(profile)/f'Aqua-anatomical-live-{form}.png'
-                        if sheet.is_file() and sheet.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n':shutil.copyfile(sheet,dst/sheet.name)
-                    if result.value or saved.get('passed') is not True or report.get('inputMode')!='native-owned-child' or report.get('issues'):
-                        raise RuntimeError('Ordinary anatomical RAF did not pass; actual evidence retained: '+str(dst/'actual-live.json'))
-                    rows=report['cases'];assert len(rows)==4 and report['draws']>0
-                    assert {(x['form'],x['posture']) for x in rows}=={(f,p)for f in ('chibi','mature')for p in ('idle','read')}
-                    assert all(x['raw']['trusted'] and x['counts']['accepted']==1 and not x['fail'] and len(x['stages'])==4 for x in rows)
-                    assert all((dst/f'Aqua-anatomical-live-{f}.png').is_file() for f in ('chibi','mature'))
-                    print('Verified four ordinary RAF anatomical response cases.',flush=True)
+                    for sheet in images:
+                        if sheet.is_file() and sheet.read_bytes()[:8]==bytes.fromhex('89504e470d0a1a0a'):shutil.copyfile(sheet,dst/sheet.name)
+                    if not verified:raise RuntimeError('Ordinary anatomical RAF did not pass; actual evidence retained: '+str(dst/'actual-live.json'))
+                    print('Verified four torso/sleeve and four early regional head responses in ordinary RAF.',flush=True)
                 elif opts.with_anatomical_touch:
                     slip=Path(profile)/'anatomical-touch-result.json'
                     saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {parseGlbBrowser} from './preview_gl.mjs';
 import {evaluatePoseWorldMatrices,createCaudalFrameLimiter} from './pose_rotations.mjs';
-import {createCranialDynamics,limitCranialDelta,matureEarCandidate,deriveMatureEarField} from './cranial_dynamics.mjs';
+import {createCranialDynamics,limitCranialDelta,matureEarCandidate,deriveMatureEarField,cranialContactAmount} from './cranial_dynamics.mjs';
 import {createMotionEngine} from '../../motion-engine/index.mjs';
 import {transformPoint,positionOf} from './pose_math.mjs';
 
@@ -137,4 +137,30 @@ test('Mature real ear field responds on selected side independently of a fixed h
     assert.ok(peaks[chosen]>.005,'selected fin must visibly change geometry');assert.ok(peaks[1-chosen]<1e-6,'other fin received direct motion');
     console.log('Mature actual selected ear '+side+': mm '+peaks.map(x=>x*1000).join('/'));
   }
+});
+
+test('a crown stroke directly excites rooted tissue; visual interest alone never presses hair or fins',()=>{
+ for(const region of ['crown','hair','fin','ear']){
+  for(const gesture of ['tap','rub','hold'])assert.equal(cranialContactAmount({region,gesture,amount:.53}),.53);
+  for(const gesture of ['hover',undefined,'drag'])assert.equal(cranialContactAmount({region,gesture,amount:1}),0);
+ }
+ assert.equal(cranialContactAmount({region:'face',gesture:'tap',amount:.8}),0); // the actual head moves in response
+ assert.equal(cranialContactAmount({region:'fin',gesture:'rub',amount:NaN}),0);
+});
+
+test('actual selected hair receives no direct load on hover at equal head/ear/shoulder pose', {skip:!process.env.AQUA_REVIEW_MODELS},()=>{
+ for(const form of ['chibi','mature']){
+  const asset=parseGlbBrowser(fs.readFileSync(path.join(process.env.AQUA_REVIEW_MODELS,form+'.glb')));
+  const rest=evaluatePoseWorldMatrices(asset.nodes,{}),base={rootYaw:0,headYaw:0,secondary:{},activityPose:{}};
+  const reference=createCranialDynamics(asset,rest),hover=createCranialDynamics(asset,rest),pressed=createCranialDynamics(asset,rest);
+  assert.ok(reference&&hover&&pressed);
+  let real=false;
+  for(let i=0;i<18;i++){
+   const off=reference.apply(base,1/60),look=hover.apply({...base,tactile:{region:'crown',side:'R',amount:.8,gesture:'hover'}},1/60);
+   const hand=pressed.apply({...base,tactile:{region:'crown',side:'R',amount:.8,gesture:'rub'}},1/60);
+   assert.deepEqual([...look.cranialKinematic.records], [...off.cranialKinematic.records]);
+   real||=[...hand.cranialKinematic.records.values()].some(r=>r.angles.some(v=>Math.abs(v)>.001));
+  }
+  assert.ok(real,form+' measured crown hair must respond to a real stroke');
+ }
 });

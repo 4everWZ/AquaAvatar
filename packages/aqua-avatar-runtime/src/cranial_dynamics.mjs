@@ -5,6 +5,12 @@ import {finite,positionOf,quatEuler,quatMul,quatInverse,rotateVector,bindRotatio
   matrixTRS,matrixMultiply,transformPoint} from './pose_math.mjs';
 
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,finite(x)));
+const physicalGestures=new Set(['tap','rub','hold']);
+const physicalCranialRegions=new Set(['crown','hair','fin','head','ear']);
+export function cranialContactAmount(touch){
+  return touch&&physicalGestures.has(touch.gesture)&&physicalCranialRegions.has(touch.region)
+    ?clamp(touch.amount,0,1):0;
+}
 const rad = n=>Math.PI*n/180;
 const hairName = n=>/^(?:J_Sec_Hair\d+_\d+|DS_hair_\d+_\d+_\d+)$/.test(n);
 const earTipName = n=>/^J_Opt_[LR]_CatEar2_\d+$|^FinEar_[LR]_Distal$/.test(n);
@@ -121,8 +127,7 @@ export function createCranialDynamics(asset,rest){
   function apply(pose,dt){
     dt=clamp(dt,0,.05);
     const sec=pose.secondary??{},touch=pose.tactile??{},touchSide=poseSide(touch.side);
-    const touched=typeof touch.region==='string'&&/head|hair|ear|fin/i.test(touch.region);
-    const amount=touched?clamp(touch.amount,0,1):0;
+    const amount=cranialContactAmount(touch);
     const read=clamp(pose.activityPose?.read,0,1),nap=clamp(pose.activityPose?.nap,0,1);
     const calm=1-.25*read-.6*nap,records=new Map();
     for(const b of binding.bindings){

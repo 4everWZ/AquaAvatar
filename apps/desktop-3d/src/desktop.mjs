@@ -7,7 +7,7 @@ import {createPhasePrior} from '../../../packages/aqua-avatar-runtime/src/contac
 import {contactPhaseCoefficients} from '../../../packages/aqua-avatar-runtime/src/contact_phase_coefficients.mjs';
 import { tailSpan } from '../../../packages/motion-engine/tail_control.mjs';
 import { createTailAttention } from './tail_attention.mjs';
-import {createBodyTouchGate} from './body_touch_attention.mjs';
+import {createBodyTouchGate,confirmedHeadRegion,heldLeafRegion} from './body_touch_attention.mjs';
 import { parseGlbBrowser, createBrowserGlRenderer } from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
 import {prepareQRearHairPaint} from '../../../packages/aqua-avatar-runtime/src/q_rear_hair_paint.mjs';
 import { followLife } from './autonomous_motion.mjs';
@@ -146,10 +146,10 @@ function startDeskFromTicket(){
 
 const bodyTouchGate=createBodyTouchGate();
 function bodyTouchContext(){
-  // Only a stationary completed body tap in the two proven contexts uses the
-  // attention-only route. Other gestures and active toys keep their old path.
+  // Only a settled, awake owner can preview a regional single. A worn prop,
+  // a busy navigation owner, or a stale action never borrows the touch lease.
   return {owner:renderer,limiter:caudalLimiter,epoch:touchEpoch,revision:shelfVersion,posture:currentPosture,
-    eligible:Boolean((active()||verifying)&&renderer&&!loading&&!hidden&&!paused&&!editing&&!dragging&&!manual&&!finishing&&!nav?.moving()&&!feedBlocked&&currentLife===currentPosture&&['idle','read'].includes(currentPosture)&&!toyLayer?.active()&&!airBall?.active()&&flukeBubble.phase()==='idle')};
+    eligible:Boolean((active()||verifying)&&renderer&&!loading&&!hidden&&!paused&&!editing&&!dragging&&!manual&&!finishing&&!nav?.moving()&&!feedBlocked&&currentLife===currentPosture&&['idle','sit','read'].includes(currentPosture)&&!toyLayer?.active()&&!airBall?.active()&&flukeBubble.phase()==='idle')};
 }
 function leafAttentionToken(point,leaf){
   if(form!=='chibi')return null;
@@ -865,7 +865,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
     prepareLeafHold:point=>{
       if(!active()||loading||!caudalLimiter?.supportsLeafPressure)return null;
       const leaf=renderer.pickElasticLeaf(point.x,point.y);if(!leaf)return null;
-      return {epoch:touchEpoch,owner:renderer,limiter:caudalLimiter,leaf,yaw:frame?.rootYaw??0};
+      return {epoch:touchEpoch,owner:renderer,limiter:caudalLimiter,leaf,yaw:frame?.rootYaw??0,pressAt:performance.now()};
     },
     beginLeafHold:(initial,point)=>{
       wakeIdle('leaf-hold');
@@ -875,7 +875,9 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
       if(!caudalLimiter.refreshElasticHold(ticket,next,frame?.rootYaw??0)){caudalLimiter.releaseElasticHold(ticket);return null;}
       // Local transient feedback only. The duration is an explicit press,
       // not measured mouse force or a second relationship/touch receipt.
-      if(point.detail?.region==='leaf')engine.passiveTouch({...point.detail,gesture:'hold',dwellMs:400});
+      const region=heldLeafRegion(initial.leaf.surface,next.surface);
+      if(region)
+        engine.passiveTouch({...region,gesture:'hold',dwellMs:Math.max(0,performance.now()-initial.pressAt)});
       const attention=leafAttentionToken(point,next);
       if(attention&&bodyTouchGate.preview(attention,bodyTouchContext(),cue=>startTouchSight(cue.target,cue.raisedFromBook,attention))&&gestureCheck)gestureCheck.attentionPulses=(gestureCheck.attentionPulses??0)+1;
       if(gestureCheck&&"leafHolds" in gestureCheck)gestureCheck.leafHolds++;return {...initial,ticket,attention};
@@ -897,6 +899,13 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
       }
     },
     prepareTouch:(point,trustedRelease=false)=>{
+      if(confirmedHeadRegion(point)){
+        // No cursor-directed glance here: a face flinch, a fin stroke and a
+        // crown tilt have distinct directions and keep any current book grip.
+        // The release preview is reversible and spends no mood or chat credit.
+        const token=bodyTouchGate.capture(point,bodyTouchContext(),null);
+        return token?{...point,bodyAttention:token,trustedRelease}:point;
+      }
       if(point.part==='body'){
         const context=bodyTouchContext();
         const cue=context.eligible&&!edgeSight&&!toySight?renderer.bodyTouchSight([point.x,point.y],[frame.rootPosition[0],frame.rootPosition[1]+EYE_HEIGHT,frame.rootPosition[2]],form==='mature'&&currentPosture==='read'):null;
