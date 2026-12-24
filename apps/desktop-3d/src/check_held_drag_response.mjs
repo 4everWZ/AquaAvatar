@@ -53,7 +53,7 @@ function dragCarrierSnapshot(h,pose,view,canvas,rect,host){
  const px=p=>{const W=dot(p,r(3))+vp[15];return [((dot(p,r(0))+vp[12])/W+1)*client[0]/2,(1-(dot(p,r(1))+vp[13])/W)*client[1]/2];};
  const a=px(waist),b=px(waist.map((x,i)=>x+delta[i]));need(Math.abs(b[0]-a[0]-1)<1e-5&&Math.abs(b[1]-a[1])<1e-5,'world scale did not project to one horizontal client pixel');
  const u=new Uint8Array(draw.matrices.buffer,draw.matrices.byteOffset,draw.matrices.byteLength);
- return {binding,drawId:draw.id,meshEpoch:camera.meshEpoch,poseTimestampMs:draw.stamp,bodyTimestampMs:pose.timestampMs,canvasPixels:[camera.width,camera.height],
+ return {binding,drawId:draw.id,meshEpoch:camera.meshEpoch,drawStartedAtPerformanceMs:draw.stamp,bodyTimestampMs:pose.timestampMs,canvasPixels:[camera.width,camera.height],
   cssRect:[rect.x,rect.y,rect.width,rect.height],physicalCanvasPixels:client,viewProjection:vp,waistNode:hip,waistName:names[hip],waistWorld:waist,
   worldMetresPerPhysicalRightPixel:delta,worldMatricesF32LE:btoa(String.fromCharCode(...u)),nodeCount:names.length,
   morphs:draw.morphs.map(m=>({mesh:m.mi,primitive:m.pi,weights:Array.from(m.weights,(v,i)=>[i,v]).filter(a=>a[1]!==0)})),
