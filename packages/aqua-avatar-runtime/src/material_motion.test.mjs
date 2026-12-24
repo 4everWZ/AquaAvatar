@@ -93,25 +93,57 @@ test('the free shaft bows under a supported curved bridge and stays taut on a st
 for(const form of ['chibi','mature']){
  const file=new URL('../../../.local/reviews/volume-graft/'+form+'/water-silk/Aqua.glb',import.meta.url);
  test(form+' single confirmed fluke triangle drives the anatomical side; the resting hip and floor remain protected',{skip:!fs.existsSync(file)},()=>{
-  const a=parseGlbBrowser(fs.readFileSync(file)),limiter=createCaudalFrameLimiter(a,{elastic:true,cloth:true}),probe=createFlukeProbe(a);
-  const e=createMotionEngine({autoBlink:false});e.setIntent({prompt:'idle',mood:'calm',spatialTarget:[0,0,0]});
-  let raw,frame,W;function advance(){raw=e.step(1/60);frame=limiter.apply(raw,1/60);W=evaluatePoseWorldMatrices(a.nodes,frame);return frame;}
-  for(let k=0;k<180;k++)advance();assert.equal(frame.caudalElastic,null);const g=elasticGeometry(a);
+  const a=parseGlbBrowser(fs.readFileSync(file)),probe=createFlukeProbe(a);
+  const make=respiration=>{
+    const limiter=createCaudalFrameLimiter(a,{elastic:true,cloth:true});
+    const e=createMotionEngine({autoBlink:false,...(respiration===undefined?{}:{caudalRespiration:respiration})});
+    e.setIntent({prompt:'idle',mood:'calm',spatialTarget:[0,0,0]});
+    return {limiter,advance(){const raw=e.step(1/60),frame=limiter.apply(raw,1/60);return {raw,frame,W:evaluatePoseWorldMatrices(a.nodes,frame)};}};
+  };
+  // Preserve the original no-drive invariant in its isolated fixture. Default
+  // idle now has its own caudal breathing, which may produce an unpressed profile.
+  const quiet=make(false);let q;for(let k=0;k<180;k++)q=quiet.advance();
+  assert.ok(q.frame.caudalElastic===null,'unforced caudal material must settle to null');
+  // The real ordinary/default-breathing interaction still runs. A matched
+  // untouched side/time is the control for the original <0.1mm cross-leaf bound.
+  const subject=make(),control=make(),limiter=subject.limiter;
+  let raw,frame,W,twin;
+  function advance(){({raw,frame,W}=subject.advance());twin=control.advance();return frame;}
+  for(let k=0;k<180;k++)advance();
+  assert.ok(frame.caudalElastic!==null,'default respiratory profile remains present in the real fixture');
+  assert.equal(frame.caudalElastic?.state.presses?.length??0,0);
+  assert.equal(twin.frame.caudalElastic?.state.presses?.length??0,0);
+  assert.equal(JSON.stringify(frame.caudalElastic?.state??null),JSON.stringify(twin.frame.caudalElastic?.state??null));
+  const g=elasticGeometry(a);
   assert.ok(g.section?.typical.every(q=>q>.06&&q<.35));
   const bounds=g.section.stations[0],width=(k)=>bounds[k][1]-bounds[k][0];
   // Independent true-surface cuts at nearby spans (.55 ~249/235 mm, .75 ~180/179 mm).
   assert.ok(width(9)>.215&&width(9)<.265);assert.ok(width(12)>.175&&width(12)<.185);
-  assert.equal(g.sectionForCapture({measuredChord:true,sectionVersion:2}),g.section);
-  assert.notEqual(g.sectionForCapture({measuredChord:true}),g.section);assert.ok(g.section.basis.every(x=>x>=0&&x<=1.16));
+  assert.ok(g.sectionForCapture({measuredChord:true,sectionVersion:2})===g.section,'current section identity');
+  assert.ok(g.sectionForCapture({measuredChord:true})!==g.section,'legacy section must remain distinct');
+  assert.ok(g.section.basis.every(x=>x>=0&&x<=1.16));
   assert.equal(limiter.noteElasticHit({mesh:g.mesh,primitive:g.primitive,triangle:-5,point:[0,0,0]},.5),false);
   const point=probe.outside(W,-1),hit=probe.query(W,point,.001);assert.ok(hit);assert.equal(g.sideOfTriangle(hit.triangle),'negative-x');assert.equal(limiter.noteElasticHit(hit,.65),true);
   const tissue=materialHit(g,hit,frame.rootYaw??0,.65),cap=Math.min(.012,.16*tissue.thickness);
-  let disp=0,other=0;for(let k=0;k<90;k++){advance();assert.equal(limiter.apply(raw,1/60),frame);const f=frame.caudalElastic;if(!f)continue;
-    const contacts=f.state.presses;assert.ok(contacts.every(x=>x.side===-1));
-    disp=Math.max(disp,...contacts.map(x=>x.depth));other=Math.max(other,Math.abs(f.state.leaves[1].chord));
-    assert.equal(f.params.measuredChord,true);assert.ok(f.params.floorMix.every(v=>v>=0&&v<=1));}
+  const hip=a.nodes.findIndex(n=>n.name===(form==='chibi'?'J_Bip_C_Hips':'hips'));assert.ok(hip>=0);
+  let disp=0,other=0,untouchedPeak=0,hipDelta=0;
+  for(let k=0;k<90;k++){advance();
+    // Identity assertions on a full material profile can print a very large
+    // geometry/typed-array graph when failing. Compare the boolean instead.
+    assert.ok(limiter.apply(raw,1/60)===frame,'same raw body tick must reuse the frame');
+    const f=frame.caudalElastic,c=twin.frame.caudalElastic;
+    assert.equal(c?.state.presses?.length??0,0);
+    hipDelta=Math.max(hipDelta,...W[hip].map((v,i)=>Math.abs(v-twin.W[hip][i])));
+    const opposite=f?.state.leaves[1].chord??0,background=c?.state.leaves[1].chord??0;
+    untouchedPeak=Math.max(untouchedPeak,Math.abs(background));
+    other=Math.max(other,Math.abs(opposite-background));
+    if(!f)continue;const contacts=f.state.presses;assert.ok(contacts.every(x=>x.side===-1));
+    disp=Math.max(disp,...contacts.map(x=>x.depth));
+    assert.equal(f.params.measuredChord,true);assert.ok(f.params.floorMix.every(v=>v>=0&&v<=1));
+  }
+  assert.equal(hipDelta,0,'material press must not change either body hip matrix');
   // The distal rim thins on the real Mature skin. Evaluate its transient against the actual local thickness, separately from the thick-site assay.
-  assert.ok(disp>.12*cap&&disp<=.65*cap+.00001&&other<.0001,JSON.stringify({disp,cap,other}));
-  for(let k=0;k<160;k++)advance();assert.ok(!frame.caudalElastic?.state.presses?.length);
+  assert.ok(disp>.12*cap&&disp<=.65*cap+.00001&&other<.0001,JSON.stringify({disp,cap,other,untouchedPeak}));
+  for(let k=0;k<160;k++)advance();assert.ok(!frame.caudalElastic?.state.presses?.length);assert.ok(!twin.frame.caudalElastic?.state.presses?.length);
  });
 }
