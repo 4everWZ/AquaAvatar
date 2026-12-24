@@ -500,6 +500,7 @@ const prefs = () => ({ lock: $('#lock').checked, lively: $('#lively').checked, j
 
 async function manualMove(point, prompt) {
   if (!active() || $('#lock').checked) return;
+  wakeIdle('manual-navigation');
   await interrupt();
   if (!active() || $('#lock').checked) return;
   manual = true;
@@ -829,7 +830,7 @@ try {
   await nav.sync();
   frame = engine.getState().frame;
   let checkRig;
-  if(status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck)captureRig=asset=>{checkRig=asset;};
+  if(status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck||status.idleActivityCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
   if(resourceCheck){
     stage='private actual idle desktop resource windows';const idleTrace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0,directedTouches:0,attentionPulses:0};wire(posture,null,resourceIdle30?idleTrace:null);$('#lively').checked=false;
@@ -837,7 +838,7 @@ try {
     const visibleState=()=>({documentHidden:document.hidden,hidden,active:!!active(),visibilityPending:resourceVisibilityPending,posture:currentPosture,moving:nav.moving(),toy:!!toyLayer?.active(),desk:!!deskController?.active});
     const quietEvidence=()=>({eligible:quietIdle(),expressing:expressingNow(),mood,clock:idleClock?.diagnostics(),active:!!active(),form,loading,manual,finishing,feedBlocked,navMoving:nav?.moving(),stroll:stroll!==null,currentPosture,currentLife,loc:frame?.locomotion,speed:Math.hypot(...(frame?.rootVelocity??[Infinity])),activity:frame?.activityPose,tailSupport:!!frame?.tailSupport,elastic:!!frame?.caudalElastic,touch:!!touchSight,edge:!!edgeSight,toy:!!toySight,cue:!!attention.observe().cue,near:idleNear,admission:idleAdmission?.state(),dockHidden:$('.pet-dock').hidden,controlsHidden:$('#controls').hidden,ticket:!!deskBridge?.ticket,pending:!!deskBridge?.pending,desk:!!deskController?.active,air:!!airBall?.active(),toyActive:!!toyLayer?.active(),bubble:flukeBubble.phase(),edgeSource:!!edgeSource,jaw:frame?.blendShapes?.jawOpen,blink:frame?.blendShapes?.blink});
     const {checkIdleResources}=await import('./check_idle_resources.mjs');
-    await checkIdleResources({invoke,controls,idleTrace,resourceIdle30,resourceSampledTextures,idleClock,idleWakes,doubleClickMs,active,counts,quietEvidence,visibleState,switchForm,posture,permit,poll,visibility,idleLifecycleCheck:status.idleLifecycleCheck,syncNav:()=>nav.sync(),bodyTimestamp:()=>frame?.timestampMs,rig:()=>renderer,form:()=>form,setStage:name=>{stage=name;}});
+    await checkIdleResources({invoke,controls,idleTrace,resourceIdle30,resourceSampledTextures,idleClock,idleWakes,doubleClickMs,active,counts,quietEvidence,visibleState,switchForm,posture,permit,poll,visibility,idleLifecycleCheck:status.idleLifecycleCheck,idleActivityCheck:status.idleActivityCheck,syncNav:()=>nav.sync(),bodyTimestamp:()=>frame?.timestampMs,rig:()=>renderer,rigAsset:()=>checkRig,pose:()=>frame,navigationState:()=>({moving:nav.moving(),arrived:nav.arrived(),measured:nav.measured(),grant}),form:()=>form,setStage:name=>{stage=name;}});
   }else if(status.ownDeskCheck){deskCheckTrace=[];
     stage='private packaged desk and supported interruption';const trace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0,directedTouches:0,attentionPulses:0};
     wire(posture,null,trace);await permit(false);

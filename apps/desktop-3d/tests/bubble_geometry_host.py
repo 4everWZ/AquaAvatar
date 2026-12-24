@@ -124,6 +124,7 @@ def main():
     parser.add_argument('--test-package-texture-pixels',action='store_true',help='Separate isolated native offscreen actual Q/M all-vs-sampled RGBA comparison.')
     parser.add_argument('--with-sampled-textures',action='store_true',help='Only private resource replay uses sampled model texture uploads; keep original cadence.')
     parser.add_argument('--with-idle-lifecycle',action='store_true',help='Separate private 30Hz interaction lifecycle (no A/B/A timing).')
+    parser.add_argument('--with-idle-activity',action='store_true',help='Short private 30Hz book and owner ground travel + fresh return (no lifecycle TTL or A/B/A timing).')
     parser.add_argument('--with-idle-30hz',action='store_true',help='Only private idle resource replay uses candidate paired cadence.')
     parser.add_argument('--test-package-memory-edit',action='store_true',help='Native edit, close/reopen on isolated preview with disposable profile.')
     parser.add_argument('--test-package-resource',action='store_true',help='Native visible/hidden/restored idle resource windows in isolated preview only.')
@@ -146,6 +147,7 @@ def main():
     if opts.with_sampled_textures and (not opts.test_package_resource or opts.with_idle_30hz or not opts.system_renderer):parser.error('--with-sampled-textures requires its own system-renderer packaged resource replay')
     if opts.test_package_texture_pixels and (not opts.package or not opts.system_renderer or opts.test_package_resource or opts.test_package_desk or opts.test_package_editor or opts.test_package_air_ball or opts.test_package_body):parser.error('--test-package-texture-pixels requires its own system-renderer isolated package')
     if opts.with_idle_lifecycle and not (opts.test_package_resource and opts.with_idle_30hz and opts.system_renderer and not opts.with_sampled_textures):parser.error('--with-idle-lifecycle requires isolated 30Hz system renderer resource route')
+    if opts.with_idle_activity and not (opts.test_package_resource and opts.with_idle_30hz and opts.system_renderer and not opts.with_sampled_textures and not opts.with_idle_lifecycle and not opts.test_package_memory_edit):parser.error('--with-idle-activity requires its own isolated 30Hz system renderer resource route')
     if opts.with_idle_30hz and not opts.test_package_resource:parser.error('--with-idle-30hz requires its own packaged resource replay')
     if opts.test_package_memory_edit and (not opts.package or not opts.system_renderer or opts.test_package_resource or opts.test_package_texture_pixels or opts.test_package_desk or opts.test_package_editor or opts.test_package_air_ball or opts.test_package_body):parser.error("--test-package-memory-edit requires its own isolated preview --package and --system-renderer")
     if opts.test_package_resource and (not opts.package or opts.test_package_desk or opts.test_package_editor or opts.test_package_air_ball or opts.test_package_body):parser.error('--test-package-resource requires its own isolated --package replay')
@@ -204,6 +206,7 @@ def main():
             flag+=' --with-resource-check'
             if opts.with_idle_30hz:flag+=' --with-idle-30hz'
             if opts.with_idle_lifecycle:flag+=' --with-idle-lifecycle'
+            if opts.with_idle_activity:flag+=' --with-idle-activity'
             if opts.with_sampled_textures:flag+=' --with-sampled-textures'
         if opts.test_package_texture_pixels:
             if not exe.parent.name.endswith('-preview'):raise SystemExit('Texture pixel replay requires isolated preview.')
@@ -289,10 +292,10 @@ def main():
                         if opts.test_package_texture_pixels and text.startswith(('desktop verification true {','desktop verification false {')):
                             try:texture_report.append(json.loads(text.split(' ',3)[3]))
                             except ValueError:pass
-                        if resource_job and (text.startswith('desktop verification true {') or opts.with_idle_lifecycle and text.startswith('desktop verification false ')):
+                        if resource_job and (text.startswith('desktop verification true {') or (opts.with_idle_lifecycle or opts.with_idle_activity) and text.startswith('desktop verification false ')):
                             try:resource_report.append(json.loads(text.split(' ',3)[3]))
                             except ValueError as ex:
-                                if opts.with_idle_lifecycle:resource_report.append({'passed':False,'error':text.split(' ',3)[3],'rows':[]})
+                                if opts.with_idle_lifecycle or opts.with_idle_activity:resource_report.append({'passed':False,'error':text.split(' ',3)[3],'rows':[]})
                                 else:resource_errors.append(str(ex))
                         if (opts.memory_edit or opts.test_package_memory_edit) and text.startswith(('desktop verification true ','desktop verification false ')):
                             try:memory_report.append(json.loads(text.split(' ',3)[3]))
@@ -328,7 +331,7 @@ def main():
             try:
                 # Contact renders multi-angle occlusion/deformation controls on two full skins in software WebGL;
                 # this is the whole diagnostic budget, not the allowed latency of an individual input.
-                budget_ms=480000 if opts.with_idle_lifecycle else 300000 if opts.test_package_texture_pixels else 220000 if opts.test_package_resource else 180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
+                budget_ms=480000 if opts.with_idle_lifecycle else 150000 if opts.with_idle_activity else 300000 if opts.test_package_texture_pixels else 220000 if opts.test_package_resource else 180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
                 if wait(child.process,budget_ms)!=0:
                     checked(terminate(child.process,124),'stop timed-out verification host')
                     wait(child.process,3000)
@@ -336,7 +339,27 @@ def main():
                 result=D()
                 checked(exitcode(child.process,C.byref(result)),'read verification exit status')
                 reader.join(1)
-                if resource_job and opts.with_idle_lifecycle:
+                if resource_job and opts.with_idle_activity:
+                    resource_stop.set();sampler.join(2)
+                    report=resource_report[0] if len(resource_report)==1 else {}
+                    names={r.get('name') for r in report.get('rows',[])}
+                    required={'idle initially qualified','read keeps full cadence','held visible book across full cadence',
+                              'stand restores cadence','owner map ground travel at full cadence','fresh quiet after measured ground arrival'}
+                    read=report.get('activeRead') or {}
+                    book_before=read.get('bookBefore') or {};book_after=read.get('bookAfter') or {}
+                    read_ok=read.get('draws',0)>0 and read.get('bodySteps',0)>0 and read.get('paired')==0 and book_before.get('aboveCushion',0)>0 and book_after.get('aboveCushion',0)>0 and book_after.get('bodyTimestamp',0)>book_before.get('bodyTimestamp',0)
+                    travel=report.get('activeTravel') or {};arrival=travel.get('arrival') or {};restored=travel.get('restoredAdmission') or {}
+                    at=arrival.get('at',[]);target=travel.get('target',[])
+                    travel_ok=(len(at)==len(target)==2 and target[1]==1 and sum((a-b)**2 for a,b in zip(at,target))<.025**2
+                               and travel.get('maxDisplacement',0)>.1 and travel.get('groundMotionSamples',0)>0 and travel.get('awayMotionSamples',0)>=2
+                               and travel.get('draws',0)>0 and travel.get('bodySteps',0)>0 and travel.get('paired')==0
+                               and restored.get('pointer') is False and (restored.get('quietAt') or -1)>=travel.get('requiredAfterMs',float('inf'))
+                               and (restored.get('pointerAt') or -1)>=travel.get('requiredAfterMs',float('inf')))
+                    good=result.value==0 and report.get('passed') is True and report.get('idleActivity') is True and names==required and not resource_errors and not resource_samples and read_ok and travel_ok
+                    report.update({'passed':good,'hostPid':int(child.pid),'exitCode':result.value})
+                    (runtime/('desktop-idle-activity.json' if good else 'desktop-idle-activity-rejected.json')).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                    if not good:raise RuntimeError('Incomplete private idle activity proof')
+                elif resource_job and opts.with_idle_lifecycle:
                     resource_stop.set();sampler.join(2)
                     report=resource_report[0] if len(resource_report)==1 else {}
                     rows=report.get('rows',[])

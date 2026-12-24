@@ -274,6 +274,14 @@ pub(super) fn idle_resource_trial()->bool {packaged_resource_check()&&std::env::
 #[cfg(feature = "desktop-tauri")]
 fn idle_lifecycle_trial()->bool{idle_resource_trial()&&std::env::args().any(|a|a=="--with-idle-lifecycle")}
 #[cfg(feature = "desktop-tauri")]
+fn idle_activity_trial()->bool {
+    // Same isolated preview/scratch/non-input gate; only the five exact QA flags.
+    idle_resource_trial() && std::env::args().any(|a|a=="--with-idle-activity")
+        && std::env::args().skip(1).all(|a|matches!(a.as_str(),
+            "--verify-actions"|"--require-isolated-preview"|"--with-resource-check"|
+            "--with-idle-30hz"|"--with-idle-activity"))
+}
+#[cfg(feature = "desktop-tauri")]
 pub(crate) fn packaged_memory_edit_check()->bool{
     packaged_preview_check("--with-memory-edit")&&scratch_review_profile().is_some()
         && super::bubble_edge::host::on_named_non_input_scratch_desktop()
@@ -437,6 +445,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     if std::env::args().any(|a|a=="--with-idle-lifecycle")&&(app.config().identifier!=PREVIEW_ID||!idle_lifecycle_trial()){return Err("Idle lifecycle requires the private 30Hz trial.".into());}
+    if std::env::args().any(|a|a=="--with-idle-activity")&&(app.config().identifier!=PREVIEW_ID||!idle_activity_trial()){return Err("Idle activity requires its own private 30Hz trial.".into());}
     if std::env::args().any(|a|a=="--with-sampled-textures")&&(app.config().identifier!=PREVIEW_ID||!packaged_resource_check()||std::env::args().any(|a|a=="--with-idle-30hz")){return Err("Sampled textures require a separate isolated resource trial.".into());}
     let mut host = DesktopHostState::new_ephemeral();
     host.preview_air_ball = app.config().identifier == PREVIEW_ID && packaged_models().is_some();
@@ -859,6 +868,7 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
         result["memoryEditBubble"]=serde_json::json!({"exists":bubble.is_some(),"visible":visible,"destroyed":matches!(binding,Some((true,true)))});
     }
     result["idleLifecycleCheck"]=(state.preview_air_ball&&idle_lifecycle_trial()).into();
+    result["idleActivityCheck"]=(state.preview_air_ball&&idle_activity_trial()).into();
     result["resourceSampledTextures"]=(state.preview_air_ball&&packaged_resource_check()&&std::env::args().any(|a|a=="--with-sampled-textures")&&!std::env::args().any(|a|a=="--with-idle-30hz")).into();
     result["texturePixelsCheck"]=(state.preview_air_ball&&packaged_texture_pixel_check()).into();
     let desk_reload = state.preview_air_ball && packaged_own_desk_check() && std::env::args().any(|a|a=="--with-own-desk-reload");

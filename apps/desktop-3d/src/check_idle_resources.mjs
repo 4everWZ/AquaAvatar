@@ -30,6 +30,11 @@ export async function checkIdleResources(h){
         const {checkIdleLifecycle}=await import('./check_idle_lifecycle.mjs');
         const life=await checkIdleLifecycle({invoke,control,controls:{...controls,probe:resourceProbe},pauseAway,switchForm,posture,permit,poll,quietEvidence,counts,visibleState,waitVisible,idleClock});
         await invoke('desktop_verify',{passed:life.passed===true,stage:JSON.stringify({idleLifecycle:true,...life})});
+      }else if(h.idleActivityCheck){
+        h.setStage('private actual idle activity');
+        const {checkIdleActivity}=await import('./check_idle_activity.mjs');
+        const result=await checkIdleActivity({...h,controls:{...controls,probe:resourceProbe}});
+        await invoke('desktop_verify',{passed:result.passed===true,stage:JSON.stringify({idleActivity:true,...result})});
       }else{
         const windows=[];
         for(const [name,visible] of [['a',true],['b',false],['a2',true]]){

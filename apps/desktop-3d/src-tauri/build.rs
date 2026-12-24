@@ -55,6 +55,7 @@ fn stage_webview() {
         "apps/desktop-3d/src/check_texture_pixels.mjs",
         "apps/desktop-3d/src/idle_cadence.mjs",
         "apps/desktop-3d/src/check_idle_lifecycle.mjs",
+        "apps/desktop-3d/src/check_idle_activity.mjs",
         "apps/desktop-3d/src/check_idle_resources.mjs",
         "apps/desktop-3d/src/desk_ticket_bridge.mjs",
         "apps/desktop-3d/src/desktop_diagnostics.mjs",
