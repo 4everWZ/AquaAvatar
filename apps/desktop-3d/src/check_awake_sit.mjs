@@ -45,7 +45,7 @@ export async function checkAwakeSit(h,control){
  h.observeDraw((p,view,canvas)=>{
    if(tail&&form==='mature'&&h.form()===form){
      if(tail.active())tail.onDraw(p,view,canvas);
-     else if(!tail.hasPrior()&&((phase==='setup'&&epoch()==='idle'&&!p.matureFloorRest&&(p.activityPose?.seated??1)<.01)||(phase==='nap'&&epoch()==='nap'&&p.matureFloorRest&&(p.certifiedFloorNap??0)>.95)))tail.prime(p,view,canvas,phase==='setup'?'entry':'wake');
+     else if(tail.wantsPrime(phase==='setup'?'entry':'wake')&&((phase==='setup'&&epoch()==='idle'&&!p.matureFloorRest&&(p.activityPose?.seated??1)<.01)||(phase==='nap'&&epoch()==='nap'&&p.matureFloorRest&&(p.certifiedFloorNap??0)>.95)))tail.prime(p,view,canvas,phase==='setup'?'entry':'wake');
    }
    const a=p.activityPose??{},b=p.blendShapes?.blink??0,awake=a.seated>.95&&a.read<.01&&a.nap<.01&&(p.certifiedFloorNap??0)<.02&&epoch()==='sit'&&(!h.floorSitCheck||(form==='chibi'?!!p.floorSquatReview:!h.matureFloorRestExpected||!!p.matureFloorRest&&h.floorSitState().held));
    if(phase==='sit'&&hold){hold.total++;if(awake){hold.actualSit++;if(b<.10)hold.open++;if(b>.90&&!closed){hold.peaks++;closed=true;}if(b<.10&&closed){hold.reopens++;closed=false;}}}

@@ -74,7 +74,7 @@ function encodePalettes(frames){
  return btoa(chunks.join(''));
 }
 function picture(canvas,existing=null){
- const c=existing??document.createElement('canvas');if(c.width!==canvas.width||c.height!==canvas.height){c.width=canvas.width;c.height=canvas.height;}c.getContext('2d').drawImage(canvas,0,0);
+ const c=existing??document.createElement('canvas');if(c.width!==canvas.width||c.height!==canvas.height){c.width=canvas.width;c.height=canvas.height;}const ctx=c.getContext('2d');ctx.globalCompositeOperation='copy';ctx.drawImage(canvas,0,0);
  const t=document.createElement('canvas');t.width=16;t.height=16;const x=t.getContext('2d');x.drawImage(c,0,0,16,16);
  need(x.getImageData(0,0,16,16).data.some((v,i)=>i%4===3&&v>0),'empty actual visible canvas');return c;
 }
@@ -102,10 +102,10 @@ export function createFloorTailTransitionObserver(h){
    if(kind==='entry'){
     const clock=performance.now(),k=p.caudalKinematic;
     jAttempt??=clock;
-    need(clock-jAttempt<12000,'actual authored J never settled in 12s');
+    if(!jRest)need(clock-jAttempt<12000,'actual authored J never settled in 12s');
     const eligible=k?.authoredRest===true&&k.segments?.length===7&&k.segments.every(s=>s.length===3&&s.every(Number.isFinite))&&
       p.locomotion==='ground'&&Math.hypot(...(p.rootVelocity??[Infinity]))<.015&&['L','R'].every(side=>p.footContacts?.[side]?.planted&&Math.abs(p.footContacts[side].y)<.001);
-    if(!eligible){jStart=null;jWindow=[];return;}
+    if(!eligible){need(!jRest,'qualified J lost before entry');jStart=null;jWindow=[];return;}
     jStart??={wall:clock,body:p.timestampMs,segments:k.segments.map(s=>[...s])};
     // Do not read phases for the entire settling period. After six seconds of
     // both real time and body time, require a continuous final actual window.
@@ -113,7 +113,8 @@ export function createFloorTailTransitionObserver(h){
     const s=read(p,view,canvas);s.segments=k.segments.map(x=>[...x]);
     const fixed=binding.witnesses(s.surface.points),ground=Math.min(...s.row.soles),low=ids=>Math.min(...fixed.filter(x=>ids.includes(x.vertex)).map(x=>x.worldMm[1]-ground));
     s.leaf=[low([15714,15907,15327]),low([15744,15937,15359])];
-    if(!s.row.soles.every(y=>Number.isFinite(y)&&y>=-5&&y<=8)||!s.leaf.every(y=>y>=0&&y<=30)){jWindow=[];return;}
+    if(!s.row.soles.every(y=>Number.isFinite(y)&&y>=-5&&y<=8)||!s.leaf.every(y=>y>=0&&y<=30)){need(!jRest,'qualified J surface lost before entry');jWindow=[];return;}
+    if(jRest){prior=s;preImage={draw:s.row.draw,canvas:picture(canvas,preImage?.canvas)};return;}
     if(jWindow.at(-1)?.row.draw===s.row.draw)return;
     jWindow.push(s);while(jWindow.length>2&&s.row.body-jWindow[1].row.body>=250)jWindow.shift();
     const first=jWindow[0],span=s.row.body-first.row.body;
@@ -127,7 +128,7 @@ export function createFloorTailTransitionObserver(h){
     prior=s;preImage={draw:s.row.draw,canvas:picture(canvas)};jWindow=[];return;
    }
    prior=read(p,view,canvas);
-   if(!preImage)preImage={draw:prior.row.draw,canvas:picture(canvas)};
+   preImage={draw:prior.row.draw,canvas:picture(canvas,preImage?.canvas)};
   }catch(e){error=String(e);}
  }
  function arm(kind){
@@ -146,7 +147,10 @@ export function createFloorTailTransitionObserver(h){
    // Entry starts at the exact marker boundary, exit at the first leaving/held
    // change, using the last actual previous submission, not the menu time.
    const beginning=!t.start&&(t.kind==='entry'?row.marked:row.leaving||!row.held||!row.marked);
-   if(beginning){t.start={from:pointSample(prev),at:pointSample(next)};t.frames.push(prev.row);t.palettes.push(prev.surface.palette);t.shots.first={draw:row.draw,canvas:picture(canvas)};}
+   // Retain only the immediately preceding actual submitted frame before
+   // the first marker, including frames during the native menu/tap wait.
+   if(!t.start&&!beginning)t.shots.before={draw:row.draw,canvas:picture(canvas,t.shots.before?.canvas)};
+   if(beginning){need(t.shots.before?.draw===prev.row.draw,'before image did not track prior actual draw');t.start={from:pointSample(prev),at:pointSample(next)};t.frames.push(prev.row);t.palettes.push(prev.surface.palette);t.shots.first={draw:row.draw,canvas:picture(canvas)};}
    if(t.start){
     const elapsed=row.body-t.start.at.body;
     t.count++;t.minMm=Math.min(t.minMm,row.fixedMinMm);t.frames.push(row);t.palettes.push(next.surface.palette);
@@ -166,7 +170,7 @@ export function createFloorTailTransitionObserver(h){
      // Regression guard for the former 233 mm first/one-tick jump. Actual
      // continuous scan is limited by submitted frames; it is not a swept-volume certificate.
      const passed=covered&&!t.hiddenGap&&t.minMm>=-1&&t.start.at.ticks-t.start.from.ticks===1&&t.start.at.body>t.start.from.body&&t.start.at.body-t.start.from.body<=45&&t.frames.slice(1).every(x=>x.stepMm<=25+x.hipStepMm+.01)&&t.rows.every(x=>x.seat===0&&x.book===0)&&t.end.book===0&&t.end.seat===0;
-     reports.push({kind:t.kind,jRest:t.jRest,passed,covered,hiddenGap:t.hiddenGap,scope:'actual consecutive submitted poses; fixed real material points online, compact palette for offline complete indexed skin, not swept geometry',count:t.count,fixedMinMm:t.minMm,frames:t.frames,paletteF32LE:encodePalettes(t.palettes),pre:t.pre,start:t.start,end:t.end,first200:t.rows,selected:t.selected,worst:t.worst,rateWorst:t.rateWorst,earlyWorst:t.earlyWorst});
+     reports.push({kind:t.kind,jRest:t.jRest,beforeDraw:t.shots.before.draw,passed,covered,hiddenGap:t.hiddenGap,scope:'actual consecutive submitted poses; fixed real material points online, compact palette for offline complete indexed skin, not swept geometry',count:t.count,fixedMinMm:t.minMm,frames:t.frames,paletteF32LE:encodePalettes(t.palettes),pre:t.pre,start:t.start,end:t.end,first200:t.rows,selected:t.selected,worst:t.worst,rateWorst:t.rateWorst,earlyWorst:t.earlyWorst});
      pictures.push({kind:t.kind,shots:t.shots});trial=null;preImage=null;
     }
    }
@@ -175,7 +179,7 @@ export function createFloorTailTransitionObserver(h){
   }catch(e){error=String(e);}
  }
  return {
-  prime,arm,onDraw,active:()=>!!trial&&!error,hasPrior:()=>!!prior&&!error,resetPrime(){prior=null;preImage=null;},
+  prime,arm,onDraw,active:()=>!!trial&&!error,wantsPrime:kind=>!trial&&!error&&!reports.some(r=>r.kind===kind),hasPrior:()=>!!prior&&!error,resetPrime(){prior=null;preImage=null;},
   done(kind){return reports.some(p=>p.kind===kind)||!!error;},
   result(){return {passed:!error&&reports.length===2&&reports.every(r=>r.passed),error,model:MODEL,owner:binding?.owner,mesh:binding?.mesh,primitive:binding?.primitive,vertices:binding?.vertices,indices:binding?.indices,paletteJoints:binding?.used,jRest,transitions:reports};},
   async save(){

@@ -396,7 +396,12 @@ def main():
                             try:
                                 if verified_ledge_report(json.loads(text.split(' ', 3)[3])): ledge_seen.set()
                             except (ValueError, KeyError, TypeError): pass
-                        print(text,flush=True)
+                        if opts.expect_mature_floor_rest and resource_report and text.startswith(('desktop verification true {','desktop verification false {')):
+                            # The complete typed receipt and palettes are retained in report.json.
+                            r=resource_report[-1];t=r.get('tailContinuity') or {}
+                            print('Native floor capture:',r.get('passed'),'tail:',t.get('passed'),'reason:',str(t.get('error') or r.get('error') or '')[:250],flush=True)
+                        else:
+                            print(text,flush=True)
             reader=threading.Thread(target=report,daemon=True)
             reader.start()
             try:
@@ -465,7 +470,7 @@ def main():
                             report['tailContinuityOffline']={'passed':False,'error':str(error)}
                         tail_sheet=Path(profile)/'mature-floor-tail.png'
                         good=good and report['tailContinuityOffline'].get('passed') is True and tail_sheet.is_file() and tail_sheet.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
-                        good=good and binding.get('bound') is True and binding.get('modelSha256')=='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b'  and binding.get('chartSha256')=='7314ba7c7230f072771826b111756691038aeb014ead2686739d603cd9700a59' and binding.get('maxUploadedVertexCount',0)>0 and actual_floor and handoffs
+                        good=good and binding.get('bound') is True and binding.get('modelSha256')=='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b' and binding.get('chartSha256')=='7314ba7c7230f072771826b111756691038aeb014ead2686739d603cd9700a59' and binding.get('maxUploadedVertexCount',0)>0 and actual_floor and handoffs
                     report.update({'passed':good,'hostPid':int(child.pid),'exitCode':result.value,'resourceErrors':resource_errors,'physicalInput':False,'screenFPS':None})
                     out=runtime/f'awake-sit-{int(child.pid)}';out.mkdir(exist_ok=False)
                     if sheet.is_file():shutil.copyfile(sheet,out/sheet.name)
