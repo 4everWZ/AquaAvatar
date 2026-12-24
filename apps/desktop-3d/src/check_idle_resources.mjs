@@ -3,6 +3,7 @@ export async function checkIdleResources(h){
     const {invoke,controls,idleTrace,resourceIdle30,resourceSampledTextures,idleClock,idleWakes,doubleClickMs,active,counts,quietEvidence,visibleState,switchForm,posture,permit,poll,visibility}=h;
     const $=q=>document.querySelector(q);
     const packageObserver=h.idlePackageObserver===true,policyEnabled=resourceIdle30||packageObserver&&h.ordinaryIdleProfile===true;
+    const dualPolicy=packageObserver&&policyEnabled&&h.idleProfile==='qm-quiet-30hz';
     let syntheticAway=false,syntheticProbe=null;
     const pauseAway=async()=>{syntheticAway=false;await syntheticProbe;};
     const resourceProbe=async point=>{
@@ -36,6 +37,29 @@ export async function checkIdleResources(h){
         rearHairChecks.push({label,receipt:r});return r;
       }
       const waitReduced=()=>until(()=>idleClock?.reduced===true);
+      // The observer only reads the actual submitted pose. It never selects a
+      // cranial solver or a model, and uses the same counters in both policies.
+      function observeQuietPose(form){
+        const owner=h.rig(),epoch=h.rearHairReceipt?.()?.modelEpoch;
+        let bmin=1,bmax=0,open=0,closed=0,jaw=0,mixed=0,draws=0,profileDraws=0,maxRecords=0,minRecords=Infinity,binding=null,bindingNodes=[];
+        h.observeDraw((p,v)=>{
+          draws++;if(v!==owner||h.form()!==form||visibleState().posture!=='idle')mixed++;
+          const r=p.secondary?.breath,b=p.blendShapes?.blink;
+          if(Number.isFinite(r)){bmin=Math.min(bmin,r);bmax=Math.max(bmax,r);}
+          if(b<.1)open++;if(b>.8)closed++;if(p.blendShapes?.jawOpen>.02)jaw++;
+          const k=p.cranialKinematic;
+          if(k){
+            profileDraws++;if(binding&&k.binding!==binding)mixed++;
+            if(!binding){binding=k.binding;bindingNodes=binding.bindings.map(b=>binding.owner[b.i]?.name??String(b.i));}
+            const records=k.records.size;maxRecords=Math.max(maxRecords,records);minRecords=Math.min(minRecords,records);
+          }
+        });
+        return ()=>{
+          h.observeDraw(null);
+          require(h.rig()===owner&&h.form()===form&&h.rearHairReceipt?.()?.modelEpoch===epoch,'quiet pose owner changed');
+          return {form,epoch,sourceSha256:h.rearHairReceipt?.()?.sourceSha256,raster:actual(),textures:owner.textureUploadInfo(),draws,breathRange:bmax-bmin,open,closed,jaw,mixed,profileDraws,bindingNodes,bindingCount:bindingNodes.length,minRecords:profileDraws?minRecords:0,maxRecords};
+        };
+      }
       async function waitVisible(v){const until=performance.now()+10000;while(performance.now()<until){if(!!active()===v&&visibleState().hidden===!v&&(!v||!document.hidden))return;await sleep(100);}throw Error('private background visibility refused '+JSON.stringify(visibleState()));}
       // Use existing native tray show/hide and production RAF, explicit lock on autonomy (not rendering).
       await control('show');await waitVisible(true);await invoke('window_location',{target:[.5,1],stroll:null});await h.syncNav();await permit(false);await visibility();
@@ -65,34 +89,50 @@ export async function checkIdleResources(h){
           if(visible)await resourceProbe(null);
           if(visible&&policyEnabled){const samples=[];for(let i=0;i<18&&counts().paired===warmFrom.paired;i++){samples.push(quietEvidence());await sleep(250);}require(counts().paired>warmFrom.paired,'no paired idle after real stand, qualification: '+JSON.stringify(samples.slice(-4)));}
           const paintBefore=rearHairWitness(name+"-begin","chibi");
+          const finishPose=rearHairTrial&&visible?observeQuietPose('chibi'):null;
           const from=counts(),stateBefore=visibleState(),bodyBefore=h.bodyTimestamp(),t0=performance.now(),nativeBefore=await control('begin-'+name);
           await sleep(31000);const nativeAfter=await control('end-'+name),t1=performance.now(),to=counts(),stateAfter=visibleState();
+          const poseEvidence=finishPose?.()??null;
           const paintAfter=rearHairWitness(name+"-end","chibi");
           if(rearHairTrial)require(paintBefore.modelEpoch===paintAfter.modelEpoch,"paint owner changed across measured window");
           const delta=Object.fromEntries(Object.keys(to).map(k=>[k,to[k]-from[k]]));
           require(stateBefore.active===visible&&stateAfter.active===visible&&nativeBefore.visible===visible&&nativeAfter.visible===visible&&!nativeBefore.minimized&&!nativeAfter.minimized,'native or page visibility not stable');
           require(!stateBefore.moving&&!stateAfter.moving&&!stateBefore.toy&&!stateAfter.toy&&!stateBefore.desk&&!stateAfter.desk&&stateBefore.posture==='idle'&&stateAfter.posture==='idle'&&delta.nonIdlePolls===0,'activity contaminated fixed idle '+JSON.stringify({stateBefore,stateAfter,delta}));
           require(visible?delta.raf>0&&delta.draws>0&&delta.polls>0:delta.raf===0&&delta.draws===0&&delta.polls===0,'production draw/poll visibility gate failed '+JSON.stringify({delta,stateBefore,stateAfter,completed:windows}));
-          windows.push({name,visible,elapsedMs:t1-t0,bodyElapsedMs:h.bodyTimestamp()-bodyBefore,nativeBefore,nativeAfter,stateBefore,stateAfter,...delta});
+          windows.push({name,visible,elapsedMs:t1-t0,bodyElapsedMs:h.bodyTimestamp()-bodyBefore,nativeBefore,nativeAfter,stateBefore,stateAfter,...delta,...(poseEvidence?{poseEvidence}:{})});
         }
         let idleTouch=null,uiObserver=null;
         if(policyEnabled){
           require(windows.filter(w=>w.visible).every(w=>w.paired>0&&w.skips>0&&w.steps>=w.paired&&w.steps<=2*w.paired),'no qualified paired cadence in actual visible windows');
           await waitReduced();
         }
-        if(policyEnabled||packageObserver){
+        const touchWake=async()=>{
           const canvas=$('canvas'),r=canvas.getBoundingClientRect();let point=null;
           for(let y=.30;y<=.62&&!point;y+=.025)for(let x=.30;x<=.70;x+=.025)if(h.rig().contactAt(x,y).part==='body'&&document.elementFromPoint(r.left+x*r.width,r.top+y*r.height)===canvas){point=[x,y];break;}
           require(point,'no actual visible body hit in private frame');const old={...idleTrace},start=idleWakes.length,beforeTouch=counts();
           require(await resourceProbe(point)===false,'native own body route not accepted');
-          for(const type of ['pointerdown','pointerup'])canvas.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'mouse',isPrimary:true,pointerId:71,clientX:r.left+point[0]*r.width,clientY:r.top+point[1]*r.height,button:0,buttons:type==='pointerup'?0:1}));
-          await sleep(doubleClickMs+250);const events=idleWakes.slice(start),first=events.find(e=>e.wasReduced),press=events.find(e=>e.reason==='body-press'),reflect=events.find(e=>e.reason==='touch-reflect'),native=events.find(e=>e.reason==='native-feedback');
+          let released=null,firstSubmitMs=null,firstAcceptedSubmitMs=null;
+          h.observeDraw(()=>{
+            if(released===null)return;
+            const elapsed=performance.now()-released;
+            firstSubmitMs??=elapsed;
+            if(idleTrace.accepted===old.accepted+1)firstAcceptedSubmitMs??=elapsed;
+          });
+          try{
+            for(const type of ['pointerdown','pointerup']){
+              if(type==='pointerup')released=performance.now();
+              canvas.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'mouse',isPrimary:true,pointerId:71,clientX:r.left+point[0]*r.width,clientY:r.top+point[1]*r.height,button:0,buttons:type==='pointerup'?0:1}));
+            }
+            await sleep(doubleClickMs+250);
+          }finally{h.observeDraw(null);}
+          const events=idleWakes.slice(start),first=events.find(e=>e.wasReduced),press=events.find(e=>e.reason==='body-press'),reflect=events.find(e=>e.reason==='touch-reflect'),native=events.find(e=>e.reason==='native-feedback');
           const nextDraw=e=>e&&e.firstDrawMs>=0&&e.firstDrawMs<250&&e.rafOffset>=0&&e.rafOffset<=1;if(policyEnabled)require(first?.reason==='pointer-near'&&first.wasReduced===true&&nextDraw(first)&&nextDraw(press)&&nextDraw(reflect)&&nextDraw(native),'first actual reduced wake or subsequent native body feedback missed next draw '+JSON.stringify(events));else require(counts().draws>beforeTouch.draws&&!events.length,'full-rate observer lost actual response draw');
           require(idleTrace.receipts===old.receipts+1&&idleTrace.accepted===old.accepted+1&&idleTrace.bubbleRequests===old.bubbleRequests&&idleTrace.attentionPulses+idleTrace.reflections>old.attentionPulses+old.reflections,'body feedback receipt not unique');
           require(!idleClock?.reduced,'pointer interaction remained reduced');
-          idleTouch={source:'actual visible body mesh hit; synthetic controls.probe point and DOM pointer events; native touch receipt, not physical mouse input',first,press,reflect,native,events,receipts:1,accepted:1,feedback:idleTrace.attentionPulses+idleTrace.reflections-old.attentionPulses-old.reflections};
-          await resourceProbe(null);
-        }
+          const receipt={source:'actual visible body mesh hit; synthetic controls.probe point and DOM pointer events; native touch receipt, not physical mouse input',first,press,reflect,native,events,firstSubmitMs,firstAcceptedSubmitMs,receipts:1,accepted:1,feedback:idleTrace.attentionPulses+idleTrace.reflections-old.attentionPulses-old.reflections};
+          await resourceProbe(null);return receipt;
+        };
+        if(policyEnabled||packageObserver)idleTouch=await touchWake();
         if(packageObserver){
           // Ordinary setup remains marker/argv-driven, never supplied by this observer.
           const stableFull=async(name,ms=800)=>{
@@ -115,15 +155,19 @@ export async function checkIdleResources(h){
             require(a.pointer===false&&a.pointerAt>=recoverAfter&&a.quietAt>=expired,'stale evidence restored cadence');
             uiObserver.recovered={pointerAt:a.pointerAt,quietAt:a.quietAt,revision:a.revision};
           }
-          let ready=0;const off=await window.__TAURI__.event.listen('aqua:idle-fixture-ready',()=>ready++);
-          try{
-            await controls.command('chat');
-            await until(async()=>{const b=await control('bubble-state');return ready>0&&b.known&&b.exists&&b.visible&&!b.minimized;});
-            await resourceProbe(null);
-            uiObserver.chat=await stableFull('visible real chat',2300);
-            await control('bubble-x');await until(async()=>{const b=await control('bubble-state');return b.known&&!b.exists&&b.destroyed;});
-            if(policyEnabled)await waitReduced();
-          }finally{off();}
+          const chatWake=async()=>{
+            let ready=0;const off=await window.__TAURI__.event.listen('aqua:idle-fixture-ready',()=>ready++);
+            try{
+              await controls.command('chat');
+              await until(async()=>{const b=await control('bubble-state');return ready>0&&b.known&&b.exists&&b.visible&&!b.minimized;});
+              await resourceProbe(null);
+              const receipt=await stableFull('visible real chat',2300);
+              await control('bubble-x');await until(async()=>{const b=await control('bubble-state');return b.known&&!b.exists&&b.destroyed;});
+              if(policyEnabled)await waitReduced();
+              return receipt;
+            }finally{off();}
+          };
+          uiObserver.chat=await chatWake();
           await posture('read');
           await until(()=>visibleState().posture==='read'&&quietEvidence().activity?.read>.85,18000);
           uiObserver.read=await stableFull('reading',2300);
@@ -131,15 +175,52 @@ export async function checkIdleResources(h){
           if(policyEnabled)await waitReduced();
           await switchForm('mature');await posture('idle');await resourceProbe(null);
           await until(()=>h.form()==='mature'&&active()&&visibleState().posture==='idle'&&quietEvidence().activity&&Object.values(quietEvidence().activity).every(v=>Math.abs(v)<.01));
-          uiObserver.mature=await stableFull('Mature',2700);rearHairWitness('mature','mature');
+          if(rearHairTrial){
+            // The painted marker is also known on full-rate rollback; the
+            // dual policy name is intentionally not exposed when disabled.
+            // Reuse an existing visible native marker after the Q A/B/A
+            // sequence. Only the test reader assigns it the mature phase.
+            h.setStage('isolated idle resource mature');
+            await permit(false);const lease=await posture('idle');await resourceProbe(null);await sleep(1500);
+            require(lease?.display_posture==='idle'&&lease.next_at-lease.changed_at>=45,'Mature fixed idle lease unavailable');
+            if(dualPolicy){await waitReduced();require(quietEvidence().idleModelBound,'Mature actual digest not bound');}
+            const finishPose=observeQuietPose('mature'),from=counts(),stateBefore=visibleState(),body=h.bodyTimestamp(),t0=performance.now(),nativeBefore=await control('begin-a');
+            await sleep(31000);const nativeAfter=await control('end-a'),t1=performance.now(),to=counts(),stateAfter=visibleState();
+            const witness=finishPose(),elapsed=t1-t0,bodyDelta=h.bodyTimestamp()-body,delta=Object.fromEntries(Object.keys(to).map(k=>[k,to[k]-from[k]]));
+            const m=uiObserver.mature={draws:delta.draws,steps:delta.bodySteps,paired:delta.paired,skips:delta.skips,elapsedMs:elapsed,bodyElapsedMs:bodyDelta,breathRange:witness.breathRange,open:witness.open,closed:witness.closed,mixed:witness.mixed};
+            require(nativeBefore.visible&&nativeAfter.visible&&!nativeBefore.minimized&&!nativeAfter.minimized&&stateBefore.active&&stateAfter.active
+              &&stateAfter.posture==='idle'&&!stateAfter.moving&&!stateAfter.toy&&!stateAfter.desk&&!delta.nonIdlePolls&&delta.polls>0
+              &&m.draws>0&&m.steps>0&&Math.abs(bodyDelta-elapsed)<1000
+              &&m.breathRange>.35&&m.open>0&&m.closed>0&&!m.mixed
+              &&(dualPolicy?m.paired>0&&m.skips>0&&!quietEvidence().loading:m.paired===0&&m.skips===0),'Mature measured quiet pose/cadence failed '+JSON.stringify(m));
+            windows.push({name:'mature',visible:true,elapsedMs:elapsed,bodyElapsedMs:bodyDelta,nativeBefore,nativeAfter,stateBefore,stateAfter,...delta,poseEvidence:witness});
+          }else uiObserver.mature=await stableFull('Mature',2700);
+          if(dualPolicy){await posture('idle');await resourceProbe(null);await waitReduced();
+            // Expired and fresh native evidence around a real M touch, then
+            // the same actual chat and owner map navigation already used for Q.
+            await pauseAway();await until(()=>!idleClock.reduced&&performance.now()-(quietEvidence().admission?.pointerAt??0)>200);
+            uiObserver.matureExpired=await stableFull('Mature missing away');
+            const after=performance.now();await resourceProbe(null);await waitReduced();
+            const recovered=quietEvidence().admission;
+            require(recovered.pointerAt>=after&&recovered.pointer===false,'Mature missing-away authority replay');
+            idleWakes.length=0;uiObserver.matureTouch=await touchWake();await waitReduced();
+            uiObserver.matureChat=await chatWake();
+            // Existing verified owner map and native arrival, not a second
+            // navigation implementation. Reset rest time before its real use.
+            await posture('idle');await resourceProbe(null);await waitReduced();
+            const {checkOwnerGroundTravel}=await import('./check_idle_activity.mjs'),rows=[];
+            uiObserver.matureTravel=await checkOwnerGroundTravel({...h,controls:{...controls,probe:resourceProbe}},{
+              step:async(_name,fn)=>fn(),until:(_name,fn,limit)=>until(fn,limit),reduced:async()=>{await waitReduced();},need:require,rows,sleep});
+          }else if(rearHairTrial&&!policyEnabled){await posture('idle');await resourceProbe(null);idleWakes.length=0;uiObserver.matureTouch=await touchWake();}
+          rearHairWitness('mature','mature');
           await switchForm('chibi');await posture('idle');await resourceProbe(null);await until(()=>h.form()==='chibi'&&active());
           if(policyEnabled){await waitReduced();uiObserver.returnQ=quietEvidence().admission;require(quietEvidence().idleModelBound,'returned Q lost digest binding');}
           else uiObserver.returnQ=await stableFull('full-rate returned Q');
           rearHairWitness('returnQ','chibi');
         }
-        await invoke('desktop_verify',{passed:true,stage:JSON.stringify({scope:'private non-input native Q standing; same owner rest command at each visible start, normal quiet life cadence, same 45ms synthetic own-window away refresh for both policies, suspended while hidden, no model or system pointer polling; DWM background',form:h.form(),windows,resourceIdle30,resourceSampledTextures,idlePackageObserver:packageObserver,ordinaryIdleProfile:packageObserver&&h.ordinaryIdleProfile===true,idleProfile:packageObserver?h.idleProfile:null,...(rearHairTrial?{rearHairQuietIdleTrial:true,rearHairChecks}:{}),uiObserver,textureUploadInfo:h.rig().textureUploadInfo(),idleTouch,...actual(),counts:'successful WebGL render submissions; not compositor FPS'})});
+        await invoke('desktop_verify',{passed:true,stage:JSON.stringify({scope:'private non-input native Q standing A/B/A; painted package also M standing, same owner rest command at each visible start, normal quiet life cadence, same 45ms synthetic own-window away refresh for both policies, suspended while hidden, no model or system pointer polling; DWM background',form:h.form(),windows,resourceIdle30,resourceSampledTextures,idlePackageObserver:packageObserver,ordinaryIdleProfile:packageObserver&&h.ordinaryIdleProfile===true,idleProfile:packageObserver?h.idleProfile:null,...(rearHairTrial?{rearHairQuietIdleTrial:true,rearHairChecks}:{}),uiObserver,textureUploadInfo:h.rig().textureUploadInfo(),idleTouch,...actual(),counts:'successful WebGL render submissions; not compositor FPS'})});
       }
-    }finally{stopProbe();window.removeEventListener('pagehide',stopProbe);}
+    }finally{h.observeDraw?.(null);stopProbe();window.removeEventListener('pagehide',stopProbe);}
 }
 
 // Private same-window causal cost replay. This is not an autonomous model

@@ -67,6 +67,7 @@ def compare_native_idle_pair(active,full):
         need(report.get('passed') is True and report.get('expectedProfile')==mode and report.get('rearHairQuietIdleTrial') is True,'Missing passed painted native profile')
         need(len(report['rearHairChecks'])==9 and report['idleTouch']['accepted']==report['idleTouch']['receipts']==1,'Missing actual material ownership or one click')
     need(all(active[k]==full[k] for k in ('adapter','raster','dpi','textureUploadInfo')),'Painted idle host, raster or texture changed between runs')
+    dual=active.get('idleProfile')=='qm-quiet-30hz'
     rows=[]
     for a,b in zip(active['windows'],full['windows'],strict=True):
         need(a['name']==b['name'] and min(a['elapsedMs'],b['elapsedMs'])>=30000,'Native windows do not match')
@@ -74,10 +75,19 @@ def compare_native_idle_pair(active,full):
         cpu=[w['resource']['cpuOneLogicalCorePercent'] for w in (a,b)]
         if a['name']=='b':
             need(rates==[0,0],'Hidden pet still drawing')
-        else:
+        elif a['name']!='mature' or dual:
             need(0<rates[0]<rates[1] and cpu[0]<cpu[1],'Quiet paint did not reduce both successful draws and native job CPU')
+        else:
+            need(a['paired']==b['paired']==0,'Q-only policy reduced Mature')
+        if dual and a['visible']:
+            x,y=(w.get('poseEvidence') or {} for w in (a,b))
+            need(all(x.get(k)==y.get(k) for k in ('form','sourceSha256','raster','textures','bindingNodes','bindingCount')) and
+                 x.get('sourceSha256')=={'chibi':Q,'mature':M}.get(x.get('form')) and x.get('bindingCount',0)>0 and
+                 all(p.get('profileDraws')==p.get('draws') and p.get('maxRecords',0)>0 and p.get('mixed')==0 for p in (x,y)),
+                 'Quiet/full runs changed cranial binding or the original loaded rig')
         rows.append((a['name'],*(round(v,1) for v in rates+cpu)))
-    need([r[0] for r in rows]==['a','b','a2'],'Wrong visible/hidden/visible sequence')
+    names=[r[0] for r in rows]
+    need(names==['a','b','a2','mature'] or not dual and names==['a','b','a2'],'Wrong visible/hidden/visible sequence')
     return rows
 
 if __name__=='__main__':

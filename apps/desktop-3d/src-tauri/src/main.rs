@@ -102,6 +102,8 @@ pub struct DesktopHostState {
     #[cfg(feature = "desktop-tauri")]
     ordinary_idle_profile: bool,
     #[cfg(feature = "desktop-tauri")]
+    ordinary_idle_dual: bool,
+    #[cfg(feature = "desktop-tauri")]
     idle_package_observer: bool,
     #[cfg(feature = "desktop-tauri")]
     desk_load: Mutex<desktop::DeskLoad>,
@@ -181,6 +183,8 @@ impl DesktopHostState {
             rear_hair_quiet_idle_trial: false,
             #[cfg(feature = "desktop-tauri")]
             ordinary_idle_profile: false,
+            #[cfg(feature = "desktop-tauri")]
+            ordinary_idle_dual: false,
             #[cfg(feature = "desktop-tauri")]
             idle_package_observer: false,
             #[cfg(feature = "desktop-tauri")]

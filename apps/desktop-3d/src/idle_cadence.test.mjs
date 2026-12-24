@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {createIdleCadence,createIdleAdmission,pairedBodyDts,selectOrdinaryIdle,ordinaryIdleBody,ordinaryIdleReadback} from './idle_cadence.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {createIdleCadence,createIdleAdmission,pairedBodyDts,selectOrdinaryIdle,ordinaryIdleBody,ordinaryIdleReadback,idleModelDigest,DUAL_IDLE_PROFILE} from './idle_cadence.mjs';
 test('fresh away, unknown, delayed native reply, lost acknowledgement and revision',()=>{
  const a=createIdleAdmission();let t=a.ticket();
  assert.equal(a.busy(1),true);assert.equal(a.observe(t,false,1,2),true);assert.equal(a.busy(2),true);
@@ -40,6 +40,19 @@ test('ordinary package marker independent from observer, rollback and other QA',
   assert.equal(selectOrdinaryIdle({...valid,...bad}).enabled,false);
  }
  assert.deepEqual(selectOrdinaryIdle({...valid,verifying:true,idleProfile:null,idlePackageObserver:true}),{observer:true,enabled:false});
+});
+test('dual marker requires both original walking assets and the same paint path; old Q-only never admits M',()=>{
+ const valid={idleProfile:DUAL_IDLE_PROFILE,walkingProfile:'r18-flow-ground-walk',rearHairPaint:{available:true,enabled:true,classic:false,quietIdleTrial:true},ownDeskCandidate:true,combinedQDeskPackage:true,verifying:false,figureFinish:'painted'};
+ assert.deepEqual(selectOrdinaryIdle(valid),{observer:false,enabled:true});
+ assert.deepEqual(selectOrdinaryIdle({...valid,verifying:true,idlePackageObserver:true}),{observer:true,enabled:true});
+ for(const bad of [{walkingProfile:null},{rearHairPaint:null},{rearHairPaint:{...valid.rearHairPaint,enabled:false,classic:true}},{rearHairPaint:{...valid.rearHairPaint,quietIdleTrial:false}},{idleProfile:null},{groundWalkCheck:{mode:'package'}},{matureDeskTrial:true},{resourceCheck:true},{verifying:true}]){
+  assert.equal(selectOrdinaryIdle({...valid,...bad}).enabled,false);
+ }
+ assert.equal(idleModelDigest('q-quiet-30hz','mature'),null);
+ assert.equal(idleModelDigest(DUAL_IDLE_PROFILE,'chibi'),idleModelDigest('q-quiet-30hz','chibi'));
+ assert.equal(idleModelDigest(DUAL_IDLE_PROFILE,'mature'),'95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe');
+ assert.equal(idleModelDigest(DUAL_IDLE_PROFILE,'toString'),null);
+ assert.equal(idleModelDigest(null,'mature'),null);
 });
 test('ordinary Q requires loaded digest, live permit, measured geometry and double-planted no route',()=>{
  const pose={locomotion:'ground',rootPosition:[0,0,0],footContacts:{L:{planted:true},R:{planted:true}}};

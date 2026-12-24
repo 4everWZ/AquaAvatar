@@ -133,6 +133,7 @@ def main():
     parser.add_argument('--with-idle-30hz',action='store_true',help='Only private idle resource replay uses candidate paired cadence.')
     parser.add_argument('--test-package-memory-edit',action='store_true',help='Native edit, close/reopen on isolated preview with disposable profile.')
     parser.add_argument('--test-package-resource',action='store_true',help='Native visible/hidden/restored idle resource windows in isolated preview only.')
+    parser.add_argument('--expect-dual-idle-profile',action='store_true',help='Python-only expectation for the explicit dual-shape marker; does not select policy.')
     parser.add_argument('--expect-rear-hair-idle-trial',action='store_true',help='Verify actual same Q chart in explicit active/rollback research package observer, Python only')
     parser.add_argument('--test-package-idle-profile',choices=('active','inactive','rollback'),help='Observe the ordinary packaged marker, without enabling it. inactive expects no eligible marker; rollback uses the ordinary --full-rate flag.')
     parser.add_argument('--classic-paint',action='store_true',help='Original color in ordinary reviewed Q desk package')
@@ -153,8 +154,9 @@ def main():
     parser.add_argument('--touch-at',choices=('arrival','flight'),help='Touch Aqua once on arrival or during her spontaneous bubble; compare the rest of the same visit.')
     opts=parser.parse_args()
     if opts.test_package_idle_profile:
-        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_idle_profile','expect_rear_hair_idle_trial')]
+        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_idle_profile','expect_rear_hair_idle_trial','expect_dual_idle_profile')]
         if not opts.package or not opts.system_renderer or mixed:parser.error('Ordinary idle profile observation requires only --package, --system-renderer and --test-package-idle-profile')
+    if opts.expect_dual_idle_profile and not (opts.expect_rear_hair_idle_trial and opts.test_package_idle_profile in ('active','rollback')):parser.error('Dual idle expectation requires the existing exact same-paint active or rollback observer')
     if opts.expect_rear_hair_idle_trial and opts.test_package_idle_profile not in ('active','rollback'):parser.error('Rear paint idle trial requires the exact active or full-rate observer')
     if opts.with_floor_sit and not opts.with_awake_sit:parser.error('--with-floor-sit requires --with-awake-sit')
     if opts.with_awake_sit:
@@ -329,6 +331,11 @@ def main():
                                 with resource_lock:
                                     op,name=mark.split('-',1)
                                     if name not in (('qoff','qon','mon','moff') if opts.with_cranial_cost else ('a','b','a2')):raise ValueError('invalid marker')
+                                    # Existing native visible marker, reused exactly once
+                                    # after the painted package's Q A/B/A has completed.
+                                    if opts.expect_rear_hair_idle_trial and name=='a':
+                                        if op=='begin' and resource_active[0] is None and set(resource_samples)=={'a','b','a2'}:name='mature'
+                                        elif op=='end' and resource_active[0]=='mature':name='mature'
                                     if op=='begin' and resource_active[0] is None and name not in resource_samples:
                                         resource_samples[name]=[resource_job.snapshot()];resource_active[0]=name
                                     elif op=='end' and resource_active[0]==name:
@@ -377,7 +384,7 @@ def main():
             try:
                 # Contact renders multi-angle occlusion/deformation controls on two full skins in software WebGL;
                 # this is the whole diagnostic budget, not the allowed latency of an individual input.
-                budget_ms=260000 if opts.with_cranial_cost else 300000 if opts.with_anatomical_touch else 480000 if opts.with_idle_lifecycle else 150000 if opts.with_idle_activity else 300000 if opts.test_package_texture_pixels else 260000 if opts.test_package_idle_profile else 220000 if opts.test_package_resource else 180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
+                budget_ms=400000 if opts.expect_dual_idle_profile else 320000 if opts.expect_rear_hair_idle_trial else 260000 if opts.with_cranial_cost else 300000 if opts.with_anatomical_touch else 480000 if opts.with_idle_lifecycle else 150000 if opts.with_idle_activity else 300000 if opts.test_package_texture_pixels else 260000 if opts.test_package_idle_profile else 220000 if opts.test_package_resource else 180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
                 if wait(child.process,budget_ms)!=0:
                     checked(terminate(child.process,124),'stop timed-out verification host')
                     wait(child.process,3000)
@@ -465,7 +472,8 @@ def main():
                     if not good:raise RuntimeError('Incomplete private idle lifecycle proof')
                 elif resource_job:
                     resource_stop.set();sampler.join(2)
-                    if result.value or len(resource_report)!=1 or resource_errors or set(resource_samples)!={'a','b','a2'} or resource_active[0] is not None:
+                    expected_windows=['a','b','a2']+(['mature'] if opts.expect_rear_hair_idle_trial else [])
+                    if result.value or len(resource_report)!=1 or resource_errors or set(resource_samples)!=set(expected_windows) or resource_active[0] is not None:
                         # Separate diagnostic file: retain completed native marker windows without promoting a failed application check.
                         partial={}
                         for k,rows in resource_samples.items():
@@ -475,7 +483,7 @@ def main():
                         (runtime/rejected_name).write_text(json.dumps({'passed':False,'exitCode':result.value,'phase':resource_active[0],'errors':resource_errors,'jobWindows':partial,'reported':resource_report if opts.test_package_idle_profile else []},indent=2),encoding='utf-8')
                         raise RuntimeError('Incomplete private idle resource proof: '+str(resource_errors))
                     report=resource_report[0];windows=report['windows']
-                    if [x['name'] for x in windows]!=['a','b','a2'] or report['form']!='chibi':raise RuntimeError('Wrong actual resource windows')
+                    if [x['name'] for x in windows]!=expected_windows or report['form']!='chibi':raise RuntimeError('Wrong actual resource windows')
                     for w in windows:
                         body_elapsed=w.get('bodyElapsedMs')
                         if not isinstance(body_elapsed,(float,int)) or body_elapsed<0 or (abs(body_elapsed-w['elapsedMs'])>1000 if w['visible'] else body_elapsed!=0):raise RuntimeError('Measured body clock differs from its 31s visible interval by over 1s, or advanced while hidden')
@@ -494,11 +502,46 @@ def main():
                         touch=report.get('idleTouch') or {}
                         good=(report.get('idlePackageObserver') is True and report.get('ordinaryIdleProfile') is idle_expected
                             and ui.get('policyEnabled') is idle_expected and ui.get('modelBound') is idle_expected
-                            and report.get('idleProfile')==('q-quiet-30hz' if idle_expected else None)
+                            and report.get('idleProfile')==(('qm-quiet-30hz' if opts.expect_dual_idle_profile else 'q-quiet-30hz') if idle_expected else None)
                             and u.get('policy')=='sampled' and u.get('failedUploads')==0 and u.get('completedUploads')==u.get('uniqueUploads')
                             and u.get('selectedSlots')==u.get('sampledSlots') and u.get('selectedSlots',0)>0
                             and touch.get('receipts')==1 and touch.get('accepted')==1 and touch.get('feedback',0)>0
-                            and all(ui.get(k,{}).get('draws',0)>0 and ui.get(k,{}).get('steps',0)>0 and ui.get(k,{}).get('paired')==0 for k in ('chat','read','mature')))
+                            and all(ui.get(k,{}).get('draws',0)>0 and ui.get(k,{}).get('steps',0)>0 and ui.get(k,{}).get('paired')==0 for k in (('chat','read') if opts.expect_dual_idle_profile and idle_expected else ('chat','read','mature'))))
+                        if opts.expect_dual_idle_profile and idle_expected:
+                            m=ui.get('mature') or {};touch_m=ui.get('matureTouch') or {};travel=ui.get('matureTravel') or {}
+                            arrival=travel.get('arrival') or {};at=arrival.get('at',[]);target=travel.get('target',[])
+                            fresh=travel.get('restoredAdmission') or {};after=travel.get('requiredAfterMs',float('inf'))
+                            good=good and (m.get('draws',0)>0 and m.get('paired',0)>0 and m.get('skips',0)>0
+                                and m.get('open',0)>0 and m.get('closed',0)>0 and m.get('breathRange',0)>.35 and m.get('mixed')==0
+                                and abs(m.get('bodyElapsedMs',0)-m.get('elapsedMs',10000))<1000
+                                and all(ui.get(k,{}).get('draws',0)>0 and ui.get(k,{}).get('paired')==0 for k in ('matureExpired','matureChat'))
+                                and touch_m.get('accepted')==1 and touch_m.get('receipts')==1 and touch_m.get('feedback',0)>0
+                                and touch_m.get('first',{}).get('wasReduced') is True
+                                and all(0<=touch_m.get(k,{}).get('rafOffset',999)<=1 for k in ('first','press','reflect','native'))
+                                and len(at)==len(target)==2 and sum((a-b)**2 for a,b in zip(at,target))<.025**2
+                                and travel.get('maxDisplacement',0)>.1 and travel.get('awayMotionSamples',0)>=2 and travel.get('paired')==0
+                                and fresh.get('pointer') is False and (fresh.get('pointerAt') or -1)>=after and (fresh.get('quietAt') or -1)>=after)
+                        elif opts.expect_dual_idle_profile:
+                            good=good and not any(k in ui for k in ('matureTravel','matureExpired','matureChat'))
+                        if opts.expect_rear_hair_idle_trial:
+                            m=ui.get('mature') or {}
+                            good=good and (m.get('draws',0)>0 and m.get('steps',0)>0 and m.get('open',0)>0 and m.get('closed',0)>0
+                                and m.get('mixed')==0 and m.get('breathRange',0)>.35 and abs(m.get('bodyElapsedMs',0)-m.get('elapsedMs',31000))<1000)
+                        if opts.expect_dual_idle_profile:
+                            q=[w.get('poseEvidence') or {} for w in windows if w['name'] in ('a','a2')]
+                            m=windows[-1].get('poseEvidence') or {}
+                            poses=q+[m]
+                            good=good and all(p.get('draws',0)>0 and p.get('profileDraws')==p.get('draws') and p.get('mixed')==0
+                                and p.get('bindingCount',0)==len(p.get('bindingNodes',[]))>0
+                                and 0<=p.get('minRecords',-1)<=p.get('maxRecords',0)<=p.get('bindingCount',0)
+                                and p.get('maxRecords',0)>0 and p.get('breathRange',0)>.35 and p.get('open',0)>0 and p.get('closed',0)>0 for p in poses)
+                            good=good and all(p.get('form')=='chibi' and p.get('epoch')==q[0].get('epoch') and p.get('bindingNodes')==q[0].get('bindingNodes') for p in q) and m.get('form')=='mature' and m.get('epoch',0)>q[0].get('epoch',0)
+                            for touch_receipt in (touch,ui.get('matureTouch') or {}):
+                                first=touch_receipt.get('firstSubmitMs');accepted=touch_receipt.get('firstAcceptedSubmitMs')
+                                good=good and touch_receipt.get('receipts')==1 and touch_receipt.get('accepted')==1 and touch_receipt.get('feedback',0)>0 and isinstance(first,(int,float)) and isinstance(accepted,(int,float)) and 0<=first<=250 and first<=accepted<=2000
+                            # The two run reports contain the exact binding names
+                            # and observed dynamic record ranges for comparison;
+                            # this observer must not enable them to satisfy proof.
                         if idle_expected:
                             good=good and all(ui.get(k,{}).get('draws',0)>0 and ui.get(k,{}).get('paired')==0 for k in ('expired','bad')) and ui.get('recovered',{}).get('pointerAt',0)>0 and ui.get('returnQ',{}).get('pointer') is False
                         else:
@@ -522,7 +565,7 @@ def main():
                     elif u.get('policy')!=('sampled' if opts.with_sampled_textures else 'all') or u.get('failedUploads')!=0 or u.get('completedUploads')!=u.get('uniqueUploads') or u.get('textureSlots')!=116 or u.get('sampledSlots')!=58 or u.get('selectedSlots')!=(58 if opts.with_sampled_textures else 116) or u.get('uniqueUploads')!=(58 if opts.with_sampled_textures else 116):raise RuntimeError('invalid actual resource texture receipt')
                     if opts.with_idle_30hz or idle_expected:
                         touch=report.get('idleTouch') or {}
-                        if touch.get('receipts')!=1 or touch.get('accepted')!=1 or touch.get('feedback',0)<1 or touch.get('first',{}).get('reason')!='pointer-near' or touch.get('first',{}).get('wasReduced') is not True or any(touch.get(k,{}).get('rafOffset',999)>1 for k in ('first','press','reflect','native')) or any(w['paired']<=0 or not w['paired']<=w['steps']<=2*w['paired'] for w in windows if w['visible']):raise RuntimeError('missing real paired cadence or immediate body feedback')
+                        if touch.get('receipts')!=1 or touch.get('accepted')!=1 or touch.get('feedback',0)<1 or touch.get('first',{}).get('reason')!='pointer-near' or touch.get('first',{}).get('wasReduced') is not True or any(touch.get(k,{}).get('rafOffset',999)>1 for k in ('first','press','reflect','native')) or any(w['paired']<=0 or not w['paired']<=w['steps']<=2*w['paired'] for w in windows if w['visible'] and (w['name']!='mature' or opts.expect_dual_idle_profile and idle_expected)):raise RuntimeError('missing real paired cadence or immediate body feedback')
                     (runtime/(f'desktop-idle-package-{opts.test_package_idle_profile}.json' if opts.test_package_idle_profile else 'desktop-idle-sampled-textures.json' if opts.with_sampled_textures else 'desktop-idle-30hz-resources.json' if opts.with_idle_30hz else 'desktop-idle-resources.json')).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
                 if opts.test_package_texture_pixels:
                     if len(texture_report)!=1:raise RuntimeError('Missing actual texture pixel report')

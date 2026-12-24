@@ -1,6 +1,13 @@
 // Private measured candidate: only complete quiet frames use bounded paired body steps / 30Hz draw.
 // Admission evidence is deliberately separate from the simulation clock. A late
 // poll may never restore a revoked/unknown fact. No pointer sample is inferred.
+import {WALKING_PROFILE,WALKING_MODELS} from './walking_profile.mjs';
+export const DUAL_IDLE_PROFILE='qm-quiet-30hz';
+export function idleModelDigest(policy,form){
+ if(policy==='q-quiet-30hz'&&form==='chibi')return WALKING_MODELS.chibi;
+ if(policy===DUAL_IDLE_PROFILE&&Object.hasOwn(WALKING_MODELS,form))return WALKING_MODELS[form];
+ return null;
+}
 const POINTER_VALID_MS=200; // Existing 45ms probe; bounded even if a later routing IPC hangs.
 export function createIdleAdmission(){
  let revision=0,quietAt=null,pointer=null,pointerAt=null,lastPointerStart=-Infinity;
@@ -67,7 +74,9 @@ export function createIdleCadence(){
 // create the business policy; markerless and --full-rate observers only count.
 export function selectOrdinaryIdle(status){
  const observer=status?.idlePackageObserver===true&&status.verifying===true&&status.resourceCheck!==true&&!status.groundWalkCheck;
- const enabled=status?.idleProfile==='q-quiet-30hz'&&status.ownDeskCandidate===true&&status.combinedQDeskPackage===true&&
+ const p=status?.rearHairPaint;
+ const named=status?.idleProfile==='q-quiet-30hz'||status?.idleProfile===DUAL_IDLE_PROFILE&&status.walkingProfile===WALKING_PROFILE&&p?.available===true&&p.enabled===true&&p.classic===false&&p.quietIdleTrial===true;
+ const enabled=named&&status.ownDeskCandidate===true&&status.combinedQDeskPackage===true&&
    status.matureDeskTrial!==true&&status.combinedQDeskTrial!==true&&status.resourceCheck!==true&&!status.groundWalkCheck&&
    (status.verifying===false||observer)&&status.figureFinish==='painted';
  return {observer:!!observer,enabled:!!enabled};

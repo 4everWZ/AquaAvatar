@@ -22,7 +22,7 @@ import { createGroundCalibration } from './ground_scale.mjs';
 import {canResumeWalkingForm,selectWalking,selectRestProfile,WALKING_MODELS} from './walking_profile.mjs';
 
 import {createDeskTicketBridge,createDeskApproach,deskFacingReady} from './desk_ticket_bridge.mjs';
-import {createIdleCadence,createIdleAdmission,pairedBodyDts,selectOrdinaryIdle,ordinaryIdleBody,ordinaryIdleReadback} from './idle_cadence.mjs';
+import {createIdleCadence,createIdleAdmission,pairedBodyDts,selectOrdinaryIdle,ordinaryIdleBody,ordinaryIdleReadback,idleModelDigest} from './idle_cadence.mjs';
 const $ = selector => document.querySelector(selector);
 const invoke = window.__TAURI__.core.invoke;
 let toast;
@@ -68,11 +68,11 @@ let renderer, form, verifying, loading = false, paused = false, dragging = false
 let frame = engine.getState().frame;
 let shelfVersion, currentLife, stroll = null, pollTimer, lastTime, toyLayer;
 let stage = 'startup', feedBlocked=false,resourceCheck=false,resourceSampledTextures=false,resourceRaf=0,resourceDraws=0,resourcePolls=0,resourceNonIdle=0,resourceVisibilityPending=0,resourceBodySteps=0;
-let resourceIdle30=false,ordinaryIdleProfile=false,idlePackageObserver=false,measureIdle=false,idleModelBound=false,idlePermitKnown=false,idleClock=null,idlePaired=0,idleSkips=0,idleSteps=0,idleNear=false,idleAdmission=null,idleWakePending=[],idleWakes=[];
+let resourceIdle30=false,ordinaryIdleProfile=false,idlePolicyName=null,idlePackageObserver=false,measureIdle=false,idleModelBound=false,idlePermitKnown=false,idleClock=null,idlePaired=0,idleSkips=0,idleSteps=0,idleNear=false,idleAdmission=null,idleWakePending=[],idleWakes=[];
 function wakeIdle(reason){if(!idleClock)return;const at=performance.now(),wasReduced=idleClock.reduced;idleClock.wake(at);if(measureIdle&&idleWakePending.length<12)idleWakePending.push({reason,at,wasReduced,rafAt:resourceRaf});}
 function revokeOrdinaryIdle(reason){if(!ordinaryIdleProfile)return;idleAdmission?.invalidate();wakeIdle(reason);}
 function expressingNow(){const b=frame?.blendShapes;return Math.abs(b?.jawOpen??0)>=.02||Math.abs(b?.blink??0)>=.1;}
-function quietIdle(){if(!idleClock)return false;if(ordinaryIdleProfile&&!ordinaryIdleBody(frame,{modelBound:idleModelBound,permitKnown:idlePermitKnown,geometryKnown:!walking.ordinary||groundCalibration.verified()}))return false;if(rearHairQuietIdleTrial&&(!rearHairReceipt().ready||rearHairReceipt().stale))return false;const a=frame?.activityPose;return !!(active()&&form==='chibi'&&!loading&&!manual&&!finishing&&!feedBlocked&&!nav?.moving()&&stroll==null&&currentPosture==='idle'&&currentLife==='idle'&&frame?.locomotion==='ground'&&Math.hypot(...(frame.rootVelocity??[Infinity]))<.008&&a&&Object.values(a).every(v=>Number.isFinite(v)&&Math.abs(v)<.01)&&!frame.tailSupport&&!frame.caudalElastic&&!touchSight&&!edgeSight&&!toySight&&!attention.observe().cue&&!idleNear&&!idleAdmission?.busy(performance.now())&&$('.pet-dock').hidden&&$('#controls').hidden&&!deskBridge?.ticket&&!deskBridge?.pending&&!deskApproach?.pending&&!deskController?.active&&!airBall?.active()&&!toyLayer?.active()&&flukeBubble.phase()==='idle'&&!edgeSource);}
+function quietIdle(){if(!idleClock)return false;if(ordinaryIdleProfile&&!ordinaryIdleBody(frame,{modelBound:idleModelBound,permitKnown:idlePermitKnown,geometryKnown:!walking.ordinary||groundCalibration.verified()}))return false;if(form==='chibi'&&rearHairQuietIdleTrial&&(!rearHairReceipt().ready||rearHairReceipt().stale))return false;const a=frame?.activityPose;return !!(active()&&(form==='chibi'||ordinaryIdleProfile&&idleModelDigest(idlePolicyName,form)!==null)&&!loading&&!manual&&!finishing&&!feedBlocked&&!nav?.moving()&&stroll==null&&currentPosture==='idle'&&currentLife==='idle'&&frame?.locomotion==='ground'&&Math.hypot(...(frame.rootVelocity??[Infinity]))<.008&&a&&Object.values(a).every(v=>Number.isFinite(v)&&Math.abs(v)<.01)&&!frame.tailSupport&&!frame.caudalElastic&&!touchSight&&!edgeSight&&!toySight&&!attention.observe().cue&&!idleNear&&!idleAdmission?.busy(performance.now())&&$('.pet-dock').hidden&&$('#controls').hidden&&!deskBridge?.ticket&&!deskBridge?.pending&&!deskApproach?.pending&&!deskController?.active&&!airBall?.active()&&!toyLayer?.active()&&flukeBubble.phase()==='idle'&&!edgeSource);}
 const active = () => renderer && (!walking.ordinary||(!loading&&walkingRigReady)) && !paused && !dragging && !editing && !hidden && !document.hidden;
 const attention = createTailAttention(engine);
 // A granted window glance takes priority over an optional toy look.
@@ -281,7 +281,8 @@ async function switchForm(next) {
       ordinary:walking.ordinary,verifyFloor:floorSitTrial,verifyRead:previewStatus?.anatomicalTouchLivePath===true,verifyEmptyArms
     });
     // Failure to certify the optional cadence never prevents the old ordinary renderer.
-    const nextIdleBound=ordinaryIdleProfile&&combinedQDeskPackage&&next==='chibi'&&!!crypto.subtle&&await modelDigest().then(x=>x===combinedDeskModelSha,()=>false);
+    const idleDigest=ordinaryIdleProfile&&combinedQDeskPackage?idleModelDigest(idlePolicyName,next):null;
+    const nextIdleBound=!!idleDigest&&!!crypto.subtle&&await modelDigest().then(x=>x===idleDigest,()=>false);
     if(qCruiseMode!==undefined&&(next!=='chibi'||!crypto.subtle||await modelDigest()!==combinedDeskModelSha))
       throw Error('This Q walking trial requires the exact measured packaged model.');
     if(surfacePipeSource!==null){
@@ -316,7 +317,10 @@ async function switchForm(next) {
     }
     // One rate history belongs to exactly this loaded rig; no state crosses forms.
     const softHemTrial=walking.ordinary&&walkReview?.softHem===true&&next==='chibi';
-    const nextLimiter=createCaudalFrameLimiter(asset,{cranial:cranialNativeTrial,swingSoleClearance,...(softHemTrial?{cloth:true}:{}),...((leafHoldCheck||gestureSupportRig)?{elastic:true,cloth:true,shaftTissue:true}:{})});
+    // The exact ordinary package pair was verified from the loaded bytes above.
+    // The hair chains (and Q's existing fin bones) are independent of the idle
+    // scheduling policy, including --full-rate. Do not create new Mature ear weights.
+    const nextLimiter=createCaudalFrameLimiter(asset,{cranial:walking.ordinary||cranialNativeTrial,swingSoleClearance,...(softHemTrial?{cloth:true}:{}),...((leafHoldCheck||gestureSupportRig)?{elastic:true,cloth:true,shaftTissue:true}:{})});
     const nextFrame=nextLimiter.apply(presentEmptyArms(engine.getState().frame,nextRest.emptyArms),0);
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-label', 'Aqua');
@@ -365,7 +369,7 @@ async function switchForm(next) {
     currentRearHairOwner={view:renderer,form:next,epoch:nextEpoch,sourceSha256:paintSource,chartSha256:qRearHairPaint?rearHairStatus.chartSha256:null};
     if(walkReview?.mode!=='baseline')await groundCalibration.setRig(getGroundStepReference(asset.nodes));
     if(walking.ordinary&&!groundCalibration.verified())throw Error('Actual workspace chart unavailable.');
-    walkingRigReady=committed=true;idleModelBound=nextIdleBound&&(!rearHairQuietIdleTrial||rearHairReceipt().ready&&!rearHairReceipt().stale);
+    walkingRigReady=committed=true;idleModelBound=nextIdleBound&&(next!=='chibi'||!rearHairQuietIdleTrial||rearHairReceipt().ready&&!rearHairReceipt().stale);
 
     nextAirSide='L';deskController=nextDesk;deskLabel();
     attention.restore(performance.now());
@@ -1066,7 +1070,7 @@ try {
     face:yaw=>engine.requestRestFacing(yaw),abort:()=>engine.cancelRestFacing(),offer:()=>deskBridge.toggle(),changed:deskLabel,
   });
   awakeSitCheck=status.awakeSitCheck===true;resourceCheck=status.resourceCheck===true;resourceSampledTextures=resourceCheck&&status.resourceSampledTextures===true;resourceIdle30=resourceCheck&&status.resourceIdle30===true;
-  const idleSelection=selectOrdinaryIdle(status);idlePackageObserver=idleSelection.observer;ordinaryIdleProfile=idleSelection.enabled;measureIdle=resourceCheck||idlePackageObserver;
+  const idleSelection=selectOrdinaryIdle(status);idlePackageObserver=idleSelection.observer;ordinaryIdleProfile=idleSelection.enabled;idlePolicyName=ordinaryIdleProfile?status.idleProfile:null;measureIdle=resourceCheck||idlePackageObserver;
   if(resourceIdle30||ordinaryIdleProfile){
     try{
       await window.__TAURI__.event.listen('aqua:idle-interaction-changed',()=>{idleAdmission?.invalidate();wakeIdle('bubble-state');});

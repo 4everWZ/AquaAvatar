@@ -382,8 +382,11 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         let idle_args=rear_hair::strip_classic(&args);
         let classic=rear_hair::classic(&args);
         let color_allows_idle=if rear_trial_marker{host.rear_hair_quiet_idle_trial&&!classic}else{!host.reviewed_rear_hair||classic};
-        host.ordinary_idle_profile=host.combined_q_desk_package&&color_allows_idle
-            &&std::env::current_exe().ok().is_some_and(|exe|idle_args.as_ref().is_some_and(|a|idle_profile::admitted(&exe,a,idle_observer,host.walking_profile,host.rear_hair_quiet_idle_trial)));
+        let idle=if host.combined_q_desk_package&&color_allows_idle {
+            std::env::current_exe().ok().and_then(|exe|idle_args.as_ref().and_then(|a|idle_profile::admitted(&exe,a,idle_observer,host.walking_profile,host.rear_hair_quiet_idle_trial)))
+        }else{None};
+        host.ordinary_idle_profile=idle.is_some();
+        host.ordinary_idle_dual=idle==Some(idle_profile::DUAL_PROFILE);
     }
     if std::env::args().any(|a| a=="--with-combined-q-desk-trial"){
         if !host.preview_air_ball || !combined_q_desk_trial_check(){
@@ -519,12 +522,12 @@ impl DeskForm{fn parse(s:&str)->Option<Self>{match s{"chibi"=>Some(Self::Q),"mat
 enum LoadPhase{Reserved,Reading,Ready(Option<DeskProfile>),Committed(Option<DeskProfile>)}
 #[cfg(feature = "desktop-tauri")]
 #[derive(Default)]
-pub(super) struct DeskLoad{current:Option<(u64,DeskForm,LoadPhase)>}
+pub(super) struct DeskLoad{current:Option<(u64,DeskForm,LoadPhase)>,mature_idle_read:Option<u64>}
 #[cfg(feature = "desktop-tauri")]
 impl DeskLoad{
     fn begin(&mut self,f:DeskForm)->Option<u64>{
         let g=self.current.map_or(0,|(old,_,_)|old).checked_add(1)?;
-        self.current=Some((g,f,LoadPhase::Reserved));Some(g)
+        self.mature_idle_read=None;self.current=Some((g,f,LoadPhase::Reserved));Some(g)
     }
     fn claim_read(&mut self,g:u64,f:DeskForm)->bool{
         if self.current!=Some((g,f,LoadPhase::Reserved)){return false;}
@@ -541,6 +544,15 @@ impl DeskLoad{
     }
     fn ordinary_idle_epoch(&self)->Option<u64>{
         match self.current{Some((g,DeskForm::Q,LoadPhase::Committed(Some(DeskProfile::QCombinedDualArm))))=>Some(g),_=>None}
+    }
+    // The actual existing walking byte-check is the only caller. A Mature
+    // model can own quiet cadence without acquiring any desk capability.
+    fn certify_mature_idle_read(&mut self,g:u64)->bool{
+        if self.current!=Some((g,DeskForm::Mature,LoadPhase::Ready(None))){return false;}
+        self.mature_idle_read=Some(g);true
+    }
+    fn mature_idle_epoch(&self)->Option<u64>{
+        match self.current{Some((g,DeskForm::Mature,LoadPhase::Committed(None))) if self.mature_idle_read==Some(g)=>Some(g),_=>None}
     }
     fn committed(&self,g:u64)->Option<Option<DeskProfile>>{
         match self.current{Some((epoch,_,LoadPhase::Committed(p))) if epoch==g=>Some(p),_=>None}
@@ -562,7 +574,8 @@ fn profile_for_digest(form:DeskForm,sha:&str,isolated_mature_trial:bool,combined
 #[cfg(feature = "desktop-tauri")]
 pub(super) fn ordinary_idle_epoch(state:&DesktopHostState)->Option<u64>{
     if !state.ordinary_idle_profile{return None;}
-    state.desk_load.lock().ok()?.ordinary_idle_epoch()
+    let gate=state.desk_load.lock().ok()?;
+    gate.ordinary_idle_epoch().or_else(||if state.ordinary_idle_dual{gate.mature_idle_epoch()}else{None})
 }
 #[cfg(feature = "desktop-tauri")]
 fn actual_desk_profile(form:DeskForm,bytes:&[u8],isolated_mature_trial:bool,combined_q_profile:bool)->Option<DeskProfile>{
@@ -581,6 +594,22 @@ fn ordinary_idle_tracks_only_committed_exact_q_generation(){
     let h=gate.begin(DeskForm::Mature).unwrap();assert_eq!(gate.ordinary_idle_epoch(),None);
     assert!(!gate.commit(g,DeskForm::Q));assert!(gate.claim_read(h,DeskForm::Mature));assert!(gate.read(h,DeskForm::Mature,None));assert!(gate.commit(h,DeskForm::Mature));assert_eq!(gate.ordinary_idle_epoch(),None);
     let k=gate.begin(DeskForm::Q).unwrap();assert!(gate.claim_read(k,DeskForm::Q));assert!(gate.read(k,DeskForm::Q,Some(DeskProfile::QRepairedDualArm)));assert!(gate.commit(k,DeskForm::Q));assert_eq!(gate.ordinary_idle_epoch(),None);
+}
+#[cfg(all(feature = "desktop-tauri",test))]
+#[test]
+fn dual_idle_has_a_distinct_native_committed_epoch_and_never_a_desk_profile(){
+    use DeskForm::*;
+    let mut gate=DeskLoad::default();let g=gate.begin(Mature).unwrap();
+    assert!(!gate.certify_mature_idle_read(g));assert!(gate.claim_read(g,Mature));assert!(gate.read(g,Mature,None));
+    assert_eq!(gate.mature_idle_epoch(),None);assert!(gate.certify_mature_idle_read(g));assert_eq!(gate.mature_idle_epoch(),None);
+    assert!(gate.commit(g,Mature));assert_eq!(gate.mature_idle_epoch(),Some(g));assert_eq!(gate.committed(g),Some(None));
+    assert_eq!(gate.ordinary_idle_epoch(),None);
+    let m=gate.begin(Mature).unwrap();assert_eq!(gate.mature_idle_epoch(),None);assert!(!gate.certify_mature_idle_read(g));
+    assert!(gate.claim_read(m,Mature));assert!(gate.read(m,Mature,None));assert!(gate.commit(m,Mature));assert_eq!(gate.mature_idle_epoch(),None);
+    let q=gate.begin(Q).unwrap();assert!(!gate.commit(m,Mature));assert!(gate.claim_read(q,Q));assert!(gate.read(q,Q,Some(DeskProfile::QCombinedDualArm)));
+    assert!(!gate.certify_mature_idle_read(q));assert!(gate.commit(q,Q));assert_eq!(gate.ordinary_idle_epoch(),Some(q));assert_eq!(gate.mature_idle_epoch(),None);
+    let trial=gate.begin(Mature).unwrap();assert!(gate.claim_read(trial,Mature));assert!(gate.read(trial,Mature,Some(DeskProfile::MatureSingleArm)));
+    assert!(!gate.certify_mature_idle_read(trial));assert!(gate.commit(trial,Mature));assert_eq!(gate.mature_idle_epoch(),None);
 }
 #[cfg(all(feature = "desktop-tauri",test))]
 #[test]
@@ -659,6 +688,10 @@ pub fn avatar_asset(window:Window,state:State<'_,DesktopHostState>,form: String,
         let profile=actual_desk_profile(f,&bytes,state.mature_desk_trial,state.combined_q_desk_trial||state.combined_q_desk_package);
         let mut gate=state.desk_load.lock().map_err(|_|"无法读取形态装载状态。")?;
         if !gate.read(g,f,profile){return Err("旧形态装载结果。".into());}
+        // The existing walking_profile::verify_asset above already validated
+        // the exact M byte array. This flag does not create a DeskProfile.
+        if state.ordinary_idle_dual&&state.walking_profile&&f==DeskForm::Mature
+            &&!gate.certify_mature_idle_read(g){return Err("旧常规版静息绑定。".into());}
     }
     Ok(tauri::ipc::Response::new(bytes))
 }
@@ -831,7 +864,7 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
         let ctl=state.control.lock().map_err(|_|"Cannot read private owner control")?;
         result["walkOwnerControl"]=serde_json::json!({"generation":ctl.generation,"visible":ctl.visible,"allowed":ctl.allowed});
     }
-    if state.ordinary_idle_profile{result["idleProfile"]=idle_profile::PROFILE.into();}
+    if state.ordinary_idle_profile{result["idleProfile"]=(if state.ordinary_idle_dual{idle_profile::DUAL_PROFILE}else{idle_profile::PROFILE}).into();}
     if state.idle_package_observer{result["idlePackageObserver"]=true.into();}
     result["ownDeskCheck"]=(state.preview_air_ball&&packaged_own_desk_check()).into();
     result["resourceCheck"]=(state.preview_air_ball&&packaged_resource_check()).into();
