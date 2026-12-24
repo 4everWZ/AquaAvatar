@@ -8,6 +8,19 @@ const inert=Object.freeze({});
 export function createEmbodiedTouch(){
   const events=[];let stimulation=0,centerFaceTurn=1;
   function clear(){events.length=0;stimulation=0;centerFaceTurn=1;}
+  // Only an owner-validated, completed visible pointer tap may enter this
+  // transient lane. A provisional event consumes no stimulation/semantic credit.
+  function preview(token,options={}){
+    const {region,side=null}=options;
+    if(!token||!['face','crown','hair','fin','torso','shoulder','sleeve','hand','skirt','leg','foot'].includes(region)||
+       ![null,'L','R'].includes(side)||events.some(e=>e.provisional||e.region===region&&e.side===side)||events.length>=4)return false;
+    events.push({region,side,gesture:'tap',amount:0,drive:0,age:0,elapsed:0,fidget:0,centerTurn:region==='face'&&side===null?-centerFaceTurn:centerFaceTurn,provisional:token});
+    return true;
+  }
+  function cancelPreview(token){
+    const e=events.find(e=>e.provisional===token);if(!e)return false;
+    e.provisional=null;e.cancelled=true;e.drive=0;return true;
+  }
   function offer(options={}){
     const {region,side=null,gesture='tap'}=options;
     if(!regions.has(region)||!['tap','rub','hold','hover'].includes(gesture)||![null,'L','R'].includes(side))return false;
@@ -23,11 +36,18 @@ export function createEmbodiedTouch(){
     const continuing=gesture==='rub'&&options.continuation===true;
     const tempo=clamp(Number.isFinite(options.tempo)?options.tempo:.5,0,1);
     const intensity=gazeOnly?.32:gesture==='rub'?(continuing?.62:.79)+.15*duration+.09*tempo:gesture==='hold'?.61+.14*duration:.95;
-    const existing=events.find(e=>e.region===region&&e.side===side);
+    const provisional=events.find(e=>e.provisional===options.previewToken&&e.region===region&&e.side===side);
+    if(provisional&&options.previewToken){
+      // Promote the same displacement rather than replaying a second onset.
+      if(region==='face'&&side===null)centerFaceTurn=provisional.centerTurn;
+      provisional.provisional=null;provisional.drive=intensity;provisional.fidget=fidget;
+      provisional.gesture=gesture;return true;
+    }
+    const existing=events.find(e=>!e.provisional&&e.region===region&&e.side===side);
     if(existing){
       // Preserve current displacement even when a second tap arrives during
       // recovery: add a bounded impulse, never restart at a neutral keyframe.
-      existing.drive=Math.min(1.25,existing.drive*.52+intensity);existing.age=0;existing.fidget=fidget;
+      existing.cancelled=false;existing.drive=Math.min(1.25,existing.drive*.52+intensity);existing.age=0;existing.fidget=fidget;
       existing.gesture=gesture;
     }else{
       if(events.length===4)events.splice(events.reduce((j,e,i)=>e.amount+e.drive<events[j].amount+events[j].drive?i:j,0),1);
@@ -41,7 +61,20 @@ export function createEmbodiedTouch(){
     stimulation*=Math.exp(-dt/4.6);
     const a=Math.exp(-dt/.29),b=Math.exp(-dt/.062);
     for(let i=events.length-1;i>=0;i--){
-      const e=events[i];e.age+=dt;e.amount=e.amount*b+e.drive*(a-b)/(1-.062/.29);e.drive*=a;
+      const e=events[i];
+      if(e.provisional){
+        // Brief soft onset then a small anticipation hold until OS arbitration.
+        // Exact exponential steps independent of display cadence.
+        const age=e.elapsed, next=age+dt;
+        const first=Math.max(0,Math.min(dt,.12-age)), rest=dt-first;
+        e.amount=.12+(e.amount-.12)*Math.exp(-first/.035);
+        e.amount=.035+(e.amount-.035)*Math.exp(-rest/.12);
+        e.elapsed=next;e.age=Math.min(.08,next);
+        if(next>5.5)cancelPreview(e.provisional);
+        continue;
+      }
+      if(!e.cancelled)e.age+=dt;
+      e.amount=e.amount*b+e.drive*(a-b)/(1-.062/.29);e.drive*=a;
       if(e.amount<.00065&&e.drive<.00065)events.splice(i,1);
     }
   }
@@ -95,13 +128,18 @@ export function createEmbodiedTouch(){
         add('armPitch'+side,arm*val*handsFree,1.2);
         add('shoulderYaw'+side,-s*arm*.59*val*handsFree,.55);
       }
-      if(plantedBoth&&!held&&seated<.01)lateral+=sway*val;
+      if(!e.provisional&&!e.cancelled&&plantedBoth&&!held&&seated<.01)lateral+=sway*val;
       guard=Math.max(guard,fidget*val);
     }
     if(active){
-      const e=active;frame.tactile={region:e.region,side:e.side,amount:e.amount*awake,gesture:e.gesture,guarded:guard,lateral:clamp(lateral,-.025,.025)};
+      const e=active;
+      // A centred rib/waist poke recruits free arms to shield the touched
+      // area. A held prop, elbow support or nap keeps its existing owner.
+      const shelter=e.region==='torso'&&e.gesture!=='hover'&&handsFree>.001&&nap<.01
+        ?clamp(e.amount*handsFree*(.78+.18*e.fidget),0,.94):0;
+      frame.tactile={region:e.region,side:e.side,amount:e.amount*awake,gesture:e.gesture,...((e.provisional||e.cancelled)?{provisional:true}:{}),guarded:guard,lateral:clamp(lateral,-.025,.025),shelter};
     }
     return frame;
   }
-  return {clear,offer,step,apply};
+  return {clear,offer,preview,cancelPreview,step,apply};
 }

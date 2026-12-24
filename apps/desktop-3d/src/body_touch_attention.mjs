@@ -22,6 +22,7 @@ export function createBodyTouchGate({now=()=>performance.now(),cooldownMs=240}={
       if(show(token.cue)!==true)return false;
       lastPreview.set(token.owner,{epoch:token.epoch,at});previewed.add(token);return true;
     },
+    reflexCurrent(token,c){return !!token&&current(token,c)&&(pending.has(token)||inflight.has(token));},
     previewCurrent(token,c){return !!token&&previewed.has(token)&&current(token,c)&&(pending.has(token)||inflight.has(token));},
     discard(token){if(!token)return;pending.delete(token);inflight.delete(token);if(latest===token)latest=null;},
     claim(token,c){if(!token||!pending.delete(token)||!current(token,c))return false;latest=token;inflight.add(token);return true;},

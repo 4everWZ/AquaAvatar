@@ -96,8 +96,12 @@ function fallbackNavigation(q, relative, urgency, phase, omega) {
  * @param {number} [options.restYaw] Host-facing heading at rest, in radians.
  * @param {boolean} [options.navigationPolicyEnabled] Diagnostic ablation of learned navigation commands.
  */
+function anatomicalChannels(f){return {headYaw:f.headYaw,headPitch:f.headPitch,headRoll:f.headRoll,chestYaw:f.chestYaw,chestPitch:f.chestPitch,
+  armPitchL:f.armPitchL,armPitchR:f.armPitchR,shoulderYawL:f.shoulderYawL,shoulderYawR:f.shoulderYawR,tactile:f.tactile};}
 export function createMotionEngine(options = {}) {
   const gait=options.groundedGaitEnabled===true?createGroundedGait():null;
+  let strideDriver=options.strideProgression??null, bindStride=null;
+  function resetStride(){if(bindStride)strideDriver=bindStride();else strideDriver?.reset?.();}
   const routeSupport=options.routeSupportEnabled===true?createRouteSupport({qCruiseMode:options.qCruiseMode}):null;
   let routeCalibrated=options.requireRouteCalibration!==true;
   const policy = createNeuralPolicy(options.weights);
@@ -378,7 +382,7 @@ export function createMotionEngine(options = {}) {
    * Advance the continuous motion controller by `dt` seconds (default 1/60s).
    * Returns a Blender/Three.js-ready PoseFrame object.
    */
-  function step(dtInput = DEFAULT_DT) {
+  function step(dtInput = DEFAULT_DT, anatomicalWitness = null) {
     const dt = clamp(Number.isFinite(dtInput) ? dtInput : DEFAULT_DT, MIN_DT, MAX_DT);
     updateActivity(dt);
     const gazeTarget = gazeOverride ?? bodyGazeTarget;
@@ -453,7 +457,7 @@ export function createMotionEngine(options = {}) {
     const routeDecision=routeCalibrated?routeSupport?.begin({frame:lastFrame,target:routeTarget,nav:navigation,dt,yawRate:v[3],
       walking:currentMeta.dominantSkill==='walk'&&!activity&&activityValue[0]<.01&&!tail&&!tailSupport,
       eligible:explicitNavigation&&targetY===0&&options.navigationPolicyEnabled!==false}):null;
-    if(options.strideProgression)options.strideProgression.before(lastFrame,routeDecision,navigation,dt);
+    if(strideDriver)strideDriver.before(lastFrame,routeDecision,navigation,dt);
     // 3. Semi-implicit Euler integration from current (q, v, phase).
     const accel = pred.accel;
     // The phase-conditioned body network was trained on strides. In a
@@ -566,8 +570,11 @@ export function createMotionEngine(options = {}) {
     frame.timestampMs = timestampMs;
     if(gait)frame=gait.step(frame,dt,{grounded:explicitNavigation&&targetY===0&&!activity,requestedSpeed:Math.hypot(rootVelX,rootVelZ)});
     if(routeSupport&&routeCalibrated)frame=routeSupport.finish(frame,routeTarget,v[3],routeDecision);
-    if(options.strideProgression)frame=options.strideProgression.after(frame,dt);
+    if(strideDriver)frame=strideDriver.after(frame,dt);
+    const witness=typeof anatomicalWitness==='function'?anatomicalWitness:null;
+    const beforeAnatomical=witness?anatomicalChannels(frame):null;
     embodiedTouch.step(dt);embodiedTouch.apply(frame,{hasGaze:!!gazeTarget});
+    if(witness)witness({timestampMs:frame.timestampMs,before:beforeAnatomical,after:anatomicalChannels(frame)});
     lastFrame = frame;
     stepCount++;
     return frame;
@@ -588,14 +595,14 @@ export function createMotionEngine(options = {}) {
   }
 
   function reset() {
-    gait?.reset();routeSupport?.reset();
+    gait?.reset();routeSupport?.reset();resetStride();
     initNeutralPose();
     return lastFrame;
   }
 
   /** Move the externally dragged body to a new absolute root, without replaying its old path. */
   function relocate(position) {
-    gait?.reset();routeSupport?.reset();
+    gait?.reset();routeSupport?.reset();resetStride();
     if (!Array.isArray(position) || position.length !== 3 || !position.every(Number.isFinite)) {
       throw new TypeError('relocate requires a finite [x, y, z] position.');
     }
@@ -633,8 +640,11 @@ export function createMotionEngine(options = {}) {
     setTarget,
     setGazeTarget,
     requestRestFacing:(yaw=options.restYaw)=>routeCalibrated&&(routeSupport?.face(yaw,lastFrame)??false),
-    setRouteSupportFeet:(calibration,handoffWitness,measuredFootfalls=false)=>{
+    setRouteSupportFeet:(calibration,handoffWitness,measuredFootfalls=false,makeStride=null)=>{
       const ok=routeSupport?.setFeet(calibration,handoffWitness,measuredFootfalls)??false;
+      // A profile owns exactly this rig: a model change or invalidation cannot carry a warmed ankle into another body.
+      bindStride=ok&&typeof makeStride==='function'?makeStride:null;
+      strideDriver=bindStride?bindStride():ok?(options.strideProgression??null):null;
       routeCalibrated=ok||options.requireRouteCalibration!==true;
       if(!routeCalibrated){const {routeSupport:_,groundedGait:__,...pose}=lastFrame;lastFrame=pose;}
       return ok;
@@ -647,6 +657,8 @@ export function createMotionEngine(options = {}) {
       if(accepted&&!opts?.region&&opts?.attentionOnly!==true){tailSupport=false;cancelTailGesture();}
       return accepted;
     },
+    previewTouch:(token,opts)=>embodiedTouch.preview(token,opts),
+    cancelPreviewTouch:token=>embodiedTouch.cancelPreview(token),
     passiveTouch:opts=>embodiedTouch.offer(opts),
     clearTouch:()=>{tactile.clear();embodiedTouch.clear();},
     setTailTarget,

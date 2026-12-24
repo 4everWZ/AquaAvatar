@@ -331,7 +331,9 @@ export function installControls(ui) {
       strokePoint=detailed(point,'rub');glance(strokePoint);
     }
     if(move?.action==='hold'){
-      clearPress();
+      // A drag produces no tap. Withdraw only its provisional pose; a separate
+      // completed single retains its ordinary native validity/deadline.
+      ui.cancelReflex?.();clearPress();
       // Keep the actual drag capture while the native move is active; its
       // normal release/visibility path remains in ui.drag.
       pressed=true;
@@ -350,7 +352,7 @@ export function installControls(ui) {
     if(result==='stroke'&&stroke&&canvas===$('canvas')){taps.release();hit(stroke);return;}
     if(accepted){
       let committedPoint=accepted;
-      try{committedPoint=ui.prepareTouch?.(accepted)??accepted;}catch(error){ui.error(error);}
+      try{committedPoint=ui.prepareTouch?.(accepted,e.isTrusted)??accepted;}catch(error){ui.error(error);}
       taps.tap({canvas,part,point:committedPoint});
     }else taps.release();
   });

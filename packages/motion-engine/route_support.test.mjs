@@ -37,3 +37,13 @@ test('a missing final seam witness cannot become a seated or arrived receipt',op
  for(let t=0;t<610;t++){const p=e.step(dt);assert.notEqual(p.routeSupport?.settled,true);if(p.routeSupport?.failed){failed=p.routeSupport.failure;break;}}
  assert.match(failed,/timeout/);
 });
+
+test('a shoe rocker is re-bound to this real calibrated form and drops all phase history on reset, relocation, and invalidation',opt,()=>{
+ const asset=parseGlbBrowser(fs.readFileSync(path.join(dir,'mature.glb')));
+ const cal=getGroundNeutralFootCalibration(asset.nodes),e=createMotionEngine({autoBlink:false,routeSupportEnabled:true});
+ let owners=0,seen=0;const binding=()=>{const owner=++owners;return {before(){},after(p){seen=owner;return p}}};
+ assert.equal(e.setRouteSupportFeet(cal,undefined,false,binding),true);e.step(dt);assert.equal(seen,1);
+ e.reset();e.step(dt);assert.equal(seen,2);e.relocate([0,0,0]);e.step(dt);assert.equal(seen,3);
+ assert.equal(e.setRouteSupportFeet(null),false);seen=0;e.step(dt);assert.equal(seen,0);
+ assert.equal(e.setRouteSupportFeet(cal),true);e.step(dt);assert.equal(seen,0);
+});

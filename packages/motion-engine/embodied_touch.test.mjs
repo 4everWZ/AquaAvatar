@@ -55,3 +55,13 @@ test('a deliberate central stroke bends fore/aft; repeated real-bout spacing can
   for(let n=0;n<5;n++){taps.offer({region:'face',side:'R',gesture:'tap'});later=Math.max(later,sample(taps,.13).tactile.guarded);sample(taps,2.05);}
   assert.ok(later>.12,'accepted physical clicks 2.18s apart still matter');
 });
+
+test('a midline torso touch recruits free hands without inventing an anatomical side or borrowing a held prop',()=>{
+  const t=createEmbodiedTouch();t.offer({region:'torso',side:null,gesture:'tap'});
+  const idle=sample(t,.13);assert.equal(idle.tactile.side,null);assert.ok(idle.tactile.shelter>.4);assert.equal(idle.tactile.lateral,0);
+  for(const state of [{activityPose:{read:1,seated:1}},{activityPose:{nap:1}},{toyReach:{side:'R'}},{ownedForearmSupport:{authorized:true}}]){
+    assert.equal(sample(t,0,{},state).tactile.shelter,0);
+  }
+  const h=createEmbodiedTouch();h.offer({region:'torso',gesture:'hover'});assert.equal(sample(h,.1).tactile.shelter,0);
+  assert.equal(sample(t,5).tactile,undefined);
+});
