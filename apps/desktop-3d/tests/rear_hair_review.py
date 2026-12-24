@@ -92,8 +92,42 @@ def compare_native_idle_pair(active,full):
     need(names==['a','b','a2','mature'] or not dual and names==['a','b','a2'],'Wrong visible/hidden/visible sequence')
     return rows
 
+def compare_settled_floor_pair(active,full):
+    """Match the already recorded owning floor rig and native process samples. No GUI rerun."""
+    build=active.get('candidateBuild') or {}
+    need(bool(build.get('id') and build.get('version')) and build==full.get('candidateBuild'),'Floor windows came from different candidates')
+    for report,mode in ((active,'active'),(full,'rollback')):
+        need(report.get('passed') is True and report.get('floorCadence') is True and report.get('rateSetting')==mode
+             and report.get('reductionExpected') is (mode=='active'),'Missing settled floor policy / full-rate control')
+        need([r.get('form') for r in report['rows']]==['chibi','mature'],'Missing actual floor form')
+    rows=[]
+    for a,b,name,source in zip(active['rows'],full['rows'],('a','a2'),(Q,M_ROUNDED),strict=True):
+        x,y=a['cadence'],b['cadence']
+        need(all(x.get(k)==y.get(k) and x.get(k) for k in ('source','raster','dpi','rendererAdapter')) and x['source']==source
+             and a['textureUploadInfo']==b['textureUploadInfo'],'Different floor model, raster, adapter, or sampled material')
+        for row,c,reduced in ((a,x,True),(b,y,False)):
+            need(c['allHeld'] and c['sameModel'] and c['breathRange']>.01 and (row['paired']>0)==reduced
+                 and row['peaks']>=4 and row['reopens']>=4 and abs(c['bodyElapsedMs']-row['elapsedMs'])<250,'Floor clock, support, or natural blink changed')
+            for edge in ('quietAtStart','quietAtEnd'):
+                v=c[edge]
+                need(v['floorDrawn'] and v['owner']['held'] and v['owner']['activity']=='sit'
+                     and v['planRevision']==v['receiptRevision']==row['receiptRevision']
+                     and v['modelEpoch']==v['receiptModelEpoch']==c['epoch']
+                     and v['quietScopeReady'] is reduced,'Stale or wrong floor, life, or model owner')
+            t=row['touch']
+            need(t['accepted']==t['receipts']==1 and t['startedReduced'] is reduced and t['resumed'] is reduced
+                 and t['busyDrawPaired'] is False,'Touch did not interrupt and return to the expected cadence')
+        resources=[r['jobWindows'][name] for r in (active,full)]
+        need(all(30<=r['wallSeconds']<=33 and r['completePrivateWorkingSetSamples']>=30 for r in resources),'Incomplete floor resource window')
+        rates=[row['draws']*1000/row['elapsedMs'] for row in (a,b)]
+        cpu=[r['cpuOneLogicalCorePercent'] for r in resources]
+        need(0<rates[0]<rates[1] and 0<cpu[0]<cpu[1],'Settled floor failed to lower both native job CPU and submitted draws')
+        rows.append((a['form'],*(round(v,1) for v in rates+cpu)))
+    return rows
+
 if __name__=='__main__':
     import json,sys
     if len(sys.argv)!=3:raise SystemExit('usage: rear_hair_review.py active.json rollback.json')
     reports=[json.loads(Path(x).read_text(encoding='utf-8-sig')) for x in sys.argv[1:]]
-    print('Window: quiet/full submitted draws per second, quiet/full job CPU percent (one logical core)',compare_native_idle_pair(*reports))
+    compare=compare_settled_floor_pair if any(r.get('floorCadence') for r in reports) else compare_native_idle_pair
+    print('Window: quiet/full submitted draws per second, quiet/full job CPU percent (one logical core)',compare(*reports))

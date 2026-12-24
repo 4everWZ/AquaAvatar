@@ -530,6 +530,8 @@ Q 另在同一本 97 mm 的书上改变开页角度，双手改握书边下三�
 
 把渲染裁边与模拟网格分开，保留 130 个固定点和原来的开口，内衬自由度与三角面积更均匀。相同重力热身下，边长比第 99 百分位从 1.559 降到 1.070，但仍有一面翻转、9 对厚壳自交，最长边拉到原长的 1.331 倍，未进入抓取验证。另将新裁好的内衬直接固定到原髋姿态，重放真实横拖反向帧：外裙仍穿进内衬 20 对，交线总长约 22.84 mm。修静态装配有用，单改这块内衬解决不了动态外裙。[网格热身](../../.local/reviews/volume-graft/chibi/walking-hem-constraint/material-bend/author-paper-side-panel/held-drag-teacher/coupled-rear-lining/uniform-carrier/uniform-neutral-result.json) · [原抓身反向帧](../../.local/reviews/volume-graft/chibi/walking-hem-constraint/material-bend/author-paper-side-panel/held-drag-teacher/coupled-rear-lining/fixed-gusset-counterfactual.json)。
 
+改用开源 Newton 1.9.0 的 VBD 布料解算，同一原裁片抽出的 80 点小片可在重力下保持厚壳无交，但 1,495 点整片仅一个重力步就有 34 对中面相交，因此没有用它做抓取。顺着原作者的裁片回查发现，50 条三面共边来自连接两层白裙的 10 mm 真缝条。将该处拆成 51 对边界点以后，原来的 2,758 面、面积、97 个固定点和材质位置全部保留，模拟网格的非流形边与顶点都归零；下一步验证两层布是否真实互相传力。[原裁片、求解与缝口映射](../../.local/reviews/volume-graft/chibi/walking-hem-constraint/material-bend/author-paper-side-panel/held-drag-teacher/newton-vbd/)
+
 在 Q 低坐的实际蒙皮中，裙内腹一处受腿表面穿入；对正面及左右 65° 的 13 个真实接触候选逐一检查，它们被围裙、袖饰或更外层的裙面遮住。所测自由金白边离地仍约 7 cm 或更高，不能以隐藏的压点驱动外缘假装接地。这项诊断没有换装。[实际布区与腿面距离](../../.local/reviews/volume-graft/ground-sit/q-squat-material-support.json) · [同姿态可见性](../../.local/reviews/volume-graft/ground-sit/q-squat-material-visible-contact.json)。
 
 ## Mature 后发的编股与覆盖
@@ -552,7 +554,9 @@ Q 原模型每侧已有两节鳍耳骨，白色波边和蓝色鳍面能跟同侧
 
 在已交付程序的真实清醒地坐、唤醒回坐和双脚站稳持书姿态上，固定身体、时间与触点，只清零左右鳍耳驱动。Q 持书时两耳根驱动的蒙皮最大位移分别为 8.37／2.31 mm，安静地坐为 0.61／0.30 mm；头、两腕、鞋与书锚不变。将站读姿态继续保持，普通版的末节弹簧另贡献约 0.55／0.17 mm，这是同姿复算，不是原生瞬态。Mature 同一输入没有独立鳍面响应：当前资产只接入发束，不能靠调弹簧使未绑定的耳面变形。已有真实触鳍回执与抬头回应保留。[原生姿态来源及分通道对照](../../.local/reviews/body-region-touch/cranial-cost/settled-surface.md)。
 
-在常规版原鳍面上单独弯曲鳍膜，固定额带与脸。在两侧实测峰值输入下，每一侧都有四个近根三角面翻转；400 px 近侧视角中，鳍面位移投影的第 95 百分位约 0.64 px，外缘高宽几乎不变。未制作成片。停止在这块焊接面上加扭曲。下一次应重做鳍根连接和有方向的可弯鳍条，保留已选原画轮廓。[局部鳍膜对照](../../.local/reviews/volume-graft/mature/mature-ear-membrane-bound.json)。
+在常规版原鳍面上单独弯曲鳍膜，固定额带与脸。在两侧实测峰值输入下，每一侧都有四个近根三角面翻转；400 px 近侧视角中，鳍面位移投影的第 95 百分位约 0.64 px，外缘高宽几乎不变。未制作成片。停止在这块焊接面上加扭曲。[局部鳍膜对照](../../.local/reviews/volume-graft/mature/mature-ear-membrane-bound.json)。
+
+换成原鳍面上的纵向可弯区段后，脸、额带和发保持不动，两侧真实材质各能短收约 27 mm；在站立和站读的两组实际身体姿态上，峰值未新增三角交叉。400 像素整身匿名对照中，近侧左右两次收鳍方向均被认出，但同色头发与鳍缘重合，单看角色仍很难辨认收放。保留原画与当前模型，不让这一试制件进入日用。[真实截面、原表面映射及原色盲审](../../.local/reviews/volume-graft/mature/mature-ear-structured-study.md)。
 
 ## Mature 独立眼动复验
 
