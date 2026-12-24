@@ -17,11 +17,12 @@ const REPORT: &str = "walk-report.json";
 pub(super) struct WalkConfig {
     form: &'static str,
     mode: &'static str,
+    finish: bool,
 }
 
 impl WalkConfig {
     fn json(self) -> serde_json::Value {
-        serde_json::json!({"form":self.form,"mode":self.mode,"start":START,"target":TARGET,"seed":SEED})
+        serde_json::json!({"form":self.form,"mode":self.mode,"figureFinish":if self.finish {"skin-contact"} else {"painted"},"start":START,"target":TARGET,"seed":SEED})
     }
 }
 
@@ -29,6 +30,7 @@ fn config(args: &[String]) -> Option<WalkConfig> {
     let mut form = None;
     let mut mode = None;
     let mut control = false;
+    let mut finish = false;
     let mut required = [false; 3];
     for arg in args {
         match arg.as_str() {
@@ -45,12 +47,13 @@ fn config(args: &[String]) -> Option<WalkConfig> {
             "--with-walk-mode=baseline" | "--with-walk-mode=scale" | "--with-walk-mode=body" if mode.is_none() => {
                 mode = Some(if arg.ends_with("=baseline") {"baseline"} else if arg.ends_with("=scale") {"scale"} else {"body"});
             }
+            "--figure-finish=skin-contact" if !finish => finish = true,
             "--with-walk-control" if !control => control = true,
             _ => return None,
         }
     }
     let (form, mode) = (form?, mode?);
-    (required.into_iter().all(|x| x) && control == (mode == "baseline")).then_some(WalkConfig{form,mode})
+    (required.into_iter().all(|x| x) && control == (mode == "baseline")).then_some(WalkConfig{form,mode,finish})
 }
 
 pub(super) fn requested() -> bool {
@@ -253,6 +256,9 @@ mod tests{
     fn fixed_walk_admission_rejects_mixed_partial_and_unknown_flags(){
         for form in ["chibi","mature"]{for mode in ["baseline","scale","body"]{
             let args=flags(form,mode);let cfg=config(&args).unwrap();assert_eq!((cfg.form,cfg.mode),(form,mode));
+            let mut high=args.clone();high.push("--figure-finish=skin-contact".into());
+            assert!(config(&high).unwrap().finish);high.push("--figure-finish=skin-contact".into());assert!(config(&high).is_none());
+            let mut unknown=args.clone();unknown.push("--figure-finish=other".into());assert!(config(&unknown).is_none());
             for i in 0..args.len(){let mut missing=args.clone();missing.remove(i);assert!(config(&missing).is_none());}
             for s in ["--with-own-desk-check","--with-editor-routing","--with-resource-check","--verify-model=r18","--legacy-model","--with-walk-control","--with-walk-mode=body","--with-walk-form=mature","--with-ground-walk-check","--anything"]{
                 let mut mixed=args.clone();mixed.push(s.into());assert!(config(&mixed).is_none());
