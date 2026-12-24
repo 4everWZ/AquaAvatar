@@ -71,7 +71,7 @@
 
 ### 桌面角色怎么走
 
-先读现成的运动系统再动骨架。[RDR2 制作组的角色移动分享](https://gdconf.com/article/learn-the-secrets-of-red-dead-redemption-2-s-player-locomotion-at-gdc/)给出起步、制动和转身的观感参照。[Holden 的可运行控制器](https://github.com/orangeduck/Motion-Matching/blob/main/controller.cpp)先预测未来轨迹，将脚、髋与轨迹的局部特征和当前姿态一起匹配，切换后保留惯性；支撑足有独立的接触点、解锁条件和 IK。其[位移对照](https://theorangeduck.com/page/code-vs-data-driven-displacement)解释了游戏根位移和角色步幅使用不同标尺时脚为什么会滑。借这些机制验证 Aqua 自己的素材；参考某款游戏不能代替游戏内部实现的来源。
+先读现成的运动系统再动骨架。GDC 的 [RDR2 玩家角色移动演讲预告](https://gdconf.com/article/learn-the-secrets-of-red-dead-redemption-2-s-player-locomotion-at-gdc/)指出了 Arthur 的移动设计；游戏中起步、制动和转身是本项目的观感参照。[Holden 的可运行控制器](https://github.com/orangeduck/Motion-Matching/blob/main/controller.cpp)先预测未来轨迹，将脚、髋与轨迹的局部特征和当前姿态一起匹配，切换后保留惯性；支撑足有独立的接触点、解锁条件和 IK。其[位移对照](https://theorangeduck.com/page/code-vs-data-driven-displacement)解释了游戏根位移和角色步幅使用不同标尺时脚为什么会滑。借这些机制验证 Aqua 自己的素材；[Kovar 的接触清理研究](https://research.cs.wisc.edu/graphics/Gallery/kovar.vol/Cleanup/)分别约束脚跟与前掌，并检查换相时的膝跳；Aqua 用真实鞋网格的同一材料点和固定地标测滑移。
 
 Rockstar 另有[《Making the Believable Horses of Red Dead Redemption II》原讲义](https://media.gdcvault.com/GDC%2B2021/making_horses_gdc2021.pdf)。其起停示例把实际加减速与换姿时刻分开：同一步相的加速姿和制动姿具有不同的伸展和收拢轮廓。Aqua 可以用自己的走姿和触地相位验证这一点；四足动作的数据不移植给双足角色。
 
