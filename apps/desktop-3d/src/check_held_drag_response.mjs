@@ -86,7 +86,7 @@ export async function checkHeldDragResponse(h){
     const origin=await route();need(origin.actualMouseDown===0&&origin.physical.every(x=>x>0),'own HWND readback');
     const anchor=[Math.round(origin.physicalOrigin[0]+(rect.left+hit[0]*rect.width)*origin.physical[0]/innerWidth),Math.round(origin.physicalOrigin[1]+(rect.top+hit[1]*rect.height)*origin.physical[1]/innerHeight)];
     const reads=[];let nativeBegins=0,nativeEnds=0,token=null,drag=null;
-    if(body){h.draw();images.before={frame:h.renderer().readDrawnSurface(h.frame())?.id,canvas:image(canvas)};}
+    if(body){need(!!h.frame()?.cranialKinematic,'the exact packaged cranial binding was not loaded');h.draw();images.before={frame:h.renderer().readDrawnSurface(h.frame())?.id,canvas:image(canvas)};}
     sample=anchor;session={form,body,started:performance.now(),frozen:h.frame()};stage='hold';
     const privateInvoke=async(method,args)=>{
       need(method==='desktop_drag'&&['begin','move','end'].includes(args.action),'private sample only for owned drag');
@@ -103,6 +103,7 @@ export async function checkHeldDragResponse(h){
     };
     try{
      drag=await h.openBodyDrag(body?'body':null,privateInvoke);need(drag&&typeof drag.move==='function'&&typeof drag.end==='function','shared native owner denied');
+     if(body)need(h.dragResponse().phase==='held','native grab accepted but stationary pose not admitted: '+JSON.stringify({form,plan:h.frame()?.activityPlan?.status,activity:h.frame()?.activityPlan?.activity,support:h.frame()?.activityPlan?.support,object:h.renderer().activityDrawReceipt(h.frame())?.object,locomotion:h.frame()?.locomotion,cranial:!!h.frame()?.cranialKinematic}));
      await drag.move();const at=lastNative;need(at?.work&&at.size.every((x,i)=>x===origin.physical[i]),'real work area/size');
      // Keep identical, modest and horizontal travel; use actual work area.
      const clearance=(sign)=>sign>0?at.work[0]+at.work[2]-at.size[0]-at.position[0]:at.position[0]-at.work[0];

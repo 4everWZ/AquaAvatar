@@ -28,7 +28,7 @@ import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 import { createNavigation } from './navigation.mjs';
 import {createGroundPresentation,groundPresentationDts} from './ground_presentation.mjs';
 import { createGroundCalibration } from './ground_scale.mjs';
-import {canResumeWalkingForm,selectWalking,selectRestProfile,standingTailBound,MATURE_ROUNDED_SHA} from './walking_profile.mjs';
+import {canResumeWalkingForm,selectWalking,selectRestProfile,standingTailBound,walkingModelDigest,MATURE_ROUNDED_SHA} from './walking_profile.mjs';
 
 import {createDeskTicketBridge,createDeskApproach,deskFacingReady} from './desk_ticket_bridge.mjs';
 import {createIdleCadence,createIdleAdmission,pairedBodyDts,selectOrdinaryIdle,ordinaryIdleBody,ordinaryIdleReadback,idleModelDigest} from './idle_cadence.mjs';
@@ -326,7 +326,7 @@ async function switchForm(next) {
     // The exact ordinary package pair was verified from the loaded bytes above.
     // The hair chains (and Q's existing fin bones) are independent of the idle
     // scheduling policy, including --full-rate. Do not create new Mature ear weights.
-    const nextLimiter=createCaudalFrameLimiter(asset,{matureAuthoredRest:standingTailBound(next,digest,walking.profile,previewStatus?.anatomicalRestProfile),cranial:walking.ordinary||cranialNativeTrial,swingSoleClearance,...(softHemTrial?{cloth:true}:{}),...((leafHoldCheck||gestureSupportRig)?{elastic:true,cloth:true,shaftTissue:true}:{})});
+    const nextLimiter=createCaudalFrameLimiter(asset,{matureAuthoredRest:standingTailBound(next,digest,walking.profile,previewStatus?.anatomicalRestProfile),cranial:walking.ordinary||cranialNativeTrial||(previewStatus?.heldDragResponseCheck===true&&!!previewStatus.anatomicalRestProfile&&!!crypto.subtle&&await modelDigest()===walkingModelDigest(previewStatus.anatomicalRestProfile,next)),swingSoleClearance,...(softHemTrial?{cloth:true}:{}),...((leafHoldCheck||gestureSupportRig)?{elastic:true,cloth:true,shaftTissue:true}:{})});
     const nextFrame=nextLimiter.apply(presentEmptyArms(engine.getState().frame,nextRest.emptyArms),0);
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-label', 'Aqua');

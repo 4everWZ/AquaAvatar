@@ -20,7 +20,7 @@ pub(super) fn configure(host:&mut DesktopHostState,app_id:&str,idle_observer:boo
         // Both private observers inspect a physical presentation already in the
         // same signed pair. Neither obtains a walking, desk or idle-cadence grant.
         let hand_observer=verification::packaged_air_ball_check()&&args.iter().any(|a|a=="--with-own-hand-journey");
-        if verification::anatomical_touch_live_path()||hand_observer{
+        if verification::anatomical_touch_live_path()||verification::held_drag_response_check()||hand_observer{
             host.anatomical_rest_profile=std::env::current_exe().ok().and_then(|exe|{
                 (exe.file_name().is_some_and(|n|n.eq_ignore_ascii_case("Aqua.exe"))&&combined_q_marker_in_package(&exe))
                     .then(||walking_profile::admitted(&exe)).flatten()
