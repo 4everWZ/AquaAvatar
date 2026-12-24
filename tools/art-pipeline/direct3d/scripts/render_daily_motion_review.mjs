@@ -4,6 +4,7 @@
 // Requires Chromium/Chrome/Edge, FFmpeg and FFprobe; set CHROME, FFMPEG or FFPROBE to override.
 import http from 'node:http';
 import {captureSoftMotion,rankLeafSites} from './soft_motion_camera.mjs';
+import {observeDrawnMaterial} from './material_observation.mjs';
 import {captureGarmentAB} from './garment_blind_camera.mjs';
 import {spawn,spawnSync} from 'node:child_process';
 import {randomUUID,createHash,randomInt} from 'node:crypto';
@@ -12,15 +13,16 @@ import path from 'node:path';
 import os from 'node:os';
 
 const [rootArg,outArg,...extra]=process.argv.slice(2);
-const usage='Usage: node render_daily_motion_review.mjs <repository> <new review directory> [--soft-review=chibi|mature] [--source=<local-git-sha>] [--asset=<local-review-tag>] [--stimulus=local-press --response=on|off --output=stills]';
+const usage='Usage: node render_daily_motion_review.mjs <repository> <new review directory> [--soft-review=chibi|mature] [--source=<local-git-sha>] [--asset=<local-review-tag>] [--stimulus=local-press --response=on|off --output=stills|tracks]';
 const garment=extra.includes('--garment-ab');
 const garmentUsage='Usage: node render_daily_motion_review.mjs <repository> <new review directory> --garment-ab --baseline=<GLB> --candidate=<GLB> --capture=<60Hz capture JSON> --ticks=<first:last> --yaw=<degrees> [--fps=20]';
-if(!rootArg||!outArg||extra.some(x=>garment?!/^--(?:garment-ab|(?:baseline|candidate|capture|ticks|yaw|fps)=.+)$/.test(x):!/^--(?:soft-review=(?:chibi|mature)|source=[a-f0-9]{7,40}|asset=[a-z0-9][a-z0-9-]{0,40}|stimulus=local-press|response=(?:on|off)|output=stills)$/.test(x)))throw Error(garment?garmentUsage:usage);
+if(!rootArg||!outArg||extra.some(x=>garment?!/^--(?:garment-ab|(?:baseline|candidate|capture|ticks|yaw|fps)=.+)$/.test(x):!/^--(?:soft-review=(?:chibi|mature)|source=[a-f0-9]{7,40}|asset=[a-z0-9][a-z0-9-]{0,40}|stimulus=local-press|response=(?:on|off)|output=(?:stills|tracks))$/.test(x)))throw Error(garment?garmentUsage:usage);
 const option=name=>extra.find(q=>q.startsWith('--'+name+'='))?.slice(name.length+3);
 const softForm=option('soft-review'),source=option('source')??'current',candidate=option('asset')??'water-silk';
 const stimulus=option('stimulus')??'daily',response=option('response')??'on';
+const materialObservations=option('output')==='tracks';
 const stills=option('output')==='stills'?[0,36,48,56,83,122,133,142,171,209]:null;
-if(!garment&&((!softForm&&extra.length)||((option('response')||stills)&&stimulus!=='local-press')))throw Error(usage);
+if(!garment&&((!softForm&&extra.length)||((option('response')||stills||materialObservations)&&stimulus!=='local-press')))throw Error(usage);
 const root=await fs.realpath(rootArg), reviews=await fs.realpath(path.join(root,'.local','reviews'));
 const out=path.resolve(root,outArg);
 const within=(parent,child)=>{const p=path.relative(parent,child);return !!p&&p!=='..'&&!p.startsWith('..'+path.sep)&&!path.isAbsolute(p);};
@@ -28,7 +30,7 @@ if(!within(reviews,out))throw Error('Output must be inside existing .local/revie
 // Avoid overwriting an existing review or following a junction out of this private directory.
 const parent=await fs.realpath(path.dirname(out));
 if(parent!==reviews&&!within(reviews,parent))throw Error('Review parent escaped .local/reviews.');
-const FPS=garment?Number(option('fps')??20):softForm?60:30;
+const FPS=garment?Number(option('fps')??20):materialObservations?12:softForm?60:30;
 let garmentConfig=null,garmentInputs=null;
 if(garment){
   if(!['baseline','candidate','capture','ticks','yaw'].every(k=>option(k))||![10,12,15,20,30,60].includes(FPS))throw Error(garmentUsage);
@@ -47,7 +49,7 @@ if(garment){
 }
 await fs.mkdir(out); // no recursive creation or overwrite after parsing the replay inputs
 const frames=path.join(out,'frames');await fs.mkdir(frames);
-const WIDTH=garment?1280:softForm?864:1980,HEIGHT=garment?520:softForm?1152:1460,COUNT=garment?garmentConfig.ticks.length:stimulus==='local-press'?210:softForm?461:241;
+const WIDTH=garment?1280:softForm?864:1980,HEIGHT=garment?520:softForm?1152:1460,COUNT=garment?garmentConfig.ticks.length:materialObservations?42:stimulus==='local-press'?210:softForm?461:241;
 const engine='packages/motion-engine/index.mjs', renderer='packages/aqua-avatar-runtime/src/preview_gl.mjs';
 const inputs=new Map(),mimes=new Map();
 const add=(key,value,mime)=>{inputs.set(key,value);mimes.set(key,mime);};
@@ -217,8 +219,9 @@ import {createActivityProps} from "./packages/aqua-avatar-runtime/src/activity_p
 const local=${JSON.stringify(stimulus==='local-press')};
 const elasticGeometry=local?(await import("./packages/aqua-avatar-runtime/src/caudal_elastic.mjs")).elasticGeometry:null;
 const materialHit=local?(await import("./packages/aqua-avatar-runtime/src/leaf_indentation.mjs")).materialHit:null;
+const observeDrawnMaterial=(${observeDrawnMaterial.toString()});
 const rankLeafSites=(${rankLeafSites.toString()});
-try {const result=await (${(garment?captureGarmentAB:softForm?captureSoftMotion:capture).toString()})({createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,getActivityAnchors,createActivityProps,createCaudalFrameLimiter,elasticGeometry,materialHit,rankLeafSites},${JSON.stringify(garment?garmentConfig:softForm?{form:softForm,source,candidate,stimulus,response,stills,identity}:candidate)});await fetch("./done",{method:"POST",body:JSON.stringify(result)});}catch(e){await fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.stack||e)})});}
+try {const result=await (${(garment?captureGarmentAB:softForm?captureSoftMotion:capture).toString()})({createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,getActivityAnchors,createActivityProps,createCaudalFrameLimiter,elasticGeometry,materialHit,rankLeafSites,observeDrawnMaterial},${JSON.stringify(garment?garmentConfig:softForm?{form:softForm,source,candidate,stimulus,response,stills,identity,materialObservations}:candidate)});await fetch("./done",{method:"POST",body:JSON.stringify(result)});}catch(e){await fetch("./done",{method:"POST",body:JSON.stringify({error:String(e.stack||e)})});}
 </script>`;
 add('test.html',Buffer.from(html),'text/html; charset=utf-8');
 let finish,proc,timer,browserLog='';const done=new Promise(resolve=>finish=resolve), prefix='/'+randomUUID()+'/';const written=new Set();
@@ -236,8 +239,8 @@ const server=http.createServer(async(req,res)=>{
       const b=await bytes(req,12_000_000);if(b.length<24||!b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||b.readUInt32BE(16)!==WIDTH||b.readUInt32BE(20)!==HEIGHT)throw Error('Invalid PNG frame dimensions');
       await fs.writeFile(path.join(frames,'frame-'+hit[1]+'.png'),b,{flag:'wx'});written.add(n);res.writeHead(200).end();return;
     }
-    const evidence=/^motion\/(chibi|mature)\/(daily-review-poses(?:-sweep\.bin|\.json))$/.exec(key);
-    if(evidence&&req.method==='POST'){
+    const evidence=/^motion\/(chibi|mature)\/(daily-review-poses(?:-sweep\.bin|\.json)|material-observations\.json)$/.exec(key);
+    if(evidence&&req.method==='POST'&&(evidence[2]!=='material-observations.json'||materialObservations&&evidence[1]===softForm)){
       const dir=path.join(out,evidence[1]);await fs.mkdir(dir,{recursive:true});
       const b=await bytes(req,40_000_000);if(!b.length)throw Error('Empty motion evidence');
       await fs.writeFile(path.join(dir,evidence[2]),b,{flag:'wx'});res.writeHead(200).end();return;
@@ -264,8 +267,8 @@ if(stills){
   const result={...report,recording:'selected frames only; no animation supplied',renderedPhysicsTicks:stills};
   await fs.writeFile(path.join(out,'capture.json'),JSON.stringify(result,null,2)+'\n',{flag:'wx'});console.log(JSON.stringify(result));process.exit(0);
 }
-const video=path.join(out,garment?'Aqua-garment-blind.mp4':softForm?'Aqua-material-motion.mp4':'Aqua-daily-motion.mp4');
-const transcode=spawnSync(process.env.FFMPEG||'ffmpeg',['-hide_banner','-nostdin','-loglevel','error','-n','-framerate',String(FPS),'-start_number','0','-i',path.join(frames,'frame-%03d.png'),'-frames:v',String(COUNT),'-c:v','libx264','-crf','18','-preset','fast','-pix_fmt','yuv420p','-movflags','+faststart',video],{encoding:'utf8',windowsHide:true});
+const video=path.join(out,garment?'Aqua-garment-blind.mp4':materialObservations?'Aqua-material-tracks.mp4':softForm?'Aqua-material-motion.mp4':'Aqua-daily-motion.mp4');
+const transcode=spawnSync(process.env.FFMPEG||'ffmpeg',['-hide_banner','-nostdin','-loglevel','error','-n','-framerate',String(FPS),'-start_number','0','-i',path.join(frames,'frame-%03d.png'),'-frames:v',String(COUNT),'-c:v','libx264',...(materialObservations?['-threads','1']:[]),'-crf','18','-preset','fast','-pix_fmt','yuv420p','-movflags','+faststart',video],{encoding:'utf8',windowsHide:true});
 if(transcode.error||transcode.status!==0)throw Error('ffmpeg failed: '+(transcode.error||transcode.stderr));
 const probe=spawnSync(process.env.FFPROBE||'ffprobe',['-v','error','-select_streams','v:0','-show_entries','stream=codec_name,width,height,r_frame_rate,nb_frames,duration','-of','json',video],{encoding:'utf8',windowsHide:true});
 if(probe.error||probe.status!==0)throw Error('ffprobe failed: '+(probe.error||probe.stderr));
@@ -274,6 +277,12 @@ report.encoded=info;
 const decode=spawnSync(process.env.FFMPEG||'ffmpeg',['-hide_banner','-nostdin','-v','error','-i',video,'-f','null','-'],{encoding:'utf8',windowsHide:true});
 if(decode.error||decode.status!==0)throw Error('Full-stream decode failed: '+(decode.error||decode.stderr));
 report.decoded=true;
-for(const [label,num] of (garment?[['first',0],['last',COUNT-1]]:stimulus==='local-press'?[['first',0],['root',56],['tip',142],['settled',209]]:softForm?[['first',0],['release',85],['touch',265],['brake',367],['last',460]]:[['first',0],['response',60],['walk',140],['last',240]]))await fs.copyFile(path.join(frames,'frame-'+String(num).padStart(3,'0')+'.png'),path.join(out,label+'.png'));
+for(const [label,num] of ((garment||materialObservations)?[['first',0],['last',COUNT-1]]:stimulus==='local-press'?[['first',0],['root',56],['tip',142],['settled',209]]:softForm?[['first',0],['release',85],['touch',265],['brake',367],['last',460]]:[['first',0],['response',60],['walk',140],['last',240]]))await fs.copyFile(path.join(frames,'frame-'+String(num).padStart(3,'0')+'.png'),path.join(out,label+'.png'));
 await fs.writeFile(path.join(out,'capture.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
+if(materialObservations){
+  // The movie, source times and two inspection stills are retained. Remove only
+  // PNG files created by this run, after a complete verified decoded stream.
+  for(const n of written)await fs.unlink(path.join(frames,'frame-'+String(n).padStart(3,'0')+'.png'));
+  await fs.rmdir(frames);
+}
 console.log(JSON.stringify({video,...report},null,2));

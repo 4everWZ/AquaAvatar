@@ -14,8 +14,8 @@ export function rankLeafSites(g,p,site){
 // A matched, local-only diagnostic stimulus. The same callback drives both Git revisions.
 // One form per 60 fps take: front-oblique whole body, side + rear-oblique waist-to-ground.
 export async function captureSoftMotion(api, opts) {
-  const {createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,createCaudalFrameLimiter,elasticGeometry,materialHit,rankLeafSites}=api;
-  const {form,candidate,source}=opts,local=opts.stimulus==='local-press',WIDTH=864,HEIGHT=1152,TICKS=local?210:461,HZ=60;
+  const {createMotionEngine,parseGlbBrowser,createBrowserGlRenderer,evaluatePoseWorldMatrices,createCaudalFrameLimiter,elasticGeometry,materialHit,rankLeafSites,observeDrawnMaterial}=api;
+  const {form,candidate,source}=opts,local=opts.stimulus==='local-press',track=opts.materialObservations===true,WIDTH=864,HEIGHT=1152,TICKS=local?210:461,HZ=60;
   const canvas=document.createElement('canvas');canvas.width=WIDTH;canvas.height=HEIGHT;
   const ctx=canvas.getContext('2d'),resource=await fetch('./'+form+'-'+candidate+'.glb');
   if(!resource.ok)throw Error('Cannot open '+form+' '+candidate);
@@ -53,8 +53,12 @@ export async function captureSoftMotion(api, opts) {
     if(![cx,top,w,h].every(Number.isFinite)||h<=0)throw Error('Invalid fixed crop.');
     v.roi=[cx-w/2,top,w,h];
   }
-  function paint(v,world,index){
-    const {v:camera,roi:y0}=v;if(!camera.render(pose,v.yaw,false))throw Error('Render failed '+v.label);
+  const tracked=[];
+  function paint(v,world,index,observation=null){
+    // Two fixed control cameras; the third does a known rear→oblique→rear orbit.
+    // Its motion is camera evidence, never recorded as rig movement.
+    const orbit=observation&&index===2?-(1-Math.cos(2*Math.PI*observation.tick/205))*Math.PI/3:0;
+    const yaw=v.yaw+orbit, {v:camera,roi:y0}=v;if(!camera.render(pose,yaw,false))throw Error('Render failed '+v.label);
     if(!y0)fixCrop(v,world,index===0);const [l,t,w,h]=v.roi;
     ctx.save();ctx.beginPath();ctx.rect(0,v.y,WIDTH,v.h);ctx.clip();ctx.fillStyle='#f5f4ee';ctx.fillRect(0,v.y,WIDTH,v.h);
     ctx.strokeStyle='#dcded5';ctx.lineWidth=.8;
@@ -67,9 +71,17 @@ export async function captureSoftMotion(api, opts) {
       }
     }
     ctx.drawImage(v.c,(0-l)*WIDTH/w,v.y+(0-t)*v.h/h,C*WIDTH/w,H*v.h/h);
-    ctx.fillStyle='#27373a';ctx.font='17px "Microsoft YaHei", sans-serif';ctx.fillText(v.label,12,v.y+22);
-    if(local&&reticle.world&&activeTick<=reticle.expires){const q=project(reticle.world);if(q){ctx.strokeStyle='#973314';ctx.lineWidth=1.3;ctx.beginPath();ctx.arc(q[0],q[1],7,0,2*Math.PI);ctx.stroke();}}
+    ctx.fillStyle='#27373a';ctx.font='17px "Microsoft YaHei", sans-serif';ctx.fillText(observation&&index===2?'环绕相机 · 同叶两处材料点':v.label,12,v.y+22);
+    if(local&&!track&&reticle.world&&activeTick<=reticle.expires){const q=project(reticle.world);if(q){ctx.strokeStyle='#973314';ctx.lineWidth=1.3;ctx.beginPath();ctx.arc(q[0],q[1],7,0,2*Math.PI);ctx.stroke();}}
     ctx.restore();
+    if(observation){
+      const gl=v.c.getContext('webgl2'),program=gl.getParameter(gl.CURRENT_PROGRAM),slot=program&&gl.getUniformLocation(program,'uVP');
+      if(slot==null)throw Error('No actual camera uniform on the drawn frame');
+      const vp=Array.from(gl.getUniform(program,slot));
+      if(vp.length!==16||!vp.every(Number.isFinite))throw Error('Invalid drawn view-projection');
+      const dims={size:C,crop:v.roi,cropWidth:WIDTH,panelTop:v.y,panelHeight:v.h,modelHeight:height,vp};
+      observation.views.push({yawRadians:yaw,viewProjection:vp,sites:plans.map((p,i)=>observeDrawnMaterial(camera,p,observation.modelPoints[i],dims))});
+    }
   }
   const geometry=local?elasticGeometry(model):null,primitive=geometry&&model.meshes[geometry.mesh].primitives[geometry.primitive],plans=[];
   if(local&&(!geometry?.indentation||!limiter.supportsLeafPressure||!primitive))throw Error('Missing genuine pressure-capable leaf geometry');
@@ -166,14 +178,31 @@ export async function captureSoftMotion(api, opts) {
       // Portable render-path state for pose-space corrections. Plain JSON values preserve negative weights.
       blendFrames.push({blendShapes:pose.blendShapes??{},surface:pose.caudalElastic?{state:pose.caudalElastic.state,params:pose.caudalElastic.params}:null});
       if((local?[0,47,56,95,132,142,180,209]:[0,77,160,251,275,330,380,460]).includes(k))keyPoses[String(k)]={world:world.map(m=>Array.from(m)),support:null};
-      if(opts.stills&&!opts.stills.includes(k))continue;
+      if((track&&k%5)||(opts.stills&&!opts.stills.includes(k)))continue;
       ctx.fillStyle='#e6ece9';ctx.fillRect(0,0,WIDTH,HEIGHT);ctx.fillStyle='#243a3c';ctx.font='bold 20px "Microsoft YaHei", sans-serif';
       ctx.fillText(form==='chibi'?'Aqua · Chibi':'Aqua · Mature',12,23);
       ctx.font='15px "Microsoft YaHei", sans-serif';ctx.fillText(stage(k)+'   '+(k/HZ).toFixed(2)+' s',12,44);
-      views.forEach((v,i)=>paint(v,world,i));
-      ctx.font='14px "Microsoft YaHei", sans-serif';ctx.fillText('本机 3D · 固定机位 · 同一输入 · 60 Hz',12,1140);
+      const observation=track?{frame:k/5,tick:k,timeSeconds:k/HZ,
+        modelPoints:plans.map(p=>materialPoint(p,world).point),views:[]}:null;
+      views.forEach((v,i)=>paint(v,world,i,observation));if(observation)tracked.push(observation);
+      ctx.font='14px "Microsoft YaHei", sans-serif';ctx.fillText(track?'本机 3D · 两固定机位 + 一环绕 · 60 Hz 求解 / 12 Hz 取样':'本机 3D · 固定机位 · 同一输入 · 60 Hz',12,1140);
       const blob=await new Promise(done=>canvas.toBlob(done,'image/png'));if(!blob)throw Error('PNG encode failed');
-      const n=String(k).padStart(3,'0'),res=await fetch('./frame/'+n,{method:'POST',body:blob});if(!res.ok)throw Error('Frame write '+n);
+      const n=String(track?k/5:k).padStart(3,'0'),res=await fetch('./frame/'+n,{method:'POST',body:blob});if(!res.ok)throw Error('Frame write '+n);
+    }
+    if(track){
+      if(!local||tracked.length!==42)throw Error('Invalid material observation schedule');
+      const sites=plans.map(({site,mesh,primitive,triangle,indices,barycentric,material})=>({site,mesh,primitive,triangle,indices,barycentric,material}));
+      const cameras=views.map(v=>({baseYawRadians:v.yaw,size:[C,H],crop:v.roi,panel:[0,v.y,WIDTH,v.h]}));
+      const doc={schema:'aqua-rendered-material-tracks-1',source,identity:opts.identity,form,candidate,response:opts.response,
+        modelHeight:height,outputSize:[WIDTH,HEIGHT],sourceTickRate:HZ,frameRate:HZ/5,ticks:TICKS,
+        clock:'post-step render; source ticks 0,5,...205; fixed material barycentrics',sites,cameras,frames:tracked};
+      const file='material-observations.json';
+      const saved=await fetch('./motion/'+form+'/'+file,{method:'POST',body:JSON.stringify(doc)});
+      if(!saved.ok)throw Error('Could not write surface observations');
+      const counts={};for(const f of tracked)for(const v of f.views)for(const p of v.sites)counts[p.kind]=(counts[p.kind]??0)+1;
+      return {mode:'visible-material-tracks',source,form,candidate,identity:opts.identity,width:WIDTH,height:HEIGHT,
+        fps:HZ/5,tickRate:HZ,frames:tracked.length,ticks:TICKS,points:sites.length,views:cameras.length,counts,
+        observations:form+'/'+file,events,recording:'marker-free; two fixed views, one calibrated camera orbit; no desktop/runtime change'};
     }
     const file='daily-review-poses-sweep.bin';
     const meta={form,version:candidate,source,stimulus:opts.stimulus??'daily',response:opts.response??'on',...(local?{contactProtocol:2,identity:opts.identity,plan:plans,initialization:{warmupTicks:180,autoBlink:false,restYaw:0,seed:null,clock:'deterministic fixed-step'}}:{}),nodeNames:names,poses:keyPoses,sweep:{bin:file,frames:TICKS,nodes:nn,tickRate:HZ},contacts:contact,events,hitWitnesses,blendFrames,cameras:views.map(v=>({label:v.label,yaw:v.yaw,crop:v.roi})),surfaceEvaluation:blendFrames.some(x=>x.surface)?'post-skin':'linear-blend'};
