@@ -4,6 +4,7 @@ import {createMatureFloorRestController} from '../../../packages/aqua-avatar-run
 import {prepareOptionalModelArt,prepareDeskModelBinding} from './desktop_model_presentation.mjs';
 import {getMatureFloorRestReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import { createMotionEngine } from '../../../packages/motion-engine/index.mjs';
+import {bindMatureCheek,MATURE_CHEEK_SHA} from '../../../packages/aqua-avatar-runtime/src/mature_cheek_contact.mjs';
 import {createCaudalFrameLimiter,evaluatePoseWorldMatrices,getGroundStepReference,getGroundNeutralFootCalibration,getWalkingDrapeReadiness,getFloorSquatReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import {createFloorSitOwner,presentSupportedActivity} from './floor_sit_owner.mjs';
 import {bindSoleRocker} from '../../../packages/aqua-avatar-runtime/src/sole_rocker_binding.mjs';
@@ -77,7 +78,7 @@ let resourceIdle30=false,ordinaryIdleProfile=false,idlePolicyName=null,idlePacka
 function wakeIdle(reason){if(!idleClock)return;const at=performance.now(),wasReduced=idleClock.reduced;idleClock.wake(at);if(measureIdle&&idleWakePending.length<12)idleWakePending.push({reason,at,wasReduced,rafAt:resourceRaf});}
 function revokeOrdinaryIdle(reason){if(!ordinaryIdleProfile)return;idleAdmission?.invalidate();wakeIdle(reason);}
 function expressingNow(){const b=frame?.blendShapes;return Math.abs(b?.jawOpen??0)>=.02||Math.abs(b?.blink??0)>=.1;}
-function quietIdle(){if(!idleClock)return false;if(ordinaryIdleProfile&&!ordinaryIdleBody(frame,{modelBound:idleModelBound,permitKnown:idlePermitKnown,geometryKnown:!walking.ordinary||groundCalibration.verified()}))return false;if(form==='chibi'&&rearHairQuietIdleTrial&&(!rearHairReceipt().ready||rearHairReceipt().stale))return false;const a=frame?.activityPose;return !!(active()&&(form==='chibi'||ordinaryIdleProfile&&idleModelDigest(idlePolicyName,form)!==null)&&!loading&&!manual&&!finishing&&!feedBlocked&&!nav?.moving()&&stroll==null&&currentPosture==='idle'&&currentLife==='idle'&&frame?.locomotion==='ground'&&Math.hypot(...(frame.rootVelocity??[Infinity]))<.008&&a&&Object.values(a).every(v=>Number.isFinite(v)&&Math.abs(v)<.01)&&!frame.tailSupport&&!frame.caudalElastic&&!touchSight&&!edgeSight&&!toySight&&!attention.observe().cue&&!idleNear&&!idleAdmission?.busy(performance.now())&&$('.pet-dock').hidden&&$('#controls').hidden&&!deskBridge?.ticket&&!deskBridge?.pending&&!deskApproach?.pending&&!deskController?.active&&!airBall?.active()&&!toyLayer?.active()&&flukeBubble.phase()==='idle'&&!edgeSource);}
+function quietIdle(){if(!idleClock)return false;if(ordinaryIdleProfile&&!ordinaryIdleBody(frame,{modelBound:idleModelBound,permitKnown:idlePermitKnown,geometryKnown:!walking.ordinary||groundCalibration.verified()}))return false;if(form==='chibi'&&rearHairQuietIdleTrial&&(!rearHairReceipt().ready||rearHairReceipt().stale))return false;const a=frame?.activityPose;return !!(active()&&(form==='chibi'||ordinaryIdleProfile&&idleModelDigest(idlePolicyName,form)!==null)&&!loading&&!manual&&!finishing&&!feedBlocked&&!nav?.moving()&&stroll==null&&currentPosture==='idle'&&currentLife==='idle'&&frame?.locomotion==='ground'&&Math.hypot(...(frame.rootVelocity??[Infinity]))<.008&&a&&Object.values(a).every(v=>Number.isFinite(v)&&Math.abs(v)<.01)&&!frame.tailSupport&&!frame.caudalElastic&&!frame.cheekPhrase&&!touchSight&&!edgeSight&&!toySight&&!attention.observe().cue&&!idleNear&&!idleAdmission?.busy(performance.now())&&$('.pet-dock').hidden&&$('#controls').hidden&&!deskBridge?.ticket&&!deskBridge?.pending&&!deskApproach?.pending&&!deskController?.active&&!airBall?.active()&&!toyLayer?.active()&&flukeBubble.phase()==='idle'&&!edgeSource);}
 const active = () => renderer && (!walking.ordinary||(!loading&&walkingRigReady)) && !paused && !dragging && !editing && !hidden && !document.hidden;
 const attention = createTailAttention(engine);
 // A granted window glance takes priority over an optional toy look.
@@ -160,7 +161,7 @@ function leafAttentionToken(point,leaf){
 const flukeBubble=createFlukeBubble();
 function bubbleLabel(){const b=$('[data-action=fluke-bubble]');if(b)b.textContent=flukeBubble.phase()==='idle'?'吹个泡泡':'收起泡泡';}
 function clearBubble(){ownBubble=false;if(flukeBubble.phase()!=='idle'){flukeBubble.clear();bubbleLabel();}}
-function clearTouch(preserveDrag=false){releaseDesk("touch/input reset");airBall?.cancel();touchEpoch++;controls?.cancelInput('host-clearTouch',preserveDrag);cancelTouchReflex(touchReflexOwner);clearTouchSight();engine.clearTouch();clearBubble();}
+function clearTouch(preserveDrag=false){releaseDesk("touch/input reset");airBall?.cancel();touchEpoch++;controls?.cancelInput('host-clearTouch',preserveDrag);cancelTouchReflex(touchReflexOwner);clearTouchSight();engine.clearTouch({hard:true});clearBubble();}
 function launchBubble(quiet){
   revokeOrdinaryIdle('bubble-action');
   if(deskController?.active)return;
@@ -268,7 +269,7 @@ async function switchForm(next) {
   if (loading) return;
   groundPresentation.reset();
   loading = $('#form').disabled = true;
-  idleModelBound=false;idleAdmission?.reset();wakeIdle("form");
+  engine.setCheekPhraseEnabled(false);idleModelBound=false;idleAdmission?.reset();wakeIdle("form");
   let view;
   const rebind=walking.ordinary&&!!renderer,previous={granted:lastPermitAllowed,epoch:ownerControlEpoch};
   let committed=false,revoked=false;
@@ -304,6 +305,8 @@ async function switchForm(next) {
       if(digest!==surfacePipeSource)throw Error('Displayed asset does not match the surface certificate.');
     }
     const asset = parseGlbBrowser(raw);
+    // A private trial only, admitted from actual displayed bytes; an absent native marker leaves ordinary behavior unchanged.
+    const cheekReady=previewStatus?.cheekPhraseCheck===true&&next==='mature'&&!!crypto.subtle&&await modelDigest()===MATURE_CHEEK_SHA&&bindMatureCheek(asset,MATURE_CHEEK_SHA);
     const {matureRest,qRearHairPaint,paintSource}=await prepareOptionalModelArt({form:next,asset,raw,modelDigest,digestAvailable:!!crypto.subtle,deskEnabled,matureFloorStatus:previewStatus?.matureFloorRest,rearHairStatus,
       readMatureChart:()=>invoke('avatar_mature_floor_rest_chart',{modelEpoch:nextEpoch}),readRearHairChart:()=>invoke('avatar_q_rear_hair_chart',{modelEpoch:nextEpoch})});
     const cal=supportTrial?getGroundNeutralFootCalibration(asset.nodes,undefined,qCruiseMode!==undefined?asset:undefined):null;
@@ -362,7 +365,7 @@ async function switchForm(next) {
     view = null;
     $('canvas').replaceWith(canvas);
     old?.dispose();if(deskBridge?.ticket)void deskBridge.sceneGone();
-    form=next;deskModelEpoch=nextEpoch;
+    form=next;deskModelEpoch=nextEpoch;engine.setCheekPhraseEnabled(cheekReady?['R']:[]);
     floorSitOwner.bind(nextRest.floor?(pose=>getFloorSquatReadiness(asset.nodes,pose)):matureRest?(pose=>getMatureFloorRestReadiness(asset.nodes,pose)):null,
       matureRest?{makeController:()=>createMatureFloorRestController(matureRest.route),releaseMs:6000,requireRestoredDraw:true}:undefined);
     readingAnchorReady=nextRest.reading;emptyArmReady=nextRest.emptyArms;
@@ -410,13 +413,14 @@ function stepBody(dt) {
   edgeSource?.advance(frame.rootPosition);
   // Advance the caudal clock only at this body tick. Drawing, hit tests and
   // contact subframe queries consume these same immutable physical offsets.
-  const footHeld=floorSitOwner.claimed()||!!airBall?.active()||!!toyLayer?.active();
+  const floorCanBegin=floorSitOwner.claimed()&&!engine.cheekPhraseBlocksActivity();
+  const footHeld=floorCanBegin||!!airBall?.active()||!!toyLayer?.active();
   const step=engine.step(dt,ordinaryAnatomicalDraw?w=>{ordinaryEmbodiedWitness=w;}:null,{footHeld}), stepSupport=step.routeSupport;
   // All Q garment roots share one pelvis frame from preparation until a single
   // measured, geometrically continuous release. No per-piece fade or extra clock.
   const standing=presentEmptyArms(step,emptyArmReady);
   const raw=supportTrial&&drapeOwned&&stepSupport?.active?{...standing,walkPelvisDrape:{mode:'owned'}}:standing;
-  const floorPose=floorSitOwner.claimed()?floorSitOwner.sample(raw,dt,activityDisplay.current().support==='floor'):raw;
+  const floorPose=floorCanBegin?floorSitOwner.sample(raw,dt,activityDisplay.current().support==='floor'):raw;
   const supported=presentSupportedActivity(floorPose,floorSitOwner.claimed());
   // In a held read the authored grip follows the current pelvis while shoulders,
   // gaze and the upper arm solve remain free. Blend in/out with the real action.
@@ -579,7 +583,7 @@ async function applyLife(result, observation) {
     }
     const motorKey=plan.support+'/'+plan.motor;
     if (!nav.moving() && (currentLife !== currentPosture||lastActivityMotor!==motorKey)) {
-      if(plan.support==='floor')floorSitOwner.request(plan.activity);
+      if(plan.support==='floor'){engine.releaseCheekPhrase();floorSitOwner.request(plan.activity);}
       engine.setIntent({ prompt: plan.motor, ...(mood && { mood }), spatialTarget: [...engine.getState().frame.rootPosition] });
       currentLife = currentPosture;lastActivityMotor=motorKey;
     }

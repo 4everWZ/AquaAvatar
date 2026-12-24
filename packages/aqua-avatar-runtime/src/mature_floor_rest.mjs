@@ -1,8 +1,9 @@
-// Exact Mature ordinary awake floor-rest chart. This is separate from Q
-// squat, preconditions and owner lease; never use for a book, nap or toy.
+// Exact Mature lower-body floor-rest chart. The floor owner may layer sleep
+// after this chart is physically held. Books and toys do not acquire the floor.
 import {quatEuler,quatMul,rotateVector,subtract,add,progress} from './pose_math.mjs';
 export const MATURE_FLOOR_REST_VERSION='mature-floor-rest-b90-v1';
-export const MATURE_FLOOR_MODEL_SHA='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b';
+import {MATURE_ROUNDED_RIG_SHA} from './rig_sources.mjs';
+export const MATURE_FLOOR_MODEL_SHA=MATURE_ROUNDED_RIG_SHA;
 export const MATURE_FLOOR_TIME=4.2;
 const finite=x=>typeof x==='number'&&Number.isFinite(x);
 const vec=(v,n)=>Array.isArray(v)&&v.length===n&&v.every(finite);

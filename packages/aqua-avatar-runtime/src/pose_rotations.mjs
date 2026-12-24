@@ -1,3 +1,4 @@
+import {cheekReach} from './mature_cheek_contact.mjs';
 import {floorSquatChart,floorSquatRigReady} from './floor_squat.mjs';
 import {matureFloorRestChart,matureFloorRestRigReady,validateMatureFloorRoute,MATURE_FLOOR_MODEL_SHA} from './mature_floor_rest.mjs';
 import {createCranialDynamics,ownedCranialProfile,cranialColliders,limitCranialDelta,cranialContactAmount} from './cranial_dynamics.mjs';
@@ -688,7 +689,9 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
             const pelvis=world[bind.hips],q=bindRotation(pelvis).q;
             readingAnchor={target:add(positionOf(pelvis),rotateVector(q,arm.readingAnchor.offset)),q:quatMul(q,arm.readingAnchor.q)};
           }
-          for (const [index, orientation] of planArm(arm, entry, world[parent], pose, side, layered, mouth,readingAnchor,pose.phaseMotion?.form==='chibi'&&pose.phaseMotion.weight>0&&bind.hips>=0?positionOf(world[bind.hips]):null)) {
+          let cheek;
+          if(pose.cheekPhrase?.side===side&&bind.head>=0){evalNode(bind.head);cheek=cheekReach(nodes,world[bind.head],side,pose);}
+          for (const [index, orientation] of planArm(arm, entry, world[parent], pose, side, layered, mouth,readingAnchor,pose.phaseMotion?.form==='chibi'&&pose.phaseMotion.weight>0&&bind.hips>=0?positionOf(world[bind.hips]):null,cheek)) {
             armOrientations.set(index, orientation);
           }
         }

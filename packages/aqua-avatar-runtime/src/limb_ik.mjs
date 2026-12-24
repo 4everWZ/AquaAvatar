@@ -112,7 +112,7 @@ export function planLegs(bind, pose) {
   const gait=pose.groundedGait;
   // Same IK target chart for walking and local protective shifts: move the
   // pelvis across its two planted feet, never slide a shoe to fake withdrawal.
-  const lean=finite(pose.tactile?.lateral);
+  const lean=finite(pose.tactile?.lateral)+finite(pose.cheekPhrase?.lateral);
   // Both contact owners stay planted. A local heel-supported rocker, not a
   // new step: shift the pelvis toward the un-touched shoe, then lift the toe.
   // Recheck because props/floor-sit can acquire ownership outside the engine.
@@ -216,7 +216,7 @@ export function planLegs(bind, pose) {
   return { pelvisOffset, pelvisShift, orientations, skirtSwing };
 }
 
-export function planArm(binding, upper, parentWorld, pose, side, folded, mouth, readingAnchor, hipForRail) {
+export function planArm(binding, upper, parentWorld, pose, side, folded, mouth, readingAnchor, hipForRail,cheek) {
   const reference = quatMul(bindRotation(parentWorld).q, binding.inverseParentBind);
   const shoulder = [0, 1, 2].map(axis =>
     parentWorld[axis]*upper.t[0]+parentWorld[4+axis]*upper.t[1]+parentWorld[8+axis]*upper.t[2]+parentWorld[12+axis]);
@@ -304,6 +304,15 @@ export function planArm(binding, upper, parentWorld, pose, side, folded, mouth, 
   // Free wrists use the same measured bend interpolation as the source arm. At low weight the
   // pole continuously becomes the ORIGINAL activity elbow, not an abrupt forced branch.
   const freeElbow=freeArm>0?mix(elbow,[sign*.62,-.77,-.13],freeArm):elbow;
+  let cheekWeight=0;
+  if(cheek&&!explicitPole&&!readingAnchor&&!pose.toyReach&&!support){
+    cheekWeight=cheek.weight;
+    // Extra outward space at mid-reach, while the endpoint stays calibrated.
+    const arc=multiply(cheek.direction,armLength*.27*4*cheekWeight*(1-cheekWeight));
+    target=add(mix(target,cheek.target,cheekWeight),arc);
+    const restPole=rotateVector(reference,freeElbow);
+    explicitPole=unit(mix(restPole,cheek.pole,cheekWeight));
+  }
   const poleWorld=explicitPole??rotateVector(reference,freeElbow);
   let solved=solveLimb(binding,shoulder,target,reference,poleWorld,Boolean(explicitPole));
   // Q free-arm clearance against the measured skirt/cuff envelope in the
@@ -341,6 +350,7 @@ export function planArm(binding, upper, parentWorld, pose, side, folded, mouth, 
     const blend = Math.max(finite(task.read), finite(task.bite), finite(task.seated)*.45);
     handQ = unit(mix(handQ, dot(handQ,hold)<0?multiply(hold,-1):hold, blend));
   }
+  if(cheekWeight>0)handQ=unit(mix(handQ,dot(handQ,cheek.handQ)<0?multiply(cheek.handQ,-1):cheek.handQ,cheekWeight));
   if(readWeight) handQ=unit(mix(handQ,dot(handQ,readingAnchor.q)<0?multiply(readingAnchor.q,-1):readingAnchor.q,readWeight));
   return new Map([
     [binding.indexes[0], solved.orientations[0]], [binding.indexes[1], solved.orientations[1]],

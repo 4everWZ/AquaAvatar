@@ -152,7 +152,7 @@ export async function checkAnatomicalTouch(h){
   while(!ev&&performance.now()-at<380){await sleep(10);ev=find();}
   need(ev,'no fresh coordinate-matched '+type+' '+JSON.stringify({type,p,routed,after:n,tail:events.slice(-2)}));
   if(type==='pointerup')downAttempt=null;
-  return {...ev,route};
+  return {...ev,route,...(h.live?.cheekOnly===true?{routed}:{})};
  }
  const pixelDistance=(a,b)=>Math.hypot((a[0]-b[0])*box().width,(a[1]-b[1])*box().height);
  async function relocatePointer(p,reason){
@@ -537,6 +537,7 @@ export async function checkAnatomicalTouch(h){
  }
 
  try{
+  if(h.live?.cheekOnly===true)return await (await import("./check_cheek_live.mjs")).checkCheekLive(h,{tap,scan,pick,trace,tally,changed,runCase,box});
   if(h.live)return await livePath();
   // Verify transport on a depth-winning opaque own-canvas pixel before any tactile input.
   await h.switchForm('chibi');await h.posture('idle');await pairFor('idle',0);const probe=scan(),blank=pick(probe.data,q=>!!q.detail);

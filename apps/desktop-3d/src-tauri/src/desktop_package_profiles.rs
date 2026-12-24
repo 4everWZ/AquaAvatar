@@ -25,6 +25,9 @@ pub(super) fn configure(host:&mut DesktopHostState,app_id:&str,idle_observer:boo
                     .then(||walking_profile::admitted(&exe)).flatten()
             });
         }
+        if verification::anatomical_cheek_path()&&host.anatomical_rest_profile!=Some(walking_profile::CONTACT_PHASE_ROUNDED){
+            return Err("Private cheek witness requires the exact reviewed rounded Mature/package pair.".into());
+        }
         // Optional garment calibration, not a desk or walking grant. The existing floor witness
         // can read the same reviewed package. Every actual model load is checked again below.
         let floor_witness=awake_sit_trial()&&std::env::var("AQUA_VERIFY_FLOOR_SIT").as_deref()==Ok("1");

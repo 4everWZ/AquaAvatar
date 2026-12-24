@@ -146,6 +146,7 @@ def main():
     parser.add_argument('--test-package-body',action='store_true',help='Test two-sided, low-latency reading response on the actual preview models, on the private desktop only.')
     parser.add_argument('--with-anatomical-touch',action='store_true',help='Private packaged real anatomy detail and owned child mouse message/receipt verifier; no global input.')
     parser.add_argument('--with-anatomical-live-path',action='store_true',help='Same private anatomy gate, ordinary actual RAF torso, carried sleeve and early regional face/fin responses instead of fixed-heading replay.')
+    parser.add_argument('--with-anatomical-cheek-path',action='store_true',help='One private live Mature sided cheek acknowledgement: real accepted clicks and generation cancellation (Python test selector only).')
     parser.add_argument('--expect-foot-anatomical',action='store_true',help='Require actual ordinary RAF foot response on both anatomical sides and both models.')
     parser.add_argument('--with-anatomical-passive-path',action='store_true',help='Independent ordinary RAF no-button native mousemove and passive permission witness.')
     parser.add_argument('--with-anatomical-passive-diagnostic',action='store_true',help='Short passive eligibility/origin/probe diagnostics; not semantic acceptance.')
@@ -198,6 +199,7 @@ def main():
     if opts.test_package_body and (not opts.package or opts.test_package_air_ball): parser.error('--test-package-body requires its own --package replay')
     if opts.with_anatomical_touch and not (opts.test_package_body and opts.package and opts.system_renderer): parser.error('--with-anatomical-touch requires --test-package-body --package --system-renderer')
     if opts.with_anatomical_live_path and not opts.with_anatomical_touch:parser.error('--with-anatomical-live-path requires the existing anatomical touch gate')
+    if opts.with_anatomical_cheek_path and (not opts.with_anatomical_live_path or opts.expect_foot_anatomical or opts.with_anatomical_passive_path or opts.with_anatomical_passive_diagnostic or opts.with_anatomical_passive_browser_input):parser.error('--with-anatomical-cheek-path requires exclusive existing live anatomy gate')
     if opts.expect_foot_anatomical and not opts.with_anatomical_live_path:parser.error('--expect-foot-anatomical requires --with-anatomical-live-path')
     if opts.with_anatomical_passive_path and (not opts.with_anatomical_live_path or opts.expect_foot_anatomical):parser.error('--with-anatomical-passive-path requires live anatomy and is separate from the foot gate')
     if opts.with_anatomical_passive_diagnostic and not opts.with_anatomical_passive_path:parser.error('--with-anatomical-passive-diagnostic requires the passive path')
@@ -295,6 +297,8 @@ def main():
             else:os.environ.pop("AQUA_VERIFY_FLOOR_SIT",None)
             if opts.with_anatomical_live_path:os.environ["AQUA_ANATOMICAL_LIVE_PATH"]="1"
             else:os.environ.pop("AQUA_ANATOMICAL_LIVE_PATH",None)
+            if opts.with_anatomical_cheek_path:os.environ["AQUA_ANATOMICAL_CHEEK_PATH"]="1"
+            else:os.environ.pop("AQUA_ANATOMICAL_CHEEK_PATH",None)
             if opts.with_anatomical_passive_path:os.environ["AQUA_ANATOMICAL_PASSIVE_PATH"]="1"
             else:os.environ.pop("AQUA_ANATOMICAL_PASSIVE_PATH",None)
             if opts.with_anatomical_passive_diagnostic:os.environ["AQUA_ANATOMICAL_PASSIVE_DIAGNOSTIC"]="1"
@@ -773,6 +777,40 @@ def main():
                         if sheet.is_file() and sheet.read_bytes()[:8]==bytes.fromhex('89504e470d0a1a0a'):shutil.copyfile(sheet,dst/sheet.name)
                     if not verified:raise RuntimeError('Native passive live gate failed; witness retained: '+str(dst/'actual-live.json'))
                     print('Verified both forms ordinary no-button passive attention, rub, permission and recovery.',flush=True)
+                elif opts.with_anatomical_cheek_path:
+                    slip=Path(profile)/'anatomical-live-result.json'
+                    saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else {}
+                    try:report=json.loads(saved.get('report','null'))
+                    except (TypeError,ValueError):report={'error':saved.get('report')}
+                    if not isinstance(report,dict):report={'error':'No structured private cheek witness'}
+                    report['nativeExitCode']=int(result.value);report['nativePassed']=saved.get('passed',False)
+                    normal=report.get('normal',{});actual=normal.get('actual',{});gen=report.get('generation',{});cs=gen.get('counts',{})
+                    clicks=[c for c in report.get('clicks',[]) if c.get('label','').startswith('normal')]
+                    accepted=[c for c in clicks if c.get('timing',{}).get('accepted') is True]
+                    rejected=[c for c in clicks if c.get('timing',{}).get('accepted') is False]
+                    image=Path(profile)/'Aqua-anatomical-live-mature.png'
+                    verified=(result.value==0 and saved.get('passed') is True and report.get('inputMode')=='native-owned-child'
+                        and report.get('form')=='mature' and report.get('side')=='R' and not report.get('issues') and report.get('draws',0)>0
+                        and 3<=normal.get('acceptedCount',0)<=4 and len(accepted)==normal.get('acceptedCount') and len(rejected)==1 and normal.get('shortRejected') is True
+                        and rejected[0]['counts']['accepted']==0 and rejected[0]['timing']['actuator'] is None and normal.get('ledger') is True
+                        and all(c['counts']['accepted']==1 and c['counts']['attempts']==1 and c['counts']['receipts']==1 and all(e['trusted'] and e['region']=='face' and e['side']=='R' and e['native']['posted'] for e in c['events']) for c in accepted)
+                        and all(c['timing']['receiptInterval']>=2000 and 2300<=c['timing']['interval']<=2800 for c in accepted[1:])
+                        and normal.get('first',{}).get('phase') is None and normal.get('notice',{}).get('weight')==0 and normal.get('notice',{}).get('gaze',0)>.055
+                        and actual.get('raiseMm',0)>180 and actual.get('visibleHand',{}).get('count',0)>0 and actual.get('otherWristMm',999)<45
+                        and actual.get('rootMm',999)<2 and actual.get('ankleMm',999)<2 and actual.get('contactStable') is True
+                        and normal.get('recovered',{}).get('phase') is None and sum(x.get('phase')=='notice' for x in normal.get('phases',[]))==1
+                        and gen.get('cancelled') is True and gen.get('oldFrame',{}).get('weight',0)>.04
+                        and gen['old']['form']=='mature' and gen['newQ']['form']=='chibi' and gen['restoredM']['form']=='mature'
+                        and gen['old']['epoch']<gen['newQ']['epoch']<gen['restoredM']['epoch']
+                        and all(cs.get(k,-1)==0 for k in ('attempts','receipts','accepted','bubbleRequests','bubbleReceipts','dragRequests','directedTouches'))
+                        and image.is_file() and image.read_bytes()[:8]==bytes.fromhex('89504e470d0a1a0a'))
+                    dst=ROOT/'.local/reviews/contact-phrase/native'
+                    if not verified:dst=dst/'rejected'
+                    dst.mkdir(parents=True,exist_ok=True)
+                    (dst/'actual-live.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                    if image.is_file() and image.read_bytes()[:8]==bytes.fromhex('89504e470d0a1a0a'):shutil.copyfile(image,dst/image.name)
+                    if not verified:raise RuntimeError('Private Mature cheek click/owner gate failed; retained: '+str(dst/'actual-live.json'))
+                    print('Verified actual accepted right-face clicks, visible near-side hand and native generation cancellation.',flush=True)
                 elif opts.with_anatomical_live_path:
                     slip=Path(profile)/'anatomical-live-result.json'
                     saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else {}

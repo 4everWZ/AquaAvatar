@@ -189,7 +189,7 @@ export function createMotionEngine(options = {}) {
     const supportReady=!routeSupport||!routeCalibrated||lastFrame.locomotion!=='ground'||
       (!lastFrame.routeSupport?.active&&['L','R'].every(side=>lastFrame.footContacts[side].planted)
         &&Math.hypot(v[0],v[1])<.025&&Math.abs(v[3])<.15);
-    const readiness = supportReady?1 - clamp(Math.max(motion/.35, remaining/.15), 0, 1):0;
+    const readiness = supportReady&&!embodiedTouch.cheekPhraseBlocksActivity()?1 - clamp(Math.max(motion/.35, remaining/.15), 0, 1):0;
     const target = [
       activity ? readiness : 0,
       activity === 'read' ? readiness : 0,
@@ -280,6 +280,7 @@ export function createMotionEngine(options = {}) {
     urgency = encoded.urgency ?? 0.5;
     const nextActivity = encoded.activity ?? null;
     if (nextActivity === 'eat' && activity !== 'eat' && activityValue[3] < .01) activityPhase = -Math.PI / 2;
+    if(nextActivity)embodiedTouch.releaseCheekPhrase();
     activity = nextActivity;
 
     targetIntent.set(encoded.vector);
@@ -574,6 +575,7 @@ export function createMotionEngine(options = {}) {
     const witness=typeof anatomicalWitness==='function'?anatomicalWitness:null;
     const beforeAnatomical=witness?anatomicalChannels(frame):null;
     embodiedTouch.step(dt);embodiedTouch.apply(frame,{hasGaze:!!gazeTarget,footHeld});
+    embodiedTouch.applyCheekPhrase(frame,dt,footHeld,!!activity,!!gazeTarget);
     if(witness)witness({timestampMs:frame.timestampMs,before:beforeAnatomical,after:anatomicalChannels(frame)});
     lastFrame = frame;
     stepCount++;
@@ -660,7 +662,10 @@ export function createMotionEngine(options = {}) {
     previewTouch:(token,opts)=>embodiedTouch.preview(token,opts),
     cancelPreviewTouch:token=>embodiedTouch.cancelPreview(token),
     passiveTouch:opts=>embodiedTouch.offer(opts),
-    clearTouch:()=>{tactile.clear();embodiedTouch.clear();},
+    setCheekPhraseEnabled:enabled=>embodiedTouch.enableCheekPhrase(enabled),
+    cheekPhraseBlocksActivity:embodiedTouch.cheekPhraseBlocksActivity,
+    releaseCheekPhrase:embodiedTouch.releaseCheekPhrase,
+    clearTouch:({hard=false}={})=>{tactile.clear();embodiedTouch.clear(!hard);},
     setTailTarget,
     setTailIntent,
     setTailSupport:requested=>{tailSupport=requested===true&&!tail&&!activity;if(tailSupport)cancelTailGesture();return tailSupport;},

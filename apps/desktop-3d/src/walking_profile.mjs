@@ -1,7 +1,8 @@
 export const WALKING_PROFILE='r18-flow-ground-walk';
 export const CONTACT_PHASE_PROFILE='r18-contact-phase';
 export const ROUNDED_CONTACT_PHASE_PROFILE='r18-contact-phase-mature-rounded';
-export const MATURE_ROUNDED_SHA='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b';
+import {MATURE_ROUNDED_RIG_SHA} from '../../../packages/aqua-avatar-runtime/src/rig_sources.mjs';
+export const MATURE_ROUNDED_SHA=MATURE_ROUNDED_RIG_SHA;
 export const WALKING_MODELS=Object.freeze({
   chibi:'27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d',
   mature:'95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe'

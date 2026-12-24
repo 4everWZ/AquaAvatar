@@ -481,6 +481,16 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     result["figureFinish"] = if app.config().identifier == PREVIEW_ID && state.preview_air_ball && std::env::args().any(|a| a == "--figure-finish=skin-contact") { "skin-contact" } else { "painted" }.into();
     result["anatomicalTouchCheck"]=(state.preview_air_ball && verification::anatomical_touch_check()).into();
     result["anatomicalTouchLivePath"]=(state.preview_air_ball && verification::anatomical_touch_live_path()).into();
+    let cheek_check=app.config().identifier==PREVIEW_ID&&state.preview_air_ball&&verification::anatomical_cheek_path()
+        &&state.anatomical_rest_profile==Some(walking_profile::CONTACT_PHASE_ROUNDED);
+    result["cheekPhraseCheck"]=cheek_check.into();
+    if cheek_check{
+        let gate=state.desk_load.lock().map_err(|_|"Cannot read private cheek model generation")?;
+        result["cheekPhraseLoad"]=match gate.committed_binding(){
+            Some((epoch,_))=>serde_json::json!({"epoch":epoch,"form":if gate.committed_form("mature"){"mature"}else if gate.committed_form("chibi"){"chibi"}else{"unknown"}}),
+            _=>serde_json::Value::Null,
+        };
+    }
     result["anatomicalPassiveLivePath"]=(state.preview_air_ball && verification::anatomical_touch_live_path() && std::env::var("AQUA_ANATOMICAL_PASSIVE_PATH").ok().as_deref()==Some("1")).into();
     result["anatomicalPassiveDiagnostic"]=(state.preview_air_ball && verification::anatomical_touch_live_path() && std::env::var("AQUA_ANATOMICAL_PASSIVE_PATH").ok().as_deref()==Some("1") && std::env::var("AQUA_ANATOMICAL_PASSIVE_DIAGNOSTIC").ok().as_deref()==Some("1")).into();
     result["anatomicalPassiveBrowser"]=(state.preview_air_ball && verification::anatomical_passive_browser_path()).into();

@@ -52,6 +52,14 @@ pub(super) fn anatomical_touch_check()->bool {
 pub(super) fn anatomical_touch_live_path()->bool {
     anatomical_touch_check() && std::env::var("AQUA_ANATOMICAL_LIVE_PATH").ok().as_deref()==Some("1")
 }
+// A single test-run selector beneath the already exact native touch guard.
+// This is neither an application argument nor a persistent package profile.
+#[cfg(feature = "desktop-tauri")]
+pub(super) fn anatomical_cheek_path()->bool {
+    anatomical_touch_live_path() && std::env::var("AQUA_ANATOMICAL_CHEEK_PATH").as_deref()==Ok("1")
+        && ["AQUA_ANATOMICAL_PASSIVE_PATH","AQUA_ANATOMICAL_PASSIVE_DIAGNOSTIC","AQUA_ANATOMICAL_PASSIVE_BROWSER"]
+            .iter().all(|key|std::env::var(key).as_deref()!=Ok("1"))
+}
 #[cfg(feature = "desktop-tauri")]
 pub(super) fn anatomical_passive_browser_path()->bool {
     anatomical_touch_live_path()
