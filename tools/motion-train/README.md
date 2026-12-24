@@ -80,6 +80,18 @@ The existing synthetic trainer remains NumPy-only; in a standalone environment, 
 
 **Source and acknowledgement.** The CMU Graphics Lab Motion Capture Database, [82_11](https://mocap.cs.cmu.edu/search.php?subjectnumber=82&trinum=11) and [82_14](https://mocap.cs.cmu.edu/search.php?subjectnumber=82&trinum=14), mocap.cs.cmu.edu, was supported by NSF grant EIA-0196217. Use the applicable [CMU data terms](https://mocap.cs.cmu.edu/faqs.php); data can be copied/modified and used in research or products, but may not be sold as motion-capture data. The [Bruce Hahne BVH conversion README](https://github.com/una-dinosauria/cmu-mocap/blob/master/READMEFIRST.txt#L150-L162) records the converter's lack of additional restrictions and the acknowledgement. The two compatible converted inputs are [82_11.bvh](https://github.com/una-dinosauria/cmu-mocap/blob/master/data/082/82_11.bvh) and [82_14.bvh](https://github.com/una-dinosauria/cmu-mocap/blob/master/data/082/82_14.bvh). No raw captures, downloaded source libraries, or source-frame replays are included in this repository.
 
+### Broader motion-source holdout (E1, offline)
+
+The [converted source archive](https://github.com/una-dinosauria/cmu-mocap/tree/09a07f54f3bbb58797325f009282d0b2048a2871/data) supplied 23 local BVH entries from ten session IDs; 91/105 each contain two identical files. Removing those duplicates and each converter calibration pose left 21 takes and 31,113 actual motion frames. The existing low/slow shoe proxy selected 308 swings. Use the original CMU attribution and converter terms above; no source motions are included in this repository. Optional NumPy/SciPy CPU commands:
+
+```sh
+python tools/motion-train/review_biped_sources.py --sources SELECTED_FILES... --out NEW-coverage.json
+python tools/motion-train/fit_biped_curve_coverage.py --coverage NEW-coverage.json --directory LOCAL_BVH_DIR --baseline packages/aqua-avatar-runtime/src/contact_phase_coefficients.mjs --out NEW-curves.json
+node tools/motion-train/evaluate_biped_curve_mature.mjs --curves NEW-curves.json --out NEW-Mature-fk.json
+```
+
+The six fitted parameters change the horizontal and vertical swing-foot curves only. Fit 33 eligible swings with source-session balancing; reserve 92 ordinary and 72 baby-style swings from other groups. Another 111 had tiny lift or large turn angles and were excluded from the curve fit. On ordinary held-out trajectories, horizontal/vertical normalized RMSE improved from 0.07187/0.26109 to 0.04412/0.22645. On the independent baby-style subset horizontal improved from 0.05695 to 0.04914 but vertical worsened from 0.20058 to 0.20130. Keep the Q prior unchanged. On the actual Mature r18 rig, injecting only the candidate swing curves produced 7/11/11 steps on straight-stop and two retargeted routes with the same arrival ticks and zero unsupported frames or shoe penetration. Turn-time material slide remains (about 4.3–4.5 mm p95 in double stance); no everyday visual improvement follows from this offline test. The production prior and current package have not been changed by this experiment.
+
 ## Offline motion acquisition (E0)
 
 Motion observation is an offline data boundary. It does not replace the current continuous controller or the actual GLB retarget/constraint pipeline. The NumPy-only [acquisition adapter](motion_acquisition.py) accepts two types of source and writes a new private observation file:
