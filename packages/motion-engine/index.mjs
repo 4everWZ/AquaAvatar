@@ -1,4 +1,5 @@
 import {createGroundedGait} from './grounded_gait.mjs';
+import {createRouteSupport} from './route_support.mjs';
 // Public API for Aqua's lightweight real-time neural skeletal motion engine.
 // Zero dependency on Tauri, Rust, Three.js, or external ML libraries.
 // World convention: meters, Y-up, Z-forward, bottom-center anchor.
@@ -96,6 +97,7 @@ function fallbackNavigation(q, relative, urgency, phase, omega) {
  */
 export function createMotionEngine(options = {}) {
   const gait=options.groundedGaitEnabled===true?createGroundedGait():null;
+  const routeSupport=options.routeSupportEnabled===true?createRouteSupport():null;
   const policy = createNeuralPolicy(options.weights);
   const navigationWeights = options.navigationWeights ?? options.weights?.navigation;
   const navigationPolicy = navigationWeights ? createNavigationPolicy(navigationWeights) : undefined;
@@ -178,7 +180,10 @@ export function createMotionEngine(options = {}) {
     // Leaving the posture remains interruptible from its current velocity.
     const motion = Math.hypot(v[0], v[1], v[2]);
     const remaining = Math.hypot(targetX-q[0], targetY-q[2], targetZ-q[1]);
-    const readiness = 1 - clamp(Math.max(motion/.35, remaining/.15), 0, 1);
+    const supportReady=!routeSupport||lastFrame.locomotion!=='ground'||
+      (!lastFrame.routeSupport?.active&&['L','R'].every(side=>lastFrame.footContacts[side].planted)
+        &&Math.hypot(v[0],v[1])<.025&&Math.abs(v[3])<.15);
+    const readiness = supportReady?1 - clamp(Math.max(motion/.35, remaining/.15), 0, 1):0;
     const target = [
       activity ? readiness : 0,
       activity === 'read' ? readiness : 0,
@@ -442,6 +447,10 @@ export function createMotionEngine(options = {}) {
       navigation.flightOverlap = 0;
     }
 
+    const routeTarget=[targetX,targetY,targetZ];
+    const routeDecision=routeSupport?.begin({frame:lastFrame,target:routeTarget,nav:navigation,dt,yawRate:v[3],
+      walking:currentMeta.dominantSkill==='walk'&&!activity&&activityValue[0]<.01&&!tail&&!tailSupport,
+      eligible:explicitNavigation&&targetY===0&&options.navigationPolicyEnabled!==false});
     // 3. Semi-implicit Euler integration from current (q, v, phase).
     const accel = pred.accel;
     // The phase-conditioned body network was trained on strides. In a
@@ -489,7 +498,8 @@ export function createMotionEngine(options = {}) {
     let frame = constraints.apply(q, v, phase, rootVelX, rootVelZ, dt, autoBlink, {
       navHeight: controlledHeight ? (explicitNavigation ? targetY : 0) : undefined,
       navigation,
-      restYaw: explicitNavigation && Math.hypot(...relative) < .012 ? options.restYaw : undefined,
+      restYaw: routeDecision?routeDecision.parkYaw:(explicitNavigation && Math.hypot(...relative) < .012 ? options.restYaw : undefined),
+      routeSupport:routeDecision,
       gazeTarget,
       finEar:ears,
       // Preserve an explicit spatial tail target; a short ear response is still available.
@@ -542,6 +552,7 @@ export function createMotionEngine(options = {}) {
     frame.blendShapes.Cheek_Puff_Chew = Math.max(frame.blendShapes.Cheek_Puff_Chew, eat*(.18+.45*(1-bite))*(.5+.5*Math.cos(phase*2)));
     frame.timestampMs = timestampMs;
     if(gait)frame=gait.step(frame,dt,{grounded:explicitNavigation&&targetY===0&&!activity,requestedSpeed:Math.hypot(rootVelX,rootVelZ)});
+    if(routeSupport)frame=routeSupport.finish(frame,routeTarget,v[3],routeDecision);
     lastFrame = frame;
     stepCount++;
     return frame;
@@ -562,14 +573,14 @@ export function createMotionEngine(options = {}) {
   }
 
   function reset() {
-    gait?.reset();
+    gait?.reset();routeSupport?.reset();
     initNeutralPose();
     return lastFrame;
   }
 
   /** Move the externally dragged body to a new absolute root, without replaying its old path. */
   function relocate(position) {
-    gait?.reset();
+    gait?.reset();routeSupport?.reset();
     if (!Array.isArray(position) || position.length !== 3 || !position.every(Number.isFinite)) {
       throw new TypeError('relocate requires a finite [x, y, z] position.');
     }
@@ -586,6 +597,19 @@ export function createMotionEngine(options = {}) {
     return lastFrame;
   }
 
+  // The real native window has stopped. Rebase only its logical horizontal
+  // chart; do not recreate stance or lift state.
+  function interruptGroundRoute(position){
+    if(!routeSupport||!Array.isArray(position)||position.length!==3||!position.every(Number.isFinite)||position[1]!==0
+        ||lastFrame.locomotion!=='ground'||!routeSupport.interrupt(position,lastFrame))return false;
+    const previous=lastFrame,old=[q[0],q[2],q[1]];
+    setTarget(position);q[0]=targetX;q[1]=targetZ;v[0]=v[1]=0;
+    const rebased=constraints.rebaseGround(q,v,phase,old);
+    lastFrame={...previous,...rebased,activityPose:previous.activityPose,
+      groundedGait:previous.groundedGait,routeSupport:{...previous.routeSupport,phase:'settle',active:true,settled:false},timestampMs};
+    return true;
+  }
+
   initNeutralPose();
 
   return Object.freeze({
@@ -593,6 +617,9 @@ export function createMotionEngine(options = {}) {
     setIntent,
     setTarget,
     setGazeTarget,
+    requestRestFacing:(yaw=options.restYaw)=>routeSupport?.face(yaw,lastFrame)??false,
+    setRouteSupportFeet:(calibration,handoffWitness)=>routeSupport?.setFeet(calibration,handoffWitness)??false,
+    interruptGroundRoute,
     noteTouch:(kind,opts)=>{const accepted=tactile.accept(kind,opts);if(accepted&&opts?.attentionOnly!==true){tailSupport=false;cancelTailGesture();}return accepted;},
     clearTouch:tactile.clear,
     setTailTarget,

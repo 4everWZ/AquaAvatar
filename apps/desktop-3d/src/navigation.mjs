@@ -31,7 +31,7 @@ export function createNavigation(engine, locate, report, arrivalTolerance = 0.02
     return true;
   }
 
-  async function sync() {
+  async function sync({finishGroundSupport=false}={}) {
     const token = ++revision;
     goal = request = null;
     arrived = false;
@@ -41,7 +41,8 @@ export function createNavigation(engine, locate, report, arrivalTolerance = 0.02
     if (token !== revision) return;
     last = measured;
     offset=-span/2;
-    engine.relocate(rootPoint(measured));
+    const p=rootPoint(measured);
+    if(!(finishGroundSupport&&engine.interruptGroundRoute?.(p)))engine.relocate(p);
   }
 
   function move(point, intent) {
@@ -57,9 +58,14 @@ export function createNavigation(engine, locate, report, arrivalTolerance = 0.02
   // At most one native write may be outstanding. No backlog of stale frames.
   function follow(frame) {
     if (!goal || pending) return;
+    if(frame.routeSupport?.failed){
+      revision++;goal=request=null;arrived=false;
+      report('实际支撑未确认，已停止移动。');return;
+    }
     const token = revision;
     const settled = Math.hypot(...frame.rootPosition.map((n, i) => n - goal[i])) < 0.002
-      && (goal[1] > 0 || frame.locomotion === 'ground');
+      && (goal[1] > 0 || frame.locomotion === 'ground')
+      && (goal[1] > 0 || !frame.routeSupport || frame.routeSupport.settled===true);
     const next = windowPoint(settled ? goal : frame.rootPosition);
     if (!settled && last && Math.hypot(next[0] - last[0], next[1] - last[1]) < 0.0005) return;
     pending = locate(next).then(actual => {

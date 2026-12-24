@@ -352,7 +352,7 @@ export function createConstraintsLayer(options = {}) {
     flukeTips.R.roll = flukeRollR;
   }
 
-  function updateFootIK(q, v, rootX, rootZ, rootYaw, velX, velZ, dt, navigation, settling) {
+  function updateFootIK(q, v, rootX, rootZ, rootYaw, velX, velZ, dt, navigation, settling, routeSupport) {
     const cosY = Math.cos(rootYaw);
     const sinY = Math.sin(rootYaw);
     const hipLX = rootX - HIP_HALF_WIDTH * cosY;
@@ -361,10 +361,13 @@ export function createConstraintsLayer(options = {}) {
     const hipRZ = rootZ - HIP_HALF_WIDTH * sinY;
     const hipY = Math.max(0.18, HIP_HEIGHT + q[2]);
 
-    const distL = Math.hypot(feet.L.x - hipLX, feet.L.z - hipLZ);
-    const distR = Math.hypot(feet.R.x - hipRX, feet.R.z - hipRZ);
+    const anchorL=routeSupport?.finalFeet?.L??[hipLX,hipLZ],anchorR=routeSupport?.finalFeet?.R??[hipRX,hipRZ];
+    const distL = Math.hypot(feet.L.x - anchorL[0], feet.L.z - anchorL[1]);
+    const distR = Math.hypot(feet.R.x - anchorR[0], feet.R.z - anchorR[1]);
     const learned = navigation?.source === 'neural';
     const leadTime = learned ? navigation.swingDuration * 0.5 : 0.14;
+    const leadX=clamp(velX*leadTime+finiteOr(routeSupport?.lead?.[0]),-.09,.09);
+    const leadZ=clamp(velZ*leadTime+finiteOr(routeSupport?.lead?.[1]),-.09,.09);
 
     // Advance active swing feet. Walking retains a planted foot; a learned
     // fast gait may briefly overlap the two swings and enter flight.
@@ -372,11 +375,10 @@ export function createConstraintsLayer(options = {}) {
       const f = feet[side];
       if (!f.planted) {
         f.swingT += dt / (navigation?.swingDuration ?? SWING_DURATION);
-        const hipX = side === 'L' ? hipLX : hipRX;
-        const hipZ = side === 'L' ? hipLZ : hipRZ;
+        const [hipX,hipZ]=side==='L'?anchorL:anchorR;
         // Dynamically refine landing target slightly so mid-motion reversals land cleanly under hip
-        f.targetX = hipX + clamp(velX * leadTime, -0.09, 0.09);
-        f.targetZ = hipZ + clamp(velZ * leadTime, -0.09, 0.09);
+        f.targetX = hipX + leadX;
+        f.targetZ = hipZ + leadZ;
         const u = Math.min(1, f.swingT);
         const s = u * u * (3 - 2 * u);
         const x = f.startX + (f.targetX - f.startX) * s;
@@ -408,22 +410,22 @@ export function createConstraintsLayer(options = {}) {
     if ((feet.L.planted && feet.R.planted) || (overlap && (feet.L.planted || feet.R.planted))) {
       // A planted turn travels less than one walking stride. Replant one
       // foot at a time, or both heels would remain in their sideways stance.
-      const trigger = settling ? .021 : navigation?.strideTrigger ?? STRIDE_TRIGGER;
-      const needL = feet.L.planted && distL > trigger;
-      const needR = feet.R.planted && distR > trigger;
-      if (needL || needR) {
-        const pick = (needL && needR)
+      const trigger = routeSupport?.finalTrigger ?? (settling ? .021 : navigation?.strideTrigger ?? STRIDE_TRIGGER);
+      const forced=feet.L.planted&&feet.R.planted&&['L','R'].includes(routeSupport?.forceSwing)?routeSupport.forceSwing:null;
+      const needL = !routeSupport?.holdStep && feet.L.planted && distL > trigger;
+      const needR = !routeSupport?.holdStep && feet.R.planted && distR > trigger;
+      if (forced || needL || needR) {
+        const pick = forced ?? ((needL && needR)
           ? (distL > distR ? 'L' : (distR > distL ? 'R' : (lastFootSwap === 'L' ? 'R' : 'L')))
-          : (needL ? 'L' : 'R');
+          : (needL ? 'L' : 'R'));
         const f = feet[pick];
-        const hipX = pick === 'L' ? hipLX : hipRX;
-        const hipZ = pick === 'L' ? hipLZ : hipRZ;
+        const [hipX,hipZ]=pick==='L'?anchorL:anchorR;
         f.planted = false;
         f.swingT = 0;
         f.startX = f.x;
         f.startZ = f.z;
-        f.targetX = hipX + clamp(velX * leadTime, -0.09, 0.09);
-        f.targetZ = hipZ + clamp(velZ * leadTime, -0.09, 0.09);
+        f.targetX = hipX + leadX;
+        f.targetZ = hipZ + leadZ;
       }
     }
     if (locomotion === 'ground' || locomotion === 'run') {
@@ -443,7 +445,7 @@ export function createConstraintsLayer(options = {}) {
 
   // Learned vertical command, acceleration and floor constraints. On the
   // floor, hip compression keeps the support legs inside their reach.
-  function updateAltitude(q, v, dt, navHeight, speed, navigation) {
+  function updateAltitude(q, v, dt, navHeight, speed, navigation, routeSupport) {
     const previousY = q[2];
     const rising = navHeight > 0;
     if (!rising && locomotion === 'takeoff' && previousY <= 0) locomotion = 'ground';
@@ -463,9 +465,14 @@ export function createConstraintsLayer(options = {}) {
         const foot = feet[side];
         if (!foot.planted) continue;
         const offset = side === 'L' ? -HIP_HALF_WIDTH : HIP_HALF_WIDTH;
+        // During calibrated final replant these anchors are the real rig's
+        // neutral ankle chart. Its absolute asymmetric offset is not
+        // synthetic logical leg extension. Check residual from that anchor;
+        // the actual rig IK still clamps its own measured leg reach.
+        const actual=routeSupport?.geometryCalibrated?routeSupport.finalFeet?.[side]:null;
         const horizontal = Math.hypot(
-          foot.x - (q[0] + v[0] * .05 + offset * Math.cos(yaw)),
-          foot.z - (q[1] + v[1] * .05 - offset * Math.sin(yaw)),
+          foot.x - ((actual?.[0]??(q[0]+offset*Math.cos(yaw)))+v[0]*.05),
+          foot.z - ((actual?.[1]??(q[1]-offset*Math.sin(yaw)))+v[1]*.05),
         );
         const maxHeight = foot.y - HIP_HEIGHT + Math.sqrt(Math.max(0, reach * reach - horizontal * horizontal));
         supportHeight = Math.min(supportHeight, maxHeight);
@@ -784,7 +791,7 @@ export function createConstraintsLayer(options = {}) {
     travelAccum += Math.hypot(actualDx, actualDz);
 
     const navigating = controls.navHeight !== undefined;
-    if (navigating) updateAltitude(q, v, dt, controls.navHeight, Math.hypot(v[0], v[1]), controls.navigation);
+    if (navigating) updateAltitude(q, v, dt, controls.navHeight, Math.hypot(v[0], v[1]), controls.navigation,controls.routeSupport);
     const settling = Number.isFinite(controls.restYaw) && Math.hypot(v[0], v[1], v[2]) < .10;
     if (controls.navigation) {
       const desired = settling
@@ -821,7 +828,7 @@ export function createConstraintsLayer(options = {}) {
 
     // 4. Two-Bone Foot IK & zero-sliding planted foot locking.
     if (locomotion === 'ground' || locomotion === 'run' || (locomotion === 'takeoff' && q[2] <= 0)) {
-      updateFootIK(q, v, q[0], q[1], q[3], actualDx / dt, actualDz / dt, dt, controls.navigation, settling);
+      updateFootIK(q, v, q[0], q[1], q[3], actualDx / dt, actualDz / dt, dt, controls.navigation, settling, controls.routeSupport);
     } else {
       updateSwimFeet(q, v, dt, controls.navigation);
     }
@@ -834,6 +841,16 @@ export function createConstraintsLayer(options = {}) {
     updateSecondarySprings(q, v, dt, actualDx / dt, actualDz / dt, controls.finEar);
 
     return exportPose(q, v, phase, dt, autoBlinkAmt);
+  }
+
+  function rebaseGround(q,v,phase,previousPosition,dt=1/60){
+    const dx=q[0]-previousPosition[0],dz=q[1]-previousPosition[2];
+    for(const side of ['L','R']){
+      const f=feet[side];
+      f.x+=dx;f.z+=dz;f.startX+=dx;f.startZ+=dz;f.targetX+=dx;f.targetZ+=dz;
+    }
+    evaluateTailFK(q[0],q[2],q[1],q[3],0);exportTail();
+    return exportPose(q,v,phase,dt,0);
   }
 
   function relocate(q, v, phase, previousPosition, dt = 1 / 60) {
@@ -962,6 +979,7 @@ export function createConstraintsLayer(options = {}) {
     apply,
     reset,
     relocate,
+    rebaseGround,
     tailGroundY,
     maxFlukeRoll,
   });

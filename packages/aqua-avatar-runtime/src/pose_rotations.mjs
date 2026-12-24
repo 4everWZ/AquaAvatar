@@ -1,4 +1,5 @@
 import {finite,soften,quatMul,quatEuler,quatInverse,quatAxisAngle,rotateVector,add,subtract,multiply,positionOf,mix,progress,transformPoint,matrixMultiply,matrixTRS,cross,unit,bindRotation,rejectAlong} from './pose_math.mjs';
+import {bindPelvisDrape,restorePelvisDrape,measurePelvisDrape} from "./pelvis_drape.mjs";
 import {limbBinding,planLegs,planArm} from './limb_ik.mjs';
 import {calibrateSwingSoles,limitSwingSolePitch} from './sole_clearance.mjs';
 import {createClothDynamics,ownedClothProfile} from './cloth_dynamics.mjs';
@@ -689,8 +690,9 @@ function prepareBind(nodes) {
     }
     return [];
   });
-  return {
+  const binding={
     entries, shaft, affected,
+    pelvisDrape:null,
     tailRootY: shaft.length ? world[shaft[0]][13] : 0,
     tailLength: shaft.reduce((sum,index) => sum + entries[index].tail.length, 0),
     legs: hips >= 0 && legs.L && legs.R ? legs : null, arms, head, mouthLocal,
@@ -699,6 +701,11 @@ function prepareBind(nodes) {
     envelope: layered ? GARMENT_ENVELOPES.layered : short ? GARMENT_ENVELOPES.short : undefined,
     layered, naturalStance,
   };
+  if(short&&binding.legs){
+    const neutral=planLegs(binding,{rootPosition:[0,0,0],rootYaw:0,footContacts:{L:{x:-.062,y:0,z:0,planted:true},R:{x:.062,y:0,z:0,planted:true}},activityPose:{seated:0}});
+    binding.pelvisDrape=bindPelvisDrape(nodes,world,hips,neutral,entries);
+  }
+  return binding;
 }
 
 /** Measured shaft span in the current model-space matrices. */
@@ -857,6 +864,40 @@ function minimumSkinY(samples, world) {
   return minimum;
 }
 
+/** Immutable form-specific data; calculate once when the actual asset loads. */
+export function getGroundNeutralFootCalibration(nodes,half=.062){
+  let bind=bindCache.get(nodes);if(!bind){bind=prepareBind(nodes);bindCache.set(nodes,bind);}
+  if(!bind.legs||!bind.legPivot||!Number.isFinite(half)||half<=0)return null;
+  const scale=Math.abs(bind.legs.R.positions[2][0]-bind.legs.L.positions[2][0])/(2*half);
+  if(!(scale>1e-6))return null;
+  const xz=v=>[v[0],v[2]];
+  return {scale,half,drapeRoots:bind.pelvisDrape?.size??0,pivot:xz(bind.legPivot),ankleL:xz(bind.legs.L.positions[2]),ankleR:xz(bind.legs.R.positions[2])};
+}
+
+/** World controller targets whose actual rendered ankle geometry equals
+ * the original accepted standing pose at the current body heading. Moving
+ * to these contacts is the locomotion owner's job, never a renderer reset. */
+export function getWalkingDrapeNeutralFeet(nodes,pose){
+  let bind=bindCache.get(nodes);if(!bind){bind=prepareBind(nodes);bindCache.set(nodes,bind);}
+  if(!bind.pelvisDrape?.size||!bind.legs||!pose?.rootPosition?.every(Number.isFinite)||!Number.isFinite(pose.rootYaw))return null;
+  const half=Number.isFinite(pose.footReferenceHalfWidth)&&pose.footReferenceHalfWidth>0?pose.footReferenceHalfWidth:.062;
+  const scale=Math.abs(bind.legs.R.positions[2][0]-bind.legs.L.positions[2][0])/(2*half);
+  if(!(scale>1e-6))return null;
+  const root=pose.rootPosition,yaw=quatEuler(0,pose.rootYaw,0),hip=bind.legPivot;
+  return Object.fromEntries(['L','R'].map(side=>{
+    const ankle=bind.legs[side].positions[2],wanted=add(hip,rotateVector(yaw,subtract(ankle,hip)));
+    return [side,{x:root[0]+(side==='L'?-half:half)+(wanted[0]-ankle[0])/scale,y:0,z:root[2]+(wanted[2]-ankle[2])/scale}];
+  }));
+}
+
+/** Only the owner may retire a walking drape after a common actual rest witness. */
+export function getWalkingDrapeReadiness(nodes,pose){
+  if(pose?.locomotion!=='ground'||Math.max(finite(pose.activityPose?.seated),finite(pose.activityPose?.read),finite(pose.activityPose?.nap),finite(pose.activityPose?.eat))>.001)return {ready:false,rootCount:0,maxTranslationM:null,maxRotationRad:null};
+  const raw={...pose};delete raw.walkPelvisDrape;
+  const world=evaluatePoseWorldMatrices(nodes,raw),bind=bindCache.get(nodes);
+  return measurePelvisDrape(bind.pelvisDrape,world,bind.hips);
+}
+
 /** Evaluate the imported rig in model space, shared by both GLB renderers. */
 export function evaluatePoseWorldMatrices(nodes, pose) {
   const shared=readElasticWorld(nodes,pose);if(shared)return shared;
@@ -970,6 +1011,9 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
       const result = new Float32Array(16);
       if (parent >= 0) matrixMultiply(result, world[parent], matrix);
       else result.set(matrix);
+      if(pose.walkPelvisDrape?.mode==='owned'&&pose.locomotion==='ground'&&Math.max(seated,finite(pose.activityPose?.read),finite(pose.activityPose?.nap),finite(pose.activityPose?.eat))<.001&&bind.pelvisDrape?.has(i)&&bind.hips>=0){
+        evalNode(bind.hips);restorePelvisDrape(result,world[bind.hips],bind.pelvisDrape.get(i));
+      }
       if (i === bind.hips && legPlan) {result[13] += legPlan.pelvisOffset; if(legPlan.pelvisShift){result[12]+=legPlan.pelvisShift[0];result[14]+=legPlan.pelvisShift[2];}}
       if (entry.channel === 'Chest' && bind.legs) {
         const [thigh,shin] = bind.legs.L.lengths;

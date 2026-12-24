@@ -52,7 +52,7 @@ function delta(a,b,key){let vals=[];for(const region of Object.keys(a.points)){
 export async function checkNativeWalk(h){
  // Each invocation is tied to a private run with one declared form/route/mode.
  const cfg=await h.begin(); // only host preset, actual fixture placement and nonce
- if(!['chibi','mature'].includes(cfg.form)||!['baseline','scale','body'].includes(cfg.mode)||!near(cfg.start,[cfg.start[0],1])||!near(cfg.target,[cfg.target[0],1])||Math.abs(cfg.start[0]-cfg.target[0])<.03)throw Error('private fixed floor preset required');
+ if(!['chibi','mature'].includes(cfg.form)||!['baseline','scale','body','support'].includes(cfg.mode)||!near(cfg.start,[cfg.start[0],1])||!near(cfg.target,[cfg.target[0],1])||Math.abs(cfg.start[0]-cfg.target[0])<.03)throw Error('private fixed floor preset required');
  let pending;h.wire(action=>(pending=h.posture(action)));await h.permit(true);
  if(h.form()!==cfg.form)await h.switchForm(cfg.form);
  await h.placeStart(); // same real native window_location and nav.sync, not fake engine relocation
@@ -71,7 +71,7 @@ export async function checkNativeWalk(h){
   if(!sameGeometry(n1,n2))throw Error('native rect moved during actual draw witness');
   const current=view().viewProjection();if(!current||current.frameId!==viewEvidence.frameId||current.meshEpoch!==viewEvidence.meshEpoch)throw Error('draw replaced during receipt');
   if(!near(n2.location,h.nav.measured(),.006))throw Error('native placement does not match latest actual readback');
-  const t=performance.now()-start;frames.push({t,sourceDraw:viewEvidence.frameId,meshEpoch:viewEvidence.meshEpoch,rgba:[cw,ch],sourceCanvas:[canvas.width,canvas.height],captureScale:drawScale,native:n2,root:frame.rootPosition,yaw:frame.rootYaw,velocity:frame.rootVelocity,locomotion:frame.locomotion,foot:frame.footContacts,phase:moveStarted?(ended===null?'moving':'after'):'before',points:points(asset,patch,frame,view(),n2)});
+  const t=performance.now()-start;frames.push({t,sourceDraw:viewEvidence.frameId,meshEpoch:viewEvidence.meshEpoch,rgba:[cw,ch],sourceCanvas:[canvas.width,canvas.height],captureScale:drawScale,native:n2,root:frame.rootPosition,yaw:frame.rootYaw,velocity:frame.rootVelocity,locomotion:frame.locomotion,foot:frame.footContacts,rigPose:JSON.parse(JSON.stringify(frame,(_k,v)=>ArrayBuffer.isView(v)?Array.from(v):v)),phase:moveStarted?(ended===null?'moving':'after'):'before',points:points(asset,patch,frame,view(),n2)});
   images.push(px);
  };
  // Actual monotonic elapsed simulation; hidden desktop gets no reliable RAF.

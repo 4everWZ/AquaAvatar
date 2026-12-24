@@ -1,5 +1,5 @@
 import { createMotionEngine } from '../../../packages/motion-engine/index.mjs';
-import {createCaudalFrameLimiter,evaluatePoseWorldMatrices,getGroundStepReference} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
+import {createCaudalFrameLimiter,evaluatePoseWorldMatrices,getGroundStepReference,getGroundNeutralFootCalibration,getWalkingDrapeReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import { tailSpan } from '../../../packages/motion-engine/tail_control.mjs';
 import { createTailAttention } from './tail_attention.mjs';
 import {createBodyTouchGate} from './body_touch_attention.mjs';
@@ -28,13 +28,15 @@ function notice(text) {
 const bootStatus = invoke('desktop_status');
 const previewStatus = await bootStatus.catch(()=>null);
 const walkReview = previewStatus?.groundWalkCheck;
+const supportTrial = walkReview?.mode === 'support';
+let drapeOwned = false, failedHandoff = false;
 const figureFinish = previewStatus?.figureFinish === 'skin-contact' ? 'skin-contact' : 'painted';
 async function loadEngine() {
   try {
     const navigationWeights = await invoke('navigation_weights');
-    return createMotionEngine({ navigationWeights, restYaw: 0, horizontalNavigationLimit:64, groundedGaitEnabled:walkReview?.mode==='body' });
+    return createMotionEngine({ navigationWeights, restYaw: 0, horizontalNavigationLimit:64, groundedGaitEnabled:walkReview?.mode==='body',routeSupportEnabled:supportTrial });
   } catch {
-    return createMotionEngine({ restYaw: 0, horizontalNavigationLimit:64, groundedGaitEnabled:walkReview?.mode==='body' });
+    return createMotionEngine({ restYaw: 0, horizontalNavigationLimit:64, groundedGaitEnabled:walkReview?.mode==='body',routeSupportEnabled:supportTrial });
   }
 }
 const engine = await loadEngine();
@@ -262,6 +264,12 @@ async function switchForm(next) {
     $('canvas').replaceWith(canvas);
     old?.dispose();if(deskBridge?.ticket)void deskBridge.sceneGone();
     if(walkReview?.mode!=='baseline') await groundCalibration.setRig(getGroundStepReference(asset.nodes));
+    if(supportTrial){
+      const cal=getGroundNeutralFootCalibration(asset.nodes);
+      drapeOwned=next==='chibi'&&cal?.drapeRoots===14;failedHandoff=false;
+      if(!cal||next==='chibi'&&!drapeOwned||!engine.setRouteSupportFeet(cal,drapeOwned?raw=>getWalkingDrapeReadiness(asset.nodes,raw).ready:undefined))
+        throw Error('This support trial requires the measured form-specific rig.');
+    }
     form = next;deskModelEpoch=nextEpoch;nextAirSide='L';deskController=nextDesk;deskLabel();
     attention.restore(performance.now());
     $('#form').textContent = form === 'chibi' ? '常规版' : 'Q 版';
@@ -292,7 +300,17 @@ function stepBody(dt) {
   edgeSource?.advance(frame.rootPosition);
   // Advance the caudal clock only at this body tick. Drawing, hit tests and
   // contact subframe queries consume these same immutable physical offsets.
-  const raw=engine.step(dt);frame=caudalLimiter.apply(airBall?.body(raw)??raw,dt);
+  const step=engine.step(dt), stepSupport=step.routeSupport;
+  // All Q garment roots share one pelvis frame from preparation until a single
+  // measured, geometrically continuous release. No per-piece fade or extra clock.
+  const raw=supportTrial&&drapeOwned&&stepSupport?.active?{...step,walkPelvisDrape:{mode:'owned'}}:step;
+  frame=caudalLimiter.apply(airBall?.body(raw)??raw,dt);
+  if(supportTrial && stepSupport?.failed && !failedHandoff && !nav.moving() && currentPosture!=='idle'){
+    failedHandoff=true;
+    const token=generation;
+    queueMicrotask(async()=>{if(token!==generation||!active())return;try{await posture('idle');}finally{notice('这一步没站稳，先歇一下。');}});
+  }
+  if(!stepSupport?.failed)failedHandoff=false;
   return frame;
 }
 function tick(time) {
@@ -404,7 +422,7 @@ async function applyLife(result, observation) {
   } else {
     if (stroll != null) {
       stroll = null;
-      await nav.sync();
+      await nav.sync({finishGroundSupport:true});
     }
     if (!nav.moving() && currentLife !== currentPosture) {
       engine.setIntent({ prompt: currentPosture, ...(mood && { mood }), spatialTarget: [...engine.getState().frame.rootPosition] });
@@ -541,7 +559,7 @@ async function posture(action) {
   manual = false;
   currentLife = null;
   try {
-    if (nav.moving() || finishing) await nav.sync();
+    if (nav.moving() || finishing) await nav.sync({finishGroundSupport:true});
     if (token !== generation) return;
     const life = await invoke('desktop_posture', { action });
     if (token !== generation) return;

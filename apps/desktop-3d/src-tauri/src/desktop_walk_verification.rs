@@ -44,8 +44,8 @@ fn config(args: &[String]) -> Option<WalkConfig> {
             "--with-walk-form=chibi" | "--with-walk-form=mature" if form.is_none() => {
                 form = Some(if arg.ends_with("=chibi") {"chibi"} else {"mature"});
             }
-            "--with-walk-mode=baseline" | "--with-walk-mode=scale" | "--with-walk-mode=body" if mode.is_none() => {
-                mode = Some(if arg.ends_with("=baseline") {"baseline"} else if arg.ends_with("=scale") {"scale"} else {"body"});
+            "--with-walk-mode=baseline" | "--with-walk-mode=scale" | "--with-walk-mode=body" | "--with-walk-mode=support" if mode.is_none() => {
+                mode = Some(if arg.ends_with("=baseline") {"baseline"} else if arg.ends_with("=scale") {"scale"} else if arg.ends_with("=support") {"support"} else {"body"});
             }
             "--figure-finish=skin-contact" if !finish => finish = true,
             "--with-walk-control" if !control => control = true,
@@ -254,7 +254,7 @@ mod tests{
     }
     #[test]
     fn fixed_walk_admission_rejects_mixed_partial_and_unknown_flags(){
-        for form in ["chibi","mature"]{for mode in ["baseline","scale","body"]{
+        for form in ["chibi","mature"]{for mode in ["baseline","scale","body","support"]{
             let args=flags(form,mode);let cfg=config(&args).unwrap();assert_eq!((cfg.form,cfg.mode),(form,mode));
             let mut high=args.clone();high.push("--figure-finish=skin-contact".into());
             assert!(config(&high).unwrap().finish);high.push("--figure-finish=skin-contact".into());assert!(config(&high).is_none());
