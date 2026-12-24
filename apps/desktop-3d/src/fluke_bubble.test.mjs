@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {advanceFlukeScene,createFlukeBubble} from './fluke_bubble.mjs';
+import {advanceFlukeScene,createFlukeBubble,bodyStepElapsed} from './fluke_bubble.mjs';
+import {createMotionEngine,MIN_DT} from '../../../packages/motion-engine/index.mjs';
 import {checkFastFluke} from './check_fast_fluke.mjs';
 import {createFlukeProbe} from '../../../packages/aqua-avatar-runtime/src/fluke_contact.mjs';
 import {parseGlbBrowser} from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
@@ -44,3 +45,52 @@ for(const form of ['chibi','mature']){
     t.diagnostic(JSON.stringify(measured));
   });
 }
+
+test('real body clock consumes subminimum RAF intervals once, not one engine floor per display frame',()=>{
+  for(const hz of [120,165,240,360])for(const jitter of [false,true]){
+    const engine=createMotionEngine(),bubble=createFlukeBubble();
+    const step=dt=>engine.step(dt);let last=null,t=0,i=0,lastBody=0;
+    while(t<60000){
+      const elapsed=bodyStepElapsed(last,t);
+      if(elapsed>0){advanceFlukeScene(elapsed,step,bubble,()=>false);last=t;lastBody=engine.getState().frame.timestampMs;}
+      t+=1000/hz*(jitter?1+.25*Math.sin(++i*2.853)+.20*Math.cos(i*.41):1);
+    }
+    // First actual callback retains the existing 16ms bootstrap. At most one
+    // valid interval can remain unconsumed between the last draw and body step.
+    assert.ok(Math.abs(lastBody-(last+16))<.01,JSON.stringify({hz,jitter,lastBody,last}));
+    assert.ok(t-last<1000/hz*1.5+MIN_DT*1000+1);
+  }
+});
+test('subminimum display callbacks preserve contact clock; resumed body does not replay hidden wall time',()=>{
+  const engine=createMotionEngine(),bubble=createFlukeBubble();
+  bubble.release([0,0,0],1);
+  let last=0,steps=0,contacts=0;
+  for(const now of [2,4,6,8,10,12]){
+    const elapsed=bodyStepElapsed(last,now);
+    if(elapsed>0){advanceFlukeScene(elapsed,dt=>{steps++;return engine.step(dt);},bubble,()=>{contacts++;return false;});last=now;}
+  }
+  assert.equal(steps,2);assert.equal(contacts,2);
+  assert.ok(Math.abs(engine.getState().frame.timestampMs-12)<.001);
+  assert.equal(bodyStepElapsed(last,11),0);
+  const before=engine.getState().frame.timestampMs;
+  bubble.clear();last=null; // same visibility() reset as actual desktop
+  advanceFlukeScene(bodyStepElapsed(last,30000),dt=>engine.step(dt),bubble,()=>false);
+  assert.ok(Math.abs(engine.getState().frame.timestampMs-before-16)<.001);
+});
+
+test('360Hz body touch gains a real response by the next admissible step without suppressing display callbacks',()=>{
+  const touched=createMotionEngine(),matched=createMotionEngine();
+  const bubble=createFlukeBubble();let last=0,first=null,draws=0;
+  assert.equal(touched.noteTouch('pet'),true);
+  for(let i=1;i<=4;i++){
+    const now=i*1000/360,elapsed=bodyStepElapsed(last,now);
+    if(elapsed>0){
+      advanceFlukeScene(elapsed,dt=>touched.step(dt),bubble,()=>false);
+      matched.step(elapsed);last=now;
+    }
+    draws++;
+    const a=touched.getState().frame,b=matched.getState().frame;
+    if(first===null&&Math.abs(a.secondary.finEarL-b.secondary.finEarL)>1e-6)first=now;
+  }
+  assert.equal(draws,4);assert.ok(first!==null&&first<=2*1000/360);
+});

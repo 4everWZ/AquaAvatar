@@ -51,7 +51,7 @@ export {
 };
 
 const DEFAULT_DT = 1 / 60;
-const MIN_DT = 1 / 240;
+export const MIN_DT = 1 / 240;
 const MAX_DT = 1 / 20;
 const TWO_PI = Math.PI * 2;
 

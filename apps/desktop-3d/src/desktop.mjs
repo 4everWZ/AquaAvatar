@@ -10,7 +10,7 @@ import { editorInkSnapshot } from './pet_gesture.mjs';
 import {prepareDeskCandidate,deskModelSha,matureDeskModelSha} from '../../../packages/aqua-avatar-runtime/src/desk_candidate.mjs';
 import { connectStomach, resolveStomachDrop } from './stomach.mjs';
 import {createToyLayer,createToyGlance} from './play_toys.mjs';
-import {advanceFlukeScene,createFlukeBubble} from './fluke_bubble.mjs';
+import {advanceFlukeScene,createFlukeBubble,bodyStepElapsed} from './fluke_bubble.mjs';
 import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 import { createNavigation, toWindow } from './navigation.mjs';
 
@@ -285,13 +285,16 @@ function tick(time) {
   if (active()) {
     if(resourceCheck)resourceRaf++;
     attention.tick(time);
-    const elapsed=(time-(lastTime??time-16))/1000;
+    const elapsed=bodyStepElapsed(lastTime,time);
     const cadence=idleClock?.tick(time,quietIdle(),expressingNow())??'normal';
     if(cadence==='skip'){idleSkips++;animation=requestAnimationFrame(tick);return;}
     if(manual||nav.moving())clearBubble();
     const before=flukeBubble.phase();
-    if(cadence==='paired'){const dts=pairedBodyDts(elapsed);for(const dt of dts)stepBody(dt);idlePaired++;idleSteps+=dts.length;}
-    else advanceFlukeScene(elapsed,stepBody,flukeBubble,(pose,c,r)=>renderer.flukeContactAt(pose,c,r),()=>engine.noteTouch('tail'));
+    if(elapsed>0){
+      if(cadence==='paired'){const dts=pairedBodyDts(elapsed);for(const dt of dts)stepBody(dt);idlePaired++;idleSteps+=dts.length;}
+      else advanceFlukeScene(elapsed,stepBody,flukeBubble,(pose,c,r)=>renderer.flukeContactAt(pose,c,r),()=>engine.noteTouch('tail'));
+      lastTime=time;
+    }else if(lastTime!==null&&time<lastTime)lastTime=time;
     if(flukeBubble.phase()!==before){if(flukeBubble.phase()==='idle')ownBubble=false;bubbleLabel();}
     render(renderer,$('canvas'));
     observeMotion?.frame(time);
@@ -305,7 +308,6 @@ function tick(time) {
       $('#map i').style.left = x * 100 + '%';
       $('#map i').style.top = y * 100 + '%';
     }
-    lastTime = time;
   } else lastTime = null;
   if (active()) animation = requestAnimationFrame(tick);
 }

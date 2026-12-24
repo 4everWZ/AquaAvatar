@@ -1,3 +1,12 @@
+import {MIN_DT} from '../../../packages/motion-engine/index.mjs';
+
+// The desktop already owns one last-integrated RAF timestamp. Small callbacks
+// can still draw/hit-test; only consume elapsed after the solver's minimum.
+export function bodyStepElapsed(lastTime,time){
+  const dt=(time-(lastTime??time-16))/1000;
+  return Number.isFinite(dt)&&dt+1e-9>=MIN_DT?dt:0;
+}
+
 // One bubble in Aqua's local 3-D scene. Its trajectory is set
 // once at release. Skin motion may catch it or miss it; screen overlap has no vote.
 export function createFlukeBubble(){
