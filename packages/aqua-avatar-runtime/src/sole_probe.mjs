@@ -41,14 +41,62 @@ export function footSkinSamples(asset, feet, include = () => true) {
   return result;
 }
 
+
+// A witness returned by footSkinSamples already stores bind-inverse positions
+// with their skin weights. Keep its identity across the whole contact segment.
+export function skinSoleWitness(terms, world) {
+  const point = [0, 0, 0];
+  for (const [bone, x, y, z, w] of terms) {
+    const m = world[bone];
+    for (let k = 0; k < 3; k++) point[k] += m[k]*x + m[k+4]*y + m[k+8]*z + m[k+12]*w;
+  }
+  return point;
+}
+
+/**
+ * Register two *local* lowest patches once in bind pose. A raised heel still
+ * gets witnesses; callers must check their heights against the actual floor in
+ * each pose. +Y is up, forward is the ankle-to-toe vector, and band is in the
+ * same model units as world. No contact intent, force or autonomous foot IK
+ * is inferred here. Use actual sole materials, and account for any nonzero
+ * position morph on those materials before using a skin-only trace.
+ */
+export function registerSolePatches(samples, bindWorld, forward, band) {
+  const norm = Math.hypot(forward[0], forward[2]);
+  if (!(norm > 0 && Number.isFinite(norm)) || !Number.isFinite(band) || band < 0)
+    throw new RangeError('Expected a horizontal shoe direction and a finite nonnegative patch band');
+  const dx = forward[0] / norm, dz = forward[2] / norm;
+  const seen = new Set(), rows = [];
+  let rear = Infinity, front = -Infinity;
+  for (const terms of samples) {
+    // An exported UV seam can duplicate *identical* terms at the same place.
+    // Coincident vertices controlled by different bones are distinct witnesses.
+    const id = terms.map(t => t.join(',')).sort().join(';');
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const p = skinSoleWitness(terms, bindWorld), u = p[0]*dx + p[2]*dz;
+    if (!Number.isFinite(u) || !Number.isFinite(p[1])) throw new RangeError('Non-finite bind shoe point');
+    rows.push({ terms, u, y: p[1] }); rear = Math.min(rear,u); front = Math.max(front,u);
+  }
+  const patches = { heel: [], forefoot: [] };
+  if (!(front > rear)) return patches;
+  for (const [name, isEnd] of [
+    ['heel', u => u < .33], ['forefoot', u => u >= .67],
+  ]) {
+    const end = rows.filter(r => isEnd((r.u-rear)/(front-rear)));
+    let floor = Infinity;
+    for (const r of end) floor = Math.min(floor,r.y);
+    patches[name] = end.filter(r => r.y <= floor+band).map(r => r.terms);
+  }
+  return patches;
+}
+
 export function projectSoles(samples,world,project){
   const result={};
   for(const side of ['L','R']){
     let bottom=null;
     for(const terms of samples[side]){
-      const point=[0,0,0];
-      for(const [bone,x,y,z,w] of terms){const m=world[bone];for(let k=0;k<3;k++)point[k]+=m[k]*x+m[k+4]*y+m[k+8]*z+m[k+12]*w;}
-      const p=project(point);if(p && (!bottom||bottom[1]<p[1]))bottom=p;
+      const p=project(skinSoleWitness(terms,world));if(p && (!bottom||bottom[1]<p[1]))bottom=p;
     }
     result[side]=bottom;
   }
