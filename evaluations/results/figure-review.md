@@ -476,7 +476,9 @@ Mature 的原退回急停在 32°、91°、145° 三机位里，后褶衬都完�
 
 ### Chibi 外侧完整裙褶的余量
 
-走路侧面的蓝裙及白衬在当前普通候选中几乎与骨盆一起转。[蒙皮诊断](../../.local/reviews/stride-progression/mocap-retarget/phase-conditioned/upper-body-diagnostic/material-summary.json)把整片平移旋转剔除后，Q 两层在既有普通窗口步相中的峰值 RMS 都低于 0.001 mm。分层重新缝接的独立样件则有真实弯曲，但在三段 400 px 的起步、转弯和收步盲评中都未能稳定辨认；全长 690 帧中，能看见的金边、白褶在腰实际停住后位移最高仅 0.31 px。延长视频不能带来原本没有的落布。保留[原材质点与完整时序](../../.local/reviews/volume-graft/chibi/walking-hem-constraint/material-bend/)作为对照，下一轮独立处理实际露出的自由褶。
+走路侧面的蓝裙及白衬在当前普通候选中几乎与骨盆一起转。[蒙皮诊断](../../.local/reviews/stride-progression/mocap-retarget/phase-conditioned/upper-body-diagnostic/material-summary.json)把整片平移旋转剔除后，Q 两层在既有普通窗口步相中的峰值 RMS 都低于 0.001 mm。分层重新缝接的独立样件则有真实弯曲，但在三段 400 px 的起步、转弯和收步盲评中都未能稳定辨认；全长 690 帧中，能看见的金边、白褶在腰实际停住后位移最高仅 0.31 px。延长视频不能带来原本没有的落布。保留[原材质点与完整时序](../../.local/reviews/volume-graft/chibi/walking-hem-constraint/material-bend/)作为对照。
+
+另一套离线衣样用 Blender 布料求解，并把真实白褶的 1.8 mm 布厚、原 UV 和缝边接回高密网格。相同 690 帧中，腰部峰速为 0.55–0.57 m/s，膝部前后行程超过 100 mm；两段腰停稳半秒后，可见自由布边最多只再动 0.20 / 0.23 px。原尺寸峰值与收步画面没有可辨的额外落布，个别高密褶面仍有新的自交。这个局部样片的蓝裙侧缝沿全长固定，内里离外层中位不足 5 mm；下一步把相邻蓝裙片彼此缝合，只在腰和尾孔固定，留下裙面与里衬的运动空间。原衣长、金边、鲸徽和南瓜裤保持。见[真实材料与动作](../../.local/reviews/volume-graft/chibi/walking-hem-constraint/material-bend/native-layered-material-limit.json)与[六个原尺寸实姿](../../.local/reviews/volume-graft/chibi/walking-hem-constraint/material-bend/native-layered-selected-images/)。
 
 91° 侧视能看见一束真实外侧深蓝裙褶；32° 同一处会被衣袖或邻布挡住。取其腰到自由边的同一条纵向材料线，中立弧长 96.9 mm，坐下后现有两端间的布线只有 72.7–72.8 mm。保持两侧原褶谷、腰和下摆，尝试让这一整束沿新的纵曲线转动，共用横向褶形。在两处过渡姿态，折角约 15.5° 降到 11.7°，却分别新增 119 和 120 对布面自交，还让更多袖面碰裙。坐稳时在规定端部导数上限内未能匹配弧长。拒绝本次改法；现有能盖膝和露出鲸徽的裙片保留。下一次从实际裁片 24 mm 的收量放在哪里入手，再验袖和两层腰边。定位图与复测数据见上述 `front-lap-study.zip` 内 `visible-outer-pleat/`。
 
