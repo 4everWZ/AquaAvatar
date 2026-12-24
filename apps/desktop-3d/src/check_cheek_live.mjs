@@ -60,11 +60,17 @@ export async function checkCheekLive(h,tools){
  function newWatch(){return {startAccepted:trace().accepted,lastPhase:null,phases:[],seen:false,peak:0,forbid:false,firstTap:null,notice:null,hold:null,recovered:null};}
  let points=null;
  const choose=()=>{let q=points&&pick(points,faceR);if(!q){points=scan().data;q=pick(points,faceR);}need(q,'no depth-winning real side R face now exposed');return q;};
- async function rawTap(label){
-  const p=choose(),r=await runCase('mature',label,()=>tap(p.p));need(r,'native tap failed '+label);
-  const a=[r.move,r.down,r.up];need(a.every(e=>e.trusted&&e.canvas&&faceR(e.hit)&&e.routed?.posted===true&&e.routed.class==='Chrome_RenderWidgetHostHWND'),'required actual trusted owner child face sample');need(r.move.route===false,'right-face hit points must be opaque, not click-through');
-  const x=a.map(e=>({seq:e.seq,t:e.at,p:e.p,alpha:e.hit.alpha,region:e.hit.detail.region,side:e.hit.detail.side,trusted:e.trusted,native:e.routed}));
-  return {label,point:p.p,events:x,up:r.up.at,down:r.down.at};
+ async function rawTap(label,pendingTarget=null){
+  const p=pendingTarget??choose(),r=await runCase('mature',label,()=>tap(p.p));need(r,'native tap failed '+label);
+  const a=[r.move,r.down,r.up],x=a.map(e=>({seq:e.seq,t:e.at,p:e.p,part:e.hit?.part??null,alpha:e.hit?.alpha??null,region:e.hit?.detail?.region??null,side:e.hit?.detail?.side??null,trusted:e.trusted,route:e.route,native:e.routed}));
+  const receipt={label,point:p.p,events:x,up:r.up.at,down:r.down.at};
+  // The pending tap only proves revoked input ownership. Do not chase a
+  // moving cheek after the old arm begins; choose an independently exposed
+  // torso patch on that same old rig and keep all three native event witnesses.
+  const matched=pendingTarget? q=>q?.part==='body'&&q.detail?.region==='torso'&&q.detail.side===p.q.detail.side&&(q.alpha??0)>=100:faceR;
+  if(pendingTarget){receipt.expected={part:'body',region:'torso',side:p.q.detail.side??null,neighbors:p.neighbors,selectedAlpha:p.q.alpha};report.generation.pending=receipt;}
+  need(a.every(e=>e.trusted&&e.canvas&&matched(e.hit)&&e.routed?.posted===true&&e.routed.class==='Chrome_RenderWidgetHostHWND'),'required actual trusted owner child '+(pendingTarget?'old-torso':'face')+' sample '+JSON.stringify(x));need(r.move.route===false,'chosen depth-winning hit must be opaque, not click-through');
+  return receipt;
  }
  async function settledTap(label,accepted,after=null,earliest=null){
   if(earliest!==null)await sleep(Math.max(0,earliest-performance.now()));
@@ -108,7 +114,14 @@ export async function checkCheekLive(h,tools){
   // second visual acceptance or a new fixture. Wait for the prior bout to end.
   await sleep(Math.max(0,normal.last.up+Math.max(4300,expected(h.doubleClickMs)+600)-performance.now()));await stable('before second bout');points=scan().data;
   const second=await series('generation cancel',false);report.generation.accepted=second.acceptedCount;report.generation.acceptedCounts=second.counts;await awaitIt(()=>last?.pose.cheekPhrase?.phase==='approach'&&last.pose.cheekPhrase.weight>.04&&last.pose.cheekPhrase.weight<.30,850,'active old model phrase');report.generation.oldFrame={id:last.id,phase:last.pose.cheekPhrase.phase,weight:last.pose.cheekPhrase.weight};
-  const pendingBefore=trace(),pending=await rawTap('old generation pending');need(pending.down-second.last.up>=expected(h.doubleClickMs)-5,'pending tap collided with OS double-click');report.generation.pending=pending;
+  const pendingBefore=trace(),isTorso=q=>q?.part==='body'&&q.detail?.region==='torso'&&(q.alpha??0)>=100;
+  // Find a broad interior torso sample on the CURRENT rendered pose. Prefer
+  // the lower screen-left side opposite the raised model-R hand, but the
+  // actual anatomical label is still the real material/depth pick, not X/Y.
+  const torso=scan().data.filter(z=>isTorso(z.q));
+  torso.sort((a,b)=>b.neighbors-a.neighbors||Number(b.p[0]<.5)-Number(a.p[0]<.5)||b.p[1]-a.p[1]||b.q.alpha-a.q.alpha);
+  const pendingTarget=pick(torso,isTorso);need(pendingTarget,'no stable exposed old-model torso for generation cancellation');
+  const pending=await rawTap('old generation pending torso',pendingTarget);need(pending.down-second.last.up>=expected(h.doubleClickMs)-5,'pending tap collided with OS double-click');
   // Switch immediately after release; old arbitration and the active arm are
   // invalidated by the real model replacement, not a direct pose reset.
   need(tally(pendingBefore,trace()).attempts===0,'old release already submitted');const Q=await switchGround('chibi',true);need(Q.epoch>M.epoch,'new native model generation did not commit');await sleep(expected(h.doubleClickMs)+350);await awaitIt(()=>!!last,500,'new Q actual draw');if(fault)throw fault;const q=await next('new Q without old gesture');picture.push(['new Q generation: no old gesture',q]);
