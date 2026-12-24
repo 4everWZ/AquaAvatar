@@ -1,6 +1,6 @@
 # Aqua Desktop 3D 实验宿主
 
-本机当前试用入口是 `.local/deliveries/current/Aqua.exe`（程序源版本 `82fe6c0`，上一个固定版 `1ee728f` 保存在相邻的 `rollback/`）。默认启动时 Aqua 会醒来。抓住角色移到屏幕边上不会触发系统贴靠或放大；右键 Windows 托盘图标可退出、隐藏或恢复；保留相邻的 `models/`。这个独立试用版不带私人设备配置。需要原先已交付的对照，可直接用 `.local/deliveries/3886b02-preview/Aqua.exe`。
+本机当前试用入口是 `.local/deliveries/current/Aqua.exe`（程序源版本 `e711167`，上一个固定版 `82fe6c0` 保存在相邻的 `rollback/`）。默认启动时 Aqua 会醒来。抓住角色移到屏幕边上不会触发系统贴靠或放大；右键 Windows 托盘图标可退出、隐藏或恢复；保留相邻的 `models/`。这个独立试用版不带私人设备配置。需要原先已交付的对照，可直接用 `.local/deliveries/3886b02-preview/Aqua.exe`。
 
 源码启动在仓库根目录运行。Windows 构建依赖项目锁文件、本机 WebView2、`src-tauri/icons/icon.ico` 和本地双形态 GLB。开发和打包共用 [模型里程碑](model-milestone.txt)。开发入口在缺少对应文件时依次回退到 `r17_current` 和 v1，也可用 `pnpm run desktop:run -- --legacy-model` 指定 v1。打包缺文件时报错。模型和图标不随代码分发。
 
@@ -16,9 +16,9 @@ pnpm run desktop:run
 
 ## 操作
 
-「动 → 放个浮泡」会给她一个能用手拨开的球。固定版也可从同一菜单抢先推开；分支候选 `917b5c1` 首次通过直接点露出球面的实机检查；合并拖动后，`35adbb5` 仍可在她的手碰到球前把它拨开。球移走后，原位置立即恢复透传。复验：`python -B apps/desktop-3d/tests/bubble_geometry_host.py --package .local/deliveries/candidate-preview/Aqua.exe --test-package-air-ball --with-direct-hand-ball --system-renderer`。
+「动 → 放个浮泡」会给她一个能用手拨开的球。她伸手前，你可以直接点露出的球面抢先拨开，也可以从原菜单推开。球移走后，原位置立即恢复透传。复验：`python -B apps/desktop-3d/tests/bubble_geometry_host.py --package .local/deliveries/candidate-preview/Aqua.exe --test-package-air-ball --with-direct-hand-ball --system-renderer`。
 
-分支候选 `35adbb5`：抓着站立读书的角色横向拖动时，头和后发束会轻微跟随，双手仍贴书。复验：`python -B apps/desktop-3d/tests/bubble_geometry_host.py --package .local/deliveries/candidate-preview/Aqua.exe --test-package-editor --with-held-drag-response --system-renderer`。[实机范围与画格](../../evaluations/results/desktop-autonomy.md#拖动持书角色，保持手与书)。
+抓着站立读书的角色横向拖动时，头和后发束会轻微跟随，双手仍贴书。复验：`python -B apps/desktop-3d/tests/bubble_geometry_host.py --package .local/deliveries/candidate-preview/Aqua.exe --test-package-editor --with-held-drag-response --system-renderer`。[实机范围与画格](../../evaluations/results/desktop-autonomy.md#拖动持书角色，保持手与书)。
 
 桌面形态下，鼠标移到 Aqua 身上，点「动作 → 放两颗玩具珠」。她空闲时会选较近的一颗，从来时的一侧停下，短暂低头看珠子。点击她会打断这一眼；点珠子可把它拨到新位置，让她重新选；同一菜单里的「收起玩具」随时结束，免打扰也会收起。活泼模式且允许自主移动时，若她正常睡醒、精力充足、最近没散过步，也可能自己找颗珠子玩。到位后先看它一会儿，精力好的时候会顺手吹一个泡泡。摸摸她，她就把注意力让给你，玩具仍留在原处。免打扰、位置锁定、安静模式或专注情境会停止她自发的一轮；解除后不补播。整个过程离线运行，不占聊天轮次。另可点「动作 → 吹个泡泡」：泡泡从尾叶旁飘过，碰到叶面才会破。尾巴躲开，泡泡就继续飞；再次点击可收起。见[三维碰撞对照](../../evaluations/results/desktop-autonomy.md#三维泡泡与尾叶)和[实机验收](../../evaluations/results/desktop-autonomy.md#角色窗里的两颗虚拟玩具)。
 
