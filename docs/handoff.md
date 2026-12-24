@@ -2,6 +2,9 @@
 
 ## 本机联调
 
+本轮普通 Windows 试用以用户已试过的 `3886b02-preview/Aqua.exe` 为回滚对照，日用安装未更换。后续本机只给一个可直接启动的已验收 EXE；不再上传 ZIP。常规版站姿双鞋的投影高度差已从 8.34 降至 0.24 物理像素，两形态普通坐姿均能从真实眨眼/小睡重新睁眼；常规版眼裂视觉仍偏窄。步态平移感、Q 走动时下摆的垂坠、无假凳的地面坐姿、两形态尾叶轮廓及分区真实触碰仍是更新前的验收门。[原生坐姿与双鞋证据](../evaluations/results/desktop-autonomy.md#清醒坐姿与常规版双鞋)与[耳鳍和发束的局部证据](../evaluations/results/figure-review.md#鳍耳机械可动与日常可读性)分别维护。
+
+
 当前私有 Q 整身试衣件在 `.local/reviews/volume-graft/chibi/combined-body/Aqua.glb`，可从原图对应的既有几何、配色差分与裙格[一条命令复建](../evaluations/results/figure-review.md#q可重建的整身试衣件)。真实走动、读书和起身的连续回放已核过；坐读时前裙翻起和白围裙折到腰部仍可见，合并款已进入隔离试用包，日用安装未换。同一整身已在原生宿主验证读书轻触、双击开聊和透明留白穿透；[新 Q 小桌实录](../evaluations/results/desktop-autonomy.md#隔离试用包内的落地小桌)已由普通试用包自己的动作菜单验收。
 
 Q 版有机双叶候选读书时，轻点实际露出的哪侧尾叶，她就向那侧短暂回眸再继续读。同一套原生点击、权威触碰回执与常规版既有阅读动作已[在非输入测试桌面复验](../evaluations/results/desktop-autonomy.md#读书途中轻碰外露的尾巴)；原日用包未替换。
