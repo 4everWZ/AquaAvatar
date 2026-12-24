@@ -227,6 +227,19 @@ python tools/art-pipeline/direct3d/scripts/bake_flowing_marks.py --form chibi --
 
 Q 版同姿在真实配色下测试缩窄尾叶亮带，只动顶点色，亮色覆盖约 10.5% 降至 0.17%。块状亮面变小，但正面层次也变平，流线太短太稀。保留原色，下一版按已认可 Mature 的主要亮流与暗面组织小片簇，不能以少用亮色替代看得见的流苏。
 
+### Q：可重建的整身试衣件
+
+同一件 GLB 合并已通过的浅凹有机尾、局部流光配色、坐姿后裙、24 片裙装绑权和眨眼/张口与双手的解耦。构建使用三项原始输入：已经确认的尾身、839 个顶点的局部配色差分、从原服装导出的 27×355 及 11×355 裙格。用下面的命令从项目已有原件构建，不依赖临时拼装的供体模型。实建产物为 24,437,544 字节，与实际受审 GLB 完全相同；同输入复建保留原文件。输出只允许项目私有评审区。
+
+```powershell
+$g = ".local/reviews/volume-graft/chibi"
+python tools/art-pipeline/direct3d/scripts/assemble_chibi_review.py --source "$g/opposed-paint/central-cleft/candidate.glb" --pigment-delta "<解出原评审包的位置>/shape-material-cross/accepted-pigment-delta.npz" --grid "$g/seated-rear-pattern/white-hem-inertia/primary-review/native-grid.npz" --output "$g/combined-body/Aqua.glb"
+```
+
+用当前动作引擎连续跑 956 个物理步，分别取实际站立、转向行走、读书、起身和撑尾。Windows 软件 WebView2 的 24 张原图以及两段分别盲排的连续动作（400 px、原速 2.60／4.80 秒）未见新组合独有的明显退化：转背能看到连续尾腹与中央凹口，闭眼时双手仍贴书，起身后书正常收起。九个实际姿态的裤、尾、尾孔和坐具逐层相交检查，没有因组合新增交面。原前裙仍会翻到膝盖两侧，白围裙坐下时折到腰上；六姿离线样片没有烘入。厚尾、裙摆柔性与根至梢的细流苏继续分别验收。完整原片与脚本在同目录 `review.zip`；直接看 `motion-blind/walk.mp4`、`motion-blind/read-rise.mp4` 和 `Q-integrated-four-views.png`。
+
+单独把原桌姿用于新的真实蒙皮验证。初靠、双臂搭住、撤销三条轨迹共 1,005 个姿态，164 个网格基元的实际蒙皮输入与旧件一致；其余 27 个尾／裙基元在这些桌边姿态下静止，实际三角面不穿入原桌板、支柱、底脚与接触条。双臂支撑间隙约左 0.34 mm、右 0.33 mm，表情不改变袖部接触。这个结果只适用于这三条小桌姿态；日用菜单仍以各资产自己的原生接触资格为准，新件未取得该资格。结果在 `review.zip/desk-feasibility/`。
+
 ### Chibi 双面尾叶的流光
 
 单独把真实 Mature 背面的亮纹沿 Chibi 叶弦绕到前面，正面出现两排近乎竖直的亮条，135° 接近玻璃光圈，这版退回。改用已选 Mature 正面无遮挡的左右外叶，以及背面的两片完整尾叶；分别映到 Q 真实叶面相应的朝面，在厚度圆脊上连续过渡。鞋遮住的前内侧保留可见背面数据。当前 40,242 个渲染顶点只改 26,175 个顶点的 RGB；另外 14,067 个顶点及整个 GLB 的位置、法线、UV、骨架、材质表、着色方式、坐姿裙片校正、全部顶点 alpha 保持原样。
