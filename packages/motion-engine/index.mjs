@@ -107,6 +107,8 @@ export function createMotionEngine(options = {}) {
   const q = new Float32Array(POSE_DIM);
   const v = new Float32Array(POSE_DIM);
   const policyPose = new Float32Array(POSE_DIM);
+  const bodyLocalVelocity = new Float32Array(POSE_DIM);
+  const bodyLocalIntent = new Float32Array(INTENT_DIM);
   let phase = 0;
 
   const initialIntent = encodeIntent('idle');
@@ -383,7 +385,28 @@ export function createMotionEngine(options = {}) {
     // network receives the unwrapped heading and actual height and contacts.
     policyPose[2] = clamp(q[2], JOINT_LIMITS[2][0], JOINT_LIMITS[2][1]);
     policyPose[3] = clamp(Math.atan2(Math.sin(q[3]), Math.cos(q[3])), JOINT_LIMITS[3][0], JOINT_LIMITS[3][1]);
-    const pred = policy.forward(policyPose, v, phase, activeIntent, relX, relY, relZ);
+    // Navigation owns the pelvis. Give a walking body the remaining waypoint
+    // in that pelvis frame; a replaced destination must not leak through the
+    // original command's horizontal-direction slots.
+    let bodyX = relX, bodyZ = relZ, bodyV = v, bodyIntent = activeIntent;
+    if (explicitNavigation && navigationPolicy && options.navigationPolicyEnabled !== false &&
+        currentMeta.dominantSkill === 'walk' && targetY === 0 &&
+        !activity && activityValue[0] < .01 && !tail && !tailSupport &&
+        (lastFrame.locomotion === 'ground' || lastFrame.locomotion === 'run')) {
+      const c = Math.cos(q[3]), s = Math.sin(q[3]);
+      bodyX = relX*c - relZ*s;
+      bodyZ = relX*s + relZ*c;
+      policyPose[0] = policyPose[1] = policyPose[3] = 0;
+      bodyLocalVelocity.set(v);
+      bodyLocalVelocity[0] = v[0]*c - v[1]*s;
+      bodyLocalVelocity[1] = v[0]*s + v[1]*c;
+      bodyLocalIntent.set(activeIntent);
+      bodyLocalIntent[22] = clamp(bodyX, -1, 1);
+      bodyLocalIntent[24] = clamp(bodyZ, -1, 1);
+      bodyV = bodyLocalVelocity;
+      bodyIntent = bodyLocalIntent;
+    }
+    const pred = policy.forward(policyPose, bodyV, phase, bodyIntent, bodyX, relY, bodyZ);
     const relative = [relX, (explicitNavigation ? targetY : 0) - q[2], relZ];
     const navigation = controlledHeight
       ? navigationPolicy

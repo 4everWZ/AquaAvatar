@@ -8,6 +8,58 @@ import { validatePoseFrame } from '../contracts/motion.mjs';
 const weights = new URL('../../.local/models/navigation-policy.json', import.meta.url);
 const navigationWeights = fs.existsSync(weights) ? JSON.parse(fs.readFileSync(weights)) : undefined;
 
+// A forward-only navigator makes body-frame regressions portable. Local trials also run trained weights.
+function walkingNavigators() {
+  const zeros = n => Array(n).fill(0);
+  const forwardOnly = {version:1, architecture:'navigation_mlp', hiddenDim:1,
+    W1:zeros(18), b1:[0], W2:[0], b2:[0], W3:zeros(10), b3:[.35,...zeros(9)], outScale:Array(10).fill(1)};
+  return navigationWeights ? [forwardOnly,navigationWeights] : [forwardOnly];
+}
+
+test('ground travel forgets a replaced waypoint before it affects the pose', () => {
+  for (const navigator of walkingNavigators()) {
+    const trace = (cancelledX, liveX) => {
+      const engine = createMotionEngine({navigationWeights:navigator, autoBlink:false, restYaw:0});
+      engine.setIntent({prompt:'walk forward', spatialTarget:[cancelledX,0,1]});
+      engine.setTarget([liveX,0,1.2]);
+      return Array.from({length:120}, (_,t) => {
+        if (t===55) engine.setGazeTarget([-.9,.8,.3]);
+        if (t===80) engine.setGazeTarget(null);
+        const f=engine.step(1/60);
+        return [f.headYaw,f.chestYaw,f.gaze.yaw,f.gaze.pitch,...f.rootPosition];
+      });
+    };
+    const right = trace(-.9,.6);
+    assert.deepEqual(right,trace(.9,.6),'an unexecuted waypoint has no residual head or chest cue');
+    const left = trace(-.9,-.6);
+    assert.ok(right.some((r,t)=>Math.abs(r[0]-left[t][0])>.02),'the live waypoint still changes the head cue');
+    assert.ok(right.at(-1)[4]>.05 && left.at(-1)[4]<-.05,'the live goal still steers navigation');
+  }
+});
+
+test('rotating an aligned floor walk does not turn the face toward a room axis', () => {
+  const rad = Math.PI/180;
+  for (const navigator of walkingNavigators()) {
+    const means = [[0,0,0],[-85,-.3,.2],[109,.1,-.08]].map(([degrees,x,z]) => {
+      const yaw=degrees*rad, engine=createMotionEngine({navigationWeights:navigator,autoBlink:false,restYaw:yaw});
+      engine.relocate([x,0,z]);
+      engine.setIntent({prompt:'idle',spatialTarget:[x,0,z]});
+      for (let t=0;t<160;t++) engine.step(1/60);
+      engine.setIntent({prompt:'walk forward',spatialTarget:[x+2.3*Math.sin(yaw),0,z+2.3*Math.cos(yaw)]});
+      let head=0,chest=0,count=0;
+      for (let t=0;t<140;t++) {
+        const f=engine.step(1/60);
+        if (t>=75) { head+=f.headYaw; chest+=f.chestYaw; count++; }
+      }
+      return [head/count,chest/count];
+    });
+    for (const j of [0,1]) {
+      const angles=means.map(row=>row[j]);
+      assert.ok(Math.max(...angles)-Math.min(...angles)<2*rad,'stable local head and chest cues rotate with the route');
+    }
+  }
+});
+
 test('desktop turns into travel, then settles facing the viewer on the ground and in the air', () => {
   for (const policy of new Set([undefined,navigationWeights])) {
     for (const y of [0,.45]) for (const x of [-.6,.6]) {
