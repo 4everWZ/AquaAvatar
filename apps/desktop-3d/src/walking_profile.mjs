@@ -27,12 +27,13 @@ export function selectWalking(status){
 
 // The admissions below refer to the shelves of the two *actual* source rigs.
 // The ordinary signed package and named native witnesses share the same actor code.
-export function selectRestProfile(form, digest, {ordinary=false, profile=undefined, verifyFloor=false, verifyRead=false, verifyEmptyArms=false}={}) {
-  // Verification trials retain their original rig identities. The rounded
-  // derivative has standing/reading admission only in its own ordinary pair.
+export function selectRestProfile(form, digest, {ordinary=false, profile=undefined, verifyFloor=false, verifyRead=false, verifyReadProfile=null, verifyEmptyArms=false}={}) {
+  // A native anatomical witness may read the same seated grip as its exact
+  // packaged pair. This read-only evidence cannot grant the floor, arms or gait.
   const expected=ordinary&&profile!==undefined?walkingModelDigest(profile,form):Object.hasOwn(WALKING_MODELS,form)?WALKING_MODELS[form]:null;
   const known=expected!==null&&expected===digest;
-  return {floor:known&&form==='chibi'&&(ordinary||verifyFloor), reading:known&&(ordinary||verifyRead), emptyArms:known&&form==='chibi'&&(ordinary||verifyEmptyArms)};
+  const readDigest=!ordinary&&verifyRead&&verifyReadProfile!==null?walkingModelDigest(verifyReadProfile,form):expected;
+  return {floor:known&&form==='chibi'&&(ordinary||verifyFloor), reading:readDigest!==null&&readDigest===digest&&(ordinary||verifyRead), emptyArms:known&&form==='chibi'&&(ordinary||verifyEmptyArms)};
 }
 
 // A model reload may restore its own previously allowed walking session only.

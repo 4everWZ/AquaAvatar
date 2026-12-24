@@ -161,6 +161,14 @@ test('rounded Mature is a separate contact-phase byte pair, never an old trial o
   for(const ctx of [{ordinary:true,profile:CONTACT_PHASE_PROFILE},{ordinary:true,profile:WALKING_PROFILE},{verifyRead:true,verifyFloor:true},{ordinary:true,profile:'unknown'}]){
     assert.deepEqual(selectRestProfile('mature',MATURE_ROUNDED_SHA,ctx),{floor:false,reading:false,emptyArms:false});
   }
+  const witness={verifyRead:true,verifyReadProfile:ROUNDED_CONTACT_PHASE_PROFILE};
+  assert.deepEqual(selectRestProfile('mature',MATURE_ROUNDED_SHA,witness),{floor:false,reading:true,emptyArms:false});
+  assert.deepEqual(selectRestProfile('chibi',WALKING_MODELS.chibi,witness),{floor:false,reading:true,emptyArms:false});
+  assert.equal(selectRestProfile('mature',MATURE_ROUNDED_SHA,{...witness,verifyRead:false}).reading,false);
+  for(const [digest,profile] of [[WALKING_MODELS.mature,ROUNDED_CONTACT_PHASE_PROFILE],[MATURE_ROUNDED_SHA,CONTACT_PHASE_PROFILE],[WALKING_MODELS.mature,'unknown'],['unrecognized',ROUNDED_CONTACT_PHASE_PROFILE]]){
+    assert.equal(selectRestProfile('mature',digest,{...witness,verifyReadProfile:profile}).reading,false);
+  }
+  assert.equal(selectWalking({anatomicalRestProfile:ROUNDED_CONTACT_PHASE_PROFILE}).ordinary,false);
   assert.deepEqual(selectRestProfile('mature',WALKING_MODELS.mature,rounded),{floor:false,reading:false,emptyArms:false});
   assert.deepEqual(selectRestProfile('chibi',WALKING_MODELS.chibi,rounded),{floor:true,reading:true,emptyArms:true});
   assert.equal(selectWalking({walkingProfile:ROUNDED_CONTACT_PHASE_PROFILE,groundWalkCheck:{mode:'support',form:'mature'}}).modelDigest('mature'),null);

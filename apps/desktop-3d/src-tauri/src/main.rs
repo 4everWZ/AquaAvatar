@@ -96,6 +96,8 @@ pub struct DesktopHostState {
     #[cfg(feature = "desktop-tauri")]
     walking_profile: Option<&'static str>,
     #[cfg(feature = "desktop-tauri")]
+    anatomical_rest_profile: Option<&'static str>,
+    #[cfg(feature = "desktop-tauri")]
     reviewed_rear_hair: bool,
     #[cfg(feature = "desktop-tauri")]
     rear_hair_quiet_idle_trial: bool,
@@ -177,6 +179,8 @@ impl DesktopHostState {
             combined_q_desk_package: false,
             #[cfg(feature = "desktop-tauri")]
             walking_profile: None,
+            #[cfg(feature = "desktop-tauri")]
+            anatomical_rest_profile: None,
             #[cfg(feature = "desktop-tauri")]
             reviewed_rear_hair: false,
             #[cfg(feature = "desktop-tauri")]

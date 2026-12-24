@@ -280,7 +280,7 @@ async function switchForm(next) {
     const verifyEmptyArms=previewStatus?.airBallCheck===true||previewStatus?.anatomicalTouchLivePath===true;
     const wantsRestBinding=walking.ordinary||floorSitTrial||verifyEmptyArms;
     const nextRest=selectRestProfile(next,wantsRestBinding&&crypto.subtle?await modelDigest():null,{
-      ordinary:walking.ordinary,profile:walking.profile,verifyFloor:floorSitTrial,verifyRead:previewStatus?.anatomicalTouchLivePath===true,verifyEmptyArms
+      ordinary:walking.ordinary,profile:walking.profile,verifyFloor:floorSitTrial,verifyRead:previewStatus?.anatomicalTouchLivePath===true,verifyReadProfile:previewStatus?.anatomicalRestProfile,verifyEmptyArms
     });
     // Failure to certify the optional cadence never prevents the old ordinary renderer.
     const idleDigest=ordinaryIdleProfile&&combinedQDeskPackage?idleModelDigest(idlePolicyName,next):null;
@@ -1232,6 +1232,7 @@ try {
     if(status.anatomicalTouchCheck){
       const {checkAnatomicalTouch}=await import('./check_anatomical_touch.mjs');
       const live=status.anatomicalTouchLivePath===true?{
+        verifiedReadProfile:status.anatomicalRestProfile??null,
         placeGround:async()=>{await invoke('window_location',{target:[.5,1],stroll:null});await nav.sync();},
         start:(probe,timing)=>{ordinaryAnatomicalDraw=probe;ordinaryAnatomicalTiming=timing;ordinaryEmbodiedWitness=null;cancelAnimationFrame(animation);lastTime=null;groundPresentation.reset();animation=requestAnimationFrame(tick);},
         stop:()=>{cancelAnimationFrame(animation);ordinaryAnatomicalDraw=null;ordinaryAnatomicalTiming=null;ordinaryEmbodiedWitness=null;lastTime=null;groundPresentation.reset();clearTimeout(pollTimer);}

@@ -285,7 +285,7 @@ export async function checkAnatomicalTouch(h){
   const shot=draw=>{
    const b=draw.canvas.getBoundingClientRect(),c=document.createElement('canvas');c.width=Math.round(b.width);c.height=Math.round(b.height);
    c.getContext('2d').drawImage(draw.canvas,0,0,c.width,c.height);
-   const p=draw.pose;return {pic:c,t:draw.t,id:draw.id,meshEpoch:draw.meshEpoch,footContacts:p.footContacts,root:[...p.rootPosition],yaw:p.rootYaw,activity:{...p.activityPose},head:[p.headYaw,p.headPitch,p.headRoll],tactile:p.tactile?{...p.tactile}:null,anchors:measures(p)};
+   const p=draw.pose;return {pic:c,t:draw.t,id:draw.id,meshEpoch:draw.meshEpoch,readingAnchor:p.readingAnchor===true,footContacts:p.footContacts,root:[...p.rootPosition],yaw:p.rootYaw,activity:{...p.activityPose},head:[p.headYaw,p.headPitch,p.headRoll],tactile:p.tactile?{...p.tactile}:null,anchors:measures(p)};
   };
   function measures(p){
    const rig=h.rig(),W=evaluatePoseWorldMatrices(rig.nodes,p),A=getActivityAnchors(rig.nodes,W,p);
@@ -505,7 +505,7 @@ export async function checkAnatomicalTouch(h){
    }
   }
   const gl=h.canvas().getContext('webgl2'),ext=gl.getExtension('WEBGL_debug_renderer_info');
-  return {scope:'ordinary RAF tick/render + actual private owned native mouse, no forced yaw or manual step',inputMode,adapter:gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL??gl.RENDERER),draws,relocations,cases,headCases,footCases,issues,receipts,passed:cases.length===4&&headCases.length===4&&footCases.length===4&&issues.length===0&&receipts.length===2};
+  return {scope:'ordinary RAF tick/render + actual private owned native mouse, no forced yaw or manual step',verifiedReadProfile:live.verifiedReadProfile,inputMode,adapter:gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL??gl.RENDERER),draws,relocations,cases,headCases,footCases,issues,receipts,passed:cases.length===4&&headCases.length===4&&footCases.length===4&&issues.length===0&&receipts.length===2};
  }
 
  try{

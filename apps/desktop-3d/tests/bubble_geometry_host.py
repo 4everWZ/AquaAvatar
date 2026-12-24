@@ -729,6 +729,10 @@ def main():
                         and all(i.is_file() and i.read_bytes()[:8]==bytes.fromhex('89504e470d0a1a0a') for i in images))
                     if opts.expect_foot_anatomical:
                         feet=report.get('footCases',[])
+                        marker=json.loads((exe.parent/'models'/'walking-profile.json').read_text(encoding='utf-8-sig'))
+                        reads=[x for x in rows if x['posture']=='read']
+                        verified=verified and report.get('verifiedReadProfile')==marker['profile'] and len(reads)==2 and all(
+                            all(s.get('readingAnchor') is True for s in [x['calibration']['start'],x['calibration']['end'],*x['stages']]) for x in reads)
                         verified=verified and len(feet)==4 and {(x['form'],x['side']) for x in feet}=={(f,s) for f in forms for s in ('L','R')} and all(
                             x['trusted'] and x['ledger'] and not x['fail'] and x['counts']['accepted']==1 and x['counts']['receipts']==1 and
                             x['contactsStable'] and x['footPeakMm']>3 and x['oppositeMm']<=.5 and x['maxRoot']<=2 and x['timing']['ok'] for x in feet)

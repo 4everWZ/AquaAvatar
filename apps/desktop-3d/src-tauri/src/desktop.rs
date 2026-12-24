@@ -222,8 +222,11 @@ fn combined_q_marker_matches(bytes:&[u8])->bool{
 }
 #[cfg(feature = "desktop-tauri")]
 fn combined_q_packaged_marker(id:&str,exe:&std::path::Path,args:&[String],private_desk_check:bool)->bool{
+    combined_q_package_request(id,exe,args,private_desk_check)&&combined_q_marker_in_package(exe)
+}
+#[cfg(feature = "desktop-tauri")]
+fn combined_q_marker_in_package(exe:&std::path::Path)->bool{
     use std::io::Read;
-    if !combined_q_package_request(id,exe,args,private_desk_check){return false;}
     let Some(parent)=exe.parent().and_then(|p|p.canonicalize().ok())else{return false;};
     let models=parent.join("models");
     // No alternate model directory, redirected directory or unbundled development asset.
@@ -369,6 +372,14 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         host.combined_q_desk_package=std::env::current_exe().ok().is_some_and(|exe|
             combined_q_packaged_marker(&app.config().identifier,&exe,&args,!args.is_empty()&&(packaged_own_desk_check()||walk_verification::desk_admitted(&app.config().identifier)||walk_verification::package_admitted(&app.config().identifier)||idle_observer)));
         host.walking_profile=if host.combined_q_desk_package{std::env::current_exe().ok().and_then(|exe|walking_profile::admitted(&exe))}else{None};
+        // The guarded mouse observer reads the actual paired rig for its existing
+        // seated-grip solve only. It cannot authorize walking, a desk, or idle cadence.
+        if verification::anatomical_touch_live_path(){
+            host.anatomical_rest_profile=std::env::current_exe().ok().and_then(|exe|{
+                (exe.file_name().is_some_and(|n|n.eq_ignore_ascii_case("Aqua.exe"))&&combined_q_marker_in_package(&exe))
+                    .then(||walking_profile::admitted(&exe)).flatten()
+            });
+        }
         if walk_verification::package_args(&args)&&host.walking_profile.is_none(){return Err("此包没有经过复核的普通散步配置。".into());}
         // A research combination is an explicit package artifact, not a new observer flag.
         let rear_trial_marker=host.walking_profile.is_some()&&std::env::current_exe().ok().is_some_and(|exe|idle_profile::rear_trial_marker(&exe,host.walking_profile));
@@ -859,6 +870,7 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     result["figureFinish"] = if app.config().identifier == PREVIEW_ID && state.preview_air_ball && std::env::args().any(|a| a == "--figure-finish=skin-contact") { "skin-contact" } else { "painted" }.into();
     result["anatomicalTouchCheck"]=(state.preview_air_ball && verification::anatomical_touch_check()).into();
     result["anatomicalTouchLivePath"]=(state.preview_air_ball && verification::anatomical_touch_live_path()).into();
+    if let Some(profile)=state.anatomical_rest_profile{result["anatomicalRestProfile"]=profile.into();}
     result["groundWalkCheck"]=walk_verification::status(&app.config().identifier,&state);
     if let Some(profile)=state.walking_profile{
         result["walkingProfile"]=profile.into();
