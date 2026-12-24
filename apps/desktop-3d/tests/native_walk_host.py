@@ -66,7 +66,7 @@ def valid_preset(form, mode, mirrored=False, desk=False, finish='painted'):
             and finish in ('painted','skin-contact','skin-only') and (finish!='skin-only' or form=='mature' and mode=='package' and not desk)
             and (not desk or (form=='chibi' and mode in ('support','package') and not mirrored and finish=='painted')))
 
-def validate(profile, form, mode, mirrored=False, desk=False, finish='painted'):
+def validate(profile, form, mode, mirrored=False, desk=False, finish='painted', raf_mode=None):
     need(valid_preset(form,mode,mirrored,desk,finish),'Unsupported private walk preset')
     root=profile/'walk-check'
     need(root.is_dir() and not root.is_symlink() and root.resolve()==root,
@@ -76,8 +76,28 @@ def validate(profile, form, mode, mirrored=False, desk=False, finish='painted'):
     r=json.loads(rp.read_text(encoding='utf-8-sig'))
     need(r.get('schema')=='private-native-walk-v1','Unexpected report schema')
     cfg=r['cfg']
+    if raf_mode:
+        need(cfg.get('rafMode')==raf_mode and r.get('ordinaryRaf',{}).get('mode')==raf_mode,
+             'Ordinary RAF witness missing')
+        trace=r['ordinaryRaf']['trace']; draws=[x for x in trace if x['kind']=='draw']
+        writes=r.get('nativePlacementWitnesses',[])
+        need(len(draws)>20 and all(b['raf']>a['raf'] for a,b in zip(draws,draws[1:])),
+             'No genuine monotonic ordinary RAF draws')
+        need(writes and all(w['sample']['visible'] is True and w['requestedQpc']<=w['returnedQpc']
+             for w in writes if w.get('sample') and w.get('actual')), 'Missing real native HWND/write clock')
+        need(any(w.get('sample') and w.get('actual') and w['sample'].get('clock',{}).get('frequency')
+             for w in writes),'Native QPC witness unavailable')
+    else: need(cfg.get('rafMode') is None,'unexpected private RAF mode')
     need(cfg.get('form')==form and cfg.get('mode')==mode and cfg.get('seed')==(1 if mirrored else 0) and cfg.get('deskHandoff') is desk and cfg.get('figureFinish')==finish,
          'Wrong real run preset')
+    if raf_mode:
+        actual=r['actualEnd'];travel=actual['work'][2]-actual['work'][0]-(actual['rect'][2]-actual['rect'][0])
+        need(all(abs(d['physicalTravelPx']-travel)<=1 for d in draws),
+             'Ground chart physical width differs from own HWND/workspace')
+        if raf_mode=='commit':
+            committed=[d for d in draws if d.get('route')=='travel' and d.get('mode')=='commit']
+            need(committed and all(abs(d['desired'][0]-d['measured'][0])*travel<=1.01 for d in committed),
+                 'Committed display pose exceeds physical acknowledged position')
     need(near(cfg['start'],[.6 if mirrored else .4,1],1e-8) and near(cfg['target'],[.4 if mirrored else .6,1],1e-8),
          'Not frozen ground route')
     n=r['actualEnd']; rec=r['actualReceipt']
@@ -160,7 +180,9 @@ def parse_args(argv=None):
     ap.add_argument('--exe',required=True,type=Path)
     ap.add_argument('--classic-paint',action='store_true',help='Original color while retaining ordinary exact walking/desk package')
     ap.add_argument('--expect-rear-hair',choices=['painted','classic','absent'],help='Python-only actual color and owner expectation')
+    ap.add_argument('--soft-hem',action='store_true',help='Private same-model Q package cloth-only candidate; ordinary startup unchanged.')
     ap.add_argument('--desk-handoff',action='store_true',help='Click the actual signed Q table after a private support walk')
+    ap.add_argument('--raf-mode',choices=['legacy','commit'],help='Actual ordinary requestAnimationFrame ground route, same private package')
     ap.add_argument('--mirror',action='store_true',help='Use the fixed right-to-left floor route and its actual seeded Life request')
     ap.add_argument('--form',required=True,choices=['chibi','mature'])
     ap.add_argument('--figure-finish', choices=['painted','skin-contact','skin-only'], default='painted', help='Select the isolated optional renderer finish')
@@ -173,6 +195,8 @@ def parse_args(argv=None):
     if len(keys)!=len(set(keys)): ap.error('duplicate argument')
     a=ap.parse_args(given)
     if not valid_preset(a.form,a.mode,a.mirror,a.desk_handoff,a.figure_finish): ap.error('unsupported private walk preset')
+    if a.raf_mode and (a.mode!='package' or a.desk_handoff or a.classic_paint or a.figure_finish!='painted'):ap.error('ordinary RAF requires the same painted package and no other fixture')
+    if a.soft_hem and (a.form!='chibi' or a.mode!='package' or a.figure_finish!='painted' or a.desk_handoff or a.classic_paint or a.raf_mode=='legacy'):ap.error('soft hem requires isolated painted Q package, no competing fixture')
     if a.classic_paint and (a.mode!='package' or a.figure_finish!='painted'):ap.error('--classic-paint uses ordinary painted package lane, not skin-contact')
     if a.expect_rear_hair in ('painted','classic') and (a.form!='chibi' or a.mode!='package' or a.classic_paint!=(a.expect_rear_hair=='classic')):ap.error('rear paint expectation does not match this real package Q lane')
     return a
@@ -185,8 +209,12 @@ def main():
     runtime=(local/'reviews/runtime').resolve(strict=True)
     deliveries=(local/'deliveries').resolve(strict=True)
     exe=a.exe.resolve(strict=True)
-    need(exe.is_file() and exe.name.lower()=='aqua.exe' and exe.parent.parent==deliveries and
-         re.fullmatch(r'[a-f0-9]{7,40}-preview',exe.parent.name,re.I), 'Expected ordinary packaged preview executable, not an arbitrary process')
+    package_preview=exe.parent.parent==deliveries and re.fullmatch(r'[a-f0-9]{7,40}-preview',exe.parent.name,re.I)
+    # Only this exact isolated, pre-authorized research executable and only
+    # for ordinary-RAF comparison. Preserve all existing private desktop gates.
+    private_raf=a.raf_mode is not None and exe.parent==runtime/'body-contact-preview'
+    need(exe.is_file() and exe.name.lower()=='aqua.exe' and (package_preview or private_raf),
+         'Expected ordinary packaged preview or exact private RAF candidate, not an arbitrary process')
     need(exe.parent.resolve()==exe.parent and not (exe.parent/'models').is_symlink(), 'Substituted package')
     for name in ('chibi.glb','mature.glb','navigation-policy.json'):
         need(regular(exe.parent/'models'/name,100_000_000),'Incomplete packaged models: '+name)
@@ -196,9 +224,14 @@ def main():
     root=root.resolve(strict=True)
     tmp=Path(tempfile.gettempdir()).resolve(strict=True)
     out=(a.output or root/(exe.parent.name+'-'+a.form+'-'+a.mode+('-mirror' if a.mirror else '')+'-'+str(time.time_ns()))).resolve()
+    # Only the explicit RAF fixture can write one new child of its exact
+    # private research directory, preserving the existing no-overwrite gate.
+    raf_root=local/'reviews/ground-walk/ordinary-raf'
+    private_raf_out=(a.raf_mode is not None and raf_root.is_dir() and
+                     raf_root.resolve()==raf_root and out.parent==raf_root)
     need(not out.exists() and out.parent.is_dir() and
-         (out.is_relative_to(root) or out.is_relative_to(tmp)) and out not in (root,tmp),
-         'Use a new output under the known review root or actual TEMP')
+         (out.is_relative_to(root) or out.is_relative_to(tmp) or private_raf_out) and out not in (root,tmp),
+         'Use a new output under the known review root, exact private RAF review, or actual TEMP')
     out.mkdir()
 
     sys.path.insert(0,str(repo/'apps/desktop-3d/tests'))
@@ -214,9 +247,11 @@ def main():
     args=['--verify-actions','--require-isolated-preview','--with-ground-walk-check',
           '--with-walk-form='+a.form,'--with-walk-mode='+a.mode]
     if a.mirror: args.append('--with-walk-mirror')
+    if a.raf_mode: args.append('--with-walk-raf='+a.raf_mode)
     if a.desk_handoff: args.append('--with-walk-desk-handoff')
     if a.figure_finish in ('skin-contact','skin-only'): args.append('--figure-finish='+a.figure_finish)
     if a.classic_paint: args.append('--classic-paint')
+    if a.soft_hem: args.append('--with-walk-soft-hem')
     if a.mode=='baseline':
         args.append('--with-walk-control')
     name=f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'
@@ -260,8 +295,13 @@ def main():
               close(child.process)
           # Job teardown has happened before reading source profile outputs.
           need(code==0, 'Native host exited unsuccessfully; see stdout.log')
-          report, paths=validate(profile,a.form,a.mode,a.mirror,a.desk_handoff,a.figure_finish)
+          report, paths=validate(profile,a.form,a.mode,a.mirror,a.desk_handoff,a.figure_finish,a.raf_mode)
           if bool(report['cfg'].get('classicPaint'))!=a.classic_paint:raise RuntimeError('wrong classic paint lane')
+          if bool(report['cfg'].get('softHem'))!=a.soft_hem:raise RuntimeError('wrong soft hem lane')
+          profiles=[f['rigPose'].get('clothKinematic') for f in report['frames']]
+          if a.soft_hem:
+              need(any(any(sum(x*x for x in e['angles'])>.0001 for e in (profile or {}).values()) for profile in profiles), 'No actual active lower hem angles in native frames')
+          else: need(not any(profiles), 'Unexpected cloth profile in control')
           if a.expect_rear_hair:
               from rear_hair_review import verify_walk_rear_hair
               verify_walk_rear_hair(report,a.expect_rear_hair,a.form,out)

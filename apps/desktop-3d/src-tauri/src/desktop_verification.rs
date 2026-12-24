@@ -39,6 +39,77 @@ pub(crate) fn packaged_air_ball_check()->bool{packaged_preview_check("--with-air
 #[cfg(feature = "desktop-tauri")]
 pub(crate) fn packaged_body_check()->bool{packaged_preview_check("--with-reading-body-tap")}
 #[cfg(feature = "desktop-tauri")]
+fn anatomical_touch_args(args:&[String])->bool {
+    let flags=["--verify-actions","--require-isolated-preview","--with-reading-body-tap","--with-anatomical-touch"];
+    args.len()==flags.len() && flags.iter().all(|flag|args.iter().any(|arg|arg==flag))
+}
+#[cfg(feature = "desktop-tauri")]
+pub(super) fn anatomical_touch_check()->bool {
+    anatomical_touch_args(&std::env::args().skip(1).collect::<Vec<_>>()) && packaged_body_check()
+        && crate::bubble_edge::host::on_named_non_input_scratch_desktop() && scratch_review_profile().is_some()
+}
+#[cfg(all(feature = "desktop-tauri",test))]
+#[test]
+fn anatomical_touch_requires_exact_isolated_args() {
+    let args=["--verify-actions","--require-isolated-preview","--with-reading-body-tap","--with-anatomical-touch"].map(str::to_owned).to_vec();
+    assert!(anatomical_touch_args(&args));
+    for i in 0..args.len(){let mut a=args.clone();a.remove(i);assert!(!anatomical_touch_args(&a));}
+    for extra in ["--verify-toy-play","--with-air-ball","--with-anatomical-touch","--verify-model=r18_flow","--full-rate"]{
+        let mut a=args.clone();a.push(extra.into());assert!(!anatomical_touch_args(&a));
+    }
+    let mut a=args.clone();a[0]=a[1].clone();assert!(!anatomical_touch_args(&a));
+}
+
+/// Input test, not an input permission. Sends bounded client messages to one
+/// visible render-widget descendant of this process's own main HWND only.
+/// The JS witness must independently receive coordinate-matched trusted events.
+#[cfg(all(feature="desktop-tauri",target_os="windows"))]
+pub(super) async fn anatomical_mouse(window:Window,state:State<'_,DesktopHostState>,action:String,point:[f64;2])->Result<serde_json::Value,String>{
+    use windows_sys::Win32::{Foundation::{HWND,LPARAM,POINT,RECT,WPARAM},Graphics::Gdi::ScreenToClient,UI::WindowsAndMessaging::*};
+    use std::sync::mpsc;
+    if window.label()!="main" || !state.preview_air_ball || !anatomical_touch_check()
+        || window.app_handle().config().identifier!=super::PREVIEW_ID
+        || !point.iter().all(|v|v.is_finite()&&*v>=0.&&*v<1.)
+        || !matches!(action.as_str(),"move"|"down"|"up") {return Err("private anatomical mouse fixture only".into());}
+    struct Search{root:HWND,screen:POINT,hits:Vec<(HWND,POINT)>}
+    unsafe extern "system" fn child(hwnd:HWND,param:LPARAM)->i32{
+        let s=&mut *(param as *mut Search);
+        let mut buf=[0u16;96];let n=GetClassNameW(hwnd,buf.as_mut_ptr(),buf.len() as i32);
+        if n<=0 || String::from_utf16_lossy(&buf[..n as usize])!="Chrome_RenderWidgetHostHWND"
+          || IsWindowVisible(hwnd)==0 || IsChild(s.root,hwnd)==0 || GetAncestor(hwnd,GA_ROOT)!=s.root {return 1;}
+        let mut p=s.screen;let mut client:RECT=std::mem::zeroed();
+        if ScreenToClient(hwnd,&mut p)!=0 && GetClientRect(hwnd,&mut client)!=0 &&
+            p.x>=0&&p.y>=0&&p.x<client.right&&p.y<client.bottom&&p.x<=32767&&p.y<=32767 {s.hits.push((hwnd,p));}
+        1
+    }
+    let main=window.clone();let (tx,rx)=mpsc::sync_channel(1);
+    window.run_on_main_thread(move||{
+        let run=||->Result<serde_json::Value,String>{
+            if !anatomical_touch_check(){return Err("private desktop no longer owned".into());}
+            let root=main.hwnd().map_err(|e|e.to_string())?.0 as HWND;
+            let origin=main.inner_position().map_err(|e|e.to_string())?;
+            let size=main.inner_size().map_err(|e|e.to_string())?;
+            let screen=POINT{x:origin.x+(point[0]*size.width as f64).floor() as i32,y:origin.y+(point[1]*size.height as f64).floor() as i32};
+            unsafe {
+                let mut pid=0;
+                if root.is_null() || IsWindowVisible(root)==0 || GetWindowThreadProcessId(root,&mut pid)==0 || pid!=std::process::id(){return Err("owned visible main HWND required".into());}
+                let mut search=Search{root,screen,hits:Vec::new()};
+                EnumChildWindows(root,Some(child),(&mut search as *mut Search) as LPARAM);
+                if search.hits.len()!=1{return Err(format!("expected one owned visible RenderWidget child, found {}",search.hits.len()));}
+                let (target,p)=search.hits[0];
+                if IsChild(root,target)==0 || GetAncestor(target,GA_ROOT)!=root{return Err("render widget ownership changed".into());}
+                let (msg,w):(u32,WPARAM)=match action.as_str(){"move"=>(WM_MOUSEMOVE,0),"down"=>(WM_LBUTTONDOWN,1),"up"=>(WM_LBUTTONUP,0),_=>unreachable!()};
+                let l=((p.x as u32 & 0xffff)|((p.y as u32 & 0xffff)<<16)) as LPARAM;
+                if PostMessageW(target,msg,w,l)==0{return Err("owned client message rejected".into());}
+                Ok(serde_json::json!({"posted":true,"class":"Chrome_RenderWidgetHostHWND","client":[p.x,p.y],"physical":[size.width,size.height],"action":action}))
+            }
+        };
+        let _=tx.send(run());
+    }).map_err(|e|e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move||rx.recv_timeout(std::time::Duration::from_secs(3)))
+        .await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())?
+}
+#[cfg(feature = "desktop-tauri")]
 pub(crate) fn packaged_editor_routing_check()->bool{
     packaged_preview_check("--with-editor-routing") && !std::env::args().any(|a|matches!(a.as_str(),"--with-air-ball"|"--with-reading-body-tap"|"--verify-toy-play"))
         && crate::bubble_edge::host::on_named_non_input_scratch_desktop() && scratch_review_profile().is_some()
@@ -185,6 +256,11 @@ pub(super) fn packaged_resource_check()->bool{
 pub(crate) fn idle_resource_trial()->bool {packaged_resource_check()&&std::env::args().any(|a|a=="--with-idle-30hz")}
 #[cfg(feature = "desktop-tauri")]
 pub(super) fn idle_lifecycle_trial()->bool{idle_resource_trial()&&std::env::args().any(|a|a=="--with-idle-lifecycle")}
+#[cfg(feature = "desktop-tauri")]
+pub(super) fn awake_sit_trial()->bool {
+    let args=std::env::args().skip(1).collect::<Vec<_>>();
+    packaged_resource_check() && args.len()==4 && ["--verify-actions","--require-isolated-preview","--with-resource-check","--with-awake-sit"].iter().all(|wanted|args.iter().filter(|a|a.as_str()==*wanted).count()==1)
+}
 #[cfg(feature = "desktop-tauri")]
 pub(super) fn idle_activity_trial()->bool {
     // Same isolated preview/scratch/non-input gate; only the five exact QA flags.
@@ -347,6 +423,11 @@ pub(super) fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<Stri
     {
         return Err("无效的姿态核验。".into());
     }
+    if kind.as_deref()==Some("awake_sit"){
+        if !awake_sit_trial(){return Err("仅隔离坐姿核验。".into());}
+        let dir=scratch_review_profile().ok_or("专用采集目录无效。")?;
+        return std::fs::write(dir.join("awake-sit-sheet.png"),png).map_err(|e|e.to_string());
+    }
     if kind.as_deref()==Some("bubble_forearm"){
         let enabled=toys && crate::bubble_edge::host::lean_check() && surface_preview_requested() && std::env::args().any(|a|a=="--with-conversation-forearm-flow");
         if !enabled{return Err("仅限自有气泡非输入桌面验收。".into());}
@@ -377,6 +458,12 @@ pub(super) fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<Stri
     if kind.as_deref()==Some("air_ball") && packaged_air_ball_check(){
         let dir=packaged_review_profile().ok_or("专用采集目录无效。")?;
         return std::fs::write(dir.join("air-ball-witness.png"),png).map_err(|e|e.to_string());
+    }
+    if matches!(kind.as_deref(),Some("anatomical_touch_chibi"|"anatomical_touch_mature")){
+        if !anatomical_touch_check(){return Err("private anatomical touch witness only".into());}
+        let dir=scratch_review_profile().ok_or("invalid private review profile")?;
+        let name=if kind.as_deref()==Some("anatomical_touch_chibi"){"Aqua-anatomical-chibi.png"}else{"Aqua-anatomical-mature.png"};
+        return std::fs::write(dir.join(name),png).map_err(|e|e.to_string());
     }
     if kind.as_deref()==Some("body_attention"){
         let dir=if packaged_body_check(){
@@ -443,6 +530,12 @@ pub(super) fn desktop_verify(app: tauri::AppHandle, passed: bool, stage: String)
                 std::fs::write(dir.join("editor-route-result.json"),serde_json::json!({"passed":passed,"report":stage}).to_string()).ok()
             });
             println!("desktop verification {} packaged editor routing",passed&&receipt.is_some());
+            app.exit(if passed&&receipt.is_some(){0}else{1});return;
+        }
+        if std::env::args().any(|a|a=="--with-anatomical-touch") {
+            let valid=app.state::<DesktopHostState>().preview_air_ball&&anatomical_touch_check();
+            let receipt=valid.then(scratch_review_profile).flatten().filter(|_|stage.len()<=96000).and_then(|dir|std::fs::write(dir.join("anatomical-touch-result.json"),serde_json::json!({"passed":passed,"report":stage}).to_string()).ok());
+            println!("desktop verification {} packaged anatomical touch",passed&&receipt.is_some());
             app.exit(if passed&&receipt.is_some(){0}else{1});return;
         }
         if packaged_air_ball_check() || packaged_body_check(){

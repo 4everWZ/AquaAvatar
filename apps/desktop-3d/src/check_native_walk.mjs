@@ -53,14 +53,17 @@ export function validNativeWalkPreset(cfg){
  if(!cfg||!['chibi','mature'].includes(cfg.form)||!['baseline','scale','body','support','footfall','qslow','qstride','package'].includes(cfg.mode)
    ||(cfg.mode==='footfall'&&cfg.form!=='mature')||(['qslow','qstride'].includes(cfg.mode)&&cfg.form!=='chibi')
    ||![0,1].includes(cfg.seed)||!['painted','skin-contact','skin-only'].includes(cfg.figureFinish)||typeof cfg.deskHandoff!=='boolean')return false;
+ if(cfg.softHem===true&&(cfg.form!=='chibi'||cfg.mode!=='package'||cfg.figureFinish!=='painted'||cfg.deskHandoff||cfg.classicPaint||cfg.rafMode==='legacy'))return false;
  if(cfg.figureFinish==='skin-only'&&(cfg.form!=='mature'||cfg.mode!=='package'||cfg.deskHandoff||cfg.classicPaint))return false;
  if(cfg.deskHandoff&&(cfg.form!=='chibi'||!['support','package'].includes(cfg.mode)||cfg.seed!==0||cfg.figureFinish!=='painted'))return false;
+ if(cfg.rafMode!==null&&cfg.rafMode!==undefined&&(!['legacy','commit'].includes(cfg.rafMode)||cfg.mode!=='package'||cfg.deskHandoff||cfg.figureFinish!=='painted'||cfg.classicPaint))return false;
  return near(cfg.start,cfg.seed===1?[.6,1]:[.4,1],1e-8)&&near(cfg.target,cfg.seed===1?[.4,1]:[.6,1],1e-8);
 }
 export async function checkNativeWalk(h){
  // Each invocation is tied to a private run with one declared form/route/mode.
  const cfg=await h.begin(); // only host preset, actual fixture placement and nonce
  if(!validNativeWalkPreset(cfg))throw Error('private fixed floor preset required');
+ if(cfg.rafMode)return checkOrdinaryRafWalk(h,cfg);
  let pending;h.wire(action=>(pending=h.posture(action)));await h.permit(true);
  if(h.form()!==cfg.form){await h.switchForm(cfg.form);if(cfg.mode==='package')await h.permit(true);}
  await h.placeStart(); // same real native window_location and nav.sync, not fake engine relocation
@@ -284,4 +287,74 @@ export function runNativeWalk(h){
   placeStart:async()=>{await invoke('window_location',{target:cfg.start,stroll:null});await h.nav.sync()},
   nativeSample:()=>invoke('desktop_walk_sample'),saveFrame:(index,png)=>invoke('desktop_walk_frame',{index,png:Array.from(png)}),
   saveReport:report=>invoke('desktop_walk_report',{report})});
+}
+
+async function checkOrdinaryRafWalk(h,cfg){
+ const wait=ms=>new Promise(r=>setTimeout(r,ms));
+ let pending;h.wire(action=>(pending=h.posture(action)));await h.permit(true);
+ if(h.form()!==cfg.form){await h.switchForm(cfg.form);await h.permit(true);}
+ await h.placeStart();await h.posture('idle');
+ const asset=h.asset(),registered=register(asset),canvas=h.canvas(),drawScale=Math.min(1,520/canvas.height),cw=Math.round(canvas.width*drawScale),ch=Math.round(canvas.height*drawScale);
+ const buffer=new OffscreenCanvas(cw,ch),ctx=buffer.getContext('2d'),gl=canvas.getContext('webgl2');
+ const start=performance.now(),frames=[],images=[],trace=[],fences=[];
+ let moveStarted=false,ended=null,drawSerial=0,lastCapture=-Infinity,capturePending=null,dropped=0,captureError=null,overflow=false,requestAt,acceptedAt,receipt=null;
+ const event=row=>{if(trace.length<4096)trace.push(row);else overflow=true;};
+ const project=(vp,p)=>{const at=k=>vp[k]*p[0]+vp[k+4]*p[1]+vp[k+8]*p[2]+vp[k+12],w=at(3);return w>0?[.5+.5*at(0)/w,.5-.5*at(1)/w]:null;};
+ function draw(d){
+   if(!d.drew)return;
+   const at=performance.now(),id=++drawSerial,pose=d.pose;
+   event({kind:'draw',id,raf:d.time,at,root:[...pose.rootPosition],sim:pose.timestampMs,dtMs:pose.dtMs,locomotion:pose.locomotion,yaw:pose.rootYaw,route:pose.routeSupport?.phase??null,foot:['L','R'].map(k=>pose.footContacts[k].planted),elapsedMs:d.elapsed*1000,held:d.held,committed:d.committed??null,mode:d.mode,measured:d.measured,desired:d.desired,physicalTravelPx:d.physicalTravelPx,revision:d.revision});
+   // Optional, nonblocking GPU fence on sampled draws only. It proves GPU
+   // commands completed by a later RAF, not that DWM presented this window.
+   for(let i=fences.length-1;i>=0;i--){
+      const f=fences[i],q=gl.clientWaitSync(f.sync,0,0);
+      if(q===gl.ALREADY_SIGNALED||q===gl.CONDITION_SATISFIED||q===gl.WAIT_FAILED||id-f.id>20){
+        event({kind:'gpu-fence',id:f.id,at,status:q});gl.deleteSync(f.sync);fences.splice(i,1);
+      }
+   }
+   if(at-lastCapture<72||capturePending||images.length>=120)return;
+   lastCapture=at;
+   const ve=d.view.viewProjection();if(!ve){captureError=Error('actual ordinary RAF view generation missing');return;}
+   if(fences.length<8){const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);if(sync)fences.push({id,sync});}
+   ctx.clearRect(0,0,cw,ch);ctx.drawImage(d.canvas,0,0,cw,ch);
+   const px=buffer.transferToImageBitmap(),f=JSON.parse(JSON.stringify(pose,(_k,v)=>ArrayBuffer.isView(v)?Array.from(v):v)),phase=moveStarted?(ended===null?'moving':'after'):'before';
+   // Do not enter the normal body clock, wait for placement, or draw here.
+   // One passive native sample is requested *after* the real draw. A sample
+   // that races a different acknowledged position cannot establish a fixed-grid
+   // image and is dropped, but the actual draw/placement event stays in trace.
+   capturePending=h.nativeSample().then(raw=>{
+      const n=validateNative(raw),matched=near(n.location,d.measured,.75/d.physicalTravelPx);
+      event({kind:'sample',id,at:performance.now(),sample:n,matched});
+      if(!matched){px.close();dropped++;return;}
+      frames.push({t:at-start,sourceDraw:ve.frameId,meshEpoch:ve.meshEpoch,rgba:[cw,ch],sourceCanvas:[d.canvas.width,d.canvas.height],captureScale:drawScale,native:n,root:f.rootPosition,yaw:f.rootYaw,velocity:f.rootVelocity,locomotion:f.locomotion,foot:f.footContacts,rigPose:f,phase,ordinaryId:id,points:points(asset,registered,f,{projectPoint:p=>project(ve.vp,p)},n)});
+      images.push(px);
+   }).catch(e=>{px.close();captureError=e;}).finally(()=>{capturePending=null;});
+ }
+ const expect=async(test,deadline,label)=>{while(performance.now()<deadline){if(captureError)throw captureError;if(overflow)throw Error('ordinary RAF trace overflow');if(test())return;await wait(25);}throw Error(label+' '+JSON.stringify({drawSerial,hidden:document.hidden,active:h.ownerState?.().active,locomotion:h.frame()?.locomotion}));};
+ h.startOrdinaryRaf({event,draw});
+ try{
+   await expect(()=>drawSerial>=4&&h.frame().locomotion==='ground'&&Math.hypot(...h.frame().rootVelocity)<.015&&performance.now()-start>=450,start+4500,'ordinary requestAnimationFrame not live on isolated desktop');
+   const initial=validateNative(await h.nativeSample());if(!near(initial.location,cfg.start,.002))throw Error('ordinary start physical HWND mismatch');
+   pending=null;h.$('[data-action=actions]').click();if(h.$('#actions').hidden)throw Error('normal menu did not open');
+   moveStarted=true;requestAt=performance.now()-start;h.$('[data-posture=stroll]').click();const life=await pending;acceptedAt=performance.now()-start;
+   if(!life?.motion||!near(life.motion.point,cfg.target,.001)||h.stroll()==null)throw Error('same ordinary menu did not give route');
+   await expect(()=>h.nav.arrived()&&!h.nav.moving()&&h.stroll()==null,performance.now()+16000,'ordinary RAF route failed to finish');
+   const status=await h.invoke('desktop_status');receipt=status.chat?.world_state?.life?.recent_motion?.at(-1);
+   const actualEnd=validateNative(await h.nativeSample());
+   if(receipt?.outcome!=='arrived'||!near(receipt.point,actualEnd.location,.002)||!near(receipt.target,cfg.target,.002))throw Error('ordinary receipt differs from real HWND');
+   ended=performance.now();await expect(()=>performance.now()-ended>=1150,ended+2000,'ordinary after frames timeout');
+   h.stopOrdinaryRaf();await capturePending;
+   if(captureError)throw captureError;
+   if(!frames.some(f=>f.phase==='moving')||!frames.some(f=>f.phase==='before')||!frames.some(f=>f.phase==='after')||frames.some((f,i)=>i&&f.sourceDraw<=frames[i-1].sourceDraw))throw Error('ordinary matched snapshots incomplete');
+   const moved=trace.filter(q=>q.kind==='placement-send'),acks=trace.filter(q=>q.kind==='placement-ack');
+   if(!moved.length||!acks.length||overflow)throw Error('ordinary native movement trace missing');
+   const rendered=frames.filter(f=>f.phase==='moving'&&f.rigPose.routeSupport?.phase==='travel');
+   if(!rendered.length||rendered.some(f=>f.rigPose.routeSupport?.qCruise)||!frames.some(f=>f.rigPose.routeSupport?.settled))throw Error('ordinary package route source not verified');
+   const residues=[];for(let i=1;i<frames.length;i++)if(frames[i-1].phase==='moving'&&frames[i].phase==='moving')residues.push(...delta(frames[i-1],frames[i],'screen'));
+   const output=new OffscreenCanvas(cw,ch),encode=output.getContext('2d');
+   for(let i=0;i<images.length;i++){encode.clearRect(0,0,cw,ch);encode.drawImage(images[i],0,0,cw,ch);images[i].close();const png=await output.convertToBlob({type:'image/png'});await h.saveFrame(i,new Uint8Array(await png.arrayBuffer()));}
+   const debug=gl.getExtension('WEBGL_debug_renderer_info'),rendererActual=debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);
+   const result={schema:'private-native-walk-v1',cfg,rendererActual,figureFinish:h.renderer().figureFinish,swingSoleClearance:h.renderer().swingSoleClearance,requestAt,acceptedAt,actualReceipt:receipt,actualEnd,frames,steps:trace.filter(q=>q.kind==='draw').map(q=>({ms:q.at-start,sim:q.sim/1000,root:q.root,ground:q.locomotion==='ground'})),residues,captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],scope:'ordinary production requestAnimationFrame clock, real owned menu and HWND; passive own canvas snapshots matched to most recent native acknowledgment; no manual step/draw loop; capture rate separate from draw submission and GPU/DWM completion',metrics:'own actual WebGL draw submission, nonblocking sampled GPU fence; optional global DWM timing (not per-HWND display proof)',ordinaryRaf:{mode:cfg.rafMode,start,drawSerial,dropped,trace}};
+   await h.saveReport(result);return {form:cfg.form,mode:cfg.mode,rafMode:cfg.rafMode,frames:frames.length,actualDrawSubmissions:drawSerial,dropped,elapsed:ended-start,actualReceipt:receipt};
+ }finally{h.stopOrdinaryRaf();for(const f of fences)gl.deleteSync(f.sync);}
 }

@@ -39,7 +39,12 @@ export async function checkIdleResources(h){
       async function waitVisible(v){const until=performance.now()+10000;while(performance.now()<until){if(!!active()===v&&visibleState().hidden===!v&&(!v||!document.hidden))return;await sleep(100);}throw Error('private background visibility refused '+JSON.stringify(visibleState()));}
       // Use existing native tray show/hide and production RAF, explicit lock on autonomy (not rendering).
       await control('show');await waitVisible(true);await invoke('window_location',{target:[.5,1],stroll:null});await h.syncNav();await permit(false);await visibility();
-      if(h.idleLifecycleCheck){
+      if(h.awakeSitCheck){
+        h.setStage('private awake sit actual menu and RAF');
+        const {checkAwakeSit}=await import('./check_awake_sit.mjs');
+        const result=await checkAwakeSit({...h,controls:{...controls,probe:resourceProbe}},control);
+        await invoke('desktop_verify',{passed:result.passed,stage:JSON.stringify(result)});
+      }else if(h.idleLifecycleCheck){
         const {checkIdleLifecycle}=await import('./check_idle_lifecycle.mjs');
         const life=await checkIdleLifecycle({invoke,control,controls:{...controls,probe:resourceProbe},pauseAway,switchForm,posture,permit,poll,quietEvidence,counts,visibleState,waitVisible,idleClock});
         await invoke('desktop_verify',{passed:life.passed===true,stage:JSON.stringify({idleLifecycle:true,...life})});

@@ -18,13 +18,14 @@ export function groundWorkspaceSpan(travelWidthInWindows, referenceHalfWidth, ri
 export function createGroundCalibration(state,measure) {
   let rig=null,epoch=0,verified=false;
   const refresh=async()=>{
-    const token=++epoch,{view,nav,halfWidth}=state(),selected=rig;verified=false;
+    const token=++epoch,{view,nav,halfWidth,physicalWidth}=state(),selected=rig;verified=false;
     if(!view||!selected||!nav)return false;
     try{
       const [ratios,point]=await measure();
       if(token!==epoch||view!==state().view||selected!==rig)return false;
       const span=groundWorkspaceSpan(ratios?.[0],halfWidth,selected,p=>view.projectPoint(p));
-      const changed=nav.setGroundSpan(span,point);
+      const measuredTravelPx=Number.isFinite(physicalWidth)&&physicalWidth>0?physicalWidth*ratios?.[0]:null;
+      const changed=nav.setGroundSpan(span,point,measuredTravelPx);
       verified=span!==null&&Array.isArray(point)&&point.length===2&&point.every(n=>Number.isFinite(n)&&n>=0&&n<=1);
       return changed;
     }catch{return false;}

@@ -126,6 +126,7 @@ def main():
     parser.add_argument('--test-package-texture-pixels',action='store_true',help='Separate isolated native offscreen actual Q/M all-vs-sampled RGBA comparison.')
     parser.add_argument('--with-sampled-textures',action='store_true',help='Only private resource replay uses sampled model texture uploads; keep original cadence.')
     parser.add_argument('--with-idle-lifecycle',action='store_true',help='Separate private 30Hz interaction lifecycle (no A/B/A timing).')
+    parser.add_argument('--with-awake-sit',action='store_true',help='Actual isolated awake sit/nap/wake menu, full-rate 31s per form.')
     parser.add_argument('--with-idle-activity',action='store_true',help='Short private 30Hz book and owner ground travel + fresh return (no lifecycle TTL or A/B/A timing).')
     parser.add_argument('--with-idle-30hz',action='store_true',help='Only private idle resource replay uses candidate paired cadence.')
     parser.add_argument('--test-package-memory-edit',action='store_true',help='Native edit, close/reopen on isolated preview with disposable profile.')
@@ -137,6 +138,7 @@ def main():
     parser.add_argument('--figure-finish',choices=['skin-contact'],help='Optional existing skin-contact check in ordinary combined desk')
     parser.add_argument('--test-package-desk',action='store_true',help='Actual own blue/gold desk in isolated packaged Q, physical input not injected.')
     parser.add_argument('--test-package-body',action='store_true',help='Test two-sided, low-latency reading response on the actual preview models, on the private desktop only.')
+    parser.add_argument('--with-anatomical-touch',action='store_true',help='Private packaged real anatomy detail and owned child mouse message/receipt verifier; no global input.')
     parser.add_argument('--test-package-editor',action='store_true',help='Run the private native routing and scale-anchor fixture on the actual isolated preview executable.')
     parser.add_argument('--with-own-hand-journey',action='store_true',help='Observe the real offline walk, independently measured HWND arrival and one autonomous hand-toy contact after an owner demonstration. No clock advance or injected outcome.')
     parser.add_argument('--gesture-support-rig',action='store_true',help='Gestures only: use the two allowlisted private organic-Y rigs to exercise genuinely established tail support.')
@@ -151,6 +153,9 @@ def main():
         mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_idle_profile','expect_rear_hair_idle_trial')]
         if not opts.package or not opts.system_renderer or mixed:parser.error('Ordinary idle profile observation requires only --package, --system-renderer and --test-package-idle-profile')
     if opts.expect_rear_hair_idle_trial and opts.test_package_idle_profile not in ('active','rollback'):parser.error('Rear paint idle trial requires the exact active or full-rate observer')
+    if opts.with_awake_sit:
+        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_resource','with_awake_sit')]
+        if not opts.package or not opts.system_renderer or not opts.test_package_resource or mixed:parser.error('Awake sit requires only isolated package system renderer and resource observer')
     idle_expected=opts.test_package_idle_profile=='active'
     if opts.own_bubble_egress:opts.own_bubble_flow=True
     if opts.own_bubble_flow:
@@ -171,6 +176,7 @@ def main():
     if opts.with_own_desk_chat and not opts.test_package_desk:parser.error('--with-own-desk-chat requires --test-package-desk')
     if opts.test_package_desk and (not opts.package or opts.test_package_body or opts.test_package_air_ball or opts.test_package_editor):parser.error('--test-package-desk requires its own isolated --package replay')
     if opts.test_package_body and (not opts.package or opts.test_package_air_ball): parser.error('--test-package-body requires its own --package replay')
+    if opts.with_anatomical_touch and not (opts.test_package_body and opts.package and opts.system_renderer): parser.error('--with-anatomical-touch requires --test-package-body --package --system-renderer')
     if opts.test_package_editor and (not opts.package or opts.test_package_air_ball or opts.test_package_body): parser.error('--test-package-editor requires its own --package replay')
     if opts.test_package_air_ball and not opts.package: parser.error('--test-package-air-ball requires --package')
     if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
@@ -203,8 +209,11 @@ def main():
     if opts.package:
         exe=opts.package.resolve(strict=True)
         deliveries=(ROOT/'.local/deliveries').resolve()
-        if exe.name.lower()!='aqua.exe' or exe.parent.parent!=deliveries:
-            raise SystemExit('Choose an Aqua.exe in this checkout\'s .local/deliveries directory.')
+        # One disposable research binary is reused for the actual WebView2 checks.
+        # Never turn this harness into a launcher for an arbitrary program.
+        private_exe=(ROOT/'.local/reviews/runtime/body-contact-preview/Aqua.exe').resolve()
+        if exe.name.lower()!='aqua.exe' or (exe.parent.parent!=deliveries and exe!=private_exe):
+            raise SystemExit('Choose the isolated research preview or a package of this checkout.')
         flag='--verify-actions'  # A non-input desktop has no Explorer notification tray.
         if exe.parent.name.endswith('-preview'): flag+=' --require-isolated-preview'
         if opts.test_package_air_ball:
@@ -213,6 +222,7 @@ def main():
         if opts.test_package_body:
             if not exe.parent.name.endswith('-preview'): raise SystemExit('Body replay requires the isolated preview.')
             flag+=' --with-reading-body-tap'
+            if opts.with_anatomical_touch:flag+=' --with-anatomical-touch'
         if opts.test_package_memory_edit:
             if not exe.parent.name.endswith('-preview'):raise SystemExit('Memory edit requires isolated preview.')
             flag+=' --with-memory-edit'
@@ -223,6 +233,7 @@ def main():
         if opts.test_package_resource:
             if not exe.parent.name.endswith('-preview'):raise SystemExit('Resource check requires isolated preview.')
             flag+=' --with-resource-check'
+            if opts.with_awake_sit:flag+=' --with-awake-sit'
             if opts.with_idle_30hz:flag+=' --with-idle-30hz'
             if opts.with_idle_lifecycle:flag+=' --with-idle-lifecycle'
             if opts.with_idle_activity:flag+=' --with-idle-activity'
@@ -314,10 +325,10 @@ def main():
                         if opts.test_package_texture_pixels and text.startswith(('desktop verification true {','desktop verification false {')):
                             try:texture_report.append(json.loads(text.split(' ',3)[3]))
                             except ValueError:pass
-                        if resource_job and (text.startswith('desktop verification true {') or (opts.with_idle_lifecycle or opts.with_idle_activity or opts.test_package_idle_profile) and text.startswith('desktop verification false ')):
+                        if resource_job and (text.startswith('desktop verification true {') or (opts.with_idle_lifecycle or opts.with_idle_activity or opts.with_awake_sit or opts.test_package_idle_profile) and text.startswith('desktop verification false ')):
                             try:resource_report.append(json.loads(text.split(' ',3)[3]))
                             except ValueError as ex:
-                                if opts.with_idle_lifecycle or opts.with_idle_activity or opts.test_package_idle_profile:resource_report.append({'passed':False,'error':text.split(' ',3)[3],'rows':[]})
+                                if opts.with_idle_lifecycle or opts.with_idle_activity or opts.with_awake_sit or opts.test_package_idle_profile:resource_report.append({'passed':False,'error':text.split(' ',3)[3],'rows':[]})
                                 else:resource_errors.append(str(ex))
                         if (opts.memory_edit or opts.test_package_memory_edit) and text.startswith(('desktop verification true ','desktop verification false ')):
                             try:memory_report.append(json.loads(text.split(' ',3)[3]))
@@ -353,7 +364,7 @@ def main():
             try:
                 # Contact renders multi-angle occlusion/deformation controls on two full skins in software WebGL;
                 # this is the whole diagnostic budget, not the allowed latency of an individual input.
-                budget_ms=480000 if opts.with_idle_lifecycle else 150000 if opts.with_idle_activity else 300000 if opts.test_package_texture_pixels else 260000 if opts.test_package_idle_profile else 220000 if opts.test_package_resource else 180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
+                budget_ms=300000 if opts.with_anatomical_touch else 480000 if opts.with_idle_lifecycle else 150000 if opts.with_idle_activity else 300000 if opts.test_package_texture_pixels else 260000 if opts.test_package_idle_profile else 220000 if opts.test_package_resource else 180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
                 if wait(child.process,budget_ms)!=0:
                     checked(terminate(child.process,124),'stop timed-out verification host')
                     wait(child.process,3000)
@@ -361,7 +372,21 @@ def main():
                 result=D()
                 checked(exitcode(child.process,C.byref(result)),'read verification exit status')
                 reader.join(1)
-                if resource_job and opts.with_idle_activity:
+                if resource_job and opts.with_awake_sit:
+                    resource_stop.set();sampler.join(2)
+                    report=resource_report[0] if len(resource_report)==1 else {}
+                    report['jobWindows']={}
+                    for name, samples in resource_samples.items():
+                        try:report['jobWindows'][name]=summarize_window(samples)
+                        except (ValueError,IndexError) as error:report['jobWindows'][name]={'error':str(error)}
+                    rows=report.get('rows',[]);sheet=Path(profile)/'awake-sit-sheet.png'
+                    good=result.value==0 and report.get('passed') is True and report.get('awakeSit') is True and [r['form'] for r in rows]==['chibi','mature'] and all(r['actualSit']==r['total'] and r['peaks']>=4 and r['open']/r['total']>.85 and r['touch']['accepted']==1 and r['paired']==0 for r in rows) and not resource_errors and resource_active[0] is None and set(report['jobWindows'])=={'a','a2'} and all('error' not in w for w in report['jobWindows'].values()) and sheet.is_file() and len(report.get('witnesses',[]))==16
+                    report.update({'passed':good,'hostPid':int(child.pid),'exitCode':result.value,'resourceErrors':resource_errors,'physicalInput':False,'screenFPS':None})
+                    out=runtime/f'awake-sit-{int(child.pid)}';out.mkdir(exist_ok=False)
+                    if sheet.is_file():shutil.copyfile(sheet,out/sheet.name)
+                    (out/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                    if not good:raise RuntimeError('Incomplete awake sit witness; see '+str(out))
+                elif resource_job and opts.with_idle_activity:
                     resource_stop.set();sampler.join(2)
                     report=resource_report[0] if len(resource_report)==1 else {}
                     names={r.get('name') for r in report.get('rows',[])}
@@ -590,7 +615,34 @@ def main():
                         raise RuntimeError('Packaged editor-route verification failed or did not run.')
                     verify_packaged_editor_report(json.loads(receipt['report']))
                     print('Verified both packaged forms: native opaque/blank/failure/timeout/late/recovery routing and 12 scale anchors.',flush=True)
-                if opts.test_package_body:
+                if opts.with_anatomical_touch:
+                    slip=Path(profile)/'anatomical-touch-result.json'
+                    saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None
+                    dst=ROOT/'.local/reviews/body-region-touch/native';dst.mkdir(parents=True,exist_ok=True)
+                    if saved is None:raise RuntimeError('Anatomical replay returned no receipt')
+                    try:report=json.loads(saved['report'])
+                    except (TypeError,ValueError):report={'error':saved.get('report')}
+                    report['nativeExitCode']=int(result.value);report['nativePassed']=saved['passed']
+                    (dst/'actual-native.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                    for form in ('chibi','mature'):
+                        sheet=Path(profile)/f'Aqua-anatomical-{form}.png'
+                        if sheet.is_file() and sheet.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n':shutil.copyfile(sheet,dst/sheet.name)
+                    if result.value or saved.get('passed') is not True or report.get('inputMode')!='native-owned-child' or report.get('issues'):
+                        raise RuntimeError('Anatomical verification not complete; actual failure/coverage retained: '+str(dst/'actual-native.json'))
+                    rows=report['rows']
+                    for form in ('chibi','mature'):
+                        selected=[r for r in rows if r.get('form')==form and r.get('posture')=='idle' and r.get('detail')]
+                        names={r['name'] for r in selected}
+                        mandatory={'ear-L','ear-R','face','hair','torso','arm-L','arm-R','foot-L','foot-R','leaf-L','leaf-R'}
+                        assert mandatory<=names<=mandatory|{'hair-side'} and len(selected)==len(names),form
+                        assert all(r['input']=={'down':True,'up':True} and r['counts']['accepted']==1 and not r['fail'] for r in selected),form
+                        assert any(r.get('form')==form and r.get('name')=='reading sleeve/hand' and r['reading'] and not r['fail'] for r in rows),form
+                        for name in ('blank','occluding book prop','short repeat native cooldown','right-ear then face mouse move','guarded repeated accepted'):
+                            assert any(r.get('form')==form and r.get('name')==name and r.get('ok') for r in rows),(form,name)
+                        assert (dst/f'Aqua-anatomical-{form}.png').is_file(),form
+                    assert len(report['receipts'])==2 and all(x['rows']>0 and x['dpr']>0 for x in report['receipts'])
+                    print('Verified actual isolated native child messages, trusted DOM events, depth-picked anatomical contacts and reaction controls.',flush=True)
+                elif opts.test_package_body:
                     slip=Path(profile)/'body-touch-result.json'
                     receipt=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None
                     if result.value or not receipt or receipt.get('passed') is not True:

@@ -95,6 +95,23 @@ pub(crate) fn edge_allowed(state:&DesktopHostState)->bool{
 }
 
 #[cfg(feature = "desktop-tauri")]
+#[tauri::command]
+pub fn desktop_passive_attention(window: Window, state: State<'_, DesktopHostState>) -> bool {
+    if window.label() != "main" || window.is_visible().ok() != Some(true) {
+        return false;
+    }
+    let free = state.control.lock().is_ok_and(|ctl| {
+        ctl.visible && ctl.lively == Some(true) && !ctl.blocked
+            && !ctl.context.is_some_and(|c| c.fullscreen || c.sustained_typing)
+    });
+    // Only this application's registered conversation; once per recognized gesture.
+    free && state.chat.desktop_idle_busy() == Some(false) && state.readback.idle_busy() == Some(false)
+        && window.app_handle().get_webview_window("bubble").is_none_or(|b| {
+            b.is_visible().ok() == Some(false) || b.is_minimized().ok() == Some(true)
+        })
+}
+
+#[cfg(feature = "desktop-tauri")]
 pub(crate) fn readback_allowed(state:&DesktopHostState)->bool{
     // Position lock is independent of speech. A hidden/paused or privacy-blocked owner is not.
     state.control.lock().is_ok_and(|ctl|ctl.visible && !ctl.blocked)
@@ -149,7 +166,7 @@ use verification::{
     toy_check, leaf_hold_check, air_ball_check, desk_chat_check, desk_chat_fixture,
     combined_q_desk_trial_check,
     memory_budget_fixture, packaged_texture_pixel_check, packaged_resource_check,
-    idle_lifecycle_trial, idle_activity_trial, memory_edit_check, gesture_support_check,
+    awake_sit_trial, idle_lifecycle_trial, idle_activity_trial, memory_edit_check, gesture_support_check,
     packaged_review_profile, natural_play_check, natural_play_touch, image_check,
     live_check, roam_check, surface_preview_requested, preview_surface_asset,
     DESK_CHAT_ENTER, DESK_CHAT_RETURN,
@@ -325,6 +342,9 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         && (app.config().identifier!=PREVIEW_ID || !packaged_editor_routing_check()) {
         return Err("Expected a private non-input preview editor verification.".into());
     }
+    if std::env::args().any(|a|a=="--with-anatomical-touch")&&(app.config().identifier!=PREVIEW_ID||!verification::anatomical_touch_check()){
+        return Err("Anatomical touch requires its exact isolated non-input preview fixture.".into());
+    }
     if std::env::args().any(|a|a=="--with-resource-check") && (app.config().identifier!=PREVIEW_ID || !packaged_resource_check()){return Err("Expected a private resource verification.".into());}
     if std::env::args().any(|a|a=="--with-texture-pixels")&&(app.config().identifier!=PREVIEW_ID||!packaged_texture_pixel_check()){return Err("Expected a private texture pixel verification.".into());}
     if std::env::args().any(|a|a=="--with-memory-edit"){
@@ -336,6 +356,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|a|a=="--with-idle-lifecycle")&&(app.config().identifier!=PREVIEW_ID||!idle_lifecycle_trial()){return Err("Idle lifecycle requires the private 30Hz trial.".into());}
     if std::env::args().any(|a|a=="--with-idle-activity")&&(app.config().identifier!=PREVIEW_ID||!idle_activity_trial()){return Err("Idle activity requires its own private 30Hz trial.".into());}
     if std::env::args().any(|a|a=="--with-sampled-textures")&&(app.config().identifier!=PREVIEW_ID||!packaged_resource_check()||std::env::args().any(|a|a=="--with-idle-30hz")){return Err("Sampled textures require a separate isolated resource trial.".into());}
+    if std::env::args().any(|a|a=="--with-awake-sit")&&(app.config().identifier!=PREVIEW_ID||!awake_sit_trial()){return Err("Awake sit requires its own private non-input resource observer.".into());}
     if walk_verification::requested(){walk_verification::prepare(&app.config().identifier)?;}
     let idle_args=std::env::args().skip(1).collect::<Vec<_>>();
     let idle_observer=idle_profile::observer_admitted(&app.config().identifier,&idle_args);
@@ -704,7 +725,10 @@ pub fn window_location(
     {
         return Err("自主移动已结束。".into());
     }
-    position(&window, target)
+    let start=walk_verification::placement_begin(target);
+    let result=position(&window,target);
+    walk_verification::placement_end(&window,&state,target,start,&result);
+    result
 }
 
 #[cfg(feature = "desktop-tauri")]
@@ -795,6 +819,7 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     });
     // This opt-in is visual-only, confined to the audited isolated executable.
     result["figureFinish"] = if app.config().identifier == PREVIEW_ID && state.preview_air_ball && std::env::args().any(|a| a == "--figure-finish=skin-contact") { "skin-contact" } else { "painted" }.into();
+    result["anatomicalTouchCheck"]=(state.preview_air_ball && verification::anatomical_touch_check()).into();
     result["groundWalkCheck"]=walk_verification::status(&app.config().identifier,&state);
     if state.walking_profile{
         result["walkingProfile"]=walking_profile::PROFILE.into();
@@ -820,6 +845,7 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     }
     result["idleLifecycleCheck"]=(state.preview_air_ball&&idle_lifecycle_trial()).into();
     result["idleActivityCheck"]=(state.preview_air_ball&&idle_activity_trial()).into();
+    result["awakeSitCheck"]=(state.preview_air_ball&&awake_sit_trial()).into();
     result["resourceSampledTextures"]=(state.preview_air_ball&&packaged_resource_check()&&std::env::args().any(|a|a=="--with-sampled-textures")&&!std::env::args().any(|a|a=="--with-idle-30hz")).into();
     result["texturePixelsCheck"]=(state.preview_air_ball&&packaged_texture_pixel_check()).into();
     let desk_reload = state.preview_air_ball && packaged_own_desk_check() && std::env::args().any(|a|a=="--with-own-desk-reload");
@@ -1145,6 +1171,11 @@ pub fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<String>) ->
     verification::desktop_pose_sheet(window,png,kind)
 }
 
+#[cfg(all(feature="desktop-tauri",target_os="windows"))]
+#[tauri::command]
+pub async fn verify_anatomical_mouse(window:Window,state:State<'_,DesktopHostState>,action:String,point:[f64;2])->Result<serde_json::Value,String>{
+    verification::anatomical_mouse(window,state,action,point).await
+}
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
 pub fn verify_own_desk_menu(window:Window,state:State<'_,DesktopHostState>)->Result<[i32;2],String>{

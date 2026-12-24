@@ -13,6 +13,47 @@ const MAX_REPORT: usize = 8 * 1024 * 1024;
 const DIR: &str = "walk-check";
 const REPORT: &str = "walk-report.json";
 
+// Only admitted private RAF runs enable this. Normal production window writes
+// do not query a timer/desktop or allocate a trace.
+static RAF_TRACE: std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+static PLACEMENTS: std::sync::Mutex<Vec<serde_json::Value>>=std::sync::Mutex::new(Vec::new());
+fn qpc()->Option<i64>{
+    use windows_sys::Win32::System::Performance::QueryPerformanceCounter;
+    let mut n=0;if unsafe{QueryPerformanceCounter(&mut n)}!=0{Some(n)}else{None}
+}
+fn native_clock(composition:bool)->serde_json::Value{
+    use windows_sys::Win32::{System::Performance::QueryPerformanceFrequency,Graphics::Dwm::{DwmGetCompositionTimingInfo,DWM_TIMING_INFO}};
+    let mut frequency=0;let frequency=if unsafe{QueryPerformanceFrequency(&mut frequency)}!=0{Some(frequency)}else{None};
+    let mut d=serde_json::Value::Null;
+    if composition{
+        let mut t=DWM_TIMING_INFO::default();t.cbSize=std::mem::size_of::<DWM_TIMING_INFO>() as u32;
+        // Windows 8.1+ requires NULL; this is a compositor-wide clock, NOT a
+        // per-HWND or WebView present identity. Never force a DwmFlush.
+        let hr=unsafe{DwmGetCompositionTimingInfo(std::ptr::null_mut(),&mut t)};
+        if hr>=0{
+            // Packed Win32 structure: copy values before serializing.
+            let (vblank,refresh_period,displayed,display_qpc,submitted,missed)=(t.qpcVBlank,t.qpcRefreshPeriod,t.cFramesDisplayed,t.qpcFrameDisplayed,t.cFrameSubmitted,t.cFramesMissed);
+            d=serde_json::json!({"scope":"global compositor, not this surface","vblankQpc":vblank,"refreshPeriodQpc":refresh_period,"framesDisplayed":displayed,"frameDisplayedQpc":display_qpc,"framesSubmitted":submitted,"framesMissed":missed});
+        }else{d=serde_json::json!({"scope":"global compositor","unavailableHresult":hr});}
+    }
+    serde_json::json!({"qpc":qpc(),"frequency":frequency,"dwm":d})
+}
+pub(super) fn placement_begin(target:Option<[f64;2]>)->Option<i64>{
+    (target.is_some()&&RAF_TRACE.load(std::sync::atomic::Ordering::Relaxed)).then(qpc).flatten()
+}
+pub(super) fn placement_end(window:&Window,state:&DesktopHostState,target:Option<[f64;2]>,begin:Option<i64>,result:&Result<[f64;2],String>){
+    let Some(begin)=begin else{return};
+    let end=qpc();
+    let Some((cfg,_))=admitted(&window.app_handle().config().identifier,state)else{return};
+    if cfg.raf.is_none()||window.label()!="main"{return;}
+    let measurement=sample(window,state,cfg).ok();
+    if let Ok(mut rows)=PLACEMENTS.lock(){if rows.len()<2048{
+        let seq=rows.len();
+        rows.push(serde_json::json!({"seq":seq,"target":target,"requestedQpc":begin,"returnedQpc":end,"actual":result.as_ref().ok(),"error":result.as_ref().err(),"sample":measurement}));
+    }}
+}
+
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct WalkConfig {
     form: &'static str,
@@ -22,6 +63,8 @@ pub(super) struct WalkConfig {
     mirrored: bool,
     desk: bool,
     classic: bool,
+    soft_hem: bool,
+    raf: Option<&'static str>,
 }
 
 impl WalkConfig {
@@ -30,7 +73,7 @@ impl WalkConfig {
     fn seed(self)->u64{if self.mirrored{1}else{SEED}}
     fn figure_finish(self)->&'static str{if self.skin_only{"skin-only"}else if self.finish{"skin-contact"}else{"painted"}}
     fn json(self) -> serde_json::Value {
-        serde_json::json!({"form":self.form,"mode":self.mode,"figureFinish":self.figure_finish(),"start":self.start(),"target":self.target(),"seed":self.seed(),"deskHandoff":self.desk,"classicPaint":self.classic})
+        serde_json::json!({"form":self.form,"mode":self.mode,"figureFinish":self.figure_finish(),"start":self.start(),"target":self.target(),"seed":self.seed(),"deskHandoff":self.desk,"classicPaint":self.classic,"softHem":self.soft_hem,"rafMode":self.raf})
     }
 }
 
@@ -43,6 +86,8 @@ fn config(args: &[String]) -> Option<WalkConfig> {
     let mut mirrored = false;
     let mut desk = false;
     let mut classic = false;
+    let mut soft_hem = false;
+    let mut raf = None;
     let mut required = [false; 3];
     for arg in args {
         match arg.as_str() {
@@ -69,7 +114,11 @@ fn config(args: &[String]) -> Option<WalkConfig> {
             "--figure-finish=skin-contact" if !finish&&!skin_only => finish = true,
             "--figure-finish=skin-only" if !skin_only&&!finish => skin_only = true,
             "--classic-paint" if !classic => classic = true,
+            "--with-walk-soft-hem" if !soft_hem => soft_hem = true,
             "--with-walk-control" if !control => control = true,
+            "--with-walk-raf=legacy" | "--with-walk-raf=commit" if raf.is_none() => {
+                raf=Some(if arg.ends_with("=legacy"){"legacy"}else{"commit"});
+            }
             _ => return None,
         }
     }
@@ -77,7 +126,9 @@ fn config(args: &[String]) -> Option<WalkConfig> {
     (required.into_iter().all(|x|x) && (mode!="footfall" || form=="mature")
         && (!matches!(mode,"qslow"|"qstride") || form=="chibi")
         && (!desk || form=="chibi" && matches!(mode,"support"|"package") && !finish && !mirrored)
-        && (!skin_only||form=="mature"&&mode=="package"&&!classic&&!desk)&& (!classic||mode=="package"&&!finish)&& control==(mode=="baseline")).then_some(WalkConfig{form,mode,finish,skin_only,mirrored,desk,classic})
+        && (!skin_only||form=="mature"&&mode=="package"&&!classic&&!desk)&& (!classic||mode=="package"&&!finish)&& control==(mode=="baseline")
+        && (raf.is_none()||mode=="package"&&!finish&&!skin_only&&!desk&&!classic)
+        && (!soft_hem || form=="chibi"&&mode=="package"&&!finish&&!skin_only&&!desk&&!classic&&raf!=Some("legacy"))).then_some(WalkConfig{form,mode,finish,skin_only,mirrored,desk,classic,soft_hem,raf})
 }
 
 pub(super) fn desk_args(args:&[String])->bool{config(args).is_some_and(|c|c.desk)}
@@ -101,8 +152,10 @@ fn admission(identifier: &str) -> Option<(WalkConfig, PathBuf)> {
 // Create a new, named output directory. Existing data, symlinks, or a second
 // attempt in this same profile are never overwritten or reused.
 pub(super) fn prepare(identifier: &str) -> Result<(), String> {
-    let (_, profile) = admission(identifier).ok_or("仅独立非输入试用桌面散步验收。")?;
-    fs::create_dir(profile.join(DIR)).map_err(|e| format!("新散步记录目录不可用：{e}"))
+    let (cfg, profile) = admission(identifier).ok_or("仅独立非输入试用桌面散步验收。")?;
+    fs::create_dir(profile.join(DIR)).map_err(|e| format!("新散步记录目录不可用：{e}"))?;
+    if cfg.raf.is_some(){RAF_TRACE.store(true,std::sync::atomic::Ordering::Relaxed);}
+    Ok(())
 }
 
 fn admitted(identifier: &str, state: &DesktopHostState) -> Option<(WalkConfig, PathBuf)> {
@@ -157,6 +210,8 @@ struct Sample {
     location: [f64;2],
     dpi: u32,
     visible: bool,
+    #[serde(skip_serializing_if="Option::is_none")]
+    clock: Option<serde_json::Value>,
 }
 
 fn sample(window: &Window, state: &DesktopHostState, cfg: WalkConfig) -> Result<Sample,String> {
@@ -189,7 +244,7 @@ fn sample(window: &Window, state: &DesktopHostState, cfg: WalkConfig) -> Result<
     }
     let (_,location)=placement(work.origin,work.size,size,pos,None)?;
     let x=i64::from(work.origin[0]);let y=i64::from(work.origin[1]);
-    Ok(Sample{client,rect,work:[x,y,x+i64::from(work.size[0]),y+i64::from(work.size[1])],location,dpi,visible:true})
+    Ok(Sample{client,rect,work:[x,y,x+i64::from(work.size[0]),y+i64::from(work.size[1])],location,dpi,visible:true,clock:cfg.raf.map(|_|native_clock(true))})
 }
 
 #[tauri::command]
@@ -249,13 +304,14 @@ fn same_walk_record(a:&MotionRecord,b:&MotionRecord)->bool{
 fn report_cfg_ok(cfg:WalkConfig,report:&serde_json::Value)->bool{
     let actual=&report["cfg"];
     report.is_object()&&report["schema"]=="private-native-walk-v1"&&actual["form"]==cfg.form
-        &&actual["mode"]==cfg.mode&&actual["figureFinish"]==cfg.figure_finish()&&actual["seed"].as_u64()==Some(cfg.seed())&&actual["deskHandoff"].as_bool()==Some(cfg.desk)&&actual["classicPaint"].as_bool()==Some(cfg.classic)
+        &&actual["mode"]==cfg.mode&&actual["figureFinish"]==cfg.figure_finish()&&actual["seed"].as_u64()==Some(cfg.seed())&&actual["deskHandoff"].as_bool()==Some(cfg.desk)&&actual["classicPaint"].as_bool()==Some(cfg.classic)&&actual["softHem"].as_bool()==Some(cfg.soft_hem)
+        && actual["rafMode"].as_str()==cfg.raf
         &&serde_json::from_value::<[f64;2]>(actual["start"].clone()).is_ok_and(|p|near(p,cfg.start(),1e-12))
         &&serde_json::from_value::<[f64;2]>(actual["target"].clone()).is_ok_and(|p|near(p,cfg.target(),1e-12))
 }
 
 #[tauri::command]
-pub fn desktop_walk_report(window:Window,state:State<'_,DesktopHostState>,report:serde_json::Value)->Result<(),String>{
+pub fn desktop_walk_report(window:Window,state:State<'_,DesktopHostState>,mut report:serde_json::Value)->Result<(),String>{
     let (cfg,dir)=main_gate(&window,&state)?;
     let actual=arrived(&window,&state,cfg)?;
     if !report_cfg_ok(cfg,&report){return Err("散步记录未使用本次真实方向和步态预设。".into());}
@@ -267,6 +323,13 @@ pub fn desktop_walk_report(window:Window,state:State<'_,DesktopHostState>,report
         if !fs::symlink_metadata(path).is_ok_and(|m|m.file_type().is_file()&&m.len()>=33&&m.len()<=MAX_PNG as u64){
             return Err("散步记录缺少实际采集帧。".into());
         }
+    }
+    if cfg.raf.is_some(){
+        if report["ordinaryRaf"]["mode"].as_str()!=cfg.raf||
+            !report["ordinaryRaf"]["trace"].is_array(){return Err("缺少真实普通RAF时序。".into());}
+        let records=PLACEMENTS.lock().map_err(|_|"散步位置时序不可读取。")?;
+        if records.is_empty()||records.len()>=2048{return Err("普通路线实际位置记录缺失或超限。".into());}
+        report["nativePlacementWitnesses"]=serde_json::Value::Array(records.clone());
     }
     let bytes=serde_json::to_vec(&report).map_err(|e|e.to_string())?;
     if bytes.len()>MAX_REPORT {return Err("散步记录超限。".into());}
@@ -337,6 +400,22 @@ mod tests{
             report["cfg"]["figureFinish"]="skin-contact".into();assert!(!report_cfg_ok(m,&report));
             mirror.push("--with-walk-mirror".into());assert!(config(&mirror).is_none());
         }
+        for form in ["chibi","mature"]{
+            for mode in ["legacy","commit"]{
+                let mut a=flags(form,"package");a.push(format!("--with-walk-raf={mode}"));
+                assert_eq!(config(&a).unwrap().raf,Some(mode));
+                a.push("--with-walk-raf=legacy".into());assert!(config(&a).is_none());
+            }
+            for extra in ["--with-walk-desk-handoff","--classic-paint","--figure-finish=skin-contact"]{
+                let mut a=flags(form,"package");a.push("--with-walk-raf=commit".into());a.push(extra.into());assert!(config(&a).is_none());
+            }
+            let mut a=flags(form,"support");a.push("--with-walk-raf=commit".into());assert!(config(&a).is_none());
+        }
+        let mut hem=flags("chibi","package");hem.push("--with-walk-soft-hem".into());
+        assert!(config(&hem).is_some_and(|c|c.soft_hem));
+        let mut both=hem.clone();both.push("--with-walk-mirror".into());both.push("--with-walk-raf=commit".into());assert!(config(&both).is_some_and(|c|c.soft_hem));
+        for extra in ["--with-walk-soft-hem","--with-walk-desk-handoff","--classic-paint","--figure-finish=skin-contact","--with-walk-raf=legacy"]{let mut bad=hem.clone();bad.push(extra.into());assert!(config(&bad).is_none());}
+        for (form,mode) in [("mature","package"),("chibi","support"),("chibi","baseline")]{let mut bad=flags(form,mode);bad.push("--with-walk-soft-hem".into());assert!(config(&bad).is_none());}
         assert!(config(&flags("q","body")).is_none());
         assert!(config(&flags("chibi","candidate")).is_none());
     }
