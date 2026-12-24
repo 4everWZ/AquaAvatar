@@ -29,7 +29,7 @@ export function createRouteSupport(){
     }
     if(handoffWitness!==undefined&&handoffWitness!==null&&typeof handoffWitness!=='function'){calibration=witness=null;reset();return false;}
     if(measuredFootfalls===true){footfall=createFootfallPlanner(info);if(!footfall){calibration=witness=null;reset();return false;}}
-    calibration={half:info.half,scale:info.scale,pivot:[...info.pivot],ankleL:[...info.ankleL],ankleR:[...info.ankleR]};
+    calibration={keepTurnChart:measuredFootfalls===true,half:info.half,scale:info.scale,pivot:[...info.pivot],ankleL:[...info.ankleL],ankleR:[...info.ankleR]};
     witness=handoffWitness??null;reset();return true;
   }
   function neutralFeet(root,yaw,w){
@@ -174,7 +174,20 @@ export function createRouteSupport(){
       if(r.phase==='travel')planned=footfall.plan({frame,heading:r.heading,target,nav,distance});
       else {footfall.reset();if(r.phase==='settle'&&!r.replant)planned={holdStep:true};}
     }
-    last={phase:r.phase,heading:r.heading,support:loadSide??support??null,preload:shift,compression,
+    const useTurnChart=calibration?.keepTurnChart===true;
+    const flying=useTurnChart?sides.find(side=>!frame.footContacts[side].planted):undefined;
+    // Keep the physical ankle chart of an already-airborne turning foot.
+    // An intent phase transition does not replace its coordinate system.
+    const turnOwned=useTurnChart&&(r.phase==='turn'||(flying&&last?.turnFeet));
+    const turnFeet=turnOwned?neutralFeet(root,yaw,frame.footReferenceHalfWidth??.062):undefined;
+    // The root may brake, but a previously admitted actual swing still has
+    // its frozen landing. Only explicit user interrupt retires it.
+    if(useTurnChart&&r.phase==='brake'&&flying&&last?.plannedSwing?.side===flying&&!r.interrupted)
+      planned={holdStep:true,plannedSwing:last.plannedSwing};
+    // Explicit stop retires the old landing; an airborne foot seeks the
+    // actual current neutral chart before normal final contact acceptance.
+    const stopFeet=useTurnChart&&r.phase==='settle'&&flying&&!r.replant?neutralFeet(root,yaw,frame.footReferenceHalfWidth??.062):undefined;
+    last={phase:r.phase,heading:r.heading,turnFeet:turnFeet??stopFeet,support:loadSide??support??null,preload:shift,compression,
       requested,gain,distance,forceSwing,holdStep,lead,...planned,parkYaw:yawGoal,finalTrigger,finalFeet,replant:!!r.replant,geometryCalibrated:!!calibration};
     return last;
   }

@@ -361,7 +361,7 @@ export function createConstraintsLayer(options = {}) {
     const hipRZ = rootZ - HIP_HALF_WIDTH * sinY;
     const hipY = Math.max(0.18, HIP_HEIGHT + q[2]);
 
-    const anchorL=routeSupport?.finalFeet?.L??[hipLX,hipLZ],anchorR=routeSupport?.finalFeet?.R??[hipRX,hipRZ];
+    const anchorL=routeSupport?.finalFeet?.L??routeSupport?.turnFeet?.L??[hipLX,hipLZ],anchorR=routeSupport?.finalFeet?.R??routeSupport?.turnFeet?.R??[hipRX,hipRZ];
     const distL = Math.hypot(feet.L.x - anchorL[0], feet.L.z - anchorL[1]);
     const distR = Math.hypot(feet.R.x - anchorR[0], feet.R.z - anchorR[1]);
     const learned = navigation?.source === 'neural';
