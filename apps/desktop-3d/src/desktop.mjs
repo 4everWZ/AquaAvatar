@@ -1107,6 +1107,7 @@ function diagnostics() {
 }
 function diagnosticHost() {
   return {$,invoke,notice,permit,posture,bubble,engine,wire,switchForm,finishMovement,tailSpan,
+    activitySupport:()=>({floor:floorSitOwner.enabled(),revision:shelfVersion,posture:currentPosture}),
     get nav(){return nav;},get renderer(){return renderer;},get form(){return form;},
     get stroll(){return stroll;},get grant(){return grant;},get generation(){return generation;},
     get frame(){return frame;},set frame(value){frame=value;},get stage(){return stage;},set stage(value){stage=value;}

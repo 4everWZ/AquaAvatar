@@ -135,11 +135,17 @@ export async function checkActions(host) {
     if (host.form !== next) await switchForm(next);
     for (const action of ['sit','read','eat','nap','idle','stroll','invite']) {
       host.stage = host.form+' '+action;
-      pending = null;
+      pending = null;const before=host.activitySupport();
       $('[data-action=actions]').click();
       if ($('#actions').hidden) throw Error('closed menu');
       $('[data-posture='+action+']').click();
+      const available=before.floor;
       const life = await pending;
+      if(action==='nap'&&!available){
+        const after=host.activitySupport();
+        if(life||after.floor||before.revision!==after.revision||before.posture!==after.posture||after.posture==='nap'||!$('#notice').textContent.includes('地面休息姿势'))throw Error('uncertified sleep request changed activity or did not explain its refusal');
+        sample('nap unavailable: no floor');continue;
+      }
       if (!life) throw Error('missing receipt');
       if (action === 'invite') continue;
       if (action === 'stroll') {
