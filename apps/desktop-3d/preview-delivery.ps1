@@ -53,11 +53,20 @@ function Test-PreviewRoundedContact($Flags) {
     $flag=$Flags.PSObject.Properties['RoundedMatureContact']
     return ($null -ne $flag -and $flag.Value -is [bool] -and $flag.Value)
 }
+function Test-PreviewMatureFloor($Flags) {
+    $flag=$Flags.PSObject.Properties['ReviewedMatureFloorRest']
+    return ($null -ne $flag -and $flag.Value -is [bool] -and $flag.Value)
+}
 function Get-PreviewExpectedFiles($Flags) {
     $known=@($Flags.PSObject.Properties.Name | Sort-Object)
     $permitted=@($script:PreviewFlags)
     $rounded=Test-PreviewRoundedContact $Flags
     if($rounded){$permitted+='RoundedMatureContact'}
+    $floor=Test-PreviewMatureFloor $Flags
+    if($floor){
+        if(!$rounded){throw '常规地坐裁片没有配套圆梢常规版。'}
+        $permitted+='ReviewedMatureFloorRest'
+    }
     if (Compare-Object @($permitted | Sort-Object) $known -CaseSensitive) { throw '未知的构建选项。' }
     if($rounded -and !($Flags.ReviewedCombinedChibi -and $Flags.ReviewedWalkingProfile -and $Flags.ReviewedRearHair -and $Flags.ReviewedQuietIdle -and !$Flags.RearHairQuietIdleTrial)){throw '圆梢常规版须使用同一套整身、步态、后发与双形态静息资格。'}
     foreach($k in $script:PreviewFlags){if($Flags.$k -isnot [bool]){throw "构建选项无效：$k"}}
@@ -70,6 +79,7 @@ function Get-PreviewExpectedFiles($Flags) {
     if($Flags.ReviewedWalkingProfile){$files+='models/walking-profile.json'}
     if($Flags.ReviewedQuietIdle){$files+='models/idle-profile.json'}
     if($Flags.ReviewedRearHair){$files+='models/q-rear-34-35.png'}
+    if($floor){$files+='models/mature-floor-rest.chart.json'}
     @($files | Sort-Object)
 }
 function Get-PreviewRequiredGates($Flags) {
@@ -77,6 +87,7 @@ function Get-PreviewRequiredGates($Flags) {
     $gates=@('native-package','air-ball-journey','body-contact','editor-routing','memory-edit')
     if($Flags.ReviewedChibiExpression -or $Flags.ReviewedCombinedChibi){$gates+='desk'}
     if(Test-PreviewRoundedContact $Flags){$gates+='anatomical-contact'}
+    if(Test-PreviewMatureFloor $Flags){$gates+='mature-floor-sit'}
     if($Flags.ReviewedWalkingProfile){$gates+=@('walk-chibi','walk-chibi-mirror','walk-mature','walk-mature-mirror')}
     if($Flags.ReviewedRearHair){$gates+=@('classic-desk','classic-walk')}
     if($Flags.ReviewedRearHair -and $Flags.ReviewedQuietIdle){$gates+=@('idle-active','idle-rollback','idle-pair')}

@@ -49,6 +49,12 @@ try{
  $rf=$flags.PSObject.Copy();$rf|Add-Member -NotePropertyName RoundedMatureContact -NotePropertyValue $true
  Check ((Get-PreviewRequiredGates $rf) -ccontains 'anatomical-contact') 'rounded contact variant requires observed live regional response'
  Check ((Get-PreviewRequiredGates $flags) -cnotcontains 'anatomical-contact') 'old sealed variants keep their verification contract'
+ $ff=$rf.PSObject.Copy();$ff|Add-Member -NotePropertyName ReviewedMatureFloorRest -NotePropertyValue $true
+ Check ((Get-PreviewExpectedFiles $ff) -ccontains 'models/mature-floor-rest.chart.json') 'floor chart is in the exact opted-in bundle'
+ Check ((Get-PreviewRequiredGates $ff) -ccontains 'mature-floor-sit') 'floor package requires its actual menu and support witness'
+ Check ((Get-PreviewExpectedFiles $rf) -cnotcontains 'models/mature-floor-rest.chart.json') 'unchanged rounded bundles do not acquire or require a floor chart'
+ $ff.PSObject.Properties.Remove('RoundedMatureContact')
+ Fails {Get-PreviewExpectedFiles $ff} 'floor admission needs the measured rounded M pair'
  $rf.ReviewedRearHair=$false
  Fails {Get-PreviewExpectedFiles $rf} 'rounded variant cannot substitute unknown paint or lose dual quiet admission'
  $one=Candidate 'a111111'

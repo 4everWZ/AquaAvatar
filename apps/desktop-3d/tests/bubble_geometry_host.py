@@ -127,6 +127,7 @@ def main():
     parser.add_argument('--test-package-texture-pixels',action='store_true',help='Separate isolated native offscreen actual Q/M all-vs-sampled RGBA comparison.')
     parser.add_argument('--with-sampled-textures',action='store_true',help='Only private resource replay uses sampled model texture uploads; keep original cadence.')
     parser.add_argument('--with-idle-lifecycle',action='store_true',help='Separate private 30Hz interaction lifecycle (no A/B/A timing).')
+    parser.add_argument('--expect-mature-floor-rest',action='store_true',help='Require the packaged Mature floor garment and its ordinary menu result; observer assertion only.')
     parser.add_argument('--with-floor-sit',action='store_true',help='Named private floor-support candidate; requires ordinary awake-sit verifier.')
     parser.add_argument('--with-awake-sit',action='store_true',help='Actual isolated awake sit/nap/wake menu, full-rate 31s per form.')
     parser.add_argument('--with-idle-activity',action='store_true',help='Short private 30Hz book and owner ground travel + fresh return (no lifecycle TTL or A/B/A timing).')
@@ -166,9 +167,10 @@ def main():
     if opts.expect_rounded_dual_idle_profile:opts.expect_dual_idle_profile=True
     if opts.expect_dual_idle_profile and not (opts.expect_rear_hair_idle_trial and opts.test_package_idle_profile in ('active','rollback')):parser.error('Dual idle expectation requires the existing exact same-paint active or rollback observer')
     if opts.expect_rear_hair_idle_trial and opts.test_package_idle_profile not in ('active','rollback'):parser.error('Rear paint idle trial requires the exact active or full-rate observer')
+    if opts.expect_mature_floor_rest and not (opts.with_floor_sit and opts.with_awake_sit):parser.error('--expect-mature-floor-rest requires an ordinary awake ground-rest observation')
     if opts.with_floor_sit and not opts.with_awake_sit:parser.error('--with-floor-sit requires --with-awake-sit')
     if opts.with_awake_sit:
-        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_resource','with_awake_sit','with_floor_sit')]
+        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_resource','with_awake_sit','with_floor_sit','expect_mature_floor_rest')]
         if not opts.package or not opts.system_renderer or not opts.test_package_resource or mixed:parser.error('Awake sit requires only isolated package system renderer and resource observer')
     if opts.with_cranial_cost:
         mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_resource','with_sampled_textures','with_cranial_cost')]
@@ -450,6 +452,15 @@ def main():
                         except (ValueError,IndexError) as error:report['jobWindows'][name]={'error':str(error)}
                     rows=report.get('rows',[]);sheet=Path(profile)/'awake-sit-sheet.png'
                     good=result.value==0 and report.get('passed') is True and report.get('awakeSit') is True and [r['form'] for r in rows]==['chibi','mature'] and all(r['actualSit']==r['total'] and r['peaks']>=4 and r['open']/r['total']>.85 and r['touch']['accepted']==1 and r['paired']==0 for r in rows) and not resource_errors and resource_active[0] is None and set(report['jobWindows'])=={'a','a2'} and all('error' not in w for w in report['jobWindows'].values()) and sheet.is_file() and len(report.get('witnesses',[]))==16
+                    if opts.expect_mature_floor_rest:
+                        # Python reads what the real application selected and drew. It grants no profile.
+                        m=next((r for r in rows if r.get('form')=='mature'),{})
+                        binding=m.get('matureFloorRest') or {}
+                        ws={w.get('label'):w.get('floor') or {} for w in report.get('witnesses',[]) if w.get('form')=='mature'}
+                        occupied=('sit open','sit blink','sit reopen','wake sit','touch return')
+                        actual_floor=all(ws.get(k,{}).get('marked') is True and ws[k].get('anchors') is True and ws[k].get('submitted',{}).get('seat')==0 for k in occupied)
+                        handoffs=all(not ws.get(k,{}).get('marked') and ws.get(k,{}).get('submitted',{}).get('seat')==4 for k in ('nap','read')) and ws.get('read',{}).get('submitted',{}).get('book',0)>0 and not ws.get('stand',{}).get('marked') and ws.get('stand',{}).get('submitted',{}).get('seat')==0
+                        good=good and binding.get('bound') is True and binding.get('modelSha256')=='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b' and binding.get('chartSha256')=='7314ba7c7230f072771826b111756691038aeb014ead2686739d603cd9700a59' and binding.get('maxUploadedVertexCount',0)>0 and actual_floor and handoffs
                     report.update({'passed':good,'hostPid':int(child.pid),'exitCode':result.value,'resourceErrors':resource_errors,'physicalInput':False,'screenFPS':None})
                     out=runtime/f'awake-sit-{int(child.pid)}';out.mkdir(exist_ok=False)
                     if sheet.is_file():shutil.copyfile(sheet,out/sheet.name)
