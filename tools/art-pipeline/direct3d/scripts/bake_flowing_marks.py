@@ -4,8 +4,10 @@ python bake_flowing_marks.py --form chibi --slots <ImageGen>/output/imagegen/aqu
 The default palette atlas samples each form's retained 180-degree master. For the organic Chibi Y-tail,
 --method opposed-painted-surfaces maps Mature's retained 0/180 paint to the two sides of the true
 leaf and writes a private vertex-colour GLB. Rejected profile artwork is never read.
+--method accepted-leaf-bead-reduction replays the reviewed sparse Q RGB change
+from its private NPZ, without source art or neutral pose input.
 """
-import argparse, io, json, os, struct, tempfile
+import argparse, hashlib, io, json, os, struct, tempfile, zipfile
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -145,56 +147,206 @@ def retained_mature_paint(slots):
     return images,names
 
 
+def chibi_color_storage(source):
+    """Locate the one owned, contiguous tail COLOR_0 range in an embedded GLB."""
+    raw=source.read_bytes()
+    if len(raw)<28 or struct.unpack_from('<4sII',raw,0)!=(b'glTF',2,len(raw)):
+        raise ValueError('Invalid GLB header or length')
+    n,tag=struct.unpack_from('<I4s',raw,12)
+    if tag!=b'JSON' or n%4 or 28+n>len(raw):
+        raise ValueError('Invalid GLB JSON range')
+    size,tag=struct.unpack_from('<I4s',raw,20+n)
+    if tag!=b'BIN\0' or 28+n+size!=len(raw):
+        raise ValueError('Invalid embedded GLB binary range')
+    skin=RuntimeSkin(source);j=skin.json
+    nodes=[q for q in j['nodes'] if q.get('name')=='Aqua Q reference caudal skin']
+    if len(nodes)!=1:raise ValueError('Expected one Chibi caudal surface')
+    node=nodes[0];prims=j['meshes'][node['mesh']]['primitives']
+    if (len(prims)!=1 or 'skin' not in node or any(q is not node and q.get('mesh')==node['mesh'] for q in j['nodes']) or
+        not {'POSITION','NORMAL','TEXCOORD_0','JOINTS_0','WEIGHTS_0','COLOR_0'}<=prims[0]['attributes'].keys()):
+        raise ValueError('Expected one organic vertex-coloured weighted Chibi tail primitive')
+    pr=prims[0];mat=j['materials'][pr['material']]
+    if 'caudal cobalt' not in mat.get('name','') or 'baseColorTexture' in mat['pbrMetallicRoughness']:
+        raise ValueError('Unexpected tail material')
+    idx=pr['attributes']['COLOR_0'];acc=j['accessors'][idx];vi=acc['bufferView'];view=j['bufferViews'][vi]
+    if (acc.get('type')!='VEC4' or acc.get('componentType')!=5126 or 'sparse' in acc or acc.get('normalized') or
+            view.get('buffer')!=0 or view.get('byteStride',16)!=16):
+        raise ValueError('Unexpected tail vertex colour storage')
+    users=[(mi,pi,k) for mi,m in enumerate(j['meshes']) for pi,p in enumerate(m['primitives'])
+           for k,v in p['attributes'].items() if v==idx]
+    if (users!=[(node['mesh'],0,'COLOR_0')] or
+        any(a.get('bufferView')==vi for i,a in enumerate(j['accessors']) if i!=idx) or
+        any(p.get('indices')==idx or any(idx in t.values() for t in p.get('targets',[]))
+            for m in j['meshes'] for p in m['primitives']) or
+        any(k.get('inverseBindMatrices')==idx for k in j.get('skins',[])) or
+        any(s.get('input')==idx or s.get('output')==idx for a in j.get('animations',[]) for s in a['samplers']) or
+        any(im.get('bufferView')==vi for im in j.get('images',[]))):
+        raise ValueError('Tail colour storage is shared')
+    off=view.get('byteOffset',0);relative=acc.get('byteOffset',0);count=acc['count'];length=view['byteLength']
+    if (any(type(x) is not int or x<0 for x in (off,relative,count,length)) or count==0 or
+            off%4 or relative%4 or len(j['buffers'])!=1 or 'uri' in j['buffers'][0] or
+            not 0<=size-j['buffers'][0]['byteLength']<=3 or off+length>j['buffers'][0]['byteLength'] or
+            relative+16*count>length):
+        raise ValueError('Invalid tail colour buffer bounds')
+    begin=off+relative;finish=begin+16*count
+    for i,v in enumerate(j['bufferViews']):
+        if i!=vi and v.get('buffer')==0 and v.get('byteOffset',0)<finish and v.get('byteOffset',0)+v['byteLength']>begin:
+            raise ValueError('Tail colour storage overlaps another buffer view')
+    old=skin.a(idx).astype('<f4');start=28+n+begin;end=28+n+finish
+    if old.shape!=(count,4) or raw[start:end]!=old.tobytes():
+        raise ValueError('Source range does not match the colour accessor')
+    return skin,node,pr,old,raw,start,end
+
+
+# This is a reviewed asset-specific replay, not a general sparse colour editor.
+# The NPZ intentionally contains no geometry: bind it to the ordered actual Q
+# geometry/indices/UV/weights, and to the reviewed sparse RGB payload.
+ACCEPTED_Q_VERTICES=40066
+ACCEPTED_Q_TRIANGLES=71856
+ACCEPTED_Q_ROWS=839
+ACCEPTED_Q_SURFACE='cf0524a44ddb1bb6b57a4debd45825fefc7e475ff1b7f9da6a9875e185b85cc2'
+ACCEPTED_Q_PIGMENT='19247ed32d99fd8ae41b4da1eb71feb559a80753582b065d550102e2d3912334'
+ACCEPTED_Q_USED_BINDING='abe1532902244b64f53a299deb848d2f0c7c4b7ba482d9dc80263fdda23743f6'
+
+
+def ordered_surface_digest(skin,pr):
+    digest=hashlib.sha256()
+    for key,width,dtype in (
+            ('POSITION',3,'<f4'),('NORMAL',3,'<f4'),('TEXCOORD_0',2,'<f4'),
+            ('JOINTS_0',4,'<u2'),('WEIGHTS_0',4,'<f4'),('indices',1,'<u4')):
+        idx=pr['indices'] if key=='indices' else pr['attributes'][key]
+        arr=np.ascontiguousarray(skin.a(idx))
+        count=3*ACCEPTED_Q_TRIANGLES if key=='indices' else ACCEPTED_Q_VERTICES
+        if arr.shape!=(count,width) or arr.dtype!=np.dtype(dtype):
+            raise ValueError('Unexpected approved Chibi surface accessor shape or dtype')
+        digest.update(key.encode('ascii')+b'\0');digest.update(arr.tobytes())
+    return digest.hexdigest()
+
+
+def used_binding_digest(skin,node,pr):
+    """Only slots with actual positive tail weights; unrelated nodes may differ."""
+    j=skin.json;binding=j['skins'][node['skin']];joints=binding['joints']
+    attrs=pr['attributes']
+    ids=skin.a(attrs['JOINTS_0']);weights=skin.a(attrs['WEIGHTS_0'])
+    ibm=skin.a(binding['inverseBindMatrices'])
+    used=np.unique(ids[weights>0])
+    if (ibm.shape!=(len(joints),16) or ibm.dtype!=np.dtype('<f4') or
+            not len(used) or int(used[-1])>=len(joints)):
+        raise ValueError('Invalid source skin inverse-bind storage')
+    digest=hashlib.sha256()
+    for slot in used:
+        i=int(slot);name=j['nodes'][joints[i]]['name'].encode('utf-8')
+        digest.update(struct.pack('<II',i,len(name)));digest.update(name)
+        digest.update(np.ascontiguousarray(ibm[i],dtype='<f4').tobytes())
+    return digest.hexdigest()
+
+def sparse_pigment_digest(vertices,before,after):
+    """Accept any equivalent row/ZIP ordering, not a modified reviewed payload."""
+    order=np.argsort(vertices);digest=hashlib.sha256()
+    for key,arr in (('vertices',vertices[order].astype('<u4')),('rgba_before',before[order].astype('<f4')),
+                    ('rgba_after',after[order].astype('<f4'))):
+        digest.update(key.encode('ascii')+b'\0');digest.update(np.ascontiguousarray(arr).tobytes())
+    return digest.hexdigest()
+
+
+def read_accepted_leaf_delta(path):
+    try:packet=np.load(path,allow_pickle=False)
+    except (OSError,ValueError,EOFError,zipfile.BadZipFile) as exc:
+        raise ValueError('Expected the reviewed numeric pigment NPZ') from exc
+    if not hasattr(packet,'files'):raise ValueError('Expected the reviewed numeric pigment NPZ')
+    with packet:
+        if len(packet.files)!=4 or set(packet.files)!={'vertex_count','vertices','rgba_before','rgba_after'}:
+            raise ValueError('Unexpected reviewed pigment delta fields')
+        try:count,vertices,before,after=(packet[k] for k in ('vertex_count','vertices','rgba_before','rgba_after'))
+        except (ValueError,OSError,EOFError,zipfile.BadZipFile) as exc:
+            raise ValueError('Expected finite numeric arrays in the reviewed pigment NPZ') from exc
+    if (count.shape!=(1,) or count.dtype!=np.dtype('<u4') or int(count[0])!=ACCEPTED_Q_VERTICES or
+            vertices.shape!=(ACCEPTED_Q_ROWS,) or vertices.dtype!=np.dtype('<u4') or
+            before.shape!=(ACCEPTED_Q_ROWS,4) or after.shape!=(ACCEPTED_Q_ROWS,4) or
+            before.dtype!=np.dtype('<f4') or after.dtype!=np.dtype('<f4')):
+        raise ValueError('Unexpected reviewed pigment delta dimensions or dtypes')
+    if np.unique(vertices).size!=ACCEPTED_Q_ROWS or np.any(vertices>=ACCEPTED_Q_VERTICES):
+        raise ValueError('Duplicate or out-of-range pigment vertex')
+    if not all(np.isfinite(a).all() and np.all((a>=0)&(a<=1)) for a in (before,after)):
+        raise ValueError('Nonfinite or out-of-range pigment colour')
+    if (before[:,3].tobytes()!=after[:,3].tobytes() or
+            not np.all(np.any(before[:,:3]!=after[:,:3],axis=1))):
+        raise ValueError('Pigment delta must change RGB only on every recorded row')
+    if sparse_pigment_digest(vertices,before,after)!=ACCEPTED_Q_PIGMENT:
+        raise ValueError('Delta is not the reviewed leaf pigment payload')
+    return vertices,before,after
+
+
+def write_chibi_rgb(out,old,fresh,raw,start,end):
+    if (fresh.shape!=old.shape or fresh.dtype!=np.dtype('<f4') or
+            fresh[:,3].tobytes()!=old[:,3].tobytes()):
+        raise ValueError('Tail patch must preserve the colour count and alpha')
+    out.parent.mkdir(parents=True,exist_ok=True)
+    with out.open('xb') as f:f.write(raw[:start]);f.write(fresh.tobytes());f.write(raw[end:])
+
+
+def replay_accepted_leaf_bead_reduction(source,delta,out):
+    """Replay the reviewed G0P1 pigment on the accepted central-cleft Chibi only."""
+    root=Path(__file__).resolve().parents[4];source=source.resolve(strict=True)
+    if out.is_symlink():raise ValueError('Choose an unused private output GLB')
+    out=out.resolve()
+    if (out==source or out.exists() or out.suffix.lower()!='.glb' or
+            (out.is_relative_to(root) and not out.is_relative_to(root/'.local'/'reviews'))):
+        raise ValueError('Choose an unused private review GLB, not the source or installed assets')
+    vertices,before,after=read_accepted_leaf_delta(delta.resolve(strict=True))
+    skin,node,pr,old,raw,start,end=chibi_color_storage(source)
+    if (len(old)!=ACCEPTED_Q_VERTICES or pr.get('mode',4)!=4 or pr.get('targets') or
+            skin.a(pr['indices']).size!=3*ACCEPTED_Q_TRIANGLES or ordered_surface_digest(skin,pr)!=ACCEPTED_Q_SURFACE or
+            used_binding_digest(skin,node,pr)!=ACCEPTED_Q_USED_BINDING):
+        raise ValueError('Source surface differs from the approved central-cleft Chibi topology or binding')
+    if not np.isfinite(old).all() or np.any((old<0)|(old>1)):
+        raise ValueError('Invalid source tail RGBA')
+    if old[vertices].tobytes()!=before.tobytes():
+        raise ValueError('Source RGB rows differ from the reviewed pre-pigment colours')
+    fresh=old.copy();fresh[vertices,:3]=after[:,:3]
+    write_chibi_rgb(out,old,fresh,raw,start,end)
+    return {'form':'chibi','method':'accepted-leaf-bead-reduction','renderVertices':len(old),
+            'painted':len(vertices),'protected':len(old)-len(vertices),
+            'material':'reviewed local bead reduction; original geometry, binding and alpha preserved'}
+
+
 def paint_organic_chibi(slots,source,poses,out):
     """Patch only the private skinned Y-tail's vertex RGB. The existing garment recipe and mesh bytes stay in place."""
     root=Path(__file__).resolve().parents[4];source=source.resolve(strict=True);out=out.resolve()
     if out.exists() or out.suffix.lower()!='.glb' or (out.is_relative_to(root) and not out.is_relative_to(root/'.local')):
         raise ValueError('Choose a new private GLB, away from installed and tracked assets')
-    art,names=retained_mature_paint(slots.resolve(strict=True));skin=RuntimeSkin(source);j=skin.json
+    skin,node,pr,old,raw,start,end=chibi_color_storage(source);j=skin.json
+    art,names=retained_mature_paint(slots.resolve(strict=True))
     nodes=[n.get('name',f'Node_{i}') for i,n in enumerate(j['nodes'])]
     meta=json.loads(poses.read_text(encoding='utf-8'))
     if meta.get('form')!='chibi' or meta.get('nodeNames')!=nodes:raise ValueError('Pose and Chibi rig differ')
     worlds=np.asarray(meta['poses']['neutral']['world'],dtype=float)
     if worlds.shape!=(len(nodes),16) or not np.isfinite(worlds).all():raise ValueError('Invalid neutral matrices')
-    if nodes.count('Aqua Q reference caudal skin')!=1:raise ValueError('Expected one Chibi caudal surface')
-    node=j['nodes'][nodes.index('Aqua Q reference caudal skin')];prims=j['meshes'][node['mesh']]['primitives']
-    if len(prims)!=1 or 'skin' not in node or 'COLOR_0' not in prims[0]['attributes']:
-        raise ValueError('Expected one organic vertex-coloured weighted Chibi tail primitive')
-    pr=prims[0];mat=j['materials'][pr['material']]
-    if 'caudal cobalt' not in mat.get('name','') or 'baseColorTexture' in mat['pbrMetallicRoughness']:
-        raise ValueError('Unexpected tail material')
-    idx=pr['attributes']['COLOR_0'];acc=j['accessors'][idx];view=j['bufferViews'][acc['bufferView']]
-    if (acc.get('type')!='VEC4' or acc.get('componentType')!=5126 or acc.get('sparse') or
-            view.get('buffer')!=0 or view.get('byteStride',16)!=16):
-        raise ValueError('Unexpected tail vertex colour storage')
-    users=[(mi,pi,k) for mi,m in enumerate(j['meshes']) for pi,p in enumerate(m['primitives'])
-           for k,v in p['attributes'].items() if v==idx]
-    if users!=[(node['mesh'],0,'COLOR_0')] or any(a.get('bufferView')==acc['bufferView'] for i,a in enumerate(j['accessors']) if i!=idx):
-        raise ValueError('Tail colour storage is shared')
-    old=skin.a(idx).astype('<f4');p=skin.project(worlds)[node['name']][0]
+    p=skin.project(worlds)[node['name']][0]
     world=worlds.reshape(-1,4,4).transpose(0,2,1)
     fork=world[[nodes.index('Q fluke.L'),nodes.index('Q fluke.R')],:3,3].mean(0)
     chart=CaudalFrame(np.unique(np.round(p,7),axis=0),fork)
     rgb,weight=opposed_leaf_paint(p,old[:,:3].astype(float)*255,chart,art[0],PaintedFlukes(art[180]))
     fresh=old.copy();fresh[:,:3]=np.clip(rgb/255,0,1);fresh[weight<1e-5]=old[weight<1e-5]
-    raw=source.read_bytes();n=struct.unpack_from('<I',raw,12)[0]
-    start=28+n+view.get('byteOffset',0)+acc.get('byteOffset',0);end=start+fresh.nbytes
-    if raw[start:end]!=old.tobytes():raise ValueError('Source range does not match the colour accessor')
-    out.parent.mkdir(parents=True,exist_ok=True)
-    with out.open('xb') as f:f.write(raw[:start]);f.write(fresh.tobytes());f.write(raw[end:])
+    write_chibi_rgb(out,old,fresh,raw,start,end)
     return {'form':'chibi','art':names,'renderVertices':len(old),'painted':int(np.any(fresh!=old,axis=1).sum()),
             'protected':int(np.count_nonzero(weight<1e-5)),'material':'local two-sided pigment; no change to normals, geometry, skin or live lighting'}
 
 if __name__=='__main__':
- ap=argparse.ArgumentParser();ap.add_argument('--form',choices=['chibi','mature'],required=True);ap.add_argument('--slots',type=Path,required=True);ap.add_argument('--source',default='water-silk',choices=['water-silk','cloth-lining'])
+ ap=argparse.ArgumentParser();ap.add_argument('--form',choices=['chibi','mature'],required=True);ap.add_argument('--slots',type=Path);ap.add_argument('--source',default='water-silk',choices=['water-silk','cloth-lining'])
  ap.add_argument('--refresh',action='store_true',help='Update these three known files in the same private experiment in place')
- ap.add_argument('--method',choices=['palette-atlas','opposed-painted-surfaces'],default='palette-atlas')
- ap.add_argument('--input-glb',type=Path);ap.add_argument('--pose-file',type=Path);ap.add_argument('--output-glb',type=Path)
+ ap.add_argument('--method',choices=['palette-atlas','opposed-painted-surfaces','accepted-leaf-bead-reduction'],default='palette-atlas')
+ ap.add_argument('--input-glb',type=Path);ap.add_argument('--pose-file',type=Path);ap.add_argument('--output-glb',type=Path);ap.add_argument('--pigment-delta',type=Path)
  args=ap.parse_args()
- if args.method=='opposed-painted-surfaces':
-  if args.form!='chibi' or args.refresh or not all([args.input_glb,args.pose_file,args.output_glb]):
-   ap.error('The two-sided method takes --form chibi, --input-glb, --pose-file and a new --output-glb')
+ if args.method=='accepted-leaf-bead-reduction':
+  if args.form!='chibi' or args.refresh or args.slots or args.pose_file or args.source!='water-silk' or not all([args.input_glb,args.pigment_delta,args.output_glb]):
+   ap.error('Accepted bead reduction takes --form chibi, --input-glb, --pigment-delta and a new --output-glb only')
+  try:print(json.dumps(replay_accepted_leaf_bead_reduction(args.input_glb,args.pigment_delta,args.output_glb),ensure_ascii=False))
+  except (ValueError,OSError,KeyError,IndexError,TypeError,EOFError,struct.error,zipfile.BadZipFile) as exc:ap.error(str(exc))
+ elif args.method=='opposed-painted-surfaces':
+  if args.form!='chibi' or args.refresh or args.pigment_delta or not all([args.slots,args.input_glb,args.pose_file,args.output_glb]):
+   ap.error('The two-sided method takes --form chibi, --slots, --input-glb, --pose-file and a new --output-glb')
   print(json.dumps(paint_organic_chibi(args.slots,args.input_glb,args.pose_file,args.output_glb),ensure_ascii=False))
- elif any([args.input_glb,args.pose_file,args.output_glb]):
-  ap.error('Private GLB/pose arguments belong to --method opposed-painted-surfaces')
+ elif any([args.input_glb,args.pose_file,args.output_glb,args.pigment_delta]) or not args.slots:
+  ap.error('Palette baking requires --slots; private GLB/pose/delta arguments belong to the named private methods')
  else:run(args.form,args.slots.resolve(strict=True),args.source,args.refresh)

@@ -215,6 +215,14 @@ Q 有机 Y 尾的同一份 GLB 经过两条着色路径曾出现深蓝、奶蓝�
 
 保留 Q 版同一叶面上的局部抑珠配色。沿原有弧向重新分配各叶两个孤立青白亮核的颜色，只改 40,066 个尾皮顶点中的 839 个。400 px 的真实 WebView2 四视对照和另行盲排的 2.2 秒同姿转身都选中原浅凹形体配新色；转到正后方时，深蓝面上的散珠减弱，原窄亮纹还在，转回侧后未见新矩形白斑、色带或闪跳。近叶和远叶仍读不到整段由根至梢的水丝。135° 下两条近叶弧实际长约 10 厘米，投影只有 15–20 px，约 10 mm 宽的画带只跨 2–3 px，顶点采样仅约两个间距。下一次以实际可见的弧向和材质采样为变量，保住当前厚度、外缘与暗面。原尺寸静帧、两色各 44 个连续原帧、盲判，以及能从原几何还原此配色的 19 KiB 差分，均在原包的 `shape-material-cross/`。
 
+从原私有评审包解出 `shape-material-cross/accepted-pigment-delta.npz`，执行以下命令即可在已接受的中央浅凹 Q 上重放配色，无需原图或姿态文件。
+
+```powershell
+python tools/art-pipeline/direct3d/scripts/bake_flowing_marks.py --form chibi --method accepted-leaf-bead-reduction --input-glb .local/reviews/volume-graft/chibi/opposed-paint/central-cleft/candidate.glb --pigment-delta "<解出的私有评审目录>/shape-material-cross/accepted-pigment-delta.npz" --output-glb .local/reviews/volume-graft/chibi/opposed-paint/central-cleft/bead-reduction/Aqua.glb
+```
+
+实测只改变839条RGB颜色，其余颜色、alpha、网格及蒙皮保持原样，仅新建私有评审GLB，不改日用或原件。
+
 用原 UV 岛、1024² 贴图和生产着色器测试更细的水丝。先只换入理论上应保色的载体，再与原配色对照。独立评审在四个 400 px 整身视角均无法盲辨两者；但同一表面点在 135° 已从 RGB 86/168/245 变成 174/209/250。关闭纹理缩小时该点回到 84/173/241。原理是低分辨 mip 中深浅补偿值先被平均，再乘回插值后的顶点色，乘积无法还原原色。背斜和正后分别有 420 和 468 个像素至少一通道相差超过 8/255。保留现行配色，终止对此载体的新丝加成和转身评价；下一次中性门直接用“原顶点色 × 全白纹理”做恒等对照。补偿载体的 18 张原始帧、真实 UV 采样、盲审和重建方法同包归于 `uv-silk/`。
 
 Q 版同姿在真实配色下测试缩窄尾叶亮带，只动顶点色，亮色覆盖约 10.5% 降至 0.17%。块状亮面变小，但正面层次也变平，流线太短太稀。保留原色，下一版按已认可 Mature 的主要亮流与暗面组织小片簇，不能以少用亮色替代看得见的流苏。
