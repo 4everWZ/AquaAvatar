@@ -80,13 +80,13 @@ pnpm run desktop:run -- --verify-desktop
 
 ## 从当前提交生成本机版本
 
-需要与日用版并行试用时，在当前提交执行 `./apps/desktop-3d/package-local.ps1 -IsolatedPreview`。生成 `.local/deliveries/Aqua-Desktop-Preview.zip`；解压后双击 `Aqua.exe`，使用 Windows 现有 WebView2。它使用独立的本地会话与浏览器资料，不注册全局热键、不连接私人设备。关闭其托盘即可退回原桌宠，无需替换或卸载日用版。私有测试桌面用 `python apps/desktop-3d/tests/bubble_geometry_host.py --package .local/deliveries/<提交短号>-preview/Aqua.exe` 复查内置身份、目录和实际启动。
+要复建当前整身 Q 的独立预览，执行 `./apps/desktop-3d/package-local.ps1 -IsolatedPreview -ReviewedCombinedChibi`。打包器校验私有评审网格，只为这件 Q 写入小桌能力标记；未选择时仍使用原工程网格。生成 `.local/deliveries/Aqua-Desktop-Preview.zip`；解压后双击 `Aqua.exe`，使用 Windows 现有 WebView2。它使用独立的本地会话与浏览器资料，不注册全局热键、不连接私人设备。关闭其托盘即可退回原桌宠，无需替换或卸载日用版。私有测试桌面用 `python apps/desktop-3d/tests/bubble_geometry_host.py --package .local/deliveries/<提交短号>-preview/Aqua.exe` 复查内置身份、目录和实际启动。
 
 使用已验证的模型和导航权重。脚本以当前 Git 短版本号建目录，拒绝覆盖旧包。只体验本地动作可传 `-WithoutDeviceConfig`，不复制私人设备配置；含设备配置的包只供本人本机使用。打包后的预览可用 `python apps/desktop-3d/tests/bubble_geometry_host.py --package .local/deliveries/<提交短号>/Aqua.exe` 在隔离的 Windows 桌面复验包内两个模型的七项动作、实际移动与朝向。通知栏图标须在含系统托盘的桌面单独验收。
 
 读书时轻点她露出的一侧袖身，Q 会转头，常规会从书上抬头向那边看，双手继续托书。双击打开既有聊天。隔离包另用 `--test-package-body --system-renderer` 复验松手后的可见反应、双手持书、单次记账和换动作后的迟到事件。
 
-交付始终使用 `Aqua-Desktop-Preview.zip`。新的实际试用入口交接后，对被替代的隔离包运行 `./apps/desktop-3d/retire-preview.ps1 -OldCommit <旧提交短号>`，可先加 `-WhatIf`。脚本只把点名的一份放入 Windows 回收站，并保留正在运行的包、现行 ZIP、不同的模型/权重和额外证据。日用版、安装、评审区与 Git 不在清理范围。进行中的视觉实验留在 `.local/reviews/`，无需为每轮实验复制一套可执行包。重新打包始终实际回放小桌、录制并检查视频；已选示范片保持原件。需要换示范时，再从通过独立审查的一轮制作记录中选择。
+交付始终使用 `Aqua-Desktop-Preview.zip`。新的实际试用入口交接后，对被替代的隔离包运行 `./apps/desktop-3d/retire-preview.ps1 -OldCommit <旧提交短号>`，可先加 `-WhatIf`。脚本只把点名的一份放入 Windows 回收站，并保留正在运行的包、现行 ZIP、不同的模型/权重和额外证据。日用版、安装、评审区与 Git 不在清理范围。进行中的视觉实验留在 `.local/reviews/`，无需为每轮实验复制一套可执行包。含已核准小桌形态的包会实际回放小桌、录制并检查视频；已选示范片保持原件。需要换示范时，再从通过独立审查的一轮制作记录中选择。
 
 ```powershell
 cargo build --release --locked --manifest-path apps/desktop-3d/src-tauri/Cargo.toml --features desktop-tauri
