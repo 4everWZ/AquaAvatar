@@ -890,11 +890,17 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
     onPassiveGesture:async event=>{
       const {detail,kind,dwellMs,point,continuation,tempo}=event,rendererAtHit=renderer,epoch=touchEpoch,nativeRevision=grant;
       const measured=performance.now();
-      if(!detail||!passiveEligible()||!await invoke('desktop_passive_attention'))return;
+      if(!detail||!passiveEligible())return;
+      const witness=previewStatus?.anatomicalPassiveLivePath===true?ordinaryAnatomicalTiming:null;
+      witness?.({kind:'passiveRecognized',at:measured,gesture:kind,region:detail.region,side:detail.side,continuation:continuation===true,dwellMs,tempo});
+      const allowed=await invoke('desktop_passive_attention');
+      witness?.({kind:'passivePermission',at:performance.now(),gesture:kind,allowed:allowed===true});
+      if(!allowed)return;
       if(renderer!==rendererAtHit||epoch!==touchEpoch||nativeRevision!==grant||performance.now()-measured>200||!passiveEligible())return;
       const now=ownedDetail(point);
       if(now?.region!==detail.region||now?.side!==detail.side)return;
       if(engine.passiveTouch({...detail,gesture:kind,dwellMs,continuation,tempo,mood})){
+        witness?.({kind:'passiveActuator',at:performance.now(),gesture:kind,region:detail.region,side:detail.side,continuation:continuation===true,dwellMs});
         wakeIdle('skin-gesture');
         if(gestureCheck)gestureCheck.passive=(gestureCheck.passive??0)+1;
       }
@@ -1232,6 +1238,7 @@ try {
     if(status.anatomicalTouchCheck){
       const {checkAnatomicalTouch}=await import('./check_anatomical_touch.mjs');
       const live=status.anatomicalTouchLivePath===true?{
+        passiveOnly:status.anatomicalPassiveLivePath===true,refreshLife:poll,
         verifiedReadProfile:status.anatomicalRestProfile??null,
         placeGround:async()=>{await invoke('window_location',{target:[.5,1],stroll:null});await nav.sync();},
         start:(probe,timing)=>{ordinaryAnatomicalDraw=probe;ordinaryAnatomicalTiming=timing;ordinaryEmbodiedWitness=null;cancelAnimationFrame(animation);lastTime=null;groundPresentation.reset();animation=requestAnimationFrame(tick);},

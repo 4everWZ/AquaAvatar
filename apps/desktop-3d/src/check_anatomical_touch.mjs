@@ -90,6 +90,7 @@ function changed(a,b){
  return {opaque,silhouette};
 }
 export async function checkAnatomicalTouch(h){
+ if(h.live?.passiveOnly===true)return (await import("./check_passive_live.mjs")).checkPassiveLive(h);
  const rows=[],issues=[],receipts=[],events=[],photos=new Map(),trace=()=>({...h.trace});
  let inputMode='native-owned-child',transportError=null,observed=0,pointerId=71,downAttempt=null,relocations=0;
  const box=()=>h.canvas().getBoundingClientRect();
