@@ -354,13 +354,33 @@ export async function checkPassiveLive(h) {
  }catch(error){issues.push({reason:String(error),active:active?.name,form:active?.form,key:active?.key,lastMoves:active?.moves.slice(-10),native:active?.native,lastRequest,lastProbe:probes.at(-1),chord:active?.chord,reprojections:active?.reprojections});}
  finally{clearInterval(probeTimer);sample=null;captureRequest=null;active=null;h.controls.cancelInput();try{await care(false);await h.controls.probe(null);}catch{}live.stop();for(const t of ['pointermove','pointerdown','pointerup','click','dblclick'])document.removeEventListener(t,listener,true);if(live.passiveDiagnostic||live.passiveBrowser){for(const t of ['pointerout','pointerleave','pointerenter','visibilitychange'])document.removeEventListener(t,lifecycle,true);for(const t of ['blur','focus'])window.removeEventListener(t,lifecycle,true);}}
  if(live.qAffection){
-  const frames=affectionClips.flatMap(c=>c.frames.map(f=>({...f,name:c.name}))),cols=8;
-  let capture=null;
-  if(frames.length){const w=frames[0].pic.width,hp=frames[0].pic.height,rows=Math.ceil(frames.length/cols),c=document.createElement('canvas');c.width=cols*w;c.height=rows*hp;const ctx=c.getContext('2d');
-    frames.forEach((f,i)=>{need(f.pixels.opaque>=2500&&f.pic.width===w&&f.pic.height===hp,'refuse invalid actual clip tile');ctx.drawImage(f.pic,(i%cols)*w,Math.floor(i/cols)*hp);});
-    const blob=await new Promise(ok=>c.toBlob(ok,'image/png'));need(blob&&blob.size<8e6,'bounded actual Q capture pack');await h.invoke('desktop_pose_sheet',{kind:'anatomical_live_chibi',png:Array.from(new Uint8Array(await blob.arrayBuffer()))});
-    capture={panel:[w,hp],cols,rows,frames:frames.map(({pic,...f},i)=>({...f,index:i}))};
+  // Keep the actual source captures, but bound transport by selecting
+  // observed timestamps: a 12Hz three-scene board can exceed the existing
+  // 8MB native IPC. No rescaling, model redraw or invented interpolants.
+  function selected(c,limit){
+    const f=c.frames,keep=new Set([0,f.length-1]);
+    let peak=1;for(let i=1;i<f.length;i++)if(f[i].weight>f[peak].weight)peak=i;
+    keep.add(peak);
+    const duration=f.at(-1).at-f[1].at;
+    for(let i=0;i<limit-3;i++){
+      const t=f[1].at+duration*i/Math.max(1,limit-4);
+      let k=1;for(let j=2;j<f.length;j++)if(Math.abs(f[j].at-t)<Math.abs(f[k].at-t))k=j;keep.add(k);
+    }
+    return [...keep].sort((a,b)=>a-b).map(i=>({...f[i],name:c.name}));
   }
+  let capture=null;
+  try{
+   for(const limit of [14,8]){
+    const frames=affectionClips.flatMap(c=>selected(c,c.name.endsWith('-read')?Math.min(limit,6):limit)),cols=6;
+    if(!frames.length)break;
+    const w=frames[0].pic.width,hp=frames[0].pic.height,rows=Math.ceil(frames.length/cols),c=document.createElement('canvas');c.width=cols*w;c.height=rows*hp;const ctx=c.getContext('2d');
+    frames.forEach((f,i)=>{need(f.pixels.opaque>=2500&&f.pic.width===w&&f.pic.height===hp,'refuse invalid actual clip tile');ctx.drawImage(f.pic,(i%cols)*w,Math.floor(i/cols)*hp);});
+    const blob=await new Promise(ok=>c.toBlob(ok,'image/png'));if(!blob||blob.size>=8e6){c.width=c.height=1;continue;}
+    await h.invoke('desktop_pose_sheet',{kind:'anatomical_live_chibi',png:Array.from(new Uint8Array(await blob.arrayBuffer()))});
+    capture={panel:[w,hp],cols,rows,sourceFrames:affectionClips.reduce((n,c)=>n+c.frames.length,0),bytes:blob.size,frames:frames.map(({pic,...f},i)=>({...f,index:i}))};break;
+   }
+   if(!capture)issues.push({reason:'actual Q capture pack exceeds existing IPC bound; semantic receipts retained'});
+  }catch(error){issues.push({reason:'actual Q capture pack: '+String(error)});}
   return {scope:'native Q ordinary existing passive permission and own WebView2 local trusted move input; no physical cursor or button; actual timed committed capture frames',qAffection:true,inputMode:'native-webview2-local-move',buttonEvents,results,issues,capture,passed:results.length===3&&results.every(r=>r.passed)&&issues.length===0&&buttonEvents===0&&!!capture};
  }
  if(live.passiveDiagnostic)return {scope:live.passiveBrowser?'short local CoreWebView2 software browser move plus real Win32 departure control, no semantic acceptance':'short owned-child actual no-button origin/probe/eligibility diagnostic, no semantic acceptance',diagnosticOnly:true,targetedCancellationRead:true,inputMode:live.passiveBrowser?'native-webview2-local-move':'native-owned-child',buttonEvents,diagnosticCases,results,win32Controls,issues,probeSummary:{count:probes.length,matchedSamples:probes.filter(p=>p.eventSeq!==null).length},passed:diagnosticCases.length===4&&diagnosticCases.every(x=>x.passed)&&(!live.passiveBrowser||win32Controls.length===2&&win32Controls.every(x=>x.passed))&&issues.length===0&&buttonEvents===0};

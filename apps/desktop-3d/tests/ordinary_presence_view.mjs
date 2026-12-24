@@ -112,7 +112,7 @@ try{
  // The ordinary companion may legitimately start mid-air. The near-hand
  // response requires both feet: place this private window at its actual work
  // area floor, then let the normal edit/form transition measure that position.
- if(mode==='--with-cheek-response'||qBinding){
+ if(mode==='--with-cheek-response'){
    const position=async target=>{const c=await call('Runtime.evaluate',{expression:"window.__TAURI__.core.invoke('window_location',"+JSON.stringify({target,stroll:null})+")",returnByValue:true,awaitPromise:true});assert.ok(!c.exceptionDetails);return c.result.value;};
    const original=await position(null);await position([.5,1]);const at=await position(null);assert.ok(at[1]>.985,'private companion could not reach the real screen floor');rows[0].workspace={original,at};
  }
