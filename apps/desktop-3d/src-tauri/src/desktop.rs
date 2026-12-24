@@ -511,7 +511,9 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     if state.ordinary_idle_profile{result["idleProfile"]=(if state.ordinary_idle_dual{
         if state.walking_profile==Some(walking_profile::CONTACT_PHASE_ROUNDED){idle_profile::ROUNDED_DUAL_PROFILE}else{idle_profile::DUAL_PROFILE}
     }else{idle_profile::PROFILE}).into();}
-    if state.idle_package_observer{result["idlePackageObserver"]=true.into();}
+    if state.idle_package_observer{result["idlePackageObserver"]=true.into();
+        result["walkReadHandoff"]=(state.ordinary_idle_profile&&state.walking_profile==Some(walking_profile::CONTACT_PHASE_ROUNDED)&&std::env::var("AQUA_VERIFY_WALK_READ_HANDOFF").as_deref()==Ok("1")).into();
+    }
     result["ownDeskCheck"]=(state.preview_air_ball&&packaged_own_desk_check()).into();
     result["resourceCheck"]=(state.preview_air_ball&&packaged_resource_check()).into();
     result["resourceIdle30"]=(state.preview_air_ball&&packaged_resource_check()&&std::env::args().any(|a|a=="--with-idle-30hz")).into();

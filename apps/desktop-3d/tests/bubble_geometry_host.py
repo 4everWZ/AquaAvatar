@@ -130,6 +130,7 @@ def main():
     parser.add_argument('--expect-mature-floor-rest',action='store_true',help='Require the packaged Mature floor garment and its ordinary menu result; observer assertion only.')
     parser.add_argument('--with-floor-sit',action='store_true',help='Named private floor-support candidate; requires ordinary awake-sit verifier.')
     parser.add_argument('--with-awake-sit',action='store_true',help='Actual isolated awake sit/nap/wake menu, full-rate 31s per form.')
+    parser.add_argument('--with-walk-read-handoff',action='store_true',help='Short ordinary rounded Mature native map-to-book interruption and quiet return.')
     parser.add_argument('--with-idle-activity',action='store_true',help='Short private 30Hz book and owner ground travel + fresh return (no lifecycle TTL or A/B/A timing).')
     parser.add_argument('--with-cranial-cost',action='store_true',help='Same-window two-form cranial OFF/ON actual RAF ResourceJob replay, no physical input.')
     parser.add_argument('--with-idle-30hz',action='store_true',help='Only private idle resource replay uses candidate paired cadence.')
@@ -162,8 +163,9 @@ def main():
     parser.add_argument('--touch-at',choices=('arrival','flight'),help='Touch Aqua once on arrival or during her spontaneous bubble; compare the rest of the same visit.')
     opts=parser.parse_args()
     if opts.test_package_idle_profile:
-        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_idle_profile','expect_rear_hair_idle_trial','expect_dual_idle_profile','expect_rounded_dual_idle_profile')]
+        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_idle_profile','expect_rear_hair_idle_trial','expect_dual_idle_profile','expect_rounded_dual_idle_profile','with_walk_read_handoff')]
         if not opts.package or not opts.system_renderer or mixed:parser.error('Ordinary idle profile observation requires only --package, --system-renderer and --test-package-idle-profile')
+    if opts.with_walk_read_handoff and not (opts.test_package_idle_profile=='active' and opts.expect_rounded_dual_idle_profile and opts.expect_rear_hair_idle_trial):parser.error('--with-walk-read-handoff needs the exact rounded active ordinary observer')
     if opts.expect_rounded_dual_idle_profile and opts.expect_dual_idle_profile:parser.error('Select one exact dual marker expectation')
     if opts.expect_rounded_dual_idle_profile:opts.expect_dual_idle_profile=True
     if opts.expect_dual_idle_profile and not (opts.expect_rear_hair_idle_trial and opts.test_package_idle_profile in ('active','rollback')):parser.error('Dual idle expectation requires the existing exact same-paint active or rollback observer')
@@ -293,6 +295,8 @@ def main():
     try:
         with own_surface_worker(ROOT,opts.surface_pipe,opts.surface_preview_model,require_sweep=opts.own_bubble_egress), tempfile.TemporaryDirectory(prefix='bubble-edge-check-',dir=runtime,ignore_cleanup_errors=True) as profile, open(os.devnull,'rb') as null:
             os.environ.update(AQUA_VERIFY_PRIVATE_DESKTOP=name, WEBVIEW2_USER_DATA_FOLDER=profile)
+            if opts.with_walk_read_handoff:os.environ["AQUA_VERIFY_WALK_READ_HANDOFF"]="1"
+            else:os.environ.pop("AQUA_VERIFY_WALK_READ_HANDOFF",None)
             if opts.with_floor_sit:os.environ["AQUA_VERIFY_FLOOR_SIT"]="1"
             else:os.environ.pop("AQUA_VERIFY_FLOOR_SIT",None)
             if opts.with_anatomical_live_path:os.environ["AQUA_ANATOMICAL_LIVE_PATH"]="1"
@@ -409,7 +413,7 @@ def main():
             try:
                 # Contact renders multi-angle occlusion/deformation controls on two full skins in software WebGL;
                 # this is the whole diagnostic budget, not the allowed latency of an individual input.
-                budget_ms=400000 if opts.expect_dual_idle_profile else 320000 if opts.expect_rear_hair_idle_trial else 260000 if opts.with_cranial_cost else 300000 if opts.with_anatomical_touch else 480000 if opts.with_idle_lifecycle else 150000 if opts.with_idle_activity else 300000 if opts.test_package_texture_pixels else 260000 if opts.test_package_idle_profile else 220000 if opts.test_package_resource else 180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
+                budget_ms=95000 if opts.with_walk_read_handoff else 400000 if opts.expect_dual_idle_profile else 320000 if opts.expect_rear_hair_idle_trial else 260000 if opts.with_cranial_cost else 300000 if opts.with_anatomical_touch else 480000 if opts.with_idle_lifecycle else 150000 if opts.with_idle_activity else 300000 if opts.test_package_texture_pixels else 260000 if opts.test_package_idle_profile else 220000 if opts.test_package_resource else 180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
                 if wait(child.process,budget_ms)!=0:
                     checked(terminate(child.process,124),'stop timed-out verification host')
                     wait(child.process,3000)
@@ -471,6 +475,21 @@ def main():
                     if sheet.is_file():shutil.copyfile(sheet,out/sheet.name)
                     (out/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
                     if not good:raise RuntimeError('Incomplete awake sit witness; see '+str(out))
+                elif resource_job and opts.with_walk_read_handoff:
+                    resource_stop.set();sampler.join(2)
+                    report=resource_report[0] if len(resource_report)==1 else {}
+                    held=report.get('held') or {};request=report.get('request') or {};rest=report.get('restored') or {}
+                    good=(result.value==0 and report.get('passed') is True and report.get('walkReadHandoff') is True
+                        and .30<=request.get('fraction',-1)<=.75 and request.get('s',{}).get('owner') is True and request.get('s',{}).get('layout',0)>.50
+                        and held.get('steps',0)>0 and held.get('draws',0)>0 and held.get('paired')==0 and held.get('midSamples',0)>=3
+                        and len(held.get('movingMid',[]))==2 and min(held['movingMid'])>=2 and held.get('fullBook',{}).get('book')==11
+                        and held.get('fullBook',{}).get('owner') is False and held.get('fullBook',{}).get('feet') is True
+                        and rest.get('pose',{}).get('book')==0 and rest.get('pose',{}).get('owner') is False and rest.get('admission',{}).get('pointer') is False
+                        and (rest.get('admission',{}).get('quietAt') or -1)>=rest.get('restAt',float('inf')) and not resource_errors and not resource_samples)
+                    report.update({'passed':bool(good),'hostPid':int(child.pid),'exitCode':result.value,'resourceErrors':resource_errors,'physicalInput':False,'screenFPS':None})
+                    path=runtime/('desktop-walk-read-handoff.json' if good else 'desktop-walk-read-handoff-rejected.json')
+                    path.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                    if not good:raise RuntimeError('Incomplete native walk-to-book witness; see '+str(path))
                 elif resource_job and opts.with_idle_activity:
                     resource_stop.set();sampler.join(2)
                     report=resource_report[0] if len(resource_report)==1 else {}

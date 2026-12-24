@@ -857,7 +857,7 @@ try {
       if(ordinaryIdleProfile)for(const name of ['click','keydown'])document.addEventListener(name,()=>revokeOrdinaryIdle('owner-menu'),true);
     }catch(error){if(resourceIdle30)throw error;ordinaryIdleProfile=false;idleClock=idleAdmission=null;}
   }
-  verifying = status.verifying;cranialNativeTrial=status.anatomicalTouchCheck===true;traceSurface=status.ledgeTraceCheck===true||status.ownDeskCheck===true||!!status.groundWalkCheck||status.awakeSitCheck===true||status.idleActivityCheck===true||status.anatomicalTouchLivePath===true;surfacePipeSource=status.ledgePipeCheck===true?String(status.ledgePipeSource??''):null;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
+  verifying = status.verifying;cranialNativeTrial=status.anatomicalTouchCheck===true;traceSurface=status.ledgeTraceCheck===true||status.ownDeskCheck===true||!!status.groundWalkCheck||status.awakeSitCheck===true||status.idleActivityCheck===true||status.walkReadHandoff===true||status.anatomicalTouchLivePath===true;surfacePipeSource=status.ledgePipeCheck===true?String(status.ledgePipeSource??''):null;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
   if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>{
       // Only the isolated journey check can install this callback. Capture the
       // already drawn visible skin frame before its verified receipt crosses IPC.
@@ -886,7 +886,7 @@ try {
   await nav.sync();
   frame = engine.getState().frame;
   let checkRig;
-  if(status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck||status.idleActivityCheck||status.groundWalkCheck||status.awakeSitCheck||status.cranialCostCheck)captureRig=asset=>{checkRig=asset;};
+  if(status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck||status.idleActivityCheck||status.walkReadHandoff||status.groundWalkCheck||status.awakeSitCheck||status.cranialCostCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
   const mode=[
     [measureIdle,'idle-resources'],[status.ownDeskCheck,'desk'],[airBallCheck,'air-ball'],[status.stomachDropCheck,'stomach'],

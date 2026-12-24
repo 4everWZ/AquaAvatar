@@ -40,6 +40,8 @@ for(const form of ['chibi','mature'])test(form+' uses its own torso/legs, one ro
     for(let i=0;i<27;i++)engine.step(dt);
     const go=()=>engine.setIntent({prompt:'慢慢走去看看',urgency:.33,mood:'curious',spatialTarget:target,gazeTarget:[target[0],.49,target[2]]});go();
     let changed=false,owned=0,settled=0,prevFeet,body=0,maxRootMismatch=0,maxShoeDelta=0;
+    const wrists=['hand.L','hand.R'].map(n=>asset.nodes.find(node=>node.name===n)?.i);
+    const wristRange=[0,0];let observedOwner=0;
     for(let i=0;i<850&&settled<39;i++){
       const f=engine.step(dt),r=f.rootPosition,c=f.footContacts,m=f.phaseMotion,o=f.routeSupport?.supportRoot;
       assert(c.L.planted||c.R.planted,'at least one contact throughout this ground route');
@@ -51,6 +53,16 @@ for(const form of ['chibi','mature'])test(form+' uses its own torso/legs, one ro
         if(form==='mature')assert.notEqual(f.emptyHandLayout,1,'no Q wrist layout on Mature');
       }
       const w=fk(asset.nodes,f),now=feet.map(k=>[w[k][12]+r[0]*sc,w[k][13],w[k][14]+r[2]*sc]);
+      if(form==='mature'&&m?.armLayout>.45){
+        for(const side of ['L','R'])for(const dir of ['upper','lower'])assert(Math.abs(Math.hypot(...m.armReach[side][dir])-1)<1e-6);
+        // Same pose, body root, contacts and phase. Removing only the arm
+        // target must change the actual hanging wrists, never the two shoes.
+        if(observedOwner++%8===0){
+          const off=fk(asset.nodes,{...f,phaseMotion:{...m,armReach:undefined}});
+          for(const k of feet)assert.deepEqual(w[k],off[k]);
+          wrists.forEach((k,i)=>{wristRange[i]=Math.max(wristRange[i],Math.hypot(w[k][12]-off[k][12],w[k][13]-off[k][13],w[k][14]-off[k][14]));});
+        }
+      }
       if(prevFeet)for(let s=0;s<2;s++)maxShoeDelta=Math.max(maxShoeDelta,Math.hypot(...now[s].map((x,j)=>x-prevFeet[s][j])));
       prevFeet=now;
       if(!changed&&r[2]-start[2]>.18/sc&&m?.mode==='swing'&&m.u>.32&&m.u<.67){
@@ -61,6 +73,7 @@ for(const form of ['chibi','mature'])test(form+' uses its own torso/legs, one ro
       if(changed&&c.L.planted&&c.R.planted&&close&&!m)settled++;else settled=0;
     }
     assert(changed&&owned>0&&body>0,condition);
+    if(form==='mature')assert(wristRange.every(v=>v>.045),condition+' must release both actual walking wrists: '+wristRange);
     assert.equal(settled,39,condition+' kept a settled contact rather than replaying the old step');
     assert(maxRootMismatch<.00001,'skin host and common root are not integrated twice');
     assert(maxShoeDelta<.045,'no one-frame shoe jump at the observed retarget / cancel: '+maxShoeDelta);

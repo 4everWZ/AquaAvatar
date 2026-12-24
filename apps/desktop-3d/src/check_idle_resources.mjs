@@ -71,6 +71,11 @@ export async function checkIdleResources(h){
         const {checkAwakeSit}=await import('./check_awake_sit.mjs');
         const result=await checkAwakeSit({...h,controls:{...controls,probe:resourceProbe}},control);
         await invoke('desktop_verify',{passed:result.passed,stage:JSON.stringify(result)});
+      }else if(h.walkReadHandoff){
+        h.setStage('private ordinary Mature ground-to-book handoff');
+        const {checkWalkReadHandoff}=await import('./check_idle_activity.mjs');
+        const result=await checkWalkReadHandoff({...h,controls:{...controls,probe:resourceProbe}});
+        await invoke('desktop_verify',{passed:result.passed===true,stage:JSON.stringify({walkReadHandoff:true,...result})});
       }else if(h.idleLifecycleCheck){
         const {checkIdleLifecycle}=await import('./check_idle_lifecycle.mjs');
         const life=await checkIdleLifecycle({invoke,control,controls:{...controls,probe:resourceProbe},pauseAway,switchForm,posture,permit,poll,quietEvidence,counts,visibleState,waitVisible,idleClock});

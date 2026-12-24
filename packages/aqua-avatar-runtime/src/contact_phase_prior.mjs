@@ -51,8 +51,8 @@ export function createPhasePrior(asset,cal,profiles,prior,{form='chibi',freeArms
   axes[n]=unit(subtract(pos(targetArm[o]),pos(targetArm[n])));
  }
  function floorUp(side,pitch){const r=profiles[side],x=clip(pitch/r.rad,r.from,r.to)-r.from,i=Math.floor(x),j=Math.min(r.table.length-1,i+1);return Math.max(0,mix(r.table[i][0],r.table[j][0],x-i));}
- let signal=null,lastPhase=0,lastWeight=0,turn=null,releaseElapsed=0,releaseWeight=0,hadOwner=false,turnAllowed=false;
- function reset(){root.reset();signal=null;lastPhase=0;lastWeight=0;turn=null;releaseElapsed=0;releaseWeight=0;hadOwner=false;turnAllowed=false;}
+ let signal=null,lastPhase=0,lastWeight=0,turn=null,releaseElapsed=0,releaseWeight=0,hadOwner=false,turnAllowed=false,armLayout=0;
+ function reset(){root.reset();signal=null;lastPhase=0;lastWeight=0;turn=null;releaseElapsed=0;releaseWeight=0;hadOwner=false;turnAllowed=false;armLayout=0;}
  function before(f,d,nav,dt,g){
    // Preload belongs to an active requested route, not ordinary idle facing.
    turnAllowed=!!d&&g&&Math.hypot(g[0]-f.rootPosition[0],g[2]-f.rootPosition[2])>.018;
@@ -104,8 +104,9 @@ export function createPhasePrior(asset,cal,profiles,prior,{form='chibi',freeArms
      // Fixed finite release is derived from a true terminal capture.
      // Keep the last observed phase, taper its residual, never restart work.
      lastWeight=releaseWeight*(1-smooth(clip(releaseElapsed/(prior.stopTauSec*1.35),0,1)));
-     if(lastWeight<1e-5){hadOwner=false;signal=null;lastWeight=0;turn=null;return freeArms&&!mature?{...f,emptyHandLayout:1}:f;}
+     if(lastWeight<1e-5){hadOwner=false;signal=null;lastWeight=0;armLayout=0;turn=null;return freeArms&&!mature?{...f,emptyHandLayout:1}:f;}
    }
+   if(mature)armLayout=mode==='release'?Math.min(armLayout,1-smooth(clip(releaseElapsed/(prior.stopTauSec*1.35),0,1))):Math.min(1,armLayout+dt/.42);
    const w=lastWeight, qYaw=quatEuler(0,f.rootYaw,0),rs={},rotVec={},orientations={},kn={},foot={};
    let j=0;
    for(const n of cols.torsoRotvecs){
@@ -123,9 +124,10 @@ export function createPhasePrior(asset,cal,profiles,prior,{form='chibi',freeArms
        orientations[n]=quatMul(quatMul(qYaw,qvec(v)),qs[n]);
      }
    }else for(const n of cols.torsoRotvecs)orientations[n]=quatMul(quatMul(qYaw,rs[n]),qs[n]);
-   const torso=quatMul(qYaw,rs.J_Bip_C_UpperChest),armSignal={};
+   const torso=quatMul(qYaw,rs.J_Bip_C_UpperChest),armSignal={},armReach={};
    for(const n of cols.armDirections){
-     const d=rotationBetween(unit(prior.neutralArmDirections[n]),unit(signal.slice(j,j+3)));j+=3;
+     const direction=unit(signal.slice(j,j+3));const d=rotationBetween(unit(prior.neutralArmDirections[n]),direction);j+=3;
+     if(mature){const side=n.includes('_L_')?'L':'R';if(n.endsWith('UpperArm'))(armReach[side]??={}).upper=direction;if(n.endsWith('LowerArm'))(armReach[side]??={}).lower=direction;}
      const actual=targetArm[n];
      orientations[actual]=quatMul(directInWorld(torso,d,axes[n]),quatMul(torso,qs[actual]));
      if(n.endsWith('LowerArm')){const hand=targetArm[n.replace('LowerArm','Hand')];orientations[hand]=quatMul(directInWorld(torso,d,axes[n]),quatMul(torso,qs[hand]));}
@@ -169,7 +171,7 @@ export function createPhasePrior(asset,cal,profiles,prior,{form='chibi',freeArms
    // Use actual support transfer as center, add only a centered learned
    // oscillation. No replayed source root translation.
    const lateral=clip(liveLat+.55*(learnedLat-prior.coef[0].at(-1)*L)*w,-lateralLimit,lateralLimit);
-   const payload={form,weight:w,mode,phase:lastPhase,side:swing,u,orientations,hipResidual:rs.J_Bip_C_Hips,hipDelta:quatMul(qYaw,qvec(signal.slice(0,3).map(v=>v*w))),pelvisY:clip(signal[j]*L,-L*.16,L*.032),lateral,knees:kn,feet:foot};
+   const payload={form,weight:w,mode,phase:lastPhase,side:swing,u,orientations,...(mature?{armReach,armLayout}:{}),hipResidual:rs.J_Bip_C_Hips,hipDelta:quatMul(qYaw,qvec(signal.slice(0,3).map(v=>v*w))),pelvisY:clip(signal[j]*L,-L*.16,L*.032),lateral,knees:kn,feet:foot};
    if(freeArms||mature){
      for(const n of cols.armDirections)if(n.endsWith('UpperArm')||n.endsWith('LowerArm'))delete orientations[targetArm[n]];
      for(const side of sides)delete orientations[targetArm['J_Bip_'+side+'_Hand']];

@@ -122,6 +122,69 @@ export async function checkOwnerGroundTravel(h,{step,until,reduced,need,rows,sle
    return activeTravel;
 }
 
+
+// Short, isolated ordinary package observer. The native map starts a real
+// ground route; the existing action menu interrupts it. Never step the engine,
+// change root targets directly, or use a replay as an actual submitted pose.
+export async function checkWalkReadHandoff(h){
+ const sleep=ms=>new Promise(r=>setTimeout(r,ms)),samples=[];
+ const need=(v,m)=>{if(!v)throw Error(m);};
+ const until=async(label,fn,limit=12000)=>{const end=performance.now()+limit;do{const v=await fn();if(v)return v;await sleep(40);}while(performance.now()<end);throw Error(label);};
+ const nativePosition=()=>h.invoke('window_location',{target:null,stroll:null});
+ const distance=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]));
+ let phase='setup',actualStart=null,target=null,request=null,held=null,restored=null,from=null,after=null,report;
+ try{
+   need(h.idlePackageObserver&&h.ordinaryIdleProfile&&h.idleProfile==='qm-quiet-30hz-mature-rounded'&&!document.querySelector('#jetson')?.checked,'exact ordinary rounded profile required');
+   await h.switchForm('mature');await h.visibility();await h.menu('idle');await h.permit(false);await h.controls.probe(null);
+   await until('Mature actual quiet admission',()=>h.form()==='mature'&&h.idleClock.reduced&&h.pose()?.locomotion==='ground');
+   const asset=h.rigAsset(),view=h.rig(),hip=asset?.nodes.find(n=>n.name==='hips')?.i,wrists=['R','L'].map(s=>asset?.nodes.find(n=>n.name==='hand.'+s)?.i);
+   need(asset&&Number.isInteger(hip)&&wrists.every(Number.isInteger),'actual Mature wrist/hip binding missing');
+   const initial=h.pose().timestampMs;
+   h.observeDraw((p,v)=>{
+     if(v!==view||h.form()!=='mature'||samples.length>=2000)return;
+     const draw=v.readDrawnSurface(p);if(!draw)return;
+     const t=p.timestampMs;if(samples.at(-1)?.t===t)return;
+     const pos=i=>Array.from(draw.matrices.subarray(i*16+12,i*16+15)),origin=pos(hip),yaw=p.rootYaw??0;
+     const local=i=>{const [x,y,z]=pos(i).map((q,j)=>q-origin[j]);return [Math.cos(yaw)*x-Math.sin(yaw)*z,y,Math.sin(yaw)*x+Math.cos(yaw)*z];};
+     samples.push({t,wall:performance.now(),id:draw.id,read:p.activityPose?.read??0,layout:p.phaseMotion?.armLayout??0,mode:p.phaseMotion?.mode??null,owner:p.routeSupport?.active===true,
+       phase:p.routeSupport?.phase??null,feet:['L','R'].every(s=>p.footContacts?.[s]?.planted===true),book:draw.activityDraws?.book??-1,seat:draw.activityDraws?.seat??-1,wrist:wrists.map(local)});
+   });
+   actualStart=await nativePosition();target=[actualStart[0]<.5?Math.min(.9,actualStart[0]+.16):Math.max(.1,actualStart[0]-.16),1];
+   need(actualStart[1]>.98&&distance(actualStart,target)>.12,'real work area unavailable');
+   phase='owner map ground travel';await h.controls.command('extras');
+   const map=document.querySelector('#map'),r=map.getBoundingClientRect(),x=r.left+target[0]*r.width,y=r.top+.95*r.height;
+   need(!document.querySelector('#controls').hidden&&document.elementFromPoint(x,y)===map,'actual ground map unavailable');
+   from=h.counts();map.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1,clientX:x,clientY:y}));
+   await until('actual manual movement',()=>h.quietEvidence().manual&&h.visibleState().moving,5000);
+   await h.controls.probe(null);
+   const midpoint=await until('mid-route true source walking',async()=>{
+     const at=await nativePosition(),fraction=distance(at,actualStart)/distance(target,actualStart),s=samples.at(-1),q=h.quietEvidence();
+     return fraction>=.30&&fraction<=.75&&q.manual&&h.navigationState().moving&&s?.owner&&s.mode==='swing'&&s.layout>.50&&s.t>initial&&s.read<.001&&s.book===0?{at,fraction,s}:null;
+   },12000);
+   phase='owner menu read';request={...midpoint,wall:performance.now()};
+   await h.menu('read');
+   const bookBefore=await until('real held book plate on standing feet',()=>bookWitness(h),16000);
+   const stableStart=performance.now();await sleep(1800);
+   const bookAfter=await until('actual continued held book plate',()=>bookWitness(h),5000);
+   after=h.counts();const during=samples.filter(s=>s.wall>=request.wall&&s.wall<=performance.now()),firstRead=during.find(s=>s.read>.01),book=during.filter(s=>s.read>.95&&s.book===11&&!s.owner&&s.feet);
+   const firstBook=during.find(s=>s.book>0),mid=during.filter(s=>s.read>.05&&s.read<.95);
+   need(during.length>=8&&firstRead&&!firstRead.owner&&mid.length>=3&&firstBook&&!firstBook.owner&&book.length>=4&&bookAfter.bodyTimestamp>bookBefore.bodyTimestamp,'no gradual supported book take-over');
+   need(during.every(s=>!s.owner||s.read<=.01)&&book.every(s=>s.seat===0&&s.layout<.01),'locomotion or seat competed with real book hold');
+   const final=book.at(-1),movement=wrists.map((_,i)=>distance(request.s.wrist[i],final.wrist[i]));
+   const peakAdjacent=wrists.map((_,i)=>Math.max(...during.slice(1).map((s,j)=>distance(s.wrist[i],during[j].wrist[i])*1000)));
+   const intervals=during.slice(1).map((s,j)=>s.t-during[j].t);
+   const movingMid=wrists.map((_,i)=>mid.filter(s=>distance(s.wrist[i],request.s.wrist[i])>.010&&distance(s.wrist[i],final.wrist[i])>.010).length);
+   need(movement.every(d=>d>.035)&&movingMid.every(n=>n>=2)&&after.draws>from.draws&&after.bodySteps>from.bodySteps&&after.paired===from.paired,'both wrists did not enter book gradually at actual active cadence');
+   held={bookBefore,bookAfter,stableStart,firstRead,firstBook,fullBook:final,midSamples:mid.length,movingMid,peakAdjacentMm:peakAdjacent,largestSampleGapMs:Math.max(...intervals),wristDisplacementMm:movement.map(v=>v*1000),draws:after.draws-from.draws,steps:after.bodySteps-from.bodySteps,paired:after.paired-from.paired,position:await nativePosition()};
+   phase='owner menu stand';await h.menu('idle');await h.permit(false);const restAt=performance.now();await h.controls.probe(null);
+   await until('new ordinary resting cadence',()=>{const q=h.quietEvidence(),s=samples.at(-1),a=q.admission;return h.idleClock.reduced&&q.currentPosture==='idle'&&!q.manual&&!h.navigationState().moving&&s?.read<.001&&s.book===0&&!s.owner&&s.layout<.01&&a.pointer===false&&a.pointerAt>=restAt&&a.quietAt>=restAt;},16000);
+   restored={admission:h.quietEvidence().admission,pose:samples.at(-1),restAt};
+   report={passed:true,actualStart,target,request,held,restored,samples};
+ }catch(error){report={passed:false,phase,error:String(error),actualStart,target,request,held,restored,samples,quiet:h.quietEvidence(),counts:h.counts()};}
+ finally{h.observeDraw(null);try{await h.posture('idle');await h.permit(false);}catch(error){report.passed=false;report.cleanupError=String(error);}}
+ return report;
+}
+
 // Standalone private native fixture. No five-minute consent or A/B/A windows.
 export async function checkIdleActivity(h){
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),rows=[];

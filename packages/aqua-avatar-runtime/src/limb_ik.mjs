@@ -241,6 +241,23 @@ export function planArm(binding, upper, parentWorld, pose, side, folded, mouth, 
   // Existing torso reflex is a displacement from the current free wrist. Do not change the rest layout merely because a touch starts.
   const freeArm=!folded&&pose.locomotion==='ground'
     ?Math.max(0,Math.min(1,finite(pose.emptyHandLayout)))*(1-activityTakeover):0;
+  // The mature neutral clasp stays its ordinary rest. While the actual
+  // contact-phase owner is live, express the captured upper/forearm
+  // directions as a reachable hanging wrist, then return on its release.
+  // No new phase, clock, root writer, or prop owner.
+  const armSource=pose.phaseMotion?.form==='mature'?pose.phaseMotion.armReach?.[side]:null;
+  const walkArm=folded&&armSource&&pose.locomotion==='ground'&&!pose.toyReach&&!pose.ownedForearmSupport&&!pose.ownedForearmEgress
+    ?progress(pose.phaseMotion.armLayout,0,1)*(1-activityTakeover):0;
+  if(walkArm>0){
+    const source=add(multiply(armSource.upper,binding.lengths[0]),multiply(armSource.lower,binding.lengths[1]));
+    const width=sign*armLength*.48;
+    const forward=Math.max(-armLength*.14,Math.min(armLength*.31,.52*source[2]-armLength*.065));
+    // Match the measured arm length and leave elbow bend reserve.
+    const down=-Math.sqrt(Math.max(armLength*.44*armLength*.44,(armLength*.94)**2-width**2-forward**2));
+    const walkReference=quatEuler(0,finite(pose.rootYaw),0);
+    const hanging=add(shoulder,rotateVector(walkReference,[width,down,forward]));
+    target=add(mix(target,hanging,walkArm),rotateVector(walkReference,[sign*armLength*.08,0,armLength*.26].map(v=>v*4*walkArm*(1-walkArm))));
+  }
   if(freeArm>0){
     const clear=rotateVector(reference,[sign*armLength*.020,armLength*.25,armLength*.29]);
     target=add(target,multiply(clear,freeArm));
@@ -303,7 +320,7 @@ export function planArm(binding, upper, parentWorld, pose, side, folded, mouth, 
   const elbow = mix(binding.pole, [sign*.52,-.86,.12],finite(task?.seated));
   // Free wrists use the same measured bend interpolation as the source arm. At low weight the
   // pole continuously becomes the ORIGINAL activity elbow, not an abrupt forced branch.
-  const freeElbow=freeArm>0?mix(elbow,[sign*.62,-.77,-.13],freeArm):elbow;
+  const freeElbow=walkArm>0?mix(elbow,[sign*.82,-.55,.15],walkArm):freeArm>0?mix(elbow,[sign*.62,-.77,-.13],freeArm):elbow;
   let cheekWeight=0;
   if(cheek&&!explicitPole&&!readingAnchor&&!pose.toyReach&&!support){
     cheekWeight=cheek.weight;
@@ -343,6 +360,7 @@ export function planArm(binding, upper, parentWorld, pose, side, folded, mouth, 
   const handDirection = unit(subtract(solved.end, solved.middle));
   let handQ = quatMul(rotationBetween(rotateVector(reference, binding.axes[1]), handDirection),
     quatMul(reference, binding.orientations[2]));
+  if(walkArm>0){const hangingHand=quatMul(rotationBetween(rotateVector(handQ,[0,1,0]),handDirection),handQ);handQ=unit(mix(handQ,dot(handQ,hangingHand)<0?multiply(hangingHand,-1):hangingHand,walkArm));}
   if (task && Math.max(finite(task.seated),finite(task.read),finite(task.bite)) > 0) {
     const direction = palmDirection && finite(task.bite) > .12 ? palmDirection
       : rotateVector(reference, unit([-sign*.55*finite(task.read), -.15, 1]));
