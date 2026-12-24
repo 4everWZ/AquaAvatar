@@ -1,3 +1,4 @@
+import {createCranialDynamics,ownedCranialProfile,cranialColliders,limitCranialDelta} from './cranial_dynamics.mjs';
 import {finite,soften,quatMul,quatEuler,quatInverse,quatAxisAngle,rotateVector,add,subtract,multiply,positionOf,mix,progress,transformPoint,matrixMultiply,matrixTRS,cross,unit,bindRotation,rejectAlong} from './pose_math.mjs';
 import {bindPelvisDrape,restorePelvisDrape,measurePelvisDrape} from "./pelvis_drape.mjs";
 import {limbBinding,planLegs,planArm} from './limb_ik.mjs';
@@ -295,11 +296,12 @@ function caudalDesired(bind,pose,legPlan,profiles,seated){
   return {owner:bind,rate:limits.rate,segments,leaf};
 }
 
-export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftTissue=false,swingSoleClearance=true}={}){
+export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftTissue=false,swingSoleClearance=true,cranial=false}={}){
   prepareTailFloorSamples(asset);
   if(swingSoleClearance)prepareSwingSoleClearance(asset);
   const bind=bindCache.get(asset.nodes);
-  const rest=elastic||cloth?evaluatePoseWorldMatrices(asset.nodes,{}):null;
+  const rest=elastic||cloth||cranial?evaluatePoseWorldMatrices(asset.nodes,{}):null;
+  const cranialMotion=cranial?createCranialDynamics(asset,rest):null;
   const geometry=elastic?prepareElasticGeometry(asset,rest):null;
   const skirts=cloth?createClothDynamics(asset.nodes,rest,bind.hips,rest.map(m=>bindRotation(m).q),pose=>{
     const root=pose.rootPosition,leg=planLegs(bind,pose);
@@ -328,7 +330,8 @@ export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftT
       const weight=progress*progress*(3-2*progress);
       const input=weight>0?{...pose,tailLocalPitch:Array.from({length:7},(_,i)=>finite(pose.tailLocalPitch?.[i])+depth*weight*pattern[i])}:pose;
       // Cloth reads the physical body tick. FK, support and repeated renders then share the same frame.
-      const frame=limiter.apply(skirts?skirts.apply(input,dt):input,dt);
+      const baseFrame=limiter.apply(skirts?skirts.apply(input,dt):input,dt);
+      const frame=cranialMotion?cranialMotion.apply(baseFrame,tick):baseFrame;
       if(frame.caudalKinematic) frame.caudalKinematic.supportWeight=weight;
       if(soft){
         const w=evaluatePoseWorldMatrices(asset.nodes,frame);
@@ -659,6 +662,13 @@ function prepareBind(nodes) {
       leg.stance={sign,stand:(short?7:6)*rad,seated:(short?8:7)*rad,shoe:(short?4.5:6.5)*rad,bindToeYaw:Math.atan2(ray[0],ray[2])};
     }
   }
+  // The layered Mature source has an authored fore/aft display stance.
+  // Ordinary support uses a single level fore/aft neutral chart; both source
+  // shoe orientations, segment lengths and each sole height are retained.
+  if(layered&&naturalStance&&['L','R'].every(side=>legs[side].stance&&/^foot\.[LR]$/.test(nodes[legs[side].indexes[2]].name))){
+    const z=(legs.L.positions[2][2]+legs.R.positions[2][2])*.5;
+    for(const side of ['L','R'])legs[side].stance.neutralZ=z;
+  }
   const arms = Object.fromEntries(['L', 'R'].map(side => {
     const arm = limbBinding(entries, world, ['UpperArm_', 'LowerArm_', 'Hand_'].map(name => name+side));
     if (arm && nodes[arm.indexes[0]].parent >= 0) {
@@ -875,9 +885,10 @@ export function getGroundNeutralFootCalibration(nodes,half=.062,qAsset){
   const legs=Object.fromEntries(['L','R'].map(side=>{
     const [hip,knee,ankle]=bind.legs[side].positions;
     const length=Math.hypot(...subtract(knee,hip))+Math.hypot(...subtract(ankle,knee));
-    return [side,{hip:[...hip],ankle:[...ankle],length,neutralVertical:hip[1]-ankle[1]}];
+    const anchor=[ankle[0],ankle[1],bind.legs[side].stance?.neutralZ??ankle[2]];
+    return [side,{hip:[...hip],ankle:anchor,length,neutralVertical:hip[1]-ankle[1]}];
   }));
-  const cal={scale,half,drapeRoots:bind.pelvisDrape?.size??0,pivot:xz(bind.legPivot),ankleL:xz(bind.legs.L.positions[2]),ankleR:xz(bind.legs.R.positions[2]),legs};
+  const cal={scale,half,drapeRoots:bind.pelvisDrape?.size??0,pivot:xz(bind.legPivot),ankleL:xz(legs.L.ankle),ankleR:xz(legs.R.ankle),legs};
   if(qAsset!==undefined){
     if(qAsset?.nodes!==nodes||!cal.drapeRoots)return null;
     const feet=Object.fromEntries(['L','R'].map(s=>[s,bind.legs[s].indexes[2]]));
@@ -924,6 +935,7 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
   const legPlan = planLegs(bind, pose);
   const rotations = poseRotations(display);
   const cloth=ownedClothProfile(pose.clothKinematic,nodes);
+  const cranial=ownedCranialProfile(pose.cranialKinematic,nodes);
   if (envelope) {
     // Imported face rigs already attenuate shared gaze by the bilateral blink in garmentPose.
     // A wink closes only its own iris. Do not apply the same closure twice for hosts sending both forms.
@@ -961,6 +973,7 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
     if (baseline) for (const index of bind.affected) world[index] = undefined;
     const local = new Float32Array(16);
     const armOrientations = new Map();
+    let cranialClearance=null;
     const evalNode = i => {
       if (world[i]) return;
       const parent = nodes[i].parent;
@@ -1005,11 +1018,32 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
         const requested = pose['flukeRoll' + entry.fluke.side];
         const flex=tail.kinematic?tail.kinematic.leaf[entry.fluke.side==='L'?0:1]:(Number.isFinite(requested)?limit(requested-inheritedRoll,.14):0);
         if (Math.abs(flex) > 1e-6) delta = quatAxisAngle(entry.fluke.axis, flex);
-      } else if (angles?.some(value => Math.abs(value) > 1e-6)) {
-        const [x, y, z] = angles;
+      } else if (angles?.some(value => Math.abs(value) > 1e-6)||
+          (/^FinEar_[LR]$/.test(nodes[i].name)&&pose.tactile)) {
+        let [x, y, z] = angles;
+        // Only the explicit two-segment in-memory Mature derivative has
+        // these direct canonical bones. Keep the known positive envelope;
+        // its original fused head has no such joint and is unaffected.
+        if(/^FinEar_[LR]$/.test(nodes[i].name)&&nodes[i].children.some(j=>/^FinEar_[LR]_Distal$/.test(nodes[j].name))){
+          const isL=nodes[i].name.endsWith('L'),t=pose.tactile??{},s=String(t.side??'').toLowerCase(),side=isL?['l','left']:['r','right'];
+          const touched=/head|hair|ear|fin/i.test(String(t.region??''))&&side.includes(s)?Math.max(0,Math.min(1,finite(t.amount))):0;
+          const a=Math.max(0,Math.min(.12,(isL?z:-z)*.25+.12*touched));
+          x=0;y=a*.45;z=(isL?1:-1)*a;
+        }
         delta = quatEuler(x, y, entry.channel?.startsWith('FinEar_') ? -z : z);
         // Express the model-space motion in the actual bone's bind basis.
         if (entry.bind) delta = quatMul(entry.inverseBind, quatMul(delta, entry.bind));
+      }
+      const cranialEntry=cranial?.records.get(i);
+      if(cranialEntry){
+        if(!cranialClearance){
+          evalNode(cranial.binding.head);
+          for(const shoulder of cranial.binding.shoulders)evalNode(shoulder);
+          cranialClearance=cranialColliders(cranial,world);
+        }
+        const qBase=delta?quatMul(entry.r,delta):entry.r;
+        const q=limitCranialDelta(cranialEntry,entry,qBase,parent>=0?world[parent]:null,cranialClearance);
+        if(q)delta=delta?quatMul(delta,q):q;
       }
       const clothEntry=cloth?.[i];
       if(clothEntry&&(clothEntry.angles[0]!==0||clothEntry.angles[1]!==0)){

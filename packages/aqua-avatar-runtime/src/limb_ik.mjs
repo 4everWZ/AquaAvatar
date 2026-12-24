@@ -60,7 +60,10 @@ export function planLegs(bind, pose) {
   const legLength = bind.legs.L.lengths[0] + bind.legs.L.lengths[1];
   let pelvisOffset = soften(Math.min(0, pose.rootPosition[1]) * scale * .55, legLength*.10);
   const gait=pose.groundedGait;
-  const pelvisShift=gait?multiply(right, Math.max(-legLength*.08, Math.min(legLength*.08, finite(gait.lateral)*scale))):[0,0,0];
+  // Same IK target chart for walking and local protective shifts: move the
+  // pelvis across its two planted feet, never slide a shoe to fake withdrawal.
+  const lean=finite(pose.tactile?.lateral);
+  const pelvisShift=gait||lean?multiply(right, Math.max(-legLength*.08, Math.min(legLength*.08, (finite(gait?.lateral)+lean)*scale))):[0,0,0];
   if(gait)pelvisOffset+=Math.max(-legLength*.036,Math.min(0,finite(gait.compression)*legLength));
   const seated = Math.max(0, Math.min(1, finite(pose.activityPose?.seated)));
   const seatY = (['L', 'R'].reduce((sum, side) => {
@@ -81,7 +84,8 @@ export function planLegs(bind, pose) {
     const root = pose.rootPosition;
     let footHeight = (foot.y - Math.max(0, root[1])) * scale;
     if (!foot.planted && footHeight > 0) footHeight = soften(footHeight, legLength*.14);
-    let target = [ankle[0] + (foot.x-root[0]-restX)*scale, ankle[1]+footHeight, ankle[2]+(foot.z-root[2])*scale];
+    const stanceZ=binding.stance?.neutralZ??ankle[2];
+    let target = [ankle[0] + (foot.x-root[0]-restX)*scale, ankle[1]+footHeight, stanceZ+(foot.z-root[2])*scale];
     const hip = add(add(pivot, rotateVector(reference, subtract(binding.positions[0], pivot))),pelvisShift);
     const step = side === 'L' ? progress(seated, .025, .46) : progress(seated, .46, .895);
     // Establish both feet in front of the seat by transferring one support
