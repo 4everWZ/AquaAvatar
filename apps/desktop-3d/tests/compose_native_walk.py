@@ -4,14 +4,18 @@ No OS screenshot, no movement interpolation, no fake alpha/matte.
 import argparse,pathlib as P,json,bisect,math,subprocess,shutil,statistics
 from PIL import Image,ImageDraw
 p=argparse.ArgumentParser();p.add_argument('a',type=P.Path);p.add_argument('b',type=P.Path);p.add_argument('out',type=P.Path);p.add_argument('--report',default='walk-report.json');p.add_argument('--pattern',default='walk-frame-%03d.png');p.add_argument('--fps',type=int,default=15);p.add_argument('--reverse',action='store_true');x=p.parse_args()
-a,b=[x.b,x.a] if x.reverse else [x.a,x.b];o=x.out.resolve();assert not o.exists();o.mkdir(parents=True);R=[json.loads((d/x.report).read_text(encoding='utf-8-sig'))for d in(a,b)]
+a,b=[x.b,x.a] if x.reverse else [x.a,x.b];o=x.out.resolve();assert not o.exists() or o.is_dir() and not any(o.iterdir());R=[json.loads((d/x.report).read_text(encoding='utf-8-sig'))for d in(a,b)]
 for r in R:
  assert r['schema']=='private-native-walk-v1' and r['frames'] and r['actualReceipt']['outcome']=='arrived'
  assert all(a['t']<b['t'] for a,b in zip(r['frames'],r['frames'][1:]))
  assert all(a['sourceDraw']<b['sourceDraw'] for a,b in zip(r['frames'],r['frames'][1:]))
 assert R[0]['cfg']['form']==R[1]['cfg']['form']
 assert R[0]['cfg']['start']==R[1]['cfg']['start'] and R[0]['cfg']['target']==R[1]['cfg']['target']
-assert len({r['cfg']['mode'] for r in R})==2 and all(r['cfg']['mode']in ('baseline','scale','body') for r in R)
+modes={r['cfg']['mode']for r in R}
+assert len(modes)==2 and modes <= {'baseline','scale','body','support','footfall','qslow','qstride','package'}
+assert len({r['cfg'].get('seed',0) for r in R})==1
+assert len({r.get('figureFinish','painted') for r in R})==1
+assert len({r.get('rendererActual') for r in R})==1
 scale=R[0].get('captureScale',1);assert all(abs(r.get('captureScale',1)-scale)<1e-6 for r in R) and 0<scale<=1
 F=[r['frames'] for r in R];T=[[f['t']-r['acceptedAt'] for f in r['frames']]for r in R]
 def native_box(f):
@@ -29,8 +33,14 @@ for b0 in range((top//50)*50,bottom+1,50):
 # Initial support reference line is measured material points (not arbitrary physical OS floor).
 def initial_support(f):
  return [p['screen'][1] for v in f['points'].values() if v['planted'] for p in v['rows'] if p['nearFloor']]
-sy=[statistics.median(initial_support(f[0])) for f in F];assert abs(sy[0]-sy[1])<5,'initial ground baseline does not match'
-line=round(statistics.mean(sy));d.line((0,round((line-top)*scale)+48,w,round((line-top)*scale)+48),fill=(98,142,169),width=1)
+samples=[initial_support(f[0]) for f in F]
+sy=[statistics.median(q) if q else None for q in samples]
+# New contact-bound gaits can start the capture during valid unweighted transfer.
+# The stationary screen grid is always genuine; do not invent a shared sole line.
+line=round(statistics.mean(sy)) if all(q is not None for q in sy) and abs(sy[0]-sy[1])<5 else None
+if line is not None:d.line((0,round((line-top)*scale)+48,w,round((line-top)*scale)+48),fill=(98,142,169),width=1)
+assert F[0][0]['native']['client']==F[1][0]['native']['client'],'starting client geometry does not match'
+o.mkdir(parents=True,exist_ok=True)
 # Actual same declared pose/geometry, source alpha required, no fake matte; never scale pixels.
 cache=[{},{}]
 def crop(i,index):
@@ -54,5 +64,5 @@ for j in range(n):
 ff=shutil.which('ffmpeg');probe=shutil.which('ffprobe');assert ff and probe
 video=o/'native-walk-blind.mp4';subprocess.run([ff,'-hide_banner','-loglevel','error','-framerate',str(x.fps),'-i',str(o/'frame-%03d.png'),'-frames:v',str(n),'-an','-c:v','libx264','-pix_fmt','yuv420p','-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-movflags','+faststart',str(video)],check=True)
 v=json.loads(subprocess.check_output([probe,'-v','error','-count_frames','-show_streams','-of','json',str(video)]));assert int(v['streams'][0]['nb_read_frames'])==n
-(o/'manifest.json').write_text(json.dumps({'schema':'private-native-walk-composition-v1','scope':'actual RGBA client and measured own HWND position; synthetic reference grid; no OS screen', 'modeMapping':{k:r['cfg']['mode']for k,r in zip('AB',R)},'fixedCrop':[left,top,right,bottom],'commonDisplayScale':scale, 'initialSoleY':sy,'fps':x.fps,'timeline':mapping,'videoProbe':v},indent=2))
+(o/'manifest.json').write_text(json.dumps({'schema':'private-native-walk-composition-v1','scope':'actual RGBA client and measured own HWND position; synthetic reference grid; no OS screen', 'modeMapping':{k:r['cfg']['mode']for k,r in zip('AB',R)},'fixedCrop':[left,top,right,bottom],'commonDisplayScale':scale, 'initialSoleY':sy,'sharedSoleReference':line,'fps':x.fps,'timeline':mapping,'videoProbe':v},indent=2))
 print(video, n, w*2,h)
