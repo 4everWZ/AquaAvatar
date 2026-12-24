@@ -53,6 +53,9 @@ function Test-ExistingPreviewCandidate($Context) {
         & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-resource --with-awake-sit --with-floor-sit --expect-mature-floor-rest --system-renderer
         if ($LASTEXITCODE -ne 0) { throw '两形态普通地坐、起身、醒来及持书交接未通过。' }
         $gates += 'mature-floor-sit'
+        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-body --with-anatomical-touch --with-anatomical-live-path --with-anatomical-passive-path --with-anatomical-passive-browser-input --system-renderer
+        if ($LASTEXITCODE -ne 0) { throw '两形态普通渲染下的停留、轻揉、阻断或持书未通过。' }
+        $gates += 'anatomical-passive'
     }
     & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-editor --system-renderer
     if ($LASTEXITCODE -ne 0) { throw '隔离包鼠标穿透与失效恢复未通过，现行入口保持不动。' }

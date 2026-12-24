@@ -87,7 +87,7 @@ function Get-PreviewRequiredGates($Flags) {
     $gates=@('native-package','air-ball-journey','body-contact','editor-routing','memory-edit')
     if($Flags.ReviewedChibiExpression -or $Flags.ReviewedCombinedChibi){$gates+='desk'}
     if(Test-PreviewRoundedContact $Flags){$gates+='anatomical-contact'}
-    if(Test-PreviewMatureFloor $Flags){$gates+='mature-floor-sit'}
+    if(Test-PreviewMatureFloor $Flags){$gates+=@('mature-floor-sit','anatomical-passive')}
     if($Flags.ReviewedWalkingProfile){$gates+=@('walk-chibi','walk-chibi-mirror','walk-mature','walk-mature-mirror')}
     if($Flags.ReviewedRearHair){$gates+=@('classic-desk','classic-walk')}
     if($Flags.ReviewedRearHair -and $Flags.ReviewedQuietIdle){$gates+=@('idle-active','idle-rollback','idle-pair')}

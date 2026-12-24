@@ -52,6 +52,7 @@ try{
  $ff=$rf.PSObject.Copy();$ff|Add-Member -NotePropertyName ReviewedMatureFloorRest -NotePropertyValue $true
  Check ((Get-PreviewExpectedFiles $ff) -ccontains 'models/mature-floor-rest.chart.json') 'floor chart is in the exact opted-in bundle'
  Check ((Get-PreviewRequiredGates $ff) -ccontains 'mature-floor-sit') 'floor package requires its actual menu and support witness'
+ Check (((Get-PreviewRequiredGates $ff) -ccontains 'anatomical-passive') -and ((Get-PreviewRequiredGates $rf) -cnotcontains 'anatomical-passive')) 'new release requires both forms of real-canvas passive touch; old sealed versions keep their receipt'
  Check ((Get-PreviewExpectedFiles $rf) -cnotcontains 'models/mature-floor-rest.chart.json') 'unchanged rounded bundles do not acquire or require a floor chart'
  $ff.PSObject.Properties.Remove('RoundedMatureContact')
  Fails {Get-PreviewExpectedFiles $ff} 'floor admission needs the measured rounded M pair'
