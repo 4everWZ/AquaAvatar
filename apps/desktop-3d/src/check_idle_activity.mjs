@@ -184,13 +184,23 @@ export async function checkWalkReadHandoff(h){
    need(during.length>=8&&firstRead&&!firstRead.owner&&mid.length>=3&&firstBook&&!firstBook.owner&&book.length>=4&&bookAfter.bodyTimestamp>bookBefore.bodyTimestamp,'no gradual supported book take-over');
    need(during.every(s=>!s.owner||s.read<=.01)&&book.every(s=>s.seat===0&&s.layout<.01),'locomotion or seat competed with real book hold');
    const final=book.at(-1),movement=wrists.map((_,i)=>distance(request.s.wrist[i],final.wrist[i]));
+   // The final source pose has already handed its arm weight back to rest.
+   // The first no-source matrix must agree with it at normal frame spacing;
+   // dozens of good frames later holding a book cannot hide a one-draw pop.
+   const exitIndex=during.findIndex((s,i)=>i>0&&s.mode===null&&during[i-1].mode==='release'&&s.read<.01);
+   need(exitIndex>0,'missing last real arm release and first no-source submission');
+   const prev=during[exitIndex-1],next=during[exitIndex],exitDt=next.t-prev.t;
+   const releaseEdge={before:prev.t,after:next.t,dt:exitDt,remaining:prev.layout,wristsMm:wrists.map((_,i)=>1000*distance(prev.wrist[i],next.wrist[i]))};
+   // At under 3% source layout, allow 5 mm registration + 0.45 m/s ordinary
+   // rest velocity. A gap over 50 ms provides no evidence about the seam.
+   need(exitDt>0&&exitDt<=50&&prev.layout<.03&&releaseEdge.wristsMm.every(d=>d<=5+.45*exitDt),'last source wrist snaps into rest: '+JSON.stringify(releaseEdge));
    const peakAdjacent=wrists.map((_,i)=>Math.max(...during.slice(1).map((s,j)=>distance(s.wrist[i],during[j].wrist[i])*1000)));
    const intervals=during.slice(1).map((s,j)=>s.t-during[j].t);
    const movingMid=wrists.map((_,i)=>mid.filter(s=>distance(s.wrist[i],request.s.wrist[i])>.010&&distance(s.wrist[i],final.wrist[i])>.010).length);
    need(movement.every(d=>d>.035)&&movingMid.every(n=>n>=2)&&after.draws>from.draws&&after.bodySteps>from.bodySteps,'both wrists did not enter book gradually on actual submissions');
    const heldDraws=during.filter(s=>s.t>=bookBefore.bodyTimestamp&&s.t<=bookAfter.bodyTimestamp);
    need(heldDraws.length>=4&&heldDraws.every(s=>s.book===11&&s.read>.95&&s.feet&&!s.owner&&s.seat===0),'book/feet lost during the actual held interval');
-   held={bookBefore,bookAfter,stableStart,firstRead,firstBook,fullBook:final,heldDraws:heldDraws.length,midSamples:mid.length,movingMid,peakAdjacentMm:peakAdjacent,largestSampleGapMs:Math.max(...intervals),wristDisplacementMm:movement.map(v=>v*1000),draws:after.draws-from.draws,steps:after.bodySteps-from.bodySteps,paired:after.paired-from.paired,position:await nativePosition()};
+   held={bookBefore,bookAfter,releaseEdge,stableStart,firstRead,firstBook,fullBook:final,heldDraws:heldDraws.length,midSamples:mid.length,movingMid,peakAdjacentMm:peakAdjacent,largestSampleGapMs:Math.max(...intervals),wristDisplacementMm:movement.map(v=>v*1000),draws:after.draws-from.draws,steps:after.bodySteps-from.bodySteps,paired:after.paired-from.paired,position:await nativePosition()};
    phase='owner menu stand';const restAt=performance.now(),previousGrant=h.navigationState().grant;
    need(await h.permit(false),'native final grant not confirmed');
    await h.menu('idle');await h.controls.probe(null);

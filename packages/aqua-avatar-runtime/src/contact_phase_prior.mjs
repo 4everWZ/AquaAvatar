@@ -139,8 +139,16 @@ export function createPhasePrior(asset,cal,profiles,prior,{form='chibi',freeArms
        // direction is a residual input to that solver, not an override of
        // the authored clasp or hand attachments. Existing solver owns limits.
        const pitch=Math.atan2(b[2],-b[1])-Math.atan2(a[2],-a[1]),ya=Math.atan2(b[0],-b[1])-Math.atan2(a[0],-a[1]);
-       armSignal['armPitch'+side]=(mature?pitch:clip(pitch,-.34,.34))*w;
-       armSignal['shoulderYaw'+side]=(mature?ya:clip(ya,-.17,.17))*w;
+       // At zero arm layout the exact underlying owner must already be
+       // visible. In particular a pending read has begun to set its ordinary
+       // clasp channels while the real feet are still finishing the route.
+       // The source may not suppress those channels to zero until retirement.
+       const armWeight=mature?smooth(armLayout):1;
+       const pk='armPitch'+side,yk='shoulderYaw'+side;
+       const sourcePitch=(mature?pitch:clip(pitch,-.34,.34))*w;
+       const sourceYaw=(mature?ya:clip(ya,-.17,.17))*w;
+       armSignal[pk]=mature?mix(f[pk],sourcePitch,armWeight):sourcePitch;
+       armSignal[yk]=mature?mix(f[yk],sourceYaw,armWeight):sourceYaw;
      }
    }
    for(const s of sides){kn[s]=rotateVector(qYaw,unit(signal.slice(j,j+3)));j+=3;}

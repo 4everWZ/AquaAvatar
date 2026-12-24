@@ -479,7 +479,9 @@ def main():
                     resource_stop.set();sampler.join(2)
                     report=resource_report[0] if len(resource_report)==1 else {}
                     held=report.get('held') or {};request=report.get('request') or {};rest=report.get('restored') or {}
+                    edge=held.get('releaseEdge') or {};dt=edge.get('dt',0);wrist=edge.get('wristsMm',[])
                     good=(result.value==0 and report.get('passed') is True and report.get('walkReadHandoff') is True
+                        and 0<dt<=50 and edge.get('remaining',1)<.03 and len(wrist)==2 and max(wrist)<=5+.45*dt
                         and .30<=request.get('fraction',-1)<=.75 and request.get('s',{}).get('owner') is True and request.get('s',{}).get('layout',0)>.50
                         and held.get('steps',0)>0 and held.get('draws',0)>0 and held.get('heldDraws',0)>=4 and held.get('midSamples',0)>=3
                         and len(held.get('movingMid',[]))==2 and min(held['movingMid'])>=2 and held.get('fullBook',{}).get('book')==11

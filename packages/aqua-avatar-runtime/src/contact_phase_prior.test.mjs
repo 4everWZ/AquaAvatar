@@ -79,3 +79,45 @@ for(const form of ['chibi','mature'])test(form+' uses its own torso/legs, one ro
     assert(maxShoeDelta<.045,'no one-frame shoe jump at the observed retarget / cancel: '+maxShoeDelta);
   }
 });
+
+
+test('Mature real folded wrist release hands the underlying read-intent channels back continuously',
+  {skip:!folder&&'requires the actual Mature rig and navigation policy'},()=>{
+  const asset=parseGlbBrowser(readFileSync(join(folder,'mature.glb')));
+  const {calibration:cal,profiles}=bindSoleRocker(asset,makeRockerProfile);
+  const nav=JSON.parse(readFileSync(join(folder,'navigation-policy.json'),'utf8')),dt=.0061;
+  const wrists=['hand.R','hand.L'].map(name=>asset.nodes.find(n=>n.name===name).i),hip=asset.nodes.find(n=>n.name==='hips').i;
+  const local=(w,k,y)=>{const x=w[k][12]-w[hip][12],z=w[k][14]-w[hip][14];return [Math.cos(y)*x-Math.sin(y)*z,w[k][13]-w[hip][13],Math.sin(y)*x+Math.cos(y)*z];};
+  for(const sign of [-1,1]){
+    const engine=createMotionEngine({navigationWeights:nav,routeSupportEnabled:true,requireRouteCalibration:true,restYaw:0,horizontalNavigationLimit:64,autoBlink:false});
+    assert(engine.setRouteSupportFeet(cal,undefined,true,()=>createPhasePrior(asset,cal,profiles,coefficients,{form:'mature'})));
+    let target=[0,0,0];engine.relocate(target);engine.setIntent({prompt:'idle',spatialTarget:target});
+    for(let i=0;i<100;i++)engine.step(dt);
+    // Same chart and roughly the actual 30% owner-menu interruption of the
+    // native witness; not a forced clock or a fabricated phase payload.
+    target=[sign*.641609,0,0];engine.setIntent({prompt:'慢慢走去看看',spatialTarget:target,urgency:.33,mood:'curious'});
+    let requested=false,released=0,prev=null,previous=null,held=false,peak=0,rest=false;
+    for(let i=0;i<1000;i++){
+      const f=engine.step(dt),m=f.phaseMotion;
+      const w=fk(asset.nodes,f),now=wrists.map(k=>local(w,k,f.rootYaw));
+      if(previous?.phaseMotion&&!m){
+        const step=Math.max(...now.map((v,j)=>Math.hypot(...v.map((x,k)=>x-prev[j][k]))));
+        assert(step<.020,'actual wrist jumped at source release: '+step);
+        released++;
+      }
+      if(prev&&requested&&!held)peak=Math.max(peak,...now.map((v,j)=>Math.hypot(...v.map((x,k)=>x-prev[j][k]))));
+      if(!requested&&Math.abs(f.rootPosition[0]/target[0])>=.30&&m?.mode==='swing'&&m.armLayout>.5){
+        requested=true;target=[f.rootPosition[0],0,f.rootPosition[2]];
+        assert(engine.interruptGroundRoute(target));engine.setIntent({prompt:'read',spatialTarget:target});
+      }
+      if(requested&&!held&&f.activityPose.read>.95){
+        assert(!m&&!f.routeSupport.active&&f.footContacts.L.planted&&f.footContacts.R.planted);
+        held=true;engine.setIntent({prompt:'idle',spatialTarget:target});
+      }
+      if(held&&f.activityPose.read<.001&&!m){rest=true;break;}
+      prev=now;previous=f;
+    }
+    assert(requested&&released===1&&held&&rest,'source, reading, and original rest all observed');
+    assert(peak<.035,'abrupt hand preparation during interrupted route: '+peak);
+  }
+});
