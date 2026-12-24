@@ -25,7 +25,7 @@ pnpm run desktop:run
 
 聊天气泡发送键旁的图片按钮可选一张 PNG、JPEG 或 WebP。选好只显示预览，点 × 可移除；点发送后，Aqua 才会收到这张图和本轮文字。原图路径、文件名、图像字节都不进聊天记录，下一轮仍可根据上一句回答追问。未探测到视觉输入的连接只提供文字，不会把漏掉图片的提问当作已发送。
 
-「动」里的吃点心、坐下、小憩、看书和站立在两种形态中都可直接使用。散步由宿主在可达区域选点，锁定位置后禁用。到达后身体逐渐朝向桌面使用者，眼神仍可看向别处。「邀她休息」交给生活系统判断，可以接受、推迟或拒绝。书、座垫和点心由骨骼锚点定位，准备阅读的画面不会增加书签进度。
+「动」里的吃点心、坐下、小憩、看书和站立在两种形态中都可直接使用。散步由宿主在可达区域选点，锁定位置后禁用。带已验收步态的隔离包沿最后的行进方向停稳，之后可另行看向使用者；原日用版本沿用到点回正。「邀她休息」交给生活系统判断，可以接受、推迟或拒绝。书、座垫和点心由骨骼锚点定位，准备阅读的画面不会增加书签进度。
 
 - 默认只显示角色。鼠标停在她身上会出现快捷栏。「聊」或双击打开独立气泡，「动」展开动作，「活 / 静」切换活动偏好，「移 / 锁」切换锁定，「详」打开完整面板。托盘可恢复窗口和打开设置。注册成功时 Win+Alt+A 也能打开或收起聊天。
 - 使用已修复 Q 表情绑定的隔离试用包时，等她在底边站稳，点「动 → 小桌边歇会儿」。她会把两臂先后轻搭在蓝金小桌上。再点「收起小桌」、触碰、拖动或打开聊天都会中断。小桌有自己的桌脚，角色窗口和对话气泡保持原位；切到常规版后不再显示此项。
@@ -82,7 +82,7 @@ pnpm run desktop:run -- --verify-desktop
 
 **研发验证先用单独样件。** 在原实验分支用 `./apps/desktop-3d/package-local.ps1 -IsolatedPreview -ReviewedCombinedChibi -TrialOnly` 生成 `.local/deliveries/<提交短号>-preview/Aqua.exe`。它保留现有试用 ZIP；发表新试用包是独立步骤。用 `python apps/desktop-3d/tests/native_walk_host.py --exe .local/deliveries/<提交短号>-preview/Aqua.exe --form chibi --mode scale --system-renderer` 在非输入桌面触发一次真实菜单散步。两形态可选 `chibi`／`mature`，匹配对照为原标尺 `baseline`、原生标尺 `scale`、独立承重姿态 `body`。每次保留当次真实自有窗口坐标、显示帧、鞋面样点和到达回执。合成脚本只把角色自己的 RGBA 按实际位置放回固定网格，不记录用户桌面。
 
-要复建当前整身 Q 的独立预览，执行 `./apps/desktop-3d/package-local.ps1 -IsolatedPreview -ReviewedCombinedChibi`。打包器校验私有评审网格，只为这件 Q 写入小桌能力标记；未选择时仍使用原工程网格。生成 `.local/deliveries/Aqua-Desktop-Preview.zip`；解压后双击 `Aqua.exe`，使用 Windows 现有 WebView2。它使用独立的本地会话与浏览器资料，不注册全局热键、不连接私人设备。关闭其托盘即可退回原桌宠，无需替换或卸载日用版。私有测试桌面用 `python apps/desktop-3d/tests/bubble_geometry_host.py --package .local/deliveries/<提交短号>-preview/Aqua.exe` 复查内置身份、目录和实际启动。
+要复建当前独立试用，执行 `./apps/desktop-3d/package-local.ps1 -WithoutDeviceConfig -IsolatedPreview -ReviewedCombinedChibi -ReviewedWalkingProfile -ReviewedQuietIdle -ReviewedRearHair`。打包器按实模核对 Q 小桌、双形态步态及 Q 后发/静息配置；真实窗口、原配色回滚和全速对照全部通过后才替换稳定 ZIP。`Aqua.exe --classic-paint` 还原 Q 配色；`Aqua.exe --full-rate` 保留当前配色并恢复全速绘制。生成 `.local/deliveries/Aqua-Desktop-Preview.zip`；解压后双击 `Aqua.exe`，使用 Windows 现有 WebView2。它使用独立的本地会话与浏览器资料，不注册全局热键、不连接私人设备。关闭其托盘即可退回原桌宠，无需替换或卸载日用版。私有测试桌面用 `python apps/desktop-3d/tests/bubble_geometry_host.py --package .local/deliveries/<提交短号>-preview/Aqua.exe` 复查内置身份、目录和实际启动。
 
 使用已验证的模型和导航权重。脚本以当前 Git 短版本号建目录，拒绝覆盖旧包。只体验本地动作可传 `-WithoutDeviceConfig`，不复制私人设备配置；含设备配置的包只供本人本机使用。打包后的预览可用 `python apps/desktop-3d/tests/bubble_geometry_host.py --package .local/deliveries/<提交短号>/Aqua.exe` 在隔离的 Windows 桌面复验包内两个模型的七项动作、实际移动与朝向。通知栏图标须在含系统托盘的桌面单独验收。
 
