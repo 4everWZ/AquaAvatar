@@ -8,27 +8,49 @@ export function createNavigation(engine, locate, report, arrivalTolerance = 0.02
   let arrived = false;
   let revision = 0;
   let last = null;
+  let span=2, offset=-1, request=null;
+  const rootPoint=([x,y])=>[offset+x*span,1-y,0];
+  const windowPoint=([x,y])=>[Math.max(0,Math.min(1,(x-offset)/span)),Math.max(0,Math.min(1,1-y))];
+  function issue(){
+    const {point,intent}=request;
+    goal=rootPoint(point);
+    // FollowLife's gaze coordinates are in the public normalized host chart,
+    // not in the current local simulation origin.
+    const gaze=intent.gazeTarget;
+    engine.setIntent({...intent,...(gaze&&{gazeTarget:[offset+(gaze[0]+1)*.5*span,gaze[1],gaze[2]]}),spatialTarget:goal});
+  }
+  function setGroundSpan(next,measured){
+    if(!(Number.isFinite(next)&&next>0&&next<=64)||Math.abs(next-span)<1e-7)return false;
+    // Re-anchor at the same rendered position. Zooming/changing rig must not
+    // teleport the body, reset its leg phase, or manufacture a native receipt.
+    const valid=measured?.length===2&&measured.every(v=>Number.isFinite(v)&&v>=0&&v<=1);
+    const x=engine.getState().frame.rootPosition[0],u=valid?measured[0]:(x-offset)/span;
+    if(valid)last=[...measured];
+    span=next;offset=x-u*next;
+    if(goal&&request)issue();
+    return true;
+  }
 
   async function sync() {
     const token = ++revision;
-    goal = null;
+    goal = request = null;
     arrived = false;
     await pending;
     if (token !== revision) return;
     const measured = await locate(null);
     if (token !== revision) return;
     last = measured;
-    engine.relocate(toRoot(measured));
+    offset=-span/2;
+    engine.relocate(rootPoint(measured));
   }
 
   function move(point, intent) {
     if (!Array.isArray(point) || point.length !== 2 || !point.every(n => Number.isFinite(n) && n >= 0 && n <= 1)) {
       throw new RangeError('目标超出工作区');
     }
-    const spatialTarget = toRoot(point);
-    engine.setIntent({ ...intent, spatialTarget });
     revision++;
-    goal = spatialTarget;
+    request={point:[...point],intent:{...intent}};
+    issue();
     arrived = false;
   }
 
@@ -38,26 +60,29 @@ export function createNavigation(engine, locate, report, arrivalTolerance = 0.02
     const token = revision;
     const settled = Math.hypot(...frame.rootPosition.map((n, i) => n - goal[i])) < 0.002
       && (goal[1] > 0 || frame.locomotion === 'ground');
-    const next = toWindow(settled ? goal : frame.rootPosition);
+    const next = windowPoint(settled ? goal : frame.rootPosition);
     if (!settled && last && Math.hypot(next[0] - last[0], next[1] - last[1]) < 0.0005) return;
     pending = locate(next).then(actual => {
       if (token !== revision) return;
       last = actual;
       const accepted = Math.hypot(next[0] - actual[0], next[1] - actual[1]) <= arrivalTolerance;
       if (settled || !accepted) {
-        goal = null;
+        goal = request = null;
         arrived = settled && accepted;
         if (!accepted) {
-          engine.relocate(toRoot(actual));
+          engine.relocate(rootPoint(actual));
           report('窗口位置受限，已停止移动。');
         }
       }
     }).catch(() => {
       if (token !== revision) return;
-      goal = null;
+      goal = request = null;
       report('窗口移动未确认。');
     }).finally(() => { pending = null; });
     return pending;
   }
-  return { sync, move, follow, measured:()=>last&&[...last], arrived: () => arrived, moving: () => goal !== null };
+  // Do not accumulate invisible steps when an OS placement is delayed. The
+  // renderer holds its last submitted pose rather than replaying a burst later.
+  const waitForGroundPlacement=frame=>!!(pending&&goal&&goal[1]===0&&frame?.locomotion==='ground');
+  return { sync, move, follow, setGroundSpan, windowPoint, waitForGroundPlacement, measured:()=>last&&[...last], arrived: () => arrived, moving: () => goal !== null };
 }

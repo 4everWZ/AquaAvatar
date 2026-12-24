@@ -97,7 +97,12 @@ export function createMotionEngine(options = {}) {
   const policy = createNeuralPolicy(options.weights);
   const navigationWeights = options.navigationWeights ?? options.weights?.navigation;
   const navigationPolicy = navigationWeights ? createNavigationPolicy(navigationWeights) : undefined;
+  // Host bounds describe permitted travel, not a scaling of the legs. The
+  // desktop can span more than seven model metres on a wide physical display.
+  const horizontalLimit = Number.isFinite(options.horizontalNavigationLimit)
+    ? clamp(options.horizontalNavigationLimit, 3.5, 64) : 3.5;
   const constraints = createConstraintsLayer({
+    rootXLimit: Math.max(4,horizontalLimit+.5),
     tailGroundY: options.tailGroundY,
     maxFlukeRoll: options.maxFlukeRoll,
   });
@@ -350,11 +355,11 @@ export function createMotionEngine(options = {}) {
   function setTarget(target) {
     tailSupport=false;
     if (Array.isArray(target)) {
-      if (Number.isFinite(target[0])) targetX = clamp(target[0], -3.5, 3.5);
+      if (Number.isFinite(target[0])) targetX = clamp(target[0], -horizontalLimit, horizontalLimit);
       if (Number.isFinite(target[1])) targetY = clamp(target[1], explicitNavigation ? 0 : -1.0, 1.0);
       if (Number.isFinite(target[2])) targetZ = clamp(target[2], -3.5, 3.5);
     } else if (target && typeof target === 'object') {
-      if (Number.isFinite(target.x)) targetX = clamp(target.x, -3.5, 3.5);
+      if (Number.isFinite(target.x)) targetX = clamp(target.x, -horizontalLimit, horizontalLimit);
       if (Number.isFinite(target.y)) targetY = clamp(target.y, explicitNavigation ? 0 : -1.0, 1.0);
       if (Number.isFinite(target.z)) targetZ = clamp(target.z, -3.5, 3.5);
     }

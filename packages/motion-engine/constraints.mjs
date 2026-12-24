@@ -129,6 +129,7 @@ export function createConstraintsLayer(options = {}) {
   const tailGroundY = Number.isFinite(options.tailGroundY) ? options.tailGroundY : TAIL_GROUND_Y;
   const maxFlukeRoll = Number.isFinite(options.maxFlukeRoll) ? Math.min(options.maxFlukeRoll, MAX_FLUKE_ROLL) : MAX_FLUKE_ROLL;
   const tailController = createTailControl(tailGroundY);
+  const rootXLimit=Number.isFinite(options.rootXLimit)?clamp(options.rootXLimit,4,64.5):4;
 
   // Foot contact state (world meters, Y-up, Z-forward).
   const feet = {
@@ -774,7 +775,7 @@ export function createConstraintsLayer(options = {}) {
 
     const prevX = q[0];
     const prevZ = q[1];
-    q[0] = clamp(prevX + stepX, JOINT_LIMITS[0][0], JOINT_LIMITS[0][1]);
+    q[0] = clamp(prevX + stepX, -rootXLimit, rootXLimit);
     q[1] = clamp(prevZ + stepZ, JOINT_LIMITS[1][0], JOINT_LIMITS[1][1]);
     const actualDx = q[0] - prevX;
     const actualDz = q[1] - prevZ;

@@ -721,6 +721,16 @@ export function getTailSpan(nodes, world) {
   return { origin: position(shaft[0]), length, pelvis: bind.hips >= 0 ? position(bind.hips) : null };
 }
 
+// Same measured ankle span as planLegs. The View projects it at sole height;
+// using a character name, the image width or a screen resolution would couple
+// the gait to one size, rig or monitor.
+export function getGroundStepReference(nodes){
+  let bind=bindCache.get(nodes);if(!bind){bind=prepareBind(nodes);bindCache.set(nodes,bind);}
+  if(!bind.legs)return null;
+  const l=bind.legs.L.positions[2],r=bind.legs.R.positions[2];
+  return {ankleWidth:Math.abs(r[0]-l[0]),floorZ:(r[2]+l[2])*.5};
+}
+
 /** Actual left/right upper arm, forearm and wrist nodes used by the skin probe. */
 export function getAirBallArmBindings(nodes){
   let bind=bindCache.get(nodes);if(!bind){bind=prepareBind(nodes);bindCache.set(nodes,bind);}

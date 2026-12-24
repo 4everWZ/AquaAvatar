@@ -1,0 +1,31 @@
+// A planted foot cancels the position of the native window in *physical* pixels.
+// Both measurements are fractions of that same window, so the DPI, render
+// buffer size and native window size need no guessed conversion.
+export function groundWorkspaceSpan(travelWidthInWindows, referenceHalfWidth, rig, project) {
+  if (!(travelWidthInWindows>0 && Number.isFinite(travelWidthInWindows)) ||
+      !(referenceHalfWidth>0 && Number.isFinite(referenceHalfWidth)) ||
+      !rig || !(rig.ankleWidth>0) || !Number.isFinite(rig.floorZ)) return null;
+  const l=project([-rig.ankleWidth/2,0,rig.floorZ]), r=project([rig.ankleWidth/2,0,rig.floorZ]);
+  const width=l&&r?Math.abs(r[0]-l[0]):0;
+  if(!(Number.isFinite(width)&&width>1e-6))return null;
+  const span=travelWidthInWindows*(2*referenceHalfWidth)/width;
+  return span>0 && span<=64 ? span : null;
+}
+
+// Reuse one measurement after an asset is drawn. Ignore late monitor or old
+// form results. Resizing may clamp the *actual* window origin independently
+// from the body; always read the owner window, never enumerate desktop peers.
+export function createGroundCalibration(state,measure) {
+  let rig=null,epoch=0;
+  const refresh=async()=>{
+    const token=++epoch,{view,nav,halfWidth}=state(),selected=rig;
+    if(!view||!selected||!nav)return false;
+    try{
+      const [ratios,point]=await measure();
+      if(token!==epoch||view!==state().view||selected!==rig)return false;
+      const span=groundWorkspaceSpan(ratios?.[0],halfWidth,selected,p=>view.projectPoint(p));
+      return nav.setGroundSpan(span,point);
+    }catch{return false;}
+  };
+  return {refresh,setRig:next=>{rig=next;return refresh();}};
+}

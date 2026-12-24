@@ -1,5 +1,5 @@
 import { createMotionEngine } from '../../../packages/motion-engine/index.mjs';
-import {createCaudalFrameLimiter,evaluatePoseWorldMatrices} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
+import {createCaudalFrameLimiter,evaluatePoseWorldMatrices,getGroundStepReference} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import { tailSpan } from '../../../packages/motion-engine/tail_control.mjs';
 import { createTailAttention } from './tail_attention.mjs';
 import {createBodyTouchGate} from './body_touch_attention.mjs';
@@ -12,7 +12,8 @@ import { connectStomach, resolveStomachDrop } from './stomach.mjs';
 import {createToyLayer,createToyGlance} from './play_toys.mjs';
 import {advanceFlukeScene,createFlukeBubble,bodyStepElapsed} from './fluke_bubble.mjs';
 import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
-import { createNavigation, toWindow } from './navigation.mjs';
+import { createNavigation } from './navigation.mjs';
+import { createGroundCalibration } from './ground_scale.mjs';
 
 import {createDeskTicketBridge} from './desk_ticket_bridge.mjs';
 import {createIdleCadence,createIdleAdmission,pairedBodyDts} from './idle_cadence.mjs';
@@ -27,13 +28,15 @@ function notice(text) {
 async function loadEngine() {
   try {
     const navigationWeights = await invoke('navigation_weights');
-    return createMotionEngine({ navigationWeights, restYaw: 0 });
+    return createMotionEngine({ navigationWeights, restYaw: 0, horizontalNavigationLimit:64 });
   } catch {
-    return createMotionEngine({ restYaw: 0 });
+    return createMotionEngine({ restYaw: 0, horizontalNavigationLimit:64 });
   }
 }
 const engine = await loadEngine();
 let caudalLimiter;
+const groundCalibration=createGroundCalibration(()=>({view:renderer,nav,halfWidth:frame?.footReferenceHalfWidth}),
+  ()=>Promise.all([invoke('toy_scale'),invoke('window_location',{target:null,stroll:null})]));
 let nav, controls, editing = false, hidden = false;
 let currentPosture = 'idle', mood;
 let renderer, form, verifying, loading = false, paused = false, dragging = false, leafHoldCheck=false,gestureSupportRig=false,traceSurface=false,surfacePipeSource=null,airBallAvailable=false,airBallCheck=false,airBall,airBallReview,nextAirSide='L',privatePointerBusy=true,privatePointerEpoch=0;
@@ -254,6 +257,7 @@ async function switchForm(next) {
     view = null;
     $('canvas').replaceWith(canvas);
     old?.dispose();if(deskBridge?.ticket)void deskBridge.sceneGone();
+    await groundCalibration.setRig(getGroundStepReference(asset.nodes));
     form = next;deskModelEpoch=nextEpoch;nextAirSide='L';deskController=nextDesk;deskLabel();
     attention.restore(performance.now());
     $('#form').textContent = form === 'chibi' ? '常规版' : 'Q 版';
@@ -291,7 +295,9 @@ function tick(time) {
   if (active()) {
     if(resourceCheck)resourceRaf++;
     attention.tick(time);
-    const elapsed=bodyStepElapsed(lastTime,time);
+    const placementHeld=nav.waitForGroundPlacement(frame);
+    const elapsed=placementHeld?0:bodyStepElapsed(lastTime,time);
+    if(placementHeld)lastTime=time;
     const cadence=idleClock?.tick(time,quietIdle(),expressingNow())??'normal';
     if(cadence==='skip'){idleSkips++;animation=requestAnimationFrame(tick);return;}
     if(manual||nav.moving())clearBubble();
@@ -310,7 +316,7 @@ function tick(time) {
       finishMovement().catch(() => notice('移动结果尚未确认。'));
     }
     if (!$('#controls').hidden) {
-      const [x, y] = toWindow(frame.rootPosition);
+      const [x, y] = nav.windowPoint(frame.rootPosition);
       $('#map i').style.left = x * 100 + '%';
       $('#map i').style.top = y * 100 + '%';
     }
@@ -501,7 +507,6 @@ async function visibility() {
   }
   }finally{if(resourceCheck)resourceVisibilityPending--;}
 }
-
 const bubble = action => invoke('desktop_bubble', { action });
 const prefs = () => ({ lock: $('#lock').checked, lively: $('#lively').checked, jetson: $('#jetson').checked,
   connected: !$('#jetson').disabled, paused, form });
@@ -516,7 +521,6 @@ async function manualMove(point, prompt) {
   currentLife = null;
   await poll();
 }
-
 async function posture(action) {
   wakeIdle('posture');
   if(action==='own-desk')return deskToggle();
@@ -547,7 +551,6 @@ async function posture(action) {
     if (token === generation) schedulePoll();
   }
 }
-
 async function playAction(action,revision=shelfVersion){
   if(deskController?.active){releaseDesk('another toy requested');return;}
   if(!active()&&!verifying)return;
@@ -748,6 +751,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
   window.addEventListener('pagehide', () => files.dispose(), { once: true });
   window.addEventListener('resize', () => {
     if (!active() && renderer) render(renderer, $('canvas'));
+    requestAnimationFrame(groundCalibration.refresh);
   });
   $('#form').onclick = () => switchForm(form === 'chibi' ? 'mature' : 'chibi')
     .catch(() => notice('切换失败，已保留当前形态。'));
