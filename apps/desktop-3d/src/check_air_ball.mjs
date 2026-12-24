@@ -348,8 +348,8 @@ export async function checkAirBall(h){
    journeyPictures:{from:t0,walking:walkImage.anchor,duringLocomotion:'ground',legSwing:[walkImage.legSwingL,walkImage.legSwingR],speed:walkImage.speed,progress:walkImage.progress,offeredAt:at,receiptLease:contactImage.request.lease,receiptTriangle:contactImage.request.triangle,receiptProjected:contactImage.uv}});
  }
  // Separate short owned-child input replay; normal hand/initiative matrix is unchanged.
- if(h.direct){
-  await ready('mature');h.trace();
+ async function directOwnedPointer(form,blankControl){
+  await ready(form);h.trace();
   const before=(await h.invoke('desktop_status')).chat,c=document.querySelector('canvas'),box=c.getBoundingClientRect(),events=[];
   const viewport=p=>[(box.left+p[0]*box.width)/innerWidth,(box.top+p[1]*box.height)/innerHeight];
   const onCanvas=p=>document.elementFromPoint(box.left+p[0]*box.width,box.top+p[1]*box.height)===c;
@@ -389,26 +389,38 @@ export async function checkAirBall(h){
    assert(down.part==='hand-ball'&&up.part==='hand-ball','not two actual current sphere hits');
    await waitFor(()=>h.state()?.spent,'no native direct nudge');
    const spent=h.state();assert(spent.lease===old.lease&&spent.revision===old.revision+1&&same(spent.from,old.center),'wrong direct nudge receipt');
-   const report={form:'mature',point,lease:old.lease,revision:spent.revision,elapsedMs:Math.round(performance.now()-started),down,up,route:false};
+   const bounds=[0,1,2].flatMap(axis=>[-1,1].map(sign=>h.project(old.center.map((v,i)=>v+(i===axis?sign*old.radius:0))))).filter(Boolean);
+   const projectedSpan=axis=>(Math.max(...bounds.map(p=>p[axis]))-Math.min(...bounds.map(p=>p[axis])))*(axis===0?box.width:box.height);
+   const report={form,point,projectedSphereDip:[projectedSpan(0),projectedSpan(1)],lease:old.lease,revision:spent.revision,elapsedMs:Math.round(performance.now()-started),down,up,route:false};
    // Natural retirement, while the same actual simulation continues, never
    // forcing a freeze or extending lease just to fit the client messages.
    await waitFor(()=>!h.active(),'direct nudge did not naturally retire');
-   const blank=[point,[.02,.02],[.98,.02],[.02,.98],[.98,.98]].find(p=>onCanvas(p)&&h.hit(...p).part===null);
-   assert(blank,'no actual blank control');
-   assert(await h.controls.probe(viewport(blank))===true,'blank must remain click-through');
-   // Child message intentionally bypasses the ordinary OS hit route to test
-   // that an old/transparent pixel itself cannot restart a nudge.
-   downAttempt=blank;const badDown=await send('pointerdown',blank,1),badUp=await send('pointerup',blank,0);downAttempt=null;
-   assert(badDown.part===null&&badUp.part===null,'blank acquired a solid hit');
+   let negative=null;
+   if(blankControl){
+    const blank=[point,[.02,.02],[.98,.02],[.02,.98],[.98,.98]].find(p=>onCanvas(p)&&h.hit(...p).part===null);
+    assert(blank,'no actual blank control');
+    assert(await h.controls.probe(viewport(blank))===true,'blank must remain click-through');
+    // Child message intentionally bypasses the ordinary OS hit route to test
+    // that an old/transparent pixel itself cannot restart a nudge.
+    downAttempt=blank;const badDown=await send('pointerdown',blank,1),badUp=await send('pointerup',blank,0);downAttempt=null;
+    assert(badDown.part===null&&badUp.part===null,'blank acquired a solid hit');
+    negative={point:blank,route:true,down:badDown,up:badUp,oldPoint:same(blank,point)};
+   }
    await sleep(Math.max(100,Math.min(5000,h.doubleClickMs??500))+100);
    const after=(await h.invoke('desktop_status')).chat,trace=h.trace(),nudges=trace.filter(e=>e.stage==='direct nudge');
    assert(!fault&&!h.active()&&nudges.length===1&&nudges[0].lease===old.lease&&!trace.some(e=>e.stage==='contact'),'contact won or duplicate nudge');
    assert(Object.values(h.direct).every(n=>n===0)&&same(before.world_state.interactions,after.world_state.interactions)&&before.messages.length===after.messages.length,'unexpected body/drag/relationship/chat side effect');
-   return {scope:'owned child trusted pointer messages, elapsed actual fixture body/render clock; no global input or synthetic DOM pointer',direct:{...report,receipt:spent,nudges:nudges.length,nativeNudgeMs:nudges[0].ms,body:h.direct,chatTurnsAdded:after.messages.length-before.messages.length,negative:{point:blank,route:true,down:badDown,up:badUp,oldPoint:same(blank,point)}}};
+   return {...report,receipt:spent,nudges:nudges.length,nativeNudgeMs:nudges[0].ms,body:{...h.direct},chatTurnsAdded:after.messages.length-before.messages.length,negative};
   }finally{
    run=false;clearTimeout(timer);if(downAttempt)try{await h.invoke('verify_anatomical_mouse',{action:'up',point:viewport(downAttempt)});}catch{}
    for(const t of ['pointerdown','pointerup'])document.removeEventListener(t,listen,true);
   }
+ }
+ if(h.direct){
+  // One process and form reload. Two trusted messages per offered toy; use
+  // the remaining two for the retired-pixel negative, leaving the native cap at six.
+  const chibi=await directOwnedPointer('chibi',false),mature=await directOwnedPointer('mature',true);
+  return {scope:'owned child trusted pointer messages, elapsed fixture body/render clock; no global input or synthetic DOM pointer',direct:[chibi,mature]};
  }
  for(const form of ['chibi','mature']){
   await ready(form);const freeArmAtOffer=h.frame()?.emptyHandLayout===1;h.trace();const start=await offer('first hand'),before=(await h.invoke('desktop_status')).chat;picture(form,0,'Offered',start.center);
