@@ -599,7 +599,7 @@ Q 在地面站稳后，动作栏的「小桌边歇会儿」会摆出一张深蓝
 
 ### 真实鼠标命中的身体分区与恢复
 
-**持书时抬头回应。** 隔离候选 `0540ed8` 的常规版在原生 Win32／WebView2 地面站立时用双手拿着敞开的书。一条指向本窗口可见袖面的真实点击使她抬头，随后把头转回书页。400 px 整身图能直接辨认这三个阶段。静读时的头部朝向与书页内实际目标相差 0.37°，触袖后相差 25.58°，恢复时为 0.22°；头部俯角依次为 26.25°／3.50°／26.11°。手、书脊相对静读采样的最大差为 0.131／0.069 mm，骨盆不动。切到站立空闲后书本消失，头部不再跟随失效目标。此处测量头部方向，不把它当作虹膜看准具体行。首张静读采样中眼裂很窄，抬头及回书时能看见蓝色眼睛。[实际画面](../../.local/reviews/reading-attention/native/Aqua-anatomical-live-mature.png) · [同包真实读回](../../.local/reviews/reading-attention/native/actual-live.json)。
+**持书时抬头回应。** 隔离候选 `0540ed8` 的常规版在原生 Win32／WebView2 地面站立时用双手拿着敞开的书。一条指向本窗口可见袖面的真实点击使她抬头，随后把头转回书页。400 px 整身图能直接辨认这三个阶段。静读时的头部朝向与书页内实际目标相差 0.37°，触袖后相差 25.58°，恢复时为 0.22°；头部俯角依次为 26.25°／3.50°／26.11°。手、书脊相对静读采样的最大差为 0.131／0.069 mm，骨盆不动。切到站立空闲后书本消失，头部不再跟随失效目标。此处测量头部方向，不把它当作虹膜看准具体行。首张静读采样中眼裂很窄，抬头及回书时能看见蓝色眼睛。[实际画面](../../.local/reviews/reading-attention/native/page-0540ed8/Aqua-anatomical-live-mature.png) · [同包真实读回](../../.local/reviews/reading-attention/native/page-0540ed8/actual-live.json)。
 
 隔离的 Windows WebView2（RTX 3060 Laptop，D3D11）仅给自己的子窗口发送 Win32 鼠标移动、按下、松开。两形态 36 项通过；前后多个身体朝向逐个找到最靠前、确实可见的蒙皮面，再通过普通鼠标入口结算。耳、脸、中央/侧面头发、躯干、左右腕袖、脚和双尾叶对应各自真实部位；透明处、书挡住的部位不触发触摸。连续碰触可以变得不耐烦，放开会恢复。读书手腕最大偏离为 Q 0.87 mm、常规版 0.44 mm；座锚未改变，也没有额外聊天或拖移。原生结果与无触碰同姿对照保存在本地 `.local/reviews/body-region-touch/native/actual-native.json` 和两形态图板；复验入口 `bubble_geometry_host.py --test-package-body --with-anatomical-touch --system-renderer --package <隔离程序>`。
 
