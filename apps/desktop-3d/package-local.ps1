@@ -38,6 +38,23 @@ function Test-ExistingPreviewCandidate($Context) {
     & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe')
     if ($LASTEXITCODE -ne 0) { throw '隔离预览未通过实际可执行文件验收，现行入口保持不动。' }
     $gates += 'native-package'
+    if ($ReviewedChibiExpression -or $ReviewedCombinedChibi) {
+        # Packaging repeats the real menu, movie and release gates. A previously selected demonstration keeps its source file.
+        $deskArguments = @((Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py'), '--package', (Join-Path $delivery 'Aqua.exe'), '--test-package-desk', '--system-renderer')
+        $deskEvidence = 'packaged'
+        if ($ReviewedCombinedChibi) {
+            # Only the Python harness knows which evidence to expect; Aqua uses its ordinary package admission.
+            $deskArguments += '--expect-combined-q-desk-package'
+            $deskEvidence = 'packaged-combined-q'
+            if ($ReviewedRearHair) { $deskArguments += @('--expect-rear-hair','painted') }
+            if ($rounded) { $deskArguments += '--expect-rounded-desk-model' }
+        }
+        $selectedDeskMovie = Join-Path $repoRoot ".local/reviews/runtime/own-desk/$deskEvidence/Aqua-own-desk.mp4"
+        if (Test-Path -LiteralPath $selectedDeskMovie -PathType Leaf) { $deskArguments += '--transient-desk-evidence' }
+        & python @deskArguments
+        if ($LASTEXITCODE -ne 0) { throw '隔离包中的小桌、实际接触或可中断性未通过，保留现行入口。' }
+        $gates += 'desk'
+    }
     & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-air-ball --with-own-hand-journey --system-renderer
     if ($LASTEXITCODE -ne 0) { throw '两个形态的原包模型没有通过手拨浮泡与散步后主动玩耍验收，现行入口保持不动。' }
     $gates += 'air-ball-journey'
@@ -63,23 +80,6 @@ function Test-ExistingPreviewCandidate($Context) {
     & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-memory-edit --system-renderer
     if ($LASTEXITCODE -ne 0) { throw '隔离包未通过记忆卡保存、重开或满卡后的真实气泡对话验收，现行入口保持不动。' }
     $gates += 'memory-edit'
-    if ($ReviewedChibiExpression -or $ReviewedCombinedChibi) {
-        # Packaging repeats the real menu, movie and release gates. A previously selected demonstration keeps its source file.
-        $deskArguments = @((Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py'), '--package', (Join-Path $delivery 'Aqua.exe'), '--test-package-desk', '--system-renderer')
-        $deskEvidence = 'packaged'
-        if ($ReviewedCombinedChibi) {
-            # Only the Python harness knows which evidence to expect; Aqua uses its ordinary package admission.
-            $deskArguments += '--expect-combined-q-desk-package'
-            $deskEvidence = 'packaged-combined-q'
-            if ($ReviewedRearHair) { $deskArguments += @('--expect-rear-hair','painted') }
-            if ($rounded) { $deskArguments += '--expect-rounded-desk-model' }
-        }
-        $selectedDeskMovie = Join-Path $repoRoot ".local/reviews/runtime/own-desk/$deskEvidence/Aqua-own-desk.mp4"
-        if (Test-Path -LiteralPath $selectedDeskMovie -PathType Leaf) { $deskArguments += '--transient-desk-evidence' }
-        & python @deskArguments
-        if ($LASTEXITCODE -ne 0) { throw '隔离包中的小桌、实际接触或可中断性未通过，保留现行入口。' }
-        $gates += 'desk'
-    }
     if ($ReviewedWalkingProfile) {
         foreach ($form in @('chibi','mature')) {
             foreach ($mirror in @($false,$true)) {
