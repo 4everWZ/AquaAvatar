@@ -255,6 +255,8 @@ Windows 144 DPI 原生 WebView2 在隔离桌面经过自有底窗验证：两形
 
 ### 手拨浮泡与打断
 
+**同一个手面点何时进入球内。** `0540ed8` 隔离运行中，Q、常规版各用左右手碰主人放的球，再各自经过真实走停后主动碰一次。六次均由实际物体回执和连续两次绘制绑定同一手面三角及重心位置；该点从球外进入球内。当前帧有附近可见手部像素，没有逐三角可见性或受力读数。六次推开、聊天打断或过期均不算手碰。记录旧六次接触时尚无这个读回，因此仍仅是事件。新增采集只在专用验收路径中运行，不在日常帧缓存手部顶点。[本次十二项输入和输出](../../.local/reviews/motion-acquisition/air-material-native/ordinary-0540ed8/observations.json) · [真实双形态画面](../../.local/reviews/motion-acquisition/air-material-native/ordinary-0540ed8/air-ball-packaged.png)。
+
 独立预览的「动作 → 放个浮泡」在空闲站姿下把球放到一只手能碰到的位置；下次优先另一侧。球由同一生活实例持有，能被她拨走，也能由主人先拨开。聊天、拖动、切换形态或一帧迟到 1.8 秒都会取消未完成的伸手。没有新聊天轮次或模型请求。
 
 在独立 Windows 桌面的真实 WebView2（RTX 3060 Laptop、D3D11）中，用实际悬浮菜单驱动两份研究绑定。Chibi 左、右掌同一处蒙皮从球外 29.2、27.7 mm 进入球心距 21.7、24.5 mm（半径 25.9 mm）；Mature 为 42.0、38.5 → 35.9、33.1 mm（半径 36.6 mm）。四次分别有 20、8、13、55 个可见皮肤片元；遮住手的衣层写入深度，不能代替手签发接触。球每次只接受一次回执，随后移动约 12 cm。两款各自另做主人抢先拨走、聊天打断、2.05 秒迟帧三种反例，过期动作不能再移动球。图：`.local/reviews/runtime/air-ball.png`。长时纯软件渲染若卡过时限就收手；Orin 尚未实测。
@@ -596,6 +598,8 @@ Q 在地面站稳后，动作栏的「小桌边歇会儿」会摆出一张深蓝
 本地注视目标到下一次提交为 5.4–6.1 ms，首个可测头部角度变化为 35.7–67 ms。这里固定为全速提交，测出物理增量，并未测显示器真实呈现、功耗或低算力常驻。内存取单次进程组中位数，进程数会变；普通待机仍应减少重绘、在有效输入时立即恢复。常规版试制的融合鳍耳不在此包内。复验：`--test-package-resource --with-sampled-textures --with-cranial-cost`。原始报告在 `.local/reviews/body-region-touch/cranial-cost/native-resource.json`；首轮 Q 自主进食打断配对的记录单列为 `native-resource-rejected.json`。
 
 ### 真实鼠标命中的身体分区与恢复
+
+**持书时抬头回应。** 隔离候选 `0540ed8` 的常规版在原生 Win32／WebView2 地面站立时用双手拿着敞开的书。一条指向本窗口可见袖面的真实点击使她抬头，随后把头转回书页。400 px 整身图能直接辨认这三个阶段。静读时的头部朝向与书页内实际目标相差 0.37°，触袖后相差 25.58°，恢复时为 0.22°；头部俯角依次为 26.25°／3.50°／26.11°。手、书脊相对静读采样的最大差为 0.131／0.069 mm，骨盆不动。切到站立空闲后书本消失，头部不再跟随失效目标。此处测量头部方向，不把它当作虹膜看准具体行。首张静读采样中眼裂很窄，抬头及回书时能看见蓝色眼睛。[实际画面](../../.local/reviews/reading-attention/native/Aqua-anatomical-live-mature.png) · [同包真实读回](../../.local/reviews/reading-attention/native/actual-live.json)。
 
 隔离的 Windows WebView2（RTX 3060 Laptop，D3D11）仅给自己的子窗口发送 Win32 鼠标移动、按下、松开。两形态 36 项通过；前后多个身体朝向逐个找到最靠前、确实可见的蒙皮面，再通过普通鼠标入口结算。耳、脸、中央/侧面头发、躯干、左右腕袖、脚和双尾叶对应各自真实部位；透明处、书挡住的部位不触发触摸。连续碰触可以变得不耐烦，放开会恢复。读书手腕最大偏离为 Q 0.87 mm、常规版 0.44 mm；座锚未改变，也没有额外聊天或拖移。原生结果与无触碰同姿对照保存在本地 `.local/reviews/body-region-touch/native/actual-native.json` 和两形态图板；复验入口 `bubble_geometry_host.py --test-package-body --with-anatomical-touch --system-renderer --package <隔离程序>`。
 

@@ -337,7 +337,7 @@ def distinct_sources(walks):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--walk", action="append", required=True, help="Directory containing original walk-report.json and runner-result.json")
+    p.add_argument("--walk", action="append", default=[], help="Optional independent walk take; omit for a new toy-only capture")
     p.add_argument("--air-ball", required=True)
     p.add_argument("--out", required=True)
     a=p.parse_args()
