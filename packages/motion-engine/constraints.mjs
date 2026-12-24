@@ -153,6 +153,10 @@ export function createConstraintsLayer(options = {}) {
   const tailWorldY = new Float32Array(TAIL_BONE_COUNT);
   const tailWorldZ = new Float32Array(TAIL_BONE_COUNT);
   const tailWorldPitch = new Float32Array(TAIL_BONE_COUNT);
+  // The middle tissue takes a load from the same ribcage; the broad flukes
+  // follow later. These are passive filters, not another oscillator or clip.
+  let breathMiddle=0,breathDistal=0;
+  const respiratoryArc=[0,.024,.052,.035,-.024,-.043,-.044];
   let prevCumRoll = 0;
   let flukeRollL = 0;
   let flukeRollR = 0;
@@ -217,6 +221,7 @@ export function createConstraintsLayer(options = {}) {
       tailPitch[i] = i === 0 ? TAIL_REST_WORLD_PITCH[0] : (TAIL_REST_WORLD_PITCH[i] - TAIL_REST_WORLD_PITCH[i - 1]);
       tailPitchV[i] = 0;
     }
+    breathMiddle=breathDistal=0;
     prevCumRoll = 0;
     flukeRollL = 0;
     flukeRollR = 0;
@@ -322,8 +327,9 @@ export function createConstraintsLayer(options = {}) {
     prevCumRoll = safeCumRoll;
 
     // Slight symmetric wing flex keeping both flukes well below anti-flip threshold
-    const rawL = clamp(safeCumRoll + 0.025 * Math.sin(cumYaw * 2.0), -safeRollLimit, safeRollLimit);
-    const rawR = clamp(safeCumRoll - 0.025 * Math.sin(cumYaw * 2.0), -safeRollLimit, safeRollLimit);
+    const passiveWing=.040*breathDistal;
+    const rawL = clamp(safeCumRoll + 0.025 * Math.sin(cumYaw * 2.0) + passiveWing, -safeRollLimit, safeRollLimit);
+    const rawR = clamp(safeCumRoll - 0.025 * Math.sin(cumYaw * 2.0) - passiveWing, -safeRollLimit, safeRollLimit);
     if (Math.abs(rawL - rawR) > MAX_FLUKE_DIFF_ROLL) {
       const mid = 0.5 * (rawL + rawR);
       flukeRollL = mid + Math.sign(rawL - rawR) * (MAX_FLUKE_DIFF_ROLL * 0.5);
@@ -557,11 +563,14 @@ export function createConstraintsLayer(options = {}) {
     if (feet.L.planted && feet.R.planted) locomotion = 'ground';
   }
 
-  function updateTailDynamics(q, phase, dt, rootVelX, rootVelZ, tailActivity, tailControl, touchLift=0, tailGesture) {
+  function updateTailDynamics(q, phase, dt, rootVelX, rootVelZ, tailActivity, tailControl, touchLift=0, tailGesture, caudalLoad=0) {
     const rootX = q[0];
     const rootZ = q[1];
     const rootYOff = q[2];
     const rootYaw = q[3];
+    const quietLoad=clamp(finiteOr(caudalLoad),0,1)*(1-swimBlend);
+    breathMiddle+=(quietLoad-breathMiddle)*-Math.expm1(-dt/.18);
+    breathDistal+=(breathMiddle-breathDistal)*-Math.expm1(-dt/.28);
 
     const yawRate = clamp(angleDelta(rootYaw, prevRootYaw) / dt, -5.0, 5.0);
     const yawAccel = clamp((yawRate - prevRootYawRate) / dt, -20, 20);
@@ -649,6 +658,7 @@ export function createConstraintsLayer(options = {}) {
         : tailDrivePitch[i] * (0.15 + 0.12 * t) + (tailDrivePitch[i] - previousPitchDrive) * 0.86;
       const targetPitch = (tailShapeBlend > 0.001 ? control.pitch[i] : restLocalPitch)
         + (pitchBend + (i === TAIL_BONE_COUNT - 1 ? flukeTrim * phaseGain : 0)) * dynamicGain
+        + (i<4?breathMiddle:breathDistal)*respiratoryArc[i]
         + touchLift*(.018+.072*t); // small distributed deflection, before spring/floor limits
 
       // Gentle banking roll driven by yaw turn & wave, tightly capped per-bone
@@ -838,7 +848,7 @@ export function createConstraintsLayer(options = {}) {
 
     // 5. 7-bone whale tail 2nd-order dynamics + floor contact + anti-flip hard constraint.
     swimBlend = approach(swimBlend, clamp(q[2] / 0.12, 0, 1) * (locomotion !== 'ground' ? 1 : 0), dt * 3);
-    updateTailDynamics(q, phase, dt, actualDx / dt, actualDz / dt, controls.tailActivity, controls.tail, controls.touchLift, controls.tailGesture);
+    updateTailDynamics(q, phase, dt, actualDx / dt, actualDz / dt, controls.tailActivity, controls.tail, controls.touchLift, controls.tailGesture, controls.caudalLoad);
 
     // 6. Hair / FinEar / Skirt SpringBone secondary dynamics.
     updateSecondarySprings(q, v, dt, actualDx / dt, actualDz / dt, controls.finEar);

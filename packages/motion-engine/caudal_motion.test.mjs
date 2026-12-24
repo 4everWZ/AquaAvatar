@@ -7,7 +7,7 @@ const DT = 1 / 60;
 
 test('quiet, supported poses release the learned gait while one small tail intent remains visible', () => {
   for (const prompt of ['idle', 'sit', 'read']) {
-    const e = createMotionEngine({ autoBlink: false });
+    const e = createMotionEngine({ autoBlink: false, caudalRespiration:false });
     e.setIntent({ prompt, mood:'calm', spatialTarget:[0,0,0] });
     let f;
     for (let t=0;t<300;t++) f=e.step(DT);
@@ -25,6 +25,31 @@ test('quiet, supported poses release the learned gait while one small tail inten
     const returned=abc(f.tailBones.at(-1));
     assert.ok(Math.hypot(...returned.map((v,k)=>v-prev[k]))<.00015,prompt+' did not return to rest');
   }
+});
+
+// Freeze respiratory load in the explicit-target/rest controls above and below.
+// Here the shipped body clock runs for a full minute under repeated life status.
+test('respiratory shaft curvature follows the ribcage with relaxed intervals, independent of feet and lateral wag',()=>{
+  const pair=[true,false].map(caudalRespiration=>createMotionEngine({autoBlink:false,caudalRespiration}));
+  const samples=[];let floor=Infinity,still=0,neckMin=Infinity,neckMax=-Infinity;
+  for(let t=0;t<3600;t++){
+    if(t%120===0)for(const engine of pair)engine.setIntent({prompt:'idle',mood:'calm',spatialTarget:[0,0,0]});
+    const [a,b]=pair.map(e=>e.step(DT));if(t<300)continue;
+    assert.deepEqual(a.footContacts,b.footContacts);
+    assert.deepEqual(a.rootPosition,b.rootPosition);
+    assert.ok(Math.abs(a.tailAngles[3]-b.tailAngles[3])<.00001);
+    assert.equal(a.secondary.breath,b.secondary.breath);
+    const active=a.tailLocalPitch[2]-b.tailLocalPitch[2], tip=a.tailBones.at(-1),ctrl=b.tailBones.at(-1);
+    const delta=Math.hypot(tip.y-ctrl.y,tip.z-ctrl.z);
+    if(delta<.003)still++;
+    neckMin=Math.min(neckMin,active);neckMax=Math.max(neckMax,active);
+    floor=Math.min(floor,...a.tailBones.map(v=>v.y),a.flukeTips.L.y,a.flukeTips.R.y);
+    samples.push(delta);
+  }
+  assert.ok(neckMax-neckMin>.022);
+  assert.ok(Math.max(...samples)>.008&&Math.max(...samples)<.040);
+  assert.ok(still>160,'deliberate quiet parts of the respiratory cycle');
+  assert.ok(floor>=TAIL_GROUND_Y-1e-4);
 });
 
 test('7-bone whale tail: zero floor penetration and zero fluke axial flip over 1,500 aggressive ticks', () => {
@@ -216,7 +241,7 @@ test('tail strokes express activity on the policy phase without inventing an idl
 });
 
 test('independent tail intent extends, lifts, curls toward a point, retargets and releases continuously', () => {
-  const engine = createMotionEngine({ autoBlink: false });
+  const engine = createMotionEngine({ autoBlink: false, caudalRespiration:false });
   engine.setIntent({ prompt: 'idle', spatialTarget: [0, 0, 0] });
   const run = ticks => {
     let frame = engine.getState().frame;
@@ -287,7 +312,7 @@ test('independent tail intent extends, lifts, curls toward a point, retargets an
 });
 
 test('lift alone opens the tail and authorized projected targets receive a rounded arc with clearance', () => {
-  const engine = createMotionEngine({ autoBlink: false });
+  const engine = createMotionEngine({ autoBlink: false, caudalRespiration:false });
   engine.setIntent({ prompt: 'idle', spatialTarget: [0, 0, 0] });
   const run = ticks => {
     let frame = engine.getState().frame;

@@ -7,6 +7,7 @@ import {createRouteSupport} from './route_support.mjs';
 import { encodeIntent, blendIntents, getSkillPrototypeVector, INTENT_DIM, SKILL_NAMES, SKILL_PROTOTYPES } from './intent_encoder.mjs';
 import { createNeuralPolicy, createNavigationPolicy, POSE_DIM, POSE_NAMES, BLENDSHAPE_START } from './neural_policy.mjs';
 import { createTouchResponse } from './touch_response.mjs';
+import {createEmbodiedTouch} from './embodied_touch.mjs';
 import { validateMotionIntent } from '../contracts/motion.mjs';
 import {
   createConstraintsLayer,
@@ -141,7 +142,7 @@ export function createMotionEngine(options = {}) {
   let gazeOverride;
   let postureGazeWeight = 1;
   let finEar;
-  const tactile=createTouchResponse();
+  const tactile=createTouchResponse(), embodiedTouch=createEmbodiedTouch();
   let tail;
   // Sustained mood is an expression descriptor, not a stationary tail motor.
   // A distinct action can contribute one local transient; physics supplies the settling.
@@ -215,7 +216,7 @@ export function createMotionEngine(options = {}) {
     bodyGazeTarget = undefined;
     gazeOverride = undefined;
     postureGazeWeight = 1;
-    finEar = undefined;tactile.clear();
+    finEar = undefined;tactile.clear();embodiedTouch.clear();
     tail = undefined;
     cancelTailGesture(); gestureDirection = -1;
     tailSupport = false;
@@ -496,7 +497,20 @@ export function createMotionEngine(options = {}) {
     const rootVelZ = navigation?.rootVelZ ?? pred.rootVelZ;
     const [tailTouch,earTouch]=tactile.step(dt),contactGain=1-.7*activityValue[2];
     const touchSide=tactile.side();const ears=earTouch?{left:clamp((finEar?.left??0)+earTouch*contactGain*(touchSide==="R"?.35:1),-1,1),right:clamp((finEar?.right??0)+earTouch*contactGain*(touchSide==="L"?.35:1),-1,1)}:finEar;
+    // One respiratory clock supplies the ribcage and the passive load on the
+    // caudal shaft. It never starts an animation, wakes a model or moves the feet.
+    let breath=0;
+    if(controlledHeight){
+      const rate=1.44+.36*travel-.22*activityValue[2]+.075*Math.sin(timestampMs*.00053);
+      respiration=(respiration+dt*rate)%TWO_PI;
+      breath=.5-.5*Math.cos(respiration+.13*Math.sin(respiration));
+    }
+    const expansion=clamp((breath-.26)/.74,0,1);
+    const caudalLoad=controlledHeight&&options.caudalRespiration!==false&&!tail ? expansion*expansion*(3-2*expansion)
+      *(1-clamp(Math.hypot(rootVelX,rootVelZ)/.22,0,1))*(tailSupport ? .20 : 1)
+      *(1-.35*activityValue[0]) : 0;
     let frame = constraints.apply(q, v, phase, rootVelX, rootVelZ, dt, autoBlink, {
+      caudalLoad,
       navHeight: controlledHeight ? (explicitNavigation ? targetY : 0) : undefined,
       navigation,
       restYaw: routeDecision?routeDecision.parkYaw:(explicitNavigation && Math.hypot(...relative) < .012 ? options.restYaw : undefined),
@@ -522,9 +536,6 @@ export function createMotionEngine(options = {}) {
     // Breathing has its own clock, independent of strides and menu changes.
     // Keep the head level as the ribcage rises over the planted pelvis.
     if (controlledHeight) {
-      const rate = 1.44 + .36*travel - .22*nap + .075*Math.sin(timestampMs*.00053);
-      respiration = (respiration + dt*rate) % TWO_PI;
-      const breath = .5-.5*Math.cos(respiration + .13*Math.sin(respiration));
       frame.secondary.breath = breath;
       frame.chestPitch -= breath*.009;
       // Preserve sustained affect independently of eye direction. A focused
@@ -554,6 +565,7 @@ export function createMotionEngine(options = {}) {
     frame.timestampMs = timestampMs;
     if(gait)frame=gait.step(frame,dt,{grounded:explicitNavigation&&targetY===0&&!activity,requestedSpeed:Math.hypot(rootVelX,rootVelZ)});
     if(routeSupport&&routeCalibrated)frame=routeSupport.finish(frame,routeTarget,v[3],routeDecision);
+    embodiedTouch.step(dt);embodiedTouch.apply(frame,{hasGaze:!!gazeTarget});
     lastFrame = frame;
     stepCount++;
     return frame;
@@ -627,8 +639,14 @@ export function createMotionEngine(options = {}) {
     },
     interruptGroundRoute,
     cancelRestFacing:()=>routeSupport?.ownsFacing()===true&&interruptGroundRoute([lastFrame.rootPosition[0],0,lastFrame.rootPosition[2]]),
-    noteTouch:(kind,opts)=>{const accepted=tactile.accept(kind,opts);if(accepted&&opts?.attentionOnly!==true){tailSupport=false;cancelTailGesture();}return accepted;},
-    clearTouch:tactile.clear,
+    noteTouch:(kind,opts)=>{
+      const accepted=tactile.accept(kind,opts);
+      if(accepted&&opts?.region)embodiedTouch.offer(opts);
+      if(accepted&&!opts?.region&&opts?.attentionOnly!==true){tailSupport=false;cancelTailGesture();}
+      return accepted;
+    },
+    passiveTouch:opts=>embodiedTouch.offer(opts),
+    clearTouch:()=>{tactile.clear();embodiedTouch.clear();},
     setTailTarget,
     setTailIntent,
     setTailSupport:requested=>{tailSupport=requested===true&&!tail&&!activity;if(tailSupport)cancelTailGesture();return tailSupport;},

@@ -6,10 +6,13 @@ export function createTouchResponse(){
   function clear(){drive.fill(0);position.fill(0);side=null;}
   function accept(kind,options={}){
     if(!['pet','tail','poke'].includes(kind))return false;
-    const attention=options?.attentionOnly===true;if(attention&&options.side!=null&&!['L','R'].includes(options.side))return false;side=attention?(options.side??null):null;
-    const tail=!attention&&kind==='tail'?1:0,ear=kind==='pet'?.80:kind==='tail'?-.45:-.32;
+    const attention=options?.attentionOnly===true;if(attention&&options.side!=null&&!['L','R'].includes(options.side))return false;side=attention||options?.region?(options.side??null):null;
+    const region=options.region;
+    const tail=!attention&&kind==='tail'?(region==='leaf'?.24:1):0;
+    const ear=region==='fin'?-.96:region==='face'?-.38:region==='foot'||region==='leg'?-.08:
+      kind==='pet'?.80:kind==='tail'?-.45:-.32;
     // The most recent ear stimulus may change sign while current deflection is continuous.
-    if(tail)drive[0]=1;
+    if(tail)drive[0]=tail;
     drive[1]=ear;
     return true;
   }
