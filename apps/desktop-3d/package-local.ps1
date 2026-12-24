@@ -1,7 +1,8 @@
 ﻿#requires -Version 5.1
-param([switch]$WithoutDeviceConfig, [switch]$IsolatedPreview, [switch]$ReviewedChibiExpression, [switch]$ReviewedCombinedChibi)
+param([switch]$WithoutDeviceConfig, [switch]$IsolatedPreview, [switch]$ReviewedChibiExpression, [switch]$ReviewedCombinedChibi, [switch]$TrialOnly)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($TrialOnly -and !$IsolatedPreview) { throw 'TrialOnly requires the isolated preview package.' }
 
 # Resolve all paths from this script, independently of the caller's location.
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).ProviderPath
@@ -140,6 +141,12 @@ $toyNote
     }
 }
 
+if ($TrialOnly) {
+    # Research builds keep the owner-tested stable ZIP and the everyday installation untouched.
+    # The individual native verifier consumes this exact versioned package directly.
+    Write-Host "隔离研究样件：$delivery（已有试用 ZIP 未更改）。"
+    return
+}
 if ($IsolatedPreview) {
     # The output ZIP is the one stable local distribution name; the commit directory stays available for rollback.
     $zip = Join-Path $deliveriesRoot 'Aqua-Desktop-Preview.zip'

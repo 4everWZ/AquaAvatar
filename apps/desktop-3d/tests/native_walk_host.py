@@ -205,7 +205,7 @@ def main():
           need(code==0, 'Native host exited unsuccessfully; see stdout.log')
           report, paths=validate(profile,a.form,a.mode)
           for p in paths:shutil.copyfile(p,out/p.name)
-          result.update(passed=True,frames=len(report['frames']),rendererActual=report.get('renderer'),
+          result.update(passed=True,frames=len(report['frames']),rendererActual=report.get('rendererActual'),
                         actualReceipt=report['actualReceipt'],actualEnd=report['actualEnd'])
         except BaseException as e:
           result['failure']=str(e)
