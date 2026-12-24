@@ -163,8 +163,11 @@ export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftT
     return [root[0]+(leg.pelvisShift?.[0]??0),Math.max(0,root[1])+leg.pelvisOffset,root[2]+(leg.pelvisShift?.[2]??0)];
   }):null;
   const soft=geometry?createElasticProfileController(asset,geometry,{shaftTissue}):null;
-  const limiter=createCaudalRateLimiter((pose,standingRest)=>caudalDesired(bind,pose,planLegs(bind,pose),tailPoseProfiles(pose),
-    Math.max(0,Math.min(1,finite(pose.activityPose?.seated))),matureAuthoredRest===true&&standingRest===true));
+  const limiter=createCaudalRateLimiter((pose,standingRest)=>{
+    const floor=matureFloorRestChart(bind,pose);
+    const seated=floor?floor.compression:Math.max(0,Math.min(1,finite(pose.activityPose?.seated)));
+    return caudalDesired(bind,pose,planLegs(bind,pose),tailPoseProfiles(pose),seated,!floor&&matureAuthoredRest===true&&standingRest===true);
+  });
   let progress=0, cached=new WeakMap(), latest=null, observed=null, samples=null, clock=0, sequence=0, previous=null, measurement=null,pendingScan=null;
   // Only the explicit local controller can request this posture. No desktop data
   // or broad floor forces are involved. Calibrations are for the measured rigs.
@@ -661,7 +664,19 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
   const tail = tailPoseProfiles(pose);
   const tailSeat=matureFloor?matureFloor.compression:seated;tail.seatWeight = tailSeat;
   tail.seatPitch = -Math.asin(Math.max(0, Math.min(.97, (bind.tailRootY+(legPlan?.pelvisOffset??0)-.04)*1.65 / Math.max(.01,bind.tailLength))));
-  tail.kinematic=matureFloor?caudalDesired(bind,pose,legPlan,tail,tailSeat):(ownedCaudalProfile(pose.caudalKinematic,bind)??caudalDesired(bind,pose,legPlan,tail,tailSeat));
+  const ownedTail=ownedCaudalProfile(pose.caudalKinematic,bind);
+  tail.kinematic=ownedTail??caudalDesired(bind,pose,legPlan,tail,tailSeat);
+  if(matureFloor&&ownedTail){
+    // Inherit the preceding body tick's tail at entry; the real pelvis-load
+    // compression transfers its residual to the already reviewed floor chart
+    // before the following lower-body support phase. No additional clock or
+    // ground-lift range, and full floor compression uses the original solver.
+    const handoff=progress(matureFloor.compression,0,matureFloor.loadCompression);
+    if(handoff>0){
+      const desired=caudalDesired(bind,pose,legPlan,tail,tailSeat);
+      tail.kinematic=handoff>=1?desired:{...ownedTail,segments:ownedTail.segments.map((p,i)=>mix(p,desired.segments[i],handoff)),leaf:mix(ownedTail.leaf,desired.leaf,handoff)};
+    }
+  }
   const inheritedRoll = tail.kinematic?.segments.at(-1)[2]??tail.roll.at(-1)??0;
   const evaluate = (groundLift, baseline) => {
     const world = baseline ? baseline.slice() : new Array(nodes.length);

@@ -5,6 +5,7 @@ export const MATURE_FLOOR_REST_VERSION='mature-floor-rest-b90-v1';
 import {MATURE_ROUNDED_RIG_SHA} from './rig_sources.mjs';
 export const MATURE_FLOOR_MODEL_SHA=MATURE_ROUNDED_RIG_SHA;
 export const MATURE_FLOOR_TIME=4.2;
+const LOAD_HIP_Y=.82; // existing first pelvis-load endpoint of the reviewed chart
 const finite=x=>typeof x==='number'&&Number.isFinite(x);
 const vec=(v,n)=>Array.isArray(v)&&v.length===n&&v.every(finite);
 const sameHeading=(a,b)=>finite(a)&&finite(b)&&Math.abs(Math.atan2(Math.sin(a-b),Math.cos(a-b)))<1e-4;
@@ -49,10 +50,10 @@ export function matureFloorRestChart(bind,pose){
  const fLen=Math.hypot(...subtract(endKnees[0],endHips[0])),legOffsetY=endHips[0][1]-hipEnd,anchorShiftX=(endKnees[0][0]-endHips[0][0])*.5,anchorShiftZ=endKnees[0][2]-endHips[0][2]-fLen*.12;
  const anchoredY=(x,z)=>{const dx=endHips[0][0]+x-endKnees[0][0],dz=endHips[0][2]+z-endKnees[0][2];return endKnees[0][1]+Math.sqrt(Math.max(0,fLen*fLen-dx*dx-dz*dz))-legOffsetY;};
  const anchorY=anchoredY(anchorShiftX,anchorShiftZ),til=progress(u,.10,.60);let shiftX,shiftZ,hipY;
- if(u<=.20){shiftX=.028*progress(u,0,.20);shiftZ=.07*toeReach*progress(u,.06,.20);hipY=hip0+(.82-hip0)*progress(u,0,.20);}
- else if(u<=.60){const t=progress(u,.20,.60);shiftX=.028+(anchorShiftX-.028)*t;shiftZ=.07*toeReach+(.8*toeReach-.07*toeReach)*progress(u,.20,.40)+(anchorShiftZ-.8*toeReach)*progress(u,.40,.60);hipY=.82+(anchorY-.82)*t;}
+ if(u<=.20){shiftX=.028*progress(u,0,.20);shiftZ=.07*toeReach*progress(u,.06,.20);hipY=hip0+(LOAD_HIP_Y-hip0)*progress(u,0,.20);}
+ else if(u<=.60){const t=progress(u,.20,.60);shiftX=.028+(anchorShiftX-.028)*t;shiftZ=.07*toeReach+(.8*toeReach-.07*toeReach)*progress(u,.20,.40)+(anchorShiftZ-.8*toeReach)*progress(u,.40,.60);hipY=LOAD_HIP_Y+(anchorY-LOAD_HIP_Y)*t;}
  else{const t=progress(u,.60,1);shiftX=anchorShiftX*(1-t);shiftZ=anchorShiftZ*(1-t);hipY=anchoredY(shiftX,shiftZ);}
- return{route,u,hipY,shiftX,shiftZ,pitch:route.pitch*til,roll:route.roll*til,compression:Math.max(0,Math.min(1,(hip0-hipY)/(hip0-hipEnd))),steps:[progress(u,.12,.60),progress(u,.60,.90)]};
+ return{route,u,hipY,shiftX,shiftZ,pitch:route.pitch*til,roll:route.roll*til,compression:Math.max(0,Math.min(1,(hip0-hipY)/(hip0-hipEnd))),loadCompression:(hip0-LOAD_HIP_Y)/(hip0-hipEnd),steps:[progress(u,.12,.60),progress(u,.60,.90)]};
 }
 export function createMatureFloorRestController(route){
  let time=0,yaw=null,origin=null;
