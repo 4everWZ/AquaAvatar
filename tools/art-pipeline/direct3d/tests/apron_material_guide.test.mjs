@@ -45,3 +45,15 @@ test('incomplete geometry and a nonmonotone material curve are rejected',()=>{
   d.sag[3]=1;assert.throws(()=>createApronMaterialGuide(d),/Reversed/);
   const uneven=source();uneven.vs[1]=.42;assert.throws(()=>createApronMaterialGuide(uneven),/Invalid/);
 });
+
+test('reusing the work grid after long, short and rejected supports gives the same material surface as a fresh solve',()=>{
+  const d=source(), persistent=createApronMaterialGuide(d);
+  const long=[-40,52,17,-40,45,150,-40,5,245,0,43,206];
+  const short=[-40,52,17,0,56,7], none=[0,30,-40];
+  for(const current of [long,short,none,short,long]) {
+    const wanted=createApronMaterialGuide(d).solve(current,carrier);
+    assert.deepEqual(persistent.solve(current,carrier),wanted);
+  }
+  assert.throws(()=>persistent.solve([...long,-40,12,1400],carrier),/scale/);
+  assert.deepEqual(persistent.solve(short,carrier),createApronMaterialGuide(d).solve(short,carrier));
+});

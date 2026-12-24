@@ -35,7 +35,8 @@ function gridCoordinate(v, knots) {
 // below the waist. Don't discard lower, valid points when an offset crosses the seam.
 function supportHull(navy, sx, sy, sz, xmin, xmax, work) {
   const {top, topZ, fineTop, fineZ, zHull, yHull, sin, cos, bins, heads, next, xOrigin} = work;
-  top.fill(-Infinity);
+  top.fill(-Infinity, 0, work.topEnd);
+  work.topEnd = 0;
   let maxBin = -1;
   const first = Math.max(0, Math.floor((sx + xmin - xOrigin) / HORIZONTAL_BIN_MM));
   const last = Math.min(heads.length-1, Math.floor((sx + xmax - xOrigin) / HORIZONTAL_BIN_MM));
@@ -53,11 +54,11 @@ function supportHull(navy, sx, sy, sz, xmin, xmax, work) {
       }
       k = lo;
     }
+    if (b > maxBin) { maxBin = b; work.topEnd = (b + 1) * 11; }
     const id = b * 11 + k;
     if (y > top[id] || (y === top[id] && z > topZ[id])) { top[id] = y; topZ[id] = z; }
-    maxBin = Math.max(maxBin, b);
   }
-  fineTop.fill(-Infinity);
+  fineTop.fill(-Infinity, 0, work.fineEnd);
   let maxFine = 0;
   for (let b = 0; b <= maxBin; b++) {
     let y = -Infinity, z = 0;
@@ -72,6 +73,7 @@ function supportHull(navy, sx, sy, sz, xmin, xmax, work) {
       maxFine = Math.max(maxFine, f);
     }
   }
+  work.fineEnd = maxFine + 1;
   let count = 1;
   zHull[0] = 0; yHull[0] = 0;
   for (let f = 0; f <= maxFine; f++) {
@@ -90,7 +92,7 @@ function supportHull(navy, sx, sy, sz, xmin, xmax, work) {
 
 // Sample, round the bend over the underlying skirt, then re-parameterize by the
 // panel's original sagittal arc length. Transverse material strain is evaluated separately.
-function sampleGuide(count, work) {
+function sampleGuide(count, maxSag, work) {
   const {zHull, yHull, cumulative, rawZ, rawY, z, y, arc} = work;
   cumulative[0] = 0;
   for (let i = 1; i < count; i++) cumulative[i] = cumulative[i - 1] + Math.hypot(zHull[i] - zHull[i - 1], yHull[i] - yHull[i - 1]);
@@ -115,6 +117,8 @@ function sampleGuide(count, work) {
       z[a] = zz / 16; y[a] = yy / 16;
     }
     arc[a] = a ? arc[a - 1] + Math.hypot(z[a] - z[a - 1], y[a] - y[a - 1]) : 0;
+    // Keep both interpolation endpoints; raw samples still include the original seven-point neighborhood.
+    if (a && arc[a] >= maxSag) return a + 1;
   }
   return n;
 }
@@ -151,8 +155,8 @@ export function createApronMaterialGuide({us, vs, U, UI, uv, x, sag, seam, detai
   }
   const bins = Math.ceil(BOX_MM / SOURCE_BIN_MM), fine = Math.ceil(BOX_MM / HULL_BIN_MM);
   const work = {bins, heads: new Int32Array(Math.ceil(BOX_MM * 2 / HORIZONTAL_BIN_MM) + 1), next: null, xOrigin: 0,
-    top: new Float64Array(bins * 11), topZ: new Float64Array(bins * 11),
-    fineTop: new Float64Array(fine), fineZ: new Float64Array(fine),
+    top: new Float64Array(bins * 11).fill(-Infinity), topZ: new Float64Array(bins * 11), topEnd: 0,
+    fineTop: new Float64Array(fine).fill(-Infinity), fineZ: new Float64Array(fine), fineEnd: 0,
     sin: Array.from({length: 11}, (_, k) => CLEARANCE_MM * Math.sin(Math.PI * k / 20)),
     cos: Array.from({length: 11}, (_, k) => CLEARANCE_MM * Math.cos(Math.PI * k / 20))};
   for (const key of ['zHull', 'yHull', 'cumulative', 'rawZ', 'rawY', 'z', 'y', 'arc']) work[key] = new Float64Array(fine + 2);
@@ -189,7 +193,7 @@ export function createApronMaterialGuide({us, vs, U, UI, uv, x, sag, seam, detai
       }
       for (let i = 0; i < nu; i++) {
         const k0 = i * nv, sx = anchor[3 * i], sy = anchor[3 * i + 1], sz = anchor[3 * i + 2];
-        const count = supportHull(navy, sx, sy, sz, xlo[i], xhi[i], work), m = sampleGuide(count, work);
+        const count = supportHull(navy, sx, sy, sz, xlo[i], xhi[i], work), m = sampleGuide(count, sag[k0 + nv - 1], work);
         let j = 0;
         for (let v = 0; v < nv; v++) {
           const k = k0 + v, d = Math.min(sag[k], work.arc[m - 1]);
