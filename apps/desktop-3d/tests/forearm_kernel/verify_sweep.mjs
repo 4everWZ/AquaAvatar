@@ -2,34 +2,49 @@
  * measured pose replay. Uses real runtime matrix calculation and renderer's
  * source-order effective morph rule, not fresh native WebGL observations.
  * Usage: node verify_sweep.mjs <original repo> <original-q|preview-989c260> <worker exe> <optional report path>
+ * Combined: node verify_sweep.mjs <repo> combined-q-27d450ce <worker exe> <new report> <independent kernel dir>
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {pathToFileURL} from 'node:url';
 import {originalQSurfaceEncoder,encodeSweptSurface,matchesSurfaceReceipt,matchesSweptSurfaceReceipt} from '../../src/forearm_surface_packet.mjs';
-const [repo,profile,exe,output]=process.argv.slice(2);
-assert.ok(['preview-989c260','original-q'].includes(profile));
+const [repo,profile,exe,output,combinedKernel]=process.argv.slice(2);
+const combined=profile==='combined-q-27d450ce';
+assert.ok(['preview-989c260','original-q','combined-q-27d450ce'].includes(profile));
+assert.ok(combined?combinedKernel&&output:!combinedKernel,'Combined requires independent worker directory and report');
 const folder=path.join(repo,'.local/reviews/runtime/ledge-support'),preview=profile==='preview-989c260';
-const kernel=path.join(folder,preview?'preview-kernel':'kernel');
+const kernel=combined?path.resolve(combinedKernel):path.join(folder,preview?'preview-kernel':'kernel');
 const runtime=path.join(repo,'packages/aqua-avatar-runtime/src');
-const {parseGlbBrowser}=await import(pathToFileURL(path.join(runtime,'preview_gl.mjs')));
+const {parseGlbBrowser,resolveMorphWeightBrowser}=await import(pathToFileURL(path.join(runtime,'preview_gl.mjs')));
 const {evaluatePoseWorldMatrices,faceWeights}=await import(pathToFileURL(path.join(runtime,'pose_rotations.mjs')));
 const {createMotionEngine}=await import(pathToFileURL(path.join(repo,'packages/motion-engine/index.mjs')));
-const src=path.join(repo,preview?'.local/reviews/chibi-expression-basis/chibi-r18.glb':'.local/models/chibi_milestones/r18_flow/aqua_chibi_r18_flow.glb');
-const asset=parseGlbBrowser(fs.readFileSync(src)),encode=originalQSurfaceEncoder(asset);
+const src=path.join(repo,combined?'.local/reviews/volume-graft/chibi/combined-body/Aqua.glb':preview?'.local/reviews/chibi-expression-basis/chibi-r18.glb':'.local/models/chibi_milestones/r18_flow/aqua_chibi_r18_flow.glb');
+const raw=fs.readFileSync(src), asset=parseGlbBrowser(raw),encode=originalQSurfaceEncoder(asset);
+const {prepareDeskCandidate,combinedDeskModelSha,deskTable}=await import(pathToFileURL(path.join(runtime,'desk_candidate.mjs')));
+const {ownDesk}=await import(pathToFileURL(path.join(runtime,'own_desk.mjs')));
+const binding=combined?JSON.parse(fs.readFileSync(path.join(kernel,'surface-binding.json'),'utf8')):null;
+if(combined){
+ assert.equal(createHash('sha256').update(raw).digest('hex'),combinedDeskModelSha);
+ assert.ok(binding.verified&&binding.assetProfile===profile&&binding.source.sha256===combinedDeskModelSha);
+ assert.equal(prepareDeskCandidate(asset,combinedDeskModelSha),null);
+ const usedMaterials=asset.nodes.filter(n=>n.mesh!=null).flatMap(n=>asset.meshes[n.mesh].primitives.map(p=>asset.materials[p.mat]));
+ assert.ok(!usedMaterials.some(m=>m?.color?.[3]>=.05&&m.alphaMode==='OPAQUE'&&!m.doubleSided&&m.outline!==false),'Outline layer not certified');
+}
 const aliases={eyeBlinkLeft:['blink'],eyeBlinkRight:['blink'],EA_blink:['blink'],EA_blink_L:['eyeBlinkLeft','blink'],EA_blink_R:['eyeBlinkRight','blink'],EA_aa:['jawOpen']};
 const clamp=x=>Number.isFinite(x)?Math.min(1,Math.max(0,x)):0, resolve=(n,b,d)=>clamp(b?.[n]??aliases[n]?.map(a=>b?.[a]).find(v=>v!==undefined)??d);
 const morph=[];for(const n of asset.nodes){if(n.mesh==null)continue;const m=asset.meshes[n.mesh];m.primitives.forEach((p,pi)=>{if(p.targets?.length)morph.push({mi:n.mesh,pi,p,m});});}
 function recreateTickets(){
  const cache=new Map();
  return (pose,id,shift=0)=>{
+  if(combined)assert.ok(!pose.caudalElastic&&!(pose.activityPose?.seated>.01)&&!pose.toyReach,'Unsupported body/scene layer');
   const world=evaluatePoseWorldMatrices(asset.nodes,pose),matrices=new Float32Array(world.length*16);
   world.forEach((m,i)=>{matrices.set(m,i*16);matrices[i*16+12]+=shift;});
   const morphs=morph.map(({mi,pi,p,m})=>{
-   const bs=faceWeights(p.targets,pose.blendShapes),weights=Float64Array.from(p.targets.map((v,i)=>resolve(v.name,bs,m.defaultWeights?.[i]??0)));
+   const bs=faceWeights(p.targets,pose.blendShapes),weights=Float64Array.from(p.targets.map((v,i)=>(combined?resolveMorphWeightBrowser:resolve)(v.name,bs,m.defaultWeights?.[i]??0)));
    const key=Array.from(weights,x=>x.toFixed(2)).join(','),k=mi+'/'+pi,old=cache.get(k);
    if(old?.key!==key)cache.set(k,{key,upload:(old?.upload??0)+1,weights});
    const saved=cache.get(k);return {mi,pi,upload:saved.upload,weights:saved.weights.slice()};
@@ -44,6 +59,7 @@ async function withWorker(fn){
  const exit=new Promise((ok,fail)=>{child.once('error',fail);child.once('exit',ok);});
  try{
   const ready=JSON.parse((await lines.next()).value);assert.equal(ready.ready,true);assert.equal(ready.assetProfile,profile);assert.equal(ready.sweptMagic,'AQFS');assert.equal(ready.sweptPacketBytes,117548);
+  if(combined)assert.equal(ready.certificateSha256,binding.cert.sha256);
   return await fn(async payload=>{
    await new Promise((ok,fail)=>child.stdin.write(payload,e=>e?fail(e):ok()));
    const n=await lines.next();if(n.done)throw Error('worker closed: '+errors.join(''));
@@ -108,8 +124,86 @@ const controls=await withWorker(async call=>{
  const full=await call(encode({...b,id:8,stamp:8},empty,8));assert.ok(exact(full,{...b,id:8}));
  return {ok,forged,mismatch,invalid,ordinaryAfter:full};
 });
-const trace=JSON.parse(fs.readFileSync(path.join(folder,preview?'preview/accepted-poses.json':'accepted-poses.json'),'utf8'));
-const replay=await withWorker(async call=>{
+
+async function combinedReplay(){
+ // One independent worker per immutable region; no interleaving a frame's
+ // history with other prism/node identities, and no old-Q admission.
+ const board=ownDesk(deskTable),wrong=ownDesk(deskTable,'four-leg');
+ const parts=[...board.pieces,{id:'contact-strip',bounds:board.contactBounds}];
+ const base={...pose,blendShapes:{...pose.blendShapes,blink:0,jawOpen:0}};
+ const mk=recreateTickets(),runs=[];let id=0;
+ for(const [label,stop] of [['early',73],['approach',181],['held',330],['relocation',73],['hide',330]]){
+  const c=prepareDeskCandidate(asset,combinedDeskModelSha,{combinedTrial:true});
+  assert.equal(c?.profile,'q_combined_dual_arm');assert.ok(c.start(base));
+  const frames=[{ticket:mk(base,++id),present:false,stage:'before'}];
+  let held=0,movedPose=null;
+  for(let k=0;k<650;k++){
+   if(k===stop&&label==='hide'){
+    c.hide();assert.ok(!c.active);break; // disappearance has no continuing solid region
+   }
+   if(k===stop&&label!=='relocation')c.release('explicit bounded interruption');
+   const face=stop===330&&k>=290&&k<310;
+   const input=face?{...base,blendShapes:{...base.blendShapes,blink:1,jawOpen:.65}}:base;
+   const moved=k>=stop&&label==='relocation';
+   if(moved&&!movedPose)movedPose=engine.relocate([.15,0,0]);
+   const f=c.step(moved?movedPose:input,1/60,!moved);
+   assert.ok(f.pose&&!f.failed,'True controller rejected');
+   if(f.desk)assert.deepEqual(f.desk,board);
+   if(f.contact)held++;
+   frames.push({ticket:mk(f.pose,++id),present:!!f.desk,stage:f.phase??'idle',tick:k});
+   if(!c.active)break;
+  }
+  assert.equal(c.active,false);
+  assert.ok(stop===330?held>0:held===0);
+  runs.push({label,frames,held});
+ }
+ const fourLeg=await withWorker(async call=>{
+  const rows=[];let i=id;
+  for(const p of wrong.pieces){
+   const t=mk(base,++i),r=await call(encode(t,p.bounds,t.id));
+   if(['leg-00','leg-10'].includes(p.id))assert.equal(r.phase,'blocked');
+   else assert.ok(exact(r,t),JSON.stringify(r));
+   rows.push({piece:p.id,phase:r.phase,reason:r.reason});
+  }
+  return rows;
+ });
+ const regions=[];
+ for(const part of parts){
+  const region=await withWorker(async call=>{
+   let total=0,clear=0;const failures=[],reasons={},ms=[];
+   const boundaries=[];
+   for(const run of runs){
+    let prior=null;
+    for(const f of run.frames){
+     const t=f.ticket;
+     // A table becomes a solid only at its first present frame. Prove that
+     // endpoint, but never invent a board translating into its position.
+     if(f.present&&(!prior||!prior.present)){
+      const r=await call(encode(t,part.bounds,t.id));
+      boundaries.push({run:run.label,tick:f.tick,phase:r.phase,reason:r.reason});
+      if(!exact(r,t))failures.push({run:run.label,to:f.tick,phase:r.phase,reason:r.reason,boundary:true});
+     }else if(f.present&&prior.present){
+      const r=await call(encodeSweptSurface(encode,prior.ticket,t,part.bounds,t.id));
+      total++;ms.push(r.elapsedMs);reasons[r.reason]=(reasons[r.reason]??0)+1;
+      if(safe(r,prior.ticket,t))clear++;
+      else failures.push({run:run.label,from:prior.tick,to:f.tick,stage:f.stage,phase:r.phase,reason:r.reason,ms:r.elapsedMs});
+     }
+     prior=f;
+    }
+   }
+   ms.sort((a,b)=>a-b);
+   return {piece:part.id,total,clear,failures,boundaries,reasons,elapsedMs:{median:ms[Math.floor((ms.length-1)*.5)],p95:ms[Math.floor((ms.length-1)*.95)],max:ms.at(-1)}};
+  });
+  regions.push(region);
+  console.error(JSON.stringify({piece:region.piece,total:region.total,clear:region.clear,reasons:region.reasons,failed:region.failures.length}));
+ }
+ return {passed:regions.every(r=>r.total>0&&r.clear===r.total&&!r.failures.length),sourceSha256:combinedDeskModelSha,certificateSha256:binding.cert.sha256,
+  runs:runs.map(r=>({label:r.label,frames:r.frames.length,held:r.held})),regions,fourLeg,
+  scope:'Exact source LBS/morph, linear world-vertex interpolation of consecutive 60Hz solver endpoints against six fixed region boxes; not continuous rotational dynamics, atomic draw receipt, or live UI. No sweep of absent solid. Five actual pieces and internal contact strip.'};
+}
+
+const trace=combined?null:JSON.parse(fs.readFileSync(path.join(folder,preview?'preview/accepted-poses.json':'accepted-poses.json'),'utf8'));
+const replay=combined?await combinedReplay():await withWorker(async call=>{
  let i=0,previous=null,prevPresent=null,total=0,clear=0;const failures=[],reasons={},ms=[];const mk=recreateTickets();let priorRun=null;
  for(const run of trace.runs){
   priorRun=null;
@@ -131,5 +225,6 @@ const replay=await withWorker(async call=>{
  return {source:trace.source,frames:i,pairedSamePrism:total,clear,failures,reasons,elapsedMs:{median:q(.5),p95:q(.95),max:ms.at(-1)}};
 });
 const report={profile,negative,controls,replay,scope:'actual complete source GLB and replayed runtime matrices/effective POSITION weights; native renderer ticket validation delegated to live fixture'};
-if(output)fs.writeFileSync(output,JSON.stringify(report,null,2));
+if(output)fs.writeFileSync(output,JSON.stringify(report,null,2),combined?{flag:'wx'}:undefined);
+if(combined&&!replay.passed)process.exitCode=1;
 console.log(JSON.stringify({profile,negative:{endpoints:[negative.singleA.phase,negative.singleB.phase],swept:negative.swept.phase,reason:negative.swept.reason},controls:Object.fromEntries(Object.entries(controls).map(([k,v])=>[k,v.phase])),replay}));
