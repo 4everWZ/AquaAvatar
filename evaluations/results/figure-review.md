@@ -528,6 +528,8 @@ Q 另在同一本 97 mm 的书上改变开页角度，双手改握书边下三�
 
 沿原尾孔内衬重新裁它在中立姿态就穿进南瓜裤的部分，保住开口两侧、底桥、腰部固定点与 1.3 mm 厚度。两片新内衬与原裤的三角交对由 514 降至 0，也没有把交叉转移给外裙或尾根。保持同一站读姿态、书与原色，45°／135°／180° 全身对照均未见后裙断开、尾孔旁露黑块或轮廓丢失。静态装配通过。合并求解时，经典 Blender 布料给每个节点相同质量，第二个无载热身步就让一段 0.53 mm 的内衬切边伸至 1.38 mm，厚壳新增 14 对自交；因此没有运行抓取，也没有将静态改进写入日用。另用 MuJoCo 3.4.0 的官方 Windows CPU 版验证固定缝点与拉伸、弯曲同解，最小三角布样在编译时明确拒绝这一组合，未加载角色、未据此归因节点质量。[固定缝线试件](../../.local/reviews/volume-graft/chibi/walking-hem-constraint/material-bend/author-paper-side-panel/held-drag-teacher/coupled-rear-lining/mujoco-mass/preflight.json)。原尺寸[正斜](../../.local/reviews/volume-graft/chibi/walking-hem-constraint/material-bend/author-paper-side-panel/held-drag-teacher/coupled-rear-lining/blind-045.png)／[正后](../../.local/reviews/volume-graft/chibi/walking-hem-constraint/material-bend/author-paper-side-panel/held-drag-teacher/coupled-rear-lining/blind-180.png)。
 
+把渲染裁边与模拟网格分开，保留 130 个固定点和原来的开口，内衬自由度与三角面积更均匀。相同重力热身下，边长比第 99 百分位从 1.559 降到 1.070，但仍有一面翻转、9 对厚壳自交，最长边拉到原长的 1.331 倍，未进入抓取验证。另将新裁好的内衬直接固定到原髋姿态，重放真实横拖反向帧：外裙仍穿进内衬 20 对，交线总长约 22.84 mm。修静态装配有用，单改这块内衬解决不了动态外裙。[网格热身](../../.local/reviews/volume-graft/chibi/walking-hem-constraint/material-bend/author-paper-side-panel/held-drag-teacher/coupled-rear-lining/uniform-carrier/uniform-neutral-result.json) · [原抓身反向帧](../../.local/reviews/volume-graft/chibi/walking-hem-constraint/material-bend/author-paper-side-panel/held-drag-teacher/coupled-rear-lining/fixed-gusset-counterfactual.json)。
+
 在 Q 低坐的实际蒙皮中，裙内腹一处受腿表面穿入；对正面及左右 65° 的 13 个真实接触候选逐一检查，它们被围裙、袖饰或更外层的裙面遮住。所测自由金白边离地仍约 7 cm 或更高，不能以隐藏的压点驱动外缘假装接地。这项诊断没有换装。[实际布区与腿面距离](../../.local/reviews/volume-graft/ground-sit/q-squat-material-support.json) · [同姿态可见性](../../.local/reviews/volume-graft/ground-sit/q-squat-material-visible-contact.json)。
 
 ## Mature 后发的编股与覆盖
@@ -549,6 +551,8 @@ Q 原模型每侧已有两节鳍耳骨，白色波边和蓝色鳍面能跟同侧
 固定试用版在已核验的两形态模型上启用发束，在 Q 上另启用鳍耳。求解沿原模型真实蒙皮的子链进行，发根固定，末节随头部与身体移动，头、肩代理限制新增穿入。Q 与常规版的 45° 观察可读到发梢形状变化，正面更弱；早期实现的骨架预处理 P95 额外约 1.5 ms。缓存头肩碰撞代理及链段常量后，336 帧同一组站立、转头、左右触碰、读书及复位的骨矩阵与旧解法逐值相同。Windows Node 同进程交错测量，总预处理 P95 由 Q 1.22–1.40 / 常规版 1.78–1.94 ms 降为 0.54–0.58 / 0.76–0.85 ms；相对关闭增量约 0.05–0.10 / 0.08–0.21 ms。整窗静息及转头开销单独验证，默认不启用未过视觉门的常规版独立耳。复核 `.local/reviews/body-region-touch/cranial-cost/cpu-ab.json`。Q 的单侧耳鳍在 400 px 匿名三角度图里，正面三栏和两侧近鳍共五项可明确识别；被头部遮挡的远耳不作判断。常规版临时绑定只在真实鳍耳区域变形，正面受触一侧约 66–78 个着色像素改变，普通全身画面仍不能可靠认出哪只耳朵动了。保留候选，不替换现行角色。原始观察板为 `.local/reviews/cranial-review.png` 与 `.local/reviews/cranial-ear-blind.png`。 [真实窗口的整机进程组开销](desktop-autonomy.md#发束与耳鳍同窗开关成本)与此处的骨架预处理分别记录。 对照 Mature 现行三视与五视原画，在约 399 px 高的模型上，正面两耳分别可见 139 和 144 个像素，其中珠白各 58 个；45° 近耳 236 个中珠白 89 个，远耳被头部与发束全挡。这组静态采样支持保持现有耳幅和白蓝分区。[遮挡与材质采样](../../.local/reviews/volume-graft/mature/mature-ear-current-material.json)。
 
 在已交付程序的真实清醒地坐、唤醒回坐和双脚站稳持书姿态上，固定身体、时间与触点，只清零左右鳍耳驱动。Q 持书时两耳根驱动的蒙皮最大位移分别为 8.37／2.31 mm，安静地坐为 0.61／0.30 mm；头、两腕、鞋与书锚不变。将站读姿态继续保持，普通版的末节弹簧另贡献约 0.55／0.17 mm，这是同姿复算，不是原生瞬态。Mature 同一输入没有独立鳍面响应：当前资产只接入发束，不能靠调弹簧使未绑定的耳面变形。已有真实触鳍回执与抬头回应保留。[原生姿态来源及分通道对照](../../.local/reviews/body-region-touch/cranial-cost/settled-surface.md)。
+
+在常规版原鳍面上单独弯曲鳍膜，固定额带与脸。在两侧实测峰值输入下，每一侧都有四个近根三角面翻转；400 px 近侧视角中，鳍面位移投影的第 95 百分位约 0.64 px，外缘高宽几乎不变。未制作成片。停止在这块焊接面上加扭曲。下一次应重做鳍根连接和有方向的可弯鳍条，保留已选原画轮廓。[局部鳍膜对照](../../.local/reviews/volume-graft/mature/mature-ear-membrane-bound.json)。
 
 ## Mature 独立眼动复验
 
