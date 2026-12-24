@@ -398,8 +398,8 @@ def main():
                             except (ValueError, KeyError, TypeError): pass
                         if opts.expect_mature_floor_rest and resource_report and text.startswith(('desktop verification true {','desktop verification false {')):
                             # The complete typed receipt and palettes are retained in report.json.
-                            r=resource_report[-1];t=r.get('tailContinuity') or {}
-                            print('Native floor capture:',r.get('passed'),'tail:',t.get('passed'),'reason:',str(t.get('error') or r.get('error') or '')[:250],flush=True)
+                            floor_receipt=resource_report[-1];tail=floor_receipt.get('tailContinuity') or {}
+                            print('Native floor capture:',floor_receipt.get('passed'),'tail:',tail.get('passed'),'reason:',str(tail.get('error') or floor_receipt.get('error') or '')[:250],flush=True)
                         else:
                             print(text,flush=True)
             reader=threading.Thread(target=report,daemon=True)
