@@ -11,7 +11,8 @@ import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples, prepar
 import { createActivityProps } from './activity_props.mjs';
 import {footSkinSamples,projectSoles} from './sole_probe.mjs';
 import { createFlukeProbe } from './fluke_contact.mjs';
-import { skinContactLabels, contactWeights, createContactReader, createAirContactPatch } from './contact_surface.mjs';
+import {createRegionBinding,detailedContactAttribute} from './contact_regions.mjs';
+import { skinContactLabels, createContactReader, createAirContactPatch } from './contact_surface.mjs';
 
 // Intersect a normalized portrait point's camera ray with a model-space depth plane.
 function portraitPlane(point, vp, z) {
@@ -293,7 +294,7 @@ const VS = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec2 aUv;
 layout(location=3) in uvec4 aJ; layout(location=4) in vec4 aW; layout(location=5) in vec4 aCol;
-layout(location=6) in vec2 aContact; out vec2 vContact;
+layout(location=6) in vec3 aContact; out vec2 vContact; flat out float vRegion;
 layout(location=15) in vec2 aHand;out vec2 vHand;
 layout(location=7) in float aTailU;
 layout(location=8) in float aLeafArc;layout(location=9) in vec3 aGradTail;
@@ -366,11 +367,11 @@ void main(){
     if(length(n)>1e-10)wn=normalize(n);wp.xyz=p;
   }
   if(uOut>0.0) wp.xyz += wn*uOut;
-  vHand=aHand;vContact=aContact; vP=wp.xyz; vN=wn; vUv=aUv; vCol=uHasCol>0?aCol:vec4(1.0); gl_Position=uVP*wp;
+  vHand=aHand;vContact=aContact.xy;vRegion=aContact.z; vP=wp.xyz; vN=wn; vUv=aUv; vCol=uHasCol>0?aCol:vec4(1.0); gl_Position=uVP*wp;
 }`;
 const figureFragment = (high,qRearHair=false) => `#version 300 es
 precision highp float;
-in vec3 vN; in vec3 vP; in vec2 vUv; in vec4 vCol; in vec2 vContact;in vec2 vHand;
+in vec3 vN; in vec3 vP; in vec2 vUv; in vec4 vCol; in vec2 vContact;flat in float vRegion;in vec2 vHand;
 ${high ? 'uniform bool uFigureSkin;' : ''}uniform int uContact;
 uniform vec4 uAirSphere;
 uniform vec4 uCol; uniform sampler2D uTex; uniform int uHasTex;
@@ -393,7 +394,7 @@ void main(){
       fc=hit?vec4(q*.5+.5,1.):vec4(0.);return;
     }
     float body=max(0.0,1.0-vContact.x-vContact.y);
-    vec3 id=uContact==2?vec3(1.0):vContact.x>body&&vContact.x>=vContact.y?vec3(1,0,0):vContact.y>body?vec3(0,0,1):vec3(0,1,0);
+    vec3 id=uContact==2?vec3(1.0):vContact.x>body&&vContact.x>=vContact.y?vec3(1,0,vRegion):vContact.y>body?vec3(0,vRegion,1):vec3(0,1,vRegion);
     fc=vec4(id,a);return;
   }
   if(uIsOut<-.5){
@@ -577,6 +578,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     readyPromise = Promise.all(pending).then(() => {});
     finish?.setAsset(next);
     const labels=skinContactLabels(next.nodes,next.skins[0]);
+    const regions=createRegionBinding(next.nodes,next.skins[0]);
     const elGeometry=elasticGeometry(next);
     const meshOwner = new Map();
     for (const n of next.nodes) if (n.mesh !== null && !meshOwner.has(n.mesh)) meshOwner.set(n.mesh, n.i);
@@ -600,7 +602,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
         if(hasRearPaint){mkBuf(gl.ARRAY_BUFFER,rearPaint.coords);gl.enableVertexAttribArray(5);gl.vertexAttribPointer(5,3,gl.FLOAT,false,0,0);}
         else if (s.col) { mkBuf(gl.ARRAY_BUFFER, s.col); gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 0, 0); }
         else { gl.disableVertexAttribArray(5); gl.vertexAttrib4f(5, 1, 1, 1, 1); }
-        mkBuf(gl.ARRAY_BUFFER,contactWeights(s,owner,labels));gl.enableVertexAttribArray(6);gl.vertexAttribPointer(6,2,gl.UNSIGNED_BYTE,true,0,0);
+        mkBuf(gl.ARRAY_BUFFER,detailedContactAttribute(s,owner,labels,regions,next.nodes[owner]?.name,next.materials[s.mat]?.name));gl.enableVertexAttribArray(6);gl.vertexAttribPointer(6,3,gl.UNSIGNED_BYTE,true,0,0);
         const isElastic=elGeometry?.mesh===mi&&elGeometry?.primitive===pi;
         if(isElastic){mkBuf(gl.ARRAY_BUFFER,elGeometry.axis);gl.enableVertexAttribArray(7);gl.vertexAttribPointer(7,1,gl.FLOAT,false,0,0);}
         else {gl.disableVertexAttribArray(7);gl.vertexAttrib1f(7,-1);}

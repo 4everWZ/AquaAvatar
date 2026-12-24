@@ -1,3 +1,5 @@
+import {regionForCode} from './contact_regions.mjs';
+
 // Classify skinned triangles in rig space, independently of the current camera or pose.
 // Names here are skeleton roots, not mesh/material labels: a ribbon tail is torso clothing.
 export function skinContactLabels(nodes, skin) {
@@ -75,7 +77,12 @@ export function createContactReader(gl) {
   } catch(error){dispose();throw error;}
   finally{gl.bindRenderbuffer(gl.RENDERBUFFER,null);gl.bindFramebuffer(gl.FRAMEBUFFER,previous);}
   function dispose(){gl.deleteRenderbuffer(depth);gl.deleteRenderbuffer(color);gl.deleteFramebuffer(fb);}
-  function decode(data,i=0){const r=data[i],g=data[i+1],b=data[i+2],alpha=data[i+3];return {part:alpha<=6?null:r&&g&&b?'prop':r?'head':b?'tail':g?'body':null,alpha};}
+  function decode(data,i=0){
+    const r=data[i],g=data[i+1],b=data[i+2],alpha=data[i+3];
+    const part=alpha<=6?null:r>240&&g>240&&b>240?'prop':r>240?'head':b>240?'tail':g>240?'body':null;
+    const detail=regionForCode(part==='tail'?g:b,part);
+    return detail?{part,alpha,detail}:{part,alpha};
+  }
   function read(u,v,w,h,draw) {
     if(!Number.isFinite(u)||!Number.isFinite(v)||u<0||u>=1||v<0||v>=1||!w||!h||!draw)return {part:null,alpha:0};
     const x=Math.floor(u*w),y=h-1-Math.floor(v*h);
