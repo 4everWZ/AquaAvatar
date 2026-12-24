@@ -120,271 +120,35 @@ pub fn observe(
     Ok(())
 }
 
+#[path = "desktop_verification.rs"]
+mod verification;
+use verification::verification_asset;
 #[cfg(feature = "desktop-tauri")]
-pub(crate) fn verifying() -> bool {
-    toy_check() || super::bubble_edge::host::check() || super::window_edge_fixture::enabled() || readback_check() || voice_check() || image_check() || std::env::args().any(|a| {
-        matches!(
-            a.as_str(),
-            "--verify-desktop" | "--verify-jetson" | "--verify-roam" | "--verify-poses" | "--verify-actions"
-        )
-    })
-}
-
+pub(crate) use verification::{
+    verifying, packaged_air_ball_check, packaged_body_check, packaged_editor_routing_check,
+    packaged_own_desk_check, packaged_memory_edit_check, readback_check, voice_check,
+};
 #[cfg(feature = "desktop-tauri")]
-fn toy_check() -> bool {
-    cfg!(debug_assertions) && std::env::args().any(|a|a=="--verify-toy-play")
-}
+pub(super) use verification::idle_resource_trial;
 #[cfg(feature = "desktop-tauri")]
-fn leaf_hold_check()->bool{toy_check() && std::env::args().any(|a|a=="--with-leaf-hold") && super::bubble_edge::host::private_test_desktop() && packaged_models().is_none()}
-#[cfg(feature = "desktop-tauri")]
-fn air_ball_check()->bool{toy_check() && std::env::args().any(|a|a=="--with-air-ball") && super::bubble_edge::host::private_test_desktop() && packaged_models().is_none()}
-#[cfg(feature = "desktop-tauri")]
-fn packaged_preview_check(flag:&str)->bool{
-    std::env::args().any(|a|a==flag) &&
-        std::env::args().any(|a|a=="--require-isolated-preview") &&
-        std::env::args().any(|a|a=="--verify-actions") &&
-        packaged_models().is_some() && super::bubble_edge::host::on_named_scratch_desktop()
-}
-#[cfg(feature = "desktop-tauri")]
-pub(crate) fn packaged_air_ball_check()->bool{packaged_preview_check("--with-air-ball")}
-#[cfg(feature = "desktop-tauri")]
-pub(crate) fn packaged_body_check()->bool{packaged_preview_check("--with-reading-body-tap")}
-#[cfg(feature = "desktop-tauri")]
-pub(crate) fn packaged_editor_routing_check()->bool{
-    packaged_preview_check("--with-editor-routing") && !std::env::args().any(|a|matches!(a.as_str(),"--with-air-ball"|"--with-reading-body-tap"|"--verify-toy-play"))
-        && super::bubble_edge::host::on_named_non_input_scratch_desktop() && scratch_review_profile().is_some()
-}
-#[cfg(feature = "desktop-tauri")]
-pub(crate) fn packaged_own_desk_check()->bool{
-    packaged_preview_check("--with-own-desk-check")&&packaged_editor_routing_check()&&scratch_review_profile().is_some()&&super::bubble_edge::host::on_named_non_input_scratch_desktop()
-}
-
-// Fixed in-memory classifier/reply for the existing isolated packaged desk replay.
-// No user text, network, model or filesystem is accessed by this fixture.
-#[cfg(feature = "desktop-tauri")]
-fn desk_chat_check()->bool{packaged_own_desk_check()&&std::env::args().any(|a|a=="--with-own-desk-chat")}
-#[cfg(feature = "desktop-tauri")]
-static DESK_CHAT_ENTER: std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
-#[cfg(feature = "desktop-tauri")]
-static DESK_CHAT_RETURN: std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
-#[cfg(feature = "desktop-tauri")]
-fn desk_chat_fixture()->super::Chat{
-    use aqua_companion::chat::{Backend,ChatDoneMeta,ChatRequest,CompactTurn,Failure,ProbeMeta};
-    use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
-    struct Local;
-    fn scenario(text:&str)->Option<(usize,&'static str,&'static str)>{match text{
-        "小桌边歇会儿吧。"=>Some((1,"ready","desk_start")),
-        "收起小桌吧。"=>Some((2,"active","desk_stop")),
-        "再去小桌边歇一会儿吧。"=>Some((3,"ready","desk_start")),
-        "现在可以再靠一下小桌吗？"=>Some((4,"ready","desk_start")),_=>None}}
-    impl Backend for Local{
-        fn accepts_desk_language(&self)->bool{true}
-        fn probe(&self,_:&AtomicBool)->Result<ProbeMeta,Failure>{Ok(ProbeMeta{ctx_size:Some(4096),..Default::default()})}
-        fn run(&self,req:&ChatRequest,_:&AtomicBool,emit:&mut dyn FnMut(&str))->Result<ChatDoneMeta,Failure>{
-            // Real foreground requests prepend the current runtime directive to the user turn.
-            // The fixture answers only one of its four exact synthetic utterances after that prefix.
-            let message=req.messages.last().filter(|m|m.role=="user").ok_or(Failure::Reply("Missing fixture user turn"))?;
-            let user=message.text.rsplit_once("\n\n").map_or(message.text.as_str(),|(_,text)|text);
-            if scenario(user).is_none(){return Err(Failure::Reply("Unexpected fixture turn"));}
-            emit("好呀。");Ok(ChatDoneMeta{life_invites:true,..Default::default()})
-        }
-        fn invite_with_desk_state(&self,text:&str,state:Option<&str>,_:&AtomicBool)->Option<String>{
-            let (id,expected,action)=scenario(text)?;
-            // Wrong native capability must fail the test, not generate a ticket.
-            if state!=Some(expected){DESK_CHAT_ENTER.store(100+id,Ordering::Release);return None;}
-            DESK_CHAT_ENTER.store(id,Ordering::Release);
-            // A deliberately late classifier completion can survive caller-side cancellation.
-            if id==3{std::thread::sleep(std::time::Duration::from_millis(1800));}
-            DESK_CHAT_RETURN.store(id,Ordering::Release);Some(action.into())
-        }
-        fn compact(&self,_:&str,_:&[CompactTurn],_:&AtomicBool)->Result<String,Failure>{Err(Failure::Reply("not used"))}
-    }
-    super::Chat::new(Some(Arc::new(Local)),super::ChatStore::in_memory(),true,Arc::new(|_,_|{}))
-}
-
-
-// Only used by the already authorized in-memory two-HWND memory edit fixture.
-// Reply describes the received ChatRequest cards, never guesses from user text.
-#[cfg(feature = "desktop-tauri")]
-fn memory_budget_fixture()->super::Chat {
-    use aqua_companion::chat::{estimate_tokens, Backend, ChatDoneMeta, ChatRequest, CompactTurn, Failure, ProbeMeta};
-    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
-    struct Local;
-    impl Backend for Local {
-        fn probe(&self, _: &AtomicBool)->Result<ProbeMeta,Failure>{
-            Ok(ProbeMeta{ctx_size:Some(4096),persona_tokens:Some(120),..Default::default()})
-        }
-        fn run(&self,req:&ChatRequest,cancel:&AtomicBool,emit:&mut dyn FnMut(&str))->Result<ChatDoneMeta,Failure>{
-            if cancel.load(Ordering::Relaxed){return Err(Failure::Reply("隔离记忆验收已取消。"));}
-            // Gate the four synthetic foreground turns. Their words do not
-            // supply any reply identifiers or affect the receipt calculation.
-            let message=req.messages.last().filter(|m|m.role=="user")
-                .ok_or(Failure::Reply("隔离验收：缺少前台用户消息。"))?;
-            let user=message.text.rsplit_once("\n\n").map_or(message.text.as_str(),|(_,text)|text);
-            if !matches!(user,"琥珀天球 松木陀螺 绿色书签"|"早安呀"|"靛蓝纸鹤"|"绿色书签"){
-                return Err(Failure::Reply("隔离验收：意外的前台请求。"));
-            }
-            let mem_tokens:usize=req.memories.iter().map(|s|estimate_tokens(s)+4).sum();
-            // Use the same text estimator; this upper estimate includes scene and
-            // six framing tokens for every individual message (conservative).
-            let total=120+mem_tokens+estimate_tokens(&req.scene)
-                +req.summary.as_deref().map_or(0,estimate_tokens)
-                +req.messages.iter().map(|m|estimate_tokens(&m.text)+6).sum::<usize>()
-                +req.max_tokens;
-            if mem_tokens>1024||total>4096||req.max_tokens!=512{
-                return Err(Failure::Reply("隔离验收：实际请求超出记忆或总窗口预算。"));
-            }
-            let mut ids=Vec::new();
-            for text in &req.memories{
-                let id=if text.starts_with("绿色书签，后来更喜欢在安静的下午阅读海洋故事。"){"GREEN"}
-                    else{
-                        let token=text.split_whitespace().next().unwrap_or("");
-                        if token.len()!=5||!token.starts_with("MEM")||!token[3..].parse::<usize>().is_ok_and(|n|(1..=29).contains(&n)){
-                            return Err(Failure::Reply("隔离验收：实际请求含意外记忆卡。"));
-                        }
-                        token
-                    };
-                ids.push(format!("{}:{}",id,text.chars().count()));
-            }
-            emit(&format!("记忆核对｜{}｜条数={}｜记忆估算={}｜总估算={}｜窗口=4096",
-                if ids.is_empty(){"无".into()}else{ids.join(",")},req.memories.len(),mem_tokens,total));
-            Ok(ChatDoneMeta::default())
-        }
-        fn compact(&self,_:&str,_:&[CompactTurn],_:&AtomicBool)->Result<String,Failure>{
-            Err(Failure::Reply("隔离短对话验收不应压缩历史。"))
-        }
-    }
-    super::Chat::new(Some(Arc::new(Local)),super::ChatStore::in_memory(),true,Arc::new(|_,_|{}))
-}
-
-
-
-#[cfg(feature = "desktop-tauri")]
-fn packaged_texture_pixel_check()->bool{
-    packaged_preview_check("--with-texture-pixels")&&scratch_review_profile().is_some()&&super::bubble_edge::host::on_named_non_input_scratch_desktop()&&
-    !std::env::args().any(|a|matches!(a.as_str(),"--with-resource-check"|"--with-sampled-textures"|"--with-idle-30hz"|"--with-own-desk-check"|"--with-air-ball"|"--with-reading-body-tap"|"--with-editor-routing"))
-}
-#[cfg(feature = "desktop-tauri")]
-fn packaged_resource_check()->bool{
-    packaged_preview_check("--with-resource-check")&&scratch_review_profile().is_some()&&super::bubble_edge::host::on_named_non_input_scratch_desktop()&&
-    !std::env::args().any(|a|matches!(a.as_str(),"--with-own-desk-check"|"--with-air-ball"|"--with-reading-body-tap"|"--with-editor-routing"))
-}
-#[cfg(feature = "desktop-tauri")]
-pub(super) fn idle_resource_trial()->bool {packaged_resource_check()&&std::env::args().any(|a|a=="--with-idle-30hz")}
-#[cfg(feature = "desktop-tauri")]
-fn idle_lifecycle_trial()->bool{idle_resource_trial()&&std::env::args().any(|a|a=="--with-idle-lifecycle")}
-#[cfg(feature = "desktop-tauri")]
-fn idle_activity_trial()->bool {
-    // Same isolated preview/scratch/non-input gate; only the five exact QA flags.
-    idle_resource_trial() && std::env::args().any(|a|a=="--with-idle-activity")
-        && std::env::args().skip(1).all(|a|matches!(a.as_str(),
-            "--verify-actions"|"--require-isolated-preview"|"--with-resource-check"|
-            "--with-idle-30hz"|"--with-idle-activity"))
-}
-#[cfg(feature = "desktop-tauri")]
-pub(crate) fn packaged_memory_edit_check()->bool{
-    packaged_preview_check("--with-memory-edit")&&scratch_review_profile().is_some()
-        && super::bubble_edge::host::on_named_non_input_scratch_desktop()
-        && std::env::args().skip(1).all(|a|matches!(a.as_str(),"--verify-actions"|"--require-isolated-preview"|"--with-memory-edit"))
-}
-#[cfg(feature = "desktop-tauri")]
-fn memory_edit_check()->bool{
-    if packaged_memory_edit_check(){return true;}
-    super::bubble_edge::host::check()&&super::bubble_edge::host::on_named_non_input_scratch_desktop()
-        && std::env::args().any(|a|a=="--with-memory-edit")
-        && !std::env::args().any(|a|a=="--with-home-entry"||a=="--with-bubble-lean"||a=="--with-short-recording"||a=="--verify-desktop"||a.starts_with("--verify-chat")||a=="--verify-toy-play"||a=="--verify-live"||a=="--with-resource-check")
-        && !live_check()&&!voice_check()&&!image_check()&&!readback_check()
-}
+use verification::{
+    toy_check, leaf_hold_check, air_ball_check, desk_chat_check, desk_chat_fixture,
+    memory_budget_fixture, packaged_texture_pixel_check, packaged_resource_check,
+    idle_lifecycle_trial, idle_activity_trial, memory_edit_check, gesture_support_check,
+    packaged_review_profile, natural_play_check, natural_play_touch, image_check,
+    live_check, roam_check, surface_preview_requested, preview_surface_asset,
+    DESK_CHAT_ENTER, DESK_CHAT_RETURN,
+};
+// The command wrappers remain here: the existing Tauri registration path and
+// argument decoding stay unchanged; the private verification module owns the work.
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
 pub fn desktop_resource_probe(app:tauri::AppHandle,window:Window,state:State<'_,DesktopHostState>,action:String)->Result<serde_json::Value,String>{
-    if window.label()!="main"||!state.preview_air_ball||!packaged_resource_check(){return Err("仅隔离桌面资源验收。".into());}
-    let w=app.get_webview_window("main").ok_or("缺少主窗。")?;
-    if idle_lifecycle_trial()&&matches!(action.as_str(),"bubble-state"|"bubble-escape"|"bubble-x"){
-        use tauri::Emitter;
-        let bubble=app.get_webview_window("bubble");
-        if action!="bubble-state" {
-            if bubble.as_ref().is_none_or(|b|!b.is_visible().unwrap_or(false)){return Err("隔离对话窗不可见。".into());}
-            app.emit_to("bubble","aqua:idle-fixture-close",action.as_str()).map_err(|e|e.to_string())?;
-            // The bubble may destroy itself before the emit returns. Dispatch is
-            // not a visibility or destruction receipt; never query that handle again.
-            return Ok(serde_json::json!({"dispatched":true,"action":action}));
-        }
-        let binding=super::bubble_edge::host::idle_absence(&state);
-        let (visible,minimized)=match bubble.as_ref(){
-            Some(b)=>match (b.is_visible(),b.is_minimized()){
-                (Ok(v),Ok(m))=>(v,m),
-                _=>return Ok(serde_json::json!({"known":false,"busy":true})),
-            },
-            None=>(false,false),
-        };
-        let destroyed=matches!(binding,Some((true,true)));
-        let known=bubble.is_some()||matches!(binding,Some((true,_)));
-        return Ok(serde_json::json!({"known":known,"exists":bubble.is_some(),"visible":visible,"minimized":minimized,"destroyed":destroyed,"busy":super::bubble::idle_interaction(&app)}));
-    }
-    match action.as_str(){
-        "show"=>super::tray::show(&app,&w)?,"hide"=>super::tray::hide(&app,&w)?,
-        "begin-a"|"end-a"|"begin-b"|"end-b"|"begin-a2"|"end-a2"=>{
-            let expected=action!="begin-b"&&action!="end-b";
-            if w.is_visible().map_err(|e|e.to_string())?!=expected{return Err("实际窗口可见性不匹配。".into());}
-            println!("AQUA_RESOURCE_MARKER {action}");
-        },_=>return Err("无效验收阶段。".into())
-    }
-    Ok(serde_json::json!({"visible":w.is_visible().map_err(|e|e.to_string())?,"minimized":w.is_minimized().map_err(|e|e.to_string())?}))
+    verification::desktop_resource_probe(app,window,state,action)
 }
 
 #[cfg(feature = "desktop-tauri")]
 fn air_ball_available(state:&DesktopHostState)->bool{state.preview_air_ball || air_ball_check()}
-#[cfg(feature = "desktop-tauri")]
-fn gesture_support_check()->bool{toy_check() && std::env::args().any(|a|a=="--with-gesture-check") && std::env::args().any(|a|a=="--with-established-gesture-support") && super::bubble_edge::host::private_test_desktop() && packaged_models().is_none()}
-
-// Only the release test runner owns this single-use profile. Nothing from a normal
-// preview, the daily install, the model, or user-selected destinations can be saved here.
-#[cfg(feature = "desktop-tauri")]
-fn packaged_review_profile()->Option<PathBuf>{
-    if !(packaged_air_ball_check() || packaged_body_check()){return None;}
-    scratch_review_profile()
-}
-#[cfg(feature = "desktop-tauri")]
-fn scratch_review_profile()->Option<PathBuf>{
-    let root=local_dir().join("reviews/runtime").canonicalize().ok()?;
-    let profile=PathBuf::from(std::env::var_os("WEBVIEW2_USER_DATA_FOLDER")?).canonicalize().ok()?;
-    (profile.parent()==Some(root.as_path()) && profile.file_name()?.to_str()?.starts_with("bubble-edge-check-")).then_some(profile)
-}
-
-#[cfg(feature = "desktop-tauri")]
-fn natural_play_check()->bool{toy_check() && std::env::args().any(|a|a=="--with-autonomous-wake")}
-#[cfg(feature = "desktop-tauri")]
-fn natural_play_touch()->Option<&'static str>{
-    if !natural_play_check(){return None;}
-    std::env::args().find_map(|a|match a.as_str(){"--touch-at-arrival"=>Some("arrival"),"--touch-at-flight"=>Some("flight"),_=>None})
-}
-
-#[cfg(feature = "desktop-tauri")]
-fn image_check() -> bool {
-    cfg!(debug_assertions) && std::env::args().any(|a| a == "--verify-chat-image-live")
-}
-
-#[cfg(feature = "desktop-tauri")]
-pub(crate) fn readback_check() -> bool {
-    cfg!(debug_assertions) && std::env::args().any(|a|a=="--verify-chat-readback")
-}
-
-#[cfg(feature = "desktop-tauri")]
-pub(crate) fn voice_check() -> bool {
-    cfg!(debug_assertions) && std::env::args().any(|a|a=="--verify-chat-voice-live" || a=="--verify-chat-transcription-live")
-}
-
-#[cfg(feature = "desktop-tauri")]
-fn live_check() -> bool {
-    std::env::args().any(|a| a == "--verify-jetson" || a == "--verify-roam")
-}
-
-#[cfg(feature = "desktop-tauri")]
-fn roam_check() -> bool {
-    std::env::args().any(|a| a == "--verify-roam")
-}
-
 #[cfg(feature = "desktop-tauri")]
 fn local_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.local")
@@ -559,48 +323,6 @@ pub fn navigation_weights() -> Result<serde_json::Value, String> {
     let bytes = std::fs::read(path).map_err(|_| "本机导航权重未生成。")?;
     serde_json::from_slice(&bytes).map_err(|_| "本机导航权重损坏。".into())
 }
-
-// A local development run can exercise candidate GLBs before art sign-off.
-// Only a debug verification process can choose a milestone, never the WebView.
-fn verification_asset(form: &str, milestone: &str) -> Result<PathBuf, String> {
-    model_path(form)?;
-    if milestone.is_empty()
-        || milestone.len() > 64
-        || !milestone
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    {
-        return Err("无效的建模里程碑。".into());
-    }
-    Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../.local/models")
-        .join(format!("{form}_milestones"))
-        .join(milestone)
-        .join(format!("aqua_{form}_{milestone}.glb")))
-}
-
-// The repaired preview certificate is for one admitted local Q file only.
-// The private Python launcher selects the matching worker; the normal WebView
-// digest check still validates the actual bytes returned below.
-#[cfg(feature = "desktop-tauri")]
-fn surface_preview_requested()->bool{std::env::args().any(|a|a=="--surface-preview-model")}
-#[cfg(feature = "desktop-tauri")]
-fn preview_surface_asset(form:&str)->Result<PathBuf,String>{
-    let args:Vec<String>=std::env::args().collect();
-    let required=["--verify-toy-play","--with-ledge-support","--with-single-view-cadence","--with-rendered-surface-trace","--with-forearm-surface-pipe","--with-forearm-flow","--surface-preview-model"];
-    let sha="6c7b0c0e6e1734377b569d24ccd01f36a27e5424ba38d0290bae2d7717488ab4";
-    if !cfg!(debug_assertions)||form!="chibi"||packaged_models().is_some()||!super::surface_fixture::ready()||
-        !required.iter().all(|flag|args.iter().any(|a|a==flag))||args.iter().any(|arg|arg.starts_with("--verify-model=")||matches!(arg.as_str(),"--legacy-model"|"--with-leaf-hold"|"--with-air-ball"|"--with-gesture-check"|"--require-isolated-preview"))||
-        std::env::var("AQUA_VERIFY_SURFACE_SOURCE_SHA").ok().as_deref()!=Some(sha){
-        return Err("修复版形态仅用于指定的隔离窗沿证书验收。".into());
-    }
-    let root=local_dir().canonicalize().map_err(|_|"缺少本地验收目录。")?;
-    let expected=root.join("reviews/chibi-expression-basis/chibi-r18.glb");
-    let file=expected.canonicalize().map_err(|_|"缺少指定的修复版模型。")?;
-    if file!=expected{return Err("验收模型不能指向其他路径。".into());}
-    Ok(file)
-}
-
 
 #[cfg(feature = "desktop-tauri")]
 use aqua_companion::desk_lease::DeskProfile;
@@ -1158,125 +880,19 @@ pub fn desktop_close(app: tauri::AppHandle, state: State<'_, DesktopHostState>) 
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
 pub fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<String>) -> Result<(), String> {
-    let edge_check=super::window_edge_fixture::enabled();
-    let toys = toy_check() && super::bubble_edge::host::private_test_desktop();
-    if window.label() != "main"
-        || (!edge_check && !toys && !std::env::args().any(|a| matches!(a.as_str(), "--verify-poses" | "--verify-actions" | "--observe-motion")))
-        || !png.starts_with(b"\x89PNG\r\n\x1a\n")
-        || png.len() > 8_000_000
-    {
-        return Err("无效的姿态核验。".into());
-    }
-    if kind.as_deref()==Some("bubble_forearm"){
-        let enabled=toys && super::bubble_edge::host::lean_check() && surface_preview_requested() && std::env::args().any(|a|a=="--with-conversation-forearm-flow");
-        if !enabled{return Err("仅限自有气泡非输入桌面验收。".into());}
-        let dir=local_dir().join("reviews/runtime/ledge-support/preview/conversation");
-        std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
-        return std::fs::write(dir.join("Aqua-bubble-forearm-witness.png"),png).map_err(|e|e.to_string());
-    }
-    if let Some(index)=kind.as_deref().and_then(|s|s.strip_prefix("own_desk_frame_")){
-        if !packaged_own_desk_check()||index.len()!=3||!index.bytes().all(|c|c.is_ascii_digit())||index.parse::<usize>().ok().is_none_or(|i|i>=160){return Err("仅隔离桌面固定帧号核验。".into());}
-        let dir=scratch_review_profile().ok_or("专用采集目录无效。")?;
-        return std::fs::write(dir.join(format!("own-desk-frame-{index}.png")),png).map_err(|e|e.to_string());
-    }
-    if kind.as_deref()==Some("own_desk_side"){
-        if !packaged_own_desk_check(){return Err("仅隔离桌面试用核验。".into());}
-        let dir=scratch_review_profile().ok_or("专用采集目录无效。")?;
-        return std::fs::write(dir.join("Aqua-own-desk-side.png"),png).map_err(|e|e.to_string());
-    }
-    if kind.as_deref()==Some("own_desk_sequence"){
-        if !packaged_own_desk_check(){return Err("仅隔离桌面试用核验。".into());}
-        let dir=scratch_review_profile().ok_or("专用采集目录无效。")?;
-        return std::fs::write(dir.join("Aqua-own-desk-sequence.png"),png).map_err(|e|e.to_string());
-    }
-    if kind.as_deref()==Some("own_desk"){
-        if !packaged_own_desk_check(){return Err("仅隔离桌面试用核验。".into());}
-        let dir=scratch_review_profile().ok_or("专用采集目录无效。")?;
-        return std::fs::write(dir.join("Aqua-own-desk-witness.png"),png).map_err(|e|e.to_string());
-    }
-    if kind.as_deref()==Some("air_ball") && packaged_air_ball_check(){
-        let dir=packaged_review_profile().ok_or("专用采集目录无效。")?;
-        return std::fs::write(dir.join("air-ball-witness.png"),png).map_err(|e|e.to_string());
-    }
-    if kind.as_deref()==Some("body_attention"){
-        let dir=if packaged_body_check(){
-            packaged_review_profile().ok_or("专用采集目录无效。")?
-        }else if toys && std::env::args().any(|a|a=="--with-gesture-check"){
-            local_dir().join("reviews/runtime/body-directed-attention")
-        }else{return Err("非独立轻触核验。".into());};
-        std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
-        return std::fs::write(dir.join("Aqua-reading-touch-response.png"),png).map_err(|e|e.to_string());
-    }
-    let contact_check=toys && std::env::args().any(|a|a=="--with-contact-surface");
-    if let Some(k)=kind.as_deref(){if !(contact_check && k=="physical_bubble" || leaf_hold_check() && k=="leaf_hold" || air_ball_check() && k=="air_ball") {return Err("未知的预览图类型。".into());}}
-    let dir = local_dir().join("reviews/runtime");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    if toys {
-        let name=if kind.as_deref()==Some("air_ball") {"air-ball.png"} else if kind.as_deref()==Some("leaf_hold") {"leaf-hold.png"} else if kind.as_deref()==Some("physical_bubble") {"fluke-bubble.png"} else if super::ledge_fixture::enabled() {"ledge-support.png"} else if contact_check {"skinned-touch.png"} else if let Some(stage)=natural_play_touch() {if stage=="arrival" {"toy-play-after-touch.png"} else {"toy-play-interrupted-bubble.png"}} else if natural_play_check() {"toy-play-after-nap.png"} else {"toy-play.png"};
-        return std::fs::write(dir.join(name),png).map_err(|e|e.to_string());
-    }
-    if edge_check { return std::fs::write(dir.join("window-edge-reading.png"),png).map_err(|e|e.to_string()); }
-    let name = format!(
-        "poses-{}-{}.png",
-        aqua_companion::life::now_unix_secs(),
-        std::process::id()
-    );
-    std::fs::write(dir.join(name), png).map_err(|e| e.to_string())
+    verification::desktop_pose_sheet(window,png,kind)
 }
 
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
 pub fn verify_own_desk_menu(window:Window,state:State<'_,DesktopHostState>)->Result<[i32;2],String>{
-    use windows_sys::Win32::{Graphics::Gdi::*,Storage::Xps::PrintWindow,UI::WindowsAndMessaging::{IsWindowVisible,IsIconic}};
-    if window.label()!="main"||!state.preview_air_ball||!packaged_own_desk_check(){return Err("仅隔离桌面试用核验。".into());}
-    let dir=scratch_review_profile().ok_or("专用采集目录无效。")?;
-    let hwnd=window.hwnd().map_err(|e|e.to_string())?.0 as windows_sys::Win32::Foundation::HWND;
-    let size=window.inner_size().map_err(|e|e.to_string())?;let (w,h)=(size.width as i32,size.height as i32);
-    if !(40..=4096).contains(&w)||!(40..=4096).contains(&h){return Err("无效自有窗画幅。".into());}
-    let pixels=unsafe{
-        if IsWindowVisible(hwnd)==0||IsIconic(hwnd)!=0{return Err("自有窗不可见。".into());}
-        let dc=GetDC(hwnd);if dc.is_null(){return Err("自有窗DC无效。".into());}
-        let mem=CreateCompatibleDC(dc);if mem.is_null(){ReleaseDC(hwnd,dc);return Err("捕获DC无效。".into());}
-        let bmp=CreateCompatibleBitmap(dc,w,h);if bmp.is_null(){DeleteDC(mem);ReleaseDC(hwnd,dc);return Err("捕获位图无效。".into());}
-        let prev=SelectObject(mem,bmp);let ok=!prev.is_null()&&PrintWindow(hwnd,mem,3)!=0;SelectObject(mem,prev);
-        let mut info:BITMAPINFO=std::mem::zeroed();info.bmiHeader.biSize=std::mem::size_of::<BITMAPINFOHEADER>() as u32;info.bmiHeader.biWidth=w;info.bmiHeader.biHeight=-h;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
-        let mut bytes=vec![0u8;w as usize*h as usize*4];
-        let n=if ok{GetDIBits(dc,bmp,0,h as u32,bytes.as_mut_ptr().cast(),&mut info,DIB_RGB_COLORS)}else{0};
-        DeleteObject(bmp);DeleteDC(mem);ReleaseDC(hwnd,dc);
-        if n!=h{return Err("自有WebView菜单未捕获。".into());}bytes
-    };
-    if !pixels.chunks_exact(4).any(|p|p[0].abs_diff(p[2])>20){return Err("自有窗捕获无可辨图像。".into());}
-    // Only the owned client, never screen/desktop or another window. Uncompressed BMP, no dependency.
-    let mut bmp=Vec::with_capacity(54+pixels.len());bmp.extend(b"BM");bmp.extend(((54+pixels.len())as u32).to_le_bytes());bmp.extend([0;4]);bmp.extend(54u32.to_le_bytes());bmp.extend(40u32.to_le_bytes());bmp.extend(w.to_le_bytes());bmp.extend((-h).to_le_bytes());bmp.extend(1u16.to_le_bytes());bmp.extend(32u16.to_le_bytes());bmp.extend([0;24]);bmp.extend(pixels);
-    std::fs::write(dir.join("Aqua-own-desk-menu.bmp"),bmp).map_err(|e|e.to_string())?;Ok([w,h])
+    verification::verify_own_desk_menu(window,state)
 }
+
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
 pub fn desktop_verify(app: tauri::AppHandle, passed: bool, stage: String) {
-    if verifying() {
-        if std::env::args().any(|a|a=="--with-own-desk-check") {
-            let valid=app.state::<DesktopHostState>().preview_air_ball&&packaged_own_desk_check();
-            let receipt=valid.then(scratch_review_profile).flatten().filter(|_|stage.len()<=32768).and_then(|dir|std::fs::write(dir.join("own-desk-result.json"),serde_json::json!({"passed":passed,"report":stage}).to_string()).ok());
-            println!("desktop verification {} packaged own desk",passed&&receipt.is_some());app.exit(if passed&&receipt.is_some(){0}else{1});return;
-        }
-        if std::env::args().any(|a|a=="--with-editor-routing") && !toy_check(){
-            let valid=app.state::<DesktopHostState>().preview_air_ball && packaged_editor_routing_check();
-            let receipt=valid.then(scratch_review_profile).flatten().filter(|_|stage.len()<=32768).and_then(|dir|{
-                std::fs::write(dir.join("editor-route-result.json"),serde_json::json!({"passed":passed,"report":stage}).to_string()).ok()
-            });
-            println!("desktop verification {} packaged editor routing",passed&&receipt.is_some());
-            app.exit(if passed&&receipt.is_some(){0}else{1});return;
-        }
-        if packaged_air_ball_check() || packaged_body_check(){
-            let result=packaged_review_profile().filter(|_|stage.len()<=32768).and_then(|dir|{
-                let json=serde_json::json!({"passed":passed,"report":stage});
-                std::fs::write(dir.join(if packaged_body_check(){"body-touch-result.json"}else{"air-ball-result.json"}),json.to_string()).ok()
-            });
-            if result.is_none(){app.exit(1);return;}
-        }
-        println!("desktop verification {passed} {stage}");
-        app.exit(if passed { 0 } else { 1 });
-    }
+    verification::desktop_verify(app,passed,stage)
 }
 
 #[cfg(test)]
