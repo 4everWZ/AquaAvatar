@@ -59,6 +59,9 @@ export function planLegs(bind, pose) {
   const scale = Math.abs(bind.legs.R.positions[2][0] - bind.legs.L.positions[2][0]) / (2*referenceWidth);
   const legLength = bind.legs.L.lengths[0] + bind.legs.L.lengths[1];
   let pelvisOffset = soften(Math.min(0, pose.rootPosition[1]) * scale * .55, legLength*.10);
+  const gait=pose.groundedGait;
+  const pelvisShift=gait?multiply(right, Math.max(-legLength*.08, Math.min(legLength*.08, finite(gait.lateral)*scale))):[0,0,0];
+  if(gait)pelvisOffset+=Math.max(-legLength*.036,Math.min(0,finite(gait.compression)*legLength));
   const seated = Math.max(0, Math.min(1, finite(pose.activityPose?.seated)));
   const seatY = (['L', 'R'].reduce((sum, side) => {
     const { positions, lengths } = bind.legs[side];
@@ -79,7 +82,7 @@ export function planLegs(bind, pose) {
     let footHeight = (foot.y - Math.max(0, root[1])) * scale;
     if (!foot.planted && footHeight > 0) footHeight = soften(footHeight, legLength*.14);
     let target = [ankle[0] + (foot.x-root[0]-restX)*scale, ankle[1]+footHeight, ankle[2]+(foot.z-root[2])*scale];
-    const hip = add(pivot, rotateVector(reference, subtract(binding.positions[0], pivot)));
+    const hip = add(add(pivot, rotateVector(reference, subtract(binding.positions[0], pivot))),pelvisShift);
     const step = side === 'L' ? progress(seated, .025, .46) : progress(seated, .46, .895);
     // Establish both feet in front of the seat by transferring one support
     // at a time. Reversing the continuous progression also reverses this
@@ -127,7 +130,7 @@ export function planLegs(bind, pose) {
     skirtSwing[side] = Math.max(0, Math.atan2(dot(thigh, forward), -thigh[1])
       - Math.atan2(binding.axes[0][2], -binding.axes[0][1]));
   }
-  return { pelvisOffset, orientations, skirtSwing };
+  return { pelvisOffset, pelvisShift, orientations, skirtSwing };
 }
 
 export function planArm(binding, upper, parentWorld, pose, side, folded, mouth) {

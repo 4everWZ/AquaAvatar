@@ -293,11 +293,24 @@ impl Chat {
     }
 
     pub fn desktop_action(&self, id: usize, action: &str, context: AutonomyContext) -> Result<LifeSnapshot, String> {
+        self.desktop_action_with_seed(id,action,context,None)
+    }
+
+    /// Isolated native replay only. Freeze the manual selector salt, never the
+    /// observed point, selected result, authorization, clocks or motion receipt.
+    pub fn verify_desktop_stroll_with_seed(&self,id:usize,context:AutonomyContext,seed:u64)->Result<LifeSnapshot,String>{
+        self.desktop_action_with_seed(id,"stroll",context,Some(seed))
+    }
+
+    fn desktop_action_with_seed(&self, id: usize, action: &str, context: AutonomyContext, seed_override:Option<u64>) -> Result<LifeSnapshot, String> {
         if !context.visible || !autonomy::valid_point(context.point) || !matches!(action, "idle" | "sit" | "eat" | "nap" | "read" | "stroll" | "invite") {
             return Err("当前桌面动作不可用。".into());
         }
         if action == "stroll" && !context.eligible() { return Err("当前位置已锁定或移动已暂停。".into()); }
         let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
+        if seed_override.is_some() && (!self.store.is_in_memory() || !id.checked_sub(1).and_then(|i|state.sessions.get(i)).is_some_and(|s|s.autonomy.daytime_verify && s.autonomy.desktop)){
+            return Err("固定散步种子仅限隔离的内存验证会话。".into());
+        }
         state.cancel_autonomy_run(Some(id));
         if state.invitation.as_ref().is_some_and(|invite| invite.owner == id) { state.cancel_invitation(); }
         let busy = state.live().is_some_and(|run| run.owner == id && run.kind == Kind::Send);
@@ -307,7 +320,7 @@ impl Chat {
         session.resume_if_needed(&self.store, id, clock)?;
         let mut next = session.world.life.clone();
         session.autonomy.sequence += 1;
-        let seed = session.autonomy.sequence ^ clock.now.rotate_left(7) ^ id as u64;
+        let seed = seed_override.unwrap_or_else(||session.autonomy.sequence ^ clock.now.rotate_left(7) ^ id as u64);
         let goal = (action == "stroll").then(|| autonomy::manual_stroll_goal(&session.world.snapshot(), context, seed)).flatten();
         next.desktop_menu(action, goal, context, clock)?;
         session.autonomy.air_ball.cancel();

@@ -25,12 +25,14 @@ function notice(text) {
   $('#notice').textContent = text;
   if (renderer && text) toast = setTimeout(() => { $('#notice').textContent = ''; }, 3500);
 }
+const bootStatus = invoke('desktop_status');
+const walkReview = (await bootStatus.catch(()=>null))?.groundWalkCheck;
 async function loadEngine() {
   try {
     const navigationWeights = await invoke('navigation_weights');
-    return createMotionEngine({ navigationWeights, restYaw: 0, horizontalNavigationLimit:64 });
+    return createMotionEngine({ navigationWeights, restYaw: 0, horizontalNavigationLimit:64, groundedGaitEnabled:walkReview?.mode==='body' });
   } catch {
-    return createMotionEngine({ restYaw: 0, horizontalNavigationLimit:64 });
+    return createMotionEngine({ restYaw: 0, horizontalNavigationLimit:64, groundedGaitEnabled:walkReview?.mode==='body' });
   }
 }
 const engine = await loadEngine();
@@ -257,7 +259,7 @@ async function switchForm(next) {
     view = null;
     $('canvas').replaceWith(canvas);
     old?.dispose();if(deskBridge?.ticket)void deskBridge.sceneGone();
-    await groundCalibration.setRig(getGroundStepReference(asset.nodes));
+    if(walkReview?.mode!=='baseline') await groundCalibration.setRig(getGroundStepReference(asset.nodes));
     form = next;deskModelEpoch=nextEpoch;nextAirSide='L';deskController=nextDesk;deskLabel();
     attention.restore(performance.now());
     $('#form').textContent = form === 'chibi' ? '常规版' : 'Q 版';
@@ -800,7 +802,7 @@ function diagnosticHost() {
 }
 
 try {
-  const status = await invoke('desktop_status');
+  const status = await bootStatus;
   doubleClickMs=status.doubleClickMs??500;
   if (status.observeMotion) observeMotion = (await diagnostics()).observeBodyMotion(diagnosticHost());
   deskEnabled=status.ownDeskCandidate===true;matureDeskTrial=deskEnabled&&status.matureDeskTrial===true;
@@ -808,7 +810,7 @@ try {
   combinedQDeskPackage=deskEnabled&&status.combinedQDeskPackage===true&&!matureDeskTrial&&!combinedQDeskTrial;
   if(deskEnabled)deskBridge=createDeskTicketBridge({invoke,context:deskRegistration,start:startDeskFromTicket,release:releaseDeskLocal,onRecovered:status.deskReloadCheck===true?w=>{deskRecoverProof=w;}:undefined});
   resourceCheck=status.resourceCheck===true;resourceSampledTextures=resourceCheck&&status.resourceSampledTextures===true;resourceIdle30=resourceCheck&&status.resourceIdle30===true;if(resourceIdle30){idleClock=createIdleCadence();idleAdmission=createIdleAdmission();await window.__TAURI__.event.listen('aqua:idle-interaction-changed',()=>{idleAdmission.invalidate();wakeIdle('bubble-state');});document.addEventListener('pointerdown',()=>wakeIdle('pointer-down'),true);}
-  verifying = status.verifying;traceSurface=status.ledgeTraceCheck===true||status.ownDeskCheck===true;surfacePipeSource=status.ledgePipeCheck===true?String(status.ledgePipeSource??''):null;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
+  verifying = status.verifying;traceSurface=status.ledgeTraceCheck===true||status.ownDeskCheck===true||!!status.groundWalkCheck;surfacePipeSource=status.ledgePipeCheck===true?String(status.ledgePipeSource??''):null;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
   if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>{
       // Only the isolated journey check can install this callback. Capture the
       // already drawn visible skin frame before its verified receipt crosses IPC.
@@ -844,7 +846,7 @@ try {
   await nav.sync();
   frame = engine.getState().frame;
   let checkRig;
-  if(status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck||status.idleActivityCheck)captureRig=asset=>{checkRig=asset;};
+  if(status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck||status.idleActivityCheck||status.groundWalkCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
   if(resourceCheck){
     stage='private actual idle desktop resource windows';const idleTrace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0,directedTouches:0,attentionPulses:0};wire(posture,null,resourceIdle30?idleTrace:null);$('#lively').checked=false;
@@ -971,6 +973,11 @@ try {
       step:()=>stepBody(1/60),drawCurrent:()=>render(renderer,$('canvas')),
       adoptLife:life=>applyLife({life,mood,blocked:false},attention.observe()),
     });
+  } else if (status.groundWalkCheck) {
+    stage='private matched actual native walking';
+    const {runNativeWalk}=await import('./check_native_walk.mjs');
+    const result=await runNativeWalk({$,invoke,wire,posture,permit,switchForm,nav,finishMovement,form:()=>form,asset:()=>checkRig,renderer:()=>renderer,stroll:()=>stroll,frame:()=>frame,step:stepBody,drawCurrent:()=>render(renderer,$('canvas'))});
+    await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
   } else if (status.actionCheck) {
     await (await diagnostics()).checkActions(diagnosticHost());
   } else if (status.poseCheck) {

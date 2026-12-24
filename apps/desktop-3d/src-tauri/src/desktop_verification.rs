@@ -255,7 +255,7 @@ pub(super) fn packaged_review_profile()->Option<PathBuf>{
     scratch_review_profile()
 }
 #[cfg(feature = "desktop-tauri")]
-fn scratch_review_profile()->Option<PathBuf>{
+pub(super) fn scratch_review_profile()->Option<PathBuf>{
     let root=local_dir().join("reviews/runtime").canonicalize().ok()?;
     let profile=PathBuf::from(std::env::var_os("WEBVIEW2_USER_DATA_FOLDER")?).canonicalize().ok()?;
     (profile.parent()==Some(root.as_path()) && profile.file_name()?.to_str()?.starts_with("bubble-edge-check-")).then_some(profile)

@@ -1,0 +1,125 @@
+// Private matched real window walk witness. Host supplies gated own-window IPC.
+// No global clock replacement, no native window/desktop access in this module.
+import {evaluatePoseWorldMatrices,faceWeights} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
+import {resolveMorphWeightBrowser} from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
+import {footSkinSamples,skinSoleWitness,registerSolePatches} from '../../../packages/aqua-avatar-runtime/src/sole_probe.mjs';
+const wait=ms=>new Promise(r=>setTimeout(r,ms)), near=(a,b,g=.002)=>a?.length===b?.length&&a.every((x,i)=>Math.abs(x-b[i])<=g);
+const shoe=m=>/patent shoes|Shoes_01_CLOTH/i.test(m?.name??'');
+const position=m=>Array.from(m.slice(12,15));
+function register(asset){
+ const b=evaluatePoseWorldMatrices(asset.nodes,{}), feet=asset.nodes.filter(n=>/^(?:J_Bip_[LR]_Foot|foot\.[LR])$/.test(n.name)).map(n=>n.i).sort((a,c)=>b[a][12]-b[c][12]);
+ if(feet.length!==2)throw Error('actual two foot nodes required');
+ const sides={L:feet[0],R:feet[1]},raw=footSkinSamples(asset,sides,shoe),patches={};
+ for(const side of ['L','R']){
+  const a=sides[side], t=asset.nodes.findIndex(n=>n.parent===a&&/toe/i.test(n.name));
+  if(t<0)throw Error('missing measured toe axis');
+  const pa=position(b[a]),pt=position(b[t]),v=pt.map((x,k)=>x-pa[k]);patches[side]=registerSolePatches(raw[side],b,v,.003);
+ }
+ if(!Object.values(patches).every(p=>p.heel.length&&p.forefoot.length))throw Error('shoe material support empty');
+ const nonzero=[];for(const mesh of asset.meshes)for(const p of mesh.primitives)if(shoe(asset.materials[p.mat]))for(let i=0;i<p.targets.length;i++)if(p.targets[i].posDelta?.some(x=>x!==0))nonzero.push({p,mesh,i});
+ return {patches,nonzero};
+}
+function points(asset,registered,frame,view,native){
+ const patch=registered.patches;
+ // No unsupported nonzero POSITION morph on these actual shoe primitives.
+ for(const {p,mesh,i} of registered.nonzero){
+  const bs=faceWeights(p.targets,frame.blendShapes),t=p.targets[i];
+  if(resolveMorphWeightBrowser(t.name,bs,mesh.defaultWeights?.[i]??0)>=.001)throw Error('shoe position morph not covered');
+ }
+ const w=evaluatePoseWorldMatrices(asset.nodes,frame), result={};
+ for(const side of ['L','R'])for(const section of ['heel','forefoot']){
+  const rows=patch[side][section].map((terms,index)=>{
+   const world=skinSoleWitness(terms,w), p=view.projectPoint(world);
+   if(!p)throw Error('actual projected sole unavailable');
+   return {index,world,uv:p,screen:[native.client[0]+p[0]*native.client[2],native.client[1]+p[1]*native.client[3]],nearFloor:Math.abs(world[1])<=.003};
+  });result[side+'/'+section]={planted:frame.footContacts?.[side]?.planted===true,rows};
+ }
+ return result;
+}
+function validateNative(n){
+ if(!n||!Array.isArray(n.client)||n.client.length!==4||!n.client.every(Number.isFinite)||n.client[2]<=0||n.client[3]<=0||
+ !Array.isArray(n.rect)||n.rect.length!==4||!n.rect.every(Number.isFinite)||
+ !Array.isArray(n.work)||n.work.length!==4||!n.work.every(Number.isFinite)||
+ !Array.isArray(n.location)||n.location.length!==2||!n.location.every(Number.isFinite)||
+ !Number.isFinite(n.dpi)||n.dpi<=0||n.visible!==true)throw Error('own native geometry unavailable');
+ return n;
+}
+function sameGeometry(a,b){return ['rect','client','work','location'].every(k=>near(a[k],b[k],1e-6))&&a.dpi===b.dpi}
+function delta(a,b,key){let vals=[];for(const region of Object.keys(a.points)){
+ const x=a.points[region],y=b.points[region];if(!x.planted||!y.planted)continue;
+ for(let i=0;i<x.rows.length;i++){const u=x.rows[i],v=y.rows[i];if(u.index!==v.index||!u.nearFloor||!v.nearFloor)continue;vals.push(Math.hypot(v[key][0]-u[key][0],v[key][1]-u[key][1]));}
+ }return vals}
+export async function checkNativeWalk(h){
+ // Each invocation is tied to a private run with one declared form/route/mode.
+ const cfg=await h.begin(); // only host preset, actual fixture placement and nonce
+ if(!['chibi','mature'].includes(cfg.form)||!['baseline','scale','body'].includes(cfg.mode)||!near(cfg.start,[cfg.start[0],1])||!near(cfg.target,[cfg.target[0],1])||Math.abs(cfg.start[0]-cfg.target[0])<.03)throw Error('private fixed floor preset required');
+ let pending;h.wire(action=>(pending=h.posture(action)));await h.permit(true);
+ if(h.form()!==cfg.form)await h.switchForm(cfg.form);
+ await h.placeStart(); // same real native window_location and nav.sync, not fake engine relocation
+ await h.posture('idle');
+ const asset=h.asset(), patch=register(asset), canvas=h.canvas(), view=()=>h.renderer();
+ const drawScale=Math.min(1,520/canvas.height),cw=Math.round(canvas.width*drawScale),ch=Math.round(canvas.height*drawScale);
+ const buffer=new OffscreenCanvas(cw,ch),ctx=buffer.getContext('2d');
+ const frames=[], images=[], steps=[], start=performance.now();
+ let last=performance.now(), lastCapture=-Infinity, moveStarted=false, ended=null, life=null, receipt=null;
+ const snap=async(frame)=>{
+  const n1=validateNative(await h.nativeSample());h.drawCurrent();
+  const viewEvidence=view().viewProjection();if(!viewEvidence||viewEvidence.width!==canvas.width||viewEvidence.height!==canvas.height)throw Error('actual WebGL draw generation missing');
+  ctx.clearRect(0,0,cw,ch);ctx.drawImage(canvas,0,0,cw,ch);
+  const px=buffer.transferToImageBitmap(); // actual canvas snapshot, no RGBA scan per tick
+  const n2=validateNative(await h.nativeSample());
+  if(!sameGeometry(n1,n2))throw Error('native rect moved during actual draw witness');
+  const current=view().viewProjection();if(!current||current.frameId!==viewEvidence.frameId||current.meshEpoch!==viewEvidence.meshEpoch)throw Error('draw replaced during receipt');
+  if(!near(n2.location,h.nav.measured(),.006))throw Error('native placement does not match latest actual readback');
+  const t=performance.now()-start;frames.push({t,sourceDraw:viewEvidence.frameId,meshEpoch:viewEvidence.meshEpoch,rgba:[cw,ch],sourceCanvas:[canvas.width,canvas.height],captureScale:drawScale,native:n2,root:frame.rootPosition,yaw:frame.rootYaw,velocity:frame.rootVelocity,locomotion:frame.locomotion,foot:frame.footContacts,phase:moveStarted?(ended===null?'moving':'after'):'before',points:points(asset,patch,frame,view(),n2)});
+  images.push(px);
+ };
+ // Actual monotonic elapsed simulation; hidden desktop gets no reliable RAF.
+ // Advance the same body tick in bounded substeps; no simulated accelerated film.
+ let stepClock=0;
+ async function tick(){
+  const now=performance.now();let dt=(now-last)/1000;last=now;if(dt>.25)throw Error('actual rendering/IPC exceeded .25s clock envelope');
+  while(dt>1e-4){const hdt=Math.min(dt,1/60);h.step(hdt);dt-=hdt;stepClock+=hdt}
+  const f=h.frame();if(h.nav.moving())await h.nav.follow(f);
+  if(performance.now()-lastCapture>=65&&images.length<112){lastCapture=performance.now();await snap(f)}else h.drawCurrent();
+  steps.push({ms:performance.now()-start,sim:stepClock,root:f.rootPosition,ground:f.locomotion==='ground'});
+  await wait(16);
+ }
+ // Startup settle is physical real-clock time; exact root, form, native position.
+ while(performance.now()-start<450)await tick();
+ const initial=validateNative(await h.nativeSample());if(!near(initial.location,cfg.start,.002)||h.frame().locomotion!=='ground'||Math.hypot(...h.frame().rootVelocity)>.015)throw Error('not initially at actual floor stand');
+ pending=null;h.$('[data-action=actions]').click();if(h.$('#actions').hidden)throw Error('normal menu not open');
+ moveStarted=true;const requestAt=performance.now()-start;h.$('[data-posture=stroll]').click();life=await pending;
+ if(!life?.motion||!near(life.motion.point,cfg.target,.001)||!h.nav.moving()||h.stroll()==null)throw Error('same actual menu action did not give declared native floor goal');
+ last=performance.now(); // menu action latency separately recorded, not treated as gait dt.
+ const acceptedAt=last-start;
+ const deadline=last+7000;
+ while(h.nav.moving()&&performance.now()<deadline)await tick();
+ if(h.nav.moving()||!h.nav.arrived())throw Error('native route not completed within actual bounded window');
+ receipt=await h.finishMovement();const arrived=receipt?.recent_motion?.at(-1);const n=validateNative(await h.nativeSample());
+ if(arrived?.outcome!=='arrived'||!near(arrived.point,n.location,.002)||!near(n.location,cfg.target,.002))throw Error('actual destination receipt mismatch');
+ ended=performance.now();
+ while(performance.now()-ended<450)await tick();
+ if(!frames.some(x=>x.phase==='moving')||images.length>=112)throw Error('capture incomplete');
+ if(frames.some((x,i)=>i&&x.sourceDraw<=frames[i-1].sourceDraw))throw Error('stale draw generation');
+ // Same fixed material point only, genuine both frame near-ground/planted.
+ const residues=[];for(let i=1;i<frames.length;i++){
+  const a=frames[i-1],b=frames[i];if(a.phase==='moving'&&b.phase==='moving')residues.push(...delta(a,b,'screen'));
+ }
+ // Encoding/writes after physical stop, avoids network/PNG timing perturbation.
+ const output=document.createElement('canvas');output.width=cw;output.height=ch;const encode=output.getContext('2d');
+ for(let i=0;i<images.length;i++){encode.clearRect(0,0,cw,ch);encode.drawImage(images[i],0,0);images[i].close();const png=await new Promise(r=>output.toBlob(r,'image/png'));if(!png)throw Error('image encode failed');await h.saveFrame(i,new Uint8Array(await png.arrayBuffer()))}
+ const gl=canvas.getContext('webgl2'),debug=gl?.getExtension('WEBGL_debug_renderer_info');
+ const rendererActual=gl?(debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER)):null;
+ const report={schema:'private-native-walk-v1',cfg,rendererActual,requestAt,acceptedAt,actualReceipt:arrived,actualEnd:n,frames,steps,residues,scope:'true own RGBA canvas, uniformly display-scaled output + actual native physical client rect; fixed-background composition later, not OS screenshot',captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],metrics:'private witnessed clock only, not resource baseline'};
+ await h.saveReport(report);return {form:cfg.form,mode:cfg.mode,frames:frames.length,elapsed:ended-start,actualReceipt:arrived};
+}
+
+export function runNativeWalk(h){
+ const {invoke,$}=h;let cfg;
+ $('#lively').checked=false;
+ return checkNativeWalk({...h,canvas:()=>$('canvas'),begin:async()=>cfg=await invoke('desktop_walk_begin'),
+  placeStart:async()=>{await invoke('window_location',{target:cfg.start,stroll:null});await h.nav.sync()},
+  nativeSample:()=>invoke('desktop_walk_sample'),saveFrame:(index,png)=>invoke('desktop_walk_frame',{index,png:Array.from(png)}),
+  saveReport:report=>invoke('desktop_walk_report',{report})});
+}

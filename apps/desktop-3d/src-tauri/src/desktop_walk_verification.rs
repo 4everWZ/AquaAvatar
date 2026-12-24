@@ -1,0 +1,278 @@
+//! Fixed, single-route native walk QA. Never enumerate windows or write user data.
+use super::*;
+use std::{fs, io::Write, path::{Path, PathBuf}};
+use tauri::{AppHandle, Manager, State, Window};
+use aqua_companion::autonomy::MotionRecord;
+
+const START: [f64; 2] = [0.4, 1.0];
+const TARGET: [f64; 2] = [0.6, 1.0];
+const SEED: u64 = 0;
+const MAX_FRAMES: usize = 300;
+const MAX_PNG: usize = 2 * 1024 * 1024;
+const MAX_REPORT: usize = 8 * 1024 * 1024;
+const DIR: &str = "walk-check";
+const REPORT: &str = "walk-report.json";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct WalkConfig {
+    form: &'static str,
+    mode: &'static str,
+}
+
+impl WalkConfig {
+    fn json(self) -> serde_json::Value {
+        serde_json::json!({"form":self.form,"mode":self.mode,"start":START,"target":TARGET,"seed":SEED})
+    }
+}
+
+fn config(args: &[String]) -> Option<WalkConfig> {
+    let mut form = None;
+    let mut mode = None;
+    let mut control = false;
+    let mut required = [false; 3];
+    for arg in args {
+        match arg.as_str() {
+            "--verify-actions" | "--require-isolated-preview" | "--with-ground-walk-check" => {
+                let i = match arg.as_str() {
+                    "--verify-actions" => 0, "--require-isolated-preview" => 1, _ => 2
+                };
+                if required[i] { return None; }
+                required[i] = true;
+            }
+            "--with-walk-form=chibi" | "--with-walk-form=mature" if form.is_none() => {
+                form = Some(if arg.ends_with("=chibi") {"chibi"} else {"mature"});
+            }
+            "--with-walk-mode=baseline" | "--with-walk-mode=scale" | "--with-walk-mode=body" if mode.is_none() => {
+                mode = Some(if arg.ends_with("=baseline") {"baseline"} else if arg.ends_with("=scale") {"scale"} else {"body"});
+            }
+            "--with-walk-control" if !control => control = true,
+            _ => return None,
+        }
+    }
+    let (form, mode) = (form?, mode?);
+    (required.into_iter().all(|x| x) && control == (mode == "baseline")).then_some(WalkConfig{form,mode})
+}
+
+pub(super) fn requested() -> bool {
+    std::env::args().skip(1).any(|a| a.starts_with("--with-ground-walk-check") || a.starts_with("--with-walk-"))
+}
+
+fn admission(identifier: &str) -> Option<(WalkConfig, PathBuf)> {
+    if identifier != PREVIEW_ID { return None; }
+    let cfg = config(&std::env::args().skip(1).collect::<Vec<_>>())?;
+    let models = packaged_models()?;
+    if !["chibi.glb", "mature.glb", "navigation-policy.json"].into_iter().all(|f| models.join(f).is_file())
+        || !crate::bubble_edge::host::on_named_non_input_scratch_desktop() { return None; }
+    Some((cfg, verification::scratch_review_profile()?))
+}
+
+// Create a new, named output directory. Existing data, symlinks, or a second
+// attempt in this same profile are never overwritten or reused.
+pub(super) fn prepare(identifier: &str) -> Result<(), String> {
+    let (_, profile) = admission(identifier).ok_or("仅独立非输入试用桌面散步验收。")?;
+    fs::create_dir(profile.join(DIR)).map_err(|e| format!("新散步记录目录不可用：{e}"))
+}
+
+fn admitted(identifier: &str, state: &DesktopHostState) -> Option<(WalkConfig, PathBuf)> {
+    if !state.preview_air_ball { return None; }
+    let (cfg, profile) = admission(identifier)?;
+    let expected = profile.join(DIR);
+    let real = expected.canonicalize().ok()?;
+    if real != expected || !fs::symlink_metadata(&expected).ok()?.file_type().is_dir() { return None; }
+    Some((cfg, real))
+}
+
+pub(super) fn status(identifier: &str, state: &DesktopHostState) -> serde_json::Value {
+    admitted(identifier, state).map_or(serde_json::Value::Null, |(cfg,_)|cfg.json())
+}
+
+fn main_gate(window: &Window, state: &DesktopHostState) -> Result<(WalkConfig, PathBuf), String> {
+    if window.label() != "main" { return Err("仅主窗能采集散步验收。".into()); }
+    admitted(&window.app_handle().config().identifier, state).ok_or("散步验收未授权。".into())
+}
+
+fn form_committed(state: &DesktopHostState, cfg: WalkConfig) -> bool {
+    state.desk_load.lock().is_ok_and(|load| matches!(load.current, Some((_,form,LoadPhase::Committed(_))) if Some(form)==DeskForm::parse(cfg.form)))
+}
+
+fn near(a: [f64;2], b: [f64;2], eps: f64) -> bool {
+    a.into_iter().zip(b).all(|(x,y)|x.is_finite() && y.is_finite() && (x-y).abs()<=eps)
+}
+
+// A fixed salt, not a fixed outcome: verify the exact ordinary action's owned
+// shape, quiet state, real physical floor point and absence of prior movement.
+// The caller still submits the normal observed context through Chat/Life.
+pub(super) fn seed(window: &Window, state: &DesktopHostState, point: [f64;2]) -> Result<u64, String> {
+    let (cfg, _) = main_gate(window, state)?;
+    let (world, _) = state.chat.world_context(1).ok_or("散步验收缺少生活状态。")?;
+    if !form_committed(state,cfg) || world.autonomy_mode != "quiet" || world.life.motion.is_some()
+        || !world.life.recent_motion.is_empty() || world.life.posture != "idle" || !near(point,START,0.001)
+        || point[1] != 1.0 { return Err("散步验收尚未从同一真实地面位置安静出发。".into()); }
+    Ok(SEED)
+}
+
+#[tauri::command]
+pub fn desktop_walk_begin(window: Window,state: State<'_,DesktopHostState>) -> Result<serde_json::Value,String> {
+    let (cfg,_) = main_gate(&window,&state)?;
+    Ok(cfg.json())
+}
+
+#[derive(serde::Serialize)]
+struct Sample {
+    client: [i32;4],
+    rect: [i32;4],
+    work: [i64;4],
+    location: [f64;2],
+    dpi: u32,
+    visible: bool,
+}
+
+fn sample(window: &Window, state: &DesktopHostState, cfg: WalkConfig) -> Result<Sample,String> {
+    use windows_sys::Win32::{
+        Foundation::{HWND,POINT,RECT},
+        Graphics::Gdi::ClientToScreen,
+        UI::{HiDpi::GetDpiForWindow,WindowsAndMessaging::{GetWindowThreadProcessId,GetWindowRect,GetClientRect,IsIconic,IsWindowVisible}},
+    };
+    if !form_committed(state,cfg) { return Err("散步验收形态尚未真实提交。".into()); }
+    let hwnd = window.hwnd().map_err(|e|e.to_string())?.0 as HWND;
+    let mut owner = 0;
+    let (mut outer,mut inner)=(RECT::default(),RECT::default());
+    let mut origin=POINT::default();
+    let dpi=unsafe {
+        if GetWindowThreadProcessId(hwnd,&mut owner)==0 || owner!=std::process::id()
+            || IsWindowVisible(hwnd)==0 || IsIconic(hwnd)!=0 || GetWindowRect(hwnd,&mut outer)==0
+            || GetClientRect(hwnd,&mut inner)==0 || ClientToScreen(hwnd,&mut origin)==0 {
+            return Err("散步验收自有可见窗口不可用。".into());
+        }
+        GetDpiForWindow(hwnd)
+    };
+    let rect=[outer.left,outer.top,outer.right,outer.bottom];
+    let client=[origin.x,origin.y,inner.right-inner.left,inner.bottom-inner.top];
+    let (work,size,pos)=play_workspace(window)?;
+    if dpi==0 || client[2]<=0 || client[3]<=0 || pos!=[rect[0],rect[1]]
+        || i64::from(rect[2])-i64::from(rect[0])!=i64::from(size[0])
+        || i64::from(rect[3])-i64::from(rect[1])!=i64::from(size[1])
+        || work.size[0]<=size[0] || work.size[1]<=size[1] {
+        return Err("散步验收物理工作区/窗口读回不一致。".into());
+    }
+    let (_,location)=placement(work.origin,work.size,size,pos,None)?;
+    let x=i64::from(work.origin[0]);let y=i64::from(work.origin[1]);
+    Ok(Sample{client,rect,work:[x,y,x+i64::from(work.size[0]),y+i64::from(work.size[1])],location,dpi,visible:true})
+}
+
+#[tauri::command]
+pub fn desktop_walk_sample(window:Window,state:State<'_,DesktopHostState>)->Result<serde_json::Value,String>{
+    let (cfg,_) = main_gate(&window,&state)?;
+    let actual=sample(&window,&state,cfg)?;
+    serde_json::to_value(actual).map_err(|e|e.to_string())
+}
+
+// All output happens after exactly one genuine arrival, with the native
+// window still there. A caller-supplied path, arbitrary index or overwrite
+// is never accepted.
+fn arrived(window: &Window,state:&DesktopHostState,cfg:WalkConfig)->Result<MotionRecord,String>{
+    let actual=sample(window,state,cfg)?;
+    let (world,_)=state.chat.world_context(1).ok_or("散步生活状态不可用。")?;
+    let life=world.life;
+    let receipt=life.recent_motion.last().ok_or("散步尚无回执。")?;
+    if life.motion.is_some() || life.recent_motion.len()!=1 || receipt.outcome!=MotionOutcome::Arrived
+        || !near(receipt.point,actual.location,0.002)||!near(receipt.target,TARGET,0.001)||!near(actual.location,TARGET,0.002){
+        return Err("散步尚未得到同一真实终点的单次回执。".into());
+    }
+    Ok(receipt.clone())
+}
+
+fn frame_name(index:usize)->Option<String>{
+    (index<MAX_FRAMES).then(||format!("walk-frame-{index:03}.png"))
+}
+
+fn png_ok(png:&[u8])->bool{
+    if png.len()<33 || png.len()>MAX_PNG || &png[..8]!=b"\x89PNG\r\n\x1a\n" || &png[8..16]!=b"\0\0\0\rIHDR" {return false;}
+    let w=u32::from_be_bytes(png[16..20].try_into().unwrap());
+    let h=u32::from_be_bytes(png[20..24].try_into().unwrap());
+    (1..=1024).contains(&w)&&(1..=1024).contains(&h)
+}
+
+fn write_new(dir:&Path,name:&str,bytes:&[u8])->Result<(),String>{
+    let mut file=fs::OpenOptions::new().write(true).create_new(true).open(dir.join(name)).map_err(|e|e.to_string())?;
+    file.write_all(bytes).map_err(|e|e.to_string())
+}
+
+#[tauri::command]
+pub fn desktop_walk_frame(window:Window,state:State<'_,DesktopHostState>,index:usize,png:Vec<u8>)->Result<(),String>{
+    let (cfg,dir)=main_gate(&window,&state)?;
+    let name=frame_name(index).ok_or("散步验收帧号超限。")?;
+    if !png_ok(&png){return Err("散步验收PNG超限或无效。".into());}
+    arrived(&window,&state,cfg)?;
+    write_new(&dir,&name,&png)
+}
+
+fn report_cfg_ok(cfg:WalkConfig,report:&serde_json::Value)->bool{
+    let actual=&report["cfg"];
+    report.is_object()&&report["schema"]=="private-native-walk-v1"&&actual["form"]==cfg.form
+        &&actual["mode"]==cfg.mode&&actual["seed"].as_u64()==Some(SEED)
+        &&serde_json::from_value::<[f64;2]>(actual["start"].clone()).ok()==Some(START)
+        &&serde_json::from_value::<[f64;2]>(actual["target"].clone()).ok()==Some(TARGET)
+}
+
+#[tauri::command]
+pub fn desktop_walk_report(window:Window,state:State<'_,DesktopHostState>,report:serde_json::Value)->Result<(),String>{
+    let (cfg,dir)=main_gate(&window,&state)?;
+    let actual=arrived(&window,&state,cfg)?;
+    if !report_cfg_ok(cfg,&report)
+        || serde_json::from_value::<MotionRecord>(report["actualReceipt"].clone()).ok()!=Some(actual){
+        return Err("散步记录的场景或回执不符。".into());
+    }
+    let frames=report["frames"].as_array().filter(|f|!f.is_empty()&&f.len()<=MAX_FRAMES).ok_or("散步记录帧数无效。")?;
+    for index in 0..frames.len(){
+        let path=dir.join(frame_name(index).unwrap());
+        if !fs::symlink_metadata(path).is_ok_and(|m|m.file_type().is_file()&&m.len()>=33&&m.len()<=MAX_PNG as u64){
+            return Err("散步记录缺少实际采集帧。".into());
+        }
+    }
+    let bytes=serde_json::to_vec(&report).map_err(|e|e.to_string())?;
+    if bytes.len()>MAX_REPORT {return Err("散步记录超限。".into());}
+    write_new(&dir,REPORT,&bytes)
+}
+
+pub(super) fn complete(app:&AppHandle,window:&Window,state:&DesktopHostState,passed:bool,stage:&str){
+    let ok=passed&&main_gate(window,state).is_ok_and(|(cfg,dir)|
+        arrived(window,state,cfg).is_ok()&&fs::symlink_metadata(dir.join(REPORT)).is_ok_and(|m|m.file_type().is_file()&&m.len()>0&&m.len()<=MAX_REPORT as u64));
+    println!("desktop verification {ok} packaged ground walk: {}",stage.chars().take(2048).collect::<String>());
+    app.exit(if ok{0}else{1});
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    fn flags(form:&str,mode:&str)->Vec<String>{
+        let mut args=vec!["--verify-actions".into(),"--require-isolated-preview".into(),"--with-ground-walk-check".into(),format!("--with-walk-form={form}"),format!("--with-walk-mode={mode}")];
+        if mode=="baseline"{args.push("--with-walk-control".into());}args
+    }
+    #[test]
+    fn fixed_walk_admission_rejects_mixed_partial_and_unknown_flags(){
+        for form in ["chibi","mature"]{for mode in ["baseline","scale","body"]{
+            let args=flags(form,mode);let cfg=config(&args).unwrap();assert_eq!((cfg.form,cfg.mode),(form,mode));
+            for i in 0..args.len(){let mut missing=args.clone();missing.remove(i);assert!(config(&missing).is_none());}
+            for s in ["--with-own-desk-check","--with-editor-routing","--with-resource-check","--verify-model=r18","--legacy-model","--with-walk-control","--with-walk-mode=body","--with-walk-form=mature","--with-ground-walk-check","--anything"]{
+                let mut mixed=args.clone();mixed.push(s.into());assert!(config(&mixed).is_none());
+            }
+        }}
+        assert!(config(&flags("q","body")).is_none());
+        assert!(config(&flags("chibi","candidate")).is_none());
+    }
+    #[test]
+    fn walk_receipt_names_payload_and_report_bounds(){
+        assert_eq!(frame_name(0).as_deref(),Some("walk-frame-000.png"));
+        assert_eq!(frame_name(299).as_deref(),Some("walk-frame-299.png"));
+        assert!(frame_name(300).is_none());assert!(frame_name(usize::MAX).is_none());
+        let mut p=vec![0;33];p[..16].copy_from_slice(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
+        p[16..20].copy_from_slice(&640u32.to_be_bytes());p[20..24].copy_from_slice(&520u32.to_be_bytes());
+        assert!(png_ok(&p));assert!(!png_ok(&p[..32]));
+        p[16..20].copy_from_slice(&1025u32.to_be_bytes());assert!(!png_ok(&p));
+        let cfg=config(&flags("chibi","scale")).unwrap();
+        let mut report=serde_json::json!({"schema":"private-native-walk-v1","cfg":cfg.json()});
+        assert!(report_cfg_ok(cfg,&report));report["cfg"]["mode"]="body".into();assert!(!report_cfg_ok(cfg,&report));
+        assert!(!near([f64::NAN,1.],START,0.001));assert!(near([0.4005,1.],START,0.001));
+    }
+}

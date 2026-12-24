@@ -61,6 +61,8 @@ impl ChatStore {
         Self { root: None }
     }
 
+    pub(crate) fn is_in_memory(&self) -> bool { self.root.is_none() }
+
     pub fn at_root(root: PathBuf) -> Self {
         Self { root: Some(root) }
     }

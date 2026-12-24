@@ -302,7 +302,7 @@ export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftT
   const skirts=cloth?createClothDynamics(asset.nodes,rest,bind.hips,rest.map(m=>bindRotation(m).q),pose=>{
     const root=pose.rootPosition,leg=planLegs(bind,pose);
     if(!root?.every(Number.isFinite)||!leg)return null;
-    return [root[0],Math.max(0,root[1])+leg.pelvisOffset,root[2]];
+    return [root[0]+(leg.pelvisShift?.[0]??0),Math.max(0,root[1])+leg.pelvisOffset,root[2]+(leg.pelvisShift?.[2]??0)];
   }):null;
   const soft=geometry?createElasticProfileController(asset,geometry,{shaftTissue}):null;
   const limiter=createCaudalRateLimiter(pose=>caudalDesired(bind,pose,planLegs(bind,pose),tailPoseProfiles(pose),
@@ -970,7 +970,7 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
       const result = new Float32Array(16);
       if (parent >= 0) matrixMultiply(result, world[parent], matrix);
       else result.set(matrix);
-      if (i === bind.hips && legPlan) result[13] += legPlan.pelvisOffset;
+      if (i === bind.hips && legPlan) {result[13] += legPlan.pelvisOffset; if(legPlan.pelvisShift){result[12]+=legPlan.pelvisShift[0];result[14]+=legPlan.pelvisShift[2];}}
       if (entry.channel === 'Chest' && bind.legs) {
         const [thigh,shin] = bind.legs.L.lengths;
         result[13] += (thigh+shin)*.008*limit(pose.secondary?.breath,1);

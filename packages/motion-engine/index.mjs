@@ -1,3 +1,4 @@
+import {createGroundedGait} from './grounded_gait.mjs';
 // Public API for Aqua's lightweight real-time neural skeletal motion engine.
 // Zero dependency on Tauri, Rust, Three.js, or external ML libraries.
 // World convention: meters, Y-up, Z-forward, bottom-center anchor.
@@ -94,6 +95,7 @@ function fallbackNavigation(q, relative, urgency, phase, omega) {
  * @param {boolean} [options.navigationPolicyEnabled] Diagnostic ablation of learned navigation commands.
  */
 export function createMotionEngine(options = {}) {
+  const gait=options.groundedGaitEnabled===true?createGroundedGait():null;
   const policy = createNeuralPolicy(options.weights);
   const navigationWeights = options.navigationWeights ?? options.weights?.navigation;
   const navigationPolicy = navigationWeights ? createNavigationPolicy(navigationWeights) : undefined;
@@ -484,7 +486,7 @@ export function createMotionEngine(options = {}) {
     const rootVelZ = navigation?.rootVelZ ?? pred.rootVelZ;
     const [tailTouch,earTouch]=tactile.step(dt),contactGain=1-.7*activityValue[2];
     const touchSide=tactile.side();const ears=earTouch?{left:clamp((finEar?.left??0)+earTouch*contactGain*(touchSide==="R"?.35:1),-1,1),right:clamp((finEar?.right??0)+earTouch*contactGain*(touchSide==="L"?.35:1),-1,1)}:finEar;
-    const frame = constraints.apply(q, v, phase, rootVelX, rootVelZ, dt, autoBlink, {
+    let frame = constraints.apply(q, v, phase, rootVelX, rootVelZ, dt, autoBlink, {
       navHeight: controlledHeight ? (explicitNavigation ? targetY : 0) : undefined,
       navigation,
       restYaw: explicitNavigation && Math.hypot(...relative) < .012 ? options.restYaw : undefined,
@@ -539,6 +541,7 @@ export function createMotionEngine(options = {}) {
     frame.blendShapes.Mouth_Gulp_Open = Math.max(frame.blendShapes.Mouth_Gulp_Open, bite*.38);
     frame.blendShapes.Cheek_Puff_Chew = Math.max(frame.blendShapes.Cheek_Puff_Chew, eat*(.18+.45*(1-bite))*(.5+.5*Math.cos(phase*2)));
     frame.timestampMs = timestampMs;
+    if(gait)frame=gait.step(frame,dt,{grounded:explicitNavigation&&targetY===0&&!activity,requestedSpeed:Math.hypot(rootVelX,rootVelZ)});
     lastFrame = frame;
     stepCount++;
     return frame;
@@ -559,12 +562,14 @@ export function createMotionEngine(options = {}) {
   }
 
   function reset() {
+    gait?.reset();
     initNeutralPose();
     return lastFrame;
   }
 
   /** Move the externally dragged body to a new absolute root, without replaying its old path. */
   function relocate(position) {
+    gait?.reset();
     if (!Array.isArray(position) || position.length !== 3 || !position.every(Number.isFinite)) {
       throw new TypeError('relocate requires a finite [x, y, z] position.');
     }

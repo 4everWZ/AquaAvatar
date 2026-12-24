@@ -317,6 +317,34 @@ fn explicit_ground_stroll_retains_manual_permission_and_receipt_lifecycle() {
 }
 
 #[test]
+fn isolated_native_walk_seed_is_selector_only_and_has_ordinary_receipts(){
+    let chat=Chat::new(None,ChatStore::in_memory(),true,Arc::new(|_,_|{}));
+    chat.enable_desktop_actions(1).unwrap();
+    chat.set_autonomy(1,"quiet");
+    let observation=AutonomyContext{point:[0.4,1.0],..context()};
+    assert!(chat.verify_desktop_stroll_with_seed(1,observation,0).is_err());
+    for form in ["chibi","mature"]{
+        chat.verify_autonomy_daytime(1).unwrap();
+        chat.set_form(1,form);
+        chat.desktop_action(1,"idle",observation).unwrap();
+        let denied=AutonomyContext{allow_motion:false,..observation};
+        assert!(chat.verify_desktop_stroll_with_seed(1,denied,0).is_err());
+        let before=chat.world_context(1).unwrap().0;
+        assert!(before.life.motion.is_none()&&before.life.recent_motion.is_empty());
+        let expected=autonomy::manual_stroll_goal(&before,observation,0).unwrap();
+        let first=chat.verify_desktop_stroll_with_seed(1,observation,0).unwrap();
+        assert_eq!(first.motion_source,Some(DecisionSource::Manual));
+        assert_eq!(first.motion.as_ref(),Some(&expected));
+        assert!((expected.point[0]-0.6).abs()<1e-12&&expected.point[1]==1.0);
+        assert!(chat.motion_receipt(1,first.revision,observation.point,MotionOutcome::Arrived).is_err());
+        let arrived=chat.motion_receipt(1,first.revision,expected.point,MotionOutcome::Arrived).unwrap();
+        assert!(arrived.motion.is_none());assert_eq!(arrived.recent_motion.len(),1);
+        assert_eq!(arrived.recent_motion[0].target,expected.point);
+        assert_eq!(arrived.recent_motion[0].outcome,MotionOutcome::Arrived);
+    }
+}
+
+#[test]
 fn passing_visits_do_not_advance_the_normal_model_cycle() {
     use crate::autonomy::PointerCue::{Passing, Nearby, AtReach};
     fn prepared() -> (Chat, Arc<Model>) {

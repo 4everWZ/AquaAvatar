@@ -124,6 +124,9 @@ pub fn observe(
 
 #[path = "desktop_verification.rs"]
 mod verification;
+#[cfg(feature = "desktop-tauri")]
+#[path = "desktop_walk_verification.rs"]
+pub(crate) mod walk_verification;
 use verification::verification_asset;
 #[cfg(feature = "desktop-tauri")]
 pub(crate) use verification::{
@@ -298,6 +301,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|a|a=="--with-idle-lifecycle")&&(app.config().identifier!=PREVIEW_ID||!idle_lifecycle_trial()){return Err("Idle lifecycle requires the private 30Hz trial.".into());}
     if std::env::args().any(|a|a=="--with-idle-activity")&&(app.config().identifier!=PREVIEW_ID||!idle_activity_trial()){return Err("Idle activity requires its own private 30Hz trial.".into());}
     if std::env::args().any(|a|a=="--with-sampled-textures")&&(app.config().identifier!=PREVIEW_ID||!packaged_resource_check()||std::env::args().any(|a|a=="--with-idle-30hz")){return Err("Sampled textures require a separate isolated resource trial.".into());}
+    if walk_verification::requested(){walk_verification::prepare(&app.config().identifier)?;}
     let mut host = DesktopHostState::new_ephemeral();
     host.preview_air_ball = app.config().identifier == PREVIEW_ID && packaged_models().is_some();
     if host.preview_air_ball{
@@ -386,6 +390,10 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         && super::bubble_edge::host::private_test_desktop()) || super::bubble_edge::host::lean_check() || packaged_air_ball_check() || packaged_body_check() || packaged_editor_routing_check() {
         let window=app.get_webview_window("main").ok_or("缺少主窗口")?;
         window.set_position(tauri::PhysicalPosition::new(70,70))?;
+        window.show()?;
+    }
+    if walk_verification::requested(){
+        let window=app.get_webview_window("main").ok_or("缺少散步验收主窗")?;
         window.show()?;
     }
     if !verifying() {
@@ -691,6 +699,7 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
         "arrivalTolerance": aqua_companion::autonomy::MOTION_ARRIVAL_TOLERANCE,
         "chat": state.chat.action(1, "state", "")?,
     });
+    result["groundWalkCheck"]=walk_verification::status(&app.config().identifier,&state);
     result["ownDeskCheck"]=(state.preview_air_ball&&packaged_own_desk_check()).into();
     result["resourceCheck"]=(state.preview_air_ball&&packaged_resource_check()).into();
     result["resourceIdle30"]=(state.preview_air_ball&&packaged_resource_check()&&std::env::args().any(|a|a=="--with-idle-30hz")).into();
@@ -768,7 +777,7 @@ pub async fn desktop_life(
             return Err("已撤回桌面授权。".to_owned());
         }
         if verifying()
-            && !roam_check() && !toy_check() && !packaged_air_ball_check()
+            && !roam_check() && !toy_check() && !packaged_air_ball_check() && !walk_verification::requested()
             && mode.enabled()
             && state
                 .chat
@@ -1000,6 +1009,10 @@ pub fn apply_desktop_posture(window: &Window, state: &DesktopHostState, action: 
     let control = state.control.lock().map_err(|_| "无法读取桌面授权。")?;
     let point = position(window, None)?;
     state.decision_epoch.fetch_add(1, Ordering::AcqRel);
+    if action=="stroll" && walk_verification::requested(){
+        let seed=walk_verification::seed(window,state,point)?;
+        return state.chat.verify_desktop_stroll_with_seed(1,control.observation(point),seed);
+    }
     state.chat.desktop_action(1, action, control.observation(point))
 }
 
@@ -1025,7 +1038,8 @@ pub fn verify_own_desk_menu(window:Window,state:State<'_,DesktopHostState>)->Res
 
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
-pub fn desktop_verify(app: tauri::AppHandle, passed: bool, stage: String) {
+pub fn desktop_verify(app: tauri::AppHandle, window:Window, state:State<'_,DesktopHostState>, passed: bool, stage: String) {
+    if walk_verification::requested(){walk_verification::complete(&app,&window,&state,passed,&stage);return;}
     verification::desktop_verify(app,passed,stage)
 }
 
