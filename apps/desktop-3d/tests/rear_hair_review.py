@@ -60,3 +60,28 @@ def verify_walk_rear_hair(report,expect,form,out:Path):
             with (out/f'rear-hair-proof-{p["kind"]}-same-draw-classic.png').open('xb') as fd:fd.write(other)
     packet=n.get('packet') or {};need(packet.get('poseFrameId')==panels[-1].get('sourceDraw') and packet.get('assetEpoch')==panels[-1].get('meshEpoch'),'AQF3 not from actual back draw')
     with (out/'rear-hair-surface.aqf3').open('xb') as fd:fd.write(packet_bytes(packet))
+
+def compare_native_idle_pair(active,full):
+    """One executable, same draw target/material; measure job CPU and submitted draws."""
+    for report,mode in ((active,'active'),(full,'rollback')):
+        need(report.get('passed') is True and report.get('expectedProfile')==mode and report.get('rearHairQuietIdleTrial') is True,'Missing passed painted native profile')
+        need(len(report['rearHairChecks'])==9 and report['idleTouch']['accepted']==report['idleTouch']['receipts']==1,'Missing actual material ownership or one click')
+    need(all(active[k]==full[k] for k in ('adapter','raster','dpi','textureUploadInfo')),'Painted idle host, raster or texture changed between runs')
+    rows=[]
+    for a,b in zip(active['windows'],full['windows'],strict=True):
+        need(a['name']==b['name'] and min(a['elapsedMs'],b['elapsedMs'])>=30000,'Native windows do not match')
+        rates=[w['draws']*1000/w['elapsedMs'] for w in (a,b)]
+        cpu=[w['resource']['cpuOneLogicalCorePercent'] for w in (a,b)]
+        if a['name']=='b':
+            need(rates==[0,0],'Hidden pet still drawing')
+        else:
+            need(0<rates[0]<rates[1] and cpu[0]<cpu[1],'Quiet paint did not reduce both successful draws and native job CPU')
+        rows.append((a['name'],*(round(v,1) for v in rates+cpu)))
+    need([r[0] for r in rows]==['a','b','a2'],'Wrong visible/hidden/visible sequence')
+    return rows
+
+if __name__=='__main__':
+    import json,sys
+    if len(sys.argv)!=3:raise SystemExit('usage: rear_hair_review.py active.json rollback.json')
+    reports=[json.loads(Path(x).read_text(encoding='utf-8-sig')) for x in sys.argv[1:]]
+    print('Window: quiet/full submitted draws per second, quiet/full job CPU percent (one logical core)',compare_native_idle_pair(*reports))

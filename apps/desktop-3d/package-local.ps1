@@ -4,6 +4,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($ReviewedQuietIdle -and !($IsolatedPreview -and $ReviewedCombinedChibi -and $ReviewedWalkingProfile)) { throw 'Quiet idle requires the reviewed isolated Q walking package.' }
 if ($RearHairQuietIdleTrial -and !($TrialOnly -and $ReviewedRearHair -and $ReviewedQuietIdle -and $ReviewedCombinedChibi -and $ReviewedWalkingProfile -and $IsolatedPreview)) { throw 'Combined rear paint / quiet idle is an explicit isolated research package only.' }
+# The two ordinary flags together select the measured same-model/texture variant.
+# Single-option packages keep their original gate; an explicit study stays private.
+$paintedQuiet = $ReviewedRearHair -and $ReviewedQuietIdle -and (!$TrialOnly -or $RearHairQuietIdleTrial)
 if ($TrialOnly -and !$IsolatedPreview) { throw 'TrialOnly requires the isolated preview package.' }
 
 # Resolve all paths from this script, independently of the caller's location.
@@ -137,7 +140,7 @@ try {
         [IO.File]::WriteAllText((Join-Path $stage 'models/walking-profile.json'), $walkingMarker, [Text.UTF8Encoding]::new($false))
     }
     if ($ReviewedQuietIdle) {
-        $idleMarker=if ($RearHairQuietIdleTrial) {
+        $idleMarker=if ($paintedQuiet) {
             @{ version=2; profile='q-rear-paint-quiet-30hz-trial'; chibiSha256=$combinedSha; chartSha256=$rearHairSha } | ConvertTo-Json -Compress
         } else {
             @{ version=1; profile='q-quiet-30hz'; chibiSha256=$combinedSha } | ConvertTo-Json -Compress
@@ -161,7 +164,7 @@ try {
     $trialHints = @(
         if ($ReviewedWalkingProfile) { '散步：在角色身边的动作菜单点「散步」。Q 版抬步时前裙保持覆盖，常规版按两条腿各自的步幅换脚；到点后沿原方向停住。' }
         if ($ReviewedRearHair) { '后发：Q 版的两束后发已重绘。对照原来的绘制，可在程序目录运行 .\Aqua.exe --classic-paint。' }
-        if ($ReviewedQuietIdle) { '省电试验：支持的 Q 版在无人靠近、安静站稳时减少绘制；需要原刷新方式，可在程序目录运行 .\Aqua.exe --full-rate。' }
+        if ($ReviewedQuietIdle) { '静息绘制：Q 版在无人靠近并安静站稳时减少重绘，触碰时恢复。需要原刷新方式，可在程序目录运行 .\Aqua.exe --full-rate。' }
     ) -join [Environment]::NewLine
     $instructions = @"
 Aqua Avatar 本机运行包
@@ -245,6 +248,20 @@ if ($IsolatedPreview) {
         if ($LASTEXITCODE -ne 0) { throw '原配色回滚未通过原小桌入口。' }
         & python (Join-Path $PSScriptRoot 'tests/native_walk_host.py') --exe (Join-Path $delivery 'Aqua.exe') --form chibi --mode package --system-renderer --classic-paint --expect-rear-hair classic
         if ($LASTEXITCODE -ne 0) { throw '原配色回滚未通过普通散步/源表面验收。' }
+    }
+    if ($paintedQuiet) {
+        # Compare the one staged executable with its own --full-rate rollback, never an earlier build.
+        $runtime = Join-Path $repoRoot '.local/reviews/runtime'
+        $pairDir = Join-Path $runtime ("$folder-painted-idle")
+        [IO.Directory]::CreateDirectory($pairDir) | Out-Null
+        foreach ($mode in @('active','rollback')) {
+            $log = Join-Path $pairDir ($mode + '.log')
+            & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --system-renderer --test-package-idle-profile $mode --expect-rear-hair-idle-trial *> $log
+            if ($LASTEXITCODE -ne 0) { throw "同一后发材质的静息/回滚验收未通过：$log。现有压缩包保持原样。" }
+            [IO.File]::Copy((Join-Path $runtime ("desktop-idle-package-$mode.json")), (Join-Path $pairDir ($mode + '.json')), $false)
+        }
+        & python -B (Join-Path $PSScriptRoot 'tests/rear_hair_review.py') (Join-Path $pairDir 'active.json') (Join-Path $pairDir 'rollback.json')
+        if ($LASTEXITCODE -ne 0) { throw '同窗材质或静息 CPU / 绘制对照未通过，保留已有压缩包。' }
     }
     $items = @('Aqua.exe','models','README.txt') | ForEach-Object { Join-Path $delivery $_ }
     try {
