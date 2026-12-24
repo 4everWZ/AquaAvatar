@@ -25,6 +25,17 @@ test('finger contact over hand, foot, fin, and leaf yields distinct safe postura
   assert.equal(book.armPitchL,.45);assert.equal(book.chestPitch,.15);assert.equal(book.tactile.lateral,0);
   const held=sample(t,.01,{hold:true},{armPitchL:.62});assert.equal(held.armPitchL,.62);
 });
+test('centered contact on a reader has a brief response without turning sideways or releasing the book',()=>{
+ const t=createEmbodiedTouch(), state={activityPose:{read:1,seated:1},armPitchL:.4,armPitchR:.43,chestPitch:.11};
+ const contact={region:'torso',side:null,gesture:'rub',dwellMs:850,tempo:.2};
+ assert.ok(t.offer(contact));const notice=sample(t,.14,{},state);assert.ok(notice.headPitch>.014&&notice.headYaw===0);
+ let guarded;for(let k=0;k<3;k++){t.offer({...contact,continuation:true});guarded=sample(t,.22,{},state);}
+ assert.ok(guarded.tactile.guarded>.3&&guarded.headPitch<-.035&&guarded.headYaw===0&&guarded.headRoll===0);
+ for(const f of [notice,guarded]){assert.equal(f.armPitchL,.4);assert.equal(f.armPitchR,.43);assert.equal(f.chestPitch,.11);assert.equal(f.tactile.lateral,0);assert.equal(f.tactile.shelter,0);}
+ const released=sample(t,6,{},state);assert.equal(released.tactile,undefined);
+ const still=createEmbodiedTouch();still.offer(contact);const carried=sample(still,.14,{hold:true},state);
+ assert.equal(carried.headPitch,0);assert.equal(carried.tactile.shelter,0);
+});
 test('recent repeated contact produces a guarded response; release falls quiet and unrelated hover has no touch tolerance cost',()=>{
   const t=createEmbodiedTouch();assert.equal(t.offer({region:'camera'}),false);
   t.offer({region:'hair',side:'R',gesture:'rub'});assert.ok(sample(t,.13).headRoll>0);

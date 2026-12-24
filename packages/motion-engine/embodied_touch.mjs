@@ -138,7 +138,11 @@ export function createEmbodiedTouch(){
           head=s*(.21+.14*fidget);tilt=s*.042;chest=s*.19;tuck=-.047;
           arm=.065;sway=-s*.008;break;
         case 'skirt':case 'torso':
-          head=s*.15;tilt=-s*.06;chest=-s*(.115+.09*fidget);tuck=-.091;arm=-.10;sway=-s*.009;break;
+          head=s*.15;tilt=-s*.06;chest=-s*(.115+.09*fidget);tuck=-.091;arm=-.10;sway=-s*.009;
+          // A reader keeps the book and seated trunk. At the sternum no anatomical
+          // side exists; notice a gentle touch, then lift the chin away if it continues.
+          if(region==='torso'&&!s&&!held)nod=smooth(act.read??0)*(1-smooth(nap))*(.075-.30*fidget);
+          break;
       }
       const holdGaze=opts.hasGaze===true && region!=='face'&&region!=='fin';
       add('headYaw',(holdGaze?.16:1)*head*val,.87);
