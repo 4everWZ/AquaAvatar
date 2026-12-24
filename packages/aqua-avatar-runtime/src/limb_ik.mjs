@@ -187,6 +187,17 @@ export function planArm(binding, upper, parentWorld, pose, side, folded, mouth, 
   const sign = side === 'L' ? -1 : 1;
   const readWeight=readingAnchor ? progress(finite(task?.read),.15,.95) : 0;
   let palmDirection;
+  // Exact ordinary Q host provides the empty-hand rest-layout weight. Persist through a real stop.
+  // Owner paths start at the visible free wrist. A toy or table targets the
+  // participating arm; the waiting arm does not jump to a different rest pose.
+  const activityTakeover=progress(Math.max(finite(task?.read),finite(task?.eat),finite(task?.nap),finite(task?.seated),finite(task?.bite)),0,.60);
+  // Existing torso reflex is a displacement from the current free wrist. Do not change the rest layout merely because a touch starts.
+  const freeArm=!folded&&pose.locomotion==='ground'
+    ?Math.max(0,Math.min(1,finite(pose.emptyHandLayout)))*(1-activityTakeover):0;
+  if(freeArm>0){
+    const clear=rotateVector(reference,[sign*armLength*.020,armLength*.25,armLength*.29]);
+    target=add(target,multiply(clear,freeArm));
+  }
   if (task) {
     const centerX = -binding.positions[0][0];
     const lap = [centerX+sign*armLength*.22, -armLength*.58, armLength*.66];
@@ -243,7 +254,10 @@ export function planArm(binding, upper, parentWorld, pose, side, folded, mouth, 
     }
   }
   const elbow = mix(binding.pole, [sign*.52,-.86,.12],finite(task?.seated));
-  const solved = solveLimb(binding, shoulder, target, reference, explicitPole??rotateVector(reference, elbow),Boolean(explicitPole));
+  // Free wrists use the same measured bend interpolation as the source arm. At low weight the
+  // pole continuously becomes the ORIGINAL activity elbow, not an abrupt forced branch.
+  const freeElbow=freeArm>0?mix(elbow,[sign*.62,-.77,-.13],freeArm):elbow;
+  const solved = solveLimb(binding, shoulder, target, reference, explicitPole??rotateVector(reference, freeElbow),Boolean(explicitPole));
   const handDirection = unit(subtract(solved.end, solved.middle));
   let handQ = quatMul(rotationBetween(rotateVector(reference, binding.axes[1]), handDirection),
     quatMul(reference, binding.orientations[2]));

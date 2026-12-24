@@ -35,7 +35,8 @@ const bootStatus = invoke('desktop_status');
 const previewStatus = await bootStatus.catch(()=>null);
 const walkReview = previewStatus?.groundWalkCheck;
 const floorSitOwner=createFloorSitOwner(),floorSitTrial=previewStatus?.floorSitCheck===true;
-let floorActionSerial=0,pendingFloorAction=0,readingAnchorReady=false;
+let floorActionSerial=0,pendingFloorAction=0,readingAnchorReady=false,emptyArmReady=false;
+const presentEmptyArms=(p,enabled)=>enabled?{...p,emptyHandLayout:1}:p;
 const rearHairStatus=previewStatus?.rearHairPaint;
 const rearHairQuietIdleTrial=rearHairStatus?.quietIdleTrial===true;
 let currentRearHairOwner=null;
@@ -119,7 +120,7 @@ function deskEligible(){
 function releaseDeskLocal(reason){if(deskController?.active)deskDiagnostic('release',{reason,phase:deskFrame?.phase});deskController?.release(reason);if(deskFrame?.contact)deskFrame={...deskFrame,contact:false};}
 function releaseDesk(reason){deskApproach?.cancel();releaseDeskLocal(reason);deskBridge?.stop();}
 function deskRegistration(){const p=frame;return {epoch:touchEpoch,model_epoch:deskModelEpoch,profile:deskController?.profile??null,repaired_q:deskController?.profile==='q_repaired_dual_arm',visible:!!(active()||verifying)&&!hidden&&!paused&&!document.hidden,grounded_idle:p?.locomotion==='ground'&&Math.hypot(...(p.rootVelocity??[Infinity]))<.03&&currentPosture==='idle'&&(!deskApproach||deskFacingReady(p)),conflict:!deskEligible()||deskApproach?.pending===true,enabled:deskEnabled};}
-function dismissHiddenDesk(){if(!deskController?.active)return;deskController.hide();deskFrame=null;renderer?.setOwnDesk(null);if(renderer){frame=caudalLimiter.apply(engine.getState().frame,0);render(renderer,$('canvas'));}deskLabel();if(hidden||document.hidden)void deskBridge?.sceneGone();}
+function dismissHiddenDesk(){if(!deskController?.active)return;deskController.hide();deskFrame=null;renderer?.setOwnDesk(null);if(renderer){frame=caudalLimiter.apply(presentEmptyArms(engine.getState().frame,emptyArmReady),0);render(renderer,$('canvas'));}deskLabel();if(hidden||document.hidden)void deskBridge?.sceneGone();}
 function deskToggle(){
   if(!deskBridge)return notice('小桌暂时不可用。');
   if(!deskController?.active&&!deskBridge.ticket&&!deskBridge.pending&&!deskEligible())return notice('等她落地站稳，再摆小桌。');
@@ -274,9 +275,10 @@ async function switchForm(next) {
     let digest;
     const modelDigest=async()=>digest??=(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw instanceof ArrayBuffer?raw:new Uint8Array(raw))),v=>v.toString(16).padStart(2,'0')).join(''));
     if(walking.ordinary&&(!crypto.subtle||await modelDigest()!==WALKING_MODELS[next]))throw Error('Walking rig changed.');
-    const wantsRestBinding=walking.ordinary||floorSitTrial||previewStatus?.anatomicalTouchLivePath===true;
+    const verifyEmptyArms=previewStatus?.airBallCheck===true||previewStatus?.anatomicalTouchLivePath===true;
+    const wantsRestBinding=walking.ordinary||floorSitTrial||verifyEmptyArms;
     const nextRest=selectRestProfile(next,wantsRestBinding&&crypto.subtle?await modelDigest():null,{
-      ordinary:walking.ordinary,verifyFloor:floorSitTrial,verifyRead:previewStatus?.anatomicalTouchLivePath===true
+      ordinary:walking.ordinary,verifyFloor:floorSitTrial,verifyRead:previewStatus?.anatomicalTouchLivePath===true,verifyEmptyArms
     });
     // Failure to certify the optional cadence never prevents the old ordinary renderer.
     const nextIdleBound=ordinaryIdleProfile&&combinedQDeskPackage&&next==='chibi'&&!!crypto.subtle&&await modelDigest().then(x=>x===combinedDeskModelSha,()=>false);
@@ -315,7 +317,7 @@ async function switchForm(next) {
     // One rate history belongs to exactly this loaded rig; no state crosses forms.
     const softHemTrial=walking.ordinary&&walkReview?.softHem===true&&next==='chibi';
     const nextLimiter=createCaudalFrameLimiter(asset,{cranial:cranialNativeTrial,swingSoleClearance,...(softHemTrial?{cloth:true}:{}),...((leafHoldCheck||gestureSupportRig)?{elastic:true,cloth:true,shaftTissue:true}:{})});
-    const nextFrame=nextLimiter.apply(engine.getState().frame,0);
+    const nextFrame=nextLimiter.apply(presentEmptyArms(engine.getState().frame,nextRest.emptyArms),0);
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-label', 'Aqua');
     canvas.tabIndex = 0;
@@ -359,7 +361,7 @@ async function switchForm(next) {
     old?.dispose();if(deskBridge?.ticket)void deskBridge.sceneGone();
     form=next;deskModelEpoch=nextEpoch;
     floorSitOwner.bind(nextRest.floor?(pose=>getFloorSquatReadiness(asset.nodes,pose)):null);
-    readingAnchorReady=nextRest.reading;
+    readingAnchorReady=nextRest.reading;emptyArmReady=nextRest.emptyArms;
     currentRearHairOwner={view:renderer,form:next,epoch:nextEpoch,sourceSha256:paintSource,chartSha256:qRearHairPaint?rearHairStatus.chartSha256:null};
     if(walkReview?.mode!=='baseline')await groundCalibration.setRig(getGroundStepReference(asset.nodes));
     if(walking.ordinary&&!groundCalibration.verified())throw Error('Actual workspace chart unavailable.');
@@ -391,7 +393,7 @@ function stepBody(dt) {
   if(measureIdle)resourceBodySteps++;
   if(deskController?.active){
     const allowed=deskEligible()&&touchSequence===deskTouch;
-    const base=engine.step(dt);deskFrame=deskController.step(base,dt,allowed);
+    const base=presentEmptyArms(engine.step(dt),emptyArmReady);deskFrame=deskController.step(base,dt,allowed);
     if(deskCheckTrace&&(deskFrame.phase!==deskLastPhase||deskFrame.failed||!allowed)){deskDiagnostic('step',{allowed,phase:deskFrame.phase??null,failed:!!deskFrame.failed,reason:deskFrame.failedReason??null,touchChanged:touchSequence!==deskTouch,base:deskDiagnosticPose(base)});deskLastPhase=deskFrame.phase;}
     frame=deskFrame.pose;
     deskLabel();
@@ -407,7 +409,8 @@ function stepBody(dt) {
   const step=engine.step(dt,ordinaryAnatomicalDraw?w=>{ordinaryEmbodiedWitness=w;}:null), stepSupport=step.routeSupport;
   // All Q garment roots share one pelvis frame from preparation until a single
   // measured, geometrically continuous release. No per-piece fade or extra clock.
-  const raw=supportTrial&&drapeOwned&&stepSupport?.active?{...step,walkPelvisDrape:{mode:'owned'}}:step;
+  const standing=presentEmptyArms(step,emptyArmReady);
+  const raw=supportTrial&&drapeOwned&&stepSupport?.active?{...standing,walkPelvisDrape:{mode:'owned'}}:standing;
   const supported=floorSitOwner.claimed()?floorSitOwner.sample(raw,dt):raw;
   // In a held read the authored grip follows the seated pelvis while shoulders,
   // gaze and the upper arm solve remain free. Blend in/out with the real action.
@@ -1222,7 +1225,7 @@ try {
           // to draw and pick each actual pose through the same depth buffer.
           function advance(dt,draw=false){
             frame={...stepBody(dt),rootYaw:heading};
-            const quiet={...twinLimiter.apply(twin.step(dt),dt),rootYaw:heading};
+            const quiet={...twinLimiter.apply(presentEmptyArms(twin.step(dt),emptyArmReady),dt),rootYaw:heading};
             if(draw)render(renderer,$('canvas'));return {pose:frame,quiet};
           }
           for(let i=0;i<180;i++)advance(1/60);

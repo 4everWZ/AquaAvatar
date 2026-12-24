@@ -428,7 +428,7 @@ export async function checkAnatomicalTouch(h){
      }
      const pics=[area.quiet,pressed,area.peak,recovered];
      if(!pics.every((p,i)=>!i||p.id>pics[i-1].id))f.push('missing ordered actual drawn phases');
-     cases.push({form,posture,point:point.p,detail:point.q.detail,counts,ledger,pixels,amountMax:area.amountMax,shelterMax:area.shelterMax,firstMs:area.firstMs,
+     cases.push({form,posture,freeArmAtRecovery:h.pose()?.emptyHandLayout===1,point:point.p,detail:point.q.detail,counts,ledger,pixels,amountMax:area.amountMax,shelterMax:area.shelterMax,firstMs:area.firstMs,
       peakCounterfactual:area.peakCounterfactual,maxHand:area.maxHand,maxSeat:area.maxSeat,maxRoot:area.maxRoot,readMin:area.readMin,seatMin:area.seatMin,calibration,actualReading:area.actual,samePhaseReading:area.samePhaseN?area.samePhase:null,samePhaseN:area.samePhaseN,readingGates:area.readingGates,provisional,timing,timingEvents:area.timeline,firstPreviewDraw:area.firstPreviewDraw,
       raw:{move:raw.move.seq,down:raw.down.seq,up:raw.up.seq,trusted:raw.up.trusted,route:raw.move.route},maxDrawGapMs:area.maxGap,
       stages:pics.map(publicShot),fail:f});

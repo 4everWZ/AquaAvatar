@@ -166,13 +166,13 @@ export async function checkAirBall(h){
    journeyPictures:{from:t0,walking:walkImage.anchor,duringLocomotion:'ground',legSwing:[walkImage.legSwingL,walkImage.legSwingR],speed:walkImage.speed,progress:walkImage.progress,offeredAt:at,receiptLease:contactImage.request.lease,receiptTriangle:contactImage.request.triangle,receiptProjected:contactImage.uv}});
  }
  for(const form of ['chibi','mature']){
-  await ready(form);h.trace();const start=await offer('first hand'),before=(await h.invoke('desktop_status')).chat;picture(form,0,'Offered',start.center);
+  await ready(form);const freeArmAtOffer=h.frame()?.emptyHandLayout===1;h.trace();const start=await offer('first hand'),before=(await h.invoke('desktop_status')).chat;picture(form,0,'Offered',start.center);
   const receipt=await playUntilSpent();assert(receipt.revision===2&&receipt.spent&&!same(receipt.center,start.center)&&same(receipt.from,start.center),'invalid physical receipt');
   picture(form,1,'Hand contact',start.center);await h.poll();assert(h.state()?.revision===2,'native poll did not retain the receipt');
   assert((await h.invoke('desktop_status')).chat.messages.length===before.messages.length,'unexpected chat turn');
   const evidence=h.trace().find(e=>e.stage==='contact');assert(evidence,'receipt has no matching live rendered triangle');
   for(let j=0;j<15;j++){h.step();h.render();await sleep(16);}picture(form,2,'After contact',receipt.center);
-  rows.push({form,case:'actual rendered touch',start,receipt,evidence});
+  rows.push({form,case:'actual rendered touch',freeArmAtOffer,start,receipt,evidence});
   h.cancel();await sleep(50);await h.poll();await ready(form);h.trace();
   const alternate=await offer('second hand'),other=await playUntilSpent(),otherHit=h.trace().find(e=>e.stage==='contact');
   assert(otherHit&&otherHit.side!==evidence.side&&other.revision===2,'opposite reachable hand not used by repeated play');

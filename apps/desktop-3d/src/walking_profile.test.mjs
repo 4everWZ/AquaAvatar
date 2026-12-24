@@ -130,11 +130,13 @@ test('form reload restores only its own previously granted live permission on a 
 
 test('only the measured Q clears the empty chair; both measured forms have a pelvis-relative reading anchor',()=>{
   for(const [form,sha] of Object.entries(WALKING_MODELS)){
-    assert.deepEqual(selectRestProfile(form,sha,{ordinary:true}),{floor:form==='chibi',reading:true});
-    assert.deepEqual(selectRestProfile(form,'unrelated',{ordinary:true,verifyRead:true,verifyFloor:true}),{floor:false,reading:false});
-    assert.deepEqual(selectRestProfile(form,sha),{floor:false,reading:false});
-    assert.deepEqual(selectRestProfile(form,sha,{verifyRead:true}),{floor:false,reading:true});
-    assert.deepEqual(selectRestProfile(form,sha,{verifyFloor:true}),{floor:form==='chibi',reading:false});
+    assert.deepEqual(selectRestProfile(form,sha,{ordinary:true}),{floor:form==='chibi',reading:true,emptyArms:form==='chibi'});
+    assert.deepEqual(selectRestProfile(form,'unrelated',{ordinary:true,verifyRead:true,verifyFloor:true}),{floor:false,reading:false,emptyArms:false});
+    assert.deepEqual(selectRestProfile(form,sha),{floor:false,reading:false,emptyArms:false});
+    assert.deepEqual(selectRestProfile(form,sha,{verifyEmptyArms:true}),{floor:false,reading:false,emptyArms:form==='chibi'});
+    assert.deepEqual(selectRestProfile(form,'wrong',{verifyEmptyArms:true}),{floor:false,reading:false,emptyArms:false});
+    assert.deepEqual(selectRestProfile(form,sha,{verifyRead:true}),{floor:false,reading:true,emptyArms:false});
+    assert.deepEqual(selectRestProfile(form,sha,{verifyFloor:true}),{floor:form==='chibi',reading:false,emptyArms:false});
   }
-  assert.deepEqual(selectRestProfile('other',undefined,{ordinary:true}),{floor:false,reading:false});
+  assert.deepEqual(selectRestProfile('other',undefined,{ordinary:true}),{floor:false,reading:false,emptyArms:false});
 });

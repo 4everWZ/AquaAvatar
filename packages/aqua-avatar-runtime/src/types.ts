@@ -121,6 +121,8 @@ export interface BlendShapeMap {
  * 60Hz output contract matching packages/motion-engine PoseFrame.
  */
 export interface PoseFrame {
+  /** A measured, empty-handed ground pose; activity, support and toy solvers own their target. */
+  emptyHandLayout?: number;
   timestampMs?: number;
   phase?: number;
   rootOffset?: Vec3;

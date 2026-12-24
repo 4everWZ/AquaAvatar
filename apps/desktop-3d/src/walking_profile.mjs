@@ -17,9 +17,9 @@ export function selectWalking(status){
 
 // The admissions below refer to the shelves of the two *actual* source rigs.
 // The ordinary signed package and named native witnesses share the same actor code.
-export function selectRestProfile(form, digest, {ordinary=false, verifyFloor=false, verifyRead=false}={}) {
+export function selectRestProfile(form, digest, {ordinary=false, verifyFloor=false, verifyRead=false, verifyEmptyArms=false}={}) {
   const known=Object.hasOwn(WALKING_MODELS,form)&&WALKING_MODELS[form]===digest;
-  return {floor:known&&form==='chibi'&&(ordinary||verifyFloor), reading:known&&(ordinary||verifyRead)};
+  return {floor:known&&form==='chibi'&&(ordinary||verifyFloor), reading:known&&(ordinary||verifyRead), emptyArms:known&&form==='chibi'&&(ordinary||verifyEmptyArms)};
 }
 
 // A model reload may restore its own previously allowed walking session only.

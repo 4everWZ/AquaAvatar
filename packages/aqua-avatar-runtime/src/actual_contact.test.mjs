@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {join} from 'node:path';
 import {createAirBallProbe} from './air_ball_probe.mjs';
 import { evaluatePoseWorldMatrices, prepareTailFloorSamples, getAirBallArmBindings } from './pose_rotations.mjs';
 import { parseGlbBrowser } from './preview_gl.mjs';
@@ -66,7 +67,9 @@ test('both actual hands retain a clear reachable toy region when a stationary r1
   skip: !process.env.AQUA_VERIFY_AIR_BALL_RIG && 'opt in to full skinned r18 contact checks',
 }, () => {
   assert.equal(localModels.filter(m=>m.path.pathname.includes('/r18_flow/')).length,2);
-  for(const {form,path} of localModels){
+  const cases=[...localModels];
+  if(process.env.AQUA_REVIEW_MODELS)cases.push({form:'ordinary Q free wrist',path:join(process.env.AQUA_REVIEW_MODELS,'chibi.glb'),emptyHandLayout:1});
+  for(const {form,path,emptyHandLayout} of cases){
     const asset=parseGlbBrowser(fs.readFileSync(path)),arms=getAirBallArmBindings(asset.nodes),prims=[];
     for(const [mi,mesh] of asset.meshes.entries()){
       const owner=asset.nodes.findIndex(n=>n.mesh===mi);
@@ -75,7 +78,7 @@ test('both actual hands retain a clear reachable toy region when a stationary r1
     const evaluate=p=>evaluatePoseWorldMatrices(asset.nodes,p),p=createAirBallProbe(asset,prims,arms,evaluate),engine=createMotionEngine({restYaw:0});
     engine.setIntent({prompt:'idle',spatialTarget:[0,0,0]});let pose;for(let i=0;i<180;i++)pose=engine.step(1/60);
     for(const deg of [0,45,90,-90,135,180])for(const side of ['L','R']){
-      const f={...pose,rootYaw:deg*Math.PI/180},world=evaluate(f),target=p.proposal(world,f,side);
+      const f={...pose,emptyHandLayout,rootYaw:deg*Math.PI/180},world=evaluate(f),target=p.proposal(world,f,side);
       assert.ok(target,`${form} ${side} ${deg}°`);
       const w=evaluate({...f,toyReach:{side,target:target.target,weight:target.contactWeight}});
       assert.ok(p.hand(world,target.center,side).distance>target.radius);
@@ -134,9 +137,15 @@ test('actual r18 shoes stay level on measured supports and the hand/arm chains r
     const moved = evaluatePoseWorldMatrices(asset.nodes, { ...neutral, armPitchL: -.60, shoulderYawL: .15 });
     assert.ok(distance(position(base, limbs.arm.L[2]), position(moved, limbs.arm.L[2])) > .015,
       'arm movement must not be frozen');
+    // The ordinary Mature stance intentionally centers two different source ankle depths.
+    // Keeping its authored 92 mm split resurrects the apparent uneven feet in the front camera.
+    const centered=rig.form==='mature'&&asset.nodes.some(n=>n.name==='Aqua Mature | Pelvis-to-flukes');
+    const centerZ=(rest[limbs.leg.L[2]][14]+rest[limbs.leg.R[2]][14])/2;
+    if(centered)assert.ok(Math.abs(rest[limbs.leg.L[2]][14]-rest[limbs.leg.R[2]][14])>.075);
     for (const side of ['L', 'R']) {
-      const ankle = limbs.leg[side][2];
-      assert.ok(distance(position(base, ankle), position(rest, ankle)) < .001);
+      const ankle=limbs.leg[side][2], expected=position(rest,ankle);
+      if(centered)expected[2]=centerZ;
+      assert.ok(distance(position(base,ankle),expected)<.001,rig.form+' planted neutral ankle differs from its ground chart');
     }
   }
   for (let tick = 0; tick < 2100; tick++) {

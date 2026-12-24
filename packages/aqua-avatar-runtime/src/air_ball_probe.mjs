@@ -64,22 +64,40 @@ export function createAirBallProbe(asset,prims,armBindings,evaluate){
   const span=Math.hypot(across[0],across[2]);if(!(span>.001))return null;
   const x=across[0]/span,z=across[2]/span;
   const bodyOffset=[x*offset[0]-z*offset[2],offset[1],z*offset[0]+x*offset[2]];
-  const aim=unit(add(subtract(w,s),multiply(bodyOffset,height))),target=add(s,multiply(aim,arm*.91)),center=add(target,multiply(aim,height*.05)),radius=height*.022;
-  const start=hand(world,center,side);if(!start||start.distance<=radius||clearance(world,center,radius,side)<=radius)return null;
-  // The actual animation stops on first contact, not fully inside the sphere.
-  // Locate that crossing on the bounded approach before checking other meshes.
-  let lo=0,hi=null;
-  const trial=weight=>{const world=evaluate({...pose,toyReach:{side,target,weight}});return {world,hit:hand(world,center,side)};};
-  for(let k=1;k<=10;k++){const t=k/10,g=trial(t);if(g.hit?.distance<=radius){hi=t;break;}lo=t;}
-  if(hi===null)return null;
-  for(let i=0;i<5;i++){const mid=(lo+hi)/2,g=trial(mid);if(g.hit?.distance<=radius)hi=mid;else lo=mid;}
-  const boundary=trial(hi);
-  if(!boundary.hit||clearance(boundary.world,center,radius,side)<=radius)return null;
-  const previewStep=Math.min(.04,hi),prior=trial(hi-previewStep).hit;
-  if(!prior||previewStep<=0)return null;
-  const approachSpeed=Math.max(radius,(prior.distance-boundary.hit.distance)/previewStep);
-  const maxStep=Math.max(.006,Math.min(.045,.15*radius/approachSpeed));
-  return {center,radius,target,side,contactWeight:hi,maxStep};
+  const aim=unit(add(subtract(w,s),multiply(bodyOffset,height))),target=add(s,multiply(aim,arm*.91)),radius=height*.022;
+  const reachAt=weight=>evaluate({...pose,toyReach:{side,target,weight}});
+  function accept(center){
+   const start=hand(world,center,side);if(!start||start.distance<=radius||clearance(world,center,radius,side)<=radius)return null;
+   // The actual animation stops on first contact, before the hand crosses the ball.
+   const trial=weight=>{const w=reachAt(weight);return {world:w,hit:hand(w,center,side)};};
+   let lo=0,hi=null;
+   for(let k=1;k<=10;k++){const t=k/10,g=trial(t);if(g.hit?.distance<=radius){hi=t;break;}lo=t;}
+   if(hi===null)return null;
+   for(let i=0;i<5;i++){const mid=(lo+hi)/2,g=trial(mid);if(g.hit?.distance<=radius)hi=mid;else lo=mid;}
+   const boundary=trial(hi);
+   if(!boundary.hit||clearance(boundary.world,center,radius,side)<=radius)return null;
+   const previewStep=Math.min(.04,hi),prior=trial(hi-previewStep).hit;if(!prior||previewStep<=0)return null;
+   const approachSpeed=Math.max(radius,(prior.distance-boundary.hit.distance)/previewStep);
+   const maxStep=Math.max(.006,Math.min(.045,.15*radius/approachSpeed));
+   return {center,radius,target,side,contactWeight:hi,maxStep};
+  }
+  if(compact&&pose.emptyHandLayout>0){
+   // The corrected free wrist exposes the lower front of the hand. A ball put
+   // on the shoulder→wrist ray hits the flared cuff first. Locate an exposed
+   // skin patch on the fully reached hand in body space, then verify the first
+   // actual hand crossing, body/cuff clearance and (during play) visible pixels.
+   const end=reachAt(1),wrist=positionOf(end[ids[2]]);
+   for(const outward of [[-z*.73,-.68,x*.73],[sign*x*.8,.6,sign*z*.8]]){
+    const probe=add(wrist,multiply(outward,arm*.65)),surface=hand(end,probe,side);
+    if(!surface)continue;
+    const toward=unit(subtract(probe,surface.point));
+    if(Math.hypot(...toward)<.5)continue;
+    const candidate=accept(add(surface.point,multiply(toward,radius*.90)));
+    if(candidate)return candidate;
+   }
+   return null;
+  }
+  return accept(add(target,multiply(aim,height*.05)));
  }
  return {proposal,hand,clearance};
 }
