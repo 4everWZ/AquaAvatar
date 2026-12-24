@@ -188,9 +188,22 @@ let c=h.canvas(),gl=c.getContext('webgl2'),menuCaptured=false;
  }
 
  await h.switchForm('chibi');c=h.canvas();gl=c.getContext('webgl2');await h.posture('idle');for(let i=0;i<180;i++)h.step(1/60);h.render();copy('01 / Before selection');
+ let combinedAdmission=null;
+ if(h.combinedQDeskTrial){
+   const s=await h.invoke('desktop_status'),r=h.deskTicketDiagnostics().registration;
+   need(s.combinedQDeskTrial===true&&r.profile==='q_combined_dual_arm'&&r.repaired_q===false&&s.combinedQDeskLoad?.profile===r.profile&&s.combinedQDeskLoad.model_epoch===r.model_epoch&&!s.combinedQDeskTicket,'combined Q must have its own native committed profile');
+   combinedAdmission={initial:s.combinedQDeskLoad};
+ }
  captureFirst=true;const initial=snap();captureSequence('01 / Before selection',{phase:'idle',frameId:initial.t.id});videoFrame(0,'idle');
  for(let i=0;i<16;i++){h.step(1/60);h.render();videoStep('idle');await sleep(16);}
  let base=await held('first explicit selection');copy('02 / Held sampled support');const heldFrame=snap();captureSequence('04 / Held',{phase:'held',frameId:heldFrame.t.id});
+ if(combinedAdmission){
+   const end=performance.now()+2500;let s;
+   do{s=await h.invoke('desktop_status');if(s.combinedQDeskTicket?.phase==='held')break;await sleep(16);}while(performance.now()<end);
+   const t=s.combinedQDeskTicket;
+   need(t?.phase==='held'&&t.id===h.deskTicketDiagnostics().id&&t.model_epoch===combinedAdmission.initial.model_epoch&&s.combinedQDeskLoad?.profile==='q_combined_dual_arm','combined Q native held receipt missing');
+   combinedAdmission.firstHeld=t;
+ }
  await menu(true);await retired('explicit remove',base);copy('03 / Desk removed');
  for(let i=0,n=16+(4-videoTick%4)%4;i<n;i++){h.step(1/60);h.render();need(!active(),'desk restarted without explicit click');videoStep('idle');await sleep(16);}captureFirst=false;
  need(sequence.some(v=>v.label==='02 / Approach')&&sequence.some(v=>v.label==='04 / Held')&&sequence.some(v=>v.label==='05 / Withdraw')&&sequence.some(v=>v.label==='06 / Desk removed')&&sequence.every((v,i)=>i===0||v.frameId>sequence[i-1].frameId&&v.ms>=sequence[i-1].ms),'missing actual first action progression');
@@ -200,6 +213,11 @@ let c=h.canvas(),gl=c.getContext('webgl2'),menuCaptured=false;
  await retired('normal drag dispatch (no OS drag)',base);a=counter();need(a.dragRequests===b.dragRequests+1&&a.receipts===b.receipts,'drag became touch');
  base=await held('restart after drag');const trigger=document.querySelector('[data-action=chat]');await h.controls.probe(actualBody());for(let i=0;i<60&&!accessible(trigger);i++)await sleep(15);need(accessible(trigger),'chat not reachable');await route(mid(trigger));b=counter();trigger.click();await retired('open chat',base);for(let i=0;i<60&&counter().bubbleReceipts===b.bubbleReceipts;i++)await sleep(30);a=counter();need(a.bubbleRequests===b.bubbleRequests+1&&a.bubbleReceipts===b.bubbleReceipts+1,'actual chat opening not confirmed');await h.closeBubble();
  base=await held('restart after chat');await h.switchForm('mature');c=h.canvas();gl=c.getContext('webgl2');for(let i=0;i<180;i++)h.step(1/60);h.render();need(!active()&&!snap().t.deskAttached,'Q desk survived form switch');const m=await menu(false);need(!accessible(m.b),'Mature exposed unsupported desk action');rows.push({case:'switch to Mature',phase:'idle',deskAttached:false,actionAvailable:false});copy('04 / Mature no desk');
+ if(combinedAdmission){
+   const s=await h.invoke('desktop_status'),r=h.deskTicketDiagnostics().registration;
+   need(r.profile===null&&s.combinedQDeskLoad?.profile===null&&s.combinedQDeskLoad.model_epoch>combinedAdmission.initial.model_epoch,'Mature inherited combined Q profile');
+   combinedAdmission.mature=s.combinedQDeskLoad;
+ }
  const final=await ledger();need(same(before.messages,final.messages)&&same(before.summary,final.summary)&&same(before.memories,final.memories),'desk changed conversation');need(same(location,await h.invoke('window_location',{target:null})),'desk or fixture moved actual HWND');need(same(dimensions,[innerWidth,innerHeight,c.width,c.height]),'desk expanded native scene');
  const sheet=document.createElement('canvas');sheet.width=2*c.width;sheet.height=2*(c.height+28);const ctx=sheet.getContext('2d');ctx.fillStyle='#f3f6fa';ctx.fillRect(0,0,sheet.width,sheet.height);ctx.font='17px Segoe UI';ctx.fillStyle='#263d55';photos.forEach(({label,q},i)=>{const x=(i%2)*c.width,y=Math.floor(i/2)*(c.height+28);ctx.fillText(label,x+8,y+20);ctx.drawImage(q,x,y+28,c.width,c.height);});const png=await new Promise(ok=>sheet.toBlob(ok,'image/png'));need(png&&png.size<8e6,'invalid witness sheet');await h.invoke('desktop_pose_sheet',{kind:'own_desk',png:Array.from(new Uint8Array(await png.arrayBuffer()))});
  // All scenarios already passed; stop capture before composing/encoding. At most six actual canvas frames, no desktop/menu/chat pixels.
@@ -290,5 +308,5 @@ let c=h.canvas(),gl=c.getContext('webgl2'),menuCaptured=false;
   chatFlow={entries,firstTicket:one,newTicket:two,typedTurns:4,extraMessages:0,chatRevision:[firstRev,end.chat.revision],lateReturned:3};await h.closeBubble();
  }
 
- return {chatFlow,scope:'actual packaged private Win32/WebView2 hit-tested desk UI and sampled support',adapter,rows,windowUnchanged:true,chatUnchanged:true,dimensions,physicalOsInput:false,fullMeshCertified:false,sequenceFrames,witnessFrames,videoFrames,videoFps:15,simulationHz:60,sideDiagnostic};
+ return {chatFlow,...(combinedAdmission?{combinedAdmission}:{}),scope:'actual packaged private Win32/WebView2 hit-tested desk UI and sampled support',adapter,rows,windowUnchanged:true,chatUnchanged:true,dimensions,physicalOsInput:false,fullMeshCertified:false,sequenceFrames,witnessFrames,videoFrames,videoFps:15,simulationHz:60,sideDiagnostic};
 }

@@ -133,6 +133,7 @@ pub(super) use verification::idle_resource_trial;
 #[cfg(feature = "desktop-tauri")]
 use verification::{
     toy_check, leaf_hold_check, air_ball_check, desk_chat_check, desk_chat_fixture,
+    combined_q_desk_trial_check,
     memory_budget_fixture, packaged_texture_pixel_check, packaged_resource_check,
     idle_lifecycle_trial, idle_activity_trial, memory_edit_check, gesture_support_check,
     packaged_review_profile, natural_play_check, natural_play_touch, image_check,
@@ -213,6 +214,12 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|a|a=="--with-sampled-textures")&&(app.config().identifier!=PREVIEW_ID||!packaged_resource_check()||std::env::args().any(|a|a=="--with-idle-30hz")){return Err("Sampled textures require a separate isolated resource trial.".into());}
     let mut host = DesktopHostState::new_ephemeral();
     host.preview_air_ball = app.config().identifier == PREVIEW_ID && packaged_models().is_some();
+    if std::env::args().any(|a| a=="--with-combined-q-desk-trial"){
+        if !host.preview_air_ball || !combined_q_desk_trial_check(){
+            return Err("整身Q小桌仅在独立的非输入试用桌面上开放。".into());
+        }
+        host.combined_q_desk_trial=true;
+    }
     if std::env::args().any(|a| a=="--with-mature-desk-trial"){
         let mixed=std::env::args().any(|a| a=="--with-own-desk-chat" || a=="--with-own-desk-reload");
         if !host.preview_air_ball || !packaged_own_desk_check() || mixed {
@@ -361,8 +368,12 @@ impl DeskLoad{
     }
 }
 #[cfg(feature = "desktop-tauri")]
-// Each controller belongs to its measured rig. The single-arm study also requires native isolation.
-fn profile_for_digest(form:DeskForm,sha:&str,isolated_mature_trial:bool)->Option<DeskProfile>{
+// Each controller belongs to its measured rig. Combined Q is an exclusive private trial:
+// substituting even the original repaired Q or the Mature asset must not grant this profile.
+fn profile_for_digest(form:DeskForm,sha:&str,isolated_mature_trial:bool,combined_q_trial:bool)->Option<DeskProfile>{
+    if combined_q_trial{
+        return (!isolated_mature_trial&&form==DeskForm::Q&&sha=="27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d").then_some(DeskProfile::QCombinedDualArm);
+    }
     match (form,sha) {
         (DeskForm::Q,"6c7b0c0e6e1734377b569d24ccd01f36a27e5424ba38d0290bae2d7717488ab4")=>Some(DeskProfile::QRepairedDualArm),
         (DeskForm::Mature,"95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe") if isolated_mature_trial=>Some(DeskProfile::MatureSingleArm),
@@ -370,11 +381,11 @@ fn profile_for_digest(form:DeskForm,sha:&str,isolated_mature_trial:bool)->Option
     }
 }
 #[cfg(feature = "desktop-tauri")]
-fn actual_desk_profile(form:DeskForm,bytes:&[u8],isolated_mature_trial:bool)->Option<DeskProfile>{
+fn actual_desk_profile(form:DeskForm,bytes:&[u8],isolated_mature_trial:bool,combined_q_trial:bool)->Option<DeskProfile>{
     use sha2::{Sha256,Digest};
     if form==DeskForm::Mature && !isolated_mature_trial{return None;}
     let sha=Sha256::digest(bytes).iter().map(|b|format!("{b:02x}")).collect::<String>();
-    profile_for_digest(form,&sha,isolated_mature_trial)
+    profile_for_digest(form,&sha,isolated_mature_trial,combined_q_trial)
 }
 #[cfg(all(feature = "desktop-tauri",test))]
 #[test]
@@ -383,12 +394,20 @@ fn actual_desk_load_generation_and_digest_gate(){
     const QH:&str="6c7b0c0e6e1734377b569d24ccd01f36a27e5424ba38d0290bae2d7717488ab4";
     const MH:&str="95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe";
     for trial in [false,true]{
-        assert_eq!(profile_for_digest(Q,QH,trial),Some(QRepairedDualArm));
-        assert_eq!(profile_for_digest(Q,MH,trial),None);assert_eq!(profile_for_digest(Mature,QH,trial),None);
-        assert_eq!(actual_desk_profile(Q,b"unmatched glb",trial),None);assert_eq!(actual_desk_profile(Mature,b"unmatched glb",trial),None);
+        assert_eq!(profile_for_digest(Q,QH,trial,false),Some(QRepairedDualArm));
+        assert_eq!(profile_for_digest(Q,MH,trial,false),None);assert_eq!(profile_for_digest(Mature,QH,trial,false),None);
+        assert_eq!(actual_desk_profile(Q,b"unmatched glb",trial,false),None);assert_eq!(actual_desk_profile(Mature,b"unmatched glb",trial,false),None);
     }
-    assert_eq!(profile_for_digest(Mature,MH,false),None);
-    assert_eq!(profile_for_digest(Mature,MH,true),Some(MatureSingleArm));
+    assert_eq!(profile_for_digest(Mature,MH,false,false),None);
+    assert_eq!(profile_for_digest(Mature,MH,true,false),Some(MatureSingleArm));
+    const CH:&str="27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d";
+    assert_eq!(profile_for_digest(Q,CH,false,false),None);
+    assert_eq!(profile_for_digest(Q,CH,true,false),None);
+    assert_eq!(profile_for_digest(Q,CH,false,true),Some(QCombinedDualArm));
+    assert_eq!(profile_for_digest(Q,CH,true,true),None);
+    for digest in [QH,MH,"unmatched"]{assert_eq!(profile_for_digest(Q,digest,false,true),None);}
+    for digest in [CH,QH,MH]{assert_eq!(profile_for_digest(Mature,digest,false,true),None);}
+    assert_eq!(actual_desk_profile(Q,b"unmatched glb",false,true),None);
     let mut s=DeskLoad::default();assert_eq!(s.begin(Q),Some(1));assert!(!s.read(1,Q,Some(QRepairedDualArm)));
     assert!(s.claim_read(1,Q));assert!(!s.claim_read(1,Q));assert!(s.read(1,Q,Some(QRepairedDualArm)));assert!(s.commit(1,Q));assert!(!s.commit(1,Q));
     // A recreated WebView (no previous JS epoch) gets a fresh native serial.
@@ -396,6 +415,9 @@ fn actual_desk_load_generation_and_digest_gate(){
     assert_eq!(s.begin(Mature),Some(3));assert!(!s.read(2,Q,Some(QRepairedDualArm)));assert!(!s.claim_read(2,Q));assert!(!s.commit(3,Mature));
     assert!(s.claim_read(3,Mature));assert!(s.read(3,Mature,None));assert!(!s.commit(3,Q));assert!(s.commit(3,Mature));assert_eq!(s.committed(3),Some(None));
     assert_eq!(s.begin(Mature),Some(4));assert!(s.claim_read(4,Mature));assert!(s.read(4,Mature,Some(MatureSingleArm)));assert!(s.commit(4,Mature));assert_eq!(s.committed(4),Some(Some(MatureSingleArm)));
+    assert_eq!(s.begin(Q),Some(5));assert_eq!(s.committed(4),None);assert!(!s.claim_read(5,Mature));
+    assert!(s.claim_read(5,Q));assert!(s.read(5,Q,Some(QCombinedDualArm)));assert!(!s.commit(5,Mature));assert!(s.commit(5,Q));assert_eq!(s.committed(5),Some(Some(QCombinedDualArm)));
+    assert_eq!(s.begin(Q),Some(6));assert_eq!(s.committed(5),None);assert!(!s.read(5,Q,Some(QCombinedDualArm)));assert!(s.claim_read(6,Q));assert!(s.read(6,Q,None));assert!(s.commit(6,Q));assert_eq!(s.committed(6),Some(None));
 }
 
 #[cfg(feature = "desktop-tauri")]
@@ -438,7 +460,7 @@ pub fn avatar_asset(window:Window,state:State<'_,DesktopHostState>,form: String,
     };
     let bytes=std::fs::read(path).map_err(|_|"本地模型不可用。")?;
     if let Some((g,f))=load{
-        let profile=actual_desk_profile(f,&bytes,state.mature_desk_trial);
+        let profile=actual_desk_profile(f,&bytes,state.mature_desk_trial,state.combined_q_desk_trial);
         let mut gate=state.desk_load.lock().map_err(|_|"无法读取形态装载状态。")?;
         if !gate.read(g,f,profile){return Err("旧形态装载结果。".into());}
     }
@@ -598,6 +620,15 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     if state.mature_desk_trial{
         result["matureDeskTrial"]=true.into();
         result["matureDeskTicket"]=serde_json::to_value(state.chat.desktop_desk_view(1)?).map_err(|_|"无法读取常规版诊断桌状态。")?;
+    }
+    if state.combined_q_desk_trial{
+        result["combinedQDeskTrial"]=true.into();
+        let gate=state.desk_load.lock().map_err(|_|"无法读取整身Q装载状态。")?;
+        result["combinedQDeskLoad"]=match gate.current{
+            Some((epoch,_,LoadPhase::Committed(profile)))=>serde_json::json!({"model_epoch":epoch,"profile":profile}),
+            _=>serde_json::Value::Null,
+        };
+        result["combinedQDeskTicket"]=serde_json::to_value(state.chat.desktop_desk_view(1)?).map_err(|_|"无法读取整身Q小桌状态。")?;
     }
     if desk_reload { result["deskReloadTicket"]=serde_json::to_value(state.chat.desktop_desk_view(1)?).map_err(|_|"无法读取当前小桌状态。")?; }
     if state.preview_air_ball&&desk_chat_check(){
@@ -792,6 +823,7 @@ fn admitted_desk_profile(actual:Option<DeskProfile>,legacy:Option<bool>,profile:
     match (actual,legacy,profile){
         (Some(QRepairedDualArm),Some(true),None|Some(QRepairedDualArm))|(Some(QRepairedDualArm),None,Some(QRepairedDualArm))=>Some(QRepairedDualArm),
         (Some(MatureSingleArm),None|Some(false),Some(MatureSingleArm))=>Some(MatureSingleArm),
+        (Some(QCombinedDualArm),None|Some(false),Some(QCombinedDualArm))=>Some(QCombinedDualArm),
         _=>None
     }
 }
@@ -807,6 +839,14 @@ fn desktop_desk_registration_legacy_and_profile_gate(){
     assert_eq!(admitted_desk_profile(None,Some(true),None),None);
     assert_eq!(admitted_desk_profile(Some(QRepairedDualArm),None,Some(MatureSingleArm)),None);
     assert_eq!(admitted_desk_profile(Some(MatureSingleArm),Some(true),Some(MatureSingleArm)),None);
+    assert_eq!(admitted_desk_profile(Some(QCombinedDualArm),Some(false),Some(QCombinedDualArm)),Some(QCombinedDualArm));
+    assert_eq!(admitted_desk_profile(Some(QCombinedDualArm),None,Some(QCombinedDualArm)),Some(QCombinedDualArm));
+    assert_eq!(admitted_desk_profile(Some(QCombinedDualArm),Some(true),Some(QCombinedDualArm)),None);
+    assert_eq!(admitted_desk_profile(Some(QCombinedDualArm),Some(true),None),None);
+    assert_eq!(admitted_desk_profile(Some(QCombinedDualArm),None,Some(QRepairedDualArm)),None);
+    assert_eq!(admitted_desk_profile(Some(QRepairedDualArm),None,Some(QCombinedDualArm)),None);
+    assert_eq!(admitted_desk_profile(Some(MatureSingleArm),None,Some(QCombinedDualArm)),None);
+    assert_eq!(admitted_desk_profile(None,None,Some(QCombinedDualArm)),None);
 }
 
 #[cfg(feature = "desktop-tauri")]

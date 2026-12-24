@@ -6,10 +6,10 @@ const OFFER_MS: u64 = 3000;
 /// Separate calibrated rig/support profiles; neither implies the other.
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
 #[serde(rename_all="snake_case")]
-pub enum DeskProfile{QRepairedDualArm,MatureSingleArm}
+pub enum DeskProfile{QRepairedDualArm,QCombinedDualArm,MatureSingleArm}
 impl DeskProfile{
     pub fn matches_form(self,form:&str)->bool{match self{
-        Self::QRepairedDualArm=>form=="q",Self::MatureSingleArm=>form=="mature"
+        Self::QRepairedDualArm|Self::QCombinedDualArm=>form=="q",Self::MatureSingleArm=>form=="mature"
     }}
 }
 
@@ -292,6 +292,19 @@ mod test {
         assert!(l.receipt(new,b,1,34,DrawState::Started));
         assert!(!l.receipt(new,a,2,35,DrawState::SampledHeld));
         assert_eq!(l.view().unwrap().phase,Phase::Retreating);assert!(l.scene_gone(new));
+    }
+    #[test]
+    fn combined_q_profile_never_inherits_repaired_q_ticket(){
+        let q=DeskProfile::QCombinedDualArm;
+        assert!(q.matches_form("q")&&!q.matches_form("mature"));
+        let original=c();let combined=Context{profile:Some(q),..original};
+        let mut l=DeskLease::default();assert_eq!(l.request(Action::Invite,original,30),Outcome::Pending);
+        let old=l.view().unwrap().id;assert!(!l.claim(old,combined,31));assert!(l.view().is_none());
+        assert_eq!(l.request(Action::Invite,combined,32),Outcome::Pending);
+        let new=l.view().unwrap().id;assert!(new>old&&l.claim(new,combined,33));
+        assert!(l.receipt(new,combined,1,34,DrawState::Started));
+        assert!(!l.receipt(new,original,2,35,DrawState::SampledHeld));
+        assert_eq!(l.view().unwrap().phase,Phase::Retreating);
     }
     #[test]
     fn offer_is_not_held_claim_once_actual_receipt_stop() {

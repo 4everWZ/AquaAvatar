@@ -48,6 +48,29 @@ pub(crate) fn packaged_own_desk_check()->bool{
     packaged_preview_check("--with-own-desk-check")&&packaged_editor_routing_check()&&scratch_review_profile().is_some()&&crate::bubble_edge::host::on_named_non_input_scratch_desktop()
 }
 
+// Combined Q must use its own fixed native trial; no alternative verification, model override,
+// chat backend, reload, Mature trial, or unknown option is allowed.
+#[cfg(feature = "desktop-tauri")]
+fn combined_q_desk_trial_args(args:&[String])->bool{
+    let required=["--verify-actions","--require-isolated-preview","--with-editor-routing","--with-own-desk-check","--with-combined-q-desk-trial"];
+    args.len()==required.len() && required.iter().all(|flag|args.iter().any(|a|a==flag))
+}
+#[cfg(feature = "desktop-tauri")]
+pub(super) fn combined_q_desk_trial_check()->bool{
+    combined_q_desk_trial_args(&std::env::args().skip(1).collect::<Vec<_>>()) && packaged_own_desk_check()
+}
+#[cfg(all(feature = "desktop-tauri",test))]
+#[test]
+fn combined_q_desk_trial_rejects_mixed_or_incomplete_flags(){
+    let args=["--verify-actions","--require-isolated-preview","--with-editor-routing","--with-own-desk-check","--with-combined-q-desk-trial"].map(str::to_owned).to_vec();
+    assert!(combined_q_desk_trial_args(&args));
+    for i in 0..args.len(){let mut missing=args.clone();missing.remove(i);assert!(!combined_q_desk_trial_args(&missing));}
+    for extra in ["--with-mature-desk-trial","--with-own-desk-chat","--with-own-desk-reload","--verify-model=r18_flow","--legacy-model","--with-leaf-hold","--with-resource-check","--with-reading-body-tap","--verify-jetson","--with-combined-q-desk-trial"]{
+        let mut mixed=args.clone();mixed.push(extra.to_owned());assert!(!combined_q_desk_trial_args(&mixed));
+    }
+    let mut duplicate=args.clone();duplicate[0]=args[1].clone();assert!(!combined_q_desk_trial_args(&duplicate));
+}
+
 // Fixed in-memory classifier/reply for the existing isolated packaged desk replay.
 // No user text, network, model or filesystem is accessed by this fixture.
 #[cfg(feature = "desktop-tauri")]

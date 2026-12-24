@@ -4,7 +4,7 @@ export function createDeskTicketBridge({invoke,context,start,release,onRecovered
  const cleanup=new Set();let bareWitness=null;
  const profile=c=>c.profile??(c.repaired_q===true?'q_repaired_dual_arm':null);
  const same=(a,b)=>a.epoch===b.epoch&&a.model_epoch===b.model_epoch&&profile(a)===profile(b);
- const eligible=c=>c.enabled&&['q_repaired_dual_arm','mature_single_arm'].includes(profile(c))&&c.visible&&c.grounded_idle&&!c.conflict;
+ const eligible=c=>c.enabled&&['q_repaired_dual_arm','q_combined_dual_arm','mature_single_arm'].includes(profile(c))&&c.visible&&c.grounded_idle&&!c.conflict;
  async function register(){return call({op:'register',...context()});}
  const current=(c,serial)=>owner===serial&&same(c,context())&&eligible(context());
  async function discard(id){cleanup.add(id);await call({op:'cancel',ticket:id});await call({op:'scene_gone',ticket:id});cleanup.delete(id);}
