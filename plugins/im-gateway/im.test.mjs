@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   TokenBucketLimiter,
@@ -848,6 +849,7 @@ test('concurrency: Promise.all approval race executes at most once', async () =>
       },
     },
   });
+  gateway.registerAdapter(makeFakeAdapter({ id: 'im_telegram', channel: 'telegram' }));
   const issued = gateway.issueApprovalCard({
     channel: 'telegram', conversationId: '10001', actionType: 'stomach_organize', summary: 'race test',
   });
@@ -946,7 +948,7 @@ test('adversarial attachments: rejects UNC paths, NTFS ADS, Unicode bidi overrid
 });
 
 test('hygiene: plugins/im-gateway contains no hardcoded machine paths or real-looking tokens', () => {
-  const dir = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+  const dir = path.dirname(fileURLToPath(import.meta.url));
   const files = ['index.mjs', 'router.mjs', 'companion_bridge.mjs', 'adapters/telegram.mjs', 'adapters/qq-onebot.mjs', 'adapters/wecom.mjs'];
   for (const rel of files) {
     const content = fs.readFileSync(path.join(dir, rel), 'utf8');

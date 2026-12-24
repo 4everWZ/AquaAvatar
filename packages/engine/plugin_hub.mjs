@@ -171,6 +171,7 @@ export class PluginRegistry {
   #metas = new Map();
   #health = new Map();
   #isolatedHealthIds = new Set();
+  #liveGrants = new Map();
   #memoryState = { enabled_overrides: {}, plugin_configs: {}, generations: {} };
 
   constructor(domain, { store = null, trackGrants = false } = {}) {
@@ -180,7 +181,7 @@ export class PluginRegistry {
     this.domain = domain;
     this.#store = store;
     this.#storeKey = `plugin_registry_state:${domain}`;
-    this.#trackGrants = Boolean(trackGrants);
+    this.#trackGrants = domain === 'im_channel' || Boolean(trackGrants);
   }
 
   #loadState() {
@@ -228,6 +229,8 @@ export class PluginRegistry {
 
   #invalidateGrants(pluginId, state = null) {
     if (!this.#trackGrants) return;
+    const lease=this.#liveGrants.get(pluginId);
+    if(lease){this.#liveGrants.delete(pluginId);lease.controller.abort();}
     const current = state ?? this.#loadState();
     current.generations[pluginId] = (current.generations[pluginId] ?? 0) + 1;
     if (!state) this.#saveState(current);
@@ -236,6 +239,21 @@ export class PluginRegistry {
   /** Monotonic grant generation; increments on disable, replace, config change, or unregister. */
   generation(pluginId) {
     return this.#loadState().generations[pluginId] ?? 0;
+  }
+
+  /** Presenters can retain one read-only signal across many frames; the same
+   * permission-generation transitions revoke it without per-frame registry work. */
+  liveGrant(pluginId) {
+    if(!this.#trackGrants||!this.isEnabled(pluginId))return null;
+    if(!this.#liveGrants.has(pluginId)){
+      const controller=new AbortController();
+      this.#liveGrants.set(pluginId,{controller,token:Object.freeze({generation:this.generation(pluginId),signal:controller.signal})});
+    }
+    return this.#liveGrants.get(pluginId).token;
+  }
+
+  revokeLiveGrants() {
+    for(const id of [...this.#liveGrants.keys()])this.#invalidateGrants(id);
   }
 
   register(plugin, { replace = false, origin = null } = {}) {
@@ -469,11 +487,17 @@ export class PluginRegistry {
 export class PluginHub {
   #registries = new Map();
 
+  #bind(domain,registry) {
+    const previous=this.#registries.get(domain);
+    if(previous instanceof PluginRegistry&&previous!==registry)previous.revokeLiveGrants();
+    this.#registries.set(domain,registry);
+  }
+
   registerRegistry(domain, registry) {
     if (!(registry instanceof PluginRegistry) || registry.domain !== domain) {
       throw new TypeError(`Registry domain "${registry?.domain}" does not match "${domain}".`);
     }
-    this.#registries.set(domain, registry);
+    this.#bind(domain, registry);
     return this;
   }
 
@@ -489,7 +513,7 @@ export class PluginHub {
         throw new TypeError(`PluginRegistryAdapter missing required method: ${method}.`);
       }
     }
-    this.#registries.set(domain, adapter);
+    this.#bind(domain, adapter);
     return this;
   }
 

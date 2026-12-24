@@ -250,6 +250,7 @@ export function createImGateway({
       wrong_channel: 0,
       invalid_nonce: 0,
       revision_mismatch: 0,
+      grant_revoked: 0,
       execution_failed: 0,
     },
     outboundSent: 0,
@@ -329,6 +330,8 @@ export function createImGateway({
     if (!IM_CHANNEL_KINDS.includes(channel)) {
       throw new TypeError(`Unsupported approval channel: ${String(channel)}`);
     }
+    const entry = getAdapterForChannel(channel);
+    if (!entry) throw new Error(`No enabled adapter for approval channel: ${channel}`);
     const issuedAtMs = now();
     const cardId = makeShortCardId();
     const nonce = makeNonce();
@@ -349,6 +352,8 @@ export function createImGateway({
       revision: 1,
       state: 'pending',
       channel,
+      pluginId: entry.pluginId,
+      generation: imRegistry.generation(entry.pluginId),
       conversationId,
       actionPayload,
       targetOwnerIds,
@@ -415,6 +420,13 @@ export function createImGateway({
     }
     if (!record.card.allowedDecisions.includes(decision)) {
       return rejectApproval('invalid_decision', { channel, cardId: record.card.cardId, decision });
+    }
+
+    const entry = getAdapterForChannel(channel);
+    if (!entry || entry.pluginId !== record.pluginId || imRegistry.generation(entry.pluginId) !== record.generation) {
+      record.state = 'revoked';
+      activeCodeIndex.delete(record.code4);
+      return rejectApproval('grant_revoked', { channel, cardId: record.card.cardId });
     }
 
     // Consume single-use card before invoking side effects.
