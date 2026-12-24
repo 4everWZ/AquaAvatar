@@ -551,6 +551,11 @@ pub(super) fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<Stri
         let dir=scratch_review_profile().ok_or("专用采集目录无效。")?;
         return std::fs::write(dir.join("Aqua-own-desk-witness.png"),png).map_err(|e|e.to_string());
     }
+    if kind.as_deref()==Some("air_ball_attention") {
+        if !packaged_air_ball_check() || !std::env::args().any(|a|a=="--with-own-hand-journey"){return Err("仅隔离浮泡注意力验收。".into());}
+        let dir=packaged_review_profile().ok_or("专用采集目录无效。")?;
+        return std::fs::write(dir.join("air-ball-attention-witness.png"),png).map_err(|e|e.to_string());
+    }
     if kind.as_deref()==Some("air_ball") && packaged_air_ball_check(){
         let dir=packaged_review_profile().ok_or("专用采集目录无效。")?;
         return std::fs::write(dir.join("air-ball-witness.png"),png).map_err(|e|e.to_string());

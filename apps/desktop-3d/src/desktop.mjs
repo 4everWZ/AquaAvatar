@@ -84,14 +84,15 @@ function quietIdle(){if(!idleClock)return false;if(ordinaryIdleProfile&&!ordinar
 const active = () => renderer && (!walking.ordinary||(!loading&&walkingRigReady)) && !paused && !dragging && !editing && !hidden && !document.hidden;
 const attention = createTailAttention(engine);
 // A granted window glance takes priority over an optional toy look.
-let toySight=null,edgeSight=null,touchSight=null,touchSightTimer=null,touchSightOwner=null,doubleClickMs=500;
-function updateSight(){engine.setGazeTarget(edgeSight??toySight??touchSight);}
-function sight(owner,p){if(owner==='edge')edgeSight=p;else toySight=p;if(p&&touchSightOwner)clearTouchSight(touchSightOwner);else updateSight();}
+let toySight=null,edgeSight=null,airSight=null,touchSight=null,touchSightTimer=null,touchSightOwner=null,doubleClickMs=500;
+function updateSight(){engine.setGazeTarget(edgeSight??toySight??touchSight??airSight);}
+function sight(owner,p){if(p)airBall?.interruptLook();if(owner==='edge')edgeSight=p;else toySight=p;if(p&&touchSightOwner)clearTouchSight(touchSightOwner);else updateSight();}
 function clearTouchSight(expected){
   if(arguments.length&&touchSightOwner!==expected)return false;
   clearTimeout(touchSightTimer);touchSightTimer=null;touchSight=null;touchSightOwner=null;updateSight();return true;
 }
 function startTouchSight(target,raisedFromBook=false,owner=null){
+  airBall?.interruptLook();
   clearTimeout(touchSightTimer);touchSight=target;touchSightOwner=owner;updateSight();
   touchSightTimer=setTimeout(()=>clearTouchSight(owner),raisedFromBook?19*1000/60:230);return true;
 }
@@ -105,6 +106,7 @@ function refreshBodyPreview(){
   if(touchSightOwner&&(!bodyTouchGate.previewCurrent(touchSightOwner,bodyTouchContext())||edgeSight||toySight))clearTouchSight(touchSightOwner);
 }
 function reflectTouch(point){
+  airBall?.interruptLook();
   // Only a fleeting gaze overlay: no tactile/mood/interaction/life receipts.
   // Never steal the existing book, authorized edge or autonomous toy attention.
   if(!renderer||loading||hidden||paused||editing||dragging||edgeSight||toySight||currentPosture==='read')return false;
@@ -231,7 +233,11 @@ function render(view, canvas, seconds=null, displayPose=frame) {
   }
   view.setOwnDesk(deskFrame?.desk??null);
   let drew;
-  if(airBall?.active()){drew=view.render(displayPose,0,false,'#10244a',true,airBall.view());airBall.afterRender((...args)=>view.airBallWitness(...args)).catch(()=>{});}
+  if(airBall?.active()){
+    const ball=airBall.view();drew=view.render(displayPose,0,false,'#10244a',true,ball);
+    if(view===renderer&&canvas.isConnected)airBall.afterDraw(ball,p=>drew===true?view.handBallGazeTarget(p,[displayPose.rootPosition[0],displayPose.rootPosition[1]+EYE_HEIGHT,displayPose.rootPosition[2]]):null);
+    airBall.afterRender((...args)=>view.airBallWitness(...args)).catch(()=>{});
+  }
   else if(flukeBubble.phase()==='idle')drew=view.render(displayPose);
   else drew=view.render(displayPose,0,false,'#10244a',true,()=>bubbleInFrame(view,seconds));
   if(drew===true&&view===renderer&&canvas.isConnected){
@@ -323,7 +329,7 @@ async function switchForm(next) {
     canvas.setAttribute('aria-label', 'Aqua');
     canvas.tabIndex = 0;
     stage = 'render ' + next;
-    view = createBrowserGlRenderer(canvas,{figureFinish:figureFinish==='skin-only'&&next!=='mature'?'painted':figureFinish,swingSoleClearance,desktopFramingScale:next==='mature'?1.12:1,airBallCheck:airBallAvailable,airMaterialIdentity:airBallCheck&&crypto.subtle&&deskEnabled?{form:next,modelSha256:await modelDigest(),modelOwnerEpoch:nextEpoch}:null,traceSurface,deskTracking:deskEnabled,texturePolicy:resourceCheck&&!resourceSampledTextures&&!awakeSitCheck?'all':'sampled',qRearHairPaint,matureFloorRear:matureRest?.rear??null});
+    view = createBrowserGlRenderer(canvas,{figureFinish:figureFinish==='skin-only'&&next!=='mature'?'painted':figureFinish,swingSoleClearance,desktopFramingScale:next==='mature'?1.12:1,airBallCheck:airBallAvailable,airMaterialIdentity:airBallCheck&&crypto.subtle&&deskEnabled?{form:next,modelSha256:await modelDigest(),modelOwnerEpoch:nextEpoch}:null,traceSurface:traceSurface||(previewStatus?.ownAirJourneyCheck===true&&previewStatus?.ownDeskCandidate===true),deskTracking:deskEnabled,texturePolicy:resourceCheck&&!resourceSampledTextures&&!awakeSitCheck?'all':'sampled',qRearHairPaint,matureFloorRear:matureRest?.rear??null});
     view.setAsset(asset);
     await view.whenTexturesReady();
     render(view,canvas,null,nextFrame);
@@ -415,6 +421,7 @@ function stepBody(dt) {
   }
   deskFrame=null;
   refreshBodyPreview();
+  airBall?.beforeStep();
   if(toyLayer?.active())toyGlance.advance(toyLayer.target(),frame.rootPosition);
   edgeSource?.advance(frame.rootPosition);
   // Advance the caudal clock only at this body tick. Drawing, hit tests and
@@ -801,7 +808,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
     passive:()=>({active:!!active(),documentHidden:document.hidden,loading,manual,finishing,feedBlocked,lively:$('#lively').checked,controlsHidden:$('#controls').hidden,moving:!!nav?.moving(),currentLife,currentPosture,toy:!!toyLayer?.active(),air:!!airBall?.active(),desk:!!deskController?.active,edgeSight:!!edgeSight,toySight:!!toySight,touchSight:!!touchSight,bubble:flukeBubble.phase()}),
     gaze:{start:startTouchSight,clear:clearTouchSight,reflect:reflectTouch,leafToken:leafAttentionToken},
     reflex:{owner:()=>touchReflexOwner,set:value=>{touchReflexOwner=value;},cancel:cancelTouchReflex},
-    effects:{wake:wakeIdle,interruptPrivateTouch:()=>{touchSequence++;attention.interruptPrivate();if(ownBubble)clearBubble();},acceptMood:value=>{mood=value;toyGlance.cancel();},poll},
+    effects:{wake:wakeIdle,interruptPrivateTouch:()=>{touchSequence++;airBall?.interruptLook();attention.interruptPrivate();if(ownBubble)clearBubble();},acceptMood:value=>{mood=value;toyGlance.cancel();},poll},
     flags:previewStatus??{},timing:e=>ordinaryAnatomicalTiming?.(e),contactCheck,gestureCheck,
   });
   controls = installControls({
@@ -876,7 +883,7 @@ try {
     }catch(error){if(resourceIdle30)throw error;ordinaryIdleProfile=false;idleClock=idleAdmission=null;}
   }
   verifying = status.verifying;cranialNativeTrial=status.anatomicalTouchCheck===true;traceSurface=status.ledgeTraceCheck===true||status.ownDeskCheck===true||!!status.groundWalkCheck||status.awakeSitCheck===true||status.idleActivityCheck===true||status.walkReadHandoff===true||status.anatomicalTouchLivePath===true;surfacePipeSource=status.ledgePipeCheck===true?String(status.ledgePipeSource??''):null;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
-  if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({captureMaterial:airBallCheck,onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>{
+  if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({captureMaterial:airBallCheck,onLook:p=>{if(p&&(edgeSight||toySight||touchSight)){airBall.interruptLook();return;}airSight=p;updateSight();},onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>{
       // Only the isolated journey check can install this callback. Capture the
       // already drawn visible skin frame before its verified receipt crosses IPC.
       if(airBallReview&&captureAirReceipt&&action.kind==='contact')captureAirReceipt(action,$('canvas'),renderer.projectPoint(action.point));
@@ -904,7 +911,7 @@ try {
   await nav.sync();
   frame = engine.getState().frame;
   let checkRig;
-  if(status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck||status.idleActivityCheck||status.walkReadHandoff||status.groundWalkCheck||status.awakeSitCheck||status.cranialCostCheck)captureRig=asset=>{checkRig=asset;};
+  if(status.ownAirJourneyCheck||status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck||status.idleActivityCheck||status.walkReadHandoff||status.groundWalkCheck||status.awakeSitCheck||status.cranialCostCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
   const mode=[
     [measureIdle,'idle-resources'],[status.ownDeskCheck,'desk'],[airBallCheck,'air-ball'],[status.stomachDropCheck,'stomach'],
@@ -948,7 +955,7 @@ try {
           navigationState:()=>({moving:nav.moving(),arrived:nav.arrived(),measured:nav.measured(),grant}),floorSitCheck:floorSitTrial,floorSitState:()=>floorSitOwner.state()};break;
       }
       case 'desk':p={begin:()=>{deskCheckTrace=[];},deskState,deskDiagnostics:()=>deskCheckTrace.slice(),deskTicketDiagnostics:()=>({id:deskBridge?.ticket,phase:deskBridge?.phase,registration:deskRegistration()}),controllerActive:()=>!!deskController?.active,matureDeskTrial,combinedQDeskTrial,combinedQDeskPackage,deskReloadEvidence:()=>deskRecoverProof,rearHairReceipt:rearHairStatus?rearHairReceipt:null};break;
-      case 'air-ball':p={offerStatus:()=>({ready:airBall.canOffer(),next:nextAirSide,locked:$('#lock').checked,blocked:feedBlocked,posture:currentPosture,moving:nav.moving(),manual,grant,shelfVersion,life:currentLife,fluke:flukeBubble.phase(),toys:toyLayer?.active(),paused,hidden}),privatePointerOutside:()=>!privatePointerBusy,captureContact:fn=>{captureAirReceipt=fn;},
+      case 'air-ball':p={lookState:status.ownAirJourneyCheck===true&&status.ownDeskCandidate===true?()=>({target:airSight?[...airSight]:null,modelEpoch:deskModelEpoch}):null,offerStatus:()=>({ready:airBall.canOffer(),next:nextAirSide,locked:$('#lock').checked,blocked:feedBlocked,posture:currentPosture,moving:nav.moving(),manual,grant,shelfVersion,life:currentLife,fluke:flukeBubble.phase(),toys:toyLayer?.active(),paused,hidden}),privatePointerOutside:()=>!privatePointerBusy,captureContact:fn=>{captureAirReceipt=fn;},
         followTravel:async()=>{if(nav.moving())await nav.follow(frame);if(!nav.moving()&&stroll!=null&&!finishing)return finishMovement();return null;},trace:()=>airBallReview.splice(0),view:()=>airBall.view(),active:()=>airBall.active(),state:()=>airBall.state(),cancel:()=>airBall.cancel()};break;
       case 'stomach':p={unready:value=>{loading=value;}};break;
       case 'leaf-hold':p={body:bodyPort(),previewActive:()=>!!touchSightOwner};break;

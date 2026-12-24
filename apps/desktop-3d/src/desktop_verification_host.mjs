@@ -141,7 +141,7 @@ export async function runDesktopVerification(kind,status,h,p={}){
     case 'air-ball':{
       h.setStage('private native air ball');wire();await permit(true);await poll();
       const {checkAirBall}=await import('./check_air_ball.mjs');
-      const result=await checkAirBall({form:h.form,offerStatus:p.offerStatus,saveSheet:status.airBallLocalSheet===true,ownJourney:status.ownAirJourneyCheck===true,privatePointerOutside:p.privatePointerOutside,captureContact:p.captureContact,followTravel:p.followTravel,invoke,posture,switchForm,nav,poll,step:h.step,render:h.draw,project:q=>h.renderer().projectPoint(q),trace:p.trace,view:p.view,active:p.active,frame:h.frame,controls:h.controls(),state:p.state,cancel:p.cancel,chat:()=>h.controls().command('chat'),close:()=>h.bubble('close')});
+      const result=await checkAirBall({form:h.form,offerStatus:p.offerStatus,saveSheet:status.airBallLocalSheet===true,ownJourney:status.ownAirJourneyCheck===true,privatePointerOutside:p.privatePointerOutside,captureContact:p.captureContact,followTravel:p.followTravel,lookState:p.lookState,asset:h.asset,drawn:q=>h.renderer().readDrawnSurface(q),invoke,posture,switchForm,nav,poll,step:h.step,render:h.draw,project:q=>h.renderer().projectPoint(q),trace:p.trace,view:p.view,active:p.active,frame:h.frame,controls:h.controls(),state:p.state,cancel:p.cancel,chat:()=>h.controls().command('chat'),close:()=>h.bubble('close')});
       return h.report(result);
     }
     case 'stomach':{

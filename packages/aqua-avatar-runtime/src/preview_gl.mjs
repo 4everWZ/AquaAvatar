@@ -733,6 +733,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     const matrices=new Float32Array(f.world.length*16);f.world.forEach((m,i)=>matrices.set(m,i*16));
     const matureRear=prims.find(p=>p.isMatureFloorRear);
     return {id:f.id,stamp:f.stamp,meshEpoch:f.meshEpoch,surfaceLayers:f.surfaceLayers,bodySurfaceLayers:f.bodySurfaceLayers,deskAttached:f.deskAttached,activityDraws:f.activityDraws,matrices,morphs,
+      handBall:airFrame===expected&&drawnBall===f.args[4]&&drawnBall?.handToy===true?{center:[...drawnBall.center],radius:drawnBall.radius}:null,
       ...(f.matureFloorRear&&matureRear?{matureFloorRear:{...f.matureFloorRear,sourceSha256:matureFloorRear.sourceSha256,chartSha256:matureFloorRear.chartSha256,owner:matureRear.owner,mesh:matureRear.mi,primitive:matureRear.pi,positions:matureRear.blendedPos.slice()}}:{})};
 
   }
@@ -805,6 +806,14 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     const [l,r]=eyePivots.map(i=>posedWorld[i]);
     const eye=[12,13,14].map(k=>(l[k]+r[k])*.5);
     return projectFaceTarget(point,vp,eye,asset.height,solverEye);
+  }
+  // True 3-D target from the last hand-ball draw, not a screen-depth guess.
+  function handBallGazeTarget(ball,solverEye){
+    if(disposed||gl.isContextLost()||!airFrame||drawnBall!==ball||ball?.handToy!==true||!solverEye?.every(Number.isFinite)||solverEye.length!==3||eyePivots.some(i=>i<0)||!(asset.height>0)||gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING)!==null)return null;
+    const uv=projectPoint(ball.center);if(!uv||uv.some(v=>v<0||v>1))return null;
+    const eye=[12,13,14].map(k=>(posedWorld[eyePivots[0]][k]+posedWorld[eyePivots[1]][k])*.5);
+    const delta=ball.center.map((v,i)=>(v-eye[i])/asset.height);
+    return delta.every(Number.isFinite)&&Math.hypot(...delta)>.05?delta.map((v,i)=>solverEye[i]+v):null;
   }
   // Only the actual previously submitted object on the current owner is a
   // valid reading target. No fabricated page for a revoked/hidden book.
@@ -977,5 +986,5 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(!traceSurface||!skinOnly||!asset||disposed||privateClassicSkin)return false;
     privateClassicSkin=true;try{return render(...args);}finally{privateClassicSkin=false;}
   }
-  return { activityDrawReceipt:expected=>!disposed&&lastActivityPose===expected?lastActivityDraw:null, figureFinish, swingSoleClearance, diagnosticClassicMatureSkin, figureEffectInfo:()=>skinOnly?finish.info():null, diagnosticClassicRearPaint, deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,matureFloorRestInfo,replayDrawnSurface,viewProjection,bodyTouchSight,readingPageTarget,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, textureUploadInfo:()=>textureInfo&&{...textureInfo}, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
+  return { activityDrawReceipt:expected=>!disposed&&lastActivityPose===expected?lastActivityDraw:null, figureFinish, swingSoleClearance, diagnosticClassicMatureSkin, figureEffectInfo:()=>skinOnly?finish.info():null, diagnosticClassicRearPaint, deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,matureFloorRestInfo,replayDrawnSurface,viewProjection,bodyTouchSight,readingPageTarget,leafTouchSight,airBallProposal,airBallWitness,handBallGazeTarget,setAsset, whenTexturesReady: () => readyPromise, textureUploadInfo:()=>textureInfo&&{...textureInfo}, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }

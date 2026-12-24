@@ -1,8 +1,153 @@
+import {getAirBallArmBindings} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
+import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
+const subtract=(a,b)=>a.map((x,i)=>x-b[i]),dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
+const distance=(a,b)=>Math.hypot(...subtract(a,b)),unit=a=>{const l=Math.hypot(...a);return l>1e-8?a.map(x=>x/l):null;};
+const angle=(a,b)=>Math.acos(Math.max(-1,Math.min(1,dot(a,b))));
+const local=(basis,v)=>basis.map(x=>dot(x,v)),world=(basis,v)=>unit([0,1,2].map(i=>basis.reduce((s,a,j)=>s+a[i]*v[j],0)));
+export function createHandBallLookObserver(h){
+ let baseline=null,session=null;const pictures=new Map();
+ // A deliberately narrow private read of the exact previously submitted pose.
+ // The facing direction is a body-relative HEAD proxy calibrated from the
+ // actual neutral draw, not a claim about the optical axis of either iris.
+ function read(){
+  const pose=h.frame(),asset=h.asset(),draw=h.drawn(pose),owner=h.lookState();
+  assert(draw&&asset&&owner&&Number.isSafeInteger(owner.modelEpoch),'missing actual hand-ball pose draw');
+  assert(draw.id>0&&draw.matrices.length===asset.nodes.length*16,'wrong actual hand-ball rig');
+  const ids=names=>asset.nodes.findIndex(n=>names.includes(n.name));
+  const head=ids(['J_Bip_C_Head','head']),chest=ids(['J_Bip_C_Chest','chest']),eyes=[ids(['J_Adj_L_FaceEye','eye.L']),ids(['J_Adj_R_FaceEye','eye.R'])],feet=[ids(['J_Bip_L_Foot','foot.L']),ids(['J_Bip_R_Foot','foot.R'])],arms=getAirBallArmBindings(asset.nodes);
+  assert([head,chest,...eyes,...feet].every(i=>i>=0)&&arms,'actual hand-ball head/feet identities unavailable');
+  const p=i=>Array.from(draw.matrices.slice(16*i+12,16*i+15));
+  const basis=i=>[0,4,8].map(k=>unit(Array.from(draw.matrices.slice(i*16+k,i*16+k+3))));
+  const eye=p(eyes[0]).map((x,i)=>(x+p(eyes[1])[i])/2),hb=basis(head),cb=basis(chest);
+  assert(hb.every(Boolean)&&cb.every(Boolean)&&asset.height>0,'invalid actual head/torso axes');
+  const ball=draw.handBall,root=[...pose.rootPosition],target=owner.target;
+  const expected=ball&&ball.center.map((v,i)=>(v-eye[i])/asset.height+root[i]+(i===1?EYE_HEIGHT:0));
+  const uv=ball&&h.project(ball.center);
+  return {at:performance.now(),form:h.form(),modelEpoch:owner.modelEpoch,meshEpoch:draw.meshEpoch,drawId:draw.id,height:asset.height,root,rootYaw:pose.rootYaw,loc:pose.locomotion,
+   head:p(head),eye,hb,cb,headYaw:pose.headYaw,headPitch:pose.headPitch,gaze:{...pose.gaze},feet:feet.map(p),planted:['L','R'].map(side=>pose.footContacts?.[side]?.planted===true),
+   wrists:{L:p(arms.L[2]),R:p(arms.R[2])},reach:pose.toyReach?.weight??0,side:pose.toyReach?.side??null,ball:ball?{...ball,uv}:null,
+   target:target?[...target]:null,targetError:target&&expected?distance(target,expected):null};
+ }
+ function seed(s,source){
+  const f=[Math.sin(s.rootYaw),0,Math.cos(s.rootYaw)],headLocal=local(s.hb,f),torsoLocal=local(s.cb,f);
+  return {s,headLocal,torsoLocal,source};
+ }
+ function photo(){
+  const canvas=document.querySelector('canvas'),copy=document.createElement('canvas');copy.width=canvas.width;copy.height=canvas.height;copy.getContext('2d').drawImage(canvas,0,0);
+  const tiny=document.createElement('canvas');tiny.width=tiny.height=16;const cx=tiny.getContext('2d');cx.drawImage(copy,0,0,16,16);
+  assert(cx.getImageData(0,0,16,16).data.some((v,i)=>i%4===3&&v>0),'empty actual hand-ball attention capture');return copy;
+ }
+ function withGeometry(s){
+  const b=session.base;if(!b)return s;
+  assert(s.modelEpoch===b.s.modelEpoch&&s.meshEpoch===b.s.meshEpoch&&s.form===b.s.form,'hand-ball look crossed rig epoch');
+  const headForward=world(s.hb,b.headLocal),restForward=world(s.cb,b.torsoLocal);
+  const targetDir=s.ball&&unit(subtract(s.ball.center,s.eye));assert(headForward&&restForward,'invalid head direction');
+  return {...s,headForward,restForward,headTravel:angle(headForward,restForward),directionGain:targetDir?angle(restForward,targetDir)-angle(headForward,targetDir):null,
+   wristDistance:s.ball?{L:distance(s.wrists.L,s.ball.center),R:distance(s.wrists.R,s.ball.center)}:null,
+   footTravelMm:1000*Math.max(...s.feet.map((v,i)=>distance(v,b.s.feet[i]))),rootTravel:distance(s.root,b.s.root)};
+ }
+ function matched(s,life){
+  if(!s.ball||!life||life.lease!==session.lease||Math.abs(s.ball.radius-life.radius)>1e-8)return false;
+  if(!s.ball.uv?.every(x=>Number.isFinite(x)&&x>=0&&x<=1))return false;
+  if(!life.spent)return life.revision===1&&distance(s.ball.center,life.center)<1e-7;
+  if(life.revision!==2||!life.from)return false;
+  const path=subtract(life.center,life.from),len=dot(path,path),t=len>0?dot(subtract(s.ball.center,life.from),path)/len:-1;
+  return t>=-1e-6&&t<=1+1e-6&&distance(s.ball.center,life.from.map((v,i)=>v+path[i]*t))<1e-6;
+ }
+ const actualTarget=s=>s.targetError!==null&&s.targetError<1e-6;
+ return {
+  baseline(ifMoved=false){
+   if(h.active())return;const p=h.frame(),owner=h.lookState();
+   if(ifMoved&&baseline?.s.form===h.form()&&baseline.s.modelEpoch===owner.modelEpoch&&distance(p.rootPosition,baseline.s.root)<.005&&Math.abs(p.rootYaw-baseline.s.rootYaw)<.03)return;
+   const s=read();if(!ifMoved)assert(!s.ball&&!s.target,'old ball/gaze survived ready or form switch');if(!s.ball&&!s.target&&s.loc==='ground')baseline=seed(s,'actual prior no-ball draw');
+  },
+  begin(offer,picture){
+   const p=h.frame(),owner=h.lookState();
+   const b=baseline?.s.form===h.form()&&baseline.s.modelEpoch===owner.modelEpoch&&distance(p.rootPosition,baseline.s.root)<.02&&Math.abs(p.rootYaw-baseline.s.rootYaw)<.1?baseline:null;
+   session={lease:offer.lease,base:b,picture,images:{},early:[],samples:[],offer:null,firstReach:null,approach:null,contact:null,follow:null,followAttempts:0,nextFollowAt:0};baseline=null;
+  },
+  draw(){
+   const a=session,life=h.state();if(!a||!life||life.lease!==a.lease)return;
+   const weight=h.frame().toyReach?.weight??0;
+   const want=!a.offer||(!life.spent&&!a.contact&&((weight<=.001&&a.early.length<4)||(weight>.001&&!a.firstReach)||(weight>=.08&&!a.approach)))||(life.spent&&!a.follow&&a.followAttempts<8&&performance.now()>=a.nextFollowAt);
+   if(!want)return;
+   if(life.spent){a.followAttempts++;a.nextFollowAt=performance.now()+35;}
+   const raw=read();if(!matched(raw,life)||a.samples.at(-1)?.drawId===raw.drawId)return;
+   if(!a.base)a.base=seed(raw,'first actual ball draw (no earlier stable baseline)');
+   const s=withGeometry(raw);a.samples.push(s);
+   if(!a.offer&&!life.spent){
+    // Tiny immediate canvas witness at projected sphere center, not a
+    // sphere-only mask (other material could also contribute here).
+    const canvas=document.querySelector('canvas'),gl=canvas.getContext('webgl2'),[u,v]=s.ball.uv;
+    const x=Math.max(0,Math.min(canvas.width-3,Math.floor(u*canvas.width)-1)),y=Math.max(0,Math.min(canvas.height-3,Math.floor((1-v)*canvas.height)-1)),pixels=new Uint8Array(36);
+    gl.readPixels(x,y,3,3,gl.RGBA,gl.UNSIGNED_BYTE,pixels);s.ballNeighborhoodAlphaSamples=pixels.filter((x,i)=>i%4===3&&x>0).length;
+    a.offer=s;if(a.picture)a.images.offer=photo();
+   }
+   if(!life.spent&&!a.contact){
+    if(weight<=.001&&a.early.length<4)a.early.push(s);
+    if(weight>.001&&!a.firstReach)a.firstReach=s;
+    if(weight>=.08&&!a.approach&&actualTarget(s)){a.approach=s;if(a.picture)a.images.reach=photo();}
+   }
+   if(life.spent&&distance(s.ball.center,life.from)>.003&&actualTarget(s)){a.follow=s;if(a.picture)a.images.follow=photo();}
+  },
+  contact(request,canvas){
+   const a=session,life=h.state();if(!a||request.lease!==a.lease||request.revision!==1)return;
+   const raw=read();if(!matched(raw,life))return;
+   if(!a.base)a.base=seed(raw,'first contact draw (earlier stable baseline missing)');
+   const s=withGeometry(raw);a.contact={sample:s,request:{...request}};
+   if(a.samples.at(-1)?.drawId!==s.drawId)a.samples.push(s);
+  },
+  async finish(receipt,hit){
+   const a=session;assert(a&&receipt.lease===a.lease,'missing same-offer attention observation');
+   const end=performance.now()+1600;let rest=null;
+   // Use the existing body's fixed fixture timestep and original lease clocks.
+   // No synthetic renderer, invented look target or forced pose/retirement.
+   while(performance.now()<end){
+    h.step();h.render();this.draw();
+    if(!h.active()&&!h.lookState().target&&a.base&&Math.abs(h.frame().headYaw-a.base.s.headYaw)<.12&&Math.abs(h.frame().headPitch-a.base.s.headPitch)<.12){const s=withGeometry(read());if(!s.ball&&s.headTravel<.12){rest=s;if(a.picture)a.images.recover=photo();break;}}
+    await sleep(16);
+   }
+   const c=a.contact,contactBound=!!(c&&receipt.revision===2&&receipt.spent&&c.request.lease===receipt.lease&&c.request.mesh===hit.mesh&&c.request.primitive===hit.primitive&&c.request.triangle===hit.triangle&&hit.visiblePixels>0);
+   const directionObserved=!!(a.offer?.ballNeighborhoodAlphaSamples>0&&actualTarget(a.offer)&&a.approach&&c&&actualTarget(a.approach)&&actualTarget(c.sample)&&Math.max(a.approach.directionGain??-1,c.sample.directionGain??-1)>.035);
+   const followObserved=!!(a.follow&&a.follow.directionGain>.025&&actualTarget(a.follow)&&a.follow.drawId>(c?.sample.drawId??0));
+   const samples=[...a.samples,...(rest?[rest]:[])];const supportKept=!!(samples.length&&samples.every(s=>s.loc==='ground'&&s.planted.every(Boolean)&&s.footTravelMm<8&&s.rootTravel<.02));
+   const earlyHead=a.early.find(s=>s.directionGain>.005&&actualTarget(s)&&s.reach<=.001);
+   const report={lease:a.lease,modelEpoch:a.base?.s.modelEpoch,baseline:a.base?.source,contactBound,directionObserved,followObserved,recovered:!!rest,supportKept,firstHeadBeforeReach:!!(earlyHead&&a.firstReach&&earlyHead.drawId<a.firstReach.drawId),
+    // Keep the IPC receipt small. Full hand/triangle data lives in the same row;
+    // the image keeps the actual character, not repeated matrices or point clouds.
+    phaseDraws:[a.offer,earlyHead,a.firstReach,a.approach,c?.sample,a.follow,rest].map(s=>s?.drawId??null),
+    phaseHeadDeg:[a.approach,c?.sample,a.follow,rest].map(s=>s?Math.round(s.headTravel*18000/Math.PI)/100:null),
+    towardBallDeg:[a.approach,c?.sample,a.follow].map(s=>s?.directionGain==null?null:Math.round(s.directionGain*18000/Math.PI)/100),
+    movedBallMm:a.follow?Math.round(distance(a.follow.ball.center,receipt.from)*100000)/100:null,
+    maxFootMm:samples.length?Math.round(Math.max(...samples.map(s=>s.footTravelMm))*1000)/1000:null,
+    maxRootMm:samples.length?Math.round(Math.max(...samples.map(s=>s.rootTravel))*100000)/100:null};
+   if(a.picture&&a.images.offer&&a.images.reach&&a.images.follow&&a.images.recover)pictures.set(h.form(),{images:a.images,report});
+   session=null;return report;
+  },
+  cleared(){return !h.active()&&h.lookState().target===null;},
+  async saveSheet(){
+   assert(pictures.size===2,'no actual complete attention sequence for both forms');
+   const keys=['offer','reach','follow','recover'],panels=[...pictures.values()].flatMap(p=>keys.map(k=>p.images[k]));
+   const width=Math.max(...panels.map(c=>c.width)),height=Math.max(...panels.map(c=>c.height));
+   const c=document.createElement('canvas');c.width=4*width;c.height=2*(height+28);const cx=c.getContext('2d');cx.fillStyle='#eaf0f7';cx.fillRect(0,0,c.width,c.height);cx.font='14px sans-serif';cx.fillStyle='#21354d';
+   for(const [i,form] of ['chibi','mature'].entries()){const p=pictures.get(form);for(const [j,key]of keys.entries()){
+     const im=p.images[key],label=['First actual ball','Reach toward ball','Follow the moved ball','Retired / recovered'][j],y=i*(height+28);
+     cx.fillText(form+' / '+label,j*width+8,y+19);cx.drawImage(im,j*width+(width-im.width)/2,y+28);
+   }}
+   const png=await new Promise(ok=>c.toBlob(ok,'image/png'));assert(png&&png.size<8_000_000,'invalid actual attention sheet');
+   await h.invoke('desktop_pose_sheet',{kind:'air_ball_attention',png:Array.from(new Uint8Array(await png.arrayBuffer()))});
+  },
+ };
+}
+
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const assert=(c,m)=>{if(!c)throw Error(m);};
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export async function checkAirBall(h){
  const rows=[];
+ const attention=h.ownJourney&&h.lookState?createHandBallLookObserver(h):null;
+ let journeyContact=null;
+ if(h.ownJourney)h.captureContact?.((request,canvas,uv)=>{attention?.contact(request,canvas);journeyContact?.(request,canvas,uv);});
  const adapter=()=>{const gl=document.querySelector('canvas').getContext('webgl2'),s=gl.getExtension('WEBGL_debug_renderer_info');return gl.getParameter(s?.UNMASKED_RENDERER_WEBGL??gl.RENDERER);};
  const accessible=b=>{if(!b)return false;const r=b.getBoundingClientRect();return r.width>0&&r.height>0&&b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));};
  async function waitFor(f,label){const end=performance.now()+2400;while(!f()&&performance.now()<end)await sleep(12);assert(f(),label);}
@@ -89,6 +234,7 @@ export async function checkAirBall(h){
   for(let i=0;i<180;i++)h.step();h.render();
   assert(!h.active(),'previous lease still active');
   assert(h.frame().locomotion==='ground'&&Math.hypot(...h.frame().rootVelocity)<.03,form+' did not settle into a real grounded idle '+JSON.stringify({actual:h.nav.measured(),root:h.frame().rootPosition,locomotion:h.frame().locomotion,velocity:h.frame().rootVelocity}));
+  attention?.baseline();
  }
  async function offer(scenario){
   await clickAction('air-ball');
@@ -98,11 +244,12 @@ export async function checkAirBall(h){
    throw Error(h.form()+' '+scenario+': '+String(error)+'; '+JSON.stringify({notice:n,local:h.offerStatus(),life:{posture:life?.posture,revision:life?.revision,energy:life?.energy}}));
   }
   const start=h.state();assert(start.revision===1&&!start.spent,'native offer invalid');
-  h.render();return start;
+  if(scenario==='first hand'||scenario==='second hand')attention?.begin(start,scenario==='first hand');
+  h.render();attention?.draw();return start;
  }
  async function playUntilSpent(){
   const start=performance.now(),until=start+1900,ticks=[];
-  while(performance.now()<until){const begin=performance.now();h.step();h.render();const drawn=performance.now();await sleep(16);const end=performance.now();ticks.push([Math.round(begin-start),Math.round(drawn-begin),Math.round(end-drawn)]);const r=h.state();if(r?.spent)return r;}
+  while(performance.now()<until){const begin=performance.now();h.step();h.render();attention?.draw();const drawn=performance.now();await sleep(16);const end=performance.now();ticks.push([Math.round(begin-start),Math.round(drawn-begin),Math.round(end-drawn)]);const r=h.state();if(r?.spent)return r;}
   const events=h.trace(),compact=events.length>12?[events[0],events[Math.floor(events.length/3)],events[Math.floor(events.length*2/3)],...events.slice(-6)]:events;throw Error('visible hand contact did not produce one native receipt '+JSON.stringify({samples:events.length,compact,state:h.state(),hidden:document.hidden,adapter:adapter(),notice:document.querySelector('#notice')?.textContent,cadence:ticks.slice(-5)}));
  }
  async function ownJourney(form,ownerLease,before){
@@ -111,11 +258,11 @@ export async function checkAirBall(h){
   const started=performance.now(),limit=started+128000,t0=await h.invoke('window_location',{target:null});
   const counter=before.messages.length;let motion=null,arrival=null,latest=null,offered=null,lastPoll=0,lastFrame=started,demonstrationFaded=false;const opportunities=[];
   let walkImage=null,placedImage=null,contactImage=null;
-  h.captureContact?.((request,canvas,uv)=>{
+  journeyContact=(request,canvas,uv)=>{
    // Executed at the verified winner frame, before native Contact is awaited.
    // Accept it later only if this exact lease and triangle receive the receipt.
    contactImage={canvas:cloneVisible(canvas),uv:uv&&[...uv],request:{...request}};
-  });
+  };
   assert(t0?.[1]>=.998,'native starting location is not on the floor: '+JSON.stringify(t0));
   const initialRoute = await h.controls.probe(null); // known pointer outside Aqua
   assert(initialRoute===true && h.privatePointerOutside(),'no confirmed outside-pointer pass-through before private outing');
@@ -125,6 +272,7 @@ export async function checkAirBall(h){
    while(dt>.0001){const d=Math.min(dt,1/60);h.step(d);dt-=d;}
    // Driving the actual controller/host matters here: never feed its target back as arrival.
    h.render();
+   if(!h.active()&&!h.nav.moving()&&h.frame().locomotion==='ground')attention?.baseline(true);
    // Read the preceding accepted position from the real navigation adapter (its
    // last native HWND response). Copy this canvas synchronously, before the next
    // host move/compositor task can clear the visible WebGL drawing buffer.
@@ -147,14 +295,14 @@ export async function checkAirBall(h){
    if(miss)throw Error('valid invitation had no grounded visible hand reach '+JSON.stringify({form,from:t0,motion,arrivalRevision:arrival?.revision,miss}));
    const b=h.state();
    if(b&&b.lease!==ownerLease){assert(demonstrationFaded&&motion&&arrival,'hand toy placed without a prior real walk and arrival');offered=b;
-    h.render();placedImage=cloneVisible(document.querySelector('canvas'));break;}
+    attention?.begin(b,false);h.render();attention?.draw();placedImage=cloneVisible(document.querySelector('canvas'));break;}
    await sleep(motion?16:40);
   }
   if(!offered)throw Error('self-play did not produce a fresh local hand toy '+JSON.stringify({form,t0,initialRoute:initialRoute??null,demonstrationFaded,motion,arrival,life:latest&&{posture:latest.posture,energy:latest.energy,revision:latest.revision,decision:latest.last_decision,recent:latest.recent_motion.slice(-1)},opportunities,events:h.trace().slice(-6)}));
   const recorded=arrival.recent_motion.at(-1),at=await h.invoke('window_location',{target:null}),delta=Math.hypot(at[0]-t0[0],at[1]-t0[1]);
   assert(recorded?.outcome==='arrived'&&same(recorded.target,motion.to)&&recorded.point?.[1]>=.998&&delta>.04&&Math.hypot(at[0]-recorded.point[0],at[1]-recorded.point[1])<=.002,'no independently measured HWND arrival');
   const spent=await playUntilSpent(),ev=h.trace(),hit=ev.find(e=>e.stage==='contact');
-  h.captureContact?.(null);
+  journeyContact=null;
   assert(opportunities.some(e=>e.result==='placed')&&hit&&spent.revision===2&&spent.lease===offered.lease,'own return did not use the same visible hand pipeline');
   assert(walkImage&&placedImage&&contactImage&&contactImage.request.lease===spent.lease&&contactImage.request.revision===1
       &&contactImage.request.mesh===hit.mesh&&contactImage.request.primitive===hit.primitive&&contactImage.request.triangle===hit.triangle
@@ -162,7 +310,8 @@ export async function checkAirBall(h){
   const elapsed=Math.round((performance.now()-started)/100)/10;
   journeyPicture(form,walkImage,placedImage,contactImage,recorded,t0,at,hit,elapsed);
   const after=(await h.invoke('desktop_status')).chat;assert(after.messages.length===counter,'autonomous play wrote into the conversation');
-  rows.push({form,case:'spontaneous hand play after real walk',input:'cursor leaves own isolated window after an explicit, visibly completed demonstration',source:'offline',durationSec:elapsed,ownerLease,ownLease:spent.lease,actualWindowTravel:delta,arrival:recorded,contact:hit,chatTurnsAdded:after.messages.length-counter,
+  const look=await attention?.finish(spent,hit);
+  rows.push({form,case:'spontaneous hand play after real walk',attention:look,input:'cursor leaves own isolated window after an explicit, visibly completed demonstration',source:'offline',durationSec:elapsed,ownerLease,ownLease:spent.lease,actualWindowTravel:delta,arrival:recorded,contact:hit,chatTurnsAdded:after.messages.length-counter,
    journeyPictures:{from:t0,walking:walkImage.anchor,duringLocomotion:'ground',legSwing:[walkImage.legSwingL,walkImage.legSwingR],speed:walkImage.speed,progress:walkImage.progress,offeredAt:at,receiptLease:contactImage.request.lease,receiptTriangle:contactImage.request.triangle,receiptProjected:contactImage.uv}});
  }
  for(const form of ['chibi','mature']){
@@ -171,23 +320,27 @@ export async function checkAirBall(h){
   picture(form,1,'Hand contact',start.center);await h.poll();assert(h.state()?.revision===2,'native poll did not retain the receipt');
   assert((await h.invoke('desktop_status')).chat.messages.length===before.messages.length,'unexpected chat turn');
   const evidence=h.trace().find(e=>e.stage==='contact');assert(evidence,'receipt has no matching live rendered triangle');
-  for(let j=0;j<15;j++){h.step();h.render();await sleep(16);}picture(form,2,'After contact',receipt.center);
-  rows.push({form,case:'actual rendered touch',freeArmAtOffer,start,receipt,evidence});
+  for(let j=0;j<15;j++){h.step();h.render();attention?.draw();await sleep(16);}picture(form,2,'After contact',receipt.center);
+  const firstLook=await attention?.finish(receipt,evidence);
+  rows.push({form,case:'actual rendered touch',freeArmAtOffer,start,receipt,evidence,attention:firstLook});
   h.cancel();await sleep(50);await h.poll();await ready(form);h.trace();
   const alternate=await offer('second hand'),other=await playUntilSpent(),otherHit=h.trace().find(e=>e.stage==='contact');
   assert(otherHit&&otherHit.side!==evidence.side&&other.revision===2,'opposite reachable hand not used by repeated play');
-  rows.push({form,case:'opposite visible hand',start:alternate,receipt:other,evidence:otherHit});
+  const otherLook=await attention?.finish(other,otherHit);
+  rows.push({form,case:'opposite visible hand',start:alternate,receipt:other,evidence:otherHit,attention:otherLook});
   if(h.ownJourney)await ownJourney(form,other.lease,before);
   h.cancel();await sleep(50);await h.poll();await ready(form);
   const old=await offer('owner nudge');await clickAction('air-ball');await waitFor(()=>h.state()?.spent,'native owner nudge timed out');const nudged=h.state();assert(nudged?.revision===2&&nudged.spent,'owner nudge missing');
   for(let i=0;i<24;i++){h.step();h.render();await sleep(16);}
   assert(h.state()?.revision===2&&same(h.state().center,nudged.center),'stale reach after user nudge');
-  rows.push({form,case:'owner nudge',old,nudged});h.cancel();await sleep(50);await h.poll();
+  h.cancel();if(attention){h.step();h.render();}rows.push({form,case:'owner nudge',old,nudged,attentionCleared:attention?.cleared()});await sleep(50);await h.poll();
   await ready(form);await offer('open chat');const beforeLock=h.offerStatus().locked;await clickAction('chat');await waitFor(()=>!h.active(),'chat did not revoke local interaction');await h.close();await h.poll();assert(h.offerStatus().locked===beforeLock,'opening the conversation changed the owner lock');
-  rows.push({form,case:'chat cancellation',active:h.active()});
+  h.step();h.render();rows.push({form,case:'chat cancellation',active:h.active(),attentionCleared:attention?.cleared()});
   await ready(form);const delayed=await offer('late frame');await sleep(2050);h.step();h.render();await h.poll();assert(!h.active(),'late presentation revived an expired reach');
-  assert(!(h.trace().some(e=>e.stage==='contact')),'delayed frame invented a surface receipt');rows.push({form,case:'expired display frame',lease:delayed.lease,active:false});
+  assert(!(h.trace().some(e=>e.stage==='contact')),'delayed frame invented a surface receipt');rows.push({form,case:'expired display frame',lease:delayed.lease,active:false,attentionCleared:attention?.cleared()});
  }
  if(h.saveSheet){const png=await new Promise(ok=>(journeySheet??sheet).toBlob(ok,'image/png'));assert(png&&png.size<8_000_000,'invalid private witness sheet');await h.invoke('desktop_pose_sheet',{kind:'air_ball',png:Array.from(new Uint8Array(await png.arrayBuffer()))});}
- return {adapter:adapter(),scope:'real private WebView2 visible action buttons, main native Life lease and rendered hand witness; no OS pointer injection',rows};
+ if(attention&&h.saveSheet)await attention.saveSheet();
+ h.captureContact?.(null);
+ return {adapter:adapter(),attentionScope:attention?'actual native lease + submitted 3D sphere/pose, timed existing manual fixture body ticks; head-facing proxy, not optical iris gaze or RAF latency':undefined,scope:'real private WebView2 visible action buttons, main native Life lease and rendered hand witness; no OS pointer injection',rows};
 }

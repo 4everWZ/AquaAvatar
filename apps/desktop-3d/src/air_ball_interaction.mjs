@@ -7,11 +7,26 @@ const finite3=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
  * afterRender() once per visible frame. Adapter's inspect only consumes native
  * desktop_life.air_ball. Never let this controller own a conversation or a toy.
  */
-export function createAirBallInteraction({request,ready,notice=()=>{},now=()=>performance.now(),observe=()=>{},onChange=()=>{},captureMaterial=false}){
+export function createAirBallInteraction({request,ready,notice=()=>{},now=()=>performance.now(),observe=()=>{},onChange=()=>{},onLook=()=>{},captureMaterial=false}){
  let ball=null,proposal=null,quiet=false,pendingOwn=null,serial=0,phase='idle',started=0,weight=0,shownWeight=0,releaseAt=0,releaseWeight=0,previous=null,outside=null,submitted=false,fadeAt=0;
+ // The optional gaze owner is tied to this offer and a real, current draw.
+ let lookView=null,lookAt=-Infinity,looking=false,lookBlocked=false;
+ function clearLook(){lookView=null;lookAt=-Infinity;if(looking){looking=false;onLook(null);}}
+ function interruptLook(){lookBlocked=true;clearLook();}
+ function lookEligible(){return !!ball&&!lookBlocked&&ready()&&(ball.spent?now()-fadeAt<=500:now()-started<=1800);}
+ function beforeStep(){if(looking&&(!lookEligible()||now()-lookAt>200))clearLook();}
+ function afterDraw(pictured,project){
+  if(!lookEligible()){clearLook();return false;}
+  if(!lookView||lookView.value!==pictured||lookView.serial!==serial||lookView.revision!==ball.revision)return false;
+  if(typeof project!=='function'){clearLook();return false;}
+  try{
+   const target=project(pictured);if(!finite3(target)){clearLook();return false;}
+   looking=true;lookAt=now();onLook(target);return looking;
+  }catch{clearLook();return false;}
+ }
  function release(){if(phase==='reach'){releaseWeight=weight;releaseAt=now();phase='release';}previous=outside=null;}
  function cancel(){
-  const old=ball;serial++;release();ball=null;proposal=null;pendingOwn=null;quiet=false;submitted=true;phase='idle';weight=0;if(old)onChange(null);
+  const old=ball;serial++;interruptLook();release();ball=null;proposal=null;pendingOwn=null;quiet=false;submitted=true;phase='idle';weight=0;if(old)onChange(null);
   if(old)Promise.resolve(request({kind:'cancel',lease:old.lease})).catch(()=>{});
  }
  async function offer(next,lifeRevision,ticket=null){
@@ -23,12 +38,12 @@ export function createAirBallInteraction({request,ready,notice=()=>{},now=()=>pe
   finally{if(pendingOwn===token)pendingOwn=null;}
   if(token!==serial||!ready()){if(response)await request({kind:'cancel',lease:response.lease}).catch(()=>{});return false;}
   if(!response||response.spent||!finite3(response.center)||dist(response.center,next.center)>.000001||response.radius!==next.radius){return false;}
-  ball=response;proposal=next;quiet=ticket!=null;phase='reach';started=now();weight=shownWeight=0;submitted=false;previous=outside=null;onChange(ball.spent);return true;
+  clearLook();lookBlocked=false;ball=response;proposal=next;quiet=ticket!=null;phase='reach';started=now();weight=shownWeight=0;submitted=false;previous=outside=null;onChange(ball.spent);return true;
  }
  function update(next){
   if(!ball)return; // a poll cannot start or resurrect an interaction
   if(!next||next.lease!==ball.lease||next.revision<ball.revision){if(!next||next.lease!==ball.lease)cancel();return;}
-  if(next.revision>ball.revision){release();fadeAt=now();ball=next;submitted=true;onChange(ball.spent);}
+  if(next.revision>ball.revision){clearLook();release();fadeAt=now();ball=next;submitted=true;onChange(ball.spent);}
  }
  function body(raw){
   if(!ball||!proposal)return raw;
@@ -81,7 +96,8 @@ export function createAirBallInteraction({request,ready,notice=()=>{},now=()=>pe
  function view(){
   if(!ball)return null;
   if(!ready()){cancel();return null;}
-  return {center:ball.spent&&finite3(ball.from)?mix(ball.from,ball.center,smooth((now()-fadeAt)/900)):ball.center,radius:ball.radius,handToy:true};
+  const value={center:ball.spent&&finite3(ball.from)?mix(ball.from,ball.center,smooth((now()-fadeAt)/900)):ball.center,radius:ball.radius,handToy:true};
+  lookView={value,serial,revision:ball.revision};return value;
  }
- return {offer,update,body,afterRender,nudge,cancel,cancelOwn:()=>{if((ball&&quiet)||pendingOwn===serial)cancel();},view,canOffer:()=>!ball&&!!ready(),active:()=>!!ball,state:()=>ball?structuredClone(ball):null};
+ return {offer,update,body,afterRender,afterDraw,beforeStep,interruptLook,nudge,cancel,cancelOwn:()=>{if((ball&&quiet)||pendingOwn===serial)cancel();},view,canOffer:()=>!ball&&!!ready(),active:()=>!!ball,state:()=>ball?structuredClone(ball):null};
 }

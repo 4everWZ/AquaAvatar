@@ -82,3 +82,26 @@ test('mismatched prospective witness is unknown, not a reason to change accepted
  assert(await controller.afterRender((c,r,s,v)=>v?{point:[.019,0,0],distance:.019,previous:[.023,0,0],mesh:1,primitive:0,triangle:9,clearance:.03,visiblePixels:2,materialEvidence:{lease:7,offerRevision:1,current:{drawId:2},previous:{drawId:1}}}:{point:[.019,0,0],distance:.019,frame:{tick:2},materialDrawId:2}));
  assert.equal(rows.find(e=>e.stage==='contact').materialEvidence,null);
 });
+
+test('the optional look consumes only the visibly drawn current offer and never changes hand timing',async()=>{
+ let t=0,ready=true,lease=0,ball;const looks=[],requests=[];
+ const c=createAirBallInteraction({now:()=>t,ready:()=>ready,onLook:x=>looks.push(x),request:async a=>{
+  requests.push(a);if(a.kind==='offer'){ball={lease:++lease,revision:1,center:a.center,radius:a.radius,spent:false};return ball;}
+  if(a.kind==='cancel')return null;if(a.kind==='nudge'){ball={...ball,revision:2,from:ball.center,center:[.1,0,0],spent:true};return ball;}throw Error(a.kind);
+ }});
+ const p={center:[0,0,0],target:[.1,.1,0],radius:.02,side:'L'},look=[.4,.2,.8];
+ assert(await c.offer(p,7));assert.deepEqual(looks,[]);assert.equal(c.body({}).toyReach,undefined);
+ const first=c.view();assert(!c.afterDraw({...first},()=>look));assert.deepEqual(looks,[]);
+ assert(c.afterDraw(first,()=>look));assert.deepEqual(looks,[look]);assert.equal(c.body({}).toyReach,undefined);
+ t=70;c.beforeStep();assert.equal(c.body({}).toyReach,undefined);
+ t=100;assert(c.body({}).toyReach.weight>0);assert(await c.nudge());assert.equal(looks.at(-1),null);
+ const next=c.view();assert(c.afterDraw(next,v=>v.center));assert(!c.afterDraw(first,()=>look));assert.deepEqual(looks.at(-1),next.center);
+ t=350;const moving=c.view();assert(c.afterDraw(moving,v=>v.center));assert(moving.center[0]>0&&moving.center[0]<.1);
+ t=610;c.beforeStep();assert.equal(looks.at(-1),null);assert(!c.afterDraw(c.view(),()=>look));
+ c.cancel();assert(await c.offer(p,8));const fresh=c.view();assert(c.afterDraw(fresh,()=>look));c.interruptLook();
+ assert.equal(looks.at(-1),null);assert(c.active(),'gaze interruption must not mutate lease');assert(!c.afterDraw(c.view(),()=>look));
+ c.cancel();assert(await c.offer(p,9));assert(c.afterDraw(c.view(),()=>look));t+=201;c.beforeStep();assert.equal(looks.at(-1),null);
+ assert(c.afterDraw(c.view(),()=>look));assert(!c.afterDraw(c.view(),()=>{throw Error('unavailable visual target');}));assert(c.active());assert.equal(looks.at(-1),null);
+ assert(c.afterDraw(c.view(),()=>look));ready=false;c.beforeStep();assert.equal(looks.at(-1),null);
+ assert.equal(requests.filter(a=>a.kind==='contact').length,0);
+});

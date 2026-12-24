@@ -344,6 +344,8 @@ Q 版站、坐、起身、转向、刹停、再坐的整套对照共 621 个物�
 
 把模拟边界减至 792 点后，虽仍封闭，体积已少 3.67%，一条真实分叶空隙被额外填进 14.10 mm；不以此生成新的体网格。另直接保留原封闭表皮，给同一叶内的上下表面加 216 条实际穿过组织的厚度约束，不跨中央叉口。十个加载姿态没有新增衣尾交面或约束失效，但单侧牵动时远叶也移动了近叶的 78%；扣除叶片整体位移后，近叶真正变形的第 95 百分位在 400 px 只占 0.83 px。停用这两条路线，保留原模型与触碰入口。[实际剖面、占据与单侧受力对照](../../.local/reviews/caudal-breath/material-transport/section-volume/body-phrase/tet-embedding/study.md)。
 
+同一段 Q 转身低头原片的[七个未裁切关键帧](../../.local/reviews/caudal-breath/material-transport/section-volume/body-phrase/reference-timing/manual-visible-landmarks.jpg)可见身体先换重、随后尾翼倾转；两梢发生遮挡换位，真实尾根始终被裙挡住，无法从它还原同一叶缘的回弹。原身体控制在同方向转身时本就先转体、约 40 个物理步后才达到最大的尾翼倾角。保留这个节奏参考，不从单眼投影重造新的尾部受力轨迹。
+
 ### Chibi 前裙裁片：先接住腰沿，再过膝
 
 [运行时重放](../../tools/art-pipeline/direct3d/scripts/capture_garment_sequence.mjs)保存两次坐下、起身、换向与刹停的 621 个 60 Hz 姿态和实际座具三角面。[外腰缝裁片](../../tools/art-pipeline/direct3d/scripts/fit_chibi_front_seam.py)在右腿前取 16 mm 宽布片，保留外裙、两层白褶与五组滚边，并把露在体外的腰缝接回原有上衣。实测 51 个姿态：外片与皮肤、裤、后衬、尾、座具及上衣均无相交，52 面连接带也无新穿插；原内部连接经六个方向检查均被遮住。两次坐稳，布片离膝面或裤面的最小间隙分别 4.56 / 4.83 mm，中位 12.98 / 13.00 mm；腰缝偏差最大 0.50 mm。完整坐下时可用布长约 184.54 mm，保持从腰过膝再垂下的连续弧线。

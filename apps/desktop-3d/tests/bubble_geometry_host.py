@@ -926,10 +926,21 @@ def main():
                             own=entries['spontaneous hand play after real walk']
                             assert own['source']=='offline' and own['arrival']['outcome']=='arrived' and own['actualWindowTravel']>.04 and own['ownLease']>own['ownerLease'] and own['chatTurnsAdded']==0 and own['contact']['distance']<=own['contact']['radius']<own['contact']['previous'],form
                         assert set(entries)==expected,form
+                        if opts.with_own_hand_journey:
+                            for case in ('actual rendered touch','opposite visible hand','spontaneous hand play after real walk'):
+                                a=entries[case].get('attention')
+                                assert a and a['contactBound'] and a['directionObserved'] and a['followObserved'] and a['recovered'] and a['supportKept'],(form,case,a)
+                            assert all(entries[k].get('attentionCleared') is True for k in ('owner nudge','chat cancellation','expired display frame')),form
                         hits=[entries[k]['evidence'] for k in ('actual rendered touch','opposite visible hand')]
                         assert {h['side'] for h in hits}=={'L','R'} and all(h['visiblePixels']>0 and h['distance']<=h['radius']<h['previous'] for h in hits),form
                     sheet=Path(profile)/'air-ball-witness.png'
                     if not sheet.is_file() or not sheet.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n': raise RuntimeError('Missing packaged witness sheet')
+                    if opts.with_own_hand_journey:
+                        gaze_sheet=Path(profile)/'air-ball-attention-witness.png'
+                        if not gaze_sheet.is_file() or gaze_sheet.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n':raise RuntimeError('Missing actual native hand-ball attention sheet')
+                        dst=runtime/'hand-play-initiative';dst.mkdir(parents=True,exist_ok=True)
+                        shutil.copyfile(gaze_sheet,dst/'Aqua-air-ball-attention-native.png')
+                        (dst/'air-ball-attention-native.json').write_text(json.dumps(witness,ensure_ascii=False,indent=2),encoding='utf-8')
                     shutil.copyfile(sheet,runtime/'air-ball-packaged.png')
                     (runtime/'air-ball-packaged.json').write_text(json.dumps(witness,ensure_ascii=False,indent=2),encoding='utf-8')
                     print('Verified both packaged rigs, four distinct hand crossings, nudge/chat/expiry; same-run contact sheets saved.',flush=True)
