@@ -238,14 +238,19 @@ export function passivePetGesture({hoverMs=1200,hoverCooldown=45000,rubCooldown=
     if(!hover&&moved)hover={key,anchor:position.slice(),start:at,fired:false};
     // Reversals have to stay on one visible anatomical region/side. A swipe
     // across several pieces of the model is not three strokes on any of them.
-    if(sweep&&(sweep.key!==key||at-sweep.lastMotion>rubGap||at-sweep.start>rubWindow))sweep=null;
-    if(bout&&(bout.key!==key||at-bout.lastMotion>rubGap))bout=null;
+    if(bout&&(bout.key!==key||at-bout.lastMotion>rubGap||at-bout.lastTurn>rubGap)){bout=null;sweep=null;}
+    if(sweep&&(sweep.key!==key||at-sweep.lastMotion>rubGap||!bout&&at-sweep.start>rubWindow))sweep=null;
+    // The previously confirmed point on this same skin is an anchor for the
+    // first stroke. It is not input by itself. Dropping that anchor makes the
+    // first turn depend on whether a 45 ms probe last saw the 30 or 1000 Hz point.
+    if(!sweep&&!moved)sweep={key,start:at,lastMotion:at,origin:position.slice(),axis:null,extreme:0,direction:0,turns:0,hasMotion:false};
     if(moved){
       if(bout)bout.lastMotion=at;
       const small=['fin','foot','hand','leaf'].includes(detail.region);
       const threshold=Math.max(small?5:6,Math.min(small?12:24,span*(small?.095:.14)));
-      if(!sweep)sweep={key,start:at,lastMotion:at,origin:position.slice(),axis:null,extreme:0,direction:0,turns:0};
+      if(!sweep)sweep={key,start:at,lastMotion:at,origin:position.slice(),axis:null,extreme:0,direction:0,turns:0,hasMotion:true};
       else{
+        if(!sweep.hasMotion){sweep.hasMotion=true;sweep.start=at;}
         const x=position[0]-sweep.origin[0],y=position[1]-sweep.origin[1],travel=Math.hypot(x,y);
         sweep.lastMotion=at;
         if(!sweep.axis&&travel>=threshold){
@@ -253,17 +258,17 @@ export function passivePetGesture({hoverMs=1200,hoverCooldown=45000,rubCooldown=
         }else if(sweep.axis){
           const p=x*sweep.axis[0]+y*sweep.axis[1],d=(p-sweep.extreme)*sweep.direction;
           if(d>0)sweep.extreme=p;
-          else if(d<=-threshold){sweep.direction*=-1;sweep.extreme=p;sweep.turns++;}
+          else if(d<=-threshold){sweep.direction*=-1;sweep.extreme=p;sweep.turns++;if(bout)bout.lastTurn=at;}
         }
-        if(sweep.turns>=2&&at-sweep.start>=110){
+        if((bout?sweep.turns>=1:sweep.turns>=2)&&at-sweep.start>=110){
           const elapsed=at-sweep.start,tempo=Math.min(1,threshold*3/(elapsed*.001*span*4));
-          sweep=null;hover=null;
+          hover=null;
           if(!bout&&at-lastRub>=rubCooldown){
-            lastRub=at;bout={key,start:at,lastMotion:at,lastSent:at,count:0};
+            lastRub=at;bout={key,start:at,lastMotion:at,lastTurn:at,lastSent:at,count:0};sweep.turns=0;sweep.start=at;
             return {kind:'rub',dwellMs:elapsed,tempo,continuation:false};
           }
           if(bout&&bout.count<2&&at-bout.lastSent>=continueEvery){
-            bout.lastSent=at;bout.count++;
+            bout.lastSent=at;bout.count++;sweep.turns=0;sweep.start=at;
             return {kind:'rub',dwellMs:Math.min(2400,at-bout.start),tempo,continuation:true};
           }
           return null;

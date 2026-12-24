@@ -55,8 +55,11 @@ export function installControls(ui) {
     // Moving/resizing the host can change local coordinates while the real
     // mouse stays still. Such movement cannot count toward a rub.
     if(mouse&&(mouse.canvas!==e.target||Math.hypot(origin[0]-mouse.origin[0],origin[1]-mouse.origin[1])>3))resetPassive();
-    if(mouse&&Math.hypot(screen[0]-mouse.screen[0],screen[1]-mouse.screen[1])>=1)motionSerial++;
-    mouse={canvas:e.target,client,screen,origin,serial:motionSerial};
+    // Compare to the last landmark, not the last raw event: a high-polling-rate
+    // mouse can advance by <1 CSS pixel per event along exactly the same stroke.
+    let landmark=mouse?.landmark??screen;
+    if(mouse&&Math.hypot(screen[0]-landmark[0],screen[1]-landmark[1])>=1){motionSerial++;landmark=screen;}
+    mouse={canvas:e.target,client,screen,origin,landmark,serial:motionSerial};
   }
   let leafHold=null,leafTimer=null,leafSeed=null,leafConsumed=false;
   const kind=point=>point.part==='head'?'pet':point.part==='tail'?'tail':'poke';

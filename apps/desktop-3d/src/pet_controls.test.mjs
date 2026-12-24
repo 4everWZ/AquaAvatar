@@ -240,3 +240,40 @@ test('switching anatomical sides on every sweep never turns cursor travel into o
   for(let i=0;i<25;i++){side=i%2?'L':'R';await f.free(300+(i%2?15:-15),180,i*55);}
   assert.deepEqual(f.passive,[]);assert.deepEqual(f.seen.touch,[]);
 });
+
+test('same physical rub and quiet timeline at 30/1000Hz and split/coalesced delivery yields one bounded episode, independent of mouse pressure',async t=>{
+  const {createEmbodiedTouch}=await import('../../../packages/motion-engine/embodied_touch.mjs');
+  const variants=[];
+  for(const hz of [30,1000])for(const batch of [0,17]){
+    const f=fixture(t,{passiveTest:true});f.setInk(()=> 'head');f.setDetail(p=>({broadPart:p.part,region:'hair',side:'R'}));
+    const path=ms=>[310+24*Math.sin(ms*Math.PI*2/420),184+3*Math.sin(ms*Math.PI*2/420)];
+    let event=0,prev=0,last=path(0),nextBatch=0,offered=[];
+    for(let at=0;at<=3000;at+=45){
+      let queue=[];
+      while(event*1000/hz<=at+1e-7){
+        const ms=event++*1000/hz;queue.push(ms);
+        if(!batch||ms>=nextBatch){
+          const sample=queue.at(-1);queue=[];nextBatch=ms+batch;
+          last=path(sample);f.setTime(sample);f.pointer('pointermove',...last,{buttons:0,pressure:hz===30?.5:.08});
+        }
+      }
+      if(queue.length){const sample=queue.at(-1);last=path(sample);f.setTime(sample);f.pointer('pointermove',...last,{buttons:0,pressure:.5});}
+      await f.sample(...last,at);
+      while(prev<f.passive.length)offered.push({at,...f.passive[prev++]});
+    }
+    const label=hz+'Hz/'+batch;assert.deepEqual(offered.map(v=>v.continuation),[false,true,true],label);
+    const body=createEmbodiedTouch();let clock=0,peak=0;
+    for(const v of offered){
+      body.step((v.at-clock)/1000);body.offer({...v.detail,gesture:'rub',...v});
+      body.step(.12);clock=v.at+120;peak=Math.max(peak,body.apply({}).tactile.guarded);
+    }
+    body.step(20);assert.equal(body.apply({}).tactile,undefined,label);
+    body.offer({region:'hair',side:'R',gesture:'tap'});body.step(.12);assert.equal(body.apply({}).tactile.guarded,0,label);
+    const n=f.passive.length;f.pointer('pointerdown',...last);f.pointer('pointercancel',...last);
+    for(let at=3045;at<=4700;at+=45)await f.sample(...last,at);
+    assert.equal(f.passive.length,n,label);assert.equal(f.seen.touch.length,0,label);
+    variants.push({at:offered.map(v=>v.at),peak});
+  }
+  t.diagnostic('30/1000 Hz × split/coalesced landmarks and guard: '+JSON.stringify(variants));
+  for(const v of variants){assert.ok(v.peak>.12);assert.ok(Math.abs(v.peak-variants[0].peak)<.10);assert.ok(v.at.every((e,i)=>Math.abs(e-variants[0].at[i])<=135),JSON.stringify(variants));}
+});
