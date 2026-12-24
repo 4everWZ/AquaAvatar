@@ -121,6 +121,21 @@ def validate(profile, form, mode, mirrored=False, desk=False, finish='painted'):
              and w.get('stableFeet') is True and isinstance(w.get('nativeTicket'),int) and w['nativeTicket']>0
              and abs(w.get('initialYaw',0))>1 and abs(w.get('placementYaw',10))<.075,
              'Missing actual cancelled turn / redrawn dual-forearm table / retirement')
+    if mode=='package' and desk:
+        rows=r.get('ownerLifecycle',{}).get('rows',[])
+        need(len(rows)==6 and all(row.get('oldGrantRejected') is True for row in rows),
+             'Owner form and revocation lifecycle missing')
+        need([(row.get('target'),row.get('interrupt'),row.get('resume')) for row in rows]==[
+            ('mature',None,None),('chibi',None,None),('mature','#lock',None),
+            (None,None,'#lock'),('chibi','#pause',None),(None,None,'#pause')],
+             'Incomplete actual owner activation sequence')
+        for row in rows:
+            a,b=row['before'],row['after']
+            need(b['native']['generation']>a['native']['generation'] and
+                 b['native']['generation']==b['local']['grant'] and
+                 b['native']['allowed']==(row.get('interrupt') is None) and
+                 b['load']['model_epoch']==b['local']['modelEpoch'],
+                 'Stale owner control or wrong model receipt')
     return r,[rp,*paths]
 
 def copy_partial(profile, out):

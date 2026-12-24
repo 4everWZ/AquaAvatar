@@ -749,6 +749,10 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     result["figureFinish"] = if app.config().identifier == PREVIEW_ID && state.preview_air_ball && std::env::args().any(|a| a == "--figure-finish=skin-contact") { "skin-contact" } else { "painted" }.into();
     result["groundWalkCheck"]=walk_verification::status(&app.config().identifier,&state);
     if state.walking_profile{result["walkingProfile"]=walking_profile::PROFILE.into();}
+    if state.walking_profile&&walk_verification::package_admitted(&app.config().identifier)&&walk_verification::desk_admitted(&app.config().identifier){
+        let ctl=state.control.lock().map_err(|_|"Cannot read private owner control")?;
+        result["walkOwnerControl"]=serde_json::json!({"generation":ctl.generation,"visible":ctl.visible,"allowed":ctl.allowed});
+    }
     if state.ordinary_idle_profile{result["idleProfile"]=idle_profile::PROFILE.into();}
     if state.idle_package_observer{result["idlePackageObserver"]=true.into();}
     result["ownDeskCheck"]=(state.preview_air_ball&&packaged_own_desk_check()).into();

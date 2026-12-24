@@ -30,6 +30,7 @@ const bootStatus = invoke('desktop_status');
 const previewStatus = await bootStatus.catch(()=>null);
 const walkReview = previewStatus?.groundWalkCheck;
 const walking=selectWalking(previewStatus),qCruiseMode=walking.qCruiseMode,supportTrial=walking.support;
+const walkOwnerCheck=walking.ordinary&&walkReview?.deskHandoff===true;
 const swingSoleClearance = walkReview?.mode !== 'baseline'; // isolate the owner-tested 3886b02 foot policy in this single control
 let drapeOwned = false, failedHandoff = false, walkingRigReady=false;
 let ownerControlEpoch=0,lastPermitAllowed=false;
@@ -319,8 +320,8 @@ async function switchForm(next) {
     view?.dispose();
     if(walking.ordinary&&!committed){engine.setRouteSupportFeet(null);drapeOwned=false;failedHandoff=false;}
     loading = $('#form').disabled = false;
-    if(rebind&&committed&&active()&&!verifying){
-      cancelAnimationFrame(animation);animation=requestAnimationFrame(tick);
+    if(rebind&&committed&&active()&&(!verifying||walkOwnerCheck)){
+      if(!walkOwnerCheck){cancelAnimationFrame(animation);animation=requestAnimationFrame(tick);}
       if(canResumeWalkingForm(previous,{epoch:ownerControlEpoch,revoked,committed,live:!!active(),locked:$('#lock').checked})
         &&await permit(true))await poll();
     }else if(rebind&&committed&&active()&&idlePackageObserver){
@@ -579,7 +580,7 @@ async function visibility() {
   if (active()) {
     if (!await permit(!measureIdle)) return;
     cancelAnimationFrame(animation);
-    animation = requestAnimationFrame(tick);
+    if(!walkOwnerCheck)animation = requestAnimationFrame(tick);
     await poll();
   }
   }finally{if(measureIdle)resourceVisibilityPending--;}
@@ -819,7 +820,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
       if(option==='lock' && input.checked && edgeSource)edgeSource.close().catch(()=>{});
       if (!verifying) localStorage.setItem('aqua.' + option, String(input.checked));
       controls.sync();
-      if (!verifying||idlePackageObserver) visibility().catch(() => notice('桌面状态未同步。'));
+      if (!verifying||idlePackageObserver||walkOwnerCheck) visibility().catch(() => notice('桌面状态未同步。'));
     };
   }
   $('#undo').onclick = files.undo;
@@ -1069,7 +1070,7 @@ try {
     stage='private matched actual native walking';
     const {runNativeWalk}=await import('./check_native_walk.mjs');
     const result=await runNativeWalk({$,invoke,wire,posture,permit,switchForm,nav,finishMovement,form:()=>form,asset:()=>checkRig,renderer:()=>renderer,stroll:()=>stroll,frame:()=>frame,step:stepBody,drawCurrent:()=>render(renderer,$('canvas')),
-      probe:p=>controls.probe(p),deskLocal:()=>({turning:!!deskApproach?.pending,active:!!deskController?.active,id:deskBridge?.ticket,phase:deskBridge?.phase,contact:deskFrame?.contact===true,clear:deskFrame?.sampleWitness?.clear===true,bands:deskFrame?.sampleWitness?.bands}),
+      probe:p=>controls.probe(p),ownerState:()=>({form,loading,paused,active:!!active(),grant,allowed:lastPermitAllowed,epoch:ownerControlEpoch,modelEpoch:deskModelEpoch,ready:walkingRigReady,moving:nav.moving()}),deskLocal:()=>({turning:!!deskApproach?.pending,active:!!deskController?.active,id:deskBridge?.ticket,phase:deskBridge?.phase,contact:deskFrame?.contact===true,clear:deskFrame?.sampleWitness?.clear===true,bands:deskFrame?.sampleWitness?.bands}),
     });
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
   } else if (status.actionCheck) {

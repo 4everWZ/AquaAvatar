@@ -132,8 +132,9 @@ export async function checkNativeWalk(h){
  const gl=canvas.getContext('webgl2'),debug=gl?.getExtension('WEBGL_debug_renderer_info');
  const rendererActual=gl?(debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER)):null;
  const handoff=cfg.deskHandoff?await checkDeskAfterWalk(h):null;
- const report={schema:'private-native-walk-v1',cfg,rendererActual,...(handoff?{deskHandoff:handoff}:{}),figureFinish:view().figureFinish,swingSoleClearance:view().swingSoleClearance,requestAt,acceptedAt,actualReceipt:arrived,actualEnd:n,frames,steps,residues,scope:'true own RGBA canvas, uniformly display-scaled output + actual native physical client rect; fixed-background composition later, not OS screenshot',captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],metrics:'private witnessed clock only, not resource baseline'};
- await h.saveReport(report);return {form:cfg.form,mode:cfg.mode,frames:frames.length,elapsed:ended-start,actualReceipt:arrived,...(handoff?{deskHandoff:handoff}:{})};
+ const ownerLifecycle=cfg.mode==='package'&&cfg.deskHandoff?await checkOwnerLifecycle(h):null;
+ const report={schema:'private-native-walk-v1',cfg,rendererActual,...(ownerLifecycle?{ownerLifecycle}:{}),...(handoff?{deskHandoff:handoff}:{}),figureFinish:view().figureFinish,swingSoleClearance:view().swingSoleClearance,requestAt,acceptedAt,actualReceipt:arrived,actualEnd:n,frames,steps,residues,scope:'true own RGBA canvas, uniformly display-scaled output + actual native physical client rect; fixed-background composition later, not OS screenshot',captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],metrics:'private witnessed clock only, not resource baseline'};
+ await h.saveReport(report);return {form:cfg.form,mode:cfg.mode,frames:frames.length,elapsed:ended-start,actualReceipt:arrived,...(ownerLifecycle?{ownerLifecycle}:{}),...(handoff?{deskHandoff:handoff}:{})};
 }
 
 
@@ -194,6 +195,66 @@ async function checkDeskAfterWalk(h){
  await clickDesk();await until(()=>!state().id&&!state().active,8,'table did not retire');
  if((await status()).combinedQDeskTicket)throw Error('native ticket still exists after retirement');
  return {initialYaw,placementYaw,stableFeet,cancelledWithoutOffer:true,held:true,nativeTicket:ticket.id,retired:true};
+}
+
+// This branch uses ordinary owner handlers, not the observer's initial permit.
+async function checkOwnerLifecycle(h){
+ const $=h.$,rows=[];
+ const state=h.ownerState;
+ const status=async()=>{const s=await h.invoke('desktop_status');return {local:state(),native:s.walkOwnerControl,load:s.combinedQDeskLoad,ticket:s.combinedQDeskTicket};};
+ async function until(test,label){
+   const end=performance.now()+12000;
+   let s;
+   while(performance.now()<end){s=await status();if(test(s))return s;await wait(35);}
+   throw Error(label+' '+JSON.stringify(s));
+ }
+ const settled=(s,target,allowed)=>s.local.form===target&&!s.local.loading&&s.local.ready&&
+    s.native?.generation===s.local.grant&&s.native.allowed===allowed&&s.local.allowed===allowed&&
+    s.load?.model_epoch===s.local.modelEpoch;
+ async function stale(g){
+   try{await h.invoke('desktop_life',{generation:g,pointer:null,privatePointerQuiet:false});}
+   catch(e){if(String(e).includes('已撤回桌面授权')||String(e).includes('桌面状态已变化'))return;throw e;}
+   throw Error('old native grant was accepted');
+ }
+ function click(selector){
+   const el=$(selector);
+   if(!el||el.disabled)throw Error('owner control unavailable '+selector);
+   el.click(); // synthetic DOM activation of the exact owner handler; no physical input
+ }
+ function profile(s){
+   const q=s.local.form==='chibi';
+   if((s.load.profile==='q_combined_dual_arm')!==q||s.ticket)throw Error('wrong form desk identity');
+   if($('[data-posture=own-desk]').hidden===q)throw Error('wrong form desk menu');
+ }
+ async function transition(target,interrupt){
+   const before=await status();
+   click('#form');
+   if(!state().loading)throw Error('owner form handler did not start');
+   if(interrupt)click(interrupt);
+   const after=await until(s=>settled(s,target,!interrupt)&&s.local.modelEpoch>before.local.modelEpoch&&
+      s.native.generation>before.native.generation,'owner form transition '+target);
+   await stale(before.native.generation);profile(after);
+   if(interrupt){
+      const pos=await h.invoke('window_location',{target:null,stroll:null});await wait(350);
+      const later=await status(),end=await h.invoke('window_location',{target:null,stroll:null});
+      if(later.native.allowed||later.local.moving||later.ticket||!near(pos,end,.000001))
+        throw Error('revoked transition moved or started an object');
+   }
+   rows.push({target,interrupt:interrupt??null,before,after,oldGrantRejected:true});
+ }
+ async function resume(selector){
+   const before=await status();click(selector);
+   const after=await until(s=>settled(s,before.local.form,true)&&s.native.visible&&s.native.generation>before.native.generation,'explicit owner resume');
+   await stale(before.native.generation);rows.push({resume:selector,before,after,oldGrantRejected:true});
+ }
+ await until(s=>settled(s,'chibi',true),'initial Q owner grant');
+ await transition('mature',null);
+ await transition('chibi',null);
+ await transition('mature','#lock');
+ await resume('#lock');
+ await transition('chibi','#pause');
+ await resume('#pause');
+ return {scope:'actual native control and committed model epochs; synthetic owner DOM clicks; no physical input',rows};
 }
 
 export function runNativeWalk(h){
