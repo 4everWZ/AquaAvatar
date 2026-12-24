@@ -1,6 +1,6 @@
 //! Optional display-only chart shipped beside one exact reviewed isolated Q package.
 use sha2::{Digest,Sha256};
-use std::{fs,io::Read,path::Path};
+use std::path::Path;
 pub(super) const CHART_SHA:&str="21e3eba9742807522bba3babb645596cafaf6d16d4d1122f8b61ae29a32c067d";
 pub(super) const CHART_BYTES:u64=171_977;
 pub(super) const CHART_NAME:&str="q-rear-34-35.png";
@@ -18,18 +18,7 @@ fn chart_matches(bytes:&[u8])->bool{
 }
 /// Caller already owns the exact preview/package/epoch/actual Q digest gate. No caller paths.
 pub(super) fn read_chart(exe:&Path)->Option<Vec<u8>>{
-    if !exe.file_name().is_some_and(|n|n.eq_ignore_ascii_case("Aqua.exe")){return None;}
-    let parent=exe.parent()?.canonicalize().ok()?;
-    let models=parent.join("models");
-    if models.canonicalize().ok().as_deref()!=Some(models.as_path())||
-        !fs::symlink_metadata(&models).ok()?.is_dir(){return None;}
-    let chart=models.join(CHART_NAME);
-    let meta=fs::symlink_metadata(&chart).ok()?;
-    if !meta.is_file()||meta.len()!=CHART_BYTES||chart.canonicalize().ok().as_deref()!=Some(chart.as_path()){return None;}
-    let file=fs::File::open(chart).ok()?;
-    if !file.metadata().ok()?.is_file()||file.metadata().ok()?.len()!=CHART_BYTES{return None;}
-    let mut data=Vec::with_capacity(CHART_BYTES as usize);
-    file.take(CHART_BYTES+1).read_to_end(&mut data).ok()?;
+    let data=super::model_chart::fixed_bytes(exe,CHART_NAME,CHART_BYTES)?;
     chart_matches(&data).then_some(data)
 }
 #[cfg(test)]

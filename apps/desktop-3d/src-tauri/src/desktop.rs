@@ -148,6 +148,9 @@ pub(crate) mod walk_verification;
 #[path = "desktop_walking_profile.rs"]
 mod walking_profile;
 #[cfg(feature = "desktop-tauri")]
+#[path = "desktop_model_chart.rs"]
+mod model_chart;
+#[cfg(feature = "desktop-tauri")]
 #[path = "desktop_rear_hair.rs"]
 mod rear_hair;
 #[cfg(feature = "desktop-tauri")]
@@ -380,6 +383,15 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                     .then(||walking_profile::admitted(&exe)).flatten()
             });
         }
+        // Optional garment calibration, not a desk or walking grant. The existing floor witness
+        // can read the same reviewed package. Every actual model load is checked again below.
+        let floor_witness=awake_sit_trial()&&std::env::var("AQUA_VERIFY_FLOOR_SIT").as_deref()==Ok("1");
+        if host.walking_profile==Some(walking_profile::CONTACT_PHASE_ROUNDED)||floor_witness{
+            host.mature_floor_rest=std::env::current_exe().ok().is_some_and(|exe|{
+                let pair=host.walking_profile.or_else(||(floor_witness&&combined_q_marker_in_package(&exe)).then(||walking_profile::admitted(&exe)).flatten());
+                pair==Some(walking_profile::CONTACT_PHASE_ROUNDED)&&model_chart::mature_floor_rest(&exe).is_some()
+            });
+        }
         if walk_verification::package_args(&args)&&host.walking_profile.is_none(){return Err("此包没有经过复核的普通散步配置。".into());}
         // A research combination is an explicit package artifact, not a new observer flag.
         let rear_trial_marker=host.walking_profile.is_some()&&std::env::current_exe().ok().is_some_and(|exe|idle_profile::rear_trial_marker(&exe,host.walking_profile));
@@ -533,12 +545,12 @@ impl DeskForm{fn parse(s:&str)->Option<Self>{match s{"chibi"=>Some(Self::Q),"mat
 enum LoadPhase{Reserved,Reading,Ready(Option<DeskProfile>),Committed(Option<DeskProfile>)}
 #[cfg(feature = "desktop-tauri")]
 #[derive(Default)]
-pub(super) struct DeskLoad{current:Option<(u64,DeskForm,LoadPhase)>,mature_idle_read:Option<u64>}
+pub(super) struct DeskLoad{current:Option<(u64,DeskForm,LoadPhase)>,mature_model_read:Option<u64>}
 #[cfg(feature = "desktop-tauri")]
 impl DeskLoad{
     fn begin(&mut self,f:DeskForm)->Option<u64>{
         let g=self.current.map_or(0,|(old,_,_)|old).checked_add(1)?;
-        self.mature_idle_read=None;self.current=Some((g,f,LoadPhase::Reserved));Some(g)
+        self.mature_model_read=None;self.current=Some((g,f,LoadPhase::Reserved));Some(g)
     }
     fn claim_read(&mut self,g:u64,f:DeskForm)->bool{
         if self.current!=Some((g,f,LoadPhase::Reserved)){return false;}
@@ -556,14 +568,17 @@ impl DeskLoad{
     fn ordinary_idle_epoch(&self)->Option<u64>{
         match self.current{Some((g,DeskForm::Q,LoadPhase::Committed(Some(DeskProfile::QCombinedDualArm))))=>Some(g),_=>None}
     }
-    // The actual existing walking byte-check is the only caller. A Mature
-    // model can own quiet cadence without acquiring any desk capability.
-    fn certify_mature_idle_read(&mut self,g:u64)->bool{
+    // The caller has verified the loaded M bytes. Quiet cadence and the optional
+    // floor garment remain separate capabilities and never confer a desk.
+    fn certify_mature_model_read(&mut self,g:u64)->bool{
         if self.current!=Some((g,DeskForm::Mature,LoadPhase::Ready(None))){return false;}
-        self.mature_idle_read=Some(g);true
+        self.mature_model_read=Some(g);true
+    }
+    fn mature_chart_ready(&self,g:u64)->bool{
+        self.mature_model_read==Some(g)&&self.current==Some((g,DeskForm::Mature,LoadPhase::Ready(None)))
     }
     fn mature_idle_epoch(&self)->Option<u64>{
-        match self.current{Some((g,DeskForm::Mature,LoadPhase::Committed(None))) if self.mature_idle_read==Some(g)=>Some(g),_=>None}
+        match self.current{Some((g,DeskForm::Mature,LoadPhase::Committed(None))) if self.mature_model_read==Some(g)=>Some(g),_=>None}
     }
     fn committed(&self,g:u64)->Option<Option<DeskProfile>>{
         match self.current{Some((epoch,_,LoadPhase::Committed(p))) if epoch==g=>Some(p),_=>None}
@@ -608,19 +623,31 @@ fn ordinary_idle_tracks_only_committed_exact_q_generation(){
 }
 #[cfg(all(feature = "desktop-tauri",test))]
 #[test]
+fn mature_floor_chart_is_load_scoped_and_never_grants_a_desk(){
+    use DeskForm::*;
+    let mut s=DeskLoad::default();let g=s.begin(Mature).unwrap();
+    assert!(!s.mature_chart_ready(g));assert!(s.claim_read(g,Mature));assert!(s.read(g,Mature,None));
+    assert!(!s.mature_chart_ready(g));assert!(s.certify_mature_model_read(g));assert!(s.mature_chart_ready(g));
+    assert!(!s.mature_chart_ready(g+1));assert!(s.commit(g,Mature));assert!(!s.mature_chart_ready(g));
+    assert_eq!(s.committed(g),Some(None));
+    let q=s.begin(Q).unwrap();assert!(s.claim_read(q,Q));assert!(s.read(q,Q,None));
+    assert!(!s.certify_mature_model_read(q));assert!(!s.mature_chart_ready(q));assert!(!s.mature_chart_ready(g));
+}
+#[cfg(all(feature = "desktop-tauri",test))]
+#[test]
 fn dual_idle_has_a_distinct_native_committed_epoch_and_never_a_desk_profile(){
     use DeskForm::*;
     let mut gate=DeskLoad::default();let g=gate.begin(Mature).unwrap();
-    assert!(!gate.certify_mature_idle_read(g));assert!(gate.claim_read(g,Mature));assert!(gate.read(g,Mature,None));
-    assert_eq!(gate.mature_idle_epoch(),None);assert!(gate.certify_mature_idle_read(g));assert_eq!(gate.mature_idle_epoch(),None);
+    assert!(!gate.certify_mature_model_read(g));assert!(gate.claim_read(g,Mature));assert!(gate.read(g,Mature,None));
+    assert_eq!(gate.mature_idle_epoch(),None);assert!(gate.certify_mature_model_read(g));assert_eq!(gate.mature_idle_epoch(),None);
     assert!(gate.commit(g,Mature));assert_eq!(gate.mature_idle_epoch(),Some(g));assert_eq!(gate.committed(g),Some(None));
     assert_eq!(gate.ordinary_idle_epoch(),None);
-    let m=gate.begin(Mature).unwrap();assert_eq!(gate.mature_idle_epoch(),None);assert!(!gate.certify_mature_idle_read(g));
+    let m=gate.begin(Mature).unwrap();assert_eq!(gate.mature_idle_epoch(),None);assert!(!gate.certify_mature_model_read(g));
     assert!(gate.claim_read(m,Mature));assert!(gate.read(m,Mature,None));assert!(gate.commit(m,Mature));assert_eq!(gate.mature_idle_epoch(),None);
     let q=gate.begin(Q).unwrap();assert!(!gate.commit(m,Mature));assert!(gate.claim_read(q,Q));assert!(gate.read(q,Q,Some(DeskProfile::QCombinedDualArm)));
-    assert!(!gate.certify_mature_idle_read(q));assert!(gate.commit(q,Q));assert_eq!(gate.ordinary_idle_epoch(),Some(q));assert_eq!(gate.mature_idle_epoch(),None);
+    assert!(!gate.certify_mature_model_read(q));assert!(gate.commit(q,Q));assert_eq!(gate.ordinary_idle_epoch(),Some(q));assert_eq!(gate.mature_idle_epoch(),None);
     let trial=gate.begin(Mature).unwrap();assert!(gate.claim_read(trial,Mature));assert!(gate.read(trial,Mature,Some(DeskProfile::MatureSingleArm)));
-    assert!(!gate.certify_mature_idle_read(trial));assert!(gate.commit(trial,Mature));assert_eq!(gate.mature_idle_epoch(),None);
+    assert!(!gate.certify_mature_model_read(trial));assert!(gate.commit(trial,Mature));assert_eq!(gate.mature_idle_epoch(),None);
 }
 #[cfg(all(feature = "desktop-tauri",test))]
 #[test]
@@ -704,11 +731,29 @@ pub fn avatar_asset(window:Window,state:State<'_,DesktopHostState>,form: String,
         let profile=actual_desk_profile(f,&bytes,state.mature_desk_trial,state.combined_q_desk_trial||state.combined_q_desk_package);
         let mut gate=state.desk_load.lock().map_err(|_|"无法读取形态装载状态。")?;
         if !gate.read(g,f,profile){return Err("旧形态装载结果。".into());}
-        // The existing walking_profile::verify_asset above already validated
-        // the exact M byte array. This flag does not create a DeskProfile.
-        if state.ordinary_idle_dual&&state.walking_profile.is_some()&&f==DeskForm::Mature
-            &&!gate.certify_mature_idle_read(g){return Err("旧常规版静息绑定。".into());}
+        // Ordinary paired models have already passed the byte check above. The isolated
+        // floor observer can read only the same rounded M, without granting a desk or walk.
+        if f==DeskForm::Mature{
+            let floor=state.mature_floor_rest&&(state.walking_profile==Some(walking_profile::CONTACT_PHASE_ROUNDED)
+                ||state.walking_profile.is_none()&&walking_profile::verify_asset(walking_profile::CONTACT_PHASE_ROUNDED,"mature",&bytes));
+            if (floor||state.ordinary_idle_dual&&state.walking_profile.is_some())&&!gate.certify_mature_model_read(g){
+                return Err("旧常规版形态绑定。".into());
+            }
+        }
     }
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[cfg(feature = "desktop-tauri")]
+#[tauri::command]
+pub fn avatar_mature_floor_rest_chart(window:Window,state:State<'_,DesktopHostState>,model_epoch:u64)->Result<tauri::ipc::Response,String>{
+    if window.label()!="main"||window.app_handle().config().identifier!=PREVIEW_ID||!state.preview_air_ball||!state.mature_floor_rest{
+        return Err("当前形态没有常规版地坐裁片。".into());
+    }
+    let gate=state.desk_load.lock().map_err(|_|"无法读取形态装载状态。")?;
+    if !gate.mature_chart_ready(model_epoch){return Err("地坐裁片与实际装载的常规版不匹配。".into());}
+    let exe=std::env::current_exe().map_err(|_|"地坐裁片不可用。")?;
+    let bytes=model_chart::mature_floor_rest(&exe).ok_or("地坐裁片不可用或已变更。")?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -873,6 +918,9 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     result["anatomicalPassiveLivePath"]=(state.preview_air_ball && verification::anatomical_touch_live_path() && std::env::var("AQUA_ANATOMICAL_PASSIVE_PATH").ok().as_deref()==Some("1")).into();
     result["anatomicalPassiveDiagnostic"]=(state.preview_air_ball && verification::anatomical_touch_live_path() && std::env::var("AQUA_ANATOMICAL_PASSIVE_PATH").ok().as_deref()==Some("1") && std::env::var("AQUA_ANATOMICAL_PASSIVE_DIAGNOSTIC").ok().as_deref()==Some("1")).into();
     result["anatomicalPassiveBrowser"]=(state.preview_air_ball && verification::anatomical_passive_browser_path()).into();
+    if state.mature_floor_rest{
+        result["matureFloorRest"]=serde_json::json!({"enabled":true,"modelSha256":walking_profile::M_ROUNDED,"chartSha256":model_chart::FLOOR_REST_SHA});
+    }
     if let Some(profile)=state.anatomical_rest_profile{result["anatomicalRestProfile"]=profile.into();}
     result["groundWalkCheck"]=walk_verification::status(&app.config().identifier,&state);
     if let Some(profile)=state.walking_profile{

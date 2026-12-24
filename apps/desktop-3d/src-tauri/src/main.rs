@@ -100,6 +100,8 @@ pub struct DesktopHostState {
     #[cfg(feature = "desktop-tauri")]
     reviewed_rear_hair: bool,
     #[cfg(feature = "desktop-tauri")]
+    mature_floor_rest: bool,
+    #[cfg(feature = "desktop-tauri")]
     rear_hair_quiet_idle_trial: bool,
     #[cfg(feature = "desktop-tauri")]
     ordinary_idle_profile: bool,
@@ -183,6 +185,8 @@ impl DesktopHostState {
             anatomical_rest_profile: None,
             #[cfg(feature = "desktop-tauri")]
             reviewed_rear_hair: false,
+            #[cfg(feature = "desktop-tauri")]
+            mature_floor_rest: false,
             #[cfg(feature = "desktop-tauri")]
             rear_hair_quiet_idle_trial: false,
             #[cfg(feature = "desktop-tauri")]
@@ -507,6 +511,7 @@ fn main() {
             desktop::avatar_begin_load,
             desktop::avatar_asset,
             desktop::avatar_q_rear_hair_chart,
+            desktop::avatar_mature_floor_rest_chart,
             desktop::avatar_form,
             desktop::window_location,
             desktop::toy_scale,

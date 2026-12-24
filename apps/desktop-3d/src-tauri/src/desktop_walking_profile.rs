@@ -22,7 +22,7 @@ fn marker_profile(bytes:&[u8])->Option<&'static str>{
         (3,CONTACT_PHASE_ROUNDED,M_ROUNDED)=>Some(CONTACT_PHASE_ROUNDED),_=>None
     }
 }
-fn sha_matches(bytes:&[u8],expected:&str)->bool{
+pub(super) fn sha_matches(bytes:&[u8],expected:&str)->bool{
     Sha256::digest(bytes).iter().map(|b|format!("{b:02x}")).collect::<String>()==expected
 }
 pub(super) fn model_digest(profile:&str,form:&str)->Option<&'static str>{
