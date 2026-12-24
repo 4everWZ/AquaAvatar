@@ -299,8 +299,69 @@ def contact_flags(rows):
     return foot, np.asarray([flag(r.get("established")) for r in rows], dtype=np.int8)
 
 
-def rig_observations(glb,capture,render,video,model_height,out,report_out):
+def sparse_material_picks(glb, capture, g, meta, rec, pts, height):
+    """Certify the sparse *before-step* picks in the archived protocol-2 probe.
+
+    Unlike projected joints, these points won a depth test in the input camera.
+    Unobserved ticks/views stay unlabelled. OFF suppresses response, not sight.
+    """
+    import hashlib
+    if (meta.get("contactProtocol")!=2 or rec.get("contactProtocol")!=2
+            or rec.get("mode")!="matched-material-only-press"
+            or Path(capture).name!="daily-review-poses.json"):
+        raise ValueError("Material picks require the registered protocol-2 press capture")
+    ws=meta.get("hitWitnesses")
+    if not isinstance(ws,list) or not 1<=len(ws)<=32 or ws!=rec.get("hitWitnesses"):
+        raise ValueError("Missing or mismatched depth-winning input receipts")
+    # Unlike an FK-only import, a triangle ID and barycentrics refer to an exact mesh.
+    with Path(glb).open("rb") as f:
+        if hashlib.file_digest(f,"sha256").hexdigest()!=rec["identity"].get("asset"):
+            raise ValueError("Actual GLB differs from the recorded material-pick asset")
+    mesh=ws[0]["mesh"]; prim=ws[0]["primitive"]
+    instances=[i for i,n in enumerate(g["nodes"]) if n.get("mesh")==mesh]
+    if len(instances)!=1: raise ValueError("Material mesh must identify one captured node")
+    samples=[]
+    for w in ws:
+        tick=w["tick"]
+        if (type(tick) is not int or not 1<=tick<len(pts) or (w["mesh"],w["primitive"])!=(mesh,prim)
+                or w.get("visibleTriangle")!=w["triangle"] or type(w.get("applied")) is not bool
+                or w["applied"]!=(meta["response"]=="on")):
+            raise ValueError("Unregistered material hit or response condition")
+        site=np.asarray(w["visiblePoint"],dtype=float)
+        xy=np.asarray(w["screen"],dtype=float)
+        if site.shape!=(3,) or not np.isfinite(site).all() or xy.shape!=(2,) or not np.isfinite(xy).all() or np.any((xy<0)|(xy>=1)):
+            raise ValueError("Invalid actual material hit or input pixel")
+        # The input capture draws and picks the live pose before that tick's engine.step.
+        # It uses the raw 800×800 input canvas, even when its orbit differs from a film panel.
+        cam=camera_for(np.deg2rad(float(w["inputYaw"])),height,[0,0,800,800],0,800,800,800)
+        center=np.floor(xy*800)+.5
+        px_error=float(np.linalg.norm(project(cam,site)-center))
+        if not np.isfinite(px_error) or px_error>.1: raise ValueError("Surface did not reproject to the actual input pixel")
+        samples.append(dict(site=w["site"],eventTick=tick,poseFrame=tick-1,
+            poseTimeSeconds=float(pts[tick-1]-pts[0]),eventTimeSeconds=float(pts[tick]-pts[0]),
+            mesh=mesh,primitive=prim,triangle=w["visibleTriangle"],indices=w["indices"],
+            barycentric=w["visibleBarycentric"],modelPoint=site.tolist(),inputCameraP=cam.tolist(),
+            inputDimensions=[800,800],inputPixelCenter=center.tolist(),inputYawDegrees=w["inputYaw"],
+            visibleInInputCamera=True,responseApplied=w["applied"],force=None,pixelReprojectionError=px_error))
+    # Reuse the same post-skin evaluator used for garment/leaf analysis. Validate the
+    # recorded vertex triplet against the GLB and recover the exact hit, not the centroid.
+    query={"node":instances[0],"ticks":[x["poseFrame"] for x in samples],"parts":[{"primitive":prim,
+        "faces":[x["triangle"] for x in samples],"indices":[x["indices"] for x in samples],
+        "barycentric":[x["barycentric"] for x in samples]}]}
+    evaluator=Path(__file__).resolve().parents[1]/"art-pipeline"/"direct3d"/"scripts"/"evaluated_tail_markers.mjs"
+    raw=subprocess.check_output(["node",str(evaluator),str(glb),str(Path(capture).parent)],
+                                input=json.dumps(query).encode("utf-8"))
+    points=np.frombuffer(raw,dtype="<f4").reshape(len(samples),len(samples),3)
+    for i,sample in enumerate(samples):
+        mm=float(np.linalg.norm(points[i,i]-np.asarray(sample["modelPoint"]))*1000)
+        if not np.isfinite(mm) or mm>.1: raise ValueError("Captured material point disagrees with posed source geometry")
+        sample["skinnedMaterialErrorMm"]=mm
+    return samples
+
+
+def rig_observations(glb,capture,render,video,model_height,out,report_out,material_picks=False):
     if Path(out).exists() or Path(report_out).exists(): raise FileExistsError("Use new observation and report output paths")
+    if Path(out).resolve()==Path(report_out).resolve(): raise ValueError("Use distinct array and report output paths")
     g=rig_json(glb); meta=read_json(capture); rec=read_json(render)
     names=[n.get("name","") for n in g["nodes"]]
     if names!=meta["nodeNames"]: raise ValueError("GLB node names/order differ")
@@ -355,6 +416,7 @@ def rig_observations(glb,capture,render,video,model_height,out,report_out):
     W,H,pts=probe_video(video)
     if (W,H)!=(rec["width"],rec["height"]) or len(pts)!=F or np.max(abs((pts-pts[0])-np.arange(F)/hz))>1e-5:
         raise ValueError("Video timestamp/pose mismatch")
+    picks=sparse_material_picks(glb,capture,g,meta,rec,pts,model_height) if material_picks else None
     cameras=np.array([camera_for(c["yaw"],model_height,c["crop"],top,h)
                       for c,(top,h) in zip(rec["cameras"],CAPTURE_PANELS)])
     projected=np.array([project(P,positions) for P in cameras])
@@ -399,6 +461,7 @@ def rig_observations(glb,capture,render,video,model_height,out,report_out):
       "twoViewExactGeometryMm":stat(clean_errors),"twoViewInjectedOnePxNoisePositionMm":stat(two_err),
       "twoViewReprojectionPx":stat(pixel_err),"singleViewDepthMissingCorrectly":missing,
       "measuredPoints":n,"limits":"No image tracker called. Projected joints are not visible material points; noise+mask prescribed, not measured. No training or runtime change. Foot proxies are not reaction force. Root/rig chart kept separate."}
+    if picks is not None: report["materialPicks"]=picks
     write_json(report_out,report);print(json.dumps(report,indent=2))
 
 
@@ -409,7 +472,8 @@ if __name__ == "__main__":
     for name in ["video","labels","out"]:v.add_argument("--"+name,required=True)
     r=cmd.add_parser("rig")
     for name in ["glb","capture","render","video","out","report"]:r.add_argument("--"+name,required=True)
+    r.add_argument("--material-picks",action="store_true",help="Export and verify sparse depth-winning protocol-2 surface receipts using Node")
     r.add_argument("--model-height",type=float,help="Optional assertion; height is read from the GLB")
     a=ap.parse_args()
     if a.command=="video":video_observations(a.video,a.labels,a.out)
-    else:rig_observations(a.glb,a.capture,a.render,a.video,a.model_height,a.out,a.report)
+    else:rig_observations(a.glb,a.capture,a.render,a.video,a.model_height,a.out,a.report,a.material_picks)

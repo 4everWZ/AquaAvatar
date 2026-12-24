@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 from contextlib import redirect_stdout
@@ -8,7 +9,7 @@ from unittest.mock import patch
 import numpy as np
 from motion_acquisition import (
     camera_for, capture_height, contact_flags, patch_match, project, trace_between,
-    triangulate, verify_capture_pair, video_observations,
+    triangulate, verify_capture_pair, video_observations, sparse_material_picks,
 )
 
 
@@ -72,6 +73,37 @@ class AcquisitionReceiptTests(unittest.TestCase):
                         {"type":"VEC3","min":[0,0,0],"max":[1,1.48,1]}]}
         self.assertAlmostEqual(capture_height(g),1.60)
         with self.assertRaises(ValueError): capture_height(g,1.2)
+
+    def test_depth_winner_is_the_prior_input_pose_not_the_stimulus_result(self):
+        with TemporaryDirectory() as tmp:
+            folder=Path(tmp); glb=folder/"known.glb"; glb.write_bytes(b"synthetic identity")
+            height=1.0; yaw=1.2; cam=camera_for(yaw,height,[0,0,800,800],0,800,800,800)
+            pixel=np.array([420.5,670.5]); point=np.linalg.solve(cam[:,:3],np.r_[pixel*2,2]-cam[:,3])
+            w={"site":"test leaf","mesh":2,"primitive":0,"triangle":7,"visibleTriangle":7,
+               "visibleBarycentric":[.2,.5,.3],"indices":[9,5,1],"visiblePoint":point.tolist(),
+               "screen":((pixel+[.25,-.25])/800).tolist(),"inputYaw":float(np.rad2deg(yaw)),
+               "tick":2,"applied":False}
+            identity={"asset":hashlib.sha256(glb.read_bytes()).hexdigest()}
+            meta={"contactProtocol":2,"response":"off","hitWitnesses":[w]}
+            rec={"contactProtocol":2,"mode":"matched-material-only-press","identity":identity,"hitWitnesses":[w]}
+            args=(glb,folder/"daily-review-poses.json",{"nodes":[{"mesh":2}]},meta,rec,np.array([7.,7.04,7.10]),height)
+            def evaluate(_cmd,input):
+                query=json.loads(input)
+                self.assertEqual(query["ticks"],[1])
+                self.assertEqual(query["parts"][0]["barycentric"],[[.2,.5,.3]])
+                self.assertEqual(query["parts"][0]["indices"],[[9,5,1]])
+                return point.astype("<f4").tobytes()
+            with patch("motion_acquisition.subprocess.check_output",side_effect=evaluate):
+                hit=sparse_material_picks(*args)[0]
+                self.assertTrue(hit["visibleInInputCamera"])
+                self.assertFalse(hit["responseApplied"]); self.assertIsNone(hit["force"])
+                self.assertAlmostEqual(hit["poseTimeSeconds"],.04); self.assertAlmostEqual(hit["eventTimeSeconds"],.10)
+                self.assertLess(hit["pixelReprojectionError"],1e-8)
+                self.assertLess(hit["skinnedMaterialErrorMm"],.001)
+                w["visibleTriangle"]=8
+                with self.assertRaisesRegex(ValueError,"Unregistered"): sparse_material_picks(*args)
+                w["visibleTriangle"]=7; w["screen"]=[.2,.5]
+                with self.assertRaisesRegex(ValueError,"reproject"): sparse_material_picks(*args)
 
     def test_video_only_keeps_observed_times_masks_and_no_metric_depth(self):
         with TemporaryDirectory() as tmp:
