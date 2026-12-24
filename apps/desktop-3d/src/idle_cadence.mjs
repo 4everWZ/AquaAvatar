@@ -12,15 +12,16 @@ export function idleModelDigest(policy,form){
 }
 const POINTER_VALID_MS=200; // Existing 45ms probe; bounded even if a later routing IPC hangs.
 export function createIdleAdmission(){
- let revision=0,quietAt=null,pointer=null,pointerAt=null,lastPointerStart=-Infinity;
- function revoke(){revision++;quietAt=null;pointer=null;pointerAt=null;lastPointerStart=-Infinity;}
+ let revision=0,quietAt=null,quietScope=null,pointer=null,pointerAt=null,lastPointerStart=-Infinity;
+ function revoke(){revision++;quietAt=quietScope=null;pointer=null;pointerAt=null;lastPointerStart=-Infinity;}
  return {
    invalidate:revoke,
    reset:revoke,
    ticket(){return revision;},
-   observe(ticket,busy,sent,received){
+   observe(ticket,busy,sent,received,scope=null){
      if(ticket!==revision)return false;
      quietAt=busy===false&&Number.isFinite(sent)&&received>=sent&&received-sent<=2000?sent:null;
+     quietScope=quietAt===null?null:scope;
      return quietAt!==null;
    },
    pointer(ticket,near,started,received){
@@ -31,8 +32,8 @@ export function createIdleAdmission(){
      pointerAt=pointer===null?null:started;
      return pointer===false;
    },
-   busy(now){
-     return pointer!==false||pointerAt===null||quietAt===null||!Number.isFinite(now)
+   busy(now,scope=null){
+     return quietScope!==scope||pointer!==false||pointerAt===null||quietAt===null||!Number.isFinite(now)
        ||now<pointerAt||now-pointerAt>POINTER_VALID_MS||now<quietAt||now-quietAt>2500;
    },
    state(){return {pointer,pointerAt,quietAt,revision};}
@@ -91,10 +92,53 @@ export function ordinaryIdleBody(frame,{modelBound,permitKnown,geometryKnown}={}
     frame.footContacts?.L?.planted===true&&frame.footContacts?.R?.planted===true&&
     !frame.routeSupport?.active&&!frame.routeSupport?.failed);
 }
-export function ordinaryIdleReadback(result,modelEpoch,modelBound,permitKnown){
+// One posture gate feeds the actual RAF decision. A settled floor plan has
+// seated=1; it must not pass through the idle motor's all-zero weight test.
+export function quietBodyTask(frame,posture,life,floorPlan=null){
+ if(!frame||frame.locomotion!=='ground'||posture!==life||!Array.isArray(frame.rootVelocity)||frame.rootVelocity.length!==3||
+    !frame.rootVelocity.every(Number.isFinite)||Math.hypot(...frame.rootVelocity)>=.008)return false;
+ if(posture==='sit')return floorPlan!==null&&frame.activityPlan===floorPlan;
+ const a=frame.activityPose;
+ return posture==='idle'&&a!=null&&Object.values(a).every(v=>Number.isFinite(v)&&Math.abs(v)<.01);
+}
+export function ordinaryIdleReadback(result,modelEpoch,modelBound,permitKnown,floor=null){
  if(!modelBound||!permitKnown||!Number.isSafeInteger(modelEpoch)||modelEpoch<1||result?.idleModelEpoch!==modelEpoch||
     typeof result.idleInteraction!=='boolean'||typeof result.blocked!=='boolean'||!result.life)return undefined;
  const life=result.life;
- return result.idleInteraction||result.blocked||(life.display_posture??life.posture)!=='idle'||!!life.motion||!!life.toys||
-    !!life.pending||!!life.tail;
+ const posture=life.display_posture??life.posture;
+ // Only the already-presented current native sit revision can provide a
+ // scoped quiet receipt. The original standing-idle result stays unchanged.
+ const seated=posture==='sit'&&life.posture==='sit'&&floor&&!floor.moodChanged&&ordinaryFloorSitReceipt(floor.plan,floor.receipt,modelEpoch,life.revision);
+ return result.idleInteraction||result.blocked||(posture!=='idle'&&!seated)||!!life.motion||!!life.toys||
+    !!life.pending||!!life.tail||Boolean(seated&&(result.play_bubble===true||result.air_ball||result.own_air_ball));
+}
+
+// The actual activity receipt is a visual witness from its existing owner.
+// A textual sit or an old renderer's floor marker grants no cadence.
+export function ordinaryIdleObservation(result,modelEpoch,modelBound,permitKnown,floor=null){
+ const busy=ordinaryIdleReadback(result,modelEpoch,modelBound,permitKnown,floor);
+ return {busy,scope:busy===false&&(result.life.display_posture??result.life.posture)==='sit'?floor.plan:null};
+}
+export function ordinaryFloorSitReceipt(plan,receipt,modelEpoch,revision){
+ return !!(Number.isSafeInteger(modelEpoch)&&modelEpoch>0&&Number.isSafeInteger(revision)&&revision>0&&
+   plan?.status==='selected'&&plan.provider==='desktop_ground_rest'&&plan.activity==='sit'&&plan.support==='floor'&&
+   plan.motor==='idle'&&plan.object===null&&plan.modelEpoch===modelEpoch&&plan.revision===revision&&
+   receipt?.plan===plan&&receipt.modelEpoch===modelEpoch&&receipt.revision===revision&&receipt.floorHeld===true&&receipt.object===null);
+}
+export function ordinaryFloorSitBody(frame,{form,floor,plan,receipt,modelEpoch,modelBound,permitKnown,geometryKnown}={}){
+ if(!ordinaryIdleBody(frame,{modelBound,permitKnown,geometryKnown})||!ordinaryFloorSitReceipt(plan,receipt,modelEpoch,plan?.revision)||
+    frame.activityPlan!==plan||floor?.bound!==true||floor.active!==true||floor.held!==true||floor.wanted!==true||floor.leaving!==false||floor.waitingDraw!==false||
+    floor.activity!=='sit'||floor.sleep!==0)return false;
+ const marker=form==='chibi'&&!frame.matureFloorRest?frame.floorSquatReview:
+     form==='mature'&&!frame.floorSquatReview?frame.matureFloorRest:null;
+ if(!marker||marker.version!==(form==='chibi'?'q-floor-squat-review-v1':'mature-floor-rest-b90-v1')||
+    !Number.isFinite(marker.time)||marker.time<=0||marker.time!==floor.time||
+    !Array.isArray(marker.origin)||!marker.origin.every(Number.isFinite)||marker.origin.length!==3||!Array.isArray(frame.rootPosition)||frame.rootPosition.length!==3||!frame.rootPosition.every(Number.isFinite)||
+    Math.hypot(...marker.origin.map((v,i)=>v-frame.rootPosition[i]))>=1e-4||
+    !Number.isFinite(marker.yaw)||!Number.isFinite(frame.rootYaw)||Math.abs(Math.atan2(Math.sin(marker.yaw-frame.rootYaw),Math.cos(marker.yaw-frame.rootYaw)))>=1e-4)return false;
+ const a=frame.activityPose;
+ return !!(a&&Number.isFinite(a.seated)&&a.seated>=.999&&a.seated<=1.001&&Object.entries(a).every(([k,v])=>Number.isFinite(v)&&(k==='seated'||Math.abs(v)<.01))&&
+    (frame.certifiedFloorNap==null||Number.isFinite(frame.certifiedFloorNap)&&Math.abs(frame.certifiedFloorNap)<.01)&&
+    Array.isArray(frame.rootVelocity)&&frame.rootVelocity.length===3&&frame.rootVelocity.every(Number.isFinite)&&Math.hypot(...frame.rootVelocity)<.008&&['L','R'].every(side=>['x','y','z'].every(k=>Number.isFinite(frame.footContacts[side][k]))&&Math.abs(frame.footContacts[side].y)<.005)&&
+    !frame.tactile&&!frame.tailMotionOwned&&!frame.toyReach&&!frame.ownedForearmSupport&&!frame.ownedForearmEgress);
 }

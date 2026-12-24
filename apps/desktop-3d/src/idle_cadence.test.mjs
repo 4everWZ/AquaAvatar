@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {createIdleCadence,createIdleAdmission,pairedBodyDts,selectOrdinaryIdle,ordinaryIdleBody,ordinaryIdleReadback,idleModelDigest,DUAL_IDLE_PROFILE,ROUNDED_DUAL_IDLE_PROFILE} from './idle_cadence.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {createIdleCadence,createIdleAdmission,pairedBodyDts,selectOrdinaryIdle,ordinaryIdleBody,ordinaryIdleReadback,ordinaryIdleObservation,ordinaryFloorSitBody,quietBodyTask,ordinaryFloorSitReceipt,idleModelDigest,DUAL_IDLE_PROFILE,ROUNDED_DUAL_IDLE_PROFILE} from './idle_cadence.mjs';
 test('fresh away, unknown, delayed native reply, lost acknowledgement and revision',()=>{
  const a=createIdleAdmission();let t=a.ticket();
  assert.equal(a.busy(1),true);assert.equal(a.observe(t,false,1,2),true);assert.equal(a.busy(2),true);
@@ -79,4 +79,58 @@ test('rounded dual quiet policy belongs to its own contact-phase pair only',()=>
  assert.equal(idleModelDigest(ROUNDED_DUAL_IDLE_PROFILE,'mature'),'b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b');
  assert.equal(idleModelDigest(ROUNDED_DUAL_IDLE_PROFILE,'chibi'),idleModelDigest(DUAL_IDLE_PROFILE,'chibi'));
  assert.equal(idleModelDigest(ROUNDED_DUAL_IDLE_PROFILE,'toString'),null);
+});
+
+test('awake sit needs a current native scoped revision, actual drawn held floor, correct form and both planted feet',()=>{
+ const modelEpoch=7,revision=9,plan={status:'selected',provider:'desktop_ground_rest',activity:'sit',support:'floor',motor:'idle',object:null,modelEpoch,revision};
+ const receipt={plan,modelEpoch,revision,object:null,floorHeld:true};
+ const floor={bound:true,active:true,held:true,wanted:true,leaving:false,waitingDraw:false,activity:'sit',sleep:0,time:1.42};
+ const p={activityPlan:plan,activityPose:{seated:1,read:0,nap:0,eat:0,bite:0},locomotion:'ground',rootPosition:[0,0,0],rootVelocity:[0,0,0],rootYaw:0,
+  footContacts:{L:{planted:true,x:-.062,y:0,z:0},R:{planted:true,x:.062,y:0,z:0}},
+  floorSquatReview:{version:'q-floor-squat-review-v1',time:floor.time,yaw:0,origin:[0,0,0]}};
+ const gate={form:'chibi',floor,plan,receipt,modelEpoch,modelBound:true,permitKnown:true,geometryKnown:true};
+ assert.ok(ordinaryFloorSitReceipt(plan,receipt,modelEpoch,revision));
+ assert.ok(ordinaryFloorSitBody(p,gate));
+ const m={...p,floorSquatReview:null,matureFloorRest:{...p.floorSquatReview,version:'mature-floor-rest-b90-v1',time:4.2}};
+ assert.ok(ordinaryFloorSitBody(m,{...gate,form:'mature',floor:{...floor,time:4.2}}));
+ assert.equal(ordinaryFloorSitBody(m,gate),false);
+ for(const bad of [{modelBound:false},{permitKnown:false},{geometryKnown:false},{modelEpoch:8},{receipt:null},{receipt:{...receipt,plan:{...plan}}},{receipt:{...receipt,floorHeld:false}},{receipt:{...receipt,object:'book'}}])assert.equal(ordinaryFloorSitBody(p,{...gate,...bad}),false);
+ for(const bad of [{held:false},{leaving:true},{waitingDraw:true},{wanted:false},{sleep:.02},{activity:'nap'},{time:1.35}])assert.equal(ordinaryFloorSitBody(p,{...gate,floor:{...floor,...bad}}),false);
+ for(const bad of [{floorSquatReview:null},{matureFloorRest:m.matureFloorRest},{rootYaw:.1},{rootPosition:[.001,0,0]},{rootVelocity:[.02,0,0]},{certifiedFloorNap:.2},{tactile:{region:'face'}},{tailMotionOwned:true},{toyReach:true},{activityPlan:{...plan}},{activityPose:{...p.activityPose,read:.2}},{activityPose:{...p.activityPose,seated:.95}},{footContacts:{...p.footContacts,R:{...p.footContacts.R,planted:false}}}])assert.equal(ordinaryFloorSitBody({...p,...bad},gate),false);
+ const result={idleModelEpoch:modelEpoch,idleInteraction:false,blocked:false,life:{revision,posture:'sit',display_posture:'sit'}};
+ const f={plan,receipt};assert.equal(ordinaryIdleReadback(result,modelEpoch,true,true,f),false);
+ assert.deepEqual(ordinaryIdleObservation(result,modelEpoch,true,true,f),{busy:false,scope:plan});
+ assert.deepEqual(ordinaryIdleObservation(result,modelEpoch,true,true,{...f,moodChanged:true}),{busy:true,scope:null});
+ assert.deepEqual(ordinaryIdleObservation({...result,life:{posture:'idle'}},modelEpoch,true,true,f),{busy:false,scope:null});
+ for(const bad of [{revision:revision+1},{display_posture:'nap'},{posture:'nap'},{motion:{}},{pending:'nap'},{toys:{}},{tail:{}}])assert.equal(ordinaryIdleReadback({...result,life:{...result.life,...bad}},modelEpoch,true,true,f),true);
+ for(const bad of [{idleInteraction:true},{blocked:true},{play_bubble:true},{own_air_ball:3},{air_ball:{}}])assert.equal(ordinaryIdleReadback({...result,...bad},modelEpoch,true,true,f),true);
+ assert.equal(ordinaryIdleReadback(result,modelEpoch,true,true),true);
+ assert.equal(ordinaryIdleReadback({...result,idleModelEpoch:8},modelEpoch,true,true,f),undefined);
+ const adm=createIdleAdmission(),t=adm.ticket();adm.observe(t,false,1,2,plan);adm.pointer(t,false,2,3);
+ assert.equal(adm.busy(3,plan),false);assert.equal(adm.busy(3),true);assert.equal(adm.busy(3,{...plan}),true);
+ adm.invalidate();assert.equal(adm.observe(t,false,4,5,plan),false);assert.equal(adm.busy(5,plan),true);
+ adm.observe(adm.ticket(),false,6,7);adm.pointer(adm.ticket(),false,6,7);assert.equal(adm.busy(7),false);assert.equal(adm.busy(7,plan),true);
+});
+test('same real-time cadence accumulated elapsed for held sit, then immediate full-rate on cue/release/nap, no catch-up burst',()=>{
+ const c=createIdleCadence();let last=null,body=0,paired=0,draws=0,steps=0;
+ for(let i=0;i<165*10;i++){
+   const time=i*1000/165,quiet=i<165*7||i>=165*8,expressing=i%330>=310&&i%330<=329;
+   const change=c.tick(time,quiet,expressing);
+   if(!quiet||expressing)assert.equal(change,'normal');
+   if(change==='skip')continue;
+   const elapsed=last===null?0:(time-last)/1000;
+   const parts=change==='paired'?pairedBodyDts(elapsed):[Math.min(.05,elapsed)];
+   if(change==='paired'){paired++;assert.ok(parts.length<=2);}
+   body+=parts.reduce((a,b)=>a+b,0);steps+=parts.length;draws++;last=time;
+ }
+ assert.ok(paired>80&&draws<1300&&steps>=draws&&Math.abs(body-last/1000)<.001);
+ c.wake(10010);assert.equal(c.tick(10012,true,false),'normal');
+ assert.equal(c.tick(12000,true,false),'normal');assert.equal(c.diagnostics().largeGaps,1);
+});
+
+test('the RAF posture gate accepts the actual held seated weight, never a stale or transitioning task',()=>{
+ const plan={},sit={activityPlan:plan,activityPose:{seated:1,read:0},locomotion:'ground',rootVelocity:[0,0,0]};
+ assert.equal(quietBodyTask(sit,'sit','sit',plan),true);
+ for(const [body,posture,life,owner] of [[sit,'sit','idle',plan],[sit,'sit','sit',{}],[sit,'sit','sit',null],[sit,'idle','idle',null],[sit,'nap','nap',plan],[{...sit,rootVelocity:[NaN,0,0]},'sit','sit',plan],[{...sit,locomotion:'swim'},'sit','sit',plan]])assert.equal(quietBodyTask(body,posture,life,owner),false);
+ assert.equal(quietBodyTask({...sit,activityPose:{seated:0,read:0}},'idle','idle',null),true);
 });

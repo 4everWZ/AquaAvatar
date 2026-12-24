@@ -364,7 +364,13 @@ pub(super) fn idle_lifecycle_trial()->bool{idle_resource_trial()&&std::env::args
 #[cfg(feature = "desktop-tauri")]
 pub(super) fn awake_sit_trial()->bool {
     let args=std::env::args().skip(1).collect::<Vec<_>>();
-    packaged_resource_check() && args.len()==4 && ["--verify-actions","--require-isolated-preview","--with-resource-check","--with-awake-sit"].iter().all(|wanted|args.iter().filter(|a|a.as_str()==*wanted).count()==1)
+    let existing=packaged_resource_check() && args.len()==4 && ["--verify-actions","--require-isolated-preview","--with-resource-check","--with-awake-sit"].iter().all(|wanted|args.iter().filter(|a|a.as_str()==*wanted).count()==1);
+    // Reuse the exact private ordinary marker/rollback observer, not a new
+    // application flag or enabled resource-trial clock. Setup independently
+    // requires PREVIEW_ID and the same non-input scratch profile.
+    existing || (std::env::var("AQUA_VERIFY_AWAKE_SIT_CADENCE").as_deref()==Ok("1") &&
+        std::env::var("AQUA_VERIFY_FLOOR_SIT").as_deref()==Ok("1") &&
+        super::idle_profile::observer_admitted(super::PREVIEW_ID,&args))
 }
 #[cfg(feature = "desktop-tauri")]
 pub(super) fn cranial_cost_trial()->bool {
@@ -548,7 +554,7 @@ pub(super) fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<Stri
         return std::fs::write(dir.join("mature-floor-tail.png"),png).map_err(|e|e.to_string());
     }
     if kind.as_deref()==Some("awake_sit"){
-        if !awake_sit_trial(){return Err("仅隔离坐姿核验。".into());}
+        if !awake_sit_trial()||!window.app_handle().state::<DesktopHostState>().preview_air_ball||window.app_handle().config().identifier!=super::PREVIEW_ID{return Err("仅隔离坐姿核验。".into());}
         let dir=scratch_review_profile().ok_or("专用采集目录无效。")?;
         return std::fs::write(dir.join("awake-sit-sheet.png"),png).map_err(|e|e.to_string());
     }

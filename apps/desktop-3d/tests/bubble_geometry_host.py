@@ -141,8 +141,12 @@ def main():
     parser.add_argument('--system-renderer',action='store_true',help='Use the WebView2 system graphics backend on the private desktop; report its observed adapter.')
     parser.add_argument('--touch-at',choices=('arrival','flight'),help='Touch Aqua once on arrival or during her spontaneous bubble; compare the rest of the same visit.')
     opts=parser.parse_args()
+    floor_pair=bool(opts.with_awake_sit and opts.test_package_idle_profile)
+    floor_modes={'with_awake_sit','with_floor_sit','expect_mature_floor_rest'} if floor_pair else set()
+    if floor_pair and not (opts.test_package_idle_profile in ('active','rollback') and opts.with_floor_sit and opts.expect_mature_floor_rest and opts.expect_rounded_dual_idle_profile and opts.expect_rear_hair_idle_trial and not opts.with_walk_read_handoff):
+        parser.error('Paired seated observation requires the ordinary rounded two-form package, reviewed rear and actual floor owner')
     if opts.test_package_idle_profile:
-        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_idle_profile','expect_rear_hair_idle_trial','expect_dual_idle_profile','expect_rounded_dual_idle_profile','with_walk_read_handoff')]
+        mixed=[k for k,v in vars(opts).items() if v and k not in {'package','system_renderer','test_package_idle_profile','expect_rear_hair_idle_trial','expect_dual_idle_profile','expect_rounded_dual_idle_profile','with_walk_read_handoff'}|floor_modes]
         if not opts.package or not opts.system_renderer or mixed:parser.error('Ordinary idle profile observation requires only --package, --system-renderer and --test-package-idle-profile')
     if opts.with_walk_read_handoff and not (opts.test_package_idle_profile=='active' and opts.expect_rounded_dual_idle_profile and opts.expect_rear_hair_idle_trial):parser.error('--with-walk-read-handoff needs the exact rounded active ordinary observer')
     if opts.expect_rounded_dual_idle_profile and opts.expect_dual_idle_profile:parser.error('Select one exact dual marker expectation')
@@ -151,7 +155,7 @@ def main():
     if opts.expect_rear_hair_idle_trial and opts.test_package_idle_profile not in ('active','rollback'):parser.error('Rear paint idle trial requires the exact active or full-rate observer')
     if opts.expect_mature_floor_rest and not (opts.with_floor_sit and opts.with_awake_sit):parser.error('--expect-mature-floor-rest requires an ordinary awake ground-rest observation')
     if opts.with_floor_sit and not opts.with_awake_sit:parser.error('--with-floor-sit requires --with-awake-sit')
-    if opts.with_awake_sit:
+    if opts.with_awake_sit and not floor_pair:
         mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_resource','with_awake_sit','with_floor_sit','expect_mature_floor_rest')]
         if not opts.package or not opts.system_renderer or not opts.test_package_resource or mixed:parser.error('Awake sit requires only isolated package system renderer and resource observer')
     if opts.with_cranial_cost:
@@ -282,6 +286,8 @@ def main():
             os.environ.update(AQUA_VERIFY_PRIVATE_DESKTOP=name, WEBVIEW2_USER_DATA_FOLDER=profile)
             if opts.with_walk_read_handoff:os.environ["AQUA_VERIFY_WALK_READ_HANDOFF"]="1"
             else:os.environ.pop("AQUA_VERIFY_WALK_READ_HANDOFF",None)
+            if floor_pair:os.environ['AQUA_VERIFY_AWAKE_SIT_CADENCE']='1'
+            else:os.environ.pop('AQUA_VERIFY_AWAKE_SIT_CADENCE',None)
             if opts.with_floor_sit:os.environ["AQUA_VERIFY_FLOOR_SIT"]="1"
             else:os.environ.pop("AQUA_VERIFY_FLOOR_SIT",None)
             if opts.with_anatomical_live_path:os.environ["AQUA_ANATOMICAL_LIVE_PATH"]="1"
@@ -453,7 +459,18 @@ def main():
                         try:report['jobWindows'][name]=summarize_window(samples)
                         except (ValueError,IndexError) as error:report['jobWindows'][name]={'error':str(error)}
                     rows=report.get('rows',[]);sheet=Path(profile)/'awake-sit-sheet.png'
-                    good=result.value==0 and report.get('passed') is True and report.get('awakeSit') is True and [r['form'] for r in rows]==['chibi','mature'] and all(r['actualSit']==r['total'] and r['peaks']>=4 and r['open']/r['total']>.85 and r['touch']['accepted']==1 and r['wakeByBodyTap']['receipts']==1 and r['wakeByBodyTap']['posture']=='idle' and r['wakeByBodyTap']['blink']<.07 and r['paired']==0 for r in rows) and not resource_errors and resource_active[0] is None and set(report['jobWindows'])=={'a','a2'} and all('error' not in w for w in report['jobWindows'].values()) and sheet.is_file() and len(report.get('witnesses',[]))==16
+                    good=result.value==0 and report.get('passed') is True and report.get('awakeSit') is True and [r['form'] for r in rows]==['chibi','mature'] and all(r['actualSit']==r['total'] and r['peaks']>=4 and r['open']/r['total']>.85 and r['touch']['accepted']==1 and r['wakeByBodyTap']['receipts']==1 and r['wakeByBodyTap']['posture']=='idle' and r['wakeByBodyTap']['blink']<.07 and (r['paired']>0 if floor_pair and idle_expected else r['paired']==0) for r in rows) and not resource_errors and resource_active[0] is None and set(report['jobWindows'])=={'a','a2'} and all('error' not in w for w in report['jobWindows'].values()) and sheet.is_file() and len(report.get('witnesses',[]))==16
+                    if floor_pair:
+                        build=json.loads((exe.parent/'.aqua-preview.json').read_text(encoding='utf-8-sig'))
+                        report['candidateBuild']={'version':build['version'],'id':build['buildId']}
+                        report['rateSetting']=opts.test_package_idle_profile
+                        good=good and report.get('floorCadence') is True and report.get('reductionExpected') is idle_expected
+                        for row,marker in zip(rows,('a','a2')):
+                            c=row.get('cadence') or {};j=report['jobWindows'].get(marker) or {};tap=row.get('touch') or {}
+                            good=bool(good and c.get('sameModel') is True and c.get('epoch',0)>0 and c.get('allHeld') is True and c.get('breathRange',0)>.01
+                                and abs(c.get('bodyElapsedMs',-10000)-row['elapsedMs'])<1000 and abs(1000*j.get('wallSeconds',-10)-row['elapsedMs'])<1000
+                                and (j.get('activeProcesses') or [0])[0]>=2 and tap.get('firstSubmitMs') is not None and tap.get('firstAcceptedSubmitMs') is not None
+                                and (not idle_expected or (tap.get('startedReduced') is True and tap.get('resumed') is True and tap.get('busyDrawPaired') is False)))
                     if opts.expect_mature_floor_rest:
                         # Python reads what the real application selected and drew. It grants no profile.
                         m=next((r for r in rows if r.get('form')=='mature'),{})
@@ -463,13 +480,14 @@ def main():
                         actual_floor=all(ws.get(k,{}).get('marked') is True and ws[k].get('anchors') is True and ws[k].get('submitted',{}).get('seat')==0 for k in occupied)
                         nap,read,stand=(ws.get(k,{}) for k in ('nap','read','stand'))
                         handoffs=nap.get('marked') is True and nap.get('held') is True and nap.get('anchors') is True and nap.get('submitted')=={'seat':0,'book':0} and read.get('marked') is False and read.get('submitted',{}).get('seat')==0 and read.get('submitted',{}).get('book',0)>0 and stand.get('marked') is False and stand.get('submitted')=={'seat':0,'book':0}
-                        try:
-                            from mature_floor_tail_report import review_tail_palettes
-                            report['tailContinuityOffline']=review_tail_palettes(exe.parent/'models'/'mature.glb',report.get('tailContinuity') or {})
-                        except (ValueError,KeyError,TypeError,ImportError,OSError) as error:
-                            report['tailContinuityOffline']={'passed':False,'error':str(error)}
                         tail_sheet=Path(profile)/'mature-floor-tail.png'
-                        good=good and report['tailContinuityOffline'].get('passed') is True and tail_sheet.is_file() and tail_sheet.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
+                        if not floor_pair:
+                            try:
+                                from mature_floor_tail_report import review_tail_palettes
+                                report['tailContinuityOffline']=review_tail_palettes(exe.parent/'models'/'mature.glb',report.get('tailContinuity') or {})
+                            except (ValueError,KeyError,TypeError,ImportError,OSError) as error:
+                                report['tailContinuityOffline']={'passed':False,'error':str(error)}
+                            good=good and report['tailContinuityOffline'].get('passed') is True and tail_sheet.is_file() and tail_sheet.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
                         good=good and binding.get('bound') is True and binding.get('modelSha256')=='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b' and binding.get('chartSha256')=='7314ba7c7230f072771826b111756691038aeb014ead2686739d603cd9700a59' and binding.get('maxUploadedVertexCount',0)>0 and actual_floor and handoffs
                     report.update({'passed':good,'hostPid':int(child.pid),'exitCode':result.value,'resourceErrors':resource_errors,'physicalInput':False,'screenFPS':None})
                     out=runtime/f'awake-sit-{int(child.pid)}';out.mkdir(exist_ok=False)
