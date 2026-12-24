@@ -1114,7 +1114,7 @@ try {
   await nav.sync();
   frame = engine.getState().frame;
   let checkRig;
-  if(status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck||status.idleActivityCheck||status.groundWalkCheck||status.awakeSitCheck)captureRig=asset=>{checkRig=asset;};
+  if(status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck||status.idleActivityCheck||status.groundWalkCheck||status.awakeSitCheck||status.cranialCostCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
   if(measureIdle){
     stage=idlePackageObserver?'ordinary package idle observer':'private actual idle desktop resource windows';const idleTrace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0,directedTouches:0,attentionPulses:0};let menuReceipt;
@@ -1123,8 +1123,25 @@ try {
     const counts=()=>({raf:resourceRaf,draws:resourceDraws,polls:resourcePolls,nonIdlePolls:resourceNonIdle,bodySteps:resourceBodySteps,paired:idlePaired,steps:idleSteps,skips:idleSkips});
     const visibleState=()=>({documentHidden:document.hidden,hidden,active:!!active(),visibilityPending:resourceVisibilityPending,posture:currentPosture,moving:nav.moving(),toy:!!toyLayer?.active(),desk:!!deskController?.active});
     const quietEvidence=()=>({eligible:quietIdle(),idleModelBound,idlePermitKnown,ordinaryIdleProfile,expressing:expressingNow(),mood,clock:idleClock?.diagnostics(),active:!!active(),form,loading,manual,finishing,feedBlocked,navMoving:nav?.moving(),stroll:stroll!==null,currentPosture,currentLife,loc:frame?.locomotion,speed:Math.hypot(...(frame?.rootVelocity??[Infinity])),activity:frame?.activityPose,tailSupport:!!frame?.tailSupport,elastic:!!frame?.caudalElastic,touch:!!touchSight,edge:!!edgeSight,toy:!!toySight,cue:!!attention.observe().cue,near:idleNear,admission:idleAdmission?.state(),dockHidden:$('.pet-dock').hidden,controlsHidden:$('#controls').hidden,ticket:!!deskBridge?.ticket,pending:!!deskBridge?.pending,desk:!!deskController?.active,air:!!airBall?.active(),toyActive:!!toyLayer?.active(),bubble:flukeBubble.phase(),edgeSource:!!edgeSource,jaw:frame?.blendShapes?.jawOpen,blink:frame?.blendShapes?.blink});
+    // Only the exact isolated resource verifier may change cranial admission
+    // in place. No asset, renderer, window, texture, or UI configuration changes.
+    const cranialCost=status.cranialCostCheck===true?{
+      select(on){
+        if(!active()||loading||!checkRig||nav.moving()||currentPosture!=='idle')throw Error('private cranial selection refused');
+        const softHemTrial=walking.ordinary&&walkReview?.softHem===true&&form==='chibi';
+        cranialNativeTrial=on===true;
+        caudalLimiter=createCaudalFrameLimiter(checkRig,{cranial:cranialNativeTrial,swingSoleClearance,...(softHemTrial?{cloth:true}:{})});
+        frame=caudalLimiter.apply(engine.getState().frame,0);
+        lastTime=null;
+        return deskModelEpoch;
+      },
+      gaze(side){
+        const p=frame.rootPosition,yaw=frame.rootYaw??0,theta=yaw+side*.64;
+        engine.setGazeTarget(side?[p[0]+1.6*Math.sin(theta),p[1]+EYE_HEIGHT,p[2]+1.6*Math.cos(theta)]:null);
+      }
+    }:null;
     const {checkIdleResources}=await import('./check_idle_resources.mjs');
-    await checkIdleResources({invoke,controls,idleTrace,resourceIdle30,resourceSampledTextures,idlePackageObserver,ordinaryIdleProfile,idleProfile:status.idleProfile??null,rearHairQuietIdleTrial,rearHairReceipt:rearHairStatus?rearHairReceipt:null,idleClock,idleWakes,doubleClickMs,active,counts,quietEvidence,visibleState,switchForm,posture,permit,poll,visibility,idleLifecycleCheck:status.idleLifecycleCheck,idleActivityCheck:status.idleActivityCheck,awakeSitCheck:status.awakeSitCheck,observeDraw:fn=>{awakeSitDraw=fn;},menu,syncNav:()=>nav.sync(),bodyTimestamp:()=>frame?.timestampMs,rig:()=>renderer,rigAsset:()=>checkRig,pose:()=>frame,navigationState:()=>({moving:nav.moving(),arrived:nav.arrived(),measured:nav.measured(),grant}),form:()=>form,floorSitCheck:floorSitTrial,floorSitState:()=>floorSitOwner.state(),setStage:name=>{stage=name;}});
+    await checkIdleResources({cranialCost,invoke,controls,idleTrace,resourceIdle30,resourceSampledTextures,idlePackageObserver,ordinaryIdleProfile,idleProfile:status.idleProfile??null,rearHairQuietIdleTrial,rearHairReceipt:rearHairStatus?rearHairReceipt:null,idleClock,idleWakes,doubleClickMs,active,counts,quietEvidence,visibleState,switchForm,posture,permit,poll,visibility,idleLifecycleCheck:status.idleLifecycleCheck,idleActivityCheck:status.idleActivityCheck,awakeSitCheck:status.awakeSitCheck,observeDraw:fn=>{awakeSitDraw=fn;},menu,syncNav:()=>nav.sync(),bodyTimestamp:()=>frame?.timestampMs,rig:()=>renderer,rigAsset:()=>checkRig,pose:()=>frame,navigationState:()=>({moving:nav.moving(),arrived:nav.arrived(),measured:nav.measured(),grant}),form:()=>form,floorSitCheck:floorSitTrial,floorSitState:()=>floorSitOwner.state(),setStage:name=>{stage=name;}});
   }else if(status.ownDeskCheck){deskCheckTrace=[];
     stage='private packaged desk and supported interruption';const trace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0,directedTouches:0,attentionPulses:0};
     wire(posture,null,trace);await permit(false);

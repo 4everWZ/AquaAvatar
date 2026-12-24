@@ -129,6 +129,7 @@ def main():
     parser.add_argument('--with-floor-sit',action='store_true',help='Named private floor-support candidate; requires ordinary awake-sit verifier.')
     parser.add_argument('--with-awake-sit',action='store_true',help='Actual isolated awake sit/nap/wake menu, full-rate 31s per form.')
     parser.add_argument('--with-idle-activity',action='store_true',help='Short private 30Hz book and owner ground travel + fresh return (no lifecycle TTL or A/B/A timing).')
+    parser.add_argument('--with-cranial-cost',action='store_true',help='Same-window two-form cranial OFF/ON actual RAF ResourceJob replay, no physical input.')
     parser.add_argument('--with-idle-30hz',action='store_true',help='Only private idle resource replay uses candidate paired cadence.')
     parser.add_argument('--test-package-memory-edit',action='store_true',help='Native edit, close/reopen on isolated preview with disposable profile.')
     parser.add_argument('--test-package-resource',action='store_true',help='Native visible/hidden/restored idle resource windows in isolated preview only.')
@@ -159,6 +160,9 @@ def main():
     if opts.with_awake_sit:
         mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_resource','with_awake_sit','with_floor_sit')]
         if not opts.package or not opts.system_renderer or not opts.test_package_resource or mixed:parser.error('Awake sit requires only isolated package system renderer and resource observer')
+    if opts.with_cranial_cost:
+        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_resource','with_sampled_textures','with_cranial_cost')]
+        if not opts.package or not opts.system_renderer or not opts.test_package_resource or not opts.with_sampled_textures or mixed:parser.error('Cranial cost requires only isolated package system renderer, resource and sampled-texture observer')
     idle_expected=opts.test_package_idle_profile=='active'
     if opts.own_bubble_egress:opts.own_bubble_flow=True
     if opts.own_bubble_flow:
@@ -242,6 +246,7 @@ def main():
             if opts.with_idle_lifecycle:flag+=' --with-idle-lifecycle'
             if opts.with_idle_activity:flag+=' --with-idle-activity'
             if opts.with_sampled_textures:flag+=' --with-sampled-textures'
+            if opts.with_cranial_cost:flag+=' --with-cranial-cost'
         if opts.test_package_texture_pixels:
             if not exe.parent.name.endswith('-preview'):raise SystemExit('Texture pixel replay requires isolated preview.')
             flag+=' --with-texture-pixels'
@@ -323,7 +328,7 @@ def main():
                             try:
                                 with resource_lock:
                                     op,name=mark.split('-',1)
-                                    if name not in ('a','b','a2'):raise ValueError('invalid marker')
+                                    if name not in (('qoff','qon','mon','moff') if opts.with_cranial_cost else ('a','b','a2')):raise ValueError('invalid marker')
                                     if op=='begin' and resource_active[0] is None and name not in resource_samples:
                                         resource_samples[name]=[resource_job.snapshot()];resource_active[0]=name
                                     elif op=='end' and resource_active[0]==name:
@@ -333,10 +338,10 @@ def main():
                         if opts.test_package_texture_pixels and text.startswith(('desktop verification true {','desktop verification false {')):
                             try:texture_report.append(json.loads(text.split(' ',3)[3]))
                             except ValueError:pass
-                        if resource_job and (text.startswith('desktop verification true {') or (opts.with_idle_lifecycle or opts.with_idle_activity or opts.with_awake_sit or opts.test_package_idle_profile) and text.startswith('desktop verification false ')):
+                        if resource_job and (text.startswith('desktop verification true {') or (opts.with_idle_lifecycle or opts.with_idle_activity or opts.with_awake_sit or opts.with_cranial_cost or opts.test_package_idle_profile) and text.startswith('desktop verification false ')):
                             try:resource_report.append(json.loads(text.split(' ',3)[3]))
                             except ValueError as ex:
-                                if opts.with_idle_lifecycle or opts.with_idle_activity or opts.with_awake_sit or opts.test_package_idle_profile:resource_report.append({'passed':False,'error':text.split(' ',3)[3],'rows':[]})
+                                if opts.with_idle_lifecycle or opts.with_idle_activity or opts.with_awake_sit or opts.with_cranial_cost or opts.test_package_idle_profile:resource_report.append({'passed':False,'error':text.split(' ',3)[3],'rows':[]})
                                 else:resource_errors.append(str(ex))
                         if (opts.memory_edit or opts.test_package_memory_edit) and text.startswith(('desktop verification true ','desktop verification false ')):
                             try:memory_report.append(json.loads(text.split(' ',3)[3]))
@@ -372,7 +377,7 @@ def main():
             try:
                 # Contact renders multi-angle occlusion/deformation controls on two full skins in software WebGL;
                 # this is the whole diagnostic budget, not the allowed latency of an individual input.
-                budget_ms=300000 if opts.with_anatomical_touch else 480000 if opts.with_idle_lifecycle else 150000 if opts.with_idle_activity else 300000 if opts.test_package_texture_pixels else 260000 if opts.test_package_idle_profile else 220000 if opts.test_package_resource else 180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
+                budget_ms=260000 if opts.with_cranial_cost else 300000 if opts.with_anatomical_touch else 480000 if opts.with_idle_lifecycle else 150000 if opts.with_idle_activity else 300000 if opts.test_package_texture_pixels else 260000 if opts.test_package_idle_profile else 220000 if opts.test_package_resource else 180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
                 if wait(child.process,budget_ms)!=0:
                     checked(terminate(child.process,124),'stop timed-out verification host')
                     wait(child.process,3000)
@@ -380,7 +385,37 @@ def main():
                 result=D()
                 checked(exitcode(child.process,C.byref(result)),'read verification exit status')
                 reader.join(1)
-                if resource_job and opts.with_awake_sit:
+                if resource_job and opts.with_cranial_cost:
+                    resource_stop.set();sampler.join(2)
+                    report=resource_report[0] if len(resource_report)==1 else {}
+                    expected=['qoff','qon','mon','moff']
+                    rows=report.get('windows',[])
+                    job_windows={}
+                    for name, samples in resource_samples.items():
+                        try:job_windows[name]=summarize_window(samples)
+                        except (ValueError,IndexError) as error:job_windows[name]={'error':str(error)}
+                    good=(result.value==0 and report.get('passed') is True and report.get('cranialCost') is True
+                          and [r['name'] for r in rows]==expected and set(job_windows)==set(expected) and not resource_errors and resource_active[0] is None)
+                    for row in rows:
+                        summary=job_windows.get(row['name'],{})
+                        row['resource']=summary
+                        good=good and ('wallSeconds' in summary and summary['activeProcesses'][0]>=2
+                            and abs(summary['wallSeconds']-row['elapsedMs']/1000)<1
+                            and abs(row['bodyElapsedMs']-row['elapsedMs'])<1000
+                            and row['cranial']==row['name'].endswith('on')
+                            and row['counts']['draws']>0 and row['counts']['nonIdlePolls']==0 and row['counts']['paired']==0)
+                    if good:
+                        for a,b in zip(rows[::2],rows[1::2]):
+                            good=good and a['epoch']==b['epoch'] and a['form']==b['form'] and a['raster']==b['raster'] and a['textures']==b['textures']
+                    report.update({'passed':bool(good),'hostPid':int(child.pid),'exitCode':result.value,'resourceErrors':resource_errors,'jobWindows':job_windows,'physicalInput':False,'screenFPS':None,
+                      'cpuScope':'actual private process job (host + WebView2 descendants), 100% = one logical core, includes exited children',
+                      'memoryScope':'member private commit and sums of member working set; private resident when EX2 supported',
+                      'limitations':'Non-input Windows desktop; background DWM/WebView2 cadence can differ from foreground. Natural idle life clock remains live. No GPU power or Jetson measurements.'})
+                    out=ROOT/'.local/reviews/body-region-touch/cranial-cost'
+                    out.mkdir(parents=True,exist_ok=True)
+                    (out/('native-resource.json' if good else 'native-resource-rejected.json')).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                    if not good:raise RuntimeError('Incomplete paired cranial ResourceJob witness; see '+str(out))
+                elif resource_job and opts.with_awake_sit:
                     resource_stop.set();sampler.join(2)
                     report=resource_report[0] if len(resource_report)==1 else {}
                     report['jobWindows']={}

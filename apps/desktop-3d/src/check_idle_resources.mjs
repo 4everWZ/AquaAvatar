@@ -39,7 +39,10 @@ export async function checkIdleResources(h){
       async function waitVisible(v){const until=performance.now()+10000;while(performance.now()<until){if(!!active()===v&&visibleState().hidden===!v&&(!v||!document.hidden))return;await sleep(100);}throw Error('private background visibility refused '+JSON.stringify(visibleState()));}
       // Use existing native tray show/hide and production RAF, explicit lock on autonomy (not rendering).
       await control('show');await waitVisible(true);await invoke('window_location',{target:[.5,1],stroll:null});await h.syncNav();await permit(false);await visibility();
-      if(h.awakeSitCheck){
+      if(h.cranialCost){
+        const result=await checkCranialResource(h,control,resourceProbe,actual);
+        await invoke('desktop_verify',{passed:result.passed,stage:JSON.stringify(result)});
+      }else if(h.awakeSitCheck){
         h.setStage('private awake sit actual menu and RAF');
         const {checkAwakeSit}=await import('./check_awake_sit.mjs');
         const result=await checkAwakeSit({...h,controls:{...controls,probe:resourceProbe}},control);
@@ -137,4 +140,77 @@ export async function checkIdleResources(h){
         await invoke('desktop_verify',{passed:true,stage:JSON.stringify({scope:'private non-input native Q standing; same owner rest command at each visible start, normal quiet life cadence, same 45ms synthetic own-window away refresh for both policies, suspended while hidden, no model or system pointer polling; DWM background',form:h.form(),windows,resourceIdle30,resourceSampledTextures,idlePackageObserver:packageObserver,ordinaryIdleProfile:packageObserver&&h.ordinaryIdleProfile===true,idleProfile:packageObserver?h.idleProfile:null,...(rearHairTrial?{rearHairQuietIdleTrial:true,rearHairChecks}:{}),uiObserver,textureUploadInfo:h.rig().textureUploadInfo(),idleTouch,...actual(),counts:'successful WebGL render submissions; not compositor FPS'})});
       }
     }finally{stopProbe();window.removeEventListener('pagehide',stopProbe);}
+}
+
+// Private same-window causal cost replay. This is not an autonomous model
+// benchmark, a real mouse event, display FPS, or device power measurement.
+async function checkCranialResource(h,mark,probe,actual){
+  const windows=[],sleep=ms=>new Promise(r=>setTimeout(r,Math.max(0,ms)));
+  const need=(ok,message)=>{if(!ok)throw Error(message);};
+  const stable=()=>{const v=h.visibleState();return v.active&&!v.hidden&&!v.documentHidden&&!v.moving&&!v.toy&&!v.desk&&v.posture==='idle';};
+  const delta=(a,b)=>Object.fromEntries(Object.keys(b).map(k=>[k,b[k]-a[k]]));
+  const deadline=async(t,at)=>sleep(t+at-performance.now());
+  function distribution(values){const sorted=values.slice().sort((a,b)=>a-b);return {n:sorted.length,p50:sorted[Math.floor((sorted.length-1)*.5)]??null,p95:sorted[Math.floor((sorted.length-1)*.95)]??null,max:sorted.at(-1)??null};}
+  need(h.resourceSampledTextures&&!h.ordinaryIdleProfile&&!h.resourceIdle30,'not identical full-rate sampled renderer');
+  try {
+    for(const [form,order] of [['chibi',[['qoff',false],['qon',true]]],['mature',[['mon',true],['moff',false]]]]){
+      if(h.form()!==form){await h.switchForm(form);await h.visibility();}
+      const view=h.rig(),asset=h.rigAsset();
+      need(!!asset&&h.form()===form,'wrong actual selected rig');
+      await view.whenTexturesReady();
+      await probe(null);await h.permit(false);await h.posture('idle');await sleep(4000);
+      const raster=actual(),textures=view.textureUploadInfo();
+      need(textures?.policy==='sampled'&&textures.failedUploads===0&&textures.completedUploads===textures.uniqueUploads,'sampled native texture receipt missing');
+      let ownerEpoch=null;
+      for(const [name,on] of order){
+        h.setStage('private same-window cranial '+name);
+        // Give both halves the same genuine owner request. Four seconds of warmup
+        // and 31 s of observation fit the native idle lease, without suppressing life polls.
+        const owner=await h.posture('idle');
+        const idleLease=owner&&{posture:owner.display_posture??owner.posture,changedAt:owner.changed_at,nextAt:owner.next_at};
+        need(idleLease?.posture==='idle'&&Number.isFinite(idleLease.nextAt)&&idleLease.nextAt-idleLease.changedAt>=45,'owner did not establish the bounded ordinary idle window');
+        h.cranialCost.gaze(0);const epoch=h.cranialCost.select(on);
+        if(ownerEpoch===null)ownerEpoch=epoch;
+        // Fresh secondary-motion/limiter history; same native life remains
+        // active. Begin clocks after warmup, not during reconstruction.
+        await sleep(4000);
+        need(epoch===ownerEpoch&&h.rig()===view&&h.rigAsset()===asset&&stable(),'renderer/model changed or fixed idle unavailable');
+        const cues=[],intervals=[],gaps=[];let heading=h.pose().headYaw,last=null,invalid=0,profile=0,records=0,draw=0,pending=null,segment=null;
+        h.observeDraw((p,v,c)=>{
+          const now=performance.now(),yaw=p.headYaw;
+          if(last!==null)gaps.push(now-last);last=now;
+          draw++;if(v!==view||!stable()||!Number.isFinite(yaw)||c.width!==raster.raster[0]||c.height!==raster.raster[1])invalid++;
+          if(p.cranialKinematic){profile++;records=Math.max(records,p.cranialKinematic.records.size);}
+          if(segment){segment.draws++;segment.minYaw=Math.min(segment.minYaw,yaw);segment.maxYaw=Math.max(segment.maxYaw,yaw);}
+          if(pending){if(pending.firstSubmitMs===null)pending.firstSubmitMs=now-pending.at;
+            if(pending.firstAngularChangeMs===null&&Math.abs(yaw-pending.fromYaw)>.025)pending.firstAngularChangeMs=now-pending.at;}
+        });
+        const command=side=>{
+          const at=performance.now(),fromYaw=h.pose().headYaw;
+          pending={side,at,fromYaw,firstSubmitMs:null,firstAngularChangeMs:null};
+          cues.push(pending);h.cranialCost.gaze(side);
+        };
+        const startSegment=label=>{segment={label,at:performance.now(),draws:0,minYaw:Infinity,maxYaw:-Infinity};intervals.push(segment);};
+        const finishSegment=()=>{segment.elapsedMs=performance.now()-segment.at;segment=null;};
+        const nativeBefore=await mark('begin-'+name),before=h.counts(),bodyStart=h.bodyTimestamp(),t=performance.now();
+        startSegment('quiet');
+        for(const [at,side,label] of [[11000,-1,'left'],[19000,1,'right'],[27000,0,'return']]){
+          await deadline(t,at);finishSegment();command(side);startSegment(label);
+        }
+        await deadline(t,31000);finishSegment();h.observeDraw(null);
+        const to=h.counts(),end=performance.now(),bodyEnd=h.bodyTimestamp(),nativeAfter=await mark('end-'+name),counts=delta(before,to);
+        need(stable(),'fixed posture or interaction changed: '+JSON.stringify(h.visibleState()));
+        need(nativeBefore.visible&&nativeAfter.visible&&!nativeBefore.minimized&&!nativeAfter.minimized,'native window visibility changed');
+        need(h.rig()===view&&h.rigAsset()===asset,'renderer/asset owner changed');
+        const a=actual();
+        need(a.adapter===raster.adapter&&a.dpi===raster.dpi&&a.raster.every((n,i)=>n===raster.raster[i]),'renderer/raster changed');
+        need(!invalid&&counts.draws>0&&counts.bodySteps>0&&counts.polls>0&&!counts.nonIdlePolls&&!counts.paired&&!counts.skips,'fixed existing cadence contaminated');
+        need(on?profile===draw&&records>0:profile===0,'requested cranial mode not observed in actual submitted poses');
+        need(cues.every(r=>r.firstSubmitMs!==null&&r.firstAngularChangeMs!==null&&r.firstAngularChangeMs<1500)&&intervals.every(r=>r.draws>0)&&Math.abs(intervals[1].minYaw-intervals[2].maxYaw)>.1,'actual directed head motion not demonstrated');
+        windows.push({name,form,cranial:on,epoch,raster,textures,idleLease,elapsedMs:end-t,bodyElapsedMs:bodyEnd-bodyStart,heading,nativeBefore,nativeAfter,counts,profileDraws:profile,maxProfileRecords:records,submissionGapMs:distribution(gaps),intervals:intervals.map(({at,...r})=>({...r,offsetMs:at-t})),cues:cues.map(({at,...r})=>({...r,offsetMs:at-t}))});
+      }
+    }
+    return {passed:true,cranialCost:true,scope:'same process and native visible non-input WebView2; unchanged renderer per form; full-rate sampled texture policy; quiet + two injected local gaze targets + return; current registered GLBs only',windows,displayFPS:null,physicalInput:false,gpuPower:null};
+  }catch(error){return {passed:false,cranialCost:true,windows,error:String(error),counts:h.counts(),visible:h.visibleState()};}
+  finally {h.observeDraw(null);h.cranialCost.gaze(0);}
 }

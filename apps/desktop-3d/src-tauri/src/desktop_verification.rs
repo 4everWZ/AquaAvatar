@@ -266,6 +266,11 @@ pub(super) fn awake_sit_trial()->bool {
     packaged_resource_check() && args.len()==4 && ["--verify-actions","--require-isolated-preview","--with-resource-check","--with-awake-sit"].iter().all(|wanted|args.iter().filter(|a|a.as_str()==*wanted).count()==1)
 }
 #[cfg(feature = "desktop-tauri")]
+pub(super) fn cranial_cost_trial()->bool {
+    let args=std::env::args().skip(1).collect::<Vec<_>>();
+    packaged_resource_check() && args.len()==5 && ["--verify-actions","--require-isolated-preview","--with-resource-check","--with-sampled-textures","--with-cranial-cost"].iter().all(|wanted|args.iter().filter(|a|a.as_str()==*wanted).count()==1)
+}
+#[cfg(feature = "desktop-tauri")]
 pub(super) fn idle_activity_trial()->bool {
     // Same isolated preview/scratch/non-input gate; only the five exact QA flags.
     idle_resource_trial() && std::env::args().any(|a|a=="--with-idle-activity")
@@ -315,6 +320,10 @@ pub(super) fn desktop_resource_probe(app:tauri::AppHandle,window:Window,state:St
     }
     match action.as_str(){
         "show"=>crate::tray::show(&app,&w)?,"hide"=>crate::tray::hide(&app,&w)?,
+        "begin-qoff"|"end-qoff"|"begin-qon"|"end-qon"|"begin-mon"|"end-mon"|"begin-moff"|"end-moff" if cranial_cost_trial()=>{
+            if !w.is_visible().map_err(|e|e.to_string())?||w.is_minimized().map_err(|e|e.to_string())?{return Err("cranial cost window must remain visible".into());}
+            println!("AQUA_RESOURCE_MARKER {action}");
+        },
         "begin-a"|"end-a"|"begin-b"|"end-b"|"begin-a2"|"end-a2"=>{
             let expected=action!="begin-b"&&action!="end-b";
             if w.is_visible().map_err(|e|e.to_string())?!=expected{return Err("实际窗口可见性不匹配。".into());}

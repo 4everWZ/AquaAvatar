@@ -847,6 +847,7 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     result["idleLifecycleCheck"]=(state.preview_air_ball&&idle_lifecycle_trial()).into();
     result["idleActivityCheck"]=(state.preview_air_ball&&idle_activity_trial()).into();
     result["awakeSitCheck"]=(state.preview_air_ball&&awake_sit_trial()).into();
+    result["cranialCostCheck"]=(state.preview_air_ball&&verification::cranial_cost_trial()).into();
     result["floorSitCheck"]=(state.preview_air_ball&&awake_sit_trial()&&std::env::var("AQUA_VERIFY_FLOOR_SIT").as_deref()==Ok("1")).into();
     result["resourceSampledTextures"]=(state.preview_air_ball&&packaged_resource_check()&&std::env::args().any(|a|a=="--with-sampled-textures")&&!std::env::args().any(|a|a=="--with-idle-30hz")).into();
     result["texturePixelsCheck"]=(state.preview_air_ball&&packaged_texture_pixel_check()).into();
