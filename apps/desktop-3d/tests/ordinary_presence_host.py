@@ -35,7 +35,7 @@ def main():
             now=int(time.time()); old=now-35
             pet=prof/'ordinary-state/desktop-v2/pets/pet-1';pet.mkdir(parents=True)
             state=pet/'life.json'; state.write_text(json.dumps(dict(version=1,life=dict(revision=44,seed=17,activity='desktop_nap',outcome='idle',changed_at=old,settled_at=old,next_at=old+900,energy_ticks=70*600),affect=[0,0,0],mood='',saved_at=old)),encoding='utf8')
-            os.environ.update(AQUA_VERIFY_PRIVATE_DESKTOP=name,WEBVIEW2_USER_DATA_FOLDER=str(prof),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=0 --remote-debugging-address=127.0.0.1 --disable-background-networking --disable-sync')
+            os.environ.update(AQUA_OBSERVER_PYTHON=sys.executable,AQUA_VERIFY_PRIVATE_DESKTOP=name,WEBVIEW2_USER_DATA_FOLDER=str(prof),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=0 --remote-debugging-address=127.0.0.1 --disable-background-networking --disable-sync')
             with ResourceJob() as job:
                 child=Process();si=Startup(cb=C.sizeof(Startup),desktop=name,flags=0)
                 checked(launch(str(exe),C.create_unicode_buffer(subprocess.list2cmdline([str(exe)])),None,None,False,4|0x08000000|0x00004000,None,str(exe.parent),C.byref(si),C.byref(child)),'launch ordinary preview')

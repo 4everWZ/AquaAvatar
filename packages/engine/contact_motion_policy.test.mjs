@@ -31,6 +31,17 @@ test('real calibrated engine only requests the registered free-arm decision on s
  for(let i=0;i<40;i++)assert.equal(engine.step(1/60).cheekPhrase,undefined);
 });
 
+test('three spaced actual cheek receipts are a bout even after global tactile arousal fades; a stale or other patch cannot count',()=>{
+ const hub=new PluginHub(),port=installContactMotionPolicy(hub,[regionalContact],regionalContact.meta.id);
+ const p=createCheekPhrase();p.enable(['R'],port.acquire);
+ const given=(region='face')=>p.offer({region,side:'R',gesture:'tap'},0);
+ given();actual(p,166);given();assert.equal(actual(p,166).cheekPhrase,undefined);
+ given();assert.equal(actual(p).cheekPhrase.phase,'notice');
+ for(const breakBout of [()=>actual(p,214),()=>given('hair')]){
+   p.reset();given();actual(p,166);given();breakBout();given();assert.equal(actual(p).cheekPhrase,undefined);
+ }
+});
+
 test('separate histories on select, config, replace or revoke; a partial bout cannot borrow an old grant',()=>{
  const hub=new PluginHub(),alt=alternate('second_response',regionalContact.choose);
  const port=installContactMotionPolicy(hub,[regionalContact,alt],regionalContact.meta.id),p=createCheekPhrase();p.enable(['R'],port.acquire);

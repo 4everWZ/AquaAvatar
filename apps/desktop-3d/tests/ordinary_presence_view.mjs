@@ -3,6 +3,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 const [profile,out,arg,mode]=process.argv.slice(2), observe=Number(arg);
 const delay=(ms)=>new Promise(r=>setTimeout(r,ms));
 const until=async (read,ok,timeout=16000)=>{const end=Date.now()+timeout;let value;while(Date.now()<end){try{value=await read();if(ok(value))return value;}catch{}await delay(120)}throw Error('Timed out: '+JSON.stringify(value));};
@@ -16,7 +18,7 @@ const view=async expr=>{const e=await call('Runtime.evaluate',{expression:expr,r
 const read=()=>view("({visible:document.visibilityState, form:localStorage.getItem('aqua.form')||'chibi', editing:document.querySelector('.editor')?.hidden===false, life:document.querySelector('#activity')?.textContent||'', notice:document.querySelector('#notice')?.textContent||'',ready:document.querySelector('#form')?.disabled===false,w:document.querySelector('canvas')?.width,h:document.querySelector('canvas')?.height})");
 const key=async (key,code,n)=>{for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode:n});};
 const capture=async name=>{const shot=await call('Page.captureScreenshot',{format:'png',fromSurface:true});const bytes=Buffer.from(shot.data,'base64');assert.ok(bytes.length>15000,'blank WebView capture');await fs.writeFile(path.join(out,name+'.png'),bytes);};
-// Ordinary production HTML, no verifier, solver mutation, custom marker or injected pointer handler.
+// Ordinary production HTML, no verifier, solver mutation, custom marker or call to the app's input handler.
 // The private compositor image records the outcome; world_state is read only to
 // distinguish confirmed taps from an unaccepted click. This sends pointer input
 // to this WebView's CDP target, not to the owner's system cursor or other windows.
@@ -27,21 +29,32 @@ async function observeCheek() {
  const initial=await snapshot();assert.equal(initial.verifying,false);assert.notEqual(initial.fixture,true);assert.equal(initial.form,'mature');
  assert.deepEqual(initial.interactions,[],'the synthetic profile must start without owner touches');
  const box=await view("(()=>{const b=document.querySelector('canvas').getBoundingClientRect();return [b.left,b.top,b.width,b.height]})()");
- // This normalized point is the depth-verified near cheek of the same actual model and framing.
- const [x,y]=[box[0]+box[2]*.50859375,box[1]+box[3]*.175961538461538];const events=[];
+ const measure=name=>JSON.parse(execFileSync(process.env.AQUA_OBSERVER_PYTHON||'python',['-B',fileURLToPath(new URL('ordinary_presence_pixels.py',import.meta.url)),path.join(out,name+'.png')],{encoding:'utf8'}));
+ const events=[],images={quiet:measure('switched')};
+ const diagnostic='__aquaIsolatedContactWitness';
+ // Observe the browser's own delivery without calling any input or motion handler.
+ await view(`(()=>{const key=${JSON.stringify(diagnostic)};window[key]=[];for(const n of ['pointerdown','pointerup','pointercancel','lostpointercapture'])document.addEventListener(n,e=>{const a=window[key];if(a.length<15)a.push({type:n,trusted:e.isTrusted,primary:e.isPrimary,tag:e.target.tagName,x:e.clientX,y:e.clientY,buttons:e.buttons,at:performance.now()});},{capture:true,passive:true});return true})()`);
  let last=0;
- for(let i=0;i<3;i++){
+ try{for(let i=0;i<3;i++){
+   await delay(Math.max(0,last+2200-Date.now()));
+   await capture('aim');const spot=measure('aim'),x=box[0]+spot.u*box[2],y=box[1]+spot.v*box[3];
    await delay(Math.max(0,last+2500-Date.now()));
    await call('Input.dispatchMouseEvent',{type:'mouseMoved',x,y,buttons:0});
    await call('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',buttons:1,clickCount:1});
-   await delay(55);await call('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',buttons:0,clickCount:1});last=Date.now();
+   await call('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',buttons:0,clickCount:1});last=Date.now();
    const seen=await until(snapshot,s=>s.interactions.length===i+1&&s.interactions.every(v=>v==='pet'),1600);
-   const accepted=Date.now();events.push({up:last,receipt:accepted,count:seen.interactions.length});
-   if(i===0){await delay(155);await capture('after-one-touch');}
-   if(i===2){await delay(1010);await capture('raised');await delay(1450);await capture('returned');}
+   const accepted=Date.now();events.push({point:[x,y],up:last,receipt:accepted,count:seen.interactions.length});
+   if(i===0){await delay(155);await capture('after-one-touch');images.one=measure('after-one-touch');}
+   if(i===2){await delay(1010);await capture('raised');images.raised=measure('raised');await delay(1450);await capture('returned');images.returned=measure('returned');}
+ }}finally{
+  const dom=await view(`window[${JSON.stringify(diagnostic)}]`),ui=await read();
+  await fs.writeFile(path.join(out,'ordinary-contact-input.json'),JSON.stringify({dom,ui,box,events,images},null,2));
  }
  const after=await snapshot();assert.equal(after.turns,initial.turns);assert.notEqual(after.fixture,true);
- await fs.writeFile(path.join(out,'ordinary-contact.json'),JSON.stringify({argv:[],input:'Chromium trusted mouse events in the isolated application WebView',box,point:[x,y],initial,events,after},null,2));
+ await fs.writeFile(path.join(out,'ordinary-contact.json'),JSON.stringify({argv:[],input:'Chromium trusted mouse events in the isolated application WebView',box,initial,events,images,after},null,2));
+ const neutral=Math.max(images.quiet.handPixels,images.one.handPixels,images.returned.handPixels);
+ assert.ok(images.raised.handPixels-neutral>images.quiet.pixels*.00012,
+   'Three registered touches alone do not prove the near hand became visible: '+JSON.stringify(images));
 }
 try{
  await call('Page.enable');const start=await until(read,x=>x?.ready&&x.life&&x.visible==='visible'&&x.w>100&&x.h>100,28000);

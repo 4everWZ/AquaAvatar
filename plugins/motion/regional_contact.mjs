@@ -10,7 +10,10 @@ export const regionalContact = Object.freeze({
   choose(contact, config) {
     if (config.on !== undefined && !['repeated_touch', 'deliberate_rub'].includes(config.on)) return null;
     const rub = contact.gesture === 'rub' && (contact.continued || contact.dwellMs >= 300);
-    const taps = config.on !== 'deliberate_rub' && contact.gesture === 'tap' && contact.count >= 3 && contact.guarded;
+    // Count contains only consecutive, confirmed contacts on this actual cheek
+    // inside the bout's recall interval. General tactile arousal should not
+    // make a user hit a second, narrower timing window to get this response.
+    const taps = config.on !== 'deliberate_rub' && contact.gesture === 'tap' && contact.count >= 3;
     return rub || taps ? 'near_face' : null;
   },
 });
