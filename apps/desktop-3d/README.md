@@ -94,3 +94,5 @@ pnpm run desktop:run -- --verify-desktop
 cargo build --release --locked --manifest-path apps/desktop-3d/src-tauri/Cargo.toml --features desktop-tauri
 & ./apps/desktop-3d/package-local.ps1
 ```
+
+隔离试用包可显式选择 `Aqua.exe --figure-finish=skin-contact` 观察普通版的柔和肤色和两形态的足底接地软影。默认沿用原画风；关掉再普通启动即可恢复。软影只依赖程序内角色鞋底与虚拟地面的接触，不读取桌面内容，不代表角色踩在任务栏上。

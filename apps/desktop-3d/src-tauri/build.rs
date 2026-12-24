@@ -80,6 +80,7 @@ fn stage_webview() {
         "packages/aqua-avatar-runtime/src/leaf_material.mjs",
         "packages/aqua-avatar-runtime/src/shaft_tissue.mjs",
         "packages/aqua-avatar-runtime/src/leaf_indentation.mjs",
+        "packages/aqua-avatar-runtime/src/figure_finish.mjs",
         "packages/aqua-avatar-runtime/src/preview_gl.mjs",
         "packages/aqua-avatar-runtime/src/air_ball_probe.mjs",
         "packages/aqua-avatar-runtime/src/air_ball_bounds.mjs",

@@ -174,11 +174,13 @@ fn packaged_models() -> Option<PathBuf> {
 #[cfg(feature = "desktop-tauri")]
 fn combined_q_package_request(id:&str,exe:&std::path::Path,args:&[String],private_desk_check:bool)->bool{
     if id!=PREVIEW_ID||!exe.file_name().is_some_and(|n|n.eq_ignore_ascii_case("Aqua.exe")){return false;}
-    if args.is_empty(){return true;}
+    let finish_flag = "--figure-finish=skin-contact";
+    if args.is_empty() || matches!(args,[only] if only == finish_flag){return true;}
     // The same normal package admission may be observed using the ORIGINAL guarded
     // desk verifier. It never accepts the separate combined trial flag or mixed modes.
     let ordinary=["--verify-actions","--require-isolated-preview","--with-editor-routing","--with-own-desk-check"];
-    private_desk_check&&args.len()==ordinary.len()&&ordinary.iter().all(|flag|args.iter().any(|a|a==flag))
+    let count = ordinary.len() + usize::from(args.iter().any(|a|a==finish_flag));
+    private_desk_check&&args.len()==count&&ordinary.iter().all(|flag|args.iter().any(|a|a==flag))
 }
 #[cfg(feature = "desktop-tauri")]
 fn combined_q_marker_matches(bytes:&[u8])->bool{
@@ -221,6 +223,11 @@ fn combined_q_desk_marker_is_exact_bounded_and_package_only(){
     assert!(!combined_q_marker_matches(&[0xff,0xfe]));
     assert!(combined_q_package_request(PREVIEW_ID,exe,&[],false));
     assert!(combined_q_package_request(PREVIEW_ID,exe,&ordinary,true));
+    let finish = "--figure-finish=skin-contact".to_owned();
+    assert!(combined_q_package_request(PREVIEW_ID,exe,std::slice::from_ref(&finish),false));
+    let mut finishing_desk=ordinary.clone();finishing_desk.push(finish.clone());
+    assert!(combined_q_package_request(PREVIEW_ID,exe,&finishing_desk,true));
+    assert!(!combined_q_package_request(PREVIEW_ID,exe,&[finish.clone(),finish],false));
     assert!(!combined_q_package_request(PREVIEW_ID,exe,&ordinary,false));
     assert!(!combined_q_package_request("local.aqua.desktop3d",exe,&[],false));
     assert!(!combined_q_package_request(PREVIEW_ID,dev,&[],false));
@@ -699,6 +706,8 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
         "arrivalTolerance": aqua_companion::autonomy::MOTION_ARRIVAL_TOLERANCE,
         "chat": state.chat.action(1, "state", "")?,
     });
+    // This opt-in is visual-only, confined to the audited isolated executable.
+    result["figureFinish"] = if app.config().identifier == PREVIEW_ID && state.preview_air_ball && std::env::args().any(|a| a == "--figure-finish=skin-contact") { "skin-contact" } else { "painted" }.into();
     result["groundWalkCheck"]=walk_verification::status(&app.config().identifier,&state);
     result["ownDeskCheck"]=(state.preview_air_ball&&packaged_own_desk_check()).into();
     result["resourceCheck"]=(state.preview_air_ball&&packaged_resource_check()).into();

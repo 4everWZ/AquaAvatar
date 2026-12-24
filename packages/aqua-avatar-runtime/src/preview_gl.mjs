@@ -1,3 +1,4 @@
+import {SKIN_LIGHT,createFigureFinish} from './figure_finish.mjs';
 import {elasticGeometry,elasticProfile} from './caudal_elastic.mjs';
 import {materialHit} from './leaf_indentation.mjs';
 import {createAirBallProbe,airBallHandWeights} from './air_ball_probe.mjs';
@@ -366,10 +367,10 @@ void main(){
   if(uOut>0.0) wp.xyz += wn*uOut;
   vHand=aHand;vContact=aContact; vP=wp.xyz; vN=wn; vUv=aUv; vCol=uHasCol>0?aCol:vec4(1.0); gl_Position=uVP*wp;
 }`;
-const FS = `#version 300 es
+const figureFragment = high => `#version 300 es
 precision highp float;
 in vec3 vN; in vec3 vP; in vec2 vUv; in vec4 vCol; in vec2 vContact;in vec2 vHand;
-uniform int uContact;
+${high ? 'uniform bool uFigureSkin;' : ''}uniform int uContact;
 uniform vec4 uAirSphere;
 uniform vec4 uCol; uniform sampler2D uTex; uniform int uHasTex;
 uniform int uAMode; uniform float uACut;
@@ -408,7 +409,7 @@ void main(){
     fc=vec4(mix(film,vec3(1.),glint),min(.95,.19+.68*rim+.70*glint));return;
   }
   if(uIsOut>0.5){ fc=vec4(0.102,0.137,0.259,1.0); return; }
-  vec3 alb=tc.rgb*uCol.rgb*vCol.rgb;
+  ${high ? SKIN_LIGHT : ''}vec3 alb=tc.rgb*uCol.rgb*vCol.rgb;
   vec3 N=normalize(vN); vec3 L=normalize(uL); vec3 V=normalize(uCam-vP);
   float cel=smoothstep(0.46,0.52,dot(N,L)*0.5+0.5);
   vec3 col=mix(alb*vec3(0.76,0.82,0.94),alb,cel);
@@ -452,12 +453,14 @@ export function planTextureUploads(asset,policy='all') {
   return {slots,info:{policy,textureSlots:slots.length,sampledSlots,selectedSlots,uniqueUploads,completedUploads:0,failedUploads:0}};
 }
 
-export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallCheck=false,traceSurface=false,deskTracking=false,texturePolicy='all'}={}) {
+export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallCheck=false,traceSurface=false,deskTracking=false,texturePolicy='all',figureFinish='painted',observeFigureFloor=null}={}) {
   const framing=Number.isFinite(desktopFramingScale)?Math.max(1,Math.min(1.2,desktopFramingScale)):1;
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
   if (!gl) return null;
   const mk = (t, s) => { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); return gl.getShaderParameter(sh, gl.COMPILE_STATUS) ? sh : null; };
-  const vs = mk(gl.VERTEX_SHADER, VS), fs = mk(gl.FRAGMENT_SHADER, FS);
+  if(!['painted','skin-contact'].includes(figureFinish))throw RangeError('Unknown figure finish');
+  const high=figureFinish==='skin-contact';
+  const vs = mk(gl.VERTEX_SHADER, VS), fs = mk(gl.FRAGMENT_SHADER, figureFragment(high));
   if (!vs || !fs) return null;
   const prog = gl.createProgram();
   gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
@@ -479,6 +482,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
   let posedWorld, posedFrame, eyePivots=[], drawContact=null, contactReader=null, contactRowReader=null, flukes, leafRay;
   let readyPromise = Promise.resolve(),textureInfo=null;
   const jm = new Float32Array(MAX_JOINTS * 16), idM = mId(new Float32Array(16)), proj = new Float32Array(16), view = new Float32Array(16), vp = new Float32Array(16);
+  const finish=high?createFigureFinish(gl,mk,prog,observeFigureFloor):null;
   const elTex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,elTex);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
@@ -543,6 +547,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       pending.push(p);
     }
     readyPromise = Promise.all(pending).then(() => {});
+    finish?.setAsset(next);
     const labels=skinContactLabels(next.nodes,next.skins[0]);
     const elGeometry=elasticGeometry(next);
     const meshOwner = new Map();
@@ -698,6 +703,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     const drawP = (p, isBlend, picking) => {
       if(!picking)applyMorphs(p, pose, restoreMorphs?.get(p));
       const mat = p.mat !== null ? asset.materials[p.mat] : null;
+      finish?.material(p.mat);
       const c = mat?.color ?? [0.85, 0.9, 0.98, 1];
       const t = mat?.tex !== null && mat?.tex !== undefined ? texs[mat.tex] : null;
       const am = mat?.alphaMode === 'MASK' ? 1 : mat?.alphaMode === 'BLEND' ? 2 : 0;
@@ -723,15 +729,16 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     const anchors=showProps&&pose.activityPose?.seated>.01?getActivityAnchors(asset.nodes,world,pose):null;
     const desk=showProps?ownDeskGeometry:null;
     function drawScene(picking){
+      if(!spaceMode&&!picking)finish?.draw(world,pose,vp,h,canvas.height);
       gl.useProgram(prog);gl.uniform1i(L.contact,picking>=4?picking:picking?1:0);gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.depthMask(true);
       for(const p of opaque)drawP(p,false,picking);
       gl.uniform1i(L.elEnabled,0);
-      if(anchors){
+      if(anchors){finish?.material(null);
         if(picking)gl.uniform1i(L.contact,2); // depth-writing non-body book, food or cushion
         (props??=createActivityProps(gl,L)).draw(anchors,pose.activityPose);
         if(picking)gl.uniform1i(L.contact,picking>=4?picking:1);
       }
-      if(desk){
+      if(desk){finish?.material(null);
         if(picking)gl.uniform1i(L.contact,2);
         (props??=createActivityProps(gl,L)).drawDesk(desk);
         if(picking)gl.uniform1i(L.contact,picking>=4?picking:1);
@@ -832,7 +839,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     assetGen += 1;
     clearGpu();
     gl.deleteTexture(jTex);gl.deleteTexture(elTex);if(rearTexture)gl.deleteTexture(rearTexture);
-    gl.deleteProgram(prog);
+    finish?.dispose();gl.deleteProgram(prog);
   }
 
   function tailTarget(point, solver) {
@@ -977,5 +984,5 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(!drawContact||disposed)return xs.map(()=>({part:null,alpha:0}));
     return (contactRowReader??=createContactReader(gl)).row(xs,y,canvas.width,canvas.height,drawContact);
   }
-  return { deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,replayDrawnSurface,viewProjection,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, textureUploadInfo:()=>textureInfo&&{...textureInfo}, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
+  return { figureFinish, deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,replayDrawnSurface,viewProjection,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, textureUploadInfo:()=>textureInfo&&{...textureInfo}, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }

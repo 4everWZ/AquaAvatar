@@ -26,7 +26,9 @@ function notice(text) {
   if (renderer && text) toast = setTimeout(() => { $('#notice').textContent = ''; }, 3500);
 }
 const bootStatus = invoke('desktop_status');
-const walkReview = (await bootStatus.catch(()=>null))?.groundWalkCheck;
+const previewStatus = await bootStatus.catch(()=>null);
+const walkReview = previewStatus?.groundWalkCheck;
+const figureFinish = previewStatus?.figureFinish === 'skin-contact' ? 'skin-contact' : 'painted';
 async function loadEngine() {
   try {
     const navigationWeights = await invoke('navigation_weights');
@@ -232,7 +234,7 @@ async function switchForm(next) {
     canvas.setAttribute('aria-label', 'Aqua');
     canvas.tabIndex = 0;
     stage = 'render ' + next;
-    view = createBrowserGlRenderer(canvas,{desktopFramingScale:next==='mature'?1.12:1,airBallCheck:airBallAvailable,traceSurface,deskTracking:deskEnabled,texturePolicy:resourceCheck&&!resourceSampledTextures?'all':'sampled'});
+    view = createBrowserGlRenderer(canvas,{figureFinish,desktopFramingScale:next==='mature'?1.12:1,airBallCheck:airBallAvailable,traceSurface,deskTracking:deskEnabled,texturePolicy:resourceCheck&&!resourceSampledTextures?'all':'sampled'});
     view.setAsset(asset);
     await view.whenTexturesReady();
     render(view,canvas,null,nextFrame);

@@ -121,6 +121,7 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--exe',required=True,type=Path)
     ap.add_argument('--form',required=True,choices=['chibi','mature'])
+    ap.add_argument('--figure-finish', choices=['painted','skin-contact'], default='painted', help='Select the isolated optional renderer finish')
     ap.add_argument('--mode',required=True,choices=['baseline','scale','body'])
     ap.add_argument('--output',type=Path,help='New evidence directory under the repo native-walk review root or system TEMP')
     ap.add_argument('--system-renderer',action='store_true',help='Use the normal system WebView2 renderer instead of isolated SwiftShader')
@@ -160,6 +161,7 @@ def main():
 
     args=['--verify-actions','--require-isolated-preview','--with-ground-walk-check',
           '--with-walk-form='+a.form,'--with-walk-mode='+a.mode]
+    if a.figure_finish=='skin-contact': args.append('--figure-finish=skin-contact')
     if a.mode=='baseline':
         args.append('--with-walk-control')
     name=f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'
@@ -205,7 +207,8 @@ def main():
           need(code==0, 'Native host exited unsuccessfully; see stdout.log')
           report, paths=validate(profile,a.form,a.mode)
           for p in paths:shutil.copyfile(p,out/p.name)
-          result.update(passed=True,frames=len(report['frames']),rendererActual=report.get('rendererActual'),
+          need(report.get('figureFinish')==a.figure_finish, 'Actual compiled renderer finish differs from request')
+          result.update(passed=True,frames=len(report['frames']),rendererActual=report.get('rendererActual'),figureFinish=report['figureFinish'],
                         actualReceipt=report['actualReceipt'],actualEnd=report['actualEnd'])
         except BaseException as e:
           result['failure']=str(e)
