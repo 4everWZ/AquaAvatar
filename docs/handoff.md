@@ -2,7 +2,7 @@
 
 ## 本机试用入口
 
-用户已试过的回滚程序在 `.local/deliveries/3886b02-preview/Aqua.exe`。上一次组合验收的本机程序在 `.local/deliveries/a87971d-preview/Aqua.exe`；它保留了 Q 小桌、两形态的气泡和点击、Q 后冠柔光及安静时减少重绘。这两套都早于下文的修改。下一次通过验收后，只更新 `.local/deliveries/current/Aqua.exe`；现在还没有把新候选放到那个位置。日用安装不动，不再交付 ZIP 或上传 Space。启动、配置和回滚见[桌面宿主说明](../apps/desktop-3d/README.md)。
+用户已试过的回滚程序在 `.local/deliveries/3886b02-preview/Aqua.exe`。上一次组合验收的本机程序在 `.local/deliveries/a87971d-preview/Aqua.exe`；它保留了 Q 小桌、两形态的气泡和点击、Q 后冠柔光及安静时减少重绘。这两套都早于下文的修改。圆梢常规版和现有 Q 已在同一研发程序通过普通菜单散步、小桌和两形态静息／全速资源对照；Q 裙摆和常规版地坐仍在修改。下一次通过整体验收后，只更新 `.local/deliveries/current/Aqua.exe`；现在还没有把新候选放到那个位置。日用安装不动，不再交付 ZIP 或上传 Space。启动、配置和回滚见[桌面宿主说明](../apps/desktop-3d/README.md)。
 
 ## 已验证的变化
 
