@@ -120,12 +120,26 @@ export async function checkNativeWalk(h){
 // Drive the same visible desktop menu after the captured walk. The renderer's
 // issued draw receipt and the native desk ticket must both agree.
 async function checkDeskAfterWalk(h){
- const state=h.deskLocal, clickDesk=()=>{
-   if(h.$('#actions').hidden)h.$('[data-action=actions]').click();
+ const state=h.deskLocal;
+ // Use the existing hover dock. Programmatic click() on a hidden toolbar is
+ // dispatchable but does not reproduce a reachable desk control.
+ const reachable=e=>{if(!e||e.hidden||e.disabled)return false;const b=e.getBoundingClientRect();
+   if(b.width<=0||b.height<=0)return false;const x=b.left+b.width/2,y=b.top+b.height/2;
+   return x>=0&&y>=0&&x<innerWidth&&y<innerHeight&&e.contains(document.elementFromPoint(x,y));};
+ const centre=e=>{const b=e.getBoundingClientRect();return [(b.left+b.width/2)/innerWidth,(b.top+b.height/2)/innerHeight];};
+ async function clickDesk(){
+   h.drawCurrent();
+   const canvas=h.canvas(),box=canvas.getBoundingClientRect(),r=h.renderer();
+   let target;for(let y=.30;!target&&y<=.64;y+=.025)for(let x=.30;!target&&x<=.70;x+=.025){
+     if(document.elementFromPoint(box.left+x*box.width,box.top+y*box.height)===canvas&&r.contactAt(x,y).part==='body')target=[x,y];}
+   if(!target||await h.probe(target)!==false)throw Error('could not hover the actual visible Q body');
+   const a=h.$('[data-action=actions]');
+   await until(()=>reachable(a),1.5,'normal hover dock not reachable');
+   if(h.$('#actions').hidden){await h.probe(centre(a));a.click();}
    const b=h.$('[data-posture=own-desk]');
-   if(!b||b.hidden||b.getBoundingClientRect().width<=0)throw Error('actual Q desk entry unavailable');
+   if(!reachable(b)||await h.probe(centre(b))!==false)throw Error('actual Q desk control not reachable '+JSON.stringify({button:!!b,hidden:b?.hidden,dock:a?.closest('.pet-dock')?.hidden,menu:h.$('#actions')?.hidden,label:b?.textContent}));
    b.click();
- };
+ }
  let last=performance.now();
  async function until(test,seconds,label,each){
    const end=performance.now()+seconds*1000;
@@ -139,12 +153,12 @@ async function checkDeskAfterWalk(h){
  }
  const status=()=>h.invoke('desktop_status'),initial=await status(),initialYaw=h.frame().rootYaw;
  if(!initial.combinedQDeskPackage||initial.combinedQDeskLoad?.profile!=='q_combined_dual_arm'||initial.combinedQDeskTicket||Math.abs(initialYaw)<1)throw Error('not parked sideways in genuine signed Q package');
- clickDesk();if(!state().turning)throw Error('actual menu did not request the turn');
+ await clickDesk();if(!state().turning)throw Error('actual menu did not request the turn');
  await until(()=>['L','R'].some(k=>!h.frame().footContacts[k].planted),3,'no real preparation step',()=>{if(state().id||state().active)throw Error('attached before stance');});
- clickDesk();if(state().turning)throw Error('second menu action did not cancel');
+ await clickDesk();if(state().turning)throw Error('second menu action did not cancel');
  await until(()=>h.frame().routeSupport?.settled===true,5,'did not land after cancellation',()=>{if(state().id||state().active)throw Error('cancelled request attached a desk');});
  if((await status()).combinedQDeskTicket)throw Error('cancelled turn minted a native ticket');
- clickDesk();if(!state().turning)throw Error('could not request the table again');
+ await clickDesk();if(!state().turning)throw Error('could not request the table again');
  let placementYaw=null,stableFeet=false;
  await until(()=>state().phase==='held'&&state().contact,13,'table did not achieve sampled support',()=>{
    const d=state(),f=h.frame();
@@ -157,7 +171,7 @@ async function checkDeskAfterWalk(h){
  const d=state(),s=await status(),ticket=s.combinedQDeskTicket;
  if(!ticket||ticket.id!==d.id||ticket.phase!=='held'||ticket.model_epoch!==s.combinedQDeskLoad?.model_epoch||
     !d.clear||!d.bands.L.valid||!d.bands.R.valid)throw Error('native held receipt or actual forearm witnesses missing');
- clickDesk();await until(()=>!state().id&&!state().active,8,'table did not retire');
+ await clickDesk();await until(()=>!state().id&&!state().active,8,'table did not retire');
  if((await status()).combinedQDeskTicket)throw Error('native ticket still exists after retirement');
  return {initialYaw,placementYaw,stableFeet,cancelledWithoutOffer:true,held:true,nativeTicket:ticket.id,retired:true};
 }
