@@ -15,11 +15,25 @@ export async function checkPassiveLive(h) {
  const box=()=>h.canvas().getBoundingClientRect(),viewport=p=>{const b=box();return [(b.left+p[0]*b.width)/innerWidth,(b.top+p[1]*b.height)/innerHeight];};
  function listener(e){if(e.type!=='pointermove'){buttonEvents++;return;}const b=box(),p=[(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height],q=e.target===h.canvas()&&p.every(v=>v>=0&&v<1)?h.hit(...p):null;const row={seq:++seq,t:performance.now(),trusted:e.isTrusted,buttons:e.buttons,primary:e.isPrimary,pointerType:e.pointerType,canvas:e.target===h.canvas(),p,client:[e.clientX,e.clientY],identity:identity(q),part:q?.part??null};events.push(row);if(events.length>2500)events.shift();}
  for(const t of ['pointermove','pointerdown','pointerup','click','dblclick'])document.addEventListener(t,listener,true);
+ const lifecycle=e=>{if(['pointerout','pointerleave','pointerenter'].includes(e.type)&&e.target!==h.canvas())return;markFixture('dom-'+e.type,[e.isTrusted,e.target===h.canvas(),e.relatedTarget===null?'null':e.relatedTarget===h.canvas()?'canvas':e.relatedTarget?.tagName??'other',e.buttons??null,document.hasFocus(),document.hidden]);};
+ if(live.passiveDiagnostic){for(const t of ['pointerout','pointerleave','pointerenter','visibilitychange'])document.addEventListener(t,lifecycle,true);for(const t of ['blur','focus'])window.addEventListener(t,lifecycle,true);}
  const measure=p=>{const g=h.rig(),W=evaluatePoseWorldMatrices(g.nodes,p),A=getActivityAnchors(g.nodes,W,p);return {...A,book:readingBookFrame(A,p.activityPose?.read??0)};};
  const eventRecord=e=>{
-  if(['rememberRejected','rememberDelta','passiveRejected','positionMismatch','detailRejected','passiveSample','routeRejected'].includes(e.kind)){
+  if(['rememberRejected','rememberDelta','rememberAccepted','passiveReset','probeBeforePointer','probeAfterPointer','passiveRejected','positionMismatch','detailRejected','passiveSample','routeRejected'].includes(e.kind)){
    if(!active)return;
    const d=active.diag,k=e.kind;d.counts[k]=(d.counts[k]??0)+1;
+   if(k==='passiveReset'){
+    const r=d.resetReasons[e.reason]??={count:0,withMouse:0};r.count++;r.withMouse+=e.hadMouse?1:0;
+   }
+   // Bounded relative sequence; no desktop-global coordinates. Preserve first
+   // and most recent slices so the causative reset follows an accepted move.
+   const entry=[Math.round((e.at??performance.now())-active.start),k,
+    k==='passiveReset'?[e.reason,e.hadMouse,e.serial,e.used,e.eventType??null,e.related??null,e.trusted??null,e.buttons??null,e.mouseCanvasId,e.currentCanvasId]:k==='rememberAccepted'?[e.serial,e.used,e.canvasId]:
+    k==='probeBeforePointer'?[e.mouse,e.ink,e.controls,e.point,e.delta===null?null:+e.delta.toFixed(2),e.mouseCanvasId,e.currentCanvasId,e.focused,e.hidden]:k==='probeAfterPointer'?[e.mouse]:
+    k==='rememberDelta'?[e.prior,e.clientDelta===null?null:+e.clientDelta.toFixed(2),e.screenDelta===null?null:+e.screenDelta.toFixed(2),e.originDelta===null?null:+e.originDelta.toFixed(2),e.originReset]:
+    k==='passiveSample'?[e.region,e.side,e.moved,e.result]:k==='routeRejected'?[e.pass,e.controls,e.ignore,e.ink]:k==='passiveRejected'?[e.mouse,e.canvas,e.host?.eligible]:[]];
+   if(d.order.length<120)d.order.push(entry);else if(d.tail.length<80)d.tail.push(entry);else{d.tail.shift();d.tail.push(entry);}
+
    if(k==='rememberDelta'){
     if(e.prior)d.rememberPairs++;if(e.originReset)d.originResets++;
     for(const field of ['clientDelta','screenDelta','originDelta'])if(Number.isFinite(e[field])){const m=d.deltas[field]??={max:0,nonzero:0};m.max=Math.max(m.max,e[field]);m.nonzero+=e[field]>=1?1:0;}
@@ -51,13 +65,14 @@ export async function checkPassiveLive(h) {
  }catch(e){fault=e;}}
  async function until(fn,ms,label){const t=performance.now();while(!fn()&&performance.now()-t<ms){if(fault)throw fault;await sleep(10);}if(fault)throw fault;need(fn(),label);}
  async function probe(){if(probeBusy)return;probeBusy=true;const at=performance.now(),p=sample;try{const route=await h.controls.probe(p?.viewport??null);probes.push({at,finished:performance.now(),eventSeq:p?.seq??null,viewport:p?.viewport??null,route});if(probes.length>4000)probes.shift();}catch(e){fault=e;}finally{probeBusy=false;}}
+ function markFixture(label,data){if(!live.passiveDiagnostic||!active)return;const d=active.diag,e=[Math.round(performance.now()-active.start),label,data];if(d.order.length<120)d.order.push(e);else if(d.tail.length<80)d.tail.push(e);else{d.tail.shift();d.tail.push(e);}}
  async function move(p,key=null){
-  const after=seq,v=viewport(p),r=await h.invoke('verify_anatomical_mouse',{action:'move',point:v});need(r?.posted&&r.action==='move'&&r.class==='Chrome_RenderWidgetHostHWND','own child motion not posted');
+  markFixture('fixture-post',key);const after=seq,v=viewport(p),r=await h.invoke('verify_anatomical_mouse',{action:'move',point:v});need(r?.posted&&r.action==='move'&&r.class==='Chrome_RenderWidgetHostHWND','own child motion not posted');
   let ev;await until(()=>{ev=events.find(e=>e.seq>after&&e.trusted&&e.primary&&e.pointerType==='mouse'&&e.buttons===0&&Math.hypot((e.p[0]-p[0])*box().width,(e.p[1]-p[1])*box().height)<=3);return !!ev;},420,'no fresh coordinate-matched trusted mousemove');
   if(key)need(ev.canvas&&ev.identity===key,'actual motion moved into another skin region '+JSON.stringify({want:key,got:ev.identity,p}));
-  sample={seq:ev.seq,viewport:[ev.client[0]/innerWidth,ev.client[1]/innerHeight]};
+  sample={seq:ev.seq,viewport:[ev.client[0]/innerWidth,ev.client[1]/innerHeight]};markFixture('fixture-sample',[ev.seq,ev.identity]);
   let hitProbe;await until(()=>{hitProbe=probes.find(q=>q.eventSeq===ev.seq&&q.route===(key?false:true));return !!hitProbe;},420,'no normal probe readback for matched native move');
-  if(active)active.moves.push({...ev,probeAt:hitProbe.at,probeRoute:hitProbe.route});
+  if(active)active.moves.push({...ev,probeAt:hitProbe.at,probeRoute:hitProbe.route});markFixture('fixture-paired-probe',[ev.seq,hitProbe.route]);
   await sleep(Math.max(0,65-(performance.now()-ev.t)));return ev;
  }
  function findChord(posture){
@@ -93,8 +108,8 @@ export async function checkPassiveLive(h) {
  }
  function otherSkin(ch){const b=box();for(let y=.13;y<.85;y+=.035){const xs=Array.from({length:20},(_,i)=>.2+i*.03),hits=h.hitRow(xs,y);for(let i=0;i<xs.length;i++){const p=[xs[i],y],k=identity(hits[i]);if(k&&hits[i].detail.region!==ch.detail.region&&hits[i].alpha>100&&Math.hypot((p[0]-ch.from[0])*b.width,(p[1]-ch.from[1])*b.height)>30)return {p,key:k};}}throw Error('no separate visible skin for one-way negative');}
  function blank(){for(const p of [[.03,.05],[.97,.05],[.03,.95],[.97,.95]])if(h.hit(...p).part===null&&(!events.length||Math.hypot((events.at(-1).p[0]-p[0])*box().width,(events.at(-1).p[1]-p[1])*box().height)>10))return p;throw Error('no transparent own corner');}
- async function away(){await move(blank());h.controls.cancelInput();sample=null;await sleep(410);}
- async function start(form,posture,name,key){const before=(await h.invoke('desktop_status')).chat;need(before?.world_state,'missing owned state');const a={form,posture,name,key,start:performance.now(),before,beforeTrace:{...h.trace},native:[],moves:[],amount:0,guard:0,regionalDeg:0,rootMm:0,diag:{counts:{},deltas:{},rememberPairs:0,originResets:0,moved:0,recognized:0,relative:[],thresholds:{},rejections:{}},book:{},actualBook:{},readMin:1,seatMin:1,score:0,quiet:{pic:snap(draw.canvas),root:[...draw.pose.rootPosition],id:draw.id,anchors:posture==='read'?measure(draw.pose):null},probeStart:probes.length};active=a;return a;}
+ async function away(){await move(blank());h.controls.cancelInput('fixture-away');sample=null;await sleep(410);}
+ async function start(form,posture,name,key){const before=(await h.invoke('desktop_status')).chat;need(before?.world_state,'missing owned state');const a={form,posture,name,key,start:performance.now(),before,beforeTrace:{...h.trace},native:[],moves:[],amount:0,guard:0,regionalDeg:0,rootMm:0,diag:{counts:{},deltas:{},rememberPairs:0,originResets:0,moved:0,recognized:0,relative:[],thresholds:{},rejections:{},resetReasons:{},order:[],tail:[]},book:{},actualBook:{},readMin:1,seatMin:1,score:0,quiet:{pic:snap(draw.canvas),root:[...draw.pose.rootPosition],id:draw.id,anchors:posture==='read'?measure(draw.pose):null},probeStart:probes.length};active=a;return a;}
  async function finish(a,expected,visual=false,blockedNative=0){active=null;const after=(await h.invoke('desktop_status')).chat,c=counts(a.beforeTrace,h.trace),acts=a.native.filter(x=>x.kind==='passiveActuator'),asks=a.native.filter(x=>x.kind==='passiveRecognized'),permissions=a.native.filter(x=>x.kind==='passivePermission');
   const ledger=same(a.before.world_state.interactions,after.world_state.interactions)&&same(a.before.messages,after.messages)&&a.before.world_state.mood===after.world_state.mood,bookUnchanged=a.posture!=='read'||same(a.before.world_state.life.reading?.book,after.world_state.life.reading?.book);
   const pixels=a.peak?changed(a.quiet.pic,a.peak):0,firstAct=acts[0]?.at,firstDrawMs=a.firstDraw&&Number.isFinite(firstAct)?a.firstDraw.at-firstAct:null,guardPixels=a.firstPic&&a.guardPic?changed(a.firstPic,a.guardPic):0,final=draw.pose.tactile?.amount??0,passed=ledger&&bookUnchanged&&buttonEvents===0&&a.rootMm<=2&&c.attempts===0&&c.receipts===0&&c.accepted===0&&c.bubbleRequests===0&&c.dragRequests===0&&c.passive===expected&&acts.length===expected&&asks.length===expected+blockedNative&&permissions.filter(x=>x.allowed).length===expected&&permissions.filter(x=>!x.allowed).length===blockedNative&&(!visual||a.amount>.025&&a.regionalDeg>.15&&pixels>=12&&final<.01&&firstDrawMs!==null&&firstDrawMs>=0&&firstDrawMs<300)&&
@@ -113,7 +128,7 @@ export async function checkPassiveLive(h) {
  async function diagCase(form,posture,name,ch,action){
   const a=await start(form,posture,name,ch.key);a.chord={length:ch.length,threshold:ch.threshold,span:ch.span,coverage:ch.coverage};
   await action(ch);await away();await sleep(300);active=null;
-  diagnosticCases.push({form,posture,name,key:ch.key,chord:a.chord,moves:a.moves.length,matchedMoves:a.moves.filter(e=>Number.isFinite(e.probeAt)).length,diag:a.diag,native:a.native,counts:counts(a.beforeTrace,h.trace),rootMm:a.rootMm,amount:a.amount});
+  diagnosticCases.push({form,posture,name,key:ch.key,frame:{top:window.top===window,focused:document.hasFocus(),hidden:document.hidden},chord:a.chord,moves:a.moves.length,matchedMoves:a.moves.filter(e=>Number.isFinite(e.probeAt)).length,diag:a.diag,native:a.native,counts:counts(a.beforeTrace,h.trace),rootMm:a.rootMm,amount:a.amount});
  }
  try{
  if(live.passiveDiagnostic){
@@ -131,7 +146,7 @@ export async function checkPassiveLive(h) {
   await quiet('idle');need(await permission(),'native passive permission unexpectedly blocked');
   let ch=findChord('idle');
   // Already-aligned sample with no trusted movement must not start dwell.
-  h.controls.cancelInput();let a=await start(form,'idle','stationary-no-entry',ch.key);sample={seq:null,viewport:viewport(ch.points[2])};await sleep(1500);await finish(a,0);await away();
+  h.controls.cancelInput('fixture-stationary');let a=await start(form,'idle','stationary-no-entry',ch.key);sample={seq:null,viewport:viewport(ch.points[2])};await sleep(1500);await finish(a,0);await away();
   a=await start(form,'idle','blank-and-one-way',ch.key);await move(blank());for(const p of ch.points)await move(p,ch.key);const other=otherSkin(ch);await move(other.p,other.key);await move(blank());await finish(a,0);await away();
   // Global cooldown is real, never reset or accelerated for this test.
   await sleep(Math.max(0,45100-(performance.now()-lastHover)));await quiet('idle');ch=findChord('idle');
@@ -143,14 +158,14 @@ export async function checkPassiveLive(h) {
   // A real care-context typing busy gate denies a recognized gesture even
   // though the visible ordinary body remains eligible for local testing.
   await care(false,true);need(await permission()===false,'native busy permission did not deny');await live.refreshLife();
-  await sweep(ch,3);lastRub=performance.now();await away();h.controls.cancelInput();
+  await sweep(ch,3);lastRub=performance.now();await away();h.controls.cancelInput('fixture-busy-leave');
   await care(true);need(await permission()===false,'native privacy did not deny');await live.refreshLife();
-  await sweep(ch,3);h.controls.cancelInput();await care(false);await live.refreshLife();need(await permission(),'native privacy did not restore');await sleep(1500);await finish(a,0,false,1);await away();
+  await sweep(ch,3);h.controls.cancelInput('fixture-privacy-cancel');await care(false);await live.refreshLife();need(await permission(),'native privacy did not restore');await sleep(1500);await finish(a,0,false,1);await away();
   await sleep(Math.max(0,8100-(performance.now()-lastRub)));await h.posture('read');await live.refreshLife();await quiet('read');ch=findChord('read');a=await start(form,'read','reading-stroke-bout',ch.key);a.chord={length:ch.length,threshold:ch.threshold,span:ch.span};await sweep(ch);lastRub=performance.now();await away();await sleep(2000);await finish(a,3,true);
   clearInterval(probeTimer);probeTimer=null;live.stop();
  }
  }catch(error){issues.push({reason:String(error),active:active?.name,form:active?.form,key:active?.key,lastMoves:active?.moves.slice(-10),native:active?.native,lastProbe:probes.at(-1)});}
- finally{clearInterval(probeTimer);sample=null;active=null;h.controls.cancelInput();try{await care(false);await h.controls.probe(null);}catch{}live.stop();for(const t of ['pointermove','pointerdown','pointerup','click','dblclick'])document.removeEventListener(t,listener,true);}
+ finally{clearInterval(probeTimer);sample=null;active=null;h.controls.cancelInput();try{await care(false);await h.controls.probe(null);}catch{}live.stop();for(const t of ['pointermove','pointerdown','pointerup','click','dblclick'])document.removeEventListener(t,listener,true);if(live.passiveDiagnostic){for(const t of ['pointerout','pointerleave','pointerenter','visibilitychange'])document.removeEventListener(t,lifecycle,true);for(const t of ['blur','focus'])window.removeEventListener(t,lifecycle,true);}}
  if(live.passiveDiagnostic)return {scope:'short owned-child actual no-button origin/probe/eligibility diagnostic, no semantic acceptance',diagnosticOnly:true,inputMode:'native-owned-child',buttonEvents,diagnosticCases,issues,probeSummary:{count:probes.length,matchedSamples:probes.filter(p=>p.eventSeq!==null).length},passed:diagnosticCases.length===4&&issues.length===0&&buttonEvents===0};
  const receipts=[];for(const form of ['chibi','mature']){const rows=sheets.filter(s=>s.form===form);if(!rows.length)continue;const w=rows[0].pics[0].width,ht=rows[0].pics[0].height,c=document.createElement('canvas');c.width=w*4;c.height=rows.length*(ht+30);const ctx=c.getContext('2d');ctx.fillStyle='#edf2f8';ctx.fillRect(0,0,c.width,c.height);ctx.font='14px sans-serif';ctx.fillStyle='#152337';rows.forEach((r,i)=>r.pics.forEach((p,k)=>{const y=i*(ht+30);ctx.fillText(form+' '+r.name+' '+['quiet','first','guard/peak','recovery'][k],k*w+5,y+18);ctx.drawImage(p,k*w,y+30);}));const blob=await new Promise(ok=>c.toBlob(ok,'image/png'));need(blob&&blob.size<8e6,'bounded live passive witness');await h.invoke('desktop_pose_sheet',{kind:'anatomical_live_'+form,png:Array.from(new Uint8Array(await blob.arrayBuffer()))});receipts.push({form,panel:[w,ht],rows:rows.length});}
  return {scope:'own-child Win32 posted move only, trusted WebView2; matched native-event CSS client sample on existing 45ms probe, non-input desktop no system cursor travel; actual native passive permission and ordinary RAF',inputMode:'native-owned-child',buttonEvents,results,issues,receipts,probeSummary:{count:probes.length,periodP50:probes.slice(1).map((p,i)=>p.at-probes[i].at).sort((a,b)=>a-b)[Math.floor((probes.length-1)/2)]??null,matchedSamples:probes.filter(p=>p.eventSeq!==null).length},passed:results.length===12&&issues.length===0&&buttonEvents===0&&receipts.length===2};

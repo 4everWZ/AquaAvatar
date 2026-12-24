@@ -160,7 +160,7 @@ function leafAttentionToken(point,leaf){
 const flukeBubble=createFlukeBubble();
 function bubbleLabel(){const b=$('[data-action=fluke-bubble]');if(b)b.textContent=flukeBubble.phase()==='idle'?'吹个泡泡':'收起泡泡';}
 function clearBubble(){ownBubble=false;if(flukeBubble.phase()!=='idle'){flukeBubble.clear();bubbleLabel();}}
-function clearTouch(){releaseDesk("touch/input reset");airBall?.cancel();touchEpoch++;controls?.cancelInput();cancelTouchReflex(touchReflexOwner);clearTouchSight();engine.clearTouch();clearBubble();}
+function clearTouch(){releaseDesk("touch/input reset");airBall?.cancel();touchEpoch++;controls?.cancelInput('host-clearTouch');cancelTouchReflex(touchReflexOwner);clearTouchSight();engine.clearTouch();clearBubble();}
 function launchBubble(quiet){
   revokeOrdinaryIdle('bubble-action');
   if(deskController?.active)return;
