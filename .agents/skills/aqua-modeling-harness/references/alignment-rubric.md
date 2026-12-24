@@ -1,6 +1,6 @@
 # Anime-Game ("二游") Modeling Alignment Rubric
 
-Every milestone is scored against both **hard machine-measured gates** and **pixel-level visual alignment** against the 4K structure/anatomy and 5-view detail reference sheets.
+Score the exported character against hard geometry checks and the owner's [current reference manifest](../../../../assets/references.json). The fixed millimetre and side-sheet envelopes below belong to their documented original 4K assets and poses. For a new pose or art basis, use its registered views and actual mesh profile; do not use an unavailable or rejected side painting as ground truth.
 
 ## 1. Tail Anatomy & Curvature Continuity (Hard Gate G1)
 
