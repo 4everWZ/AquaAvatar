@@ -275,6 +275,48 @@ fn desktop_menu_persists_actual_activity_without_fabricating_prop_or_arrival_rec
 }
 
 #[test]
+fn explicit_ground_stroll_retains_manual_permission_and_receipt_lifecycle() {
+    let backend=Arc::new(Model{replies:Mutex::new(VecDeque::new()),requests:Mutex::new(Vec::new())});
+    let chat=Chat::new(Some(backend.clone()),ChatStore::in_memory(),true,Arc::new(|_,_|{}));
+    chat.enable_desktop_actions(1).unwrap();
+    chat.verify_autonomy_daytime(1).unwrap();
+    let turns=chat.state.lock().unwrap().sessions[0].turns.len();
+    for (form,point) in [("q",[0.02,1.0]),("mature",[0.98,0.999])] {
+        chat.set_form(1,form);
+        let observed=AutonomyContext{point,..context()};
+        let first=chat.desktop_action(1,"stroll",observed).unwrap();
+        let goal=first.motion.as_ref().unwrap();
+        assert_eq!(first.motion_source,Some(DecisionSource::Manual));
+        assert_eq!(goal.point[1],1.0);
+        assert!((goal.point[0]-point[0]).abs()>=0.07);
+        assert!(chat.motion_receipt(1,first.revision,point,MotionOutcome::Arrived).is_err());
+        for denied in [AutonomyContext{allow_motion:false,..observed},
+            AutonomyContext{visible:false,..observed},AutonomyContext{attention:Attention::Engaged,..observed}] {
+            assert!(chat.desktop_action(1,"stroll",denied).is_err());
+            let unchanged=chat.state.lock().unwrap().sessions[0].world.life_snapshot();
+            assert_eq!(unchanged.revision,first.revision);
+            assert_eq!(unchanged.motion,first.motion);
+        }
+        let second=chat.desktop_action(1,"stroll",observed).unwrap();
+        let next=second.motion.as_ref().unwrap().point;
+        assert_eq!(next[1],1.0);
+        assert!(autonomy::distance(goal.point,next)>0.035);
+        assert_eq!(second.motion_source,Some(DecisionSource::Manual));
+        assert!(chat.motion_receipt(1,first.revision,goal.point,MotionOutcome::Arrived).is_err());
+        assert_eq!(chat.autonomy_tick(1,observed,true).unwrap().motion,second.motion);
+        let locked=AutonomyContext{allow_motion:false,..observed};
+        let stopped=chat.autonomy_tick(1,locked,true).unwrap();
+        assert!(stopped.motion.is_none());
+        let ended=stopped.recent_motion.last().unwrap();
+        assert_eq!(ended.outcome,MotionOutcome::Cancelled);
+        assert_eq!(ended.target,next);
+        assert!(chat.motion_receipt(1,second.revision,next,MotionOutcome::Arrived).is_err());
+    }
+    assert!(backend.requests.lock().unwrap().is_empty());
+    assert_eq!(chat.state.lock().unwrap().sessions[0].turns.len(),turns);
+}
+
+#[test]
 fn passing_visits_do_not_advance_the_normal_model_cycle() {
     use crate::autonomy::PointerCue::{Passing, Nearby, AtReach};
     fn prepared() -> (Chat, Arc<Model>) {

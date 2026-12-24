@@ -308,7 +308,7 @@ impl Chat {
         let mut next = session.world.life.clone();
         session.autonomy.sequence += 1;
         let seed = session.autonomy.sequence ^ clock.now.rotate_left(7) ^ id as u64;
-        let goal = (action == "stroll").then(|| autonomy::exploration_goal(&session.world.snapshot(), context, seed)).flatten();
+        let goal = (action == "stroll").then(|| autonomy::manual_stroll_goal(&session.world.snapshot(), context, seed)).flatten();
         next.desktop_menu(action, goal, context, clock)?;
         session.autonomy.air_ball.cancel();
         session.commit_life(&self.store, id, clock, next)?;
