@@ -131,6 +131,9 @@ pub(crate) mod walk_verification;
 #[path = "desktop_walking_profile.rs"]
 mod walking_profile;
 #[cfg(feature = "desktop-tauri")]
+#[path = "desktop_rear_hair.rs"]
+mod rear_hair;
+#[cfg(feature = "desktop-tauri")]
 #[path = "desktop_idle_profile.rs"]
 mod idle_profile;
 use verification::verification_asset;
@@ -180,6 +183,9 @@ fn packaged_models() -> Option<PathBuf> {
 #[cfg(feature = "desktop-tauri")]
 fn combined_q_package_request(id:&str,exe:&std::path::Path,args:&[String],private_desk_check:bool)->bool{
     if id!=PREVIEW_ID||!exe.file_name().is_some_and(|n|n.eq_ignore_ascii_case("Aqua.exe")){return false;}
+    let Some(filtered)=rear_hair::strip_classic(args)else{return false;};
+    if rear_hair::classic(args)&&idle_profile::observer_args(&filtered){return false;}
+    let args=filtered.as_slice();
     let finish_flag = "--figure-finish=skin-contact";
     if idle_profile::normal_args(args){return true;}
     // The same normal package admission may be observed using the ORIGINAL guarded
@@ -247,6 +253,17 @@ fn combined_q_desk_marker_is_exact_bounded_and_package_only(){
         assert!(!combined_q_package_request(PREVIEW_ID,exe,&[extra.into()],false));
     }
     assert!(!combined_q_package_request(PREVIEW_ID,exe,&ordinary[1..],true));
+    let classic="--classic-paint".to_owned();
+    assert!(combined_q_package_request(PREVIEW_ID,exe,std::slice::from_ref(&classic),false));
+    assert!(combined_q_package_request(PREVIEW_ID,exe,&[classic.clone(),"--full-rate".into()],false));
+    assert!(!combined_q_package_request(PREVIEW_ID,exe,&[classic.clone(),"--figure-finish=skin-contact".into()],false));
+    let mut idle_classic=observer.clone();idle_classic.push(classic.clone());
+    assert!(!combined_q_package_request(PREVIEW_ID,exe,&idle_classic,true));
+    let mut rollback=ordinary.clone();rollback.push(classic.clone());
+    assert!(combined_q_package_request(PREVIEW_ID,exe,&rollback,true));
+    assert!(!combined_q_package_request(PREVIEW_ID,exe,&rollback,false));
+    rollback.push(classic.clone());assert!(!combined_q_package_request(PREVIEW_ID,exe,&rollback,true));
+    assert!(!combined_q_package_request("local.aqua.desktop3d",exe,&[classic],false));
 }
 #[cfg(all(feature = "desktop-tauri",test))]
 #[test]
@@ -332,7 +349,15 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             combined_q_packaged_marker(&app.config().identifier,&exe,&args,!args.is_empty()&&(packaged_own_desk_check()||walk_verification::desk_admitted(&app.config().identifier)||walk_verification::package_admitted(&app.config().identifier)||idle_observer)));
         host.walking_profile=host.combined_q_desk_package && std::env::current_exe().ok().is_some_and(|exe|walking_profile::admitted(&exe));
         if walk_verification::package_args(&args)&&!host.walking_profile{return Err("此包没有经过复核的普通散步配置。".into());}
-        host.ordinary_idle_profile=host.combined_q_desk_package&&std::env::current_exe().ok().is_some_and(|exe|idle_profile::admitted(&exe,&args,idle_observer,host.walking_profile));
+        // Baseline/support/other diagnostic lanes are never allowed to paint the rear chart.
+        host.reviewed_rear_hair=host.walking_profile&&host.combined_q_desk_package
+            && !idle_observer && (!walk_verification::requested()||walk_verification::package_args(&args))
+            && std::env::current_exe().ok().is_some_and(|exe|rear_hair::read_chart(&exe).is_some());
+        // A new texture has no measured reduced-cadence interaction yet. Classic paint restores the old idle lane.
+        let idle_args=rear_hair::strip_classic(&args);
+        host.ordinary_idle_profile=host.combined_q_desk_package
+            &&(!host.reviewed_rear_hair||rear_hair::classic(&args))
+            &&std::env::current_exe().ok().is_some_and(|exe|idle_args.as_ref().is_some_and(|a|idle_profile::admitted(&exe,a,idle_observer,host.walking_profile)));
     }
     if std::env::args().any(|a| a=="--with-combined-q-desk-trial"){
         if !host.preview_air_ball || !combined_q_desk_trial_check(){
@@ -614,6 +639,24 @@ pub fn avatar_asset(window:Window,state:State<'_,DesktopHostState>,form: String,
 
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
+pub fn avatar_q_rear_hair_chart(window:Window,state:State<'_,DesktopHostState>,model_epoch:u64)->Result<tauri::ipc::Response,String>{
+    if window.label()!="main"||window.app_handle().config().identifier!=PREVIEW_ID||!state.preview_air_ball
+        ||!state.walking_profile||!state.combined_q_desk_package||!state.reviewed_rear_hair
+        ||rear_hair::classic(&std::env::args().skip(1).collect::<Vec<_>>()){
+        return Err("当前窗口没有复核后发图权限。".into());
+    }
+    let gate=state.desk_load.lock().map_err(|_|"无法读取形态装载状态。")?;
+    // The actual avatar_asset bytes have already passed the exact ordinary Q gate in this generation.
+    if gate.current!=Some((model_epoch,DeskForm::Q,LoadPhase::Ready(Some(DeskProfile::QCombinedDualArm)))){
+        return Err("旧形态或未绑定原始Q图。".into());
+    }
+    let exe=std::env::current_exe().map_err(|_|"复核图不可用。")?;
+    let bytes=rear_hair::read_chart(&exe).ok_or("复核图不可用或已改变。")?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[cfg(feature = "desktop-tauri")]
+#[tauri::command]
 pub fn avatar_form(
     app:tauri::AppHandle,
     window:Window,
@@ -748,7 +791,11 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     // This opt-in is visual-only, confined to the audited isolated executable.
     result["figureFinish"] = if app.config().identifier == PREVIEW_ID && state.preview_air_ball && std::env::args().any(|a| a == "--figure-finish=skin-contact") { "skin-contact" } else { "painted" }.into();
     result["groundWalkCheck"]=walk_verification::status(&app.config().identifier,&state);
-    if state.walking_profile{result["walkingProfile"]=walking_profile::PROFILE.into();}
+    if state.walking_profile{
+        result["walkingProfile"]=walking_profile::PROFILE.into();
+        let classic=rear_hair::classic(&std::env::args().skip(1).collect::<Vec<_>>());
+        if state.reviewed_rear_hair||classic{result["rearHairPaint"]=serde_json::json!({"available":state.reviewed_rear_hair,"enabled":state.reviewed_rear_hair&&!classic,"classic":classic,"chartSha256":rear_hair::CHART_SHA});}
+    }
     if state.walking_profile&&walk_verification::package_admitted(&app.config().identifier)&&walk_verification::desk_admitted(&app.config().identifier){
         let ctl=state.control.lock().map_err(|_|"Cannot read private owner control")?;
         result["walkOwnerControl"]=serde_json::json!({"generation":ctl.generation,"visible":ctl.visible,"allowed":ctl.allowed});

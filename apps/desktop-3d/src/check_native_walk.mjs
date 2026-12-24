@@ -68,6 +68,7 @@ export async function checkNativeWalk(h){
  const drawScale=Math.min(1,520/canvas.height),cw=Math.round(canvas.width*drawScale),ch=Math.round(canvas.height*drawScale);
  const buffer=new OffscreenCanvas(cw,ch),ctx=buffer.getContext('2d');
  const frames=[], images=[], steps=[], start=performance.now();
+ const rearInitial=h.rearHairReceipt?.()??null;let rearFrames=0;
  let last=performance.now(), lastCapture=-Infinity, moveStarted=false, ended=null, life=null, receipt=null;
  const snap=async(frame)=>{
   const n1=validateNative(await h.nativeSample());h.drawCurrent();
@@ -80,6 +81,9 @@ export async function checkNativeWalk(h){
   if(!near(n2.location,h.nav.measured(),.006))throw Error('native placement does not match latest actual readback');
   const t=performance.now()-start;frames.push({t,sourceDraw:viewEvidence.frameId,meshEpoch:viewEvidence.meshEpoch,rgba:[cw,ch],sourceCanvas:[canvas.width,canvas.height],captureScale:drawScale,native:n2,root:frame.rootPosition,yaw:frame.rootYaw,velocity:frame.rootVelocity,locomotion:frame.locomotion,foot:frame.footContacts,rigPose:JSON.parse(JSON.stringify(frame,(_k,v)=>ArrayBuffer.isView(v)?Array.from(v):v)),phase:moveStarted?(ended===null?'moving':'after'):'before',points:points(asset,patch,frame,view(),n2)});
   images.push(px);
+  const rear=h.rearHairReceipt?.();
+  if(rear?.stale||rearInitial&&(rear?.ready!==rearInitial.ready||rear?.modelEpoch!==rearInitial.modelEpoch||rear?.sourceSha256!==rearInitial.sourceSha256))throw Error('stale rear paint ownership during actual walk');
+  if(rear)rearFrames++;
  };
  // Actual monotonic elapsed simulation; hidden desktop gets no reliable RAF.
  // Advance the same body tick in bounded substeps; no simulated accelerated film.
@@ -131,9 +135,19 @@ export async function checkNativeWalk(h){
  for(let i=0;i<images.length;i++){encode.clearRect(0,0,cw,ch);encode.drawImage(images[i],0,0);images[i].close();const png=await new Promise(r=>output.toBlob(r,'image/png'));if(!png)throw Error('image encode failed');await h.saveFrame(i,new Uint8Array(await png.arrayBuffer()))}
  const gl=canvas.getContext('webgl2'),debug=gl?.getExtension('WEBGL_debug_renderer_info');
  const rendererActual=gl?(debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER)):null;
+ let rearHair=null;
+ if(rearInitial){
+  const end=h.rearHairReceipt();
+  if(end.stale||end.ready!==rearInitial.ready||end.modelEpoch!==rearInitial.modelEpoch)throw Error('rear paint generation changed during route');
+  rearHair={initial:rearInitial,final:end,framesChecked:rearFrames};
+  if(cfg.mode==='package'&&cfg.form==='chibi'&&end.available){
+    const {checkNativeRearHair}=await import('./check_native_rear_hair.mjs');
+    rearHair.native=await checkNativeRearHair(h);
+  }
+ }
  const handoff=cfg.deskHandoff?await checkDeskAfterWalk(h):null;
  const ownerLifecycle=cfg.mode==='package'&&cfg.deskHandoff?await checkOwnerLifecycle(h):null;
- const report={schema:'private-native-walk-v1',cfg,rendererActual,...(ownerLifecycle?{ownerLifecycle}:{}),...(handoff?{deskHandoff:handoff}:{}),figureFinish:view().figureFinish,swingSoleClearance:view().swingSoleClearance,requestAt,acceptedAt,actualReceipt:arrived,actualEnd:n,frames,steps,residues,scope:'true own RGBA canvas, uniformly display-scaled output + actual native physical client rect; fixed-background composition later, not OS screenshot',captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],metrics:'private witnessed clock only, not resource baseline'};
+ const report={schema:'private-native-walk-v1',cfg,rendererActual,...(rearHair?{rearHair}:{}),...(ownerLifecycle?{ownerLifecycle}:{}),...(handoff?{deskHandoff:handoff}:{}),figureFinish:view().figureFinish,swingSoleClearance:view().swingSoleClearance,requestAt,acceptedAt,actualReceipt:arrived,actualEnd:n,frames,steps,residues,scope:'true own RGBA canvas, uniformly display-scaled output + actual native physical client rect; fixed-background composition later, not OS screenshot',captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],metrics:'private witnessed clock only, not resource baseline'};
  await h.saveReport(report);return {form:cfg.form,mode:cfg.mode,frames:frames.length,elapsed:ended-start,actualReceipt:arrived,...(ownerLifecycle?{ownerLifecycle}:{}),...(handoff?{deskHandoff:handoff}:{})};
 }
 

@@ -96,6 +96,8 @@ pub struct DesktopHostState {
     #[cfg(feature = "desktop-tauri")]
     walking_profile: bool,
     #[cfg(feature = "desktop-tauri")]
+    reviewed_rear_hair: bool,
+    #[cfg(feature = "desktop-tauri")]
     ordinary_idle_profile: bool,
     #[cfg(feature = "desktop-tauri")]
     idle_package_observer: bool,
@@ -171,6 +173,8 @@ impl DesktopHostState {
             combined_q_desk_package: false,
             #[cfg(feature = "desktop-tauri")]
             walking_profile: false,
+            #[cfg(feature = "desktop-tauri")]
+            reviewed_rear_hair: false,
             #[cfg(feature = "desktop-tauri")]
             ordinary_idle_profile: false,
             #[cfg(feature = "desktop-tauri")]
@@ -490,6 +494,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             desktop::avatar_begin_load,
             desktop::avatar_asset,
+            desktop::avatar_q_rear_hair_chart,
             desktop::avatar_form,
             desktop::window_location,
             desktop::toy_scale,

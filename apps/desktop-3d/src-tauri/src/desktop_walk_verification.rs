@@ -20,6 +20,7 @@ pub(super) struct WalkConfig {
     finish: bool,
     mirrored: bool,
     desk: bool,
+    classic: bool,
 }
 
 impl WalkConfig {
@@ -27,7 +28,7 @@ impl WalkConfig {
     fn target(self)->[f64;2]{if self.mirrored{START}else{TARGET}}
     fn seed(self)->u64{if self.mirrored{1}else{SEED}}
     fn json(self) -> serde_json::Value {
-        serde_json::json!({"form":self.form,"mode":self.mode,"figureFinish":if self.finish {"skin-contact"} else {"painted"},"start":self.start(),"target":self.target(),"seed":self.seed(),"deskHandoff":self.desk})
+        serde_json::json!({"form":self.form,"mode":self.mode,"figureFinish":if self.finish {"skin-contact"} else {"painted"},"start":self.start(),"target":self.target(),"seed":self.seed(),"deskHandoff":self.desk,"classicPaint":self.classic})
     }
 }
 
@@ -38,6 +39,7 @@ fn config(args: &[String]) -> Option<WalkConfig> {
     let mut finish = false;
     let mut mirrored = false;
     let mut desk = false;
+    let mut classic = false;
     let mut required = [false; 3];
     for arg in args {
         match arg.as_str() {
@@ -62,6 +64,7 @@ fn config(args: &[String]) -> Option<WalkConfig> {
             "--with-walk-desk-handoff" if !desk => desk = true,
             "--with-walk-mirror" if !mirrored => mirrored = true,
             "--figure-finish=skin-contact" if !finish => finish = true,
+            "--classic-paint" if !classic => classic = true,
             "--with-walk-control" if !control => control = true,
             _ => return None,
         }
@@ -70,7 +73,7 @@ fn config(args: &[String]) -> Option<WalkConfig> {
     (required.into_iter().all(|x|x) && (mode!="footfall" || form=="mature")
         && (!matches!(mode,"qslow"|"qstride") || form=="chibi")
         && (!desk || form=="chibi" && matches!(mode,"support"|"package") && !finish && !mirrored)
-        && control==(mode=="baseline")).then_some(WalkConfig{form,mode,finish,mirrored,desk})
+        && (!classic||mode=="package"&&!finish)&& control==(mode=="baseline")).then_some(WalkConfig{form,mode,finish,mirrored,desk,classic})
 }
 
 pub(super) fn desk_args(args:&[String])->bool{config(args).is_some_and(|c|c.desk)}
@@ -242,7 +245,7 @@ fn same_walk_record(a:&MotionRecord,b:&MotionRecord)->bool{
 fn report_cfg_ok(cfg:WalkConfig,report:&serde_json::Value)->bool{
     let actual=&report["cfg"];
     report.is_object()&&report["schema"]=="private-native-walk-v1"&&actual["form"]==cfg.form
-        &&actual["mode"]==cfg.mode&&actual["figureFinish"]==(if cfg.finish {"skin-contact"} else {"painted"})&&actual["seed"].as_u64()==Some(cfg.seed())&&actual["deskHandoff"].as_bool()==Some(cfg.desk)
+        &&actual["mode"]==cfg.mode&&actual["figureFinish"]==(if cfg.finish {"skin-contact"} else {"painted"})&&actual["seed"].as_u64()==Some(cfg.seed())&&actual["deskHandoff"].as_bool()==Some(cfg.desk)&&actual["classicPaint"].as_bool()==Some(cfg.classic)
         &&serde_json::from_value::<[f64;2]>(actual["start"].clone()).is_ok_and(|p|near(p,cfg.start(),1e-12))
         &&serde_json::from_value::<[f64;2]>(actual["target"].clone()).is_ok_and(|p|near(p,cfg.target(),1e-12))
 }
@@ -294,6 +297,10 @@ mod tests{
         }}
         assert!(package_args(&flags("chibi","package"))&&package_args(&flags("mature","package")));
         assert!(!package_args(&flags("chibi","support")));
+        let mut classic=flags("chibi","package");classic.push("--classic-paint".into());
+        assert!(config(&classic).is_some_and(|c|c.classic));
+        classic.push("--classic-paint".into());assert!(config(&classic).is_none());
+        let mut control=flags("chibi","support");control.push("--classic-paint".into());assert!(config(&control).is_none());
         let mut package_desk=flags("chibi","package");package_desk.push("--with-walk-desk-handoff".into());assert!(desk_args(&package_desk));
         let mut desk=flags("chibi","support");desk.push("--with-walk-desk-handoff".into());assert!(desk_args(&desk));
         for flag in ["--with-walk-mirror","--with-walk-desk-handoff","--figure-finish=skin-contact","--with-own-desk-check"]{

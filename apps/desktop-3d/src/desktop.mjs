@@ -4,6 +4,7 @@ import { tailSpan } from '../../../packages/motion-engine/tail_control.mjs';
 import { createTailAttention } from './tail_attention.mjs';
 import {createBodyTouchGate} from './body_touch_attention.mjs';
 import { parseGlbBrowser, createBrowserGlRenderer } from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
+import {prepareQRearHairPaint} from '../../../packages/aqua-avatar-runtime/src/q_rear_hair_paint.mjs';
 import { followLife } from './autonomous_motion.mjs';
 import { installControls } from './pet_controls.mjs';
 import { editorInkSnapshot } from './pet_gesture.mjs';
@@ -29,6 +30,8 @@ function notice(text) {
 const bootStatus = invoke('desktop_status');
 const previewStatus = await bootStatus.catch(()=>null);
 const walkReview = previewStatus?.groundWalkCheck;
+const rearHairStatus=previewStatus?.rearHairPaint;
+let currentRearHairOwner=null;
 const walking=selectWalking(previewStatus),qCruiseMode=walking.qCruiseMode,supportTrial=walking.support;
 const walkOwnerCheck=walking.ordinary&&walkReview?.deskHandoff===true;
 const swingSoleClearance = walkReview?.mode !== 'baseline'; // isolate the owner-tested 3886b02 foot policy in this single control
@@ -217,6 +220,17 @@ function render(view, canvas, seconds=null, displayPose=frame) {
   }
 }
 
+function rearHairReceipt(){
+  const texture=renderer?.textureUploadInfo?.()?.qRearHairPaint??null;
+  const own=currentRearHairOwner;
+  const same=!!own&&own.view===renderer&&own.form===form&&own.epoch===deskModelEpoch;
+  const ready=texture?.ready===true;
+  const stale=!!(ready&&(!same||form!=='chibi'||own.sourceSha256!==combinedDeskModelSha||!own.chartSha256));
+  return {available:rearHairStatus?.available===true,requested:rearHairStatus?.enabled===true,classic:rearHairStatus?.classic===true,
+    form,modelEpoch:deskModelEpoch,sourceSha256:same?own.sourceSha256:null,chartSha256:ready&&same?own.chartSha256:null,
+    ready,stale,owner:ready&&same?{form,modelEpoch:deskModelEpoch}:null,texture};
+}
+
 async function switchForm(next) {
   if (loading) return;
   loading = $('#form').disabled = true;
@@ -250,6 +264,17 @@ async function switchForm(next) {
       if(digest!==surfacePipeSource)throw Error('Displayed asset does not match the surface certificate.');
     }
     const asset = parseGlbBrowser(raw);
+    // Pure color overlay is optional, but bound to this actual source and current native load generation.
+    let qRearHairPaint=null,paintSource=null;
+    if(rearHairStatus){
+      paintSource=crypto.subtle?await modelDigest():null;
+      if(next==='chibi'&&deskEnabled&&rearHairStatus.enabled===true&&paintSource===combinedDeskModelSha){
+        try{
+          const bytes=await invoke('avatar_q_rear_hair_chart',{modelEpoch:nextEpoch});
+          qRearHairPaint=await prepareQRearHairPaint(asset,raw,bytes);
+        }catch{ /* unavailable/corrupt fixed optional chart => preserve original paint */ }
+      }
+    }
     const cal=supportTrial?getGroundNeutralFootCalibration(asset.nodes,undefined,qCruiseMode!==undefined?asset:undefined):null;
     if(supportTrial&&(!cal||next==='chibi'&&cal.drapeRoots!==14))throw Error('Measured rig unavailable.');
     let nextDesk=null;
@@ -270,7 +295,7 @@ async function switchForm(next) {
     canvas.setAttribute('aria-label', 'Aqua');
     canvas.tabIndex = 0;
     stage = 'render ' + next;
-    view = createBrowserGlRenderer(canvas,{figureFinish,swingSoleClearance,desktopFramingScale:next==='mature'?1.12:1,airBallCheck:airBallAvailable,traceSurface,deskTracking:deskEnabled,texturePolicy:resourceCheck&&!resourceSampledTextures?'all':'sampled'});
+    view = createBrowserGlRenderer(canvas,{figureFinish,swingSoleClearance,desktopFramingScale:next==='mature'?1.12:1,airBallCheck:airBallAvailable,traceSurface,deskTracking:deskEnabled,texturePolicy:resourceCheck&&!resourceSampledTextures?'all':'sampled',qRearHairPaint});
     view.setAsset(asset);
     await view.whenTexturesReady();
     render(view,canvas,null,nextFrame);
@@ -305,6 +330,7 @@ async function switchForm(next) {
     $('canvas').replaceWith(canvas);
     old?.dispose();if(deskBridge?.ticket)void deskBridge.sceneGone();
     form=next;deskModelEpoch=nextEpoch;
+    currentRearHairOwner={view:renderer,form:next,epoch:nextEpoch,sourceSha256:paintSource,chartSha256:qRearHairPaint?rearHairStatus.chartSha256:null};
     if(walkReview?.mode!=='baseline')await groundCalibration.setRig(getGroundStepReference(asset.nodes));
     if(walking.ordinary&&!groundCalibration.verified())throw Error('Actual workspace chart unavailable.');
     walkingRigReady=committed=true;idleModelBound=nextIdleBound;
@@ -956,7 +982,7 @@ try {
     await invoke('window_location',{target:[.5,1],stroll:null});await nav.sync();
     const {checkOwnDesk}=await import('./check_own_desk.mjs');
     const sampledSwitches=[],measureSwitches=!matureDeskTrial&&!status.deskReloadCheck&&!status.deskChatCheck;
-    async function checkedSwitch(next){await switchForm(next);if(measureSwitches){const view=renderer;await view.whenTexturesReady();if(view!==renderer||form!==next)throw Error('desk form changed during texture completion');sampledSwitches.push({form,...view.textureUploadInfo()});}}
+    async function checkedSwitch(next){await switchForm(next);if(measureSwitches){const view=renderer;await view.whenTexturesReady();if(view!==renderer||form!==next)throw Error('desk form changed during texture completion');sampledSwitches.push({form,...view.textureUploadInfo(),...(rearHairStatus?{rearHair:rearHairReceipt()}:{})});}}
     const evidence=await checkOwnDesk({invoke,canvas:()=>$('canvas'),controls,render:()=>render(renderer,$('canvas')),pose:()=>frame,rig:()=>checkRig,
       drawn:p=>renderer.readDrawnSurface(p),deskState:()=>deskFrame&&{...deskFrame,active:!!deskController?.active},deskDiagnostics:()=>deskCheckTrace.slice(),deskTicketDiagnostics:()=>({id:deskBridge?.ticket,phase:deskBridge?.phase,registration:deskRegistration()}),trace,switchForm:checkedSwitch,posture,
       step:dt=>stepBody(dt),project:p=>renderer.projectPoint(p),hit:(x,y)=>renderer.contactAt(x,y).part,doubleClickMs,closeBubble:()=>bubble('close'),
@@ -1070,7 +1096,7 @@ try {
     stage='private matched actual native walking';
     const {runNativeWalk}=await import('./check_native_walk.mjs');
     const result=await runNativeWalk({$,invoke,wire,posture,permit,switchForm,nav,finishMovement,form:()=>form,asset:()=>checkRig,renderer:()=>renderer,stroll:()=>stroll,frame:()=>frame,step:stepBody,drawCurrent:()=>render(renderer,$('canvas')),
-      probe:p=>controls.probe(p),ownerState:()=>({form,loading,paused,active:!!active(),grant,allowed:lastPermitAllowed,epoch:ownerControlEpoch,modelEpoch:deskModelEpoch,ready:walkingRigReady,moving:nav.moving()}),deskLocal:()=>({turning:!!deskApproach?.pending,active:!!deskController?.active,id:deskBridge?.ticket,phase:deskBridge?.phase,contact:deskFrame?.contact===true,clear:deskFrame?.sampleWitness?.clear===true,bands:deskFrame?.sampleWitness?.bands}),
+      probe:p=>controls.probe(p),rearHairReceipt:rearHairStatus?rearHairReceipt:null,ownerState:()=>({form,loading,paused,active:!!active(),grant,allowed:lastPermitAllowed,epoch:ownerControlEpoch,modelEpoch:deskModelEpoch,ready:walkingRigReady,moving:nav.moving()}),deskLocal:()=>({turning:!!deskApproach?.pending,active:!!deskController?.active,id:deskBridge?.ticket,phase:deskBridge?.phase,contact:deskFrame?.contact===true,clear:deskFrame?.sampleWitness?.clear===true,bands:deskFrame?.sampleWitness?.bands}),
     });
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
   } else if (status.actionCheck) {

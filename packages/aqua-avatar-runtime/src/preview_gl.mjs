@@ -1,4 +1,5 @@
 import {SKIN_LIGHT,createFigureFinish} from './figure_finish.mjs';
+import {qRearHairPaintData} from './q_rear_hair_paint.mjs';
 import {elasticGeometry,elasticProfile} from './caudal_elastic.mjs';
 import {materialHit} from './leaf_indentation.mjs';
 import {createAirBallProbe,airBallHandWeights} from './air_ball_probe.mjs';
@@ -367,13 +368,13 @@ void main(){
   if(uOut>0.0) wp.xyz += wn*uOut;
   vHand=aHand;vContact=aContact; vP=wp.xyz; vN=wn; vUv=aUv; vCol=uHasCol>0?aCol:vec4(1.0); gl_Position=uVP*wp;
 }`;
-const figureFragment = high => `#version 300 es
+const figureFragment = (high,qRearHair=false) => `#version 300 es
 precision highp float;
 in vec3 vN; in vec3 vP; in vec2 vUv; in vec4 vCol; in vec2 vContact;in vec2 vHand;
 ${high ? 'uniform bool uFigureSkin;' : ''}uniform int uContact;
 uniform vec4 uAirSphere;
 uniform vec4 uCol; uniform sampler2D uTex; uniform int uHasTex;
-uniform int uAMode; uniform float uACut;
+uniform int uAMode; uniform float uACut;${qRearHair ? 'uniform bool uQRearPaint; uniform sampler2D uQRearTex;' : ''}
 uniform vec3 uL; uniform vec3 uCam; uniform float uIsOut;
 out vec4 fc;
 void main(){
@@ -409,7 +410,12 @@ void main(){
     fc=vec4(mix(film,vec3(1.),glint),min(.95,.19+.68*rim+.70*glint));return;
   }
   if(uIsOut>0.5){ fc=vec4(0.102,0.137,0.259,1.0); return; }
-  ${high ? SKIN_LIGHT : ''}vec3 alb=tc.rgb*uCol.rgb*vCol.rgb;
+  ${high ? SKIN_LIGHT : ''}${qRearHair ? `vec3 alb;
+  if(uQRearPaint){
+    vec3 oldRgb=tc.rgb*uCol.rgb;
+    vec3 newRgb=texture(uQRearTex,vCol.xy).rgb*uCol.rgb;
+    alb=mix(oldRgb,newRgb,step(.5,vCol.z));
+  }else alb=tc.rgb*uCol.rgb*vCol.rgb;` : 'vec3 alb=tc.rgb*uCol.rgb*vCol.rgb;'}
   vec3 N=normalize(vN); vec3 L=normalize(uL); vec3 V=normalize(uCam-vP);
   float cel=smoothstep(0.46,0.52,dot(N,L)*0.5+0.5);
   vec3 col=mix(alb*vec3(0.76,0.82,0.94),alb,cel);
@@ -453,14 +459,14 @@ export function planTextureUploads(asset,policy='all') {
   return {slots,info:{policy,textureSlots:slots.length,sampledSlots,selectedSlots,uniqueUploads,completedUploads:0,failedUploads:0}};
 }
 
-export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallCheck=false,traceSurface=false,deskTracking=false,texturePolicy='all',figureFinish='painted',observeFigureFloor=null,swingSoleClearance=true}={}) {
+export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallCheck=false,traceSurface=false,deskTracking=false,texturePolicy='all',figureFinish='painted',observeFigureFloor=null,swingSoleClearance=true,qRearHairPaint=null}={}) {
   const framing=Number.isFinite(desktopFramingScale)?Math.max(1,Math.min(1.2,desktopFramingScale)):1;
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
   if (!gl) return null;
   const mk = (t, s) => { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); return gl.getShaderParameter(sh, gl.COMPILE_STATUS) ? sh : null; };
   if(!['painted','skin-contact'].includes(figureFinish))throw RangeError('Unknown figure finish');
   const high=figureFinish==='skin-contact';
-  const vs = mk(gl.VERTEX_SHADER, VS), fs = mk(gl.FRAGMENT_SHADER, figureFragment(high));
+  const vs = mk(gl.VERTEX_SHADER, VS), fs = mk(gl.FRAGMENT_SHADER, figureFragment(high,!!qRearHairPaint));
   if (!vs || !fs) return null;
   const prog = gl.createProgram();
   gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
@@ -470,6 +476,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     pressCount:u('uPressCount'),pressCenter:u('uPressCenter[0]'),pressShape:u('uPressShape[0]'),pressDir:u('uPressDir[0]'),
     elBow:u('uElBow'),elFloor:u('uElFloor'),elEnabled:u('uElEnabled'),elGround:u('uElGround'),elN:u('uElN'),elCenter:u('uElCenter'),elYaw:u('uElYaw'),elChord:u('uElChord'),elShaft:u('uElShaft[0]'),elLeaf:u('uElLeaf[0]'),elTable:u('uElTable'),
     airSphere:u('uAirSphere'),contact:u('uContact'), vp:u('uVP'), mod:u('uModel'), jtex:u('uJTex'), jcnt:u('uJCnt'), skin:u('uSkin'), hcol:u('uHasCol'), out:u('uOut'),
+    qRearPaint:qRearHairPaint?u('uQRearPaint'):null,qRearTex:qRearHairPaint?u('uQRearTex'):null,
     col:u('uCol'), tex:u('uTex'), ht:u('uHasTex'), am:u('uAMode'), ac:u('uACut'), l:u('uL'), cam:u('uCam'), iso:u('uIsOut'),
   };
   let asset = null, prims = [], texs = [], bufs = [], assetGen = 0, disposed = false, props, ownDeskGeometry=null;
@@ -481,6 +488,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
   const rearScratch=new Float32Array(16);
   let posedWorld, posedFrame, eyePivots=[], drawContact=null, contactReader=null, contactRowReader=null, flukes, leafRay;
   let readyPromise = Promise.resolve(),textureInfo=null;
+  let rearPaintTex=null,rearPaintReady=false,privateClassicRearPaint=false;
   const jm = new Float32Array(MAX_JOINTS * 16), idM = mId(new Float32Array(16)), proj = new Float32Array(16), view = new Float32Array(16), vp = new Float32Array(16);
   const finish=high?createFigureFinish(gl,mk,prog,observeFigureFloor):null;
   const elTex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,elTex);
@@ -502,6 +510,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     for (const b of bufs) gl.deleteBuffer(b);
     for (const t of new Set(texs)) if (t) gl.deleteTexture(t);
     prims = []; bufs = []; texs = [];
+    if(rearPaintTex){gl.deleteTexture(rearPaintTex);rearPaintTex=null;}rearPaintReady=false;
   }
 
   function setAsset(next) {
@@ -546,6 +555,24 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       }).catch(() => { if (!disposed && gen === assetGen) info.failedUploads++; });
       pending.push(p);
     }
+    const rearPaint=qRearHairPaintData(qRearHairPaint,next);
+    if(rearPaint&&(rearPaintTex=gl.createTexture())){
+      const tex=rearPaintTex;
+      gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,tex);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([255,255,255,255]));
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      const displayInfo=info.qRearHairPaint={ready:false,textureWidth:rearPaint.width,textureHeight:rearPaint.height,attributeBytes:rearPaint.coords.byteLength,logicalRGBA8MipBytes:2097148};
+      pending.push(createImageBitmap(new Blob([rearPaint.bytes],{type:'image/png'})).then(b=>{
+        try{
+          if(disposed||gen!==assetGen||b.width!==rearPaint.width||b.height!==rearPaint.height||!tex)return;
+          gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,tex);
+          gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,b);
+          gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+          rearPaintReady=true;displayInfo.ready=true;
+        }finally{b.close?.();}
+      }).catch(()=>{}));
+      gl.activeTexture(gl.TEXTURE0);
+    }
     readyPromise = Promise.all(pending).then(() => {});
     finish?.setAsset(next);
     const labels=skinContactLabels(next.nodes,next.skins[0]);
@@ -568,7 +595,9 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
         mkBuf(gl.ARRAY_BUFFER, s.uv ?? new Float32Array(s.pos.length / 3 * 2)); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0);
         mkBuf(gl.ARRAY_BUFFER, s.joints ?? new Uint16Array(s.pos.length / 3 * 4)); gl.enableVertexAttribArray(3); gl.vertexAttribIPointer(3, 4, gl.UNSIGNED_SHORT, 0, 0);
         mkBuf(gl.ARRAY_BUFFER, s.weights ?? new Float32Array(s.pos.length / 3 * 4)); gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 0, 0);
-        if (s.col) { mkBuf(gl.ARRAY_BUFFER, s.col); gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 0, 0); }
+        const hasRearPaint=!!rearPaint&&mi===66&&pi===13;
+        if(hasRearPaint){mkBuf(gl.ARRAY_BUFFER,rearPaint.coords);gl.enableVertexAttribArray(5);gl.vertexAttribPointer(5,3,gl.FLOAT,false,0,0);}
+        else if (s.col) { mkBuf(gl.ARRAY_BUFFER, s.col); gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 0, 0); }
         else { gl.disableVertexAttribArray(5); gl.vertexAttrib4f(5, 1, 1, 1, 1); }
         mkBuf(gl.ARRAY_BUFFER,contactWeights(s,owner,labels));gl.enableVertexAttribArray(6);gl.vertexAttribPointer(6,2,gl.UNSIGNED_BYTE,true,0,0);
         const isElastic=elGeometry?.mesh===mi&&elGeometry?.primitive===pi;
@@ -591,7 +620,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
         prims.push({
           mi,pi,vao, isElastic, posBuf, blendedPos, nrmBuf, blendedNrm, src: s, defW: m.defaultWeights ?? [], lastMorph: '',
           ib, cnt: s.idx ? s.idx.length : s.pos.length / 3, it: s.idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
-          skin: !!(s.joints && s.weights && next.skins.length), hasCol: Boolean(s.col), owner, mat: s.mat,
+          skin: !!(s.joints && s.weights && next.skins.length), hasCol: Boolean(s.col), hasRearPaint, owner, mat: s.mat,
         });
       }
     }
@@ -712,7 +741,13 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       gl.bindVertexArray(p.vao);
       gl.uniformMatrix4fv(L.mod, false, !p.skin && p.owner >= 0 ? world[p.owner] : idM);
       gl.uniform1i(L.skin, p.skin ? 1 : 0);
-      gl.uniform1i(L.hcol, p.hasCol ? 1 : 0);
+      const paintDraw=!!qRearHairPaint&&rearPaintReady&&p.hasRearPaint&&!picking&&!privateClassicRearPaint;
+      if(qRearHairPaint){
+        gl.uniform1i(L.qRearPaint,paintDraw?1:0);
+        gl.uniform1i(L.qRearTex,paintDraw?4:0);
+        if(paintDraw){gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,rearPaintTex);}
+      }
+      gl.uniform1i(L.hcol, (p.hasCol||paintDraw) ? 1 : 0);
       gl.uniform4f(L.col, c[0], c[1], c[2], c[3]);
       gl.uniform1i(L.am, am);
       gl.uniform1f(L.ac, mat?.alphaCutoff ?? 0.5);
@@ -732,6 +767,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       if(!spaceMode&&!picking)finish?.draw(world,pose,vp,h,canvas.height);
       gl.useProgram(prog);gl.uniform1i(L.contact,picking>=4?picking:picking?1:0);gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.depthMask(true);
       for(const p of opaque)drawP(p,false,picking);
+      if(qRearHairPaint)gl.uniform1i(L.qRearPaint,0);
       gl.uniform1i(L.elEnabled,0);
       if(anchors){finish?.material(null);
         if(picking)gl.uniform1i(L.contact,2); // depth-writing non-body book, food or cushion
@@ -748,6 +784,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
         for(const p of blend)drawP(p,true,picking);
         gl.depthMask(true);gl.disable(gl.BLEND);
       }
+      if(qRearHairPaint)gl.uniform1i(L.qRearPaint,0);
       // The ephemeral bubble never steals mouse hits from the body or other windows.
       gl.uniform1i(L.elEnabled,0);
       if(!picking&&ball?.center?.length===3&&ball.center.every(Number.isFinite)&&Number.isFinite(ball.radius)&&ball.radius>0){
@@ -984,5 +1021,10 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(!drawContact||disposed)return xs.map(()=>({part:null,alpha:0}));
     return (contactRowReader??=createContactReader(gl)).row(xs,y,canvas.width,canvas.height,drawContact);
   }
-  return { figureFinish, swingSoleClearance, deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,replayDrawnSurface,viewProjection,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, textureUploadInfo:()=>textureInfo&&{...textureInfo}, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
+  // Optional same-visible-pose native-only comparison. The switch is stack-scoped to this one draw.
+  function diagnosticClassicRearPaint(...args){
+    if(!traceSurface||!qRearHairPaint||!rearPaintReady||disposed||privateClassicRearPaint)return false;
+    privateClassicRearPaint=true;try{return render(...args);}finally{privateClassicRearPaint=false;}
+  }
+  return { figureFinish, swingSoleClearance, diagnosticClassicRearPaint, deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,replayDrawnSurface,viewProjection,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, textureUploadInfo:()=>textureInfo&&{...textureInfo}, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }

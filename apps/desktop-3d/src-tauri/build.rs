@@ -84,6 +84,8 @@ fn stage_webview() {
         "packages/aqua-avatar-runtime/src/leaf_indentation.mjs",
         "packages/aqua-avatar-runtime/src/figure_finish.mjs",
         "packages/aqua-avatar-runtime/src/preview_gl.mjs",
+        "packages/aqua-avatar-runtime/src/q_rear_hair_paint.mjs",
+        "apps/desktop-3d/src/check_native_rear_hair.mjs",
         "packages/aqua-avatar-runtime/src/air_ball_probe.mjs",
         "packages/aqua-avatar-runtime/src/air_ball_bounds.mjs",
         "packages/aqua-avatar-runtime/src/seated_rear.mjs",

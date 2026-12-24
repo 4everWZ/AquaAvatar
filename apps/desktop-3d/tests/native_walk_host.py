@@ -158,6 +158,8 @@ def copy_partial(profile, out):
 def parse_args(argv=None):
     ap=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     ap.add_argument('--exe',required=True,type=Path)
+    ap.add_argument('--classic-paint',action='store_true',help='Original color while retaining ordinary exact walking/desk package')
+    ap.add_argument('--expect-rear-hair',choices=['painted','classic','absent'],help='Python-only actual color and owner expectation')
     ap.add_argument('--desk-handoff',action='store_true',help='Click the actual signed Q table after a private support walk')
     ap.add_argument('--mirror',action='store_true',help='Use the fixed right-to-left floor route and its actual seeded Life request')
     ap.add_argument('--form',required=True,choices=['chibi','mature'])
@@ -171,6 +173,8 @@ def parse_args(argv=None):
     if len(keys)!=len(set(keys)): ap.error('duplicate argument')
     a=ap.parse_args(given)
     if not valid_preset(a.form,a.mode,a.mirror,a.desk_handoff,a.figure_finish): ap.error('unsupported private walk preset')
+    if a.classic_paint and (a.mode!='package' or a.figure_finish!='painted'):ap.error('--classic-paint uses ordinary painted package lane, not skin-contact')
+    if a.expect_rear_hair in ('painted','classic') and (a.form!='chibi' or a.mode!='package' or a.classic_paint!=(a.expect_rear_hair=='classic')):ap.error('rear paint expectation does not match this real package Q lane')
     return a
 
 def main():
@@ -212,6 +216,7 @@ def main():
     if a.mirror: args.append('--with-walk-mirror')
     if a.desk_handoff: args.append('--with-walk-desk-handoff')
     if a.figure_finish=='skin-contact': args.append('--figure-finish=skin-contact')
+    if a.classic_paint: args.append('--classic-paint')
     if a.mode=='baseline':
         args.append('--with-walk-control')
     name=f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'
@@ -256,6 +261,10 @@ def main():
           # Job teardown has happened before reading source profile outputs.
           need(code==0, 'Native host exited unsuccessfully; see stdout.log')
           report, paths=validate(profile,a.form,a.mode,a.mirror,a.desk_handoff,a.figure_finish)
+          if bool(report['cfg'].get('classicPaint'))!=a.classic_paint:raise RuntimeError('wrong classic paint lane')
+          if a.expect_rear_hair:
+              from rear_hair_review import verify_walk_rear_hair
+              verify_walk_rear_hair(report,a.expect_rear_hair,a.form,out)
           for p in paths:shutil.copyfile(p,out/p.name)
           need(report.get('swingSoleClearance') is (a.mode!='baseline'), 'Wrong shoe-clearance counterfactual')
           need(report.get('figureFinish')==a.figure_finish, 'Actual compiled renderer finish differs from request')

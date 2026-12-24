@@ -131,6 +131,9 @@ def main():
     parser.add_argument('--test-package-memory-edit',action='store_true',help='Native edit, close/reopen on isolated preview with disposable profile.')
     parser.add_argument('--test-package-resource',action='store_true',help='Native visible/hidden/restored idle resource windows in isolated preview only.')
     parser.add_argument('--test-package-idle-profile',choices=('active','inactive','rollback'),help='Observe the ordinary packaged marker, without enabling it. inactive expects no eligible marker; rollback uses the ordinary --full-rate flag.')
+    parser.add_argument('--classic-paint',action='store_true',help='Original color in ordinary reviewed Q desk package')
+    parser.add_argument('--expect-rear-hair',choices=['painted','classic'],help='Python-only actual Q/M/Q color and owner expectation')
+    parser.add_argument('--figure-finish',choices=['skin-contact'],help='Optional existing skin-contact check in ordinary combined desk')
     parser.add_argument('--test-package-desk',action='store_true',help='Actual own blue/gold desk in isolated packaged Q, physical input not injected.')
     parser.add_argument('--test-package-body',action='store_true',help='Test two-sided, low-latency reading response on the actual preview models, on the private desktop only.')
     parser.add_argument('--test-package-editor',action='store_true',help='Run the private native routing and scale-anchor fixture on the actual isolated preview executable.')
@@ -152,6 +155,7 @@ def main():
         opts.ledge_cadence=opts.system_renderer=opts.surface_trace=opts.surface_pipe=opts.surface_flow=opts.surface_preview_model=True
     if opts.expect_combined_q_desk_package and (not opts.package or not opts.test_package_desk or opts.with_combined_q_desk_trial or opts.with_mature_own_desk or opts.with_own_desk_chat or opts.with_own_desk_reload or opts.with_own_hand_journey or opts.gesture_support_rig or opts.touch_at or opts.surface_flow or opts.surface_pipe or opts.surface_trace or opts.surface_preview_model):parser.error('--expect-combined-q-desk-package is a Python-only expectation for ordinary packaged desk replay')
     if opts.with_combined_q_desk_trial and (not opts.package or not opts.test_package_desk or opts.with_mature_own_desk or opts.with_own_desk_chat or opts.with_own_desk_reload or opts.transient_desk_evidence or opts.with_own_hand_journey or opts.gesture_support_rig or opts.touch_at or opts.surface_flow or opts.surface_pipe or opts.surface_trace or opts.surface_preview_model):parser.error('--with-combined-q-desk-trial requires its own isolated packaged desk replay')
+    if (opts.classic_paint or opts.expect_rear_hair or opts.figure_finish) and (not opts.expect_combined_q_desk_package or not opts.test_package_desk or opts.classic_paint!=(opts.expect_rear_hair=="classic") or (opts.classic_paint and opts.figure_finish)):parser.error("rear hair/finish requires ordinary exact packaged combined Q desk")
     if opts.transient_desk_evidence and (not opts.test_package_desk or opts.with_mature_own_desk or opts.with_own_desk_chat or opts.with_own_desk_reload):parser.error('--transient-desk-evidence is for ordinary --test-package-desk only')
     if opts.with_sampled_textures and (not opts.test_package_resource or opts.with_idle_30hz or not opts.system_renderer):parser.error('--with-sampled-textures requires its own system-renderer packaged resource replay')
     if opts.test_package_texture_pixels and (not opts.package or not opts.system_renderer or opts.test_package_resource or opts.test_package_desk or opts.test_package_editor or opts.test_package_air_ball or opts.test_package_body):parser.error('--test-package-texture-pixels requires its own system-renderer isolated package')
@@ -227,6 +231,8 @@ def main():
         if opts.test_package_desk:
             if not exe.parent.name.endswith('-preview'):raise SystemExit('Desk requires isolated preview.')
             flag+=' --with-editor-routing --with-own-desk-check'
+            if opts.classic_paint:flag+=' --classic-paint'
+            if opts.figure_finish=='skin-contact':flag+=' --figure-finish=skin-contact'
             if opts.with_own_desk_chat:flag+=' --with-own-desk-chat'
             if opts.with_own_desk_reload:flag+=' --with-own-desk-reload'
             if opts.with_mature_own_desk:flag+=' --with-mature-desk-trial'
@@ -538,6 +544,9 @@ def main():
                         if not({'explicit remove','visible body touch','normal drag dispatch (no OS drag)','open chat','switch to Mature'}<=cases and len(held)==5 and all(r['visibleDesk'] and r['contactSampled'] and r['heldFrames']>=10 and r['feetDriftMm']<=1 for r in held) and report['windowUnchanged'] and report['chatUnchanged'] and not report['physicalOsInput'] and not report['fullMeshCertified']):raise RuntimeError('Missing actual desk acceptance/restart evidence')
                         if not opts.with_own_desk_chat:
                             receipts=report.get('sampledSwitches') or []
+                            if opts.expect_rear_hair:
+                                from rear_hair_review import verify_desk_switches
+                                verify_desk_switches(receipts,opts.expect_rear_hair)
                             expected={'chibi':((118,58) if opts.with_combined_q_desk_trial or opts.expect_combined_q_desk_package else (116,58)),'mature':(48,24)}
                             if {r.get('form') for r in receipts}!=set(expected) or any(r['policy']!='sampled' or r['failedUploads']!=0 or (r['textureSlots'],r['completedUploads'])!=expected[r['form']] or r['selectedSlots']!=r['uniqueUploads'] or r['uniqueUploads']!=r['completedUploads'] for r in receipts):raise RuntimeError('Desk form switch did not finish the sampled desktop material path for each actual model')
                         if opts.with_own_desk_chat:

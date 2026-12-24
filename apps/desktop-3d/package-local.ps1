@@ -1,5 +1,5 @@
 ﻿#requires -Version 5.1
-param([switch]$WithoutDeviceConfig, [switch]$IsolatedPreview, [switch]$ReviewedChibiExpression, [switch]$ReviewedCombinedChibi, [switch]$ReviewedWalkingProfile, [switch]$ReviewedQuietIdle, [switch]$TrialOnly)
+param([switch]$WithoutDeviceConfig, [switch]$IsolatedPreview, [switch]$ReviewedChibiExpression, [switch]$ReviewedCombinedChibi, [switch]$ReviewedWalkingProfile, [switch]$ReviewedQuietIdle, [switch]$ReviewedRearHair, [switch]$TrialOnly)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($ReviewedQuietIdle -and !($IsolatedPreview -and $ReviewedCombinedChibi -and $ReviewedWalkingProfile)) { throw 'Quiet idle requires the reviewed isolated Q walking package.' }
@@ -26,6 +26,20 @@ $matureWalkSha = '95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8
 $navigationWalkSha = '13e70391626f8b1cceb94431b3f84a9905323c429a41a5a18527cdbbac9d340d'
 if ($ReviewedWalkingProfile -and (!$ReviewedCombinedChibi -or !$IsolatedPreview -or $milestone -ne 'r18_flow')) {
     throw '普通实足散步仅用于已复验的整身 Q 与 r18_flow 常规独立试用包。'
+}
+# Local art sidecar only. Require the already independently reviewed original models and walking package.
+if ($ReviewedRearHair -and (!$IsolatedPreview -or !$ReviewedCombinedChibi -or !$ReviewedWalkingProfile)) {
+    throw '后发绘制只用于已复核整身 Q 与普通散步的隔离试用包。'
+}
+$rearHairFile = '.local/reviews/volume-graft/chibi/combined-body/rear-hair/rear-crown-chart.png'
+$rearHairSha = '21e3eba9742807522bba3babb645596cafaf6d16d4d1122f8b61ae29a32c067d'
+if ($ReviewedRearHair) {
+    $chart = Join-Path $repoRoot $rearHairFile
+    if (!(Test-Path -LiteralPath $chart -PathType Leaf)) { throw '缺少已复核后发绘制图。' }
+    $chartInfo = Get-Item -LiteralPath $chart -Force
+    if ($chartInfo.Length -ne 171977 -or ($chartInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Get-FileHash -LiteralPath $chart -Algorithm SHA256).Hash -ne $rearHairSha) {
+        throw '后发绘制已变更，保留原包。'
+    }
 }
 $combinedFile = '.local/reviews/volume-graft/chibi/combined-body/Aqua.glb'
 if ($ReviewedCombinedChibi) {
@@ -67,6 +81,7 @@ $files = @(
     @{ Source = ".local/models/mature_milestones/$milestone/aqua_mature_$milestone.glb"; Target = 'models/mature.glb' }
     @{ Source = '.local/models/navigation-policy.json'; Target = 'models/navigation-policy.json' }
 )
+if ($ReviewedRearHair) { $files += @{ Source = $rearHairFile; Target = 'models/q-rear-34-35.png' } }
 foreach ($file in $files) {
     $source = Join-Path $repoRoot $file.Source
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
@@ -124,6 +139,10 @@ try {
         $idleMarker=@{ version=1; profile='q-quiet-30hz'; chibiSha256=$combinedSha } | ConvertTo-Json -Compress
         [IO.File]::WriteAllText((Join-Path $stage 'models/idle-profile.json'), $idleMarker, [Text.UTF8Encoding]::new($false))
     }
+    if ($ReviewedRearHair) {
+        $stagedChart = Join-Path $stage 'models/q-rear-34-35.png'
+        if ((Get-Item -LiteralPath $stagedChart).Length -ne 171977 -or (Get-FileHash -LiteralPath $stagedChart -Algorithm SHA256).Hash -ne $rearHairSha) { throw '打包后的后发实际图不符。' }
+    }
     if ($hasJetsonConfig) {
         # Credentials are copied locally without displaying their contents.
         [System.IO.File]::Copy($jetsonConfig, (Join-Path $stage 'aqua-jetson.json'), $false)
@@ -131,8 +150,14 @@ try {
 
     $deviceNote = if ($IsolatedPreview) { '独立预览：聊天、设置与 WebView 数据独立保存，不注册全局快捷键，不连接私人设备。' } elseif ($WithoutDeviceConfig) { '这个离线预览未附带设备配置；本机交互可直接使用。' } elseif ($hasJetsonConfig) { '此包包含本机设备设置。' } else { '此包没有附带设备设置。' }
     $toyNote = if ($IsolatedPreview) { '5. 她空闲站稳时，鼠标停在角色身上，点「动作」→「放个浮泡」。再次放置会尝试换手；在她碰到前点「把浮泡拨开」，她会收手。示范成功后把鼠标移开，白天气力充足时，她也可能在自己散步、站稳之后再玩一次。读书时单击露出的左侧或右侧袖身，她会看你一眼，再低头续读；双击打开聊天。' } else { '' }
-    $expressionNote = if ($ReviewedChibiExpression -or $ReviewedCombinedChibi) { 'Q 版眨眼和说话时手能继续托书、伸向玩具。她落地站稳后，点「动」→「小桌边歇会儿」，会在一张独立蓝金小桌上搭手；点「收起小桌」、摸她或打开聊天可打断。常规版不显示这张小桌。' } else { '' }
+    $expressionNote = if ($ReviewedChibiExpression -or $ReviewedCombinedChibi) { 'Q 版眨眼和说话时手能继续托书、伸向玩具。她落地站稳后，打开角色身边的动作菜单，点「小桌边歇会儿」，会在一张独立蓝金小桌上搭手；点「收起小桌」、摸她或打开聊天可打断。常规版不显示这张小桌。' } else { '' }
     $modelNote = if ($ReviewedCombinedChibi) { 'Q 版采用整身试衣件，尾腹、双叶中央凹口和后裙已经合并；坐读时前裙仍会翻起。常规版保持原模型。' } else { "两种形态沿用 $milestone 工程模型。" }
+    if ($ReviewedRearHair) { $modelNote += 'Q 后冠仅两束使用复核绘制；需要原配色时以 Aqua.exe --classic-paint 启动。' }
+    $trialHints = @(
+        if ($ReviewedWalkingProfile) { '散步：在角色身边的动作菜单点「散步」。Q 版抬步时前裙保持覆盖，常规版按两条腿各自的步幅换脚；到点后沿原方向停住。' }
+        if ($ReviewedRearHair) { '后发：Q 版的两束后发已重绘。对照原来的绘制，可在程序目录运行 .\Aqua.exe --classic-paint。' }
+        if ($ReviewedQuietIdle) { '省电试验：支持的 Q 版在无人靠近、安静站稳时减少绘制；需要原刷新方式，可在程序目录运行 .\Aqua.exe --full-rate。' }
+    ) -join [Environment]::NewLine
     $instructions = @"
 Aqua Avatar 本机运行包
 仓库版本 $version
@@ -142,6 +167,7 @@ Aqua Avatar 本机运行包
 3. $modelNote$expressionNote
 4. 本包仅供本机使用，包含未发布的模型和本地权重。请勿上传或公开分发。
 $toyNote
+$trialHints
 记忆卡：在聊天气泡展开「记忆」，点已有卡片的「修改」，可原地保存或取消。未发送的聊天草稿会保留。连接模型的宿主在 30 张卡存满后，仍可发送文字或单张图片；超过本轮预算时按当前文字选择相关卡。
 "@
     $utf8Bom = New-Object System.Text.UTF8Encoding($true)
@@ -189,6 +215,7 @@ if ($IsolatedPreview) {
             # Only the Python harness knows which evidence to expect; Aqua uses its ordinary package admission.
             $deskArguments += '--expect-combined-q-desk-package'
             $deskEvidence = 'packaged-combined-q'
+            if ($ReviewedRearHair) { $deskArguments += @('--expect-rear-hair','painted') }
         }
         $selectedDeskMovie = Join-Path $repoRoot ".local/reviews/runtime/own-desk/$deskEvidence/Aqua-own-desk.mp4"
         if (Test-Path -LiteralPath $selectedDeskMovie -PathType Leaf) { $deskArguments += '--transient-desk-evidence' }
@@ -200,11 +227,19 @@ if ($IsolatedPreview) {
             foreach ($mirror in @($false,$true)) {
                 $walkArguments = @((Join-Path $PSScriptRoot 'tests/native_walk_host.py'), '--exe', (Join-Path $delivery 'Aqua.exe'), '--form', $form, '--mode', 'package', '--system-renderer')
                 if ($mirror) { $walkArguments += '--mirror' }
+                if ($ReviewedRearHair) { $walkArguments += @('--expect-rear-hair', $(if ($form -eq 'chibi') {'painted'} else {'absent'})) }
                 if ($form -eq 'chibi' -and !$mirror) { $walkArguments += '--desk-handoff' }
                 & python @walkArguments
                 if ($LASTEXITCODE -ne 0) { throw '普通试用散步或小桌回归未通过，已有压缩包保持不动。' }
             }
         }
+    }
+    if ($ReviewedRearHair) {
+        # Roll back color only while the very same original desk/walking profile remains admitted.
+        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-desk --system-renderer --expect-combined-q-desk-package --transient-desk-evidence --classic-paint --expect-rear-hair classic
+        if ($LASTEXITCODE -ne 0) { throw '原配色回滚未通过原小桌入口。' }
+        & python (Join-Path $PSScriptRoot 'tests/native_walk_host.py') --exe (Join-Path $delivery 'Aqua.exe') --form chibi --mode package --system-renderer --classic-paint --expect-rear-hair classic
+        if ($LASTEXITCODE -ne 0) { throw '原配色回滚未通过普通散步/源表面验收。' }
     }
     $items = @('Aqua.exe','models','README.txt') | ForEach-Object { Join-Path $delivery $_ }
     try {
@@ -216,6 +251,8 @@ if ($IsolatedPreview) {
             $expected = @('Aqua.exe', 'README.txt', 'models/chibi.glb', 'models/mature.glb', 'models/navigation-policy.json')
             if ($ReviewedCombinedChibi) { $expected += 'models/desk-profile.json' }
             if ($ReviewedWalkingProfile) { $expected += 'models/walking-profile.json' }
+            if ($ReviewedQuietIdle) { $expected += 'models/idle-profile.json' }
+            if ($ReviewedRearHair) { $expected += 'models/q-rear-34-35.png' }
             $actual = @($entries | ForEach-Object { $_.FullName.Replace('\', '/') })
             if ($entries.Count -ne $expected.Count -or (Compare-Object $expected $actual)) { throw '压缩包文件列表与离线预览清单不一致。' }
             foreach ($entry in $entries) {
