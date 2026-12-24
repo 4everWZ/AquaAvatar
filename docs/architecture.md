@@ -69,5 +69,5 @@
 
 - 契约：`packages/contracts/motion.mjs`、`packages/contracts/im.mjs`、`packages/contracts/context.mjs`（均附 `.d.mts` 类型）。
 - 插件控制面：`packages/engine/plugin_hub.mjs`（多域 `PluginMeta` / `PluginRegistry` / `PluginHub`，含 `runIsolated`、`arunIsolated`、`degraded` 与 `generation` 授权失效）。
-- 自动守卫：`packages/contracts/architecture.test.mjs` 强制检查 L0–L4 源文件 `<= 1,000` 行、核心编排器零直接插件导入以及契约校验器完整性。`pnpm test` 包含 `test:architecture`，连同会话契约、Hub、桌面活动撤权和 IM 实际路由回归验证。
-- 当前接线：IM 渠道和桌面活动都通过已有 Hub 选择已注册策略。桌面将同一份 [活动契约](../packages/contracts/activity_presentation.mjs) 交给身体与渲染；[装配器](../packages/engine/activity_presentation.mjs) 在 Life 修订、形态或策略变化时重新选择，下一次绘制会忽略已撤销的旧手持物。地面支撑须等真实控制器持稳，退出经现有还原姿态。实际绘制一本书不推进阅读书签。窗口、模型载入与具体渲染器仍由各自宿主装配，语音与后续行为按需要逐域接入。
+- 自动守卫：`packages/contracts/architecture.test.mjs` 强制检查 L0–L4 源文件 `<= 1,000` 行、核心编排器零直接插件导入以及契约校验器完整性。`pnpm test` 包含 `test:architecture`，连同会话契约、Hub、桌面活动撤权、接触策略选择和 IM 实际路由回归验证。
+- 当前接线：IM 渠道、桌面活动和接触动作策略均由同一 Hub 装配。真实受理的触碰向 `motion_policy` 申请 `contact:free_hand`；当前策略只能返回已注册的侧脸回应或不动作，不能直接写关节。切策略、换形或撤权会取消旧的附加动作；选择失败时仅保留基本触觉。桌面将同一份 [活动契约](../packages/contracts/activity_presentation.mjs) 交给身体与渲染；[装配器](../packages/engine/activity_presentation.mjs) 在 Life 修订、形态或策略变化时重新选择，下一次绘制会忽略已撤销的旧手持物。地面支撑须等真实控制器持稳，退出经现有还原姿态。实际绘制一本书不推进阅读书签。窗口、模型载入与具体渲染器仍由各自宿主装配，语音与后续行为按需要逐域接入。
