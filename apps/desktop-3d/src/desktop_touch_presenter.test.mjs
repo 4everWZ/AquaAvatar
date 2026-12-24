@@ -63,7 +63,12 @@ test('owned drag keeps interruption before native begin and resumes even on fail
 test('unknown or unavailable source does not read a rear chart or admit a desk asset',async()=>{
   const deny=()=>{assert.fail('unexpected chart read');};
   const z=await prepareOptionalModelArt({form:'chibi',asset:{},raw:null,modelDigest:async()=>('0'.repeat(64)),digestAvailable:true,deskEnabled:true,rearHairStatus:{enabled:true},readMatureChart:deny,readRearHairChart:deny});
-  assert.deepEqual(z,{matureRest:null,qRearHairPaint:null,paintSource:'0'.repeat(64)});
+  assert.deepEqual(z,{matureRest:null,qRearHairPaint:null,paintSource:'0'.repeat(64),cheekSides:[]});
+  const {MATURE_CHEEK_SHA}=await import('../../../packages/aqua-avatar-runtime/src/mature_cheek_contact.mjs');
+  for(const sha of ['0'.repeat(64),MATURE_CHEEK_SHA]){
+    const art=await prepareOptionalModelArt({form:'mature',asset:{},modelDigest:async()=>sha,digestAvailable:true,deskEnabled:false});
+    assert.deepEqual(art.cheekSides,[],'a digest without calibrated anatomy does not grant an arm');
+  }
   assert.equal(await prepareDeskModelBinding({form:'chibi',asset:{},modelDigest:async()=>('0'.repeat(64)),digestAvailable:true,deskEnabled:true,combined:true}),null);
   assert.equal(await prepareDeskModelBinding({form:'mature',asset:{},modelDigest:deny,digestAvailable:false,deskEnabled:true}),null);
 });

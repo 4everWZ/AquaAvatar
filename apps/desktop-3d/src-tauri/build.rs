@@ -47,6 +47,8 @@ fn stage_webview() {
         "apps/desktop-3d/src/floor_sit_owner.mjs",
         "packages/contracts/activity_presentation.mjs",
         "packages/engine/activity_presentation.mjs",
+        "packages/engine/contact_motion_policy.mjs",
+        "plugins/motion/regional_contact.mjs",
         "packages/engine/plugin_hub.mjs",
         "packages/aqua-avatar-runtime/src/floor_squat.mjs",
         "packages/aqua-avatar-runtime/src/mature_floor_rest.mjs",

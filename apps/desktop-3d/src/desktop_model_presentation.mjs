@@ -1,3 +1,4 @@
+import {bindMatureCheek,MATURE_CHEEK_SHA} from '../../../packages/aqua-avatar-runtime/src/mature_cheek_contact.mjs';
 import {MATURE_FLOOR_MODEL_SHA} from '../../../packages/aqua-avatar-runtime/src/mature_floor_rest.mjs';
 import {prepareMatureFloorRestSidecar} from '../../../packages/aqua-avatar-runtime/src/mature_floor_rear.mjs';
 import {bindMatureFloorRest} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
@@ -8,6 +9,13 @@ import {prepareDeskCandidate,deskModelSha,matureDeskModelSha,combinedDeskModelSh
 // activation or native permission. Each fixed chart read is provided by
 // the caller already bound to its current model load generation.
 export async function prepareOptionalModelArt({form,asset,raw,modelDigest,digestAvailable,deskEnabled,matureFloorStatus,rearHairStatus,readMatureChart,readRearHairChart}){
+  // The sole positive anatomical route belongs to these actual bytes and
+  // joint/skin landmarks. A witness or permission to walk cannot create it.
+  let cheekSides=[];
+  if(form==='mature'&&digestAvailable){
+    try{const sha=await modelDigest();if(sha===MATURE_CHEEK_SHA&&bindMatureCheek(asset,sha))cheekSides=['R'];}
+    catch{ /* a missing optional anatomical chart leaves the ordinary reflex intact */ }
+  }
   let matureRest=null;
   if(form==='mature'&&deskEnabled&&digestAvailable&&matureFloorStatus?.enabled===true&&await modelDigest()===MATURE_FLOOR_MODEL_SHA){
     try{
@@ -27,7 +35,7 @@ export async function prepareOptionalModelArt({form,asset,raw,modelDigest,digest
       }catch{ /* unavailable/corrupt fixed optional chart => preserve original paint */ }
     }
   }
-  return {matureRest,qRearHairPaint,paintSource};
+  return {matureRest,qRearHairPaint,paintSource,cheekSides};
 }
 
 export async function prepareDeskModelBinding({form,asset,modelDigest,digestAvailable,deskEnabled,matureDeskTrial,combined}){

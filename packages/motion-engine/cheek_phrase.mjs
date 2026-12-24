@@ -9,33 +9,41 @@ const standing=(f,h)=>!h&&f.locomotion==='ground'&&f.footContacts?.L?.planted&&f
   !f.phaseMotion&&!f.strideProgression&&!f.floorSquatReview&&!f.tactile?.foot&&
   ['read','eat','nap','seated','bite'].every(k=>(f.activityPose?.[k]??0)<.001);
 export function createCheekPhrase(){
- let sides=new Set(),active=null,pending=null,age=Infinity,spent=false,lastSide=null,confirmed=0;
+ let sides=new Set(),acquire=null,epoch=null,active=null,pending=null,age=Infinity,spent=false,lastSide=null,confirmed=0;
  // The world owner already admits this broad touch at most once every 2 s.
  // Keep a continuous 3.4 s recall interval after an accepted event. OS events
  // and provisional/rejected taps never enter the episode. A different actual
  // contact breaks the sequence; holding one hand up cannot start a second one.
  const acceptedGap=3.4;
- const reset=()=>{active=pending=lastSide=null;age=Infinity;spent=false;confirmed=0;};
- function enable(v){sides=new Set(Array.isArray(v)?v.filter(x=>x==='L'||x==='R'):[]);reset();}
+ function forget(){epoch=pending=lastSide=null;age=Infinity;spent=false;confirmed=0;}
+ const reset=()=>{active=null;forget();};
+ function enable(v,policy){sides=new Set(Array.isArray(v)?v.filter(x=>x==='L'||x==='R'):[]);acquire=typeof policy==='function'?policy:null;reset();}
  // Only a confirmed real non-provisional contact can call offer. A single
  // tap keeps the fast existing reflex. A continuing rub or accumulated
  // guarded taps may recruit one otherwise unowned near-side arm.
  function offer(e,fidget){
-  if(e.gesture==='hover')return;
+  if(!acquire||!sides.size||e.gesture==='hover')return;
   if(!sides.has(e.side)||e.region!=='face'||!['tap','rub'].includes(e.gesture)){
-    lastSide=pending=null;age=Infinity;confirmed=0;return;
+    forget();return;
   }
+  const permit=acquire();
+  if(!permit?.valid()){forget();return;}
+  if(epoch!==permit){forget();epoch=permit;}
   const recurring=lastSide===e.side&&age<=acceptedGap;
   if(!recurring){confirmed=0;if(!active)spent=false;}
   lastSide=e.side;age=0;confirmed=Math.min(4,confirmed+1);
   if(active||spent)return;
-  if((e.gesture==='tap'&&confirmed>=3&&fidget>.075)||(e.gesture==='rub'&&(e.continuation===true||e.dwellMs>=300)))pending=e.side;
+  const contact=Object.freeze({region:'face',side:e.side,gesture:e.gesture,count:confirmed,
+    guarded:fidget>.075,continued:e.continuation===true,dwellMs:clamp(Number(e.dwellMs)||0,0,1500)});
+  if(permit.decide(contact)==='near_face'&&permit.valid())pending={side:e.side,permit};
  }
  function cancel(){pending=null;spent=true;if(active&&active.phase!=='return'){active={...active,phase:'return',t:0,from:active.weight,release:.66};}}
  function apply(f,dt,held=false,activityOwner=false,eyesOwned=false){
   if(!sides.size||!(dt>0&&Number.isFinite(dt)))return f;
   age+=dt;
-  if(pending){if(!activityOwner&&standing(f,held))active={side:pending,phase:'notice',t:0,weight:0,from:0,release:.76};spent=true;pending=null;}
+  if(pending&&!pending.permit.valid())forget();
+  if(active&&!active.permit.valid())cancel(); // withdraw the acquired arm smoothly; no new gesture
+  if(pending){if(!activityOwner&&standing(f,held))active={...pending,phase:'notice',t:0,weight:0,from:0,release:.76};spent=true;pending=null;}
   if(!active)return f;
   if(!standing(f,held))cancel();
   const a=active,canStand=standing(f,held);a.t+=dt;
@@ -55,7 +63,7 @@ export function createCheekPhrase(){
     f.headYaw=clamp((f.headYaw??0)+s*(.043*notice-.038*w),-.87,.87);
     f.headRoll=clamp((f.headRoll??0)+s*.048*w,-.42,.42);
     if(!eyesOwned&&f.gaze&&f.blendShapes){const yaw=clamp(f.gaze.yaw+s*(.13*notice+.055*w),-.55,.55);f.gaze={...f.gaze,yaw};f.blendShapes={...f.blendShapes,eyeYaw:yaw/.55};}}
-  f.cheekPhrase={side:a.side,phase:a.phase,weight:w,lateral:canStand?-s*.006*(w+.25*notice):0};
+  f.cheekPhrase={side:a.side,phase:a.phase,policy:a.permit.id,policyGeneration:a.permit.grant.generation,weight:w,lateral:canStand?-s*.006*(w+.25*notice):0};
   return f;
  }
  return {enable,reset,offer,cancel,apply,needsFrame:()=>!!(pending||active),blocksActivity:()=>!!active};

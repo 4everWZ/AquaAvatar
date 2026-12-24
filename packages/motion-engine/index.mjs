@@ -673,7 +673,7 @@ export function createMotionEngine(options = {}) {
     previewTouch:(token,opts)=>embodiedTouch.preview(token,opts),
     cancelPreviewTouch:token=>embodiedTouch.cancelPreview(token),
     passiveTouch:opts=>embodiedTouch.offer(opts),
-    setCheekPhraseEnabled:enabled=>embodiedTouch.enableCheekPhrase(enabled),
+    setCheekPhraseEnabled:embodiedTouch.enableCheekPhrase,
     cheekPhraseBlocksActivity:embodiedTouch.cheekPhraseBlocksActivity,
     releaseCheekPhrase:embodiedTouch.releaseCheekPhrase,
     clearTouch:({hard=false}={})=>{tactile.clear();embodiedTouch.clear(!hard);if(hard)discardContactFrame();},

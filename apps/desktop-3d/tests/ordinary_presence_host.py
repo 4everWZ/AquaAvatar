@@ -16,6 +16,7 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--package',type=Path,required=True);ap.add_argument('--output',type=Path,required=True)
     ap.add_argument('--observe-seconds',type=int,default=70)
+    ap.add_argument('--with-cheek-response',action='store_true',help='Use the ordinary renderer and three trusted local face clicks after the real form switch')
     a=ap.parse_args(); exe=a.package.resolve(strict=True);out=a.output.resolve()
     if exe.name.lower()!='aqua.exe' or exe.parent.parent!=(ROOT/'.local/deliveries').resolve() or not 5<=a.observe_seconds<=125:raise SystemExit('Expected a local preview package and a bounded observation.')
     if not out.is_relative_to((ROOT/'.local/reviews').resolve()):raise SystemExit('Expected a private review output.')
@@ -40,7 +41,7 @@ def main():
                 checked(launch(str(exe),C.create_unicode_buffer(subprocess.list2cmdline([str(exe)])),None,None,False,4|0x08000000|0x00004000,None,str(exe.parent),C.byref(si),C.byref(child)),'launch ordinary preview')
                 try:
                     job.adopt_suspended(child.process,child.thread);close(child.thread);child.thread=None
-                    subprocess.run(['node',str(Path(__file__).with_name('ordinary_presence_view.mjs')),str(prof),str(out),str(a.observe_seconds)],check=True,timeout=55+a.observe_seconds)
+                    subprocess.run(['node',str(Path(__file__).with_name('ordinary_presence_view.mjs')),str(prof),str(out),str(a.observe_seconds)]+(['--with-cheek-response'] if a.with_cheek_response else []),check=True,timeout=65+a.observe_seconds)
                     # Check the same ordinary composite the owner sees. Empty corners must
                     # not paint a blue panel; routing through to an owned lower HWND is checked
                     # separately by the native editor gate.
