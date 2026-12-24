@@ -1,8 +1,9 @@
 ﻿#requires -Version 5.1
-param([switch]$WithoutDeviceConfig, [switch]$IsolatedPreview, [switch]$ReviewedChibiExpression, [switch]$ReviewedCombinedChibi, [switch]$ReviewedWalkingProfile, [switch]$ReviewedQuietIdle, [switch]$ReviewedRearHair, [switch]$TrialOnly)
+param([switch]$WithoutDeviceConfig, [switch]$IsolatedPreview, [switch]$ReviewedChibiExpression, [switch]$ReviewedCombinedChibi, [switch]$ReviewedWalkingProfile, [switch]$ReviewedQuietIdle, [switch]$ReviewedRearHair, [switch]$RearHairQuietIdleTrial, [switch]$TrialOnly)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($ReviewedQuietIdle -and !($IsolatedPreview -and $ReviewedCombinedChibi -and $ReviewedWalkingProfile)) { throw 'Quiet idle requires the reviewed isolated Q walking package.' }
+if ($RearHairQuietIdleTrial -and !($TrialOnly -and $ReviewedRearHair -and $ReviewedQuietIdle -and $ReviewedCombinedChibi -and $ReviewedWalkingProfile -and $IsolatedPreview)) { throw 'Combined rear paint / quiet idle is an explicit isolated research package only.' }
 if ($TrialOnly -and !$IsolatedPreview) { throw 'TrialOnly requires the isolated preview package.' }
 
 # Resolve all paths from this script, independently of the caller's location.
@@ -136,7 +137,11 @@ try {
         [IO.File]::WriteAllText((Join-Path $stage 'models/walking-profile.json'), $walkingMarker, [Text.UTF8Encoding]::new($false))
     }
     if ($ReviewedQuietIdle) {
-        $idleMarker=@{ version=1; profile='q-quiet-30hz'; chibiSha256=$combinedSha } | ConvertTo-Json -Compress
+        $idleMarker=if ($RearHairQuietIdleTrial) {
+            @{ version=2; profile='q-rear-paint-quiet-30hz-trial'; chibiSha256=$combinedSha; chartSha256=$rearHairSha } | ConvertTo-Json -Compress
+        } else {
+            @{ version=1; profile='q-quiet-30hz'; chibiSha256=$combinedSha } | ConvertTo-Json -Compress
+        }
         [IO.File]::WriteAllText((Join-Path $stage 'models/idle-profile.json'), $idleMarker, [Text.UTF8Encoding]::new($false))
     }
     if ($ReviewedRearHair) {

@@ -98,6 +98,8 @@ pub struct DesktopHostState {
     #[cfg(feature = "desktop-tauri")]
     reviewed_rear_hair: bool,
     #[cfg(feature = "desktop-tauri")]
+    rear_hair_quiet_idle_trial: bool,
+    #[cfg(feature = "desktop-tauri")]
     ordinary_idle_profile: bool,
     #[cfg(feature = "desktop-tauri")]
     idle_package_observer: bool,
@@ -175,6 +177,8 @@ impl DesktopHostState {
             walking_profile: false,
             #[cfg(feature = "desktop-tauri")]
             reviewed_rear_hair: false,
+            #[cfg(feature = "desktop-tauri")]
+            rear_hair_quiet_idle_trial: false,
             #[cfg(feature = "desktop-tauri")]
             ordinary_idle_profile: false,
             #[cfg(feature = "desktop-tauri")]

@@ -25,6 +25,16 @@ export async function checkIdleResources(h){
       const require=(v,m)=>{if(!v)throw Error(m);};
       const actual=()=>{const gl=$('canvas').getContext('webgl2');return {adapter:gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL??gl.RENDERER),raster:[$('canvas').width,$('canvas').height],dpi:devicePixelRatio};};
       async function until(check,n=12000){const until=performance.now()+n;do{if(await check())return;await sleep(50);}while(performance.now()<until);throw Error('observer condition timed out '+JSON.stringify({quiet:quietEvidence(),visible:visibleState(),counts:counts()}));}
+      const rearHairChecks=[],rearHairTrial=packageObserver&&h.rearHairQuietIdleTrial===true;
+      function rearHairWitness(label,form){
+        if(!rearHairTrial)return null;
+        const r=h.rearHairReceipt?.();
+        require(r?.available===true&&r.requested===true&&r.classic===false&&r.form===form&&r.stale===false&&r.ready===(form==='chibi'),'mixed or failed native paint/idle trial '+label);
+        const t=r.texture;
+        require(form==='mature'?r.owner===null&&r.chartSha256===null
+          :r.owner?.modelEpoch===r.modelEpoch&&r.chartSha256==='21e3eba9742807522bba3babb645596cafaf6d16d4d1122f8b61ae29a32c067d'&&t?.ready===true&&t.textureWidth===512&&t.textureHeight===768,'native paint receipt missing '+label);
+        rearHairChecks.push({label,receipt:r});return r;
+      }
       const waitReduced=()=>until(()=>idleClock?.reduced===true);
       async function waitVisible(v){const until=performance.now()+10000;while(performance.now()<until){if(!!active()===v&&visibleState().hidden===!v&&(!v||!document.hidden))return;await sleep(100);}throw Error('private background visibility refused '+JSON.stringify(visibleState()));}
       // Use existing native tray show/hide and production RAF, explicit lock on autonomy (not rendering).
@@ -39,15 +49,18 @@ export async function checkIdleResources(h){
         const result=await checkIdleActivity({...h,controls:{...controls,probe:resourceProbe}});
         await invoke('desktop_verify',{passed:result.passed===true,stage:JSON.stringify({idleActivity:true,...result})});
       }else{
-        const windows=[];
+        const windows=[];rearHairWitness("initial","chibi");
         for(const [name,visible] of [['a',true],['b',false],['a2',true]]){
           h.setStage('isolated idle resource '+name);const warmFrom=counts();await control(visible?'show':'hide');await waitVisible(visible);
           // Give the real tray/visibility path time to resume before issuing the stand command; it shares the same life generation.
           await sleep(name==='a'?12000:5000);if(visible){const warm=counts();require(warm.draws>warmFrom.draws&&warm.polls>warmFrom.polls,'restore missing native draws or life polls '+JSON.stringify({warmFrom,warm,state:visibleState(),completed:windows}));await permit(false);await posture('idle');await sleep(1500);}
           if(visible)await resourceProbe(null);
           if(visible&&policyEnabled){const samples=[];for(let i=0;i<18&&counts().paired===warmFrom.paired;i++){samples.push(quietEvidence());await sleep(250);}require(counts().paired>warmFrom.paired,'no paired idle after real stand, qualification: '+JSON.stringify(samples.slice(-4)));}
+          const paintBefore=rearHairWitness(name+"-begin","chibi");
           const from=counts(),stateBefore=visibleState(),bodyBefore=h.bodyTimestamp(),t0=performance.now(),nativeBefore=await control('begin-'+name);
           await sleep(31000);const nativeAfter=await control('end-'+name),t1=performance.now(),to=counts(),stateAfter=visibleState();
+          const paintAfter=rearHairWitness(name+"-end","chibi");
+          if(rearHairTrial)require(paintBefore.modelEpoch===paintAfter.modelEpoch,"paint owner changed across measured window");
           const delta=Object.fromEntries(Object.keys(to).map(k=>[k,to[k]-from[k]]));
           require(stateBefore.active===visible&&stateAfter.active===visible&&nativeBefore.visible===visible&&nativeAfter.visible===visible&&!nativeBefore.minimized&&!nativeAfter.minimized,'native or page visibility not stable');
           require(!stateBefore.moving&&!stateAfter.moving&&!stateBefore.toy&&!stateAfter.toy&&!stateBefore.desk&&!stateAfter.desk&&stateBefore.posture==='idle'&&stateAfter.posture==='idle'&&delta.nonIdlePolls===0,'activity contaminated fixed idle '+JSON.stringify({stateBefore,stateAfter,delta}));
@@ -110,12 +123,13 @@ export async function checkIdleResources(h){
           if(policyEnabled)await waitReduced();
           await switchForm('mature');await posture('idle');await resourceProbe(null);
           await until(()=>h.form()==='mature'&&active()&&visibleState().posture==='idle'&&quietEvidence().activity&&Object.values(quietEvidence().activity).every(v=>Math.abs(v)<.01));
-          uiObserver.mature=await stableFull('Mature',2700);
+          uiObserver.mature=await stableFull('Mature',2700);rearHairWitness('mature','mature');
           await switchForm('chibi');await posture('idle');await resourceProbe(null);await until(()=>h.form()==='chibi'&&active());
           if(policyEnabled){await waitReduced();uiObserver.returnQ=quietEvidence().admission;require(quietEvidence().idleModelBound,'returned Q lost digest binding');}
           else uiObserver.returnQ=await stableFull('full-rate returned Q');
+          rearHairWitness('returnQ','chibi');
         }
-        await invoke('desktop_verify',{passed:true,stage:JSON.stringify({scope:'private non-input native Q standing; same owner rest command at each visible start, normal quiet life cadence, same 45ms synthetic own-window away refresh for both policies, suspended while hidden, no model or system pointer polling; DWM background',form:h.form(),windows,resourceIdle30,resourceSampledTextures,idlePackageObserver:packageObserver,ordinaryIdleProfile:packageObserver&&h.ordinaryIdleProfile===true,idleProfile:packageObserver?h.idleProfile:null,uiObserver,textureUploadInfo:h.rig().textureUploadInfo(),idleTouch,...actual(),counts:'successful WebGL render submissions; not compositor FPS'})});
+        await invoke('desktop_verify',{passed:true,stage:JSON.stringify({scope:'private non-input native Q standing; same owner rest command at each visible start, normal quiet life cadence, same 45ms synthetic own-window away refresh for both policies, suspended while hidden, no model or system pointer polling; DWM background',form:h.form(),windows,resourceIdle30,resourceSampledTextures,idlePackageObserver:packageObserver,ordinaryIdleProfile:packageObserver&&h.ordinaryIdleProfile===true,idleProfile:packageObserver?h.idleProfile:null,...(rearHairTrial?{rearHairQuietIdleTrial:true,rearHairChecks}:{}),uiObserver,textureUploadInfo:h.rig().textureUploadInfo(),idleTouch,...actual(),counts:'successful WebGL render submissions; not compositor FPS'})});
       }
     }finally{stopProbe();window.removeEventListener('pagehide',stopProbe);}
 }

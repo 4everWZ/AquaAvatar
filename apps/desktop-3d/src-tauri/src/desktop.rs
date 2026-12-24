@@ -184,7 +184,7 @@ fn packaged_models() -> Option<PathBuf> {
 fn combined_q_package_request(id:&str,exe:&std::path::Path,args:&[String],private_desk_check:bool)->bool{
     if id!=PREVIEW_ID||!exe.file_name().is_some_and(|n|n.eq_ignore_ascii_case("Aqua.exe")){return false;}
     let Some(filtered)=rear_hair::strip_classic(args)else{return false;};
-    if rear_hair::classic(args)&&idle_profile::observer_args(&filtered){return false;}
+    if rear_hair::classic(args)&&(idle_profile::observer_args(&filtered)||walk_verification::desk_args(&filtered)&&!walk_verification::package_args(&filtered)){return false;}
     let args=filtered.as_slice();
     let finish_flag = "--figure-finish=skin-contact";
     if idle_profile::normal_args(args){return true;}
@@ -349,15 +349,20 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             combined_q_packaged_marker(&app.config().identifier,&exe,&args,!args.is_empty()&&(packaged_own_desk_check()||walk_verification::desk_admitted(&app.config().identifier)||walk_verification::package_admitted(&app.config().identifier)||idle_observer)));
         host.walking_profile=host.combined_q_desk_package && std::env::current_exe().ok().is_some_and(|exe|walking_profile::admitted(&exe));
         if walk_verification::package_args(&args)&&!host.walking_profile{return Err("此包没有经过复核的普通散步配置。".into());}
-        // Baseline/support/other diagnostic lanes are never allowed to paint the rear chart.
-        host.reviewed_rear_hair=host.walking_profile&&host.combined_q_desk_package
-            && !idle_observer && (!walk_verification::requested()||walk_verification::package_args(&args))
+        // A research combination is an explicit package artifact, not a new observer flag.
+        let rear_trial_marker=host.walking_profile&&std::env::current_exe().ok().is_some_and(|exe|idle_profile::rear_trial_marker(&exe));
+        let chart_ok=host.walking_profile&&host.combined_q_desk_package
             && std::env::current_exe().ok().is_some_and(|exe|rear_hair::read_chart(&exe).is_some());
-        // A new texture has no measured reduced-cadence interaction yet. Classic paint restores the old idle lane.
+        host.rear_hair_quiet_idle_trial=rear_trial_marker&&chart_ok;
+        // Baseline/support never paint; the existing exact private idle observer may use
+        // the SAME material path only when both verified package artifacts opt in.
+        host.reviewed_rear_hair=chart_ok&&(!idle_observer||host.rear_hair_quiet_idle_trial)
+            &&(!walk_verification::requested()||walk_verification::package_args(&args));
         let idle_args=rear_hair::strip_classic(&args);
-        host.ordinary_idle_profile=host.combined_q_desk_package
-            &&(!host.reviewed_rear_hair||rear_hair::classic(&args))
-            &&std::env::current_exe().ok().is_some_and(|exe|idle_args.as_ref().is_some_and(|a|idle_profile::admitted(&exe,a,idle_observer,host.walking_profile)));
+        let classic=rear_hair::classic(&args);
+        let color_allows_idle=if rear_trial_marker{host.rear_hair_quiet_idle_trial&&!classic}else{!host.reviewed_rear_hair||classic};
+        host.ordinary_idle_profile=host.combined_q_desk_package&&color_allows_idle
+            &&std::env::current_exe().ok().is_some_and(|exe|idle_args.as_ref().is_some_and(|a|idle_profile::admitted(&exe,a,idle_observer,host.walking_profile,host.rear_hair_quiet_idle_trial)));
     }
     if std::env::args().any(|a| a=="--with-combined-q-desk-trial"){
         if !host.preview_air_ball || !combined_q_desk_trial_check(){
@@ -794,7 +799,7 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     if state.walking_profile{
         result["walkingProfile"]=walking_profile::PROFILE.into();
         let classic=rear_hair::classic(&std::env::args().skip(1).collect::<Vec<_>>());
-        if state.reviewed_rear_hair||classic{result["rearHairPaint"]=serde_json::json!({"available":state.reviewed_rear_hair,"enabled":state.reviewed_rear_hair&&!classic,"classic":classic,"chartSha256":rear_hair::CHART_SHA});}
+        if state.reviewed_rear_hair||classic{result["rearHairPaint"]=serde_json::json!({"available":state.reviewed_rear_hair,"enabled":state.reviewed_rear_hair&&!classic,"classic":classic,"chartSha256":rear_hair::CHART_SHA,"quietIdleTrial":state.rear_hair_quiet_idle_trial});}
     }
     if state.walking_profile&&walk_verification::package_admitted(&app.config().identifier)&&walk_verification::desk_admitted(&app.config().identifier){
         let ctl=state.control.lock().map_err(|_|"Cannot read private owner control")?;

@@ -13,6 +13,24 @@ const Q_SIZE:u64=24_437_544;
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 struct Marker {version:u8,profile:String,chibi_sha256:String}
+const REAR_TRIAL:&str="q-rear-paint-quiet-30hz-trial";
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct RearTrialMarker {version:u8,profile:String,chibi_sha256:String,chart_sha256:String}
+fn rear_trial_marker_bytes(bytes:&[u8])->bool{
+    bytes.len()<=512&&matches!(serde_json::from_slice::<RearTrialMarker>(bytes),Ok(m)
+        if m.version==2&&m.profile==REAR_TRIAL&&m.chibi_sha256==Q&&m.chart_sha256==super::rear_hair::CHART_SHA)
+}
+pub(super) fn rear_trial_marker(exe:&Path)->bool{
+    if !exe.file_name().is_some_and(|n|n.eq_ignore_ascii_case("Aqua.exe")){return false;}
+    let Some(parent)=exe.parent().and_then(|p|p.canonicalize().ok())else{return false;};
+    let models=parent.join("models");
+    if models.canonicalize().ok().as_deref()!=Some(models.as_path()){return false;}
+    let path=models.join("idle-profile.json");
+    if !regular(&path,None)||fs::symlink_metadata(&path).ok().is_none_or(|m|m.len()>512){return false;}
+    let Ok(file)=fs::File::open(path)else{return false;};let mut bytes=Vec::with_capacity(513);
+    file.take(513).read_to_end(&mut bytes).is_ok()&&rear_trial_marker_bytes(&bytes)
+}
 fn marker(bytes:&[u8])->bool{
     bytes.len()<=512&&matches!(serde_json::from_slice::<Marker>(bytes),Ok(m) if m.version==1&&m.profile==PROFILE&&m.chibi_sha256==Q)
 }
@@ -54,7 +72,7 @@ fn q_digest(path:&Path)->bool{
     }}
     total==Q_SIZE&&hash.finalize().iter().map(|b|format!("{b:02x}")).collect::<String>()==Q
 }
-pub(super) fn admitted(exe:&Path,args:&[String],observer:bool,walking_verified:bool)->bool{
+pub(super) fn admitted(exe:&Path,args:&[String],observer:bool,walking_verified:bool,allow_rear_trial:bool)->bool{
     if !ordinary_policy_args(args,observer)||!exe.file_name().is_some_and(|n|n.eq_ignore_ascii_case("Aqua.exe")){return false;}
     let Some(parent)=exe.parent().and_then(|p|p.canonicalize().ok())else{return false;};
     let models=parent.join("models");
@@ -62,7 +80,7 @@ pub(super) fn admitted(exe:&Path,args:&[String],observer:bool,walking_verified:b
     let path=models.join("idle-profile.json");let q=models.join("chibi.glb");
     if !regular(&path,None)||fs::symlink_metadata(&path).ok().is_none_or(|m|m.len()>512)||!regular(&q,Some(Q_SIZE)){return false;}
     let Ok(file)=fs::File::open(path)else{return false;};let mut bytes=Vec::with_capacity(513);
-    if file.take(513).read_to_end(&mut bytes).is_err()||!marker(&bytes){return false;}
+    if file.take(513).read_to_end(&mut bytes).is_err()||!(marker(&bytes)||allow_rear_trial&&rear_trial_marker_bytes(&bytes)){return false;}
     // The optional walking profile has already streamed this exact Q once;
     // otherwise do the same bounded check. Either case verifies loaded bytes
     // again using the original DeskLoad generation and browser digest.
@@ -87,6 +105,15 @@ mod tests{
         assert!(!observer_args(&args(&test[1..])));
         assert!(!observer_admitted("local.aqua.desktop3d",&args(&test)));
     }
+    #[test] fn rear_trial_is_separate_exact_schema(){
+        let mut m=serde_json::json!({"version":2,"profile":REAR_TRIAL,"chibiSha256":Q,"chartSha256":super::super::rear_hair::CHART_SHA});
+        let b=serde_json::to_vec(&m).unwrap();assert!(rear_trial_marker_bytes(&b));assert!(!marker(&b));
+        for (k,v) in [("version",serde_json::json!(1)),("profile",serde_json::json!(PROFILE)),("chibiSha256",serde_json::json!("old")),("chartSha256",serde_json::json!("different")),("extra",serde_json::json!(true))] {
+            let mut bad=m.clone();bad[k]=v;assert!(!rear_trial_marker_bytes(&serde_json::to_vec(&bad).unwrap()));
+        }
+        m.as_object_mut().unwrap().remove("chartSha256");assert!(!rear_trial_marker_bytes(&serde_json::to_vec(&m).unwrap()));
+        let mut large=b.clone();large.resize(513,b' ');assert!(!rear_trial_marker_bytes(&large));
+    }
     #[test] fn marker_and_package_are_bounded_exact(){
         let m=serde_json::json!({"version":1,"profile":PROFILE,"chibiSha256":Q});let b=serde_json::to_vec(&m).unwrap();
         assert!(marker(&b));
@@ -96,7 +123,7 @@ mod tests{
         let mut large=b.clone();large.resize(513,b' ');assert!(!marker(&large));
         let duplicate=format!("{{\"version\":1,\"version\":1,\"profile\":\"{PROFILE}\",\"chibiSha256\":\"{Q}\"}}");
         assert!(!marker(duplicate.as_bytes()));
-        assert!(!admitted(Path::new("missing/Aqua.exe"),&[],false,false));
-        assert!(!admitted(Path::new("missing/aqua-desktop-3d.exe"),&[],false,false));
+        assert!(!admitted(Path::new("missing/Aqua.exe"),&[],false,false,false));
+        assert!(!admitted(Path::new("missing/aqua-desktop-3d.exe"),&[],false,false,false));
     }
 }

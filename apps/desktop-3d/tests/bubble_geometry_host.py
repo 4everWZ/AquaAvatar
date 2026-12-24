@@ -130,6 +130,7 @@ def main():
     parser.add_argument('--with-idle-30hz',action='store_true',help='Only private idle resource replay uses candidate paired cadence.')
     parser.add_argument('--test-package-memory-edit',action='store_true',help='Native edit, close/reopen on isolated preview with disposable profile.')
     parser.add_argument('--test-package-resource',action='store_true',help='Native visible/hidden/restored idle resource windows in isolated preview only.')
+    parser.add_argument('--expect-rear-hair-idle-trial',action='store_true',help='Verify actual same Q chart in explicit active/rollback research package observer, Python only')
     parser.add_argument('--test-package-idle-profile',choices=('active','inactive','rollback'),help='Observe the ordinary packaged marker, without enabling it. inactive expects no eligible marker; rollback uses the ordinary --full-rate flag.')
     parser.add_argument('--classic-paint',action='store_true',help='Original color in ordinary reviewed Q desk package')
     parser.add_argument('--expect-rear-hair',choices=['painted','classic'],help='Python-only actual Q/M/Q color and owner expectation')
@@ -147,8 +148,9 @@ def main():
     parser.add_argument('--touch-at',choices=('arrival','flight'),help='Touch Aqua once on arrival or during her spontaneous bubble; compare the rest of the same visit.')
     opts=parser.parse_args()
     if opts.test_package_idle_profile:
-        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_idle_profile')]
+        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_idle_profile','expect_rear_hair_idle_trial')]
         if not opts.package or not opts.system_renderer or mixed:parser.error('Ordinary idle profile observation requires only --package, --system-renderer and --test-package-idle-profile')
+    if opts.expect_rear_hair_idle_trial and opts.test_package_idle_profile not in ('active','rollback'):parser.error('Rear paint idle trial requires the exact active or full-rate observer')
     idle_expected=opts.test_package_idle_profile=='active'
     if opts.own_bubble_egress:opts.own_bubble_flow=True
     if opts.own_bubble_flow:
@@ -433,6 +435,18 @@ def main():
                             good=good and all(ui.get(k,{}).get('draws',0)>0 and ui.get(k,{}).get('paired')==0 for k in ('expired','bad')) and ui.get('recovered',{}).get('pointerAt',0)>0 and ui.get('returnQ',{}).get('pointer') is False
                         else:
                             good=good and all(w.get('paired')==0 and w.get('skips')==0 for w in windows) and ui.get('returnQ',{}).get('draws',0)>0
+                        if opts.expect_rear_hair_idle_trial:
+                            from rear_hair_review import receipt as rear_receipt
+                            try:
+                                check=report['rearHairChecks']
+                                expected_labels=['initial','a-begin','a-end','b-begin','b-end','a2-begin','a2-end','mature','returnQ']
+                                if report.get('rearHairQuietIdleTrial') is not True or [x['label'] for x in check]!=expected_labels:raise RuntimeError('Incomplete combined paint windows')
+                                actual=[rear_receipt(x['receipt'],'mature' if x['label']=='mature' else 'chibi','painted') for x in check]
+                                initial=actual[0]['modelEpoch']
+                                good=good and all(r['modelEpoch']==initial for r in actual[:7]) and initial<actual[-2]['modelEpoch']<actual[-1]['modelEpoch']
+                            except (KeyError,TypeError,RuntimeError,IndexError) as err:
+                                report['rearHairTrialError']=str(err);good=False
+                        elif report.get('rearHairQuietIdleTrial'):good=False
                         report['passed']=bool(good);report['expectedProfile']=opts.test_package_idle_profile
                         if not good:
                             (runtime/f'desktop-idle-package-{opts.test_package_idle_profile}-rejected.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
