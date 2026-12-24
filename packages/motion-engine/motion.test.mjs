@@ -311,7 +311,7 @@ test('weights.json stays under 500 KB and engine has zero forbidden imports', ()
   const sizeBytes = fs.statSync(weightsPath).size;
   assert.ok(sizeBytes < 500 * 1024, `weights.json too large: ${sizeBytes} bytes`);
 
-  const files = ['index.mjs', 'intent_encoder.mjs', 'neural_policy.mjs', 'constraints.mjs', 'rig_adapter.mjs'];
+  const files = ['index.mjs', 'intent_encoder.mjs', 'neural_policy.mjs', 'constraints.mjs', 'leg_ik.mjs', 'rig_adapter.mjs'];
   for (const name of files) {
     const src = fs.readFileSync(path.join(__dirname, name), 'utf8');
     assert.equal(src.split('\n').length <= 1000, true, `${name} exceeds 1,000 lines`);

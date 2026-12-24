@@ -118,6 +118,7 @@ fn stage_webview() {
         "packages/motion-engine/index.mjs",
         "packages/motion-engine/intent_encoder.mjs",
         "packages/motion-engine/constraints.mjs",
+        "packages/motion-engine/leg_ik.mjs",
         "packages/motion-engine/grounded_gait.mjs",
         "packages/motion-engine/route_support.mjs",
         "packages/motion-engine/footfall_planner.mjs",

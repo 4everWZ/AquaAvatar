@@ -8,6 +8,7 @@
 // 5. All exported BlendShapes strictly clamped within [0, 1]
 
 import { POSE_DIM, BLENDSHAPE_START } from './neural_policy.mjs';
+import { HIP_HEIGHT, HIP_HALF_WIDTH, THIGH_LEN, SHIN_LEN, LEG_MAX_REACH, solveTwoBoneLegIK } from './leg_ik.mjs';
 import {
   createTailControl, tailSpan, TAIL_GROUND_Y, TAIL_SEG_LENGTHS, TAIL_REST_WORLD_PITCH,
   TAIL_MAX_LOCAL_YAW, TAIL_MAX_CUMULATIVE_YAW, TAIL_MIN_CUMULATIVE_PITCH, TAIL_MAX_CUMULATIVE_PITCH,
@@ -20,12 +21,6 @@ export const MAX_FLUKE_ROLL = 0.40; // ~22.9 deg hard cap (nowhere near 90°/180
 export const MAX_FLUKE_ROLL_RATE = 2.0; // rad/s max roll rate
 export const MAX_FLUKE_DIFF_ROLL = 0.14; // rad max L/R differential twist
 
-// Chibi v1 proportions (meters, Y-up, Z-forward, bottom-center anchor at y=0)
-const HIP_HEIGHT = 0.28;
-const HIP_HALF_WIDTH = 0.062;
-const THIGH_LEN = 0.145;
-const SHIN_LEN = 0.145;
-const LEG_MAX_REACH = THIGH_LEN + SHIN_LEN - 0.008;
 const STRIDE_TRIGGER = 0.115;
 const SWING_DURATION = 0.22; // seconds
 
@@ -89,36 +84,6 @@ function approach(value, target, maxDelta) {
 
 function angleDelta(angle, reference) {
   return Math.atan2(Math.sin(angle - reference), Math.cos(angle - reference));
-}
-
-/**
- * Analytical 2-bone leg IK in the character's sagittal plane.
- * Returns { swing, knee } radians.
- */
-function solveTwoBoneLegIK(hipX, hipY, hipZ, footX, footY, footZ, rootYaw) {
-  // Vector from hip to foot expressed in character local frame (Z-forward, Y-up)
-  const dxW = footX - hipX;
-  const dzW = footZ - hipZ;
-  const sinY = Math.sin(rootYaw);
-  const cosY = Math.cos(rootYaw);
-  const localZ = dxW * sinY + dzW * cosY; // forward offset
-  const dy = footY - hipY; // negative downward
-
-  const distRaw = Math.hypot(localZ, dy);
-  const dist = clamp(distRaw, 0.06, LEG_MAX_REACH);
-
-  // Law of cosines for knee bend angle (0 = straight, >0 = bent backward)
-  const cosKnee = clamp((THIGH_LEN * THIGH_LEN + SHIN_LEN * SHIN_LEN - dist * dist) / (2 * THIGH_LEN * SHIN_LEN), -1, 1);
-  const interiorKnee = Math.acos(cosKnee);
-  const knee = clamp(Math.PI - interiorKnee, 0.02, 1.65);
-
-  // Angle of hip-to-foot vector relative to straight down (-Y)
-  const baseAngle = Math.atan2(localZ, -dy);
-  const cosAlpha = clamp((THIGH_LEN * THIGH_LEN + dist * dist - SHIN_LEN * SHIN_LEN) / (2 * THIGH_LEN * dist), -1, 1);
-  const alpha = Math.acos(cosAlpha);
-  const swing = clamp(baseAngle + alpha, -0.95, 0.95);
-
-  return { swing, knee };
 }
 
 /**
