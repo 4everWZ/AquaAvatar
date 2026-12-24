@@ -49,6 +49,7 @@ fn stage_webview() {
         "apps/desktop-3d/src/sole_support.mjs",
         "apps/desktop-3d/src/forearm_ledge.mjs",
         "packages/aqua-avatar-runtime/src/sole_probe.mjs",
+        "packages/aqua-avatar-runtime/src/sole_clearance.mjs",
         "apps/desktop-3d/src/check_fast_fluke.mjs",
         "apps/desktop-3d/src/pet_gesture.mjs",
         "apps/desktop-3d/src/desktop.mjs",

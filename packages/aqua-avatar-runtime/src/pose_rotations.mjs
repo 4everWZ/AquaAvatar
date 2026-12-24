@@ -1,5 +1,6 @@
 import {finite,soften,quatMul,quatEuler,quatInverse,quatAxisAngle,rotateVector,add,subtract,multiply,positionOf,mix,progress,transformPoint,matrixMultiply,matrixTRS,cross,unit,bindRotation,rejectAlong} from './pose_math.mjs';
 import {limbBinding,planLegs,planArm} from './limb_ik.mjs';
+import {calibrateSwingSoles,limitSwingSolePitch} from './sole_clearance.mjs';
 import {createClothDynamics,ownedClothProfile} from './cloth_dynamics.mjs';
 import {bindLeafContact,prepareElasticGeometry,createElasticProfileController,elasticProfile,cacheElasticWorld,readElasticWorld,groundedVerticalBound,groundedSkinLowerBound} from './caudal_elastic.mjs';
 import {caudalEnvelope,packFloorSamples,compressAngle,createCaudalRateLimiter,ownedCaudalProfile} from './caudal_kinematics.mjs';
@@ -292,8 +293,9 @@ function caudalDesired(bind,pose,legPlan,profiles,seated){
   return {owner:bind,rate:limits.rate,segments,leaf};
 }
 
-export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftTissue=false}={}){
+export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftTissue=false,swingSoleClearance=true}={}){
   prepareTailFloorSamples(asset);
+  if(swingSoleClearance)prepareSwingSoleClearance(asset);
   const bind=bindCache.get(asset.nodes);
   const rest=elastic||cloth?evaluatePoseWorldMatrices(asset.nodes,{}):null;
   const geometry=elastic?prepareElasticGeometry(asset,rest):null;
@@ -764,6 +766,13 @@ function skinnedPoint(influences, world) {
 
 /** Cache actual weighted tail skin support samples at GLB load, shared by
  * both renderers. Compact cells keep per-frame ground correction bounded. */
+/** Register the actual shoes once. Separate node graphs can run baseline/candidate in parallel. */
+export function prepareSwingSoleClearance(asset) {
+  let bind=bindCache.get(asset.nodes);
+  if(!bind){ bind=prepareBind(asset.nodes);bindCache.set(asset.nodes,bind); }
+  if(bind.swingSoles===undefined)bind.swingSoles=calibrateSwingSoles(asset,bind.legs);
+}
+
 export function prepareTailFloorSamples(asset) {
   const { nodes, skins, meshes } = asset;
   let bind = bindCache.get(nodes);
@@ -965,7 +974,7 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
     }
     return world;
   };
-  const initial = evaluate(0);
+  const initial = limitSwingSolePitch(bind.swingSoles,evaluate(0),pose);
   if (!tail.active || !tail.grounded || !bind.floorSamples?.length) return initial;
   const weight=ownedCaudalProfile(pose.caudalKinematic,bind)?.supportWeight??0;
   const supportFloor=bind.skinFloor+(Math.min(.001,bind.skinFloor)-bind.skinFloor)*weight;

@@ -5,7 +5,7 @@ import {prepareSeatedRear,seatedRearPalette} from './seated_rear.mjs';
 // Browser-native ESM WebGL2 GLB 2.0 SkinnedMesh + MorphTarget + NPR helper for preview.html (zero bundler/TS/Tauri).
 // Supports up to 256 joints via RGBA32F DataTexture, glTF 2.0 sparse accessors, runtime BlendShapes + aliases,
 // COLOR_0, doubleSided, alphaMode (OPAQUE/MASK/BLEND) + alphaCutoff, non-skinned node transforms, and Chibi/Mature rigs.
-import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples, getActivityAnchors, faceWeights, getAirBallArmBindings } from './pose_rotations.mjs';
+import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples, prepareSwingSoleClearance, getActivityAnchors, faceWeights, getAirBallArmBindings } from './pose_rotations.mjs';
 import { createActivityProps } from './activity_props.mjs';
 import {footSkinSamples,projectSoles} from './sole_probe.mjs';
 import { createFlukeProbe } from './fluke_contact.mjs';
@@ -516,6 +516,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     }
     eyePivots=['L','R'].map(side=>asset.nodes.findIndex(n=>n.name==='J_Adj_'+side+'_FaceEye'||n.name==='eye.'+side));
     prepareTailFloorSamples(next);
+    prepareSwingSoleClearance(next);
     const pending = [];
     gl.activeTexture(gl.TEXTURE0);
     const plan=planTextureUploads(next,texturePolicy),info=textureInfo=plan.info;
