@@ -286,7 +286,7 @@ export function createMotionEngine(options = {}) {
     urgency = encoded.urgency ?? 0.5;
     const nextActivity = encoded.activity ?? null;
     if (nextActivity === 'eat' && activity !== 'eat' && activityValue[3] < .01) activityPhase = -Math.PI / 2;
-    if(nextActivity)embodiedTouch.releaseCheekPhrase();
+    if(nextActivity)embodiedTouch.releaseContactPhrases();
     activity = nextActivity;
 
     targetIntent.set(encoded.vector);
@@ -586,7 +586,7 @@ export function createMotionEngine(options = {}) {
     // pose inputs, anatomical charts, physical root and immutable soles stay shared.
     if(contactBase)frame={...frame};
     embodiedTouch.apply(frame,{hasGaze:!!gazeTarget,footHeld});
-    embodiedTouch.applyCheekPhrase(frame,dt,footHeld,!!activity,!!gazeTarget);
+    embodiedTouch.applyContactPhrases(frame,dt,footHeld,!!activity,!!gazeTarget);
     if(witness)witness({timestampMs:frame.timestampMs,before:beforeAnatomical,after:anatomicalChannels(frame)});
     lastFrame = frame;
     stepCount++;
@@ -674,8 +674,9 @@ export function createMotionEngine(options = {}) {
     cancelPreviewTouch:token=>embodiedTouch.cancelPreview(token),
     passiveTouch:opts=>embodiedTouch.offer(opts),
     setCheekPhraseEnabled:embodiedTouch.enableCheekPhrase,
+    setQAffectionEnabled:embodiedTouch.enableQAffection,
     cheekPhraseBlocksActivity:embodiedTouch.cheekPhraseBlocksActivity,
-    releaseCheekPhrase:embodiedTouch.releaseCheekPhrase,
+    releaseCheekPhrase:embodiedTouch.releaseContactPhrases,
     clearTouch:({hard=false}={})=>{tactile.clear();embodiedTouch.clear(!hard);if(hard)discardContactFrame();},
     setTailTarget,
     setTailIntent,

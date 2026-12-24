@@ -87,7 +87,9 @@ export function createDesktopTouchPresenter({engine,invoke,read,surface,eligible
       if(now.renderer!==s.renderer||now.epoch!==s.epoch||now.grant!==s.grant||performance.now()-measured>200||!eligible())return;
       const hit=ownedDetail(point);
       if(hit?.region!==detail.region||hit?.side!==detail.side)return;
-      if(engine.passiveTouch({...detail,gesture:kind,dwellMs,continuation,tempo,mood:now.mood})){
+      // Only this accepted no-button surface route supplies the input fact;
+      // model and generation admission belongs to the registered motor policy.
+      if(engine.passiveTouch({...detail,gesture:kind,dwellMs,continuation,tempo,mood:now.mood,source:'passive-skin',posture:now.currentPosture})){
         witness?.({kind:'passiveActuator',at:performance.now(),gesture:kind,region:detail.region,side:detail.side,continuation:continuation===true,dwellMs});
         effects.wake('skin-gesture');
         if(gestureCheck)gestureCheck.passive=(gestureCheck.passive??0)+1;

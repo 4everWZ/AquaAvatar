@@ -1,6 +1,6 @@
 import {PluginRegistry} from './plugin_hub.mjs';
 
-const domain = 'motion_policy', capability = 'contact:free_hand';
+const domain = 'motion_policy', responses = Object.freeze({'contact:free_hand':'near_face','contact:groom':'lean_in'});
 
 // Acquire at a confirmed local contact, not at draw rate. The motor receives
 // an opaque generation and a bounded decision, never a callable host/input API.
@@ -12,30 +12,30 @@ export function installContactMotionPolicy(hub, strategies, initial) {
     hub.registerRegistry(domain, registry);
   }
   for (const strategy of strategies) registry.register(strategy);
-  let selected = null, revision = 0, cached = null;
+  let selected = null, revision = 0;const cached=new Map();
   function select(id) {
-    if (!registry.getMeta(id)?.capabilities.includes(capability)) return false;
-    if (id !== selected) { selected = id; revision++; cached = null; }
+    if (!registry.getMeta(id)?.capabilities.some(c=>Object.hasOwn(responses,c))) return false;
+    if (id !== selected) { selected = id; revision++; cached.clear(); }
     return true;
   }
-  function acquire() {
-    if (!selected || hub.getRegistry(domain) !== registry || !registry.getMeta(selected)?.capabilities.includes(capability)) return null;
+  function acquire(capability='contact:free_hand') {
+    if (!Object.hasOwn(responses,capability)||!selected || hub.getRegistry(domain) !== registry || !registry.getMeta(selected)?.capabilities.includes(capability)) return null;
     const grant = registry.liveGrant(selected);
     if (!grant) return null;
-    if (cached?.grant === grant) return cached;
+    const previous=cached.get(capability);if (previous?.grant === grant) return previous;
     const stamp = revision, id = selected, adapter = registry.get(id);
-    const valid = () => stamp === revision && !grant.signal.aborted;
+    const valid = () => stamp === revision && !grant.signal.aborted && hub.getRegistry(domain)===registry && registry.getMeta(id)?.capabilities.includes(capability)===true;
     const config = registry.getConfig(id);
-    cached = Object.freeze({ id, grant, valid, decide(contact) {
+    const permit=Object.freeze({ id, grant, valid, decide(contact) {
       if (!valid()) return null;
       const result = registry.runIsolated(id, () => {
         const action = adapter.choose(contact, config);
-        if (action !== null && action !== 'near_face') throw TypeError('Unsupported free-hand contact response.');
+        if (action !== null && action !== responses[capability]) throw TypeError('Unsupported regional contact response.');
         return action;
       });
       return valid() && result.ok ? result.result : null;
     }});
-    return cached;
+    cached.set(capability,permit);return permit;
   }
   select(initial);
   return Object.freeze({acquire, select});

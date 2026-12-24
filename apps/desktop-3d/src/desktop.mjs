@@ -80,7 +80,7 @@ let resourceIdle30=false,ordinaryIdleProfile=false,idlePolicyName=null,idlePacka
 function wakeIdle(reason){if(!idleClock)return;const at=performance.now(),wasReduced=idleClock.reduced;idleClock.wake(at);if(measureIdle&&idleWakePending.length<12)idleWakePending.push({reason,at,wasReduced,rafAt:resourceRaf});}
 function revokeOrdinaryIdle(reason){if(!ordinaryIdleProfile)return;idleAdmission?.invalidate();wakeIdle(reason);}
 function expressingNow(){const b=frame?.blendShapes;return Math.abs(b?.jawOpen??0)>=.02||Math.abs(b?.blink??0)>=.1;}
-function quietIdle(){if(!idleClock)return false;if(ordinaryIdleProfile&&!ordinaryIdleBody(frame,{modelBound:idleModelBound,permitKnown:idlePermitKnown,geometryKnown:!walking.ordinary||groundCalibration.verified()}))return false;if(form==='chibi'&&rearHairQuietIdleTrial&&(!rearHairReceipt().ready||rearHairReceipt().stale))return false;const a=frame?.activityPose;return !!(active()&&(form==='chibi'||ordinaryIdleProfile&&idleModelDigest(idlePolicyName,form)!==null)&&!loading&&!manual&&!finishing&&!feedBlocked&&!nav?.moving()&&stroll==null&&currentPosture==='idle'&&currentLife==='idle'&&frame?.locomotion==='ground'&&Math.hypot(...(frame.rootVelocity??[Infinity]))<.008&&a&&Object.values(a).every(v=>Number.isFinite(v)&&Math.abs(v)<.01)&&!frame.tailSupport&&!frame.caudalElastic&&!frame.cheekPhrase&&!touchSight&&!edgeSight&&!toySight&&!attention.observe().cue&&!idleNear&&!idleAdmission?.busy(performance.now())&&$('.pet-dock').hidden&&$('#controls').hidden&&!deskBridge?.ticket&&!deskBridge?.pending&&!deskApproach?.pending&&!deskController?.active&&!airBall?.active()&&!toyLayer?.active()&&flukeBubble.phase()==='idle'&&!edgeSource);}
+function quietIdle(){if(!idleClock)return false;if(ordinaryIdleProfile&&!ordinaryIdleBody(frame,{modelBound:idleModelBound,permitKnown:idlePermitKnown,geometryKnown:!walking.ordinary||groundCalibration.verified()}))return false;if(form==='chibi'&&rearHairQuietIdleTrial&&(!rearHairReceipt().ready||rearHairReceipt().stale))return false;const a=frame?.activityPose;return !!(active()&&(form==='chibi'||ordinaryIdleProfile&&idleModelDigest(idlePolicyName,form)!==null)&&!loading&&!manual&&!finishing&&!feedBlocked&&!nav?.moving()&&stroll==null&&currentPosture==='idle'&&currentLife==='idle'&&frame?.locomotion==='ground'&&Math.hypot(...(frame.rootVelocity??[Infinity]))<.008&&a&&Object.values(a).every(v=>Number.isFinite(v)&&Math.abs(v)<.01)&&!frame.tailSupport&&!frame.caudalElastic&&!frame.cheekPhrase&&!frame.qAffection&&!touchSight&&!edgeSight&&!toySight&&!attention.observe().cue&&!idleNear&&!idleAdmission?.busy(performance.now())&&$('.pet-dock').hidden&&$('#controls').hidden&&!deskBridge?.ticket&&!deskBridge?.pending&&!deskApproach?.pending&&!deskController?.active&&!airBall?.active()&&!toyLayer?.active()&&flukeBubble.phase()==='idle'&&!edgeSource);}
 const active = () => renderer && (!walking.ordinary||(!loading&&walkingRigReady)) && !paused && !dragging && !editing && !hidden && !document.hidden;
 const attention = createTailAttention(engine);
 // A granted window glance takes priority over an optional toy look.
@@ -271,7 +271,7 @@ async function switchForm(next) {
   if (loading) return;
   groundPresentation.reset();
   loading = $('#form').disabled = true;
-  engine.setCheekPhraseEnabled(false);idleModelBound=false;idleAdmission?.reset();wakeIdle("form");
+  engine.setCheekPhraseEnabled(false);engine.setQAffectionEnabled(false);idleModelBound=false;idleAdmission?.reset();wakeIdle("form");
   let view;
   const rebind=walking.ordinary&&!!renderer,previous={granted:lastPermitAllowed,epoch:ownerControlEpoch};
   let committed=false,revoked=false;
@@ -372,7 +372,12 @@ async function switchForm(next) {
     currentRearHairOwner={view:renderer,form:next,epoch:nextEpoch,sourceSha256:paintSource,chartSha256:qRearHairPaint?rearHairStatus.chartSha256:null};
     if(walkReview?.mode!=='baseline')await groundCalibration.setRig(getGroundStepReference(asset.nodes));
     if(walking.ordinary&&!groundCalibration.verified())throw Error('Actual workspace chart unavailable.');
-    walkingRigReady=committed=true;engine.setCheekPhraseEnabled(cheekSides,contactPolicy.acquire);idleModelBound=nextIdleBound&&(next!=='chibi'||!rearHairQuietIdleTrial||rearHairReceipt().ready&&!rearHairReceipt().stale);
+    walkingRigReady=committed=true;engine.setCheekPhraseEnabled(cheekSides,contactPolicy.acquire);
+    // The skin acknowledgement is enabled only on the admitted exact Q rig;
+    // a recorder cannot grant a pose strategy or replace the measured skin.
+    const qAffectionReady=next==='chibi'&&nextRest.emptyArms&&digest===combinedDeskModelSha;
+    engine.setQAffectionEnabled(qAffectionReady,()=>contactPolicy.acquire('contact:groom'));
+    idleModelBound=nextIdleBound&&(next!=='chibi'||!rearHairQuietIdleTrial||rearHairReceipt().ready&&!rearHairReceipt().stale);
 
     nextAirSide='L';deskController=nextDesk;deskLabel();
     attention.restore(performance.now());

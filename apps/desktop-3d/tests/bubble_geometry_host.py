@@ -150,6 +150,7 @@ def main():
     parser.add_argument('--with-anatomical-cheek-path',action='store_true',help='One private live Mature sided cheek acknowledgement: real accepted clicks and generation cancellation (Python test selector only).')
     parser.add_argument('--expect-foot-anatomical',action='store_true',help='Require actual ordinary RAF foot response on both anatomical sides and both models.')
     parser.add_argument('--with-anatomical-passive-path',action='store_true',help='Independent ordinary RAF no-button native mousemove and passive permission witness.')
+    parser.add_argument('--with-q-affection',action='store_true',help='Short actual private Q head-rub phrase and held-book negative on existing passive browser input lane.')
     parser.add_argument('--with-anatomical-passive-diagnostic',action='store_true',help='Short passive eligibility/origin/probe diagnostics; not semantic acceptance.')
     parser.add_argument('--with-anatomical-passive-browser-input',action='store_true',help='Local controller software browser move plus separate Win32 real-leave negative, no physical OS cursor claim.')
     parser.add_argument('--test-package-editor',action='store_true',help='Run the private native routing and scale-anchor fixture on the actual isolated preview executable.')
@@ -204,6 +205,7 @@ def main():
     if opts.with_anatomical_cheek_path and (not opts.with_anatomical_live_path or opts.expect_foot_anatomical or opts.with_anatomical_passive_path or opts.with_anatomical_passive_diagnostic or opts.with_anatomical_passive_browser_input):parser.error('--with-anatomical-cheek-path requires exclusive existing live anatomy gate')
     if opts.expect_foot_anatomical and not opts.with_anatomical_live_path:parser.error('--expect-foot-anatomical requires --with-anatomical-live-path')
     if opts.with_anatomical_passive_path and (not opts.with_anatomical_live_path or opts.expect_foot_anatomical):parser.error('--with-anatomical-passive-path requires live anatomy and is separate from the foot gate')
+    if opts.with_q_affection and not (opts.with_anatomical_passive_path and opts.with_anatomical_passive_browser_input and not opts.with_anatomical_passive_diagnostic and opts.system_renderer):parser.error('--with-q-affection requires the exact native passive browser semantic lane, no diagnostic')
     if opts.with_anatomical_passive_diagnostic and not opts.with_anatomical_passive_path:parser.error('--with-anatomical-passive-diagnostic requires the passive path')
     if opts.with_anatomical_passive_browser_input and not opts.with_anatomical_passive_path:parser.error('--with-anatomical-passive-browser-input requires the passive path')
     if opts.test_package_editor and (not opts.package or opts.test_package_air_ball or opts.test_package_body): parser.error('--test-package-editor requires its own --package replay')
@@ -305,6 +307,8 @@ def main():
             else:os.environ.pop("AQUA_ANATOMICAL_CHEEK_PATH",None)
             if opts.with_anatomical_passive_path:os.environ["AQUA_ANATOMICAL_PASSIVE_PATH"]="1"
             else:os.environ.pop("AQUA_ANATOMICAL_PASSIVE_PATH",None)
+            if opts.with_q_affection:os.environ["AQUA_VERIFY_Q_AFFECTION"]="1"
+            else:os.environ.pop("AQUA_VERIFY_Q_AFFECTION",None)
             if opts.with_anatomical_passive_diagnostic:os.environ["AQUA_ANATOMICAL_PASSIVE_DIAGNOSTIC"]="1"
             else:os.environ.pop("AQUA_ANATOMICAL_PASSIVE_DIAGNOSTIC",None)
             if opts.with_anatomical_passive_browser_input:os.environ["AQUA_ANATOMICAL_PASSIVE_BROWSER"]="1"
@@ -758,7 +762,25 @@ def main():
                         raise RuntimeError('Packaged editor-route verification failed: '+str((receipt or {}).get('report','no own-window receipt'))[:1200])
                     verify_packaged_editor_report(json.loads(receipt['report']))
                     print('Verified both packaged forms: native opaque/blank/failure/timeout/late/recovery routing and 12 scale anchors.',flush=True)
-                if opts.with_anatomical_passive_diagnostic:
+                if opts.with_q_affection:
+                    slip=Path(profile)/'anatomical-live-result.json'
+                    saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else {}
+                    try:report=json.loads(saved.get('report','null'))
+                    except (TypeError,ValueError):report={'error':saved.get('report')}
+                    if not isinstance(report,dict):report={'error':'No structured Q affection receipt'}
+                    report['nativeExitCode']=int(result.value);report['nativePassed']=saved.get('passed',False)
+                    dst=ROOT/'.local/reviews/contact-phrase/q-affection';dst.mkdir(parents=True,exist_ok=True)
+                    witness=dst/'native-affection.json';image=Path(profile)/'Aqua-anatomical-live-chibi.png'
+                    rows=report.get('results',[]);capture=report.get('capture') or {}
+                    good=(result.value==0 and saved.get('passed') is True and report.get('qAffection') is True and report.get('inputMode')=='native-webview2-local-move' and report.get('buttonEvents')==0 and not report.get('issues')
+                        and len(rows)==3 and {(r.get('affection',{}).get('side'),r.get('posture')) for r in rows}=={('L','idle'),('R','idle'),('L','read')}
+                        and all(r.get('passed') and r.get('ledger') and r.get('rootMm',999)<=2 and r.get('counts',{}).get('passive')==1 and r.get('affection',{}).get('feet') and r.get('affection',{}).get('soles') and r['affection']['count']==(0 if r['posture']=='read' else 1) and (r['posture']=='read' or r['affection'].get('policy',{}).get('id')=='regional_contact' and isinstance(r['affection']['policy'].get('generation'),int)) for r in rows)
+                        and image.is_file() and len(capture.get('frames',[]))>=12)
+                    if image.is_file():shutil.copyfile(image,dst/'native-affection-frames.png')
+                    report['passed']=bool(good);witness.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                    if not good:raise RuntimeError('Actual Q affection / reading witness incomplete: '+str(witness))
+                    print('Verified actual local native Q rub, one bounded phrase, read support and captured recovery.',flush=True)
+                elif opts.with_anatomical_passive_diagnostic:
                     slip=Path(profile)/'anatomical-live-result.json'
                     saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else {}
                     try:report=json.loads(saved.get('report','null'))

@@ -1,4 +1,5 @@
 import {createCheekPhrase} from './cheek_phrase.mjs';
+import {createQAffection} from './q_affection.mjs';
 // Event-driven physical touch. A visible, confirmed local surface supplies the
 // region and anatomical side; no mouse pressure, camera contents or chat facts
 // are inferred. World/actor services remain the only life and permission owners.
@@ -8,8 +9,8 @@ const smooth=(x)=>{x=clamp(x,0,1);return x*x*(3-2*x);};
 const inert=Object.freeze({});
 export function createEmbodiedTouch(){
   const events=[];let stimulation=0,centerFaceTurn=1,footOwner=null;
-  const phrase=createCheekPhrase();
-  function clear(release=false){events.length=0;stimulation=0;centerFaceTurn=1;footOwner=null;if(release)phrase.cancel();else phrase.reset();}
+  const phrase=createCheekPhrase(),affection=createQAffection();
+  function clear(release=false){events.length=0;stimulation=0;centerFaceTurn=1;footOwner=null;if(release){phrase.cancel();affection.cancel();}else{phrase.reset();affection.reset();}}
   // Only an owner-validated, completed visible pointer tap may enter this
   // transient lane. A provisional event consumes no stimulation/semantic credit.
   function preview(token,options={}){
@@ -31,7 +32,7 @@ export function createEmbodiedTouch(){
     const gazeOnly=gesture==='hover';
     const duration=clamp(Number(options.dwellMs)||0,0,1500)/1500;
     const fidget=gazeOnly?0:Math.max(options.mood==='pouty'?.42:0,smooth((stimulation-.45)/.65));
-    if(!gazeOnly)phrase.offer({...options,gesture},fidget);
+    if(!gazeOnly){phrase.offer({...options,gesture},fidget);affection.offer({...options,gesture},fidget);}
     if(!gazeOnly)stimulation=Math.min(5,stimulation+({rub:.72,hold:.77,tap:.62}[gesture]??0)+duration*.17);
     // A continuing stroke carries a lower sustained impulse than first contact;
     // tempo describes screen motion only. Prolonged contact may be refused for
@@ -169,5 +170,5 @@ export function createEmbodiedTouch(){
     }
     return frame;
   }
-  return {clear,offer,preview,cancelPreview,step,apply,hasFrameLayer:()=>events.length>0||phrase.needsFrame(),enableCheekPhrase:phrase.enable,applyCheekPhrase:phrase.apply,releaseCheekPhrase:phrase.cancel,cheekPhraseBlocksActivity:phrase.blocksActivity};
+  return {clear,offer,preview,cancelPreview,step,apply,hasFrameLayer:()=>events.length>0||phrase.needsFrame()||affection.needsFrame(),enableCheekPhrase:phrase.enable,enableQAffection:affection.enable,applyCheekPhrase:phrase.apply,applyContactPhrases:(f,dt,held,activityOwner,eyesOwned)=>{phrase.apply(f,dt,held,activityOwner,eyesOwned);return affection.apply(f,dt,held,activityOwner,eyesOwned);},releaseCheekPhrase:phrase.cancel,releaseContactPhrases:()=>{phrase.cancel();affection.cancel();},cheekPhraseBlocksActivity:phrase.blocksActivity};
 }

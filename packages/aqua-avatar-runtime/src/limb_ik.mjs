@@ -112,7 +112,7 @@ export function planLegs(bind, pose) {
   const gait=pose.groundedGait;
   // Same IK target chart for walking and local protective shifts: move the
   // pelvis across its two planted feet, never slide a shoe to fake withdrawal.
-  const lean=finite(pose.tactile?.lateral)+finite(pose.cheekPhrase?.lateral);
+  const lean=finite(pose.tactile?.lateral)+finite(pose.cheekPhrase?.lateral)+finite(pose.qAffection?.lateral);
   // Both contact owners stay planted. A local heel-supported rocker, not a
   // new step: shift the pelvis toward the un-touched shoe, then lift the toe.
   // Recheck because props/floor-sit can acquire ownership outside the engine.

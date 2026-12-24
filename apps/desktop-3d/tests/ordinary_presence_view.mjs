@@ -76,14 +76,43 @@ async function observeCheek() {
  assert.ok(images.raised.handPixels-neutral>images.quiet.pixels*.00012,
    'Three registered touches alone do not prove the near hand became visible: '+JSON.stringify(images));
 }
+
+// Observe the same production binding at its genuine model-load boundary.
+// A non-input desktop cannot supply the ordinary system cursor sample, so
+// this test deliberately does not synthesize or replace the passive probe.
+async function beginQBinding(){
+ const diagnostic='__aquaPrivateQBindingWitness';
+ const status=async()=>{const r=await call('Runtime.evaluate',{expression:"window.__TAURI__.core.invoke('desktop_status').then(s=>({verifying:s.verifying,fixture:s.anatomicalQAffection===true,walking:s.walkingProfile,form:localStorage.getItem('aqua.form')||'chibi'}))",returnByValue:true,awaitPromise:true});assert.ok(!r.exceptionDetails);return r.result.value;};
+ const initial=await status();assert.equal(initial.verifying,false);assert.equal(initial.fixture,false);assert.equal(initial.walking,'r18-contact-phase-mature-rounded');
+ const source=await fs.readFile(new URL('../src/desktop.mjs',import.meta.url),'utf8'),line=source.split(/\r?\n/).findIndex(v=>v.includes('engine.setQAffectionEnabled(qAffectionReady,'));
+ assert.ok(line>=0,'actual Q model-binding admission is not in this source');
+ await view('window['+JSON.stringify(diagnostic)+']=[]');
+ await call('Debugger.enable');
+ const condition="(()=>{const a=window["+JSON.stringify(diagnostic)+"];if(!Array.isArray(a)||a.length>=4)return false;const p=desktopPlugins.getRegistry('motion_policy');a.push({next,digest,ready:qAffectionReady,rest:nextRest.emptyArms,ordinary:walking.ordinary,source:walking.modelDigest(next),contactPhase:walking.contactPhase(next),verifying,fixture:previewStatus?.anatomicalQAffection===true,capabilities:p.getMeta('regional_contact').capabilities.slice(),generation:p.generation('regional_contact')});return false})()";
+ const breakpoint=await call('Debugger.setBreakpointByUrl',{urlRegex:'desktop[.]mjs$',lineNumber:line,condition});
+ return async()=>{
+   try{
+     const seen=await until(()=>view('window['+JSON.stringify(diagnostic)+']'),rows=>rows?.some(x=>x.next==='chibi')&&rows.some(x=>x.next==='mature'),5000);
+     const q=seen.find(x=>x.next==='chibi'),m=seen.find(x=>x.next==='mature'),final=await status();
+     const sha='27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d';
+     assert.equal(q.digest,sha);assert.equal(q.source,sha);assert.equal(q.ready,true);assert.equal(q.rest,true);assert.equal(q.ordinary,true);assert.equal(q.contactPhase,true);assert.equal(q.verifying,false);assert.equal(q.fixture,false);
+     assert.equal(m.ready,false);assert.equal(m.verifying,false);assert.equal(m.fixture,false);assert.equal(final.form,'chibi');assert.equal(final.verifying,false);assert.equal(final.fixture,false);
+     assert.ok(q.capabilities.includes('contact:groom')&&q.capabilities.includes('contact:free_hand')&&Number.isSafeInteger(q.generation));
+     await fs.writeFile(path.join(out,'ordinary-q-binding.json'),JSON.stringify({passed:true,argv:[],scope:'ordinary no-argument exact Q form binding and current registered capabilities, read-only logpoint; no cursor sample, no physical or synthetic rub, no actuator claim',initial,bindings:seen,final},null,2));
+   }finally{await call('Debugger.removeBreakpoint',{breakpointId:breakpoint.breakpointId});await call('Debugger.disable');}
+ };
+}
+
 try{
  await call('Page.enable');const start=await until(read,x=>x?.ready&&x.life&&x.visible==='visible'&&x.w>100&&x.h>100,28000);
  assert.notEqual(start.life,'小憩','Opening the ordinary companion restored a legacy unattended nap');
  const rows=[{t:0,...start}];
+ const qBinding=mode==='--with-q-binding'?await beginQBinding():null;
+ if(qBinding)assert.equal(start.form,'chibi','fresh ordinary Q should be initial form');
  // The ordinary companion may legitimately start mid-air. The near-hand
  // response requires both feet: place this private window at its actual work
  // area floor, then let the normal edit/form transition measure that position.
- if(mode==='--with-cheek-response'){
+ if(mode==='--with-cheek-response'||qBinding){
    const position=async target=>{const c=await call('Runtime.evaluate',{expression:"window.__TAURI__.core.invoke('window_location',"+JSON.stringify({target,stroll:null})+")",returnByValue:true,awaitPromise:true});assert.ok(!c.exceptionDetails);return c.result.value;};
    const original=await position(null);await position([.5,1]);const at=await position(null);assert.ok(at[1]>.985,'private companion could not reach the real screen floor');rows[0].workspace={original,at};
  }
@@ -92,10 +121,16 @@ try{
  const switched=await until(read,x=>x.ready&&x.form!==start.form,15000);assert.ok(switched.editing);
  await key('Escape','Escape',27);await until(read,x=>!x.editing);await delay(900);await capture('switched');rows.push({t:1,...await read()});
  if(mode==='--with-cheek-response')await observeCheek();
+ if(qBinding){
+   await key('F2','F2',113);await until(read,x=>x.editing);await key('f','KeyF',70);
+   await until(read,x=>x.ready&&x.form==='chibi'&&x.editing,15000);
+   await key('Escape','Escape',27);await until(read,x=>!x.editing);await delay(450);
+   await qBinding();rows.push({t:2,...await read()});
+ }
  const end=Date.now()+observe*1000, began=Date.now();let previous=rows.at(-1).life;
  while(Date.now()<end){await delay(520);const state=await read();if(state.life!==previous){rows.push({t:(Date.now()-began)/1000,...state});previous=state.life}};
  await capture('settled');rows.push({t:observe,...await read()});
  assert.ok(rows.every(r=>r.life!=='小憩'),'ordinary open/switch slipped back to sleep during owner presence');
- await fs.writeFile(path.join(out,'ordinary.json'),JSON.stringify({scope:'No application arguments; actual wall clock, ordinary owner menu and renderer; private '+(mode==='--with-cheek-response'?'fresh awake rest':'legacy saved nap'),localTime:new Date().toString(),observations:rows},null,2));
+ await fs.writeFile(path.join(out,'ordinary.json'),JSON.stringify({scope:'No application arguments; actual wall clock, ordinary owner menu and renderer; private '+(mode==='--with-cheek-response'||qBinding?'fresh awake rest':'legacy saved nap'),localTime:new Date().toString(),observations:rows},null,2));
  console.log(JSON.stringify({initial:start.life,afterSwitch:switched.life,last:rows.at(-1).life,forms:[start.form,switched.form],observedSeconds:observe}));
 } finally{ws.close()}

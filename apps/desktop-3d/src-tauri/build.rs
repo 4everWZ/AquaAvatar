@@ -139,6 +139,7 @@ fn stage_webview() {
         "packages/motion-engine/touch_response.mjs",
         "packages/motion-engine/embodied_touch.mjs",
         "packages/motion-engine/cheek_phrase.mjs",
+        "packages/motion-engine/q_affection.mjs",
         "packages/motion-engine/neural_policy.mjs",
         "packages/motion-engine/rig_adapter.mjs",
         "packages/motion-engine/weights.json",

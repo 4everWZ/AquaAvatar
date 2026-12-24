@@ -71,3 +71,35 @@ test('failing policy, unsupported actions and a synchronous self-revocation do n
  rub(p);assert.equal(actual(p).cheekPhrase.policy,'other');assert.equal(observed,1);
  p.enable([],port.acquire);rub(p);assert.equal(actual(p).cheekPhrase,undefined);assert.equal(observed,1);
 });
+
+test('Q grooming uses the selected independent regional decision and loses a current/pending lease on revoke or replacement',()=>{
+ const hub=new PluginHub(),alt={meta:{id:'groom_off',name:'No grooming',domain:'motion_policy',capabilities:['contact:groom']},choose:()=>null};
+ const port=installContactMotionPolicy(hub,[regionalContact,alt],regionalContact.meta.id);
+ const engine=createMotionEngine({autoBlink:false,restYaw:0});engine.setIntent({prompt:'idle',spatialTarget:[0,0,0]});for(let i=0;i<180;i++)engine.step(1/60);
+ const input={source:'passive-skin',posture:'idle',region:'hair',side:'L',gesture:'rub',dwellMs:585,tempo:.18,mood:'calm'};
+ const tick=n=>{let f;for(let i=0;i<n;i++)f=engine.step(1/60);return f;};
+ const reset=()=>{engine.clearTouch({hard:true});engine.setQAffectionEnabled(true,()=>port.acquire('contact:groom'));};
+ // No bound model, no Q decision, but the old local touch still works.
+ engine.passiveTouch(input);assert(!tick(12).qAffection);reset();
+ engine.passiveTouch(input);const peak=tick(39).qAffection;
+ assert(peak?.weight>.95&&peak.policy==='regional_contact');
+ assert.equal(peak.policyGeneration,hub.getRegistry('motion_policy').generation('regional_contact'));
+ hub.setEnabled('motion_policy','regional_contact',false);
+ const ret=tick(1).qAffection;assert(ret?.phase==='return'&&ret.weight>.9);
+ assert(!tick(42).qAffection);hub.setEnabled('motion_policy','regional_contact',true);
+ assert(!tick(20).qAffection);
+ // Invalidations between confirmed recognition and first actual physical tick.
+ const domain=hub.getRegistry('motion_policy');
+ for(const change of [()=>hub.setConfig('motion_policy','regional_contact',{groom:'off'}),
+   ()=>domain.register(regionalContact,{replace:true}),()=>port.select('groom_off'),
+   ()=>{hub.setEnabled('motion_policy','regional_contact',false);hub.setEnabled('motion_policy','regional_contact',true);}]){
+   port.select('regional_contact');hub.setConfig('motion_policy','regional_contact',{groom:'gentle_lean'});reset();
+   engine.passiveTouch(input);change();assert(!tick(1).qAffection);
+ }
+ // Replacing the selected strategy really changes behavior. Restoring an
+ // enabled generation alone does not replay the old input.
+ port.select('groom_off');reset();engine.passiveTouch(input);assert(!tick(30).qAffection);
+ port.select('regional_contact');hub.setConfig('motion_policy','regional_contact',{groom:'gentle_lean'});assert(!tick(30).qAffection);
+ reset();engine.passiveTouch(input);assert(tick(25).qAffection);
+ engine.setQAffectionEnabled(false);assert(!tick(1).qAffection); // form hard retirement
+});
