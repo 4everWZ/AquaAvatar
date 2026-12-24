@@ -26,3 +26,16 @@ test('switching to a different floor controller invalidates an old release befor
  o.request();assert.equal(o.sample(p,.01).t,1);const leave=o.release();o.sample(p,.01);assert.equal(await leave,true);
  o.bind(null);assert.equal(o.state().kind,undefined);assert.equal(o.request(),false);
 });
+
+test('release remains pending until the same renderer has submitted a restored standing garment',async()=>{
+ const o=createFloorSitOwner({controller:stub});o.bind(()=>true,{requireRestoredDraw:true});o.request();o.sample(p,.01);o.sample(p,.01);
+ let result=null;const release=o.release().then(v=>result=v);
+ o.sample(p,.01);o.sample(p,.01);await Promise.resolve();assert.equal(result,null);assert.equal(o.needsRestoredDraw(),true);assert.equal(o.request(),false);
+ assert.equal(o.restoredDraw(false),false);const second=o.release();assert.equal(o.restoredDraw(true),true);
+ assert.equal(await release,true);assert.equal(await second,true);assert.equal(o.needsRestoredDraw(),false);assert.equal(o.restoredDraw(true),false);
+});
+test('a stalled return denies the next action and keeps the current pose until its own clock can continue',async()=>{
+ const o=createFloorSitOwner({controller:stub,timeoutMs:12});o.bind(()=>true,{requireRestoredDraw:true});o.request();o.sample(p,.01);o.sample(p,.01);
+ const wait=o.release();o.sample(p,.01);assert.equal(await wait,false);const d=o.state();assert.equal(d.active,true);assert.equal(d.lastFailure.release.samples,1);
+ assert.equal(d.lastFailure.release.elapsedMs,10);assert.equal(o.sample(p,.01).t,0);assert.equal(o.state().active,false);
+});

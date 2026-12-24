@@ -231,6 +231,10 @@ function render(view, canvas, seconds=null, displayPose=frame) {
   if(airBall?.active()){drew=view.render(displayPose,0,false,'#10244a',true,airBall.view());airBall.afterRender((...args)=>view.airBallWitness(...args)).catch(()=>{});}
   else if(flukeBubble.phase()==='idle')drew=view.render(displayPose);
   else drew=view.render(displayPose,0,false,'#10244a',true,()=>bubbleInFrame(view,seconds));
+  if(drew===true&&view===renderer&&canvas.isConnected&&floorSitOwner.needsRestoredDraw()){
+    const rear=view.matureFloorRestInfo();
+    floorSitOwner.restoredDraw(!!rear?.bound&&!rear.active&&!displayPose.matureFloorRest&&!displayPose.floorSquatReview&&(displayPose.activityPose?.seated??1)<.01);
+  }
   if(drew===true&&view===renderer&&canvas.isConnected&&awakeSitDraw)awakeSitDraw(displayPose,view,canvas);
   if(measureIdle&&drew===true&&view===renderer&&canvas.isConnected){resourceDraws++;if(idleClock&&idleWakePending.length){const t=performance.now();for(const event of idleWakePending)if(idleWakes.length<48)idleWakes.push({...event,firstDrawMs:t-event.at,rafOffset:resourceRaf-event.rafAt,drawCount:resourceDraws});idleWakePending=[];}}
   if(deskBridge&&view===renderer&&canvas.isConnected){
@@ -383,7 +387,7 @@ async function switchForm(next) {
     old?.dispose();if(deskBridge?.ticket)void deskBridge.sceneGone();
     form=next;deskModelEpoch=nextEpoch;
     floorSitOwner.bind(nextRest.floor?(pose=>getFloorSquatReadiness(asset.nodes,pose)):matureRest?(pose=>getMatureFloorRestReadiness(asset.nodes,pose)):null,
-      matureRest?{makeController:()=>createMatureFloorRestController(matureRest.route),releaseMs:6000}:undefined);
+      matureRest?{makeController:()=>createMatureFloorRestController(matureRest.route),releaseMs:6000,requireRestoredDraw:true}:undefined);
     readingAnchorReady=nextRest.reading;emptyArmReady=nextRest.emptyArms;
     currentRearHairOwner={view:renderer,form:next,epoch:nextEpoch,sourceSha256:paintSource,chartSha256:qRearHairPaint?rearHairStatus.chartSha256:null};
     if(walkReview?.mode!=='baseline')await groundCalibration.setRig(getGroundStepReference(asset.nodes));
