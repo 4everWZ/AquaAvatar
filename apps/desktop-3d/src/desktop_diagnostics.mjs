@@ -106,30 +106,50 @@ export function observeBodyMotion(host) {
 // The registered strategy owns only a semantic presentation. Turn it off in this
 // private verifier while the last read pose still has its full hand weight. The
 // production colour draw and contact mask must drop the book without changing Life.
-async function checkActivityAuthority(p,revision) {
+// Sample real colour and depth-tested prop pixels at the visible book; a draw
+// counter alone cannot show whether a stale second path still paints it.
+function handPropPixels(view,canvas){
+  const xs=Array.from({length:33},(_,i)=>.25+i/64),points=[];
+  for(let y=.23;y<.87&&points.length<12;y+=.023){
+    const hits=view.contactsOnRow(xs,y);
+    for(let i=0;i<hits.length;i++)if(hits[i]?.part==='prop')points.push({x:xs[i],y});
+  }
+  if(points.length<2)throw Error('no visible hand-prop surface on the actual WebGL canvas');
+  const selected=points.filter((_,i)=>i%Math.max(1,Math.floor(points.length/8))===0).slice(0,12);
+  const read=()=>{const gl=canvas.getContext('webgl2'),rgba=new Uint8Array(4);
+    return selected.map(({x,y})=>{gl.readPixels(Math.min(canvas.width-1,Math.floor(x*canvas.width)),canvas.height-1-Math.floor(y*canvas.height),1,1,gl.RGBA,gl.UNSIGNED_BYTE,rgba);return [...rgba];});};
+  return {read,visibleRows:()=>selected.map(({x,y})=>view.contactAt(x,y).part==='prop')};
+}
+async function checkActivityAuthority(p,revision,view,canvas) {
   const held=p.drive(100);
   if(!held.ok||held.plan.provider!=='desktop_hand_activity'||held.plan.revision!==revision||
       held.shown?.plan!==held.plan||held.shown.object!=='book'||held.accepted?.object!=='book')throw Error('missing registered activity/book colour draw');
+  const surface=handPropPixels(view,canvas),colour=surface.read();let disappeared=0;
   try{
     p.setHandEnabled(false);
-    const off=p.drive(1);
+    const off=p.drive(0);
     if(!off.ok||off.rawRead<.65||off.plan.object!==null||off.shown?.plan!==off.plan||off.shown.object!==null||off.accepted!==null)
       throw Error('revoked presentation still draws or acknowledges the old book');
+    const offColours=surface.read(),offProps=surface.visibleRows();
+    disappeared=colour.filter((v,i)=>!offProps[i]&&v.some((x,c)=>Math.abs(x-offColours[i][c])>12)).length;
+    if(disappeared<2)throw Error('withdrawal left visible book pixels at the same body pose: '+disappeared);
     if(await p.refresh()!==revision)throw Error('visual policy changed canonical life revision');
   }finally{p.setHandEnabled(true);}
-  const queued=p.drive(1);
+  const queued=p.drive(0);
   if(queued.shown?.object!==null)throw Error('reenabling reused a stale presentation');
   if(await p.refresh()!==revision)throw Error('unexpected life revision on policy restore');
-  const next=p.drive(100);
+  const next=p.drive(0);
   if(next.shown?.object!=='book'||next.accepted?.revision!==revision||next.plan.generation===held.plan.generation)
     throw Error('restored strategy failed to obtain a new rendered book receipt');
+  if(surface.visibleRows().filter(Boolean).length<2)throw Error('reauthorized book did not return at its visible surface');
+  return disappeared;
 }
 
 // Isolated visual review from the actual host. A captured sheet still needs inspection.
 // Isolated host, real menu event, Life record, movement receipt and WebGL.
 export async function checkActions(host) {
   const {$,invoke,wire,posture,permit,switchForm,engine,finishMovement}=host;
-  let pending;
+  let pending;const handWitness=[];
   wire(action => (pending = posture(action)));
   await permit(true);
   const sheet = document.createElement('canvas'), ctx = sheet.getContext('2d');
@@ -152,7 +172,8 @@ export async function checkActions(host) {
     ctx.fillText(host.form+' '+label,x+5,y+h-7);
     index++;
   }
-  function step(n) { while (n-- > 0) host.frame = engine.step(1/60); }
+  const display=host.activityPresentation;
+  function step(n){display.advance(n);}
   for (const next of ['chibi','mature']) {
     if (host.form !== next) await switchForm(next);
     for (const action of ['sit','read','eat','nap','idle','stroll','invite']) {
@@ -162,6 +183,10 @@ export async function checkActions(host) {
       if ($('#actions').hidden) throw Error('closed menu');
       $('[data-posture='+action+']').click();
       const available=before.floor;
+      if(before.claimed){
+        let done=false;Promise.resolve(pending).then(()=>{done=true;},()=>{done=true;});
+        for(let i=0;!done&&i<160;i++){display.drive(2);await new Promise(r=>setTimeout(r,3));}
+      }
       const life = await pending;
       if(action==='nap'&&!available){
         const after=host.activitySupport();
@@ -169,7 +194,7 @@ export async function checkActions(host) {
         sample('nap unavailable: no floor');continue;
       }
       if (!life) throw Error('missing receipt');
-      if (action === 'read') await checkActivityAuthority(host.activityPresentation,life.revision);
+      if(action==='read') handWitness.push(host.form+':'+await checkActivityAuthority(display,life.revision,host.renderer,$('canvas')));
       if (action === 'invite') continue;
       if (action === 'stroll') {
         if (host.stroll == null || !host.nav.moving()) throw Error('no goal');
@@ -182,9 +207,16 @@ export async function checkActions(host) {
         if (!shown || !host.nav.arrived()) throw Error('no arrival');
         await finishMovement();
       } else if (life.display_posture !== action) throw Error('wrong posture '+life.display_posture);
-      step(180);
-      const weight = host.frame.activityPose[{sit:'seated',read:'read',eat:'eat',nap:'nap'}[action]];
-      if (weight < .95 || (action === 'idle' && host.frame.activityPose.seated > .01)) throw Error('pose weight');
+      const seen=display.drive(180),a=host.frame.activityPose;
+      if(!seen.ok)throw Error('missing actual activity draw: '+action);
+      if(action==='sit'||action==='nap'){
+        if(available){
+          if(seen.plan.support!=='floor'||!seen.accepted?.floorHeld||a.seated<.95)throw Error('certified floor support not held: '+action);
+          if(action==='nap'&&!((host.frame.certifiedFloorNap??0)>.9&&host.frame.blendShapes?.blink>.85))throw Error('nap did not close the eyes on a held floor');
+        }else if(seen.plan.support!=='feet'||a.seated>.01||seen.shown?.object!==null)throw Error('unsupported sitting fabricated a surface or prop');
+      }else if(action==='read'||action==='eat'){
+        if(a[action]<.95||seen.accepted?.object!==(action==='read'?'book':'snack')||a.seated>.01)throw Error('hand activity/support did not reach the real renderer: '+action);
+      }else if(action==='idle'&&(a.seated>.01||seen.shown?.object!==null))throw Error('idle did not return to empty standing');
       if (action === 'eat') for (let i=0; i<180 && host.frame.activityPose.bite < .997; i++) step(1);
       sample(action === 'stroll' ? 'arrived' : action);
       if (action === 'idle') {
@@ -206,7 +238,7 @@ export async function checkActions(host) {
   }
   const blob = await new Promise(resolve => sheet.toBlob(resolve));
   await invoke('desktop_pose_sheet', { png:Array.from(new Uint8Array(await blob.arrayBuffer())) });
-  await invoke('desktop_verify', { passed:true, stage:'both forms, seven menu actions, movement and facing' });
+  await invoke('desktop_verify', { passed:true, stage:'both forms, seven menu actions, movement and facing; same-pose book colour and visible contact withdrawn/restored '+handWitness.join(',') });
 }
 
 export async function capturePoses(host) {

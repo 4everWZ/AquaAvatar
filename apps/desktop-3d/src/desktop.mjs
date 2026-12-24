@@ -625,12 +625,11 @@ async function finishMovement() {
     if (revision != null) {
       const life = await invoke('motion_receipt', { revision, outcome });
       if (token === generation) {
-        describeMotion(life, false);
         if (!life.motion) {
-          showShelf({life});
-          engine.setIntent({ prompt: ['sit','nap'].includes(currentPosture)?'idle':currentPosture, ...(mood && { mood }), spatialTarget: [...frame.rootPosition] });
-          attention.restore(performance.now());
-        }
+          stroll=null;currentLife=null;
+          await applyLife({life,mood,blocked:feedBlocked},attention.observe());
+          if(token===generation)attention.restore(performance.now());
+        }else describeMotion(life,feedBlocked);
       }
       return life;
     }
@@ -818,9 +817,10 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
 // These capabilities lead back to the live host, not a diagnostic copy of the body.
 function diagnosticHost() {
   return {$,invoke,notice,permit,posture,bubble,engine,wire,switchForm,finishMovement,tailSpan,
-    activitySupport:()=>({floor:floorSitOwner.enabled(),revision:shelfVersion,posture:currentPosture}),
+    activitySupport:()=>({floor:floorSitOwner.enabled(),held:floorSitOwner.held(),claimed:floorSitOwner.claimed(),revision:shelfVersion,posture:currentPosture}),
     activityPresentation:{
-      drive(steps){for(let n=0;n<steps;n++)stepBody(1/60);const ok=render(renderer,$('canvas'));
+      advance(steps){for(let n=0;n<steps;n++)stepBody(1/60);},
+      drive(steps){this.advance(steps);const ok=render(renderer,$('canvas'));
         return {ok,plan:activityDisplay.current(),shown:renderer.activityDrawReceipt(frame),accepted:activityDisplay.receipt(),rawRead:frame.activityPose?.read};},
       setHandEnabled:enabled=>desktopPlugins.setEnabled('activity','desktop_hand_activity',enabled),
       async refresh(){const life=(await invoke('desktop_status')).chat.world_state.life;await applyLife({life,mood,blocked:false},attention.observe());return life.revision;}
