@@ -1241,7 +1241,7 @@ try {
     if(status.anatomicalTouchCheck){
       const {checkAnatomicalTouch}=await import('./check_anatomical_touch.mjs');
       const live=status.anatomicalTouchLivePath===true?{
-        passiveOnly:status.anatomicalPassiveLivePath===true,passiveDiagnostic:status.anatomicalPassiveDiagnostic===true,refreshLife:poll,
+        passiveOnly:status.anatomicalPassiveLivePath===true,passiveDiagnostic:status.anatomicalPassiveDiagnostic===true,passiveBrowser:status.anatomicalPassiveBrowser===true,refreshLife:poll,
         verifiedReadProfile:status.anatomicalRestProfile??null,
         placeGround:async()=>{await invoke('window_location',{target:[.5,1],stroll:null});await nav.sync();},
         start:(probe,timing)=>{ordinaryAnatomicalDraw=probe;ordinaryAnatomicalTiming=timing;ordinaryEmbodiedWitness=null;cancelAnimationFrame(animation);lastTime=null;groundPresentation.reset();animation=requestAnimationFrame(tick);},

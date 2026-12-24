@@ -52,6 +52,13 @@ pub(super) fn anatomical_touch_check()->bool {
 pub(super) fn anatomical_touch_live_path()->bool {
     anatomical_touch_check() && std::env::var("AQUA_ANATOMICAL_LIVE_PATH").ok().as_deref()==Some("1")
 }
+#[cfg(feature = "desktop-tauri")]
+pub(super) fn anatomical_passive_browser_path()->bool {
+    anatomical_touch_live_path()
+        && std::env::var("AQUA_ANATOMICAL_PASSIVE_PATH").ok().as_deref()==Some("1")
+        && std::env::var("AQUA_ANATOMICAL_PASSIVE_BROWSER").ok().as_deref()==Some("1")
+}
+
 #[cfg(all(feature = "desktop-tauri",test))]
 #[test]
 fn anatomical_touch_requires_exact_isolated_args() {
@@ -74,7 +81,15 @@ pub(super) async fn anatomical_mouse(window:Window,state:State<'_,DesktopHostSta
     if window.label()!="main" || !state.preview_air_ball || !anatomical_touch_check()
         || window.app_handle().config().identifier!=super::PREVIEW_ID
         || !point.iter().all(|v|v.is_finite()&&*v>=0.&&*v<1.)
-        || !matches!(action.as_str(),"move"|"down"|"up") {return Err("private anatomical mouse fixture only".into());}
+        || !(matches!(action.as_str(),"move"|"down"|"up") || action=="browser-move"&&anatomical_passive_browser_path()) {return Err("private anatomical mouse fixture only".into());}
+    if action=="browser-move"{return anatomical_browser_move(window,point).await;}
+    if anatomical_passive_browser_path(){
+        use std::sync::atomic::{AtomicU32,Ordering};
+        static DEPARTURES:AtomicU32=AtomicU32::new(0);
+        if action!="move"||DEPARTURES.fetch_update(Ordering::AcqRel,Ordering::Acquire,|n|(n<8).then_some(n+1)).is_err(){
+            return Err("passive browser review permits only bounded no-button departure moves".into());
+        }
+    }
     struct Search{root:HWND,screen:POINT,hits:Vec<(HWND,POINT)>}
     unsafe extern "system" fn child(hwnd:HWND,param:LPARAM)->i32{
         let s=&mut *(param as *mut Search);
@@ -109,6 +124,66 @@ pub(super) async fn anatomical_mouse(window:Window,state:State<'_,DesktopHostSta
             }
         };
         let _=tx.send(run());
+    }).map_err(|e|e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move||rx.recv_timeout(std::time::Duration::from_secs(3)))
+        .await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())?
+}
+/// Complementary software browser input, never an OS cursor or generic
+/// DevTools bridge. The previous owned HWND path remains the departure control.
+#[cfg(all(feature="desktop-tauri",target_os="windows"))]
+async fn anatomical_browser_move(window:Window,point:[f64;2])->Result<serde_json::Value,String>{
+    use std::sync::{mpsc,atomic::{AtomicU32,Ordering}};
+    use webview2_com::{CoTaskMemPWSTR,CallDevToolsProtocolMethodCompletedHandler};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId,IsWindowVisible};
+    use windows_sys::Win32::Foundation::HWND;
+    static BROWSER_MOVES:AtomicU32=AtomicU32::new(0);
+    if window.label()!="main" || window.app_handle().config().identifier!=super::PREVIEW_ID
+        || !anatomical_passive_browser_path() || !window.app_handle().state::<DesktopHostState>().preview_air_ball
+        || !point.iter().all(|v|v.is_finite()&&*v>=0.&&*v<1.){return Err("private passive browser move only".into());}
+    BROWSER_MOVES.fetch_update(Ordering::AcqRel,Ordering::Acquire,|n|(n<512).then_some(n+1))
+        .map_err(|_|"private browser move budget exhausted")?;
+    let view=window.app_handle().get_webview_window("main").ok_or("owned main WebView unavailable")?;
+    if view.label()!="main"||view.hwnd().map_err(|e|e.to_string())?!=window.hwnd().map_err(|e|e.to_string())?{
+        return Err("owned main WebView HWND changed".into());
+    }
+    let main=window.clone();let (tx,rx)=mpsc::sync_channel(1);
+    view.with_webview(move |webview|{
+        let fail=tx.clone();
+        let run=||->Result<(),String>{
+            if !anatomical_passive_browser_path(){return Err("private desktop/browser admission changed".into());}
+            let hwnd=main.hwnd().map_err(|e|e.to_string())?.0 as HWND;
+            let size=main.inner_size().map_err(|e|e.to_string())?;
+            let dpi=main.scale_factor().map_err(|e|e.to_string())?;
+            let controller=webview.controller();
+            unsafe {
+                let mut pid=0;
+                if hwnd.is_null()||IsWindowVisible(hwnd)==0||GetWindowThreadProcessId(hwnd,&mut pid)==0||pid!=std::process::id(){
+                    return Err("owned visible main HWND required".into());
+                }
+                let mut bounds=Default::default();controller.Bounds(&mut bounds).map_err(|e|e.to_string())?;
+                let mut zoom=0.;controller.ZoomFactor(&mut zoom).map_err(|e|e.to_string())?;
+                if bounds.left!=0||bounds.top!=0||((bounds.right-bounds.left) as i64-size.width as i64).abs()>2
+                    ||((bounds.bottom-bounds.top) as i64-size.height as i64).abs()>2
+                    ||!(0.5..=4.).contains(&dpi)||!(0.5..=3.).contains(&zoom){return Err("main WebView CSS chart unavailable".into());}
+                let css=[size.width as f64/(dpi*zoom),size.height as f64/(dpi*zoom)];
+                if !css.iter().all(|v|v.is_finite()&&(60.0..=2000.0).contains(v)){return Err("private browser viewport outside review bounds".into());}
+                let client=[point[0]*css[0],point[1]*css[1]];
+                let payload=serde_json::json!({"type":"mouseMoved","x":client[0],"y":client[1],
+                    "button":"none","buttons":0,"modifiers":0,"clickCount":0,"pointerType":"mouse"}).to_string();
+                let method=CoTaskMemPWSTR::from("Input.dispatchMouseEvent");
+                let args=CoTaskMemPWSTR::from(payload.as_str());
+                let core=controller.CoreWebView2().map_err(|e|e.to_string())?;
+                let handler=CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move|result,_|{
+                    let receipt=result.map(|_|serde_json::json!({"completed":true,"class":"CoreWebView2.local",
+                        "action":"browser-move","cssViewport":css,"cssClient":client})).map_err(|e|e.to_string());
+                    let _=tx.try_send(receipt);Ok(())
+                }));
+                core.CallDevToolsProtocolMethod(*method.as_ref().as_pcwstr(),*args.as_ref().as_pcwstr(),&handler)
+                    .map_err(|e|e.to_string())?;
+            }
+            Ok(())
+        };
+        if let Err(error)=run(){let _=fail.try_send(Err(error));}
     }).map_err(|e|e.to_string())?;
     tauri::async_runtime::spawn_blocking(move||rx.recv_timeout(std::time::Duration::from_secs(3)))
         .await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())?
