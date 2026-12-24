@@ -360,6 +360,9 @@ export function installControls(ui) {
       return;
     }
     pending = true;
+    const idleTicket=ui.idlePointerTicket?.();
+    const idleStarted=idleTicket===undefined?undefined:performance.now();
+    const idleSample=known=>idleTicket===undefined?undefined:{ticket:idleTicket,started:idleStarted,known};
     try {
       const point = await cursor.read(()=>ui.verifying ? sample : invoke('desktop_cursor'));
       if(point!==null&&(!Array.isArray(point)||point.length!==2||!point.every(v=>Number.isFinite(v)&&v>=0&&v<1)))throw Error('invalid cursor sample');
@@ -372,7 +375,7 @@ export function installControls(ui) {
       const bridge = point && !toolbar.hidden && Math.abs(point[0] - .5) * innerWidth <= 94 && point[1] > .68;
       const controls = editorPoint(point) || pressed || grip || dock || bridge || element?.closest('#controls,.toy-bead,.editor .grip,.editor .edit-tools button');
       const ink = !editing() && !controls && point && ui.ink(...point);
-      ui.pointer(editing() || pressed || dock || element?.closest('#controls,.toy-bead') ? null : point,!!(editing()||controls||ink));
+      ui.pointer(editing() || pressed || dock || element?.closest('#controls,.toy-bead') ? null : point,!!(editing()||controls||ink),idleSample(true));
       hover(!!(dock || bridge || ink));
       // While outside, keep the window passive until the next confirmed hit.
       const ignore = !controls && !ink;
@@ -382,7 +385,7 @@ export function installControls(ui) {
       // A lost sample or broken projection is not permission to capture pixels.
       // Cancel only an unfinished press; a completed tap retains its own receipt.
       grip=null;clearPress();close();
-      try{ui.pointer(null,true);}catch{} // Unknown cannot grant private play.
+      try{ui.pointer(null,true,idleSample(false));}catch{} // Unknown cannot grant private play.
       // Reassert the route on the first loss even if the last-known state was
       // passive. An unanswered native write is not a successful handoff.
       return await yieldUnknownRoute();

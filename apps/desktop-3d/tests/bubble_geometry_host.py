@@ -341,7 +341,7 @@ def main():
                     report=resource_report[0] if len(resource_report)==1 else {}
                     rows=report.get('rows',[])
                     names={r.get('name') for r in rows}
-                    required={'idle initially qualified','unknown pointer','known-away restores cadence','real chat opened','Escape destroyed own bubble','reopened chat','X destroyed own bubble','rapid close reopen','close after reopen restores cadence','tray restore with hidden bubble','tray retained hidden bubble','retained bubble closed','read keeps full cadence','stand restores cadence','Mature never reduced','Q restores after form switch'}
+                    required={'idle initially qualified','expired away sample','fresh away after lost sample','unknown pointer','known-away restores cadence','real chat opened','Escape destroyed own bubble','reopened chat','X destroyed own bubble','rapid close reopen','close after reopen restores cadence','tray restore with hidden bubble','tray retained hidden bubble','retained bubble closed','read keeps full cadence','stand restores cadence','Mature never reduced','Q restores after form switch'}
                     edge=report.get('edgeConsent') or {};read=report.get('activeRead') or {}
                     sessions=edge.get('sessions',[])
                     edge_ok=len(sessions)==3 and sessions[0]<sessions[1]<sessions[2] and 299000<=edge.get('expiryMs',0)<=315000 and edge.get('expiryDraws',0)>0 and edge.get('expiryBodySteps',0)>0 and edge.get('expiryPaired')==0 and all(edge.get(k) is True for k in ('oldSampleRejectedAfterStop','oldSampleRejectedAfterExpiry','destroyedGrantRevoked','freshPostCloseEvidence')) and all(edge.get(k,{}).get('draws',0)>0 and edge.get(k,{}).get('bodySteps',0)>0 and edge.get(k,{}).get('paired')==0 for k in ('granted','stopped','expired','unknown'))
@@ -363,6 +363,8 @@ def main():
                     report=resource_report[0];windows=report['windows']
                     if [x['name'] for x in windows]!=['a','b','a2'] or report['form']!='chibi':raise RuntimeError('Wrong actual resource windows')
                     for w in windows:
+                        body_elapsed=w.get('bodyElapsedMs')
+                        if not isinstance(body_elapsed,(float,int)) or body_elapsed<0 or (abs(body_elapsed-w['elapsedMs'])>1000 if w['visible'] else body_elapsed!=0):raise RuntimeError('Measured body clock differs from its 31s visible interval by over 1s, or advanced while hidden')
                         samples=resource_samples[w['name']];summary=summarize_window(samples)
                         if abs(summary['wallSeconds']-w['elapsedMs']/1000)>1:raise RuntimeError('Host and sampler phase durations differ')
                         if summary['activeProcesses'][0]<2:raise RuntimeError('WebView child tree absent from job')
@@ -375,7 +377,7 @@ def main():
                     if u.get('policy')!=('sampled' if opts.with_sampled_textures else 'all') or u.get('failedUploads')!=0 or u.get('completedUploads')!=u.get('uniqueUploads') or u.get('textureSlots')!=116 or u.get('sampledSlots')!=58 or u.get('selectedSlots')!=(58 if opts.with_sampled_textures else 116) or u.get('uniqueUploads')!=(58 if opts.with_sampled_textures else 116):raise RuntimeError('invalid actual resource texture receipt')
                     if opts.with_idle_30hz:
                         touch=report.get('idleTouch') or {}
-                        if touch.get('receipts')!=1 or touch.get('accepted')!=1 or touch.get('feedback',0)<1 or touch.get('first',{}).get('reason')!='pointer-near' or touch.get('first',{}).get('wasReduced') is not True or any(touch.get(k,{}).get('rafOffset',999)>1 for k in ('first','press','reflect','native')) or any(w['paired']<=0 or w['steps']!=2*w['paired'] for w in windows if w['visible']):raise RuntimeError('missing real paired cadence or immediate body feedback')
+                        if touch.get('receipts')!=1 or touch.get('accepted')!=1 or touch.get('feedback',0)<1 or touch.get('first',{}).get('reason')!='pointer-near' or touch.get('first',{}).get('wasReduced') is not True or any(touch.get(k,{}).get('rafOffset',999)>1 for k in ('first','press','reflect','native')) or any(w['paired']<=0 or not w['paired']<=w['steps']<=2*w['paired'] for w in windows if w['visible']):raise RuntimeError('missing real paired cadence or immediate body feedback')
                     (runtime/('desktop-idle-sampled-textures.json' if opts.with_sampled_textures else 'desktop-idle-30hz-resources.json' if opts.with_idle_30hz else 'desktop-idle-resources.json')).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
                 if opts.test_package_texture_pixels:
                     if len(texture_report)!=1:raise RuntimeError('Missing actual texture pixel report')

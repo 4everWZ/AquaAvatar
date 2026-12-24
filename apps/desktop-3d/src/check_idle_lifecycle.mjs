@@ -27,6 +27,13 @@ export async function checkIdleLifecycle(h){
  };
  try {
    await step('initial permit/idle/away',async()=>{await at('permit(false)',()=>h.permit(false));await at('posture idle',()=>h.posture('idle'));await at('known away probe',()=>h.controls.probe(null));});await reduced('idle initially qualified');
+   // No new sample: the prior away expires even while the native life poll continues.
+   await step('pause synthetic away refresh',()=>h.pauseAway());
+   const awayExpired=()=>{const a=h.quietEvidence().admission;return a.pointer===false&&a.pointerAt!==null&&performance.now()-a.pointerAt>200;};
+   await until('missing pointer acknowledgement wakes',()=>awayExpired()&&!h.quietEvidence().eligible&&!h.idleClock.reduced);
+   await heldNormal('expired away sample',awayExpired);
+   await step('fresh away after expiry',()=>h.controls.probe(null));await reduced('fresh away after lost sample');
+
    await step('unknown pointer sample',()=>h.controls.probe(undefined));await until('unknown sample wakes',()=>!h.idleClock.reduced);await heldNormal('unknown pointer',()=>h.quietEvidence().admission.pointer!==false);
    await step('known-away sample',()=>h.controls.probe(null));await reduced('known-away restores cadence');
    await open('first real chat open');await heldNormal('real chat opened',visibleBubble);await close('bubble-escape');await reduced('Escape destroyed own bubble');
@@ -83,9 +90,16 @@ export async function checkIdleLifecycle(h){
    await close('bubble-x');need((await edgeView()).session==null,'destroyed bubble retained consent');
    await until('fresh post-close native idle sample',()=>{const a=h.quietEvidence().admission;return a.revision>old.revision&&a.quietAt!==null;});
    const unknown=await awake('after close with unknown pointer',()=>h.quietEvidence().admission.pointer!==false);
+   const postureAtClose=h.visibleState().posture,restAt=performance.now();
+   edgeConsent={sessions:[s1,s2,s3],granted,stopped,expired,unknown,expiryMs:expiredAt-requested,expiryDraws:expiryEnd.draws-expiryStart.draws,expiryBodySteps:expiryEnd.bodySteps-expiryStart.bodySteps,expiryPaired:expiryEnd.paired-expiryStart.paired,oldSampleRejectedAfterStop:true,oldSampleRejectedAfterExpiry:true,destroyedGrantRevoked:true,freshPostCloseEvidence:false,postureAtClose,scope:'real own bubble geometry was still after grant; visible bubble independently blocks cadence, so lease-only causation is not isolated'};
+   // Five real minutes may legitimately end in a quiet sit. Permission to reduce never changes her posture.
+   phase='restore standing eligibility after native grant ends';
+   if(postureAtClose!=='idle'){need(!h.quietEvidence().eligible&&!h.idleClock.reduced,'active posture reduced');await at('owner requests stand',()=>h.posture('idle'));}
+   await until('actual standing with a fresh native quiet readback',()=>{const q=h.quietEvidence();return q.currentPosture==='idle'&&q.currentLife==='idle'&&q.activity&&Object.values(q.activity).every(v=>Math.abs(v)<.01)&&q.admission.quietAt>=restAt;});
+   need(h.quietEvidence().admission.pointer!==false,'standing invented a pointer sample');
    await h.controls.probe(null);const before=h.counts().paired;await until('fresh away restores after actual grant revoked',()=>h.idleClock.reduced&&h.counts().paired>before);
-   const fresh=h.quietEvidence().admission;need(fresh.revision>old.revision&&fresh.quietAt!==null&&fresh.pointer===false,'old evidence restored paired');
-   edgeConsent={sessions:[s1,s2,s3],granted,stopped,expired,unknown,expiryMs:expiredAt-requested,expiryDraws:expiryEnd.draws-expiryStart.draws,expiryBodySteps:expiryEnd.bodySteps-expiryStart.bodySteps,expiryPaired:expiryEnd.paired-expiryStart.paired,oldSampleRejectedAfterStop:true,oldSampleRejectedAfterExpiry:true,destroyedGrantRevoked:true,freshPostCloseEvidence:true,scope:'real own bubble geometry was still after grant; visible bubble independently blocks cadence, so lease-only causation is not isolated'};
+   const fresh=h.quietEvidence().admission;need(fresh.revision>old.revision&&fresh.quietAt>=restAt&&fresh.pointer===false&&fresh.pointerAt>=restAt,'old evidence restored paired');
+   edgeConsent.freshPostCloseEvidence=true;edgeConsent.finalAdmission=fresh;
    return {passed:true,source:'actual private WebView2 native own bubble/window state and production RAF; synthetic DOM X/Escape and controls.probe; no physical pointer',rows,edgeConsent,activeRead};
  }catch(error){return {passed:false,phase,operation,error:String(error),rows,lastBubble,edgeConsent,activeRead,quiet:h.quietEvidence(),counts:h.counts(),visible:h.visibleState()};}
  finally{unsubscribe();unsubscribeEdge();}

@@ -1,21 +1,41 @@
-// Private measured candidate: only complete quiet frames use a paired 60Hz step / 30Hz draw.
+// Private measured candidate: only complete quiet frames use bounded paired body steps / 30Hz draw.
 // Admission evidence is deliberately separate from the simulation clock. A late
 // poll may never restore a revoked/unknown fact. No pointer sample is inferred.
+const POINTER_VALID_MS=200; // Existing 45ms probe; bounded even if a later routing IPC hangs.
 export function createIdleAdmission(){
- let revision=0,quietAt=null,pointer=null;
+ let revision=0,quietAt=null,pointer=null,pointerAt=null,lastPointerStart=-Infinity;
+ function revoke(){revision++;quietAt=null;pointer=null;pointerAt=null;lastPointerStart=-Infinity;}
  return {
-   invalidate(){revision++;quietAt=null;},
-   reset(){revision++;quietAt=null;pointer=null;},
+   invalidate:revoke,
+   reset:revoke,
    ticket(){return revision;},
    observe(ticket,busy,sent,received){
      if(ticket!==revision)return false;
      quietAt=busy===false&&Number.isFinite(sent)&&received>=sent&&received-sent<=2000?sent:null;
      return quietAt!==null;
    },
-   pointer(near){pointer=typeof near==='boolean'?near:null;},
-   busy(now){return pointer!==false||quietAt===null||!Number.isFinite(now)||now<quietAt||now-quietAt>2500;},
-   state(){return {pointer,quietAt,revision};}
+   pointer(ticket,near,started,received){
+     if(ticket!==revision||Number.isFinite(started)&&started<lastPointerStart)return false;
+     if(Number.isFinite(started))lastPointerStart=started;
+     const fresh=Number.isFinite(started)&&Number.isFinite(received)&&received>=started&&received-started<=POINTER_VALID_MS;
+     pointer=fresh&&typeof near==='boolean'?near:null;
+     pointerAt=pointer===null?null:started;
+     return pointer===false;
+   },
+   busy(now){
+     return pointer!==false||pointerAt===null||quietAt===null||!Number.isFinite(now)
+       ||now<pointerAt||now-pointerAt>POINTER_VALID_MS||now<quietAt||now-quietAt>2500;
+   },
+   state(){return {pointer,pointerAt,quietAt,revision};}
  };
+}
+// Consume the elapsed since the last draw, split into at most
+// two bounded steps. Cadence already exits on a long RAF gap; accumulated
+// elapsed from skipped callbacks may legitimately exceed one 50ms step.
+export function pairedBodyDts(elapsed){
+ if(!(elapsed>0&&Number.isFinite(elapsed)))return [];
+ const dt=Math.min(.075,elapsed);
+ return dt>=2/240?[dt/2,dt/2]:[dt];
 }
 const INTERVAL=1000/30,WAIT=2000,BOOST=800;
 export function createIdleCadence(){

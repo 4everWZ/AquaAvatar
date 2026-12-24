@@ -15,7 +15,7 @@ import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 import { createNavigation, toWindow } from './navigation.mjs';
 
 import {createDeskTicketBridge} from './desk_ticket_bridge.mjs';
-import {createIdleCadence,createIdleAdmission} from './idle_cadence.mjs';
+import {createIdleCadence,createIdleAdmission,pairedBodyDts} from './idle_cadence.mjs';
 const $ = selector => document.querySelector(selector);
 const invoke = window.__TAURI__.core.invoke;
 let toast;
@@ -151,8 +151,15 @@ function bubbleInFrame(view,dt){
 }
 let observeMotion, edgeSource, captureRig, captureAirReceipt; // No ordinary startup source or watcher.
 
-function trackPointer(point,busy=true) {
-  if(idleClock){const near=!!point||busy;if(near&&!idleNear)wakeIdle('pointer-near');idleNear=near;idleAdmission.pointer(near);}
+function trackPointer(point,busy=true,sample) {
+  if(idleClock&&sample){
+    const near=!!point||busy;
+    const away=idleAdmission.pointer(sample.ticket,sample.known?near:null,sample.started,performance.now());
+    if(sample.ticket===idleAdmission.ticket()){
+      if((!away)&&!idleNear)wakeIdle(sample.known&&near?'pointer-near':'pointer-unknown');
+      idleNear=!away;
+    }
+  }
   if(busy&&!privatePointerBusy){privatePointerEpoch++;airBall?.cancelOwn();}
   privatePointerBusy=busy;
   if (observeMotion) observeMotion.point = point;
@@ -283,7 +290,7 @@ function tick(time) {
     if(cadence==='skip'){idleSkips++;animation=requestAnimationFrame(tick);return;}
     if(manual||nav.moving())clearBubble();
     const before=flukeBubble.phase();
-    if(cadence==='paired'){stepBody(1/60);stepBody(1/60);idlePaired++;idleSteps+=2;}
+    if(cadence==='paired'){const dts=pairedBodyDts(elapsed);for(const dt of dts)stepBody(dt);idlePaired++;idleSteps+=dts.length;}
     else advanceFlukeScene(elapsed,stepBody,flukeBubble,(pose,c,r)=>renderer.flukeContactAt(pose,c,r),()=>engine.noteTouch('tail'));
     if(flukeBubble.phase()!==before){if(flukeBubble.phase()==='idle')ownBubble=false;bubbleLabel();}
     render(renderer,$('canvas'));
@@ -572,6 +579,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
     discardTouch:point=>{const t=point?.bodyAttention;if(t){bodyTouchGate.discard(t);clearTouchSight(t);}},
     onBodyPress:()=>{wakeIdle('body-press');releaseDesk('body press');},
     pointer: trackPointer,
+    idlePointerTicket:idleAdmission?()=>idleAdmission.ticket():undefined,
     editorInk: () => {
       const canvas=$('canvas');
       if(!renderer || !canvas) return null;
@@ -825,51 +833,11 @@ try {
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
   if(resourceCheck){
     stage='private actual idle desktop resource windows';const idleTrace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0,directedTouches:0,attentionPulses:0};wire(posture,null,resourceIdle30?idleTrace:null);$('#lively').checked=false;
-    const control=action=>invoke('desktop_resource_probe',{action});const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-    const require=(v,m)=>{if(!v)throw Error(m);};const counts=()=>({raf:resourceRaf,draws:resourceDraws,polls:resourcePolls,nonIdlePolls:resourceNonIdle,bodySteps:resourceBodySteps,paired:idlePaired,steps:idleSteps,skips:idleSkips});
+    const counts=()=>({raf:resourceRaf,draws:resourceDraws,polls:resourcePolls,nonIdlePolls:resourceNonIdle,bodySteps:resourceBodySteps,paired:idlePaired,steps:idleSteps,skips:idleSkips});
     const visibleState=()=>({documentHidden:document.hidden,hidden,active:!!active(),visibilityPending:resourceVisibilityPending,posture:currentPosture,moving:nav.moving(),toy:!!toyLayer?.active(),desk:!!deskController?.active});
     const quietEvidence=()=>({eligible:quietIdle(),expressing:expressingNow(),mood,clock:idleClock?.diagnostics(),active:!!active(),form,loading,manual,finishing,feedBlocked,navMoving:nav?.moving(),stroll:stroll!==null,currentPosture,currentLife,loc:frame?.locomotion,speed:Math.hypot(...(frame?.rootVelocity??[Infinity])),activity:frame?.activityPose,tailSupport:!!frame?.tailSupport,elastic:!!frame?.caudalElastic,touch:!!touchSight,edge:!!edgeSight,toy:!!toySight,cue:!!attention.observe().cue,near:idleNear,admission:idleAdmission?.state(),dockHidden:$('.pet-dock').hidden,controlsHidden:$('#controls').hidden,ticket:!!deskBridge?.ticket,pending:!!deskBridge?.pending,desk:!!deskController?.active,air:!!airBall?.active(),toyActive:!!toyLayer?.active(),bubble:flukeBubble.phase(),edgeSource:!!edgeSource,jaw:frame?.blendShapes?.jawOpen,blink:frame?.blendShapes?.blink});
-    const actual=()=>{const gl=$('canvas').getContext('webgl2');return {adapter:gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL??gl.RENDERER),raster:[$('canvas').width,$('canvas').height],dpi:devicePixelRatio};};
-    async function waitVisible(v){const until=performance.now()+10000;while(performance.now()<until){if(!!active()===v&&hidden===!v&&(!v||!document.hidden))return;await sleep(100);}throw Error('private background visibility refused '+JSON.stringify(visibleState()));}
-    // Use existing native tray show/hide and production RAF, explicit lock on autonomy (not rendering).
-    await control('show');await waitVisible(true);await invoke('window_location',{target:[.5,1],stroll:null});await nav.sync();await permit(false);await visibility();
-    if(status.idleLifecycleCheck){
-      const {checkIdleLifecycle}=await import('./check_idle_lifecycle.mjs');
-      const life=await checkIdleLifecycle({invoke,control,controls,switchForm,posture,permit,poll,quietEvidence,counts,visibleState,waitVisible,idleClock});
-      await invoke('desktop_verify',{passed:life.passed===true,stage:JSON.stringify({idleLifecycle:true,...life})});
-    }else{
-    const windows=[];
-    for(const [name,visible] of [['a',true],['b',false],['a2',true]]){
-      stage='isolated idle resource '+name;const warmFrom=counts();await control(visible?'show':'hide');await waitVisible(visible);
-      // Give the real tray/visibility path time to resume before issuing the stand command; it shares the same life generation.
-      await sleep(name==='a'?12000:5000);if(visible){const warm=counts();require(warm.draws>warmFrom.draws&&warm.polls>warmFrom.polls,'restore missing native draws or life polls '+JSON.stringify({warmFrom,warm,state:visibleState(),completed:windows}));await permit(false);await posture('idle');await sleep(1500);}
-      if(visible&&resourceIdle30){await controls.probe(null);const samples=[];for(let i=0;i<18&&counts().paired===warmFrom.paired;i++){samples.push(quietEvidence());await sleep(250);}require(counts().paired>warmFrom.paired,'no paired idle after real stand, qualification: '+JSON.stringify(samples.slice(-4)));}
-      const from=counts(),stateBefore=visibleState(),t0=performance.now(),nativeBefore=await control('begin-'+name);
-      await sleep(31000);const nativeAfter=await control('end-'+name),t1=performance.now(),to=counts(),stateAfter=visibleState();
-      const delta=Object.fromEntries(Object.keys(to).map(k=>[k,to[k]-from[k]]));
-      require(stateBefore.active===visible&&stateAfter.active===visible&&nativeBefore.visible===visible&&nativeAfter.visible===visible&&!nativeBefore.minimized&&!nativeAfter.minimized,'native or page visibility not stable');
-      require(!stateBefore.moving&&!stateAfter.moving&&!stateBefore.toy&&!stateAfter.toy&&!stateBefore.desk&&!stateAfter.desk&&stateBefore.posture==='idle'&&stateAfter.posture==='idle'&&delta.nonIdlePolls===0,'activity contaminated fixed idle '+JSON.stringify({stateBefore,stateAfter,delta}));
-      require(visible?delta.raf>0&&delta.draws>0&&delta.polls>0:delta.raf===0&&delta.draws===0&&delta.polls===0,'production draw/poll visibility gate failed '+JSON.stringify({delta,stateBefore,stateAfter,completed:windows}));
-      windows.push({name,visible,elapsedMs:t1-t0,nativeBefore,nativeAfter,stateBefore,stateAfter,...delta});
-    }
-    let idleTouch=null;
-    if(resourceIdle30){
-      require(windows.filter(w=>w.visible).every(w=>w.paired>0&&w.skips>0&&w.steps===2*w.paired),'no qualified paired cadence in actual visible windows');
-      const end=performance.now()+12000;while(!idleClock.reduced&&performance.now()<end)await sleep(25);require(idleClock.reduced,'no actual quiescent opportunity to test wake');
-      const canvas=$('canvas'),r=canvas.getBoundingClientRect();let point=null;
-      for(let y=.30;y<=.62&&!point;y+=.025)for(let x=.30;x<=.70;x+=.025)if(renderer.contactAt(x,y).part==='body'&&document.elementFromPoint(r.left+x*r.width,r.top+y*r.height)===canvas){point=[x,y];break;}
-      require(point,'no actual visible body hit in private frame');const old={...idleTrace},start=idleWakes.length;
-      require(await controls.probe(point)===false,'native own body route not accepted');
-      for(const type of ['pointerdown','pointerup'])canvas.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'mouse',isPrimary:true,pointerId:71,clientX:r.left+point[0]*r.width,clientY:r.top+point[1]*r.height,button:0,buttons:type==='pointerup'?0:1}));
-      await sleep(doubleClickMs+250);const events=idleWakes.slice(start),first=events.find(e=>e.wasReduced),press=events.find(e=>e.reason==='body-press'),reflect=events.find(e=>e.reason==='touch-reflect'),native=events.find(e=>e.reason==='native-feedback');
-      const nextDraw=e=>e&&e.firstDrawMs>=0&&e.firstDrawMs<250&&e.rafOffset>=0&&e.rafOffset<=1;require(first?.reason==='pointer-near'&&first.wasReduced===true&&nextDraw(first)&&nextDraw(press)&&nextDraw(reflect)&&nextDraw(native),'first actual reduced wake or subsequent native body feedback missed next draw '+JSON.stringify(events));
-      require(idleTrace.receipts===old.receipts+1&&idleTrace.accepted===old.accepted+1&&idleTrace.bubbleRequests===old.bubbleRequests&&idleTrace.attentionPulses+idleTrace.reflections>old.attentionPulses+old.reflections,'body feedback receipt not unique');
-      require(!idleClock.reduced,'pointer interaction remained reduced');
-      idleTouch={source:'actual visible body mesh hit; synthetic controls.probe point and DOM pointer events; native touch receipt, not physical mouse input',first,press,reflect,native,events,receipts:1,accepted:1,feedback:idleTrace.attentionPulses+idleTrace.reflections-old.attentionPulses-old.reflections};
-      await controls.probe(null);
-    }
-    await invoke('desktop_verify',{passed:true,stage:JSON.stringify({scope:'private non-input native Q standing; same owner rest command at each visible start, normal quiet life cadence, no model or system pointer polling; DWM background',form,windows,resourceIdle30,resourceSampledTextures,textureUploadInfo:renderer.textureUploadInfo(),idleTouch,...actual(),counts:'successful WebGL render submissions; not compositor FPS'})});
-    }
+    const {checkIdleResources}=await import('./check_idle_resources.mjs');
+    await checkIdleResources({invoke,controls,idleTrace,resourceIdle30,resourceSampledTextures,idleClock,idleWakes,doubleClickMs,active,counts,quietEvidence,visibleState,switchForm,posture,permit,poll,visibility,idleLifecycleCheck:status.idleLifecycleCheck,syncNav:()=>nav.sync(),bodyTimestamp:()=>frame?.timestampMs,rig:()=>renderer,form:()=>form,setStage:name=>{stage=name;}});
   }else if(status.ownDeskCheck){deskCheckTrace=[];
     stage='private packaged desk and supported interruption';const trace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0,directedTouches:0,attentionPulses:0};
     wire(posture,null,trace);await permit(false);
