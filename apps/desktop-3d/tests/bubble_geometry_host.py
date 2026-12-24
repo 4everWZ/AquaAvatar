@@ -145,6 +145,7 @@ def main():
     parser.add_argument('--test-package-body',action='store_true',help='Test two-sided, low-latency reading response on the actual preview models, on the private desktop only.')
     parser.add_argument('--with-anatomical-touch',action='store_true',help='Private packaged real anatomy detail and owned child mouse message/receipt verifier; no global input.')
     parser.add_argument('--with-anatomical-live-path',action='store_true',help='Same private anatomy gate, ordinary actual RAF torso, carried sleeve and early regional face/fin responses instead of fixed-heading replay.')
+    parser.add_argument('--expect-foot-anatomical',action='store_true',help='Require actual ordinary RAF foot response on both anatomical sides and both models.')
     parser.add_argument('--test-package-editor',action='store_true',help='Run the private native routing and scale-anchor fixture on the actual isolated preview executable.')
     parser.add_argument('--with-own-hand-journey',action='store_true',help='Observe the real offline walk, independently measured HWND arrival and one autonomous hand-toy contact after an owner demonstration. No clock advance or injected outcome.')
     parser.add_argument('--gesture-support-rig',action='store_true',help='Gestures only: use the two allowlisted private organic-Y rigs to exercise genuinely established tail support.')
@@ -192,6 +193,7 @@ def main():
     if opts.test_package_body and (not opts.package or opts.test_package_air_ball): parser.error('--test-package-body requires its own --package replay')
     if opts.with_anatomical_touch and not (opts.test_package_body and opts.package and opts.system_renderer): parser.error('--with-anatomical-touch requires --test-package-body --package --system-renderer')
     if opts.with_anatomical_live_path and not opts.with_anatomical_touch:parser.error('--with-anatomical-live-path requires the existing anatomical touch gate')
+    if opts.expect_foot_anatomical and not opts.with_anatomical_live_path:parser.error('--expect-foot-anatomical requires --with-anatomical-live-path')
     if opts.test_package_editor and (not opts.package or opts.test_package_air_ball or opts.test_package_body): parser.error('--test-package-editor requires its own --package replay')
     if opts.test_package_air_ball and not opts.package: parser.error('--test-package-air-ball requires --package')
     if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
@@ -725,16 +727,21 @@ def main():
                             not x['unexpectedCursorLook'] and x['side'] in ('L','R') and
                             x['firstDrawMs'] is not None and 0<=x['firstDrawMs']<=150 and x['firstDrawMs']<x['fullDrawMs'] for x in head)
                         and all(i.is_file() and i.read_bytes()[:8]==bytes.fromhex('89504e470d0a1a0a') for i in images))
+                    if opts.expect_foot_anatomical:
+                        feet=report.get('footCases',[])
+                        verified=verified and len(feet)==4 and {(x['form'],x['side']) for x in feet}=={(f,s) for f in forms for s in ('L','R')} and all(
+                            x['trusted'] and x['ledger'] and not x['fail'] and x['counts']['accepted']==1 and x['counts']['receipts']==1 and
+                            x['contactsStable'] and x['footPeakMm']>3 and x['oppositeMm']<=.5 and x['maxRoot']<=2 and x['timing']['ok'] for x in feet)
                     # Keep the original torso/sleeve witness and the last verified cranial
                     # result when a new run cannot establish the same measurement.
-                    dst=ROOT/'.local/reviews/body-region-touch/live/cranial-release'
+                    dst=ROOT/('.local/reviews/body-region-touch/foot/native' if opts.expect_foot_anatomical else '.local/reviews/body-region-touch/live/cranial-release')
                     if not verified:dst=dst/'rejected'
                     dst.mkdir(parents=True,exist_ok=True)
                     (dst/'actual-live.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
                     for sheet in images:
                         if sheet.is_file() and sheet.read_bytes()[:8]==bytes.fromhex('89504e470d0a1a0a'):shutil.copyfile(sheet,dst/sheet.name)
                     if not verified:raise RuntimeError('Ordinary anatomical RAF did not pass; actual evidence retained: '+str(dst/'actual-live.json'))
-                    print('Verified four torso/sleeve and four early regional head responses in ordinary RAF.',flush=True)
+                    print('Verified four torso/sleeve and four early regional head responses'+(' and four actual sided foot responses' if opts.expect_foot_anatomical else '')+' in ordinary RAF.',flush=True)
                 elif opts.with_anatomical_touch:
                     slip=Path(profile)/'anatomical-touch-result.json'
                     saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None

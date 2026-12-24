@@ -43,8 +43,8 @@ function Test-ExistingPreviewCandidate($Context) {
     if ($LASTEXITCODE -ne 0) { throw '隔离包轻触双侧、持书与单双击复验未通过，现行入口保持不动。' }
     $gates += 'body-contact'
     if($rounded){
-        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-body --with-anatomical-touch --with-anatomical-live-path --system-renderer
-        if($LASTEXITCODE -ne 0){throw '普通包中的脸、耳、躯干与持书触碰场景未通过。'}
+        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-body --with-anatomical-touch --with-anatomical-live-path --expect-foot-anatomical --system-renderer
+        if($LASTEXITCODE -ne 0){throw '普通包中的脸、鳍耳、躯干、左右鞋或持书触碰场景未通过。'}
         $gates+='anatomical-contact'
     }
     & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-editor --system-renderer

@@ -4,7 +4,7 @@ import {createEmbodiedTouch} from './embodied_touch.mjs';
 import {createTouchResponse} from './touch_response.mjs';
 const sample=(touch,dt=.14,opt={},state={})=>{
   if(dt)touch.step(dt);
-  return touch.apply({locomotion:'ground',footContacts:{L:{planted:true},R:{planted:true}},activityPose:{},...state},opt);
+  return touch.apply({locomotion:'ground',footContacts:{L:{planted:true},R:{planted:true}},rootVelocity:[0,0,0],activityPose:{},...state},opt);
 };
 function first(region,side='L',other={}){
   const t=createEmbodiedTouch();assert.ok(t.offer({region,side,gesture:'tap',...other}));return sample(t);
@@ -18,7 +18,7 @@ test('opposite actual surface side mirrors facial response, while an exactly cen
 test('finger contact over hand, foot, fin, and leaf yields distinct safe postural channels; held book keeps arm and pelvis owners',()=>{
   const hand=first('hand','L'),foot=first('foot','R'),fin=first('fin','R'),leaf=first('leaf','L');
   assert.ok(hand.armPitchL<-.15&&!hand.armPitchR);
-  assert.ok(foot.headPitch>.07&&foot.tactile.lateral<-.006&&leaf.chestYaw<0);
+  assert.ok(foot.headPitch<.04&&foot.tactile.foot.side==='R'&&foot.tactile.foot.roll>0&&foot.tactile.lateral===0&&leaf.chestYaw<0);
   assert.ok(fin.headRoll<-.07&&Math.abs(fin.headRoll)>Math.abs(foot.headRoll));
   const t=createEmbodiedTouch();t.offer({region:'sleeve',side:'L'});
   const book=sample(t,.12,{}, {activityPose:{read:1,seated:1},armPitchL:.45,chestPitch:.15});
@@ -33,6 +33,24 @@ test('recent repeated contact produces a guarded response; release falls quiet a
   sample(t,30);t.offer({region:'hair',side:'R',gesture:'rub'});assert.equal(sample(t,.15).tactile.guarded,0);
   const h=createEmbodiedTouch();for(let i=0;i<8;i++){h.offer({region:'hair',side:'R',gesture:'hover'});sample(h,.1);}
   h.offer({region:'fin',side:'R'});const after=sample(h,.2);assert.equal(after.tactile.guarded,0);
+});
+test('a confirmed foot touch has one side, delayed local roll, and no owner replay after interruption',()=>{
+ const t=createEmbodiedTouch();t.offer({region:'foot',side:'L',gesture:'tap'});
+ assert.equal(sample(t,.06).tactile.foot.roll,0);
+ const a=sample(t,.16);assert.ok(a.tactile.foot.roll>.4&&a.tactile.foot.side==='L');
+ assert.equal(sample(t,.01,{}, {routeSupport:{active:true}}).tactile.foot,undefined);
+ assert.equal(sample(t,.01).tactile.foot,undefined);
+ const h=createEmbodiedTouch();h.preview('shoe',{region:'foot',side:'R'});assert.equal(sample(h,.1).tactile.foot,undefined);
+ h.cancelPreview('shoe');assert.equal(sample(h,.1).tactile.foot,undefined);
+ for(const state of [{activityPose:{read:1,seated:1}},{activityPose:{seated:1}},{rootVelocity:[.02,0,0]},{ownedForearmSupport:{authorized:true}},{tailSupport:true},{phaseMotion:{weight:.1}},{navigation:{yawRate:.1}}]){
+  const g=createEmbodiedTouch();g.offer({region:'foot',side:'R'});assert.equal(sample(g,.2,{},state).tactile.foot,undefined);
+ }
+ for(const gesture of ['hover','rub','hold','tap']){
+  const g=createEmbodiedTouch();g.offer({region:'foot',side:'R',gesture});
+  assert.equal(!!sample(g,.22).tactile.foot,gesture!=='hover');
+ }
+ const g=createEmbodiedTouch();g.offer({region:'foot',side:'L'});g.offer({region:'foot',side:'R'});assert.equal(sample(g,.2).tactile.foot,undefined);
+ const d=createEmbodiedTouch();d.offer({region:'foot',side:'L'});sample(d,.16);d.offer({region:'foot',side:'R'});assert.equal(sample(d,.06).tactile.foot.side,'L');
 });
 test('a local leaf press does not ask for the large caudal shaft reaction',()=>{
   const shaft=createTouchResponse(),leaf=createTouchResponse();

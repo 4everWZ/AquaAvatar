@@ -15,6 +15,16 @@ const angles=[0,Math.PI/4,-Math.PI/4,Math.PI/2,-Math.PI/2,Math.PI];
 const fields=['headYaw','headPitch','headRoll','chestYaw','chestPitch','armPitchL','armPitchR','shoulderYawL','shoulderYawR'];
 const deg=x=>x*180/Math.PI;
 const dist=(a,b)=>1000*Math.hypot(...a.map((v,i)=>v-b[i]));
+// Actual rendered ankle and toe bone endpoints, measured against the same
+// body step with the accepted anatomical overlay removed.
+function footLocal(g,A,B){
+ return Object.fromEntries(['L','R'].map(s=>{
+  const ankle=g.nodes.findIndex(n=>new RegExp('^(?:J_Bip_'+s+'_Foot|foot\\.'+s+')$','i').test(n.name));
+  const toe=g.nodes.findIndex(n=>n.parent===ankle&&/toe/i.test(n.name));need(ankle>=0&&toe>=0,'actual shoe bones unavailable');
+  const q=(W,i)=>Array.from(W[i].slice(12,15));
+  return [s,Math.max(dist(q(A,ankle),q(B,ankle)),dist(q(A,toe),q(B,toe)))];
+ }));
+}
 const tally=(a,b)=>Object.fromEntries(['attempts','receipts','accepted','bubbleRequests','bubbleReceipts','dragRequests','attentionPulses','directedTouches','passive'].map(k=>[k,(b[k]??0)-(a[k]??0)]));
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 // A freshly received, coordinate-matched event only; duplicate/coalesced
@@ -199,7 +209,7 @@ export async function checkAnatomicalTouch(h){
     hairLocal.bound++;if(d>hairLocal.maxDeg){hairLocal.maxDeg=d;hairLocal.node=g.nodes[entry.i].name;}
    }
   }
-  return {hairLocal,hand:Math.max(...aa.hands.map((p,i)=>dist(p,bb.hands[i]))),seat:dist(aa.seat,bb.seat),root:dist(a.rootPosition,b.rootPosition),
+  return {hairLocal,foot:a.tactile?.foot?footLocal(g,A,B):null,hand:Math.max(...aa.hands.map((p,i)=>dist(p,bb.hands[i]))),seat:dist(aa.seat,bb.seat),root:dist(a.rootPosition,b.rootPosition),
    leaf:Object.fromEntries(['L','R'].map(s=>[s,Math.max(0,...g.nodes.flatMap((n,i)=>new RegExp('(?:Q fluke\\.|Aqua_fluke\\.|tail_fluke_)'+s+'$','i').test(n.name)?[dist([A[i][12],A[i][13],A[i][14]],[B[i][12],B[i][13],B[i][14]])]:[]))]))};
  };
  const deltaFields=(a,b)=>Object.fromEntries([...fields,...['finEarL','finEarR','hairL','hairR','hairBack'].map(k=>'secondary.'+k)].map(k=>{const get=t=>k.startsWith('secondary.')?t.secondary?.[k.slice(10)]??0:t[k]??0;return[k,deg(get(a)-get(b))]}));
@@ -214,7 +224,7 @@ export async function checkAnatomicalTouch(h){
   const before=trace(),world=(await h.invoke('desktop_status')).chat,raw=await tap(point.p),release=performance.now();
   const goal=key(point.q);need(key(raw.up.hit)===goal,'actual release hit did not match chosen detail');
   let peak=0,maxGuard=0,firstMs=null,peakDelta={},peakAnchors=null,maxHand=0,maxSeat=0,maxRoot=0,final=null,peakPic=null,peakQuiet=null;
-  let activityStable=true,footStable=true,receiptSeen=false,away=0,counterturn=0,maxLateralMm=0,observedTactile=null,hairLocal={bound:0,maxDeg:0,node:null};
+  let footPeak=0,footOther=0;let activityStable=true,footStable=true,receiptSeen=false,away=0,counterturn=0,maxLateralMm=0,observedTactile=null,hairLocal={bound:0,maxDeg:0,node:null};
   await stepFor(pair,h.doubleClickMs+2350,({pose:a,quiet:b})=>{
    const t=a.tactile,matches=matchingTactile(point.q.detail,t);
    if(t&&(!observedTactile||t.amount>observedTactile.amount))observedTactile={region:t.region,side:t.side,gesture:t.gesture,amount:t.amount,atMs:performance.now()-release};
@@ -223,7 +233,8 @@ export async function checkAnatomicalTouch(h){
    activityStable&&=same(a.activityPose,b.activityPose);footStable&&=same(a.footContacts,b.footContacts);
    receiptSeen||=(trace().receipts>before.receipts);
    if(matches&&t.amount>.003){if(firstMs==null)firstMs=performance.now()-release;const sign=t.side==='L'?-1:t.side==='R'?1:0,turn=deg(a.headYaw-b.headYaw)*sign;away=Math.max(away,-turn);counterturn=Math.max(counterturn,turn);maxLateralMm=Math.max(maxLateralMm,Math.abs(t.lateral??0)*1000);}
-   if(matches&&t.amount>peak){peak=t.amount;peakDelta=deltaFields(a,b);peakAnchors=av;peakPic=capture(h.canvas());peakQuiet=b;}
+   if(matches&&av.foot&&t.side){const d=av.foot[t.side];footOther=Math.max(footOther,av.foot[t.side==='L'?'R':'L']);if(d>footPeak){footPeak=d;peakPic=capture(h.canvas());peakQuiet=b;}}
+   if(matches&&t.amount>peak){peak=t.amount;peakDelta=deltaFields(a,b);peakAnchors=av;if(point.q.detail.region!=='foot'){peakPic=capture(h.canvas());peakQuiet=b;}}
    maxGuard=Math.max(maxGuard,t?.guarded??0);final={amount:matches?t.amount:0,head:Math.abs(a.headYaw-b.headYaw),guard:t?.guarded??0};
   });
   const after=trace(),later=(await h.invoke('desktop_status')).chat,counts=tally(before,after);
@@ -247,14 +258,14 @@ export async function checkAnatomicalTouch(h){
   if(region==='fin'){regional=component('secondary.finEar'+side)>.15&&component('secondary.finEar'+side)>component('secondary.finEar'+other);regionalEvidence='preferential touched-side ear';}
   if(region==='face'&&side){regional=away>.15&&counterturn>.10;regionalEvidence='away and counter-turn';}
   if(region==='torso'){regional=component('chestPitch')>.15;regionalEvidence='trunk response';}
-  if(region==='foot'){regional=component('chestPitch')>.1&&maxLateralMm>.15;regionalEvidence='lower-body lateral load/trunk, not a foot kick';}
+  if(region==='foot'){regional=footPeak>3&&footOther<.5&&footStable;regionalEvidence='actual same-side shoe endpoint displacement, fixed opposite shoe and planner contacts';}
   if(posture==='idle'&&['sleeve','hand'].includes(region)){regional=component('armPitch'+side)>.15;regionalEvidence='same-arm response';}
   if(region==='hair'){regional=hairResponseGate(side,peakDelta,hairLocal.maxDeg);regionalEvidence=(side?'sided head roll':'symmetric crown pitch')+' + actual parent-local weighted hair joint deformation';}
   if(region==='leaf'){regional=(peakAnchors?.leaf?.[side]??0)>.3;regionalEvidence='actual leaf anchor displacement; not proof of localized leaf bending';}
   if(!regional)fail.push('regional actuator not distinguished: '+regionalEvidence);
   if(final?.amount>.06||final?.guard>.06)fail.push('no short recovery');
   rows.push({form,posture,name,angleDeg:Math.round(deg(angle)),point:point.p,detail:point.q.detail,alpha:point.q.alpha,
-   input:{down:raw.down.trusted,up:raw.up.trusted},move:{seq:raw.move.seq,route:raw.move.route,trusted:raw.move.trusted,relocation:raw.move.relocation??null},counts,firstMs,observedTactile,peak,maxGuard,peakDelta,peakAnchors,hairLocal,maxHand,maxSeat,maxRoot,activityStable,footStable,away,counterturn,maxLateralMm,regional,regionalEvidence,final,pixels,ledger,reading,fail});
+   input:{down:raw.down.trusted,up:raw.up.trusted},move:{seq:raw.move.seq,route:raw.move.route,trusted:raw.move.trusted,relocation:raw.move.relocation??null},counts,firstMs,observedTactile,peak,maxGuard,peakDelta,peakAnchors,hairLocal,maxHand,maxSeat,maxRoot,activityStable,footStable,footPeak,footOther,away,counterturn,maxLateralMm,regional,regionalEvidence,final,pixels,ledger,reading,fail});
   for(const f of fail)issues.push({form,name,reason:f});
  }
  async function negative(form,posture,angle,pair,point,name){
@@ -266,7 +277,7 @@ export async function checkAnatomicalTouch(h){
  // The ordinary RAF branch never advances, retimes or redraws a pose itself.
  // Capture witnesses only in the actual tick after the production render.
  async function livePath(){
-  const live=h.live, cases=[], headCases=[], sheets=new Map();let last=null,request=null,area=null,fault=null,draws=0,readStableSince=null;
+  const live=h.live, cases=[], headCases=[], footCases=[], sheets=new Map();let last=null,request=null,area=null,fault=null,draws=0,readStableSince=null;
   const awaitIt=async(fn,ms,label)=>{
    const t=performance.now();while(!fn()&&performance.now()-t<ms){if(fault)throw fault;await sleep(10)}
    if(fault)throw fault;need(fn(),'ordinary RAF timeout: '+label);
@@ -274,7 +285,7 @@ export async function checkAnatomicalTouch(h){
   const shot=draw=>{
    const b=draw.canvas.getBoundingClientRect(),c=document.createElement('canvas');c.width=Math.round(b.width);c.height=Math.round(b.height);
    c.getContext('2d').drawImage(draw.canvas,0,0,c.width,c.height);
-   const p=draw.pose;return {pic:c,t:draw.t,id:draw.id,meshEpoch:draw.meshEpoch,root:[...p.rootPosition],yaw:p.rootYaw,activity:{...p.activityPose},head:[p.headYaw,p.headPitch,p.headRoll],tactile:p.tactile?{...p.tactile}:null,anchors:measures(p)};
+   const p=draw.pose;return {pic:c,t:draw.t,id:draw.id,meshEpoch:draw.meshEpoch,footContacts:p.footContacts,root:[...p.rootPosition],yaw:p.rootYaw,activity:{...p.activityPose},head:[p.headYaw,p.headPitch,p.headRoll],tactile:p.tactile?{...p.tactile}:null,anchors:measures(p)};
   };
   function measures(p){
    const rig=h.rig(),W=evaluatePoseWorldMatrices(rig.nodes,p),A=getActivityAnchors(rig.nodes,W,p);
@@ -359,7 +370,14 @@ export async function checkAnatomicalTouch(h){
     const amount=t.amount??0,shelter=t.shelter??0;area.shelterMax=Math.max(area.shelterMax,shelter);
     if(t.provisional!==true&&amount>.003&&area.firstMs===null)area.firstMs=last.t-area.released;
     area.amountMax=Math.max(area.amountMax,amount);
-    const score=area.posture==='idle'?shelter:amount;
+    let score=area.posture==='idle'?shelter:amount;
+    if(area.footSide){
+     const q=withoutAnatomicalOverlay(p,d.embodiedWitness);need(q,'same actual body step foot overlay unavailable');
+     const g=h.rig(),F=footLocal(g,evaluatePoseWorldMatrices(g.nodes,p),evaluatePoseWorldMatrices(g.nodes,q));
+     const other=area.footSide==='L'?'R':'L';area.footOther=Math.max(area.footOther,F[other]);
+     area.footStable&&=same(area.quiet.footContacts,p.footContacts);
+     score=F[area.footSide];area.footPeak=Math.max(area.footPeak,score);
+    }
     if(score>.005&&(!area.peak||score>area.peakScore+.004)){
      const m=measures(p);area.peak=shot(last);area.peakScore=score;area.peakCounterfactual=isolatedShelter(p,m);
     }
@@ -379,24 +397,24 @@ export async function checkAnatomicalTouch(h){
     live.stop();last=null;fault=null;readStableSince=null;await h.switchForm(form);await live.placeGround();await h.posture('idle');
     live.start(probe,record);
     let lastPosture='idle',calibrationForBook=null;
-    for(const [posture,region] of [['idle','torso'],['read','sleeve'],['read','face'],['read','fin']]){
-     const cranial=region==='face'||region==='fin';
+    for(const [posture,region] of [['idle','torso'],['idle','foot:L'],['idle','foot:R'],['read','sleeve'],['read','face'],['read','fin']]){
+     const cranial=region==='face'||region==='fin',footSide=region.startsWith('foot:')?region.at(-1):null;
      area=null;await h.controls.probe(null);await sleep(2100);
      if(!cranial||lastPosture!==posture)await h.posture(posture);
      lastPosture=posture;
      await awaitIt(()=>last&&(posture==='idle'?eligible(last.pose,posture):readingStable(last.pose)&&readStableSince!==null&&last.raf-readStableSince>=600),9000,form+' '+posture+' stable');
      // Actual depth/material scan only; no fixed body yaw or saved target.
      const data=scan().data;
-     const test=region==='torso'?q=>q.detail?.region==='torso'&&q.detail.side==null
+     const test=footSide?q=>q.detail?.region==='foot'&&q.detail.side===footSide:region==='torso'?q=>q.detail?.region==='torso'&&q.detail.side==null
         :region==='sleeve'?q=>['hand','sleeve'].includes(q.detail?.region)
         :q=>q.detail?.broadPart==='head'&&q.detail.region===region&&['L','R'].includes(q.detail.side);
      if(posture==='idle')data.sort((a,b)=>Math.abs(a.p[0]-.5)-Math.abs(b.p[0]-.5)||b.neighbors-a.neighbors);
      let point=pick(data,test);need(point,'no normal-camera exposed '+posture+' '+region+' on '+form);
      if(posture==='read')need(pick(data,q=>q.part==='prop'),'actual reading prop not visible');
      await sleep(120);point=pick([point,...data],test);need(point,'actual touch target moved out of view');
-     if(posture==='idle')need(Math.abs(point.p[0]-.5)<.1,'noncentral torso');
+     if(posture==='idle'&&!footSide)need(Math.abs(point.p[0]-.5)<.1,'noncentral torso');
      let calibration=null;
-     const newArea=()=>({posture,detail:point.q.detail,cranial:cranial?{earlyRegionalDeg:0,awayDeg:0,counterDeg:0,unexpectedCursorLook:false}:null,quiet:null,quietMeasures:null,measureAt:0,previous:null,maxGap:0,maxHand:0,maxSeat:0,maxRoot:0,readMin:1,seatMin:1,firstMs:null,amountMax:0,shelterMax:0,peak:null,peakScore:0,released:null,startEventSeq:null,timeline:[],firstPreviewDraw:null,firstTactileDraw:null,firstThresholdDraw:null,samePhaseN:0,
+     const newArea=()=>({posture,detail:point.q.detail,footSide,footPeak:0,footOther:0,footStable:true,cranial:cranial?{earlyRegionalDeg:0,awayDeg:0,counterDeg:0,unexpectedCursorLook:false}:null,quiet:null,quietMeasures:null,measureAt:0,previous:null,maxGap:0,maxHand:0,maxSeat:0,maxRoot:0,readMin:1,seatMin:1,firstMs:null,amountMax:0,shelterMax:0,peak:null,peakScore:0,released:null,startEventSeq:null,timeline:[],firstPreviewDraw:null,firstTactileDraw:null,firstThresholdDraw:null,samePhaseN:0,
        actual:{hand:0,seat:0,bookSpine:0,bookWidth:0,bookLocal:0},samePhase:{hand:0,seat:0,bookSpine:0,bookWidth:0,bookLocal:0}});
      if(posture==='read'&&!cranial){
       // Genuine no-touch ordinary RAF at fully settled read, equal measured
@@ -435,14 +453,17 @@ export async function checkAnatomicalTouch(h){
      const pv=area.firstProvisionalDraw,offered=area.timeline.find(e=>e.kind==='reflexPreview'),ms=pv?pv.at-raw.up.at:null;
      const provisional={offeredMs:offered?offered.at-raw.up.at:null,firstDrawMs:ms,drawId:pv?.id??null,
        peakShelter160ms:area.fastShelter??0,wristDelta160ms:area.fastWrists??[],pixels:area.fastShot?changed(area.quiet.pic,area.fastShot.pic):null};
-     if(posture==='idle'&&(!offered||!pv||ms<0||ms>150||pv.at>=area.firstTactileDraw?.at||
+     if(posture==='idle'&&!footSide&&(!offered||!pv||ms<0||ms>150||pv.at>=area.firstTactileDraw?.at||
        provisional.wristDelta160ms.length!==2||Math.min(...provisional.wristDelta160ms)<.7||
        !provisional.pixels||(provisional.pixels.opaque+provisional.pixels.silhouette)<4))
        f.push('free-torso release did not visibly begin on both wrists during the double-click wait');
      if(counts.attempts!==1||counts.receipts!==1||counts.accepted!==1||counts.bubbleRequests||counts.dragRequests||!ledger)f.push('not one actual accepted touch / ledger');
      if(area.amountMax<.025||pixels.opaque+pixels.silhouette<12)f.push('no real visible matching response');
      if(area.maxRoot>2)f.push('root changed');
-     if(posture==='idle'){
+     if(footSide){
+      if(area.footPeak<3||area.footOther>.5||!area.footStable||!same(area.quiet.footContacts,recovered.footContacts))f.push('actual touched-side shoe movement / opposite shoe / contact recovery missing');
+      footCases.push({form,side:footSide,point:point.p,trusted:raw.up.trusted,counts,ledger,pixels,footPeakMm:area.footPeak,oppositeMm:area.footOther,contactsStable:area.footStable,maxRoot:area.maxRoot,timing,fail:f});
+     }else if(posture==='idle'){
       if(area.shelterMax<.025||area.peakCounterfactual.some(v=>v.deltaMm<2||Math.max(v.raiseMm,v.inwardMm)<.5))f.push('both free wrists did not shelter the central touch');
      }else{
       const g=readingOwnershipGate({control:calibration?.actual,actual:area.actual,samePhase:area.samePhaseN?area.samePhase:null});
@@ -466,7 +487,7 @@ export async function checkAnatomicalTouch(h){
      }
      const pics=[area.quiet,cranial?(area.fastShot??pressed):pressed,area.peak,recovered];
      if(!pics.every((p,i)=>!i||p.id>pics[i-1].id))f.push('missing ordered actual drawn phases');
-     if(!cranial)cases.push({form,posture,freeArmAtRecovery:h.pose()?.emptyHandLayout===1,point:point.p,detail:point.q.detail,counts,ledger,pixels,amountMax:area.amountMax,shelterMax:area.shelterMax,firstMs:area.firstMs,
+     if(!cranial&&!footSide)cases.push({form,posture,freeArmAtRecovery:h.pose()?.emptyHandLayout===1,point:point.p,detail:point.q.detail,counts,ledger,pixels,amountMax:area.amountMax,shelterMax:area.shelterMax,firstMs:area.firstMs,
       peakCounterfactual:area.peakCounterfactual,maxHand:area.maxHand,maxSeat:area.maxSeat,maxRoot:area.maxRoot,readMin:area.readMin,seatMin:area.seatMin,calibration,actualReading:area.actual,samePhaseReading:area.samePhaseN?area.samePhase:null,samePhaseN:area.samePhaseN,readingGates:area.readingGates,provisional,timing,timingEvents:area.timeline,firstPreviewDraw:area.firstPreviewDraw,
       raw:{move:raw.move.seq,down:raw.down.seq,up:raw.up.seq,trusted:raw.up.trusted,route:raw.move.route},maxDrawGapMs:area.maxGap,
       stages:pics.map(publicShot),fail:f});
@@ -484,7 +505,7 @@ export async function checkAnatomicalTouch(h){
    }
   }
   const gl=h.canvas().getContext('webgl2'),ext=gl.getExtension('WEBGL_debug_renderer_info');
-  return {scope:'ordinary RAF tick/render + actual private owned native mouse, no forced yaw or manual step',inputMode,adapter:gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL??gl.RENDERER),draws,relocations,cases,headCases,issues,receipts,passed:cases.length===4&&headCases.length===4&&issues.length===0&&receipts.length===2};
+  return {scope:'ordinary RAF tick/render + actual private owned native mouse, no forced yaw or manual step',inputMode,adapter:gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL??gl.RENDERER),draws,relocations,cases,headCases,footCases,issues,receipts,passed:cases.length===4&&headCases.length===4&&footCases.length===4&&issues.length===0&&receipts.length===2};
  }
 
  try{

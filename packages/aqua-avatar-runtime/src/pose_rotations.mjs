@@ -5,6 +5,8 @@ import {bindPelvisDrape,restorePelvisDrape,measurePelvisDrape} from "./pelvis_dr
 import {limbBinding,planLegs,planArm} from './limb_ik.mjs';
 import {calibrateSwingSoles,limitSwingSolePitch} from './sole_clearance.mjs';
 import {measureQFloorChord} from './sole_probe.mjs';
+import {bindSoleRocker} from './sole_rocker_binding.mjs';
+import {makeRockerProfile} from '../../motion-engine/stride_progression.mjs';
 import {createClothDynamics,ownedClothProfile} from './cloth_dynamics.mjs';
 import {bindLeafContact,prepareElasticGeometry,createElasticProfileController,elasticProfile,cacheElasticWorld,readElasticWorld,groundedVerticalBound,groundedSkinLowerBound} from './caudal_elastic.mjs';
 import {caudalEnvelope,packFloorSamples,compressAngle,createCaudalRateLimiter,ownedCaudalProfile} from './caudal_kinematics.mjs';
@@ -717,6 +719,8 @@ function prepareBind(nodes) {
     tailRootY: shaft.length ? world[shaft[0]][13] : 0,
     tailLength: shaft.reduce((sum,index) => sum + entries[index].tail.length, 0),
     legs: hips >= 0 && legs.L && legs.R ? legs : null, arms, head, mouthLocal,
+    // Surface labels retain the original anatomical bone side; IK uses actual model X.
+    touchLegSide:swap?{L:'R',R:'L'}:{L:'L',R:'R'},
     legPivot: hips >= 0 ? positionOf(world[hips]) : null,
     hips,
     envelope: layered ? GARMENT_ENVELOPES.layered : short ? GARMENT_ENVELOPES.short : undefined,
@@ -824,6 +828,8 @@ export function prepareTailFloorSamples(asset) {
     bindCache.set(nodes, bind);
   }
   if (bind.floorSamples) return;
+  // Use the same measured neutral shoe surface as the ordinary stride rocker.
+  if(bind.naturalStance&&asset.skins?.[0]&&Array.isArray(asset.meshes))bind.touchRocker=bindSoleRocker(asset,makeRockerProfile)?.profiles??null;
   bind.floorSamples = [];
   const skin = skins[0];
   if (!skin || !bind.shaft.length) return;

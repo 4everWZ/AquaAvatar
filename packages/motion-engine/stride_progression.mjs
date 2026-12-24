@@ -24,7 +24,7 @@ export function makeRockerProfile(points,ankle,toe){
     const p=at(rad*i);table[i-from]=[floor-p.floor,cur,p.id];}
   return {dir,length:hi-lo,lowest:floor,neutral:central.id,from,to,rad,table};
 }
-function lookup(p,a){const t=clamp(a/p.rad,p.from,p.to)-p.from,i=Math.floor(t),j=Math.min(p.table.length-1,i+1);
+export function sampleRockerProfile(p,a){const t=clamp(a/p.rad,p.from,p.to)-p.from,i=Math.floor(t),j=Math.min(p.table.length-1,i+1);
   return {pitch:a,up:lerp(p.table[i][0],p.table[j][0],t-i),ahead:lerp(p.table[i][1],p.table[j][1],t-i),dir:p.dir,active:i};}
 export function createStrideProgression(cal,profiles,{coupleRoot=false}={}){
   if(!cal?.legs||!profiles?.L||!profiles?.R)return null;
@@ -91,7 +91,7 @@ export function createStrideProgression(cal,profiles,{coupleRoot=false}={}){
         angle=lerp(.28,-.17,targetFront);
         if(swingSpeed<0&&targetFront>.35)angle=Math.min(angle,-.105);
       }
-      s.a=lerp(s.a,angle*gain,omega(dt,foot.planted?.045:.062));goal[i]=lookup(shoe,s.a);
+      s.a=lerp(s.a,angle*gain,omega(dt,foot.planted?.045:.062));goal[i]=sampleRockerProfile(shoe,s.a);
     }
     if(gain<.0002&&Math.max(Math.abs(st.L.a),Math.abs(st.R.a),Math.abs(state.height),Math.abs(state.lean))<.00025)return frame;
     return {...frame,spinePitch:frame.spinePitch+state.lean*.44,chestPitch:frame.chestPitch+state.lean*.46,

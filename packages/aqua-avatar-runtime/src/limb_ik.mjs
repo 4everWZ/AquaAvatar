@@ -1,4 +1,5 @@
 import {floorSquatChart} from './floor_squat.mjs';
+import {sampleRockerProfile} from '../../motion-engine/stride_progression.mjs';
 // Retarget limbs in a measured rig; preserve support and actual segment lengths.
 import {finite,soften,quatMul,quatEuler,quatAxisAngle,rotateVector,rotationBetween,add,subtract,multiply,positionOf,mix,progress,dot,cross,unit,bindRotation,rejectAlong} from './pose_math.mjs';
 
@@ -90,8 +91,20 @@ export function planLegs(bind, pose) {
   // Same IK target chart for walking and local protective shifts: move the
   // pelvis across its two planted feet, never slide a shoe to fake withdrawal.
   const lean=finite(pose.tactile?.lateral);
+  // Both contact owners stay planted. A local heel-supported rocker, not a
+  // new step: shift the pelvis toward the un-touched shoe, then lift the toe.
+  // Recheck because props/floor-sit can acquire ownership outside the engine.
+  const t=pose.tactile?.foot,a=pose.activityPose,touchSide=bind.touchLegSide?.[t?.side];
+  const release=t?.release===true&&pose.routeSupport?.active&&pose.routeSupport.phase==='load';
+  const localTouch=t&&['L','R'].includes(touchSide)&&bind.touchRocker?.[touchSide]&&
+    bind.naturalStance&&pose.locomotion==='ground'&&(release||!study&&!pose.routeSupport?.active)&&!pose.strideProgression&&!pose.tailSupport&&!pose.floorSquatReview&&!pose.toyReach&&!pose.ownedForearmSupport&&!pose.ownedForearmEgress&&
+    Math.abs(pose.rootPosition[1])<.005&&Array.isArray(pose.rootVelocity)&&Math.hypot(...pose.rootVelocity)<.008&&
+    ['seated','read','eat','nap'].every(k=>(a?.[k]??0)<.001)&&['L','R'].every(s=>pose.footContacts[s].planted&&Math.abs(pose.footContacts[s].y)<.001);
+  const touchAmount=localTouch?Math.max(0,Math.min(1,finite(t.amount))):0;
+  const footRocker=localTouch?sampleRockerProfile(bind.touchRocker[touchSide],-(.32+.03*Math.max(0,Math.min(1,finite(t.guard))))*Math.max(0,Math.min(1,finite(t.roll)))):null;
   const rocker=pose.strideProgression;
   const pelvisShift=study?multiply(right,study.lateral):(gait||lean||rocker||pose.stanceTransfer!=null?multiply(right,Math.max(-legLength*(pose.stanceTransfer!=null?.13:.08),Math.min(legLength*(pose.stanceTransfer!=null?.13:.08),(finite(pose.stanceTransfer??gait?.lateral)+lean)*scale+finite(pose.stanceTransfer!=null?0:rocker?.lateral)))):[0,0,0]);
+  if(localTouch){const shift=Math.min(legLength*.075,Math.abs(bind.legs.R.positions[2][0]-bind.legs.L.positions[2][0])*.26)*touchAmount;for(let k=0;k<3;k++)pelvisShift[k]+=right[k]*(touchSide==='L'?shift:-shift);pelvisOffset-=legLength*.014*touchAmount;}
   if(gait)pelvisOffset+=Math.max(-legLength*.036,Math.min(0,finite(gait.compression)*legLength));
   if(rocker)pelvisOffset+=Math.max(-legLength*.05,Math.min(0,finite(rocker.pelvisY)));
   const seated = Math.max(0, Math.min(1, finite(pose.activityPose?.seated)));
@@ -116,7 +129,7 @@ export function planLegs(bind, pose) {
     if (!foot.planted && footHeight > 0) footHeight=study?.feet?.[side]?.admitted?Math.max(footHeight,study.feet[side].up):soften(footHeight,legLength*.14);
     const stanceZ=binding.stance?.neutralZ??ankle[2];
     let target = [ankle[0] + (foot.x-root[0]-restX)*scale, ankle[1]+footHeight, stanceZ+(foot.z-root[2])*scale];
-    const roll=rocker?.feet?.[side];
+    const roll=rocker?.feet?.[side]??(localTouch&&side===touchSide?footRocker:null);
     if(roll){const fw=rotateVector(reference,[roll.dir[0],0,roll.dir[1]]);target=add(target,[fw[0]*roll.ahead,roll.up,fw[2]*roll.ahead]);}
     const hip = add(add(pivot, rotateVector(study?.hipDelta??reference, subtract(binding.positions[0], pivot))),pelvisShift);
     const step = side === 'L' ? progress(seated, .025, .46) : progress(seated, .46, .895);
@@ -165,7 +178,7 @@ export function planLegs(bind, pose) {
     for (let i = 0; i < 2; i++) orientations.set(binding.indexes[i], solved.orientations[i]);
     const toeCorrection = stance ? quatAxisAngle([0,1,0],stance.sign*stance.shoe-stance.bindToeYaw) : [0,0,0,1];
     let ankleQ = quatMul(reference, quatMul(toeCorrection,binding.orientations[2]));
-    const roll=rocker?.feet?.[side];
+    const roll=rocker?.feet?.[side]??(localTouch&&side===touchSide?footRocker:null);
     if(roll){const axis=rotateVector(reference,[roll.dir[1],0,-roll.dir[0]]);ankleQ=quatMul(quatAxisAngle(axis,roll.pitch),ankleQ);}
     if(study?.feet?.[side]?.admitted&&!planted)ankleQ=quatMul(quatAxisAngle(rotateVector(reference,[1,0,0]),study.feet[side].pitch),ankleQ);
     if (!planted&&!roll&&!study?.feet?.[side]?.admitted) {

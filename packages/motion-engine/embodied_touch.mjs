@@ -6,8 +6,8 @@ const clamp=(x,l,h)=>Math.max(l,Math.min(h,x));
 const smooth=(x)=>{x=clamp(x,0,1);return x*x*(3-2*x);};
 const inert=Object.freeze({});
 export function createEmbodiedTouch(){
-  const events=[];let stimulation=0,centerFaceTurn=1;
-  function clear(){events.length=0;stimulation=0;centerFaceTurn=1;}
+  const events=[];let stimulation=0,centerFaceTurn=1,footOwner=null;
+  function clear(){events.length=0;stimulation=0;centerFaceTurn=1;footOwner=null;}
   // Only an owner-validated, completed visible pointer tap may enter this
   // transient lane. A provisional event consumes no stimulation/semantic credit.
   function preview(token,options={}){
@@ -45,6 +45,8 @@ export function createEmbodiedTouch(){
     }
     const existing=events.find(e=>!e.provisional&&e.region===region&&e.side===side);
     if(existing){
+      if((region==='foot'||region==='leg')&&gazeOnly&&existing.gesture!=='hover')return true;
+      if((region==='foot'||region==='leg')&&!gazeOnly&&existing.gesture==='hover'){existing.footAge=0;existing.amount=0;}
       // Preserve current displacement even when a second tap arrives during
       // recovery: add a bounded impulse, never restart at a neutral keyframe.
       existing.cancelled=false;existing.drive=Math.min(1.25,existing.drive*.52+intensity);existing.age=0;existing.fidget=fidget;
@@ -73,7 +75,7 @@ export function createEmbodiedTouch(){
         if(next>5.5)cancelPreview(e.provisional);
         continue;
       }
-      if(!e.cancelled)e.age+=dt;
+      if(!e.cancelled){e.age+=dt;e.footAge=(e.footAge??0)+dt;}
       e.amount=e.amount*b+e.drive*(a-b)/(1-.062/.29);e.drive*=a;
       if(e.amount<.00065&&e.drive<.00065)events.splice(i,1);
     }
@@ -81,11 +83,15 @@ export function createEmbodiedTouch(){
   function apply(frame,opts={}){
     if(!events.length)return frame;
     const act=frame.activityPose??inert, carried=Math.max(act.read??0,act.eat??0),seated=act.seated??0,nap=act.nap??0;
+    if(footOwner&&!events.includes(footOwner))footOwner=null;
+    const candidates=events.filter(e=>['foot','leg'].includes(e.region)&&e.side&&!e.cancelled&&!e.provisional&&!e.footBlocked&&e.gesture!=='hover');
+    if(!footOwner&&candidates.length===1)footOwner=candidates[0];
     const held=opts.hold===true||!!frame.ownedForearmSupport||!!frame.ownedForearmEgress||!!frame.toyReach;
     const handsFree=held?0:1-smooth(carried),trunk=held?0:handsFree*(1-.70*seated), awake=1-.77*nap;
     const plantedBoth=frame.locomotion==='ground'&&frame.footContacts?.L?.planted&&frame.footContacts?.R?.planted;
     const add=(name,v,max)=>{frame[name]=clamp((frame[name]??0)+v,-max,max);};
-    let active=null,guard=0,lateral=0;
+    let active=null,guard=0,lateral=0;const footRequests=[];
+    const quietFeet=plantedBoth&&!opts.footHeld&&!held&&seated<.001&&carried<.001&&nap<.001&&!frame.tailSupport&&!frame.routeSupport?.active&&!frame.phaseMotion&&!frame.strideProgression&&Number.isFinite(frame.navigation?.yawRate??0)&&Math.abs(frame.navigation?.yawRate??0)<.03&&Array.isArray(frame.rootVelocity)&&Math.hypot(...frame.rootVelocity)<.008;
     for(const e of events){
       const {region,side,gesture,age,fidget}=e;
       const s=side==='L'?-1:side==='R'?1:0;
@@ -112,7 +118,22 @@ export function createEmbodiedTouch(){
           head=s*(region==='hand'?.22:.15);chest=-s*.13;tuck=-.052;
           arm=region==='hand'?-.40:region==='sleeve'?-.30:-.19;sway=-s*.010;break;
         case 'foot':case 'leg':
-          head=s*.18;nod=.16;chest=s*.11;tuck=.053;arm=.075;sway=-s*(region==='foot'?.025:.014);break;
+          head=s*.06;nod=.045;chest=0;tuck=0;arm=0;
+          if(!e.provisional&&!e.cancelled&&side){
+            if(!quietFeet||footOwner!==e)e.footBlocked=true;
+            if(!e.footBlocked){const q={side,amount:val,roll:val*smooth(((e.footAge??0)-.09)/.15)*(region==='foot'?1:.65),guard:fidget};e.footLast=q;footRequests.push(q);}
+            // No new contact actuation in travel. An already raised toe may
+            // finish its release during the existing dual-support load, before
+            // the planner actually frees either shoe. Use measured preload.
+            else if(footOwner===e&&e.footLast&&plantedBoth&&!held&&!opts.footHeld&&seated<.001&&carried<.001&&nap<.001&&!frame.tailSupport&&frame.routeSupport?.active&&frame.routeSupport.phase==='load'&&Math.hypot(...(frame.rootVelocity??[Infinity]))<.008){
+              const d=frame.routeSupport,f=frame.footContacts[d.support],r=frame.rootPosition,y=frame.rootYaw;
+              if(f&&r&&[f.x,f.z,r[0],r[2],y,d.preload].every(Number.isFinite)){const wanted=clamp(.22*Math.abs((f.x-r[0])*Math.cos(y)-(f.z-r[2])*Math.sin(y)),0,.018),ready=Math.max(.0015,.20*wanted),span=wanted-ready;
+                const factor=span>0?1-smooth(Math.abs(d.preload)/span):0;e.releaseFactor=Math.min(e.releaseFactor??1,factor);
+                if(e.releaseFactor>.001){const q=e.footLast;footRequests.push({...q,amount:q.amount*e.releaseFactor,roll:q.roll*e.releaseFactor,release:true});}
+              }
+            }
+          }
+          break;
         case 'shaft':case 'leaf':
           head=s*(.21+.14*fidget);tilt=s*.042;chest=s*.19;tuck=-.047;
           arm=.065;sway=-s*.008;break;
@@ -137,7 +158,7 @@ export function createEmbodiedTouch(){
       // area. A held prop, elbow support or nap keeps its existing owner.
       const shelter=e.region==='torso'&&e.gesture!=='hover'&&handsFree>.001&&nap<.01
         ?clamp(e.amount*handsFree*(.78+.18*e.fidget),0,.94):0;
-      frame.tactile={region:e.region,side:e.side,amount:e.amount*awake,gesture:e.gesture,...((e.provisional||e.cancelled)?{provisional:true}:{}),guarded:guard,lateral:clamp(lateral,-.025,.025),shelter};
+      frame.tactile={region:e.region,side:e.side,amount:e.amount*awake,gesture:e.gesture,...((e.provisional||e.cancelled)?{provisional:true}:{}),guarded:guard,lateral:clamp(lateral,-.025,.025),shelter,...(footRequests.length===1?{foot:footRequests[0]}:{})};
     }
     return frame;
   }

@@ -382,7 +382,7 @@ export function createMotionEngine(options = {}) {
    * Advance the continuous motion controller by `dt` seconds (default 1/60s).
    * Returns a Blender/Three.js-ready PoseFrame object.
    */
-  function step(dtInput = DEFAULT_DT, anatomicalWitness = null) {
+  function step(dtInput = DEFAULT_DT, anatomicalWitness = null, {footHeld=false}={}) {
     const dt = clamp(Number.isFinite(dtInput) ? dtInput : DEFAULT_DT, MIN_DT, MAX_DT);
     updateActivity(dt);
     const gazeTarget = gazeOverride ?? bodyGazeTarget;
@@ -573,7 +573,7 @@ export function createMotionEngine(options = {}) {
     if(strideDriver)frame=strideDriver.after(frame,dt);
     const witness=typeof anatomicalWitness==='function'?anatomicalWitness:null;
     const beforeAnatomical=witness?anatomicalChannels(frame):null;
-    embodiedTouch.step(dt);embodiedTouch.apply(frame,{hasGaze:!!gazeTarget});
+    embodiedTouch.step(dt);embodiedTouch.apply(frame,{hasGaze:!!gazeTarget,footHeld});
     if(witness)witness({timestampMs:frame.timestampMs,before:beforeAnatomical,after:anatomicalChannels(frame)});
     lastFrame = frame;
     stepCount++;

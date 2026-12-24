@@ -404,7 +404,7 @@ function stepBody(dt) {
   if(measureIdle)resourceBodySteps++;
   if(deskController?.active){
     const allowed=deskEligible()&&touchSequence===deskTouch;
-    const base=presentEmptyArms(engine.step(dt),emptyArmReady);deskFrame=deskController.step(base,dt,allowed);
+    const base=presentEmptyArms(engine.step(dt,null,{footHeld:true}),emptyArmReady);deskFrame=deskController.step(base,dt,allowed);
     if(deskCheckTrace&&(deskFrame.phase!==deskLastPhase||deskFrame.failed||!allowed)){deskDiagnostic('step',{allowed,phase:deskFrame.phase??null,failed:!!deskFrame.failed,reason:deskFrame.failedReason??null,touchChanged:touchSequence!==deskTouch,base:deskDiagnosticPose(base)});deskLastPhase=deskFrame.phase;}
     frame=deskFrame.pose;
     deskLabel();
@@ -417,7 +417,8 @@ function stepBody(dt) {
   edgeSource?.advance(frame.rootPosition);
   // Advance the caudal clock only at this body tick. Drawing, hit tests and
   // contact subframe queries consume these same immutable physical offsets.
-  const step=engine.step(dt,ordinaryAnatomicalDraw?w=>{ordinaryEmbodiedWitness=w;}:null), stepSupport=step.routeSupport;
+  const footHeld=floorSitOwner.claimed()||!!airBall?.active()||!!toyLayer?.active();
+  const step=engine.step(dt,ordinaryAnatomicalDraw?w=>{ordinaryEmbodiedWitness=w;}:null,{footHeld}), stepSupport=step.routeSupport;
   // All Q garment roots share one pelvis frame from preparation until a single
   // measured, geometrically continuous release. No per-piece fade or extra clock.
   const standing=presentEmptyArms(step,emptyArmReady);
