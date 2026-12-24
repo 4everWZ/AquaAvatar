@@ -68,3 +68,32 @@ test('embeddable WebGL renderer uses the same authored fold light and restores i
     assert.equal(still.usage,g.gl.STATIC_DRAW);assert.equal(still.writes,0);
   }finally{view.dispose();}
 });
+
+// A near-endpoint author correction can be centimetres wide. Interior morph
+// buckets are still approximate, but exact 0 must restore the base and exact
+// 1 must submit the full authored displacement rather than retain a nearby one.
+test('desktop morph cache submits exact endpoints and traced weights, while retaining interior coalescing',()=>{
+  const asset=parseGlbBrowser(file()),prim=asset.meshes[0].primitives[0],g=record(),view=createBrowserGlRenderer(g.canvas,{traceSurface:true});
+  try{
+    view.setAsset(asset);const p=g.buffers()[0],n=g.buffers()[1];
+    for(const w of [.996374,1,.003626,0]){
+      const f=pose(w,w),before=p.writes;assert.equal(view.render(f,0,false,undefined,false),true);
+      assert.ok(p.writes>before);assert.equal(view.readDrawnSurface(f)?.morphs[0]?.weights[0],w);
+      assert.equal(view.readDrawnSurface(f)?.morphs[0]?.weights[1],w);
+      if(w===1){assert.equal(p.a[0],Math.fround(prim.pos[0]+.25));assert.deepEqual([...n.a],[0,0,1,1,0,0,0,0,1]);}
+      if(w===0){assert.deepEqual([...p.a],[...prim.pos]);assert.deepEqual([...n.a],[...prim.nrm]);}
+    }
+    view.render(pose(.511,.511),0,false,undefined,false);const writes=p.writes;
+    view.render(pose(.514,.514),0,false,undefined,false);assert.equal(p.writes,writes);
+    const f=pose(.514,.514);view.render(f,0,false,undefined,false);assert.equal(view.readDrawnSurface(f)?.morphs[0]?.weights[0],.511);
+  }finally{view.dispose();}
+});
+test('embeddable morph cache restores exact endpoints without removing interior coalescing',()=>{
+  const asset=parseGlb(file()),pr=asset.meshes[0].primitives[0],g=record(),view=createWebGl2AvatarRenderer(g.canvas);
+  try{view.setAsset(asset);const p=g.buffers()[0],n=g.buffers()[1];
+    view.render(pose(.996374,.996374));view.render(pose(1,1));
+    assert.equal(p.a[0],Math.fround(pr.positions[0]+.25));assert.deepEqual([...n.a],[0,0,1,1,0,0,0,0,1]);
+    view.render(pose(.003626,.003626));view.render(pose(0,0));assert.deepEqual([...p.a],[...pr.positions]);assert.deepEqual([...n.a],[...pr.normals]);
+    view.render(pose(.511,.511));const writes=p.writes;view.render(pose(.514,.514));assert.equal(p.writes,writes);
+  }finally{view.dispose();}
+});

@@ -519,7 +519,9 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     const bs = restore?null:faceWeights(targets,pose?.blendShapes);
     let hash = restore?.key??'';
     if(!restore)for (let ti = 0; ti < targets.length; ti++) {
-      hash += resolveMorphWeightBrowser(targets[ti].name, bs, p.defW[ti] ?? 0).toFixed(2) + ',';
+      const w = resolveMorphWeightBrowser(targets[ti].name, bs, p.defW[ti] ?? 0);
+      // Exact empty/full authored targets are physical boundaries, not a rounded cache bucket.
+      hash += (w === 0 || w === 1 ? String(w) : w.toFixed(2)) + ',';
     }
     // The rounded cache key can represent an older, genuinely different buffer.
     if (hash === p.lastMorph && (!restore || restore.weights===p.surfaceWeights)) return;

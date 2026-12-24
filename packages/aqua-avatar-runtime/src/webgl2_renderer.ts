@@ -492,7 +492,8 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
     for (let ti = 0; ti < prim.src.morphTargets.length; ti++) {
       const mt = prim.src.morphTargets[ti];
       const w = resolveMorphWeight(mt.name, bs, prim.defaultWeights[ti] ?? 0);
-      hash += `${w.toFixed(2)},`;
+      // Preserve the authored endpoints; interior values still share their rounded bucket.
+      hash += `${w === 0 || w === 1 ? String(w) : w.toFixed(2)},`;
     }
     if (hash === prim.lastMorphHash) return;
     prim.lastMorphHash = hash;
