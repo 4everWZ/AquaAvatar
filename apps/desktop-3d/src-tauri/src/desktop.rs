@@ -487,6 +487,11 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     app.manage(host);
+    #[cfg(target_os="windows")]
+    {
+        let main=app.get_webview_window("main").ok_or("缺少主窗口")?;
+        crate::interaction::protect_pet_maximize(&main)?;
+    }
     let home_fixture=super::bubble_edge::host::check() && std::env::args().any(|a|a=="--with-home-entry") && super::bubble_edge::host::private_test_desktop();
     let home_path=scratch_data.or_else(||app.path().app_local_data_dir().ok()).map(|p|p.join("home-workbench.json"));
     app.manage(super::home::HomeService::new(home_path,verifying(),home_fixture)?);

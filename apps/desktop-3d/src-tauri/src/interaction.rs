@@ -100,6 +100,33 @@ pub fn desktop_scale(window: Window, percent: f64,visual:Option<EditorVisual>) -
     Ok(actual)
 }
 
+// Win32 DefWindowProc still honors a directly delivered SC_MAXIMIZE even
+// with WS_MAXIMIZEBOX/WS_THICKFRAME absent. Tested on the packaged main HWND;
+// no other window or system-level Snap/keyboard policy is changed.
+#[cfg(all(feature="desktop-tauri",target_os="windows"))]
+pub(crate) fn protect_pet_maximize(window:&tauri::WebviewWindow)->Result<(),String>{
+    use windows_sys::Win32::{
+        Foundation::{HWND,WPARAM,LPARAM,LRESULT},
+        UI::{Shell::{SetWindowSubclass,GetWindowSubclass,RemoveWindowSubclass,DefSubclassProc},
+             WindowsAndMessaging::{WM_NCDESTROY,WM_SYSCOMMAND,SC_MAXIMIZE}},
+    };
+    unsafe extern "system" fn main_shell(hwnd:HWND,msg:u32,wp:WPARAM,lp:LPARAM,id:usize,_ref:usize)->LRESULT{
+        if msg==WM_SYSCOMMAND&&(wp&0xfff0)==SC_MAXIMIZE as usize{return 0;}
+        if msg==WM_NCDESTROY{unsafe {RemoveWindowSubclass(hwnd,Some(main_shell),id);}}
+        unsafe {DefSubclassProc(hwnd,msg,wp,lp)}
+    }
+    if window.label()!="main"{return Err("宠物窗口最大化保护仅限主窗口。".into());}
+    let hwnd=window.hwnd().map_err(|e|e.to_string())?.0 as HWND;
+    const MAIN_GUARD:usize=0xA51C;
+    if unsafe {SetWindowSubclass(hwnd,Some(main_shell),MAIN_GUARD,0)}==0{return Err("宠物窗口最大化保护未安装。".into());}
+    let mut reference=0usize;
+    if unsafe {GetWindowSubclass(hwnd,Some(main_shell),MAIN_GUARD,&mut reference)}==0||reference!=0{
+        unsafe {RemoveWindowSubclass(hwnd,Some(main_shell),MAIN_GUARD);}
+        return Err("宠物窗口最大化保护未确认。".into());
+    }
+    Ok(())
+}
+
 // Explicit owner drag: never ask Windows to enter caption moving/sizing,
 // Snap, or maximize. The only sampled screen point is the physical held
 // mouse location on a real, already-selected pet gesture. No client pixel
