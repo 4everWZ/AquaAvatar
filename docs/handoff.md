@@ -2,7 +2,7 @@
 
 ## 本机试用入口
 
-本机试用版从 `.local/deliveries/current/Aqua.exe` 启动。程序源版本 `679fb89`。夜里重新打开也会醒来；两种形态地坐、小憩、持书均不画占位凳。拖到屏幕边缘只移动角色，Windows 最大化请求不会放大宿主。需要对照上一版时，可直接运行先前交付的 `.local/deliveries/3886b02-preview/Aqua.exe`。日用安装和设备设置未改，不需下载 ZIP。[启动、配置与回滚](../apps/desktop-3d/README.md)
+本机试用版从 `.local/deliveries/current/Aqua.exe` 启动。程序源版本 `1ee728f`；上一固定版 `679fb89` 在 `.local/deliveries/rollback/Aqua.exe`。夜里重新打开也会醒来；两种形态地坐、小憩、持书均不画占位凳。拖到屏幕边缘只移动角色，Windows 最大化请求不会放大宿主。需要对照上一版时，可直接运行先前交付的 `.local/deliveries/3886b02-preview/Aqua.exe`。日用安装和设备设置未改，不需下载 ZIP。[启动、配置与回滚](../apps/desktop-3d/README.md)
 
 ## 已验证的变化
 
@@ -13,7 +13,7 @@
 
 ## 本轮交付条件
 
-阶段 E 的实际活动链已在隔离程序 `2f20956` 通过：Q、常规版读书中撤销表现策略，书的颜色与点击表面同时消失，按原生活修订重新授权后恢复；原有固定试用入口未换。WebGL2 研发候选已在普通零参数窗口验证常规版[同侧点颊→抬手→放回](../evaluations/results/desktop-autonomy.md#真实鼠标命中的身体分区与恢复)，双脚未落地时仍只作基本反应。常规版手臂按本形态长度接入同一真实步相；走到一半改选阅读，会先收步再用双手持书。原生绘制测到的释放边界跳腕从近 95 mm 降至不足 0.6 mm。同一研发线上，Q 空手时会靠向被轻揉的一侧发束、轻眯眼再回正；读书时保住书和手。[8 秒原生采样](../.local/reviews/contact-phrase/q-affection/native-q-affection.mp4)。固定试用入口未换。下一步继续躯干换重、持物动作与自由衣褶；厚尾有向牵引的普通尺寸对照仍未通过。沿用已认可立绘、鲸徽、金边、南瓜裤和尾孔；以同一实际走停输入的正常尺寸对照决定是否替换。现有可试程序保持可用。[研发路线](embodied-roadmap.md) · [实机记录](../evaluations/results/desktop-autonomy.md)
+阶段 E 的实际活动链已在隔离程序 `2f20956` 通过：Q、常规版读书中撤销表现策略，书的颜色与点击表面同时消失，按原生活修订重新授权后恢复。当前 WebGL2 试用版已在普通零参数窗口验证常规版[同侧点颊→抬手→放回](../evaluations/results/desktop-autonomy.md#真实鼠标命中的身体分区与恢复)，双脚未落地时仍只作基本反应。常规版手臂按本形态长度接入同一真实步相；走到一半改选阅读，会先收步再用双手持书。原生绘制测到的释放边界跳腕从近 95 mm 降至不足 0.6 mm。Q 空手时会靠向被轻揉的一侧发束、轻眯眼再回正；读书时保住书和手。[8 秒原生采样](../.local/reviews/contact-phrase/q-affection/native-q-affection.mp4)。此版已通过完整的原生交付检查并替换固定入口。下一步继续躯干换重、持物动作与自由衣褶；厚尾有向牵引的普通尺寸对照仍未通过。沿用已认可立绘、鲸徽、金边、南瓜裤和尾孔；以同一实际走停输入的正常尺寸对照决定是否替换。现有可试程序保持可用。[研发路线](embodied-roadmap.md) · [实机记录](../evaluations/results/desktop-autonomy.md)
 
 ## 当前接入范围
 
