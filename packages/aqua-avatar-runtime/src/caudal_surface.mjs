@@ -147,16 +147,27 @@ export function tailPoseProfiles(pose) {
   };
 }
 
-export function caudalDesired(bind,pose,legPlan,profiles,seated){
+export function caudalDesired(bind,pose,legPlan,profiles,seated,authorizedRest=false){
   const limits=caudalEnvelope(bind,pose,legPlan);
   if(!limits)return null;
+  // The measured long Mature rest has a forward return below the pelvis.
+  // Its neutral J curve may only be selected by the exact loaded rig's
+  // standing/reading owner; all motion and tail controls use the same clock.
+  const authored=authorizedRest===true&&bind.shaft.length===7&&bind.tailLength>.75&&bind.tailLength<1.05&&
+    pose.locomotion==='ground'&&Math.hypot(...(pose.rootVelocity??[Infinity]))<.015&&
+    ['L','R'].every(k=>pose.footContacts?.[k]?.planted===true&&Math.abs(pose.footContacts[k].y)<.001)&&
+    !pose.tailMotionOwned&&!pose.tailSupport&&!pose.caudalElastic&&!pose.phaseMotion?.weight&&
+    !(pose.tailShapeBlend>.001)&&!['shaft','leaf','tail'].includes(pose.tactile?.region)&&
+    Math.max(seated,finite(pose.activityPose?.nap),finite(pose.activityPose?.eat),finite(pose.activityPose?.bite))<.001;
   const segments=bind.shaft.map(i=>{
     const arc=bind.entries[i].tail.arc,p=sampleCurve(profiles.pitch,arc);
     const drive=p*(1-seated)+limit(p,.12)*seated;
-    return [compressAngle(drive,limits.pitch),compressAngle(sampleCurve(profiles.yaw,arc),limits.yaw),compressAngle(sampleCurve(profiles.roll,arc),limits.roll)];
+    const chart=bind.entries[i].tail;
+    const neutralRest=authored?chart.restPitch-chart.smoothPitch:0;
+    return [neutralRest+compressAngle(drive,limits.pitch),compressAngle(sampleCurve(profiles.yaw,arc),limits.yaw),compressAngle(sampleCurve(profiles.roll,arc),limits.roll)];
   });
   const inherited=segments.at(-1)[2],leaf=['L','R'].map(side=>compressAngle(finite(pose['flukeRoll'+side])-inherited,limits.roll*.65));
-  return {owner:bind,rate:limits.rate,segments,leaf};
+  return {owner:bind,rate:limits.rate,segments,leaf,...(authored?{authoredRest:true}:{})};
 }
 
 // Single-skin fixtures only: the current parser/renderer maps all skinned

@@ -317,7 +317,7 @@ async function switchForm(next) {
     // The exact ordinary package pair was verified from the loaded bytes above.
     // The hair chains (and Q's existing fin bones) are independent of the idle
     // scheduling policy, including --full-rate. Do not create new Mature ear weights.
-    const nextLimiter=createCaudalFrameLimiter(asset,{cranial:walking.ordinary||cranialNativeTrial,swingSoleClearance,...(softHemTrial?{cloth:true}:{}),...((leafHoldCheck||gestureSupportRig)?{elastic:true,cloth:true,shaftTissue:true}:{})});
+    const nextLimiter=createCaudalFrameLimiter(asset,{matureAuthoredRest:next==='mature'&&nextRest.reading&&digest===MATURE_ROUNDED_SHA,cranial:walking.ordinary||cranialNativeTrial,swingSoleClearance,...(softHemTrial?{cloth:true}:{}),...((leafHoldCheck||gestureSupportRig)?{elastic:true,cloth:true,shaftTissue:true}:{})});
     const nextFrame=nextLimiter.apply(presentEmptyArms(engine.getState().frame,nextRest.emptyArms),0);
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-label', 'Aqua');
@@ -439,7 +439,11 @@ function stepBody(dt) {
   // In a held read the authored grip follows the current pelvis while shoulders,
   // gaze and the upper arm solve remain free. Blend in/out with the real action.
   const bounded=readingAnchorReady&&supported.activityPose?.read>.15?{...supported,readingAnchor:true}:supported;
-  frame=attachActivity(caudalLimiter.apply(airBall?.body(bounded)??bounded,dt));
+  const standingRest=form==='mature'&&active()&&!footHeld&&!manual&&!finishing&&!feedBlocked&&!nav.moving()&&stroll==null&&
+    !edgeSource&&!deskBridge?.ticket&&!deskBridge?.pending&&!deskApproach?.pending&&flukeBubble.phase()==='idle'&&!stepSupport?.active&&
+    currentLife===currentPosture&&['idle','read'].includes(currentPosture)&&
+    plan.status==='selected'&&plan.modelEpoch===deskModelEpoch&&plan.activity===currentPosture&&plan.support==='feet';
+  frame=attachActivity(caudalLimiter.apply(airBall?.body(bounded)??bounded,dt,{standingRest}));
   if(supportTrial && stepSupport?.failed && !failedHandoff && !nav.moving() && currentPosture!=='idle'){
     failedHandoff=true;
     const token=generation;

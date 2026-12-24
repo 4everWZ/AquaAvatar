@@ -55,3 +55,16 @@ test('ground samples retain original precision, ragged boundaries and joint orde
   }
   assert.equal(packFloorSamples([]).length, 0);
 });
+
+test('rest chart permission is sampled once per body tick and retires along the existing rate',()=>{
+  const owner={},p={locomotion:'ground'};
+  const limiter=createCaudalRateLimiter((pose,rest)=>({owner,rate:.24,segments:[[rest?-.4:0,0,0]],leaf:[0,0],authoredRest:rest}));
+  let frame;for(let i=0;i<120;i++)frame=limiter.apply({...p},1/60,true);
+  assert.equal(frame.caudalKinematic.segments[0][0],-.4);assert.equal(frame.caudalKinematic.authoredRest,true);
+  const tick={...p};const before=limiter.apply(tick,1/60,false);
+  assert.ok(before.caudalKinematic.segments[0][0]>-.4);assert.equal(before.caudalKinematic.authoredRest,undefined);
+  assert.equal(limiter.apply(tick,1/60,true),before,'a repeated tick cannot advance or resurrect a revoked chart');
+  for(let i=0;i<120;i++)frame=limiter.apply({...p},1/60,false);
+  assert.equal(frame.caudalKinematic.segments[0][0],0);
+  limiter.reset();assert.deepEqual(limiter.apply({...p},0,true).caudalKinematic.segments,[[0,0,0]]);
+});

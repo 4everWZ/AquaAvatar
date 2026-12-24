@@ -21,9 +21,9 @@ export const ownedCaudalProfile=(profile,bind)=>profile&&owners.get(profile)===b
 export function createCaudalRateLimiter(desired){
   let previous=null,cachedFrames=new WeakMap();
   return {
-    apply(pose,dt) {
+    apply(pose,dt,authorizedRest=false) {
       if(cachedFrames.has(pose))return cachedFrames.get(pose);
-      const state=desired(pose);
+      const state=desired(pose,authorizedRest);
       if(!state){
         previous=null;
         const frame=pose.locomotion?{...pose,tailLocalPitch:Array(7).fill(0),tailAngles:Array(7).fill(0),tailPitch:Array(7).fill(0),tailRoll:Array(7).fill(0),tailShapeBlend:0,flukeRollL:0,flukeRollR:0}:pose;
@@ -39,7 +39,7 @@ export function createCaudalRateLimiter(desired){
       };
       const tick=clamp(dt,0,.05),step=state.rate*tick;
       previous={segments:target.map((p,i)=>advance(previous.segments[i],p,step)),
-        leaf:advance(previous.leaf,state.leaf,step*.65)};
+        leaf:advance(previous.leaf,state.leaf,step*.65),...(state.authoredRest===true?{authoredRest:true}:{})};
       owners.set(previous,state.owner);
       const frame={...pose,caudalKinematic:previous};cachedFrames.set(pose,frame);return frame;
     },

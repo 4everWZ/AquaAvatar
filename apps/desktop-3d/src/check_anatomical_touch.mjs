@@ -78,6 +78,78 @@ export function standingReadSoles(asset,world){
  const mm=Object.fromEntries(['L','R'].map(side=>[side,1000*Math.min(...shoes[side].map(t=>skinSoleWitness(t,world)[1]))]));
  return {...mm,valid:Object.values(mm).every(y=>Number.isFinite(y)&&y>=-5&&y<=8)};
 }
+// Register once on this exact loaded Mature tail skin. Indices are real
+// base mesh vertices near each fluke's bind-pose underside, not a proxy bone
+// end or a projected silhouette. These six witnesses cannot prove the full
+// surface minimum; reject morph/post-skin tail deformation for this gate.
+const readTailCache=new WeakMap();
+export function registerMatureTailRest(asset){
+ if(!asset?.nodes||!asset?.meshes||!asset?.skins)return null;
+ const cached=readTailCache.get(asset);if(cached)return cached;
+ const owner=asset.nodes.filter(n=>n.name==='Aqua Mature | Pelvis-to-flukes');
+ const o=owner[0],mesh=asset.meshes[o?.mesh],skin=asset.skins[o?.skin];
+ if(owner.length!==1||!mesh||!skin?.ibms||mesh.primitives.length!==1||!/C2 S-curve twin flukes/.test(mesh.name??''))return null;
+ const p=mesh.primitives[0],mat=asset.materials[p.mat]?.name;
+ if(mat!=='Aqua Mature v2 | Sapphire whale tail'||!p.idx?.length||!p.pos?.length||!p.joints||!p.weights||p.targets?.length)return null;
+ const leaf={};for(const side of ['L','R']){
+  const nodes=asset.nodes.filter(n=>n.name==='Aqua_fluke.'+side);
+  if(nodes.length!==1||!skin.joints.includes(nodes[0].i))return null;
+  leaf[side]=nodes[0].i;
+ }
+ const pool={L:[],R:[]};
+ for(const i of new Set(p.idx)){
+  if(!Number.isInteger(i)||i<0||3*i+2>=p.pos.length)return null;
+  const v=Array.from(p.pos.subarray(i*3,i*3+3));let total=0,L=0,R=0;const terms=[];
+  for(let k=0;k<4;k++){
+   const j=p.joints[4*i+k],w=p.weights[4*i+k];if(!w)continue;
+   const b=skin.joints[j],m=skin.ibms[j];if(!Number.isInteger(b)||!m||!Number.isFinite(w)||w<0)return null;
+   total+=w;if(b===leaf.L)L+=w;if(b===leaf.R)R+=w;
+   terms.push([b,(m[0]*v[0]+m[4]*v[1]+m[8]*v[2]+m[12])*w,(m[1]*v[0]+m[5]*v[1]+m[9]*v[2]+m[13])*w,(m[2]*v[0]+m[6]*v[1]+m[10]*v[2]+m[14])*w,w]);
+  }
+  if(!(total>1e-6))continue;
+  const side=L/total>=.6?'L':R/total>=.6?'R':null;if(!side)continue;
+  pool[side].push({i,bind:v,weight:(side==='L'?L:R)/total,terms:terms.map(([b,...t])=>[b,...t.map(x=>x/total)])});
+ }
+ const samples={};
+ for(const side of ['L','R']){
+  const a=pool[side].sort((x,y)=>x.bind[1]-y.bind[1]||x.i-y.i);if(!a.length)return null;
+  const pick=[];for(const x of a){
+   if(x.bind[1]>a[0].bind[1]+.012)break;
+   if(pick.every(y=>Math.hypot(x.bind[0]-y.bind[0],x.bind[2]-y.bind[2])>=.004))pick.push(x);
+   if(pick.length===3)break;
+  }
+  if(pick.length!==3)return null;samples[side]=pick;
+ }
+ const binding={asset,owner:o.i,mesh:o.mesh,primitive:0,material:mat,leaf,samples};
+ readTailCache.set(asset,binding);return binding;
+}
+export function matureTailRestWitness(asset,draw,camera,pose){
+ const b=registerMatureTailRest(asset);
+ if(!b||!draw||!camera||!pose||pose.caudalElastic||!Array.isArray(draw.morphs)||draw.morphs.some(m=>m.mi===b.mesh&&m.pi===b.primitive)||
+   !Number.isSafeInteger(draw.id)||draw.id!==camera.frameId||!Number.isSafeInteger(draw.meshEpoch)||draw.meshEpoch!==camera.meshEpoch||
+   !Number.isFinite(draw.stamp)||!(draw.bodySurfaceLayers&1)||draw.matrices?.length!==asset.nodes.length*16||
+   camera.vp?.length!==16||!camera.vp.every(Number.isFinite)||!(camera.width>0&&camera.height>0))return null;
+ const world=asset.nodes.map((_,i)=>draw.matrices.subarray(i*16,i*16+16)),soles=standingReadSoles(asset,world);if(!soles?.valid)return null;
+ const floor=Math.min(soles.L,soles.R),vp=camera.vp,leaves={};
+ const project=p=>{const at=k=>vp[k]*p[0]+vp[k+4]*p[1]+vp[k+8]*p[2]+vp[k+12],w=at(3);return w>0?[.5+.5*at(0)/w,.5-.5*at(1)/w]:null;};
+ for(const side of ['L','R']){
+  const points=b.samples[side].map(x=>{const v=skinSoleWitness(x.terms,world);return {vertex:x.i,bind:x.bind,weight:x.weight,world:v,uv:project(v),clearanceMm:v[1]*1000-floor};});
+  if(points.some(x=>!x.world.every(Number.isFinite)||!x.uv?.every(Number.isFinite)||!Number.isFinite(x.clearanceMm)))return null;
+  leaves[side]={bone:asset.nodes[b.leaf[side]].name,points,minMm:Math.min(...points.map(p=>p.clearanceMm))};
+ }
+ const authoredRest=pose.caudalKinematic?.authoredRest===true;
+ const feet=Object.fromEntries(['foot.L','foot.R'].map(n=>{const i=asset.nodes.findIndex(x=>x.name===n);return [n,i<0?null:Array.from(world[i].slice(12,15))];}));
+ if(Object.values(feet).some(v=>!v?.every(Number.isFinite)))return null;
+ return {ok:authoredRest&&['L','R'].every(s=>leaves[s].minMm>=0&&leaves[s].minMm<=30),authoredRest,drawId:draw.id,meshEpoch:draw.meshEpoch,stamp:draw.stamp,
+   owner:b.owner,mesh:b.mesh,primitive:b.primitive,material:b.material,camera:{vp:[...vp],width:camera.width,height:camera.height},
+   floorMm:floor,soles,feet,leaves};
+}
+function sameStandingTail(a,b){
+ return !!(a?.ok&&b?.ok&&a.meshEpoch===b.meshEpoch&&a.owner===b.owner&&a.mesh===b.mesh&&a.primitive===b.primitive&&b.drawId>a.drawId&&
+   ['L','R'].every(s=>same(a.leaves[s].points.map(p=>p.vertex),b.leaves[s].points.map(p=>p.vertex)))&&
+   Object.keys(a.feet).every(k=>dist(a.feet[k],b.feet[k])<=2));
+}
+
 export function readPelvis(asset,world){
  const n=asset.nodes.findIndex(q=>/^(?:J_Bip_C_Hips|hips)$/i.test(q.name));
  return n>=0?Array.from(world[n].slice(12,15)):null;
@@ -305,7 +377,7 @@ export async function checkAnatomicalTouch(h){
  // The ordinary RAF branch never advances, retimes or redraws a pose itself.
  // Capture witnesses only in the actual tick after the production render.
  async function livePath(){
-  const live=h.live,pageOnly=live.readingPageOnly===true, cases=[], headCases=[], footCases=[], sheets=new Map();let last=null,request=null,area=null,fault=null,draws=0,readStableSince=null,pageExit=null;
+  const live=h.live,pageOnly=live.readingPageOnly===true, cases=[], headCases=[], footCases=[], sheets=new Map();let last=null,request=null,area=null,fault=null,draws=0,readStableSince=null,pageExit=null,tailWatch=null;
   const restHead=new WeakMap();
   const awaitIt=async(fn,ms,label)=>{
    const t=performance.now();while(!fn()&&performance.now()-t<ms){if(fault)throw fault;await sleep(10)}
@@ -314,9 +386,9 @@ export async function checkAnatomicalTouch(h){
   const shot=draw=>{
    const b=draw.canvas.getBoundingClientRect(),c=document.createElement('canvas');c.width=Math.round(b.width);c.height=Math.round(b.height);
    c.getContext('2d').drawImage(draw.canvas,0,0,c.width,c.height);
-   const p=draw.pose;return {pic:c,t:draw.t,id:draw.id,meshEpoch:draw.meshEpoch,readingAnchor:p.readingAnchor===true,footContacts:p.footContacts,root:[...p.rootPosition],yaw:p.rootYaw,activity:{...p.activityPose},head:[p.headYaw,p.headPitch,p.headRoll],tactile:p.tactile?{...p.tactile}:null,anchors:measures(p,draw.view.readDrawnSurface(p)),shown:draw.view.activityDrawReceipt(p)};
+   const p=draw.pose;return {pic:c,t:draw.t,id:draw.id,meshEpoch:draw.meshEpoch,readingAnchor:p.readingAnchor===true,footContacts:p.footContacts,root:[...p.rootPosition],yaw:p.rootYaw,activity:{...p.activityPose},head:[p.headYaw,p.headPitch,p.headRoll],tactile:p.tactile?{...p.tactile}:null,anchors:measures(p,draw.view.readDrawnSurface(p),draw.view),shown:draw.view.activityDrawReceipt(p)};
   };
-  function measures(p,actualDraw=null){
+  function measures(p,actualDraw=null,view=null){
    const rig=h.rig(),W=actualDraw?rig.nodes.map((_,i)=>actualDraw.matrices.subarray(i*16,i*16+16)):evaluatePoseWorldMatrices(rig.nodes,p),A=getActivityAnchors(rig.nodes,W,p);
    if(p.activityPose?.read>=.999){need(standingReadSupported(p)&&standingReadSoles(rig,W)?.valid,'actual standing read feet missing');if(actualDraw)need(actualDraw.activityDraws?.seat===0&&actualDraw.activityDraws.book===11,'actual held book draw missing');}
    need(A&&A.hands?.length===2&&A.seat,'actual read/hand/seat anchor unavailable');
@@ -334,7 +406,8 @@ export async function checkAnatomicalTouch(h){
     pageLook={angleDeg:deg(Math.acos(Math.max(-1,Math.min(1,forward.reduce((x,v,k)=>x+v*ray[k],0))))),
       pitchDeg:deg(Math.atan2(-forward[1],Math.hypot(forward[0],forward[2]))),page,origin};
    }
-   return {pageLook,drawnBook:actualDraw?.activityDraws?.book??null,hands:A.hands.map(q=>[...q]),seat:[...A.seat],pelvis:readPelvis(rig,W),wrist:ids.map(i=>pos(W,i)),ids,book:readingBookFrame(A,p.activityPose?.read??0)};
+   const tailRest=pageOnly&&actualDraw&&view?matureTailRestWitness(rig,actualDraw,view.viewProjection(),p):null;
+   return {pageLook,tailRest,drawnBook:actualDraw?.activityDraws?.book??null,hands:A.hands.map(q=>[...q]),seat:[...A.seat],pelvis:readPelvis(rig,W),wrist:ids.map(i=>pos(W,i)),ids,book:readingBookFrame(A,p.activityPose?.read??0)};
   }
   function isolatedShelter(p,m){
    const q=p.tactile?{...p,tactile:{...p.tactile,shelter:0}}:p,
@@ -357,6 +430,13 @@ export async function checkAnatomicalTouch(h){
     last={...d,t:performance.now(),raf:d.time,id:v.frameId,meshEpoch:v.meshEpoch};draws++;
     if(readingStable(d.pose))readStableSince??=d.time;else readStableSince=null;
     if(request){request.result=shot(last);request=null;}
+    if(tailWatch?.released&&!tailWatch.claim&&trace().accepted>tailWatch.before.accepted){
+     const p=d.pose,t=p.tactile,matched=matchingTactile(tailWatch.detail,t)&&(t.amount??0)>.003;
+     if((p.tailMotionOwned===true||matched)&&p.caudalKinematic?.authoredRest!==true){
+      const a=d.view.readDrawnSurface(p);need(a?.id===last.id&&a.meshEpoch===last.meshEpoch,'actual tail owner draw missing');
+      tailWatch.claim={drawId:a.id,meshEpoch:a.meshEpoch,stamp:a.stamp,tailMotionOwned:p.tailMotionOwned===true,matchedTactile:!!matched,authoredRest:false,tactile:t?{region:t.region,side:t.side,amount:t.amount}:null};
+     }
+    }
     if(!area)return;
     const p=d.pose,t=p.tactile,matches=matchingTactile(area.detail,t);
     if(area.startEventSeq!==null&&!area.released){
@@ -539,6 +619,9 @@ export async function checkAnatomicalTouch(h){
       pageAttention={quiet:q,peak,back,drawIds:[area.quiet.id,area.pagePeak?.id??null,recovered.id],bookCurrent:[area.quiet,area.pagePeak,recovered].every(drawBook)};
       pageAttention.ok=!!(q&&peak&&back&&pageAttention.bookCurrent&&q.angleDeg<12&&peak.angleDeg-q.angleDeg>8&&q.pitchDeg-peak.pitchDeg>8&&back.angleDeg<12&&Math.abs(back.angleDeg-q.angleDeg)<5);
       if(!pageAttention.ok)f.push('Mature actual book aim, visible sleeve gaze priority or return to page missing');
+      const a=area.quiet,b=area.pagePeak,c=recovered;
+      pageAttention.tailRest={ok:sameStandingTail(a.anchors.tailRest,b?.anchors.tailRest)&&sameStandingTail(b?.anchors.tailRest,c.anchors.tailRest)&&same(a.footContacts,b?.footContacts)&&same(a.footContacts,c.footContacts)};
+      if(!pageAttention.tailRest.ok)f.push('actual standing read tail underside or shoe support changed');
      }
      const pics=[area.quiet,cranial?(area.fastShot??pressed):pressed,pageOnly?(area.pagePeak??area.peak):area.peak,recovered];
      if(!pics.every((p,i)=>!i||p.id>pics[i-1].id))f.push('missing ordered actual drawn phases');
@@ -552,12 +635,42 @@ export async function checkAnatomicalTouch(h){
      await h.controls.probe(null);area=null;await h.posture('idle');
      await awaitIt(()=>last&&eligible(last.pose,'idle')&&Math.abs(last.pose.headPitch)<.08,6000,'Mature page owner release');
      const idle=await next('Mature book retired'),readback=idle.shown;
-     pageExit={drawId:idle.id,book:idle.anchors.drawnBook,selectedObject:readback?.object??null,headPitch:idle.head[1],read:idle.activity.read};
+     pageExit={drawId:idle.id,meshEpoch:idle.meshEpoch,book:idle.anchors.drawnBook,selectedObject:readback?.object??null,headPitch:idle.head[1],read:idle.activity.read,tailRest:idle.anchors.tailRest};
      pageExit.ok=idle.anchors.drawnBook===0&&readback?.object!== 'book'&&idle.activity.read<.01&&Math.abs(idle.head[1])<.08;
      if(!pageExit.ok)issues.push({form,reason:'Mature retired book page carried into idle'});
+     pageExit.ok&&=sameStandingTail(cases[0]?.stages?.[3]?.anchors.tailRest,idle.anchors.tailRest)&&same(cases[0]?.stages?.[3]?.footContacts,idle.footContacts);
+     if(!pageExit.ok)issues.push({form,reason:'Mature authored tail not restored on actual idle draw'});
+     if(pageExit.ok){
+      await sleep(2100);
+      const isTail=q=>q.part==='tail'&&['leaf','shaft','tail'].includes(q.detail?.region);
+      let target=pick(scan().data,isTail);
+      if(!target)pageExit.tailTouch={tested:false,reason:'no tail material exposed in normal idle camera'};
+      else{
+       const current=await next('Mature tail before touch');
+       need(sameStandingTail(idle.anchors.tailRest,current.anchors.tailRest),'idle tail lost before contact');
+       target=pick([target,...scan().data],isTail);need(target,'previously exposed tail target became unavailable');
+       const before=trace();tailWatch={detail:target.q.detail,before,released:null,claim:null};
+       const raw=await tap(target.p);tailWatch.released=raw.up.at;
+       need(raw.move.trusted&&raw.down.trusted&&raw.up.trusted&&raw.move.route===false&&key(raw.up.hit)===key(target.q),'actual trusted tail hit missing');
+       await awaitIt(()=>tailWatch.claim&&trace().receipts>before.receipts,h.doubleClickMs+1800,'tail ownership transfers on real ordinary draw');
+       const claimed=tailWatch.claim;tailWatch=null;
+       await awaitIt(()=>last&&eligible(last.pose,'idle')&&last.pose.caudalKinematic?.authoredRest===true,8500,'tail owner releases to authored rest');
+       let restored=null;
+       for(let i=0;i<8;i++){
+        restored=await next('Mature tail restored');
+        if(restored.anchors.tailRest?.ok)break;
+        await sleep(250);
+       }
+       const counts=tally(before,trace()),ok=counts.attempts===1&&counts.receipts===1&&counts.accepted===1&&!counts.bubbleRequests&&!counts.dragRequests&&
+         claimed.meshEpoch===current.meshEpoch&&restored.meshEpoch===current.meshEpoch&&claimed.drawId>current.id&&restored.id>claimed.drawId&&sameStandingTail(current.anchors.tailRest,restored.anchors.tailRest)&&
+         same(current.footContacts,restored.footContacts)&&dist(current.root,restored.root)<=2&&restored.anchors.drawnBook===0;
+       pageExit.tailTouch={tested:true,ok,detail:target.q.detail,point:target.p,trusted:raw.up.trusted,counts,before:current.anchors.tailRest,claim:claimed,restored:restored.anchors.tailRest};
+       if(!ok){pageExit.ok=false;issues.push({form,reason:'Mature actual tail contact did not return to its authored neutral support'});}
+      }
+     }
     }
    }catch(error){issues.push({form,reason:String(error)});h.controls.cancelInput();if(downAttempt)await rawEvent('pointerup',downAttempt,0);}
-   finally{live.stop();area=null;request=null;last=null;await h.controls.probe(null);}
+   finally{live.stop();area=null;request=null;last=null;tailWatch=null;await h.controls.probe(null);}
    if(images.length){
     const w=images[0].pics[0].pic.width,ht=images[0].pics[0].pic.height,s=document.createElement('canvas');s.width=w*4;s.height=images.length*(ht+30);
     const ctx=s.getContext('2d');ctx.fillStyle='#edf2f8';ctx.fillRect(0,0,s.width,s.height);ctx.font='14px sans-serif';ctx.fillStyle='#152337';

@@ -564,6 +564,9 @@ export function createMotionEngine(options = {}) {
     frame.activityPose = { seated, read, nap, eat, bite };
     if(seated>.01||frame.locomotion!=='ground'||Math.hypot(...frame.rootVelocity)>.015)tailSupport=false;
     frame.tailSupport=tailSupport;
+    // Explicit tail intent/support or real tail touch retires subordinate
+    // resting charts. Ordinary expressive tail drive continues as before.
+    frame.tailMotionOwned=!!tail||tailSupport||tailTouch>.01;
     // Breathing has its own clock, independent of strides and menu changes.
     // Keep the head level as the ribcage rises over the planted pelvis.
     if (controlledHeight) {

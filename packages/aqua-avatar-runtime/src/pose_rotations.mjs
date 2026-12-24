@@ -150,7 +150,7 @@ function garmentPose(pose, envelope) {
   return display;
 }
 
-export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftTissue=false,swingSoleClearance=true,cranial=false}={}){
+export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftTissue=false,swingSoleClearance=true,cranial=false,matureAuthoredRest=false}={}){
   prepareTailFloorSamples(asset);
   if(swingSoleClearance)prepareSwingSoleClearance(asset);
   const bind=bindCache.get(asset.nodes);
@@ -163,8 +163,8 @@ export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftT
     return [root[0]+(leg.pelvisShift?.[0]??0),Math.max(0,root[1])+leg.pelvisOffset,root[2]+(leg.pelvisShift?.[2]??0)];
   }):null;
   const soft=geometry?createElasticProfileController(asset,geometry,{shaftTissue}):null;
-  const limiter=createCaudalRateLimiter(pose=>caudalDesired(bind,pose,planLegs(bind,pose),tailPoseProfiles(pose),
-    Math.max(0,Math.min(1,finite(pose.activityPose?.seated)))));
+  const limiter=createCaudalRateLimiter((pose,standingRest)=>caudalDesired(bind,pose,planLegs(bind,pose),tailPoseProfiles(pose),
+    Math.max(0,Math.min(1,finite(pose.activityPose?.seated))),matureAuthoredRest===true&&standingRest===true));
   let progress=0, cached=new WeakMap(), latest=null, observed=null, samples=null, clock=0, sequence=0, previous=null, measurement=null,pendingScan=null;
   // Only the explicit local controller can request this posture. No desktop data
   // or broad floor forces are involved. Calibrations are for the measured rigs.
@@ -177,14 +177,14 @@ export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftT
     Math.hypot(...(pose.rootVelocity??[Infinity]))<.015 &&
     ['L','R'].every(side=>pose.footContacts?.[side]?.planted===true);
   return {
-    apply(pose,dt) {
+    apply(pose,dt,{standingRest=false}={}) {
       if(cached.has(pose)) return cached.get(pose);
       const requested=eligible(pose),tick=Math.max(0,Math.min(.05,finite(dt)));
       progress=Math.max(0,Math.min(1,progress+(requested?1:-1)*tick/1.2));
       const weight=progress*progress*(3-2*progress);
       const input=weight>0?{...pose,tailLocalPitch:Array.from({length:7},(_,i)=>finite(pose.tailLocalPitch?.[i])+depth*weight*pattern[i])}:pose;
       // Cloth reads the physical body tick. FK, support and repeated renders then share the same frame.
-      const baseFrame=limiter.apply(skirts?skirts.apply(input,dt):input,dt);
+      const baseFrame=limiter.apply(skirts?skirts.apply(input,dt):input,dt,standingRest===true);
       const frame=cranialMotion?cranialMotion.apply(baseFrame,tick):baseFrame;
       if(frame.caudalKinematic) frame.caudalKinematic.supportWeight=weight;
       if(soft){
