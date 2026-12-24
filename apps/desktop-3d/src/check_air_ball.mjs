@@ -44,7 +44,7 @@ export function createHandBallLookObserver(h){
   const targetDir=s.ball&&unit(subtract(s.ball.center,s.eye));assert(headForward&&restForward,'invalid head direction');
   return {...s,headForward,restForward,headTravel:angle(headForward,restForward),directionGain:targetDir?angle(restForward,targetDir)-angle(headForward,targetDir):null,
    wristDistance:s.ball?{L:distance(s.wrists.L,s.ball.center),R:distance(s.wrists.R,s.ball.center)}:null,
-   footTravelMm:1000*Math.max(...s.feet.map((v,i)=>distance(v,b.s.feet[i]))),rootTravel:distance(s.root,b.s.root)};
+   footTravelMm:feetDelta(s,session.offer??s),rootTravel:distance(s.root,(session.offer??s).root)};
  }
  function matched(s,life){
   if(!s.ball||!life||life.lease!==session.lease||Math.abs(s.ball.radius-life.radius)>1e-8)return false;
@@ -55,11 +55,14 @@ export function createHandBallLookObserver(h){
   return t>=-1e-6&&t<=1+1e-6&&distance(s.ball.center,life.from.map((v,i)=>v+path[i]*t))<1e-6;
  }
  const actualTarget=s=>s.targetError!==null&&s.targetError<1e-6;
+ const feetDelta=(a,b)=>1000*Math.max(...a.feet.map((v,i)=>distance(v,b.feet[i])));
+ const contactBits=s=>s?.planted.reduce((m,x,i)=>m+(x?1<<i:0),0)??null;
+ const mm=x=>Number.isFinite(x)?Math.round(x*1000)/1000:null;
  return {
-  baseline(ifMoved=false){
-   if(h.active())return;const p=h.frame(),owner=h.lookState();
-   if(ifMoved&&baseline?.s.form===h.form()&&baseline.s.modelEpoch===owner.modelEpoch&&distance(p.rootPosition,baseline.s.root)<.005&&Math.abs(p.rootYaw-baseline.s.rootYaw)<.03)return;
-   const s=read();if(!ifMoved)assert(!s.ball&&!s.target,'old ball/gaze survived ready or form switch');if(!s.ball&&!s.target&&s.loc==='ground')baseline=seed(s,'actual prior no-ball draw');
+  baseline(optional=false){
+   if(h.active())return;
+   const s=read();if(!optional)assert(!s.ball&&!s.target,'old ball/gaze survived ready or form switch');
+   if(!s.ball&&!s.target&&s.loc==='ground')baseline=seed(s,'actual prior no-ball draw');
   },
   begin(offer,picture){
    const p=h.frame(),owner=h.lookState();
@@ -110,12 +113,21 @@ export function createHandBallLookObserver(h){
    const c=a.contact,contactBound=!!(c&&receipt.revision===2&&receipt.spent&&c.request.lease===receipt.lease&&c.request.mesh===hit.mesh&&c.request.primitive===hit.primitive&&c.request.triangle===hit.triangle&&hit.visiblePixels>0);
    const directionObserved=!!(a.offer?.ballNeighborhoodAlphaSamples>0&&actualTarget(a.offer)&&a.approach&&c&&actualTarget(a.approach)&&actualTarget(c.sample)&&Math.max(a.approach.directionGain??-1,c.sample.directionGain??-1)>.035);
    const followObserved=!!(a.follow&&a.follow.directionGain>.025&&actualTarget(a.follow)&&a.follow.drawId>(c?.sample.drawId??0));
-   const samples=[...a.samples,...(rest?[rest]:[])];const supportKept=!!(samples.length&&samples.every(s=>s.loc==='ground'&&s.planted.every(Boolean)&&s.footTravelMm<8&&s.rootTravel<.02));
-   const earlyHead=a.early.find(s=>s.directionGain>.005&&actualTarget(s)&&s.reach<=.001);
+   const samples=[...a.samples,...(rest?[rest]:[])],pre=a.base?.s,offer=a.offer;
+   // Arrival can leave both ankles changing at the same root position. Check
+   // the last submitted no-toy pose against the first offer AND check the
+   // entire sampled reach/follow/recovery against that offer, separately.
+   const before=pre&&!pre.ball&&offer&&pre.drawId<offer.drawId?pre:null;
+   const preAnkle=before?feetDelta(offer,before):null,preRoot=before?distance(offer.root,before.root):null;
+   const supportKept=!!(before&&before.planted.every(Boolean)&&preAnkle<8&&preRoot<.02&&samples.length&&samples.every(s=>s.loc==='ground'&&s.planted.every(Boolean)&&s.footTravelMm<8&&s.rootTravel<.02));
+   const earlyHead=a.early.find(s=>s.drawId>offer?.drawId&&s.directionGain-(offer?.directionGain??0)>.005&&actualTarget(s)&&s.reach<=.001);
+   const phases=[offer,a.firstReach,a.approach,c?.sample,a.follow,rest];
    const report={lease:a.lease,modelEpoch:a.base?.s.modelEpoch,baseline:a.base?.source,contactBound,directionObserved,followObserved,recovered:!!rest,supportKept,firstHeadBeforeReach:!!(earlyHead&&a.firstReach&&earlyHead.drawId<a.firstReach.drawId),
     // Keep the IPC receipt small. Full hand/triangle data lives in the same row;
     // the image keeps the actual character, not repeated matrices or point clouds.
     phaseDraws:[a.offer,earlyHead,a.firstReach,a.approach,c?.sample,a.follow,rest].map(s=>s?.drawId??null),
+    preOffer:before?{draw:before.drawId,elapsedMs:Math.round(offer.at-before.at),ankleMm:mm(preAnkle),rootMm:mm(preRoot*1000),planted:contactBits(before)}:null,
+    ankleMm:phases.map(s=>mm(s?.footTravelMm)),planted:phases.map(contactBits),
     phaseHeadDeg:[a.approach,c?.sample,a.follow,rest].map(s=>s?Math.round(s.headTravel*18000/Math.PI)/100:null),
     towardBallDeg:[a.approach,c?.sample,a.follow].map(s=>s?.directionGain==null?null:Math.round(s.directionGain*18000/Math.PI)/100),
     movedBallMm:a.follow?Math.round(distance(a.follow.ball.center,receipt.from)*100000)/100:null,
@@ -272,7 +284,6 @@ export async function checkAirBall(h){
    while(dt>.0001){const d=Math.min(dt,1/60);h.step(d);dt-=d;}
    // Driving the actual controller/host matters here: never feed its target back as arrival.
    h.render();
-   if(!h.active()&&!h.nav.moving()&&h.frame().locomotion==='ground')attention?.baseline(true);
    // Read the preceding accepted position from the real navigation adapter (its
    // last native HWND response). Copy this canvas synchronously, before the next
    // host move/compositor task can clear the visible WebGL drawing buffer.
@@ -287,7 +298,11 @@ export async function checkAirBall(h){
    }
    const ended=await h.followTravel();if(ended)arrival=ended;
    if(!h.active())demonstrationFaded=true;
-   if(time-lastPoll>900){lastPoll=time;const life=await h.poll();if(life){latest=life;
+   if(time-lastPoll>900){lastPoll=time;
+    // This native poll can issue the next offer. The preceding *actual* draw
+    // is its control even when the final settling step kept root/yaw fixed.
+    if(!h.active()&&!h.nav.moving()&&h.frame().locomotion==='ground')attention?.baseline(true);
+    const life=await h.poll();if(life){latest=life;
     if(life.motion){assert(life.toys==null&&life.motion_source==='offline','owner/pearl/model route was substituted for an autonomous offline stroll');if(!motion){motion={from:t0,to:life.motion.point,revision:life.revision};assert(motion.to[1]===1,'registered outing chose an unsupported destination '+JSON.stringify({form,t0,initialRoute,motion}));}else{assert(same(life.motion.point,motion.to),'the verified outing changed destination before earning a toy');}}
    }}
    opportunities.push(...h.trace().filter(e=>e.stage==='private opportunity'));

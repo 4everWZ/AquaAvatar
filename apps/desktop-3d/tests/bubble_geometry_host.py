@@ -929,7 +929,11 @@ def main():
                         if opts.with_own_hand_journey:
                             for case in ('actual rendered touch','opposite visible hand','spontaneous hand play after real walk'):
                                 a=entries[case].get('attention')
-                                assert a and a['contactBound'] and a['directionObserved'] and a['followObserved'] and a['recovered'] and a['supportKept'],(form,case,a)
+                                if not a or not all(a.get(k) for k in ('contactBound','directionObserved','followObserved','recovered','supportKept')):
+                                    dst=runtime/'hand-play-initiative';dst.mkdir(parents=True,exist_ok=True)
+                                    (dst/'air-ball-attention-rejected.json').write_text(json.dumps(witness,ensure_ascii=False,indent=2),encoding='utf-8')
+                                    raise AssertionError((form,case,a))
+                            assert any(entries[k]['attention']['firstHeadBeforeReach'] for k in ('actual rendered touch','opposite visible hand')),form
                             assert all(entries[k].get('attentionCleared') is True for k in ('owner nudge','chat cancellation','expired display frame')),form
                         hits=[entries[k]['evidence'] for k in ('actual rendered touch','opposite visible hand')]
                         assert {h['side'] for h in hits}=={'L','R'} and all(h['visiblePixels']>0 and h['distance']<=h['radius']<h['previous'] for h in hits),form
