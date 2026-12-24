@@ -97,7 +97,7 @@ function fallbackNavigation(q, relative, urgency, phase, omega) {
  */
 export function createMotionEngine(options = {}) {
   const gait=options.groundedGaitEnabled===true?createGroundedGait():null;
-  const routeSupport=options.routeSupportEnabled===true?createRouteSupport():null;
+  const routeSupport=options.routeSupportEnabled===true?createRouteSupport({qCruiseMode:options.qCruiseMode}):null;
   const policy = createNeuralPolicy(options.weights);
   const navigationWeights = options.navigationWeights ?? options.weights?.navigation;
   const navigationPolicy = navigationWeights ? createNavigationPolicy(navigationWeights) : undefined;

@@ -2,6 +2,7 @@ import {finite,soften,quatMul,quatEuler,quatInverse,quatAxisAngle,rotateVector,a
 import {bindPelvisDrape,restorePelvisDrape,measurePelvisDrape} from "./pelvis_drape.mjs";
 import {limbBinding,planLegs,planArm} from './limb_ik.mjs';
 import {calibrateSwingSoles,limitSwingSolePitch} from './sole_clearance.mjs';
+import {measureQFloorChord} from './sole_probe.mjs';
 import {createClothDynamics,ownedClothProfile} from './cloth_dynamics.mjs';
 import {bindLeafContact,prepareElasticGeometry,createElasticProfileController,elasticProfile,cacheElasticWorld,readElasticWorld,groundedVerticalBound,groundedSkinLowerBound} from './caudal_elastic.mjs';
 import {caudalEnvelope,packFloorSamples,compressAngle,createCaudalRateLimiter,ownedCaudalProfile} from './caudal_kinematics.mjs';
@@ -865,7 +866,7 @@ function minimumSkinY(samples, world) {
 }
 
 /** Immutable form-specific data; calculate once when the actual asset loads. */
-export function getGroundNeutralFootCalibration(nodes,half=.062){
+export function getGroundNeutralFootCalibration(nodes,half=.062,qAsset){
   let bind=bindCache.get(nodes);if(!bind){bind=prepareBind(nodes);bindCache.set(nodes,bind);}
   if(!bind.legs||!bind.legPivot||!Number.isFinite(half)||half<=0)return null;
   const scale=Math.abs(bind.legs.R.positions[2][0]-bind.legs.L.positions[2][0])/(2*half);
@@ -876,7 +877,14 @@ export function getGroundNeutralFootCalibration(nodes,half=.062){
     const length=Math.hypot(...subtract(knee,hip))+Math.hypot(...subtract(ankle,knee));
     return [side,{hip:[...hip],ankle:[...ankle],length,neutralVertical:hip[1]-ankle[1]}];
   }));
-  return {scale,half,drapeRoots:bind.pelvisDrape?.size??0,pivot:xz(bind.legPivot),ankleL:xz(bind.legs.L.positions[2]),ankleR:xz(bind.legs.R.positions[2]),legs};
+  const cal={scale,half,drapeRoots:bind.pelvisDrape?.size??0,pivot:xz(bind.legPivot),ankleL:xz(bind.legs.L.positions[2]),ankleR:xz(bind.legs.R.positions[2]),legs};
+  if(qAsset!==undefined){
+    if(qAsset?.nodes!==nodes||!cal.drapeRoots)return null;
+    const feet=Object.fromEntries(['L','R'].map(s=>[s,bind.legs[s].indexes[2]]));
+    const chord=measureQFloorChord(qAsset,feet,evaluatePoseWorldMatrices(nodes,{}));if(chord===null)return null;
+    cal.qSoleChordM=chord;
+  }
+  return cal;
 }
 
 /** World controller targets whose actual rendered ankle geometry equals

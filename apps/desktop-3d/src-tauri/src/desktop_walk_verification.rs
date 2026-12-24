@@ -51,8 +51,13 @@ fn config(args: &[String]) -> Option<WalkConfig> {
             "--with-walk-form=chibi" | "--with-walk-form=mature" if form.is_none() => {
                 form = Some(if arg.ends_with("=chibi") {"chibi"} else {"mature"});
             }
-            "--with-walk-mode=baseline" | "--with-walk-mode=scale" | "--with-walk-mode=body" | "--with-walk-mode=support" | "--with-walk-mode=footfall" if mode.is_none() => {
-                mode = Some(if arg.ends_with("=baseline") {"baseline"} else if arg.ends_with("=scale") {"scale"} else if arg.ends_with("=support") {"support"} else if arg.ends_with("=footfall") {"footfall"} else {"body"});
+            "--with-walk-mode=baseline" | "--with-walk-mode=scale" | "--with-walk-mode=body" | "--with-walk-mode=support" | "--with-walk-mode=footfall" | "--with-walk-mode=qslow" | "--with-walk-mode=qstride" if mode.is_none() => {
+                mode = Some(match arg.as_str(){
+                    "--with-walk-mode=baseline"=>"baseline", "--with-walk-mode=scale"=>"scale",
+                    "--with-walk-mode=body"=>"body", "--with-walk-mode=support"=>"support",
+                    "--with-walk-mode=footfall"=>"footfall", "--with-walk-mode=qslow"=>"qslow",
+                    "--with-walk-mode=qstride"=>"qstride", _=>unreachable!(),
+                });
             }
             "--with-walk-desk-handoff" if !desk => desk = true,
             "--with-walk-mirror" if !mirrored => mirrored = true,
@@ -63,6 +68,7 @@ fn config(args: &[String]) -> Option<WalkConfig> {
     }
     let (form, mode) = (form?, mode?);
     (required.into_iter().all(|x|x) && (mode!="footfall" || form=="mature")
+        && (!matches!(mode,"qslow"|"qstride") || form=="chibi")
         && (!desk || form=="chibi" && mode=="support" && !finish && !mirrored)
         && control==(mode=="baseline")).then_some(WalkConfig{form,mode,finish,mirrored,desk})
 }
@@ -234,7 +240,7 @@ fn same_walk_record(a:&MotionRecord,b:&MotionRecord)->bool{
 fn report_cfg_ok(cfg:WalkConfig,report:&serde_json::Value)->bool{
     let actual=&report["cfg"];
     report.is_object()&&report["schema"]=="private-native-walk-v1"&&actual["form"]==cfg.form
-        &&actual["mode"]==cfg.mode&&actual["seed"].as_u64()==Some(cfg.seed())&&actual["deskHandoff"].as_bool()==Some(cfg.desk)
+        &&actual["mode"]==cfg.mode&&actual["figureFinish"]==(if cfg.finish {"skin-contact"} else {"painted"})&&actual["seed"].as_u64()==Some(cfg.seed())&&actual["deskHandoff"].as_bool()==Some(cfg.desk)
         &&serde_json::from_value::<[f64;2]>(actual["start"].clone()).is_ok_and(|p|near(p,cfg.start(),1e-12))
         &&serde_json::from_value::<[f64;2]>(actual["target"].clone()).is_ok_and(|p|near(p,cfg.target(),1e-12))
 }
@@ -297,6 +303,20 @@ mod tests{
         opposite.push("--with-walk-mirror".into());assert!(config(&opposite).is_none());
         assert!(config(&flags("mature","footfall")).is_some());
         assert!(config(&flags("chibi","footfall")).is_none());
+        for mode in ["qslow","qstride"]{
+            let a=flags("chibi",mode);let c=config(&a).unwrap();assert_eq!((c.form,c.mode),("chibi",mode));
+            assert!(config(&flags("mature",mode)).is_none());
+            assert!(!desk_args(&a));
+            for flag in ["--with-walk-control","--with-walk-desk-handoff","--with-own-desk-check","--with-walk-mode=qslow","--with-walk-mode=qstride","--anything"]{
+                let mut bad=a.clone();bad.push(flag.into());assert!(config(&bad).is_none());
+            }
+            let mut mirror=a.clone();mirror.push("--with-walk-mirror".into());let m=config(&mirror).unwrap();
+            assert_eq!((m.start(),m.target(),m.seed()),(TARGET,START,1));
+            let mut report=serde_json::json!({"schema":"private-native-walk-v1","cfg":m.json()});
+            assert!(report_cfg_ok(m,&report));assert!(!report_cfg_ok(c,&report));
+            report["cfg"]["figureFinish"]="skin-contact".into();assert!(!report_cfg_ok(m,&report));
+            mirror.push("--with-walk-mirror".into());assert!(config(&mirror).is_none());
+        }
         assert!(config(&flags("q","body")).is_none());
         assert!(config(&flags("chibi","candidate")).is_none());
     }

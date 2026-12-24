@@ -29,16 +29,18 @@ const bootStatus = invoke('desktop_status');
 const previewStatus = await bootStatus.catch(()=>null);
 const walkReview = previewStatus?.groundWalkCheck;
 const footfallTrial = walkReview?.mode === 'footfall' && walkReview?.form === 'mature';
-const supportTrial = walkReview?.mode === 'support' || footfallTrial;
+const qCruiseMode = walkReview?.form === 'chibi' && ['qslow','qstride'].includes(walkReview?.mode) ? walkReview.mode : undefined;
+const supportTrial = walkReview?.mode === 'support' || footfallTrial || qCruiseMode!==undefined;
 const swingSoleClearance = walkReview?.mode !== 'baseline'; // isolate the owner-tested 3886b02 foot policy in this single control
 let drapeOwned = false, failedHandoff = false;
 const figureFinish = previewStatus?.figureFinish === 'skin-contact' ? 'skin-contact' : 'painted';
 async function loadEngine() {
   try {
     const navigationWeights = await invoke('navigation_weights');
-    return createMotionEngine({ navigationWeights, restYaw: 0, horizontalNavigationLimit:64, groundedGaitEnabled:walkReview?.mode==='body',routeSupportEnabled:supportTrial });
-  } catch {
-    return createMotionEngine({ restYaw: 0, horizontalNavigationLimit:64, groundedGaitEnabled:walkReview?.mode==='body',routeSupportEnabled:supportTrial });
+    return createMotionEngine({ navigationWeights, restYaw: 0, horizontalNavigationLimit:64, groundedGaitEnabled:walkReview?.mode==='body',routeSupportEnabled:supportTrial,qCruiseMode });
+  } catch(error) {
+    if(qCruiseMode!==undefined)throw error; // A measured Q trial requires the fitted navigation weights.
+    return createMotionEngine({ restYaw: 0, horizontalNavigationLimit:64, groundedGaitEnabled:walkReview?.mode==='body',routeSupportEnabled:supportTrial,qCruiseMode });
   }
 }
 const engine = await loadEngine();
@@ -221,15 +223,19 @@ async function switchForm(next) {
     stage = 'read ' + next;
     const nextEpoch=deskEnabled?await invoke('avatar_begin_load',{form:next}):deskModelEpoch+1;
     const raw = await invoke('avatar_asset', {form:next,modelEpoch:nextEpoch});
+    let digest;
+    const modelDigest=async()=>digest??=(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw instanceof ArrayBuffer?raw:new Uint8Array(raw))),v=>v.toString(16).padStart(2,'0')).join(''));
+    if(qCruiseMode!==undefined&&(next!=='chibi'||!crypto.subtle||await modelDigest()!==combinedDeskModelSha))
+      throw Error('This Q walking trial requires the exact measured packaged model.');
     if(surfacePipeSource!==null){
       if(next!=='chibi'||!crypto.subtle||!/^[a-f0-9]{64}$/.test(surfacePipeSource))throw Error('Certified Chibi source unavailable.');
-      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw instanceof ArrayBuffer?raw:new Uint8Array(raw))),v=>v.toString(16).padStart(2,'0')).join('');
+      const digest=await modelDigest();
       if(digest!==surfacePipeSource)throw Error('Displayed asset does not match the surface certificate.');
     }
     const asset = parseGlbBrowser(raw);
     let nextDesk=null;
     if(deskEnabled&&(next==='chibi'||(matureDeskTrial&&next==='mature'))&&crypto.subtle){
-      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw instanceof ArrayBuffer?raw:new Uint8Array(raw))),v=>v.toString(16).padStart(2,'0')).join('');
+      const digest=await modelDigest();
       const combined=combinedQDeskTrial||combinedQDeskPackage;
       const expected=next==='chibi'?(combined?combinedDeskModelSha:deskModelSha):matureDeskModelSha;
       if(digest===expected){
@@ -274,7 +280,7 @@ async function switchForm(next) {
     old?.dispose();if(deskBridge?.ticket)void deskBridge.sceneGone();
     if(walkReview?.mode!=='baseline') await groundCalibration.setRig(getGroundStepReference(asset.nodes));
     if(supportTrial){
-      const cal=getGroundNeutralFootCalibration(asset.nodes);
+      const cal=getGroundNeutralFootCalibration(asset.nodes,undefined,qCruiseMode!==undefined?asset:undefined);
       drapeOwned=next==='chibi'&&cal?.drapeRoots===14;failedHandoff=false;
       if(!cal||next==='chibi'&&!drapeOwned||!engine.setRouteSupportFeet(cal,drapeOwned?raw=>getWalkingDrapeReadiness(asset.nodes,raw).ready:undefined,footfallTrial&&next==='mature'))
         throw Error('This support trial requires the measured form-specific rig.');

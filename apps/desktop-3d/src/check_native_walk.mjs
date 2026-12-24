@@ -49,10 +49,17 @@ function delta(a,b,key){let vals=[];for(const region of Object.keys(a.points)){
  const x=a.points[region],y=b.points[region];if(!x.planted||!y.planted)continue;
  for(let i=0;i<x.rows.length;i++){const u=x.rows[i],v=y.rows[i];if(u.index!==v.index||!u.nearFloor||!v.nearFloor)continue;vals.push(Math.hypot(v[key][0]-u[key][0],v[key][1]-u[key][1]));}
  }return vals}
+export function validNativeWalkPreset(cfg){
+ if(!cfg||!['chibi','mature'].includes(cfg.form)||!['baseline','scale','body','support','footfall','qslow','qstride'].includes(cfg.mode)
+   ||(cfg.mode==='footfall'&&cfg.form!=='mature')||(['qslow','qstride'].includes(cfg.mode)&&cfg.form!=='chibi')
+   ||![0,1].includes(cfg.seed)||!['painted','skin-contact'].includes(cfg.figureFinish)||typeof cfg.deskHandoff!=='boolean')return false;
+ if(cfg.deskHandoff&&(cfg.form!=='chibi'||cfg.mode!=='support'||cfg.seed!==0||cfg.figureFinish!=='painted'))return false;
+ return near(cfg.start,cfg.seed===1?[.6,1]:[.4,1],1e-8)&&near(cfg.target,cfg.seed===1?[.4,1]:[.6,1],1e-8);
+}
 export async function checkNativeWalk(h){
  // Each invocation is tied to a private run with one declared form/route/mode.
  const cfg=await h.begin(); // only host preset, actual fixture placement and nonce
- if(!['chibi','mature'].includes(cfg.form)||!['baseline','scale','body','support','footfall'].includes(cfg.mode)||!near(cfg.start,[cfg.start[0],1])||!near(cfg.target,[cfg.target[0],1])||Math.abs(cfg.start[0]-cfg.target[0])<.03)throw Error('private fixed floor preset required');
+ if(!validNativeWalkPreset(cfg))throw Error('private fixed floor preset required');
  let pending;h.wire(action=>(pending=h.posture(action)));await h.permit(true);
  if(h.form()!==cfg.form)await h.switchForm(cfg.form);
  await h.placeStart(); // same real native window_location and nav.sync, not fake engine relocation
@@ -101,6 +108,11 @@ export async function checkNativeWalk(h){
  ended=performance.now();
  while(performance.now()-ended<1150)await tick();
  if(!frames.some(x=>x.phase==='moving')||images.length>=140)throw Error('capture incomplete');
+ if(['qslow','qstride'].includes(cfg.mode)){
+  const travel=frames.filter(f=>f.phase==='moving'&&f.rigPose.routeSupport?.phase==='travel').map(f=>f.rigPose.routeSupport);
+  if(!travel.length||!travel.every(f=>f.qCruise?.mode===cfg.mode&&f.qCruise.shoeChordM>=.09&&f.qCruise.shoeChordM<=.13)
+    ||travel.some(f=>f.plannedSwing)!==(cfg.mode==='qstride'))throw Error('Q walking trial did not use its actual declared speed/footfall mode');
+ }
  if(frames.some((x,i)=>i&&x.sourceDraw<=frames[i-1].sourceDraw))throw Error('stale draw generation');
  // Same fixed material point only, genuine both frame near-ground/planted.
  const residues=[];for(let i=1;i<frames.length;i++){

@@ -60,7 +60,14 @@ def read_png(path, dimensions):
         need(lo==0 and hi>0, 'Blank/opaque substitute image: '+path.name)
         return [lo,hi]
 
-def validate(profile, form, mode, mirrored=False, desk=False):
+def valid_preset(form, mode, mirrored=False, desk=False, finish='painted'):
+    return (form in ('chibi','mature') and mode in ('baseline','scale','body','support','footfall','qslow','qstride')
+            and (mode!='footfall' or form=='mature') and (mode not in ('qslow','qstride') or form=='chibi')
+            and finish in ('painted','skin-contact')
+            and (not desk or (form=='chibi' and mode=='support' and not mirrored and finish=='painted')))
+
+def validate(profile, form, mode, mirrored=False, desk=False, finish='painted'):
+    need(valid_preset(form,mode,mirrored,desk,finish),'Unsupported private walk preset')
     root=profile/'walk-check'
     need(root.is_dir() and not root.is_symlink() and root.resolve()==root,
          'Private walk receipt directory missing or substituted')
@@ -69,7 +76,7 @@ def validate(profile, form, mode, mirrored=False, desk=False):
     r=json.loads(rp.read_text(encoding='utf-8-sig'))
     need(r.get('schema')=='private-native-walk-v1','Unexpected report schema')
     cfg=r['cfg']
-    need(cfg.get('form')==form and cfg.get('mode')==mode and cfg.get('seed')==(1 if mirrored else 0) and cfg.get('deskHandoff') is desk,
+    need(cfg.get('form')==form and cfg.get('mode')==mode and cfg.get('seed')==(1 if mirrored else 0) and cfg.get('deskHandoff') is desk and cfg.get('figureFinish')==finish,
          'Wrong real run preset')
     need(near(cfg['start'],[.6 if mirrored else .4,1],1e-8) and near(cfg['target'],[.4 if mirrored else .6,1],1e-8),
          'Not frozen ground route')
@@ -98,6 +105,10 @@ def validate(profile, form, mode, mirrored=False, desk=False):
         size=f['rgba']; need(isinstance(size,list) and len(size)==2 and
             all(isinstance(v,int) and 40<=v<=1600 for v in size), 'Invalid output raster')
         read_png(p,size)
+    if mode in ('qslow','qstride'):
+        travel=[f['rigPose']['routeSupport'] for f in frames if f['phase']=='moving' and (f.get('rigPose',{}).get('routeSupport') or {}).get('phase')=='travel']
+        need(travel and all(f.get('qCruise',{}).get('mode')==mode and .09<=f.get('qCruise',{}).get('shoeChordM',0)<=.13 for f in travel)
+             and any(f.get('plannedSwing') for f in travel)==(mode=='qstride'),'Wrong actual Q travel speed/footfall mode')
     if desk:
         w=r.get('deskHandoff',{})
         need(w.get('cancelledWithoutOffer') is True and w.get('held') is True and w.get('retired') is True
@@ -123,18 +134,26 @@ def copy_partial(profile, out):
         shutil.copyfile(path,dst/path.name);saved.append(path.name)
     return saved
 
-def main():
-    ap=argparse.ArgumentParser(description=__doc__)
+def parse_args(argv=None):
+    ap=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     ap.add_argument('--exe',required=True,type=Path)
     ap.add_argument('--desk-handoff',action='store_true',help='Click the actual signed Q table after a private support walk')
     ap.add_argument('--mirror',action='store_true',help='Use the fixed right-to-left floor route and its actual seeded Life request')
     ap.add_argument('--form',required=True,choices=['chibi','mature'])
     ap.add_argument('--figure-finish', choices=['painted','skin-contact'], default='painted', help='Select the isolated optional renderer finish')
-    ap.add_argument('--mode',required=True,choices=['baseline','scale','body','support','footfall'])
+    ap.add_argument('--mode',required=True,choices=['baseline','scale','body','support','footfall','qslow','qstride'])
     ap.add_argument('--output',type=Path,help='New evidence directory under the repo native-walk review root or system TEMP')
     ap.add_argument('--system-renderer',action='store_true',help='Use the normal system WebView2 renderer instead of isolated SwiftShader')
     ap.add_argument('--timeout',type=int,default=120,help='One bounded run, 30–180 seconds')
-    a=ap.parse_args()
+    given=list(sys.argv[1:] if argv is None else argv)
+    keys=[w.split('=',1)[0] for w in given if w.startswith('--') and w!='--']
+    if len(keys)!=len(set(keys)): ap.error('duplicate argument')
+    a=ap.parse_args(given)
+    if not valid_preset(a.form,a.mode,a.mirror,a.desk_handoff,a.figure_finish): ap.error('unsupported private walk preset')
+    return a
+
+def main():
+    a=parse_args()
     need(sys.platform=='win32' and 30<=a.timeout<=180,'Windows / bounded timeout required')
     repo=Path(__file__).resolve().parents[3]
     local=(repo/'.local').resolve(strict=True)
@@ -215,7 +234,7 @@ def main():
               close(child.process)
           # Job teardown has happened before reading source profile outputs.
           need(code==0, 'Native host exited unsuccessfully; see stdout.log')
-          report, paths=validate(profile,a.form,a.mode,a.mirror,a.desk_handoff)
+          report, paths=validate(profile,a.form,a.mode,a.mirror,a.desk_handoff,a.figure_finish)
           for p in paths:shutil.copyfile(p,out/p.name)
           need(report.get('swingSoleClearance') is (a.mode!='baseline'), 'Wrong shoe-clearance counterfactual')
           need(report.get('figureFinish')==a.figure_finish, 'Actual compiled renderer finish differs from request')

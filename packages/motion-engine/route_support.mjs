@@ -2,6 +2,7 @@
 // Logical metres are the existing contact space; planLegs maps them to each
 // actual rig's measured ankle width and leg length. Never synthesize contacts.
 import {createFootfallPlanner} from './footfall_planner.mjs';
+import {qCruiseCalibration} from './q_cruise.mjs';
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const angle=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
 const speed=f=>Math.hypot(f.rootVelocity[0],f.rootVelocity[2]);
@@ -13,13 +14,13 @@ const SPEED_READY=.008;
 const ALIGN=.34; // about 19.5 degrees, no substantial side-on launch
 const REDIRECT=.62; // brake before a meaningful change of travel direction
 const approaches=(x,t,dt,tau)=>x+(t-x)*-Math.expm1(-dt/tau);
-export function createRouteSupport(){
-  let route=null,parkYaw,shift=0,compression=0,priorSwing='R',last=null,calibration=null,witness=null,footfall=null;
-  function reset(){footfall?.reset();route=null;parkYaw=undefined;shift=compression=0;last=null;}
+export function createRouteSupport({qCruiseMode}={}){
+  let route=null,parkYaw,shift=0,compression=0,priorSwing='R',last=null,calibration=null,witness=null,footfall=null,qFootfall=null,qCruise=null;
+  function reset(){footfall?.reset();qFootfall?.reset();route=null;parkYaw=undefined;shift=compression=0;last=null;}
   // Static actual model calibration, minted once by the asset binding owner.
   // No per-tick mesh/pixel query and no name/shape guesses.
   function setFeet(info,handoffWitness,measuredFootfalls=false){
-    footfall=null;
+    footfall=null;qFootfall=null;qCruise=null;
     const pair=p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite);
     if(!info||!pair(info.pivot)||!pair(info.ankleL)||!pair(info.ankleR)||
         !Number.isFinite(info.half)||Math.abs(info.half-.062)>1e-8||
@@ -28,7 +29,14 @@ export function createRouteSupport(){
       calibration=witness=null;reset();return false;
     }
     if(handoffWitness!==undefined&&handoffWitness!==null&&typeof handoffWitness!=='function'){calibration=witness=null;reset();return false;}
-    if(measuredFootfalls===true){footfall=createFootfallPlanner(info);if(!footfall){calibration=witness=null;reset();return false;}}
+    if(qCruiseMode!==undefined){
+      const q=!measuredFootfalls&&['qslow','qstride'].includes(qCruiseMode)?qCruiseCalibration(info):null;
+      if(!q){calibration=witness=null;reset();return false;}
+      qCruise={...q,mode:qCruiseMode};
+      if(qCruiseMode==='qstride'){
+        qFootfall=createFootfallPlanner(info,{qCruise});if(!qFootfall){calibration=witness=qCruise=null;reset();return false;}
+      }
+    }else if(measuredFootfalls===true){footfall=createFootfallPlanner(info);if(!footfall){calibration=witness=null;reset();return false;}}
     calibration={keepTurnChart:measuredFootfalls===true,half:info.half,scale:info.scale,pivot:[...info.pivot],ankleL:[...info.ankleL],ankleR:[...info.ankleR]};
     witness=handoffWitness??null;reset();return true;
   }
@@ -165,14 +173,19 @@ export function createRouteSupport(){
     }
     const maxSpeed=Math.sqrt(2*2.6*Math.max(0,distance-ARRIVAL*.25));
     const requested=Math.hypot(nav.rootVelX,nav.rootVelZ);
-    const gain=Math.min(cap,requested>1e-9?maxSpeed/requested:0);
+    let gain=Math.min(cap,requested>1e-9?maxSpeed/requested:0);
     // Contact state gates the original command; no velocity invented.
     nav.rootVelX*=gain;nav.rootVelZ*=gain;nav.flightOverlap=0;
+    if(qCruise&&r.phase==='travel'){
+      const speed=Math.hypot(nav.rootVelX,nav.rootVelZ),qCap=speed>0?Math.min(1,qCruise.controllerSpeed/speed):1;
+      nav.rootVelX*=qCap;nav.rootVelZ*=qCap;gain*=qCap;
+    }
     if(yawGoal!==undefined)nav.yawRate=clamp(angle(yawGoal,yaw)*4.2,-1.95,1.95);
     let planned=null;
-    if(footfall){
-      if(r.phase==='travel')planned=footfall.plan({frame,heading:r.heading,target,nav,distance});
-      else {footfall.reset();if(r.phase==='settle'&&!r.replant)planned={holdStep:true};}
+    const travelPlanner=footfall??qFootfall;
+    if(travelPlanner){
+      if(r.phase==='travel')planned=travelPlanner.plan({frame,heading:r.heading,target,nav,distance});
+      else {travelPlanner.reset();if(r.phase==='settle'&&!r.replant)planned={holdStep:true};}
     }
     const useTurnChart=calibration?.keepTurnChart===true;
     const flying=useTurnChart?sides.find(side=>!frame.footContacts[side].planted):undefined;
@@ -189,6 +202,7 @@ export function createRouteSupport(){
     const stopFeet=useTurnChart&&r.phase==='settle'&&flying&&!r.replant?neutralFeet(root,yaw,frame.footReferenceHalfWidth??.062):undefined;
     last={phase:r.phase,heading:r.heading,turnFeet:turnFeet??stopFeet,support:loadSide??support??null,preload:shift,compression,
       requested,gain,distance,forceSwing,holdStep,lead,...planned,parkYaw:yawGoal,finalTrigger,finalFeet,replant:!!r.replant,geometryCalibrated:!!calibration};
+    if(qCruise)last.qCruise=qCruise; // actual once-calibrated mode witness, no per-tick geometry
     return last;
   }
   function finish(frame,target,yawRate,decision){

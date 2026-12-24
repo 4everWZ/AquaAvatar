@@ -99,6 +99,7 @@ fn stage_webview() {
         "packages/motion-engine/grounded_gait.mjs",
         "packages/motion-engine/route_support.mjs",
         "packages/motion-engine/footfall_planner.mjs",
+        "packages/motion-engine/q_cruise.mjs",
         "packages/motion-engine/tail_control.mjs",
         "packages/motion-engine/touch_response.mjs",
         "packages/motion-engine/neural_policy.mjs",

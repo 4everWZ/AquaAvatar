@@ -91,6 +91,26 @@ export function registerSolePatches(samples, bindWorld, forward, band) {
   return patches;
 }
 
+/** Once for the signed Q walk trial, using the existing directly foot-owned
+ * source material samples and actual ankle-to-toe axes. The 6 mm low material
+ * band is the physical shoe chord, not a projected bounding box or a fit to px.
+ */
+export function measureQFloorChord(asset,feet,world){
+  const shoe=m=>/patent shoes|Shoes_01_CLOTH/i.test(m?.name??'');
+  if(!['L','R'].every(s=>asset.nodes[feet[s]]?.name===`J_Bip_${s}_Foot`))return null;
+  for(const mesh of asset.meshes)for(const p of mesh.primitives)
+    if(shoe(asset.materials[p.mat])&&p.targets?.some(x=>(x.posDelta??x.positionDeltas)?.some(v=>v!==0)))return null;
+  const samples=footSkinSamples(asset,feet,shoe),chords=[];
+  for(const side of ['L','R']){
+    const i=feet[side],toe=asset.nodes.findIndex(n=>n.parent===i&&/toe/i.test(n.name));if(toe<0||!samples[side]?.length)return null;
+    const d=[world[toe][12]-world[i][12],world[toe][14]-world[i][14]],norm=Math.hypot(...d);if(!(norm>1e-5))return null;
+    const pts=samples[side].map(t=>skinSoleWitness(t,world));if(!pts.every(p=>p.every(Number.isFinite)))return null;
+    const lo=Math.min(...pts.map(p=>p[1])),q=pts.filter(p=>p[1]<=lo+.006).map(p=>(p[0]*d[0]+p[2]*d[1])/norm);
+    if(q.length<8)return null;chords.push(Math.max(...q)-Math.min(...q));
+  }
+  const chord=Math.min(...chords);return chord>=.09&&chord<=.13?chord:null;
+}
+
 export function projectSoles(samples,world,project){
   const result={};
   for(const side of ['L','R']){
