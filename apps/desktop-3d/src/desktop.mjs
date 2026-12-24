@@ -3,7 +3,7 @@ import {prepareMatureFloorRestSidecar} from '../../../packages/aqua-avatar-runti
 import {bindMatureFloorRest,getMatureFloorRestReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import { createMotionEngine } from '../../../packages/motion-engine/index.mjs';
 import {createCaudalFrameLimiter,evaluatePoseWorldMatrices,getGroundStepReference,getGroundNeutralFootCalibration,getWalkingDrapeReadiness,getFloorSquatReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
-import {createFloorSitOwner} from './floor_sit_owner.mjs';
+import {createFloorSitOwner,presentSupportedActivity} from './floor_sit_owner.mjs';
 import {bindSoleRocker} from '../../../packages/aqua-avatar-runtime/src/sole_rocker_binding.mjs';
 import {makeRockerProfile,createStrideProgression} from '../../../packages/motion-engine/stride_progression.mjs';
 import {createPhasePrior} from '../../../packages/aqua-avatar-runtime/src/contact_phase_prior.mjs';
@@ -163,7 +163,7 @@ function leafAttentionToken(point,leaf){
 const flukeBubble=createFlukeBubble();
 function bubbleLabel(){const b=$('[data-action=fluke-bubble]');if(b)b.textContent=flukeBubble.phase()==='idle'?'吹个泡泡':'收起泡泡';}
 function clearBubble(){ownBubble=false;if(flukeBubble.phase()!=='idle'){flukeBubble.clear();bubbleLabel();}}
-function clearTouch(){releaseDesk("touch/input reset");airBall?.cancel();touchEpoch++;controls?.cancelInput('host-clearTouch');cancelTouchReflex(touchReflexOwner);clearTouchSight();engine.clearTouch();clearBubble();}
+function clearTouch(preserveDrag=false){releaseDesk("touch/input reset");airBall?.cancel();touchEpoch++;controls?.cancelInput('host-clearTouch',preserveDrag);cancelTouchReflex(touchReflexOwner);clearTouchSight();engine.clearTouch();clearBubble();}
 function launchBubble(quiet){
   revokeOrdinaryIdle('bubble-action');
   if(deskController?.active)return;
@@ -439,7 +439,8 @@ function stepBody(dt) {
   // measured, geometrically continuous release. No per-piece fade or extra clock.
   const standing=presentEmptyArms(step,emptyArmReady);
   const raw=supportTrial&&drapeOwned&&stepSupport?.active?{...standing,walkPelvisDrape:{mode:'owned'}}:standing;
-  const supported=floorSitOwner.claimed()?floorSitOwner.sample(raw,dt):raw;
+  const floorPose=floorSitOwner.claimed()?floorSitOwner.sample(raw,dt):raw;
+  const supported=presentSupportedActivity(floorPose,floorSitOwner.claimed());
   // In a held read the authored grip follows the seated pelvis while shoulders,
   // gaze and the upper arm solve remain free. Blend in/out with the real action.
   const bounded=readingAnchorReady&&supported.activityPose?.read>.15?{...supported,readingAnchor:true}:supported;
@@ -593,7 +594,7 @@ async function applyLife(result, observation) {
   // Its routine poll is not an owner action and must not restart that sit.
   if(pendingFloorAction&&!blocked)return;
   const floorPosture=life.display_posture??life.posture;
-  if(floorSitOwner.claimed()&&(blocked||life.motion||life.toys||floorPosture!=='sit')){
+  if(floorSitOwner.claimed()&&(blocked||life.motion||life.toys||!['sit','nap'].includes(floorPosture))){
     const owner=generation;
     if(!await floorSitOwner.release()||owner!==generation)return;
   }
@@ -617,8 +618,8 @@ async function applyLife(result, observation) {
       await nav.sync({finishGroundSupport:true});
     }
     if (!nav.moving() && currentLife !== currentPosture) {
-      const floor=currentPosture==='sit'&&!blocked&&!life.motion&&!life.toys&&floorSitOwner.enabled()&&floorSitOwner.request();
-      engine.setIntent({ prompt: floor?'idle':currentPosture, ...(mood && { mood }), spatialTarget: [...engine.getState().frame.rootPosition] });
+      const floor=['sit','nap'].includes(currentPosture)&&!blocked&&!life.motion&&!life.toys&&floorSitOwner.enabled()&&floorSitOwner.request(currentPosture);
+      engine.setIntent({ prompt: floor||currentPosture==='nap'?'idle':currentPosture, ...(mood && { mood }), spatialTarget: [...engine.getState().frame.rootPosition] });
       currentLife = currentPosture;
     }
   }
@@ -666,7 +667,7 @@ async function finishMovement() {
         describeMotion(life, false);
         if (!life.motion) {
           showShelf({life});
-          engine.setIntent({ prompt: currentPosture, ...(mood && { mood }), spatialTarget: [...frame.rootPosition] });
+          engine.setIntent({ prompt: ['sit','nap'].includes(currentPosture)?'idle':currentPosture, ...(mood && { mood }), spatialTarget: [...frame.rootPosition] });
           attention.restore(performance.now());
         }
       }
@@ -687,12 +688,12 @@ async function finishMovement() {
   }
 }
 
-async function interrupt(rebinding=false) {
+async function interrupt(rebinding=false,preserveDrag=false) {
   ++floorActionSerial;pendingFloorAction=0;floorSitOwner.reset();
   groundPresentation.reset();
   if(!rebinding)++ownerControlEpoch;
   revokeOrdinaryIdle('interrupt');
-  clearTouch();toyGlance.cancel();toyLayer?.clear();
+  clearTouch(preserveDrag);toyGlance.cancel();toyLayer?.clear();
   if(edgeSource) await edgeSource.close();
   attention.reset();
   const old = stroll;
@@ -760,7 +761,8 @@ async function manualMove(point, prompt) {
 async function posture(action) {
   wakeIdle('posture');
   const serial=++floorActionSerial;
-  if((action!=='sit'||floorSitOwner.state().leaving)&&floorSitOwner.claimed()&&!await releaseFloorForAction(serial))return;
+  if((!['sit','nap'].includes(action)||floorSitOwner.state().leaving)&&floorSitOwner.claimed()&&!await releaseFloorForAction(serial))return;
+  if(action==='nap'&&!floorSitOwner.enabled())return notice('她没有可确认的地面休息姿势，先保持清醒。');
   if(action==='own-desk')return deskToggle();
   if(deskController?.active){
     releaseDesk('another activity requested');
@@ -988,6 +990,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
           // The owned release-time cue is never re-launched on settlement.
         }
       }else if(engine.noteTouch(kind,local)){ordinaryAnatomicalTiming?.({kind:'actuator',at:performance.now()});wakeIdle("native-feedback");}
+      if(result.woke) await poll();
     },
     drag: async () => {
       if (dragging || ($('#lock').checked && !editing)) return;
@@ -998,14 +1001,19 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
       // selected, not an OS drag on the user's active input desktop.
       if(gestureCheck){gestureCheck.dragRequests++;return;}
       dragging = true;
+      const resume=async()=>{dragging=false;await visibility();await bubble('follow');};
       try {
-        await interrupt();
-        await window.__TAURI__.window.getCurrentWindow().startDragging();
-      } finally {
-        dragging = false;
-        await visibility();
-        await bubble('follow');
-      }
+        // Cancel the original navigation generation and wait for its pending
+        // position write before taking the physical pointer anchor.
+        await interrupt(false,true);
+        const started=await invoke('desktop_drag',{action:'begin',token:null,probePoint:null});
+        if(!Number.isSafeInteger(started?.token))throw Error('拖动未确认。');
+        const token=started.token;
+        return {
+          move:()=>invoke('desktop_drag',{action:'move',token,probePoint:null}),
+          end:async()=>{try{await invoke('desktop_drag',{action:'end',token,probePoint:null});}finally{await resume();}}
+        };
+      }catch(error){await resume();throw error;}
     },
     inkRow:(xs,y)=>renderer.contactsOnRow(xs,y).map(hit=>hit.part==='prop'?null:hit.part),
     ink: (x,y) => {
@@ -1127,7 +1135,7 @@ try {
       if(ordinaryIdleProfile)for(const name of ['click','keydown'])document.addEventListener(name,()=>revokeOrdinaryIdle('owner-menu'),true);
     }catch(error){if(resourceIdle30)throw error;ordinaryIdleProfile=false;idleClock=idleAdmission=null;}
   }
-  verifying = status.verifying;cranialNativeTrial=status.anatomicalTouchCheck===true;traceSurface=status.ledgeTraceCheck===true||status.ownDeskCheck===true||!!status.groundWalkCheck||status.awakeSitCheck===true||status.anatomicalTouchLivePath===true;surfacePipeSource=status.ledgePipeCheck===true?String(status.ledgePipeSource??''):null;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
+  verifying = status.verifying;cranialNativeTrial=status.anatomicalTouchCheck===true;traceSurface=status.ledgeTraceCheck===true||status.ownDeskCheck===true||!!status.groundWalkCheck||status.awakeSitCheck===true||status.idleActivityCheck===true||status.anatomicalTouchLivePath===true;surfacePipeSource=status.ledgePipeCheck===true?String(status.ledgePipeSource??''):null;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
   if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>{
       // Only the isolated journey check can install this callback. Capture the
       // already drawn visible skin frame before its verified receipt crosses IPC.
@@ -1246,7 +1254,7 @@ try {
       prepareReadingPair:async yaw=>{
         clearTouchSight();const twin=await loadEngine(),limiter=createCaudalFrameLimiter(checkRig,{elastic:true,cloth:true,shaftTissue:true});
         caudalLimiter.reset();for(const e of [engine,twin]){e.reset();e.relocate([0,0,0]);e.setIntent({prompt:'read',mood:'calm',spatialTarget:[0,0,0]});}
-        let quiet;function step(dt,draw=true){frame=stepBody(dt);quiet=limiter.apply(twin.step(dt),dt);if(draw)renderer.render(frame,yaw);return {pose:frame,quiet};}
+        let quiet;function step(dt,draw=true){frame=stepBody(dt);const m=presentSupportedActivity(presentEmptyArms(twin.step(dt),emptyArmReady));quiet=limiter.apply(readingAnchorReady&&m.activityPose?.read>.15?{...m,readingAnchor:true}:m,dt);if(draw)renderer.render(frame,yaw);return {pose:frame,quiet};}
         for(let i=0;i<180;i++)step(1/60,false);renderer.render(frame,yaw);return {step};
       }});
     await invoke("desktop_verify",{passed:true,stage:JSON.stringify(result)});
@@ -1279,7 +1287,8 @@ try {
           // to draw and pick each actual pose through the same depth buffer.
           function advance(dt,draw=false){
             frame={...stepBody(dt),rootYaw:heading};
-            const quiet={...twinLimiter.apply(presentEmptyArms(twin.step(dt),emptyArmReady),dt),rootYaw:heading};
+            const matched=presentSupportedActivity(presentEmptyArms(twin.step(dt),emptyArmReady));
+            const quiet={...twinLimiter.apply(readingAnchorReady&&matched.activityPose?.read>.15?{...matched,readingAnchor:true}:matched,dt),rootYaw:heading};
             if(draw)render(renderer,$('canvas'));return {pose:frame,quiet};
           }
           for(let i=0;i<180;i++)advance(1/60);
@@ -1298,7 +1307,7 @@ try {
         let quiet,receipt;
         function advance(dt,draw=false){
           frame=stepBody(dt);
-          const matched=presentEmptyArms(twin.step(dt),emptyArmReady);
+          const matched=presentSupportedActivity(presentEmptyArms(twin.step(dt),emptyArmReady));
           quiet=twinLimiter.apply(readingAnchorReady&&matched.activityPose?.read>.15?{...matched,readingAnchor:true}:matched,dt);
           if(supported)receipt=caudalLimiter.support(frame,evaluatePoseWorldMatrices(checkRig.nodes,frame));
           if(draw)render(renderer,$('canvas'));
@@ -1313,7 +1322,7 @@ try {
   }else if(status.editorRoutingCheck){
     stage='real private Win32 editor routing';wire();await permit(false);
     await (await diagnostics()).checkEditorRouting(diagnosticHost(),{
-      controls,stepBody,drawCurrent:c=>render(renderer,c,null,frame),pointerBusy:()=>privatePointerBusy,
+      controls,stepBody,drawCurrent:c=>render(renderer,c,null,frame),pointerBusy:()=>privatePointerBusy,ownDragProbe:status.ownDeskCandidate===true,
     });
   }else if(status.ledgeSupportCheck){
     stage='isolated native ledge and skinned soles';wire();await permit(true);

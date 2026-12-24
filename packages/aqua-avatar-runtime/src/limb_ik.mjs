@@ -334,7 +334,7 @@ export function planArm(binding, upper, parentWorld, pose, side, folded, mouth, 
   const handDirection = unit(subtract(solved.end, solved.middle));
   let handQ = quatMul(rotationBetween(rotateVector(reference, binding.axes[1]), handDirection),
     quatMul(reference, binding.orientations[2]));
-  if (task && finite(task.seated) > 0) {
+  if (task && Math.max(finite(task.seated),finite(task.read),finite(task.bite)) > 0) {
     const direction = palmDirection && finite(task.bite) > .12 ? palmDirection
       : rotateVector(reference, unit([-sign*.55*finite(task.read), -.15, 1]));
     const hold = quatMul(rotationBetween(rotateVector(handQ,[0,1,0]), direction), handQ);

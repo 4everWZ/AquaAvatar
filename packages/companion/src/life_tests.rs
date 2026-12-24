@@ -710,3 +710,72 @@ fn mode_changes_preserve_plans_and_short_restarts_resume_the_current_step() {
     assert_eq!(resumed.snapshot().book, "unknown");
     assert!(!resumed.directive().contains("书放在沙发边"));
 }
+
+
+#[test]
+fn desktop_night_is_awake_until_real_nap_and_wakes_on_schedule() {
+    let night=at(100,23);
+    let mut life=Life::new(100);
+    assert!(!life.open_desktop(night));
+    for now in 101..=400 {
+        life.poll_desktop(Clock {now,..night});
+        assert!(!life.activity.resting(), "normal launch: {now}");
+    }
+    life.energy_ticks=60*ENERGY_UNIT;
+    life.settled_at=400;
+    for now in 401..=1000 {
+        life.poll_desktop(Clock {now,..night});
+        assert!(!life.activity.resting(), "night alone is not fatigue: {now}");
+    }
+    life.change(DesktopNap,Outcome::Accepted,Clock {now:1001,..night},false);
+    let due=life.next_at;
+    assert!((120..=240).contains(&(due-1001)));
+    life.poll_desktop(Clock {now:due-1,..night});
+    assert_eq!(life.activity,DesktopNap);
+    life.poll_desktop(Clock {now:due,..night});
+    assert_eq!(life.activity,Idle);
+    life.energy_ticks=1;
+    for now in due+1..due+DESKTOP_AWAKE_GRACE {
+        life.poll_desktop(Clock {now,..night});
+        assert!(!life.activity.resting(), "avoid immediate re-nap");
+    }
+}
+
+#[test]
+fn desktop_saved_nap_wakes_at_open_even_when_not_due_and_still_night() {
+    let night=at(100,23);
+    for gap in [12,600,4000] {
+        let mut previous=Life::new(100);
+        // Old saved record used a fixed 15 minute interval.
+        previous.change(DesktopNap,Outcome::Accepted,night,false);
+        previous.next_at=100+900;
+        let mut life:Life=serde_json::from_str(&serde_json::to_string(&previous).unwrap()).unwrap();
+        let opened=Clock {now:100+gap,..night};
+        assert!(life.open_desktop(opened));
+        life.recover_desktop(opened);
+        assert_eq!(life.activity,Idle);
+        assert!(life.snapshot().pending.is_none());
+        assert!(life.desktop_awake_until>=opened.now+DESKTOP_AWAKE_GRACE);
+        life.poll_desktop(opened);
+        assert_eq!(life.activity,Idle);
+    }
+}
+
+#[test]
+fn desktop_engaged_wake_and_grace_leave_awake_activities_untouched() {
+    let night=at(100,23);
+    let mut life=Life::new(100);
+    life.change(DesktopNap,Outcome::Accepted,night,false);
+    life.poll_desktop(Clock {now:101,busy:true,..night});
+    assert_eq!(life.activity,Idle);
+    life.change(DesktopSit,Outcome::Accepted,Clock{now:110,..night},false);
+    let rev=life.revision;
+    assert!(!life.desktop_user_awake(Clock {now:111,..night}));
+    assert_eq!(life.activity,DesktopSit);
+    assert_eq!(life.revision,rev);
+    life.change(DesktopNap,Outcome::Accepted,Clock{now:112,..night},false);
+    assert!(life.desktop_user_awake(Clock {now:113,..night}));
+    assert_eq!(life.activity,Idle);
+    assert!(life.desktop_awake_until>=113+DESKTOP_AWAKE_GRACE);
+    assert!(!life.desktop_user_awake(Clock {now:113,..night}));
+}

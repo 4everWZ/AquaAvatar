@@ -1,6 +1,7 @@
 // Private real WebView2: the ordinary DOM handlers, hit shader and native
 // accepted desktop_touch are used. Only the matched quiet body is a fixture.
 import {evaluatePoseWorldMatrices,getActivityAnchors} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
+import {standingReadSupported,standingReadSoles,readPelvis,readingBookFrame,readMeasurementDelta} from './check_anatomical_touch.mjs';
 const need=(v,s)=>{if(!v)throw Error(s);},sleep=ms=>new Promise(r=>setTimeout(r,ms)),distance=(a,b)=>1000*Math.hypot(...a.map((x,i)=>x-b[i]));
 export async function checkBodyAttention(h){
   const rows=[],images=[],snap=async()=>(await h.invoke('desktop_status')).chat,trace=()=>({...h.trace});
@@ -34,7 +35,7 @@ export async function checkBodyAttention(h){
   async function trial(form,posture,side,support){
     await sleep(2100);await h.posture(posture);
     const pair=await h.preparePair(posture,support),start=h.pose(),hit=item(side);
-    if(posture==='read')need(start.activityPose.read>.95,'fixture has no held book');
+    if(posture==='read')need(standingReadSupported(start,.95),'fixture has no standing held book');
     if(support)need(pair.before?.established,'fixture tail support was never established');
     const before=trace(),ledger=await snap();tap(hit.p);
     const releasedAt=performance.now(),early=trace();
@@ -48,7 +49,13 @@ export async function checkBodyAttention(h){
     for(let i=0;i<320&&performance.now()<(receivedAt==null?deadline:receivedAt+1750);i++){
       const now=performance.now(),d=i?Math.max(.001,Math.min(.05,(now-previous)/1000)):1/60;previous=now;
       const {pose:a,quiet:b,receipt}=pair.step(d),A=evaluatePoseWorldMatrices(g.nodes,a),B=evaluatePoseWorldMatrices(g.nodes,b),aa=getActivityAnchors(g.nodes,A,a),bb=getActivityAnchors(g.nodes,B,b);
-      need(aa&&bb,'fixture hand/seat anchors missing');
+      need(aa&&bb,'fixture hand/pelvis anchors missing');
+      if(posture==='read'){
+        need(standingReadSupported(a,.95)&&standingReadSupported(b,.95),'read fixture left real stance');
+        if(i%8===0)need(standingReadSoles(g,A)?.valid&&standingReadSoles(g,B)?.valid,'actual read shoes lost floor');
+        const x=readMeasurementDelta({...aa,pelvis:readPelvis(g,A),book:readingBookFrame(aa,a.activityPose.read)},{...bb,pelvis:readPelvis(g,B),book:readingBookFrame(bb,b.activityPose.read)});
+        need(x&&x.hand<3&&x.pelvis<.02&&x.bookSpine<3&&x.bookWidth<3&&x.bookLocal<3,'read palms/real book changed');
+      }
       const directional=(a.headYaw-b.headYaw)*side,up=b.headPitch-a.headPitch,instant=trace();
       if(instant.attempts===before.attempts){
         earlyHead=Math.max(earlyHead,directional);earlyRaised=Math.max(earlyRaised,up);

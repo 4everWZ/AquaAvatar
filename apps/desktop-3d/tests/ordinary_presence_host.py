@@ -1,0 +1,51 @@
+"""Run the ordinary no-argument portable app on an unactivated private NT desktop.
+Only the state folder is isolated. Use the actual wall clock, package and UI.
+No user window, storage, input desktop, global cursor or external service is read.
+"""
+import argparse,ctypes as C,json,os,sys,subprocess,tempfile,time
+from pathlib import Path
+from ctypes import wintypes as W
+sys.dont_write_bytecode=True
+from bubble_geometry_host import Startup,Process,launch,close
+from owned_window_encounter import U,fn,checked,create_desktop,close_desktop
+from job_scope import ResourceJob
+
+ROOT=Path(__file__).resolve().parents[3]
+runtime=(ROOT/'.local/reviews/runtime').resolve()
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--package',type=Path,required=True);ap.add_argument('--output',type=Path,required=True)
+    ap.add_argument('--observe-seconds',type=int,default=70)
+    a=ap.parse_args(); exe=a.package.resolve(strict=True);out=a.output.resolve()
+    if exe.name.lower()!='aqua.exe' or exe.parent.parent!=(ROOT/'.local/deliveries').resolve() or not 5<=a.observe_seconds<=125:raise SystemExit('Expected a local preview package and a bounded observation.')
+    if not out.is_relative_to((ROOT/'.local/reviews').resolve()):raise SystemExit('Expected a private review output.')
+    out.mkdir(exist_ok=True,parents=True);runtime.mkdir(exist_ok=True)
+    name=f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'
+    desk=checked(create_desktop(name,None,None,0,0x83,None),'private desktop')
+    try:
+        query=fn(U,'GetUserObjectInformationW',W.BOOL,W.HANDLE,C.c_int,C.c_void_p,W.DWORD,C.POINTER(W.DWORD))
+        receiving=W.BOOL(True); n=W.DWORD()
+        checked(query(desk,6,C.byref(receiving),C.sizeof(receiving),C.byref(n)),'private desktop input check')
+        if receiving.value:raise RuntimeError('Refuse active desktop')
+        with tempfile.TemporaryDirectory(dir=runtime,prefix='bubble-edge-check-',ignore_cleanup_errors=True) as tmp:
+            prof=Path(tmp).resolve()
+            if prof.parent!=runtime:raise RuntimeError('Unsafe test storage')
+            # Legacy schema, recreation of the screenshot condition; no owner records copied.
+            now=int(time.time()); old=now-35
+            pet=prof/'ordinary-state/desktop-v2/pets/pet-1';pet.mkdir(parents=True)
+            state=pet/'life.json'; state.write_text(json.dumps(dict(version=1,life=dict(revision=44,seed=17,activity='desktop_nap',outcome='idle',changed_at=old,settled_at=old,next_at=old+900,energy_ticks=70*600),affect=[0,0,0],mood='',saved_at=old)),encoding='utf8')
+            os.environ.update(AQUA_VERIFY_PRIVATE_DESKTOP=name,WEBVIEW2_USER_DATA_FOLDER=str(prof),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=0 --remote-debugging-address=127.0.0.1 --disable-background-networking --disable-sync')
+            with ResourceJob() as job:
+                child=Process();si=Startup(cb=C.sizeof(Startup),desktop=name,flags=0)
+                checked(launch(str(exe),C.create_unicode_buffer(subprocess.list2cmdline([str(exe)])),None,None,False,4|0x08000000|0x00004000,None,str(exe.parent),C.byref(si),C.byref(child)),'launch ordinary preview')
+                try:
+                    job.adopt_suspended(child.process,child.thread);close(child.thread);child.thread=None
+                    subprocess.run(['node',str(Path(__file__).with_name('ordinary_presence_view.mjs')),str(prof),str(out),str(a.observe_seconds)],check=True,timeout=55+a.observe_seconds)
+                    life=json.loads(state.read_text(encoding='utf8'))['life']
+                    if life['revision']<=44 or life['activity']=='desktop_nap':raise RuntimeError('No real persisted awake handoff or returned to sleep')
+                    print(json.dumps({'argv':[],'data':'private legacy desktop_nap','localHour':time.localtime().tm_hour,'revision':life['revision'],'activity':life['activity']},ensure_ascii=False))
+                finally:
+                    if child.thread:close(child.thread)
+                    close(child.process)
+    finally:close_desktop(desk)
+if __name__=='__main__':main()

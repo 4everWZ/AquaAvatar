@@ -23,6 +23,9 @@ const HANDOFF_TIMEOUT: u64 = 45;
 const KEEP_MOTION_RESULTS: usize = 6;
 const OFFLINE_GAP: u64 = 300;
 const ENERGY_UNIT: u64 = 600;
+// A newly opened desktop or an accepted direct interaction is an awake visit.
+// This is not a restriction on explicit nap requests, nor persisted sleep debt.
+const DESKTOP_AWAKE_GRACE: u64 = 5 * 60;
 const KEEP_EVENTS: usize = 6;
 
 #[derive(Clone, Copy, Debug)]
@@ -273,6 +276,8 @@ pub struct Life {
     settled_at: u64,
     // Keep sub-unit precision across frequent actions and restarts.
     energy_ticks: u64,
+    #[serde(skip)]
+    desktop_awake_until: u64,
     // Older saves have no evidence of the handoff. Never infer one from a
     // standing pose, a menu override or an offline sleep.
     #[serde(default)]
@@ -323,6 +328,7 @@ impl Life {
             settled_at: now,
             next_at: now.saturating_add(45 + now % 46),
             energy_ticks: 70 * ENERGY_UNIT,
+            desktop_awake_until: 0,
             book_on_sofa: false,
             reading: None,
             motion: None,
@@ -874,7 +880,7 @@ impl Life {
             Stroll => now.saturating_add(STROLL_TIMEOUT),
             _ if activity.next().is_some() => 0,
             _ if outcome == Outcome::Deferred => now.saturating_add(20),
-            Nap | DesktopNap if clock.night() || self.energy() < 25 => now.saturating_add(15 * 60),
+            Nap if clock.night() || self.energy() < 25 => now.saturating_add(15 * 60),
             _ => now.saturating_add(self.stable_duration(clock.lively)),
         };
     }
@@ -1045,6 +1051,10 @@ impl Life {
         if clock.now < self.settled_at {
             return;
         }
+        if !night_bedtime && clock.busy && self.activity.resting() {
+            self.desktop_user_awake(clock);
+            return;
+        }
         let elapsed = clock.now - self.settled_at;
         let due = self.next_at;
         if due == 0 || clock.now < due || clock.busy {
@@ -1054,14 +1064,26 @@ impl Life {
             return;
         }
         self.settle(clock.now);
-        if self.activity.resting() && (clock.night() || self.energy() < 40) {
+        let desktop_can_nap = clock.now >= self.desktop_awake_until;
+        if !night_bedtime && self.activity.resting() {
+            // A desktop nap ends at its own bounded timer, even at night.
+            self.change(Idle, Outcome::Idle, clock, false);
+            self.desktop_awake_grace(clock);
+        } else if self.activity.resting() && (clock.night() || self.energy() < 40) {
             self.next_at = clock.now.saturating_add(15 * 60);
+        } else if !night_bedtime && self.reading.as_ref().is_some_and(ReadingState::accepting) {
+            // No autonomous sleep can interrupt a confirmed visible reading session.
+            self.next_at = clock.now.saturating_add(self.stable_duration(clock.lively));
         } else if !self.activity.resting()
-            && (self.bedtime_pending() || night_bedtime && clock.night() || self.energy() <= 20)
+            && (self.bedtime_pending() || night_bedtime && clock.night()
+                || self.energy() <= 20 && (night_bedtime || desktop_can_nap))
         {
             self.start_rest(clock, !night_bedtime);
         } else {
-            let target = self.choose(clock);
+            let mut target = self.choose(clock);
+            if !night_bedtime && target == Nap && (!desktop_can_nap || self.energy() > 40) {
+                target = Idle;
+            }
             if target == Nap {
                 self.start_rest(clock, !night_bedtime);
             } else if self.reading.as_ref().is_some_and(ReadingState::accepting) {

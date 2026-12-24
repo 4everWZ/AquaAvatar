@@ -1,12 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createFloorSitOwner} from './floor_sit_owner.mjs';
+import {createFloorSitOwner,presentSupportedActivity} from './floor_sit_owner.mjs';
 function stub(){
  let t=0;return {state:()=>({active:t>0,held:t>=2}),reset(){t=0;},step(p,d,{admitted,requested}){
   if(!admitted)return {failed:true};
   const before=t;t=Math.min(2,Math.max(0,t+(requested?1:-1)));
   return {pose:{...p,t},released:before>0&&!t};}};}
 const p={activityPose:{seated:0}},old={activityPose:{seated:1}};
+test('generic read/eat/sit never acquire invisible furniture or mutate semantic motor',()=>{
+ for(const activity of [{read:1},{eat:1},{read:0,eat:0},{nap:1}]){
+  const raw={activityPose:{seated:1,...activity},footContacts:{L:{planted:true},R:{planted:true}}};
+  const shown=presentSupportedActivity(raw);
+  assert.equal(raw.activityPose.seated,1);assert.equal(shown.activityPose.seated,0);
+  assert.equal(shown.activityPose.nap,0);assert.equal(shown.activityPose.read,activity.read);
+  assert.equal(shown.activityPose.eat,activity.eat);assert.equal(shown.footContacts,raw.footContacts);
+ }
+ const floor={activityPose:{seated:1},floorSquatReview:{version:'test'}};
+ assert.equal(presentSupportedActivity(floor,true),floor);assert.equal(presentSupportedActivity(floor,false).activityPose.seated,0);
+});
+test('explicit nap overlays a held floor, then awake sit reuses the exact lower body before release',()=>{
+ let t=0;const lower={hip:'unchanged'};
+ const c=()=>({state:()=>({active:t>0,held:t>=2}),reset(){t=0;},step(p,d,{requested}){const before=t;t=Math.min(2,Math.max(0,t+(requested?1:-1)));return{held:t===2,released:before>0&&!t,pose:{...p,lower,activityPose:{seated:t/2},floorSquatReview:t?{version:'test'}:null}};}});
+ const o=createFloorSitOwner({controller:c});o.bind(()=>true);assert.ok(o.request('nap'));
+ assert.equal(o.sample(p,.1).certifiedFloorNap,undefined);
+ let shown;for(let i=0;i<9;i++)shown=o.sample(p,.1);
+ assert.ok(shown.certifiedFloorNap>.95);assert.equal(shown.lower,lower);assert.ok(shown.blendShapes.blink>.90);assert.equal(shown.activityPose.seated,1);
+ o.request('sit');for(let i=0;i<9;i++)shown=o.sample(p,.1);
+ assert.equal(shown.certifiedFloorNap,undefined);assert.equal(shown.activityPose.seated,1);assert.equal(o.state().held,true);
+});
 test('an unbound form is untouched; a real floor can enter only after the old seat clears',()=>{
  const o=createFloorSitOwner({controller:stub});assert.equal(o.request(),false);assert.equal(o.sample(p,.01),p);
  o.bind(()=>true);assert.equal(o.request(),true);assert.equal(o.sample(old,.01),old);assert.equal(o.state().active,false);

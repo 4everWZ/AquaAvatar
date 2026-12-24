@@ -1,5 +1,6 @@
 // Private actual renderer/ordinary handlers, not a second touch implementation.
 import {evaluatePoseWorldMatrices,getActivityAnchors} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
+import {footSkinSamples,skinSoleWitness} from '../../../packages/aqua-avatar-runtime/src/sole_probe.mjs';
 import {bindRotation,quatMul,quatInverse} from '../../../packages/aqua-avatar-runtime/src/pose_math.mjs';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)),need=(v,s)=>{if(!v)throw Error(s);};
 const key=q=>q?.detail? q.detail.region+':'+(q.detail.side??''):q?.part??'blank';
@@ -51,9 +52,34 @@ export function readingBookFrame(a,read){
  const axes=[right,vertical,outward],local=hands.map(v=>axes.map(axis=>axis.reduce((sum,x,i)=>sum+x*(v[i]-spine[i]),0)));
  return {spine,width:w,axes,local};
 }
-export function readingStable(p){
- return !!p&&p.locomotion==='ground'&&Math.hypot(...p.rootVelocity)<.015&&
-  (p.activityPose?.read??0)>=.999&&(p.activityPose?.seated??0)>=.999&&(p.tactile?.amount??0)<.01;
+// Shared ordinary read support predicate: semantic held book and two true
+// planted foot targets, never a generic chair or a residual floor/sleep marker.
+export function standingReadSupported(p,min=.999){
+ const a=p?.activityPose,v=p?.rootVelocity;
+ return !!(a&&p.locomotion==='ground'&&v?.length===3&&v.every(Number.isFinite)&&Math.hypot(...v)<.015&&
+  Number.isFinite(a.read)&&a.read>=min&&Number.isFinite(a.seated)&&a.seated<.001&&
+  (a.nap??0)<.001&&(a.eat??0)<.001&&!p.floorSquatReview&&!p.matureFloorRest&&!p.certifiedFloorNap&&
+  ['L','R'].every(side=>{const f=p.footContacts?.[side];return !!(f?.planted&&['x','y','z'].every(k=>Number.isFinite(f[k]))&&Math.abs(f.y)<.001);}));
+}
+export function readingStable(p){return standingReadSupported(p)&&(p.tactile?.amount??0)<.01;}
+const readShoeCache=new WeakMap();
+// A sampled actual drawn surface or same-step world-pose twin uses the actual
+// weighted shoe skin. No rectangular feet or seat proxy can satisfy this gate.
+export function standingReadSoles(asset,world){
+ if(!asset||!world?.length)return null;
+ let shoes=readShoeCache.get(asset);
+ if(!shoes){
+  const ids=asset.nodes.filter(n=>/^(?:J_Bip_[LR]_Foot|foot\.[LR])$/.test(n.name)).map(n=>n.i);
+  if(ids.length!==2)return null;ids.sort((a,b)=>world[a][12]-world[b][12]);
+  shoes=footSkinSamples(asset,{L:ids[0],R:ids[1]},m=>/patent shoes|Shoes_01_CLOTH/i.test(m?.name??''));
+  if(!shoes?.L?.length||!shoes?.R?.length)return null;readShoeCache.set(asset,shoes);
+ }
+ const mm=Object.fromEntries(['L','R'].map(side=>[side,1000*Math.min(...shoes[side].map(t=>skinSoleWitness(t,world)[1]))]));
+ return {...mm,valid:Object.values(mm).every(y=>Number.isFinite(y)&&y>=-5&&y<=8)};
+}
+export function readPelvis(asset,world){
+ const n=asset.nodes.findIndex(q=>/^(?:J_Bip_C_Hips|hips)$/i.test(q.name));
+ return n>=0?Array.from(world[n].slice(12,15)):null;
 }
 const channels=['headYaw','headPitch','headRoll','chestYaw','chestPitch','armPitchL','armPitchR','shoulderYawL','shoulderYawR'];
 export function withoutAnatomicalOverlay(p,w){
@@ -62,13 +88,13 @@ export function withoutAnatomicalOverlay(p,w){
  const q={...p};for(const k of channels)q[k]=w.before[k];q.tactile=w.before.tactile;return q;
 }
 export function readMeasurementDelta(a,b){
- if(!a.book||!b.book)return null;
- return {hand:Math.max(...a.hands.map((x,i)=>dist(x,b.hands[i]))),seat:dist(a.seat,b.seat),
+ if(!a.book||!b.book||!a.pelvis||!b.pelvis)return null;
+ return {hand:Math.max(...a.hands.map((x,i)=>dist(x,b.hands[i]))),pelvis:dist(a.pelvis,b.pelvis),
   bookSpine:dist(a.book.spine,b.book.spine),bookWidth:1000*Math.abs(a.book.width-b.book.width),
   bookLocal:Math.max(...a.book.local.map((x,i)=>dist(x,b.book.local[i])))};
 }
 export function readingOwnershipGate(q){
- const stable=z=>!!z&&z.hand<=3&&z.seat<=.5&&z.bookSpine<=3&&z.bookWidth<=3&&z.bookLocal<=3;
+ const stable=z=>!!z&&z.hand<=3&&z.pelvis<=.5&&z.bookSpine<=3&&z.bookWidth<=3&&z.bookLocal<=3;
  return {control:stable(q.control),actual:stable(q.actual),samePhase:stable(q.samePhase)};
 }
 export function reactionTiming(up,events,firstDraw,firstThreshold,previewDraw,doubleMs){
@@ -286,15 +312,16 @@ export async function checkAnatomicalTouch(h){
   const shot=draw=>{
    const b=draw.canvas.getBoundingClientRect(),c=document.createElement('canvas');c.width=Math.round(b.width);c.height=Math.round(b.height);
    c.getContext('2d').drawImage(draw.canvas,0,0,c.width,c.height);
-   const p=draw.pose;return {pic:c,t:draw.t,id:draw.id,meshEpoch:draw.meshEpoch,readingAnchor:p.readingAnchor===true,footContacts:p.footContacts,root:[...p.rootPosition],yaw:p.rootYaw,activity:{...p.activityPose},head:[p.headYaw,p.headPitch,p.headRoll],tactile:p.tactile?{...p.tactile}:null,anchors:measures(p)};
+   const p=draw.pose;return {pic:c,t:draw.t,id:draw.id,meshEpoch:draw.meshEpoch,readingAnchor:p.readingAnchor===true,footContacts:p.footContacts,root:[...p.rootPosition],yaw:p.rootYaw,activity:{...p.activityPose},head:[p.headYaw,p.headPitch,p.headRoll],tactile:p.tactile?{...p.tactile}:null,anchors:measures(p,draw.view.readDrawnSurface(p))};
   };
-  function measures(p){
-   const rig=h.rig(),W=evaluatePoseWorldMatrices(rig.nodes,p),A=getActivityAnchors(rig.nodes,W,p);
+  function measures(p,actualDraw=null){
+   const rig=h.rig(),W=actualDraw?rig.nodes.map((_,i)=>actualDraw.matrices.subarray(i*16,i*16+16)):evaluatePoseWorldMatrices(rig.nodes,p),A=getActivityAnchors(rig.nodes,W,p);
+   if(p.activityPose?.read>=.999){need(standingReadSupported(p)&&standingReadSoles(rig,W)?.valid,'actual standing read feet missing');if(actualDraw)need(actualDraw.activityDraws?.seat===0&&actualDraw.activityDraws.book===11,'actual held book draw missing');}
    need(A&&A.hands?.length===2&&A.seat,'actual read/hand/seat anchor unavailable');
    const ids=rig.nodes.filter(n=>/^(?:J_Bip_[LR]_Hand|hand\.[LR])$/.test(n.name)).map(n=>n.i);
    need(ids.length===2,'two real wrist bones missing');
    const pos=(w,i)=>Array.from(w[i].slice(12,15));
-   return {hands:A.hands.map(q=>[...q]),seat:[...A.seat],wrist:ids.map(i=>pos(W,i)),ids,book:readingBookFrame(A,p.activityPose?.read??0)};
+   return {hands:A.hands.map(q=>[...q]),seat:[...A.seat],pelvis:readPelvis(rig,W),wrist:ids.map(i=>pos(W,i)),ids,book:readingBookFrame(A,p.activityPose?.read??0)};
   }
   function isolatedShelter(p,m){
    const q=p.tactile?{...p,tactile:{...p.tactile,shelter:0}}:p,
@@ -352,12 +379,12 @@ export async function checkAnatomicalTouch(h){
     if(area.previous)area.maxGap=Math.max(area.maxGap,last.raf-area.previous);
     area.previous=last.raf;
     if(area.quiet&&last.t-area.measureAt>=90){
-     const m=measures(p);area.measureAt=last.t;
+     const actualDraw=d.view.readDrawnSurface(p);need(actualDraw,'actual rendered readback unavailable');const m=measures(p,actualDraw);area.measureAt=last.t;
      area.maxHand=Math.max(area.maxHand,...m.hands.map((a,i)=>dist(a,area.quietMeasures.hands[i])));
      area.maxSeat=Math.max(area.maxSeat,dist(m.seat,area.quietMeasures.seat));
      area.maxRoot=Math.max(area.maxRoot,dist(p.rootPosition,area.quiet.root));
      if(area.posture==='read'){
-      area.readMin=Math.min(area.readMin,p.activityPose?.read??0);area.seatMin=Math.min(area.seatMin,p.activityPose?.seated??0);
+      area.readMin=Math.min(area.readMin,p.activityPose?.read??0);area.standingRead&&=standingReadSupported(p);
       const actual=readMeasurementDelta(area.quietMeasures,m);need(actual,'actual rendered book frame missing');
       for(const k of Object.keys(actual))area.actual[k]=Math.max(area.actual[k],actual[k]);
       if(area.released&&matches){
@@ -389,7 +416,7 @@ export async function checkAnatomicalTouch(h){
    await awaitIt(()=>!!q.result,350,label);return q.result;
   }
   const eligible=(p,posture)=>p&&p.locomotion==='ground'&&Math.hypot(...p.rootVelocity)<.015&&
-   (posture==='idle'?Math.max(...Object.values(p.activityPose??{invalid:1}))<.01:(p.activityPose?.read??0)>.95&&(p.activityPose?.seated??0)>.95)&&
+   (posture==='idle'?Math.max(...Object.values(p.activityPose??{invalid:1}))<.01:standingReadSupported(p,.95))&&
    (p.tactile?.amount??0)<.01;
   const publicShot=({pic,...rest})=>rest;
   for(const form of ['chibi','mature']){
@@ -415,8 +442,8 @@ export async function checkAnatomicalTouch(h){
      await sleep(120);point=pick([point,...data],test);need(point,'actual touch target moved out of view');
      if(posture==='idle'&&!footSide)need(Math.abs(point.p[0]-.5)<.1,'noncentral torso');
      let calibration=null;
-     const newArea=()=>({posture,detail:point.q.detail,footSide,footPeak:0,footOther:0,footStable:true,cranial:cranial?{earlyRegionalDeg:0,awayDeg:0,counterDeg:0,unexpectedCursorLook:false}:null,quiet:null,quietMeasures:null,measureAt:0,previous:null,maxGap:0,maxHand:0,maxSeat:0,maxRoot:0,readMin:1,seatMin:1,firstMs:null,amountMax:0,shelterMax:0,peak:null,peakScore:0,released:null,startEventSeq:null,timeline:[],firstPreviewDraw:null,firstTactileDraw:null,firstThresholdDraw:null,samePhaseN:0,
-       actual:{hand:0,seat:0,bookSpine:0,bookWidth:0,bookLocal:0},samePhase:{hand:0,seat:0,bookSpine:0,bookWidth:0,bookLocal:0}});
+     const newArea=()=>({posture,detail:point.q.detail,footSide,footPeak:0,footOther:0,footStable:true,cranial:cranial?{earlyRegionalDeg:0,awayDeg:0,counterDeg:0,unexpectedCursorLook:false}:null,quiet:null,quietMeasures:null,measureAt:0,previous:null,maxGap:0,maxHand:0,maxSeat:0,maxRoot:0,readMin:1,standingRead:true,firstMs:null,amountMax:0,shelterMax:0,peak:null,peakScore:0,released:null,startEventSeq:null,timeline:[],firstPreviewDraw:null,firstTactileDraw:null,firstThresholdDraw:null,samePhaseN:0,
+       actual:{hand:0,pelvis:0,bookSpine:0,bookWidth:0,bookLocal:0},samePhase:{hand:0,pelvis:0,bookSpine:0,bookWidth:0,bookLocal:0}});
      if(posture==='read'&&!cranial){
       // Genuine no-touch ordinary RAF at fully settled read, equal measured
       // reaction-duration control. No reset, twin stepping or selected future labels.
@@ -425,7 +452,7 @@ export async function checkAnatomicalTouch(h){
       const until=area.quiet.t+h.doubleClickMs+2350;
       await awaitIt(()=>last?.t>=until,h.doubleClickMs+3000,'untouched equal-duration read');
       const end=await next('read no touch end');const endDelta=readMeasurementDelta(area.quietMeasures,end.anchors);need(endDelta,'control end book frame');for(const k of Object.keys(endDelta))area.actual[k]=Math.max(area.actual[k],endDelta[k]);const l1=(await h.invoke('desktop_status')).chat,counts=tally(c0,trace());
-      calibration={durationMs:end.t-area.quiet.t,actual:area.actual,readMin:area.readMin,seatMin:area.seatMin,maxRoot:area.maxRoot,counts,
+      calibration={durationMs:end.t-area.quiet.t,actual:area.actual,readMin:area.readMin,standingRead:area.standingRead,maxRoot:area.maxRoot,counts,
        bookUnchanged:same(l0.world_state.life.reading?.book,l1.world_state.life.reading?.book)&&same(l0.world_state.interactions,l1.world_state.interactions),
        start:publicShot(area.quiet),end:publicShot(end)};
       need(Object.values(counts).every(v=>v===0)&&calibration.bookUnchanged,'no-touch reading control changed ownership');
@@ -469,11 +496,11 @@ export async function checkAnatomicalTouch(h){
      }else{
       const g=readingOwnershipGate({control:calibration?.actual,actual:area.actual,samePhase:area.samePhaseN?area.samePhase:null});
       area.readingGates=g;
-      if(!g.control||calibration.readMin<.999||calibration.seatMin<.999)f.push('untouched reading control is not stable at original 3mm gate');
-      if(!g.actual)f.push('actual world hand/book/seat drift exceeds original gate');
+      if(!g.control||calibration.readMin<.999||!calibration.standingRead)f.push('untouched reading control is not stable at original 3mm gate');
+      if(!g.actual)f.push('actual world hand/book/pelvis drift exceeds original gate');
       if(!g.samePhase)f.push('same actual step anatomical overlay changed reading ownership or lacked evidence');
-      if(area.shelterMax!==0||area.peakCounterfactual.some(v=>v.deltaMm>.01)||area.readMin<.999||area.seatMin<.999||
-       !same(later.world_state.life.reading?.book,state.world_state.life.reading?.book))f.push('actual read hand/seat/book ownership changed');
+      if(area.shelterMax!==0||area.peakCounterfactual.some(v=>v.deltaMm>.01)||area.readMin<.999||!area.standingRead||
+       !same(later.world_state.life.reading?.book,state.world_state.life.reading?.book))f.push('actual read hand/pelvis/book ownership changed');
      }
      if(cranial){
       const c=area.cranial;
@@ -489,7 +516,7 @@ export async function checkAnatomicalTouch(h){
      const pics=[area.quiet,cranial?(area.fastShot??pressed):pressed,area.peak,recovered];
      if(!pics.every((p,i)=>!i||p.id>pics[i-1].id))f.push('missing ordered actual drawn phases');
      if(!cranial&&!footSide)cases.push({form,posture,freeArmAtRecovery:h.pose()?.emptyHandLayout===1,point:point.p,detail:point.q.detail,counts,ledger,pixels,amountMax:area.amountMax,shelterMax:area.shelterMax,firstMs:area.firstMs,
-      peakCounterfactual:area.peakCounterfactual,maxHand:area.maxHand,maxSeat:area.maxSeat,maxRoot:area.maxRoot,readMin:area.readMin,seatMin:area.seatMin,calibration,actualReading:area.actual,samePhaseReading:area.samePhaseN?area.samePhase:null,samePhaseN:area.samePhaseN,readingGates:area.readingGates,provisional,timing,timingEvents:area.timeline,firstPreviewDraw:area.firstPreviewDraw,
+      peakCounterfactual:area.peakCounterfactual,maxHand:area.maxHand,maxSeat:area.maxSeat,maxRoot:area.maxRoot,readMin:area.readMin,standingRead:area.standingRead,calibration,actualReading:area.actual,samePhaseReading:area.samePhaseN?area.samePhase:null,samePhaseN:area.samePhaseN,readingGates:area.readingGates,provisional,timing,timingEvents:area.timeline,firstPreviewDraw:area.firstPreviewDraw,
       raw:{move:raw.move.seq,down:raw.down.seq,up:raw.up.seq,trusted:raw.up.trusted,route:raw.move.route},maxDrawGapMs:area.maxGap,
       stages:pics.map(publicShot),fail:f});
      for(const why of f)issues.push({form,posture,region,reason:why});images.push({posture:posture+' '+region,cranial,pics});area=null;

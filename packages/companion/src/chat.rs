@@ -740,22 +740,33 @@ impl Chat {
     /// A completed, delayed renderer-side body tap belongs to one observed life
     /// revision. Other explicit contact paths may retain the original contract.
     pub fn record_touch_if_life(&self, id: usize, touch_type: &str, revision: Option<u64>) -> Option<(bool,String)> {
+        self.record_desktop_touch(id, touch_type, revision).map(|(accepted, mood, _)| (accepted, mood))
+    }
+
+    /// The wake receipt is computed under the same lock as contact acceptance.
+    pub fn record_desktop_touch(&self, id: usize, touch_type: &str, revision: Option<u64>) -> Option<(bool,String,bool)> {
         let mut state=self.state.lock().ok()?;
         let session=state.sessions.get_mut(id.checked_sub(1)?)?;
         let world=&mut session.world;
         if revision.is_some_and(|expected| world.life.revision()!=expected) {
-            return Some((false,world.mood.clone()));
+            return Some((false,world.mood.clone(),false));
         }
         let now=Instant::now();
         world.refresh_clock(now);
         let accepted=world.record_touch(touch_type,now);
+        let mut woke = false;
         if accepted {
+            if session.autonomy.desktop {
+                let clock = world.clock(false);
+                woke = world.life.desktop_user_awake(clock);
+                if woke { world.refresh_clock(now); }
+            }
             world.life.cancel_private_tail();
             session.autonomy.watched_tail=None;
             world.save_error=self.store.save_life(id,&world.life_record(now_unix_secs())).is_err();
             session.revision+=1;
         }
-        Some((accepted,world.mood.clone()))
+        Some((accepted,world.mood.clone(),woke))
     }
 
     pub fn life_snapshot(&self, id: usize) -> LifeSnapshot {
@@ -773,6 +784,12 @@ impl Chat {
         state.begin_foreground_turn(id);
         let session = &mut state.sessions[id - 1];
         session.resume_if_needed(&self.store, id, session.world.clock(false)).ok()?;
+        if session.autonomy.desktop {
+            let clock = session.world.clock(false);
+            let mut next = session.world.life.clone();
+            next.desktop_user_awake(clock);
+            session.commit_life(&self.store, id, clock, next).ok()?;
+        }
         let world = &session.world;
         Some(world.compile_turn_directive(None, &[]))
     }
@@ -1104,6 +1121,12 @@ impl Chat {
             let s = &mut state.sessions[id - 1];
             let now = Instant::now();
             s.world.refresh_clock(now);
+            if s.autonomy.desktop {
+                let clock = s.world.clock(false);
+                let mut next = s.world.life.clone();
+                next.desktop_user_awake(clock);
+                s.commit_life(&self.store, id, clock, next)?;
+            }
             let directive = s.world.compile_directive(recalled.as_deref());
             s.pending_recall = recalled;
             s.pending_directive = (!directive.is_empty()).then_some(directive);

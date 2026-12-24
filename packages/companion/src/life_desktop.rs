@@ -6,7 +6,7 @@ impl Life {
         if !context.visible || !valid_point(context.point) { return Err("当前桌宠不可交互。".into()); }
         if self.motion.is_some() { self.record_motion(context.point, MotionOutcome::Cancelled, clock.now); }
         self.last_decision = None;
-        match action {
+        let result = match action {
             "read" => self.desktop_read_request(clock),
             "invite" if self.bedtime_pending() => self.act("cancel", "", self.revision, clock),
             "invite" => self.desktop_invite("nap", self.revision, clock),
@@ -24,7 +24,11 @@ impl Life {
                 Ok(())
             }
             _ => Err("未注册的动作。".into()),
+        };
+        if result.is_ok() && action != "invite" && !self.activity.resting() {
+            self.desktop_awake_grace(clock);
         }
+        result
     }
 
     fn desktop_read_request(&mut self, clock: Clock) -> Result<(), String> {
@@ -44,7 +48,7 @@ impl Life {
     pub(crate) fn desktop_invite(&mut self, target: &str, revision: u64, clock: Clock) -> Result<(), String> {
         if revision != self.revision || self.bedtime_pending() { return Err("活动已变化，请重新邀请。".into()); }
         self.settle(clock.now);
-        let tired = self.energy() <= 25 || clock.night();
+        let tired = self.energy() <= 25;
         let decline_activity = if self.activity == Stroll { Idle } else { self.activity };
         match target {
             "read" if !tired && !self.activity.resting() => self.desktop_read_request(clock),
@@ -71,7 +75,34 @@ impl Life {
         else { self.start_bedtime(clock); }
     }
 
-    pub(crate) fn recover_desktop(&mut self, clock: Clock) { self.recover_with_policy(clock, true); }
+    pub(super) fn desktop_awake_grace(&mut self, clock: Clock) {
+        self.desktop_awake_until = self.desktop_awake_until.max(
+            clock.now.max(self.settled_at).saturating_add(DESKTOP_AWAKE_GRACE));
+    }
+
+    // Touch and a foreground conversation wake a real saved nap. No activity
+    // replacement for an already awake user, book, route or prop.
+    pub(crate) fn desktop_user_awake(&mut self, clock: Clock) -> bool {
+        self.desktop_awake_grace(clock);
+        if !self.activity.resting() { return false; }
+        self.change(Idle, Outcome::Cancelled, clock, false);
+        true
+    }
+
+    pub(crate) fn open_desktop(&mut self, clock: Clock) -> bool {
+        self.desktop_awake_grace(clock);
+        self.activity.resting()
+    }
+
+    pub(crate) fn recover_desktop(&mut self, clock: Clock) {
+        self.recover_with_policy(clock, true);
+        if self.activity.resting() {
+            // Recovering time spent away may count real rest but opening the
+            // desktop is a fresh awake visit, including legacy night saves.
+            self.change(Idle, Outcome::Completed, clock, true);
+        }
+        self.desktop_awake_grace(clock);
+    }
 
     pub(crate) fn poll_desktop(&mut self, clock: Clock) { self.poll_with_policy(clock, false); }
 

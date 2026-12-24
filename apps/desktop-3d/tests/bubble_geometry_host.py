@@ -474,7 +474,7 @@ def main():
                               'stand restores cadence','owner map ground travel at full cadence','fresh quiet after measured ground arrival'}
                     read=report.get('activeRead') or {}
                     book_before=read.get('bookBefore') or {};book_after=read.get('bookAfter') or {}
-                    read_ok=read.get('draws',0)>0 and read.get('bodySteps',0)>0 and read.get('paired')==0 and book_before.get('aboveCushion',0)>0 and book_after.get('aboveCushion',0)>0 and book_after.get('bodyTimestamp',0)>book_before.get('bodyTimestamp',0)
+                    read_ok=read.get('draws',0)>0 and read.get('bodySteps',0)>0 and read.get('paired')==0 and book_before.get('aboveSupport',0)>0 and book_after.get('aboveSupport',0)>0 and book_before.get('soles',{}).get('valid') is True and book_after.get('soles',{}).get('valid') is True and book_after.get('bodyTimestamp',0)>book_before.get('bodyTimestamp',0)
                     travel=report.get('activeTravel') or {};arrival=travel.get('arrival') or {};restored=travel.get('restoredAdmission') or {}
                     at=arrival.get('at',[]);target=travel.get('target',[])
                     travel_ok=(len(at)==len(target)==2 and target[1]==1 and sum((a-b)**2 for a,b in zip(at,target))<.025**2

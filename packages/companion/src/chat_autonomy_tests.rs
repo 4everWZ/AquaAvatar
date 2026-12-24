@@ -679,3 +679,27 @@ fn foreground_cancels_pending_decision_without_waiting_for_its_response() {
     assert!(task.join().unwrap().motion.is_none());
     assert!(chat.cancel_autonomy(1).unwrap().motion.is_none());
 }
+
+
+#[test]
+fn desktop_touch_wakes_confirmed_nap_but_not_rejected_or_awake_touch() {
+    for form in ["q","mature"] {
+        let chat=Chat::new(None,ChatStore::in_memory(),true,Arc::new(|_,_|{}));
+        chat.enable_desktop_actions(1).unwrap();
+        chat.set_form(1,form);
+        let sleeping=chat.desktop_action(1,"nap",context()).unwrap();
+        assert_eq!(sleeping.posture,"nap");
+        let stale=chat.record_desktop_touch(1,"pet",Some(sleeping.revision+1)).unwrap();
+        assert!(!stale.0 && !stale.2);
+        assert_eq!(chat.world_context(1).unwrap().0.life.posture,"nap");
+        let woke=chat.record_desktop_touch(1,"pet",Some(sleeping.revision)).unwrap();
+        assert!(woke.0 && woke.2);
+        let awake=chat.world_context(1).unwrap().0.life;
+        assert_eq!(awake.posture,"idle");
+        assert!(awake.revision>sleeping.revision);
+        let sitting=chat.desktop_action(1,"sit",context()).unwrap();
+        let touched=chat.record_desktop_touch(1,"poke",Some(sitting.revision)).unwrap();
+        assert!(touched.0 && !touched.2);
+        assert_eq!(chat.world_context(1).unwrap().0.life.posture,"sit");
+    }
+}

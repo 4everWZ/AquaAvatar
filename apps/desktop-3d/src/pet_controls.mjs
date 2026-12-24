@@ -28,6 +28,37 @@ export function installControls(ui) {
   const toolbar = $('.pet-dock'), editor = $('.editor'), more = $('#controls');
   const contact = petGesture(gesture());
   let pressCanvas=null,pressPart=null,pressPoint=null,pressStart=null,headSpan=null,strokePoint=null,pressAt=0;
+  let dragPress=null;
+  // Pointer capture remains on the owned canvas. At most one native position
+  // request is outstanding; subsequent physical move events coalesce, without
+  // queuing stale positions or letting release become a tap.
+  function pumpDrag(d){
+    if(d.busy||!d.session||d.ended)return;
+    d.busy=true;
+    (async()=>{
+      try{
+        while(!d.closed&&d.pending){d.pending=false;await d.session.move();}
+      }catch(e){d.closed=true;if(dragPress===d){dragPress=null;pressed=false;try{if(d.canvas.hasPointerCapture(d.id))d.canvas.releasePointerCapture(d.id);}catch{}}ui.error(e);}
+      finally{
+        d.busy=false;
+        if(d.closed&&!d.ended){d.ended=true;try{await d.session.end();}catch(e){ui.error(e);}}
+        else if(d.pending)pumpDrag(d);
+      }
+    })();
+  }
+  function finishDrag(id=null){
+    const d=dragPress;if(!d||(id!==null&&d.id!==id))return false;
+    dragPress=null;d.closed=true;pressed=false;
+    try{if(d.canvas.hasPointerCapture(d.id))d.canvas.releasePointerCapture(d.id);}catch{}
+    pumpDrag(d);return true;
+  }
+  function beginDrag(e){
+    const d={id:e.pointerId,canvas:e.target,session:null,pending:false,busy:false,closed:false,ended:false};
+    dragPress=d;pressed=true;
+    Promise.resolve(ui.drag()).then(session=>{
+      d.session=session;if(!session){if(dragPress===d)finishDrag(d.id);return;}pumpDrag(d);
+    },error=>{if(dragPress===d)finishDrag(d.id);ui.error(error);});
+  }
   const passive=passivePetGesture();
   let mouse=null,motionSerial=0,usedMotion=0,passiveSpan=null;
   const reactionNow=()=>ui.verifying&&ui.passiveNow?ui.passiveNow():performance.now();
@@ -107,11 +138,11 @@ export function installControls(ui) {
     leafTimer=setTimeout(check,Math.max(420,Math.min(1000,Number(ui.doubleClickMs)||500)));
   }
   function clearPress(release=true) {
-    stopLeafHold();leafConsumed=false;
+    finishDrag();stopLeafHold();leafConsumed=false;
     contact.cancel();pressCanvas=pressPart=pressPoint=pressStart=headSpan=strokePoint=null;
     pressed=false;if(release)taps.release();
   }
-  function resetInput(reason='cancelInput'){resetPassive(reason);taps.cancel();clearPress();}
+  function resetInput(reason='cancelInput',preserveDrag=false){resetPassive(reason);taps.cancel();if(preserveDrag&&dragPress)return;clearPress();}
   // The toolbar bridge and a recent hover sample can route a transparent
   // pixel to this WebView. Check current coverage before accepting contact.
   function inkAt(e) {
@@ -324,6 +355,11 @@ export function installControls(ui) {
     if(e.isTrusted)e.target.setPointerCapture(e.pointerId);
   });
   document.addEventListener('pointermove',e=>{
+    if(dragPress){
+      const d=dragPress;if(e.pointerId!==d.id)return;
+      if(!(e.buttons&1)||d.canvas!==$('canvas')){finishDrag(d.id);return;}
+      d.pending=true;pumpDrag(d);return;
+    }
     if(!pressed){rememberMouse(e);return;}
     if(!contact.matches(e))return;
     if(!(e.buttons&1)){clearPress();return;}
@@ -345,14 +381,13 @@ export function installControls(ui) {
       // A drag produces no tap. Withdraw only its provisional pose; a separate
       // completed single retains its ordinary native validity/deadline.
       ui.cancelReflex?.();clearPress();
-      // Keep the actual drag capture while the native move is active; its
-      // normal release/visibility path remains in ui.drag.
-      pressed=true;
-      if(e.target.hasPointerCapture(e.pointerId))e.target.releasePointerCapture(e.pointerId);
-      ui.drag().catch(ui.error).finally(()=>{pressed=false;});
+      // Keep actual pointer capture until release; no OS title-bar drag.
+      // Synthetic prior fixture still records the gesture, never physical input.
+      if(e.isTrusted||ui.verifying)beginDrag(e);
     }
   });
   document.addEventListener('pointerup',e=>{
+    if(finishDrag(e.pointerId)){resetPassive('drag-release',e);return;}
     if(!contact.matches(e))return;
     resetPassive('pointerup',e);
     const consumed=leafConsumed;const result=contact.finish(e),canvas=pressCanvas,part=pressPart,stroke=strokePoint,initial=pressPoint;
@@ -368,7 +403,7 @@ export function installControls(ui) {
     }else taps.release();
   });
   for(const event of ['pointercancel','lostpointercapture'])document.addEventListener(event,e=>{
-    resetPassive(event,e);if(contact.matches(e))clearPress();
+    resetPassive(event,e);if(!finishDrag(e.pointerId)&&contact.matches(e))clearPress();
   });
   // A completed tap remains an eligible single while focus moves elsewhere.
   // Blur only cancels the still-pressed pointer gesture. Explicit hide/form/edit

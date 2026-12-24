@@ -446,6 +446,13 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         let backend = aqua_companion::jetson::image_check_backend(alias).ok_or("无效的测试机别名。")?;
         host.chat = Chat::new(Some(backend), ChatStore::in_memory(), true, Arc::new(|_, _| {}));
     }
+    // A no-argument preview on our never-activated scratch desktop runs the
+    // ordinary clock, storage format, UI and renderer. Isolate only its files.
+    let scratch_data = if !verifying() && app.config().identifier == PREVIEW_ID
+        && super::bubble_edge::host::on_named_scratch_desktop() {
+        Some(verification::scratch_review_profile()
+            .ok_or("普通入口验收缺少隔离数据目录")?.join("ordinary-state"))
+    } else { None };
     if !verifying() || live_check() {
         // Never silently switch to another device when an explicit override is invalid.
         let alias = std::env::current_exe()?.with_file_name("aqua-jetson.json");
@@ -460,7 +467,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         let store = if verifying() {
             ChatStore::in_memory()
         } else {
-            ChatStore::desktop(app.path().app_local_data_dir()?, None)
+            ChatStore::desktop(match &scratch_data { Some(p) => p.clone(), None => app.path().app_local_data_dir()? }, None)
         };
         host.chat = Chat::new(backend, store, true, Arc::new(|_, _| {}));
     }
@@ -481,7 +488,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
     app.manage(host);
     let home_fixture=super::bubble_edge::host::check() && std::env::args().any(|a|a=="--with-home-entry") && super::bubble_edge::host::private_test_desktop();
-    let home_path=app.path().app_local_data_dir().ok().map(|p|p.join("home-workbench.json"));
+    let home_path=scratch_data.or_else(||app.path().app_local_data_dir().ok()).map(|p|p.join("home-workbench.json"));
     app.manage(super::home::HomeService::new(home_path,verifying(),home_fixture)?);
     if std::env::args().any(|arg| arg == "--verify-desktop") {
         let window = app.get_webview_window("main").ok_or("缺少主窗口")?;

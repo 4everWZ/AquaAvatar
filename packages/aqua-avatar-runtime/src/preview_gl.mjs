@@ -646,7 +646,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       }
     };
     const ball=typeof toySphere==='function'?toySphere():toySphere;
-    const anchors=showProps&&pose.activityPose?.seated>.01?getActivityAnchors(asset.nodes,world,pose):null;
+    const anchors=showProps&&Math.max(pose.activityPose?.read??0,pose.activityPose?.eat??0)>.05?getActivityAnchors(asset.nodes,world,pose):null;
     const activityDraws=traceSurface?{seat:0,book:0}:null;
     const desk=showProps?ownDeskGeometry:null;
     function drawScene(picking){
@@ -656,7 +656,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       if(qRearHairPaint)gl.uniform1i(L.qRearPaint,0);
       gl.uniform1i(L.elEnabled,0);
       if(anchors){finish?.material(null);
-        if(picking)gl.uniform1i(L.contact,2); // depth-writing non-body book, food or cushion
+        if(picking)gl.uniform1i(L.contact,2); // depth-writing non-body book or food
         (props??=createActivityProps(gl,L)).draw(anchors,pose.activityPose,picking?null:activityDraws);
         if(picking)gl.uniform1i(L.contact,picking>=4?picking:1);
       }
@@ -841,7 +841,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     const seated=posedFrame.activityPose?.seated??0;
     if(seated>.5){
       const a=getActivityAnchors(asset.nodes,posedWorld,posedFrame);
-      if(a?.seat?.length===3){
+      if(a?.floorSquat&&a?.seat?.length===3){
         const [x,y,z]=a.seat,point=projectPoint([x,Math.max(.001,y*Math.min(1,seated*1.4)),z]);
         if(point)return {kind:'seat',point};
       }

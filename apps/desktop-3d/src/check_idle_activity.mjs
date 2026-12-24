@@ -1,12 +1,13 @@
 import {evaluatePoseWorldMatrices,getActivityAnchors} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 
-// Verify a visible fragment of the actual hand-anchored book. The same
-// centers as activity_props.draw are above the cushion, so a seat hit cannot
-// satisfy this check. No screenshot or color draw is manufactured.
+import {standingReadSupported,standingReadSoles} from './check_anatomical_touch.mjs';
+// A visible actual held-book point over two real supported shoes. No manufactured pixels.
 function bookWitness(h){
  const pose=h.pose(),asset=h.rigAsset(),view=h.rig();
- if(!asset||!(pose?.activityPose?.read>.95))return null;
- const a=getActivityAnchors(asset.nodes,evaluatePoseWorldMatrices(asset.nodes,pose),pose);
+ if(!asset||!standingReadSupported(pose,.95))return null;
+ const draw=view.readDrawnSurface(pose);if(!draw||draw.activityDraws?.seat!==0||draw.activityDraws?.book!==11)return null;
+ const W=asset.nodes.map((_,i)=>draw.matrices.subarray(i*16,i*16+16)),soles=standingReadSoles(asset,W);if(!soles?.valid)return null;
+ const a=getActivityAnchors(asset.nodes,W,pose);
  if(!a)return null;
  const plus=(p,q,k)=>p.map((v,i)=>v+q[i]*k);
  const f=a.forward,right=[f[2],0,-f[0]],up=[0,1,0];
@@ -16,19 +17,19 @@ function bookWitness(h){
  const handDistance=Math.hypot(...a.hands[0].map((x,i)=>x-a.hands[1][i]));
  const w=Math.max(a.scale*.158,handDistance*.62)*pose.activityPose.read;
  const spine=plus(middle,outward,w*.27);
- const cushionY=Math.max(.001,a.seat[1]*Math.min(1,pose.activityPose.seated*1.4));
+ const supportY=Math.max(soles.L,soles.R)/1000;
  for(const sign of [-1,1]){
    const edge=plus(right.map(v=>v*sign*.94),outward,-.34);
    const normal=plus(outward.map(v=>v*.94),right,sign*.34);
    const center=plus(plus(spine,edge,w*.5),normal,w*.034);
    for(const offset of [0,.2,-.2]){
      const world=plus(center,vertical,w*offset);
-     if(world[1]<=cushionY+a.scale*.015)continue;
+     if(world[1]<=supportY+a.scale*.015)continue;
      const uv=view.projectPoint(world);
      if(!uv||uv.some(v=>v<0||v>=1))continue;
      const hit=view.contactAt(...uv);
      if(hit.part==='prop'&&hit.alpha>0)return {
-       uv,bodyTimestamp:pose.timestampMs,handDistance,bookWidth:w,aboveCushion:world[1]-cushionY,
+       uv,bodyTimestamp:pose.timestampMs,handDistance,bookWidth:w,aboveSupport:world[1]-supportY,soles,
        side:sign,source:'real current book plate point, depth hit prop',
      };
    }
@@ -37,7 +38,7 @@ function bookWitness(h){
 }
 export async function checkHeldBook(h,{step,until,heldNormal,need,rows}){
    await step('read command',()=>h.posture('read'));await until('real reading posture',()=>h.visibleState().posture==='read'&&h.quietEvidence().activity.read>.95);
-   const bookBefore=await step('visible book contact before hold',()=>until('actual visible book plate above cushion',()=>bookWitness(h)));
+   const bookBefore=await step('visible book contact before hold',()=>until('actual visible book plate over supported shoes',()=>bookWitness(h)));
    const readBefore=h.counts();await heldNormal('read keeps full cadence',()=>h.visibleState().posture==='read'&&h.quietEvidence().activity.read>.95);
    const bookAfter=await step('visible book contact after hold',()=>until('actual visible book plate after active interval',()=>bookWitness(h)));
    const readAfter=h.counts();const activeRead={draws:readAfter.draws-readBefore.draws,bodySteps:readAfter.bodySteps-readBefore.bodySteps,paired:readAfter.paired-readBefore.paired,bookBefore,bookAfter};

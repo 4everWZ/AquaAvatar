@@ -315,9 +315,9 @@ try {
     $deviceNote = if ($IsolatedPreview) { '独立预览：聊天、设置与 WebView 数据独立保存，不注册全局快捷键，不连接私人设备。' } elseif ($WithoutDeviceConfig) { '这个离线预览未附带设备配置；本机交互可直接使用。' } elseif ($hasJetsonConfig) { '此包包含本机设备设置。' } else { '此包没有附带设备设置。' }
     $toyNote = if ($IsolatedPreview) { '5. 她空闲站稳时，鼠标停在角色身上，点「动作」→「放个浮泡」。再次放置会尝试换手；在她碰到前点「把浮泡拨开」，她会收手。示范成功后把鼠标移开，白天气力充足时，她也可能在自己散步、站稳之后再玩一次。读书时单击露出的左侧或右侧袖身，她会看你一眼，再低头续读；双击打开聊天。' } else { '' }
     $expressionNote = if ($ReviewedChibiExpression -or $ReviewedCombinedChibi) { 'Q 版眨眼和说话时手能继续托书、伸向玩具。她落地站稳后，打开角色身边的动作菜单，点「小桌边歇会儿」，会在一张独立蓝金小桌上搭手；点「收起小桌」、摸她或打开聊天可打断。常规版不显示这张小桌。' } else { '' }
-    $modelNote = if ($ReviewedCombinedChibi) { 'Q 版采用整身试衣件，尾腹、双叶中央凹口和后裙已经合并；坐读时前裙仍会翻起。常规版保持原模型。' } else { "两种形态沿用 $milestone 工程模型。" }
+    $modelNote = if ($ReviewedCombinedChibi) { 'Q 版采用整身试衣件，尾腹、双叶中央凹口和后裙已经合并。常规版保持原模型。' } else { "两种形态沿用 $milestone 工程模型。" }
     if ($RoundedMatureContact) { $modelNote=$modelNote.Replace('常规版保持原模型。','常规版保留原有衣身和骨架，两侧尾梢改为圆润的连续收边。') }
-    if ($ReviewedMatureFloorRest) { $modelNote += '常规版醒着休息时屈膝坐地，读书和睡眠仍保有各自的道具。' }
+    if ($ReviewedMatureFloorRest) { $modelNote += '两种形态清醒休息和小憩都直接坐地；读书或吃点心时双脚落地，道具随手。只有主动叫出小桌时才会出现桌面。' }
     if ($ReviewedRearHair) { $modelNote += 'Q 后冠仅两束使用复核绘制；需要原配色时以 Aqua.exe --classic-paint 启动。' }
     $trialHints = @(
         if ($ReviewedWalkingProfile) { '散步：在角色身边的动作菜单点「散步」。Q 版抬步时前裙保持覆盖，常规版按两条腿各自的步幅换脚；到点后沿原方向停住。' }

@@ -290,9 +290,47 @@ export async function checkCursorFailure({form,mode,point,probe,test,verifyRoute
 }
 
 // Verify the real private editor routing and exact current support anchors.
-export async function checkEditorRouting(host,{controls,stepBody,drawCurrent,pointerBusy}) {
+export async function checkOwnDragGeometry(host,controls,drawCurrent){
+ const {invoke,$}=host;
+ const need=(ok,m)=>{if(!ok)throw Error('owner drag: '+m);};
+ // This is an existing named non-input scratch test, not actual cursor
+ // injection. Native reads real own-HWND position/size/work area and uses
+ // the same bounded production geometry, with only the physical sample injected.
+ const origin=await invoke('desktop_drag',{action:'begin',token:null,probePoint:[0,0]});
+ const end=token=>invoke('desktop_drag',{action:'end',token,probePoint:null});
+ await end(origin.token);
+ const anchor=[Math.round(origin.position[0]+origin.size[0]/2),Math.round(origin.position[1]+origin.size[1]/2)];
+ const start=await invoke('desktop_drag',{action:'begin',token:null,probePoint:anchor}),token=start.token;
+ need(start.resizable===false&&start.maximizable===false,'ordinary shell still resizable/maximizable');
+ const rows=[];
+ try{
+   // First use the real center to read that monitor/continuous workspace.
+   const first=await invoke('desktop_drag',{action:'move',token,probePoint:anchor}),w=first.work;
+   for(const point of [[w[0]+1,w[1]+1],[w[0]+w[2]-1,w[1]+1],[w[0]+w[2]-1,w[1]+w[3]-1],[w[0]+1,w[1]+w[3]-1]]){
+     const r=await invoke('desktop_drag',{action:'move',token,probePoint:point});rows.push(r);
+     need(r.size.every((x,i)=>x===start.size[i]),'native resized during move');
+     need(r.position.every((x,i)=>x>=r.work[i]&&x+r.size[i]<=r.work[i]+r.work[i+2]),'native cropped at edge');
+     await new Promise(ok=>setTimeout(ok,70));drawCurrent($('canvas'));
+     const empty=[.01,.01],body=Array.from({length:15},(_,i)=>[.5,.18+i*.04]).find(p=>host.renderer.contactAt(...p).part&&document.elementFromPoint(p[0]*innerWidth,p[1]*innerHeight)===$('canvas'));
+     need(!!body,'no visible body after native edge drag');
+     for(const [p,transparent]of [[empty,true],[body,false]]){
+       need(await controls.probe(p)===transparent,'own drag native route not admitted');
+       await new Promise(ok=>setTimeout(ok,75));
+       const route=await invoke('verify_editor_route',{point:p});
+       need(route.destination===(transparent?'bottom':'aqua')&&route.transparent===transparent&&route.actualMouseDown===0&&route.physicalOrigin?.every((v,i)=>Math.abs(v-r.position[i])<=2),'edge drag transparent/visible actual HWND route');
+       (r.routing??=[]).push({transparent,...route});
+     }
+   }
+   await invoke('desktop_drag',{action:'move',token,probePoint:anchor});
+ }finally{await end(token);}
+ let stale=false;try{await invoke('desktop_drag',{action:'move',token,probePoint:anchor});}catch{stale=true;}
+ need(stale,'released ticket still moved');return {passed:true,physicalInput:false,start,rows,stale};
+}
+
+export async function checkEditorRouting(host,{controls,stepBody,drawCurrent,pointerBusy,ownDragProbe=false}) {
   const {$,invoke,switchForm,posture,nav}=host;
   const rows=[];
+  const drag=ownDragProbe?await checkOwnDragGeometry(host,controls,drawCurrent):null;await host.nav.sync();
   const wait=ms=>new Promise(r=>setTimeout(r,ms));
   const verifyRoute=async(form,name,p,ignore)=>{
     await wait(100);
@@ -367,7 +405,7 @@ export async function checkEditorRouting(host,{controls,stepBody,drawCurrent,poi
       $('.done').click();await wait(50);
     }
   }
-  await invoke('desktop_verify',{passed:true,stage:JSON.stringify({scope:'own private main + bottom',input:'OS hit-test only, no physical click',rows,anchors})});
+  await invoke('desktop_verify',{passed:true,stage:JSON.stringify({scope:'own private main + bottom',input:'OS hit-test only, no physical click',rows,anchors,drag})});
 }
 
 // The private skinned-contact QA fixture owns synthetic trajectories only;

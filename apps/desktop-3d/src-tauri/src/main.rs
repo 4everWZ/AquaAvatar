@@ -86,6 +86,8 @@ pub struct DesktopHostState {
     #[cfg(feature = "desktop-tauri")]
     control: Mutex<desktop::Control>,
     #[cfg(feature = "desktop-tauri")]
+    own_drag: Mutex<interaction::OwnDragState>,
+    #[cfg(feature = "desktop-tauri")]
     preview_air_ball: bool,
     #[cfg(feature = "desktop-tauri")]
     mature_desk_trial: bool,
@@ -171,6 +173,8 @@ impl DesktopHostState {
             bubble_edge: Mutex::default(),
             #[cfg(feature = "desktop-tauri")]
             control: Mutex::default(),
+            #[cfg(feature = "desktop-tauri")]
+            own_drag: Mutex::default(),
             #[cfg(feature = "desktop-tauri")]
             preview_air_ball: false,
             #[cfg(feature = "desktop-tauri")]
@@ -532,6 +536,7 @@ fn main() {
             #[cfg(target_os="windows")]
             interaction::verify_editor_route,
             interaction::desktop_scale,
+            interaction::desktop_drag,
             interaction::desktop_posture,
             interaction::desktop_touch,
             desktop::desktop_passive_attention,

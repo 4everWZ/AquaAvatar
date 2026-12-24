@@ -216,7 +216,18 @@ impl Chat {
     pub fn enable_desktop_actions(&self, id: usize) -> Result<(), String> {
         let mut state = self.state.lock().map_err(|_| "无法读取生活状态。")?;
         let session = id.checked_sub(1).and_then(|i| state.sessions.get_mut(i)).ok_or("无效的桌宠编号。")?;
-        session.autonomy.desktop = true;
+        if !session.autonomy.desktop {
+            session.autonomy.desktop = true;
+            let clock = session.autonomy.clock(&session.world, false);
+            let mut next = session.world.life.clone();
+            if next.open_desktop(clock) {
+                next.recover_desktop(clock);
+                session.commit_life(&self.store, id, clock, next)?;
+            } else {
+                // Still allow normal offline motion/reading recovery on the first poll.
+                session.world.life = next;
+            }
+        }
         Ok(())
     }
 

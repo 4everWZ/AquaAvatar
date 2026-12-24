@@ -4,13 +4,13 @@ import {ownDeskMesh} from './own_desk.mjs';
 const up = [0,1,0];
 const offset = (p, axis, v) => p.map((x,i) => x + axis[i]*v);
 const times = (a,v) => a.map(x => x*v);
-const navy = [.15,.22,.47], gold = [1,.78,.4], ice = [.52,.73,.96];
+const navy = [.15,.22,.47], gold = [1,.78,.4];
 
 export function createActivityProps(gl, L) {
   const vao = gl.createVertexArray(), buffer = gl.createBuffer();
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-  // Prisms along local Z, with a shared buffer for covers, cushions and snack.
+  // Prisms along local Z, with a shared buffer for covers and snack.
   const data = [];
   function prism(sides) {
     const start = data.length/6;
@@ -81,24 +81,10 @@ export function createActivityProps(gl, L) {
     piece(ball,[1,1,1],center,[r,0,0],[0,r,0],[0,0,r]);
     gl.uniform1f(L.iso,0);gl.depthMask(true);gl.disable(gl.BLEND);gl.disable(gl.CULL_FACE);gl.bindVertexArray(null);
   }
-  function draw({seat,seatRadius,hands,forward:f,scale,floorSquat=false}, task, observed=null) {
+  function draw({hands,forward:f,scale}, task, observed=null) {
     prepare();
     const right = [f[2],0,-f[0]];
-    const h = Math.max(.001,seat[1]*Math.min(1,task.seated*1.4));
-    const [rx,rz] = seatRadius;
-    function layer(bottom,top,width,color) {
-      const p = [seat[0],h*(bottom+top)/2,seat[2]];
-      piece(round,color,p,times(right,rx*width),times(f,-rz*width),times(up,h*(top-bottom)/2));
-      if(observed)observed.seat++;
-    }
-    // Only the same validated body chart that establishes alternate support
-    // can omit the old chair. Reading/eating/nap retain their original props.
-    if(!floorSquat){
-      layer(0,.77,.87,navy);
-      layer(.76,.81,.96,gold);
-      layer(.81,.96,1,ice);
-      layer(.96,1,.94,[.69,.86,1]);
-    }
+    // A generic activity never creates furniture. Only independently owned desk/ball and actual held props draw.
     if (task.read > .05) {
       const middle = hands[0].map((x,i)=>(x+hands[1][i])/2);
       const w = Math.max(scale*.158,Math.hypot(...hands[0].map((x,i)=>x-hands[1][i]))*.62)*task.read;

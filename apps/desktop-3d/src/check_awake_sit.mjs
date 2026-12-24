@@ -36,10 +36,10 @@ export async function checkAwakeSit(h,control){
    witnesses.push({form,label,floor,drawId:draw.id,stamp:draw.stamp,blink:p.blendShapes.blink,weights,pose:p,posture:epoch()});seen.add(label);
  }
  h.observeDraw((p,view,canvas)=>{
-   const a=p.activityPose??{},b=p.blendShapes?.blink??0,awake=a.seated>.95&&a.read<.01&&a.nap<.01&&epoch()==='sit'&&(!h.floorSitCheck||(form==='chibi'?!!p.floorSquatReview:!h.matureFloorRestExpected||!!p.matureFloorRest&&h.floorSitState().held));
+   const a=p.activityPose??{},b=p.blendShapes?.blink??0,awake=a.seated>.95&&a.read<.01&&a.nap<.01&&(p.certifiedFloorNap??0)<.02&&epoch()==='sit'&&(!h.floorSitCheck||(form==='chibi'?!!p.floorSquatReview:!h.matureFloorRestExpected||!!p.matureFloorRest&&h.floorSitState().held));
    if(phase==='sit'&&hold){hold.total++;if(awake){hold.actualSit++;if(b<.10)hold.open++;if(b>.90&&!closed){hold.peaks++;closed=true;}if(b<.10&&closed){hold.reopens++;closed=false;}}}
    if(phase==='sit'&&awake){if(b<.02&&!seen.has('sit open'))capture('sit open',p,view,canvas);if(b>.90&&seen.has('sit open'))capture('sit blink',p,view,canvas);if(b<.02&&seen.has('sit blink'))capture('sit reopen',p,view,canvas);}
-   if(phase==='nap'&&epoch()==='nap'&&a.nap>.95&&b>.90)capture('nap',p,view,canvas);
+   if(phase==='nap'&&epoch()==='nap'&&(p.certifiedFloorNap??0)>.95&&b>.90)capture('nap',p,view,canvas);
    if(phase==='wake sit'&&awake&&b<.02)capture('wake sit',p,view,canvas);
    if(phase==='read'&&epoch()==='read'&&a.read>.95&&b<.02)capture('read',p,view,canvas);
    if(phase==='stand'&&epoch()==='idle'&&a.seated<.01&&b<.02)capture('stand',p,view,canvas);
@@ -73,11 +73,17 @@ export async function checkAwakeSit(h,control){
    if(h.floorSitCheck){
      const q=form==='chibi',m=form==='mature'&&h.matureFloorRestExpected===true,wanted=q||m;
      for(const label of ['sit open','sit blink','sit reopen','wake sit','touch return']){
-       const f=find(label).floor;needed(!!f&&f.marked===wanted&&f.qMarked===q&&f.matureMarked===m&&f.anchors===wanted&&f.submitted.seat===(wanted?0:4),'wrong actual occupied floor / cushion '+label);
+       const f=find(label).floor;needed(!!f&&f.marked===wanted&&f.qMarked===q&&f.matureMarked===m&&f.anchors===wanted&&f.submitted.seat===0,'wrong actual occupied floor / cushion '+label);
        if(q)needed(Object.values(f.lo).every(y=>Number.isFinite(y)&&Math.abs(y)<3),'floor shoes miss support '+label+JSON.stringify(f.lo));
        if(m)needed(f.held&&f.matureAnchor&&f.hipYmm<300&&Object.values(f.lo).every(y=>Number.isFinite(y)&&y>=-5&&y<=8)&&f.rear?.valid&&f.rear.active&&f.rear.minDrawnYmm>=1.8&&f.rear.actualSourceDeltaMm>20,'actual mature floor rear/feet missing '+label+JSON.stringify(f));
      }
-     for(const label of ['nap','read']){const f=find(label).floor;needed(!f.marked&&f.submitted.seat===4&&(label!=='read'||f.submitted.book>0),'wrong book/sleep handoff '+label);if(m)needed(!f.rear?.active&&f.rear?.restored&&f.rear.actualSourceDeltaMm<.01,'mature rear leaked to '+label);}
+     const nap=find('nap'),nf=nap.floor,read=find('read'),rf=read.floor;
+     needed(nf.marked&&nf.held&&nf.anchors&&nf.submitted.seat===0&&nf.submitted.book===0&&nap.pose.certifiedFloorNap>.95,'nap has no real held floor or generated a prop');
+     needed(Object.values(nf.lo).every(y=>Number.isFinite(y)&&y>=-5&&y<=8),'nap actual shoe support missing');
+     if(m)needed(nf.rear?.valid&&nf.rear.active&&nf.rear.minDrawnYmm>=1.8,'nap actual rear floor shape lost');
+     needed(!rf.marked&&read.pose.activityPose.seated<.01&&rf.submitted.seat===0&&rf.submitted.book>0&&Object.values(rf.lo).every(y=>Number.isFinite(y)&&y>=-5&&y<=8),'book must be actually drawn over standing supported feet');
+     if(m)needed(!rf.rear?.active&&rf.rear?.restored&&rf.rear.actualSourceDeltaMm<.01,'mature rear leaked to standing read');
+
      if(m)needed(!find('stand').floor.rear?.active&&find('stand').floor.rear?.restored&&find('stand').floor.rear.actualSourceDeltaMm<.01,'mature rear failed ordinary restore');
      needed(!find('stand').floor.marked&&find('stand').floor.submitted.seat===0&&!h.floorSitState().failures,'floor owner left an invalid meeting');
    }
@@ -86,7 +92,7 @@ export async function checkAwakeSit(h,control){
      phase='mature cancel setup';await until(()=>epoch()==='idle'&&!h.floorSitState().active&&!h.pose().matureFloorRest);
      await h.menu('sit');await until(()=>h.floorSitState().active&&!h.floorSitState().held&&h.floorSitState().time>.6);
      const before=h.floorSitState().time;phase='mature cancel';const cancel=await h.menu('idle');await until(()=>epoch()==='idle'&&!h.floorSitState().active&&!h.pose().matureFloorRest);
-     needed(cancel.display_posture==='idle'&&!h.floorSitState().failures,'mature continuous cancellation failed');rows.at(-1).matureCancel={before,released:true,receipt:cancel.revision};const endRear=h.rig().matureFloorRestInfo();needed(endRear?.bound&&!endRear.active&&endRear.restores>=3,'mature source restore count');rows.at(-1).matureFloorRest.final=endRear;
+     needed(cancel.display_posture==='idle'&&!h.floorSitState().failures,'mature continuous cancellation failed');rows.at(-1).matureCancel={before,released:true,receipt:cancel.revision};const endRear=h.rig().matureFloorRestInfo();needed(endRear?.bound&&!endRear.active&&endRear.restores>=2,'mature source restore count');rows.at(-1).matureFloorRest.final=endRear;
    }
   }
  }catch(e){error=String(e);}finally{h.observeDraw(null);window.removeEventListener('error',onFault);}

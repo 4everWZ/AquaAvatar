@@ -100,6 +100,89 @@ pub fn desktop_scale(window: Window, percent: f64,visual:Option<EditorVisual>) -
     Ok(actual)
 }
 
+// Explicit owner drag: never ask Windows to enter caption moving/sizing,
+// Snap, or maximize. The only sampled screen point is the physical held
+// mouse location on a real, already-selected pet gesture. No client pixel
+// or screen coordinate is returned to life/model code.
+#[cfg(feature="desktop-tauri")]
+#[derive(Default)]
+pub(crate) struct OwnDragState { serial:u64, held:Option<OwnDrag> }
+#[cfg(feature="desktop-tauri")]
+struct OwnDrag { id:u64, epoch:u64, grip:[f64;2] }
+
+fn drag_in_work_area(origin:[i32;2],area:[u32;2],size:[u32;2],cursor:[f64;2],grip:[f64;2])->Result<[i32;2],String>{
+    if size.contains(&0)||(0..2).any(|i|size[i]>area[i]||!cursor[i].is_finite()||!grip[i].is_finite()) {
+        return Err("当前工作区无法完整容纳角色。".into());
+    }
+    let mut xy=[0;2];
+    for i in 0..2 {
+        let high=i64::from(origin[i])+i64::from(area[i]-size[i]);
+        xy[i]=(cursor[i]-grip[i]*f64::from(size[i])).round().clamp(f64::from(origin[i]),high as f64) as i32;
+    }
+    Ok(xy)
+}
+
+#[cfg(feature="desktop-tauri")]
+#[tauri::command]
+pub fn desktop_drag(window:Window,state:State<'_,DesktopHostState>,action:String,token:Option<u64>,probe_point:Option<[i32;2]>)->Result<serde_json::Value,String>{
+    use std::sync::atomic::Ordering;
+    use super::workspace::{WorkArea,navigation_workspace};
+    if window.label()!="main" { return Err("仅主角色可移动。".into()); }
+    let mut owner=state.own_drag.lock().map_err(|_|"拖动不可用。")?;
+    if action=="end" {
+        if owner.held.as_ref().is_some_and(|d|Some(d.id)==token){owner.held=None;}
+        return Ok(serde_json::json!({"ended":true}));
+    }
+    if !matches!(action.as_str(),"begin"|"move") {return Err("未知拖动请求。".into());}
+    let msg=|e:tauri::Error|e.to_string();
+    let private_probe=probe_point.is_some();
+    if private_probe&&!(super::desktop::packaged_editor_routing_check()&&super::bubble_edge::host::on_named_non_input_scratch_desktop()) {
+        return Err("仅自有隔离拖动验收。".into());
+    }
+    if !window.is_visible().map_err(msg)?||window.is_minimized().map_err(msg)?||window.is_maximized().map_err(msg)? {
+        owner.held=None;return Err("角色窗口不可移动。".into());
+    }
+    #[cfg(windows)]
+    if !private_probe&&unsafe {
+        use windows_sys::Win32::UI::{Input::KeyboardAndMouse::GetAsyncKeyState,WindowsAndMessaging::{GetSystemMetrics,SM_SWAPBUTTON}};
+        GetAsyncKeyState(if GetSystemMetrics(SM_SWAPBUTTON)!=0 {2}else{1})
+    }>=0 {
+        owner.held=None;return Err("鼠标已释放。".into());
+    }
+    let cursor=if let Some(p)=probe_point{p.map(f64::from)}else{let p=window.cursor_position().map_err(msg)?;[p.x,p.y]};
+    if cursor.iter().any(|p|!p.is_finite()){owner.held=None;return Err("鼠标位置不可用。".into());}
+    let p=window.outer_position().map_err(msg)?;let s=window.outer_size().map_err(msg)?;
+    let size=[s.width,s.height];let pos=[p.x,p.y];
+    if size.contains(&0){owner.held=None;return Err("角色窗口尺寸不可用。".into());}
+    let epoch=state.decision_epoch.load(Ordering::Acquire);
+    if action=="begin" {
+        owner.held=None;
+        if token.is_some()||(!private_probe&&(0..2).any(|i|cursor[i]<f64::from(pos[i])-32.||cursor[i]>f64::from(pos[i])+f64::from(size[i])+32.)){
+            return Err("拖动起点已离开角色。".into());
+        }
+        owner.serial=owner.serial.checked_add(1).ok_or("拖动编号耗尽。")?;
+        let id=owner.serial;
+        let grip=[0,1].map(|i|(cursor[i]-f64::from(pos[i]))/f64::from(size[i]));
+        owner.held=Some(OwnDrag{id,epoch,grip});
+        return Ok(serde_json::json!({"token":id,"position":pos,"size":size,
+            "resizable":window.is_resizable().map_err(msg)?,"maximizable":window.is_maximizable().map_err(msg)?}));
+    }
+    let Some(d)=owner.held.as_ref() else{return Err("拖动已结束。".into());};
+    if Some(d.id)!=token{return Err("过期拖动请求。".into());}
+    if d.epoch!=epoch{owner.held=None;return Err("拖动授权已失效。".into());}
+    let grip=d.grip;let id=d.id;
+    let at=[0,1].map(|i|(cursor[i]-grip[i]*f64::from(size[i])).round() as i32);
+    let monitor=window.monitor_from_point(cursor[0],cursor[1]).map_err(msg)?.or(window.current_monitor().map_err(msg)?).ok_or("显示器不可用。")?;
+    let area_of=|m:&tauri::Monitor|{let a=m.work_area();WorkArea{origin:[a.position.x,a.position.y],size:[a.size.width,a.size.height]}};
+    let current=area_of(&monitor);
+    let areas:Vec<_>=window.available_monitors().unwrap_or_default().iter().map(area_of).collect();
+    let work=navigation_workspace(&areas,current,at,size)?;
+    let xy=drag_in_work_area(work.origin,work.size,size,cursor,grip)?;
+    if xy!=pos{window.set_position(tauri::PhysicalPosition::new(xy[0],xy[1])).map_err(msg)?;}
+    let actual=window.outer_position().map_err(msg)?;let actual_size=window.outer_size().map_err(msg)?;
+    Ok(serde_json::json!({"token":id,"position":[actual.x,actual.y],"size":[actual_size.width,actual_size.height],"work":[work.origin[0],work.origin[1],work.size[0] as i32,work.size[1] as i32]}))
+}
+
 // Only an in-window point is needed for dynamic silhouette hit testing.
 // No global pointer coordinates go to the renderer or the model.
 #[cfg(feature = "desktop-tauri")]
@@ -127,8 +210,8 @@ pub fn desktop_touch(state: State<'_, DesktopHostState>, kind: String, revision:
         return Err("未知接触。".into());
     }
     super::bubble_edge::host::cancel_lean(&state);
-    let (accepted,mood)=state.chat.record_touch_if_life(1,&kind,revision).ok_or_else(|| "状态不可用。".to_owned())?;
-    Ok(serde_json::json!({"accepted":accepted,"mood":mood}))
+    let (accepted,mood,woke)=state.chat.record_desktop_touch(1,&kind,revision).ok_or_else(|| "状态不可用。".to_owned())?;
+    Ok(serde_json::json!({"accepted":accepted,"mood":mood,"woke":woke}))
 }
 
 #[cfg(feature = "desktop-tauri")]
@@ -213,6 +296,15 @@ pub async fn verify_editor_route(window: Window,state:State<'_,DesktopHostState>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn owner_drag_clamps_physical_coordinates_without_resize(){
+        let o=[-1920,-40];let a=[4480,1040];let size=[640,520];let grip=[0.5,0.25];
+        assert_eq!(drag_in_work_area(o,a,size,[-3000.,-600.],grip).unwrap(),[-1920,-40]);
+        assert_eq!(drag_in_work_area(o,a,size,[4000.,2000.],grip).unwrap(),[1920,480]);
+        assert_eq!(drag_in_work_area(o,a,size,[-100.,250.],grip).unwrap(),[-420,120]);
+        assert_eq!(drag_in_work_area(o,a,[960,780],[-100.,250.],grip).unwrap(),[-580,55]);
+        assert!(drag_in_work_area(o,a,[640,1200],[-100.,250.],grip).is_err());
+    }
     #[test]
     fn visual_editor_scaling_preserves_anchor_across_negative_origin_and_target_dpi(){
         let m=EditorVisual{low:[0.29,0.065],high:[0.88,0.91],anchor:[0.5,0.84]};
