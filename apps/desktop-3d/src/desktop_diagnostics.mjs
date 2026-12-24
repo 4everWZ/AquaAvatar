@@ -103,6 +103,28 @@ export function observeBodyMotion(host) {
   };
 }
 
+// The registered strategy owns only a semantic presentation. Turn it off in this
+// private verifier while the last read pose still has its full hand weight. The
+// production colour draw and contact mask must drop the book without changing Life.
+async function checkActivityAuthority(p,revision) {
+  const held=p.drive(100);
+  if(!held.ok||held.plan.provider!=='desktop_hand_activity'||held.plan.revision!==revision||
+      held.shown?.plan!==held.plan||held.shown.object!=='book'||held.accepted?.object!=='book')throw Error('missing registered activity/book colour draw');
+  try{
+    p.setHandEnabled(false);
+    const off=p.drive(1);
+    if(!off.ok||off.rawRead<.65||off.plan.object!==null||off.shown?.plan!==off.plan||off.shown.object!==null||off.accepted!==null)
+      throw Error('revoked presentation still draws or acknowledges the old book');
+    if(await p.refresh()!==revision)throw Error('visual policy changed canonical life revision');
+  }finally{p.setHandEnabled(true);}
+  const queued=p.drive(1);
+  if(queued.shown?.object!==null)throw Error('reenabling reused a stale presentation');
+  if(await p.refresh()!==revision)throw Error('unexpected life revision on policy restore');
+  const next=p.drive(100);
+  if(next.shown?.object!=='book'||next.accepted?.revision!==revision||next.plan.generation===held.plan.generation)
+    throw Error('restored strategy failed to obtain a new rendered book receipt');
+}
+
 // Isolated visual review from the actual host. A captured sheet still needs inspection.
 // Isolated host, real menu event, Life record, movement receipt and WebGL.
 export async function checkActions(host) {
@@ -147,6 +169,7 @@ export async function checkActions(host) {
         sample('nap unavailable: no floor');continue;
       }
       if (!life) throw Error('missing receipt');
+      if (action === 'read') await checkActivityAuthority(host.activityPresentation,life.revision);
       if (action === 'invite') continue;
       if (action === 'stroll') {
         if (host.stroll == null || !host.nav.moving()) throw Error('no goal');

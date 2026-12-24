@@ -20,18 +20,21 @@ export function createFloorSitOwner({controller=createFloorSquatReviewController
   const reset=()=>{wanted=false;activity='sit';sleep=0;ctl.reset();settle(false);};
   const active=()=>ctl.state().active;
   function fail(reason,keepReturning=false){failures++;lastReason=reason;lastFailure={controller:{...ctl.state()},waitingDraw,release:releaseProgress?{...releaseProgress}:null};if(keepReturning){wanted=false;settle(false);}else reset();}
-  return {
-    bind(readiness,{makeController=controller,releaseMs=timeoutMs,requireRestoredDraw=false}={}){reset();ctl=makeController();releaseTimeout=releaseMs;needsDraw=requireRestoredDraw===true;rig=typeof readiness==='function'?readiness:null;},
-    reset, enabled:()=>!!rig, claimed:()=>!!rig&&(wanted||active()||leaving),
-    request(mode='sit'){if(!rig||leaving||!['sit','nap'].includes(mode))return false;activity=mode;wanted=true;return true;},
-    release(){
+  function release(){
       wanted=false;activity='sit';if(!active()&&!waitingDraw){settle(true);return Promise.resolve(true);}
       if(!leaving)releaseProgress={startTime:ctl.state().time??null,samples:0,elapsedMs:0};
       leaving=true;
       if(timer===null)timer=setTimeout(()=>fail('no displayed release before owner handoff',true),releaseTimeout);
       return new Promise(done=>waiters.push(done));
-    },
-    sample(raw,dt){
+  }
+  return {
+    bind(readiness,{makeController=controller,releaseMs=timeoutMs,requireRestoredDraw=false}={}){reset();ctl=makeController();releaseTimeout=releaseMs;needsDraw=requireRestoredDraw===true;rig=typeof readiness==='function'?readiness:null;},
+    reset, enabled:()=>!!rig, claimed:()=>!!rig&&(wanted||active()||leaving),
+    held:()=>!!rig&&wanted&&!leaving&&ctl.state().held===true,
+    request(mode='sit'){if(!rig||leaving||!['sit','nap'].includes(mode))return false;activity=mode;wanted=true;return true;},
+    release,
+    sample(raw,dt,floorAuthorised=true){
+      if(wanted&&!floorAuthorised)void release(); // Continues through the real return pose; never teleports to standing.
       if(!rig||(!wanted&&!active()))return raw;
       // An empty sit reached from a book/nap must first regain ordinary grounded
       // neutral. Never make a transition at the top of a previous chair.

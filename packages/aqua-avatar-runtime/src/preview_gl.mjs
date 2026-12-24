@@ -1,3 +1,4 @@
+import {presentedHandActivity} from '../../contracts/activity_presentation.mjs';
 import {getMatureFloorRestChart} from './pose_rotations.mjs';
 import {figureVertex,figureFragment} from './figure_shaders.mjs';
 import {createFigureFinish,createMatureSkinFinish} from './figure_finish.mjs';
@@ -360,7 +361,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     col:u('uCol'), tex:u('uTex'), ht:u('uHasTex'), am:u('uAMode'), ac:u('uACut'), l:u('uL'), cam:u('uCam'), iso:u('uIsOut'),
   };
   let asset = null, prims = [], texs = [], bufs = [], assetGen = 0, disposed = false, props, ownDeskGeometry=null;
-  let deskDrawId=0,deskDraw=null;
+  let deskDrawId=0,deskDraw=null,lastActivityPose=null,lastActivityDraw=null;
   // Opt in only on the explicitly measured local surface. No per-frame snapshots on the everyday path.
   let surfaceDraw=null,surfaceOrdinal=0,surfaceStage=null;
   let airArms,airProbe,drawHands,airFrame,drawnBall,airPatch;
@@ -395,6 +396,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
   }
 
   function setAsset(next) {
+    lastActivityPose=null;lastActivityDraw=null;
     ownDeskGeometry=null;surfaceDraw=null;posedWorld = posedFrame = null;editorSoles=undefined;drawContact=null;flukes=undefined;leafRay=undefined;
     if (disposed) return;
     const gen = ++assetGen;
@@ -657,7 +659,9 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       }
     };
     const ball=typeof toySphere==='function'?toySphere():toySphere;
-    const anchors=showProps&&Math.max(pose.activityPose?.read??0,pose.activityPose?.eat??0)>.05?getActivityAnchors(asset.nodes,world,pose):null;
+    const held=presentedHandActivity(pose.activityPose,pose.activityPlan);
+    const anchors=showProps&&Math.max(held.read??0,held.eat??0)>.05?getActivityAnchors(asset.nodes,world,pose):null;
+    let actualHandObject=null;
     const activityDraws=traceSurface?{seat:0,book:0}:null;
     const desk=showProps?ownDeskGeometry:null;
     function drawScene(picking){
@@ -668,7 +672,8 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       gl.uniform1i(L.elEnabled,0);
       if(anchors){finish?.material(null);
         if(picking)gl.uniform1i(L.contact,2); // depth-writing non-body book or food
-        (props??=createActivityProps(gl,L)).draw(anchors,pose.activityPose,picking?null:activityDraws);
+        const drawn=(props??=createActivityProps(gl,L)).draw(anchors,held,picking?null:activityDraws);
+        if(!picking)actualHandObject=drawn;
         if(picking)gl.uniform1i(L.contact,picking>=4?picking:1);
       }
       if(desk){finish?.material(null);
@@ -690,6 +695,10 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       gl.uniform1i(L.contact,0);gl.bindVertexArray(null);
     }
     drawScene(false);
+    lastActivityPose=pose;
+    if(pose.activityPlan&&(lastActivityDraw?.plan!==pose.activityPlan||lastActivityDraw.object!==actualHandObject))
+      lastActivityDraw=Object.freeze({plan:pose.activityPlan,object:actualHandObject});
+    if(!pose.activityPlan)lastActivityDraw=null;
     if(deskTracking)deskDraw={id:++deskDrawId,pose,attached:!!desk};
     if(traceSurface){
       const outline=opaque.some(p=>{const m=asset.materials[p.mat];return m?.alphaMode==='OPAQUE'&&!m.doubleSided&&m.outline!==false;});
@@ -795,7 +804,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     const eyes=eyePivots.map((i,k)=>({side:k===0?'L':'R',point:projectPoint(Array.from(posedWorld[i].slice(12,15)))}));
     if(eyes.some(q=>!q.point))return null;const side=touchSideFromEyes(point[0],eyes.map(q=>({side:q.side,x:q.point[0]})));
     if(!side)return null;
-    if(liftFromBook&&posedFrame?.activityPose?.read>.95){
+    if(liftFromBook&&posedFrame&&presentedHandActivity(posedFrame.activityPose,posedFrame.activityPlan).read>.95){
       const anchors=getActivityAnchors(asset.nodes,posedWorld,posedFrame);
       const lifted=aboveBookPoint(point[0],eyes.map(q=>q.point),anchors?.hands?.map(projectPoint));
       if(lifted&&anchors){
@@ -822,7 +831,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     const label=(side*(e[0]-e[1])>0)?'L':'R';
     // Existing brief head/eye steering envelope; orient toward the flank.
     const turn=yaw+(posedFrame.chestYaw??0),c=Math.cos(turn),s=Math.sin(turn),x=side*.11,z=.36;
-    const raised=reading&&liftFromBook&&posedFrame.activityPose?.read>.95;
+    const raised=reading&&liftFromBook&&presentedHandActivity(posedFrame.activityPose,posedFrame.activityPlan).read>.95;
     return {side:label,leaf:true,target:[solverEye[0]+x*c+z*s,solverEye[1]+(raised?.055:reading?-.015:-.035),solverEye[2]-x*s+z*c],raisedFromBook:raised};
   }
   function flukeContact(center,radius){
@@ -939,5 +948,5 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(!traceSurface||!skinOnly||!asset||disposed||privateClassicSkin)return false;
     privateClassicSkin=true;try{return render(...args);}finally{privateClassicSkin=false;}
   }
-  return { figureFinish, swingSoleClearance, diagnosticClassicMatureSkin, figureEffectInfo:()=>skinOnly?finish.info():null, diagnosticClassicRearPaint, deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,matureFloorRestInfo,replayDrawnSurface,viewProjection,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, textureUploadInfo:()=>textureInfo&&{...textureInfo}, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
+  return { activityDrawReceipt:expected=>!disposed&&lastActivityPose===expected?lastActivityDraw:null, figureFinish, swingSoleClearance, diagnosticClassicMatureSkin, figureEffectInfo:()=>skinOnly?finish.info():null, diagnosticClassicRearPaint, deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,matureFloorRestInfo,replayDrawnSurface,viewProjection,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, textureUploadInfo:()=>textureInfo&&{...textureInfo}, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }

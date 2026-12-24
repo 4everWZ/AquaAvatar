@@ -16,10 +16,10 @@
 
 - `main` 只保留共享协议、生活与 AI、引擎公共模块、建模和测试，以及完成验收后合入的成果。桌面宿主、模型直驱骨架和共读实现在研发分支完成验收后再合入。具体入口见[交接](docs/handoff.md)。
 - P0 完成环境、设备与依赖盘点、素材授权和验证。当前授权从 P2 推进至双形态、Windows 桌宠和 Tuber Studio 本机交付。按可验证里程碑在本地提交。推送、对外发布及素材授权范围变更须另行明确。
-- Everything Plugin 由共享协议、元数据和注册表承载。宿主只在装配入口注册具体插件。核心依赖协议，单插件故障独立降级。L0–L4 新增源文件不得超过 1,000 行。
+- **Domain-first, Protocol-based Architecture（Everything Plugin）：** 每个领域服务持有自己的状态、权限和执行结果；设置、对话、交互及模型只调用同一领域契约。活动、支撑、道具和接触等语义只有一个权威来源，宿主与引擎消费同一份已确认计划。核心通过协议调用可替换能力，具体插件在装配入口注册到现有 Hub。窗口与系统输入留在宿主，数值、图形与领域内部实现保留普通模块。可替换边界按实际扩展需求设置。L0–L4 新增源文件不得超过 1,000 行。
   - 统一控制面使用 `PluginMeta` / `PluginRegistry` / `PluginHub`（`packages/engine/plugin_hub.mjs`），提供 `runIsolated` / `arunIsolated` 异常与超时隔离、`degraded` 降级状态以及基于 `generation` 的授权失效（停用、改配置、替换、注销时递增世代号，防止旧授权复活）。
   - Expose owner-adjustable system and decision settings to natural-language control through registered capabilities on each supported surface, including chat and owner-verified messaging. Route composed actions through the same domain services, check their permissions and current generation, and verify the observed effect. Introduce new primitives through reviewed plugins. See [state and execution](docs/architecture.md#状态与执行).
-  - 核心编排器（`packages/engine/`、`packages/companion/src/`）禁止直接导入具体 IM、语音或其他插件适配器模块；该边界由 `packages/contracts/architecture.test.mjs` 守卫。
+  - 核心编排器（`packages/engine/`、`packages/companion/src/`）禁止直接导入具体 IM、语音或其他插件适配器模块；该边界由 `packages/contracts/architecture.test.mjs` 守卫。涉及插件或领域契约变更的小里程碑须从实际装配和调用链复验注册、选择、停用或失败隔离及实际效果回执；权限变更验证旧授权不可复用。默认 `pnpm test` 纳入架构验证。
 - **全仓上下文与记忆五大不变量（所有分支与宿主共同遵守）：**
   1. **禁止固定轮数截断**：严禁按固定 `last N turns` 切片裁剪历史；所有上下文预算与压缩触发必须基于当前模型上报的上下文窗口 `W`。
   2. **真实长上下文**：采用对 Prefix Cache 友好的三层编译结构——`Layer 0` 不可变核心身份（`<300 tokens`，无动态时钟/变量/禁用词表）→ `Layer 1` 挂载技能与有界精选记忆 → 剥离过期 `<runtime_directive>` 的历史对话 → `Layer 2` 临时 `<runtime_directive>`（仅离散标签，严禁向模型暴露原始浮点关系/情绪分值）。
@@ -35,7 +35,7 @@
   5. **权限不可扩张**：桌面、语音与 IM 共用单一持久化个人 Aqua 身份；严格由程序强制白名单、沙箱路径校验、可撤销账本与仅限主人的 IM 白名单；零自我提权；与 `Tuber_Studio` 数据完全隔离。
 - 共享引擎面向独立桌宠和 Tuber Studio 两个平级宿主。各宿主直接接入引擎并独立运行。桌面窗口和托盘留在桌宠宿主。Agent 身份、记忆、授权、对话和运营留在 Tuber Studio。同一 Agent 的数据和状态不跨端同步。
 - 原画、模型源文件、权重、凭据、设备标识、真实用户路径和未经脱敏的运行记录留在本机。仓库只纳入公开文档、脱敏清单、源代码与锁文件。验证仅使用合成或明确授权且适用于该用途的素材。测试 P0 时不上传素材、不调用生产服务。
-- 使用 `.node-version` 对应的 Node 24、`package.json` 固定的 pnpm、工具目录的 uv 锁文件和 `packages/companion/Cargo.lock`。依赖安装使用 `pnpm install --frozen-lockfile --ignore-scripts`。用 `pnpm run p0` 校验实验环境，用 `pnpm test` 运行工具测试。所有项目依赖通过项目锁文件管理。
+- 使用 `.node-version` 对应的 Node 24、`package.json` 固定的 pnpm、工具目录的 uv 锁文件和 `packages/companion/Cargo.lock`。依赖安装使用 `pnpm install --frozen-lockfile --ignore-scripts`。用 `pnpm run p0` 校验实验环境，用 `pnpm test` 运行工具与架构测试。所有项目依赖通过项目锁文件管理。
 
 ## Copyright and Licensing
 

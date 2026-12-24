@@ -19,6 +19,8 @@ session.dispose();
 await runtime.dispose();
 ```
 
+桌面活动另用 [ActivityPlan](activity_presentation.d.mts) 描述当前生活修订可请求的姿态、支撑和手持物；[运行时校验](activity_presentation.mjs)不授予库存、阅读进度或窗口权限。
+
 ## 来源与授权
 
 - 每个 Agent 实例注册唯一的 `id`、`domain: 'agent'`、`apiVersion: 1` 和 `capabilities`。必选 `status` 对应 `observe`，可选 `final`、`send`、`open`。宿主通过 `runtime.metadata` 获取冻结的能力清单。重复注册、未知能力、缺少对应方法会在装配时失败。

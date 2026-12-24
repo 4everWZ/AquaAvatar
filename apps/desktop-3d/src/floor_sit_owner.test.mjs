@@ -60,3 +60,11 @@ test('a stalled return denies the next action and keeps the current pose until i
  const wait=o.release();o.sample(p,.01);assert.equal(await wait,false);const d=o.state();assert.equal(d.active,true);assert.equal(d.lastFailure.release.samples,1);
  assert.equal(d.lastFailure.release.elapsedMs,10);assert.equal(o.sample(p,.01).t,0);assert.equal(o.state().active,false);
 });
+
+test('revoking a floor plan releases the real held pose continuously on the next body tick',()=>{
+ const o=createFloorSitOwner({controller:stub});o.bind(()=>true,{requireRestoredDraw:true});o.request('sit');
+ assert.equal(o.held(),false);o.sample(p,.01);o.sample(p,.01);assert.equal(o.held(),true);
+ assert.equal(o.sample(p,.01,false).t,1);assert.equal(o.held(),false);assert.equal(o.state().wanted,false);
+ assert.equal(o.sample(p,.01,false).t,0);assert.equal(o.needsRestoredDraw(),true);
+ assert.equal(o.restoredDraw(true),true);assert.equal(o.claimed(),false);
+});

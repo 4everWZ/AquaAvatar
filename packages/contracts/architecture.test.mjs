@@ -106,9 +106,9 @@ test('guardrail: every new source file under packages/, plugins/, apps/ is <= 1,
   assert.deepEqual(violations, [], `Files exceeding line limit:\n${violations.join('\n')}`);
 });
 
-test('guardrail: core orchestrators do not directly import concrete IM/voice plugin adapters', () => {
+test('guardrail: core orchestrators do not directly import concrete plugin adapters', () => {
   const forbiddenImportPatterns = [
-    /(?:import|from|require)\s*\(?['"][^'"]*plugins\/(?:voice|im)\//i,
+    /(?:import|from|require)\s*\(?['"][^'"]*plugins\//i,
     /(?:import|from|require)\s*\(?['"][^'"]*(?:telegram|onebot|qq_onebot|wecom)[^'"]*['"]/i,
     /\b(?:use|mod)\s+(?:telegram|onebot|qq_onebot|wecom)\b/i,
   ];
@@ -353,4 +353,22 @@ test('contracts: context v1 constants, hard-budget compaction, lineage, and anti
     text: 'Assistant claim',
     lineage,
   }), TypeError);
+});
+
+test('released desktop entry can load its real activity domain and every declared ESM dependency from the packaged manifest', () => {
+  const build=fs.readFileSync(path.join(REPO_ROOT,'apps/desktop-3d/src-tauri/build.rs'),'utf8');
+  const shipped=new Set(Array.from(build.matchAll(/"([^"]+\.mjs)"/g),m=>m[1]));
+  const seen=new Set(),missing=[];
+  function walk(entry){
+    if(seen.has(entry))return;seen.add(entry);
+    if(!shipped.has(entry))missing.push(entry);
+    const source=fs.readFileSync(path.join(REPO_ROOT,entry),'utf8');
+    for(const m of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)['"](\.{1,2}\/[^'"]+\.mjs)['"]/g)){
+      walk(path.posix.normalize(path.posix.join(path.posix.dirname(entry),m[1])));
+    }
+  }
+  walk('apps/desktop-3d/src/desktop.mjs');
+  for(const domain of ['packages/engine/activity_presentation.mjs','packages/contracts/activity_presentation.mjs','packages/engine/plugin_hub.mjs'])
+    assert.ok(seen.has(domain),'ordinary desktop no longer reaches '+domain);
+  assert.deepEqual(missing,[],'renderer module unreachable in the packaged WebView');
 });

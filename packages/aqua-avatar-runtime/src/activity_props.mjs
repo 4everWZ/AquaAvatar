@@ -95,6 +95,7 @@ export function createActivityProps(gl, L) {
   function draw({hands,forward:f,scale}, task, observed=null) {
     prepare();
     const right = [f[2],0,-f[0]];
+    let actual=null;
     // A generic activity never creates furniture. Only independently owned desk/ball and actual held props draw.
     if (task.read > .05) {
       const {w,vertical,outward,spine} = activityBookFrame({hands,forward:f,scale},task.read);
@@ -114,6 +115,7 @@ export function createActivityProps(gl, L) {
       }
       piece(box,gold,spine,times(right,.052*w),times(vertical,.68*w),times(outward,.045*w));
       if(observed)observed.book++;
+      actual='book';
     }
     if (task.eat > .05) {
       const r = scale*.056*task.eat;
@@ -124,8 +126,10 @@ export function createActivityProps(gl, L) {
         const p = offset(offset(offset(cookie,right,x*r),up,y*r),f,r*.23);
         disc(p,.13*r,.027*r,[.41,.21,.16]);
       }
+      actual='snack';
     }
     gl.bindVertexArray(null);
+    return actual;
   }
   return {draw,drawSphere,drawDesk, dispose() { gl.deleteVertexArray(vao); gl.deleteBuffer(buffer); if(deskVao)gl.deleteVertexArray(deskVao);if(deskBuffer)gl.deleteBuffer(deskBuffer); }};
 }

@@ -8,6 +8,8 @@
 - 桌宠由[生活调度](autonomous-life.md)持有活动和修订号。Jetson 提议目标，本地校验意愿、权限和时效。MotionIntent 驱动连续运动，宿主按实际位置、接触或操作结果回报。切形态保留活动，取消和过期结果不能覆盖新状态。
 - 同一能力可以从设置界面、对话或已核验主人的消息渠道发起。模型按当前可见的实体、关系、状态和已注册能力组合行动；调整设置与行动策略都经原领域服务校验权限和当前世代。执行后以重新读取的配置或实际行为回执确认生效。接口中尚无的能力进入可审查的插件开发流程。
 - 窗口、托盘、点透和实际文件操作属于宿主。外部 Agent 只提供获准上下文，不能借 Aqua 获得该 Agent 的操作权。
+- Domain-first：生活、阅读、物件、授权、记忆各有权威领域服务；表现层读取已确认的状态和修订号。面向活动迁移的一份派生计划声明所需姿态、候选支撑与允许绘制的手持道具；运动与渲染共享该计划。接触以身体控制器实际保持为准，道具可见以绘制回执为准。窗口单独处理系统输入与实际位置回执，领域按当前 revision 验收结果。
+- Protocol-based：跨领域以稳定契约传递意图、数据和回执；可替换活动、后端、观察与渠道在宿主装配入口登记到现有 PluginHub。选择和权限检查在进入动作或请求时执行，帧循环仅消费已选实现，不重复查询注册表。骨骼数学、布料计算和业务内部辅助函数仍保留直接的模块接口。
 
 ## 1. Local-First Hybrid Omni 路由
 
@@ -67,4 +69,5 @@
 
 - 契约：`packages/contracts/motion.mjs`、`packages/contracts/im.mjs`、`packages/contracts/context.mjs`（均附 `.d.mts` 类型）。
 - 插件控制面：`packages/engine/plugin_hub.mjs`（多域 `PluginMeta` / `PluginRegistry` / `PluginHub`，含 `runIsolated`、`arunIsolated`、`degraded` 与 `generation` 授权失效）。
-- 自动守卫：`packages/contracts/architecture.test.mjs` 强制检查 L0–L4 源文件 `<= 1,000` 行、核心编排器零直接插件导入以及契约校验器完整性。
+- 自动守卫：`packages/contracts/architecture.test.mjs` 强制检查 L0–L4 源文件 `<= 1,000` 行、核心编排器零直接插件导入以及契约校验器完整性。`pnpm test` 包含 `test:architecture`，连同会话契约、Hub、桌面活动撤权和 IM 实际路由回归验证。
+- 当前接线：IM 渠道和桌面活动都通过已有 Hub 选择已注册策略。桌面将同一份 [活动契约](../packages/contracts/activity_presentation.mjs) 交给身体与渲染；[装配器](../packages/engine/activity_presentation.mjs) 在 Life 修订、形态或策略变化时重新选择，下一次绘制会忽略已撤销的旧手持物。地面支撑须等真实控制器持稳，退出经现有还原姿态。实际绘制一本书不推进阅读书签。窗口、模型载入与具体渲染器仍由各自宿主装配，语音与后续行为按需要逐域接入。
