@@ -28,7 +28,8 @@ function notice(text) {
 const bootStatus = invoke('desktop_status');
 const previewStatus = await bootStatus.catch(()=>null);
 const walkReview = previewStatus?.groundWalkCheck;
-const supportTrial = walkReview?.mode === 'support';
+const footfallTrial = walkReview?.mode === 'footfall' && walkReview?.form === 'mature';
+const supportTrial = walkReview?.mode === 'support' || footfallTrial;
 const swingSoleClearance = walkReview?.mode !== 'baseline'; // isolate the owner-tested 3886b02 foot policy in this single control
 let drapeOwned = false, failedHandoff = false;
 const figureFinish = previewStatus?.figureFinish === 'skin-contact' ? 'skin-contact' : 'painted';
@@ -268,7 +269,7 @@ async function switchForm(next) {
     if(supportTrial){
       const cal=getGroundNeutralFootCalibration(asset.nodes);
       drapeOwned=next==='chibi'&&cal?.drapeRoots===14;failedHandoff=false;
-      if(!cal||next==='chibi'&&!drapeOwned||!engine.setRouteSupportFeet(cal,drapeOwned?raw=>getWalkingDrapeReadiness(asset.nodes,raw).ready:undefined))
+      if(!cal||next==='chibi'&&!drapeOwned||!engine.setRouteSupportFeet(cal,drapeOwned?raw=>getWalkingDrapeReadiness(asset.nodes,raw).ready:undefined,footfallTrial&&next==='mature'))
         throw Error('This support trial requires the measured form-specific rig.');
     }
     form = next;deskModelEpoch=nextEpoch;nextAirSide='L';deskController=nextDesk;deskLabel();

@@ -52,7 +52,7 @@ function delta(a,b,key){let vals=[];for(const region of Object.keys(a.points)){
 export async function checkNativeWalk(h){
  // Each invocation is tied to a private run with one declared form/route/mode.
  const cfg=await h.begin(); // only host preset, actual fixture placement and nonce
- if(!['chibi','mature'].includes(cfg.form)||!['baseline','scale','body','support'].includes(cfg.mode)||!near(cfg.start,[cfg.start[0],1])||!near(cfg.target,[cfg.target[0],1])||Math.abs(cfg.start[0]-cfg.target[0])<.03)throw Error('private fixed floor preset required');
+ if(!['chibi','mature'].includes(cfg.form)||!['baseline','scale','body','support','footfall'].includes(cfg.mode)||!near(cfg.start,[cfg.start[0],1])||!near(cfg.target,[cfg.target[0],1])||Math.abs(cfg.start[0]-cfg.target[0])<.03)throw Error('private fixed floor preset required');
  let pending;h.wire(action=>(pending=h.posture(action)));await h.permit(true);
  if(h.form()!==cfg.form)await h.switchForm(cfg.form);
  await h.placeStart(); // same real native window_location and nav.sync, not fake engine relocation

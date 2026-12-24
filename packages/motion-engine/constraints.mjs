@@ -374,11 +374,13 @@ export function createConstraintsLayer(options = {}) {
     for (const side of ['L', 'R']) {
       const f = feet[side];
       if (!f.planted) {
-        f.swingT += dt / (navigation?.swingDuration ?? SWING_DURATION);
+        const planned=routeSupport?.plannedSwing?.side===side?routeSupport.plannedSwing:null;
+        f.swingT += dt / (planned?.duration ?? navigation?.swingDuration ?? SWING_DURATION);
         const [hipX,hipZ]=side==='L'?anchorL:anchorR;
-        // Dynamically refine landing target slightly so mid-motion reversals land cleanly under hip
-        f.targetX = hipX + leadX;
-        f.targetZ = hipZ + leadZ;
+        // A measured travelling swing keeps its committed landing until real
+        // contact; a revoked route returns to the safe local replant owner.
+        f.targetX = planned?.target[0] ?? hipX + leadX;
+        f.targetZ = planned?.target[1] ?? hipZ + leadZ;
         const u = Math.min(1, f.swingT);
         const s = u * u * (3 - 2 * u);
         const x = f.startX + (f.targetX - f.startX) * s;
@@ -424,8 +426,9 @@ export function createConstraintsLayer(options = {}) {
         f.swingT = 0;
         f.startX = f.x;
         f.startZ = f.z;
-        f.targetX = hipX + leadX;
-        f.targetZ = hipZ + leadZ;
+        const planned=routeSupport?.plannedSwing?.side===pick?routeSupport.plannedSwing:null;
+        f.targetX = planned?.target[0] ?? hipX + leadX;
+        f.targetZ = planned?.target[1] ?? hipZ + leadZ;
       }
     }
     if (locomotion === 'ground' || locomotion === 'run') {

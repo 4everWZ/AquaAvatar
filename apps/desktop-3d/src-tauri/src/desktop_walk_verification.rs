@@ -44,8 +44,8 @@ fn config(args: &[String]) -> Option<WalkConfig> {
             "--with-walk-form=chibi" | "--with-walk-form=mature" if form.is_none() => {
                 form = Some(if arg.ends_with("=chibi") {"chibi"} else {"mature"});
             }
-            "--with-walk-mode=baseline" | "--with-walk-mode=scale" | "--with-walk-mode=body" | "--with-walk-mode=support" if mode.is_none() => {
-                mode = Some(if arg.ends_with("=baseline") {"baseline"} else if arg.ends_with("=scale") {"scale"} else if arg.ends_with("=support") {"support"} else {"body"});
+            "--with-walk-mode=baseline" | "--with-walk-mode=scale" | "--with-walk-mode=body" | "--with-walk-mode=support" | "--with-walk-mode=footfall" if mode.is_none() => {
+                mode = Some(if arg.ends_with("=baseline") {"baseline"} else if arg.ends_with("=scale") {"scale"} else if arg.ends_with("=support") {"support"} else if arg.ends_with("=footfall") {"footfall"} else {"body"});
             }
             "--figure-finish=skin-contact" if !finish => finish = true,
             "--with-walk-control" if !control => control = true,
@@ -53,7 +53,7 @@ fn config(args: &[String]) -> Option<WalkConfig> {
         }
     }
     let (form, mode) = (form?, mode?);
-    (required.into_iter().all(|x| x) && control == (mode == "baseline")).then_some(WalkConfig{form,mode,finish})
+    (required.into_iter().all(|x| x) && (mode!="footfall" || form=="mature") && control == (mode == "baseline")).then_some(WalkConfig{form,mode,finish})
 }
 
 pub(super) fn requested() -> bool {
@@ -264,6 +264,8 @@ mod tests{
                 let mut mixed=args.clone();mixed.push(s.into());assert!(config(&mixed).is_none());
             }
         }}
+        assert!(config(&flags("mature","footfall")).is_some());
+        assert!(config(&flags("chibi","footfall")).is_none());
         assert!(config(&flags("q","body")).is_none());
         assert!(config(&flags("chibi","candidate")).is_none());
     }

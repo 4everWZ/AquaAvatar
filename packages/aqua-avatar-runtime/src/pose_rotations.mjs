@@ -871,7 +871,12 @@ export function getGroundNeutralFootCalibration(nodes,half=.062){
   const scale=Math.abs(bind.legs.R.positions[2][0]-bind.legs.L.positions[2][0])/(2*half);
   if(!(scale>1e-6))return null;
   const xz=v=>[v[0],v[2]];
-  return {scale,half,drapeRoots:bind.pelvisDrape?.size??0,pivot:xz(bind.legPivot),ankleL:xz(bind.legs.L.positions[2]),ankleR:xz(bind.legs.R.positions[2])};
+  const legs=Object.fromEntries(['L','R'].map(side=>{
+    const [hip,knee,ankle]=bind.legs[side].positions;
+    const length=Math.hypot(...subtract(knee,hip))+Math.hypot(...subtract(ankle,knee));
+    return [side,{hip:[...hip],ankle:[...ankle],length,neutralVertical:hip[1]-ankle[1]}];
+  }));
+  return {scale,half,drapeRoots:bind.pelvisDrape?.size??0,pivot:xz(bind.legPivot),ankleL:xz(bind.legs.L.positions[2]),ankleR:xz(bind.legs.R.positions[2]),legs};
 }
 
 /** World controller targets whose actual rendered ankle geometry equals

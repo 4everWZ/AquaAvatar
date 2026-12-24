@@ -1,6 +1,7 @@
 // Optional contact-driven launch and stop of a controlled terrestrial route.
 // Logical metres are the existing contact space; planLegs maps them to each
 // actual rig's measured ankle width and leg length. Never synthesize contacts.
+import {createFootfallPlanner} from './footfall_planner.mjs';
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const angle=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
 const speed=f=>Math.hypot(f.rootVelocity[0],f.rootVelocity[2]);
@@ -13,11 +14,12 @@ const ALIGN=.34; // about 19.5 degrees, no substantial side-on launch
 const REDIRECT=.62; // brake before a meaningful change of travel direction
 const approaches=(x,t,dt,tau)=>x+(t-x)*-Math.expm1(-dt/tau);
 export function createRouteSupport(){
-  let route=null,parkYaw,shift=0,compression=0,priorSwing='R',last=null,calibration=null,witness=null;
-  function reset(){route=null;parkYaw=undefined;shift=compression=0;last=null;}
+  let route=null,parkYaw,shift=0,compression=0,priorSwing='R',last=null,calibration=null,witness=null,footfall=null;
+  function reset(){footfall?.reset();route=null;parkYaw=undefined;shift=compression=0;last=null;}
   // Static actual model calibration, minted once by the asset binding owner.
   // No per-tick mesh/pixel query and no name/shape guesses.
-  function setFeet(info,handoffWitness){
+  function setFeet(info,handoffWitness,measuredFootfalls=false){
+    footfall=null;
     const pair=p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite);
     if(!info||!pair(info.pivot)||!pair(info.ankleL)||!pair(info.ankleR)||
         !Number.isFinite(info.half)||Math.abs(info.half-.062)>1e-8||
@@ -26,6 +28,7 @@ export function createRouteSupport(){
       calibration=witness=null;reset();return false;
     }
     if(handoffWitness!==undefined&&handoffWitness!==null&&typeof handoffWitness!=='function'){calibration=witness=null;reset();return false;}
+    if(measuredFootfalls===true){footfall=createFootfallPlanner(info);if(!footfall){calibration=witness=null;reset();return false;}}
     calibration={half:info.half,scale:info.scale,pivot:[...info.pivot],ankleL:[...info.ankleL],ankleR:[...info.ankleR]};
     witness=handoffWitness??null;reset();return true;
   }
@@ -166,8 +169,13 @@ export function createRouteSupport(){
     // Contact state gates the original command; no velocity invented.
     nav.rootVelX*=gain;nav.rootVelZ*=gain;nav.flightOverlap=0;
     if(yawGoal!==undefined)nav.yawRate=clamp(angle(yawGoal,yaw)*4.2,-1.95,1.95);
+    let planned=null;
+    if(footfall){
+      if(r.phase==='travel')planned=footfall.plan({frame,heading:r.heading,target,nav,distance});
+      else {footfall.reset();if(r.phase==='settle'&&!r.replant)planned={holdStep:true};}
+    }
     last={phase:r.phase,heading:r.heading,support:loadSide??support??null,preload:shift,compression,
-      requested,gain,distance,forceSwing,holdStep,lead,parkYaw:yawGoal,finalTrigger,finalFeet,replant:!!r.replant,geometryCalibrated:!!calibration};
+      requested,gain,distance,forceSwing,holdStep,lead,...planned,parkYaw:yawGoal,finalTrigger,finalFeet,replant:!!r.replant,geometryCalibrated:!!calibration};
     return last;
   }
   function finish(frame,target,yawRate,decision){

@@ -122,7 +122,7 @@ def main():
     ap.add_argument('--exe',required=True,type=Path)
     ap.add_argument('--form',required=True,choices=['chibi','mature'])
     ap.add_argument('--figure-finish', choices=['painted','skin-contact'], default='painted', help='Select the isolated optional renderer finish')
-    ap.add_argument('--mode',required=True,choices=['baseline','scale','body','support'])
+    ap.add_argument('--mode',required=True,choices=['baseline','scale','body','support','footfall'])
     ap.add_argument('--output',type=Path,help='New evidence directory under the repo native-walk review root or system TEMP')
     ap.add_argument('--system-renderer',action='store_true',help='Use the normal system WebView2 renderer instead of isolated SwiftShader')
     ap.add_argument('--timeout',type=int,default=120,help='One bounded run, 30–180 seconds')

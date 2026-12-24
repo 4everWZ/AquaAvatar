@@ -618,7 +618,7 @@ export function createMotionEngine(options = {}) {
     setTarget,
     setGazeTarget,
     requestRestFacing:(yaw=options.restYaw)=>routeSupport?.face(yaw,lastFrame)??false,
-    setRouteSupportFeet:(calibration,handoffWitness)=>routeSupport?.setFeet(calibration,handoffWitness)??false,
+    setRouteSupportFeet:(calibration,handoffWitness,measuredFootfalls=false)=>routeSupport?.setFeet(calibration,handoffWitness,measuredFootfalls)??false,
     interruptGroundRoute,
     noteTouch:(kind,opts)=>{const accepted=tactile.accept(kind,opts);if(accepted&&opts?.attentionOnly!==true){tailSupport=false;cancelTailGesture();}return accepted;},
     clearTouch:tactile.clear,
