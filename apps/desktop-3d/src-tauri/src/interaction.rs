@@ -157,8 +157,9 @@ pub fn desktop_drag(window:Window,state:State<'_,DesktopHostState>,action:String
     if window.label()!="main" { return Err("仅主角色可移动。".into()); }
     let mut owner=state.own_drag.lock().map_err(|_|"拖动不可用。")?;
     if action=="end" {
+        let released=owner.held.as_ref().is_some_and(|d|Some(d.id)==token && d.epoch==state.decision_epoch.load(Ordering::Acquire));
         if owner.held.as_ref().is_some_and(|d|Some(d.id)==token){owner.held=None;}
-        return Ok(serde_json::json!({"ended":true}));
+        return Ok(serde_json::json!({"ended":true,"released":released}));
     }
     if !matches!(action.as_str(),"begin"|"move") {return Err("未知拖动请求。".into());}
     let msg=|e:tauri::Error|e.to_string();
@@ -179,7 +180,7 @@ pub fn desktop_drag(window:Window,state:State<'_,DesktopHostState>,action:String
     let cursor=if let Some(p)=probe_point{p.map(f64::from)}else{let p=window.cursor_position().map_err(msg)?;[p.x,p.y]};
     if cursor.iter().any(|p|!p.is_finite()){owner.held=None;return Err("鼠标位置不可用。".into());}
     let p=window.outer_position().map_err(msg)?;let s=window.outer_size().map_err(msg)?;
-    let size=[s.width,s.height];let pos=[p.x,p.y];
+    let size=[s.width,s.height];let pos=[p.x,p.y];let dpi=window.scale_factor().map_err(msg)?;
     if size.contains(&0){owner.held=None;return Err("角色窗口尺寸不可用。".into());}
     let epoch=state.decision_epoch.load(Ordering::Acquire);
     if action=="begin" {
@@ -191,7 +192,7 @@ pub fn desktop_drag(window:Window,state:State<'_,DesktopHostState>,action:String
         let id=owner.serial;
         let grip=[0,1].map(|i|(cursor[i]-f64::from(pos[i]))/f64::from(size[i]));
         owner.held=Some(OwnDrag{id,epoch,grip});
-        return Ok(serde_json::json!({"token":id,"position":pos,"size":size,
+        return Ok(serde_json::json!({"token":id,"position":pos,"size":size,"scaleFactor":dpi,
             "resizable":window.is_resizable().map_err(msg)?,"maximizable":window.is_maximizable().map_err(msg)?}));
     }
     let Some(d)=owner.held.as_ref() else{return Err("拖动已结束。".into());};
@@ -207,7 +208,7 @@ pub fn desktop_drag(window:Window,state:State<'_,DesktopHostState>,action:String
     let xy=drag_in_work_area(work.origin,work.size,size,cursor,grip)?;
     if xy!=pos{window.set_position(tauri::PhysicalPosition::new(xy[0],xy[1])).map_err(msg)?;}
     let actual=window.outer_position().map_err(msg)?;let actual_size=window.outer_size().map_err(msg)?;
-    Ok(serde_json::json!({"token":id,"position":[actual.x,actual.y],"size":[actual_size.width,actual_size.height],"work":[work.origin[0],work.origin[1],work.size[0] as i32,work.size[1] as i32]}))
+    Ok(serde_json::json!({"token":id,"beforePosition":pos,"position":[actual.x,actual.y],"size":[actual_size.width,actual_size.height],"scaleFactor":window.scale_factor().map_err(msg)?,"work":[work.origin[0],work.origin[1],work.size[0] as i32,work.size[1] as i32]}))
 }
 
 // Only an in-window point is needed for dynamic silhouette hit testing.

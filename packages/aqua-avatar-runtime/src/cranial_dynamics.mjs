@@ -155,7 +155,30 @@ export function createCranialDynamics(asset,rest){
     }
     return {...pose,cranialKinematic:{binding,records}};
   }
-  return {apply,summary:()=>binding.bindings.map(b=>({node:asset.nodes[b.i].name,depth:b.depth,side:b.side,ear:b.isEar,witness:b.witness.length}))};
+  // A held drag reuses the exact same material binding and collision limit.
+  // The original cranial records are frozen while the host owns the held pose;
+  // this adds only the one clocked host load (no second independently ticking
+  // hair simulation and no pose-field authority).
+  function dragPose(pose,load){
+    const a=clamp(load,-1,1);
+    if(Math.abs(a)<.0001||pose.locomotion!=='ground'||finite(pose.activityPose?.seated)>.01||
+      finite(pose.activityPose?.nap)>.01||finite(pose.activityPose?.eat)>.01||pose.tailSupport||pose.phaseMotion||
+      Math.hypot(...(pose.rootVelocity??[Infinity]))>.015)return pose;
+    const calm=1-.35*clamp(pose.activityPose?.read,0,1),turn=finite(pose.rootYaw),headTurn=turn+finite(pose.headYaw);
+    const x=a*Math.cos(turn)*calm,z=a*Math.sin(turn)*calm;
+    const hx=a*Math.cos(headTurn)*calm,hz=a*Math.sin(headTurn)*calm;
+    const original=ownedCranialProfile(pose.cranialKinematic,asset.nodes),records=new Map(original?.records??[]);
+    for(const b of binding.bindings){
+      if(b.front||b.isEar)continue; // fringe and original fin limits remain intact
+      const base=records.get(b.i),gain=.075/Math.sqrt(b.depth);
+      const angles=(base?.angles??[0,0,0]).slice();
+      angles[0]=clamp(angles[0]+gain*hz,-rad(6),rad(9));
+      angles[2]=clamp(angles[2]-gain*hx,-rad(9),rad(9));
+      records.set(b.i,{angles,bind:b.bind,inv:b.inv,witness:b.witness});
+    }
+    return {...pose,headRoll:finite(pose.headRoll)+.055*x,headPitch:finite(pose.headPitch)-.040*z,cranialKinematic:{binding,records}};
+  }
+  return {apply,dragPose,summary:()=>binding.bindings.map(b=>({node:asset.nodes[b.i].name,depth:b.depth,side:b.side,ear:b.isEar,witness:b.witness.length}))};
 }
 export function ownedCranialProfile(profile,nodes){
   return profile?.binding?.owner===nodes?profile:null;

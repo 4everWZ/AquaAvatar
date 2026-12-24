@@ -155,6 +155,7 @@ def main():
     parser.add_argument('--with-q-affection',action='store_true',help='Short actual private Q head-rub phrase and held-book negative on existing passive browser input lane.')
     parser.add_argument('--with-anatomical-passive-diagnostic',action='store_true',help='Short passive eligibility/origin/probe diagnostics; not semantic acceptance.')
     parser.add_argument('--with-anatomical-passive-browser-input',action='store_true',help='Local controller software browser move plus separate Win32 real-leave negative, no physical OS cursor claim.')
+    parser.add_argument('--with-held-drag-response',action='store_true',help='Short actual owned drag response, isolated private samples, no global input.')
     parser.add_argument('--test-package-editor',action='store_true',help='Run the private native routing and scale-anchor fixture on the actual isolated preview executable.')
     parser.add_argument('--with-direct-hand-ball',action='store_true',help='Short isolated two-form direct pointer sphere receipts (owned child only).')
     parser.add_argument('--with-own-hand-journey',action='store_true',help='Observe the real offline walk, independently measured HWND arrival and one autonomous hand-toy contact after an owner demonstration. No clock advance or injected outcome.')
@@ -212,6 +213,7 @@ def main():
     if opts.with_q_affection and not (opts.with_anatomical_passive_path and opts.with_anatomical_passive_browser_input and not opts.with_anatomical_passive_diagnostic and opts.system_renderer):parser.error('--with-q-affection requires the exact native passive browser semantic lane, no diagnostic')
     if opts.with_anatomical_passive_diagnostic and not opts.with_anatomical_passive_path:parser.error('--with-anatomical-passive-diagnostic requires the passive path')
     if opts.with_anatomical_passive_browser_input and not opts.with_anatomical_passive_path:parser.error('--with-anatomical-passive-browser-input requires the passive path')
+    if opts.with_held_drag_response and (not opts.test_package_editor or not opts.system_renderer or opts.gesture_support_rig or opts.with_own_hand_journey):parser.error('--with-held-drag-response requires its own system-renderer packaged editor replay')
     if opts.test_package_editor and (not opts.package or opts.test_package_air_ball or opts.test_package_body): parser.error('--test-package-editor requires its own --package replay')
     if opts.test_package_air_ball and not opts.package: parser.error('--test-package-air-ball requires --package')
     if opts.with_direct_hand_ball and (not opts.test_package_air_ball or not opts.system_renderer or opts.with_own_hand_journey or opts.gesture_support_rig or opts.air_ball):parser.error('--with-direct-hand-ball requires separate packaged system-renderer hand-toy replay')
@@ -291,6 +293,7 @@ def main():
             if not exe.parent.name.endswith('-preview'): raise SystemExit('Editor routing requires the isolated preview.')
             flag+=' --with-editor-routing'
     if opts.gesture_support_rig: flag+=' --with-established-gesture-support'
+    if opts.with_held_drag_response: flag+=' --with-held-drag-response'
     if opts.with_own_hand_journey: flag+=' --with-own-hand-journey'
     if opts.with_direct_hand_ball: flag+=' --with-direct-hand-ball'
     if not exe.is_file():
@@ -768,6 +771,17 @@ def main():
                     receipt=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None
                     if result.value or not receipt or receipt.get('passed') is not True:
                         raise RuntimeError('Packaged editor-route verification failed: '+str((receipt or {}).get('report','no own-window receipt'))[:1200])
+                    if opts.with_held_drag_response:
+                        report=json.loads(receipt['report']);forms=report['forms']
+                        assert report['passed'] and {f['form'] for f in forms}=={'chibi','mature'}
+                        assert all(len(f['scenarios'])==2 and {s['body'] for s in f['scenarios']}=={True,False} and all(s['pass'] and all(s[k] for k in ('noSecondaryDamage','effect','bounded','restored','ledger','lifeStayed')) and s['native']['begins']==s['native']['ends']==1 for s in f['scenarios']) for f in forms)
+                        sheet=Path(profile)/'held-drag-response.png'
+                        assert sheet.is_file() and sheet.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
+                        dst=runtime/'held-drag-response';dst.mkdir(parents=True,exist_ok=True)
+                        shutil.copyfile(sheet,dst/sheet.name)
+                        (dst/'actual-native.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                        print('Verified same owner HWND drag in both forms, cranial-only overlay and ordinary no-response control; actual submitted front frame sheet.',flush=True)
+                        return result.value
                     verify_packaged_editor_report(json.loads(receipt['report']))
                     print('Verified both packaged forms: native opaque/blank/failure/timeout/late/recovery routing and 12 scale anchors.',flush=True)
                 if opts.with_q_affection:

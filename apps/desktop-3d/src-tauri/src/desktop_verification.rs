@@ -214,6 +214,12 @@ pub(crate) fn packaged_editor_routing_check()->bool{
         && crate::bubble_edge::host::on_named_non_input_scratch_desktop() && scratch_review_profile().is_some()
 }
 #[cfg(feature = "desktop-tauri")]
+pub(super) fn held_drag_response_check()->bool{
+    let args=std::env::args().skip(1).collect::<Vec<_>>();
+    let exact=["--verify-actions","--require-isolated-preview","--with-editor-routing","--with-held-drag-response"];
+    args.len()==exact.len() && exact.iter().all(|flag|args.iter().any(|arg|arg==flag)) && packaged_editor_routing_check()
+}
+#[cfg(feature = "desktop-tauri")]
 pub(crate) fn packaged_own_desk_check()->bool{
     packaged_preview_check("--with-own-desk-check")&&packaged_editor_routing_check()&&scratch_review_profile().is_some()&&crate::bubble_edge::host::on_named_non_input_scratch_desktop()
 }
@@ -530,6 +536,11 @@ pub(super) fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<Stri
         || png.len() > 8_000_000
     {
         return Err("无效的姿态核验。".into());
+    }
+    if kind.as_deref()==Some("held_drag_response"){
+        if !held_drag_response_check() || !window.app_handle().state::<DesktopHostState>().preview_air_ball || window.app_handle().config().identifier!=super::PREVIEW_ID{return Err("仅隔离身体拖动验收。".into());}
+        let dir=scratch_review_profile().ok_or("专用采集目录无效。")?;
+        return std::fs::write(dir.join("held-drag-response.png"),png).map_err(|e|e.to_string());
     }
     if kind.as_deref()==Some("awake_sit"){
         if !awake_sit_trial(){return Err("仅隔离坐姿核验。".into());}

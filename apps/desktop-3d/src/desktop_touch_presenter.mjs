@@ -182,25 +182,4 @@ export function readEditorInk({renderer,frame,canvas,width,height,dpr}) {
   const within=candidate&&candidate[0]>=ink.left&&candidate[0]<=ink.right&&candidate[1]>=ink.top&&candidate[1]<=ink.bottom;
   return {...ink,anchor:within?support:{kind:'body',point:[(ink.left+ink.right)/2,(ink.top+ink.bottom)/2]}};
 }
-export function createOwnedDrag({allowed,before,gestureCheck,begin,resume,interrupt,invoke}) {
-  return async()=>{
-    if(!allowed())return;
-    before();
-    // This isolated synthetic DOM fixture proves the normal drag route was
-    // selected, not an OS drag on the user's active input desktop.
-    if(gestureCheck){gestureCheck.dragRequests++;return;}
-    begin();
-    try {
-      // Cancel the original navigation generation and wait for its pending
-      // position write before taking the physical pointer anchor.
-      await interrupt();
-      const started=await invoke('desktop_drag',{action:'begin',token:null,probePoint:null});
-      if(!Number.isSafeInteger(started?.token))throw Error('拖动未确认。');
-      const token=started.token;
-      return {
-        move:()=>invoke('desktop_drag',{action:'move',token,probePoint:null}),
-        end:async()=>{try{await invoke('desktop_drag',{action:'end',token,probePoint:null});}finally{await resume();}}
-      };
-    }catch(error){await resume();throw error;}
-  };
-}
+export {createOwnedDrag} from './owned_drag_response.mjs';

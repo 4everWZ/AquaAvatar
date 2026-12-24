@@ -18,7 +18,8 @@ import {createBodyTouchGate} from './body_touch_attention.mjs';
 import { parseGlbBrowser, createBrowserGlRenderer } from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
 import { followLife } from './autonomous_motion.mjs';
 import { installControls } from './pet_controls.mjs';
-import {createDesktopTouchPresenter,readEditorInk,createOwnedDrag} from './desktop_touch_presenter.mjs';
+import {createDesktopTouchPresenter,readEditorInk} from './desktop_touch_presenter.mjs';
+import {createDesktopDragStage,createOwnedDrag} from './owned_drag_response.mjs';
 import {combinedDeskModelSha} from '../../../packages/aqua-avatar-runtime/src/desk_candidate.mjs';
 import {paintShelf,wireDesktopPanels,createDesktopNotice,paintMotionStatus,paintDeskLabel} from './desktop_panels.mjs';
 import {createToyLayer,createToyGlance} from './play_toys.mjs';
@@ -82,6 +83,8 @@ function revokeOrdinaryIdle(reason){if(!ordinaryIdleProfile)return;idleAdmission
 function expressingNow(){const b=frame?.blendShapes;return Math.abs(b?.jawOpen??0)>=.02||Math.abs(b?.blink??0)>=.1;}
 function quietIdle(){if(!idleClock)return false;if(ordinaryIdleProfile&&!ordinaryIdleBody(frame,{modelBound:idleModelBound,permitKnown:idlePermitKnown,geometryKnown:!walking.ordinary||groundCalibration.verified()}))return false;if(form==='chibi'&&rearHairQuietIdleTrial&&(!rearHairReceipt().ready||rearHairReceipt().stale))return false;const a=frame?.activityPose;return !!(active()&&(form==='chibi'||ordinaryIdleProfile&&idleModelDigest(idlePolicyName,form)!==null)&&!loading&&!manual&&!finishing&&!feedBlocked&&!nav?.moving()&&stroll==null&&currentPosture==='idle'&&currentLife==='idle'&&frame?.locomotion==='ground'&&Math.hypot(...(frame.rootVelocity??[Infinity]))<.008&&a&&Object.values(a).every(v=>Number.isFinite(v)&&Math.abs(v)<.01)&&!frame.tailSupport&&!frame.caudalElastic&&!frame.cheekPhrase&&!frame.qAffection&&!touchSight&&!edgeSight&&!toySight&&!attention.observe().cue&&!idleNear&&!idleAdmission?.busy(performance.now())&&$('.pet-dock').hidden&&$('#controls').hidden&&!deskBridge?.ticket&&!deskBridge?.pending&&!deskApproach?.pending&&!deskController?.active&&!airBall?.active()&&!toyLayer?.active()&&flukeBubble.phase()==='idle'&&!edgeSource);}
 const active = () => renderer && (!walking.ordinary||(!loading&&walkingRigReady)) && !paused && !dragging && !editing && !hidden && !document.hidden;
+let openBodyDrag;
+const dragBody=createDesktopDragStage(()=>({view:renderer,limiter:caudalLimiter,pose:frame,canvas:$('canvas'),form,epoch:deskModelEpoch,posture:currentPosture,life:currentLife,ready:!editing&&!loading&&!paused&&!hidden&&!document.hidden&&!feedBlocked&&!$('#lock').checked&&!nav?.moving()&&!deskController?.active&&!deskFrame?.desk&&!airBall?.active()&&!toyLayer?.active()&&flukeBubble.phase()==='idle'}));
 const attention = createTailAttention(engine);
 // A granted window glance takes priority over an optional toy look.
 let toySight=null,edgeSight=null,airSight=null,touchSight=null,touchSightTimer=null,touchSightOwner=null,doubleClickMs=500;
@@ -241,7 +244,7 @@ function render(view, canvas, seconds=null, displayPose=frame) {
   else if(flukeBubble.phase()==='idle')drew=view.render(displayPose);
   else drew=view.render(displayPose,0,false,'#10244a',true,()=>bubbleInFrame(view,seconds));
   if(drew===true&&view===renderer&&canvas.isConnected){
-    const plan=displayPose.activityPlan;
+    dragBody.normalDraw(displayPose,view,canvas);const plan=displayPose.activityPlan;
     activityDisplay.observeDraw(plan,view.activityDrawReceipt(displayPose),{rendered:true,floorHeld:plan.support==='floor'&&floorSitOwner.held()});
   }
   if(drew===true&&view===renderer&&canvas.isConnected&&floorSitOwner.needsRestoredDraw()){
@@ -452,7 +455,7 @@ function stepBody(dt) {
     !edgeSource&&!deskBridge?.ticket&&!deskBridge?.pending&&!deskApproach?.pending&&flukeBubble.phase()==='idle'&&!stepSupport?.active&&
     currentLife===currentPosture&&['idle','read'].includes(currentPosture)&&
     plan.status==='selected'&&plan.modelEpoch===deskModelEpoch&&plan.activity===currentPosture&&plan.support==='feet';
-  frame=attachActivity(caudalLimiter.apply(airBall?.body(bounded)??bounded,dt,{standingRest}));
+  frame=attachActivity(caudalLimiter.apply(airBall?.body(bounded)??bounded,dt,{standingRest,dragLoad:dragBody.returnLoad()}));
   if(supportTrial && stepSupport?.failed && !failedHandoff && !nav.moving() && currentPosture!=='idle'){
     failedHandoff=true;
     const token=generation;
@@ -699,7 +702,8 @@ async function interrupt(rebinding=false,preserveDrag=false) {
   return revoked;
 }
 
-async function visibility() {
+async function visibility(keepDragReturn=false) {
+  if(keepDragReturn!==true)dragBody.clear();
   if(measureIdle)resourceVisibilityPending++;
   try {
   idleClock?.reset();idleAdmission?.reset();idleWakePending=[];idleNear=false;
@@ -813,6 +817,8 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
     effects:{wake:wakeIdle,interruptPrivateTouch:()=>{touchSequence++;airBall?.interruptLook();attention.interruptPrivate();if(ownBubble)clearBubble();},acceptMood:value=>{mood=value;toyGlance.cancel();},poll},
     flags:previewStatus??{},timing:e=>ordinaryAnatomicalTiming?.(e),contactCheck,gestureCheck,
   });
+  openBodyDrag=createOwnedDrag({allowed:()=>!dragging&&(!$('#lock').checked||editing),before:()=>{releaseDesk('drag');if(deskController?.active)dismissHiddenDesk();},
+    gestureCheck,begin:()=>{dragging=true;},resume:async ok=>{dragging=false;await visibility(ok);await bubble('follow');},interrupt:()=>interrupt(false,true),invoke,presentation:dragBody,privateAllowed:()=>previewStatus?.heldDragResponseCheck===true});
   controls = installControls({
     toys:()=>playAction({kind:toyLayer.active()?'put_away':'offer'}),flukeBubble:offerBubble,airBall:async()=>{if(!airBallAvailable)return;if(airBall.active()){if(airBall.state()?.spent)return airBall.cancel();return airBall.nudge();}if(!airBall.canOffer())return notice($('#lock').checked?'位置已锁定，浮泡暂时收起。':'等她闲下来、站稳了再放吧。');const result=await placeHandBall(shelfVersion);if(result!=='placed')notice(result==='unreachable'?'眼前没有可安全碰到的浮泡。':'她刚换了动作，等站稳再放吧。');},
     verifying, prefs, doubleClickMs, posture:action=>action==="own-desk"?Promise.resolve(deskToggle()):onPosture(action),
@@ -830,9 +836,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
       if (!verifying||measureIdle) await visibility();
     },
     // The prop lives at the stationary stage anchor; dragging the avatar never carries a table.
-    drag:createOwnedDrag({allowed:()=>!dragging&&(!$('#lock').checked||editing),
-      before:()=>{releaseDesk('drag');if(deskController?.active)dismissHiddenDesk();},
-      gestureCheck,begin:()=>{dragging=true;},resume:async()=>{dragging=false;await visibility();await bubble('follow');},interrupt:()=>interrupt(false,true),invoke}),
+    drag:openBodyDrag,
   });
   return wireDesktopPanels({$,tauri:window.__TAURI__,notice,controls:()=>controls,
     dropState:()=>({renderer,loading,hidden,paused,editing,dragging,feedBlocked,verifying}),
@@ -884,7 +888,7 @@ try {
       if(ordinaryIdleProfile)for(const name of ['click','keydown'])document.addEventListener(name,()=>revokeOrdinaryIdle('owner-menu'),true);
     }catch(error){if(resourceIdle30)throw error;ordinaryIdleProfile=false;idleClock=idleAdmission=null;}
   }
-  verifying = status.verifying;cranialNativeTrial=status.anatomicalTouchCheck===true;traceSurface=status.ledgeTraceCheck===true||status.ownDeskCheck===true||!!status.groundWalkCheck||status.awakeSitCheck===true||status.idleActivityCheck===true||status.walkReadHandoff===true||status.anatomicalTouchLivePath===true;surfacePipeSource=status.ledgePipeCheck===true?String(status.ledgePipeSource??''):null;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
+  verifying = status.verifying;cranialNativeTrial=status.anatomicalTouchCheck===true;traceSurface=status.heldDragResponseCheck===true||status.ledgeTraceCheck===true||status.ownDeskCheck===true||!!status.groundWalkCheck||status.awakeSitCheck===true||status.idleActivityCheck===true||status.walkReadHandoff===true||status.anatomicalTouchLivePath===true;surfacePipeSource=status.ledgePipeCheck===true?String(status.ledgePipeSource??''):null;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
   if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({captureMaterial:airBallCheck,onLook:p=>{if(p&&(edgeSight||toySight||touchSight)){airBall.interruptLook();return;}airSight=p;updateSight();},onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>{
       // Only the isolated journey check can install this callback. Capture the
       // already drawn visible skin frame before its verified receipt crosses IPC.
@@ -913,7 +917,7 @@ try {
   await nav.sync();
   frame = engine.getState().frame;
   let checkRig;
-  if(status.ownAirJourneyCheck||status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck||status.idleActivityCheck||status.walkReadHandoff||status.groundWalkCheck||status.awakeSitCheck||status.cranialCostCheck)captureRig=asset=>{checkRig=asset;};
+  if(status.ownAirJourneyCheck||status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck||status.idleActivityCheck||status.walkReadHandoff||status.groundWalkCheck||status.awakeSitCheck||status.cranialCostCheck||status.heldDragResponseCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
   const mode=[
     [measureIdle,'idle-resources'],[status.ownDeskCheck,'desk'],[airBallCheck,'air-ball'],[status.stomachDropCheck,'stomach'],
@@ -924,6 +928,7 @@ try {
   if(mode){
     const {runDesktopVerification}=await import('./desktop_verification_host.mjs');
     const h={$,invoke,wire,posture,permit,switchForm,nav,poll,bubble,doubleClickMs,active,setStage:value=>{stage=value;},
+      openBodyDrag:(part,call)=>openBodyDrag(part,call),dragResponse:dragBody.state,observeDragDraw:dragBody.observe,
       controls:()=>controls,asset:()=>checkRig,renderer:()=>renderer,frame:()=>frame,form:()=>form,step:(dt=1/60)=>stepBody(dt),draw:(c=$('canvas'))=>render(renderer,c),
       report:(result,passed=true,replacer=undefined)=>invoke('desktop_verify',{passed,stage:JSON.stringify(result,replacer)})};
     const bodyPort=()=>({engine,loadEngine,clearTouchSight,resetLimiter:()=>caudalLimiter.reset(),setFrame:p=>{frame=p;},support:(p,w)=>caudalLimiter.support(p,w),

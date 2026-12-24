@@ -154,6 +154,7 @@ export async function runDesktopVerification(kind,status,h,p={}){
     case 'gestures':return runGestures(status,h,p);
     case 'editor':{
       h.setStage('real private Win32 editor routing');wire();await permit(false);
+      if(status.heldDragResponseCheck===true){const {checkHeldDragResponse}=await import('./check_held_drag_response.mjs');try{const report=await checkHeldDragResponse(h);return h.report(report,report.passed);}catch(error){return h.report({error:String(error)},false);}}
       return (await diagnostics()).checkEditorRouting(p.legacy(),{controls:h.controls(),stepBody:h.step,drawCurrent:c=>h.draw(c),pointerBusy:p.pointerBusy,ownDragProbe:status.ownDeskCandidate===true});
     }
     case 'ledge':{

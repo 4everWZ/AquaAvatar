@@ -52,10 +52,10 @@ export function installControls(ui) {
     try{if(d.canvas.hasPointerCapture(d.id))d.canvas.releasePointerCapture(d.id);}catch{}
     pumpDrag(d);return true;
   }
-  function beginDrag(e){
+  function beginDrag(e,part){
     const d={id:e.pointerId,canvas:e.target,session:null,pending:false,busy:false,closed:false,ended:false};
     dragPress=d;pressed=true;
-    Promise.resolve(ui.drag()).then(session=>{
+    Promise.resolve(ui.drag(part)).then(session=>{
       d.session=session;if(!session){if(dragPress===d)finishDrag(d.id);return;}pumpDrag(d);
     },error=>{if(dragPress===d)finishDrag(d.id);ui.error(error);});
   }
@@ -384,10 +384,10 @@ export function installControls(ui) {
     if(move?.action==='hold'){
       // A drag produces no tap. Withdraw only its provisional pose; a separate
       // completed single retains its ordinary native validity/deadline.
-      ui.cancelReflex?.();clearPress();
+      const grabbedPart=editing()?null:pressPart;ui.cancelReflex?.();clearPress();
       // Keep actual pointer capture until release; no OS title-bar drag.
       // Synthetic prior fixture still records the gesture, never physical input.
-      if(e.isTrusted||ui.verifying)beginDrag(e);
+      if(e.isTrusted||ui.verifying)beginDrag(e,grabbedPart);
     }
   });
   document.addEventListener('pointerup',e=>{

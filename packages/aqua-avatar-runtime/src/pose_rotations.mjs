@@ -177,7 +177,7 @@ export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftT
     Math.hypot(...(pose.rootVelocity??[Infinity]))<.015 &&
     ['L','R'].every(side=>pose.footContacts?.[side]?.planted===true);
   return {
-    apply(pose,dt,{standingRest=false}={}) {
+    apply(pose,dt,{standingRest=false,dragLoad=0}={}) {
       if(cached.has(pose)) return cached.get(pose);
       const requested=eligible(pose),tick=Math.max(0,Math.min(.05,finite(dt)));
       progress=Math.max(0,Math.min(1,progress+(requested?1:-1)*tick/1.2));
@@ -185,7 +185,8 @@ export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftT
       const input=weight>0?{...pose,tailLocalPitch:Array.from({length:7},(_,i)=>finite(pose.tailLocalPitch?.[i])+depth*weight*pattern[i])}:pose;
       // Cloth reads the physical body tick. FK, support and repeated renders then share the same frame.
       const baseFrame=limiter.apply(skirts?skirts.apply(input,dt):input,dt,standingRest===true);
-      const frame=cranialMotion?cranialMotion.apply(baseFrame,tick):baseFrame;
+      const cranialFrame=cranialMotion?cranialMotion.apply(baseFrame,tick):baseFrame;
+      const frame=cranialMotion?cranialMotion.dragPose(cranialFrame,dragLoad):cranialFrame;
       if(frame.caudalKinematic) frame.caudalKinematic.supportWeight=weight;
       if(soft){
         const w=evaluatePoseWorldMatrices(asset.nodes,frame);
@@ -195,6 +196,9 @@ export function createCaudalFrameLimiter(asset,{elastic=false,cloth=false,shaftT
       clock+=tick;latest={frame,requested,tick,weight,clock,sequence:++sequence};cached.set(pose,frame);
       return frame;
     },
+    // The native hold owns an already committed pose; do not advance body,
+    // tail, cloth, prop, contact or life clocks while it is carried.
+    applyHeldDrag(frozenFrame,load){return cranialMotion?cranialMotion.dragPose(frozenFrame,load):frozenFrame;},
     // Read once per body tick, after FK. Render/hit-test repeats do not evolve
     // either the support controller or its measured settlement clock.
     ...bindLeafContact(soft,geometry,()=>latest?.frame),
