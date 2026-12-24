@@ -4,15 +4,16 @@ import { installControls } from './pet_controls.mjs'
 
 // Drive the very same delegated handlers as the 3D package. Only the native
 // cursor, WebGL coverage and OS commands are fixtures; no user's screen or pet.
-function fixture(t,{passiveTest=false}={}) {
+function fixture(t,{passiveTest=false,dragStart=null}={}) {
   const doc = new EventTarget(), win = new EventTarget(), elements = new Map()
+  let captured=false;const releases=[];
   function element(name) {
     if (!elements.has(name)) {
       const node = {
         hidden: true, title: '', dataset: {}, style:{}, setAttribute() {}, append() {},
         querySelectorAll: () => [], querySelector:()=>null, matches: s => name === s,
         getBoundingClientRect: () => ({left:0, top:0, width:640, height:520}),
-        hasPointerCapture: () => false, closest: () => null,
+        hasPointerCapture: () => captured, releasePointerCapture:id=>{captured=false;releases.push(id);}, closest: () => null,
       }
       elements.set(name, node)
     }
@@ -33,7 +34,7 @@ function fixture(t,{passiveTest=false}={}) {
   let locked = false, ink = (x,y) => x >= .35 && x <= .65 && y >= .2 && y <= .8 ? 'body' : null
   const seen = {touch:[], drag:0, bubble:[], edit:[]}, points=[]
   const ui = {verifying:true, doubleClickMs:100, prefs:() => ({lock:locked}), ink:(x,y) => ink(x,y),
-    touch:async (kind,point) => {seen.touch.push(kind);points.push(point)},  drag:async () => {seen.drag++},
+    touch:async (kind,point) => {seen.touch.push(kind);points.push(point)},  drag:async () => {seen.drag++;return dragStart?.()},
     bubble:async action => {seen.bubble.push(action)}, edit:async enabled => {seen.edit.push(enabled)},
     editorInk:()=>({left:.35,right:.65,top:.2,bottom:.8,hit:point=>Boolean(ink(point[0],point[1]))}),
     visible:async () => {}, pointer:(p,busy)=>pointerSignals.push({p,busy}), error:error => {throw error}}
@@ -51,7 +52,7 @@ function fixture(t,{passiveTest=false}={}) {
   }
   const tap=(x,y) => {pointer('pointerdown',x,y); pointer('pointerup',x,y)}
   const settleSingles=()=>new Promise(resolve=>setTimeout(resolve,180)); // 100ms native pairing window + 40ms delivery margin
-  return {seen,points,pointer,tap,settleSingles,controls,native,pointerSignals,passive,
+  return {seen,points,pointer,tap,settleSingles,controls,native,pointerSignals,passive,releases,capture(){captured=true;},
     setTime(v){clock=v},setAllowed(v){allowed=v},setDetail(fn){detail=fn},
     async free(x,y,at,opts={}){clock=at;pointer('pointermove',x,y,{buttons:0,...opts});return controls.probe([x/640,y/520]);},
     async sample(x,y,at){clock=at;return controls.probe([x/640,y/520]);},
@@ -276,4 +277,38 @@ test('same physical rub and quiet timeline at 30/1000Hz and split/coalesced deli
   }
   t.diagnostic('30/1000 Hz × split/coalesced landmarks and guard: '+JSON.stringify(variants));
   for(const v of variants){assert.ok(v.peak>.12);assert.ok(Math.abs(v.peak-variants[0].peak)<.10);assert.ok(v.at.every((e,i)=>Math.abs(e-variants[0].at[i])<=135),JSON.stringify(variants));}
+});
+
+
+test('owned pointer drag retains kickoff capture, coalesces one pending write and ends once',async t=>{
+  let start,moveDone;const calls=[];let f;
+  f=fixture(t,{dragStart:()=>{
+    // Actual desktop.interrupt(false,true) suppresses only its own reset.
+    f.controls.cancelInput('host-clearTouch',true);
+    return new Promise(ok=>start=ok);
+  }});
+  const turn=()=>new Promise(ok=>setImmediate(ok));
+  f.pointer('pointerdown',320,310);f.capture();
+  f.pointer('pointermove',350,310);
+  f.pointer('pointermove',385,310);f.pointer('pointermove',395,310);
+  assert.equal(f.seen.drag,1);assert.deepEqual(f.releases,[]);
+  start({move:()=>{calls.push('move');return new Promise(ok=>moveDone=ok);},end:async()=>calls.push('end')});
+  await turn();assert.deepEqual(calls,['move']);
+  f.pointer('pointermove',415,310);f.pointer('pointermove',425,310);
+  assert.deepEqual(calls,['move']); // No second native write in flight.
+  f.pointer('pointerup',425,310);assert.deepEqual(f.releases,[1]);
+  f.pointer('pointermove',455,310,{buttons:0});moveDone();await turn();await turn();
+  assert.deepEqual(calls,['move','end']);assert.deepEqual(f.seen.touch,[]);
+});
+
+test('early owner drag cancellation while native begin is pending cannot move or become a click',async t=>{
+  let start;const calls=[];let f;
+  f=fixture(t,{dragStart:()=>new Promise(ok=>start=ok)});
+  const turn=()=>new Promise(ok=>setImmediate(ok));
+  f.pointer('pointerdown',320,310);f.capture();f.pointer('pointermove',350,310);
+  f.pointer('pointermove',370,310);f.controls.cancelInput('host-hide');
+  assert.deepEqual(f.releases,[1]);
+  start({move:async()=>calls.push('move'),end:async()=>calls.push('end')});
+  await turn();await turn();f.pointer('pointerup',370,310);await turn();
+  assert.deepEqual(calls,['end']);assert.deepEqual(f.seen.touch,[]);
 });

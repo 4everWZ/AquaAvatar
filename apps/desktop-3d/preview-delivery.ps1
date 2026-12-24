@@ -126,12 +126,44 @@ function New-PreviewSeal($Context,[string]$Stage,[string]$Version,$Flags,[bool]$
     Write-PreviewJsonNew (Join-Path $path $script:PreviewManifest) $manifest
     return $manifest.buildId
 }
+# Optional impact provenance is an acceptance receipt, not a new verification command.
+# Historical schema-1 full receipts retain their exact existing format and gates.
+function Assert-PreviewImpactReceipt($Data) {
+    $i=$Data.impact
+    if(!$i -or (Compare-Object @($i.PSObject.Properties.Name) @('mode','source','prior','exceptions','fresh','inherited','logDirectory') -CaseSensitive)){throw '未知范围验收收据。'}
+    $p=$i.prior
+    if(!$p -or (Compare-Object @($p.PSObject.Properties.Name) @('schema','buildId','version','kind','flags','state','inventory','gates','verificationId') -CaseSensitive) -or $p.schema -ne 1 -or $p.state -ne 'accepted' -or $p.kind -ne 'release' -or $p.buildId -cnotmatch '^[a-f0-9]{32}$' -or $p.verificationId -cnotmatch '^[a-f0-9]{32}$' -or $p.version -cnotmatch '^[a-f0-9]{7,40}$' -or $p.buildId -ceq $Data.buildId -or $p.verificationId -ceq $Data.verificationId){throw '范围验收没有独立的原完整验收身份。'}
+    if($i.mode -cnotmatch '^reviewed-[a-z-]+$' -or $i.source.base -cnotmatch '^[a-f0-9]{40}$' -or $i.source.target -cnotmatch '^[a-f0-9]{40}$' -or !$i.source.base.StartsWith($p.version,[StringComparison]::Ordinal) -or !$i.source.target.StartsWith($Data.version,[StringComparison]::Ordinal)){throw '范围验收源码身份无效。'}
+    $expected=@(Get-PreviewExpectedFiles $Data.flags);$required=@(Get-PreviewRequiredGates $Data.flags)
+    $null=Get-PreviewExpectedFiles $p.flags
+    if((Compare-Object @($p.flags.PSObject.Properties.Name) @($Data.flags.PSObject.Properties.Name) -CaseSensitive) -or (Compare-Object @($p.gates) $required -CaseSensitive) -or (Compare-Object @($p.inventory|ForEach-Object{$_.path}) $expected -CaseSensitive)){throw '原包选项/验收/库存不完整。'}
+    foreach($k in $Data.flags.PSObject.Properties.Name){if($p.flags.$k -cne $Data.flags.$k){throw '范围验收不能更换构建选项。'}}
+    $fresh=@($i.fresh|ForEach-Object{$_.gate});$inherit=@($i.inherited)
+    if(!$fresh.Count -or !$inherit.Count -or (@($fresh|Sort-Object -Unique).Count -ne $fresh.Count) -or (@($inherit|Sort-Object -Unique).Count -ne $inherit.Count) -or @($fresh|Where-Object{$_ -cin $inherit}).Count -or (Compare-Object @($fresh+$inherit|Where-Object{$_ -cne 'ordinary-presence'}|Sort-Object) $required -CaseSensitive) -or @($inherit|Where-Object{$_ -cnotin $required}).Count){throw '新验与沿用的完整原要求不对应。'}
+    $exe=@($Data.inventory|Where-Object{$_.path -ceq 'Aqua.exe'})[0].sha256
+    if($exe -ceq @($p.inventory|Where-Object{$_.path -ceq 'Aqua.exe'})[0].sha256 -or $i.logDirectory -cnotmatch ('^candidate-'+[regex]::Escape($Data.version)+'-'+$Data.verificationId+'-[a-z-]+$')){throw '范围验收不是新可执行文件或日志身份不符。'}
+    foreach($x in $i.fresh){
+        if((Compare-Object @($x.PSObject.Properties.Name) @('gate','buildId','verificationId','exeSha256','test','arguments','exitCode','startedUtc','finishedUtc','logSha256') -CaseSensitive) -or $x.buildId -cne $Data.buildId -or $x.verificationId -cne $Data.verificationId -or $x.exeSha256 -cne $exe -or $x.exitCode -ne 0 -or $x.logSha256 -cnotmatch '^[a-f0-9]{64}$' -or $x.gate -cnotmatch '^[a-z][a-z-]+$' -or $x.test -cnotmatch '^[a-z_]+\.py$' -or @($x.arguments).Count -lt 2 -or ($x.arguments -cnotcontains 'Aqua.exe') -or [DateTime]::Parse($x.finishedUtc).ToUniversalTime() -lt [DateTime]::Parse($x.startedUtc).ToUniversalTime()){throw '本次门没有绑定实际新包的验收收据。'}
+    }
+    $changes=@()
+    foreach($rel in $expected){
+        $old=@($p.inventory|Where-Object{$_.path -ceq $rel});$new=@($Data.inventory|Where-Object{$_.path -ceq $rel})
+        if($old.Count -ne 1 -or $new.Count -ne 1 -or $old[0].bytes -le 0 -or $old[0].sha256 -cnotmatch '^[a-f0-9]{64}$'){throw '原包文件身份无效。'}
+        if($rel -ceq 'Aqua.exe' -or ($old[0].sha256 -ceq $new[0].sha256 -and $old[0].bytes -eq $new[0].bytes)){continue}
+        if($rel -cnotin @('models/idle-profile.json','models/walking-profile.json','README.txt')){throw '范围验收不可换用新模型/材质或其他资产。'}
+        $records=@($i.exceptions|Where-Object{$_.path -ceq $rel});$basis=if($rel -ceq 'README.txt'){'reviewed-activity-readme'}else{'exact-key-values'}
+        if($records.Count -ne 1 -or $records[0].priorSha256 -cne $old[0].sha256 -or $records[0].currentSha256 -cne $new[0].sha256 -or $records[0].basis -cne $basis){throw '配置/说明变化缺少已核实的等价性收据。'}
+        $changes+=$rel
+    }
+    if($changes.Count -ne @($i.exceptions).Count -or (Compare-Object $changes @($i.exceptions|ForEach-Object{$_.path}) -CaseSensitive)){throw '范围验收声明了不对应的资产差异。'}
+}
 function Read-PreviewBundle($Context,[string]$Slot) {
     $path=Get-PreviewSlot $Context $Slot
     $null=Assert-PreviewDirectory $path
     $m=Assert-PreviewRegularFile (Join-Path $path $script:PreviewManifest) 65536
     $d=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($m.FullName))
-    if(Compare-Object @('schema','buildId','version','kind','flags','state','inventory','gates','verificationId') @($d.PSObject.Properties.Name) -CaseSensitive){throw '未知试用清单结构。'}
+    $keys=@('schema','buildId','version','kind','flags','state','inventory','gates','verificationId');if($d.PSObject.Properties['impact']){$keys+='impact'}
+    if(Compare-Object $keys @($d.PSObject.Properties.Name) -CaseSensitive){throw '未知试用清单结构。'}
     if($d.schema -ne 1 -or $d.buildId -cnotmatch '^[a-f0-9]{32}$' -or $d.version -cnotmatch '^[a-f0-9]{7,40}$' -or $d.kind -cnotmatch '^(trial|release)$' -or $d.state -cnotmatch '^(prepared|accepted)$'){throw '试用清单身份不合法。'}
     if ($d.flags.RearHairQuietIdleTrial -and $d.kind -ne 'trial'){throw '研究配置不得晋级。'}
     $actual=@(Get-PreviewInventory $path $d.flags $true)
@@ -144,7 +176,8 @@ function Read-PreviewBundle($Context,[string]$Slot) {
     $required=@(Get-PreviewRequiredGates $d.flags)
     if($d.state -eq 'accepted'){
         if($d.kind -ne 'release' -or $d.verificationId -cnotmatch '^[a-f0-9]{32}$' -or (Compare-Object $required @($d.gates) -CaseSensitive)){throw '包没有完整真实验收收据。'}
-    }elseif(@($d.gates).Count -ne 0 -or $null -ne $d.verificationId){throw '未验收包的收据无效。'}
+        if($d.PSObject.Properties['impact']){Assert-PreviewImpactReceipt $d}
+    }elseif($d.PSObject.Properties['impact'] -or @($d.gates).Count -ne 0 -or $null -ne $d.verificationId){throw '未验收包的收据无效。'}
     if($Slot -in @('current','rollback','.rollback-displaced','.rollback-swap') -and $d.state -ne 'accepted'){throw '稳定槽意外包含未验收包。'}
     return [pscustomobject]@{Name=$Slot;Path=$path;Data=$d;Id=$d.buildId}
 }
@@ -308,6 +341,20 @@ function Promote-PreviewCandidate($Context) {
     if($p.Data.state -ne 'accepted' -or $p.Data.kind -ne 'release'){throw '候选尚未通过独立完整验收；不更换当前入口。'}
     $c=Read-PreviewOptional $Context 'current';$r=Read-PreviewOptional $Context 'rollback'
     if(!$c -and $r){throw '现行入口缺失而回滚存在，请人工恢复。'}
+    if($p.Data.PSObject.Properties['impact']){
+        $i=$p.Data.impact
+        if(!$c -or $c.Id -cne $i.prior.buildId -or $c.Data.verificationId -cne $i.prior.verificationId -or $c.Data.version -cne $i.prior.version -or $c.Data.PSObject.Properties['impact']){throw '范围验收所沿用的原完整验收已不是当前包。'}
+        foreach($file in $c.Data.inventory){
+            $old=@($i.prior.inventory|Where-Object{$_.path -ceq $file.path})
+            if($old.Count -ne 1 -or $old[0].sha256 -cne $file.sha256 -or $old[0].bytes -ne $file.bytes){throw '范围验收的原资产身份发生变化。'}
+        }
+        $runtime=Assert-PreviewDirectory (Join-Path ([IO.Path]::GetDirectoryName($Context.Root)) 'reviews/runtime')
+        $logRoot=Assert-PreviewDirectory (Join-Path $runtime $i.logDirectory)
+        foreach($x in $i.fresh){
+            $f=Assert-PreviewRegularFile (Join-Path $logRoot ($x.gate+'.log'))
+            if((Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $x.logSha256){throw '真实验收的日志身份改变。'}
+        }
+    }
     Assert-PreviewIdle $Context @($p,$c,$r)
     Start-PreviewJournal $Context 'promote' $p.Id (Get-PreviewId $c) (Get-PreviewId $r) $null $null
     try {
