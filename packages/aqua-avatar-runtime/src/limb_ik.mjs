@@ -63,8 +63,10 @@ export function planLegs(bind, pose) {
   // Same IK target chart for walking and local protective shifts: move the
   // pelvis across its two planted feet, never slide a shoe to fake withdrawal.
   const lean=finite(pose.tactile?.lateral);
-  const pelvisShift=gait||lean?multiply(right, Math.max(-legLength*.08, Math.min(legLength*.08, (finite(gait?.lateral)+lean)*scale))):[0,0,0];
+  const rocker=pose.strideProgression;
+  const pelvisShift=gait||lean||rocker?multiply(right, Math.max(-legLength*.08, Math.min(legLength*.08, (finite(gait?.lateral)+lean)*scale+finite(rocker?.lateral)))):[0,0,0];
   if(gait)pelvisOffset+=Math.max(-legLength*.036,Math.min(0,finite(gait.compression)*legLength));
+  if(rocker)pelvisOffset+=Math.max(-legLength*.05,Math.min(0,finite(rocker.pelvisY)));
   const seated = Math.max(0, Math.min(1, finite(pose.activityPose?.seated)));
   const seatY = (['L', 'R'].reduce((sum, side) => {
     const { positions, lengths } = bind.legs[side];
@@ -86,6 +88,8 @@ export function planLegs(bind, pose) {
     if (!foot.planted && footHeight > 0) footHeight = soften(footHeight, legLength*.14);
     const stanceZ=binding.stance?.neutralZ??ankle[2];
     let target = [ankle[0] + (foot.x-root[0]-restX)*scale, ankle[1]+footHeight, stanceZ+(foot.z-root[2])*scale];
+    const roll=rocker?.feet?.[side];
+    if(roll){const fw=rotateVector(reference,[roll.dir[0],0,roll.dir[1]]);target=add(target,[fw[0]*roll.ahead,roll.up,fw[2]*roll.ahead]);}
     const hip = add(add(pivot, rotateVector(reference, subtract(binding.positions[0], pivot))),pelvisShift);
     const step = side === 'L' ? progress(seated, .025, .46) : progress(seated, .46, .895);
     // Establish both feet in front of the seat by transferring one support
@@ -124,7 +128,9 @@ export function planLegs(bind, pose) {
     for (let i = 0; i < 2; i++) orientations.set(binding.indexes[i], solved.orientations[i]);
     const toeCorrection = stance ? quatAxisAngle([0,1,0],stance.sign*stance.shoe-stance.bindToeYaw) : [0,0,0,1];
     let ankleQ = quatMul(reference, quatMul(toeCorrection,binding.orientations[2]));
-    if (!planted) {
+    const roll=rocker?.feet?.[side];
+    if(roll){const axis=rotateVector(reference,[roll.dir[1],0,-roll.dir[0]]);ankleQ=quatMul(quatAxisAngle(axis,roll.pitch),ankleQ);}
+    if (!planted&&!roll) {
       const axis = rotateVector(reference, [1, 0, 0]);
       const swing = soften(pose['legSwing'+side] * .16, .12);
       ankleQ = quatMul(quatAxisAngle(axis, swing), ankleQ);

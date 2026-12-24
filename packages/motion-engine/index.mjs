@@ -453,6 +453,7 @@ export function createMotionEngine(options = {}) {
     const routeDecision=routeCalibrated?routeSupport?.begin({frame:lastFrame,target:routeTarget,nav:navigation,dt,yawRate:v[3],
       walking:currentMeta.dominantSkill==='walk'&&!activity&&activityValue[0]<.01&&!tail&&!tailSupport,
       eligible:explicitNavigation&&targetY===0&&options.navigationPolicyEnabled!==false}):null;
+    if(options.strideProgression)options.strideProgression.before(lastFrame,routeDecision,navigation,dt);
     // 3. Semi-implicit Euler integration from current (q, v, phase).
     const accel = pred.accel;
     // The phase-conditioned body network was trained on strides. In a
@@ -565,6 +566,7 @@ export function createMotionEngine(options = {}) {
     frame.timestampMs = timestampMs;
     if(gait)frame=gait.step(frame,dt,{grounded:explicitNavigation&&targetY===0&&!activity,requestedSpeed:Math.hypot(rootVelX,rootVelZ)});
     if(routeSupport&&routeCalibrated)frame=routeSupport.finish(frame,routeTarget,v[3],routeDecision);
+    if(options.strideProgression)frame=options.strideProgression.after(frame,dt);
     embodiedTouch.step(dt);embodiedTouch.apply(frame,{hasGaze:!!gazeTarget});
     lastFrame = frame;
     stepCount++;
