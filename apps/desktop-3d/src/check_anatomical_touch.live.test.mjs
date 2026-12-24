@@ -1,4 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {relative,sep} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {readingBookFrame,readMeasurementDelta,readingOwnershipGate,readingStable,withoutAnatomicalOverlay,reactionTiming} from './check_anatomical_touch.mjs';
 import {createActivityProps} from '../../../packages/aqua-avatar-runtime/src/activity_props.mjs';
 const a={hands:[[-.1,.5,.2],[.1,.5,.2]],seat:[0,.2,0],forward:[0,0,1],scale:.35};
@@ -31,4 +34,13 @@ test('release preview is distinct from delayed semantic receipt and actual tacti
  assert.equal(t.ok,true);assert.equal(t.expectedArbitrationMs,540);assert.equal(t.previewDrawMs,8);assert.equal(t.attemptMs,541);assert.equal(t.tactileFirstDrawMs,550);
  assert.equal(reactionTiming(100,es,{at:643},{at:650},null,500).ok,false);
  assert.equal(reactionTiming(100,es.filter(e=>e.kind!=='receipt'),{at:650},null,null,500).ok,false);
+});
+
+test('all lazy anatomical witnesses are staged as JS in the native WebView',()=>{
+ const entry=new URL('./check_anatomical_touch.mjs',import.meta.url),repo=new URL('../../../',entry);
+ const stage=readFileSync(new URL('../src-tauri/build.rs',entry),'utf8');
+ for(const match of readFileSync(entry,'utf8').matchAll(/\bimport\(\s*(['"])(\.{1,2}\/[^'"]+)\1\s*\)/g)){
+   const name=relative(fileURLToPath(repo),fileURLToPath(new URL(match[2],entry))).split(sep).join('/');
+   assert.ok(stage.includes(JSON.stringify(name)),'not in native embedded module list: '+name);
+ }
 });

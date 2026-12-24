@@ -37,6 +37,7 @@ fn stage_webview() {
         "apps/desktop-3d/src/check_contact_surface.mjs",
         "apps/desktop-3d/src/check_body_attention.mjs",
         "apps/desktop-3d/src/check_anatomical_touch.mjs",
+        "apps/desktop-3d/src/check_passive_live.mjs",
         "apps/desktop-3d/src/check_leaf_hold.mjs",
         "apps/desktop-3d/src/check_ledge_support.mjs",
         "apps/desktop-3d/src/check_native_forearm_flow.mjs",
