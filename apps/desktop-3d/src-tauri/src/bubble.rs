@@ -13,6 +13,7 @@ static IDLE_TRANSITIONS: std::sync::Mutex<(u64,u32)> = std::sync::Mutex::new((0,
 pub(super) fn idle_trial(app:&AppHandle)->bool {
     super::desktop::idle_resource_trial() && app.state::<DesktopHostState>().preview_air_ball
 }
+fn idle_monitor(app:&AppHandle)->bool{idle_trial(app)||app.state::<DesktopHostState>().ordinary_idle_profile}
 fn idle_changed(app:&AppHandle, delta:i8) {
     if let Ok(mut s)=IDLE_TRANSITIONS.lock(){
         s.0=s.0.saturating_add(1);
@@ -26,12 +27,17 @@ impl Drop for IdleTransition {
     fn drop(&mut self){if let Some(app)=self.0.as_ref(){idle_changed(app,-1);}}
 }
 pub(super) fn idle_transition(app:&AppHandle, changes:bool)->IdleTransition {
-    if changes&&idle_trial(app){idle_changed(app,1);IdleTransition(Some(app.clone()))}
+    if changes&&idle_monitor(app){idle_changed(app,1);IdleTransition(Some(app.clone()))}
     else {IdleTransition(None)}
 }
-pub(super) fn idle_window_changed(app:&AppHandle){if idle_trial(app){idle_changed(app,0);}}
+pub(super) fn idle_window_changed(app:&AppHandle){if idle_monitor(app){idle_changed(app,0);}}
 pub(super) fn idle_interaction(app:&AppHandle)->Option<bool>{
-    if !idle_trial(app){return None;}
+    if !idle_monitor(app){return None;}
+    let state=app.state::<DesktopHostState>();
+    if state.ordinary_idle_profile{
+        super::desktop::ordinary_idle_epoch(&state)?;
+        if state.chat.desktop_idle_busy()?||state.readback.idle_busy()?{return Some(true);}
+    }
     let before=*IDLE_TRANSITIONS.lock().ok()?;
     if before.1!=0{return Some(true);}
     // Only the application's own registered conversation window.
@@ -113,7 +119,7 @@ pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String
         if let Some(window)=existing.as_ref(){
             // Focus the same conversation without toggling its window or discarding the current draft.
             app.emit_to("bubble", "aqua:bubble-activate-chat", ()).map_err(|e|e.to_string())?;
-            if !verifying || idle_trial(&app) {
+            if !verifying || idle_trial(&app) || app.state::<DesktopHostState>().idle_package_observer {
                 window.show().map_err(|e|e.to_string())?;
                 if !verifying {window.set_focus().map_err(|e|e.to_string())?;}
             }
@@ -212,7 +218,7 @@ pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String
             json!({ "expanded": expanded, "tab": tab }),
         )
         .map_err(|e| e.to_string())?;
-    if !verifying || super::bubble_edge::host::private_test_desktop() || super::desktop::packaged_air_ball_check() || super::desktop::packaged_body_check() || super::desktop::packaged_own_desk_check() || (app.state::<DesktopHostState>().preview_air_ball&&super::desktop::packaged_memory_edit_check()) || idle_trial(&app) { window.show().map_err(|e|e.to_string())?; }
+    if !verifying || super::bubble_edge::host::private_test_desktop() || super::desktop::packaged_air_ball_check() || super::desktop::packaged_body_check() || super::desktop::packaged_own_desk_check() || (app.state::<DesktopHostState>().preview_air_ball&&super::desktop::packaged_memory_edit_check()) || idle_trial(&app) || app.state::<DesktopHostState>().idle_package_observer { window.show().map_err(|e|e.to_string())?; }
     if !verifying { window.set_focus().map_err(|e| e.to_string())?; }
     Ok(())
 }
@@ -220,6 +226,7 @@ pub async fn desktop_bubble(app: AppHandle, action: String) -> Result<(), String
 #[tauri::command]
 pub fn bubble_voice_open(window:WebviewWindow,state:State<'_,DesktopHostState>)->Result<u64,String>{
     if window.label()!="bubble"{return Err("只可在个人气泡中发送语音。".into());}
+    let _idle=idle_transition(window.app_handle(),true);
     let result=state.chat.open_voice();
     if super::desktop::voice_check(){println!("voice check: open {result:?}");}
     result
@@ -228,6 +235,7 @@ pub fn bubble_voice_open(window:WebviewWindow,state:State<'_,DesktopHostState>)-
 #[tauri::command]
 pub fn bubble_transcription_open(window:WebviewWindow,state:State<'_,DesktopHostState>)->Result<u64,String>{
     if window.label()!="bubble"{return Err("需要个人气泡。".into());}
+    let _idle=idle_transition(window.app_handle(),true);
     state.chat.open_transcription()
 }
 
@@ -235,6 +243,7 @@ pub fn bubble_transcription_open(window:WebviewWindow,state:State<'_,DesktopHost
 pub async fn bubble_transcription_read(window:WebviewWindow,token:u64,pcm:String)->Result<String,String>{
     if window.label()!="bubble"{return Err("需要个人气泡。".into());}
     let app=window.app_handle().clone();
+    let _idle=idle_transition(&app,true);let app=app.clone();
     tauri::async_runtime::spawn_blocking(move ||app.state::<DesktopHostState>().chat.transcribe_voice(token,pcm)).await.map_err(|_|"转写中断。")?
 }
 
@@ -242,6 +251,7 @@ pub async fn bubble_transcription_read(window:WebviewWindow,token:u64,pcm:String
 pub async fn bubble_voice_render(window:WebviewWindow,token:u64,pcm:String)->Result<aqua_companion::chat::VoiceClip,String>{
     if window.label()!="bubble"{return Err("需要个人气泡。".into());}
     let app=window.app_handle().clone();
+    let _idle=idle_transition(&app,true);let app=app.clone();
     let result=tauri::async_runtime::spawn_blocking(move ||app.state::<DesktopHostState>().chat.render_voice(token,pcm)).await.map_err(|_|"语音任务中断。")?;
     if super::desktop::voice_check(){println!("voice check: render {token} (24 kHz samples, model output tokens of 192): {:?}",result.as_ref().map(|r|(r.samples,r.output_tokens)));}
     result
@@ -279,6 +289,7 @@ pub async fn bubble_voice_fixture(window:WebviewWindow,fixture:String)->Result<V
 #[tauri::command]
 pub fn bubble_voice_finish(window:WebviewWindow,state:State<'_,DesktopHostState>,token:u64,presented:usize,text_shown:bool)->Result<(),String>{
     if window.label()!="bubble"{return Err("需要个人气泡。".into());}
+    let _idle=idle_transition(window.app_handle(),true);
     let result=state.chat.finish_voice(token,presented,text_shown);
     if super::desktop::voice_check(){println!("voice check: ack {token} {presented}: {result:?}");}
     result

@@ -145,6 +145,7 @@ impl Reader {
     pub(crate) fn active(&self) -> bool {
         self.inner.lock().is_ok_and(|s| s.1.is_some())
     }
+    pub(crate) fn idle_busy(&self)->Option<bool>{Some(self.inner.lock().ok()?.1.is_some())}
     fn open(&self, text: &str) -> Result<(u64, usize), String> {
         let mut s = self.inner.lock().map_err(|_| "朗读状态不可用。")?;
         if s.1.is_some() {
@@ -220,6 +221,7 @@ pub fn readback_open(
     if !super::desktop::readback_allowed(&state) || voice().is_none() {
         return Err("当前不允许本地朗读或未安装普通话系统音色。".into());
     }
+    let _idle=super::bubble::idle_transition(window.app_handle(),true);
     let text = state.chat.displayed_reply(index, &expected)?;
     let (token, n) = state.readback.open(&text)?;
     if !super::desktop::readback_allowed(&state) {
@@ -236,6 +238,7 @@ pub async fn readback_part(
 ) -> Result<tauri::ipc::Response, String> {
     origin(&window)?;
     let app = window.app_handle().clone();
+    let _idle=super::bubble::idle_transition(&app,true);
     let (text, cancel) = app
         .state::<DesktopHostState>()
         .readback

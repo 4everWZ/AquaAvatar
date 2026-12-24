@@ -130,6 +130,9 @@ pub(crate) mod walk_verification;
 #[cfg(feature = "desktop-tauri")]
 #[path = "desktop_walking_profile.rs"]
 mod walking_profile;
+#[cfg(feature = "desktop-tauri")]
+#[path = "desktop_idle_profile.rs"]
+mod idle_profile;
 use verification::verification_asset;
 #[cfg(feature = "desktop-tauri")]
 pub(crate) use verification::{
@@ -178,10 +181,10 @@ fn packaged_models() -> Option<PathBuf> {
 fn combined_q_package_request(id:&str,exe:&std::path::Path,args:&[String],private_desk_check:bool)->bool{
     if id!=PREVIEW_ID||!exe.file_name().is_some_and(|n|n.eq_ignore_ascii_case("Aqua.exe")){return false;}
     let finish_flag = "--figure-finish=skin-contact";
-    if args.is_empty() || matches!(args,[only] if only == finish_flag){return true;}
+    if idle_profile::normal_args(args){return true;}
     // The same normal package admission may be observed using the ORIGINAL guarded
     // desk verifier. It never accepts the separate combined trial flag or mixed modes.
-    if private_desk_check && (walk_verification::desk_args(args)||walk_verification::package_args(args)){return true;}
+    if private_desk_check && (walk_verification::desk_args(args)||walk_verification::package_args(args)||idle_profile::observer_args(args)){return true;}
     let ordinary=["--verify-actions","--require-isolated-preview","--with-editor-routing","--with-own-desk-check"];
     let count = ordinary.len() + usize::from(args.iter().any(|a|a==finish_flag));
     private_desk_check&&args.len()==count&&ordinary.iter().all(|flag|args.iter().any(|a|a==flag))
@@ -226,6 +229,10 @@ fn combined_q_desk_marker_is_exact_bounded_and_package_only(){
     }
     assert!(!combined_q_marker_matches(&[0xff,0xfe]));
     assert!(combined_q_package_request(PREVIEW_ID,exe,&[],false));
+    assert!(combined_q_package_request(PREVIEW_ID,exe,&["--full-rate".into()],false));
+    assert!(combined_q_package_request(PREVIEW_ID,exe,&["--full-rate".into(),"--figure-finish=skin-contact".into()],false));
+    let observer=["--verify-actions","--require-isolated-preview","--with-idle-package-observer"].map(str::to_owned).to_vec();
+    assert!(combined_q_package_request(PREVIEW_ID,exe,&observer,true));assert!(!combined_q_package_request(PREVIEW_ID,exe,&observer,false));
     assert!(combined_q_package_request(PREVIEW_ID,exe,&ordinary,true));
     let finish = "--figure-finish=skin-contact".to_owned();
     assert!(combined_q_package_request(PREVIEW_ID,exe,std::slice::from_ref(&finish),false));
@@ -313,14 +320,19 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|a|a=="--with-idle-activity")&&(app.config().identifier!=PREVIEW_ID||!idle_activity_trial()){return Err("Idle activity requires its own private 30Hz trial.".into());}
     if std::env::args().any(|a|a=="--with-sampled-textures")&&(app.config().identifier!=PREVIEW_ID||!packaged_resource_check()||std::env::args().any(|a|a=="--with-idle-30hz")){return Err("Sampled textures require a separate isolated resource trial.".into());}
     if walk_verification::requested(){walk_verification::prepare(&app.config().identifier)?;}
+    let idle_args=std::env::args().skip(1).collect::<Vec<_>>();
+    let idle_observer=idle_profile::observer_admitted(&app.config().identifier,&idle_args);
+    if idle_profile::requested_observer()&&!idle_observer{return Err("仅隔离非输入试用包可观察普通空闲配置。".into());}
     let mut host = DesktopHostState::new_ephemeral();
+    host.idle_package_observer=idle_observer;
     host.preview_air_ball = app.config().identifier == PREVIEW_ID && packaged_models().is_some();
     if host.preview_air_ball{
         let args=std::env::args().skip(1).collect::<Vec<_>>();
         host.combined_q_desk_package=std::env::current_exe().ok().is_some_and(|exe|
-            combined_q_packaged_marker(&app.config().identifier,&exe,&args,!args.is_empty()&&(packaged_own_desk_check()||walk_verification::desk_admitted(&app.config().identifier)||walk_verification::package_admitted(&app.config().identifier))));
+            combined_q_packaged_marker(&app.config().identifier,&exe,&args,!args.is_empty()&&(packaged_own_desk_check()||walk_verification::desk_admitted(&app.config().identifier)||walk_verification::package_admitted(&app.config().identifier)||idle_observer)));
         host.walking_profile=host.combined_q_desk_package && std::env::current_exe().ok().is_some_and(|exe|walking_profile::admitted(&exe));
         if walk_verification::package_args(&args)&&!host.walking_profile{return Err("此包没有经过复核的普通散步配置。".into());}
+        host.ordinary_idle_profile=host.combined_q_desk_package&&std::env::current_exe().ok().is_some_and(|exe|idle_profile::admitted(&exe,&args,idle_observer,host.walking_profile));
     }
     if std::env::args().any(|a| a=="--with-combined-q-desk-trial"){
         if !host.preview_air_ball || !combined_q_desk_trial_check(){
@@ -405,8 +417,8 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         window.set_position(tauri::PhysicalPosition::new(70,70))?;
         window.show()?;
     }
-    if walk_verification::requested(){
-        let window=app.get_webview_window("main").ok_or("缺少散步验收主窗")?;
+    if walk_verification::requested()||idle_observer{
+        let window=app.get_webview_window("main").ok_or("缺少隔离验收主窗")?;
         window.show()?;
     }
     if !verifying() {
@@ -476,6 +488,9 @@ impl DeskLoad{
             if epoch==g&&form==f{self.current=Some((g,f,LoadPhase::Committed(profile)));return true;}
         }false
     }
+    fn ordinary_idle_epoch(&self)->Option<u64>{
+        match self.current{Some((g,DeskForm::Q,LoadPhase::Committed(Some(DeskProfile::QCombinedDualArm))))=>Some(g),_=>None}
+    }
     fn committed(&self,g:u64)->Option<Option<DeskProfile>>{
         match self.current{Some((epoch,_,LoadPhase::Committed(p))) if epoch==g=>Some(p),_=>None}
     }
@@ -494,11 +509,27 @@ fn profile_for_digest(form:DeskForm,sha:&str,isolated_mature_trial:bool,combined
     }
 }
 #[cfg(feature = "desktop-tauri")]
+pub(super) fn ordinary_idle_epoch(state:&DesktopHostState)->Option<u64>{
+    if !state.ordinary_idle_profile{return None;}
+    state.desk_load.lock().ok()?.ordinary_idle_epoch()
+}
+#[cfg(feature = "desktop-tauri")]
 fn actual_desk_profile(form:DeskForm,bytes:&[u8],isolated_mature_trial:bool,combined_q_profile:bool)->Option<DeskProfile>{
     use sha2::{Sha256,Digest};
     if form==DeskForm::Mature && !isolated_mature_trial{return None;}
     let sha=Sha256::digest(bytes).iter().map(|b|format!("{b:02x}")).collect::<String>();
     profile_for_digest(form,&sha,isolated_mature_trial,combined_q_profile)
+}
+#[cfg(all(feature = "desktop-tauri",test))]
+#[test]
+fn ordinary_idle_tracks_only_committed_exact_q_generation(){
+    let mut gate=DeskLoad::default();
+    let g=gate.begin(DeskForm::Q).unwrap();assert_eq!(gate.ordinary_idle_epoch(),None);
+    assert!(gate.claim_read(g,DeskForm::Q));assert!(gate.read(g,DeskForm::Q,Some(DeskProfile::QCombinedDualArm)));
+    assert_eq!(gate.ordinary_idle_epoch(),None);assert!(gate.commit(g,DeskForm::Q));assert_eq!(gate.ordinary_idle_epoch(),Some(g));
+    let h=gate.begin(DeskForm::Mature).unwrap();assert_eq!(gate.ordinary_idle_epoch(),None);
+    assert!(!gate.commit(g,DeskForm::Q));assert!(gate.claim_read(h,DeskForm::Mature));assert!(gate.read(h,DeskForm::Mature,None));assert!(gate.commit(h,DeskForm::Mature));assert_eq!(gate.ordinary_idle_epoch(),None);
+    let k=gate.begin(DeskForm::Q).unwrap();assert!(gate.claim_read(k,DeskForm::Q));assert!(gate.read(k,DeskForm::Q,Some(DeskProfile::QRepairedDualArm)));assert!(gate.commit(k,DeskForm::Q));assert_eq!(gate.ordinary_idle_epoch(),None);
 }
 #[cfg(all(feature = "desktop-tauri",test))]
 #[test]
@@ -718,6 +749,8 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     result["figureFinish"] = if app.config().identifier == PREVIEW_ID && state.preview_air_ball && std::env::args().any(|a| a == "--figure-finish=skin-contact") { "skin-contact" } else { "painted" }.into();
     result["groundWalkCheck"]=walk_verification::status(&app.config().identifier,&state);
     if state.walking_profile{result["walkingProfile"]=walking_profile::PROFILE.into();}
+    if state.ordinary_idle_profile{result["idleProfile"]=idle_profile::PROFILE.into();}
+    if state.idle_package_observer{result["idlePackageObserver"]=true.into();}
     result["ownDeskCheck"]=(state.preview_air_ball&&packaged_own_desk_check()).into();
     result["resourceCheck"]=(state.preview_air_ball&&packaged_resource_check()).into();
     result["resourceIdle30"]=(state.preview_air_ball&&packaged_resource_check()&&std::env::args().any(|a|a=="--with-idle-30hz")).into();
@@ -787,7 +820,9 @@ pub async fn desktop_life(
         .decision_epoch
         .load(Ordering::Acquire);
     let (point,span_x) = body_and_toy_view(&window)?;
+    let idle_epoch=ordinary_idle_epoch(&app.state::<DesktopHostState>());
     let idle_interaction=super::bubble::idle_interaction(&app);
+    let idle_window_visible=idle_epoch.is_some()&&window.is_visible().ok()==Some(true);
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<DesktopHostState>();
         let mode = *state.control.lock().map_err(|_| "无法读取桌面授权。")?;
@@ -795,7 +830,7 @@ pub async fn desktop_life(
             return Err("已撤回桌面授权。".to_owned());
         }
         if verifying()
-            && !roam_check() && !toy_check() && !packaged_air_ball_check() && !walk_verification::requested()
+            && !roam_check() && !toy_check() && !packaged_air_ball_check() && !walk_verification::requested() && !state.idle_package_observer
             && mode.enabled()
             && state
                 .chat
@@ -844,7 +879,13 @@ pub async fn desktop_life(
             "blocked": current.blocked, "play_bubble": play_bubble, "air_ball":air_ball_json(air), "own_air_ball":own_air_ball,
             "mood": state.chat.world_context(1).map(|(world, _)| world.mood)
         });
-        if let Some(busy)=idle_interaction {result["idleInteraction"]=busy.into();}
+        if state.ordinary_idle_profile{
+            // Exact native loaded generation, current permission and own operation evidence.
+            if let Some(g)=idle_epoch.filter(|g|Some(*g)==ordinary_idle_epoch(&state)){
+                result["idleModelEpoch"]=g.into();
+                if let Some(busy)=idle_interaction{result["idleInteraction"]=(busy||!idle_window_visible||!point[1].is_finite()||point[1]<0.998||!current.visible||current.blocked||state.chat.desktop_idle_busy()!=Some(false)||state.readback.idle_busy()!=Some(false)).into();}
+            }
+        }else if let Some(busy)=idle_interaction {result["idleInteraction"]=busy.into();}
         Ok(result)
     })
     .await

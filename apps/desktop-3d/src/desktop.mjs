@@ -17,7 +17,7 @@ import { createGroundCalibration } from './ground_scale.mjs';
 import {canResumeWalkingForm,selectWalking,WALKING_MODELS} from './walking_profile.mjs';
 
 import {createDeskTicketBridge,createDeskApproach,deskFacingReady} from './desk_ticket_bridge.mjs';
-import {createIdleCadence,createIdleAdmission,pairedBodyDts} from './idle_cadence.mjs';
+import {createIdleCadence,createIdleAdmission,pairedBodyDts,selectOrdinaryIdle,ordinaryIdleBody,ordinaryIdleReadback} from './idle_cadence.mjs';
 const $ = selector => document.querySelector(selector);
 const invoke = window.__TAURI__.core.invoke;
 let toast;
@@ -53,10 +53,11 @@ let renderer, form, verifying, loading = false, paused = false, dragging = false
 let frame = engine.getState().frame;
 let shelfVersion, currentLife, stroll = null, pollTimer, lastTime, toyLayer;
 let stage = 'startup', feedBlocked=false,resourceCheck=false,resourceSampledTextures=false,resourceRaf=0,resourceDraws=0,resourcePolls=0,resourceNonIdle=0,resourceVisibilityPending=0,resourceBodySteps=0;
-let resourceIdle30=false,idleClock=null,idlePaired=0,idleSkips=0,idleSteps=0,idleNear=false,idleAdmission=null,idleWakePending=[],idleWakes=[];
-function wakeIdle(reason){if(!idleClock)return;const at=performance.now(),wasReduced=idleClock.reduced;idleClock.wake(at);if(idleWakePending.length<12)idleWakePending.push({reason,at,wasReduced,rafAt:resourceRaf});}
+let resourceIdle30=false,ordinaryIdleProfile=false,idlePackageObserver=false,measureIdle=false,idleModelBound=false,idlePermitKnown=false,idleClock=null,idlePaired=0,idleSkips=0,idleSteps=0,idleNear=false,idleAdmission=null,idleWakePending=[],idleWakes=[];
+function wakeIdle(reason){if(!idleClock)return;const at=performance.now(),wasReduced=idleClock.reduced;idleClock.wake(at);if(measureIdle&&idleWakePending.length<12)idleWakePending.push({reason,at,wasReduced,rafAt:resourceRaf});}
+function revokeOrdinaryIdle(reason){if(!ordinaryIdleProfile)return;idleAdmission?.invalidate();wakeIdle(reason);}
 function expressingNow(){const b=frame?.blendShapes;return Math.abs(b?.jawOpen??0)>=.02||Math.abs(b?.blink??0)>=.1;}
-function quietIdle(){const a=frame?.activityPose;return !!(active()&&form==='chibi'&&!loading&&!manual&&!finishing&&!feedBlocked&&!nav?.moving()&&stroll==null&&currentPosture==='idle'&&currentLife==='idle'&&frame?.locomotion==='ground'&&Math.hypot(...(frame.rootVelocity??[Infinity]))<.008&&a&&Object.values(a).every(v=>Number.isFinite(v)&&Math.abs(v)<.01)&&!frame.tailSupport&&!frame.caudalElastic&&!touchSight&&!edgeSight&&!toySight&&!attention.observe().cue&&!idleNear&&!idleAdmission?.busy(performance.now())&&$('.pet-dock').hidden&&$('#controls').hidden&&!deskBridge?.ticket&&!deskBridge?.pending&&!deskApproach?.pending&&!deskController?.active&&!airBall?.active()&&!toyLayer?.active()&&flukeBubble.phase()==='idle'&&!edgeSource);}
+function quietIdle(){if(!idleClock)return false;if(ordinaryIdleProfile&&!ordinaryIdleBody(frame,{modelBound:idleModelBound,permitKnown:idlePermitKnown,geometryKnown:!walking.ordinary||groundCalibration.verified()}))return false;const a=frame?.activityPose;return !!(active()&&form==='chibi'&&!loading&&!manual&&!finishing&&!feedBlocked&&!nav?.moving()&&stroll==null&&currentPosture==='idle'&&currentLife==='idle'&&frame?.locomotion==='ground'&&Math.hypot(...(frame.rootVelocity??[Infinity]))<.008&&a&&Object.values(a).every(v=>Number.isFinite(v)&&Math.abs(v)<.01)&&!frame.tailSupport&&!frame.caudalElastic&&!touchSight&&!edgeSight&&!toySight&&!attention.observe().cue&&!idleNear&&!idleAdmission?.busy(performance.now())&&$('.pet-dock').hidden&&$('#controls').hidden&&!deskBridge?.ticket&&!deskBridge?.pending&&!deskApproach?.pending&&!deskController?.active&&!airBall?.active()&&!toyLayer?.active()&&flukeBubble.phase()==='idle'&&!edgeSource);}
 const active = () => renderer && (!walking.ordinary||(!loading&&walkingRigReady)) && !paused && !dragging && !editing && !hidden && !document.hidden;
 const attention = createTailAttention(engine);
 // A granted window glance takes priority over an optional toy look.
@@ -138,6 +139,7 @@ function bubbleLabel(){const b=$('[data-action=fluke-bubble]');if(b)b.textConten
 function clearBubble(){ownBubble=false;if(flukeBubble.phase()!=='idle'){flukeBubble.clear();bubbleLabel();}}
 function clearTouch(){releaseDesk("touch/input reset");airBall?.cancel();touchEpoch++;controls?.cancelInput();clearTouchSight();engine.clearTouch();clearBubble();}
 function launchBubble(quiet){
+  revokeOrdinaryIdle('bubble-action');
   if(deskController?.active)return;
   if(flukeBubble.phase()!=='idle')return;
   if((!active()&&!verifying)||paused||hidden||editing||dragging||loading||manual||nav.moving()){
@@ -149,6 +151,7 @@ function launchBubble(quiet){
   bubbleLabel();
 }
 async function placeHandBall(revision,ticket=null){
+  revokeOrdinaryIdle('ball-action');
   if(deskController?.active){if(ticket==null)releaseDesk('another toy requested');return 'unavailable';}
   if(!airBall?.canOffer()||(ticket!=null&&privatePointerBusy))return 'unavailable';
   const other=nextAirSide==='L'?'R':'L',proposal=renderer.airBallProposal(nextAirSide)??renderer.airBallProposal(other);
@@ -176,7 +179,8 @@ function trackPointer(point,busy=true,sample) {
     const near=!!point||busy;
     const away=idleAdmission.pointer(sample.ticket,sample.known?near:null,sample.started,performance.now());
     if(sample.ticket===idleAdmission.ticket()){
-      if((!away)&&!idleNear)wakeIdle(sample.known&&near?'pointer-near':'pointer-unknown');
+      if(ordinaryIdleProfile&&(!sample.known||idleAdmission.state().pointer===null)){revokeOrdinaryIdle('pointer-unknown');}
+      else if((!away)&&!idleNear)wakeIdle(sample.known&&near?'pointer-near':'pointer-unknown');
       idleNear=!away;
     }
   }
@@ -200,7 +204,7 @@ function render(view, canvas, seconds=null, displayPose=frame) {
   if(airBall?.active()){drew=view.render(displayPose,0,false,'#10244a',true,airBall.view());airBall.afterRender((...args)=>view.airBallWitness(...args)).catch(()=>{});}
   else if(flukeBubble.phase()==='idle')drew=view.render(displayPose);
   else drew=view.render(displayPose,0,false,'#10244a',true,()=>bubbleInFrame(view,seconds));
-  if(resourceCheck&&drew===true&&view===renderer&&canvas.isConnected){resourceDraws++;if(idleClock&&idleWakePending.length){const t=performance.now();for(const event of idleWakePending)if(idleWakes.length<48)idleWakes.push({...event,firstDrawMs:t-event.at,rafOffset:resourceRaf-event.rafAt,drawCount:resourceDraws});idleWakePending=[];}}
+  if(measureIdle&&drew===true&&view===renderer&&canvas.isConnected){resourceDraws++;if(idleClock&&idleWakePending.length){const t=performance.now();for(const event of idleWakePending)if(idleWakes.length<48)idleWakes.push({...event,firstDrawMs:t-event.at,rafOffset:resourceRaf-event.rafAt,drawCount:resourceDraws});idleWakePending=[];}}
   if(deskBridge&&view===renderer&&canvas.isConnected){
     const r=view.deskDrawReceipt(displayPose);
     if(r){
@@ -215,7 +219,7 @@ function render(view, canvas, seconds=null, displayPose=frame) {
 async function switchForm(next) {
   if (loading) return;
   loading = $('#form').disabled = true;
-  idleAdmission?.reset();wakeIdle("form");
+  idleModelBound=false;idleAdmission?.reset();wakeIdle("form");
   let view;
   const rebind=walking.ordinary&&!!renderer,previous={granted:lastPermitAllowed,epoch:ownerControlEpoch};
   let committed=false,revoked=false;
@@ -235,6 +239,8 @@ async function switchForm(next) {
     let digest;
     const modelDigest=async()=>digest??=(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw instanceof ArrayBuffer?raw:new Uint8Array(raw))),v=>v.toString(16).padStart(2,'0')).join(''));
     if(walking.ordinary&&(!crypto.subtle||await modelDigest()!==WALKING_MODELS[next]))throw Error('Walking rig changed.');
+    // Failure to certify the optional cadence never prevents the old ordinary renderer.
+    const nextIdleBound=ordinaryIdleProfile&&combinedQDeskPackage&&next==='chibi'&&!!crypto.subtle&&await modelDigest().then(x=>x===combinedDeskModelSha,()=>false);
     if(qCruiseMode!==undefined&&(next!=='chibi'||!crypto.subtle||await modelDigest()!==combinedDeskModelSha))
       throw Error('This Q walking trial requires the exact measured packaged model.');
     if(surfacePipeSource!==null){
@@ -300,7 +306,7 @@ async function switchForm(next) {
     form=next;deskModelEpoch=nextEpoch;
     if(walkReview?.mode!=='baseline')await groundCalibration.setRig(getGroundStepReference(asset.nodes));
     if(walking.ordinary&&!groundCalibration.verified())throw Error('Actual workspace chart unavailable.');
-    walkingRigReady=committed=true;
+    walkingRigReady=committed=true;idleModelBound=nextIdleBound;
 
     nextAirSide='L';deskController=nextDesk;deskLabel();
     attention.restore(performance.now());
@@ -317,12 +323,15 @@ async function switchForm(next) {
       cancelAnimationFrame(animation);animation=requestAnimationFrame(tick);
       if(canResumeWalkingForm(previous,{epoch:ownerControlEpoch,revoked,committed,live:!!active(),locked:$('#lock').checked})
         &&await permit(true))await poll();
+    }else if(rebind&&committed&&active()&&idlePackageObserver){
+      // Controlled observer never grants autonomous motion on reload.
+      if(await permit(false)){cancelAnimationFrame(animation);animation=requestAnimationFrame(tick);await poll();}
     }
   }
 }
 
 function stepBody(dt) {
-  if(resourceCheck)resourceBodySteps++;
+  if(measureIdle)resourceBodySteps++;
   if(deskController?.active){
     const allowed=deskEligible()&&touchSequence===deskTouch;
     const base=engine.step(dt);deskFrame=deskController.step(base,dt,allowed);
@@ -354,17 +363,17 @@ function stepBody(dt) {
 }
 function tick(time) {
   if (active()) {
-    if(resourceCheck)resourceRaf++;
+    if(measureIdle)resourceRaf++;
     attention.tick(time);
     const placementHeld=nav.waitForGroundPlacement(frame);
     const elapsed=placementHeld?0:bodyStepElapsed(lastTime,time);
     if(placementHeld)lastTime=time;
     const cadence=idleClock?.tick(time,quietIdle(),expressingNow())??'normal';
-    if(cadence==='skip'){idleSkips++;animation=requestAnimationFrame(tick);return;}
+    if(cadence==='skip'){if(measureIdle)idleSkips++;animation=requestAnimationFrame(tick);return;}
     if(manual||nav.moving())clearBubble();
     const before=flukeBubble.phase();
     if(elapsed>0){
-      if(cadence==='paired'){const dts=pairedBodyDts(elapsed);for(const dt of dts)stepBody(dt);idlePaired++;idleSteps+=dts.length;}
+      if(cadence==='paired'){const dts=pairedBodyDts(elapsed);for(const dt of dts)stepBody(dt);if(measureIdle){idlePaired++;idleSteps+=dts.length;}}
       else advanceFlukeScene(elapsed,stepBody,flukeBubble,(pose,c,r)=>renderer.flukeContactAt(pose,c,r),()=>engine.noteTouch('tail'));
       lastTime=time;
     }else if(lastTime!==null&&time<lastTime)lastTime=time;
@@ -425,10 +434,11 @@ function describeMotion(life, blocked) {
 
 function schedulePoll() {
   clearTimeout(pollTimer);
-  if (active() && (!verifying||resourceCheck)) pollTimer = setTimeout(poll, 1000);
+  if (active() && (!verifying||measureIdle)) pollTimer = setTimeout(poll, 1000);
 }
 
 async function permit(allowed) {
+  if(ordinaryIdleProfile){idlePermitKnown=false;revokeOrdinaryIdle('permission');}
   const token = ++generation;
   clearTimeout(pollTimer);
   const visible=!paused&&!hidden&&(verifying||!!active()),permitMovement=allowed&&!$('#lock').checked;
@@ -440,6 +450,7 @@ async function permit(allowed) {
   });
   if (token !== generation) return false;
   grant=value;lastPermitAllowed=!!(visible&&permitMovement);
+  if(ordinaryIdleProfile)idlePermitKnown=Number.isSafeInteger(value)&&value>0&&visible;
   return true;
 }
 
@@ -480,9 +491,10 @@ async function poll() {
   try {
     const observation = attention.observe(), sent=performance.now(), beforeTouch=touchSequence, beforePointer=privatePointerEpoch,idleTicket=idleAdmission?.ticket();
     const result = await invoke('desktop_life', { generation: grant, pointer: observation.cue, privatePointerQuiet: !privatePointerBusy });
-    if(resourceCheck){resourcePolls++;const l=result.life;if((l.display_posture??l.posture)!=='idle'||l.motion||l.toys)resourceNonIdle++;}
+    if(measureIdle){resourcePolls++;const l=result.life;if((l.display_posture??l.posture)!=='idle'||l.motion||l.toys)resourceNonIdle++;}
     if (token !== generation) return;
-    idleAdmission?.observe(idleTicket,result.idleInteraction,sent,performance.now());
+    const idleBusy=ordinaryIdleProfile?ordinaryIdleReadback(result,deskModelEpoch,idleModelBound,idlePermitKnown):result.idleInteraction;
+    idleAdmission?.observe(idleTicket,idleBusy,sent,performance.now());
     await applyLife(result, {...observation,tailInterrupted:()=>beforeTouch!==touchSequence});
     if(result.play_bubble && token===generation && beforeTouch===touchSequence && !result.blocked && !$('#lock').checked && performance.now()-sent<=1500
        && result.life.toys?.initiator==='aqua' && result.life.toys.phase==='beside')launchBubble(true);
@@ -494,7 +506,7 @@ async function poll() {
     return result.life;
   } catch (error) {
     if (verifying) throw error;
-    if (token === generation) notice('生活状态未同步。');
+    if (token === generation){revokeOrdinaryIdle('life-unknown');notice('生活状态未同步。');}
   } finally {
     if (token === generation) schedulePoll();
   }
@@ -535,6 +547,7 @@ async function finishMovement() {
 
 async function interrupt(rebinding=false) {
   if(!rebinding)++ownerControlEpoch;
+  revokeOrdinaryIdle('interrupt');
   clearTouch();toyGlance.cancel();toyLayer?.clear();
   if(edgeSource) await edgeSource.close();
   attention.reset();
@@ -551,7 +564,7 @@ async function interrupt(rebinding=false) {
 }
 
 async function visibility() {
-  if(resourceCheck)resourceVisibilityPending++;
+  if(measureIdle)resourceVisibilityPending++;
   try {
   idleClock?.reset();idleAdmission?.reset();idleWakePending=[];idleNear=false;
   cancelAnimationFrame(animation);
@@ -564,12 +577,12 @@ async function visibility() {
     if(hidden||document.hidden)dismissHiddenDesk();
   }
   if (active()) {
-    if (!await permit(!resourceCheck)) return;
+    if (!await permit(!measureIdle)) return;
     cancelAnimationFrame(animation);
     animation = requestAnimationFrame(tick);
     await poll();
   }
-  }finally{if(resourceCheck)resourceVisibilityPending--;}
+  }finally{if(measureIdle)resourceVisibilityPending--;}
 }
 const bubble = action => invoke('desktop_bubble', { action });
 const prefs = () => ({ lock: $('#lock').checked, lively: $('#lively').checked, jetson: $('#jetson').checked,
@@ -617,6 +630,7 @@ async function posture(action) {
   }
 }
 async function playAction(action,revision=shelfVersion){
+  revokeOrdinaryIdle('toy-action');
   deskApproach?.cancel();
   if(deskController?.active){releaseDesk('another toy requested');return;}
   if(!active()&&!verifying)return;
@@ -678,12 +692,12 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
       return {...ink,anchor:within?support:{kind:'body',point:[(ink.left+ink.right)/2,(ink.top+ink.bottom)/2]}};
     },
     error: () => notice('操作未确认，请重试。'),
-    edit: async value => { editing = value; if(value && edgeSource)await edgeSource.close(); if (!verifying) await visibility(); },
+    edit: async value => { revokeOrdinaryIdle('edit');editing = value; if(value && edgeSource)await edgeSource.close(); if (!verifying||idlePackageObserver) await visibility(); },
     visible: async value => {
       if (hidden === !value) return;
       hidden = !value;
       if (!value) {editing = false; if(edgeSource) await edgeSource.close();}
-      if (!verifying||resourceCheck) await visibility();
+      if (!verifying||measureIdle) await visibility();
     },
     prepareLeafHold:point=>{
       if(!active()||loading||!caudalLimiter?.supportsLeafPressure)return null;
@@ -805,7 +819,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
       if(option==='lock' && input.checked && edgeSource)edgeSource.close().catch(()=>{});
       if (!verifying) localStorage.setItem('aqua.' + option, String(input.checked));
       controls.sync();
-      if (!verifying) visibility().catch(() => notice('桌面状态未同步。'));
+      if (!verifying||idlePackageObserver) visibility().catch(() => notice('桌面状态未同步。'));
     };
   }
   $('#undo').onclick = files.undo;
@@ -816,6 +830,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
   };
   window.addEventListener('pagehide', () => files.dispose(), { once: true });
   window.addEventListener('resize', () => {
+    revokeOrdinaryIdle('resize');
     if (!active() && renderer) render(renderer, $('canvas'));
     requestAnimationFrame(groundCalibration.refresh);
   });
@@ -877,7 +892,16 @@ try {
     snapshot:()=>({owner:deskController,model:deskModelEpoch,gesture:touchSequence,eligible:deskEligible(),pose:frame}),
     face:yaw=>engine.requestRestFacing(yaw),abort:()=>engine.cancelRestFacing(),offer:()=>deskBridge.toggle(),changed:deskLabel,
   });
-  resourceCheck=status.resourceCheck===true;resourceSampledTextures=resourceCheck&&status.resourceSampledTextures===true;resourceIdle30=resourceCheck&&status.resourceIdle30===true;if(resourceIdle30){idleClock=createIdleCadence();idleAdmission=createIdleAdmission();await window.__TAURI__.event.listen('aqua:idle-interaction-changed',()=>{idleAdmission.invalidate();wakeIdle('bubble-state');});document.addEventListener('pointerdown',()=>wakeIdle('pointer-down'),true);}
+  resourceCheck=status.resourceCheck===true;resourceSampledTextures=resourceCheck&&status.resourceSampledTextures===true;resourceIdle30=resourceCheck&&status.resourceIdle30===true;
+  const idleSelection=selectOrdinaryIdle(status);idlePackageObserver=idleSelection.observer;ordinaryIdleProfile=idleSelection.enabled;measureIdle=resourceCheck||idlePackageObserver;
+  if(resourceIdle30||ordinaryIdleProfile){
+    try{
+      await window.__TAURI__.event.listen('aqua:idle-interaction-changed',()=>{idleAdmission?.invalidate();wakeIdle('bubble-state');});
+      idleClock=createIdleCadence();idleAdmission=createIdleAdmission();
+      document.addEventListener('pointerdown',()=>wakeIdle('pointer-down'),true);
+      if(ordinaryIdleProfile)for(const name of ['click','keydown'])document.addEventListener(name,()=>revokeOrdinaryIdle('owner-menu'),true);
+    }catch(error){if(resourceIdle30)throw error;ordinaryIdleProfile=false;idleClock=idleAdmission=null;}
+  }
   verifying = status.verifying;traceSurface=status.ledgeTraceCheck===true||status.ownDeskCheck===true||!!status.groundWalkCheck;surfacePipeSource=status.ledgePipeCheck===true?String(status.ledgePipeSource??''):null;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
   if(airBallAvailable){if(airBallCheck)airBallReview=[];const {createAirBallInteraction}=await import('./air_ball_interaction.mjs');airBall=createAirBallInteraction({onChange:spent=>{const b=$('[data-action=air-ball]');if(b){b.textContent=spent==null?'放个浮泡':spent?'收起浮泡':'把浮泡拨开';b.title=b.textContent;}},observe:e=>{if(airBallReview&&airBallReview.length<200)airBallReview.push(e);},request:action=>{
       // Only the isolated journey check can install this callback. Capture the
@@ -916,13 +940,13 @@ try {
   let checkRig;
   if(status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck||status.idleActivityCheck||status.groundWalkCheck)captureRig=asset=>{checkRig=asset;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
-  if(resourceCheck){
-    stage='private actual idle desktop resource windows';const idleTrace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0,directedTouches:0,attentionPulses:0};wire(posture,null,resourceIdle30?idleTrace:null);$('#lively').checked=false;
+  if(measureIdle){
+    stage=idlePackageObserver?'ordinary package idle observer':'private actual idle desktop resource windows';const idleTrace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0,directedTouches:0,attentionPulses:0};wire(posture,null,resourceIdle30||idlePackageObserver?idleTrace:null);$('#lively').checked=false;
     const counts=()=>({raf:resourceRaf,draws:resourceDraws,polls:resourcePolls,nonIdlePolls:resourceNonIdle,bodySteps:resourceBodySteps,paired:idlePaired,steps:idleSteps,skips:idleSkips});
     const visibleState=()=>({documentHidden:document.hidden,hidden,active:!!active(),visibilityPending:resourceVisibilityPending,posture:currentPosture,moving:nav.moving(),toy:!!toyLayer?.active(),desk:!!deskController?.active});
-    const quietEvidence=()=>({eligible:quietIdle(),expressing:expressingNow(),mood,clock:idleClock?.diagnostics(),active:!!active(),form,loading,manual,finishing,feedBlocked,navMoving:nav?.moving(),stroll:stroll!==null,currentPosture,currentLife,loc:frame?.locomotion,speed:Math.hypot(...(frame?.rootVelocity??[Infinity])),activity:frame?.activityPose,tailSupport:!!frame?.tailSupport,elastic:!!frame?.caudalElastic,touch:!!touchSight,edge:!!edgeSight,toy:!!toySight,cue:!!attention.observe().cue,near:idleNear,admission:idleAdmission?.state(),dockHidden:$('.pet-dock').hidden,controlsHidden:$('#controls').hidden,ticket:!!deskBridge?.ticket,pending:!!deskBridge?.pending,desk:!!deskController?.active,air:!!airBall?.active(),toyActive:!!toyLayer?.active(),bubble:flukeBubble.phase(),edgeSource:!!edgeSource,jaw:frame?.blendShapes?.jawOpen,blink:frame?.blendShapes?.blink});
+    const quietEvidence=()=>({eligible:quietIdle(),idleModelBound,idlePermitKnown,ordinaryIdleProfile,expressing:expressingNow(),mood,clock:idleClock?.diagnostics(),active:!!active(),form,loading,manual,finishing,feedBlocked,navMoving:nav?.moving(),stroll:stroll!==null,currentPosture,currentLife,loc:frame?.locomotion,speed:Math.hypot(...(frame?.rootVelocity??[Infinity])),activity:frame?.activityPose,tailSupport:!!frame?.tailSupport,elastic:!!frame?.caudalElastic,touch:!!touchSight,edge:!!edgeSight,toy:!!toySight,cue:!!attention.observe().cue,near:idleNear,admission:idleAdmission?.state(),dockHidden:$('.pet-dock').hidden,controlsHidden:$('#controls').hidden,ticket:!!deskBridge?.ticket,pending:!!deskBridge?.pending,desk:!!deskController?.active,air:!!airBall?.active(),toyActive:!!toyLayer?.active(),bubble:flukeBubble.phase(),edgeSource:!!edgeSource,jaw:frame?.blendShapes?.jawOpen,blink:frame?.blendShapes?.blink});
     const {checkIdleResources}=await import('./check_idle_resources.mjs');
-    await checkIdleResources({invoke,controls,idleTrace,resourceIdle30,resourceSampledTextures,idleClock,idleWakes,doubleClickMs,active,counts,quietEvidence,visibleState,switchForm,posture,permit,poll,visibility,idleLifecycleCheck:status.idleLifecycleCheck,idleActivityCheck:status.idleActivityCheck,syncNav:()=>nav.sync(),bodyTimestamp:()=>frame?.timestampMs,rig:()=>renderer,rigAsset:()=>checkRig,pose:()=>frame,navigationState:()=>({moving:nav.moving(),arrived:nav.arrived(),measured:nav.measured(),grant}),form:()=>form,setStage:name=>{stage=name;}});
+    await checkIdleResources({invoke,controls,idleTrace,resourceIdle30,resourceSampledTextures,idlePackageObserver,ordinaryIdleProfile,idleProfile:status.idleProfile??null,idleClock,idleWakes,doubleClickMs,active,counts,quietEvidence,visibleState,switchForm,posture,permit,poll,visibility,idleLifecycleCheck:status.idleLifecycleCheck,idleActivityCheck:status.idleActivityCheck,syncNav:()=>nav.sync(),bodyTimestamp:()=>frame?.timestampMs,rig:()=>renderer,rigAsset:()=>checkRig,pose:()=>frame,navigationState:()=>({moving:nav.moving(),arrived:nav.arrived(),measured:nav.measured(),grant}),form:()=>form,setStage:name=>{stage=name;}});
   }else if(status.ownDeskCheck){deskCheckTrace=[];
     stage='private packaged desk and supported interruption';const trace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0,directedTouches:0,attentionPulses:0};
     wire(posture,null,trace);await permit(false);

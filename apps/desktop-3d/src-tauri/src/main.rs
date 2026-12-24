@@ -96,6 +96,10 @@ pub struct DesktopHostState {
     #[cfg(feature = "desktop-tauri")]
     walking_profile: bool,
     #[cfg(feature = "desktop-tauri")]
+    ordinary_idle_profile: bool,
+    #[cfg(feature = "desktop-tauri")]
+    idle_package_observer: bool,
+    #[cfg(feature = "desktop-tauri")]
     desk_load: Mutex<desktop::DeskLoad>,
     #[cfg(feature = "desktop-tauri")]
     decision_epoch: std::sync::atomic::AtomicU64,
@@ -167,6 +171,10 @@ impl DesktopHostState {
             combined_q_desk_package: false,
             #[cfg(feature = "desktop-tauri")]
             walking_profile: false,
+            #[cfg(feature = "desktop-tauri")]
+            ordinary_idle_profile: false,
+            #[cfg(feature = "desktop-tauri")]
+            idle_package_observer: false,
             #[cfg(feature = "desktop-tauri")]
             desk_load: Mutex::default(),
             #[cfg(feature = "desktop-tauri")]
@@ -360,7 +368,7 @@ mod interaction;
 #[cfg(feature = "desktop-tauri")]
 mod tauri_ipc {
     use super::*;
-    use tauri::{LogicalSize, Size, State, Window};
+    use tauri::{LogicalSize, Size, State, Window, Manager};
 
     #[tauri::command]
     pub fn stomach_ingest(
@@ -432,6 +440,7 @@ mod tauri_ipc {
         image_png: Option<String>,
     ) -> Result<serde_json::Value, String> {
         if pet_id != 1 { return Err("桌面只使用个人会话。".into()); }
+        let _idle=super::bubble::idle_transition(window.app_handle(),true);
         if let Some(data) = image_png {
             if window.label() != "bubble" { return Err("请在个人对话气泡中选择图片。".into()); }
             let image = aqua_companion::chat_image::SelectedPng::new(data)?;

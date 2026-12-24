@@ -209,9 +209,9 @@ pub(super) fn memory_edit_check()->bool{
 }
 #[cfg(feature = "desktop-tauri")]
 pub(super) fn desktop_resource_probe(app:tauri::AppHandle,window:Window,state:State<'_,DesktopHostState>,action:String)->Result<serde_json::Value,String>{
-    if window.label()!="main"||!state.preview_air_ball||!packaged_resource_check(){return Err("仅隔离桌面资源验收。".into());}
+    if window.label()!="main"||!state.preview_air_ball||!(packaged_resource_check()||state.idle_package_observer){return Err("仅隔离桌面资源验收。".into());}
     let w=app.get_webview_window("main").ok_or("缺少主窗。")?;
-    if idle_lifecycle_trial()&&matches!(action.as_str(),"bubble-state"|"bubble-escape"|"bubble-x"){
+    if (idle_lifecycle_trial()||state.idle_package_observer)&&matches!(action.as_str(),"bubble-state"|"bubble-escape"|"bubble-x"){
         use tauri::Emitter;
         let bubble=app.get_webview_window("bubble");
         if action!="bubble-state" {

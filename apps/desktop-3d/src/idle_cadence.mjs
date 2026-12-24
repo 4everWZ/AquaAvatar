@@ -61,3 +61,27 @@ export function createIdleCadence(){
  }
  return {tick,wake,reset,diagnostics:()=>({...stats}),get reduced(){return reduced;}};
 }
+
+
+// Exact ordinary marker and a separate observer flag. The observer does not
+// create the business policy; markerless and --full-rate observers only count.
+export function selectOrdinaryIdle(status){
+ const observer=status?.idlePackageObserver===true&&status.verifying===true&&status.resourceCheck!==true&&!status.groundWalkCheck;
+ const enabled=status?.idleProfile==='q-quiet-30hz'&&status.ownDeskCandidate===true&&status.combinedQDeskPackage===true&&
+   status.matureDeskTrial!==true&&status.combinedQDeskTrial!==true&&status.resourceCheck!==true&&!status.groundWalkCheck&&
+   (status.verifying===false||observer)&&status.figureFinish==='painted';
+ return {observer:!!observer,enabled:!!enabled};
+}
+export function ordinaryIdleBody(frame,{modelBound,permitKnown,geometryKnown}={}){
+ return !!(modelBound&&permitKnown&&geometryKnown&&frame?.locomotion==='ground'&&
+    Number.isFinite(frame.rootPosition?.[1])&&Math.abs(frame.rootPosition[1])<.01&&
+    frame.footContacts?.L?.planted===true&&frame.footContacts?.R?.planted===true&&
+    !frame.routeSupport?.active&&!frame.routeSupport?.failed);
+}
+export function ordinaryIdleReadback(result,modelEpoch,modelBound,permitKnown){
+ if(!modelBound||!permitKnown||!Number.isSafeInteger(modelEpoch)||modelEpoch<1||result?.idleModelEpoch!==modelEpoch||
+    typeof result.idleInteraction!=='boolean'||typeof result.blocked!=='boolean'||!result.life)return undefined;
+ const life=result.life;
+ return result.idleInteraction||result.blocked||(life.display_posture??life.posture)!=='idle'||!!life.motion||!!life.toys||
+    !!life.pending||!!life.tail;
+}

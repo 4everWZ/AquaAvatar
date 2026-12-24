@@ -563,7 +563,7 @@ await host('ready');
 if(status?.memoryEditCheck){
   await (await import('./check_memory_edit.mjs')).checkMemoryEditBubble();
 }
-else if(status?.idleLifecycleCheck){
+else if(status?.idleLifecycleCheck||status?.idlePackageObserver){
   // Only the strict private native lifecycle fixture; use the real DOM entry.
   await listen('aqua:idle-fixture-close',({payload})=>{
     if(payload==='bubble-escape')window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
@@ -573,7 +573,7 @@ else if(status?.idleLifecycleCheck){
     }
   });
   // Reuse the existing actual settings/consent test controls; never grant via a test-only IPC.
-  await (await import('./check_bubble_edge.mjs')).bubbleGeometryCheck();
+  if(status.idleLifecycleCheck)await (await import('./check_bubble_edge.mjs')).bubbleGeometryCheck();
   await emit('aqua:idle-fixture-ready');
 }
 else if(status?.deskChatCheck){

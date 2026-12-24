@@ -841,6 +841,13 @@ impl Chat {
         Some(state.sessions.get(id.checked_sub(1)?)?.world.life.read_evidence())
     }
 
+    /// Cheap read-only foreground work gate; never clones history or starts inference.
+    /// Poisoned/unavailable state is unknown, not a quiet receipt.
+    pub fn desktop_idle_busy(&self)->Option<bool>{
+        let s=self.state.lock().ok()?;
+        Some(s.active.is_some()||s.voice_receipt.is_some()||s.invitation.is_some())
+    }
+
     pub fn world_context(&self, id: usize) -> Option<(crate::world_state::WorldStateSnapshot, Option<String>)> {
         let state = self.state.lock().ok()?;
         let world = &state.sessions.get(id.checked_sub(1)?)?.world;

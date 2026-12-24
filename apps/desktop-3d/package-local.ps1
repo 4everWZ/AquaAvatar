@@ -1,7 +1,8 @@
 ﻿#requires -Version 5.1
-param([switch]$WithoutDeviceConfig, [switch]$IsolatedPreview, [switch]$ReviewedChibiExpression, [switch]$ReviewedCombinedChibi, [switch]$ReviewedWalkingProfile, [switch]$TrialOnly)
+param([switch]$WithoutDeviceConfig, [switch]$IsolatedPreview, [switch]$ReviewedChibiExpression, [switch]$ReviewedCombinedChibi, [switch]$ReviewedWalkingProfile, [switch]$ReviewedQuietIdle, [switch]$TrialOnly)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($ReviewedQuietIdle -and !($IsolatedPreview -and $ReviewedCombinedChibi -and $ReviewedWalkingProfile)) { throw 'Quiet idle requires the reviewed isolated Q walking package.' }
 if ($TrialOnly -and !$IsolatedPreview) { throw 'TrialOnly requires the isolated preview package.' }
 
 # Resolve all paths from this script, independently of the caller's location.
@@ -118,6 +119,10 @@ try {
         }
         $walkingMarker = @{ version=1; profile='r18-flow-ground-walk'; chibiSha256=$combinedSha; matureSha256=$matureWalkSha; navigationSha256=$navigationWalkSha } | ConvertTo-Json -Compress
         [IO.File]::WriteAllText((Join-Path $stage 'models/walking-profile.json'), $walkingMarker, [Text.UTF8Encoding]::new($false))
+    }
+    if ($ReviewedQuietIdle) {
+        $idleMarker=@{ version=1; profile='q-quiet-30hz'; chibiSha256=$combinedSha } | ConvertTo-Json -Compress
+        [IO.File]::WriteAllText((Join-Path $stage 'models/idle-profile.json'), $idleMarker, [Text.UTF8Encoding]::new($false))
     }
     if ($hasJetsonConfig) {
         # Credentials are copied locally without displaying their contents.

@@ -130,6 +130,7 @@ def main():
     parser.add_argument('--with-idle-30hz',action='store_true',help='Only private idle resource replay uses candidate paired cadence.')
     parser.add_argument('--test-package-memory-edit',action='store_true',help='Native edit, close/reopen on isolated preview with disposable profile.')
     parser.add_argument('--test-package-resource',action='store_true',help='Native visible/hidden/restored idle resource windows in isolated preview only.')
+    parser.add_argument('--test-package-idle-profile',choices=('active','inactive','rollback'),help='Observe the ordinary packaged marker, without enabling it. inactive expects no eligible marker; rollback uses the ordinary --full-rate flag.')
     parser.add_argument('--test-package-desk',action='store_true',help='Actual own blue/gold desk in isolated packaged Q, physical input not injected.')
     parser.add_argument('--test-package-body',action='store_true',help='Test two-sided, low-latency reading response on the actual preview models, on the private desktop only.')
     parser.add_argument('--test-package-editor',action='store_true',help='Run the private native routing and scale-anchor fixture on the actual isolated preview executable.')
@@ -142,6 +143,10 @@ def main():
     parser.add_argument('--system-renderer',action='store_true',help='Use the WebView2 system graphics backend on the private desktop; report its observed adapter.')
     parser.add_argument('--touch-at',choices=('arrival','flight'),help='Touch Aqua once on arrival or during her spontaneous bubble; compare the rest of the same visit.')
     opts=parser.parse_args()
+    if opts.test_package_idle_profile:
+        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_idle_profile')]
+        if not opts.package or not opts.system_renderer or mixed:parser.error('Ordinary idle profile observation requires only --package, --system-renderer and --test-package-idle-profile')
+    idle_expected=opts.test_package_idle_profile=='active'
     if opts.own_bubble_egress:opts.own_bubble_flow=True
     if opts.own_bubble_flow:
         opts.ledge_cadence=opts.system_renderer=opts.surface_trace=opts.surface_pipe=opts.surface_flow=opts.surface_preview_model=True
@@ -165,7 +170,7 @@ def main():
     if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
     if opts.gesture_support_rig and not opts.gestures: parser.error('--gesture-support-rig requires --gestures')
     if opts.surface_preview_model and not (opts.ledge_cadence and opts.system_renderer and opts.surface_trace and opts.surface_pipe and opts.surface_flow):parser.error('--surface-preview-model requires --ledge-cadence --system-renderer --surface-trace --surface-pipe --surface-flow')
-    if opts.system_renderer and not (opts.test_package_memory_edit or opts.memory_edit or opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.test_package_desk or opts.test_package_resource or opts.test_package_texture_pixels or opts.gestures or opts.leaf_hold or opts.ledge_cadence): parser.error('--system-renderer requires a renderer or cadence verification mode')
+    if opts.system_renderer and not (opts.test_package_idle_profile or opts.test_package_memory_edit or opts.memory_edit or opts.air_ball or opts.test_package_air_ball or opts.test_package_body or opts.test_package_editor or opts.test_package_desk or opts.test_package_resource or opts.test_package_texture_pixels or opts.gestures or opts.leaf_hold or opts.ledge_cadence): parser.error('--system-renderer requires a renderer or cadence verification mode')
     if opts.surface_flow and not opts.surface_pipe:parser.error('--surface-flow requires --surface-pipe')
     if opts.surface_pipe and not(opts.ledge_cadence and opts.surface_trace and opts.system_renderer): parser.error('--surface-pipe requires --ledge-cadence --surface-trace --system-renderer')
     if opts.surface_trace and not opts.ledge_cadence: parser.error('--surface-trace requires --ledge-cadence')
@@ -205,6 +210,10 @@ def main():
         if opts.test_package_memory_edit:
             if not exe.parent.name.endswith('-preview'):raise SystemExit('Memory edit requires isolated preview.')
             flag+=' --with-memory-edit'
+        if opts.test_package_idle_profile:
+            if not exe.parent.name.endswith('-preview'):raise SystemExit('Ordinary idle profile observer requires isolated preview.')
+            flag+=' --with-idle-package-observer'
+            if opts.test_package_idle_profile=='rollback':flag+=' --full-rate'
         if opts.test_package_resource:
             if not exe.parent.name.endswith('-preview'):raise SystemExit('Resource check requires isolated preview.')
             flag+=' --with-resource-check'
@@ -247,7 +256,7 @@ def main():
             startup = Startup(cb=C.sizeof(Startup),desktop=name,flags=0x100|0x80,
                               stdin=msvcrt.get_osfhandle(null.fileno()),stdout=output,stderr=output)
             child = Process()
-            if opts.test_package_resource:
+            if opts.test_package_resource or opts.test_package_idle_profile:
                 from job_scope import ResourceJob,summarize_window
                 resource_job=ResourceJob()
             try:
@@ -297,10 +306,10 @@ def main():
                         if opts.test_package_texture_pixels and text.startswith(('desktop verification true {','desktop verification false {')):
                             try:texture_report.append(json.loads(text.split(' ',3)[3]))
                             except ValueError:pass
-                        if resource_job and (text.startswith('desktop verification true {') or (opts.with_idle_lifecycle or opts.with_idle_activity) and text.startswith('desktop verification false ')):
+                        if resource_job and (text.startswith('desktop verification true {') or (opts.with_idle_lifecycle or opts.with_idle_activity or opts.test_package_idle_profile) and text.startswith('desktop verification false ')):
                             try:resource_report.append(json.loads(text.split(' ',3)[3]))
                             except ValueError as ex:
-                                if opts.with_idle_lifecycle or opts.with_idle_activity:resource_report.append({'passed':False,'error':text.split(' ',3)[3],'rows':[]})
+                                if opts.with_idle_lifecycle or opts.with_idle_activity or opts.test_package_idle_profile:resource_report.append({'passed':False,'error':text.split(' ',3)[3],'rows':[]})
                                 else:resource_errors.append(str(ex))
                         if (opts.memory_edit or opts.test_package_memory_edit) and text.startswith(('desktop verification true ','desktop verification false ')):
                             try:memory_report.append(json.loads(text.split(' ',3)[3]))
@@ -336,7 +345,7 @@ def main():
             try:
                 # Contact renders multi-angle occlusion/deformation controls on two full skins in software WebGL;
                 # this is the whole diagnostic budget, not the allowed latency of an individual input.
-                budget_ms=480000 if opts.with_idle_lifecycle else 150000 if opts.with_idle_activity else 300000 if opts.test_package_texture_pixels else 220000 if opts.test_package_resource else 180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
+                budget_ms=480000 if opts.with_idle_lifecycle else 150000 if opts.with_idle_activity else 300000 if opts.test_package_texture_pixels else 260000 if opts.test_package_idle_profile else 220000 if opts.test_package_resource else 180000 if opts.surface_flow else 330000 if opts.with_own_hand_journey else 310000 if opts.self_play else 240000 if opts.contact or opts.leaf_hold or opts.gestures or opts.test_package_body or opts.test_package_editor or opts.test_package_desk else 90000
                 if wait(child.process,budget_ms)!=0:
                     checked(terminate(child.process,124),'stop timed-out verification host')
                     wait(child.process,3000)
@@ -386,7 +395,8 @@ def main():
                         for k,rows in resource_samples.items():
                             try:partial[k]=summarize_window(rows)
                             except (ValueError,IndexError) as err:partial[k]={'samples':len(rows),'reason':str(err)}
-                        (runtime/('desktop-idle-sampled-textures-rejected.json' if opts.with_sampled_textures else 'desktop-idle-30hz-rejected.json' if opts.with_idle_30hz else 'desktop-idle-rejected.json')).write_text(json.dumps({'passed':False,'exitCode':result.value,'phase':resource_active[0],'errors':resource_errors,'jobWindows':partial},indent=2),encoding='utf-8')
+                        rejected_name=(f'desktop-idle-package-{opts.test_package_idle_profile}-rejected.json' if opts.test_package_idle_profile else 'desktop-idle-sampled-textures-rejected.json' if opts.with_sampled_textures else 'desktop-idle-30hz-rejected.json' if opts.with_idle_30hz else 'desktop-idle-rejected.json')
+                        (runtime/rejected_name).write_text(json.dumps({'passed':False,'exitCode':result.value,'phase':resource_active[0],'errors':resource_errors,'jobWindows':partial,'reported':resource_report if opts.test_package_idle_profile else []},indent=2),encoding='utf-8')
                         raise RuntimeError('Incomplete private idle resource proof: '+str(resource_errors))
                     report=resource_report[0];windows=report['windows']
                     if [x['name'] for x in windows]!=['a','b','a2'] or report['form']!='chibi':raise RuntimeError('Wrong actual resource windows')
@@ -402,11 +412,30 @@ def main():
                     report['limitations']='Non-input Windows desktop; DWM/WebView background cadence can differ from foreground. No GPU whole-device metrics or Jetson inference.'
                     if bool(report.get('resourceIdle30'))!=opts.with_idle_30hz or bool(report.get('resourceSampledTextures'))!=opts.with_sampled_textures:raise RuntimeError('wrong isolated resource option')
                     u=report.get('textureUploadInfo') or {}
-                    if u.get('policy')!=('sampled' if opts.with_sampled_textures else 'all') or u.get('failedUploads')!=0 or u.get('completedUploads')!=u.get('uniqueUploads') or u.get('textureSlots')!=116 or u.get('sampledSlots')!=58 or u.get('selectedSlots')!=(58 if opts.with_sampled_textures else 116) or u.get('uniqueUploads')!=(58 if opts.with_sampled_textures else 116):raise RuntimeError('invalid actual resource texture receipt')
-                    if opts.with_idle_30hz:
+                    if opts.test_package_idle_profile:
+                        # These are ordinary sampled textures, not the old resource-all trial.
+                        ui=report.get('uiObserver') or {}
+                        touch=report.get('idleTouch') or {}
+                        good=(report.get('idlePackageObserver') is True and report.get('ordinaryIdleProfile') is idle_expected
+                            and ui.get('policyEnabled') is idle_expected and ui.get('modelBound') is idle_expected
+                            and report.get('idleProfile')==('q-quiet-30hz' if idle_expected else None)
+                            and u.get('policy')=='sampled' and u.get('failedUploads')==0 and u.get('completedUploads')==u.get('uniqueUploads')
+                            and u.get('selectedSlots')==u.get('sampledSlots') and u.get('selectedSlots',0)>0
+                            and touch.get('receipts')==1 and touch.get('accepted')==1 and touch.get('feedback',0)>0
+                            and all(ui.get(k,{}).get('draws',0)>0 and ui.get(k,{}).get('steps',0)>0 and ui.get(k,{}).get('paired')==0 for k in ('chat','read','mature')))
+                        if idle_expected:
+                            good=good and all(ui.get(k,{}).get('draws',0)>0 and ui.get(k,{}).get('paired')==0 for k in ('expired','bad')) and ui.get('recovered',{}).get('pointerAt',0)>0 and ui.get('returnQ',{}).get('pointer') is False
+                        else:
+                            good=good and all(w.get('paired')==0 and w.get('skips')==0 for w in windows) and ui.get('returnQ',{}).get('draws',0)>0
+                        report['passed']=bool(good);report['expectedProfile']=opts.test_package_idle_profile
+                        if not good:
+                            (runtime/f'desktop-idle-package-{opts.test_package_idle_profile}-rejected.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                            raise RuntimeError('ordinary idle profile/UI receipt mismatch')
+                    elif u.get('policy')!=('sampled' if opts.with_sampled_textures else 'all') or u.get('failedUploads')!=0 or u.get('completedUploads')!=u.get('uniqueUploads') or u.get('textureSlots')!=116 or u.get('sampledSlots')!=58 or u.get('selectedSlots')!=(58 if opts.with_sampled_textures else 116) or u.get('uniqueUploads')!=(58 if opts.with_sampled_textures else 116):raise RuntimeError('invalid actual resource texture receipt')
+                    if opts.with_idle_30hz or idle_expected:
                         touch=report.get('idleTouch') or {}
                         if touch.get('receipts')!=1 or touch.get('accepted')!=1 or touch.get('feedback',0)<1 or touch.get('first',{}).get('reason')!='pointer-near' or touch.get('first',{}).get('wasReduced') is not True or any(touch.get(k,{}).get('rafOffset',999)>1 for k in ('first','press','reflect','native')) or any(w['paired']<=0 or not w['paired']<=w['steps']<=2*w['paired'] for w in windows if w['visible']):raise RuntimeError('missing real paired cadence or immediate body feedback')
-                    (runtime/('desktop-idle-sampled-textures.json' if opts.with_sampled_textures else 'desktop-idle-30hz-resources.json' if opts.with_idle_30hz else 'desktop-idle-resources.json')).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                    (runtime/(f'desktop-idle-package-{opts.test_package_idle_profile}.json' if opts.test_package_idle_profile else 'desktop-idle-sampled-textures.json' if opts.with_sampled_textures else 'desktop-idle-30hz-resources.json' if opts.with_idle_30hz else 'desktop-idle-resources.json')).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
                 if opts.test_package_texture_pixels:
                     if len(texture_report)!=1:raise RuntimeError('Missing actual texture pixel report')
                     report=texture_report[0];report['hostPid']=int(child.pid)
