@@ -9,3 +9,8 @@ dependencies = ["pillow>=12.0,<13"]
 layers = [
     "google-genai==3.9.0",
 ]
+
+[dependency-groups]
+dev = [
+    "numpy==2.4.6",
+]
