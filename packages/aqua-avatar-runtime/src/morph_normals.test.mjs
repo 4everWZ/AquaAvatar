@@ -1,5 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {parseGlb} from './glb_loader.ts';
+import {createWebGl2AvatarRenderer} from './webgl2_renderer.ts';
 import {createBrowserGlRenderer,parseGlbBrowser} from './preview_gl.mjs';
 
 // Two independent targets: a geometric offset and a sparse shading change.
@@ -54,4 +56,15 @@ test('normal-only sparse target shares the position weight lifecycle, including 
 test('position-only primitives keep their existing static normal buffer',()=>{
   const asset=parseGlbBrowser(file(false)),g=record(),view=createBrowserGlRenderer(g.canvas);
   try{view.setAsset(asset);const p=g.buffers()[0],n=g.buffers()[1];view.render(pose(.5,1),0,false,undefined,false);assert.ok(p.writes>0);assert.equal(n.usage,g.gl.STATIC_DRAW);assert.equal(n.writes,0);assert.deepEqual([...n.a],[...asset.meshes[0].primitives[0].nrm]);}finally{view.dispose();}
+});
+
+test('embeddable WebGL renderer uses the same authored fold light and restores it',()=>{
+  const g=record(),asset=parseGlb(file()),pr=asset.meshes[0].primitives[0],view=createWebGl2AvatarRenderer(g.canvas);
+  try{view.setAsset(asset);const n=g.buffers()[1];
+    assert.deepEqual([...pr.morphTargets[1].normalDeltas],[0,0,0,1,0,-1,0,0,0]);
+    view.render(pose(0,.5));assert.deepEqual([...n.a],[0,0,1,.5,0,.5,0,0,1]);
+    view.render(pose(1,0));assert.deepEqual([...n.a],[...pr.normals]);
+    const simple=parseGlb(file(false));view.setAsset(simple);const still=g.buffers()[1];view.render(pose(1,1));
+    assert.equal(still.usage,g.gl.STATIC_DRAW);assert.equal(still.writes,0);
+  }finally{view.dispose();}
 });

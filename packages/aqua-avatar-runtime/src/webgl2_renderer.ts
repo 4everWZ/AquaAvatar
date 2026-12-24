@@ -255,6 +255,7 @@ export function computeSkinMatrices(asset: ParsedGlbAsset, pose: PoseFrame, outJ
 interface GpuPrimitive {
   vao: WebGLVertexArrayObject;
   posBuffer: WebGLBuffer;
+  nrmBuffer: WebGLBuffer;
   indexBuffer: WebGLBuffer | null;
   indexCount: number;
   indexType: number;
@@ -268,6 +269,7 @@ interface GpuPrimitive {
   defaultWeights: number[];
   src: GlbPrimitive;
   blendedPos: Float32Array;
+  blendedNrm: Float32Array | null;
   lastMorphHash: string;
 }
 
@@ -419,7 +421,9 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
         gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
 
         const nrm = src.normals ?? new Float32Array(src.positions.length);
-        makeBuffer(gl.ARRAY_BUFFER, nrm, gl.STATIC_DRAW);
+        const blendedNrm = src.normals && src.morphTargets.some(t => t.normalDeltas?.length === nrm.length)
+          ? new Float32Array(nrm) : null;
+        const nrmBuffer = makeBuffer(gl.ARRAY_BUFFER, blendedNrm ?? nrm, blendedNrm ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
         gl.enableVertexAttribArray(1);
         gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
 
@@ -460,6 +464,8 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
         primitives.push({
           vao,
           posBuffer,
+          nrmBuffer,
+          blendedNrm,
           indexBuffer,
           indexCount,
           indexType,
@@ -491,16 +497,24 @@ export function createWebGl2AvatarRenderer(canvas: HTMLCanvasElement): WebGl2Ava
     if (hash === prim.lastMorphHash) return;
     prim.lastMorphHash = hash;
     prim.blendedPos.set(prim.src.positions);
+    if (prim.blendedNrm && prim.src.normals) prim.blendedNrm.set(prim.src.normals);
     for (let ti = 0; ti < prim.src.morphTargets.length; ti++) {
       const mt = prim.src.morphTargets[ti];
       const w = resolveMorphWeight(mt.name, bs, prim.defaultWeights[ti] ?? 0);
-      if (w < 0.001 || !mt.positionDeltas) continue;
-      for (let i = 0; i < prim.blendedPos.length; i++) {
+      if (w < 0.001) continue;
+      if (mt.positionDeltas) for (let i = 0; i < prim.blendedPos.length; i++) {
         prim.blendedPos[i] += mt.positionDeltas[i] * w;
+      }
+      if (prim.blendedNrm && mt.normalDeltas && mt.normalDeltas.length === prim.blendedNrm.length) {
+        for (let i = 0; i < prim.blendedNrm.length; i++) prim.blendedNrm[i] += mt.normalDeltas[i] * w;
       }
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, prim.posBuffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, prim.blendedPos);
+    if (prim.blendedNrm) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, prim.nrmBuffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, prim.blendedNrm);
+    }
   };
 
   return {
