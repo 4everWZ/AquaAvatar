@@ -244,7 +244,7 @@ function render(view, canvas, seconds=null, displayPose=frame) {
   else if(flukeBubble.phase()==='idle')drew=view.render(displayPose);
   else drew=view.render(displayPose,0,false,'#10244a',true,()=>bubbleInFrame(view,seconds));
   if(drew===true&&view===renderer&&canvas.isConnected){
-    dragBody.normalDraw(displayPose,view,canvas);const plan=displayPose.activityPlan;
+    dragBody.normalDraw(displayPose,view,canvas,form);const plan=displayPose.activityPlan;
     activityDisplay.observeDraw(plan,view.activityDrawReceipt(displayPose),{rendered:true,floorHeld:plan.support==='floor'&&floorSitOwner.held()});
   }
   if(drew===true&&view===renderer&&canvas.isConnected&&floorSitOwner.needsRestoredDraw()){

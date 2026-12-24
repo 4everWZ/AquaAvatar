@@ -97,8 +97,8 @@ export function createDragPresentation({capture,now=()=>performance.now(),reques
     if(!source?.valid()){clear();return 0;}
     shown=force.load(now());return shown;
   }
-  function normalDraw(p,view,canvas){
-    if(phase==='idle'){watch?.(p,view,canvas,{phase,load:0,base:null,form:null});return;}
+  function normalDraw(p,view,canvas,form=null){
+    if(phase==='idle'){watch?.(p,view,canvas,{phase,load:0,base:null,form});return;}
     if(phase!=='return'||view!==source?.view)return;
     // The baseline for a held frame is exact; resumed body frames are live and
     // must not claim the earlier frozen breath/blink as a same-tick control.
