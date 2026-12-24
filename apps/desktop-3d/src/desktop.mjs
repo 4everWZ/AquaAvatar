@@ -988,7 +988,17 @@ try {
       drawn:p=>renderer.readDrawnSurface(p),deskState:()=>deskFrame&&{...deskFrame,active:!!deskController?.active},deskDiagnostics:()=>deskCheckTrace.slice(),deskTicketDiagnostics:()=>({id:deskBridge?.ticket,phase:deskBridge?.phase,registration:deskRegistration()}),trace,switchForm:checkedSwitch,posture,
       step:dt=>stepBody(dt),project:p=>renderer.projectPoint(p),hit:(x,y)=>renderer.contactAt(x,y).part,doubleClickMs,closeBubble:()=>bubble('close'),
       matureDeskTrial,combinedQDeskTrial,combinedQDeskPackage,supportSide:matureDeskTrial?'R':null,deskReloadCheck:status.deskReloadCheck===true,deskReloadEvidence:()=>deskRecoverProof,deskChatCheck:status.deskChatCheck===true,openBubble:()=>bubble('details'),ask:id=>window.__TAURI__.event.emit('aqua:desk-chat-ask',id)});
-    if(measureSwitches)evidence.sampledSwitches=sampledSwitches;
+    if(measureSwitches){
+      // The real table fixture finishes on Mature after retiring Q's ticket. Re-load Q
+      // so the optional texture must attach to the new model epoch, with no table grant.
+      if(rearHairStatus&&form==='mature'){
+        await checkedSwitch('chibi');
+        const now=await invoke('desktop_status');
+        if(form!=='chibi'||now.combinedQDeskTicket||deskController?.active)
+          throw Error('paint owner returned with stale desk support');
+      }
+      evidence.sampledSwitches=sampledSwitches;
+    }
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(evidence)});
   }else if(airBallCheck){
     stage='private native air ball';wire();await permit(true);await poll();
