@@ -1,6 +1,6 @@
 // desktop-v2 PetToolbar / Editor / interaction.ts, using the live 3D canvas.
 // The canvas is replaced on a form change, so input belongs to the document.
-import { base, gesture, petGesture, corners, handleScale, clampScale, relativePoint, editorRectangle, editorLine, tapArbiter, contactIdentity, passivePetGesture } from './pet_gesture.mjs';
+import { base, gesture, petGesture, corners, handleScale, clampScale, relativePoint, editorRectangle, editorLine, tapArbiter, contactIdentity, passivePetGesture, passiveRubThreshold } from './pet_gesture.mjs';
 
 const $ = selector => document.querySelector(selector);
 const CURSOR_PERIOD_MS = 45;
@@ -33,6 +33,7 @@ export function installControls(ui) {
   const reactionNow=()=>ui.verifying&&ui.passiveNow?ui.passiveNow():performance.now();
   const hasPassive=()=>typeof ui.contactDetail==='function'&&typeof ui.onPassiveGesture==='function';
   const resetPassive=()=>{passive.reset();mouse=null;usedMotion=motionSerial;passiveSpan=null;};
+  const diag=ui.passiveDiagnostic;
   // A detail belongs to the same visible skin ray as its coarse part. Keep
   // the legacy point shape when a richer region cannot be established.
   function contactDetail(point) {
@@ -48,13 +49,16 @@ export function installControls(ui) {
     if(!hasPassive()||!trusted||e.pointerType!=='mouse'||!e.isPrimary||e.buttons!==0||
         e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||e.target!==$('canvas')||
         ![e.clientX,e.clientY,e.screenX,e.screenY].every(Number.isFinite)){
+      if(diag)diag({kind:'rememberRejected',trusted:e.isTrusted,mouse:e.pointerType==='mouse',primary:e.isPrimary,buttons:e.buttons,modifier:!!(e.ctrlKey||e.altKey||e.metaKey||e.shiftKey),canvas:e.target===$('canvas')});
       resetPassive();return;
     }
     const client=[e.clientX,e.clientY],screen=[e.screenX,e.screenY];
     const origin=[screen[0]-client[0],screen[1]-client[1]];
     // Moving/resizing the host can change local coordinates while the real
     // mouse stays still. Such movement cannot count toward a rub.
-    if(mouse&&(mouse.canvas!==e.target||Math.hypot(origin[0]-mouse.origin[0],origin[1]-mouse.origin[1])>3))resetPassive();
+    const changedOrigin=mouse&&Math.hypot(origin[0]-mouse.origin[0],origin[1]-mouse.origin[1]);
+    if(diag)diag({kind:'rememberDelta',prior:!!mouse,clientDelta:mouse?Math.hypot(client[0]-mouse.client[0],client[1]-mouse.client[1]):null,screenDelta:mouse?Math.hypot(screen[0]-mouse.screen[0],screen[1]-mouse.screen[1]):null,originDelta:changedOrigin??null,originReset:!!(mouse&&(mouse.canvas!==e.target||changedOrigin>3))});
+    if(mouse&&(mouse.canvas!==e.target||changedOrigin>3))resetPassive();
     // Compare to the last landmark, not the last raw event: a high-polling-rate
     // mouse can advance by <1 CSS pixel per event along exactly the same stroke.
     let landmark=mouse?.landmark??screen;
@@ -399,16 +403,20 @@ export function installControls(ui) {
   function reactToPassive(point,ink,element){
     if(!hasPassive()||!point||!ink||element!==$('canvas')||!mouse||
        mouse.canvas!==element||taps.busy()||!more.hidden||
-       ui.canPassiveGesture?.()!==true){resetPassive();return;}
+       ui.canPassiveGesture?.()!==true){
+      if(diag)diag({kind:'passiveRejected',configured:hasPassive(),point:!!point,ink:ink??null,canvas:element===$('canvas'),mouse:!!mouse,sameCanvas:mouse?.canvas===element,tapBusy:taps.busy(),controlsHidden:more.hidden,host:ui.passiveEligibilityState?.()});
+      resetPassive();return;}
     const position=[point[0]*innerWidth,point[1]*innerHeight];
-    if(Math.hypot(position[0]-mouse.client[0],position[1]-mouse.client[1])>4){resetPassive();return;}
+    const sampleDelta=Math.hypot(position[0]-mouse.client[0],position[1]-mouse.client[1]);
+    if(sampleDelta>4){if(diag)diag({kind:'positionMismatch',sampleDelta});resetPassive();return;}
     const moved=mouse.serial>usedMotion;usedMotion=mouse.serial;
     const p={x:point[0],y:point[1],part:ink},detail=contactDetail(p);
-    if(!detail){resetPassive();return;}
+    if(!detail){if(diag)diag({kind:'detailRejected',ink});resetPassive();return;}
     if(ink==='head'&&moved&&passiveSpan===null){
       passiveSpan=typeof ui.inkRow==='function'?horizontalHeadChord({clientX:position[0],clientY:position[1]},element):64;
     }else if(ink!=='head')passiveSpan=null;
     const event=passive.sample({at:reactionNow(),canvas:element,position,detail,moved,headSpan:passiveSpan??64});
+    if(diag)diag({kind:'passiveSample',moved,region:detail.region,side:detail.side,span:passiveSpan??64,threshold:passiveRubThreshold(passiveSpan??64,detail.region),result:event?.kind??null});
     if(!event)return;
     // No synthetic button, tap, relationship receipt, raw screen coordinate,
     // drag, or model call. The runtime verifies the local owner before posing.
@@ -450,7 +458,7 @@ export function installControls(ui) {
       if (pass !== ignore) pass = await invoke('set_click_through', { enabled: ignore });
       if(pass===false&&!controls&&!ignore){
         try{reactToPassive(point,ink,element);}catch(error){resetPassive();ui.error(error);}
-      }else resetPassive();
+      }else {if(diag)diag({kind:'routeRejected',pass,controls:!!controls,ignore,dock:!!dock,bridge:!!bridge,ink:ink??null});resetPassive();}
       lost=false;return pass;
     } catch (error) {
       // A lost sample or broken projection is not permission to capture pixels.
@@ -467,5 +475,10 @@ export function installControls(ui) {
     window.addEventListener('pagehide', () => clearInterval(timer), { once: true });
   }
   sync();
-  return { sync, probe, command, scale, editing, cancelInput:resetInput, refreshEditorBounds:()=>editing()&&refreshEditorBounds() };
+  const passiveThresholdAt=ui.passiveFixture===true?(point,detail)=>{
+    const element=$('canvas'),box=element.getBoundingClientRect();
+    const span=detail.broadPart==='head'?horizontalHeadChord({clientX:box.left+point[0]*box.width,clientY:box.top+point[1]*box.height},element):64;
+    return {span,threshold:passiveRubThreshold(span,detail.region)};
+  }:undefined;
+  return { sync, probe, command, scale, editing, cancelInput:resetInput, refreshEditorBounds:()=>editing()&&refreshEditorBounds(), ...(passiveThresholdAt?{passiveThresholdAt}:{}) };
 }

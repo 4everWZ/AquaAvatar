@@ -221,6 +221,11 @@ export function contactIdentity(detail) {
     ? JSON.stringify([detail.broadPart,detail.region,detail.side??null]) : null;
 }
 
+export function passiveRubThreshold(headSpan,region){
+  const span=Math.max(20,Math.min(240,Number(headSpan)||64));
+  const small=['fin','foot','hand','leaf'].includes(region);
+  return Math.max(small?5:6,Math.min(small?12:24,span*(small?.095:.14)));
+}
 export function passivePetGesture({hoverMs=1200,hoverCooldown=45000,rubCooldown=8000,
     sampleGap=225,rubGap=450,rubWindow=1500,continueEvery=760}={}) {
   let owner=null,lastAt=null,hover=null,sweep=null,bout=null,lastHover=-Infinity,lastRub=-Infinity;
@@ -246,8 +251,7 @@ export function passivePetGesture({hoverMs=1200,hoverCooldown=45000,rubCooldown=
     if(!sweep&&!moved)sweep={key,start:at,lastMotion:at,origin:position.slice(),axis:null,extreme:0,direction:0,turns:0,hasMotion:false};
     if(moved){
       if(bout)bout.lastMotion=at;
-      const small=['fin','foot','hand','leaf'].includes(detail.region);
-      const threshold=Math.max(small?5:6,Math.min(small?12:24,span*(small?.095:.14)));
+      const threshold=passiveRubThreshold(span,detail.region);
       if(!sweep)sweep={key,start:at,lastMotion:at,origin:position.slice(),axis:null,extreme:0,direction:0,turns:0,hasMotion:true};
       else{
         if(!sweep.hasMotion){sweep.hasMotion=true;sweep.start=at;}

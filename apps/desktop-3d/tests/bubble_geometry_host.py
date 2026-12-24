@@ -147,6 +147,7 @@ def main():
     parser.add_argument('--with-anatomical-live-path',action='store_true',help='Same private anatomy gate, ordinary actual RAF torso, carried sleeve and early regional face/fin responses instead of fixed-heading replay.')
     parser.add_argument('--expect-foot-anatomical',action='store_true',help='Require actual ordinary RAF foot response on both anatomical sides and both models.')
     parser.add_argument('--with-anatomical-passive-path',action='store_true',help='Independent ordinary RAF no-button native mousemove and passive permission witness.')
+    parser.add_argument('--with-anatomical-passive-diagnostic',action='store_true',help='Short passive eligibility/origin/probe diagnostics; not semantic acceptance.')
     parser.add_argument('--test-package-editor',action='store_true',help='Run the private native routing and scale-anchor fixture on the actual isolated preview executable.')
     parser.add_argument('--with-own-hand-journey',action='store_true',help='Observe the real offline walk, independently measured HWND arrival and one autonomous hand-toy contact after an owner demonstration. No clock advance or injected outcome.')
     parser.add_argument('--gesture-support-rig',action='store_true',help='Gestures only: use the two allowlisted private organic-Y rigs to exercise genuinely established tail support.')
@@ -196,6 +197,7 @@ def main():
     if opts.with_anatomical_live_path and not opts.with_anatomical_touch:parser.error('--with-anatomical-live-path requires the existing anatomical touch gate')
     if opts.expect_foot_anatomical and not opts.with_anatomical_live_path:parser.error('--expect-foot-anatomical requires --with-anatomical-live-path')
     if opts.with_anatomical_passive_path and (not opts.with_anatomical_live_path or opts.expect_foot_anatomical):parser.error('--with-anatomical-passive-path requires live anatomy and is separate from the foot gate')
+    if opts.with_anatomical_passive_diagnostic and not opts.with_anatomical_passive_path:parser.error('--with-anatomical-passive-diagnostic requires the passive path')
     if opts.test_package_editor and (not opts.package or opts.test_package_air_ball or opts.test_package_body): parser.error('--test-package-editor requires its own --package replay')
     if opts.test_package_air_ball and not opts.package: parser.error('--test-package-air-ball requires --package')
     if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
@@ -291,6 +293,8 @@ def main():
             else:os.environ.pop("AQUA_ANATOMICAL_LIVE_PATH",None)
             if opts.with_anatomical_passive_path:os.environ["AQUA_ANATOMICAL_PASSIVE_PATH"]="1"
             else:os.environ.pop("AQUA_ANATOMICAL_PASSIVE_PATH",None)
+            if opts.with_anatomical_passive_diagnostic:os.environ["AQUA_ANATOMICAL_PASSIVE_DIAGNOSTIC"]="1"
+            else:os.environ.pop("AQUA_ANATOMICAL_PASSIVE_DIAGNOSTIC",None)
             if opts.system_renderer: os.environ.pop('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS',None)
             else: os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']='--use-angle=swiftshader --enable-unsafe-swiftshader'
             if opts.short_recording: os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']+=' --autoplay-policy=no-user-gesture-required'
@@ -712,7 +716,19 @@ def main():
                         raise RuntimeError('Packaged editor-route verification failed or did not run.')
                     verify_packaged_editor_report(json.loads(receipt['report']))
                     print('Verified both packaged forms: native opaque/blank/failure/timeout/late/recovery routing and 12 scale anchors.',flush=True)
-                if opts.with_anatomical_passive_path:
+                if opts.with_anatomical_passive_diagnostic:
+                    slip=Path(profile)/'anatomical-live-result.json'
+                    saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else {}
+                    try:report=json.loads(saved.get('report','null'))
+                    except (TypeError,ValueError):report={'error':saved.get('report')}
+                    if not isinstance(report,dict):report={'error':'No structured passive diagnostic'}
+                    report['nativeExitCode']=int(result.value);report['nativePassed']=saved.get('passed',False)
+                    dst=ROOT/'.local/reviews/body-region-touch/passive/native'
+                    dst.mkdir(parents=True,exist_ok=True)
+                    (dst/'diagnostic.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                    if result.value or not saved.get('passed') or not report.get('diagnosticOnly'):raise RuntimeError('Passive diagnostic incomplete; evidence retained: '+str(dst/'diagnostic.json'))
+                    print('Captured independent passive origin/probe/eligibility diagnostics (not semantic acceptance).',flush=True)
+                elif opts.with_anatomical_passive_path:
                     slip=Path(profile)/'anatomical-live-result.json'
                     saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else {}
                     try:report=json.loads(saved.get('report','null'))

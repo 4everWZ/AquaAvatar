@@ -887,6 +887,9 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
     releaseLeafHold:entry=>{if(entry?.attention){bodyTouchGate.discard(entry.attention);clearTouchSight(entry.attention);}const released=entry?.limiter.releaseElasticHold(entry.ticket);if(released&&gestureCheck&&"leafReleases" in gestureCheck)gestureCheck.leafReleases++;return released;},
     contactDetail:ownedDetail,
     canPassiveGesture:passiveEligible,
+    passiveFixture:previewStatus?.anatomicalPassiveLivePath===true,
+    passiveDiagnostic:previewStatus?.anatomicalPassiveDiagnostic===true?e=>ordinaryAnatomicalTiming?.(e):undefined,
+    passiveEligibilityState:previewStatus?.anatomicalPassiveDiagnostic===true?()=>({eligible:passiveEligible(),active:!!active(),documentHidden:document.hidden,loading,manual,finishing,feedBlocked,lively:$('#lively').checked,controlsHidden:$('#controls').hidden,moving:!!nav?.moving(),currentLife,currentPosture,toy:!!toyLayer?.active(),air:!!airBall?.active(),desk:!!deskController?.active,edgeSight:!!edgeSight,toySight:!!toySight,touchSight:!!touchSight,bubble:flukeBubble.phase()}):undefined,
     onPassiveGesture:async event=>{
       const {detail,kind,dwellMs,point,continuation,tempo}=event,rendererAtHit=renderer,epoch=touchEpoch,nativeRevision=grant;
       const measured=performance.now();
@@ -1238,7 +1241,7 @@ try {
     if(status.anatomicalTouchCheck){
       const {checkAnatomicalTouch}=await import('./check_anatomical_touch.mjs');
       const live=status.anatomicalTouchLivePath===true?{
-        passiveOnly:status.anatomicalPassiveLivePath===true,refreshLife:poll,
+        passiveOnly:status.anatomicalPassiveLivePath===true,passiveDiagnostic:status.anatomicalPassiveDiagnostic===true,refreshLife:poll,
         verifiedReadProfile:status.anatomicalRestProfile??null,
         placeGround:async()=>{await invoke('window_location',{target:[.5,1],stroll:null});await nav.sync();},
         start:(probe,timing)=>{ordinaryAnatomicalDraw=probe;ordinaryAnatomicalTiming=timing;ordinaryEmbodiedWitness=null;cancelAnimationFrame(animation);lastTime=null;groundPresentation.reset();animation=requestAnimationFrame(tick);},

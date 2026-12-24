@@ -871,6 +871,7 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     result["anatomicalTouchCheck"]=(state.preview_air_ball && verification::anatomical_touch_check()).into();
     result["anatomicalTouchLivePath"]=(state.preview_air_ball && verification::anatomical_touch_live_path()).into();
     result["anatomicalPassiveLivePath"]=(state.preview_air_ball && verification::anatomical_touch_live_path() && std::env::var("AQUA_ANATOMICAL_PASSIVE_PATH").ok().as_deref()==Some("1")).into();
+    result["anatomicalPassiveDiagnostic"]=(state.preview_air_ball && verification::anatomical_touch_live_path() && std::env::var("AQUA_ANATOMICAL_PASSIVE_PATH").ok().as_deref()==Some("1") && std::env::var("AQUA_ANATOMICAL_PASSIVE_DIAGNOSTIC").ok().as_deref()==Some("1")).into();
     if let Some(profile)=state.anatomical_rest_profile{result["anatomicalRestProfile"]=profile.into();}
     result["groundWalkCheck"]=walk_verification::status(&app.config().identifier,&state);
     if let Some(profile)=state.walking_profile{
