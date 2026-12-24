@@ -37,7 +37,10 @@ export async function checkOwnDesk(h){
     // No extra native draw/tick. Capture the actual prior ticket and same model/desk/pose at the just-read front frame.
     const source=snap(),desk=state()?.desk;
     if(source.t.id===cap.frameId&&desk?.pieces?.length===5&&source.t.deskAttached){
-      try{sideSources.push({label,phase:frame.phase,id:cap.frameId,asset:source.rig,pose:structuredClone(source.p),desk,matrices:source.t.matrices,morphs:source.t.morphs});}catch{/* Main validated capture remains independent. */}
+      // The posed frame is a per-tick immutable value. Preserve its original rig-bound
+      // profiles: cloning the binding replaces the node identity and drops fin/strand motion.
+      // The detached draw still has to reproduce every captured matrix and morph exactly.
+      sideSources.push({label,phase:frame.phase,id:cap.frameId,asset:source.rig,pose:source.p,desk,matrices:source.t.matrices,morphs:source.t.morphs});
     }
   }
  }
