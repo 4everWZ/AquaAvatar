@@ -50,10 +50,10 @@ function delta(a,b,key){let vals=[];for(const region of Object.keys(a.points)){
  for(let i=0;i<x.rows.length;i++){const u=x.rows[i],v=y.rows[i];if(u.index!==v.index||!u.nearFloor||!v.nearFloor)continue;vals.push(Math.hypot(v[key][0]-u[key][0],v[key][1]-u[key][1]));}
  }return vals}
 export function validNativeWalkPreset(cfg){
- if(!cfg||!['chibi','mature'].includes(cfg.form)||!['baseline','scale','body','support','footfall','qslow','qstride'].includes(cfg.mode)
+ if(!cfg||!['chibi','mature'].includes(cfg.form)||!['baseline','scale','body','support','footfall','qslow','qstride','package'].includes(cfg.mode)
    ||(cfg.mode==='footfall'&&cfg.form!=='mature')||(['qslow','qstride'].includes(cfg.mode)&&cfg.form!=='chibi')
    ||![0,1].includes(cfg.seed)||!['painted','skin-contact'].includes(cfg.figureFinish)||typeof cfg.deskHandoff!=='boolean')return false;
- if(cfg.deskHandoff&&(cfg.form!=='chibi'||cfg.mode!=='support'||cfg.seed!==0||cfg.figureFinish!=='painted'))return false;
+ if(cfg.deskHandoff&&(cfg.form!=='chibi'||!['support','package'].includes(cfg.mode)||cfg.seed!==0||cfg.figureFinish!=='painted'))return false;
  return near(cfg.start,cfg.seed===1?[.6,1]:[.4,1],1e-8)&&near(cfg.target,cfg.seed===1?[.4,1]:[.6,1],1e-8);
 }
 export async function checkNativeWalk(h){
@@ -61,7 +61,7 @@ export async function checkNativeWalk(h){
  const cfg=await h.begin(); // only host preset, actual fixture placement and nonce
  if(!validNativeWalkPreset(cfg))throw Error('private fixed floor preset required');
  let pending;h.wire(action=>(pending=h.posture(action)));await h.permit(true);
- if(h.form()!==cfg.form)await h.switchForm(cfg.form);
+ if(h.form()!==cfg.form){await h.switchForm(cfg.form);if(cfg.mode==='package')await h.permit(true);}
  await h.placeStart(); // same real native window_location and nav.sync, not fake engine relocation
  await h.posture('idle');
  const asset=h.asset(), patch=register(asset), canvas=h.canvas(), view=()=>h.renderer();
@@ -108,6 +108,14 @@ export async function checkNativeWalk(h){
  ended=performance.now();
  while(performance.now()-ended<1150)await tick();
  if(!frames.some(x=>x.phase==='moving')||images.length>=140)throw Error('capture incomplete');
+ if(cfg.mode==='package'){
+  const travelled=frames.filter(f=>f.phase==='moving'&&f.rigPose.routeSupport?.phase==='travel');
+  if(!travelled.length||travelled.some(f=>f.rigPose.routeSupport?.qCruise)||
+     (cfg.form==='mature'?!travelled.some(f=>f.rigPose.routeSupport?.plannedSwing)
+       :!travelled.every(f=>f.rigPose.walkPelvisDrape?.mode==='owned'||false)||travelled.some(f=>f.rigPose.routeSupport?.plannedSwing)))
+    throw Error('ordinary package did not select the measured form-specific policy');
+  if(!frames.some(f=>f.rigPose.routeSupport?.settled))throw Error('ordinary package did not genuinely settle');
+ }
  if(['qslow','qstride'].includes(cfg.mode)){
   const travel=frames.filter(f=>f.phase==='moving'&&f.rigPose.routeSupport?.phase==='travel').map(f=>f.rigPose.routeSupport);
   if(!travel.length||!travel.every(f=>f.qCruise?.mode===cfg.mode&&f.qCruise.shoeChordM>=.09&&f.qCruise.shoeChordM<=.13)

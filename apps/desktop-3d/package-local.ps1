@@ -1,5 +1,5 @@
 ﻿#requires -Version 5.1
-param([switch]$WithoutDeviceConfig, [switch]$IsolatedPreview, [switch]$ReviewedChibiExpression, [switch]$ReviewedCombinedChibi, [switch]$TrialOnly)
+param([switch]$WithoutDeviceConfig, [switch]$IsolatedPreview, [switch]$ReviewedChibiExpression, [switch]$ReviewedCombinedChibi, [switch]$ReviewedWalkingProfile, [switch]$TrialOnly)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($TrialOnly -and !$IsolatedPreview) { throw 'TrialOnly requires the isolated preview package.' }
@@ -21,6 +21,11 @@ if ($ReviewedCombinedChibi -and (!$IsolatedPreview -or $ReviewedChibiExpression 
     throw '整身 Q 只用于单独选择的 r18_flow 隔离试用包。'
 }
 $combinedSha = '27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d'
+$matureWalkSha = '95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe'
+$navigationWalkSha = '13e70391626f8b1cceb94431b3f84a9905323c429a41a5a18527cdbbac9d340d'
+if ($ReviewedWalkingProfile -and (!$ReviewedCombinedChibi -or !$IsolatedPreview -or $milestone -ne 'r18_flow')) {
+    throw '普通实足散步仅用于已复验的整身 Q 与 r18_flow 常规独立试用包。'
+}
 $combinedFile = '.local/reviews/volume-graft/chibi/combined-body/Aqua.glb'
 if ($ReviewedCombinedChibi) {
     $selected = Join-Path $repoRoot $combinedFile
@@ -105,6 +110,15 @@ try {
         $marker = @{ profile = 'q_combined_dual_arm'; modelSha256 = $combinedSha } | ConvertTo-Json -Compress
         [IO.File]::WriteAllText((Join-Path $stage 'models/desk-profile.json'), $marker, [Text.UTF8Encoding]::new($false))
     }
+    if ($ReviewedWalkingProfile) {
+        foreach ($pair in @(@('models/chibi.glb',$combinedSha),@('models/mature.glb',$matureWalkSha),@('models/navigation-policy.json',$navigationWalkSha))) {
+            if ((Get-FileHash -LiteralPath (Join-Path $stage $pair[0]) -Algorithm SHA256).Hash -ne $pair[1]) {
+                throw '试用散步的真实模型或导航权重已变更。'
+            }
+        }
+        $walkingMarker = @{ version=1; profile='r18-flow-ground-walk'; chibiSha256=$combinedSha; matureSha256=$matureWalkSha; navigationSha256=$navigationWalkSha } | ConvertTo-Json -Compress
+        [IO.File]::WriteAllText((Join-Path $stage 'models/walking-profile.json'), $walkingMarker, [Text.UTF8Encoding]::new($false))
+    }
     if ($hasJetsonConfig) {
         # Credentials are copied locally without displaying their contents.
         [System.IO.File]::Copy($jetsonConfig, (Join-Path $stage 'aqua-jetson.json'), $false)
@@ -176,6 +190,17 @@ if ($IsolatedPreview) {
         & python @deskArguments
         if ($LASTEXITCODE -ne 0) { throw '隔离包中的小桌、实际接触或可中断性未通过，保留已有压缩包。' }
     }
+    if ($ReviewedWalkingProfile) {
+        foreach ($form in @('chibi','mature')) {
+            foreach ($mirror in @($false,$true)) {
+                $walkArguments = @((Join-Path $PSScriptRoot 'tests/native_walk_host.py'), '--exe', (Join-Path $delivery 'Aqua.exe'), '--form', $form, '--mode', 'package', '--system-renderer')
+                if ($mirror) { $walkArguments += '--mirror' }
+                if ($form -eq 'chibi' -and !$mirror) { $walkArguments += '--desk-handoff' }
+                & python @walkArguments
+                if ($LASTEXITCODE -ne 0) { throw '普通试用散步或小桌回归未通过，已有压缩包保持不动。' }
+            }
+        }
+    }
     $items = @('Aqua.exe','models','README.txt') | ForEach-Object { Join-Path $delivery $_ }
     try {
         Compress-Archive -LiteralPath $items -DestinationPath $tmpZip -CompressionLevel Optimal
@@ -185,6 +210,7 @@ if ($IsolatedPreview) {
             $entries = @($archive.Entries | Where-Object { $_.Name.Length -ne 0 })
             $expected = @('Aqua.exe', 'README.txt', 'models/chibi.glb', 'models/mature.glb', 'models/navigation-policy.json')
             if ($ReviewedCombinedChibi) { $expected += 'models/desk-profile.json' }
+            if ($ReviewedWalkingProfile) { $expected += 'models/walking-profile.json' }
             $actual = @($entries | ForEach-Object { $_.FullName.Replace('\', '/') })
             if ($entries.Count -ne $expected.Count -or (Compare-Object $expected $actual)) { throw '压缩包文件列表与离线预览清单不一致。' }
             foreach ($entry in $entries) {

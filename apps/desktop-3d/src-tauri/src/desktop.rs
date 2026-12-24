@@ -127,6 +127,9 @@ mod verification;
 #[cfg(feature = "desktop-tauri")]
 #[path = "desktop_walk_verification.rs"]
 pub(crate) mod walk_verification;
+#[cfg(feature = "desktop-tauri")]
+#[path = "desktop_walking_profile.rs"]
+mod walking_profile;
 use verification::verification_asset;
 #[cfg(feature = "desktop-tauri")]
 pub(crate) use verification::{
@@ -178,7 +181,7 @@ fn combined_q_package_request(id:&str,exe:&std::path::Path,args:&[String],privat
     if args.is_empty() || matches!(args,[only] if only == finish_flag){return true;}
     // The same normal package admission may be observed using the ORIGINAL guarded
     // desk verifier. It never accepts the separate combined trial flag or mixed modes.
-    if private_desk_check && walk_verification::desk_args(args){return true;}
+    if private_desk_check && (walk_verification::desk_args(args)||walk_verification::package_args(args)){return true;}
     let ordinary=["--verify-actions","--require-isolated-preview","--with-editor-routing","--with-own-desk-check"];
     let count = ordinary.len() + usize::from(args.iter().any(|a|a==finish_flag));
     private_desk_check&&args.len()==count&&ordinary.iter().all(|flag|args.iter().any(|a|a==flag))
@@ -315,7 +318,9 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if host.preview_air_ball{
         let args=std::env::args().skip(1).collect::<Vec<_>>();
         host.combined_q_desk_package=std::env::current_exe().ok().is_some_and(|exe|
-            combined_q_packaged_marker(&app.config().identifier,&exe,&args,!args.is_empty()&&(packaged_own_desk_check()||walk_verification::desk_admitted(&app.config().identifier))));
+            combined_q_packaged_marker(&app.config().identifier,&exe,&args,!args.is_empty()&&(packaged_own_desk_check()||walk_verification::desk_admitted(&app.config().identifier)||walk_verification::package_admitted(&app.config().identifier))));
+        host.walking_profile=host.combined_q_desk_package && std::env::current_exe().ok().is_some_and(|exe|walking_profile::admitted(&exe));
+        if walk_verification::package_args(&args)&&!host.walking_profile{return Err("此包没有经过复核的普通散步配置。".into());}
     }
     if std::env::args().any(|a| a=="--with-combined-q-desk-trial"){
         if !host.preview_air_ball || !combined_q_desk_trial_check(){
@@ -430,11 +435,12 @@ pub(crate) fn revoke_tray(state: &DesktopHostState) -> Result<(), String> {
 
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
-pub fn navigation_weights() -> Result<serde_json::Value, String> {
+pub fn navigation_weights(state:State<'_,DesktopHostState>) -> Result<serde_json::Value, String> {
     let path = packaged_models()
         .unwrap_or_else(|| local_dir().join("models"))
         .join("navigation-policy.json");
     let bytes = std::fs::read(path).map_err(|_| "本机导航权重未生成。")?;
+    if state.walking_profile&&!walking_profile::verify_navigation(&bytes){return Err("试用散步权重已变更。".into());}
     serde_json::from_slice(&bytes).map_err(|_| "本机导航权重损坏。".into())
 }
 
@@ -566,6 +572,7 @@ pub fn avatar_asset(window:Window,state:State<'_,DesktopHostState>,form: String,
         )?,
     };
     let bytes=std::fs::read(path).map_err(|_|"本地模型不可用。")?;
+    if state.walking_profile&&!walking_profile::verify_asset(&form,&bytes){return Err("试用散步形态已变更。".into());}
     if let Some((g,f))=load{
         let profile=actual_desk_profile(f,&bytes,state.mature_desk_trial,state.combined_q_desk_trial||state.combined_q_desk_package);
         let mut gate=state.desk_load.lock().map_err(|_|"无法读取形态装载状态。")?;
@@ -710,6 +717,7 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     // This opt-in is visual-only, confined to the audited isolated executable.
     result["figureFinish"] = if app.config().identifier == PREVIEW_ID && state.preview_air_ball && std::env::args().any(|a| a == "--figure-finish=skin-contact") { "skin-contact" } else { "painted" }.into();
     result["groundWalkCheck"]=walk_verification::status(&app.config().identifier,&state);
+    if state.walking_profile{result["walkingProfile"]=walking_profile::PROFILE.into();}
     result["ownDeskCheck"]=(state.preview_air_ball&&packaged_own_desk_check()).into();
     result["resourceCheck"]=(state.preview_air_ball&&packaged_resource_check()).into();
     result["resourceIdle30"]=(state.preview_air_ball&&packaged_resource_check()&&std::env::args().any(|a|a=="--with-idle-30hz")).into();

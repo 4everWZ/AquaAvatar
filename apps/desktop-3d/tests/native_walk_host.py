@@ -61,10 +61,10 @@ def read_png(path, dimensions):
         return [lo,hi]
 
 def valid_preset(form, mode, mirrored=False, desk=False, finish='painted'):
-    return (form in ('chibi','mature') and mode in ('baseline','scale','body','support','footfall','qslow','qstride')
+    return (form in ('chibi','mature') and mode in ('baseline','scale','body','support','footfall','qslow','qstride','package')
             and (mode!='footfall' or form=='mature') and (mode not in ('qslow','qstride') or form=='chibi')
             and finish in ('painted','skin-contact')
-            and (not desk or (form=='chibi' and mode=='support' and not mirrored and finish=='painted')))
+            and (not desk or (form=='chibi' and mode in ('support','package') and not mirrored and finish=='painted')))
 
 def validate(profile, form, mode, mirrored=False, desk=False, finish='painted'):
     need(valid_preset(form,mode,mirrored,desk,finish),'Unsupported private walk preset')
@@ -105,6 +105,12 @@ def validate(profile, form, mode, mirrored=False, desk=False, finish='painted'):
         size=f['rgba']; need(isinstance(size,list) and len(size)==2 and
             all(isinstance(v,int) and 40<=v<=1600 for v in size), 'Invalid output raster')
         read_png(p,size)
+    if mode=='package':
+        travel=[f['rigPose'] for f in frames if f['phase']=='moving' and (f.get('rigPose',{}).get('routeSupport') or {}).get('phase')=='travel']
+        need(travel and not any(f['routeSupport'].get('qCruise') for f in travel),'Wrong ordinary package policy')
+        need(any(f['routeSupport'].get('plannedSwing') for f in travel)==(form=='mature'),'Wrong form-specific footfall')
+        if form=='chibi':need(all((f.get('walkPelvisDrape') or {}).get('mode')=='owned' for f in travel),'Q garment ownership not observed')
+        need(any((f.get('rigPose',{}).get('routeSupport') or {}).get('settled') for f in frames),'Ordinary final support unobserved')
     if mode in ('qslow','qstride'):
         travel=[f['rigPose']['routeSupport'] for f in frames if f['phase']=='moving' and (f.get('rigPose',{}).get('routeSupport') or {}).get('phase')=='travel']
         need(travel and all(f.get('qCruise',{}).get('mode')==mode and .09<=f.get('qCruise',{}).get('shoeChordM',0)<=.13 for f in travel)
@@ -141,7 +147,7 @@ def parse_args(argv=None):
     ap.add_argument('--mirror',action='store_true',help='Use the fixed right-to-left floor route and its actual seeded Life request')
     ap.add_argument('--form',required=True,choices=['chibi','mature'])
     ap.add_argument('--figure-finish', choices=['painted','skin-contact'], default='painted', help='Select the isolated optional renderer finish')
-    ap.add_argument('--mode',required=True,choices=['baseline','scale','body','support','footfall','qslow','qstride'])
+    ap.add_argument('--mode',required=True,choices=['baseline','scale','body','support','footfall','qslow','qstride','package'])
     ap.add_argument('--output',type=Path,help='New evidence directory under the repo native-walk review root or system TEMP')
     ap.add_argument('--system-renderer',action='store_true',help='Use the normal system WebView2 renderer instead of isolated SwiftShader')
     ap.add_argument('--timeout',type=int,default=120,help='One bounded run, 30–180 seconds')

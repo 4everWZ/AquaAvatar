@@ -65,6 +65,7 @@ fn stage_webview() {
         "apps/desktop-3d/src/check_window_host.mjs",
         "apps/desktop-3d/src/navigation.mjs",
         "apps/desktop-3d/src/ground_scale.mjs",
+        "apps/desktop-3d/src/walking_profile.mjs",
         "apps/desktop-3d/src/autonomous_motion.mjs",
         "apps/desktop-3d/src/tail_attention.mjs",
         "apps/desktop-3d/src/stomach.mjs",

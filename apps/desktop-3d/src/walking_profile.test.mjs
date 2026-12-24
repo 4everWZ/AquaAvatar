@@ -1,0 +1,128 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {canResumeWalkingForm,selectWalking,WALKING_PROFILE} from './walking_profile.mjs';
+import {createGroundCalibration} from './ground_scale.mjs';
+import {createMotionEngine} from '../../../packages/motion-engine/index.mjs';
+import {parseGlbBrowser} from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
+import {getGroundNeutralFootCalibration,getWalkingDrapeReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
+
+test('ordinary walking selection is exact, form-specific and independent of verifier controls',()=>{
+  for(const status of [null,{}, {walkingProfile:true}, {walkingProfile:'other'},
+    {groundWalkCheck:{mode:'package',form:'mature'}}]){
+    const s=selectWalking(status);
+    assert.equal(s.ordinary,false);
+    assert.equal(s.support,false);
+  }
+  const ordinary=selectWalking({walkingProfile:WALKING_PROFILE});
+  assert.equal(ordinary.ordinary,true);
+  assert.equal(ordinary.support,true);
+  assert.equal(ordinary.footfall('mature'),true);
+  assert.equal(ordinary.footfall('chibi'),false);
+  assert.equal(ordinary.qCruiseMode,undefined);
+  for(const form of ['chibi','mature']){
+    const observed=selectWalking({walkingProfile:WALKING_PROFILE,groundWalkCheck:{mode:'package',form}});
+    assert.equal(observed.ordinary,true);
+    assert.equal(observed.footfall('mature'),true);
+    assert.equal(observed.footfall('chibi'),false);
+    assert.equal(observed.qCruiseMode,undefined);
+  }
+  for(const mode of ['baseline','scale','body','support','footfall','qslow','qstride']){
+    const form=mode==='footfall'?'mature':'chibi';
+    const control=selectWalking({walkingProfile:WALKING_PROFILE,groundWalkCheck:{mode,form}});
+    assert.equal(control.ordinary,false);
+    assert.equal(control.support,['support','footfall','qslow','qstride'].includes(mode));
+    assert.equal(control.footfall(form),mode==='footfall');
+  }
+});
+
+test('ground measurement is fail closed pending and ignores an old form result',async()=>{
+  const replies=[];
+  const owner={view:{projectPoint:p=>[.5+p[0],.5]},nav:{setGroundSpan:()=>false},halfWidth:.062};
+  const cal=createGroundCalibration(()=>owner,()=>new Promise(resolve=>replies.push(resolve)));
+  const old=cal.setRig({ankleWidth:.14,floorZ:0});
+  const current=cal.setRig({ankleWidth:.13,floorZ:0});
+  assert.equal(cal.verified(),false);
+  replies[1]([[2],[.5,1]]);await current;
+  // A valid measured span need not differ from the existing span.
+  assert.equal(cal.verified(),true);
+  replies[0]([[0],[.5,1]]);await old;
+  assert.equal(cal.verified(),true);
+  const unavailable=cal.refresh();
+  assert.equal(cal.verified(),false);
+  replies[2]([[0],[.5,1]]);await unavailable;
+  assert.equal(cal.verified(),false);
+});
+
+test('ordinary engine cannot use unbound or revoked route authority',()=>{
+  const engine=createMotionEngine({routeSupportEnabled:true,requireRouteCalibration:true});
+  engine.relocate([0,0,0]);
+  engine.setIntent({prompt:'walk',spatialTarget:[.6,0,0]});
+  assert.equal(engine.requestRestFacing(Math.PI/2),false);
+  assert.equal(engine.setRouteSupportFeet(null),false);
+  for(let i=0;i<60;i++)assert.equal(engine.step(1/60).routeSupport,undefined);
+});
+
+const directory=process.env.AQUA_REVIEW_MODELS;
+test('actual Mature to Chibi form-specific route, measured handoff and seated reading',
+  {skip:!directory&&'AQUA_REVIEW_MODELS not configured'},()=>{
+  const navigationWeights=JSON.parse(fs.readFileSync(path.join(directory,'navigation-policy.json'),'utf8'));
+  const m=parseGlbBrowser(fs.readFileSync(path.join(directory,'mature.glb')));
+  const q=parseGlbBrowser(fs.readFileSync(path.join(directory,'chibi.glb')));
+  const engine=createMotionEngine({navigationWeights,restYaw:0,routeSupportEnabled:true,requireRouteCalibration:true});
+  const steps=n=>Array.from({length:n},()=>engine.step(1/60));
+  const walk=target=>engine.setIntent({prompt:'慢慢走去看看',urgency:.35,spatialTarget:target});
+  engine.relocate([0,0,0]);
+  assert(engine.setRouteSupportFeet(getGroundNeutralFootCalibration(m.nodes),undefined,true));
+  walk([.8,0,0]);
+  assert(steps(130).some(f=>f.routeSupport?.plannedSwing));
+  const flying=engine.getState().frame;
+  // Form change performs the original relocation and retires the old binding.
+  engine.relocate([flying.rootPosition[0],0,flying.rootPosition[2]]);
+  assert.equal(engine.setRouteSupportFeet(null),false);
+  assert.equal(engine.requestRestFacing(0),false);
+  walk([.2,0,0]);
+  assert(steps(10).every(f=>!f.routeSupport));
+  engine.relocate([0,0,0]);
+  let witnesses=0;
+  const cal=getGroundNeutralFootCalibration(q.nodes);
+  assert.equal(cal.drapeRoots,14);
+  assert(engine.setRouteSupportFeet(cal,pose=>{
+    witnesses++;
+    return getWalkingDrapeReadiness(q.nodes,pose).ready;
+  },false));
+  walk([.61,0,0]);
+  const qRoute=steps(430);
+  assert(qRoute.some(f=>f.routeSupport?.settled));
+  assert(witnesses>0);
+  assert(!qRoute.some(f=>f.routeSupport?.plannedSwing||f.routeSupport?.qCruise));
+  // Explicit desk approach can request a real face turn after floor handoff.
+  assert(engine.requestRestFacing(0));
+  const turn=steps(360);
+  assert(turn.some(f=>f.routeSupport?.settled));
+  assert(Math.abs(turn.at(-1).rootYaw)<.075);
+  const current=()=>[...engine.getState().frame.rootPosition];
+  engine.setIntent({prompt:'sit',spatialTarget:current()});
+  assert(steps(160).at(-1).activityPose.seated>.9);
+  engine.setIntent({prompt:'read',spatialTarget:current()});
+  const reading=steps(160).at(-1).activityPose;
+  assert(reading.seated>.9&&reading.read>.9);
+  engine.relocate([0,.35,0]);
+  assert.equal(engine.setRouteSupportFeet(null),false);
+  const oldWitnesses=witnesses;
+  assert(engine.setRouteSupportFeet(getGroundNeutralFootCalibration(m.nodes),undefined,true));
+  engine.setIntent({prompt:'idle',spatialTarget:[0,0,0]});
+  const landing=steps(360);
+  assert.equal(landing.at(-1).locomotion,'ground');
+  assert(!landing.some(f=>f.routeSupport?.plannedSwing));
+  assert.equal(witnesses,oldWitnesses,'retired Q rig callback survived Mature rebind');
+});
+
+test('form reload restores only its own previously granted live permission on a fully committed rig',()=>{
+  const saved={granted:true,epoch:3},current={epoch:3,revoked:true,committed:true,live:true,locked:false};
+  assert.equal(canResumeWalkingForm(saved,current),true);
+  for(const delta of [{epoch:4},{revoked:false},{committed:false},{live:false},{locked:true}])
+    assert.equal(canResumeWalkingForm(saved,{...current,...delta}),false);
+  assert.equal(canResumeWalkingForm({...saved,granted:false},current),false);
+});

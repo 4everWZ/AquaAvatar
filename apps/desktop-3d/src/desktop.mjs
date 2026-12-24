@@ -14,6 +14,7 @@ import {advanceFlukeScene,createFlukeBubble,bodyStepElapsed} from './fluke_bubbl
 import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 import { createNavigation } from './navigation.mjs';
 import { createGroundCalibration } from './ground_scale.mjs';
+import {canResumeWalkingForm,selectWalking,WALKING_MODELS} from './walking_profile.mjs';
 
 import {createDeskTicketBridge,createDeskApproach,deskFacingReady} from './desk_ticket_bridge.mjs';
 import {createIdleCadence,createIdleAdmission,pairedBodyDts} from './idle_cadence.mjs';
@@ -28,19 +29,18 @@ function notice(text) {
 const bootStatus = invoke('desktop_status');
 const previewStatus = await bootStatus.catch(()=>null);
 const walkReview = previewStatus?.groundWalkCheck;
-const footfallTrial = walkReview?.mode === 'footfall' && walkReview?.form === 'mature';
-const qCruiseMode = walkReview?.form === 'chibi' && ['qslow','qstride'].includes(walkReview?.mode) ? walkReview.mode : undefined;
-const supportTrial = walkReview?.mode === 'support' || footfallTrial || qCruiseMode!==undefined;
+const walking=selectWalking(previewStatus),qCruiseMode=walking.qCruiseMode,supportTrial=walking.support;
 const swingSoleClearance = walkReview?.mode !== 'baseline'; // isolate the owner-tested 3886b02 foot policy in this single control
-let drapeOwned = false, failedHandoff = false;
+let drapeOwned = false, failedHandoff = false, walkingRigReady=false;
+let ownerControlEpoch=0,lastPermitAllowed=false;
 const figureFinish = previewStatus?.figureFinish === 'skin-contact' ? 'skin-contact' : 'painted';
 async function loadEngine() {
   try {
     const navigationWeights = await invoke('navigation_weights');
-    return createMotionEngine({ navigationWeights, restYaw: 0, horizontalNavigationLimit:64, groundedGaitEnabled:walkReview?.mode==='body',routeSupportEnabled:supportTrial,qCruiseMode });
+    return createMotionEngine({ navigationWeights, restYaw: 0, horizontalNavigationLimit:64, groundedGaitEnabled:walking.body,routeSupportEnabled:supportTrial,requireRouteCalibration:walking.ordinary,qCruiseMode });
   } catch(error) {
-    if(qCruiseMode!==undefined)throw error; // A measured Q trial requires the fitted navigation weights.
-    return createMotionEngine({ restYaw: 0, horizontalNavigationLimit:64, groundedGaitEnabled:walkReview?.mode==='body',routeSupportEnabled:supportTrial,qCruiseMode });
+    if(qCruiseMode!==undefined||walking.ordinary)throw error; // A measured Q trial requires the fitted navigation weights.
+    return createMotionEngine({ restYaw: 0, horizontalNavigationLimit:64, groundedGaitEnabled:walking.body,routeSupportEnabled:supportTrial,requireRouteCalibration:walking.ordinary,qCruiseMode });
   }
 }
 const engine = await loadEngine();
@@ -57,7 +57,7 @@ let resourceIdle30=false,idleClock=null,idlePaired=0,idleSkips=0,idleSteps=0,idl
 function wakeIdle(reason){if(!idleClock)return;const at=performance.now(),wasReduced=idleClock.reduced;idleClock.wake(at);if(idleWakePending.length<12)idleWakePending.push({reason,at,wasReduced,rafAt:resourceRaf});}
 function expressingNow(){const b=frame?.blendShapes;return Math.abs(b?.jawOpen??0)>=.02||Math.abs(b?.blink??0)>=.1;}
 function quietIdle(){const a=frame?.activityPose;return !!(active()&&form==='chibi'&&!loading&&!manual&&!finishing&&!feedBlocked&&!nav?.moving()&&stroll==null&&currentPosture==='idle'&&currentLife==='idle'&&frame?.locomotion==='ground'&&Math.hypot(...(frame.rootVelocity??[Infinity]))<.008&&a&&Object.values(a).every(v=>Number.isFinite(v)&&Math.abs(v)<.01)&&!frame.tailSupport&&!frame.caudalElastic&&!touchSight&&!edgeSight&&!toySight&&!attention.observe().cue&&!idleNear&&!idleAdmission?.busy(performance.now())&&$('.pet-dock').hidden&&$('#controls').hidden&&!deskBridge?.ticket&&!deskBridge?.pending&&!deskApproach?.pending&&!deskController?.active&&!airBall?.active()&&!toyLayer?.active()&&flukeBubble.phase()==='idle'&&!edgeSource);}
-const active = () => renderer && !paused && !dragging && !editing && !hidden && !document.hidden;
+const active = () => renderer && (!walking.ordinary||(!loading&&walkingRigReady)) && !paused && !dragging && !editing && !hidden && !document.hidden;
 const attention = createTailAttention(engine);
 // A granted window glance takes priority over an optional toy look.
 let toySight=null,edgeSight=null,touchSight=null,touchSightTimer=null,touchSightOwner=null,doubleClickMs=500;
@@ -217,7 +217,16 @@ async function switchForm(next) {
   loading = $('#form').disabled = true;
   idleAdmission?.reset();wakeIdle("form");
   let view;
+  const rebind=walking.ordinary&&!!renderer,previous={granted:lastPermitAllowed,epoch:ownerControlEpoch};
+  let committed=false,revoked=false;
+  if(walking.ordinary)walkingRigReady=false;
   try {
+    if(rebind){
+      // A real form transition retires old movement/edge/touch permission and
+      // native request generation before the new rig may own any contact.
+      cancelAnimationFrame(animation);lastTime=null;
+      try{revoked=await interrupt(true);}finally{engine.setRouteSupportFeet(null);drapeOwned=false;failedHandoff=false;}
+    }
     clearTouch();deskController=null;deskFrame=null;deskLabel();toyGlance.cancel();attention.reset();
     if(edgeSource) await edgeSource.close();
     stage = 'read ' + next;
@@ -225,6 +234,7 @@ async function switchForm(next) {
     const raw = await invoke('avatar_asset', {form:next,modelEpoch:nextEpoch});
     let digest;
     const modelDigest=async()=>digest??=(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw instanceof ArrayBuffer?raw:new Uint8Array(raw))),v=>v.toString(16).padStart(2,'0')).join(''));
+    if(walking.ordinary&&(!crypto.subtle||await modelDigest()!==WALKING_MODELS[next]))throw Error('Walking rig changed.');
     if(qCruiseMode!==undefined&&(next!=='chibi'||!crypto.subtle||await modelDigest()!==combinedDeskModelSha))
       throw Error('This Q walking trial requires the exact measured packaged model.');
     if(surfacePipeSource!==null){
@@ -233,6 +243,8 @@ async function switchForm(next) {
       if(digest!==surfacePipeSource)throw Error('Displayed asset does not match the surface certificate.');
     }
     const asset = parseGlbBrowser(raw);
+    const cal=supportTrial?getGroundNeutralFootCalibration(asset.nodes,undefined,qCruiseMode!==undefined?asset:undefined):null;
+    if(supportTrial&&(!cal||next==='chibi'&&cal.drapeRoots!==14))throw Error('Measured rig unavailable.');
     let nextDesk=null;
     if(deskEnabled&&(next==='chibi'||(matureDeskTrial&&next==='mature'))&&crypto.subtle){
       const digest=await modelDigest();
@@ -265,7 +277,14 @@ async function switchForm(next) {
       if (covered < 100 || covered === pixels.length / 4) throw Error('empty canvas');
       stage += ' ' + covered;
     }
+    if(supportTrial){
+      const q=next==='chibi'&&cal?.drapeRoots===14;
+      if(!engine.setRouteSupportFeet(cal,q?raw=>getWalkingDrapeReadiness(asset.nodes,raw).ready:undefined,walking.footfall(next)))
+        throw Error('Measured support binding rejected.');
+      drapeOwned=q;failedHandoff=false;
+    }
     const life = await invoke('avatar_form', { form: next,modelEpoch:nextEpoch });
+
     if (stroll != null && life.motion) {
       generation++;
       stroll = followLife(nav, life, stroll);
@@ -278,14 +297,12 @@ async function switchForm(next) {
     view = null;
     $('canvas').replaceWith(canvas);
     old?.dispose();if(deskBridge?.ticket)void deskBridge.sceneGone();
-    if(walkReview?.mode!=='baseline') await groundCalibration.setRig(getGroundStepReference(asset.nodes));
-    if(supportTrial){
-      const cal=getGroundNeutralFootCalibration(asset.nodes,undefined,qCruiseMode!==undefined?asset:undefined);
-      drapeOwned=next==='chibi'&&cal?.drapeRoots===14;failedHandoff=false;
-      if(!cal||next==='chibi'&&!drapeOwned||!engine.setRouteSupportFeet(cal,drapeOwned?raw=>getWalkingDrapeReadiness(asset.nodes,raw).ready:undefined,footfallTrial&&next==='mature'))
-        throw Error('This support trial requires the measured form-specific rig.');
-    }
-    form = next;deskModelEpoch=nextEpoch;nextAirSide='L';deskController=nextDesk;deskLabel();
+    form=next;deskModelEpoch=nextEpoch;
+    if(walkReview?.mode!=='baseline')await groundCalibration.setRig(getGroundStepReference(asset.nodes));
+    if(walking.ordinary&&!groundCalibration.verified())throw Error('Actual workspace chart unavailable.');
+    walkingRigReady=committed=true;
+
+    nextAirSide='L';deskController=nextDesk;deskLabel();
     attention.restore(performance.now());
     $('#form').textContent = form === 'chibi' ? '常规版' : 'Q 版';
     if (!verifying) localStorage.setItem('aqua.form', form);
@@ -294,7 +311,13 @@ async function switchForm(next) {
     notice('');
   } finally {
     view?.dispose();
+    if(walking.ordinary&&!committed){engine.setRouteSupportFeet(null);drapeOwned=false;failedHandoff=false;}
     loading = $('#form').disabled = false;
+    if(rebind&&committed&&active()&&!verifying){
+      cancelAnimationFrame(animation);animation=requestAnimationFrame(tick);
+      if(canResumeWalkingForm(previous,{epoch:ownerControlEpoch,revoked,committed,live:!!active(),locked:$('#lock').checked})
+        &&await permit(true))await poll();
+    }
   }
 }
 
@@ -408,14 +431,15 @@ function schedulePoll() {
 async function permit(allowed) {
   const token = ++generation;
   clearTimeout(pollTimer);
+  const visible=!paused&&!hidden&&(verifying||!!active()),permitMovement=allowed&&!$('#lock').checked;
+  if(!visible||!permitMovement)lastPermitAllowed=false;
   const value = await invoke('desktop_control', {
-    visible: !paused && !hidden && (verifying || !!active()),
-    allowed: allowed && !$('#lock').checked,
+    visible,allowed:permitMovement,
     lively: $('#lively').checked,
     jetson: $('#jetson').checked && !$('#jetson').disabled,
   });
   if (token !== generation) return false;
-  grant = value;
+  grant=value;lastPermitAllowed=!!(visible&&permitMovement);
   return true;
 }
 
@@ -509,7 +533,8 @@ async function finishMovement() {
   }
 }
 
-async function interrupt() {
+async function interrupt(rebinding=false) {
+  if(!rebinding)++ownerControlEpoch;
   clearTouch();toyGlance.cancel();toyLayer?.clear();
   if(edgeSource) await edgeSource.close();
   attention.reset();
@@ -520,8 +545,9 @@ async function interrupt() {
   clearTimeout(pollTimer);
   const measured = nav.sync();
   if (old != null) await invoke('motion_receipt', { revision: old, outcome: 'cancelled' }).catch(() => {});
-  await permit(false);
+  const revoked=await permit(false);
   await measured;
+  return revoked;
 }
 
 async function visibility() {
@@ -794,7 +820,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
     requestAnimationFrame(groundCalibration.refresh);
   });
   $('#form').onclick = () => switchForm(form === 'chibi' ? 'mature' : 'chibi')
-    .catch(() => notice('切换失败，已保留当前形态。'));
+    .catch(() => notice(walking.ordinary?'形态或移动准备未确认。':'切换失败，已保留当前形态。'));
   $('#pause').disabled = false;
   $('#pause').onclick = () => {
     paused = !paused;

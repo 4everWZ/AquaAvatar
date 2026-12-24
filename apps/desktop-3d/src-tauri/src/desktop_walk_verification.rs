@@ -51,12 +51,12 @@ fn config(args: &[String]) -> Option<WalkConfig> {
             "--with-walk-form=chibi" | "--with-walk-form=mature" if form.is_none() => {
                 form = Some(if arg.ends_with("=chibi") {"chibi"} else {"mature"});
             }
-            "--with-walk-mode=baseline" | "--with-walk-mode=scale" | "--with-walk-mode=body" | "--with-walk-mode=support" | "--with-walk-mode=footfall" | "--with-walk-mode=qslow" | "--with-walk-mode=qstride" if mode.is_none() => {
+            "--with-walk-mode=baseline" | "--with-walk-mode=scale" | "--with-walk-mode=body" | "--with-walk-mode=support" | "--with-walk-mode=footfall" | "--with-walk-mode=qslow" | "--with-walk-mode=qstride" | "--with-walk-mode=package" if mode.is_none() => {
                 mode = Some(match arg.as_str(){
                     "--with-walk-mode=baseline"=>"baseline", "--with-walk-mode=scale"=>"scale",
                     "--with-walk-mode=body"=>"body", "--with-walk-mode=support"=>"support",
                     "--with-walk-mode=footfall"=>"footfall", "--with-walk-mode=qslow"=>"qslow",
-                    "--with-walk-mode=qstride"=>"qstride", _=>unreachable!(),
+                    "--with-walk-mode=qstride"=>"qstride", "--with-walk-mode=package"=>"package", _=>unreachable!(),
                 });
             }
             "--with-walk-desk-handoff" if !desk => desk = true,
@@ -69,11 +69,13 @@ fn config(args: &[String]) -> Option<WalkConfig> {
     let (form, mode) = (form?, mode?);
     (required.into_iter().all(|x|x) && (mode!="footfall" || form=="mature")
         && (!matches!(mode,"qslow"|"qstride") || form=="chibi")
-        && (!desk || form=="chibi" && mode=="support" && !finish && !mirrored)
+        && (!desk || form=="chibi" && matches!(mode,"support"|"package") && !finish && !mirrored)
         && control==(mode=="baseline")).then_some(WalkConfig{form,mode,finish,mirrored,desk})
 }
 
 pub(super) fn desk_args(args:&[String])->bool{config(args).is_some_and(|c|c.desk)}
+pub(super) fn package_args(args:&[String])->bool{config(args).is_some_and(|c|c.mode=="package")}
+pub(super) fn package_admitted(identifier:&str)->bool{admission(identifier).is_some_and(|(c,_)|c.mode=="package")}
 pub(super) fn desk_admitted(identifier:&str)->bool{admission(identifier).is_some_and(|(c,_)|c.desk)}
 
 pub(super) fn requested() -> bool {
@@ -280,7 +282,7 @@ mod tests{
     }
     #[test]
     fn fixed_walk_admission_rejects_mixed_partial_and_unknown_flags(){
-        for form in ["chibi","mature"]{for mode in ["baseline","scale","body","support"]{
+        for form in ["chibi","mature"]{for mode in ["baseline","scale","body","support","package"]{
             let args=flags(form,mode);let cfg=config(&args).unwrap();assert_eq!((cfg.form,cfg.mode),(form,mode));
             let mut high=args.clone();high.push("--figure-finish=skin-contact".into());
             assert!(config(&high).unwrap().finish);high.push("--figure-finish=skin-contact".into());assert!(config(&high).is_none());
@@ -290,6 +292,9 @@ mod tests{
                 let mut mixed=args.clone();mixed.push(s.into());assert!(config(&mixed).is_none());
             }
         }}
+        assert!(package_args(&flags("chibi","package"))&&package_args(&flags("mature","package")));
+        assert!(!package_args(&flags("chibi","support")));
+        let mut package_desk=flags("chibi","package");package_desk.push("--with-walk-desk-handoff".into());assert!(desk_args(&package_desk));
         let mut desk=flags("chibi","support");desk.push("--with-walk-desk-handoff".into());assert!(desk_args(&desk));
         for flag in ["--with-walk-mirror","--with-walk-desk-handoff","--figure-finish=skin-contact","--with-own-desk-check"]{
             let mut mixed=desk.clone();mixed.push(flag.into());assert!(!desk_args(&mixed));

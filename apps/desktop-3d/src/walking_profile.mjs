@@ -1,0 +1,23 @@
+export const WALKING_PROFILE='r18-flow-ground-walk';
+export const WALKING_MODELS=Object.freeze({
+  chibi:'27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d',
+  mature:'95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe'
+});
+export function selectWalking(status){
+  const review=status?.groundWalkCheck;
+  // The observer can never select a motion variant. Only the ordinary,
+  // already certified package capability selects support/footfall per form.
+  const ordinary=status?.walkingProfile===WALKING_PROFILE&&(!review||review.mode==='package');
+  const trial=review?.mode==='package'?null:review;
+  const qCruiseMode=trial?.form==='chibi'&&['qslow','qstride'].includes(trial.mode)?trial.mode:undefined;
+  const support=ordinary||trial?.mode==='support'||(trial?.mode==='footfall'&&trial.form==='mature')||qCruiseMode!==undefined;
+  return Object.freeze({ordinary,support,qCruiseMode,body:trial?.mode==='body',
+    footfall:form=>form==='mature'&&(ordinary||trial?.mode==='footfall'&&trial.form==='mature')});
+}
+
+// A model reload may restore its own previously allowed walking session only.
+// An independent pause/lock/hide/revocation during loading supersedes it.
+export function canResumeWalkingForm(saved,current){
+  return saved.granted===true&&saved.epoch===current.epoch&&current.revoked===true
+    &&current.committed===true&&current.live===true&&current.locked===false;
+}

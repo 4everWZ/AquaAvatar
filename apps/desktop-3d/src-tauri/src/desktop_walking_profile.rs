@@ -1,0 +1,71 @@
+use sha2::{Digest,Sha256};
+use std::{fs,io::Read,path::Path};
+
+pub(super) const PROFILE:&str="r18-flow-ground-walk";
+pub(super) const Q:&str="27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d";
+pub(super) const M:&str="95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe";
+pub(super) const NAV:&str="13e70391626f8b1cceb94431b3f84a9905323c429a41a5a18527cdbbac9d340d";
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct Marker{version:u8,profile:String,chibi_sha256:String,mature_sha256:String,navigation_sha256:String}
+
+fn matches_marker(bytes:&[u8])->bool{
+    bytes.len()<=512 && matches!(serde_json::from_slice::<Marker>(bytes),Ok(m)
+        if m.version==1&&m.profile==PROFILE&&m.chibi_sha256==Q&&m.mature_sha256==M&&m.navigation_sha256==NAV)
+}
+fn sha_matches(bytes:&[u8],expected:&str)->bool{
+    Sha256::digest(bytes).iter().map(|b|format!("{b:02x}")).collect::<String>()==expected
+}
+pub(super) fn verify_asset(form:&str,bytes:&[u8])->bool{
+    match form{"chibi"=>sha_matches(bytes,Q),"mature"=>sha_matches(bytes,M),_=>false}
+}
+pub(super) fn verify_navigation(bytes:&[u8])->bool{sha_matches(bytes,NAV)}
+fn regular(path:&Path,expect:Option<u64>)->bool{
+    fs::symlink_metadata(path).ok().is_some_and(|m|m.is_file()&&m.len()>0&&expect.is_none_or(|n|m.len()==n))
+        && path.canonicalize().ok().as_deref()==Some(path)
+}
+fn file_hash(path:&Path,expected:&str,len:u64)->bool{
+    if !regular(path,Some(len)){return false;}
+    let Ok(mut f)=fs::File::open(path)else{return false;};
+    let mut hash=Sha256::new();let mut buf=[0u8;64*1024];let mut total=0u64;
+    loop{match f.read(&mut buf){Ok(0)=>break,Ok(n)=>{total+=n as u64;if total>len{return false;}hash.update(&buf[..n]);},Err(_)=>return false}}
+    total==len&&hash.finalize().iter().map(|b|format!("{b:02x}")).collect::<String>()==expected
+}
+// Ordinary id, executable, exact desk-package marker, and permitted original
+// argv lane are checked by the owner before calling this read-only function.
+// Verify the pair once at startup, and each actual loaded byte array separately.
+pub(super) fn admitted(exe:&Path)->bool{
+    let Some(parent)=exe.parent().and_then(|p|p.canonicalize().ok())else{return false;};
+    let models=parent.join("models");
+    if models.canonicalize().ok().as_deref()!=Some(models.as_path()){return false;}
+    let path=models.join("walking-profile.json");
+    if !regular(&path,None)||fs::symlink_metadata(&path).ok().is_none_or(|m|m.len()>512){return false;}
+    let Ok(file)=fs::File::open(path)else{return false;};
+    let mut bytes=Vec::new();
+    if file.take(513).read_to_end(&mut bytes).is_err()||!matches_marker(&bytes){return false;}
+    file_hash(&models.join("chibi.glb"),Q,24_437_544)
+        &&file_hash(&models.join("mature.glb"),M,13_453_620)
+        &&file_hash(&models.join("navigation-policy.json"),NAV,19_791)
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn exact_version_profile_and_assets(){
+        let mut marker=serde_json::json!({"version":1,"profile":PROFILE,"chibiSha256":Q,
+            "matureSha256":M,"navigationSha256":NAV});
+        assert!(matches_marker(&serde_json::to_vec(&marker).unwrap()));
+        for key in ["chibiSha256","matureSha256","navigationSha256","profile"]{
+            let old=marker[key].clone();marker[key]="wrong".into();
+            assert!(!matches_marker(&serde_json::to_vec(&marker).unwrap()));marker[key]=old;
+        }
+        marker["version"]=2.into();assert!(!matches_marker(&serde_json::to_vec(&marker).unwrap()));
+        marker["version"]=1.into();marker["unexpected"]=true.into();
+        assert!(!matches_marker(&serde_json::to_vec(&marker).unwrap()));
+        assert!(!verify_asset("chibi",b"old"));assert!(!verify_asset("mature",b"wrong"));
+        assert!(!verify_asset("other",b""));assert!(!verify_navigation(b"wrong weights"));
+        assert!(!admitted(Path::new("missing/Aqua.exe")));
+    }
+}
