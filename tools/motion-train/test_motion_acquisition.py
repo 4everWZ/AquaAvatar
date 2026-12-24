@@ -108,6 +108,7 @@ class AcquisitionReceiptTests(unittest.TestCase):
     def test_video_only_keeps_observed_times_masks_and_no_metric_depth(self):
         with TemporaryDirectory() as tmp:
             d=Path(tmp); labels=d/"labels.json"; out=d/"output.json"
+            media=d/"fixture.mp4"; media.write_bytes(b"decoded PTS supplied by fixture")
             labels.write_text(json.dumps({"character":"synthetic","action":"look","provenance":"unit fixture",
                 "camera":"uncalibrated","dimensions":[20,12],"frameCount":4,
                 "events":[{"event":"look","frames":[1,3],"evidence":"visible"}],
@@ -116,8 +117,10 @@ class AcquisitionReceiptTests(unittest.TestCase):
                     {"frame":3,"xy":None,"confidence":0}]}}}),encoding="utf-8")
             with patch("motion_acquisition.probe_video",return_value=(20,12,np.array([4,4.04,4.12,4.19]))), \
                     patch("motion_acquisition.decode_grey",side_effect=AssertionError("no tracker selected")), redirect_stdout(io.StringIO()):
-                video_observations("unused.mp4",labels,out)
+                video_observations(media,labels,out)
             observed=json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(observed["sourceIdentity"],hashlib.sha256(media.read_bytes()).hexdigest())
+            self.assertEqual(observed["annotationBinding"],"legacy-unbound")
             np.testing.assert_allclose(observed["timestampsSeconds"],[0,.04,.12,.19])
             np.testing.assert_allclose(observed["events"][0]["observedTimeBracketSeconds"],[.04,.19])
             rows=observed["observations"]["wrist"]["rows"]

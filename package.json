@@ -8,7 +8,7 @@
   },
   "scripts": {
     "desktop:run": "cargo run --locked --manifest-path apps/desktop-3d/src-tauri/Cargo.toml --features desktop-tauri",
-    "motion:test-acquisition": "uv run --project tools/motion-train --locked python -B -m unittest discover -s tools/motion-train -p test_motion_acquisition.py",
+    "motion:test-acquisition": "uv run --project tools/motion-train --locked python -B -m unittest discover -s tools/motion-train -p \"test_*.py\"",
     "motion:train-navigation": "uv run --project tools/motion-train --locked python -B tools/motion-train/train_navigation.py",
     "motion:evaluate-navigation": "node tools/motion-train/evaluate_navigation.mjs",
     "art:harness": "uv run --project tools/art-pipeline --locked --offline python -B tools/art-pipeline/harness/run_harness.py",

@@ -5,6 +5,7 @@ Raw pose / pixel observations remain local. Known synthetic geometry is distinct
 from video-only annotations. Missing depth/contact is unknown, never zero.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import struct
@@ -21,6 +22,20 @@ def write_json(path, value):
     with Path(path).open("x", encoding="utf-8") as f:
         json.dump(value, f, ensure_ascii=False, indent=2, allow_nan=False)
         f.write("\n")
+
+
+def video_identity(path):
+    """Distinguish different takes with identical resolution, count and PTS."""
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def compare_video_identity(record, identity):
+    if "sourceIdentity" not in record:
+        return "legacy-unbound"
+    if record["sourceIdentity"] != identity:
+        raise ValueError("Video source identity mismatch")
+    return "exact-original"
 
 
 def probe_video(path):
@@ -95,12 +110,15 @@ def trace_between(frames, start, stop, point):
 
 def video_observations(video, labels, out):
     source = read_json(labels)
+    identity = video_identity(video)
+    binding = compare_video_identity(source, identity)
     width, height, pts = probe_video(video)
     count = len(pts)
     if source.get("dimensions") != [width, height] or source.get("frameCount") != count:
         raise ValueError("Annotation source mismatch")
     frames = decode_grey(video, width, height, count) if any(t.get("patchTrack") for t in source["tracks"].values()) else None
-    result = dict(schema="motion-observation-v0", sourceKind="video", character=source["character"],
+    result = dict(schema="motion-observation-v0", sourceKind="video", sourceIdentity=identity,
+                  annotationBinding=binding, character=source["character"],
                   action=source["action"], dimensions=[width,height], frameCount=count,
                   camera=source["camera"], worldUnit=None, rootTrajectory=None,
                   jointRotations=None, footContacts=None, force=None,
