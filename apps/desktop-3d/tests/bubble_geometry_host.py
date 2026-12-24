@@ -918,6 +918,8 @@ def main():
                     if result.value or not receipt or receipt.get('passed') is not True:
                         raise RuntimeError('Packaged hand-toy interaction failed: '+str((receipt or {}).get('report','no verified receipt')))
                     witness=json.loads(receipt['report'])
+                    marker=exe.parent/'models'/'walking-profile.json' if opts.package else None
+                    rounded_tail=bool(marker and marker.is_file() and json.loads(marker.read_text(encoding='utf-8-sig')).get('profile')=='r18-contact-phase-mature-rounded')
                     for form in ('chibi','mature'):
                         entries={r['case']:r for r in witness['rows'] if r.get('form')==form}
                         expected={'actual rendered touch','opposite visible hand','owner nudge','chat cancellation','expired display frame'}
@@ -929,7 +931,9 @@ def main():
                         if opts.with_own_hand_journey:
                             for case in ('actual rendered touch','opposite visible hand','spontaneous hand play after real walk'):
                                 a=entries[case].get('attention')
-                                if not a or not all(a.get(k) for k in ('contactBound','directionObserved','followObserved','recovered','supportKept')):
+                                tail=(a or {}).get('tailRest') or {}
+                                tail_ok=form!='mature' or not rounded_tail or tail.get('ok') is True and (tail.get('held') is True or case=='spontaneous hand play after real walk' and tail.get('handoff') is True)
+                                if not a or not tail_ok or not all(a.get(k) for k in ('contactBound','directionObserved','followObserved','recovered','supportKept')):
                                     dst=runtime/'hand-play-initiative';dst.mkdir(parents=True,exist_ok=True)
                                     (dst/'air-ball-attention-rejected.json').write_text(json.dumps(witness,ensure_ascii=False,indent=2),encoding='utf-8')
                                     raise AssertionError((form,case,a))

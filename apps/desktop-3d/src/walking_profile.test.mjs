@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {canResumeWalkingForm,selectWalking,selectRestProfile,WALKING_MODELS,WALKING_PROFILE,CONTACT_PHASE_PROFILE,ROUNDED_CONTACT_PHASE_PROFILE,MATURE_ROUNDED_SHA,walkingModelDigest} from './walking_profile.mjs';
+import {canResumeWalkingForm,selectWalking,selectRestProfile,standingTailBound,WALKING_MODELS,WALKING_PROFILE,CONTACT_PHASE_PROFILE,ROUNDED_CONTACT_PHASE_PROFILE,MATURE_ROUNDED_SHA,walkingModelDigest} from './walking_profile.mjs';
 import {createGroundCalibration} from './ground_scale.mjs';
 import {createMotionEngine} from '../../../packages/motion-engine/index.mjs';
 import {parseGlbBrowser} from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
@@ -42,6 +42,19 @@ test('ordinary walking selection is exact, form-specific and independent of veri
     assert.equal(control.ordinary,false);
     assert.equal(control.support,['support','footfall','qslow','qstride'].includes(mode));
     assert.equal(control.footfall(form),mode==='footfall');
+  }
+});
+
+test('the grounded Mature tail is bound to the loaded rig, independent of the hand and observer privileges',()=>{
+  const m=MATURE_ROUNDED_SHA, pair=ROUNDED_CONTACT_PHASE_PROFILE;
+  assert.equal(standingTailBound('mature',m,pair),true);
+  const witnessed=selectWalking({anatomicalRestProfile:pair});
+  assert.equal(witnessed.ordinary,false);
+  assert.equal(standingTailBound('mature',m,witnessed.profile,pair),true);
+  for(const args of [['chibi',m,pair],['mature',WALKING_MODELS.mature,pair],
+    ['mature',null,pair],['mature',m,null],['mature',m,null,'unregistered'],
+    ['mature',m,CONTACT_PHASE_PROFILE,pair]]){
+    assert.equal(standingTailBound(...args),false);
   }
 });
 

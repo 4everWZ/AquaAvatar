@@ -1,4 +1,6 @@
 import {getAirBallArmBindings} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
+import {matureTailRestWitness} from './check_anatomical_touch.mjs';
+import {ROUNDED_CONTACT_PHASE_PROFILE} from './walking_profile.mjs';
 import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 const subtract=(a,b)=>a.map((x,i)=>x-b[i]),dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
 const distance=(a,b)=>Math.hypot(...subtract(a,b)),unit=a=>{const l=Math.hypot(...a);return l>1e-8?a.map(x=>x/l):null;};
@@ -23,7 +25,12 @@ export function createHandBallLookObserver(h){
   const ball=draw.handBall,root=[...pose.rootPosition],target=owner.target;
   const expected=ball&&ball.center.map((v,i)=>(v-eye[i])/asset.height+root[i]+(i===1?EYE_HEIGHT:0));
   const uv=ball&&h.project(ball.center);
-  return {at:performance.now(),form:h.form(),modelEpoch:owner.modelEpoch,meshEpoch:draw.meshEpoch,drawId:draw.id,height:asset.height,root,rootYaw:pose.rootYaw,loc:pose.locomotion,
+  let tail=null;
+  if(h.form()==='mature'&&h.restProfile===ROUNDED_CONTACT_PHASE_PROFILE){
+   const x=matureTailRestWitness(asset,draw,h.camera(),pose);
+   if(x)tail={authored:x.authoredRest,ok:x.ok,vertices:['L','R'].map(k=>x.leaves[k].points.map(p=>p.vertex)),low:['L','R'].map(k=>x.leaves[k].minMm)};
+  }
+  return {at:performance.now(),tail,form:h.form(),modelEpoch:owner.modelEpoch,meshEpoch:draw.meshEpoch,drawId:draw.id,height:asset.height,root,rootYaw:pose.rootYaw,loc:pose.locomotion,
    head:p(head),eye,hb,cb,headYaw:pose.headYaw,headPitch:pose.headPitch,gaze:{...pose.gaze},feet:feet.map(p),planted:['L','R'].map(side=>pose.footContacts?.[side]?.planted===true),
    wrists:{L:p(arms.L[2]),R:p(arms.R[2])},reach:pose.toyReach?.weight??0,side:pose.toyReach?.side??null,ball:ball?{...ball,uv}:null,
    target:target?[...target]:null,targetError:target&&expected?distance(target,expected):null};
@@ -64,10 +71,10 @@ export function createHandBallLookObserver(h){
    const s=read();if(!optional)assert(!s.ball&&!s.target,'old ball/gaze survived ready or form switch');
    if(!s.ball&&!s.target&&s.loc==='ground')baseline=seed(s,'actual prior no-ball draw');
   },
-  begin(offer,picture){
+  begin(offer,picture,afterWalk=false){
    const p=h.frame(),owner=h.lookState();
    const b=baseline?.s.form===h.form()&&baseline.s.modelEpoch===owner.modelEpoch&&distance(p.rootPosition,baseline.s.root)<.02&&Math.abs(p.rootYaw-baseline.s.rootYaw)<.1?baseline:null;
-   session={lease:offer.lease,base:b,picture,images:{},early:[],samples:[],offer:null,firstReach:null,approach:null,contact:null,follow:null,followAttempts:0,nextFollowAt:0};baseline=null;
+   session={lease:offer.lease,base:b,picture,afterWalk,images:{},early:[],samples:[],offer:null,firstReach:null,approach:null,contact:null,follow:null,followAttempts:0,nextFollowAt:0};baseline=null;
   },
   draw(){
    const a=session,life=h.state();if(!a||!life||life.lease!==a.lease)return;
@@ -133,6 +140,17 @@ export function createHandBallLookObserver(h){
     movedBallMm:a.follow?Math.round(distance(a.follow.ball.center,receipt.from)*100000)/100:null,
     maxFootMm:samples.length?Math.round(Math.max(...samples.map(s=>s.footTravelMm))*1000)/1000:null,
     maxRootMm:samples.length?Math.round(Math.max(...samples.map(s=>s.rootTravel))*100000)/100:null};
+   if(h.form()==='mature'&&h.restProfile===ROUNDED_CONTACT_PHASE_PROFILE){
+    // Keeping the established standing curve throughout a hand-only action is
+    // distinct from recovering it naturally after the locomotion owner retires.
+    const rows=[before,...phases].map(s=>s?.tail);
+    const sampled=rows.every(t=>t&&t.low.every(y=>Number.isFinite(y)&&y>=0)&&JSON.stringify(t.vertices)===JSON.stringify(rows[0]?.vertices));
+    const recoveredTail=rest?.tail?.ok===true;
+    const held=rows.every(t=>t?.ok===true);
+    const handoff=!!(a.afterWalk&&sampled&&before&&!before.tail?.ok&&recoveredTail&&rows.slice(1).every(t=>Math.max(...t.low)<=Math.max(...before.tail.low)+8));
+    report.tailRest={ok:sampled&&recoveredTail&&(held||handoff),held,handoff,vertices:rows[0]?.vertices,
+     draws:[before,...phases].map(s=>s?.drawId??null),owned:rows.map(t=>t?.authored??null),clearanceMm:rows.map(t=>t?.low.map(mm)??null)};
+   }
    if(a.picture&&a.images.offer&&a.images.reach&&a.images.follow&&a.images.recover)pictures.set(h.form(),{images:a.images,report});
    session=null;return report;
   },
@@ -310,7 +328,7 @@ export async function checkAirBall(h){
    if(miss)throw Error('valid invitation had no grounded visible hand reach '+JSON.stringify({form,from:t0,motion,arrivalRevision:arrival?.revision,miss}));
    const b=h.state();
    if(b&&b.lease!==ownerLease){assert(demonstrationFaded&&motion&&arrival,'hand toy placed without a prior real walk and arrival');offered=b;
-    attention?.begin(b,false);h.render();attention?.draw();placedImage=cloneVisible(document.querySelector('canvas'));break;}
+    attention?.begin(b,false,true);h.render();attention?.draw();placedImage=cloneVisible(document.querySelector('canvas'));break;}
    await sleep(motion?16:40);
   }
   if(!offered)throw Error('self-play did not produce a fresh local hand toy '+JSON.stringify({form,t0,initialRoute:initialRoute??null,demonstrationFaded,motion,arrival,life:latest&&{posture:latest.posture,energy:latest.energy,revision:latest.revision,decision:latest.last_decision,recent:latest.recent_motion.slice(-1)},opportunities,events:h.trace().slice(-6)}));

@@ -17,9 +17,10 @@ pub(super) fn configure(host:&mut DesktopHostState,app_id:&str,idle_observer:boo
         host.combined_q_desk_package=std::env::current_exe().ok().is_some_and(|exe|
             combined_q_packaged_marker(app_id,&exe,&args,!args.is_empty()&&(packaged_own_desk_check()||walk_verification::desk_admitted(app_id)||walk_verification::package_admitted(app_id)||idle_observer)));
         host.walking_profile=if host.combined_q_desk_package{std::env::current_exe().ok().and_then(|exe|walking_profile::admitted(&exe))}else{None};
-        // The guarded mouse observer reads the actual paired rig for its existing
-        // seated-grip solve only. It cannot authorize walking, a desk, or idle cadence.
-        if verification::anatomical_touch_live_path(){
+        // Both private observers inspect a physical presentation already in the
+        // same signed pair. Neither obtains a walking, desk or idle-cadence grant.
+        let hand_observer=verification::packaged_air_ball_check()&&args.iter().any(|a|a=="--with-own-hand-journey");
+        if verification::anatomical_touch_live_path()||hand_observer{
             host.anatomical_rest_profile=std::env::current_exe().ok().and_then(|exe|{
                 (exe.file_name().is_some_and(|n|n.eq_ignore_ascii_case("Aqua.exe"))&&combined_q_marker_in_package(&exe))
                     .then(||walking_profile::admitted(&exe)).flatten()

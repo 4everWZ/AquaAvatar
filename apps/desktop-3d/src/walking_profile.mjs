@@ -26,6 +26,12 @@ export function selectWalking(status){
     footfall:form=>form==='mature'&&(ordinary||trial?.mode==='footfall'&&trial.form==='mature')});
 }
 
+// A calibrated standing-tail shape belongs to the loaded body, not to the
+// reading or reaching hand. Private witnesses can only inspect the native
+// package's registered pair; they cannot turn on walking or a model variant.
+export const standingTailBound=(form,digest,ordinaryProfile,witnessedProfile=null)=>
+  form==='mature'&&digest===MATURE_ROUNDED_SHA&&(ordinaryProfile??witnessedProfile)===ROUNDED_CONTACT_PHASE_PROFILE;
+
 // The admissions below refer to the shelves of the two *actual* source rigs.
 // The ordinary signed package and named native witnesses share the same actor code.
 export function selectRestProfile(form, digest, {ordinary=false, profile=undefined, verifyFloor=false, verifyRead=false, verifyReadProfile=null, verifyEmptyArms=false}={}) {
