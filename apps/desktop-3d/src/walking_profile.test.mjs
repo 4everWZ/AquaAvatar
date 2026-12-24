@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {canResumeWalkingForm,selectWalking,selectRestProfile,WALKING_MODELS,WALKING_PROFILE} from './walking_profile.mjs';
+import {canResumeWalkingForm,selectWalking,selectRestProfile,WALKING_MODELS,WALKING_PROFILE,CONTACT_PHASE_PROFILE} from './walking_profile.mjs';
 import {createGroundCalibration} from './ground_scale.mjs';
 import {createMotionEngine} from '../../../packages/motion-engine/index.mjs';
 import {parseGlbBrowser} from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
@@ -21,6 +21,13 @@ test('ordinary walking selection is exact, form-specific and independent of veri
   assert.equal(ordinary.footfall('mature'),true);
   assert.equal(ordinary.footfall('chibi'),false);
   assert.equal(ordinary.qCruiseMode,undefined);
+  assert.equal(ordinary.contactPhase('chibi'),false);
+  for(const groundWalkCheck of [undefined,{mode:'package',form:'chibi'}]){
+    const next=selectWalking({walkingProfile:CONTACT_PHASE_PROFILE,groundWalkCheck});
+    assert.equal(next.contactPhase('chibi'),true);assert.equal(next.contactPhase('mature'),false);
+    assert.equal(next.footfall('mature'),true);assert.equal(next.footfall('chibi'),false);
+  }
+  assert.equal(selectWalking({walkingProfile:CONTACT_PHASE_PROFILE,groundWalkCheck:{mode:'baseline',form:'chibi'}}).contactPhase('chibi'),false);
   for(const form of ['chibi','mature']){
     const observed=selectWalking({walkingProfile:WALKING_PROFILE,groundWalkCheck:{mode:'package',form}});
     assert.equal(observed.ordinary,true);

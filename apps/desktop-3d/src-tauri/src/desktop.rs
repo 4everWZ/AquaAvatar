@@ -368,11 +368,11 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         let args=std::env::args().skip(1).collect::<Vec<_>>();
         host.combined_q_desk_package=std::env::current_exe().ok().is_some_and(|exe|
             combined_q_packaged_marker(&app.config().identifier,&exe,&args,!args.is_empty()&&(packaged_own_desk_check()||walk_verification::desk_admitted(&app.config().identifier)||walk_verification::package_admitted(&app.config().identifier)||idle_observer)));
-        host.walking_profile=host.combined_q_desk_package && std::env::current_exe().ok().is_some_and(|exe|walking_profile::admitted(&exe));
-        if walk_verification::package_args(&args)&&!host.walking_profile{return Err("此包没有经过复核的普通散步配置。".into());}
+        host.walking_profile=if host.combined_q_desk_package{std::env::current_exe().ok().and_then(|exe|walking_profile::admitted(&exe))}else{None};
+        if walk_verification::package_args(&args)&&host.walking_profile.is_none(){return Err("此包没有经过复核的普通散步配置。".into());}
         // A research combination is an explicit package artifact, not a new observer flag.
-        let rear_trial_marker=host.walking_profile&&std::env::current_exe().ok().is_some_and(|exe|idle_profile::rear_trial_marker(&exe));
-        let chart_ok=host.walking_profile&&host.combined_q_desk_package
+        let rear_trial_marker=host.walking_profile.is_some()&&std::env::current_exe().ok().is_some_and(|exe|idle_profile::rear_trial_marker(&exe));
+        let chart_ok=host.walking_profile.is_some()&&host.combined_q_desk_package
             && std::env::current_exe().ok().is_some_and(|exe|rear_hair::read_chart(&exe).is_some());
         host.rear_hair_quiet_idle_trial=rear_trial_marker&&chart_ok;
         // Baseline/support never paint; the existing exact private idle observer may use
@@ -383,7 +383,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         let classic=rear_hair::classic(&args);
         let color_allows_idle=if rear_trial_marker{host.rear_hair_quiet_idle_trial&&!classic}else{!host.reviewed_rear_hair||classic};
         let idle=if host.combined_q_desk_package&&color_allows_idle {
-            std::env::current_exe().ok().and_then(|exe|idle_args.as_ref().and_then(|a|idle_profile::admitted(&exe,a,idle_observer,host.walking_profile,host.rear_hair_quiet_idle_trial)))
+            std::env::current_exe().ok().and_then(|exe|idle_args.as_ref().and_then(|a|idle_profile::admitted(&exe,a,idle_observer,host.walking_profile.is_some(),host.rear_hair_quiet_idle_trial)))
         }else{None};
         host.ordinary_idle_profile=idle.is_some();
         host.ordinary_idle_dual=idle==Some(idle_profile::DUAL_PROFILE);
@@ -506,7 +506,7 @@ pub fn navigation_weights(state:State<'_,DesktopHostState>) -> Result<serde_json
         .unwrap_or_else(|| local_dir().join("models"))
         .join("navigation-policy.json");
     let bytes = std::fs::read(path).map_err(|_| "本机导航权重未生成。")?;
-    if state.walking_profile&&!walking_profile::verify_navigation(&bytes){return Err("试用散步权重已变更。".into());}
+    if state.walking_profile.is_some()&&!walking_profile::verify_navigation(&bytes){return Err("试用散步权重已变更。".into());}
     serde_json::from_slice(&bytes).map_err(|_| "本机导航权重损坏。".into())
 }
 
@@ -683,14 +683,14 @@ pub fn avatar_asset(window:Window,state:State<'_,DesktopHostState>,form: String,
         )?,
     };
     let bytes=std::fs::read(path).map_err(|_|"本地模型不可用。")?;
-    if state.walking_profile&&!walking_profile::verify_asset(&form,&bytes){return Err("试用散步形态已变更。".into());}
+    if state.walking_profile.is_some()&&!walking_profile::verify_asset(&form,&bytes){return Err("试用散步形态已变更。".into());}
     if let Some((g,f))=load{
         let profile=actual_desk_profile(f,&bytes,state.mature_desk_trial,state.combined_q_desk_trial||state.combined_q_desk_package);
         let mut gate=state.desk_load.lock().map_err(|_|"无法读取形态装载状态。")?;
         if !gate.read(g,f,profile){return Err("旧形态装载结果。".into());}
         // The existing walking_profile::verify_asset above already validated
         // the exact M byte array. This flag does not create a DeskProfile.
-        if state.ordinary_idle_dual&&state.walking_profile&&f==DeskForm::Mature
+        if state.ordinary_idle_dual&&state.walking_profile.is_some()&&f==DeskForm::Mature
             &&!gate.certify_mature_idle_read(g){return Err("旧常规版静息绑定。".into());}
     }
     Ok(tauri::ipc::Response::new(bytes))
@@ -700,7 +700,7 @@ pub fn avatar_asset(window:Window,state:State<'_,DesktopHostState>,form: String,
 #[tauri::command]
 pub fn avatar_q_rear_hair_chart(window:Window,state:State<'_,DesktopHostState>,model_epoch:u64)->Result<tauri::ipc::Response,String>{
     if window.label()!="main"||window.app_handle().config().identifier!=PREVIEW_ID||!state.preview_air_ball
-        ||!state.walking_profile||!state.combined_q_desk_package||!state.reviewed_rear_hair
+        ||state.walking_profile.is_none()||!state.combined_q_desk_package||!state.reviewed_rear_hair
         ||rear_hair::classic(&std::env::args().skip(1).collect::<Vec<_>>()){
         return Err("当前窗口没有复核后发图权限。".into());
     }
@@ -855,12 +855,12 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     result["anatomicalTouchCheck"]=(state.preview_air_ball && verification::anatomical_touch_check()).into();
     result["anatomicalTouchLivePath"]=(state.preview_air_ball && verification::anatomical_touch_live_path()).into();
     result["groundWalkCheck"]=walk_verification::status(&app.config().identifier,&state);
-    if state.walking_profile{
-        result["walkingProfile"]=walking_profile::PROFILE.into();
+    if let Some(profile)=state.walking_profile{
+        result["walkingProfile"]=profile.into();
         let classic=rear_hair::classic(&std::env::args().skip(1).collect::<Vec<_>>());
         if state.reviewed_rear_hair||classic{result["rearHairPaint"]=serde_json::json!({"available":state.reviewed_rear_hair,"enabled":state.reviewed_rear_hair&&!classic,"classic":classic,"chartSha256":rear_hair::CHART_SHA,"quietIdleTrial":state.rear_hair_quiet_idle_trial});}
     }
-    if state.walking_profile&&walk_verification::package_admitted(&app.config().identifier)&&walk_verification::desk_admitted(&app.config().identifier){
+    if state.walking_profile.is_some()&&walk_verification::package_admitted(&app.config().identifier)&&walk_verification::desk_admitted(&app.config().identifier){
         let ctl=state.control.lock().map_err(|_|"Cannot read private owner control")?;
         result["walkOwnerControl"]=serde_json::json!({"generation":ctl.generation,"visible":ctl.visible,"allowed":ctl.allowed});
     }

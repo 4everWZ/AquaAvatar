@@ -1014,7 +1014,7 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
             const pelvis=world[bind.hips],q=bindRotation(pelvis).q;
             readingAnchor={target:add(positionOf(pelvis),rotateVector(q,arm.readingAnchor.offset)),q:quatMul(q,arm.readingAnchor.q)};
           }
-          for (const [index, orientation] of planArm(arm, entry, world[parent], pose, side, layered, mouth,readingAnchor)) {
+          for (const [index, orientation] of planArm(arm, entry, world[parent], pose, side, layered, mouth,readingAnchor,pose.phaseMotion?.form==='chibi'&&pose.phaseMotion.weight>0&&bind.hips>=0?positionOf(world[bind.hips]):null)) {
             armOrientations.set(index, orientation);
           }
         }
@@ -1077,6 +1077,14 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
       if (delta) {
         matrixTRS(local, entry.t, quatMul(entry.r, delta), entry.s);
         matrix = local;
+      }
+      const study=pose.phaseMotion,sourceQ=study?.orientations?.[nodes[i].name];
+      if(sourceQ){let q=sourceQ;
+        if(i===bind.hips){q=quatMul(study.hipDelta,entry.bind??bindRotation(entry.rest).q);}
+        else{const p=parent>=0?bindRotation(world[parent]).q:[0,0,0,1],normal=quatMul(p,bindRotation(matrix).q);
+          const same=normal.reduce((n,v,j)=>n+v*q[j],0)>=0?1:-1;
+          q=unit(normal.map((v,j)=>v*(1-study.weight)+q[j]*study.weight*same));}
+        const outQ=parent>=0?quatMul(quatInverse(bindRotation(world[parent]).q),q):q;matrixTRS(local,entry.t,outQ,entry.s);matrix=local;
       }
       const result = new Float32Array(16);
       if (parent >= 0) matrixMultiply(result, world[parent], matrix);

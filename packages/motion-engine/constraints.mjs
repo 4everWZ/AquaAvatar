@@ -381,17 +381,23 @@ export function createConstraintsLayer(options = {}) {
       const f = feet[side];
       if (!f.planted) {
         const planned=routeSupport?.plannedSwing?.side===side?routeSupport.plannedSwing:null;
-        f.swingT += dt / (planned?.duration ?? navigation?.swingDuration ?? SWING_DURATION);
+        const ownedArc=planned?.phaseArc;
+        if(ownedArc&&f.phaseArcToken!==ownedArc.token){f.phaseArcToken=ownedArc.token;f.startX=f.x;f.startZ=f.z;f.startY=f.y;f.swingT=0;}
+        if(!ownedArc&&f.phaseArcToken!==undefined){f.phaseArcToken=undefined;f.startX=f.x;f.startZ=f.z;f.startY=f.y;f.swingT=0;}
+        if(Number.isFinite(planned?.footPathProgress))f.swingT=Math.max(f.swingT,Math.min(1,planned.footPathProgress));
+        else f.swingT += dt / (planned?.duration ?? navigation?.swingDuration ?? SWING_DURATION);
         const [hipX,hipZ]=side==='L'?anchorL:anchorR;
         // A measured travelling swing keeps its committed landing until real
         // contact; a revoked route returns to the safe local replant owner.
         f.targetX = planned?.target[0] ?? hipX + leadX;
         f.targetZ = planned?.target[1] ?? hipZ + leadZ;
         const u = Math.min(1, f.swingT);
-        const s = u * u * (3 - 2 * u);
+        const arc=planned?.phaseArc,t=2*u-1;
+        const poly=c=>c[0]+c[1]*t+c[2]*t*t;
+        const s = arc?clamp(u*u*(3-2*u)+(u*(1-u))**2*poly(arc.horizontal),0,1):u*u*(3-2*u);
         const x = f.startX + (f.targetX - f.startX) * s;
         const z = f.startZ + (f.targetZ - f.startZ) * s;
-        const y = Math.sin(u * Math.PI) * (navigation?.footLift ?? 0.032);
+        const y = arc?(1-s)*(f.startY??0)+Math.max(0,Math.sin(u*Math.PI)*poly(arc.vertical))*Math.max(0,arc.lift-(f.startY??0)):(1-s)*(f.startY??0)+Math.sin(u * Math.PI) * (navigation?.footLift ?? 0.032);
         const delta = Math.hypot(x - f.x, y - f.y, z - f.z);
         const rate = learned && delta > 2.9 * dt ? 2.9 * dt / delta : 1;
         f.x += (x - f.x) * rate;
@@ -402,7 +408,7 @@ export function createConstraintsLayer(options = {}) {
           f.x = f.targetX;
           f.z = f.targetZ;
           f.y = 0;
-          f.swingT = 0;
+          f.swingT = 0;f.startY=0;f.phaseArcToken=undefined;
           lastFootSwap = side;
         }
       }
@@ -431,7 +437,7 @@ export function createConstraintsLayer(options = {}) {
         f.planted = false;
         f.swingT = 0;
         f.startX = f.x;
-        f.startZ = f.z;
+        f.startZ = f.z;f.startY=0;f.phaseArcToken=undefined;
         const planned=routeSupport?.plannedSwing?.side===pick?routeSupport.plannedSwing:null;
         f.targetX = planned?.target[0] ?? hipX + leadX;
         f.targetZ = planned?.target[1] ?? hipZ + leadZ;
@@ -795,8 +801,10 @@ export function createConstraintsLayer(options = {}) {
 
     const prevX = q[0];
     const prevZ = q[1];
-    q[0] = clamp(prevX + stepX, -rootXLimit, rootXLimit);
-    q[1] = clamp(prevZ + stepZ, JOINT_LIMITS[1][0], JOINT_LIMITS[1][1]);
+    const owned=controls.routeSupport?.supportRoot;
+    const validRoot=owned&&locomotion==='ground'&&controls.routeSupport.phase==='travel'&&Number.isFinite(owned.x)&&Number.isFinite(owned.z)&&Math.hypot(owned.x-prevX,owned.z-prevZ)<=maxStep+1e-9;
+    q[0] = clamp(validRoot?owned.x:prevX+stepX,-rootXLimit,rootXLimit);
+    q[1] = clamp(validRoot?owned.z:prevZ+stepZ,JOINT_LIMITS[1][0],JOINT_LIMITS[1][1]);
     const actualDx = q[0] - prevX;
     const actualDz = q[1] - prevZ;
     v[0] = actualDx / dt;

@@ -78,6 +78,7 @@ export function planLegs(bind, pose) {
       })) return null;
   const referenceWidth = Number.isFinite(pose.footReferenceHalfWidth) && pose.footReferenceHalfWidth > 0
     ? pose.footReferenceHalfWidth : .062;
+  const study=pose.phaseMotion;
   const reference = quatEuler(0, finite(pose.rootYaw), 0);
   const forward = rotateVector(reference, [0, 0, 1]);
   const right = rotateVector(reference, [1, 0, 0]);
@@ -90,7 +91,7 @@ export function planLegs(bind, pose) {
   // pelvis across its two planted feet, never slide a shoe to fake withdrawal.
   const lean=finite(pose.tactile?.lateral);
   const rocker=pose.strideProgression;
-  const pelvisShift=gait||lean||rocker?multiply(right, Math.max(-legLength*.08, Math.min(legLength*.08, (finite(gait?.lateral)+lean)*scale+finite(rocker?.lateral)))):[0,0,0];
+  const pelvisShift=study?multiply(right,study.lateral):(gait||lean||rocker||pose.stanceTransfer!=null?multiply(right,Math.max(-legLength*(pose.stanceTransfer!=null?.13:.08),Math.min(legLength*(pose.stanceTransfer!=null?.13:.08),(finite(pose.stanceTransfer??gait?.lateral)+lean)*scale+finite(pose.stanceTransfer!=null?0:rocker?.lateral)))):[0,0,0]);
   if(gait)pelvisOffset+=Math.max(-legLength*.036,Math.min(0,finite(gait.compression)*legLength));
   if(rocker)pelvisOffset+=Math.max(-legLength*.05,Math.min(0,finite(rocker.pelvisY)));
   const seated = Math.max(0, Math.min(1, finite(pose.activityPose?.seated)));
@@ -103,6 +104,7 @@ export function planLegs(bind, pose) {
   // The source ankle contacts and each shoe's original sole height stay fixed.
   if (bind.naturalStance) pelvisOffset -= legLength*.0015*(1-progress(seated, .08, .6));
   pelvisOffset += (seatDrop-pelvisOffset)*progress(seated, .10, .97);
+  if(study)pelvisOffset=pelvisOffset*(1-study.weight)+((bind.naturalStance?-legLength*.0015:0)+study.pelvisY)*study.weight;
   const targets = {};
   for (const side of ['L', 'R']) {
     const binding = bind.legs[side];
@@ -111,12 +113,12 @@ export function planLegs(bind, pose) {
     const restX = side === 'L' ? -referenceWidth : referenceWidth;
     const root = pose.rootPosition;
     let footHeight = (foot.y - Math.max(0, root[1])) * scale;
-    if (!foot.planted && footHeight > 0) footHeight = soften(footHeight, legLength*.14);
+    if (!foot.planted && footHeight > 0) footHeight=study?.feet?.[side]?.admitted?Math.max(footHeight,study.feet[side].up):soften(footHeight,legLength*.14);
     const stanceZ=binding.stance?.neutralZ??ankle[2];
     let target = [ankle[0] + (foot.x-root[0]-restX)*scale, ankle[1]+footHeight, stanceZ+(foot.z-root[2])*scale];
     const roll=rocker?.feet?.[side];
     if(roll){const fw=rotateVector(reference,[roll.dir[0],0,roll.dir[1]]);target=add(target,[fw[0]*roll.ahead,roll.up,fw[2]*roll.ahead]);}
-    const hip = add(add(pivot, rotateVector(reference, subtract(binding.positions[0], pivot))),pelvisShift);
+    const hip = add(add(pivot, rotateVector(study?.hipDelta??reference, subtract(binding.positions[0], pivot))),pelvisShift);
     const step = side === 'L' ? progress(seated, .025, .46) : progress(seated, .46, .895);
     // Establish both feet in front of the seat by transferring one support
     // at a time. Reversing the continuous progression also reverses this
@@ -128,7 +130,7 @@ export function planLegs(bind, pose) {
     target = mix(target, seatFoot, step);
     target[1] += legLength*.055*Math.sin(Math.PI*step);
     const planted = step <= .001 ? foot.planted : step >= .999;
-    if (planted) {
+    if (planted||study) {
       const horizontal = Math.hypot(target[0]-hip[0], target[2]-hip[2]);
       const reach = binding.lengths[0]+binding.lengths[1]-1e-5;
       const maxHipHeight = target[1]+Math.sqrt(Math.max(0, reach*reach-horizontal*horizontal));
@@ -150,13 +152,17 @@ export function planLegs(bind, pose) {
     const stance = binding.stance;
     const expected = stance ? stance.stand+(stance.seated-stance.stand)*progress(seated,.10,.85) : 0;
     const flexion = stance ? add(multiply(forward,Math.cos(expected)),multiply(right,stance.sign*Math.sin(expected))) : forward;
-    const solved = solveLimb(binding, hip, target, reference, flexion, !!stance);
+    let pole=flexion;
+    if(study?.knees?.[side]){const measured=unit(mix(flexion,study.knees[side],study.weight)),c=dot(measured,unit(flexion));
+      pole=c>=.65?measured:unit(add(multiply(unit(flexion),.65),multiply(unit(rejectAlong(measured,flexion)),Math.sqrt(1-.65*.65))));}
+    const solved = solveLimb(binding, hip, target, reference, pole, !!stance);
     for (let i = 0; i < 2; i++) orientations.set(binding.indexes[i], solved.orientations[i]);
     const toeCorrection = stance ? quatAxisAngle([0,1,0],stance.sign*stance.shoe-stance.bindToeYaw) : [0,0,0,1];
     let ankleQ = quatMul(reference, quatMul(toeCorrection,binding.orientations[2]));
     const roll=rocker?.feet?.[side];
     if(roll){const axis=rotateVector(reference,[roll.dir[1],0,-roll.dir[0]]);ankleQ=quatMul(quatAxisAngle(axis,roll.pitch),ankleQ);}
-    if (!planted&&!roll) {
+    if(study?.feet?.[side]?.admitted&&!planted)ankleQ=quatMul(quatAxisAngle(rotateVector(reference,[1,0,0]),study.feet[side].pitch),ankleQ);
+    if (!planted&&!roll&&!study?.feet?.[side]?.admitted) {
       const axis = rotateVector(reference, [1, 0, 0]);
       const swing = soften(pose['legSwing'+side] * .16, .12);
       ankleQ = quatMul(quatAxisAngle(axis, swing), ankleQ);
@@ -169,7 +175,7 @@ export function planLegs(bind, pose) {
   return { pelvisOffset, pelvisShift, orientations, skirtSwing };
 }
 
-export function planArm(binding, upper, parentWorld, pose, side, folded, mouth, readingAnchor) {
+export function planArm(binding, upper, parentWorld, pose, side, folded, mouth, readingAnchor, hipForRail) {
   const reference = quatMul(bindRotation(parentWorld).q, binding.inverseParentBind);
   const shoulder = [0, 1, 2].map(axis =>
     parentWorld[axis]*upper.t[0]+parentWorld[4+axis]*upper.t[1]+parentWorld[8+axis]*upper.t[2]+parentWorld[12+axis]);
@@ -257,7 +263,33 @@ export function planArm(binding, upper, parentWorld, pose, side, folded, mouth, 
   // Free wrists use the same measured bend interpolation as the source arm. At low weight the
   // pole continuously becomes the ORIGINAL activity elbow, not an abrupt forced branch.
   const freeElbow=freeArm>0?mix(elbow,[sign*.62,-.77,-.13],freeArm):elbow;
-  const solved = solveLimb(binding, shoulder, target, reference, explicitPole??rotateVector(reference, freeElbow),Boolean(explicitPole));
+  const poleWorld=explicitPole??rotateVector(reference,freeElbow);
+  let solved=solveLimb(binding,shoulder,target,reference,poleWorld,Boolean(explicitPole));
+  // Q free-arm clearance against the measured skirt/cuff envelope in the
+  // pelvis yaw frame. The shoulder and its source counterrotation stay owned
+  // by the body. Move the wrist goal only on violation of either material
+  // support plane, with the existing arm lengths and elbow flexion.
+  if(hipForRail&&pose.phaseMotion?.weight>0&&freeArm>.001&&!explicitPole&&!readingAnchor&&!pose.toyReach&&!pose.ownedForearmSupport&&!pose.ownedForearmEgress){
+    const yawFrame=quatEuler(0,finite(pose.rootYaw),0);
+    const normal=rotateVector(yawFrame,[sign*.59301873,.77548604,.21667992]);
+    const project=v=>dot(subtract(v,hipForRail),normal);
+    const deficit=s=>Math.max(0,.157-project(mix(s.middle,s.end,.4)),.153-project(s.end));
+    const need=deficit(solved);
+    if(need>0){
+      // A forward-biased material separation leaves the arm near its own
+      // side, avoiding driving the cuff outward/up toward the ear.
+      const correction=rotateVector(yawFrame,unit([sign*.48,.69,.54]));
+      const at=d=>solveLimb(binding,shoulder,add(target,multiply(correction,d)),reference,poleWorld,false);
+      let lo=0,hi=armLength*.43;
+      if(deficit(at(hi))<need){
+        for(let i=0;i<10;i++){
+          const mid=(lo+hi)/2;
+          if(deficit(at(mid))>1e-5)lo=mid;else hi=mid;
+        }
+        solved=at(hi*freeArm*progress(pose.phaseMotion.weight,.12,.55));
+      }
+    }
+  }
   const handDirection = unit(subtract(solved.end, solved.middle));
   let handQ = quatMul(rotationBetween(rotateVector(reference, binding.axes[1]), handDirection),
     quatMul(reference, binding.orientations[2]));

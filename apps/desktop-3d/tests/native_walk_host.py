@@ -128,7 +128,12 @@ def validate(profile, form, mode, mirrored=False, desk=False, finish='painted', 
     if mode=='package':
         travel=[f['rigPose'] for f in frames if f['phase']=='moving' and (f.get('rigPose',{}).get('routeSupport') or {}).get('phase')=='travel']
         need(travel and not any(f['routeSupport'].get('qCruise') for f in travel),'Wrong ordinary package policy')
-        need(any(f['routeSupport'].get('plannedSwing') for f in travel)==(form=='mature'),'Wrong form-specific footfall')
+        source=cfg.get('sourceSteps') is True
+        need(not source or form=='chibi','Unsupported source-step rig')
+        need(any(f['routeSupport'].get('plannedSwing') for f in travel)==(form=='mature' or source),'Wrong form-specific footfall')
+        if source:
+            need(any((f.get('phaseMotion') or {}).get('mode')=='swing' and (f['routeSupport'].get('plannedSwing') or {}).get('phaseArc') for f in travel),'No observed source-owned shoe swing')
+            need(any((f['routeSupport'].get('supportRoot') or {}).get('x') is not None for f in travel),'No observed source-owned world root')
         if form=='chibi':need(all((f.get('walkPelvisDrape') or {}).get('mode')=='owned' for f in travel),'Q garment ownership not observed')
         need(any((f.get('rigPose',{}).get('routeSupport') or {}).get('settled') for f in frames),'Ordinary final support unobserved')
     if mode in ('qslow','qstride'):

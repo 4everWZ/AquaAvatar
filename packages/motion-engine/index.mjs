@@ -457,7 +457,7 @@ export function createMotionEngine(options = {}) {
     const routeDecision=routeCalibrated?routeSupport?.begin({frame:lastFrame,target:routeTarget,nav:navigation,dt,yawRate:v[3],
       walking:currentMeta.dominantSkill==='walk'&&!activity&&activityValue[0]<.01&&!tail&&!tailSupport,
       eligible:explicitNavigation&&targetY===0&&options.navigationPolicyEnabled!==false}):null;
-    if(strideDriver)strideDriver.before(lastFrame,routeDecision,navigation,dt);
+    if(strideDriver)strideDriver.before(lastFrame,routeDecision,navigation,dt,routeTarget);
     // 3. Semi-implicit Euler integration from current (q, v, phase).
     const accel = pred.accel;
     // The phase-conditioned body network was trained on strides. In a

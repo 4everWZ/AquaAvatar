@@ -49,6 +49,15 @@ function delta(a,b,key){let vals=[];for(const region of Object.keys(a.points)){
  const x=a.points[region],y=b.points[region];if(!x.planted||!y.planted)continue;
  for(let i=0;i<x.rows.length;i++){const u=x.rows[i],v=y.rows[i];if(u.index!==v.index||!u.nearFloor||!v.nearFloor)continue;vals.push(Math.hypot(v[key][0]-u[key][0],v[key][1]-u[key][1]));}
  }return vals}
+// A sampled pose must not serialize the entire immutable skin/rig binding
+// once per frame. Keep the actual joint angles and form-local node indices.
+// Geometry witnesses below still evaluate the original, material-bound pose.
+export function snapshotWalkPose(pose){
+ const {cranialKinematic,...channels}=pose;
+ const out=JSON.parse(JSON.stringify(channels,(_k,v)=>ArrayBuffer.isView(v)?Array.from(v):v));
+ if(cranialKinematic)out.cranialTrace=Array.from(cranialKinematic.records,([index,v])=>[index,...v.angles]);
+ return out;
+}
 export function validNativeWalkPreset(cfg){
  if(!cfg||!['chibi','mature'].includes(cfg.form)||!['baseline','scale','body','support','footfall','qslow','qstride','package'].includes(cfg.mode)
    ||(cfg.mode==='footfall'&&cfg.form!=='mature')||(['qslow','qstride'].includes(cfg.mode)&&cfg.form!=='chibi')
@@ -61,7 +70,8 @@ export function validNativeWalkPreset(cfg){
 }
 export async function checkNativeWalk(h){
  // Each invocation is tied to a private run with one declared form/route/mode.
- const cfg=await h.begin(); // only host preset, actual fixture placement and nonce
+ const startPreset=await h.begin(); // only host preset, actual fixture placement and nonce
+ const cfg={...startPreset,sourceSteps:h.sourceSteps?.(startPreset.form)===true};
  if(!validNativeWalkPreset(cfg))throw Error('private fixed floor preset required');
  if(cfg.rafMode)return checkOrdinaryRafWalk(h,cfg);
  let pending;h.wire(action=>(pending=h.posture(action)));await h.permit(true);
@@ -83,7 +93,7 @@ export async function checkNativeWalk(h){
   if(!sameGeometry(n1,n2))throw Error('native rect moved during actual draw witness');
   const current=view().viewProjection();if(!current||current.frameId!==viewEvidence.frameId||current.meshEpoch!==viewEvidence.meshEpoch)throw Error('draw replaced during receipt');
   if(!near(n2.location,h.nav.measured(),.006))throw Error('native placement does not match latest actual readback');
-  const t=performance.now()-start;frames.push({t,sourceDraw:viewEvidence.frameId,meshEpoch:viewEvidence.meshEpoch,rgba:[cw,ch],sourceCanvas:[canvas.width,canvas.height],captureScale:drawScale,native:n2,root:frame.rootPosition,yaw:frame.rootYaw,velocity:frame.rootVelocity,locomotion:frame.locomotion,foot:frame.footContacts,rigPose:JSON.parse(JSON.stringify(frame,(_k,v)=>ArrayBuffer.isView(v)?Array.from(v):v)),phase:moveStarted?(ended===null?'moving':'after'):'before',points:points(asset,patch,frame,view(),n2)});
+  const t=performance.now()-start;frames.push({t,sourceDraw:viewEvidence.frameId,meshEpoch:viewEvidence.meshEpoch,rgba:[cw,ch],sourceCanvas:[canvas.width,canvas.height],captureScale:drawScale,native:n2,root:frame.rootPosition,yaw:frame.rootYaw,velocity:frame.rootVelocity,locomotion:frame.locomotion,foot:frame.footContacts,rigPose:snapshotWalkPose(frame),phase:moveStarted?(ended===null?'moving':'after'):'before',points:points(asset,patch,frame,view(),n2)});
   images.push(px);
   if(cfg.figureFinish==='skin-only'&&moveStarted&&ended===null&&frame.locomotion==='ground'&&frame.routeSupport?.phase==='travel'&&frame.routeSupport?.plannedSwing&&!skinWalk)skinWalk={pose:structuredClone(frame),sourceDraw:viewEvidence.frameId};
   const rear=h.rearHairReceipt?.();
@@ -121,7 +131,8 @@ export async function checkNativeWalk(h){
   const travelled=frames.filter(f=>f.phase==='moving'&&f.rigPose.routeSupport?.phase==='travel');
   if(!travelled.length||travelled.some(f=>f.rigPose.routeSupport?.qCruise)||
      (cfg.form==='mature'?!travelled.some(f=>f.rigPose.routeSupport?.plannedSwing)
-       :!travelled.every(f=>f.rigPose.walkPelvisDrape?.mode==='owned'||false)||travelled.some(f=>f.rigPose.routeSupport?.plannedSwing)))
+       :!travelled.every(f=>f.rigPose.walkPelvisDrape?.mode==='owned'||false)||travelled.some(f=>f.rigPose.routeSupport?.plannedSwing)!==cfg.sourceSteps
+       ||(cfg.sourceSteps&&!travelled.some(f=>f.rigPose.phaseMotion?.mode==='swing'&&f.rigPose.routeSupport?.plannedSwing?.phaseArc))))
     throw Error('ordinary package did not select the measured form-specific policy');
   if(!frames.some(f=>f.rigPose.routeSupport?.settled))throw Error('ordinary package did not genuinely settle');
  }
@@ -317,7 +328,7 @@ async function checkOrdinaryRafWalk(h,cfg){
    const ve=d.view.viewProjection();if(!ve){captureError=Error('actual ordinary RAF view generation missing');return;}
    if(fences.length<8){const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);if(sync)fences.push({id,sync});}
    ctx.clearRect(0,0,cw,ch);ctx.drawImage(d.canvas,0,0,cw,ch);
-   const px=buffer.transferToImageBitmap(),f=JSON.parse(JSON.stringify(pose,(_k,v)=>ArrayBuffer.isView(v)?Array.from(v):v)),phase=moveStarted?(ended===null?'moving':'after'):'before';
+   const px=buffer.transferToImageBitmap(),f=snapshotWalkPose(pose),phase=moveStarted?(ended===null?'moving':'after'):'before';
    // Do not enter the normal body clock, wait for placement, or draw here.
    // One passive native sample is requested *after* the real draw. A sample
    // that races a different acknowledged position cannot establish a fixed-grid
@@ -326,7 +337,7 @@ async function checkOrdinaryRafWalk(h,cfg){
       const n=validateNative(raw),matched=near(n.location,d.measured,.75/d.physicalTravelPx);
       event({kind:'sample',id,at:performance.now(),sample:n,matched});
       if(!matched){px.close();dropped++;return;}
-      frames.push({t:at-start,sourceDraw:ve.frameId,meshEpoch:ve.meshEpoch,rgba:[cw,ch],sourceCanvas:[d.canvas.width,d.canvas.height],captureScale:drawScale,native:n,root:f.rootPosition,yaw:f.rootYaw,velocity:f.rootVelocity,locomotion:f.locomotion,foot:f.footContacts,rigPose:f,phase,ordinaryId:id,points:points(asset,registered,f,{projectPoint:p=>project(ve.vp,p)},n)});
+      frames.push({t:at-start,sourceDraw:ve.frameId,meshEpoch:ve.meshEpoch,rgba:[cw,ch],sourceCanvas:[d.canvas.width,d.canvas.height],captureScale:drawScale,native:n,root:f.rootPosition,yaw:f.rootYaw,velocity:f.rootVelocity,locomotion:f.locomotion,foot:f.footContacts,rigPose:f,phase,ordinaryId:id,points:points(asset,registered,{...f,cranialKinematic:pose.cranialKinematic},{projectPoint:p=>project(ve.vp,p)},n)});
       images.push(px);
    }).catch(e=>{px.close();captureError=e;}).finally(()=>{capturePending=null;});
  }
@@ -350,6 +361,8 @@ async function checkOrdinaryRafWalk(h,cfg){
    if(!moved.length||!acks.length||overflow)throw Error('ordinary native movement trace missing');
    const rendered=frames.filter(f=>f.phase==='moving'&&f.rigPose.routeSupport?.phase==='travel');
    if(!rendered.length||rendered.some(f=>f.rigPose.routeSupport?.qCruise)||!frames.some(f=>f.rigPose.routeSupport?.settled))throw Error('ordinary package route source not verified');
+   const phaseSwing=f=>f.rigPose.phaseMotion?.mode==='swing'&&f.rigPose.routeSupport?.plannedSwing?.phaseArc;
+   if(rendered.some(phaseSwing)!==cfg.sourceSteps)throw Error('Ordinary drawn rig did not use its admitted source step policy.');
    const hasRoll=f=>f.rigPose?.strideProgression?.feet;
    const peakRocker=side=>Math.max(0,...rendered.map(f=>Math.abs(hasRoll(f)?.[side]?.pitch??0)));
    if(cfg.soleRocker===true&&(!hasRoll(rendered.find(f=>hasRoll(f))??{})||Math.min(peakRocker('L'),peakRocker('R'))<.035))

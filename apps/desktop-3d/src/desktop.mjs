@@ -3,6 +3,8 @@ import {createCaudalFrameLimiter,evaluatePoseWorldMatrices,getGroundStepReferenc
 import {createFloorSitOwner} from './floor_sit_owner.mjs';
 import {bindSoleRocker} from '../../../packages/aqua-avatar-runtime/src/sole_rocker_binding.mjs';
 import {makeRockerProfile,createStrideProgression} from '../../../packages/motion-engine/stride_progression.mjs';
+import {createPhasePrior} from '../../../packages/aqua-avatar-runtime/src/contact_phase_prior.mjs';
+import {contactPhaseCoefficients} from '../../../packages/aqua-avatar-runtime/src/contact_phase_coefficients.mjs';
 import { tailSpan } from '../../../packages/motion-engine/tail_control.mjs';
 import { createTailAttention } from './tail_attention.mjs';
 import {createBodyTouchGate} from './body_touch_attention.mjs';
@@ -342,10 +344,15 @@ async function switchForm(next) {
     }
     if(supportTrial){
       const q=next==='chibi'&&cal?.drapeRoots===14;
-      const roll=walkReview?.soleRocker===true?bindSoleRocker(asset,makeRockerProfile):null;
-      if(walkReview?.soleRocker===true&&!roll)throw Error('Missing actual outsole binding for the named walk replay.');
-      if(!engine.setRouteSupportFeet(cal,q?raw=>getWalkingDrapeReadiness(asset.nodes,raw).ready:undefined,walking.footfall(next),
-         roll?()=>createStrideProgression(roll.calibration,roll.profiles):null))
+      const source=walking.contactPhase(next);
+      if(source&&walkReview?.soleRocker===true)throw Error('The source step owns the shoe arc on this rig.');
+      const roll=source||walkReview?.soleRocker===true?bindSoleRocker(asset,makeRockerProfile):null;
+      if((source||walkReview?.soleRocker===true)&&!roll)throw Error('Missing actual outsole binding for the requested walk.');
+      // Only one path advances the native root; the declared Q's shoulders
+      // can turn while its existing wrist solver keeps ownership of props.
+      const makeStride=source?()=>createPhasePrior(asset,roll.calibration,roll.profiles,contactPhaseCoefficients,{freeArms:true})
+        :roll?()=>createStrideProgression(roll.calibration,roll.profiles):null;
+      if(!engine.setRouteSupportFeet(cal,q?raw=>getWalkingDrapeReadiness(asset.nodes,raw).ready:undefined,walking.footfall(next),makeStride))
         throw Error('Measured support binding rejected.');
       drapeOwned=q;failedHandoff=false;
     }
@@ -1306,7 +1313,7 @@ try {
   } else if (status.groundWalkCheck) {
     stage='private matched actual native walking';
     const {runNativeWalk}=await import('./check_native_walk.mjs');
-    const result=await runNativeWalk({$,invoke,wire,posture,permit,switchForm,nav,finishMovement,form:()=>form,asset:()=>checkRig,renderer:()=>renderer,stroll:()=>stroll,frame:()=>frame,step:stepBody,drawCurrent:()=>render(renderer,$('canvas')),
+    const result=await runNativeWalk({$,invoke,wire,posture,permit,switchForm,nav,finishMovement,sourceSteps:walking.contactPhase,form:()=>form,asset:()=>checkRig,renderer:()=>renderer,stroll:()=>stroll,frame:()=>frame,step:stepBody,drawCurrent:()=>render(renderer,$('canvas')),
       startOrdinaryRaf:probe=>{if(!walkReview?.rafMode||!nav.physicalTravelPx())throw Error('ordinary RAF fixture or physical chart not admitted');ordinaryWalkProbe=probe;cancelAnimationFrame(animation);lastTime=null;groundPresentation.reset();animation=requestAnimationFrame(tick);},
       stopOrdinaryRaf:()=>{cancelAnimationFrame(animation);ordinaryWalkProbe=null;groundPresentation.reset();lastTime=null;clearTimeout(pollTimer);},
       probe:p=>controls.probe(p),rearHairReceipt:rearHairStatus?rearHairReceipt:null,ownerState:()=>({form,loading,paused,active:!!active(),grant,allowed:lastPermitAllowed,epoch:ownerControlEpoch,modelEpoch:deskModelEpoch,ready:walkingRigReady,moving:nav.moving()}),deskLocal:()=>({turning:!!deskApproach?.pending,active:!!deskController?.active,id:deskBridge?.ticket,phase:deskBridge?.phase,contact:deskFrame?.contact===true,clear:deskFrame?.sampleWitness?.clear===true,bands:deskFrame?.sampleWitness?.bands}),
