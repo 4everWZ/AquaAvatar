@@ -48,6 +48,10 @@ pub(super) fn anatomical_touch_check()->bool {
     anatomical_touch_args(&std::env::args().skip(1).collect::<Vec<_>>()) && packaged_body_check()
         && crate::bubble_edge::host::on_named_non_input_scratch_desktop() && scratch_review_profile().is_some()
 }
+#[cfg(feature = "desktop-tauri")]
+pub(super) fn anatomical_touch_live_path()->bool {
+    anatomical_touch_check() && std::env::var("AQUA_ANATOMICAL_LIVE_PATH").ok().as_deref()==Some("1")
+}
 #[cfg(all(feature = "desktop-tauri",test))]
 #[test]
 fn anatomical_touch_requires_exact_isolated_args() {
@@ -459,6 +463,12 @@ pub(super) fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<Stri
         let dir=packaged_review_profile().ok_or("专用采集目录无效。")?;
         return std::fs::write(dir.join("air-ball-witness.png"),png).map_err(|e|e.to_string());
     }
+    if matches!(kind.as_deref(),Some("anatomical_live_chibi"|"anatomical_live_mature")){
+        if !anatomical_touch_live_path(){return Err("private live anatomical witness only".into());}
+        let dir=scratch_review_profile().ok_or("invalid private review profile")?;
+        let name=if kind.as_deref()==Some("anatomical_live_chibi"){"Aqua-anatomical-live-chibi.png"}else{"Aqua-anatomical-live-mature.png"};
+        return std::fs::write(dir.join(name),png).map_err(|e|e.to_string());
+    }
     if matches!(kind.as_deref(),Some("anatomical_touch_chibi"|"anatomical_touch_mature")){
         if !anatomical_touch_check(){return Err("private anatomical touch witness only".into());}
         let dir=scratch_review_profile().ok_or("invalid private review profile")?;
@@ -534,7 +544,8 @@ pub(super) fn desktop_verify(app: tauri::AppHandle, passed: bool, stage: String)
         }
         if std::env::args().any(|a|a=="--with-anatomical-touch") {
             let valid=app.state::<DesktopHostState>().preview_air_ball&&anatomical_touch_check();
-            let receipt=valid.then(scratch_review_profile).flatten().filter(|_|stage.len()<=96000).and_then(|dir|std::fs::write(dir.join("anatomical-touch-result.json"),serde_json::json!({"passed":passed,"report":stage}).to_string()).ok());
+            let name=if anatomical_touch_live_path(){"anatomical-live-result.json"}else{"anatomical-touch-result.json"};
+            let receipt=valid.then(scratch_review_profile).flatten().filter(|_|stage.len()<=96000).and_then(|dir|std::fs::write(dir.join(name),serde_json::json!({"passed":passed,"report":stage}).to_string()).ok());
             println!("desktop verification {} packaged anatomical touch",passed&&receipt.is_some());
             app.exit(if passed&&receipt.is_some(){0}else{1});return;
         }

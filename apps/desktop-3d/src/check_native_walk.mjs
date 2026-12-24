@@ -330,7 +330,7 @@ async function checkOrdinaryRafWalk(h,cfg){
       images.push(px);
    }).catch(e=>{px.close();captureError=e;}).finally(()=>{capturePending=null;});
  }
- const expect=async(test,deadline,label)=>{while(performance.now()<deadline){if(captureError)throw captureError;if(overflow)throw Error('ordinary RAF trace overflow');if(test())return;await wait(25);}throw Error(label+' '+JSON.stringify({drawSerial,hidden:document.hidden,active:h.ownerState?.().active,locomotion:h.frame()?.locomotion}));};
+ const expect=async(test,deadline,label)=>{while(performance.now()<deadline){if(captureError)throw captureError;if(overflow)throw Error('ordinary RAF trace overflow');if(test())return;await wait(25);}throw Error(label+' '+JSON.stringify({drawSerial,hidden:document.hidden,active:h.ownerState?.().active,moving:h.nav.moving(),arrived:h.nav.arrived(),stroll:h.stroll(),measured:h.nav.measured(),target:cfg.target,root:h.frame()?.rootPosition,velocity:h.frame()?.rootVelocity,route:h.frame()?.routeSupport?.phase,failure:h.frame()?.routeSupport?.failure,lastTrace:trace.slice(-2).map(q=>({kind:q.kind,sim:q.sim,dtMs:q.dtMs,phase:q.route?.phase})),locomotion:h.frame()?.locomotion}));};
  h.startOrdinaryRaf({event,draw});
  try{
    await expect(()=>drawSerial>=4&&h.frame().locomotion==='ground'&&Math.hypot(...h.frame().rootVelocity)<.015&&performance.now()-start>=450,start+4500,'ordinary requestAnimationFrame not live on isolated desktop');
@@ -350,11 +350,16 @@ async function checkOrdinaryRafWalk(h,cfg){
    if(!moved.length||!acks.length||overflow)throw Error('ordinary native movement trace missing');
    const rendered=frames.filter(f=>f.phase==='moving'&&f.rigPose.routeSupport?.phase==='travel');
    if(!rendered.length||rendered.some(f=>f.rigPose.routeSupport?.qCruise)||!frames.some(f=>f.rigPose.routeSupport?.settled))throw Error('ordinary package route source not verified');
+   const hasRoll=f=>f.rigPose?.strideProgression?.feet;
+   const peakRocker=side=>Math.max(0,...rendered.map(f=>Math.abs(hasRoll(f)?.[side]?.pitch??0)));
+   if(cfg.soleRocker===true&&(!hasRoll(rendered.find(f=>hasRoll(f))??{})||Math.min(peakRocker('L'),peakRocker('R'))<.035))
+     throw Error('Both actual loaded shoe profiles must progress during this ordinary walk.');
+   if(cfg.soleRocker!==true&&rendered.some(hasRoll))throw Error('Control unexpectedly used a shoe rocker.');
    const residues=[];for(let i=1;i<frames.length;i++)if(frames[i-1].phase==='moving'&&frames[i].phase==='moving')residues.push(...delta(frames[i-1],frames[i],'screen'));
    const output=new OffscreenCanvas(cw,ch),encode=output.getContext('2d');
    for(let i=0;i<images.length;i++){encode.clearRect(0,0,cw,ch);encode.drawImage(images[i],0,0,cw,ch);images[i].close();const png=await output.convertToBlob({type:'image/png'});await h.saveFrame(i,new Uint8Array(await png.arrayBuffer()));}
    const debug=gl.getExtension('WEBGL_debug_renderer_info'),rendererActual=debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);
-   const result={schema:'private-native-walk-v1',cfg,rendererActual,figureFinish:h.renderer().figureFinish,swingSoleClearance:h.renderer().swingSoleClearance,requestAt,acceptedAt,actualReceipt:receipt,actualEnd,frames,steps:trace.filter(q=>q.kind==='draw').map(q=>({ms:q.at-start,sim:q.sim/1000,root:q.root,ground:q.locomotion==='ground'})),residues,captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],scope:'ordinary production requestAnimationFrame clock, real owned menu and HWND; passive own canvas snapshots matched to most recent native acknowledgment; no manual step/draw loop; capture rate separate from draw submission and GPU/DWM completion',metrics:'own actual WebGL draw submission, nonblocking sampled GPU fence; optional global DWM timing (not per-HWND display proof)',ordinaryRaf:{mode:cfg.rafMode,start,drawSerial,dropped,trace}};
+   const result={schema:'private-native-walk-v1',cfg,rendererActual,soleRocker:{checked:cfg.soleRocker===true,peakPitchRad:{L:peakRocker('L'),R:peakRocker('R')}},figureFinish:h.renderer().figureFinish,swingSoleClearance:h.renderer().swingSoleClearance,requestAt,acceptedAt,actualReceipt:receipt,actualEnd,frames,steps:trace.filter(q=>q.kind==='draw').map(q=>({ms:q.at-start,sim:q.sim/1000,root:q.root,ground:q.locomotion==='ground'})),residues,captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],scope:'ordinary production requestAnimationFrame clock, real owned menu and HWND; passive own canvas snapshots matched to most recent native acknowledgment; no manual step/draw loop; capture rate separate from draw submission and GPU/DWM completion',metrics:'own actual WebGL draw submission, nonblocking sampled GPU fence; optional global DWM timing (not per-HWND display proof)',ordinaryRaf:{mode:cfg.rafMode,start,drawSerial,dropped,trace}};
    await h.saveReport(result);return {form:cfg.form,mode:cfg.mode,rafMode:cfg.rafMode,frames:frames.length,actualDrawSubmissions:drawSerial,dropped,elapsed:ended-start,actualReceipt:receipt};
  }finally{h.stopOrdinaryRaf();for(const f of fences)gl.deleteSync(f.sync);}
 }

@@ -126,6 +126,7 @@ def main():
     parser.add_argument('--test-package-texture-pixels',action='store_true',help='Separate isolated native offscreen actual Q/M all-vs-sampled RGBA comparison.')
     parser.add_argument('--with-sampled-textures',action='store_true',help='Only private resource replay uses sampled model texture uploads; keep original cadence.')
     parser.add_argument('--with-idle-lifecycle',action='store_true',help='Separate private 30Hz interaction lifecycle (no A/B/A timing).')
+    parser.add_argument('--with-floor-sit',action='store_true',help='Named private floor-support candidate; requires ordinary awake-sit verifier.')
     parser.add_argument('--with-awake-sit',action='store_true',help='Actual isolated awake sit/nap/wake menu, full-rate 31s per form.')
     parser.add_argument('--with-idle-activity',action='store_true',help='Short private 30Hz book and owner ground travel + fresh return (no lifecycle TTL or A/B/A timing).')
     parser.add_argument('--with-idle-30hz',action='store_true',help='Only private idle resource replay uses candidate paired cadence.')
@@ -139,6 +140,7 @@ def main():
     parser.add_argument('--test-package-desk',action='store_true',help='Actual own blue/gold desk in isolated packaged Q, physical input not injected.')
     parser.add_argument('--test-package-body',action='store_true',help='Test two-sided, low-latency reading response on the actual preview models, on the private desktop only.')
     parser.add_argument('--with-anatomical-touch',action='store_true',help='Private packaged real anatomy detail and owned child mouse message/receipt verifier; no global input.')
+    parser.add_argument('--with-anatomical-live-path',action='store_true',help='Same private anatomy gate, ordinary actual RAF torso/read witness instead of fixed-heading 36-case fixture.')
     parser.add_argument('--test-package-editor',action='store_true',help='Run the private native routing and scale-anchor fixture on the actual isolated preview executable.')
     parser.add_argument('--with-own-hand-journey',action='store_true',help='Observe the real offline walk, independently measured HWND arrival and one autonomous hand-toy contact after an owner demonstration. No clock advance or injected outcome.')
     parser.add_argument('--gesture-support-rig',action='store_true',help='Gestures only: use the two allowlisted private organic-Y rigs to exercise genuinely established tail support.')
@@ -153,8 +155,9 @@ def main():
         mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_idle_profile','expect_rear_hair_idle_trial')]
         if not opts.package or not opts.system_renderer or mixed:parser.error('Ordinary idle profile observation requires only --package, --system-renderer and --test-package-idle-profile')
     if opts.expect_rear_hair_idle_trial and opts.test_package_idle_profile not in ('active','rollback'):parser.error('Rear paint idle trial requires the exact active or full-rate observer')
+    if opts.with_floor_sit and not opts.with_awake_sit:parser.error('--with-floor-sit requires --with-awake-sit')
     if opts.with_awake_sit:
-        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_resource','with_awake_sit')]
+        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_resource','with_awake_sit','with_floor_sit')]
         if not opts.package or not opts.system_renderer or not opts.test_package_resource or mixed:parser.error('Awake sit requires only isolated package system renderer and resource observer')
     idle_expected=opts.test_package_idle_profile=='active'
     if opts.own_bubble_egress:opts.own_bubble_flow=True
@@ -177,6 +180,7 @@ def main():
     if opts.test_package_desk and (not opts.package or opts.test_package_body or opts.test_package_air_ball or opts.test_package_editor):parser.error('--test-package-desk requires its own isolated --package replay')
     if opts.test_package_body and (not opts.package or opts.test_package_air_ball): parser.error('--test-package-body requires its own --package replay')
     if opts.with_anatomical_touch and not (opts.test_package_body and opts.package and opts.system_renderer): parser.error('--with-anatomical-touch requires --test-package-body --package --system-renderer')
+    if opts.with_anatomical_live_path and not opts.with_anatomical_touch:parser.error('--with-anatomical-live-path requires the existing anatomical touch gate')
     if opts.test_package_editor and (not opts.package or opts.test_package_air_ball or opts.test_package_body): parser.error('--test-package-editor requires its own --package replay')
     if opts.test_package_air_ball and not opts.package: parser.error('--test-package-air-ball requires --package')
     if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
@@ -265,6 +269,10 @@ def main():
     try:
         with own_surface_worker(ROOT,opts.surface_pipe,opts.surface_preview_model,require_sweep=opts.own_bubble_egress), tempfile.TemporaryDirectory(prefix='bubble-edge-check-',dir=runtime,ignore_cleanup_errors=True) as profile, open(os.devnull,'rb') as null:
             os.environ.update(AQUA_VERIFY_PRIVATE_DESKTOP=name, WEBVIEW2_USER_DATA_FOLDER=profile)
+            if opts.with_floor_sit:os.environ["AQUA_VERIFY_FLOOR_SIT"]="1"
+            else:os.environ.pop("AQUA_VERIFY_FLOOR_SIT",None)
+            if opts.with_anatomical_live_path:os.environ["AQUA_ANATOMICAL_LIVE_PATH"]="1"
+            else:os.environ.pop("AQUA_ANATOMICAL_LIVE_PATH",None)
             if opts.system_renderer: os.environ.pop('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS',None)
             else: os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']='--use-angle=swiftshader --enable-unsafe-swiftshader'
             if opts.short_recording: os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']+=' --autoplay-policy=no-user-gesture-required'
@@ -615,7 +623,26 @@ def main():
                         raise RuntimeError('Packaged editor-route verification failed or did not run.')
                     verify_packaged_editor_report(json.loads(receipt['report']))
                     print('Verified both packaged forms: native opaque/blank/failure/timeout/late/recovery routing and 12 scale anchors.',flush=True)
-                if opts.with_anatomical_touch:
+                if opts.with_anatomical_live_path:
+                    slip=Path(profile)/'anatomical-live-result.json'
+                    dst=ROOT/'.local/reviews/body-region-touch/live';dst.mkdir(parents=True,exist_ok=True)
+                    saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None
+                    if saved is None:raise RuntimeError('Ordinary anatomical RAF returned no receipt')
+                    try:report=json.loads(saved['report'])
+                    except (TypeError,ValueError):report={'error':saved.get('report')}
+                    report['nativeExitCode']=int(result.value);report['nativePassed']=saved['passed']
+                    (dst/'actual-live.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                    for form in ('chibi','mature'):
+                        sheet=Path(profile)/f'Aqua-anatomical-live-{form}.png'
+                        if sheet.is_file() and sheet.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n':shutil.copyfile(sheet,dst/sheet.name)
+                    if result.value or saved.get('passed') is not True or report.get('inputMode')!='native-owned-child' or report.get('issues'):
+                        raise RuntimeError('Ordinary anatomical RAF did not pass; actual evidence retained: '+str(dst/'actual-live.json'))
+                    rows=report['cases'];assert len(rows)==4 and report['draws']>0
+                    assert {(x['form'],x['posture']) for x in rows}=={(f,p)for f in ('chibi','mature')for p in ('idle','read')}
+                    assert all(x['raw']['trusted'] and x['counts']['accepted']==1 and not x['fail'] and len(x['stages'])==4 for x in rows)
+                    assert all((dst/f'Aqua-anatomical-live-{f}.png').is_file() for f in ('chibi','mature'))
+                    print('Verified four ordinary RAF anatomical response cases.',flush=True)
+                elif opts.with_anatomical_touch:
                     slip=Path(profile)/'anatomical-touch-result.json'
                     saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None
                     dst=ROOT/'.local/reviews/body-region-touch/native';dst.mkdir(parents=True,exist_ok=True)

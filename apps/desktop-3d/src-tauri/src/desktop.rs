@@ -820,6 +820,7 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     // This opt-in is visual-only, confined to the audited isolated executable.
     result["figureFinish"] = if app.config().identifier == PREVIEW_ID && state.preview_air_ball && std::env::args().any(|a| a == "--figure-finish=skin-contact") { "skin-contact" } else { "painted" }.into();
     result["anatomicalTouchCheck"]=(state.preview_air_ball && verification::anatomical_touch_check()).into();
+    result["anatomicalTouchLivePath"]=(state.preview_air_ball && verification::anatomical_touch_live_path()).into();
     result["groundWalkCheck"]=walk_verification::status(&app.config().identifier,&state);
     if state.walking_profile{
         result["walkingProfile"]=walking_profile::PROFILE.into();
@@ -846,6 +847,7 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     result["idleLifecycleCheck"]=(state.preview_air_ball&&idle_lifecycle_trial()).into();
     result["idleActivityCheck"]=(state.preview_air_ball&&idle_activity_trial()).into();
     result["awakeSitCheck"]=(state.preview_air_ball&&awake_sit_trial()).into();
+    result["floorSitCheck"]=(state.preview_air_ball&&awake_sit_trial()&&std::env::var("AQUA_VERIFY_FLOOR_SIT").as_deref()==Ok("1")).into();
     result["resourceSampledTextures"]=(state.preview_air_ball&&packaged_resource_check()&&std::env::args().any(|a|a=="--with-sampled-textures")&&!std::env::args().any(|a|a=="--with-idle-30hz")).into();
     result["texturePixelsCheck"]=(state.preview_air_ball&&packaged_texture_pixel_check()).into();
     let desk_reload = state.preview_air_ball && packaged_own_desk_check() && std::env::args().any(|a|a=="--with-own-desk-reload");

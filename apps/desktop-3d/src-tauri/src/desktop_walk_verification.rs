@@ -73,7 +73,7 @@ impl WalkConfig {
     fn seed(self)->u64{if self.mirrored{1}else{SEED}}
     fn figure_finish(self)->&'static str{if self.skin_only{"skin-only"}else if self.finish{"skin-contact"}else{"painted"}}
     fn json(self) -> serde_json::Value {
-        serde_json::json!({"form":self.form,"mode":self.mode,"figureFinish":self.figure_finish(),"start":self.start(),"target":self.target(),"seed":self.seed(),"deskHandoff":self.desk,"classicPaint":self.classic,"softHem":self.soft_hem,"rafMode":self.raf})
+        serde_json::json!({"form":self.form,"mode":self.mode,"figureFinish":self.figure_finish(),"start":self.start(),"target":self.target(),"seed":self.seed(),"deskHandoff":self.desk,"classicPaint":self.classic,"softHem":self.soft_hem,"rafMode":self.raf,"soleRocker":self.mode=="package"&&self.raf==Some("legacy")&&std::env::var("AQUA_VERIFY_SOLE_ROCKER").as_deref()==Ok("1")})
     }
 }
 

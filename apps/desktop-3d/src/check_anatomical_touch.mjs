@@ -28,6 +28,48 @@ export function hairResponseGate(side,delta,hairLocalDeg){
  const head=Math.abs(delta[side?'headRoll':'headPitch']??0);
  return head>.15&&hairLocalDeg>.1;
 }
+
+// The actual book uses the current two hand anchors, root forward and read
+// activation (activity_props.mjs). Relative offsets alone cannot establish
+// that the book or both wrists stayed fixed in world space.
+export function readingBookFrame(a,read){
+ const {hands,forward:f,scale}=a;
+ if(hands?.length!==2||f?.length!==3||!(scale>0&&read>.05))return null;
+ const right=[f[2],0,-f[0]],vertical=[.6*f[0],.8,.6*f[2]],outward=[.8*f[0],-.6,.8*f[2]];
+ const w=Math.max(scale*.158,Math.hypot(...hands[0].map((x,i)=>x-hands[1][i]))*.62)*read;
+ const spine=hands[0].map((x,i)=>(x+hands[1][i])/2+outward[i]*w*.27);
+ const axes=[right,vertical,outward],local=hands.map(v=>axes.map(axis=>axis.reduce((sum,x,i)=>sum+x*(v[i]-spine[i]),0)));
+ return {spine,width:w,axes,local};
+}
+export function readingStable(p){
+ return !!p&&p.locomotion==='ground'&&Math.hypot(...p.rootVelocity)<.015&&
+  (p.activityPose?.read??0)>=.999&&(p.activityPose?.seated??0)>=.999&&(p.tactile?.amount??0)<.01;
+}
+const channels=['headYaw','headPitch','headRoll','chestYaw','chestPitch','armPitchL','armPitchR','shoulderYawL','shoulderYawR'];
+export function withoutAnatomicalOverlay(p,w){
+ if(!w||w.timestampMs!==p.timestampMs||!w.before||!w.after||
+   channels.some(k=>p[k]!==w.after[k])||JSON.stringify(p.tactile??null)!==JSON.stringify(w.after.tactile??null))return null;
+ const q={...p};for(const k of channels)q[k]=w.before[k];q.tactile=w.before.tactile;return q;
+}
+export function readMeasurementDelta(a,b){
+ if(!a.book||!b.book)return null;
+ return {hand:Math.max(...a.hands.map((x,i)=>dist(x,b.hands[i]))),seat:dist(a.seat,b.seat),
+  bookSpine:dist(a.book.spine,b.book.spine),bookWidth:1000*Math.abs(a.book.width-b.book.width),
+  bookLocal:Math.max(...a.book.local.map((x,i)=>dist(x,b.book.local[i])))};
+}
+export function readingOwnershipGate(q){
+ const stable=z=>!!z&&z.hand<=3&&z.seat<=.5&&z.bookSpine<=3&&z.bookWidth<=3&&z.bookLocal<=3;
+ return {control:stable(q.control),actual:stable(q.actual),samePhase:stable(q.samePhase)};
+}
+export function reactionTiming(up,events,firstDraw,firstThreshold,previewDraw,doubleMs){
+ const first=k=>events.find(e=>e.kind===k),ref=first('reflect'),pre=first('preview'),attempt=first('attempt'),receipt=first('receipt'),actuator=first('actuator');
+ const ms=e=>e==null?null:e.at-up,expected=Math.max(100,Math.min(5000,Number(doubleMs)||500))+40;
+ const ok=!!(attempt&&receipt?.accepted===true&&actuator&&firstDraw&&
+   attempt.at-up>=expected-5&&receipt.at>=attempt.at&&actuator.at>=receipt.at&&firstDraw.at>=actuator.at);
+ return {expectedArbitrationMs:expected,reflectMs:ms(ref),previewAppliedMs:ms(pre),previewDrawMs:ms(previewDraw),attemptMs:ms(attempt),
+   receiptMs:ms(receipt),actuatorMs:ms(actuator),tactileFirstDrawMs:ms(firstDraw),visibleThresholdDrawMs:ms(firstThreshold),ok};
+}
+
 function capture(c){
  const copy=document.createElement('canvas');copy.width=c.width;copy.height=c.height;copy.getContext('2d').drawImage(c,0,0);return copy;
 }
@@ -47,7 +89,7 @@ export async function checkAnatomicalTouch(h){
  function listen(e){
   const b=box(),p=[(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height];
   const canvas=e.target===h.canvas(),hit=canvas&&p.every(v=>v>=0&&v<1)?h.hit(...p):null;
-  events.push({seq:++observed,type:e.type,trusted:e.isTrusted,canvas,p,hit:hit&&{part:hit.part,detail:hit.detail,alpha:hit.alpha},button:e.button,buttons:e.buttons});
+  events.push({seq:++observed,at:performance.now(),type:e.type,trusted:e.isTrusted,canvas,p,hit:hit&&{part:hit.part,detail:hit.detail,alpha:hit.alpha},button:e.button,buttons:e.buttons});
   if(events.length>360)events.shift();
  }
  for(const t of ['pointermove','pointerdown','pointerup'])document.addEventListener(t,listen,true);
@@ -101,8 +143,10 @@ export async function checkAnatomicalTouch(h){
    return relocatePointer(p,'coalesced move: '+String(error).slice(0,160));
   }
  }
- async function tap(point){
-  const move=await event('pointermove',point,0),down=await event('pointerdown',point,1),up=await event('pointerup',point,0);
+ async function tap(point,onDown=null){
+  const move=await event('pointermove',point,0),down=await event('pointerdown',point,1);
+  if(onDown)await onDown(down);
+  const up=await event('pointerup',point,0);
   need(key(down.hit)===key(up.hit)&&key(move.hit)===key(up.hit),'contact changed during movement/press/release');
   return {move,down,up};
  }
@@ -218,7 +262,195 @@ export async function checkAnatomicalTouch(h){
   const counts=tally(before,trace()),after=(await h.invoke('desktop_status')).chat,ok=counts.attempts===0&&counts.receipts===0&&counts.accepted===0&&counts.bubbleRequests===0&&click.move.route===true&&same(ledger.world_state.interactions,after.world_state.interactions);
   rows.push({form,posture,name,angleDeg:Math.round(deg(angle)),point:point.p,hit:click.up.hit,clickThrough:click.move.route,move:{seq:click.move.seq,trusted:click.move.trusted,relocation:click.move.relocation??null},counts,ok});if(!ok)issues.push({form,name,reason:'non-skin produced accounting'});
  }
+
+ // The ordinary RAF branch never advances, retimes or redraws a pose itself.
+ // Capture witnesses only in the actual tick after the production render.
+ async function livePath(){
+  const live=h.live, cases=[], sheets=new Map();let last=null,request=null,area=null,fault=null,draws=0,readStableSince=null;
+  const awaitIt=async(fn,ms,label)=>{
+   const t=performance.now();while(!fn()&&performance.now()-t<ms){if(fault)throw fault;await sleep(10)}
+   if(fault)throw fault;need(fn(),'ordinary RAF timeout: '+label);
+  };
+  const shot=draw=>{
+   const b=draw.canvas.getBoundingClientRect(),c=document.createElement('canvas');c.width=Math.round(b.width);c.height=Math.round(b.height);
+   c.getContext('2d').drawImage(draw.canvas,0,0,c.width,c.height);
+   const p=draw.pose;return {pic:c,t:draw.t,id:draw.id,meshEpoch:draw.meshEpoch,root:[...p.rootPosition],yaw:p.rootYaw,activity:{...p.activityPose},head:[p.headYaw,p.headPitch,p.headRoll],tactile:p.tactile?{...p.tactile}:null,anchors:measures(p)};
+  };
+  function measures(p){
+   const rig=h.rig(),W=evaluatePoseWorldMatrices(rig.nodes,p),A=getActivityAnchors(rig.nodes,W,p);
+   need(A&&A.hands?.length===2&&A.seat,'actual read/hand/seat anchor unavailable');
+   const ids=rig.nodes.filter(n=>/^(?:J_Bip_[LR]_Hand|hand\.[LR])$/.test(n.name)).map(n=>n.i);
+   need(ids.length===2,'two real wrist bones missing');
+   const pos=(w,i)=>Array.from(w[i].slice(12,15));
+   return {hands:A.hands.map(q=>[...q]),seat:[...A.seat],wrist:ids.map(i=>pos(W,i)),ids,book:readingBookFrame(A,p.activityPose?.read??0)};
+  }
+  function isolatedShelter(p,m){
+   const q=p.tactile?{...p,tactile:{...p.tactile,shelter:0}}:p,
+    Q=evaluatePoseWorldMatrices(h.rig().nodes,q),P=evaluatePoseWorldMatrices(h.rig().nodes,p),
+    torso=h.rig().nodes.findIndex(n=>/^(?:J_Bip_C_Chest|chest)$/i.test(n.name));
+   const r=[Math.cos(p.rootYaw),0,-Math.sin(p.rootYaw)];
+   need(torso>=0,'actual chest center missing');const mid=Array.from(P[torso].slice(12,15));
+   const center=v=>Math.abs(v.reduce((sum,x,k)=>sum+(x-mid[k])*r[k],0));
+   return m.ids.map((i,k)=>{
+    const a=m.wrist[k],b=Array.from(Q[i].slice(12,15));
+    return {node:h.rig().nodes[i].name,actual:a,shelterZero:b,deltaMm:dist(a,b),raiseMm:(a[1]-b[1])*1000,inwardMm:(center(b)-center(a))*1000};
+   });
+  }
+  const record=e=>{if(area&&area.timeline.length<24)area.timeline.push(e);};
+  function probe(d){
+   try{
+    if(!d.drew)return;
+    const v=d.view.viewProjection();need(v&&Number.isSafeInteger(v.frameId),'actual draw generation unavailable');
+    if(last)need(v.meshEpoch===last.meshEpoch&&v.frameId>last.id&&d.time>last.raf,'ordinary draw replaced or stale');
+    last={...d,t:performance.now(),raf:d.time,id:v.frameId,meshEpoch:v.meshEpoch};draws++;
+    if(readingStable(d.pose))readStableSince??=d.time;else readStableSince=null;
+    if(request){request.result=shot(last);request=null;}
+    if(!area)return;
+    const p=d.pose,t=p.tactile,matches=matchingTactile(area.detail,t);
+    if(area.startEventSeq!==null&&!area.released){
+     const up=events.findLast(e=>e.seq>area.startEventSeq&&e.type==='pointerup'&&e.trusted&&e.canvas);
+     if(up)area.released=up.at;
+    }
+    if(area.released&&d.previewActive&&!area.firstPreviewDraw)area.firstPreviewDraw={at:last.t,id:last.id,head:[p.headYaw,p.headPitch,p.headRoll]};
+    if(area.released&&matches&&t.provisional===true&&(t.amount??0)>.003){
+     if(!area.firstProvisionalDraw)area.firstProvisionalDraw={at:last.t,id:last.id,amount:t.amount,shelter:t.shelter??0};
+     if(area.posture==='idle'&&last.t-area.released<=160&&(t.shelter??0)>(area.fastShelter??0)+.002){
+      area.fastShelter=t.shelter;area.fastWrists=isolatedShelter(p,measures(p)).map(q=>q.deltaMm);
+      area.fastShot=shot(last);
+     }
+    }
+    if(area.released&&matches&&t.provisional!==true&&(t.amount??0)>0&&!area.firstTactileDraw)area.firstTactileDraw={at:last.t,id:last.id};
+    if(area.released&&matches&&t.provisional!==true&&(t.amount??0)>.003&&!area.firstThresholdDraw)area.firstThresholdDraw={at:last.t,id:last.id};
+    if(area.previous)area.maxGap=Math.max(area.maxGap,last.raf-area.previous);
+    area.previous=last.raf;
+    if(area.quiet&&last.t-area.measureAt>=90){
+     const m=measures(p);area.measureAt=last.t;
+     area.maxHand=Math.max(area.maxHand,...m.hands.map((a,i)=>dist(a,area.quietMeasures.hands[i])));
+     area.maxSeat=Math.max(area.maxSeat,dist(m.seat,area.quietMeasures.seat));
+     area.maxRoot=Math.max(area.maxRoot,dist(p.rootPosition,area.quiet.root));
+     if(area.posture==='read'){
+      area.readMin=Math.min(area.readMin,p.activityPose?.read??0);area.seatMin=Math.min(area.seatMin,p.activityPose?.seated??0);
+      const actual=readMeasurementDelta(area.quietMeasures,m);need(actual,'actual rendered book frame missing');
+      for(const k of Object.keys(actual))area.actual[k]=Math.max(area.actual[k],actual[k]);
+      if(area.released&&matches){
+       const quiet=withoutAnatomicalOverlay(p,d.embodiedWitness);need(quiet,'same actual body step anatomical overlay unavailable');
+       const cmp=readMeasurementDelta(measures(quiet),m);need(cmp,'same phase book frame unavailable');
+       for(const k of Object.keys(cmp))area.samePhase[k]=Math.max(area.samePhase[k],cmp[k]);area.samePhaseN++;
+      }
+     }
+    }
+    if(!area.released||!matches)return;
+    const amount=t.amount??0,shelter=t.shelter??0;area.shelterMax=Math.max(area.shelterMax,shelter);
+    if(t.provisional!==true&&amount>.003&&area.firstMs===null)area.firstMs=last.t-area.released;
+    area.amountMax=Math.max(area.amountMax,amount);
+    const score=area.posture==='idle'?shelter:amount;
+    if(score>.005&&(!area.peak||score>area.peakScore+.004)){
+     const m=measures(p);area.peak=shot(last);area.peakScore=score;area.peakCounterfactual=isolatedShelter(p,m);
+    }
+   }catch(e){fault=e;}
+  }
+  async function next(label){
+   need(!request,'pending live frame');const q={label,result:null};request=q;
+   await awaitIt(()=>!!q.result,350,label);return q.result;
+  }
+  const eligible=(p,posture)=>p&&p.locomotion==='ground'&&Math.hypot(...p.rootVelocity)<.015&&
+   (posture==='idle'?Math.max(...Object.values(p.activityPose??{invalid:1}))<.01:(p.activityPose?.read??0)>.95&&(p.activityPose?.seated??0)>.95)&&
+   (p.tactile?.amount??0)<.01;
+  const publicShot=({pic,...rest})=>rest;
+  for(const form of ['chibi','mature']){
+   const images=[];sheets.set(form,images);
+   try{
+    live.stop();last=null;fault=null;readStableSince=null;await h.switchForm(form);await live.placeGround();await h.posture('idle');
+    live.start(probe,record);
+    for(const posture of ['idle','read']){
+     area=null;await h.controls.probe(null);await sleep(2100);await h.posture(posture);
+     await awaitIt(()=>last&&(posture==='idle'?eligible(last.pose,posture):readingStable(last.pose)&&readStableSince!==null&&last.raf-readStableSince>=600),9000,form+' '+posture+' stable');
+     // Actual depth/material scan only; no fixed body yaw or saved target.
+     const data=scan().data;
+     const test=posture==='idle'?q=>q.detail?.region==='torso'&&q.detail.side==null:q=>['hand','sleeve'].includes(q.detail?.region);
+     if(posture==='idle')data.sort((a,b)=>Math.abs(a.p[0]-.5)-Math.abs(b.p[0]-.5)||b.neighbors-a.neighbors);
+     let point=pick(data,test);need(point,'actual exposed central torso or reading sleeve');
+     if(posture==='read')need(pick(data,q=>q.part==='prop'),'actual reading prop not visible');
+     await sleep(120);point=pick([point,...data],test);need(point,'actual touch target moved out of view');
+     if(posture==='idle')need(Math.abs(point.p[0]-.5)<.1,'noncentral torso');
+     let calibration=null;
+     const newArea=()=>({posture,detail:point.q.detail,quiet:null,quietMeasures:null,measureAt:0,previous:null,maxGap:0,maxHand:0,maxSeat:0,maxRoot:0,readMin:1,seatMin:1,firstMs:null,amountMax:0,shelterMax:0,peak:null,peakScore:0,released:null,startEventSeq:null,timeline:[],firstPreviewDraw:null,firstTactileDraw:null,firstThresholdDraw:null,samePhaseN:0,
+       actual:{hand:0,seat:0,bookSpine:0,bookWidth:0,bookLocal:0},samePhase:{hand:0,seat:0,bookSpine:0,bookWidth:0,bookLocal:0}});
+     if(posture==='read'){
+      // Genuine no-touch ordinary RAF at fully settled read, equal measured
+      // reaction-duration control. No reset, twin stepping or selected future labels.
+      const c0=trace(),l0=(await h.invoke('desktop_status')).chat;area=newArea();
+      area.quiet=await next('read no touch quiet');area.quietMeasures=area.quiet.anchors;area.measureAt=area.quiet.t;
+      const until=area.quiet.t+h.doubleClickMs+2350;
+      await awaitIt(()=>last?.t>=until,h.doubleClickMs+3000,'untouched equal-duration read');
+      const end=await next('read no touch end');const endDelta=readMeasurementDelta(area.quietMeasures,end.anchors);need(endDelta,'control end book frame');for(const k of Object.keys(endDelta))area.actual[k]=Math.max(area.actual[k],endDelta[k]);const l1=(await h.invoke('desktop_status')).chat,counts=tally(c0,trace());
+      calibration={durationMs:end.t-area.quiet.t,actual:area.actual,readMin:area.readMin,seatMin:area.seatMin,maxRoot:area.maxRoot,counts,
+       bookUnchanged:same(l0.world_state.life.reading?.book,l1.world_state.life.reading?.book)&&same(l0.world_state.interactions,l1.world_state.interactions),
+       start:publicShot(area.quiet),end:publicShot(end)};
+      need(Object.values(counts).every(v=>v===0)&&calibration.bookUnchanged,'no-touch reading control changed ownership');
+      area=null;point=pick([point,...data],test)??pick(scan().data,test);need(point,'calibrated reading sleeve no longer exposed');
+     }
+     let state=(await h.invoke('desktop_status')).chat,before=trace();
+     if(posture==='read')need(state.world_state.life.reading?.book,'actual reading book missing');
+     area=newArea();
+     area.quiet=await next('quiet');area.quietMeasures=area.quiet.anchors;area.measureAt=area.quiet.t;
+     let pressed=null;area.startEventSeq=observed;
+     const raw=await tap(point.p,async()=>{pressed=await next('pressed true RAF');});
+     area.released=raw.up.at;
+     need(raw.move.trusted&&raw.down.trusted&&raw.up.trusted&&raw.move.route===false,'native trusted exact opaque contact required');
+     await awaitIt(()=>area.peak&&trace().receipts>before.receipts, h.doubleClickMs+1500,'matched real touch reaction');
+     await awaitIt(()=>performance.now()-area.released>=h.doubleClickMs+1900&&(last?.pose.tactile?.amount??0)<.06&&(last?.pose.tactile?.guarded??0)<.06, h.doubleClickMs+3500,'actual recovery');
+     const recovered=await next('recovered');if(posture==='read'){const dm=readMeasurementDelta(area.quietMeasures,recovered.anchors);need(dm,'actual recovered book frame');for(const k of Object.keys(dm))area.actual[k]=Math.max(area.actual[k],dm[k]);}const after=trace(),later=(await h.invoke('desktop_status')).chat,counts=tally(before,after);
+     const ledger=same(later.world_state.interactions,[...state.world_state.interactions,'poke'].slice(-3))&&later.messages.length===state.messages.length;
+     const pixels=changed(area.quiet.pic,area.peak.pic),f=[];
+     const timing=reactionTiming(raw.up.at,area.timeline,area.firstTactileDraw,area.firstThresholdDraw,area.firstPreviewDraw,h.doubleClickMs);
+     if(!timing.ok)f.push('actual release arbitration/receipt/first draw not proved');
+     const pv=area.firstProvisionalDraw,offered=area.timeline.find(e=>e.kind==='reflexPreview'),ms=pv?pv.at-raw.up.at:null;
+     const provisional={offeredMs:offered?offered.at-raw.up.at:null,firstDrawMs:ms,drawId:pv?.id??null,
+       peakShelter160ms:area.fastShelter??0,wristDelta160ms:area.fastWrists??[],pixels:area.fastShot?changed(area.quiet.pic,area.fastShot.pic):null};
+     if(posture==='idle'&&(!offered||!pv||ms<0||ms>150||pv.at>=area.firstTactileDraw?.at||
+       provisional.wristDelta160ms.length!==2||Math.min(...provisional.wristDelta160ms)<.7||
+       !provisional.pixels||(provisional.pixels.opaque+provisional.pixels.silhouette)<4))
+       f.push('free-torso release did not visibly begin on both wrists during the double-click wait');
+     if(counts.attempts!==1||counts.receipts!==1||counts.accepted!==1||counts.bubbleRequests||counts.dragRequests||!ledger)f.push('not one actual accepted touch / ledger');
+     if(area.amountMax<.025||pixels.opaque+pixels.silhouette<12)f.push('no real visible matching response');
+     if(area.maxRoot>2)f.push('root changed');
+     if(posture==='idle'){
+      if(area.shelterMax<.025||area.peakCounterfactual.some(v=>v.deltaMm<2||Math.max(v.raiseMm,v.inwardMm)<.5))f.push('both free wrists did not shelter the central touch');
+     }else{
+      const g=readingOwnershipGate({control:calibration?.actual,actual:area.actual,samePhase:area.samePhaseN?area.samePhase:null});
+      area.readingGates=g;
+      if(!g.control||calibration.readMin<.999||calibration.seatMin<.999)f.push('untouched reading control is not stable at original 3mm gate');
+      if(!g.actual)f.push('actual world hand/book/seat drift exceeds original gate');
+      if(!g.samePhase)f.push('same actual step anatomical overlay changed reading ownership or lacked evidence');
+      if(area.shelterMax!==0||area.peakCounterfactual.some(v=>v.deltaMm>.01)||area.readMin<.999||area.seatMin<.999||
+       !same(later.world_state.life.reading?.book,state.world_state.life.reading?.book))f.push('actual read hand/seat/book ownership changed');
+     }
+     const pics=[area.quiet,pressed,area.peak,recovered];
+     if(!pics.every((p,i)=>!i||p.id>pics[i-1].id))f.push('missing ordered actual drawn phases');
+     cases.push({form,posture,point:point.p,detail:point.q.detail,counts,ledger,pixels,amountMax:area.amountMax,shelterMax:area.shelterMax,firstMs:area.firstMs,
+      peakCounterfactual:area.peakCounterfactual,maxHand:area.maxHand,maxSeat:area.maxSeat,maxRoot:area.maxRoot,readMin:area.readMin,seatMin:area.seatMin,calibration,actualReading:area.actual,samePhaseReading:area.samePhaseN?area.samePhase:null,samePhaseN:area.samePhaseN,readingGates:area.readingGates,provisional,timing,timingEvents:area.timeline,firstPreviewDraw:area.firstPreviewDraw,
+      raw:{move:raw.move.seq,down:raw.down.seq,up:raw.up.seq,trusted:raw.up.trusted,route:raw.move.route},maxDrawGapMs:area.maxGap,
+      stages:pics.map(publicShot),fail:f});
+     for(const why of f)issues.push({form,posture,reason:why});images.push({posture,pics});area=null;
+    }
+   }catch(error){issues.push({form,reason:String(error)});h.controls.cancelInput();if(downAttempt)await rawEvent('pointerup',downAttempt,0);}
+   finally{live.stop();area=null;request=null;last=null;await h.controls.probe(null);}
+   if(images.length){
+    const w=images[0].pics[0].pic.width,ht=images[0].pics[0].pic.height,s=document.createElement('canvas');s.width=w*4;s.height=images.length*(ht+30);
+    const ctx=s.getContext('2d');ctx.fillStyle='#edf2f8';ctx.fillRect(0,0,s.width,s.height);ctx.font='14px sans-serif';ctx.fillStyle='#152337';
+    images.forEach(({posture,pics},i)=>pics.forEach((p,j)=>{const y=i*(ht+30);ctx.fillText(form+' '+posture+' '+['quiet','press','peak','recovered'][j]+' '+Math.round(p.t-pics[0].t)+'ms · draw '+p.id,j*w+5,y+18);ctx.drawImage(p.pic,j*w,y+30);}));
+    const blob=await new Promise(ok=>s.toBlob(ok,'image/png'));need(blob&&blob.size<8e6,'bounded actual live witness');
+    await h.invoke('desktop_pose_sheet',{kind:'anatomical_live_'+form,png:Array.from(new Uint8Array(await blob.arrayBuffer()))});
+    receipts.push({form,rows:images.length,panel:[w,ht],dpr:devicePixelRatio});
+   }
+  }
+  const gl=h.canvas().getContext('webgl2'),ext=gl.getExtension('WEBGL_debug_renderer_info');
+  return {scope:'ordinary RAF tick/render + actual private owned native mouse, no forced yaw or manual step',inputMode,adapter:gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL??gl.RENDERER),draws,relocations,cases,issues,receipts,passed:cases.length===4&&issues.length===0&&receipts.length===2};
+ }
+
  try{
+  if(h.live)return await livePath();
   // Verify transport on a depth-winning opaque own-canvas pixel before any tactile input.
   await h.switchForm('chibi');await h.posture('idle');await pairFor('idle',0);const probe=scan(),blank=pick(probe.data,q=>!!q.detail);
   need(blank,'no opaque owned-canvas pixel for transport calibration');

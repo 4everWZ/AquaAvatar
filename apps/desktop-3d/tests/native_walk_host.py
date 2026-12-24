@@ -180,6 +180,7 @@ def parse_args(argv=None):
     ap.add_argument('--exe',required=True,type=Path)
     ap.add_argument('--classic-paint',action='store_true',help='Original color while retaining ordinary exact walking/desk package')
     ap.add_argument('--expect-rear-hair',choices=['painted','classic','absent'],help='Python-only actual color and owner expectation')
+    ap.add_argument('--sole-rocker',action='store_true',help='Same private ordinary RAF and pose, using this form’s measured heel-to-forefoot profile.')
     ap.add_argument('--soft-hem',action='store_true',help='Private same-model Q package cloth-only candidate; ordinary startup unchanged.')
     ap.add_argument('--desk-handoff',action='store_true',help='Click the actual signed Q table after a private support walk')
     ap.add_argument('--raf-mode',choices=['legacy','commit'],help='Actual ordinary requestAnimationFrame ground route, same private package')
@@ -195,6 +196,7 @@ def parse_args(argv=None):
     if len(keys)!=len(set(keys)): ap.error('duplicate argument')
     a=ap.parse_args(given)
     if not valid_preset(a.form,a.mode,a.mirror,a.desk_handoff,a.figure_finish): ap.error('unsupported private walk preset')
+    if a.sole_rocker and (a.mode!='package' or a.raf_mode!='legacy' or a.desk_handoff or a.soft_hem):ap.error('sole rocker requires the ordinary legacy RAF package fixture alone')
     if a.raf_mode and (a.mode!='package' or a.desk_handoff or a.classic_paint or a.figure_finish!='painted'):ap.error('ordinary RAF requires the same painted package and no other fixture')
     if a.soft_hem and (a.form!='chibi' or a.mode!='package' or a.figure_finish!='painted' or a.desk_handoff or a.classic_paint or a.raf_mode=='legacy'):ap.error('soft hem requires isolated painted Q package, no competing fixture')
     if a.classic_paint and (a.mode!='package' or a.figure_finish!='painted'):ap.error('--classic-paint uses ordinary painted package lane, not skin-contact')
@@ -260,7 +262,7 @@ def main():
          'form':a.form,'mode':a.mode,'exe':str(exe),'args':args,
          'rendererRequested':'system WebView2' if a.system_renderer else 'SwiftShader',
          'scope':'fresh private non-input desktop; app-owned RGBA and physical own HWND receipts only'}
-    envnames=['AQUA_VERIFY_PRIVATE_DESKTOP','WEBVIEW2_USER_DATA_FOLDER','WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']
+    envnames=['AQUA_VERIFY_SOLE_ROCKER','AQUA_VERIFY_PRIVATE_DESKTOP','WEBVIEW2_USER_DATA_FOLDER','WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']
     previous={k:os.environ.get(k) for k in envnames}
     try:
       receiving=W.BOOL(True);needed=D()
@@ -270,6 +272,7 @@ def main():
         profile=Path(raw).resolve(strict=True)
         # Match the real Rust gate: one newly-created child of reviews/runtime.
         need(profile.parent==runtime and profile.name.startswith('bubble-edge-check-'),'Wrong native profile root')
+        os.environ['AQUA_VERIFY_SOLE_ROCKER']='1' if a.sole_rocker else '0'
         os.environ['AQUA_VERIFY_PRIVATE_DESKTOP']=name
         os.environ['WEBVIEW2_USER_DATA_FOLDER']=str(profile)
         os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']='--disable-background-networking --disable-sync --disable-crash-reporter'+('' if a.system_renderer else ' --use-angle=swiftshader --enable-unsafe-swiftshader --renderer-process-limit=1 --num-raster-threads=1')
