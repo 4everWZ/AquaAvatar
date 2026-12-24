@@ -765,6 +765,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     };
     const ball=typeof toySphere==='function'?toySphere():toySphere;
     const anchors=showProps&&pose.activityPose?.seated>.01?getActivityAnchors(asset.nodes,world,pose):null;
+    const activityDraws=traceSurface?{seat:0,book:0}:null;
     const desk=showProps?ownDeskGeometry:null;
     function drawScene(picking){
       if(!spaceMode&&!picking)finish?.draw?.(world,pose,vp,h,canvas.height);
@@ -774,7 +775,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       gl.uniform1i(L.elEnabled,0);
       if(anchors){finish?.material(null);
         if(picking)gl.uniform1i(L.contact,2); // depth-writing non-body book, food or cushion
-        (props??=createActivityProps(gl,L)).draw(anchors,pose.activityPose);
+        (props??=createActivityProps(gl,L)).draw(anchors,pose.activityPose,picking?null:activityDraws);
         if(picking)gl.uniform1i(L.contact,picking>=4?picking:1);
       }
       if(desk){finish?.material(null);
@@ -803,7 +804,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       // Includes post-skin/outline and scene attachments if applicable; an LBS+morph consumer must decline these.
       const extra=!!(elastic||corrected||outline||anchors||ball);
       const bodySurfaceLayers=1+(shape?2:0)+(extra?4:0);
-      surfaceDraw={id:++surfaceOrdinal,stamp:captureStarted,meshEpoch:assetGen,surfaceLayers:desk?(bodySurfaceLayers|4):bodySurfaceLayers,bodySurfaceLayers,pose,world,deskAttached:!!desk,args:[orbitYaw,spaceMode,bgHex,showProps,toySphere]};
+      surfaceDraw={id:++surfaceOrdinal,stamp:captureStarted,meshEpoch:assetGen,surfaceLayers:desk?(bodySurfaceLayers|4):bodySurfaceLayers,bodySurfaceLayers,pose,world,activityDraws,deskAttached:!!desk,args:[orbitYaw,spaceMode,bgHex,showProps,toySphere]};
     }
     drawContact=()=>drawScene(true);
     if(airArms&&!spaceMode&&!elastic&&!anchors&&pose.locomotion==='ground'&&Math.hypot(...(pose.rootVelocity??[Infinity]))<.03){
@@ -820,7 +821,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     for(const p of prims){if(!p.src.targets?.length)continue;if(!p.surfaceWeights)return null;
       morphs.push({mi:p.mi,pi:p.pi,upload:p.surfaceUpload,weights:p.surfaceWeights.slice()});}
     const matrices=new Float32Array(f.world.length*16);f.world.forEach((m,i)=>matrices.set(m,i*16));
-    return {id:f.id,stamp:f.stamp,meshEpoch:f.meshEpoch,surfaceLayers:f.surfaceLayers,bodySurfaceLayers:f.bodySurfaceLayers,deskAttached:f.deskAttached,matrices,morphs};
+    return {id:f.id,stamp:f.stamp,meshEpoch:f.meshEpoch,surfaceLayers:f.surfaceLayers,bodySurfaceLayers:f.bodySurfaceLayers,deskAttached:f.deskAttached,activityDraws:f.activityDraws,matrices,morphs};
   }
 
   // Run a proposed posture through the actual GPU submission without ever drawing

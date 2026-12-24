@@ -15,6 +15,13 @@ export function selectWalking(status){
     footfall:form=>form==='mature'&&(ordinary||trial?.mode==='footfall'&&trial.form==='mature')});
 }
 
+// The admissions below refer to the shelves of the two *actual* source rigs.
+// The ordinary signed package and named native witnesses share the same actor code.
+export function selectRestProfile(form, digest, {ordinary=false, verifyFloor=false, verifyRead=false}={}) {
+  const known=Object.hasOwn(WALKING_MODELS,form)&&WALKING_MODELS[form]===digest;
+  return {floor:known&&form==='chibi'&&(ordinary||verifyFloor), reading:known&&(ordinary||verifyRead)};
+}
+
 // A model reload may restore its own previously allowed walking session only.
 // An independent pause/lock/hide/revocation during loading supersedes it.
 export function canResumeWalkingForm(saved,current){

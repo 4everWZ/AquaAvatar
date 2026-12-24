@@ -1,3 +1,4 @@
+import {floorSquatChart} from './floor_squat.mjs';
 // Retarget limbs in a measured rig; preserve support and actual segment lengths.
 import {finite,soften,quatMul,quatEuler,quatAxisAngle,rotateVector,rotationBetween,add,subtract,multiply,positionOf,mix,progress,dot,cross,unit,bindRotation,rejectAlong} from './pose_math.mjs';
 
@@ -44,7 +45,32 @@ function solveLimb(binding, start, target, reference, forward, measuredKneePole 
   return { middle, end, orientations };
 }
 
+function planFloorSquat(bind,pose,c){
+ const reference=quatEuler(0,finite(pose.rootYaw),0),forward=rotateVector(reference,[0,0,1]),right=rotateVector(reference,[1,0,0]),pivot=bind.legPivot,orientations=new Map(),skirtSwing={},targets=[];
+ const normalDrop=bind.naturalStance?-(bind.legs.L.lengths[0]+bind.legs.L.lengths[1])*.0015:0;
+ let pelvisOffset=normalDrop+(c.hipY-pivot[1]-normalDrop)*c.lower;
+ for(const [i,side]of ['L','R'].entries()){
+  const b=bind.legs[side],sign=i===0?-1:1,hip=add(pivot,rotateVector(reference,subtract(b.positions[0],pivot)));
+  const rest=add(pivot,rotateVector(reference,subtract(b.positions[2],pivot)));rest[1]=b.positions[2][1];
+  const goal=add(pivot,add(multiply(right,sign*.086),multiply(forward,-.012)));goal[1]=rest[1];
+  const target=mix(rest,goal,c.extent[i]);target[1]+=c.lift[i];
+  const horizontal=Math.hypot(target[0]-hip[0],target[2]-hip[2]),reach=b.lengths[0]+b.lengths[1]-1e-5;
+  pelvisOffset=Math.min(pelvisOffset,target[1]+Math.sqrt(Math.max(0,reach*reach-horizontal*horizontal))-hip[1]);
+  targets.push({b,sign,hip,target});
+ }
+ for(const {b,sign,hip,target}of targets){
+  hip[1]+=pelvisOffset;
+  const angle=(b.stance?b.stance.stand+(b.stance.seated-b.stance.stand)*c.lower:0),front=add(multiply(forward,Math.cos(angle)),multiply(right,sign*Math.sin(angle)));
+  const solved=solveLimb(b,hip,target,reference,front,true);if(Math.hypot(...subtract(solved.end,target))>1e-5)throw Error('unreachable natural squat');
+  for(let j=0;j<2;j++)orientations.set(b.indexes[j],solved.orientations[j]);
+  const toeYaw=b.stance?sign*b.stance.shoe-b.stance.bindToeYaw:0;
+  orientations.set(b.indexes[2],quatMul(reference,quatMul(quatAxisAngle([0,1,0],toeYaw),b.orientations[2])));skirtSwing[sign<0?'L':'R']=0;
+ }
+ return {pelvisOffset,pelvisShift:[0,0,0],orientations,skirtSwing};
+}
+
 export function planLegs(bind, pose) {
+  const squat=floorSquatChart(bind,pose);if(squat)return planFloorSquat(bind,pose,squat);
   if (!bind.legs || pose.rootPosition?.length !== 3 || !pose.rootPosition.every(Number.isFinite)
       || !['L', 'R'].every(side => {
         const foot = pose.footContacts?.[side];
@@ -143,7 +169,7 @@ export function planLegs(bind, pose) {
   return { pelvisOffset, pelvisShift, orientations, skirtSwing };
 }
 
-export function planArm(binding, upper, parentWorld, pose, side, folded, mouth) {
+export function planArm(binding, upper, parentWorld, pose, side, folded, mouth, readingAnchor) {
   const reference = quatMul(bindRotation(parentWorld).q, binding.inverseParentBind);
   const shoulder = [0, 1, 2].map(axis =>
     parentWorld[axis]*upper.t[0]+parentWorld[4+axis]*upper.t[1]+parentWorld[8+axis]*upper.t[2]+parentWorld[12+axis]);
@@ -159,18 +185,31 @@ export function planArm(binding, upper, parentWorld, pose, side, folded, mouth) 
   const task = pose.activityPose;
   const armLength = binding.lengths[0]+binding.lengths[1];
   const sign = side === 'L' ? -1 : 1;
+  const readWeight=readingAnchor ? progress(finite(task?.read),.15,.95) : 0;
   let palmDirection;
   if (task) {
     const centerX = -binding.positions[0][0];
     const lap = [centerX+sign*armLength*.22, -armLength*.58, armLength*.66];
     const reading = [centerX+sign*armLength*.28, -armLength*.135, armLength*.77];
     target = mix(target, add(shoulder, rotateVector(reference,lap)), finite(task.seated));
-    target = mix(target, add(shoulder, rotateVector(reference,reading)), finite(task.read));
+    const readingTarget=add(shoulder,rotateVector(reference,reading));
+    target=mix(target,readWeight?mix(readingTarget,readingAnchor.target,readWeight):readingTarget,finite(task.read));
     if (mouth && side === 'R') {
       const offered = add(mouth, rotateVector(reference, [armLength*.085, -armLength*.042, armLength*.10]));
       target = mix(target, offered, finite(task.bite));
       palmDirection = unit(subtract(mouth,target));
     }
+  }
+  // A touched free torso contracts toward its own arms. This is a displacement
+  // from the current wrist (works with a folded or hanging resting pose), not a
+  // canned grasp target. Both wrists stay on their own side. Existing activity,
+  // support and toy owners never lend a hand for this reflex.
+  const touch=pose.tactile,guard=finite(touch?.shelter);
+  if(guard>0&&touch.region==='torso'&&!pose.toyReach&&!pose.ownedForearmSupport&&!pose.ownedForearmEgress&&
+     Math.max(finite(task?.read),finite(task?.eat),finite(task?.nap))<.01){
+    const weight=Math.min(.94,guard)*(touch.side&&touch.side!==side ? .30 : 1);
+    const offset=rotateVector(reference,[-sign*armLength*(folded?.055:.13),armLength*(folded?.29:.27),armLength*(folded?.12:.18)]);
+    target=add(target,multiply(offset,weight));
   }
   const request=pose.toyReach;
   if(request?.side===side&&request.target?.length===3&&request.target.every(Number.isFinite)&&Number.isFinite(request.weight)&&pose.locomotion==='ground'&&finite(task?.read)<.01&&finite(task?.eat)<.01&&finite(task?.nap)<.01&&Math.hypot(...(pose.rootVelocity??[0,0,0]))<.03){
@@ -215,6 +254,7 @@ export function planArm(binding, upper, parentWorld, pose, side, folded, mouth) 
     const blend = Math.max(finite(task.read), finite(task.bite), finite(task.seated)*.45);
     handQ = unit(mix(handQ, dot(handQ,hold)<0?multiply(hold,-1):hold, blend));
   }
+  if(readWeight) handQ=unit(mix(handQ,dot(handQ,readingAnchor.q)<0?multiply(readingAnchor.q,-1):readingAnchor.q,readWeight));
   return new Map([
     [binding.indexes[0], solved.orientations[0]], [binding.indexes[1], solved.orientations[1]],
     [binding.indexes[2], handQ],

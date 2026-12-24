@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {canResumeWalkingForm,selectWalking,WALKING_PROFILE} from './walking_profile.mjs';
+import {canResumeWalkingForm,selectWalking,selectRestProfile,WALKING_MODELS,WALKING_PROFILE} from './walking_profile.mjs';
 import {createGroundCalibration} from './ground_scale.mjs';
 import {createMotionEngine} from '../../../packages/motion-engine/index.mjs';
 import {parseGlbBrowser} from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
@@ -125,4 +125,16 @@ test('form reload restores only its own previously granted live permission on a 
   for(const delta of [{epoch:4},{revoked:false},{committed:false},{live:false},{locked:true}])
     assert.equal(canResumeWalkingForm(saved,{...current,...delta}),false);
   assert.equal(canResumeWalkingForm({...saved,granted:false},current),false);
+});
+
+
+test('only the measured Q clears the empty chair; both measured forms have a pelvis-relative reading anchor',()=>{
+  for(const [form,sha] of Object.entries(WALKING_MODELS)){
+    assert.deepEqual(selectRestProfile(form,sha,{ordinary:true}),{floor:form==='chibi',reading:true});
+    assert.deepEqual(selectRestProfile(form,'unrelated',{ordinary:true,verifyRead:true,verifyFloor:true}),{floor:false,reading:false});
+    assert.deepEqual(selectRestProfile(form,sha),{floor:false,reading:false});
+    assert.deepEqual(selectRestProfile(form,sha,{verifyRead:true}),{floor:false,reading:true});
+    assert.deepEqual(selectRestProfile(form,sha,{verifyFloor:true}),{floor:form==='chibi',reading:false});
+  }
+  assert.deepEqual(selectRestProfile('other',undefined,{ordinary:true}),{floor:false,reading:false});
 });

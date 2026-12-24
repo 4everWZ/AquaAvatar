@@ -17,6 +17,7 @@ interface BindNode {
 }
 export function evaluatePoseWorldMatrices(nodes: readonly BindNode[], pose: PoseFrame): Float32Array[];
 export function getTailSpan(nodes: readonly BindNode[], world: readonly Float32Array[]): { origin: [number, number, number]; length: number; pelvis: [number, number, number] | null } | null;
+export function getFloorSquatReadiness(nodes: readonly BindNode[], pose: PoseFrame): boolean;
 export function getActivityAnchors(nodes: readonly BindNode[], world: readonly Float32Array[], pose: PoseFrame): {
   seat: [number, number, number];
   seatRadius: [number, number];
@@ -24,6 +25,7 @@ export function getActivityAnchors(nodes: readonly BindNode[], world: readonly F
   mouth: [number, number, number];
   forward: [number, number, number];
   scale: number;
+  floorSquat?: boolean;
 } | null;
 export function prepareTailFloorSamples(asset: {
   nodes: readonly BindNode[];

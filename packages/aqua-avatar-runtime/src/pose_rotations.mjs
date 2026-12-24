@@ -1,3 +1,4 @@
+import {floorSquatChart,floorSquatRigReady} from './floor_squat.mjs';
 import {createCranialDynamics,ownedCranialProfile,cranialColliders,limitCranialDelta} from './cranial_dynamics.mjs';
 import {finite,soften,quatMul,quatEuler,quatInverse,quatAxisAngle,rotateVector,add,subtract,multiply,positionOf,mix,progress,transformPoint,matrixMultiply,matrixTRS,cross,unit,bindRotation,rejectAlong} from './pose_math.mjs';
 import {bindPelvisDrape,restorePelvisDrape,measurePelvisDrape} from "./pelvis_drape.mjs";
@@ -673,6 +674,15 @@ function prepareBind(nodes) {
     const arm = limbBinding(entries, world, ['UpperArm_', 'LowerArm_', 'Hand_'].map(name => name+side));
     if (arm && nodes[arm.indexes[0]].parent >= 0) {
       arm.inverseParentBind = quatInverse(bindRotation(world[nodes[arm.indexes[0]].parent]).q);
+      if(hips>=0){
+        const parent=nodes[arm.indexes[0]].parent;
+        const upper=entries[arm.indexes[0]],parentWorld=world[parent];
+        const q=planArm(arm,upper,parentWorld,{activityPose:{seated:1,read:1}},side,layered).get(arm.indexes[2]);
+        const length=arm.lengths[0]+arm.lengths[1], sign=side==='L'?-1:1;
+        const target=[sign*length*.28,arm.positions[0][1]-length*.135,arm.positions[0][2]+length*.77];
+        const inv=quatInverse(bindRotation(world[hips]).q);
+        arm.readingAnchor={offset:rotateVector(inv,subtract(target,positionOf(world[hips]))),q:quatMul(inv,q)};
+      }
       return [side, arm];
     }
     return [side, null];
@@ -755,6 +765,11 @@ export function getAirBallArmBindings(nodes){
   return bind.arms.L&&bind.arms.R?{L:bind.arms.L.indexes,R:bind.arms.R.indexes}:null;
 }
 
+export function getFloorSquatReadiness(nodes,pose){
+  let bind=bindCache.get(nodes);if(!bind){bind=prepareBind(nodes);bindCache.set(nodes,bind);}
+  return floorSquatRigReady(bind,pose);
+}
+
 /** Live model-space support and grasp anchors used by local prop renderers. */
 export function getActivityAnchors(nodes, world, pose) {
   let bind = bindCache.get(nodes);
@@ -778,7 +793,7 @@ export function getActivityAnchors(nodes, world, pose) {
   });
   const mouth = bind.mouthLocal ? transformPoint(world[bind.head],bind.mouthLocal)
     : positionOf(world[bind.head]);
-  return { seat, seatRadius:[Math.max(width*.85,thigh*(calibrated?fit.radiusPerThigh:.62)),thigh*.52], hands, mouth, forward, scale:thigh+shin };
+  return { seat, seatRadius:[Math.max(width*.85,thigh*(calibrated?fit.radiusPerThigh:.62)),thigh*.52], hands, mouth, forward, scale:thigh+shin, ...(floorSquatChart(bind,pose)?{floorSquat:true}:{}) };
 }
 
 function skinnedPoint(influences, world) {
@@ -933,6 +948,7 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
   const { entries, envelope, layered } = bind;
   const display = garmentPose(pose, envelope);
   const legPlan = planLegs(bind, pose);
+  const floorSquat=floorSquatChart(bind,pose);
   const rotations = poseRotations(display);
   const cloth=ownedClothProfile(pose.clothKinematic,nodes);
   const cranial=ownedCranialProfile(pose.cranialKinematic,nodes);
@@ -952,7 +968,7 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
   if (envelope === GARMENT_ENVELOPES.short) {
     // These panels inherit the full thigh rotation. Let the cloth hang
     // forward from the lap as the legs come up.
-    rotations.Apron = [.67*seated,0,0];
+    rotations.Apron = [.67*(floorSquat?0:seated),0,0];
   }
   if (layered) {
     const secondary = Math.max(0, finite(pose.secondary?.skirtF));
@@ -991,7 +1007,14 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
             evalNode(bind.head);
             mouth = transformPoint(world[bind.head],bind.mouthLocal);
           }
-          for (const [index, orientation] of planArm(arm, entry, world[parent], pose, side, layered, mouth)) {
+          let readingAnchor;
+          if(pose.readingAnchor===true&&pose.activityPose?.read>0&&arm.readingAnchor&&bind.hips>=0&&
+             !(pose.activityPose?.eat>0||pose.activityPose?.nap>0)){
+            evalNode(bind.hips);
+            const pelvis=world[bind.hips],q=bindRotation(pelvis).q;
+            readingAnchor={target:add(positionOf(pelvis),rotateVector(q,arm.readingAnchor.offset)),q:quatMul(q,arm.readingAnchor.q)};
+          }
+          for (const [index, orientation] of planArm(arm, entry, world[parent], pose, side, layered, mouth,readingAnchor)) {
             armOrientations.set(index, orientation);
           }
         }
@@ -1058,7 +1081,7 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
       const result = new Float32Array(16);
       if (parent >= 0) matrixMultiply(result, world[parent], matrix);
       else result.set(matrix);
-      if(pose.walkPelvisDrape?.mode==='owned'&&pose.locomotion==='ground'&&Math.max(seated,finite(pose.activityPose?.read),finite(pose.activityPose?.nap),finite(pose.activityPose?.eat))<.001&&bind.pelvisDrape?.has(i)&&bind.hips>=0){
+      if(((pose.walkPelvisDrape?.mode==='owned'&&pose.locomotion==='ground'&&Math.max(seated,finite(pose.activityPose?.read),finite(pose.activityPose?.nap),finite(pose.activityPose?.eat))<.001)||floorSquat)&&bind.pelvisDrape?.has(i)&&bind.hips>=0){
         evalNode(bind.hips);restorePelvisDrape(result,world[bind.hips],bind.pelvisDrape.get(i));
       }
       if (i === bind.hips && legPlan) {result[13] += legPlan.pelvisOffset; if(legPlan.pelvisShift){result[12]+=legPlan.pelvisShift[0];result[14]+=legPlan.pelvisShift[2];}}
