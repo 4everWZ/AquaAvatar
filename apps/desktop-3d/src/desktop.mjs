@@ -38,7 +38,7 @@ const walkOwnerCheck=walking.ordinary&&walkReview?.deskHandoff===true;
 const swingSoleClearance = walkReview?.mode !== 'baseline'; // isolate the owner-tested 3886b02 foot policy in this single control
 let drapeOwned = false, failedHandoff = false, walkingRigReady=false;
 let ownerControlEpoch=0,lastPermitAllowed=false;
-const figureFinish = previewStatus?.figureFinish === 'skin-contact' ? 'skin-contact' : 'painted';
+const figureFinish = walkReview?.mode==='package'&&walkReview.form==='mature'&&walkReview.figureFinish==='skin-only'?'skin-only':previewStatus?.figureFinish === 'skin-contact' ? 'skin-contact' : 'painted';
 async function loadEngine() {
   try {
     const navigationWeights = await invoke('navigation_weights');
@@ -296,7 +296,7 @@ async function switchForm(next) {
     canvas.setAttribute('aria-label', 'Aqua');
     canvas.tabIndex = 0;
     stage = 'render ' + next;
-    view = createBrowserGlRenderer(canvas,{figureFinish,swingSoleClearance,desktopFramingScale:next==='mature'?1.12:1,airBallCheck:airBallAvailable,traceSurface,deskTracking:deskEnabled,texturePolicy:resourceCheck&&!resourceSampledTextures?'all':'sampled',qRearHairPaint});
+    view = createBrowserGlRenderer(canvas,{figureFinish:figureFinish==='skin-only'&&next!=='mature'?'painted':figureFinish,swingSoleClearance,desktopFramingScale:next==='mature'?1.12:1,airBallCheck:airBallAvailable,traceSurface,deskTracking:deskEnabled,texturePolicy:resourceCheck&&!resourceSampledTextures?'all':'sampled',qRearHairPaint});
     view.setAsset(asset);
     await view.whenTexturesReady();
     render(view,canvas,null,nextFrame);

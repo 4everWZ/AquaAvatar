@@ -63,7 +63,7 @@ def read_png(path, dimensions):
 def valid_preset(form, mode, mirrored=False, desk=False, finish='painted'):
     return (form in ('chibi','mature') and mode in ('baseline','scale','body','support','footfall','qslow','qstride','package')
             and (mode!='footfall' or form=='mature') and (mode not in ('qslow','qstride') or form=='chibi')
-            and finish in ('painted','skin-contact')
+            and finish in ('painted','skin-contact','skin-only') and (finish!='skin-only' or form=='mature' and mode=='package' and not desk)
             and (not desk or (form=='chibi' and mode in ('support','package') and not mirrored and finish=='painted')))
 
 def validate(profile, form, mode, mirrored=False, desk=False, finish='painted'):
@@ -163,7 +163,7 @@ def parse_args(argv=None):
     ap.add_argument('--desk-handoff',action='store_true',help='Click the actual signed Q table after a private support walk')
     ap.add_argument('--mirror',action='store_true',help='Use the fixed right-to-left floor route and its actual seeded Life request')
     ap.add_argument('--form',required=True,choices=['chibi','mature'])
-    ap.add_argument('--figure-finish', choices=['painted','skin-contact'], default='painted', help='Select the isolated optional renderer finish')
+    ap.add_argument('--figure-finish', choices=['painted','skin-contact','skin-only'], default='painted', help='Select the isolated optional renderer finish')
     ap.add_argument('--mode',required=True,choices=['baseline','scale','body','support','footfall','qslow','qstride','package'])
     ap.add_argument('--output',type=Path,help='New evidence directory under the repo native-walk review root or system TEMP')
     ap.add_argument('--system-renderer',action='store_true',help='Use the normal system WebView2 renderer instead of isolated SwiftShader')
@@ -215,7 +215,7 @@ def main():
           '--with-walk-form='+a.form,'--with-walk-mode='+a.mode]
     if a.mirror: args.append('--with-walk-mirror')
     if a.desk_handoff: args.append('--with-walk-desk-handoff')
-    if a.figure_finish=='skin-contact': args.append('--figure-finish=skin-contact')
+    if a.figure_finish in ('skin-contact','skin-only'): args.append('--figure-finish='+a.figure_finish)
     if a.classic_paint: args.append('--classic-paint')
     if a.mode=='baseline':
         args.append('--with-walk-control')
@@ -265,6 +265,9 @@ def main():
           if a.expect_rear_hair:
               from rear_hair_review import verify_walk_rear_hair
               verify_walk_rear_hair(report,a.expect_rear_hair,a.form,out)
+          if a.figure_finish=='skin-only':
+              from review_native_mature_skin import review
+              review(report,out/'skin-pairs')
           for p in paths:shutil.copyfile(p,out/p.name)
           need(report.get('swingSoleClearance') is (a.mode!='baseline'), 'Wrong shoe-clearance counterfactual')
           need(report.get('figureFinish')==a.figure_finish, 'Actual compiled renderer finish differs from request')

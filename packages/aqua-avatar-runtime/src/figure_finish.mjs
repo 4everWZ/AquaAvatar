@@ -12,6 +12,15 @@ export const SKIN_LIGHT=`if(uFigureSkin){
  fc=vec4(sqrt(clamp(mix(lin*shade*shade,mix(lin,vec3(1.,.7056,.5776),.4),glaze),0.,1.)),a);return;
 }`;
 const matureSkinNames=new Set(['Material_skin_unified','Aqua mature | skin below knee']);
+// Local material path only; no extra shader, texture, foot geometry or drawing.
+export function createMatureSkinFinish(gl,bodyProgram){
+ let last=-1,classified=[],names=[];
+ const skin=gl.getUniformLocation(bodyProgram,'uFigureSkin');
+ if(skin===null)throw Error('Mature skin uniform unavailable');
+ return {setAsset(a){classified=a.materials.map(m=>matureSkinNames.has(m.name));names=a.materials.filter((_,i)=>classified[i]).map(m=>m.name);last=-1;},
+   material(i,enabled=true){const n=+(enabled&&(classified[i]??false));if(n!==last){gl.uniform1i(skin,n);last=n;}},
+   info(){return {skinMaterialNames:[...names],floorProgram:false};},dispose(){}};
+}
 const sides=['L','R'];
 function bindWorld(nodes){
  const out=[];function solve(i){if(out[i])return out[i];const n=nodes[i],m=n.m??new Float32Array(16);

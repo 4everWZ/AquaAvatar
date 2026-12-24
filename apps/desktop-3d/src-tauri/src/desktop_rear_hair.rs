@@ -8,7 +8,7 @@ pub(super) const CHART_NAME:&str="q-rear-34-35.png";
 pub(super) fn classic(args:&[String])->bool{args.iter().any(|a|a=="--classic-paint")}
 /// Visual-only rollback is transparent to previously admitted ordinary package lanes.
 pub(super) fn strip_classic(args:&[String])->Option<Vec<String>>{
-    if args.iter().filter(|a|a.as_str()=="--classic-paint").count()>1||classic(args)&&args.iter().any(|a|a=="--figure-finish=skin-contact"){return None;}
+    if args.iter().filter(|a|a.as_str()=="--classic-paint").count()>1||classic(args)&&args.iter().any(|a|matches!(a.as_str(),"--figure-finish=skin-contact"|"--figure-finish=skin-only")){return None;}
     Some(args.iter().filter(|a|a.as_str()!="--classic-paint").cloned().collect())
 }
 fn chart_matches(bytes:&[u8])->bool{

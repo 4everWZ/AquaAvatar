@@ -52,7 +52,8 @@ function delta(a,b,key){let vals=[];for(const region of Object.keys(a.points)){
 export function validNativeWalkPreset(cfg){
  if(!cfg||!['chibi','mature'].includes(cfg.form)||!['baseline','scale','body','support','footfall','qslow','qstride','package'].includes(cfg.mode)
    ||(cfg.mode==='footfall'&&cfg.form!=='mature')||(['qslow','qstride'].includes(cfg.mode)&&cfg.form!=='chibi')
-   ||![0,1].includes(cfg.seed)||!['painted','skin-contact'].includes(cfg.figureFinish)||typeof cfg.deskHandoff!=='boolean')return false;
+   ||![0,1].includes(cfg.seed)||!['painted','skin-contact','skin-only'].includes(cfg.figureFinish)||typeof cfg.deskHandoff!=='boolean')return false;
+ if(cfg.figureFinish==='skin-only'&&(cfg.form!=='mature'||cfg.mode!=='package'||cfg.deskHandoff||cfg.classicPaint))return false;
  if(cfg.deskHandoff&&(cfg.form!=='chibi'||!['support','package'].includes(cfg.mode)||cfg.seed!==0||cfg.figureFinish!=='painted'))return false;
  return near(cfg.start,cfg.seed===1?[.6,1]:[.4,1],1e-8)&&near(cfg.target,cfg.seed===1?[.4,1]:[.6,1],1e-8);
 }
@@ -68,7 +69,7 @@ export async function checkNativeWalk(h){
  const drawScale=Math.min(1,520/canvas.height),cw=Math.round(canvas.width*drawScale),ch=Math.round(canvas.height*drawScale);
  const buffer=new OffscreenCanvas(cw,ch),ctx=buffer.getContext('2d');
  const frames=[], images=[], steps=[], start=performance.now();
- const rearInitial=h.rearHairReceipt?.()??null;let rearFrames=0;
+ const rearInitial=h.rearHairReceipt?.()??null;let rearFrames=0,skinWalk=null;
  let last=performance.now(), lastCapture=-Infinity, moveStarted=false, ended=null, life=null, receipt=null;
  const snap=async(frame)=>{
   const n1=validateNative(await h.nativeSample());h.drawCurrent();
@@ -81,6 +82,7 @@ export async function checkNativeWalk(h){
   if(!near(n2.location,h.nav.measured(),.006))throw Error('native placement does not match latest actual readback');
   const t=performance.now()-start;frames.push({t,sourceDraw:viewEvidence.frameId,meshEpoch:viewEvidence.meshEpoch,rgba:[cw,ch],sourceCanvas:[canvas.width,canvas.height],captureScale:drawScale,native:n2,root:frame.rootPosition,yaw:frame.rootYaw,velocity:frame.rootVelocity,locomotion:frame.locomotion,foot:frame.footContacts,rigPose:JSON.parse(JSON.stringify(frame,(_k,v)=>ArrayBuffer.isView(v)?Array.from(v):v)),phase:moveStarted?(ended===null?'moving':'after'):'before',points:points(asset,patch,frame,view(),n2)});
   images.push(px);
+  if(cfg.figureFinish==='skin-only'&&moveStarted&&ended===null&&frame.locomotion==='ground'&&frame.routeSupport?.phase==='travel'&&frame.routeSupport?.plannedSwing&&!skinWalk)skinWalk={pose:structuredClone(frame),sourceDraw:viewEvidence.frameId};
   const rear=h.rearHairReceipt?.();
   if(rear?.stale||rearInitial&&(rear?.ready!==rearInitial.ready||rear?.modelEpoch!==rearInitial.modelEpoch||rear?.sourceSha256!==rearInitial.sourceSha256))throw Error('stale rear paint ownership during actual walk');
   if(rear)rearFrames++;
@@ -145,9 +147,13 @@ export async function checkNativeWalk(h){
     rearHair.native=await checkNativeRearHair(h);
   }
  }
+ let matureSkin=null;
+ if(cfg.figureFinish==='skin-only'){
+   const{checkNativeMatureSkin}=await import('./check_native_mature_skin.mjs');matureSkin=await checkNativeMatureSkin(h,skinWalk);
+ }
  const handoff=cfg.deskHandoff?await checkDeskAfterWalk(h):null;
  const ownerLifecycle=cfg.mode==='package'&&cfg.deskHandoff?await checkOwnerLifecycle(h):null;
- const report={schema:'private-native-walk-v1',cfg,rendererActual,...(rearHair?{rearHair}:{}),...(ownerLifecycle?{ownerLifecycle}:{}),...(handoff?{deskHandoff:handoff}:{}),figureFinish:view().figureFinish,swingSoleClearance:view().swingSoleClearance,requestAt,acceptedAt,actualReceipt:arrived,actualEnd:n,frames,steps,residues,scope:'true own RGBA canvas, uniformly display-scaled output + actual native physical client rect; fixed-background composition later, not OS screenshot',captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],metrics:'private witnessed clock only, not resource baseline'};
+ const report={schema:'private-native-walk-v1',cfg,rendererActual,...(rearHair?{rearHair}:{}),...(ownerLifecycle?{ownerLifecycle}:{}),...(handoff?{deskHandoff:handoff}:{}),...(matureSkin?{matureSkin}:{}),figureFinish:view().figureFinish,swingSoleClearance:view().swingSoleClearance,requestAt,acceptedAt,actualReceipt:arrived,actualEnd:n,frames,steps,residues,scope:'true own RGBA canvas, uniformly display-scaled output + actual native physical client rect; fixed-background composition later, not OS screenshot',captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],metrics:'private witnessed clock only, not resource baseline'};
  await h.saveReport(report);return {form:cfg.form,mode:cfg.mode,frames:frames.length,elapsed:ended-start,actualReceipt:arrived,...(ownerLifecycle?{ownerLifecycle}:{}),...(handoff?{deskHandoff:handoff}:{})};
 }
 
