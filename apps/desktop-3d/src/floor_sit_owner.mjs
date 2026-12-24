@@ -3,20 +3,20 @@ import {createFloorSquatReviewController} from '../../../packages/aqua-avatar-ru
 // The semantic owner may change before the displayed body has left the floor.
 // Hold the standing motor underneath this private contact, then yield exactly once.
 export function createFloorSitOwner({controller=createFloorSquatReviewController,timeoutMs=4500}={}){
-  let rig=null, ctl=controller(), wanted=false, leaving=false, timer=null, waiters=[], failures=0, lastReason=null;
+  let rig=null, ctl=controller(), releaseTimeout=timeoutMs, wanted=false, leaving=false, timer=null, waiters=[], failures=0, lastReason=null;
   const settle=ok=>{if(timer!==null)clearTimeout(timer);timer=null;leaving=false;
     const w=waiters;waiters=[];for(const done of w)done(ok);};
   const reset=()=>{wanted=false;ctl.reset();settle(false);};
   const active=()=>ctl.state().active;
   function fail(reason){failures++;lastReason=reason;reset();}
   return {
-    bind(readiness){reset();rig=typeof readiness==='function'?readiness:null;},
+    bind(readiness,{makeController=controller,releaseMs=timeoutMs}={}){reset();ctl=makeController();releaseTimeout=releaseMs;rig=typeof readiness==='function'?readiness:null;},
     reset, enabled:()=>!!rig, claimed:()=>!!rig&&(wanted||active()||leaving),
     request(){if(!rig||leaving)return false;wanted=true;return true;},
     release(){
       wanted=false;if(!active()){settle(true);return Promise.resolve(true);}
       leaving=true;
-      if(timer===null)timer=setTimeout(()=>fail('no displayed release before owner handoff'),timeoutMs);
+      if(timer===null)timer=setTimeout(()=>fail('no displayed release before owner handoff'),releaseTimeout);
       return new Promise(done=>waiters.push(done));
     },
     sample(raw,dt){

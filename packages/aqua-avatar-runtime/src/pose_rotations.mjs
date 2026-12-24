@@ -1,4 +1,5 @@
 import {floorSquatChart,floorSquatRigReady} from './floor_squat.mjs';
+import {matureFloorRestChart,matureFloorRestRigReady,validateMatureFloorRoute,MATURE_FLOOR_MODEL_SHA} from './mature_floor_rest.mjs';
 import {createCranialDynamics,ownedCranialProfile,cranialColliders,limitCranialDelta,cranialContactAmount} from './cranial_dynamics.mjs';
 import {finite,soften,quatMul,quatEuler,quatInverse,quatAxisAngle,rotateVector,add,subtract,multiply,positionOf,mix,progress,transformPoint,matrixMultiply,matrixTRS,cross,unit,bindRotation,rejectAlong} from './pose_math.mjs';
 import {bindPelvisDrape,restorePelvisDrape,measurePelvisDrape} from "./pelvis_drape.mjs";
@@ -769,6 +770,19 @@ export function getAirBallArmBindings(nodes){
   return bind.arms.L&&bind.arms.R?{L:bind.arms.L.indexes,R:bind.arms.R.indexes}:null;
 }
 
+export function bindMatureFloorRest(nodes,route){
+ let bind=bindCache.get(nodes);if(!bind){bind=prepareBind(nodes);bindCache.set(nodes,bind);}
+ if(route?.deckDigest!==MATURE_FLOOR_MODEL_SHA||!validateMatureFloorRoute(bind,route)||bind.matureFloorRest&&bind.matureFloorRest!==route)return false;
+ const used=new Set();for(const root of route.skirtRoots){if(nodes[root.node]?.name!==root.name||!root.desc?.length)return false;for(const i of root.desc){if(used.has(i)||!nodes[i])return false;used.add(i);}}
+ bind.matureFloorRest=route;return true;
+}
+export function getMatureFloorRestReadiness(nodes,pose){
+ const bind=bindCache.get(nodes);return !!bind&&matureFloorRestRigReady(bind,pose);
+}
+export function getMatureFloorRestChart(nodes,pose){
+ const bind=bindCache.get(nodes);return bind?matureFloorRestChart(bind,pose):null;
+}
+
 export function getFloorSquatReadiness(nodes,pose){
   let bind=bindCache.get(nodes);if(!bind){bind=prepareBind(nodes);bindCache.set(nodes,bind);}
   return floorSquatRigReady(bind,pose);
@@ -797,7 +811,7 @@ export function getActivityAnchors(nodes, world, pose) {
   });
   const mouth = bind.mouthLocal ? transformPoint(world[bind.head],bind.mouthLocal)
     : positionOf(world[bind.head]);
-  return { seat, seatRadius:[Math.max(width*.85,thigh*(calibrated?fit.radiusPerThigh:.62)),thigh*.52], hands, mouth, forward, scale:thigh+shin, ...(floorSquatChart(bind,pose)?{floorSquat:true}:{}) };
+  return { seat, seatRadius:[Math.max(width*.85,thigh*(calibrated?fit.radiusPerThigh:.62)),thigh*.52], hands, mouth, forward, scale:thigh+shin, ...(floorSquatChart(bind,pose)?{floorSquat:true}:matureFloorRestChart(bind,pose)?{floorSquat:true,matureFloorRest:true}:{}) };
 }
 
 function skinnedPoint(influences, world) {
@@ -954,8 +968,8 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
   const { entries, envelope, layered } = bind;
   const display = garmentPose(pose, envelope);
   const legPlan = planLegs(bind, pose);
-  const floorSquat=floorSquatChart(bind,pose);
-  const rotations = poseRotations(display);
+  const floorSquat=floorSquatChart(bind,pose),matureFloor=matureFloorRestChart(bind,pose);
+  const rotations = poseRotations(display);if(matureFloor)rotations.Hips=[matureFloor.pitch,finite(pose.rootYaw),matureFloor.roll];
   const cloth=ownedClothProfile(pose.clothKinematic,nodes);
   const cranial=ownedCranialProfile(pose.cranialKinematic,nodes);
   if (envelope) {
@@ -980,15 +994,15 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
     const secondary = Math.max(0, finite(pose.secondary?.skirtF));
     const lift = side => Math.min(.13, .32 * (legPlan?.skirtSwing[side] ?? Math.max(0, finite(display['legSwing' + side]))) + .10 * secondary);
     const left = lift('L'), right = lift('R');
-    rotations.SkirtFront_L = [-left-.88*seated, 0, 0];
-    rotations.SkirtFront_R = [-right-.88*seated, 0, 0];
-    rotations.SkirtFront_C = [-.8*Math.max(left, right)-.88*seated, 0, 0];
-    for (const side of ['L','R','C']) rotations['SkirtFrontLower_'+side] = [.52*seated,0,0];
+    rotations.SkirtFront_L = [-left-.88*(matureFloor?0:seated), 0, 0];
+    rotations.SkirtFront_R = [-right-.88*(matureFloor?0:seated), 0, 0];
+    rotations.SkirtFront_C = [-.8*Math.max(left, right)-.88*(matureFloor?0:seated), 0, 0];
+    for (const side of ['L','R','C']) rotations['SkirtFrontLower_'+side] = [.52*(matureFloor?0:seated),0,0];
   }
   const tail = tailPoseProfiles(pose);
-  tail.seatWeight = seated;
+  const tailSeat=matureFloor?matureFloor.compression:seated;tail.seatWeight = tailSeat;
   tail.seatPitch = -Math.asin(Math.max(0, Math.min(.97, (bind.tailRootY+(legPlan?.pelvisOffset??0)-.04)*1.65 / Math.max(.01,bind.tailLength))));
-  tail.kinematic=ownedCaudalProfile(pose.caudalKinematic,bind)??caudalDesired(bind,pose,legPlan,tail,seated);
+  tail.kinematic=matureFloor?caudalDesired(bind,pose,legPlan,tail,tailSeat):(ownedCaudalProfile(pose.caudalKinematic,bind)??caudalDesired(bind,pose,legPlan,tail,tailSeat));
   const inheritedRoll = tail.kinematic?.segments.at(-1)[2]??tail.roll.at(-1)??0;
   const evaluate = (groundLift, baseline) => {
     const world = baseline ? baseline.slice() : new Array(nodes.length);
@@ -1059,7 +1073,7 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
           const a=Math.max(0,Math.min(.12,(isL?z:-z)*.25+.12*touched));
           x=0;y=a*.45;z=(isL?1:-1)*a;
         }
-        delta = quatEuler(x, y, entry.channel?.startsWith('FinEar_') ? -z : z);
+        delta = matureFloor&&entry.channel==='Hips'?quatMul(quatEuler(0,finite(pose.rootYaw),0),quatEuler(x,0,z)):quatEuler(x, y, entry.channel?.startsWith('FinEar_') ? -z : z);
         // Express the model-space motion in the actual bone's bind basis.
         if (entry.bind) delta = quatMul(entry.inverseBind, quatMul(delta, entry.bind));
       }
@@ -1112,20 +1126,34 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
     }
     return world;
   };
+  // Same original 11 real skirt-root transforms proven with the actual
+  // mature body; apply after true leg/tail ground solve, never to Q or props.
+  const finishFloor=world=>{
+    if(!matureFloor)return world;
+    const hips=positionOf(world[bind.hips]);
+    for(const root of matureFloor.route.skirtRoots){
+      const center=positionOf(world[root.node]),u=subtract(center,hips);u[1]=0;const radial=unit(u),rotation=quatAxisAngle([-radial[2],0,radial[0]],root.angle*matureFloor.compression);
+      for(const i of root.desc){
+        const m=world[i];for(let j=0;j<3;j++){const rot=rotateVector(rotation,Array.from(m.subarray(4*j,4*j+3)));m.set(rot,4*j);}
+        m.set(add(center,rotateVector(rotation,subtract(positionOf(m),center))),12);
+      }
+    }
+    return world;
+  };
   const initial = limitSwingSolePitch(bind.swingSoles,evaluate(0),pose);
-  if (!tail.active || !tail.grounded || !bind.floorSamples?.length) return initial;
-  const weight=ownedCaudalProfile(pose.caudalKinematic,bind)?.supportWeight??0;
+  if (!tail.active || !tail.grounded || !bind.floorSamples?.length) return finishFloor(initial);
+  const weight=matureFloor?0:(ownedCaudalProfile(pose.caudalKinematic,bind)?.supportWeight??0);
   const supportFloor=bind.skinFloor+(Math.min(.001,bind.skinFloor)-bind.skinFloor)*weight;
   let lowLift = 0;
   let lowY = minimumSkinY(bind.floorSamples, initial);
-  if (lowY >= supportFloor) return initial;
+  if (lowY >= supportFloor) return finishFloor(initial);
 
   // Solve the visible skin clearance, not just the joint centers. The
   // correction is confined to the shaft and its descendants.
   let highLift = .55;
   let highWorld = evaluate(highLift, initial);
   let highY = minimumSkinY(bind.floorSamples, highWorld);
-  if (highY < supportFloor) return highY > lowY ? highWorld : initial;
+  if (highY < supportFloor) return finishFloor(highY > lowY ? highWorld : initial);
   for (let iteration = 0; iteration < 5; iteration++) {
     const fraction = Math.max(.05, Math.min(.95, (supportFloor - lowY) / (highY - lowY)));
     const lift = lowLift + (highLift-lowLift) * fraction;
@@ -1140,5 +1168,5 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
       lowY = y;
     }
   }
-  return highWorld;
+  return finishFloor(highWorld);
 }

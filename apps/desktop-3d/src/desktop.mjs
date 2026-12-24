@@ -1,3 +1,6 @@
+import {createMatureFloorRestController,MATURE_FLOOR_MODEL_SHA} from '../../../packages/aqua-avatar-runtime/src/mature_floor_rest.mjs';
+import {prepareMatureFloorRestSidecar} from '../../../packages/aqua-avatar-runtime/src/mature_floor_rear.mjs';
+import {bindMatureFloorRest,getMatureFloorRestReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import { createMotionEngine } from '../../../packages/motion-engine/index.mjs';
 import {createCaudalFrameLimiter,evaluatePoseWorldMatrices,getGroundStepReference,getGroundNeutralFootCalibration,getWalkingDrapeReadiness,getFloorSquatReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import {createFloorSitOwner} from './floor_sit_owner.mjs';
@@ -293,6 +296,14 @@ async function switchForm(next) {
       if(digest!==surfacePipeSource)throw Error('Displayed asset does not match the surface certificate.');
     }
     const asset = parseGlbBrowser(raw);
+    let matureRest=null;
+    if(next==='mature'&&deskEnabled&&crypto.subtle&&previewStatus?.matureFloorRest?.enabled===true&&await modelDigest()===MATURE_FLOOR_MODEL_SHA){
+      try{
+        const bytes=await invoke('avatar_mature_floor_rest_chart',{modelEpoch:nextEpoch});
+        const candidate=await prepareMatureFloorRestSidecar(asset,bytes,await modelDigest(),previewStatus.matureFloorRest);
+        if(candidate&&bindMatureFloorRest(asset.nodes,candidate.route))matureRest=candidate;
+      }catch{ /* missing or stale exact private chart means old ordinary M rest */ }
+    }
     // Pure color overlay is optional, but bound to this actual source and current native load generation.
     let qRearHairPaint=null,paintSource=null;
     if(rearHairStatus){
@@ -328,7 +339,7 @@ async function switchForm(next) {
     canvas.setAttribute('aria-label', 'Aqua');
     canvas.tabIndex = 0;
     stage = 'render ' + next;
-    view = createBrowserGlRenderer(canvas,{figureFinish:figureFinish==='skin-only'&&next!=='mature'?'painted':figureFinish,swingSoleClearance,desktopFramingScale:next==='mature'?1.12:1,airBallCheck:airBallAvailable,traceSurface,deskTracking:deskEnabled,texturePolicy:resourceCheck&&!resourceSampledTextures&&!awakeSitCheck?'all':'sampled',qRearHairPaint});
+    view = createBrowserGlRenderer(canvas,{figureFinish:figureFinish==='skin-only'&&next!=='mature'?'painted':figureFinish,swingSoleClearance,desktopFramingScale:next==='mature'?1.12:1,airBallCheck:airBallAvailable,traceSurface,deskTracking:deskEnabled,texturePolicy:resourceCheck&&!resourceSampledTextures&&!awakeSitCheck?'all':'sampled',qRearHairPaint,matureFloorRear:matureRest?.rear??null});
     view.setAsset(asset);
     await view.whenTexturesReady();
     render(view,canvas,null,nextFrame);
@@ -371,7 +382,8 @@ async function switchForm(next) {
     $('canvas').replaceWith(canvas);
     old?.dispose();if(deskBridge?.ticket)void deskBridge.sceneGone();
     form=next;deskModelEpoch=nextEpoch;
-    floorSitOwner.bind(nextRest.floor?(pose=>getFloorSquatReadiness(asset.nodes,pose)):null);
+    floorSitOwner.bind(nextRest.floor?(pose=>getFloorSquatReadiness(asset.nodes,pose)):matureRest?(pose=>getMatureFloorRestReadiness(asset.nodes,pose)):null,
+      matureRest?{makeController:()=>createMatureFloorRestController(matureRest.route),releaseMs:6000}:undefined);
     readingAnchorReady=nextRest.reading;emptyArmReady=nextRest.emptyArms;
     currentRearHairOwner={view:renderer,form:next,epoch:nextEpoch,sourceSha256:paintSource,chartSha256:qRearHairPaint?rearHairStatus.chartSha256:null};
     if(walkReview?.mode!=='baseline')await groundCalibration.setRig(getGroundStepReference(asset.nodes));
@@ -716,9 +728,24 @@ const bubble = action => invoke('desktop_bubble', { action });
 const prefs = () => ({ lock: $('#lock').checked, lively: $('#lively').checked, jetson: $('#jetson').checked,
   connected: !$('#jetson').disabled, paused, form });
 
+async function releaseFloorForAction(serial) {
+  const epoch=ownerControlEpoch;
+  pendingFloorAction=serial;++generation;clearTimeout(pollTimer);
+  let released=false;
+  try{released=await floorSitOwner.release();}finally{if(pendingFloorAction===serial)pendingFloorAction=0;}
+  const current=serial===floorActionSerial&&epoch===ownerControlEpoch;
+  if(!released||!current){
+    if(verifying)throw Error('floor-sit handoff: '+JSON.stringify({released,serial,current:floorActionSerial,epoch,now:ownerControlEpoch,owner:floorSitOwner.state()}));
+    if(current)notice('她正在重新站稳。');
+    return false;
+  }
+  return true;
+}
 async function manualMove(point, prompt) {
   if (!active() || $('#lock').checked) return;
   wakeIdle('manual-navigation');
+  const serial=++floorActionSerial;
+  if(floorSitOwner.claimed()&&!await releaseFloorForAction(serial))return;
   await interrupt();
   if (!active() || $('#lock').checked) return;
   manual = true;
@@ -729,16 +756,7 @@ async function manualMove(point, prompt) {
 async function posture(action) {
   wakeIdle('posture');
   const serial=++floorActionSerial;
-  if((action!=='sit'||floorSitOwner.state().leaving)&&floorSitOwner.claimed()){
-    const epoch=ownerControlEpoch;
-    pendingFloorAction=serial;++generation;clearTimeout(pollTimer);
-    let released=false;
-    try{released=await floorSitOwner.release();}finally{if(pendingFloorAction===serial)pendingFloorAction=0;}
-    if(!released||serial!==floorActionSerial||epoch!==ownerControlEpoch){
-      if(verifying)throw Error('floor-sit handoff: '+JSON.stringify({released,serial,current:floorActionSerial,epoch,now:ownerControlEpoch,owner:floorSitOwner.state()}));
-      return notice('她正在重新站稳。');
-    }
-  }
+  if((action!=='sit'||floorSitOwner.state().leaving)&&floorSitOwner.claimed()&&!await releaseFloorForAction(serial))return;
   if(action==='own-desk')return deskToggle();
   if(deskController?.active){
     releaseDesk('another activity requested');
@@ -1174,7 +1192,7 @@ try {
       }
     }:null;
     const {checkIdleResources}=await import('./check_idle_resources.mjs');
-    await checkIdleResources({cranialCost,invoke,controls,idleTrace,resourceIdle30,resourceSampledTextures,idlePackageObserver,ordinaryIdleProfile,idleProfile:status.idleProfile??null,rearHairQuietIdleTrial,rearHairReceipt:rearHairStatus?rearHairReceipt:null,idleClock,idleWakes,doubleClickMs,active,counts,quietEvidence,visibleState,switchForm,posture,permit,poll,visibility,idleLifecycleCheck:status.idleLifecycleCheck,idleActivityCheck:status.idleActivityCheck,awakeSitCheck:status.awakeSitCheck,observeDraw:fn=>{awakeSitDraw=fn;},menu,syncNav:()=>nav.sync(),bodyTimestamp:()=>frame?.timestampMs,rig:()=>renderer,rigAsset:()=>checkRig,pose:()=>frame,navigationState:()=>({moving:nav.moving(),arrived:nav.arrived(),measured:nav.measured(),grant}),form:()=>form,floorSitCheck:floorSitTrial,floorSitState:()=>floorSitOwner.state(),setStage:name=>{stage=name;}});
+    await checkIdleResources({cranialCost,invoke,controls,idleTrace,resourceIdle30,resourceSampledTextures,idlePackageObserver,ordinaryIdleProfile,idleProfile:status.idleProfile??null,rearHairQuietIdleTrial,rearHairReceipt:rearHairStatus?rearHairReceipt:null,idleClock,idleWakes,doubleClickMs,active,counts,quietEvidence,visibleState,switchForm,posture,permit,poll,visibility,idleLifecycleCheck:status.idleLifecycleCheck,idleActivityCheck:status.idleActivityCheck,awakeSitCheck:status.awakeSitCheck,observeDraw:fn=>{awakeSitDraw=fn;},menu,syncNav:()=>nav.sync(),bodyTimestamp:()=>frame?.timestampMs,rig:()=>renderer,rigAsset:()=>checkRig,pose:()=>frame,navigationState:()=>({moving:nav.moving(),arrived:nav.arrived(),measured:nav.measured(),grant}),form:()=>form,floorSitCheck:floorSitTrial,matureFloorRestExpected:status.matureFloorRest?.enabled===true,floorSitState:()=>floorSitOwner.state(),setStage:name=>{stage=name;}});
   }else if(status.ownDeskCheck){deskCheckTrace=[];
     stage='private packaged desk and supported interruption';const trace={reflections:0,attempts:0,receipts:0,accepted:0,dragRequests:0,bubbleRequests:0,bubbleReceipts:0,directedTouches:0,attentionPulses:0};
     wire(posture,null,trace);await permit(false);

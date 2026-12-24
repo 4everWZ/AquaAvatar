@@ -1,7 +1,8 @@
 import {floorSquatChart} from './floor_squat.mjs';
+import {matureFloorRestChart,matureFloorCoordinate} from './mature_floor_rest.mjs';
 import {sampleRockerProfile} from '../../motion-engine/stride_progression.mjs';
 // Retarget limbs in a measured rig; preserve support and actual segment lengths.
-import {finite,soften,quatMul,quatEuler,quatAxisAngle,rotateVector,rotationBetween,add,subtract,multiply,positionOf,mix,progress,dot,cross,unit,bindRotation,rejectAlong} from './pose_math.mjs';
+import {finite,soften,quatMul,quatInverse,quatEuler,quatAxisAngle,rotateVector,rotationBetween,add,subtract,multiply,positionOf,mix,progress,dot,cross,unit,bindRotation,rejectAlong} from './pose_math.mjs';
 
 export function limbBinding(entries, world, channels) {
   const indexes = channels.map(channel => entries.findIndex(entry => entry.channel === channel));
@@ -70,7 +71,28 @@ function planFloorSquat(bind,pose,c){
  return {pelvisOffset,pelvisShift:[0,0,0],orientations,skirtSwing};
 }
 
+function planMatureFloorRest(bind,pose,c){
+ const route=c.route,p=bind.legPivot,yaw=finite(pose.rootYaw),ref=quatEuler(0,yaw,0),pRef=quatMul(ref,quatEuler(c.pitch,0,c.roll)),oris=new Map(),skirtSwing={};
+ const off=c.hipY-p[1],shift=rotateVector(ref,[c.shiftX,0,c.shiftZ]),inv=quatInverse(ref);
+ const coord=v=>matureFloorCoordinate(p,yaw,v);
+ function nlerp(a,b,t){const sign=dot(a,b)<0?-1:1;return unit(a.map((v,i)=>v+(sign*b[i]-v)*t));}
+ function align(axis,dir,N){const oldN=unit(cross(axis,[0,0,-1])),sw=rotationBetween(axis,dir),to=unit(rejectAlong(N,dir)),maps=rotateVector(sw,oldN),ang=Math.atan2(dot(dir,cross(maps,to)),dot(maps,to));return quatMul(quatAxisAngle(dir,ang),sw);}
+ for(const [i,side]of ['L','R'].entries()){
+  const b=bind.legs[side],sign=i===0?-1:1,h=add(add(p,rotateVector(pRef,subtract(b.positions[0],p))),shift);h[1]+=off;
+  const step=c.steps[i];let goal=coord(mix(route.startFeet[i],route.endFeet[i],step)),q=quatMul(ref,nlerp(route.startFootQ[i],route.endFootQ[i],step));
+  if(step>1e-8&&step<1-1e-8){let lo=Infinity;for(const v of route.shoeLocal[i])lo=Math.min(lo,rotateVector(q,v)[1]);goal[1]=Math.max(goal[1],.001-lo)+(i===0?.035:.030)*Math.sin(Math.PI*step);}
+  const stance=b.stance?.stand??0,initial=rotateVector(ref,[Math.sin(sign*stance),0,Math.cos(sign*stance)]),finalPole=unit(rejectAlong(subtract(coord(route.endKnees[i]),h),unit(subtract(goal,h))));
+  let pole=unit(mix(initial,finalPole,step));if(i===0&&c.u>=.60)pole=finalPole;
+  const solved=solveLimb(b,h,goal,ref,pole,true);if(Math.hypot(...subtract(solved.end,goal))>2e-4)throw Error('reviewed mature floor target unreachable');
+  const U=unit(subtract(solved.middle,h)),V=unit(subtract(solved.end,solved.middle)),N=unit(cross(U,V)),flex=Math.acos(Math.max(-1,Math.min(1,dot(U,V))));
+  if(Math.hypot(...N)>.99)for(let j=0;j<2;j++){const desired=quatMul(ref,quatMul(align(b.axes[j],rotateVector(inv,j===0?U:V),rotateVector(inv,N)),b.orientations[j]));oris.set(b.indexes[j],nlerp(solved.orientations[j],desired,progress(flex,.12,.48)));}else for(let j=0;j<2;j++)oris.set(b.indexes[j],solved.orientations[j]);
+  oris.set(b.indexes[2],q);const localU=rotateVector(inv,U);skirtSwing[side]=Math.max(0,Math.atan2(localU[2],-localU[1])-Math.atan2(b.axes[0][2],-b.axes[0][1]));
+ }
+ return{pelvisOffset:off,pelvisShift:shift,orientations:oris,skirtSwing};
+}
+
 export function planLegs(bind, pose) {
+  const mature=matureFloorRestChart(bind,pose);if(mature)return planMatureFloorRest(bind,pose,mature);
   const squat=floorSquatChart(bind,pose);if(squat)return planFloorSquat(bind,pose,squat);
   if (!bind.legs || pose.rootPosition?.length !== 3 || !pose.rootPosition.every(Number.isFinite)
       || !['L', 'R'].every(side => {

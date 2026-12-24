@@ -23,12 +23,20 @@ export async function checkAwakeSit(h,control){
      }
      const lo=Object.fromEntries(['L','R'].map(side=>[side,1000*Math.min(...shoes[side].map(t=>skinSoleWitness(t,world)[1]))]));
      const a=getActivityAnchors(asset.nodes,world,p);
-     floor={held:h.floorSitState().held,marked:!!p.floorSquatReview,anchors:!!a?.floorSquat,lo,hipYmm:1000*(a?.seat?.[1]??NaN),submitted:draw.activityDraws};
+     const m=draw.matureFloorRear;let rear=null;
+     if(m){
+       const v=m.positions,W=world[m.owner];let y=Infinity,baseDelta=0;
+       if(!v||!W||m.owner!==242||m.mesh!==5||m.primitive!==0)throw Error('wrong actual mature rear surface');
+       const source=asset.meshes[m.mesh].primitives[m.primitive].pos;
+       for(let i=0;i<v.length;i+=3){y=Math.min(y,W[1]*v[i]+W[5]*v[i+1]+W[9]*v[i+2]+W[13]);baseDelta=Math.max(baseDelta,Math.hypot(v[i]-source[i],v[i+1]-source[i+1],v[i+2]-source[i+2]));}
+       rear={valid:m.valid,active:m.active,restored:m.restored,sourceSha256:m.sourceSha256,chartSha256:m.chartSha256,pressureMm:m.pressureMm,minDrawnYmm:y*1000,actualSourceDeltaMm:baseDelta*1000};
+     }
+     floor={held:h.floorSitState().held,marked:!!(p.floorSquatReview||p.matureFloorRest),qMarked:!!p.floorSquatReview,matureMarked:!!p.matureFloorRest,anchors:!!a?.floorSquat,matureAnchor:!!a?.matureFloorRest,lo,hipYmm:1000*(p.matureFloorRest?world[244][13]:(a?.seat?.[1]??NaN)),submitted:draw.activityDraws,rear};
    }
    witnesses.push({form,label,floor,drawId:draw.id,stamp:draw.stamp,blink:p.blendShapes.blink,weights,pose:p,posture:epoch()});seen.add(label);
  }
  h.observeDraw((p,view,canvas)=>{
-   const a=p.activityPose??{},b=p.blendShapes?.blink??0,awake=a.seated>.95&&a.read<.01&&a.nap<.01&&epoch()==='sit'&&(!h.floorSitCheck||form!=='chibi'||!!p.floorSquatReview);
+   const a=p.activityPose??{},b=p.blendShapes?.blink??0,awake=a.seated>.95&&a.read<.01&&a.nap<.01&&epoch()==='sit'&&(!h.floorSitCheck||(form==='chibi'?!!p.floorSquatReview:!h.matureFloorRestExpected||!!p.matureFloorRest&&h.floorSitState().held));
    if(phase==='sit'&&hold){hold.total++;if(awake){hold.actualSit++;if(b<.10)hold.open++;if(b>.90&&!closed){hold.peaks++;closed=true;}if(b<.10&&closed){hold.reopens++;closed=false;}}}
    if(phase==='sit'&&awake){if(b<.02&&!seen.has('sit open'))capture('sit open',p,view,canvas);if(b>.90&&seen.has('sit open'))capture('sit blink',p,view,canvas);if(b<.02&&seen.has('sit blink'))capture('sit reopen',p,view,canvas);}
    if(phase==='nap'&&epoch()==='nap'&&a.nap>.95&&b>.90)capture('nap',p,view,canvas);
@@ -41,15 +49,19 @@ export async function checkAwakeSit(h,control){
  try{
   for(const shape of ['chibi','mature']){
    form=shape;seen=new Set();phase='setup';await h.permit(false);if(h.form()!==form)await h.switchForm(form);await h.rig().whenTexturesReady();await h.controls.probe(null);await h.menu('idle');await until(()=>epoch()==='idle'&&h.pose().activityPose?.seated<.01);
-   phase='sit';const receipt=await h.menu('sit');needed(receipt.display_posture==='sit','actual sit receipt');await until(()=>epoch()==='sit'&&h.pose().activityPose.seated>.95);
-   hold={form,receiptRevision:receipt.revision,total:0,actualSit:0,open:0,peaks:0,reopens:0};closed=false;const name=form==='chibi'?'a':'a2',start=h.counts(),t=performance.now();await control('begin-'+name);
-   await sleep(31000);await control('end-'+name);const end=h.counts();rows.push({...hold,elapsedMs:performance.now()-t,draws:end.draws-start.draws,steps:end.bodySteps-start.bodySteps,paired:end.paired-start.paired});
+   phase='sit';const receipt=await h.menu('sit');needed(receipt.display_posture==='sit','actual sit receipt');await until(()=>epoch()==='sit'&&h.pose().activityPose.seated>.95&&(!h.matureFloorRestExpected||form!=='mature'||h.floorSitState().held));
+   hold={form,receiptRevision:receipt.revision,total:0,actualSit:0,open:0,peaks:0,reopens:0};closed=false;const name=form==='chibi'?'a':'a2',start=h.counts(),rearStart=h.rig().matureFloorRestInfo(),t=performance.now();await control('begin-'+name);
+   await sleep(31000);await control('end-'+name);const end=h.counts(),rearEnd=h.rig().matureFloorRestInfo();rows.push({...hold,elapsedMs:performance.now()-t,draws:end.draws-start.draws,steps:end.bodySteps-start.bodySteps,paired:end.paired-start.paired});
+   if(form==='mature'&&h.matureFloorRestExpected){
+     needed(rearStart?.bound&&rearEnd?.bound&&rearEnd.active&&rearEnd.maxUploadedVertexCount===7232&&rearEnd.solves-rearStart.solves<=2&&rearEnd.uploads-rearStart.uploads<=2,'mature held rear not cached');
+     rows.at(-1).matureFloorRest={...rearEnd,heldSolves:rearEnd.solves-rearStart.solves,heldUploads:rearEnd.uploads-rearStart.uploads,heldCacheHits:rearEnd.cacheHits-rearStart.cacheHits};
+   }
    needed(hold.actualSit===hold.total&&hold.total>250&&hold.open/hold.total>.85&&hold.peaks>=4&&hold.reopens>=4,'natural open→blink→reopen failed');hold=null;
    phase='nap';needed((await h.menu('nap')).display_posture==='nap','nap menu receipt');await until(()=>seen.has('nap'));
    phase='wake sit';needed((await h.menu('sit')).display_posture==='sit','wake sit receipt');await until(()=>seen.has('wake sit'));
    phase='read';needed((await h.menu('read')).display_posture==='read','read menu receipt');await until(()=>seen.has('read'));
    phase='stand';needed((await h.menu('idle')).display_posture==='idle','stand receipt');await until(()=>seen.has('stand'));
-   phase='setup';await h.menu('sit');await until(()=>epoch()==='sit'&&h.pose().activityPose.seated>.95);
+   phase='setup';await h.menu('sit');await until(()=>epoch()==='sit'&&h.pose().activityPose.seated>.95&&(!h.matureFloorRestExpected||form!=='mature'||h.floorSitState().held));
    const canvas=$('canvas'),r=canvas.getBoundingClientRect();let point=null;
    for(let y=.20;y<.70&&!point;y+=.025)for(let x=.30;x<.70;x+=.025)if(h.rig().contactAt(x,y).part==='body'&&document.elementFromPoint(r.left+x*r.width,r.top+y*r.height)===canvas){point=[x,y];break;}
    needed(point,'visible body point');const old={...h.idleTrace};needed(await h.controls.probe(point)===false,'native body probe');for(const type of ['pointerdown','pointerup'])canvas.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'mouse',isPrimary:true,pointerId:74,clientX:r.left+point[0]*r.width,clientY:r.top+point[1]*r.height,button:0,buttons:type==='pointerup'?0:1}));
@@ -57,15 +69,23 @@ export async function checkAwakeSit(h,control){
    const local=witnesses.filter(w=>w.form===form),find=label=>local.find(w=>w.label===label),maxW=w=>Math.max(...w.weights.map(x=>x.value));
    needed(seen.size===stages.length&&local.every(w=>w.weights.length>0)&&maxW(find('sit open'))<.05&&maxW(find('sit blink'))>.85&&maxW(find('sit reopen'))<.05&&maxW(find('nap'))>.85&&maxW(find('wake sit'))<.05,'actual uploaded lid weights do not support blink/wake');
    if(h.floorSitCheck){
-     const q=form==='chibi';
+     const q=form==='chibi',m=form==='mature'&&h.matureFloorRestExpected===true,wanted=q||m;
      for(const label of ['sit open','sit blink','sit reopen','wake sit','touch return']){
-       const f=find(label).floor;needed(!!f&&f.marked===q&&f.anchors===q&&f.submitted.seat===(q?0:4),'wrong actual occupied floor / cushion '+label);
+       const f=find(label).floor;needed(!!f&&f.marked===wanted&&f.qMarked===q&&f.matureMarked===m&&f.anchors===wanted&&f.submitted.seat===(wanted?0:4),'wrong actual occupied floor / cushion '+label);
        if(q)needed(Object.values(f.lo).every(y=>Number.isFinite(y)&&Math.abs(y)<3),'floor shoes miss support '+label+JSON.stringify(f.lo));
+       if(m)needed(f.held&&f.matureAnchor&&f.hipYmm<300&&Object.values(f.lo).every(y=>Number.isFinite(y)&&y>=-5&&y<=8)&&f.rear?.valid&&f.rear.active&&f.rear.minDrawnYmm>=1.8&&f.rear.actualSourceDeltaMm>20,'actual mature floor rear/feet missing '+label+JSON.stringify(f));
      }
-     for(const label of ['nap','read']){const f=find(label).floor;needed(!f.marked&&f.submitted.seat===4&&(label!=='read'||f.submitted.book>0),'wrong book/sleep handoff '+label);}
+     for(const label of ['nap','read']){const f=find(label).floor;needed(!f.marked&&f.submitted.seat===4&&(label!=='read'||f.submitted.book>0),'wrong book/sleep handoff '+label);if(m)needed(!f.rear?.active&&f.rear?.restored&&f.rear.actualSourceDeltaMm<.01,'mature rear leaked to '+label);}
+     if(m)needed(!find('stand').floor.rear?.active&&find('stand').floor.rear?.restored&&find('stand').floor.rear.actualSourceDeltaMm<.01,'mature rear failed ordinary restore');
      needed(!find('stand').floor.marked&&find('stand').floor.submitted.seat===0&&!h.floorSitState().failures,'floor owner left an invalid meeting');
    }
    rows.at(-1).touch={point,accepted:1,receipts:1};rows.at(-1).textureUploadInfo=h.rig().textureUploadInfo();await h.menu('idle');
+   if(h.floorSitCheck&&h.matureFloorRestExpected&&form==='mature'){
+     phase='mature cancel setup';await until(()=>epoch()==='idle'&&!h.floorSitState().active&&!h.pose().matureFloorRest);
+     await h.menu('sit');await until(()=>h.floorSitState().active&&!h.floorSitState().held&&h.floorSitState().time>.6);
+     const before=h.floorSitState().time;phase='mature cancel';const cancel=await h.menu('idle');await until(()=>epoch()==='idle'&&!h.floorSitState().active&&!h.pose().matureFloorRest);
+     needed(cancel.display_posture==='idle'&&!h.floorSitState().failures,'mature continuous cancellation failed');rows.at(-1).matureCancel={before,released:true,receipt:cancel.revision};const endRear=h.rig().matureFloorRestInfo();needed(endRear?.bound&&!endRear.active&&endRear.restores>=3,'mature source restore count');rows.at(-1).matureFloorRest.final=endRear;
+   }
   }
  }catch(e){error=String(e);}finally{h.observeDraw(null);}
  // This is a single bounded native sheet of previously captured successful draws, not a new pose render.

@@ -1,3 +1,4 @@
+import {getMatureFloorRestChart} from './pose_rotations.mjs';
 import {SKIN_LIGHT,createFigureFinish,createMatureSkinFinish} from './figure_finish.mjs';
 import {qRearHairPaintData} from './q_rear_hair_paint.mjs';
 import {elasticGeometry,elasticProfile} from './caudal_elastic.mjs';
@@ -460,7 +461,7 @@ export function planTextureUploads(asset,policy='all') {
   return {slots,info:{policy,textureSlots:slots.length,sampledSlots,selectedSlots,uniqueUploads,completedUploads:0,failedUploads:0}};
 }
 
-export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallCheck=false,traceSurface=false,deskTracking=false,texturePolicy='all',figureFinish='painted',observeFigureFloor=null,swingSoleClearance=true,qRearHairPaint=null}={}) {
+export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallCheck=false,traceSurface=false,deskTracking=false,texturePolicy='all',figureFinish='painted',observeFigureFloor=null,swingSoleClearance=true,qRearHairPaint=null,matureFloorRear=null}={}) {
   const framing=Number.isFinite(desktopFramingScale)?Math.max(1,Math.min(1.2,desktopFramingScale)):1;
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
   if (!gl) return null;
@@ -588,11 +589,11 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       const owner = meshOwner.get(mi) ?? -1;
       for (const [pi,s] of m.primitives.entries()) {
         const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-        const blendedPos = new Float32Array(s.pos);
-        const posBuf = mkBuf(gl.ARRAY_BUFFER, blendedPos, s.targets?.length ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
+        const blendedPos = new Float32Array(s.pos),isMatureFloorRear=!!matureFloorRear&&matureFloorRear.source===s&&matureFloorRear.owner===owner;
+        const posBuf = mkBuf(gl.ARRAY_BUFFER, blendedPos, s.targets?.length||isMatureFloorRear ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
         gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
         // Only author-supplied normal targets need a mutable shading buffer.
-        const blendedNrm = s.nrm && s.targets?.some(t => t.nrmDelta?.length === s.nrm.length) ? new Float32Array(s.nrm) : null;
+        const blendedNrm = s.nrm && (isMatureFloorRear||s.targets?.some(t => t.nrmDelta?.length === s.nrm.length)) ? new Float32Array(s.nrm) : null;
         const nrmBuf = mkBuf(gl.ARRAY_BUFFER, blendedNrm ?? s.nrm ?? new Float32Array(s.pos.length), blendedNrm ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
         gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
         mkBuf(gl.ARRAY_BUFFER, s.uv ?? new Float32Array(s.pos.length / 3 * 2)); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0);
@@ -621,7 +622,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
         else{gl.disableVertexAttribArray(15);gl.vertexAttrib2f(15,0,0);}
         const ib = s.idx ? mkBuf(gl.ELEMENT_ARRAY_BUFFER, s.idx) : null;
         prims.push({
-          mi,pi,vao, isElastic, posBuf, blendedPos, nrmBuf, blendedNrm, src: s, defW: m.defaultWeights ?? [], lastMorph: '',
+          mi,pi,vao, isElastic,isMatureFloorRear, posBuf, blendedPos, nrmBuf, blendedNrm, src: s, defW: m.defaultWeights ?? [], lastMorph: '',
           ib, cnt: s.idx ? s.idx.length : s.pos.length / 3, it: s.idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,
           skin: !!(s.joints && s.weights && next.skins.length), hasCol: Boolean(s.col), hasRearPaint, owner, mat: s.mat,
         });
@@ -663,9 +664,17 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(uploaded){p.surfaceWeights=uploaded;p.surfaceUpload=(p.surfaceUpload??0)+1;}
   }
 
+  let matureRearUploads=0,maxMatureRearUploadVertices=0;
+  const matureFloorRestInfo=()=>matureFloorRear?{...matureFloorRear.stats(),modelSha256:matureFloorRear.sourceSha256,chartSha256:matureFloorRear.chartSha256,uploads:matureRearUploads,maxUploadedVertexCount:maxMatureRearUploadVertices}:null;
   function render(pose, orbitYaw = 0, spaceMode = false, bgHex = '#10244a', showProps=true, toySphere=null, restoreMorphs=null) {
-    if(traceSurface)surfaceDraw=null;if(deskTracking)deskDraw=null;
     if (disposed || !asset || !prims.length) return false;
+    const world = evaluatePoseWorldMatrices(asset.nodes, pose);
+    const floorChart=matureFloorRear&&!spaceMode?getMatureFloorRestChart(asset.nodes,pose):null;
+    const rearFloorSample=matureFloorRear?matureFloorRear.sample(world[matureFloorRear.owner],!!floorChart):null;
+    // An unexpected unreviewed pressure cannot blank an accepted draw or
+    // expose a stale P242 surface as a new pose.
+    if(rearFloorSample&&!rearFloorSample.receipt.valid)return false;
+    if(traceSurface)surfaceDraw=null;if(deskTracking)deskDraw=null;
     const captureStarted=traceSurface?performance.now():0;
     gl.viewport(0, 0, canvas.width, canvas.height);
     if (spaceMode) {
@@ -689,7 +698,6 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     }
     mMul(vp, proj, view);
 
-    const world = evaluatePoseWorldMatrices(asset.nodes, pose);
     posedWorld = world;posedFrame=pose;airFrame=null;drawnBall=null;
     const elastic=elasticProfile(asset,pose);
     const skin = asset.skins[0];
@@ -733,7 +741,14 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       else opaque.push(p);
     }
     const drawP = (p, isBlend, picking) => {
-      if(!picking)applyMorphs(p, pose, restoreMorphs?.get(p));
+      if(!picking){applyMorphs(p, pose, restoreMorphs?.get(p));
+        if(p.isMatureFloorRear&&rearFloorSample?.changed){
+          p.blendedPos.set(matureFloorRear.positions);p.blendedNrm.set(matureFloorRear.normals);
+          gl.bindBuffer(gl.ARRAY_BUFFER,p.posBuf);gl.bufferSubData(gl.ARRAY_BUFFER,0,p.blendedPos);
+          gl.bindBuffer(gl.ARRAY_BUFFER,p.nrmBuf);gl.bufferSubData(gl.ARRAY_BUFFER,0,p.blendedNrm);
+          matureRearUploads++;maxMatureRearUploadVertices=Math.max(maxMatureRearUploadVertices,p.blendedPos.length/3);
+        }
+      }
       const mat = p.mat !== null ? asset.materials[p.mat] : null;
       finish?.material(p.mat,!privateClassicSkin);
       const c = mat?.color ?? [0.85, 0.9, 0.98, 1];
@@ -802,9 +817,9 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       const outline=opaque.some(p=>{const m=asset.materials[p.mat];return m?.alphaMode==='OPAQUE'&&!m.doubleSided&&m.outline!==false;});
       const shape=prims.some(p=>p.src.targets?.length);
       // Includes post-skin/outline and scene attachments if applicable; an LBS+morph consumer must decline these.
-      const extra=!!(elastic||corrected||outline||anchors||ball);
+      const extra=!!(elastic||corrected||outline||anchors||ball||rearFloorSample?.receipt.active);
       const bodySurfaceLayers=1+(shape?2:0)+(extra?4:0);
-      surfaceDraw={id:++surfaceOrdinal,stamp:captureStarted,meshEpoch:assetGen,surfaceLayers:desk?(bodySurfaceLayers|4):bodySurfaceLayers,bodySurfaceLayers,pose,world,activityDraws,deskAttached:!!desk,args:[orbitYaw,spaceMode,bgHex,showProps,toySphere]};
+      surfaceDraw={id:++surfaceOrdinal,stamp:captureStarted,meshEpoch:assetGen,surfaceLayers:desk?(bodySurfaceLayers|4):bodySurfaceLayers,bodySurfaceLayers,pose,world,activityDraws,deskAttached:!!desk,matureFloorRear:rearFloorSample?.receipt??null,args:[orbitYaw,spaceMode,bgHex,showProps,toySphere]};
     }
     drawContact=()=>drawScene(true);
     if(airArms&&!spaceMode&&!elastic&&!anchors&&pose.locomotion==='ground'&&Math.hypot(...(pose.rootVelocity??[Infinity]))<.03){
@@ -821,7 +836,10 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     for(const p of prims){if(!p.src.targets?.length)continue;if(!p.surfaceWeights)return null;
       morphs.push({mi:p.mi,pi:p.pi,upload:p.surfaceUpload,weights:p.surfaceWeights.slice()});}
     const matrices=new Float32Array(f.world.length*16);f.world.forEach((m,i)=>matrices.set(m,i*16));
-    return {id:f.id,stamp:f.stamp,meshEpoch:f.meshEpoch,surfaceLayers:f.surfaceLayers,bodySurfaceLayers:f.bodySurfaceLayers,deskAttached:f.deskAttached,activityDraws:f.activityDraws,matrices,morphs};
+    const matureRear=prims.find(p=>p.isMatureFloorRear);
+    return {id:f.id,stamp:f.stamp,meshEpoch:f.meshEpoch,surfaceLayers:f.surfaceLayers,bodySurfaceLayers:f.bodySurfaceLayers,deskAttached:f.deskAttached,activityDraws:f.activityDraws,matrices,morphs,
+      ...(f.matureFloorRear&&matureRear?{matureFloorRear:{...f.matureFloorRear,sourceSha256:matureFloorRear.sourceSha256,chartSha256:matureFloorRear.chartSha256,owner:matureRear.owner,mesh:matureRear.mi,primitive:matureRear.pi,positions:matureRear.blendedPos.slice()}}:{})};
+
   }
 
   // Run a proposed posture through the actual GPU submission without ever drawing
@@ -1039,5 +1057,5 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(!traceSurface||!skinOnly||!asset||disposed||privateClassicSkin)return false;
     privateClassicSkin=true;try{return render(...args);}finally{privateClassicSkin=false;}
   }
-  return { figureFinish, swingSoleClearance, diagnosticClassicMatureSkin, figureEffectInfo:()=>skinOnly?finish.info():null, diagnosticClassicRearPaint, deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,replayDrawnSurface,viewProjection,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, textureUploadInfo:()=>textureInfo&&{...textureInfo}, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
+  return { figureFinish, swingSoleClearance, diagnosticClassicMatureSkin, figureEffectInfo:()=>skinOnly?finish.info():null, diagnosticClassicRearPaint, deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,matureFloorRestInfo,replayDrawnSurface,viewProjection,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, textureUploadInfo:()=>textureInfo&&{...textureInfo}, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }
