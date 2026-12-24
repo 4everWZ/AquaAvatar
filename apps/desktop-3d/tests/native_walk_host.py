@@ -66,7 +66,18 @@ def valid_preset(form, mode, mirrored=False, desk=False, finish='painted'):
             and finish in ('painted','skin-contact','skin-only') and (finish!='skin-only' or form=='mature' and mode=='package' and not desk)
             and (not desk or (form=='chibi' and mode in ('support','package') and not mirrored and finish=='painted')))
 
-def validate(profile, form, mode, mirrored=False, desk=False, finish='painted', raf_mode=None):
+def verify_contact_phase(r, form, expected):
+    if not expected:return
+    need(expected in ('source','rounded-mature') and r['cfg'].get('sourceSteps') is True,
+         'Requested contact-phase package silently fell back to the previous walk')
+    if expected=='rounded-mature':
+        from rear_hair_review import Q as chibi, M_ROUNDED as mature
+        pair=r.get('rearHair') or {}; start,end=pair.get('initial') or {},pair.get('final') or {}
+        need(isinstance(start.get('modelEpoch'),int) and start['modelEpoch']>0 and
+             all(x.get('stale') is False and x.get('form')==form and x.get('sourceSha256')=={'chibi':chibi,'mature':mature}[form]
+                 and x.get('modelEpoch')==start['modelEpoch'] for x in (start,end)), 'Wrong actual rig or reloaded rig during the rounded contact walk')
+
+def validate(profile, form, mode, mirrored=False, desk=False, finish='painted', raf_mode=None, expected_phase=None):
     need(valid_preset(form,mode,mirrored,desk,finish),'Unsupported private walk preset')
     root=profile/'walk-check'
     need(root.is_dir() and not root.is_symlink() and root.resolve()==root,
@@ -126,6 +137,7 @@ def validate(profile, form, mode, mirrored=False, desk=False, finish='painted', 
             all(isinstance(v,int) and 40<=v<=1600 for v in size), 'Invalid output raster')
         read_png(p,size)
     if mode=='package':
+        verify_contact_phase(r,form,expected_phase)
         travel=[f['rigPose'] for f in frames if f['phase']=='moving' and (f.get('rigPose',{}).get('routeSupport') or {}).get('phase')=='travel']
         need(travel and not any(f['routeSupport'].get('qCruise') for f in travel),'Wrong ordinary package policy')
         source=cfg.get('sourceSteps') is True
@@ -184,6 +196,7 @@ def parse_args(argv=None):
     ap=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     ap.add_argument('--exe',required=True,type=Path)
     ap.add_argument('--classic-paint',action='store_true',help='Original color while retaining ordinary exact walking/desk package')
+    ap.add_argument('--expect-contact-phase',choices=['source','rounded-mature'],help='Python-only expectation for the existing source-step/signed model. Never selects policy in Aqua.')
     ap.add_argument('--expect-rear-hair',choices=['painted','classic','absent'],help='Python-only actual color and owner expectation')
     ap.add_argument('--sole-rocker',action='store_true',help='Same private ordinary RAF and pose, using this form’s measured heel-to-forefoot profile.')
     ap.add_argument('--soft-hem',action='store_true',help='Private same-model Q package cloth-only candidate; ordinary startup unchanged.')
@@ -201,6 +214,7 @@ def parse_args(argv=None):
     if len(keys)!=len(set(keys)): ap.error('duplicate argument')
     a=ap.parse_args(given)
     if not valid_preset(a.form,a.mode,a.mirror,a.desk_handoff,a.figure_finish): ap.error('unsupported private walk preset')
+    if a.expect_contact_phase and (a.mode!='package' or a.sole_rocker or a.soft_hem or a.figure_finish!='painted'):ap.error('contact phase needs the ordinary unmodified walking package')
     if a.sole_rocker and (a.mode!='package' or a.raf_mode!='legacy' or a.desk_handoff or a.soft_hem):ap.error('sole rocker requires the ordinary legacy RAF package fixture alone')
     if a.raf_mode and (a.mode!='package' or a.desk_handoff or a.classic_paint or a.figure_finish!='painted'):ap.error('ordinary RAF requires the same painted package and no other fixture')
     if a.soft_hem and (a.form!='chibi' or a.mode!='package' or a.figure_finish!='painted' or a.desk_handoff or a.classic_paint or a.raf_mode=='legacy'):ap.error('soft hem requires isolated painted Q package, no competing fixture')
@@ -303,7 +317,7 @@ def main():
               close(child.process)
           # Job teardown has happened before reading source profile outputs.
           need(code==0, 'Native host exited unsuccessfully; see stdout.log')
-          report, paths=validate(profile,a.form,a.mode,a.mirror,a.desk_handoff,a.figure_finish,a.raf_mode)
+          report, paths=validate(profile,a.form,a.mode,a.mirror,a.desk_handoff,a.figure_finish,a.raf_mode,a.expect_contact_phase)
           if bool(report['cfg'].get('classicPaint'))!=a.classic_paint:raise RuntimeError('wrong classic paint lane')
           if bool(report['cfg'].get('softHem'))!=a.soft_hem:raise RuntimeError('wrong soft hem lane')
           profiles=[f['rigPose'].get('clothKinematic') for f in report['frames']]

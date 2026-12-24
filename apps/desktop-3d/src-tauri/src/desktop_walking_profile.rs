@@ -3,8 +3,10 @@ use std::{fs,io::Read,path::Path};
 
 pub(super) const PROFILE:&str="r18-flow-ground-walk";
 pub(super) const CONTACT_PHASE:&str="r18-contact-phase";
+pub(super) const CONTACT_PHASE_ROUNDED:&str="r18-contact-phase-mature-rounded";
 pub(super) const Q:&str="27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d";
 pub(super) const M:&str="95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe";
+pub(super) const M_ROUNDED:&str="b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b";
 pub(super) const NAV:&str="13e70391626f8b1cceb94431b3f84a9905323c429a41a5a18527cdbbac9d340d";
 
 #[derive(serde::Deserialize)]
@@ -14,14 +16,24 @@ struct Marker{version:u8,profile:String,chibi_sha256:String,mature_sha256:String
 fn marker_profile(bytes:&[u8])->Option<&'static str>{
     if bytes.len()>512{return None;}
     let m=serde_json::from_slice::<Marker>(bytes).ok()?;
-    if m.chibi_sha256!=Q||m.mature_sha256!=M||m.navigation_sha256!=NAV{return None;}
-    match (m.version,m.profile.as_str()){(1,PROFILE)=>Some(PROFILE),(2,CONTACT_PHASE)=>Some(CONTACT_PHASE),_=>None}
+    if m.chibi_sha256!=Q||m.navigation_sha256!=NAV{return None;}
+    match (m.version,m.profile.as_str(),m.mature_sha256.as_str()){
+        (1,PROFILE,M)=>Some(PROFILE),(2,CONTACT_PHASE,M)=>Some(CONTACT_PHASE),
+        (3,CONTACT_PHASE_ROUNDED,M_ROUNDED)=>Some(CONTACT_PHASE_ROUNDED),_=>None
+    }
 }
 fn sha_matches(bytes:&[u8],expected:&str)->bool{
     Sha256::digest(bytes).iter().map(|b|format!("{b:02x}")).collect::<String>()==expected
 }
-pub(super) fn verify_asset(form:&str,bytes:&[u8])->bool{
-    match form{"chibi"=>sha_matches(bytes,Q),"mature"=>sha_matches(bytes,M),_=>false}
+pub(super) fn model_digest(profile:&str,form:&str)->Option<&'static str>{
+    match (profile,form){
+        (PROFILE|CONTACT_PHASE|CONTACT_PHASE_ROUNDED,"chibi")=>Some(Q),
+        (PROFILE|CONTACT_PHASE,"mature")=>Some(M),
+        (CONTACT_PHASE_ROUNDED,"mature")=>Some(M_ROUNDED),_=>None
+    }
+}
+pub(super) fn verify_asset(profile:&str,form:&str,bytes:&[u8])->bool{
+    model_digest(profile,form).is_some_and(|expected|sha_matches(bytes,expected))
 }
 pub(super) fn verify_navigation(bytes:&[u8])->bool{sha_matches(bytes,NAV)}
 fn regular(path:&Path,expect:Option<u64>)->bool{
@@ -48,13 +60,38 @@ pub(super) fn admitted(exe:&Path)->Option<&'static str>{
     let mut bytes=Vec::new();file.take(513).read_to_end(&mut bytes).ok()?;
     let profile=marker_profile(&bytes)?;
     (file_hash(&models.join("chibi.glb"),Q,24_437_544)
-        &&file_hash(&models.join("mature.glb"),M,13_453_620)
+        &&file_hash(&models.join("mature.glb"),model_digest(profile,"mature")?,13_453_620)
         &&file_hash(&models.join("navigation-policy.json"),NAV,19_791)).then_some(profile)
 }
 
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn rounded_mature_is_a_separate_exact_pair(){
+        let raw=|version,profile,mature|serde_json::to_vec(&serde_json::json!({
+            "version":version,"profile":profile,"chibiSha256":Q,
+            "matureSha256":mature,"navigationSha256":NAV})).unwrap();
+        assert_eq!(marker_profile(&raw(3,CONTACT_PHASE_ROUNDED,M_ROUNDED)),Some(CONTACT_PHASE_ROUNDED));
+        for (v,p,m) in [(3,CONTACT_PHASE_ROUNDED,M),(2,CONTACT_PHASE,M_ROUNDED),(1,PROFILE,M_ROUNDED),
+            (2,CONTACT_PHASE_ROUNDED,M_ROUNDED),(3,CONTACT_PHASE,M),(3,CONTACT_PHASE_ROUNDED,"unknown")]{
+            assert_eq!(marker_profile(&raw(v,p,m)),None);
+        }
+        assert_eq!(model_digest(CONTACT_PHASE_ROUNDED,"chibi"),Some(Q));
+        assert_eq!(model_digest(CONTACT_PHASE_ROUNDED,"mature"),Some(M_ROUNDED));
+        assert_eq!(model_digest(CONTACT_PHASE,"mature"),Some(M));
+        assert_eq!(model_digest("unknown","mature"),None);
+        assert!(!verify_asset(CONTACT_PHASE_ROUNDED,"mature",b"unknown"));
+        assert!(!verify_asset("unknown","chibi",b"unknown"));
+        if let (Ok(source),Ok(candidate))=(std::env::var("AQUA_ROUNDED_PROFILE_SOURCE"),std::env::var("AQUA_ROUNDED_PROFILE_CANDIDATE")){
+            let m=fs::read(Path::new(&source).join("mature.glb")).unwrap();
+            let q=fs::read(Path::new(&source).join("chibi.glb")).unwrap();
+            let c=fs::read(candidate).unwrap();
+            assert!(verify_asset(CONTACT_PHASE,"mature",&m)&&verify_asset(CONTACT_PHASE_ROUNDED,"mature",&c));
+            assert!(!verify_asset(CONTACT_PHASE_ROUNDED,"mature",&m)&&!verify_asset(CONTACT_PHASE,"mature",&c));
+            assert!(verify_asset(CONTACT_PHASE_ROUNDED,"chibi",&q)&&verify_asset(CONTACT_PHASE,"chibi",&q));
+        }
+    }
     #[test]
     fn exact_version_profile_and_assets(){
         let mut marker=serde_json::json!({"version":1,"profile":PROFILE,"chibiSha256":Q,
@@ -69,8 +106,8 @@ mod tests{
         marker["version"]=1.into();assert_eq!(marker_profile(&serde_json::to_vec(&marker).unwrap()),None);
         marker["profile"]=PROFILE.into();marker["unexpected"]=true.into();
         assert_eq!(marker_profile(&serde_json::to_vec(&marker).unwrap()), None);
-        assert!(!verify_asset("chibi",b"old"));assert!(!verify_asset("mature",b"wrong"));
-        assert!(!verify_asset("other",b""));assert!(!verify_navigation(b"wrong weights"));
+        assert!(!verify_asset(PROFILE,"chibi",b"old"));assert!(!verify_asset(PROFILE,"mature",b"wrong"));
+        assert!(!verify_asset(PROFILE,"other",b""));assert!(!verify_navigation(b"wrong weights"));
         assert_eq!(admitted(Path::new("missing/Aqua.exe")),None);
     }
 }

@@ -120,6 +120,7 @@ def main():
     parser.add_argument('--with-mature-own-desk',action='store_true',help='Explicit isolated nonrelease Mature single-arm grounded desk trial.')
     parser.add_argument('--with-combined-q-desk-trial',action='store_true',help='Isolated nonrelease combined-Q dual-arm desk trial, exact independently qualified model.')
     parser.add_argument('--expect-combined-q-desk-package',action='store_true',help='Ordinary packaged desk verifier expects combined-Q from the distribution marker, not a host test flag.')
+    parser.add_argument('--expect-rounded-desk-model',action='store_true',help='Python-only exact new Mature digest during ordinary combined-Q desk switch; no capability selection.')
     parser.add_argument('--with-own-desk-reload',action='store_true',help='Reload same private native Q WebView while desk held; confirm exact retirement and new ticket.')
     parser.add_argument('--with-own-desk-chat',action='store_true',help='Additional native typed chat and delayed classifier desk ticket replay; in-memory fixture only.')
     parser.add_argument('--transient-desk-evidence',action='store_true',help='Verify normal Q and disabled Mature as usual, preserve evidence only inside disposable private scratch.')
@@ -134,6 +135,7 @@ def main():
     parser.add_argument('--test-package-memory-edit',action='store_true',help='Native edit, close/reopen on isolated preview with disposable profile.')
     parser.add_argument('--test-package-resource',action='store_true',help='Native visible/hidden/restored idle resource windows in isolated preview only.')
     parser.add_argument('--expect-dual-idle-profile',action='store_true',help='Python-only expectation for the explicit dual-shape marker; does not select policy.')
+    parser.add_argument('--expect-rounded-dual-idle-profile',action='store_true',help='Python-only expectation for the exact rounded Mature dual marker; does not select policy.')
     parser.add_argument('--expect-rear-hair-idle-trial',action='store_true',help='Verify actual same Q chart in explicit active/rollback research package observer, Python only')
     parser.add_argument('--test-package-idle-profile',choices=('active','inactive','rollback'),help='Observe the ordinary packaged marker, without enabling it. inactive expects no eligible marker; rollback uses the ordinary --full-rate flag.')
     parser.add_argument('--classic-paint',action='store_true',help='Original color in ordinary reviewed Q desk package')
@@ -154,8 +156,10 @@ def main():
     parser.add_argument('--touch-at',choices=('arrival','flight'),help='Touch Aqua once on arrival or during her spontaneous bubble; compare the rest of the same visit.')
     opts=parser.parse_args()
     if opts.test_package_idle_profile:
-        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_idle_profile','expect_rear_hair_idle_trial','expect_dual_idle_profile')]
+        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_idle_profile','expect_rear_hair_idle_trial','expect_dual_idle_profile','expect_rounded_dual_idle_profile')]
         if not opts.package or not opts.system_renderer or mixed:parser.error('Ordinary idle profile observation requires only --package, --system-renderer and --test-package-idle-profile')
+    if opts.expect_rounded_dual_idle_profile and opts.expect_dual_idle_profile:parser.error('Select one exact dual marker expectation')
+    if opts.expect_rounded_dual_idle_profile:opts.expect_dual_idle_profile=True
     if opts.expect_dual_idle_profile and not (opts.expect_rear_hair_idle_trial and opts.test_package_idle_profile in ('active','rollback')):parser.error('Dual idle expectation requires the existing exact same-paint active or rollback observer')
     if opts.expect_rear_hair_idle_trial and opts.test_package_idle_profile not in ('active','rollback'):parser.error('Rear paint idle trial requires the exact active or full-rate observer')
     if opts.with_floor_sit and not opts.with_awake_sit:parser.error('--with-floor-sit requires --with-awake-sit')
@@ -170,6 +174,7 @@ def main():
     if opts.own_bubble_flow:
         opts.ledge_cadence=opts.system_renderer=opts.surface_trace=opts.surface_pipe=opts.surface_flow=opts.surface_preview_model=True
     if opts.expect_combined_q_desk_package and (not opts.package or not opts.test_package_desk or opts.with_combined_q_desk_trial or opts.with_mature_own_desk or opts.with_own_desk_chat or opts.with_own_desk_reload or opts.with_own_hand_journey or opts.gesture_support_rig or opts.touch_at or opts.surface_flow or opts.surface_pipe or opts.surface_trace or opts.surface_preview_model):parser.error('--expect-combined-q-desk-package is a Python-only expectation for ordinary packaged desk replay')
+    if opts.expect_rounded_desk_model and not (opts.expect_combined_q_desk_package and opts.test_package_desk and opts.system_renderer and opts.expect_rear_hair in ('painted','classic')):parser.error('--expect-rounded-desk-model requires ordinary combined Q desk, system renderer and explicit paint/classic expectation')
     if opts.with_combined_q_desk_trial and (not opts.package or not opts.test_package_desk or opts.with_mature_own_desk or opts.with_own_desk_chat or opts.with_own_desk_reload or opts.transient_desk_evidence or opts.with_own_hand_journey or opts.gesture_support_rig or opts.touch_at or opts.surface_flow or opts.surface_pipe or opts.surface_trace or opts.surface_preview_model):parser.error('--with-combined-q-desk-trial requires its own isolated packaged desk replay')
     if (opts.classic_paint or opts.expect_rear_hair or opts.figure_finish) and (not opts.expect_combined_q_desk_package or not opts.test_package_desk or opts.classic_paint!=(opts.expect_rear_hair=="classic") or (opts.classic_paint and opts.figure_finish)):parser.error("rear hair/finish requires ordinary exact packaged combined Q desk")
     if opts.transient_desk_evidence and (not opts.test_package_desk or opts.with_mature_own_desk or opts.with_own_desk_chat or opts.with_own_desk_reload):parser.error('--transient-desk-evidence is for ordinary --test-package-desk only')
@@ -502,7 +507,7 @@ def main():
                         touch=report.get('idleTouch') or {}
                         good=(report.get('idlePackageObserver') is True and report.get('ordinaryIdleProfile') is idle_expected
                             and ui.get('policyEnabled') is idle_expected and ui.get('modelBound') is idle_expected
-                            and report.get('idleProfile')==(('qm-quiet-30hz' if opts.expect_dual_idle_profile else 'q-quiet-30hz') if idle_expected else None)
+                            and report.get('idleProfile')==(('qm-quiet-30hz-mature-rounded' if opts.expect_rounded_dual_idle_profile else 'qm-quiet-30hz' if opts.expect_dual_idle_profile else 'q-quiet-30hz') if idle_expected else None)
                             and u.get('policy')=='sampled' and u.get('failedUploads')==0 and u.get('completedUploads')==u.get('uniqueUploads')
                             and u.get('selectedSlots')==u.get('sampledSlots') and u.get('selectedSlots',0)>0
                             and touch.get('receipts')==1 and touch.get('accepted')==1 and touch.get('feedback',0)>0
@@ -547,12 +552,12 @@ def main():
                         else:
                             good=good and all(w.get('paired')==0 and w.get('skips')==0 for w in windows) and ui.get('returnQ',{}).get('draws',0)>0
                         if opts.expect_rear_hair_idle_trial:
-                            from rear_hair_review import receipt as rear_receipt
+                            from rear_hair_review import receipt as rear_receipt, M, M_ROUNDED
                             try:
                                 check=report['rearHairChecks']
                                 expected_labels=['initial','a-begin','a-end','b-begin','b-end','a2-begin','a2-end','mature','returnQ']
                                 if report.get('rearHairQuietIdleTrial') is not True or [x['label'] for x in check]!=expected_labels:raise RuntimeError('Incomplete combined paint windows')
-                                actual=[rear_receipt(x['receipt'],'mature' if x['label']=='mature' else 'chibi','painted') for x in check]
+                                actual=[rear_receipt(x['receipt'],'mature' if x['label']=='mature' else 'chibi','painted',mature_sha=M_ROUNDED if opts.expect_rounded_dual_idle_profile else M) for x in check]
                                 initial=actual[0]['modelEpoch']
                                 good=good and all(r['modelEpoch']==initial for r in actual[:7]) and initial<actual[-2]['modelEpoch']<actual[-1]['modelEpoch']
                             except (KeyError,TypeError,RuntimeError,IndexError) as err:
@@ -670,8 +675,8 @@ def main():
                         if not opts.with_own_desk_chat:
                             receipts=report.get('sampledSwitches') or []
                             if opts.expect_rear_hair:
-                                from rear_hair_review import verify_desk_switches
-                                verify_desk_switches(receipts,opts.expect_rear_hair)
+                                from rear_hair_review import verify_desk_switches, M, M_ROUNDED
+                                verify_desk_switches(receipts,opts.expect_rear_hair,mature_sha=M_ROUNDED if opts.expect_rounded_desk_model else M)
                             expected={'chibi':((118,58) if opts.with_combined_q_desk_trial or opts.expect_combined_q_desk_package else (116,58)),'mature':(48,24)}
                             if {r.get('form') for r in receipts}!=set(expected) or any(r['policy']!='sampled' or r['failedUploads']!=0 or (r['textureSlots'],r['completedUploads'])!=expected[r['form']] or r['selectedSlots']!=r['uniqueUploads'] or r['uniqueUploads']!=r['completedUploads'] for r in receipts):raise RuntimeError('Desk form switch did not finish the sampled desktop material path for each actual model')
                         if opts.with_own_desk_chat:

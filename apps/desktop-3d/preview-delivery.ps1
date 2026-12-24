@@ -48,9 +48,18 @@ function Enter-PreviewLock($Context) {
     try { return [IO.File]::Open($path,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None) }
     catch { throw '另一项试用构建、验收、晋级或回滚正在独占此目录。' }
 }
+# Only the new exact paired model/cadence variant carries this bit. Old seals keep their original verification contract.
+function Test-PreviewRoundedContact($Flags) {
+    $flag=$Flags.PSObject.Properties['RoundedMatureContact']
+    return ($null -ne $flag -and $flag.Value -is [bool] -and $flag.Value)
+}
 function Get-PreviewExpectedFiles($Flags) {
     $known=@($Flags.PSObject.Properties.Name | Sort-Object)
-    if (Compare-Object @($script:PreviewFlags | Sort-Object) $known -CaseSensitive) { throw '未知的构建选项。' }
+    $permitted=@($script:PreviewFlags)
+    $rounded=Test-PreviewRoundedContact $Flags
+    if($rounded){$permitted+='RoundedMatureContact'}
+    if (Compare-Object @($permitted | Sort-Object) $known -CaseSensitive) { throw '未知的构建选项。' }
+    if($rounded -and !($Flags.ReviewedCombinedChibi -and $Flags.ReviewedWalkingProfile -and $Flags.ReviewedRearHair -and $Flags.ReviewedQuietIdle -and !$Flags.RearHairQuietIdleTrial)){throw '圆梢常规版须使用同一套整身、步态、后发与双形态静息资格。'}
     foreach($k in $script:PreviewFlags){if($Flags.$k -isnot [bool]){throw "构建选项无效：$k"}}
     if ($Flags.ReviewedChibiExpression -and $Flags.ReviewedCombinedChibi) {throw '整身 Q 与旧表情候选互斥。'}
     if ($Flags.ReviewedWalkingProfile -and !$Flags.ReviewedCombinedChibi) {throw '散步配置须整身 Q。'}
@@ -67,6 +76,7 @@ function Get-PreviewRequiredGates($Flags) {
     $null=Get-PreviewExpectedFiles $Flags
     $gates=@('native-package','air-ball-journey','body-contact','editor-routing','memory-edit')
     if($Flags.ReviewedChibiExpression -or $Flags.ReviewedCombinedChibi){$gates+='desk'}
+    if(Test-PreviewRoundedContact $Flags){$gates+='anatomical-contact'}
     if($Flags.ReviewedWalkingProfile){$gates+=@('walk-chibi','walk-chibi-mirror','walk-mature','walk-mature-mirror')}
     if($Flags.ReviewedRearHair){$gates+=@('classic-desk','classic-walk')}
     if($Flags.ReviewedRearHair -and $Flags.ReviewedQuietIdle){$gates+=@('idle-active','idle-rollback','idle-pair')}

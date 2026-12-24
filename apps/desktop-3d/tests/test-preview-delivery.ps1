@@ -45,6 +45,12 @@ function Sid([string]$Slot){Get-PreviewId (Read-PreviewOptional $ctx $Slot)}
 $lock=Enter-PreviewLock $ctx
 try{
  Fails { $duplicate=Enter-PreviewLock $ctx;$duplicate.Dispose() } 'exclusive lock rejects concurrent acquisition'
+ # Existing six-flag receipts keep their gate set; the new paired variant cannot pass without real anatomical input.
+ $rf=$flags.PSObject.Copy();$rf|Add-Member -NotePropertyName RoundedMatureContact -NotePropertyValue $true
+ Check ((Get-PreviewRequiredGates $rf) -ccontains 'anatomical-contact') 'rounded contact variant requires observed live regional response'
+ Check ((Get-PreviewRequiredGates $flags) -cnotcontains 'anatomical-contact') 'old sealed variants keep their verification contract'
+ $rf.ReviewedRearHair=$false
+ Fails {Get-PreviewExpectedFiles $rf} 'rounded variant cannot substitute unknown paint or lose dual quiet admission'
  $one=Candidate 'a111111'
  Fails {Promote-PreviewCandidate $ctx} 'unverified candidate cannot become current'
  Fails {Set-PreviewAccepted $ctx $one @('native-package') ([guid]::NewGuid().ToString('N'))} 'incomplete acceptance rejected'

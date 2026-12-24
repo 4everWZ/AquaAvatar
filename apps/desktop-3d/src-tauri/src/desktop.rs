@@ -371,7 +371,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         host.walking_profile=if host.combined_q_desk_package{std::env::current_exe().ok().and_then(|exe|walking_profile::admitted(&exe))}else{None};
         if walk_verification::package_args(&args)&&host.walking_profile.is_none(){return Err("此包没有经过复核的普通散步配置。".into());}
         // A research combination is an explicit package artifact, not a new observer flag.
-        let rear_trial_marker=host.walking_profile.is_some()&&std::env::current_exe().ok().is_some_and(|exe|idle_profile::rear_trial_marker(&exe));
+        let rear_trial_marker=host.walking_profile.is_some()&&std::env::current_exe().ok().is_some_and(|exe|idle_profile::rear_trial_marker(&exe,host.walking_profile));
         let chart_ok=host.walking_profile.is_some()&&host.combined_q_desk_package
             && std::env::current_exe().ok().is_some_and(|exe|rear_hair::read_chart(&exe).is_some());
         host.rear_hair_quiet_idle_trial=rear_trial_marker&&chart_ok;
@@ -383,10 +383,10 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         let classic=rear_hair::classic(&args);
         let color_allows_idle=if rear_trial_marker{host.rear_hair_quiet_idle_trial&&!classic}else{!host.reviewed_rear_hair||classic};
         let idle=if host.combined_q_desk_package&&color_allows_idle {
-            std::env::current_exe().ok().and_then(|exe|idle_args.as_ref().and_then(|a|idle_profile::admitted(&exe,a,idle_observer,host.walking_profile.is_some(),host.rear_hair_quiet_idle_trial)))
+            std::env::current_exe().ok().and_then(|exe|idle_args.as_ref().and_then(|a|idle_profile::admitted(&exe,a,idle_observer,host.walking_profile,host.rear_hair_quiet_idle_trial)))
         }else{None};
         host.ordinary_idle_profile=idle.is_some();
-        host.ordinary_idle_dual=idle==Some(idle_profile::DUAL_PROFILE);
+        host.ordinary_idle_dual=matches!(idle,Some(idle_profile::DUAL_PROFILE|idle_profile::ROUNDED_DUAL_PROFILE));
     }
     if std::env::args().any(|a| a=="--with-combined-q-desk-trial"){
         if !host.preview_air_ball || !combined_q_desk_trial_check(){
@@ -624,6 +624,9 @@ fn actual_desk_load_generation_and_digest_gate(){
     }
     assert_eq!(profile_for_digest(Mature,MH,false,false),None);
     assert_eq!(profile_for_digest(Mature,MH,true,false),Some(MatureSingleArm));
+    for trial in [false,true]{for combined in [false,true]{
+        assert_eq!(profile_for_digest(Mature,walking_profile::M_ROUNDED,trial,combined),None);
+    }}
     const CH:&str="27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d";
     assert_eq!(profile_for_digest(Q,CH,false,false),None);
     assert_eq!(profile_for_digest(Q,CH,true,false),None);
@@ -683,7 +686,9 @@ pub fn avatar_asset(window:Window,state:State<'_,DesktopHostState>,form: String,
         )?,
     };
     let bytes=std::fs::read(path).map_err(|_|"本地模型不可用。")?;
-    if state.walking_profile.is_some()&&!walking_profile::verify_asset(&form,&bytes){return Err("试用散步形态已变更。".into());}
+    if let Some(profile)=state.walking_profile{
+        if !walking_profile::verify_asset(profile,&form,&bytes){return Err("试用散步形态已变更。".into());}
+    }
     if let Some((g,f))=load{
         let profile=actual_desk_profile(f,&bytes,state.mature_desk_trial,state.combined_q_desk_trial||state.combined_q_desk_package);
         let mut gate=state.desk_load.lock().map_err(|_|"无法读取形态装载状态。")?;
@@ -864,7 +869,9 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
         let ctl=state.control.lock().map_err(|_|"Cannot read private owner control")?;
         result["walkOwnerControl"]=serde_json::json!({"generation":ctl.generation,"visible":ctl.visible,"allowed":ctl.allowed});
     }
-    if state.ordinary_idle_profile{result["idleProfile"]=(if state.ordinary_idle_dual{idle_profile::DUAL_PROFILE}else{idle_profile::PROFILE}).into();}
+    if state.ordinary_idle_profile{result["idleProfile"]=(if state.ordinary_idle_dual{
+        if state.walking_profile==Some(walking_profile::CONTACT_PHASE_ROUNDED){idle_profile::ROUNDED_DUAL_PROFILE}else{idle_profile::DUAL_PROFILE}
+    }else{idle_profile::PROFILE}).into();}
     if state.idle_package_observer{result["idlePackageObserver"]=true.into();}
     result["ownDeskCheck"]=(state.preview_air_ball&&packaged_own_desk_check()).into();
     result["resourceCheck"]=(state.preview_air_ball&&packaged_resource_check()).into();

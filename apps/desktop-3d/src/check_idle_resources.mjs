@@ -3,7 +3,7 @@ export async function checkIdleResources(h){
     const {invoke,controls,idleTrace,resourceIdle30,resourceSampledTextures,idleClock,idleWakes,doubleClickMs,active,counts,quietEvidence,visibleState,switchForm,posture,permit,poll,visibility}=h;
     const $=q=>document.querySelector(q);
     const packageObserver=h.idlePackageObserver===true,policyEnabled=resourceIdle30||packageObserver&&h.ordinaryIdleProfile===true;
-    const dualPolicy=packageObserver&&policyEnabled&&h.idleProfile==='qm-quiet-30hz';
+    const dualPolicy=packageObserver&&policyEnabled&&['qm-quiet-30hz','qm-quiet-30hz-mature-rounded'].includes(h.idleProfile);
     let syntheticAway=false,syntheticProbe=null;
     const pauseAway=async()=>{syntheticAway=false;await syntheticProbe;};
     const resourceProbe=async point=>{

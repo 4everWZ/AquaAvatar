@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {canResumeWalkingForm,selectWalking,selectRestProfile,WALKING_MODELS,WALKING_PROFILE,CONTACT_PHASE_PROFILE} from './walking_profile.mjs';
+import {canResumeWalkingForm,selectWalking,selectRestProfile,WALKING_MODELS,WALKING_PROFILE,CONTACT_PHASE_PROFILE,ROUNDED_CONTACT_PHASE_PROFILE,MATURE_ROUNDED_SHA,walkingModelDigest} from './walking_profile.mjs';
 import {createGroundCalibration} from './ground_scale.mjs';
 import {createMotionEngine} from '../../../packages/motion-engine/index.mjs';
 import {parseGlbBrowser} from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
@@ -147,4 +147,23 @@ test('only the measured Q clears the empty chair; both measured forms have a pel
     assert.deepEqual(selectRestProfile(form,sha,{verifyFloor:true}),{floor:form==='chibi',reading:false,emptyArms:false});
   }
   assert.deepEqual(selectRestProfile('other',undefined,{ordinary:true}),{floor:false,reading:false,emptyArms:false});
+});
+
+test('rounded Mature is a separate contact-phase byte pair, never an old trial or grant',()=>{
+  const s=selectWalking({walkingProfile:ROUNDED_CONTACT_PHASE_PROFILE});
+  assert.equal(s.ordinary,true);assert.equal(s.contactPhase('mature'),true);assert.equal(s.contactPhase('chibi'),true);
+  assert.equal(s.footfall('mature'),true);assert.equal(s.modelDigest('mature'),MATURE_ROUNDED_SHA);
+  assert.equal(s.modelDigest('chibi'),WALKING_MODELS.chibi);
+  assert.equal(walkingModelDigest(CONTACT_PHASE_PROFILE,'mature'),WALKING_MODELS.mature);
+  assert.equal(walkingModelDigest('unknown','mature'),null);assert.equal(s.modelDigest('toString'),null);
+  const rounded={ordinary:true,profile:ROUNDED_CONTACT_PHASE_PROFILE};
+  assert.deepEqual(selectRestProfile('mature',MATURE_ROUNDED_SHA,rounded),{floor:false,reading:true,emptyArms:false});
+  for(const ctx of [{ordinary:true,profile:CONTACT_PHASE_PROFILE},{ordinary:true,profile:WALKING_PROFILE},{verifyRead:true,verifyFloor:true},{ordinary:true,profile:'unknown'}]){
+    assert.deepEqual(selectRestProfile('mature',MATURE_ROUNDED_SHA,ctx),{floor:false,reading:false,emptyArms:false});
+  }
+  assert.deepEqual(selectRestProfile('mature',WALKING_MODELS.mature,rounded),{floor:false,reading:false,emptyArms:false});
+  assert.deepEqual(selectRestProfile('chibi',WALKING_MODELS.chibi,rounded),{floor:true,reading:true,emptyArms:true});
+  assert.equal(selectWalking({walkingProfile:ROUNDED_CONTACT_PHASE_PROFILE,groundWalkCheck:{mode:'support',form:'mature'}}).modelDigest('mature'),null);
+  const saved={granted:true,epoch:3},now={epoch:4,revoked:true,committed:true,live:true,locked:false};
+  assert.equal(canResumeWalkingForm(saved,now),false);
 });

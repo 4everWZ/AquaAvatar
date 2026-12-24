@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {createIdleCadence,createIdleAdmission,pairedBodyDts,selectOrdinaryIdle,ordinaryIdleBody,ordinaryIdleReadback,idleModelDigest,DUAL_IDLE_PROFILE} from './idle_cadence.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {createIdleCadence,createIdleAdmission,pairedBodyDts,selectOrdinaryIdle,ordinaryIdleBody,ordinaryIdleReadback,idleModelDigest,DUAL_IDLE_PROFILE,ROUNDED_DUAL_IDLE_PROFILE} from './idle_cadence.mjs';
 test('fresh away, unknown, delayed native reply, lost acknowledgement and revision',()=>{
  const a=createIdleAdmission();let t=a.ticket();
  assert.equal(a.busy(1),true);assert.equal(a.observe(t,false,1,2),true);assert.equal(a.busy(2),true);
@@ -69,4 +69,14 @@ test('ordinary native current epoch and permission/life must be known; active an
  for(const bad of [{idleModelEpoch:6},{idleInteraction:undefined},{blocked:null},{life:undefined}])assert.equal(ordinaryIdleReadback({...good,...bad},7,true,true),undefined);
  for(const bad of [{idleInteraction:true},{blocked:true},{life:{posture:'read'}},{life:{posture:'idle',motion:{}}},{life:{posture:'idle',toys:{}}},{life:{posture:'idle',pending:'nap'}},{life:{posture:'idle',tail:{}}}])assert.equal(ordinaryIdleReadback({...good,...bad},7,true,true),true);
  assert.equal(ordinaryIdleReadback(good,7,false,true),undefined);assert.equal(ordinaryIdleReadback(good,7,true,false),undefined);
+});
+
+test('rounded dual quiet policy belongs to its own contact-phase pair only',()=>{
+ const valid={idleProfile:ROUNDED_DUAL_IDLE_PROFILE,walkingProfile:'r18-contact-phase-mature-rounded',rearHairPaint:{available:true,enabled:true,classic:false,quietIdleTrial:true},ownDeskCandidate:true,combinedQDeskPackage:true,verifying:false,figureFinish:'painted'};
+ assert.equal(selectOrdinaryIdle(valid).enabled,true);
+ assert.equal(selectOrdinaryIdle({...valid,verifying:true,idlePackageObserver:true}).enabled,true);
+ for(const bad of [{walkingProfile:'r18-contact-phase'},{walkingProfile:'r18-flow-ground-walk'},{idleProfile:DUAL_IDLE_PROFILE},{rearHairPaint:null},{groundWalkCheck:{mode:'package'}},{matureDeskTrial:true},{verifying:true},{figureFinish:'skin-contact'}]) assert.equal(selectOrdinaryIdle({...valid,...bad}).enabled,false);
+ assert.equal(idleModelDigest(ROUNDED_DUAL_IDLE_PROFILE,'mature'),'b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b');
+ assert.equal(idleModelDigest(ROUNDED_DUAL_IDLE_PROFILE,'chibi'),idleModelDigest(DUAL_IDLE_PROFILE,'chibi'));
+ assert.equal(idleModelDigest(ROUNDED_DUAL_IDLE_PROFILE,'toString'),null);
 });

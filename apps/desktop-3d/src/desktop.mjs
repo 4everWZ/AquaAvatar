@@ -21,7 +21,7 @@ import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 import { createNavigation } from './navigation.mjs';
 import {createGroundPresentation,groundPresentationDts} from './ground_presentation.mjs';
 import { createGroundCalibration } from './ground_scale.mjs';
-import {canResumeWalkingForm,selectWalking,selectRestProfile,WALKING_MODELS} from './walking_profile.mjs';
+import {canResumeWalkingForm,selectWalking,selectRestProfile} from './walking_profile.mjs';
 
 import {createDeskTicketBridge,createDeskApproach,deskFacingReady} from './desk_ticket_bridge.mjs';
 import {createIdleCadence,createIdleAdmission,pairedBodyDts,selectOrdinaryIdle,ordinaryIdleBody,ordinaryIdleReadback,idleModelDigest} from './idle_cadence.mjs';
@@ -276,11 +276,11 @@ async function switchForm(next) {
     const raw = await invoke('avatar_asset', {form:next,modelEpoch:nextEpoch});
     let digest;
     const modelDigest=async()=>digest??=(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw instanceof ArrayBuffer?raw:new Uint8Array(raw))),v=>v.toString(16).padStart(2,'0')).join(''));
-    if(walking.ordinary&&(!crypto.subtle||await modelDigest()!==WALKING_MODELS[next]))throw Error('Walking rig changed.');
+    if(walking.ordinary&&(!crypto.subtle||await modelDigest()!==walking.modelDigest(next)))throw Error('Walking rig changed.');
     const verifyEmptyArms=previewStatus?.airBallCheck===true||previewStatus?.anatomicalTouchLivePath===true;
     const wantsRestBinding=walking.ordinary||floorSitTrial||verifyEmptyArms;
     const nextRest=selectRestProfile(next,wantsRestBinding&&crypto.subtle?await modelDigest():null,{
-      ordinary:walking.ordinary,verifyFloor:floorSitTrial,verifyRead:previewStatus?.anatomicalTouchLivePath===true,verifyEmptyArms
+      ordinary:walking.ordinary,profile:walking.profile,verifyFloor:floorSitTrial,verifyRead:previewStatus?.anatomicalTouchLivePath===true,verifyEmptyArms
     });
     // Failure to certify the optional cadence never prevents the old ordinary renderer.
     const idleDigest=ordinaryIdleProfile&&combinedQDeskPackage?idleModelDigest(idlePolicyName,next):null;

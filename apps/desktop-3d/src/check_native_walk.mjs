@@ -307,6 +307,7 @@ async function checkOrdinaryRafWalk(h,cfg){
  let pending;h.wire(action=>(pending=h.posture(action)));await h.permit(true);
  if(h.form()!==cfg.form){await h.switchForm(cfg.form);await h.permit(true);}
  await h.placeStart();await h.posture('idle');
+ const rearInitial=h.rearHairReceipt?.()??null;
  const asset=h.asset(),registered=register(asset),canvas=h.canvas(),drawScale=Math.min(1,520/canvas.height),cw=Math.round(canvas.width*drawScale),ch=Math.round(canvas.height*drawScale);
  const buffer=new OffscreenCanvas(cw,ch),ctx=buffer.getContext('2d'),gl=canvas.getContext('webgl2');
  const start=performance.now(),frames=[],images=[],trace=[],fences=[];
@@ -374,7 +375,8 @@ async function checkOrdinaryRafWalk(h,cfg){
    const output=new OffscreenCanvas(cw,ch),encode=output.getContext('2d');
    for(let i=0;i<images.length;i++){encode.clearRect(0,0,cw,ch);encode.drawImage(images[i],0,0,cw,ch);images[i].close();const png=await output.convertToBlob({type:'image/png'});await h.saveFrame(i,new Uint8Array(await png.arrayBuffer()));}
    const debug=gl.getExtension('WEBGL_debug_renderer_info'),rendererActual=debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);
-   const result={schema:'private-native-walk-v1',cfg,rendererActual,soleRocker:{checked:cfg.soleRocker===true,peakPitchRad:{L:peakRocker('L'),R:peakRocker('R')}},figureFinish:h.renderer().figureFinish,swingSoleClearance:h.renderer().swingSoleClearance,requestAt,acceptedAt,actualReceipt:receipt,actualEnd,frames,steps:trace.filter(q=>q.kind==='draw').map(q=>({ms:q.at-start,sim:q.sim/1000,root:q.root,ground:q.locomotion==='ground'})),residues,captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],scope:'ordinary production requestAnimationFrame clock, real owned menu and HWND; passive own canvas snapshots matched to most recent native acknowledgment; no manual step/draw loop; capture rate separate from draw submission and GPU/DWM completion',metrics:'own actual WebGL draw submission, nonblocking sampled GPU fence; optional global DWM timing (not per-HWND display proof)',ordinaryRaf:{mode:cfg.rafMode,start,drawSerial,dropped,trace}};
+   const rearFinal=h.rearHairReceipt?.()??null;
+   const result={schema:'private-native-walk-v1',cfg,rendererActual,rearHair:rearInitial?{initial:rearInitial,final:rearFinal}:null,soleRocker:{checked:cfg.soleRocker===true,peakPitchRad:{L:peakRocker('L'),R:peakRocker('R')}},figureFinish:h.renderer().figureFinish,swingSoleClearance:h.renderer().swingSoleClearance,requestAt,acceptedAt,actualReceipt:receipt,actualEnd,frames,steps:trace.filter(q=>q.kind==='draw').map(q=>({ms:q.at-start,sim:q.sim/1000,root:q.root,ground:q.locomotion==='ground'})),residues,captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],scope:'ordinary production requestAnimationFrame clock, real owned menu and HWND; passive own canvas snapshots matched to most recent native acknowledgment; no manual step/draw loop; capture rate separate from draw submission and GPU/DWM completion',metrics:'own actual WebGL draw submission, nonblocking sampled GPU fence; optional global DWM timing (not per-HWND display proof)',ordinaryRaf:{mode:cfg.rafMode,start,drawSerial,dropped,trace}};
    await h.saveReport(result);return {form:cfg.form,mode:cfg.mode,rafMode:cfg.rafMode,frames:frames.length,actualDrawSubmissions:drawSerial,dropped,elapsed:ended-start,actualReceipt:receipt};
  }finally{h.stopOrdinaryRaf();for(const f of fences)gl.deleteSync(f.sync);}
 }

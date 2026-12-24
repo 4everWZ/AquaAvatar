@@ -3,15 +3,16 @@ import base64,struct
 from pathlib import Path
 Q='27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d'
 M='95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe'
+M_ROUNDED='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b'
 CHART='21e3eba9742807522bba3babb645596cafaf6d16d4d1122f8b61ae29a32c067d'
 def need(v,msg):
     if not v:raise RuntimeError(msg)
-def receipt(r,form,expect):
+def receipt(r,form,expect,*,mature_sha=M):
     need(isinstance(r,dict) and r.get('form')==form and r.get('stale') is False,'Wrong or stale actual rear paint owner')
     ready=expect=='painted' and form=='chibi'
     need(r.get('ready') is ready,'Wrong actual uploaded rear paint state')
     if expect in ('painted','classic'):
-        need(r.get('available') is True and r.get('sourceSha256')=={'chibi':Q,'mature':M}[form] and r.get('classic') is (expect=='classic'),'Wrong signed original Q/M or classic admission')
+        need(r.get('available') is True and r.get('sourceSha256')=={'chibi':Q,'mature':mature_sha}[form] and r.get('classic') is (expect=='classic'),'Wrong signed original Q/M or classic admission')
     if ready:
         t=r.get('texture') or {}
         need(r.get('owner')=={'form':'chibi','modelEpoch':r.get('modelEpoch')} and r.get('chartSha256')==CHART and r.get('requested') is True,'Unbound actual rear chart')
@@ -19,12 +20,12 @@ def receipt(r,form,expect):
     else:
         need(r.get('owner') is None and r.get('chartSha256') is None and not (r.get('texture') or {}).get('ready'),'Classic/Mature unexpectedly painted')
     return r
-def verify_desk_switches(rows,expect):
+def verify_desk_switches(rows,expect,*,mature_sha=M):
     need(isinstance(rows,list) and len(rows)>=2,'Missing actual model-switch sequence')
     last=-1;forms=[]
     for row in rows:
         form=row.get('form');need(form in ('chibi','mature'),'Bad form')
-        r=receipt(row.get('rearHair'),form,expect);epoch=r.get('modelEpoch')
+        r=receipt(row.get('rearHair'),form,expect,mature_sha=mature_sha);epoch=r.get('modelEpoch')
         need(isinstance(epoch,int) and epoch>last,'Stale actual model epoch');last=epoch;forms.append(form)
     need('mature' in forms and 'chibi' in forms[forms.index('mature')+1:],'Missing actual Mature-to-Q reload')
 def packet_bytes(p):
@@ -67,7 +68,8 @@ def compare_native_idle_pair(active,full):
         need(report.get('passed') is True and report.get('expectedProfile')==mode and report.get('rearHairQuietIdleTrial') is True,'Missing passed painted native profile')
         need(len(report['rearHairChecks'])==9 and report['idleTouch']['accepted']==report['idleTouch']['receipts']==1,'Missing actual material ownership or one click')
     need(all(active[k]==full[k] for k in ('adapter','raster','dpi','textureUploadInfo')),'Painted idle host, raster or texture changed between runs')
-    dual=active.get('idleProfile')=='qm-quiet-30hz'
+    dual=active.get('idleProfile') in ('qm-quiet-30hz','qm-quiet-30hz-mature-rounded')
+    mature_sha=M_ROUNDED if active.get('idleProfile')=='qm-quiet-30hz-mature-rounded' else M
     rows=[]
     for a,b in zip(active['windows'],full['windows'],strict=True):
         need(a['name']==b['name'] and min(a['elapsedMs'],b['elapsedMs'])>=30000,'Native windows do not match')
@@ -82,7 +84,7 @@ def compare_native_idle_pair(active,full):
         if dual and a['visible']:
             x,y=(w.get('poseEvidence') or {} for w in (a,b))
             need(all(x.get(k)==y.get(k) for k in ('form','sourceSha256','raster','textures','bindingNodes','bindingCount')) and
-                 x.get('sourceSha256')=={'chibi':Q,'mature':M}.get(x.get('form')) and x.get('bindingCount',0)>0 and
+                 x.get('sourceSha256')=={'chibi':Q,'mature':mature_sha}.get(x.get('form')) and x.get('bindingCount',0)>0 and
                  all(p.get('profileDraws')==p.get('draws') and p.get('maxRecords',0)>0 and p.get('mixed')==0 for p in (x,y)),
                  'Quiet/full runs changed cranial binding or the original loaded rig')
         rows.append((a['name'],*(round(v,1) for v in rates+cpu)))

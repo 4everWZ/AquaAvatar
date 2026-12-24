@@ -1,12 +1,13 @@
 ﻿#requires -Version 5.1
-param([switch]$WithoutDeviceConfig, [switch]$IsolatedPreview, [switch]$ReviewedChibiExpression, [switch]$ReviewedCombinedChibi, [switch]$ReviewedWalkingProfile, [switch]$ReviewedQuietIdle, [switch]$ReviewedRearHair, [switch]$RearHairQuietIdleTrial, [switch]$TrialOnly, [switch]$VerifyCandidate, [switch]$PromoteCandidate, [switch]$Rollback, [switch]$RecoverPreview)
+param([switch]$WithoutDeviceConfig, [switch]$IsolatedPreview, [switch]$ReviewedChibiExpression, [switch]$ReviewedCombinedChibi, [switch]$ReviewedWalkingProfile, [switch]$ReviewedQuietIdle, [switch]$ReviewedRearHair, [switch]$RearHairQuietIdleTrial, [switch]$RoundedMatureContact, [switch]$TrialOnly, [switch]$VerifyCandidate, [switch]$PromoteCandidate, [switch]$Rollback, [switch]$RecoverPreview)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($ReviewedQuietIdle -and !($IsolatedPreview -and $ReviewedCombinedChibi -and $ReviewedWalkingProfile)) { throw 'Quiet idle requires the reviewed isolated Q walking package.' }
 if ($RearHairQuietIdleTrial -and !($TrialOnly -and $ReviewedRearHair -and $ReviewedQuietIdle -and $ReviewedCombinedChibi -and $ReviewedWalkingProfile -and $IsolatedPreview)) { throw 'Combined rear paint / quiet idle is an explicit isolated research package only.' }
+if ($RoundedMatureContact -and !($IsolatedPreview -and $ReviewedCombinedChibi -and $ReviewedWalkingProfile -and $ReviewedQuietIdle -and $ReviewedRearHair -and !$RearHairQuietIdleTrial)) { throw '圆梢常规版只能配套其独立复验的整身、后发、散步与静息模型组合。' }
 # The two ordinary flags together select the measured same-model/texture variant.
 # Single-option packages keep their original gate; an explicit study stays private.
-$paintedQuiet = $ReviewedRearHair -and $ReviewedQuietIdle -and (!$TrialOnly -or $RearHairQuietIdleTrial)
+$paintedQuiet = $ReviewedRearHair -and $ReviewedQuietIdle -and (!$TrialOnly -or $RearHairQuietIdleTrial -or $RoundedMatureContact)
 if ($TrialOnly -and !$IsolatedPreview) { throw 'TrialOnly requires the isolated preview package.' }
 
 
@@ -15,7 +16,7 @@ $repoRoot=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Provider
 . (Join-Path $PSScriptRoot 'preview-delivery.ps1')
 $actionCount=@(@($VerifyCandidate,$PromoteCandidate,$Rollback,$RecoverPreview)|Where-Object{$_}).Count
 if($actionCount -gt 1){throw '一次只允许一个独立验收、晋级、回滚或恢复动作。'}
-if($actionCount -and ($IsolatedPreview -or $TrialOnly -or $WithoutDeviceConfig -or $ReviewedChibiExpression -or $ReviewedCombinedChibi -or $ReviewedWalkingProfile -or $ReviewedQuietIdle -or $ReviewedRearHair -or $RearHairQuietIdleTrial)){throw '候选验收与晋级使用候选现有清单，不接受新的构建选项。'}
+if($actionCount -and ($IsolatedPreview -or $TrialOnly -or $WithoutDeviceConfig -or $ReviewedChibiExpression -or $ReviewedCombinedChibi -or $ReviewedWalkingProfile -or $ReviewedQuietIdle -or $ReviewedRearHair -or $RearHairQuietIdleTrial -or $RoundedMatureContact)){throw '候选验收与晋级使用候选现有清单，不接受新的构建选项。'}
 function Test-ExistingPreviewCandidate($Context) {
     Assert-NoPreviewTransaction $Context
     $bundle=Read-PreviewBundle $Context 'candidate-preview'
@@ -29,6 +30,7 @@ function Test-ExistingPreviewCandidate($Context) {
     $ReviewedQuietIdle=$bundle.Data.flags.ReviewedQuietIdle
     $ReviewedRearHair=$bundle.Data.flags.ReviewedRearHair
     $paintedQuiet=$ReviewedRearHair -and $ReviewedQuietIdle
+    $rounded=Test-PreviewRoundedContact $bundle.Data.flags
     $verificationId=[guid]::NewGuid().ToString('N')
     $gates=@()
     & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe')
@@ -40,6 +42,11 @@ function Test-ExistingPreviewCandidate($Context) {
     & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-body --system-renderer
     if ($LASTEXITCODE -ne 0) { throw '隔离包轻触双侧、持书与单双击复验未通过，现行入口保持不动。' }
     $gates += 'body-contact'
+    if($rounded){
+        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-body --with-anatomical-touch --with-anatomical-live-path --system-renderer
+        if($LASTEXITCODE -ne 0){throw '普通包中的脸、耳、躯干与持书触碰场景未通过。'}
+        $gates+='anatomical-contact'
+    }
     & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-editor --system-renderer
     if ($LASTEXITCODE -ne 0) { throw '隔离包鼠标穿透与失效恢复未通过，现行入口保持不动。' }
     $gates += 'editor-routing'
@@ -55,6 +62,7 @@ function Test-ExistingPreviewCandidate($Context) {
             $deskArguments += '--expect-combined-q-desk-package'
             $deskEvidence = 'packaged-combined-q'
             if ($ReviewedRearHair) { $deskArguments += @('--expect-rear-hair','painted') }
+            if ($rounded) { $deskArguments += '--expect-rounded-desk-model' }
         }
         $selectedDeskMovie = Join-Path $repoRoot ".local/reviews/runtime/own-desk/$deskEvidence/Aqua-own-desk.mp4"
         if (Test-Path -LiteralPath $selectedDeskMovie -PathType Leaf) { $deskArguments += '--transient-desk-evidence' }
@@ -67,7 +75,12 @@ function Test-ExistingPreviewCandidate($Context) {
             foreach ($mirror in @($false,$true)) {
                 $walkArguments = @((Join-Path $PSScriptRoot 'tests/native_walk_host.py'), '--exe', (Join-Path $delivery 'Aqua.exe'), '--form', $form, '--mode', 'package', '--system-renderer')
                 if ($mirror) { $walkArguments += '--mirror' }
-                if ($ReviewedRearHair) { $walkArguments += @('--expect-rear-hair', $(if ($form -eq 'chibi') {'painted'} else {'absent'})) }
+                if ($rounded) {
+                    $walkArguments += @('--expect-contact-phase','rounded-mature')
+                    # Right-to-left also exercises the actual production RAF and physical window placement, without a second replay.
+                    if ($mirror) { $walkArguments += @('--raf-mode','legacy') }
+                }
+                if ($ReviewedRearHair -and !($rounded -and $mirror)) { $walkArguments += @('--expect-rear-hair', $(if ($form -eq 'chibi') {'painted'} else {'absent'})) }
                 if ($form -eq 'chibi' -and !$mirror) { $walkArguments += '--desk-handoff' }
                 & python @walkArguments
                 if ($LASTEXITCODE -ne 0) { throw '普通试用散步或小桌回归未通过，现行入口保持不动。' }
@@ -77,10 +90,14 @@ function Test-ExistingPreviewCandidate($Context) {
     }
     if ($ReviewedRearHair) {
         # Roll back color only while the very same original desk/walking profile remains admitted.
-        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-desk --system-renderer --expect-combined-q-desk-package --transient-desk-evidence --classic-paint --expect-rear-hair classic
+        $classicDesk=@((Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py'),'--package',(Join-Path $delivery 'Aqua.exe'),'--test-package-desk','--system-renderer','--expect-combined-q-desk-package','--transient-desk-evidence','--classic-paint','--expect-rear-hair','classic')
+        if($rounded){$classicDesk+='--expect-rounded-desk-model'}
+        & python @classicDesk
         if ($LASTEXITCODE -ne 0) { throw '原配色回滚未通过原小桌入口。' }
         $gates += 'classic-desk'
-        & python (Join-Path $PSScriptRoot 'tests/native_walk_host.py') --exe (Join-Path $delivery 'Aqua.exe') --form chibi --mode package --system-renderer --classic-paint --expect-rear-hair classic
+        $classicWalk=@((Join-Path $PSScriptRoot 'tests/native_walk_host.py'),'--exe',(Join-Path $delivery 'Aqua.exe'),'--form','chibi','--mode','package','--system-renderer','--classic-paint','--expect-rear-hair','classic')
+        if($rounded){$classicWalk+=@('--expect-contact-phase','rounded-mature')}
+        & python @classicWalk
         if ($LASTEXITCODE -ne 0) { throw '原配色回滚未通过普通散步/源表面验收。' }
         $gates += 'classic-walk'
     }
@@ -91,7 +108,9 @@ function Test-ExistingPreviewCandidate($Context) {
         [IO.Directory]::CreateDirectory($pairDir) | Out-Null
         foreach ($mode in @('active','rollback')) {
             $log = Join-Path $pairDir ($mode + '.log')
-            & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --system-renderer --test-package-idle-profile $mode --expect-rear-hair-idle-trial *> $log
+            $idleArgs=@((Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py'),'--package',(Join-Path $delivery 'Aqua.exe'),'--system-renderer','--test-package-idle-profile',$mode,'--expect-rear-hair-idle-trial')
+            if($rounded){$idleArgs+='--expect-rounded-dual-idle-profile'}
+            & python @idleArgs *> $log
             if ($LASTEXITCODE -ne 0) { throw "同一后发材质的静息/回滚验收未通过：$log。现行入口保持原样。" }
             $gates += ('idle-'+$mode)
             [IO.File]::Copy((Join-Path $runtime ("desktop-idle-package-$mode.json")), (Join-Path $pairDir ($mode + '.json')), $false)
@@ -135,6 +154,13 @@ if ($ReviewedCombinedChibi -and (!$IsolatedPreview -or $ReviewedChibiExpression 
 }
 $combinedSha = '27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d'
 $matureWalkSha = '95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe'
+$matureSource = ".local/models/mature_milestones/$milestone/aqua_mature_$milestone.glb"
+if($RoundedMatureContact){
+    $matureSource = '.local/reviews/volume-graft/tail-tip-rounding/planform-pass/mature-rounded-candidate.glb'
+    $matureWalkSha = 'b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b'
+    $matureInfo=Assert-PreviewRegularFile (Join-Path $repoRoot $matureSource)
+    if($matureInfo.Length -ne 13453620 -or (Get-FileHash -LiteralPath $matureInfo.FullName -Algorithm SHA256).Hash -ne $matureWalkSha){throw '常规尾部圆梢候选和已经复核的实际模型不符。'}
+}
 $navigationWalkSha = '13e70391626f8b1cceb94431b3f84a9905323c429a41a5a18527cdbbac9d340d'
 if ($ReviewedWalkingProfile -and (!$ReviewedCombinedChibi -or !$IsolatedPreview -or $milestone -ne 'r18_flow')) {
     throw '普通实足散步仅用于已复验的整身 Q 与 r18_flow 常规独立试用包。'
@@ -190,7 +216,7 @@ if ($ReviewedChibiExpression) {
 $files = @(
     @{ Source = $executable; Target = 'Aqua.exe' }
     @{ Source = $chibiSource; Target = 'models/chibi.glb' }
-    @{ Source = ".local/models/mature_milestones/$milestone/aqua_mature_$milestone.glb"; Target = 'models/mature.glb' }
+    @{ Source = $matureSource; Target = 'models/mature.glb' }
     @{ Source = '.local/models/navigation-policy.json'; Target = 'models/navigation-policy.json' }
 )
 if ($ReviewedRearHair) { $files += @{ Source = $rearHairFile; Target = 'models/q-rear-34-35.png' } }
@@ -244,11 +270,15 @@ try {
                 throw '试用散步的真实模型或导航权重已变更。'
             }
         }
-        $walkingMarker = @{ version=1; profile='r18-flow-ground-walk'; chibiSha256=$combinedSha; matureSha256=$matureWalkSha; navigationSha256=$navigationWalkSha } | ConvertTo-Json -Compress
+        $walkVersion=if($RoundedMatureContact){3}else{1}
+        $walkName=if($RoundedMatureContact){'r18-contact-phase-mature-rounded'}else{'r18-flow-ground-walk'}
+        $walkingMarker = @{ version=$walkVersion; profile=$walkName; chibiSha256=$combinedSha; matureSha256=$matureWalkSha; navigationSha256=$navigationWalkSha } | ConvertTo-Json -Compress
         [IO.File]::WriteAllText((Join-Path $stage 'models/walking-profile.json'), $walkingMarker, [Text.UTF8Encoding]::new($false))
     }
     if ($ReviewedQuietIdle) {
-        $idleMarker=if ($paintedQuiet) {
+        $idleMarker=if($RoundedMatureContact){
+            @{version=4;profile='qm-quiet-30hz-mature-rounded';chibiSha256=$combinedSha;matureSha256=$matureWalkSha;chartSha256=$rearHairSha} | ConvertTo-Json -Compress
+        } elseif ($paintedQuiet) {
             @{ version=2; profile='q-rear-paint-quiet-30hz-trial'; chibiSha256=$combinedSha; chartSha256=$rearHairSha } | ConvertTo-Json -Compress
         } else {
             @{ version=1; profile='q-quiet-30hz'; chibiSha256=$combinedSha } | ConvertTo-Json -Compress
@@ -268,11 +298,13 @@ try {
     $toyNote = if ($IsolatedPreview) { '5. 她空闲站稳时，鼠标停在角色身上，点「动作」→「放个浮泡」。再次放置会尝试换手；在她碰到前点「把浮泡拨开」，她会收手。示范成功后把鼠标移开，白天气力充足时，她也可能在自己散步、站稳之后再玩一次。读书时单击露出的左侧或右侧袖身，她会看你一眼，再低头续读；双击打开聊天。' } else { '' }
     $expressionNote = if ($ReviewedChibiExpression -or $ReviewedCombinedChibi) { 'Q 版眨眼和说话时手能继续托书、伸向玩具。她落地站稳后，打开角色身边的动作菜单，点「小桌边歇会儿」，会在一张独立蓝金小桌上搭手；点「收起小桌」、摸她或打开聊天可打断。常规版不显示这张小桌。' } else { '' }
     $modelNote = if ($ReviewedCombinedChibi) { 'Q 版采用整身试衣件，尾腹、双叶中央凹口和后裙已经合并；坐读时前裙仍会翻起。常规版保持原模型。' } else { "两种形态沿用 $milestone 工程模型。" }
+    if ($RoundedMatureContact) { $modelNote=$modelNote.Replace('常规版保持原模型。','常规版保留原有衣身和骨架，两侧尾梢改为圆润的连续收边。') }
     if ($ReviewedRearHair) { $modelNote += 'Q 后冠仅两束使用复核绘制；需要原配色时以 Aqua.exe --classic-paint 启动。' }
     $trialHints = @(
         if ($ReviewedWalkingProfile) { '散步：在角色身边的动作菜单点「散步」。Q 版抬步时前裙保持覆盖，常规版按两条腿各自的步幅换脚；到点后沿原方向停住。' }
         if ($ReviewedRearHair) { '后发：Q 版的两束后发已重绘。对照原来的绘制，可在程序目录运行 .\Aqua.exe --classic-paint。' }
-        if ($ReviewedQuietIdle) { '静息绘制：Q 版在无人靠近并安静站稳时减少重绘，触碰时恢复。需要原刷新方式，可在程序目录运行 .\Aqua.exe --full-rate。' }
+        if ($RoundedMatureContact) { '静息绘制：两种形态安静站稳时减少重绘，触碰立刻恢复正常绘制。对照原来的绘制可用 Aqua.exe --full-rate。' }
+        elseif ($ReviewedQuietIdle) { '静息绘制：Q 版在无人靠近并安静站稳时减少重绘，触碰时恢复。需要原刷新方式，可在程序目录运行 .\Aqua.exe --full-rate。' }
     ) -join [Environment]::NewLine
     $instructions = @"
 Aqua Avatar 本机运行包
@@ -291,6 +323,7 @@ $trialHints
 
     if ($IsolatedPreview) {
         $buildFlags=[pscustomobject]@{ReviewedChibiExpression=[bool]$ReviewedChibiExpression;ReviewedCombinedChibi=[bool]$ReviewedCombinedChibi;ReviewedWalkingProfile=[bool]$ReviewedWalkingProfile;ReviewedQuietIdle=[bool]$ReviewedQuietIdle;ReviewedRearHair=[bool]$ReviewedRearHair;RearHairQuietIdleTrial=[bool]$RearHairQuietIdleTrial}
+        if($RoundedMatureContact){$buildFlags|Add-Member -NotePropertyName RoundedMatureContact -NotePropertyValue $true}
         $null=New-PreviewSeal $previewContext $stageName $version.ToLowerInvariant() $buildFlags ([bool]$TrialOnly)
         Publish-PreviewCandidate $previewContext $stageName
     } else { [System.IO.Directory]::Move($stage, $delivery) }

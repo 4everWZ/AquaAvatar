@@ -1,27 +1,37 @@
 export const WALKING_PROFILE='r18-flow-ground-walk';
 export const CONTACT_PHASE_PROFILE='r18-contact-phase';
+export const ROUNDED_CONTACT_PHASE_PROFILE='r18-contact-phase-mature-rounded';
+export const MATURE_ROUNDED_SHA='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b';
 export const WALKING_MODELS=Object.freeze({
   chibi:'27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d',
   mature:'95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe'
 });
+export function walkingModelDigest(profile,form){
+  if(![WALKING_PROFILE,CONTACT_PHASE_PROFILE,ROUNDED_CONTACT_PHASE_PROFILE].includes(profile)||!Object.hasOwn(WALKING_MODELS,form))return null;
+  return profile===ROUNDED_CONTACT_PHASE_PROFILE&&form==='mature'?MATURE_ROUNDED_SHA:WALKING_MODELS[form];
+}
 export function selectWalking(status){
   const review=status?.groundWalkCheck;
   // The observer can never select a motion variant. Only the ordinary,
   // already certified package capability selects support/footfall per form.
   const profile=status?.walkingProfile;
-  const ordinary=[WALKING_PROFILE,CONTACT_PHASE_PROFILE].includes(profile)&&(!review||review.mode==='package');
+  const ordinary=[WALKING_PROFILE,CONTACT_PHASE_PROFILE,ROUNDED_CONTACT_PHASE_PROFILE].includes(profile)&&(!review||review.mode==='package');
   const trial=review?.mode==='package'?null:review;
   const qCruiseMode=trial?.form==='chibi'&&['qslow','qstride'].includes(trial.mode)?trial.mode:undefined;
   const support=ordinary||trial?.mode==='support'||(trial?.mode==='footfall'&&trial.form==='mature')||qCruiseMode!==undefined;
-  return Object.freeze({ordinary,support,qCruiseMode,body:trial?.mode==='body',
-    contactPhase:form=>ordinary&&profile===CONTACT_PHASE_PROFILE&&Object.hasOwn(WALKING_MODELS,form),
+  return Object.freeze({ordinary,support,qCruiseMode,body:trial?.mode==='body',profile:ordinary?profile:null,
+    modelDigest:form=>ordinary?walkingModelDigest(profile,form):null,
+    contactPhase:form=>ordinary&&[CONTACT_PHASE_PROFILE,ROUNDED_CONTACT_PHASE_PROFILE].includes(profile)&&walkingModelDigest(profile,form)!==null,
     footfall:form=>form==='mature'&&(ordinary||trial?.mode==='footfall'&&trial.form==='mature')});
 }
 
 // The admissions below refer to the shelves of the two *actual* source rigs.
 // The ordinary signed package and named native witnesses share the same actor code.
-export function selectRestProfile(form, digest, {ordinary=false, verifyFloor=false, verifyRead=false, verifyEmptyArms=false}={}) {
-  const known=Object.hasOwn(WALKING_MODELS,form)&&WALKING_MODELS[form]===digest;
+export function selectRestProfile(form, digest, {ordinary=false, profile=undefined, verifyFloor=false, verifyRead=false, verifyEmptyArms=false}={}) {
+  // Verification trials retain their original rig identities. The rounded
+  // derivative has standing/reading admission only in its own ordinary pair.
+  const expected=ordinary&&profile!==undefined?walkingModelDigest(profile,form):Object.hasOwn(WALKING_MODELS,form)?WALKING_MODELS[form]:null;
+  const known=expected!==null&&expected===digest;
   return {floor:known&&form==='chibi'&&(ordinary||verifyFloor), reading:known&&(ordinary||verifyRead), emptyArms:known&&form==='chibi'&&(ordinary||verifyEmptyArms)};
 }
 
