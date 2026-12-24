@@ -4,6 +4,8 @@ import {createOwnedForearmFlow} from './owned_forearm_flow.mjs';
 import {ownDesk} from './own_desk.mjs';
 import {createMatureDeskFlow} from './mature_desk_flow.mjs';
 export const deskModelSha='6c7b0c0e6e1734377b569d24ccd01f36a27e5424ba38d0290bae2d7717488ab4';
+// Independent fixed combined Q study: no default admission; caller must bind actual bytes.
+export const combinedDeskModelSha='27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d';
 export const deskTable=Object.freeze({xMin:-.14,xMax:.14,y:.4972590851824759,zMin:.14909,zMax:.28038,thickness:.025});
 // Exact inspected original Mature r18 source and fixed grounded geometry.
 // Explicit profile opt-in: its separate anatomical analysis and original
@@ -45,10 +47,12 @@ function supportPolygon(geo){
 }
 const margin=(poly,p)=>Math.min(...poly.map((a,i)=>{const b=poly[(i+1)%poly.length],dx=b[0]-a[0],dz=b[1]-a[1];return (dx*(p[2]-a[1])-dz*(p[0]-a[0]))/Math.hypot(dx,dz);}));
 export function prepareDeskCandidate(asset,verifiedSha,opts={}){
+ if(opts?.combinedTrial===true&&(verifiedSha!==combinedDeskModelSha||opts?.matureTrial===true))return null;
  const mature=opts?.matureTrial===true&&verifiedSha===matureDeskModelSha&&asset?.nodes?.length===331;
- const chibi=verifiedSha===deskModelSha&&asset?.nodes?.length===329;
+ const combined=opts?.combinedTrial===true&&verifiedSha===combinedDeskModelSha&&asset?.nodes?.length===329&&asset.seatedRear?.surfaces?.size===24;
+ const chibi=(verifiedSha===deskModelSha&&asset?.nodes?.length===329)||combined;
  if((!mature&&!chibi)||asset.skins?.length!==1)return null;
- const profile=mature?'mature_single_arm':'q_repaired_dual_arm',table=mature?matureDeskTable:deskTable;
+ const profile=mature?'mature_single_arm':combined?'q_combined_dual_arm':'q_repaired_dual_arm',table=mature?matureDeskTable:deskTable;
  const bones=getAirBallArmBindings(asset.nodes),hips=asset.nodes.findIndex(n=>n.name===(mature?'hips':'J_Bip_C_Hips')),legs=Object.fromEntries(sides.map(s=>[s,(mature?['upper_leg','lower_leg','foot']:['UpperLeg','LowerLeg','Foot']).map(n=>asset.nodes.findIndex(q=>q.name===(mature?n+'.'+(s==='L'?'R':'L'):'J_Bip_'+s+'_'+n)))]));
  if(!bones||hips<0||Object.values(legs).flat().some(i=>i<0))return null;
  if(mature&&(bones.L.join(',')!=='226,225,224'||bones.R.join(',')!=='207,206,205'||asset.skins[0].joints.length!==240))return null;

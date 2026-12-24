@@ -7,19 +7,24 @@ import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 
 const [repoArg, sourceArg, outArg, ...rest] = process.argv.slice(2);
-const usage='Usage: node export.mjs <repo-root> <approved-Q.glb> <private-output> [--profile original-q|preview-989c260]';
+const usage='Usage: node export.mjs <repo-root> <approved-Q.glb> <private-output> [--profile original-q|preview-989c260|combined-q-27d450ce]';
 if(!repoArg||!sourceArg||!outArg||rest.length!==0&&(rest.length!==2||rest[0]!=='--profile'))throw Error(usage);
 const profile=rest.length?rest[1]:'original-q';
 const profiles={
   'original-q':{
     sourceBytes:26423708,sourceSha:'6ddbb2e5f98ac204228ff98774fa953ba1e83e05f48e0fad718ea53faf98c10f',
     certBytes:28540148,certSha:'20406cb844c6cfddc0476c52930a7f2584fdbc6d320e0d1ad73882844ba1260d',
-    nonzeroTargets:1836,sparseEntries:532036
+    faces:354407,nonzeroTargets:1836,sparseEntries:532036
   },
   'preview-989c260':{
     sourceBytes:26423700,sourceSha:'6c7b0c0e6e1734377b569d24ccd01f36a27e5424ba38d0290bae2d7717488ab4',
     certBytes:22102244,certSha:'0ea81fd8b092c8aa9e16ce76ee506bd99492b06ebe30e5c7376e89ff27706fcb',
-    nonzeroTargets:466,sparseEntries:129667
+    faces:354407,nonzeroTargets:466,sparseEntries:129667
+  },
+  'combined-q-27d450ce':{
+    sourceBytes:24437544,sourceSha:'27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d',
+    certBytes:24128404,certSha:'9fc6ba9934bbed18bc299a2c55c034b435a9a85b153efc49f8d5050037717001',
+    faces:393863,nonzeroTargets:466,sparseEntries:129667
   }
 };
 if(!Object.hasOwn(profiles,profile))throw Error(usage);
@@ -73,7 +78,7 @@ for(const [i,P]of parents.entries()){
 const mapping=parents.map((P,parentIndex)=>({parentIndex,nodeIndex:P.node.i,nodeName:P.node.name,mi:P.node.mesh,pi:P.mesh.primitives.indexOf(P.p),targetCount:P.p.targets.length,targetNames:P.p.targets.map(x=>x.name)}));
 const morph=mapping.filter(p=>p.targetCount);
 const unique=(a,f)=>new Set(a.map(f)).size===a.length;
-if(mapping.length!==191||morph.length!==33||morph.some(x=>x.targetCount!==141)||!unique(mapping,p=>p.nodeIndex+':'+p.pi)||!unique(mapping,p=>p.mi+':'+p.pi)||c.faces!==354407||nonzeroTargets!==expected.nonzeroTargets||sparseEntries!==expected.sparseEntries||arms.L.length!==553||arms.R.length!==566||feet.L.length!==282||feet.R.length!==282)throw Error('Original-Q certificate mapping changed.');
+if(mapping.length!==191||morph.length!==33||morph.some(x=>x.targetCount!==141)||!unique(mapping,p=>p.nodeIndex+':'+p.pi)||!unique(mapping,p=>p.mi+':'+p.pi)||c.faces!==expected.faces||nonzeroTargets!==expected.nonzeroTargets||sparseEntries!==expected.sparseEntries||arms.L.length!==553||arms.R.length!==566||feet.L.length!==282||feet.R.length!==282)throw Error('Original-Q certificate mapping changed.');
 
 fs.mkdirSync(out,{recursive:true});
 const tmp=path.join(out,'morph-mesh.bin.tmp'),cert=path.join(out,'morph-mesh.bin');

@@ -1,5 +1,7 @@
 /** Fixed desk design acceptance, offline reconstructed renderer inputs only.
  * node apps/desktop-3d/tests/forearm_kernel/verify_desk.mjs <approved-Q.glb> <prepared-worker-directory> [report.json]
+ * Combined difference: append --combined-controller <original-approved-Q.glb> to keep the original controller while testing an independently pinned new mesh.
+ * Combined own rig: append --combined-self (optionally --lifecycle for only relocation/hide/read boundaries). Both source and certificate are independently pinned.
  * Every box gets a new offline request on the exact same pose/weights; this is
  * not an atomic online frame receipt, nor proof of native UI presentation.
  */
@@ -11,18 +13,32 @@ import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {parseGlbBrowser,resolveMorphWeightBrowser} from '../../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
 import {evaluatePoseWorldMatrices,faceWeights} from '../../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
-import {prepareDeskCandidate,deskModelSha,deskTable} from '../../../../packages/aqua-avatar-runtime/src/desk_candidate.mjs';
+import {prepareDeskCandidate,deskModelSha,combinedDeskModelSha,deskTable} from '../../../../packages/aqua-avatar-runtime/src/desk_candidate.mjs';
 import {ownDesk} from '../../../../packages/aqua-avatar-runtime/src/own_desk.mjs';
 import {createMotionEngine} from '../../../../packages/motion-engine/index.mjs';
 import {originalQSurfaceEncoder,matchesSurfaceReceipt} from '../../src/forearm_surface_packet.mjs';
 
 const [source,kernel,output,...extra]=process.argv.slice(2);
-assert.ok(source&&kernel&&!extra.length,'Expected approved local GLB, prepared kernel directory and optional report path');
+const combinedDiff=extra.length===2&&extra[0]==='--combined-controller';
+const combinedSelf=extra[0]==='--combined-self'&&(extra.length===1||extra.length===2&&extra[1]==='--lifecycle');
+const lifecycle=combinedSelf&&extra[1]==='--lifecycle',combined=combinedDiff||combinedSelf;
+assert.ok(source&&kernel&&(!extra.length||combined),'Expected exact local GLB, worker, optional report and explicit combined mode');
 const raw=fs.readFileSync(source),sha=createHash('sha256').update(raw).digest('hex');
-assert.equal(sha,deskModelSha,'Only the exact approved repaired Q is eligible');
-const asset=parseGlbBrowser(raw),encode=originalQSurfaceEncoder(asset);
+const profile=combined?'combined-q-27d450ce':'preview-989c260';
+const expectedSha=combined?combinedDeskModelSha:deskModelSha;
+assert.equal(sha,expectedSha,'Exact selected Q source required');
+const controllerRaw=combinedDiff?fs.readFileSync(extra[1]):raw,controllerSha=createHash('sha256').update(controllerRaw).digest('hex');
+assert.equal(controllerSha,combinedSelf?combinedDeskModelSha:deskModelSha,'Exact selected controller source required');
+const asset=parseGlbBrowser(raw),encode=originalQSurfaceEncoder(asset),controllerAsset=combinedDiff?parseGlbBrowser(controllerRaw):asset;
+if(combined)assert.equal(prepareDeskCandidate(asset,sha),null,'Independent geometry test cannot grant default menu admission');
+const makeController=()=>prepareDeskCandidate(controllerAsset,controllerSha,combinedSelf?{combinedTrial:true}:undefined);
+if(combinedSelf){
+ assert.equal(makeController()?.profile,'q_combined_dual_arm');
+ assert.equal(prepareDeskCandidate(asset,'unknown',{combinedTrial:true}),null);
+ assert.equal(prepareDeskCandidate(asset,sha,{matureTrial:true}),null);
+}
 const binding=JSON.parse(fs.readFileSync(path.join(kernel,'surface-binding.json'),'utf8'));
-assert.equal(binding.verified,true);assert.equal(binding.assetProfile,'preview-989c260');assert.equal(binding.source.sha256,sha);
+assert.equal(binding.verified,true);assert.equal(binding.assetProfile,profile);assert.equal(binding.source.sha256,sha);
 const exe=path.join(kernel,'certificate-morph-pipe.exe');
 const child=spawn(exe,[path.resolve(kernel),'--stdin','1'],{windowsHide:true,stdio:['pipe','pipe','pipe']});
 const lines=createInterface({input:child.stdout})[Symbol.asyncIterator](),errors=[];
@@ -32,6 +48,7 @@ const read=async()=>{const n=await lines.next();if(n.done)throw Error('Worker cl
 let id=0;const sides=['L','R'],cache=new Map(),morph=[];
 for(const n of asset.nodes){if(n.mesh==null)continue;const m=asset.meshes[n.mesh];m.primitives.forEach((p,pi)=>{if(p.targets?.length)morph.push({mi:n.mesh,pi,p,m});});}
 function ticket(pose){
+ if(combined&&(pose.caudalElastic||pose.activityPose?.seated>.02))throw Error('Uncertified deformation mask');
  const world=evaluatePoseWorldMatrices(asset.nodes,pose),matrices=new Float32Array(world.length*16);
  world.forEach((m,i)=>matrices.set(m,i*16));
  const morphs=morph.map(({mi,pi,p,m})=>{
@@ -59,7 +76,7 @@ base={...base,blendShapes:{...base.blendShapes,blink:0,jawOpen:0}};
 const board=ownDesk(deskTable),negative=ownDesk(deskTable,'four-leg');
 assert.deepEqual(board.pieces[0].bounds,negative.pieces[0].bounds);
 const same=(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i]);
-const summary={sourceSha256:sha,scope:'offline per-region exact native LBS+morph on freshly solved poses; non-atomic, no native display',fourLeg:[],runs:[],comparisons:[]};
+const summary={sourceSha256:sha,...(combined?{controllerSha256:controllerSha,admissionDenied:true,controllerMode:combinedSelf?'combined-self':'combined-difference'}:{}),scope:'offline per-region exact native LBS+morph on freshly solved poses; non-atomic, no native display',fourLeg:[],runs:[],comparisons:[]};
 let feet=null;
 function shoes(r){for(const s of sides){assert.ok(Number.isFinite(r.foot?.[s]));if(feet)assert.ok(Math.abs(r.foot[s]-feet[s])<=.001,'shoe height drift');}}
 async function prove(t,geo){
@@ -68,7 +85,7 @@ async function prove(t,geo){
  return sides.every(s=>broad(results['contact-strip'].sides?.[s]));
 }
 try{
- const ready=await read();assert.equal(ready.ready,true);assert.equal(ready.assetProfile,'preview-989c260');assert.equal(ready.certificateSha256,binding.cert.sha256);
+ const ready=await read();assert.equal(ready.ready,true);assert.equal(ready.assetProfile,profile);assert.equal(ready.certificateSha256,binding.cert.sha256);
  const neutral=ticket(base);
  for(const part of negative.pieces){
   const q=await ask(neutral,part.bounds),front=part.id==='leg-00'||part.id==='leg-10';
@@ -77,8 +94,29 @@ try{
   summary.fourLeg.push({id:part.id,phase:q.r.phase,reason:q.r.reason});
  }
  const q=await ask(neutral,board.pieces[0].bounds);assert.ok(q.clear);shoes(q.r);feet=q.r.foot;
- for(const stop of [73,181,330]){
-  const c=prepareDeskCandidate(asset,sha);assert.ok(c?.start(base));let contact=0,frames=0,faceProof=false,heldZero=null;
+ if(lifecycle){
+  // Genuine controller plus actual external relocation; the production host's
+  // owner-drag condition passes allowed=false. Do not synthesize an arrived receipt.
+  const c=makeController();assert(c?.start(base));
+  let last=null;for(let k=0;k<73;k++){last=c.step(base,1/60);assert(!last.failed&&!last.contact);}
+  assert(last?.desk);await prove(ticket(last.pose),board);
+  const moved=engine.relocate([.15,0,0]);assert.notDeepEqual(moved.rootPosition,base.rootPosition);
+  let retiredAt=null,contactsAfterMove=0;
+  for(let k=0;k<250;k++){
+   const f=c.step(moved,1/60,false);assert(f.pose&&!f.failed);if(f.contact)contactsAfterMove++;
+   if(f.desk)assert.deepEqual(f.pose.rootPosition,base.rootPosition,'no old scene teleport');
+   if(k===0||!c.active){await prove(ticket(f.pose),board);if(!c.active){retiredAt=k;break;}}
+  }
+  assert(retiredAt!==null&&!c.active&&!c.contact&&contactsAfterMove===0);
+  const resumed=c.step(moved,1/60,false);assert.equal(resumed.pose,moved);assert.equal(resumed.desk,null);
+  assert(c.start(moved));const again=c.step(moved,1/60,true);assert(again.desk&&!again.failed);await prove(ticket(again.pose),board);
+  c.hide();const hidden=c.step(moved,1/60,false);assert(!c.active&&!c.contact&&hidden.desk===null&&hidden.pose===moved);
+  // Earlier/stale play pose cannot start while an actual reading posture is active.
+  engine.setIntent({prompt:'read',mood:'calm',spatialTarget:[.15,0,0]});let readPose;for(let k=0;k<120;k++)readPose=engine.step(1/60);
+  assert(readPose.activityPose.read>.95);assert.equal(c.start(readPose),false);assert(!c.active);
+  summary.runs.push({kind:'owned relocation then permission false, fresh stationary restart, immediate hide, actual reading negative',sourceRoot:base.rootPosition,movedRoot:moved.rootPosition,retiredAt,contactsAfterMove,afterMoveBare:resumed.desk===null,restartBeforeHide:!!again.desk,hiddenBare:hidden.desk===null,readActivity:readPose.activityPose,readRejected:true});
+ }else for(const stop of combinedSelf?[330,73,181]:[73,181,330]){
+  const c=makeController();assert.ok(c?.start(base));let contact=0,frames=0,faceProof=false,heldZero=null;
   for(let k=0;k<650;k++){
    if(k===stop)c.release('explicit bounded interruption');
    // First two retire during approach. The third exercises actual routed face channels only

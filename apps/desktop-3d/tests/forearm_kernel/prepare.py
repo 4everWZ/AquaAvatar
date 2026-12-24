@@ -1,6 +1,6 @@
 """Prepare the private profile-bound Q native surface worker; no pose or replay input.
 
-Usage: python prepare.py <repo-root> <approved-Q.glb> <private-output> [--profile original-q|preview-989c260]
+Usage: python prepare.py <repo-root> <approved-Q.glb> <private-output> [--profile original-q|preview-989c260|combined-q-27d450ce]
 The Windows compiler and Node must already be installed. This tool does not
 download assets, add services, or modify the repository.
 """
@@ -25,7 +25,7 @@ def main() -> None:
     parser.add_argument("repo", type=Path)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--profile", choices=("original-q", "preview-989c260"), default="original-q")
+    parser.add_argument("--profile", choices=("original-q", "preview-989c260", "combined-q-27d450ce"), default="original-q")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("This private AQF3 test worker targets Windows.")
@@ -43,7 +43,7 @@ def main() -> None:
     if binding.get("assetProfile") != args.profile or not binding["verified"] or digest(source) != binding["source"]["sha256"] or digest(output / "morph-mesh.bin") != binding["cert"]["sha256"]:
         raise RuntimeError("Selected Q source or certificate identity failed.")
     exe = output / "certificate-morph-pipe.exe"
-    selector = {"original-q": 0, "preview-989c260": 1}[args.profile]
+    selector = {"original-q": 0, "preview-989c260": 1, "combined-q-27d450ce": 2}[args.profile]
     flags = ["-std=c++20", "-O3", "-march=native", "-ffp-contract=off", "-DNDEBUG", f"-DAQUA_FOREARM_PROFILE={selector}"]
     subprocess.run([cxx, *flags,
                     str(HERE / "certificate.cpp"), "-o", str(exe), "-lpsapi", "-lbcrypt"], check=True)

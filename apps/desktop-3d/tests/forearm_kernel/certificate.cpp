@@ -100,6 +100,10 @@ constexpr const char* certificateSha256="20406cb844c6cfddc0476c52930a7f2584fdbc6
 constexpr const char* assetProfile="preview-989c260";
 constexpr size_t certificateBytes=22102244;
 constexpr const char* certificateSha256="0ea81fd8b092c8aa9e16ce76ee506bd99492b06ebe30e5c7376e89ff27706fcb";
+#elif AQUA_FOREARM_PROFILE == 2
+constexpr const char* assetProfile="combined-q-27d450ce";
+constexpr size_t certificateBytes=24128404;
+constexpr const char* certificateSha256="9fc6ba9934bbed18bc299a2c55c034b435a9a85b153efc49f8d5050037717001";
 #else
 #error Unsupported AQF3 asset profile
 #endif

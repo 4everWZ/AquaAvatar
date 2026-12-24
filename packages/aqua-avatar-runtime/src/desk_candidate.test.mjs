@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
-import { prepareDeskCandidate,deskModelSha,matureDeskModelSha,matureDeskTable } from './desk_candidate.mjs';
+import { prepareDeskCandidate,deskModelSha,combinedDeskModelSha,matureDeskModelSha,matureDeskTable } from './desk_candidate.mjs';
 import { parseGlbBrowser } from './preview_gl.mjs';
 
 test('Mature desk requires explicit trial and allowlisted source, even with a same-size placeholder',()=>{
@@ -11,6 +11,27 @@ test('Mature desk requires explicit trial and allowlisted source, even with a sa
  assert.equal(prepareDeskCandidate(mature,'not-allowlisted',{matureTrial:true}),null);
  assert.equal(prepareDeskCandidate(mature,deskModelSha,{matureTrial:true}),null);
  assert.equal(prepareDeskCandidate(null,matureDeskModelSha,{matureTrial:true}),null);
+});
+
+test('combined Q desk is opt-in and rejects mixed, swapped, or structurally incomplete profiles',()=>{
+ const q={nodes:new Array(329),skins:[{}],seatedRear:{surfaces:new Set(Array.from({length:24},(_,i)=>i))}};
+ for(const opts of [undefined,null,{}, {combinedTrial:false},{combinedTrial:'true'}, {matureTrial:true}, {combinedTrial:true,matureTrial:true}])
+  assert.equal(prepareDeskCandidate(q,combinedDeskModelSha,opts),null);
+ for(const digest of [deskModelSha,matureDeskModelSha,'wrong-digest'])
+  assert.equal(prepareDeskCandidate(q,digest,{combinedTrial:true}),null);
+ assert.equal(prepareDeskCandidate({...q,seatedRear:null},combinedDeskModelSha,{combinedTrial:true}),null);
+ assert.equal(prepareDeskCandidate({...q,nodes:new Array(331)},combinedDeskModelSha,{combinedTrial:true}),null);
+});
+
+test('only the exact full combined rig materializes its own private desk lease', {skip:!process.env.AQUA_VERIFY_COMBINED_DESK&&'opt in to the private combined Q'},()=>{
+ const glb=fs.readFileSync(new URL('../../../.local/reviews/volume-graft/chibi/combined-body/Aqua.glb',import.meta.url));
+ const sha=createHash('sha256').update(glb).digest('hex'),asset=parseGlbBrowser(glb);
+ assert.equal(sha,combinedDeskModelSha);
+ assert.equal(prepareDeskCandidate(asset,sha),null);
+ const flow=prepareDeskCandidate(asset,sha,{combinedTrial:true});
+ assert.equal(flow.profile,'q_combined_dual_arm');
+ assert.equal(flow.geometry.pieces.length,5);
+ assert.equal(flow.active,false);
 });
 
 test('actual fixed Mature trial: sampled single arm, whole route and early retreat', {skip:!process.env.AQUA_VERIFY_MATURE_DESK&&'opt in to the private original Mature rig'},async()=>{
