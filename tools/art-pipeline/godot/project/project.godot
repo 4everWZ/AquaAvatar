@@ -1,0 +1,18 @@
+config_version=5
+
+[application]
+config/name="AquaFigureComparison"
+
+[display]
+window/size/viewport_width=400
+window/size/viewport_height=400
+window/size/window_width_override=400
+window/size/window_height_override=400
+window/vsync/vsync_mode=1
+
+[rendering]
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+rendering_device/fallback_to_opengl3=false
+environment/defaults/default_clear_color=Color(0.94, 0.95, 0.97, 1)
+anti_aliasing/quality/msaa_3d=2
