@@ -76,7 +76,7 @@ def validate(profile, form, mode):
     n=r['actualEnd']; rec=r['actualReceipt']
     need(rec.get('outcome')=='arrived' and near(rec['point'],n['location'])
          and near(n['location'],cfg['target']), 'No matching real native arrival receipt')
-    frames=r['frames']; need(3<=len(frames)<=112,'Unexpected real frame count')
+    frames=r['frames']; need(3<=len(frames)<=140,'Unexpected real frame count')
     need({'before','moving','after'}<={f['phase']for f in frames},'Incomplete visible lifecycle')
     need(all(f['t']>a['t'] and f['sourceDraw']>a['sourceDraw']
              for a,f in zip(frames,frames[1:])), 'Stale actual draw/time')
@@ -207,6 +207,7 @@ def main():
           need(code==0, 'Native host exited unsuccessfully; see stdout.log')
           report, paths=validate(profile,a.form,a.mode)
           for p in paths:shutil.copyfile(p,out/p.name)
+          need(report.get('swingSoleClearance') is (a.mode!='baseline'), 'Wrong shoe-clearance counterfactual')
           need(report.get('figureFinish')==a.figure_finish, 'Actual compiled renderer finish differs from request')
           result.update(passed=True,frames=len(report['frames']),rendererActual=report.get('rendererActual'),figureFinish=report['figureFinish'],
                         actualReceipt=report['actualReceipt'],actualEnd=report['actualEnd'])

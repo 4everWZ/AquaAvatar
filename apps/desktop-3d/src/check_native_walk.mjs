@@ -81,7 +81,7 @@ export async function checkNativeWalk(h){
   const now=performance.now();let dt=(now-last)/1000;last=now;if(dt>.25)throw Error('actual rendering/IPC exceeded .25s clock envelope');
   while(dt>1e-4){const hdt=Math.min(dt,1/60);h.step(hdt);dt-=hdt;stepClock+=hdt}
   const f=h.frame();if(h.nav.moving())await h.nav.follow(f);
-  if(performance.now()-lastCapture>=65&&images.length<112){lastCapture=performance.now();await snap(f)}else h.drawCurrent();
+  if(performance.now()-lastCapture>=65&&images.length<140){lastCapture=performance.now();await snap(f)}else h.drawCurrent();
   steps.push({ms:performance.now()-start,sim:stepClock,root:f.rootPosition,ground:f.locomotion==='ground'});
   await wait(16);
  }
@@ -99,8 +99,8 @@ export async function checkNativeWalk(h){
  receipt=await h.finishMovement();const arrived=receipt?.recent_motion?.at(-1);const n=validateNative(await h.nativeSample());
  if(arrived?.outcome!=='arrived'||!near(arrived.point,n.location,.002)||!near(n.location,cfg.target,.002))throw Error('actual destination receipt mismatch');
  ended=performance.now();
- while(performance.now()-ended<450)await tick();
- if(!frames.some(x=>x.phase==='moving')||images.length>=112)throw Error('capture incomplete');
+ while(performance.now()-ended<1150)await tick();
+ if(!frames.some(x=>x.phase==='moving')||images.length>=140)throw Error('capture incomplete');
  if(frames.some((x,i)=>i&&x.sourceDraw<=frames[i-1].sourceDraw))throw Error('stale draw generation');
  // Same fixed material point only, genuine both frame near-ground/planted.
  const residues=[];for(let i=1;i<frames.length;i++){
@@ -111,7 +111,7 @@ export async function checkNativeWalk(h){
  for(let i=0;i<images.length;i++){encode.clearRect(0,0,cw,ch);encode.drawImage(images[i],0,0);images[i].close();const png=await new Promise(r=>output.toBlob(r,'image/png'));if(!png)throw Error('image encode failed');await h.saveFrame(i,new Uint8Array(await png.arrayBuffer()))}
  const gl=canvas.getContext('webgl2'),debug=gl?.getExtension('WEBGL_debug_renderer_info');
  const rendererActual=gl?(debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER)):null;
- const report={schema:'private-native-walk-v1',cfg,rendererActual,figureFinish:view().figureFinish,requestAt,acceptedAt,actualReceipt:arrived,actualEnd:n,frames,steps,residues,scope:'true own RGBA canvas, uniformly display-scaled output + actual native physical client rect; fixed-background composition later, not OS screenshot',captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],metrics:'private witnessed clock only, not resource baseline'};
+ const report={schema:'private-native-walk-v1',cfg,rendererActual,figureFinish:view().figureFinish,swingSoleClearance:view().swingSoleClearance,requestAt,acceptedAt,actualReceipt:arrived,actualEnd:n,frames,steps,residues,scope:'true own RGBA canvas, uniformly display-scaled output + actual native physical client rect; fixed-background composition later, not OS screenshot',captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],metrics:'private witnessed clock only, not resource baseline'};
  await h.saveReport(report);return {form:cfg.form,mode:cfg.mode,frames:frames.length,elapsed:ended-start,actualReceipt:arrived};
 }
 

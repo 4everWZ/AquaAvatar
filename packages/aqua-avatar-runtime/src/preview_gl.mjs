@@ -453,7 +453,7 @@ export function planTextureUploads(asset,policy='all') {
   return {slots,info:{policy,textureSlots:slots.length,sampledSlots,selectedSlots,uniqueUploads,completedUploads:0,failedUploads:0}};
 }
 
-export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallCheck=false,traceSurface=false,deskTracking=false,texturePolicy='all',figureFinish='painted',observeFigureFloor=null}={}) {
+export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallCheck=false,traceSurface=false,deskTracking=false,texturePolicy='all',figureFinish='painted',observeFigureFloor=null,swingSoleClearance=true}={}) {
   const framing=Number.isFinite(desktopFramingScale)?Math.max(1,Math.min(1.2,desktopFramingScale)):1;
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
   if (!gl) return null;
@@ -520,7 +520,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     }
     eyePivots=['L','R'].map(side=>asset.nodes.findIndex(n=>n.name==='J_Adj_'+side+'_FaceEye'||n.name==='eye.'+side));
     prepareTailFloorSamples(next);
-    prepareSwingSoleClearance(next);
+    if(swingSoleClearance)prepareSwingSoleClearance(next);
     const pending = [];
     gl.activeTexture(gl.TEXTURE0);
     const plan=planTextureUploads(next,texturePolicy),info=textureInfo=plan.info;
@@ -984,5 +984,5 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(!drawContact||disposed)return xs.map(()=>({part:null,alpha:0}));
     return (contactRowReader??=createContactReader(gl)).row(xs,y,canvas.width,canvas.height,drawContact);
   }
-  return { figureFinish, deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,replayDrawnSurface,viewProjection,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, textureUploadInfo:()=>textureInfo&&{...textureInfo}, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
+  return { figureFinish, swingSoleClearance, deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,replayDrawnSurface,viewProjection,bodyTouchSight,leafTouchSight,airBallProposal,airBallWitness,setAsset, whenTexturesReady: () => readyPromise, textureUploadInfo:()=>textureInfo&&{...textureInfo}, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }
