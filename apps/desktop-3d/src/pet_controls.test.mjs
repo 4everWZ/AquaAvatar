@@ -166,7 +166,7 @@ test('native probe and free mouse movement cooperate: stable real hover once, ne
   assert.equal(f.passive.length,1);
 });
 
-test('real head sweeps with two reversals produce one rub, while jitter and body sweeps do not',async t=>{
+test('real head and torso sweeps produce distinct local rubs; cooldown and cursor jitter do not replay',async t=>{
   const f=fixture(t,{passiveTest:true});f.setInk(()=> 'head');
   for(const [x,at] of [[290,0],[310,50],[326,100],[310,150],[330,200]])await f.free(x,180,at);
   assert.deepEqual(f.passive.map(e=>e.kind),['rub']);assert.equal(f.passive[0].detail.broadPart,'head');
@@ -175,10 +175,10 @@ test('real head sweeps with two reversals produce one rub, while jitter and body
   assert.deepEqual(f.seen.touch,[]);assert.equal(f.seen.drag,0);
   f.controls.cancelInput();f.setInk(()=> 'body');
   for(const [x,at] of [[290,9000],[310,9050],[326,9100],[310,9150],[330,9200]])await f.free(x,180,at);
-  assert.equal(f.passive.length,1);
+  assert.equal(f.passive.length,2);assert.equal(f.passive[1].detail.region,'torso');
   f.controls.cancelInput();f.setInk(()=> 'head');
   for(const [x,at] of [[300,10000],[302,10050],[300,10100],[303,10150],[301,10200],[305,10250]])await f.free(x,180,at);
-  assert.equal(f.passive.length,1);
+  assert.equal(f.passive.length,2);
 });
 
 test('blank and moving host/skin, stale cursor, buttons and denied scenes cannot acquire a free gesture',async t=>{
@@ -218,4 +218,25 @@ test('detailed release-time skin identity preserves tap/double/drag arbitration 
   assert.deepEqual(f.seen.bubble,['chat-open']);assert.deepEqual(f.seen.touch,['poke']);
   f.pointer('pointerdown');f.pointer('pointermove',355,310);f.pointer('pointerup');await f.settleSingles();
   assert.equal(f.seen.drag,1);assert.deepEqual(f.seen.touch,['poke']);assert.deepEqual(f.passive,[]);
+});
+
+test('a sustained diagonal rub stays on its actual body region and yields at most two local continuations',async t=>{
+  const f=fixture(t,{passiveTest:true});f.setInk(()=> 'tail');
+  let side='L';f.setDetail(p=>({broadPart:p.part,region:'leaf',side}));
+  // Each stroke is diagonal. A still cursor and a change of anatomical
+  // side cannot inherit the previous half-stroke or touch the relationship ledger.
+  for(let at=0,i=0;at<=3300;at+=50,i++)await f.free(300+(i%4===1?16:i%4===3?-16:0),181+(i%4===1?12:i%4===3?-12:0),at);
+  assert.deepEqual(f.passive.map(e=>[e.kind,e.continuation]),[['rub',false],['rub',true],['rub',true]]);
+  assert.ok(f.passive.every(e=>e.detail.side==='L'&&e.detail.region==='leaf'&&e.tempo>0&&e.tempo<=1));
+  const before=f.passive.length;side='R';
+  for(let i=0;i<12;i++)await f.sample(300,181,3350+i*50);
+  assert.equal(f.passive.length,before);
+  assert.deepEqual(f.seen.touch,[]);assert.equal(f.seen.drag,0);
+});
+
+test('switching anatomical sides on every sweep never turns cursor travel into one rub',async t=>{
+  const f=fixture(t,{passiveTest:true});f.setInk(()=> 'head');
+  let side='L';f.setDetail(p=>({broadPart:p.part,region:'fin',side}));
+  for(let i=0;i<25;i++){side=i%2?'L':'R';await f.free(300+(i%2?15:-15),180,i*55);}
+  assert.deepEqual(f.passive,[]);assert.deepEqual(f.seen.touch,[]);
 });

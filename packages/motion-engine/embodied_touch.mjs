@@ -15,9 +15,14 @@ export function createEmbodiedTouch(){
     // guarded withdrawal, then natural recovery; no penalty or persistent score.
     const gazeOnly=gesture==='hover';
     const duration=clamp(Number(options.dwellMs)||0,0,1500)/1500;
-    const fidget=gazeOnly?0:Math.max(options.mood==='pouty'?.42:0,smooth((stimulation-.67)/1.15));
+    const fidget=gazeOnly?0:Math.max(options.mood==='pouty'?.42:0,smooth((stimulation-.45)/.65));
     if(!gazeOnly)stimulation=Math.min(5,stimulation+({rub:.72,hold:.77,tap:.62}[gesture]??0)+duration*.17);
-    const intensity=gazeOnly?.32:gesture==='rub'?.82+.18*duration:gesture==='hold'?.61+.14*duration:.95;
+    // A continuing stroke carries a lower sustained impulse than first contact;
+    // tempo describes screen motion only. Prolonged contact may be refused for
+    // this bout without magnifying the whole body or starting another greeting.
+    const continuing=gesture==='rub'&&options.continuation===true;
+    const tempo=clamp(Number.isFinite(options.tempo)?options.tempo:.5,0,1);
+    const intensity=gazeOnly?.32:gesture==='rub'?(continuing?.62:.79)+.15*duration+.09*tempo:gesture==='hold'?.61+.14*duration:.95;
     const existing=events.find(e=>e.region===region&&e.side===side);
     if(existing){
       // Preserve current displacement even when a second tap arrives during
@@ -66,7 +71,10 @@ export function createEmbodiedTouch(){
           head=-(s||e.centerTurn)*(.24+.23*fidget)*(1-1.7*smooth((age-.12)/.30));nod=-.032;tilt=-s*.077;tuck=-.043;break;
         case 'fin': head=-s*(.095+.14*fidget);tilt=-s*(.16+.075*fidget);chest=s*.046;tuck=-.018;break;
         case 'crown':case 'hair':
-          head=s*(.08*away-.17*fidget);tilt=s*(gesture==='rub'?.21:.135)*away;nod=.03*away;tuck=.026;break;
+          head=s*(.08*away-.17*fidget);tilt=s*(gesture==='rub'?.21:.135)*away;
+          // A centred contact with the top/back of the hair has no invented
+          // left or right roll. Lower the crown slightly and let its locks lag.
+          nod=s?.03*away:(region==='hair'?.125:.085)*away;tuck=.026;break;
         case 'hand':case 'sleeve':case 'shoulder':
           head=s*(region==='hand'?.22:.15);chest=-s*.13;tuck=-.052;
           arm=region==='hand'?-.40:region==='sleeve'?-.30:-.19;sway=-s*.010;break;

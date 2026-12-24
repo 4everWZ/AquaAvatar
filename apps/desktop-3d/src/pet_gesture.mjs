@@ -222,10 +222,10 @@ export function contactIdentity(detail) {
 }
 
 export function passivePetGesture({hoverMs=1200,hoverCooldown=45000,rubCooldown=8000,
-    sampleGap=225,rubGap=450,rubWindow=1500}={}) {
-  let owner=null,lastAt=null,hover=null,head=null,lastHover=-Infinity,lastRub=-Infinity;
+    sampleGap=225,rubGap=450,rubWindow=1500,continueEvery=760}={}) {
+  let owner=null,lastAt=null,hover=null,sweep=null,bout=null,lastHover=-Infinity,lastRub=-Infinity;
   const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
-  const reset=()=>{owner=null;lastAt=null;hover=null;head=null;};
+  const reset=()=>{owner=null;lastAt=null;hover=null;sweep=null;bout=null;};
   function sample({at,canvas,position,detail,moved=false,headSpan=64}) {
     const key=contactIdentity(detail);
     if(!canvas||!key||!Number.isFinite(at)||!Array.isArray(position)||
@@ -236,34 +236,43 @@ export function passivePetGesture({hoverMs=1200,hoverCooldown=45000,rubCooldown=
     const slop=Math.max(5,Math.min(12,span*.045));
     if(hover&&(hover.key!==key||distance(hover.anchor,position)>slop))hover=null;
     if(!hover&&moved)hover={key,anchor:position.slice(),start:at,fired:false};
-    if(detail.broadPart!=='head'){head=null;}
-    else if(head&&(at-head.lastMotion>rubGap||at-head.start>rubWindow))head=null;
-    if(detail.broadPart==='head'&&moved){
-      // Track a real, visible horizontal rub. Reversals use the last extreme,
-      // not frame-to-frame noise; a partial sweep or repeated jitter never wins.
-      const x=position[0],threshold=Math.max(6,Math.min(24,span*.14));
-      if(!head)head={start:at,lastMotion:at,origin:x,extreme:x,direction:0,turns:0};
-      else {
-        head.lastMotion=at;
-        if(!head.direction&&Math.abs(x-head.origin)>=threshold){
-          head.direction=Math.sign(x-head.origin);head.extreme=x;
-        }else if(head.direction){
-          const dx=(x-head.extreme)*head.direction;
-          if(dx>0)head.extreme=x;
-          else if(dx<=-threshold){head.direction*=-1;head.extreme=x;head.turns++;}
+    // Reversals have to stay on one visible anatomical region/side. A swipe
+    // across several pieces of the model is not three strokes on any of them.
+    if(sweep&&(sweep.key!==key||at-sweep.lastMotion>rubGap||at-sweep.start>rubWindow))sweep=null;
+    if(bout&&(bout.key!==key||at-bout.lastMotion>rubGap))bout=null;
+    if(moved){
+      if(bout)bout.lastMotion=at;
+      const small=['fin','foot','hand','leaf'].includes(detail.region);
+      const threshold=Math.max(small?5:6,Math.min(small?12:24,span*(small?.095:.14)));
+      if(!sweep)sweep={key,start:at,lastMotion:at,origin:position.slice(),axis:null,extreme:0,direction:0,turns:0};
+      else{
+        const x=position[0]-sweep.origin[0],y=position[1]-sweep.origin[1],travel=Math.hypot(x,y);
+        sweep.lastMotion=at;
+        if(!sweep.axis&&travel>=threshold){
+          sweep.axis=[x/travel,y/travel];sweep.direction=1;sweep.extreme=travel;
+        }else if(sweep.axis){
+          const p=x*sweep.axis[0]+y*sweep.axis[1],d=(p-sweep.extreme)*sweep.direction;
+          if(d>0)sweep.extreme=p;
+          else if(d<=-threshold){sweep.direction*=-1;sweep.extreme=p;sweep.turns++;}
         }
-        if(head.turns>=2&&at-head.start>=110){
-          const dwellMs=at-head.start;
-          head=null;hover=null; // no stale hover queued behind the stronger gesture
-          if(at-lastRub>=rubCooldown){lastRub=at;return {kind:'rub',dwellMs};}
+        if(sweep.turns>=2&&at-sweep.start>=110){
+          const elapsed=at-sweep.start,tempo=Math.min(1,threshold*3/(elapsed*.001*span*4));
+          sweep=null;hover=null;
+          if(!bout&&at-lastRub>=rubCooldown){
+            lastRub=at;bout={key,start:at,lastMotion:at,lastSent:at,count:0};
+            return {kind:'rub',dwellMs:elapsed,tempo,continuation:false};
+          }
+          if(bout&&bout.count<2&&at-bout.lastSent>=continueEvery){
+            bout.lastSent=at;bout.count++;
+            return {kind:'rub',dwellMs:Math.min(2400,at-bout.start),tempo,continuation:true};
+          }
           return null;
         }
       }
     }
     if(hover&&!hover.fired&&at-hover.start>=hoverMs){
-      // Latch at the threshold even during cooldown; it is not a queued event.
       hover.fired=true;
-      if(at-lastHover>=hoverCooldown){lastHover=at;return {kind:'hover',dwellMs:at-hover.start};}
+      if(!bout&&at-lastHover>=hoverCooldown){lastHover=at;return {kind:'hover',dwellMs:at-hover.start};}
     }
     return null;
   }

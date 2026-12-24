@@ -39,3 +39,19 @@ test('a local leaf press does not ask for the large caudal shaft reaction',()=>{
   assert.ok(shaft.accept('tail',{region:'shaft'}));assert.ok(leaf.accept('tail',{region:'leaf',side:'R'}));
   const x=shaft.step(.12),y=leaf.step(.12);assert.ok(y[0]>0&&y[0]<x[0]*.4);
 });
+
+test('a deliberate central stroke bends fore/aft; repeated real-bout spacing can produce and then release a guarded posture',()=>{
+  const t=createEmbodiedTouch();
+  t.offer({region:'hair',side:null,gesture:'rub',dwellMs:280,tempo:.5});
+  const first=sample(t,.1);assert.ok(first.headPitch>.045&&Math.abs(first.headRoll??0)<1e-8);
+  let guarded=0;
+  for(const dt of [.8,.83]){
+    sample(t,dt);t.offer({region:'hair',side:null,gesture:'rub',dwellMs:1650,tempo:.5,continuation:true});
+    guarded=Math.max(guarded,sample(t,.12).tactile.guarded);
+  }
+  assert.ok(guarded>.14,'continuing to touch the same patch can elicit withdrawal');
+  sample(t,25);t.offer({region:'hair',side:null,gesture:'tap'});assert.equal(sample(t,.15).tactile.guarded,0);
+  const taps=createEmbodiedTouch();let later=0;
+  for(let n=0;n<5;n++){taps.offer({region:'face',side:'R',gesture:'tap'});later=Math.max(later,sample(taps,.13).tactile.guarded);sample(taps,2.05);}
+  assert.ok(later>.12,'accepted physical clicks 2.18s apart still matter');
+});
