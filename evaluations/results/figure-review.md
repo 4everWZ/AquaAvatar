@@ -346,7 +346,9 @@ Q 版站、坐、起身、转向、刹停、再坐的整套对照共 621 个物�
 
 同一段 Q 转身低头原片的[七个未裁切关键帧](../../.local/reviews/caudal-breath/material-transport/section-volume/body-phrase/reference-timing/manual-visible-landmarks.jpg)可见身体先换重、随后尾翼倾转；两梢发生遮挡换位，真实尾根始终被裙挡住，无法从它还原同一叶缘的回弹。原身体控制在同方向转身时本就先转体、约 40 个物理步后才达到最大的尾翼倾角。保留这个节奏参考，不从单眼投影重造新的尾部受力轨迹。
 
-**常规版正面的腿间尾腹。** 已选 0° 原画里，两小腿之间本来就露出珍珠淡紫的腹面，向脚踝收细后连入双叶；45° 时腹色包在深蓝侧面内。早期原生站姿让这段在两腿中部横截，真实 J 形回弯使双叶回到踝后。当前 `82fe6c0` 在手拨球时仍保住这个位置；腹面仍偏直、矩形感尚未解决。沿真实朝前的表面点回查，基础色与自发光共用的 512 像素尾图在下腹保持等宽淡色带，壳体靠近分叉处也有一小段较平的下沿。固定同一姿态，在四个普通尺寸视角和两张去腹部色带的诊断图中单独换色：候选把等宽带末端收窄，正面两侧较自然，45° 却少了原本绕向侧腹的浅色；两版都留下横截下沿。135° 和 180° 未见收益。保留原配色，下一步定位实际挡住中央分叉的那层表面。[四角匿名对照](../../.local/reviews/reading-attention/column-visual-diagnosis/ventral-return/ventral-return-blind.png) · [已选原图和对照](../../.local/reviews/reading-attention/column-visual-diagnosis/actual-crop-board.png) · [本次真实姿态](desktop-autonomy.md#手拨浮泡与打断)。
+**常规版正面的腿间尾腹。** 已选 0° 原画里，两小腿之间本来就露出珍珠淡紫的腹面，向脚踝收细后连入双叶；45° 时腹色包在深蓝侧面内。早期原生站姿让这段在两腿中部横截，真实 J 形回弯使双叶回到踝后。当前 `82fe6c0` 在手拨球时仍保住这个位置；腹面仍偏直、矩形感尚未解决。沿真实朝前的表面点回查，基础色与自发光共用的 512 像素尾图在下腹保持等宽淡色带，壳体靠近分叉处也有一小段较平的下沿。固定同一姿态，在四个普通尺寸视角和两张去腹部色带的诊断图中单独换色：候选把等宽带末端收窄，正面两侧较自然，45° 却少了原本绕向侧腹的浅色；两版都留下横截下沿。135° 和 180° 未见收益。保留原配色，转查实际挡住中央分叉的两层表面。[四角匿名对照](../../.local/reviews/reading-attention/column-visual-diagnosis/ventral-return/ventral-return-blind.png) · [已选原图和对照](../../.local/reviews/reading-attention/column-visual-diagnosis/actual-crop-board.png) · [本次真实姿态](desktop-autonomy.md#手拨浮泡与打断)。
+
+进一步沿当前常规版真实站姿的渲染射线回查，是前腹和后方分叉在正面重叠。原位改变两层几何及法线、不换色的 400 px 盲审中，新形状在两鞋中间打开约 12 像素的真实背景，正面不再横截成柱。45° 下缘仍有小折，135°/180° 保住两叶厚度和中央凹口。30 个实际姿态未出现新的非相邻自交、身体或道具穿插；但保留整幅修型时，六个坐下/起身样本原支撑面升高 43–49 mm。改作站姿形态目标后，若按站姿所有权硬切回原形，单帧仍跳 75–85 mm。候选保留在研究目录，不覆盖用户模型。实测还发现渲染器把形态权重 0.0036 和精确 0 记在同一缓存桶；两个渲染入口已分开处理精确的 0/1 端点，其余小数仍共用原桶。端点修复不代替支撑交接或命中表面的实证。[四角外观](../../.local/reviews/reading-attention/column-visual-diagnosis/geometric-return/inner-fork-blind.png) · [支撑与选面记录](../../.local/reviews/reading-attention/column-visual-diagnosis/geometric-return/pose-corrective/study.md)。
 
 ### Chibi 前裙裁片：先接住腰沿，再过膝
 

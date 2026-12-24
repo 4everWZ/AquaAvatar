@@ -15,6 +15,7 @@ from pathlib import Path
 import tempfile
 import threading
 import time
+from owned_pointer_review import verify_packaged_editor_report, verify_held_drag, verify_ball_pointer
 from owned_anatomical_review import verify_cheek, verify_reading_page
 from owned_surface_worker import own_surface_worker, PREVIEW_MODEL
 from owned_window_encounter import K, fn, checked, create_desktop, close_desktop
@@ -51,33 +52,6 @@ wait = fn(K,'WaitForSingleObject',D,H,D)
 exitcode = fn(K,'GetExitCodeProcess',W.BOOL,H,C.POINTER(D))
 terminate = fn(K,'TerminateProcess',W.BOOL,H,W.UINT)
 close = fn(K,'CloseHandle',W.BOOL,H)
-
-def verify_packaged_editor_report(report):
-    """Reject a generic --verify-actions exit; require the same actual HWND fixture."""
-    if report.get('scope')!='own private main + bottom' or report.get('input')!='OS hit-test only, no physical click':
-        raise RuntimeError('Incorrect packaged editor verification scope.')
-    rows=report['rows'];anchors=report['anchors']
-    fixed={'opaque body','grip-ne','grip-nw','grip-se','grip-sw','top-drawn-line','outside-margin','done-button','exit-transparent','ordinary-transparent'}
-    phases={'before','rejected','recover-rejected','timeout','late-result','recover-timeout'}
-    pass_through={'outside-margin','exit-transparent','ordinary-transparent','inside-gap-0','inside-gap-1','inside-gap-2'} | {f'{mode}-cursor-{phase}' for mode in ('edit','ordinary') for phase in ('rejected','timeout','late-result')}
-    for form in ('chibi','mature'):
-        entries=[r for r in rows if r.get('form')==form]
-        names={r['name'] for r in entries}
-        required=fixed|{'inside-gap-0','inside-gap-1'}|{f'{mode}-cursor-{phase}' for mode in ('edit','ordinary') for phase in phases}
-        if len(entries)!=len(names) or not required<=names or names-required-{'inside-gap-2'}:
-            raise RuntimeError('Incomplete packaged editor routing cases.')
-        for row in entries:
-            ignore=row['name'] in pass_through
-            if (row.get('ignore') is not ignore or row.get('transparent') is not ignore or row.get('destination')!=('bottom' if ignore else 'aqua')
-                or row.get('actualMouseDown')!=0 or (row.get('bottomNativeHitTests',0)<1 if ignore else row.get('bottomNativeHitTests')!=0)):
-                raise RuntimeError('Wrong packaged native route or input receipt.')
-        cues=[r for r in anchors if r.get('form')==form]
-        expected={(f,v) for f in ('upper','ground','airborne-sit') for v in (85,100)}
-        if len(cues)!=len(expected) or {(r['fixture'],r['percent']) for r in cues}!=expected or not all(0<=r['drift']<=2 and r['before']['kind']==r['after']['kind'] for r in cues):
-            raise RuntimeError('Missing packaged support anchor or excessive drift.')
-    if len(rows)!=len([r for r in rows if r.get('form') in ('chibi','mature')]) or len(anchors)!=12:
-        raise RuntimeError('Unexpected packaged editor receipt.')
-
 
 def verified_ledge_report(row):
     """A wrapper or featureless binary can exit zero without opening a WebView2."""
@@ -772,15 +746,7 @@ def main():
                     if result.value or not receipt or receipt.get('passed') is not True:
                         raise RuntimeError('Packaged editor-route verification failed: '+str((receipt or {}).get('report','no own-window receipt'))[:1200])
                     if opts.with_held_drag_response:
-                        report=json.loads(receipt['report']);forms=report['forms']
-                        assert report['passed'] and {f['form'] for f in forms}=={'chibi','mature'}
-                        assert all(len(f['scenarios'])==2 and {s['body'] for s in f['scenarios']}=={True,False} and all(s['pass'] and all(s[k] for k in ('noSecondaryDamage','effect','bounded','restored','ledger','lifeStayed')) and s['native']['begins']==s['native']['ends']==1 for s in f['scenarios']) for f in forms)
-                        sheet=Path(profile)/'held-drag-response.png'
-                        assert sheet.is_file() and sheet.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
-                        dst=runtime/'held-drag-response';dst.mkdir(parents=True,exist_ok=True)
-                        shutil.copyfile(sheet,dst/sheet.name)
-                        (dst/'actual-native.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
-                        print('Verified same owner HWND drag in both forms, cranial-only overlay and ordinary no-response control; actual submitted front frame sheet.',flush=True)
+                        verify_held_drag(json.loads(receipt['report']), Path(profile), runtime)
                         return result.value
                     verify_packaged_editor_report(json.loads(receipt['report']))
                     print('Verified both packaged forms: native opaque/blank/failure/timeout/late/recovery routing and 12 scale anchors.',flush=True)
@@ -936,19 +902,7 @@ def main():
                         raise RuntimeError('Packaged hand-toy interaction failed: '+str((receipt or {}).get('report','no verified receipt')))
                     witness=json.loads(receipt['report'])
                     if opts.with_direct_hand_ball:
-                        pair=witness['direct']
-                        assert [d['form'] for d in pair]==['chibi','mature']
-                        for direct in pair:
-                            assert direct['revision']==2 and direct['nudges']==1 and direct['chatTurnsAdded']==0 and not any(direct['body'].values())
-                            assert direct['route'] is False and direct['receipt']['lease']==direct['lease'] and direct['receipt']['spent'] is True
-                            assert all(direct[k]['trusted'] and direct[k]['part']=='hand-ball' and direct[k]['posted'] for k in ('down','up'))
-                            assert all(x>0 for x in direct['projectedSphereDip'])
-                        neg=pair[1]['negative']
-                        assert pair[0]['negative'] is None and neg['route'] is True
-                        assert all(neg[k]['trusted'] and neg[k]['part'] is None and neg[k]['posted'] for k in ('down','up'))
-                        dst=runtime/'hand-play-initiative'/'direct-pointer';dst.mkdir(parents=True,exist_ok=True)
-                        (dst/'actual-native.json').write_text(json.dumps(witness,ensure_ascii=False,indent=2),encoding='utf-8')
-                        print('Verified both forms: direct mouse nudges before hand contact and blank click-through; six owned child messages total.',flush=True)
+                        verify_ball_pointer(witness, runtime)
                         return result.value
                     marker=exe.parent/'models'/'walking-profile.json' if opts.package else None
                     rounded_tail=bool(marker and marker.is_file() and json.loads(marker.read_text(encoding='utf-8-sig')).get('profile')=='r18-contact-phase-mature-rounded')
