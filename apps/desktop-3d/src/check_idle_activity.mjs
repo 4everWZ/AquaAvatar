@@ -135,8 +135,21 @@ export async function checkWalkReadHandoff(h){
  let phase='setup',actualStart=null,target=null,request=null,held=null,restored=null,from=null,after=null,report;
  try{
    need(h.idlePackageObserver&&h.ordinaryIdleProfile&&h.idleProfile==='qm-quiet-30hz-mature-rounded'&&!document.querySelector('#jetson')?.checked,'exact ordinary rounded profile required');
-   await h.switchForm('mature');await h.visibility();await h.menu('idle');await h.permit(false);await h.controls.probe(null);
-   await until('Mature actual quiet admission',()=>h.form()==='mature'&&h.idleClock.reduced&&h.pose()?.locomotion==='ground');
+   // permit() cancels its previous scheduled poll; the actual idle menu
+   // schedules the new one. This handoff witness needs physical support and
+   // the current native grant, not an unrelated reduced-cadence admission.
+   await h.switchForm('mature');await h.visibility();
+   // The supplied private HWND may start mid-air. A real native position
+   // and navigation readback, not a forced pose, establish this ground trial.
+   const launch=await nativePosition();
+   if(launch[1]<.985)await h.invoke('window_location',{target:[launch[0],1],stroll:null});
+   await h.syncNav();
+   need(await h.permit(false),'native initial grant not confirmed');
+   await h.menu('idle');await h.controls.probe(null);
+   const idleLife=life=>!!life&&(life.display_posture??life.posture)==='idle'&&!life.motion&&!life.toys;
+   const standReady=()=>{const q=h.quietEvidence(),p=h.pose();return h.form()==='mature'&&q.active&&q.idleModelBound&&q.idlePermitKnown&&q.currentLife==='idle'&&q.currentPosture==='idle'&&!q.manual&&!q.finishing&&!q.stroll&&!q.navMoving&&!q.feedBlocked&&!q.desk&&!q.toyActive&&p?.locomotion==='ground'&&q.speed<.015&&!p.routeSupport?.active&&!p.phaseMotion?.armLayout&&['L','R'].every(s=>p.footContacts?.[s]?.planted===true)&&Object.values(p.activityPose??{}).every(v=>Math.abs(v)<.01);};
+   need(idleLife(await h.poll()),'native initial idle readback missing');
+   await until('Mature actual standing support',standReady);
    const asset=h.rigAsset(),view=h.rig(),hip=asset?.nodes.find(n=>n.name==='hips')?.i,wrists=['R','L'].map(s=>asset?.nodes.find(n=>n.name==='hand.'+s)?.i);
    need(asset&&Number.isInteger(hip)&&wrists.every(Number.isInteger),'actual Mature wrist/hip binding missing');
    const initial=h.pose().timestampMs;
@@ -174,14 +187,22 @@ export async function checkWalkReadHandoff(h){
    const peakAdjacent=wrists.map((_,i)=>Math.max(...during.slice(1).map((s,j)=>distance(s.wrist[i],during[j].wrist[i])*1000)));
    const intervals=during.slice(1).map((s,j)=>s.t-during[j].t);
    const movingMid=wrists.map((_,i)=>mid.filter(s=>distance(s.wrist[i],request.s.wrist[i])>.010&&distance(s.wrist[i],final.wrist[i])>.010).length);
-   need(movement.every(d=>d>.035)&&movingMid.every(n=>n>=2)&&after.draws>from.draws&&after.bodySteps>from.bodySteps&&after.paired===from.paired,'both wrists did not enter book gradually at actual active cadence');
-   held={bookBefore,bookAfter,stableStart,firstRead,firstBook,fullBook:final,midSamples:mid.length,movingMid,peakAdjacentMm:peakAdjacent,largestSampleGapMs:Math.max(...intervals),wristDisplacementMm:movement.map(v=>v*1000),draws:after.draws-from.draws,steps:after.bodySteps-from.bodySteps,paired:after.paired-from.paired,position:await nativePosition()};
-   phase='owner menu stand';await h.menu('idle');await h.permit(false);const restAt=performance.now();await h.controls.probe(null);
-   await until('new ordinary resting cadence',()=>{const q=h.quietEvidence(),s=samples.at(-1),a=q.admission;return h.idleClock.reduced&&q.currentPosture==='idle'&&!q.manual&&!h.navigationState().moving&&s?.read<.001&&s.book===0&&!s.owner&&s.layout<.01&&a.pointer===false&&a.pointerAt>=restAt&&a.quietAt>=restAt;},16000);
-   restored={admission:h.quietEvidence().admission,pose:samples.at(-1),restAt};
+   need(movement.every(d=>d>.035)&&movingMid.every(n=>n>=2)&&after.draws>from.draws&&after.bodySteps>from.bodySteps,'both wrists did not enter book gradually on actual submissions');
+   const heldDraws=during.filter(s=>s.t>=bookBefore.bodyTimestamp&&s.t<=bookAfter.bodyTimestamp);
+   need(heldDraws.length>=4&&heldDraws.every(s=>s.book===11&&s.read>.95&&s.feet&&!s.owner&&s.seat===0),'book/feet lost during the actual held interval');
+   held={bookBefore,bookAfter,stableStart,firstRead,firstBook,fullBook:final,heldDraws:heldDraws.length,midSamples:mid.length,movingMid,peakAdjacentMm:peakAdjacent,largestSampleGapMs:Math.max(...intervals),wristDisplacementMm:movement.map(v=>v*1000),draws:after.draws-from.draws,steps:after.bodySteps-from.bodySteps,paired:after.paired-from.paired,position:await nativePosition()};
+   phase='owner menu stand';const restAt=performance.now(),previousGrant=h.navigationState().grant;
+   need(await h.permit(false),'native final grant not confirmed');
+   await h.menu('idle');await h.controls.probe(null);
+   const life=await h.poll(),grant=h.navigationState().grant;
+   need(idleLife(life)&&Number.isSafeInteger(grant)&&grant>previousGrant,'fresh native rest permission/life missing');
+   await until('actual standing rest after book',()=>{const q=h.quietEvidence(),s=samples.at(-1),a=q.admission;return standReady()&&s?.wall>=restAt&&s.read<.001&&s.book===0&&!s.owner&&s.feet&&s.layout<.01&&a.pointer===false&&a.pointerAt>=restAt;},16000);
+   const position=await nativePosition(),restDrift=distance(position,held.position);
+   need(restDrift<=.004,'native window drift after the held-book stop');
+   restored={admission:h.quietEvidence().admission,pose:samples.at(-1),restAt,grant,previousGrant,life:'idle',position,restDrift,reduced:h.idleClock.reduced};
    report={passed:true,actualStart,target,request,held,restored,samples};
  }catch(error){report={passed:false,phase,error:String(error),actualStart,target,request,held,restored,samples,quiet:h.quietEvidence(),counts:h.counts()};}
- finally{h.observeDraw(null);try{await h.posture('idle');await h.permit(false);}catch(error){report.passed=false;report.cleanupError=String(error);}}
+ finally{h.observeDraw(null);try{await h.permit(false);await h.posture('idle');}catch(error){report.passed=false;report.cleanupError=String(error);}}
  return report;
 }
 

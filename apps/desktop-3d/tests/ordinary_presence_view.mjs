@@ -29,24 +29,44 @@ async function observeCheek() {
  const initial=await snapshot();assert.equal(initial.verifying,false);assert.notEqual(initial.fixture,true);assert.equal(initial.form,'mature');
  assert.deepEqual(initial.interactions,[],'the synthetic profile must start without owner touches');
  const box=await view("(()=>{const b=document.querySelector('canvas').getBoundingClientRect();return [b.left,b.top,b.width,b.height]})()");
- const measure=name=>JSON.parse(execFileSync(process.env.AQUA_OBSERVER_PYTHON||'python',['-B',fileURLToPath(new URL('ordinary_presence_pixels.py',import.meta.url)),path.join(out,name+'.png')],{encoding:'utf8'}));
- const events=[],images={quiet:measure('switched')};
+ const measure=(name,aim=false)=>JSON.parse(execFileSync(process.env.AQUA_OBSERVER_PYTHON||'python',['-B',fileURLToPath(new URL('ordinary_presence_pixels.py',import.meta.url)),path.join(out,name+'.png'),...(aim?['--aim']:[])],{encoding:'utf8'}));
+ const events=[],images={quiet:measure('switched')};const stand=async()=>assert.equal((await read()).life,'站立','competing life activity: the standing free-arm scenario no longer applies');await stand();
  const diagnostic='__aquaIsolatedContactWitness';
  // Observe the browser's own delivery without calling any input or motion handler.
  await view(`(()=>{const key=${JSON.stringify(diagnostic)};window[key]=[];for(const n of ['pointerdown','pointerup','pointercancel','lostpointercapture'])document.addEventListener(n,e=>{const a=window[key];if(a.length<15)a.push({type:n,trusted:e.isTrusted,primary:e.isPrimary,tag:e.target.tagName,x:e.clientX,y:e.clientY,buttons:e.buttons,at:performance.now()});},{capture:true,passive:true});return true})()`);
+ // CDP can read the same current, depth-tested public surface used by the real
+ // pointer before a tap. It cannot choose the response or manufacture receipts.
+ // The test-only logpoint is scoped to this private WebView and never pauses it.
+ const marker='if(!pressed){rememberMouse(e);return;}';
+ const src=await fs.readFile(new URL('../src/pet_controls.mjs',import.meta.url),'utf8');
+ const line=src.split(/\r?\n/).findIndex(v=>v.includes(marker));assert.ok(line>=0);
+ await call('Debugger.enable');
+ const lookup="(()=>{const z=window.__aquaObservedCheek;if(!z||z.done)return false;z.done=true;z.hits=[];for(let j=-3;j<=3;j++)for(let i=-4;i<=4;i++){const x=z.u+i*.00225,y=z.v+j*.0034;const d=ui.contactDetail({x,y,part:'head'});if(d?.region==='face'&&d.side==='R')z.hits.push({i,j,x,y});}return false})()";
+ const observation=await call('Debugger.setBreakpointByUrl',{urlRegex:'pet_controls[.]mjs$',lineNumber:line,condition:lookup});
+ async function exposed(spot){
+   await view('window.__aquaObservedCheek='+JSON.stringify({u:spot.u,v:spot.v,done:false}));
+   // The calibration move has no press, no local actuator and no semantic touch.
+   await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:box[0]+spot.u*box[2],y:box[1]+spot.v*box[3],buttons:0});
+   const region=await until(()=>view('window.__aquaObservedCheek'),z=>z?.done,1500),hits=region.hits??[];
+   const cells=new Set(hits.map(p=>p.i+','+p.j));
+   for(const q of hits){q.near=0;for(let di=-1;di<=1;di++)for(let dj=-1;dj<=1;dj++)q.near+=Number(cells.has((q.i+di)+','+(q.j+dj)));}
+   hits.sort((a,b)=>b.near-a.near||Math.hypot(a.i,a.j)-Math.hypot(b.i,b.j));
+   assert(hits[0]?.near>=4,'No stable material patch of the chosen cheek is exposed; do not replace it with hair');return hits[0];
+ }
  let last=0;
  try{for(let i=0;i<3;i++){
    await delay(Math.max(0,last+2200-Date.now()));
-   await capture('aim');const spot=measure('aim'),x=box[0]+spot.u*box[2],y=box[1]+spot.v*box[3];
+   await stand();await capture('aim');const spot=await exposed(measure('aim',true)),x=box[0]+spot.x*box[2],y=box[1]+spot.y*box[3];
    await delay(Math.max(0,last+2500-Date.now()));
    await call('Input.dispatchMouseEvent',{type:'mouseMoved',x,y,buttons:0});
    await call('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',buttons:1,clickCount:1});
    await call('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',buttons:0,clickCount:1});last=Date.now();
    const seen=await until(snapshot,s=>s.interactions.length===i+1&&s.interactions.every(v=>v==='pet'),1600);
-   const accepted=Date.now();events.push({point:[x,y],up:last,receipt:accepted,count:seen.interactions.length});
+   const accepted=Date.now();events.push({point:[x,y],visibleCheekNeighbors:spot.near,up:last,receipt:accepted,count:seen.interactions.length});
    if(i===0){await delay(155);await capture('after-one-touch');images.one=measure('after-one-touch');}
    if(i===2){await delay(1010);await capture('raised');images.raised=measure('raised');await delay(1450);await capture('returned');images.returned=measure('returned');}
  }}finally{
+  await call('Debugger.removeBreakpoint',{breakpointId:observation.breakpointId});await call('Debugger.disable');
   const dom=await view(`window[${JSON.stringify(diagnostic)}]`),ui=await read();
   await fs.writeFile(path.join(out,'ordinary-contact-input.json'),JSON.stringify({dom,ui,box,events,images},null,2));
  }
@@ -59,7 +79,15 @@ async function observeCheek() {
 try{
  await call('Page.enable');const start=await until(read,x=>x?.ready&&x.life&&x.visible==='visible'&&x.w>100&&x.h>100,28000);
  assert.notEqual(start.life,'小憩','Opening the ordinary companion restored a legacy unattended nap');
- const rows=[{t:0,...start}];await delay(950);await capture('opened');
+ const rows=[{t:0,...start}];
+ // The ordinary companion may legitimately start mid-air. The near-hand
+ // response requires both feet: place this private window at its actual work
+ // area floor, then let the normal edit/form transition measure that position.
+ if(mode==='--with-cheek-response'){
+   const position=async target=>{const c=await call('Runtime.evaluate',{expression:"window.__TAURI__.core.invoke('window_location',"+JSON.stringify({target,stroll:null})+")",returnByValue:true,awaitPromise:true});assert.ok(!c.exceptionDetails);return c.result.value;};
+   const original=await position(null);await position([.5,1]);const at=await position(null);assert.ok(at[1]>.985,'private companion could not reach the real screen floor');rows[0].workspace={original,at};
+ }
+ await delay(950);await capture('opened');
  await key('F2','F2',113);await until(read,x=>x.editing);await key('f','KeyF',70);
  const switched=await until(read,x=>x.ready&&x.form!==start.form,15000);assert.ok(switched.editing);
  await key('Escape','Escape',27);await until(read,x=>!x.editing);await delay(900);await capture('switched');rows.push({t:1,...await read()});
@@ -68,6 +96,6 @@ try{
  while(Date.now()<end){await delay(520);const state=await read();if(state.life!==previous){rows.push({t:(Date.now()-began)/1000,...state});previous=state.life}};
  await capture('settled');rows.push({t:observe,...await read()});
  assert.ok(rows.every(r=>r.life!=='小憩'),'ordinary open/switch slipped back to sleep during owner presence');
- await fs.writeFile(path.join(out,'ordinary.json'),JSON.stringify({scope:'No application arguments; actual wall clock, ordinary menu and renderer; isolated persisted legacy desktop_nap',localTime:new Date().toString(),observations:rows},null,2));
+ await fs.writeFile(path.join(out,'ordinary.json'),JSON.stringify({scope:'No application arguments; actual wall clock, ordinary owner menu and renderer; private '+(mode==='--with-cheek-response'?'fresh awake rest':'legacy saved nap'),localTime:new Date().toString(),observations:rows},null,2));
  console.log(JSON.stringify({initial:start.life,afterSwitch:switched.life,last:rows.at(-1).life,forms:[start.form,switched.form],observedSeconds:observe}));
 } finally{ws.close()}

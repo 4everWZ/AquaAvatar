@@ -481,11 +481,12 @@ def main():
                     held=report.get('held') or {};request=report.get('request') or {};rest=report.get('restored') or {}
                     good=(result.value==0 and report.get('passed') is True and report.get('walkReadHandoff') is True
                         and .30<=request.get('fraction',-1)<=.75 and request.get('s',{}).get('owner') is True and request.get('s',{}).get('layout',0)>.50
-                        and held.get('steps',0)>0 and held.get('draws',0)>0 and held.get('paired')==0 and held.get('midSamples',0)>=3
+                        and held.get('steps',0)>0 and held.get('draws',0)>0 and held.get('heldDraws',0)>=4 and held.get('midSamples',0)>=3
                         and len(held.get('movingMid',[]))==2 and min(held['movingMid'])>=2 and held.get('fullBook',{}).get('book')==11
                         and held.get('fullBook',{}).get('owner') is False and held.get('fullBook',{}).get('feet') is True
-                        and rest.get('pose',{}).get('book')==0 and rest.get('pose',{}).get('owner') is False and rest.get('admission',{}).get('pointer') is False
-                        and (rest.get('admission',{}).get('quietAt') or -1)>=rest.get('restAt',float('inf')) and not resource_errors and not resource_samples)
+                        and rest.get('pose',{}).get('book')==0 and rest.get('pose',{}).get('owner') is False and rest.get('pose',{}).get('feet') is True and rest.get('admission',{}).get('pointer') is False
+                        and rest.get('life')=='idle' and rest.get('grant',0)>rest.get('previousGrant',0) and rest.get('restDrift',1)<=.004
+                        and (rest.get('admission',{}).get('pointerAt') or -1)>=rest.get('restAt',float('inf')) and not resource_errors and not resource_samples)
                     report.update({'passed':bool(good),'hostPid':int(child.pid),'exitCode':result.value,'resourceErrors':resource_errors,'physicalInput':False,'screenFPS':None})
                     path=runtime/('desktop-walk-read-handoff.json' if good else 'desktop-walk-read-handoff-rejected.json')
                     path.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')

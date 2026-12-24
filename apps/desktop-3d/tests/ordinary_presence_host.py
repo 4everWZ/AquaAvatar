@@ -32,9 +32,15 @@ def main():
             prof=Path(tmp).resolve()
             if prof.parent!=runtime:raise RuntimeError('Unsafe test storage')
             # Legacy schema, recreation of the screenshot condition; no owner records copied.
-            now=int(time.time()); old=now-35
+            now=int(time.time())
+            # The cheek response owns only a free, stationary hand. A freshly
+            # saved awake rest uses the normal owner timetable, never a forced
+            # daytime/pose. The separate ordinary restart retains its previous
+            # unattended-nap fixture and actual nighttime wake assertions.
+            old=now if a.with_cheek_response else now-35
+            previous='idle' if a.with_cheek_response else 'desktop_nap'
             pet=prof/'ordinary-state/desktop-v2/pets/pet-1';pet.mkdir(parents=True)
-            state=pet/'life.json'; state.write_text(json.dumps(dict(version=1,life=dict(revision=44,seed=17,activity='desktop_nap',outcome='idle',changed_at=old,settled_at=old,next_at=old+900,energy_ticks=70*600),affect=[0,0,0],mood='',saved_at=old)),encoding='utf8')
+            state=pet/'life.json'; state.write_text(json.dumps(dict(version=1,life=dict(revision=44,seed=17,activity=previous,outcome='idle',changed_at=old,settled_at=old,next_at=old+(64 if a.with_cheek_response else 900),energy_ticks=70*600),affect=[0,0,0],mood='',saved_at=old)),encoding='utf8')
             os.environ.update(AQUA_OBSERVER_PYTHON=sys.executable,AQUA_VERIFY_PRIVATE_DESKTOP=name,WEBVIEW2_USER_DATA_FOLDER=str(prof),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=0 --remote-debugging-address=127.0.0.1 --disable-background-networking --disable-sync')
             with ResourceJob() as job:
                 child=Process();si=Startup(cb=C.sizeof(Startup),desktop=name,flags=0)
@@ -57,8 +63,9 @@ def main():
                     ordinary['emptyCornerAlpha']=corners
                     (out/'ordinary.json').write_text(json.dumps(ordinary,ensure_ascii=False,indent=2),encoding='utf8')
                     life=json.loads(state.read_text(encoding='utf8'))['life']
-                    if life['revision']<=44 or life['activity']=='desktop_nap':raise RuntimeError('No real persisted awake handoff or returned to sleep')
-                    print(json.dumps({'argv':[],'data':'private legacy desktop_nap','localHour':time.localtime().tm_hour,'revision':life['revision'],'activity':life['activity']},ensure_ascii=False))
+                    if life['activity']=='desktop_nap' or (not a.with_cheek_response and life['revision']<=44):
+                        raise RuntimeError('Unexpected persisted resting state or missing ordinary wake')
+                    print(json.dumps({'argv':[],'data':'private '+previous,'localHour':time.localtime().tm_hour,'revision':life['revision'],'activity':life['activity']},ensure_ascii=False))
                 finally:
                     if child.thread:close(child.thread)
                     close(child.process)
