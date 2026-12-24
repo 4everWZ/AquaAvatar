@@ -1293,11 +1293,13 @@ try {
       cue:point=>renderer.bodyTouchSight(point,[frame.rootPosition[0],frame.rootPosition[1]+EYE_HEIGHT,frame.rootPosition[2]],form==='mature'&&currentPosture==='read'),
       closeBubble:()=>bubble('close'),
       preparePair:async(prompt,supported)=>{
-        clearTouchSight();const twin=await loadEngine(),twinLimiter=createCaudalFrameLimiter(checkRig,gestureSupportRig?{elastic:true,cloth:true,shaftTissue:true}:undefined);
+        clearTouchSight();const twin=await loadEngine(),twinLimiter=createCaudalFrameLimiter(checkRig,{cranial:walking.ordinary||cranialNativeTrial,swingSoleClearance,...(gestureSupportRig?{elastic:true,cloth:true,shaftTissue:true}:{})});
         caudalLimiter.reset();for(const e of [engine,twin]){e.reset();e.relocate([0,0,0]);e.setIntent({prompt,mood:'calm',spatialTarget:[0,0,0]});}
         let quiet,receipt;
         function advance(dt,draw=false){
-          frame=stepBody(dt);quiet=twinLimiter.apply(twin.step(dt),dt);
+          frame=stepBody(dt);
+          const matched=presentEmptyArms(twin.step(dt),emptyArmReady);
+          quiet=twinLimiter.apply(readingAnchorReady&&matched.activityPose?.read>.15?{...matched,readingAnchor:true}:matched,dt);
           if(supported)receipt=caudalLimiter.support(frame,evaluatePoseWorldMatrices(checkRig.nodes,frame));
           if(draw)render(renderer,$('canvas'));
           return {pose:frame,quiet,receipt};

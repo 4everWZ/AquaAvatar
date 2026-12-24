@@ -41,6 +41,7 @@ export async function checkBodyAttention(h){
     need(early.attempts===before.attempts&&early.reflections===before.reflections&&early.attentionPulses===before.attentionPulses+1
       &&early.directedTouches===before.directedTouches&&h.previewActive(),'body release should preview visually without accounting');
     const deadline=releasedAt+h.doubleClickMs+2700;
+    let finalHand=0,finalSeat=0;
     let head=0,earlyHead=0,earlyRaised=0,earlyChangedPixels=null,earlyFirstMs=null,earlyImage=null,earlyQuiet=null,earlyCaptureMs=null,raised=0,hand=0,seat=0,root=0,rootYaw=0,tailMatrix=0,verified=0,total=0,previous=releasedAt,last,received=null,receivedAt=null;const missing=[];
     const g=h.rig(),tailIds=g.nodes.flatMap((n,i)=>/^(Aqua_caudal_0[1-7]|J_Opt_C_FoxTail[1-5]_01|J_Opt_C_FoxTail5_end_01|Q fluke\.[LR]|Aqua_fluke\.[LR])$/.test(n.name)?[i]:[]);
     need(tailIds.length>=8,'fixture lacks actual caudal chain');
@@ -55,7 +56,7 @@ export async function checkBodyAttention(h){
         if(posture==='read'&&side===-1&&!earlyImage&&directional>2*Math.PI/180){earlyImage=capture();earlyQuiet=b;earlyCaptureMs=performance.now()-releasedAt;}
       }
       if(!received&&instant.receipts===before.receipts+1){received=instant;receivedAt=performance.now();}
-      head=Math.max(head,directional);raised=Math.max(raised,up);hand=Math.max(hand,...aa.hands.map((x,k)=>distance(x,bb.hands[k])));seat=Math.max(seat,distance(aa.seat,bb.seat));root=Math.max(root,distance(a.rootPosition,b.rootPosition));rootYaw=Math.max(rootYaw,Math.abs(a.rootYaw-b.rootYaw));
+      head=Math.max(head,directional);raised=Math.max(raised,up);finalHand=Math.max(...aa.hands.map((x,k)=>distance(x,bb.hands[k])));finalSeat=distance(aa.seat,bb.seat);hand=Math.max(hand,finalHand);seat=Math.max(seat,finalSeat);root=Math.max(root,distance(a.rootPosition,b.rootPosition));rootYaw=Math.max(rootYaw,Math.abs(a.rootYaw-b.rootYaw));
       tailMatrix=Math.max(tailMatrix,...tailIds.map(j=>Math.max(...A[j].map((x,k)=>Math.abs(x-B[j][k])))));
       need(JSON.stringify(a.activityPose)===JSON.stringify(b.activityPose)&&JSON.stringify(a.footContacts)===JSON.stringify(b.footContacts),'body attention replaced held action');
       if(support){need(a.tailSupport===true,'body tap cancelled established support');verified+=receipt?.established?1:0;if(!receipt?.established&&missing.length<4)missing.push({tick:total,age:receipt?.age,v:receipt?.verified,speed:receipt?.speed,hi:receipt?.minima,lo:receipt?.lowerMinima,dt:d});}
@@ -74,12 +75,20 @@ export async function checkBodyAttention(h){
     }
     if(form==='mature'&&posture==='read')need(hit.cue.raisedFromBook&&raised>Math.PI/180&&raised<=12*Math.PI/180&&head<=12*Math.PI/180,'Mature did not lift from its own held book in the measured short range '+JSON.stringify({head,raised,cue:hit.cue}));
     else need(!hit.cue.raisedFromBook,'unrelated pose used the Mature book cue');
-    need(hand<3&&seat<.02&&root<.02&&rootYaw<.001&&tailMatrix<1e-5,'held hand/seat/root or tail changed '+JSON.stringify({hand,seat,root,rootYaw,tailMatrix}));
+    const motion={form,posture,side,support,hand,seat,root,rootYaw,tailMatrix,finalHand,finalSeat};
+    need(root<.02&&rootYaw<.001,'touch displaced navigation root '+JSON.stringify(motion));
+    if(posture==='read'||support){
+      need(hand<3&&seat<.02&&tailMatrix<1e-5,'held book/seat or supported tail changed '+JSON.stringify(motion));
+    }else{
+      // Two free arms now react to touch. Stance and root stay owned throughout;
+      // at the end of the pulse the wrists and pelvis must return to the quiet twin.
+      need(finalHand<3&&finalSeat<.25,'free touch did not settle to the quiet body '+JSON.stringify(motion));
+    }
     need(!support||verified===total,'established caudal support receipt lost '+JSON.stringify({form,side,verified,total,missing}));
     need(after.attentionPulses===received.attentionPulses&&after.reflections===before.reflections&&after.accepted===received.accepted,'body cue was renewed');
     need(JSON.stringify(world.world_state.interactions)===JSON.stringify([...ledger.world_state.interactions,'poke'].slice(-3))&&world.messages.length===ledger.messages.length,'body tap changed native ledger/chat unexpectedly');
     if(posture==='read'){const a=world.world_state.life.reading,b=ledger.world_state.life.reading;need(a&&b&&a.phase===b.phase&&JSON.stringify(a.book)===JSON.stringify(b.book),'book/reading data advanced from body touch');}
-    rows.push({form,posture,side,actualPoint:hit.p,received:1,pulses:1,earlyFirstMs,earlyCaptureMs,earlyChangedPixels,earlyHeadDeg:earlyHead*180/Math.PI,earlyRaisedDeg:earlyRaised*180/Math.PI,receiptMs:receivedAt-releasedAt,headDeg:head*180/Math.PI,finalDeg:last*180/Math.PI,raisedDeg:raised*180/Math.PI,handMm:hand,seatMm:seat,rootMm:root,tailMatrix,supportTicks:support?[verified,total]:null});
+    rows.push({form,posture,side,actualPoint:hit.p,received:1,pulses:1,earlyFirstMs,earlyCaptureMs,earlyChangedPixels,earlyHeadDeg:earlyHead*180/Math.PI,earlyRaisedDeg:earlyRaised*180/Math.PI,receiptMs:receivedAt-releasedAt,headDeg:head*180/Math.PI,finalDeg:last*180/Math.PI,raisedDeg:raised*180/Math.PI,handMm:hand,seatMm:seat,finalHandMm:finalHand,finalSeatMm:finalSeat,rootMm:root,tailMatrix,supportTicks:support?[verified,total]:null});
   }
   for(const form of ['chibi','mature']){
     await h.switchForm(form);
