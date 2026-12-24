@@ -255,6 +255,8 @@ Windows 144 DPI 原生 WebView2 在隔离桌面经过自有底窗验证：两形
 
 ### 手拨浮泡与打断
 
+**鼠标直接拨球。** 分支候选 `917b5c1` 在同一 Windows WebView2 进程切换两形态，分别在 Aqua 的手伸到前，用自有窗口的真实鼠标消息按下、松开主人刚放的球。Q 和常规版的球投影直径约 16.2、18.4 DIP；两次都命中可见球面，球心各移动 10 cm，每个球只接受一次。两次均没有角色触摸、拖动、开聊或新增对话。常规版收球后，同一屏幕点再次按下和松开均无命中，窗口恢复透传。此项以实际收到的子窗输入和物体回执验收，未移动全局鼠标。固定 `82fe6c0` 保留菜单拨球。[两形态原生回执](../../.local/reviews/runtime/hand-play-initiative/direct-pointer/paired-917b5c1.json)。
+
 **先看到浮泡，再伸手。** 在 `82fe6c0` 的原生窗口，Q 和常规版各用两只手拨主人放的球，再各自走到新位置主动玩一次。六次均是头先朝当时屏幕上实际绘出的球转，随后同侧手的同一材质点进入球体，球的修订从 1 变为 2；球移开后头部短暂跟随，再恢复站姿。相对于原朝向，触球时头与球的夹角缩小约 24.6–26.3°；站定后，实际放球前后及伸手期间的踝和根位置在本次取样中保持不变。六次主人先推、打开聊天或迟到的绘制均没有冒充手碰，两次自主玩球没有增加对话。本版放球和手动推球沿用同一个动作菜单；窗口用真实 WebView2 绘制，在专用时步下比较头朝向，不把它当作眼球落点或日用输入延迟。[六次接触及六项反例](../../.local/reviews/runtime/hand-play-initiative/accepted-82fe6c0/air-ball-attention-native.json) · [同次双形态画面](../../.local/reviews/runtime/hand-play-initiative/accepted-82fe6c0/Aqua-air-ball-attention-native.png)。
 
 **手动、尾不离位。** 常规版的手在拨球时不再带走静立尾姿。对同一对尾叶各取三个原表皮点，人工放球的两侧测试从放球前、伸手、触球、看球到收回，各叶最低样点都在实测鞋底上方 10.7–12.1 mm；自主散步抵达后的这组约为 9.0–12.1 mm。正面原有的淡紫尾腹仍可见，腹缘和分叉比选中原画更平直。持书、触袖、触尾和交还站姿的独立真实窗口证据见[同版采样](../../.local/reviews/reading-attention/native/accepted-82fe6c0/actual-live.json)和[读书四时刻](../../.local/reviews/reading-attention/native/accepted-82fe6c0/Aqua-anatomical-live-mature.png)。
