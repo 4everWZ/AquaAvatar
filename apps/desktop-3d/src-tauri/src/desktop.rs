@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 #[cfg(feature = "desktop-tauri")]
 pub(crate) const PREVIEW_ID: &str = "local.aqua.desktop3d.preview";
+#[cfg(feature = "desktop-tauri")]
+const COMBINED_Q_DESK_SHA:&str="27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d";
 
 fn model_path(form: &str) -> Result<PathBuf, String> {
     let file = match form {
@@ -164,6 +166,90 @@ fn packaged_models() -> Option<PathBuf> {
     (dir.is_dir() || exe.file_name()?.eq_ignore_ascii_case("Aqua.exe")).then_some(dir)
 }
 
+// A distribution marker describes this one certified packaged model. It is not a
+// developer override, a diagnostic flag, a user permission setting or a model path.
+#[cfg(feature = "desktop-tauri")]
+fn combined_q_package_request(id:&str,exe:&std::path::Path,args:&[String],private_desk_check:bool)->bool{
+    if id!=PREVIEW_ID||!exe.file_name().is_some_and(|n|n.eq_ignore_ascii_case("Aqua.exe")){return false;}
+    if args.is_empty(){return true;}
+    // The same normal package admission may be observed using the ORIGINAL guarded
+    // desk verifier. It never accepts the separate combined trial flag or mixed modes.
+    let ordinary=["--verify-actions","--require-isolated-preview","--with-editor-routing","--with-own-desk-check"];
+    private_desk_check&&args.len()==ordinary.len()&&ordinary.iter().all(|flag|args.iter().any(|a|a==flag))
+}
+#[cfg(feature = "desktop-tauri")]
+fn combined_q_marker_matches(bytes:&[u8])->bool{
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all="camelCase",deny_unknown_fields)]
+    struct Marker{profile:DeskProfile,model_sha256:String}
+    if bytes.len()>512{return false;}
+    matches!(serde_json::from_slice::<Marker>(bytes),Ok(m) if m.profile==DeskProfile::QCombinedDualArm&&m.model_sha256==COMBINED_Q_DESK_SHA)
+}
+#[cfg(feature = "desktop-tauri")]
+fn combined_q_packaged_marker(id:&str,exe:&std::path::Path,args:&[String],private_desk_check:bool)->bool{
+    use std::io::Read;
+    if !combined_q_package_request(id,exe,args,private_desk_check){return false;}
+    let Some(parent)=exe.parent().and_then(|p|p.canonicalize().ok())else{return false;};
+    let models=parent.join("models");
+    // No alternate model directory, redirected directory or unbundled development asset.
+    if models.canonicalize().ok().as_deref()!=Some(models.as_path()){return false;}
+    for name in ["chibi.glb","mature.glb","navigation-policy.json"]{
+        if !std::fs::symlink_metadata(models.join(name)).ok().is_some_and(|m|m.is_file()&&m.len()>0){return false;}
+    }
+    let marker=models.join("desk-profile.json");
+    if !std::fs::symlink_metadata(&marker).ok().is_some_and(|m|m.is_file()&&m.len()<=512){return false;}
+    let Ok(file)=std::fs::File::open(marker)else{return false;};
+    let mut bytes=Vec::with_capacity(513);
+    file.take(513).read_to_end(&mut bytes).is_ok()&&combined_q_marker_matches(&bytes)
+}
+#[cfg(all(feature = "desktop-tauri",test))]
+#[test]
+fn combined_q_desk_marker_is_exact_bounded_and_package_only(){
+    use std::path::Path;
+    let exe=Path::new("Aqua.exe");let dev=Path::new("aqua-desktop-3d.exe");
+    let ordinary=["--verify-actions","--require-isolated-preview","--with-editor-routing","--with-own-desk-check"].map(str::to_owned).to_vec();
+    let valid= format!(r#"{{"profile":"q_combined_dual_arm","modelSha256":"{}"}}"#,COMBINED_Q_DESK_SHA);
+    assert!(combined_q_marker_matches(valid.as_bytes()));
+    let mut limit=valid.clone();limit.push_str(&" ".repeat(512-limit.len()));
+    assert!(combined_q_marker_matches(limit.as_bytes()));limit.push(' ');assert!(!combined_q_marker_matches(limit.as_bytes()));
+    for invalid in [String::new(),"{}".into(),"null".into(),"[]".into(),"{".into(),valid.replace("q_combined_dual_arm","q_repaired_dual_arm"),valid.replace("q_combined_dual_arm","mature_single_arm"),valid.replace(COMBINED_Q_DESK_SHA,"wrong"),valid.replace(COMBINED_Q_DESK_SHA,&COMBINED_Q_DESK_SHA.to_uppercase()),valid.replace("modelSha256","model_sha256"),valid.replace("}",",\"other\":true}"),valid.replace("}",",\"profile\":\"q_combined_dual_arm\"}"),valid.replace("}",",\"modelSha256\":\"bad\"}")]{
+        assert!(!combined_q_marker_matches(invalid.as_bytes()),"unexpected marker: {invalid}");
+    }
+    assert!(!combined_q_marker_matches(&[0xff,0xfe]));
+    assert!(combined_q_package_request(PREVIEW_ID,exe,&[],false));
+    assert!(combined_q_package_request(PREVIEW_ID,exe,&ordinary,true));
+    assert!(!combined_q_package_request(PREVIEW_ID,exe,&ordinary,false));
+    assert!(!combined_q_package_request("local.aqua.desktop3d",exe,&[],false));
+    assert!(!combined_q_package_request(PREVIEW_ID,dev,&[],false));
+    for extra in ["--with-combined-q-desk-trial","--with-mature-desk-trial","--with-own-desk-chat","--with-own-desk-reload","--verify-model=r18_flow","--legacy-model","--verify-jetson"]{
+        let mut mixed=ordinary.clone();mixed.push(extra.into());assert!(!combined_q_package_request(PREVIEW_ID,exe,&mixed,true));
+        assert!(!combined_q_package_request(PREVIEW_ID,exe,&[extra.into()],false));
+    }
+    assert!(!combined_q_package_request(PREVIEW_ID,exe,&ordinary[1..],true));
+}
+#[cfg(all(feature = "desktop-tauri",test))]
+#[test]
+fn combined_q_desk_reads_only_adjacent_bounded_marker(){
+    let root=std::env::temp_dir().join(format!("aqua-desk-profile-test-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    let models=root.join("models");std::fs::create_dir_all(&models).unwrap();
+    let exe=root.join("Aqua.exe");let marker=models.join("desk-profile.json");
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup{fn drop(&mut self){
+        for n in ["chibi.glb","mature.glb","navigation-policy.json","desk-profile.json"]{let _=std::fs::remove_file(self.0.join("models").join(n));}
+        let _=std::fs::remove_dir(self.0.join("models"));let _=std::fs::remove_dir(&self.0);
+    }}
+    let _cleanup=Cleanup(root);
+    for n in ["chibi.glb","mature.glb","navigation-policy.json"]{std::fs::write(models.join(n),b"fixture").unwrap();}
+    let good=format!(r#"{{"profile":"q_combined_dual_arm","modelSha256":"{}"}}"#,COMBINED_Q_DESK_SHA);
+    assert!(!combined_q_packaged_marker(PREVIEW_ID,&exe,&[],false));
+    std::fs::write(&marker,&good).unwrap();assert!(combined_q_packaged_marker(PREVIEW_ID,&exe,&[],false));
+    assert!(!combined_q_packaged_marker("local.aqua.desktop3d",&exe,&[],false));
+    let too_big=format!("{}{}",good," ".repeat(513-good.len()));std::fs::write(&marker,too_big).unwrap();
+    assert!(!combined_q_packaged_marker(PREVIEW_ID,&exe,&[],false));
+    std::fs::write(&marker,&good).unwrap();std::fs::remove_file(models.join("mature.glb")).unwrap();
+    assert!(!combined_q_packaged_marker(PREVIEW_ID,&exe,&[],false));
+}
+
 fn desktop_model(form: &str, packaged: Option<PathBuf>, legacy: bool) -> Result<PathBuf, String> {
     let fallback = model_path(form)?;
     if let Some(dir) = packaged {
@@ -214,6 +300,11 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|a|a=="--with-sampled-textures")&&(app.config().identifier!=PREVIEW_ID||!packaged_resource_check()||std::env::args().any(|a|a=="--with-idle-30hz")){return Err("Sampled textures require a separate isolated resource trial.".into());}
     let mut host = DesktopHostState::new_ephemeral();
     host.preview_air_ball = app.config().identifier == PREVIEW_ID && packaged_models().is_some();
+    if host.preview_air_ball{
+        let args=std::env::args().skip(1).collect::<Vec<_>>();
+        host.combined_q_desk_package=std::env::current_exe().ok().is_some_and(|exe|
+            combined_q_packaged_marker(&app.config().identifier,&exe,&args,!args.is_empty()&&packaged_own_desk_check()));
+    }
     if std::env::args().any(|a| a=="--with-combined-q-desk-trial"){
         if !host.preview_air_ball || !combined_q_desk_trial_check(){
             return Err("整身Q小桌仅在独立的非输入试用桌面上开放。".into());
@@ -368,11 +459,11 @@ impl DeskLoad{
     }
 }
 #[cfg(feature = "desktop-tauri")]
-// Each controller belongs to its measured rig. Combined Q is an exclusive private trial:
-// substituting even the original repaired Q or the Mature asset must not grant this profile.
-fn profile_for_digest(form:DeskForm,sha:&str,isolated_mature_trial:bool,combined_q_trial:bool)->Option<DeskProfile>{
-    if combined_q_trial{
-        return (!isolated_mature_trial&&form==DeskForm::Q&&sha=="27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d").then_some(DeskProfile::QCombinedDualArm);
+// Each controller belongs to its measured rig. Both the separate combined trial and
+// the exact packaged combined profile reject older Q, Mature, or a changed model.
+fn profile_for_digest(form:DeskForm,sha:&str,isolated_mature_trial:bool,combined_q_profile:bool)->Option<DeskProfile>{
+    if combined_q_profile{
+        return (!isolated_mature_trial&&form==DeskForm::Q&&sha==COMBINED_Q_DESK_SHA).then_some(DeskProfile::QCombinedDualArm);
     }
     match (form,sha) {
         (DeskForm::Q,"6c7b0c0e6e1734377b569d24ccd01f36a27e5424ba38d0290bae2d7717488ab4")=>Some(DeskProfile::QRepairedDualArm),
@@ -381,11 +472,11 @@ fn profile_for_digest(form:DeskForm,sha:&str,isolated_mature_trial:bool,combined
     }
 }
 #[cfg(feature = "desktop-tauri")]
-fn actual_desk_profile(form:DeskForm,bytes:&[u8],isolated_mature_trial:bool,combined_q_trial:bool)->Option<DeskProfile>{
+fn actual_desk_profile(form:DeskForm,bytes:&[u8],isolated_mature_trial:bool,combined_q_profile:bool)->Option<DeskProfile>{
     use sha2::{Sha256,Digest};
     if form==DeskForm::Mature && !isolated_mature_trial{return None;}
     let sha=Sha256::digest(bytes).iter().map(|b|format!("{b:02x}")).collect::<String>();
-    profile_for_digest(form,&sha,isolated_mature_trial,combined_q_trial)
+    profile_for_digest(form,&sha,isolated_mature_trial,combined_q_profile)
 }
 #[cfg(all(feature = "desktop-tauri",test))]
 #[test]
@@ -460,7 +551,7 @@ pub fn avatar_asset(window:Window,state:State<'_,DesktopHostState>,form: String,
     };
     let bytes=std::fs::read(path).map_err(|_|"本地模型不可用。")?;
     if let Some((g,f))=load{
-        let profile=actual_desk_profile(f,&bytes,state.mature_desk_trial,state.combined_q_desk_trial);
+        let profile=actual_desk_profile(f,&bytes,state.mature_desk_trial,state.combined_q_desk_trial||state.combined_q_desk_package);
         let mut gate=state.desk_load.lock().map_err(|_|"无法读取形态装载状态。")?;
         if !gate.read(g,f,profile){return Err("旧形态装载结果。".into());}
     }
@@ -621,8 +712,11 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
         result["matureDeskTrial"]=true.into();
         result["matureDeskTicket"]=serde_json::to_value(state.chat.desktop_desk_view(1)?).map_err(|_|"无法读取常规版诊断桌状态。")?;
     }
-    if state.combined_q_desk_trial{
-        result["combinedQDeskTrial"]=true.into();
+    // Ordinary consumer receives only its existing status capability. The native load/ticket
+    // witness is still restricted to the non-input packaged desk verifier, as before.
+    result["combinedQDeskPackage"]=state.combined_q_desk_package.into();
+    if state.combined_q_desk_trial||(state.combined_q_desk_package&&packaged_own_desk_check()){
+        result["combinedQDeskTrial"]=state.combined_q_desk_trial.into();
         let gate=state.desk_load.lock().map_err(|_|"无法读取整身Q装载状态。")?;
         result["combinedQDeskLoad"]=match gate.current{
             Some((epoch,_,LoadPhase::Committed(profile)))=>serde_json::json!({"model_epoch":epoch,"profile":profile}),

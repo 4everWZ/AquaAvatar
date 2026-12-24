@@ -92,6 +92,8 @@ pub struct DesktopHostState {
     #[cfg(feature = "desktop-tauri")]
     combined_q_desk_trial: bool,
     #[cfg(feature = "desktop-tauri")]
+    combined_q_desk_package: bool,
+    #[cfg(feature = "desktop-tauri")]
     desk_load: Mutex<desktop::DeskLoad>,
     #[cfg(feature = "desktop-tauri")]
     decision_epoch: std::sync::atomic::AtomicU64,
@@ -159,6 +161,8 @@ impl DesktopHostState {
             mature_desk_trial: false,
             #[cfg(feature = "desktop-tauri")]
             combined_q_desk_trial: false,
+            #[cfg(feature = "desktop-tauri")]
+            combined_q_desk_package: false,
             #[cfg(feature = "desktop-tauri")]
             desk_load: Mutex::default(),
             #[cfg(feature = "desktop-tauri")]

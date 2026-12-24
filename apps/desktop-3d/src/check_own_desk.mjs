@@ -189,10 +189,11 @@ let c=h.canvas(),gl=c.getContext('webgl2'),menuCaptured=false;
 
  await h.switchForm('chibi');c=h.canvas();gl=c.getContext('webgl2');await h.posture('idle');for(let i=0;i<180;i++)h.step(1/60);h.render();copy('01 / Before selection');
  let combinedAdmission=null;
- if(h.combinedQDeskTrial){
+ if(h.combinedQDeskTrial||h.combinedQDeskPackage){
    const s=await h.invoke('desktop_status'),r=h.deskTicketDiagnostics().registration;
-   need(s.combinedQDeskTrial===true&&r.profile==='q_combined_dual_arm'&&r.repaired_q===false&&s.combinedQDeskLoad?.profile===r.profile&&s.combinedQDeskLoad.model_epoch===r.model_epoch&&!s.combinedQDeskTicket,'combined Q must have its own native committed profile');
-   combinedAdmission={initial:s.combinedQDeskLoad};
+   const source=h.combinedQDeskTrial?'trial':'package';
+   need(s.combinedQDeskTrial===(source==='trial')&&s.combinedQDeskPackage===(source==='package')&&r.profile==='q_combined_dual_arm'&&r.repaired_q===false&&s.combinedQDeskLoad?.profile===r.profile&&s.combinedQDeskLoad.model_epoch===r.model_epoch&&!s.combinedQDeskTicket,'combined Q must have its own native committed profile from the expected source');
+   combinedAdmission={source,initial:s.combinedQDeskLoad};
  }
  captureFirst=true;const initial=snap();captureSequence('01 / Before selection',{phase:'idle',frameId:initial.t.id});videoFrame(0,'idle');
  for(let i=0;i<16;i++){h.step(1/60);h.render();videoStep('idle');await sleep(16);}

@@ -71,7 +71,7 @@ function reflectTouch(point){
 }
 const toyGlance=createToyGlance({set:p=>sight('toy',p),project:(uv,root)=>renderer?.gazeTarget(uv,[root[0],root[1]+EYE_HEIGHT,root[2]])});
 let touchEpoch=0, touchSequence=0, ownBubble=false;
-let matureDeskTrial=false,combinedQDeskTrial=false,deskEnabled=false,deskController=null,deskFrame=null,deskTouch=0,deskBridge=null,deskModelEpoch=0;
+let matureDeskTrial=false,combinedQDeskTrial=false,combinedQDeskPackage=false,deskEnabled=false,deskController=null,deskFrame=null,deskTouch=0,deskBridge=null,deskModelEpoch=0;
 let deskCheckTrace=null,deskLastPhase=null,deskRecoverProof=null;
 function deskDiagnostic(event,detail={}){if(deskCheckTrace&&deskCheckTrace.length<40)deskCheckTrace.push({event,...detail});}
 function deskDiagnosticPose(p){return {locomotion:p?.locomotion,root:p?.rootPosition,velocity:p?.rootVelocity,yaw:p?.rootYaw,activity:p?.activityPose,elastic:!!p?.caudalElastic,toy:!!p?.toyReach};}
@@ -185,7 +185,7 @@ function render(view, canvas, seconds=null, displayPose=frame) {
     const r=view.deskDrawReceipt(displayPose);
     if(r){
       const sw=deskFrame?.sampleWitness,b=sw?.bands;
-      const bandsReady=(deskController?.profile==='q_repaired_dual_arm'||combinedQDeskTrial&&deskController?.profile==='q_combined_dual_arm')?b?.L?.valid===true&&b?.R?.valid===true
+      const bandsReady=(deskController?.profile==='q_repaired_dual_arm'||(combinedQDeskTrial||combinedQDeskPackage)&&deskController?.profile==='q_combined_dual_arm')?b?.L?.valid===true&&b?.R?.valid===true
         :matureDeskTrial&&deskController?.profile==='mature_single_arm'&&b?.R?.valid===true;
       deskBridge.frame({...r,held:deskFrame?.contact===true&&sw?.clear===true&&bandsReady,failed:deskFrame?.failed===true});
     }
@@ -212,10 +212,11 @@ async function switchForm(next) {
     let nextDesk=null;
     if(deskEnabled&&(next==='chibi'||(matureDeskTrial&&next==='mature'))&&crypto.subtle){
       const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw instanceof ArrayBuffer?raw:new Uint8Array(raw))),v=>v.toString(16).padStart(2,'0')).join('');
-      const expected=next==='chibi'?(combinedQDeskTrial?combinedDeskModelSha:deskModelSha):matureDeskModelSha;
+      const combined=combinedQDeskTrial||combinedQDeskPackage;
+      const expected=next==='chibi'?(combined?combinedDeskModelSha:deskModelSha):matureDeskModelSha;
       if(digest===expected){
-        const candidate=prepareDeskCandidate(asset,digest,{matureTrial:matureDeskTrial,combinedTrial:combinedQDeskTrial});
-        const profile=next==='chibi'?(combinedQDeskTrial?'q_combined_dual_arm':'q_repaired_dual_arm'):'mature_single_arm';
+        const candidate=prepareDeskCandidate(asset,digest,{matureTrial:matureDeskTrial,combinedTrial:combined});
+        const profile=next==='chibi'?(combined?'q_combined_dual_arm':'q_repaired_dual_arm'):'mature_single_arm';
         if(candidate?.profile===profile)nextDesk=candidate;
       }
     }
@@ -800,6 +801,7 @@ try {
   if (status.observeMotion) observeMotion = (await diagnostics()).observeBodyMotion(diagnosticHost());
   deskEnabled=status.ownDeskCandidate===true;matureDeskTrial=deskEnabled&&status.matureDeskTrial===true;
   combinedQDeskTrial=deskEnabled&&status.ownDeskCheck===true&&status.verifying===true&&status.combinedQDeskTrial===true&&!matureDeskTrial;
+  combinedQDeskPackage=deskEnabled&&status.combinedQDeskPackage===true&&!matureDeskTrial&&!combinedQDeskTrial;
   if(deskEnabled)deskBridge=createDeskTicketBridge({invoke,context:deskRegistration,start:startDeskFromTicket,release:releaseDeskLocal,onRecovered:status.deskReloadCheck===true?w=>{deskRecoverProof=w;}:undefined});
   resourceCheck=status.resourceCheck===true;resourceSampledTextures=resourceCheck&&status.resourceSampledTextures===true;resourceIdle30=resourceCheck&&status.resourceIdle30===true;if(resourceIdle30){idleClock=createIdleCadence();idleAdmission=createIdleAdmission();await window.__TAURI__.event.listen('aqua:idle-interaction-changed',()=>{idleAdmission.invalidate();wakeIdle('bubble-state');});document.addEventListener('pointerdown',()=>wakeIdle('pointer-down'),true);}
   verifying = status.verifying;traceSurface=status.ledgeTraceCheck===true||status.ownDeskCheck===true;surfacePipeSource=status.ledgePipeCheck===true?String(status.ledgePipeSource??''):null;leafHoldCheck=status.leafHoldCheck===true;gestureSupportRig=status.gestureSupportRig===true;airBallAvailable=status.airBallAvailable===true;airBallCheck=status.airBallCheck===true;
@@ -859,7 +861,7 @@ try {
     const evidence=await checkOwnDesk({invoke,canvas:()=>$('canvas'),controls,render:()=>render(renderer,$('canvas')),pose:()=>frame,rig:()=>checkRig,
       drawn:p=>renderer.readDrawnSurface(p),deskState:()=>deskFrame&&{...deskFrame,active:!!deskController?.active},deskDiagnostics:()=>deskCheckTrace.slice(),deskTicketDiagnostics:()=>({id:deskBridge?.ticket,phase:deskBridge?.phase,registration:deskRegistration()}),trace,switchForm:checkedSwitch,posture,
       step:dt=>stepBody(dt),project:p=>renderer.projectPoint(p),hit:(x,y)=>renderer.contactAt(x,y).part,doubleClickMs,closeBubble:()=>bubble('close'),
-      matureDeskTrial,combinedQDeskTrial,supportSide:matureDeskTrial?'R':null,deskReloadCheck:status.deskReloadCheck===true,deskReloadEvidence:()=>deskRecoverProof,deskChatCheck:status.deskChatCheck===true,openBubble:()=>bubble('details'),ask:id=>window.__TAURI__.event.emit('aqua:desk-chat-ask',id)});
+      matureDeskTrial,combinedQDeskTrial,combinedQDeskPackage,supportSide:matureDeskTrial?'R':null,deskReloadCheck:status.deskReloadCheck===true,deskReloadEvidence:()=>deskRecoverProof,deskChatCheck:status.deskChatCheck===true,openBubble:()=>bubble('details'),ask:id=>window.__TAURI__.event.emit('aqua:desk-chat-ask',id)});
     if(measureSwitches)evidence.sampledSwitches=sampledSwitches;
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(evidence)});
   }else if(airBallCheck){

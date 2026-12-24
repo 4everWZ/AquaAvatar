@@ -119,6 +119,7 @@ def main():
     parser.add_argument('--test-package-air-ball',action='store_true',help='Exercise the two real hands of both original packaged rigs; the isolated preview identity is mandatory.')
     parser.add_argument('--with-mature-own-desk',action='store_true',help='Explicit isolated nonrelease Mature single-arm grounded desk trial.')
     parser.add_argument('--with-combined-q-desk-trial',action='store_true',help='Isolated nonrelease combined-Q dual-arm desk trial, exact independently qualified model.')
+    parser.add_argument('--expect-combined-q-desk-package',action='store_true',help='Ordinary packaged desk verifier expects combined-Q from the distribution marker, not a host test flag.')
     parser.add_argument('--with-own-desk-reload',action='store_true',help='Reload same private native Q WebView while desk held; confirm exact retirement and new ticket.')
     parser.add_argument('--with-own-desk-chat',action='store_true',help='Additional native typed chat and delayed classifier desk ticket replay; in-memory fixture only.')
     parser.add_argument('--transient-desk-evidence',action='store_true',help='Verify normal Q and disabled Mature as usual, preserve evidence only inside disposable private scratch.')
@@ -144,6 +145,7 @@ def main():
     if opts.own_bubble_egress:opts.own_bubble_flow=True
     if opts.own_bubble_flow:
         opts.ledge_cadence=opts.system_renderer=opts.surface_trace=opts.surface_pipe=opts.surface_flow=opts.surface_preview_model=True
+    if opts.expect_combined_q_desk_package and (not opts.package or not opts.test_package_desk or opts.with_combined_q_desk_trial or opts.with_mature_own_desk or opts.with_own_desk_chat or opts.with_own_desk_reload or opts.with_own_hand_journey or opts.gesture_support_rig or opts.touch_at or opts.surface_flow or opts.surface_pipe or opts.surface_trace or opts.surface_preview_model):parser.error('--expect-combined-q-desk-package is a Python-only expectation for ordinary packaged desk replay')
     if opts.with_combined_q_desk_trial and (not opts.package or not opts.test_package_desk or opts.with_mature_own_desk or opts.with_own_desk_chat or opts.with_own_desk_reload or opts.transient_desk_evidence or opts.with_own_hand_journey or opts.gesture_support_rig or opts.touch_at or opts.surface_flow or opts.surface_pipe or opts.surface_trace or opts.surface_preview_model):parser.error('--with-combined-q-desk-trial requires its own isolated packaged desk replay')
     if opts.transient_desk_evidence and (not opts.test_package_desk or opts.with_mature_own_desk or opts.with_own_desk_chat or opts.with_own_desk_reload):parser.error('--transient-desk-evidence is for ordinary --test-package-desk only')
     if opts.with_sampled_textures and (not opts.test_package_resource or opts.with_idle_30hz or not opts.system_renderer):parser.error('--with-sampled-textures requires its own system-renderer packaged resource replay')
@@ -507,20 +509,20 @@ def main():
                         if not({'explicit remove','visible body touch','normal drag dispatch (no OS drag)','open chat','switch to Mature'}<=cases and len(held)==5 and all(r['visibleDesk'] and r['contactSampled'] and r['heldFrames']>=10 and r['feetDriftMm']<=1 for r in held) and report['windowUnchanged'] and report['chatUnchanged'] and not report['physicalOsInput'] and not report['fullMeshCertified']):raise RuntimeError('Missing actual desk acceptance/restart evidence')
                         if not opts.with_own_desk_chat:
                             receipts=report.get('sampledSwitches') or []
-                            expected={'chibi':((118,58) if opts.with_combined_q_desk_trial else (116,58)),'mature':(48,24)}
+                            expected={'chibi':((118,58) if opts.with_combined_q_desk_trial or opts.expect_combined_q_desk_package else (116,58)),'mature':(48,24)}
                             if {r.get('form') for r in receipts}!=set(expected) or any(r['policy']!='sampled' or r['failedUploads']!=0 or (r['textureSlots'],r['completedUploads'])!=expected[r['form']] or r['selectedSlots']!=r['uniqueUploads'] or r['uniqueUploads']!=r['completedUploads'] for r in receipts):raise RuntimeError('Desk form switch did not finish the sampled desktop material path for each actual model')
                         if opts.with_own_desk_chat:
                             flow=report.get('chatFlow') or {}
                             if flow.get('typedTurns')!=4 or flow.get('extraMessages')!=0 or flow.get('lateReturned')!=3 or not flow.get('newTicket',0)>flow.get('firstTicket',0)>0:raise RuntimeError('Missing native chat ticket and revoke chain')
-                        if opts.with_combined_q_desk_trial:
+                        if opts.with_combined_q_desk_trial or opts.expect_combined_q_desk_package:
                             a=report.get('combinedAdmission') or {};i=a.get('initial') or {};f=a.get('firstHeld') or {};m=a.get('mature') or {}
-                            if not (i.get('profile')=='q_combined_dual_arm' and i.get('model_epoch',0)>0 and f.get('phase')=='held' and f.get('id',0)>0 and f.get('model_epoch')==i['model_epoch'] and m.get('model_epoch',0)>i['model_epoch'] and 'profile' in m and m['profile'] is None):raise RuntimeError('Missing own native committed combined-Q profile, held ticket or Mature exclusion')
+                            if not (a.get('source')==('trial' if opts.with_combined_q_desk_trial else 'package') and i.get('profile')=='q_combined_dual_arm' and i.get('model_epoch',0)>0 and f.get('phase')=='held' and f.get('id',0)>0 and f.get('model_epoch')==i['model_epoch'] and m.get('model_epoch',0)>i['model_epoch'] and 'profile' in m and m['profile'] is None):raise RuntimeError('Missing own native committed combined-Q profile, held ticket or Mature exclusion')
                         sheet=Path(profile)/'Aqua-own-desk-witness.png';menu=Path(profile)/'Aqua-own-desk-menu.bmp'
                         if not sheet.is_file() or sheet.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n' or not menu.is_file() or menu.read_bytes()[:2]!=b'BM':raise RuntimeError('Missing owned-window visual evidence')
                         seq=Path(profile)/'Aqua-own-desk-sequence.png';frames=report.get('sequenceFrames',[])
                         if not seq.is_file() or seq.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n' or not 5<=len(frames)<=6 or not {'idle','approach','held','egress'}<={f['phase'] for f in frames} or frames[-1]['phase']!='idle' or any(a['frameId']>=b['frameId'] or a['ms']>b['ms'] for a,b in zip(frames,frames[1:])):raise RuntimeError('Missing real first-action canvas sequence')
                         movie=verify_desk_video(profile,report)
-                        dst=(Path(profile)/'verified-desk') if opts.transient_desk_evidence else runtime/'own-desk'/('packaged-combined-q-trial' if opts.with_combined_q_desk_trial else 'packaged-chat' if opts.with_own_desk_chat else 'packaged');dst.mkdir(parents=True,exist_ok=True);shutil.copyfile(movie,dst/movie.name);shutil.copyfile(sheet,dst/sheet.name);shutil.copyfile(menu,dst/menu.name);shutil.copyfile(seq,dst/seq.name)
+                        dst=(Path(profile)/'verified-desk') if opts.transient_desk_evidence else runtime/'own-desk'/('packaged-combined-q' if opts.expect_combined_q_desk_package else 'packaged-combined-q-trial' if opts.with_combined_q_desk_trial else 'packaged-chat' if opts.with_own_desk_chat else 'packaged');dst.mkdir(parents=True,exist_ok=True);shutil.copyfile(movie,dst/movie.name);shutil.copyfile(sheet,dst/sheet.name);shutil.copyfile(menu,dst/menu.name);shutil.copyfile(seq,dst/seq.name)
                         sd=report.get('sideDiagnostic',{});side=Path(profile)/'Aqua-own-desk-side.png'
                         if sd.get('passed') is not True:raise RuntimeError('Missing same-pose side review: '+str(sd.get('reason','unknown')))
                         if not side.is_file() or side.read_bytes()[:8]!=b'\x89PNG\r\n\x1a\n' or len(sd.get('panels',[]))!=3 or any(not q['matchingPoseAndMorphs'] or q['sourceFrameId'] not in {f['frameId'] for f in frames} for q in sd['panels']):raise RuntimeError('Side diagnostic does not match actual front frame sources')
@@ -528,7 +530,7 @@ def main():
                         (dst/'actual-native.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
                         if opts.transient_desk_evidence:
                             summary={'scope':'same actual packaged desktop NPR material and own desk; private non-input WebView2','sampledSwitches':report['sampledSwitches'],'cases':sorted(cases),'held':[{k:row[k] for k in ('case','heldFrames','feetDriftMm','contactSampled')} for row in held],'windowUnchanged':report['windowUnchanged'],'chatUnchanged':report['chatUnchanged'],'sideDiagnosticPassed':sd['passed'],'recordedFrames':len(report['videoFrames']),'physicalOsInput':False}
-                            (runtime/'desktop-texture-policy-interaction.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
+                            (runtime/('desktop-combined-q-package-interaction.json' if opts.expect_combined_q_desk_package else 'desktop-texture-policy-interaction.json')).write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
                 if opts.test_package_editor:
                     slip=Path(profile)/'editor-route-result.json'
                     receipt=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None
