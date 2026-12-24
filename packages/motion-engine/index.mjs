@@ -171,7 +171,13 @@ export function createMotionEngine(options = {}) {
     return [g.sway * bump, g.lift * bump];
   }
   let urgency = 0.5;
-  let lastFrame = null;
+  let lastFrame = null,contactBase=null;
+  // Only a drawn contact overlay needs a retained base. A model change can
+  // sample immediately between two physical ticks; it must never import the
+  // previous rig's arm/face, nor advance navigation or breathing to clear it.
+  function discardContactFrame(){
+    if(contactBase){lastFrame=contactBase;contactBase=null;}
+  }
   let stepCount = 0;
   let timestampMs = 0;
   let respiration = 0;
@@ -220,7 +226,7 @@ export function createMotionEngine(options = {}) {
     bodyGazeTarget = undefined;
     gazeOverride = undefined;
     postureGazeWeight = 1;
-    finEar = undefined;tactile.clear();embodiedTouch.clear();
+    finEar = undefined;tactile.clear();embodiedTouch.clear();contactBase=null;
     tail = undefined;
     cancelTailGesture(); gestureDirection = -1;
     tailSupport = false;
@@ -574,7 +580,12 @@ export function createMotionEngine(options = {}) {
     if(strideDriver)frame=strideDriver.after(frame,dt);
     const witness=typeof anatomicalWitness==='function'?anatomicalWitness:null;
     const beforeAnatomical=witness?anatomicalChannels(frame):null;
-    embodiedTouch.step(dt);embodiedTouch.apply(frame,{hasGaze:!!gazeTarget,footHeld});
+    embodiedTouch.step(dt);
+    contactBase=embodiedTouch.hasFrameLayer()?frame:null;
+    // Contact writes scalar joints and replaces the optional gaze/blend records;
+    // pose inputs, anatomical charts, physical root and immutable soles stay shared.
+    if(contactBase)frame={...frame};
+    embodiedTouch.apply(frame,{hasGaze:!!gazeTarget,footHeld});
     embodiedTouch.applyCheekPhrase(frame,dt,footHeld,!!activity,!!gazeTarget);
     if(witness)witness({timestampMs:frame.timestampMs,before:beforeAnatomical,after:anatomicalChannels(frame)});
     lastFrame = frame;
@@ -616,7 +627,7 @@ export function createMotionEngine(options = {}) {
     q[2] = targetY;
     q[1] = targetZ;
     v.fill(0);
-    lastFrame = constraints.relocate(q, v, phase, previousPosition);
+    contactBase=null;lastFrame = constraints.relocate(q, v, phase, previousPosition);
     lastFrame.timestampMs = timestampMs;
     return lastFrame;
   }
@@ -626,7 +637,7 @@ export function createMotionEngine(options = {}) {
   function interruptGroundRoute(position){
     if(!routeSupport||!routeCalibrated||!Array.isArray(position)||position.length!==3||!position.every(Number.isFinite)||position[1]!==0
         ||lastFrame.locomotion!=='ground'||!routeSupport.interrupt(position,lastFrame))return false;
-    const previous=lastFrame,old=[q[0],q[2],q[1]];
+    discardContactFrame();const previous=lastFrame,old=[q[0],q[2],q[1]];
     setTarget(position);q[0]=targetX;q[1]=targetZ;v[0]=v[1]=0;
     const rebased=constraints.rebaseGround(q,v,phase,old);
     lastFrame={...previous,...rebased,activityPose:previous.activityPose,
@@ -648,7 +659,7 @@ export function createMotionEngine(options = {}) {
       bindStride=ok&&typeof makeStride==='function'?makeStride:null;
       strideDriver=bindStride?bindStride():ok?(options.strideProgression??null):null;
       routeCalibrated=ok||options.requireRouteCalibration!==true;
-      if(!routeCalibrated){const {routeSupport:_,groundedGait:__,...pose}=lastFrame;lastFrame=pose;}
+      if(!routeCalibrated){discardContactFrame();const {routeSupport:_,groundedGait:__,...pose}=lastFrame;lastFrame=pose;}
       return ok;
     },
     interruptGroundRoute,
@@ -665,7 +676,7 @@ export function createMotionEngine(options = {}) {
     setCheekPhraseEnabled:enabled=>embodiedTouch.enableCheekPhrase(enabled),
     cheekPhraseBlocksActivity:embodiedTouch.cheekPhraseBlocksActivity,
     releaseCheekPhrase:embodiedTouch.releaseCheekPhrase,
-    clearTouch:({hard=false}={})=>{tactile.clear();embodiedTouch.clear(!hard);},
+    clearTouch:({hard=false}={})=>{tactile.clear();embodiedTouch.clear(!hard);if(hard)discardContactFrame();},
     setTailTarget,
     setTailIntent,
     setTailSupport:requested=>{tailSupport=requested===true&&!tail&&!activity;if(tailSupport)cancelTailGesture();return tailSupport;},

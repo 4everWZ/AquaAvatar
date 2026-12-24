@@ -169,5 +169,5 @@ export function createEmbodiedTouch(){
     }
     return frame;
   }
-  return {clear,offer,preview,cancelPreview,step,apply,enableCheekPhrase:phrase.enable,applyCheekPhrase:phrase.apply,releaseCheekPhrase:phrase.cancel,cheekPhraseBlocksActivity:phrase.blocksActivity};
+  return {clear,offer,preview,cancelPreview,step,apply,hasFrameLayer:()=>events.length>0||phrase.needsFrame(),enableCheekPhrase:phrase.enable,applyCheekPhrase:phrase.apply,releaseCheekPhrase:phrase.cancel,cheekPhraseBlocksActivity:phrase.blocksActivity};
 }

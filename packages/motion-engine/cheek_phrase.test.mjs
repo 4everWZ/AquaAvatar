@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCheekPhrase} from './cheek_phrase.mjs';
 import {createEmbodiedTouch} from './embodied_touch.mjs';
+import {createMotionEngine} from './index.mjs';
 const ground=()=>({locomotion:'ground',rootVelocity:[0,0,0],footContacts:{L:{planted:true},R:{planted:true}},activityPose:{read:0,eat:0,nap:0,seated:0},gaze:{yaw:0,pitch:0},blendShapes:{eyeYaw:0,eyePitch:0}});
 const hit=(side='R',extra={})=>({region:'face',side,gesture:'tap',...extra});
 function step(p,n,owner=false,state=ground){const rows=[];for(let i=0;i<n;i++)rows.push(p.apply(state(),1/60,false,owner));return rows;}
@@ -37,4 +38,25 @@ test('real owner cadence can recruit one hand from three same-region receipts, n
   touch.clear();frames(4);assert.equal(timeline.at(-1).cheekPhrase,undefined);
   realTap();frames(.4);assert.equal(starts,1);
  }
+});
+
+test('an immediate hard owner change keeps this physical tick but drops the actual previously presented face, free arm and gaze overlay',()=>{
+ const e=createMotionEngine({autoBlink:false,restYaw:0}),twin=createMotionEngine({autoBlink:false,restYaw:0});
+ for(const engine of [e,twin]){engine.setIntent({prompt:'idle',spatialTarget:[0,0,0]});engine.setCheekPhraseEnabled(engine===e?['R']:[]);}
+ let held=null,pre,comparison;
+ for(let tick=0;tick<320;tick++){
+   if(tick===170)for(const engine of [e,twin])assert.ok(engine.noteTouch('pet',{region:'face',side:'R',gesture:'rub',dwellMs:510,attentionOnly:true}));
+   const a=e.step(1/60,w=>pre=w.before);comparison=twin.step(1/60);
+   if(a.cheekPhrase?.phase==='hold'){held=a;break;}
+ }
+ assert.ok(held?.cheekPhrase?.weight>.98);
+ assert.ok(Math.abs(held.headRoll-pre.headRoll)>.02);
+ const clock=held.timestampMs; e.clearTouch({hard:true});
+ const now=e.getState().frame;assert.equal(now.timestampMs,clock);assert.deepEqual(now.rootPosition,held.rootPosition);
+ assert.deepEqual(now.footContacts,held.footContacts);assert.equal(now.tactile,undefined);assert.equal(now.cheekPhrase,undefined);
+ for(const k of ['headYaw','headPitch','headRoll','chestYaw','chestPitch','armPitchL','armPitchR','shoulderYawL','shoulderYawR'])assert.equal(now[k],pre[k]);
+ assert.equal(now.gaze.yaw,comparison.gaze.yaw);assert.equal(now.blendShapes.eyeYaw,comparison.blendShapes.eyeYaw);
+ assert.ok(held.cheekPhrase.weight>.98,'the already submitted frame is not mutated');
+ e.clearTouch({hard:true});assert.equal(e.getState().frame,now);
+ e.relocate([.3,0,-.2]);const moved=e.getState().frame;e.clearTouch({hard:true});assert.equal(e.getState().frame,moved);
 });

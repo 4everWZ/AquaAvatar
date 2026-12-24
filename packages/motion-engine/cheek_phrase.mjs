@@ -58,5 +58,5 @@ export function createCheekPhrase(){
   f.cheekPhrase={side:a.side,phase:a.phase,weight:w,lateral:canStand?-s*.006*(w+.25*notice):0};
   return f;
  }
- return {enable,reset,offer,cancel,apply,blocksActivity:()=>!!active};
+ return {enable,reset,offer,cancel,apply,needsFrame:()=>!!(pending||active),blocksActivity:()=>!!active};
 }
