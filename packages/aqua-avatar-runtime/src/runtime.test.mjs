@@ -33,7 +33,10 @@ import {
   setAquaSpaceMode,
   validateSpaceItem,
 } from './index.ts';
-import { buildPoseRotMap, evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples } from './pose_rotations.mjs';
+import { buildPoseRotMap, evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples, getGroundNeutralFootCalibration } from './pose_rotations.mjs';
+import { bindSoleRocker } from './sole_rocker_binding.mjs';
+import { footSkinSamples, skinSoleWitness } from './sole_probe.mjs';
+import { makeRockerProfile } from '../../motion-engine/stride_progression.mjs';
 import { parseGlbBrowser } from './preview_gl.mjs';
 import { createMotionEngine } from '../../motion-engine/index.mjs';
 
@@ -588,6 +591,11 @@ test('GLB 2.0 binary parser extracts geometry, skin, textures, morph targets, an
   const synthetic = buildSyntheticGlb();
   const asset = parseGlb(synthetic);
   const browserAsset = parseGlbBrowser(synthetic);
+  // Neither generic synthetic asset has a measured shoe surface. The
+  // optional browser-only rocker must decline without constructing a profile.
+  const noProfile = () => { throw new Error('unbound shoe profile'); };
+  assert.equal(bindSoleRocker(asset, noProfile), null);
+  assert.equal(bindSoleRocker(browserAsset, noProfile), null);
   assert.deepEqual(asset.nodes[0].seatFit,{radiusPerThigh:.527,dropPerThigh:.53});
   assert.deepEqual(browserAsset.nodes[0].seatFit,asset.nodes[0].seatFit);
   assert.equal(asset.meshes.length, 1);
@@ -940,18 +948,29 @@ test('actual r18/r17 GLB rigs maintain finite retargeted geometry, articulated t
     assert.ok(indexes.every(index => index >= 0));
     const getPositions = world => indexes.map(index => Array.from(world[index].slice(12, 15)));
     const rest = getPositions(evaluatePoseWorldMatrices(asset.nodes, {}));
-    const measured = { maxPlantedError: 0, maxKneeWidth: 0, maxLengthError: 0, minAnkleBelowHip: Infinity, minTailSkinY: Infinity };
+    const cal = getGroundNeutralFootCalibration(asset.nodes);
+    assert.ok(cal, model.form+' missing neutral foot calibration');
+    // The imported bind pose can have mismatched fore-aft ankle positions
+    // (the Mature models do). The authored neutral foot chart aligns them.
+    assert.ok(Math.abs(cal.legs.L.ankle[2]-cal.legs.R.ankle[2]) < .002,
+      model.form+' neutral ankle depth is asymmetric');
+    const leftIndex = rest[3][0] < rest[6][0] ? 3 : 6;
+    const feet = { L: indexes[leftIndex], R: indexes[leftIndex === 3 ? 6 : 3] };
+    const soles = footSkinSamples(asset, feet, m => /patent shoes|Shoes_01_CLOTH/i.test(m?.name ?? ''));
+    assert.ok(soles.L.length > 0 && soles.R.length > 0, model.form+' missing actual shoe witnesses');
+    assert.ok(bindSoleRocker(asset, makeRockerProfile), model.form+' measured rocker binding unavailable');
+    const measured = { maxPlantedError: 0, maxPlantedSoleError: 0, maxKneeWidth: 0, maxLengthError: 0, minAnkleBelowHip: Infinity, minTailSkinY: Infinity };
     const skinning = checkLegSkinning(asset, indexes);
     prepareTailFloorSamples(asset);
     checkTailArc(asset, model.form);
-    return { ...model, asset, getPositions, rest, measured, skinning };
+    return { ...model, asset, getPositions, rest, measured, skinning, cal, soles };
   });
   const modes = new Set();
   for (let tick = 0; tick < 1320; tick++) {
     if (stages.has(tick)) motion.setIntent({ prompt: 'move with tail', spatialTarget: stages.get(tick), urgency: .8 });
     const frame = motion.step(1 / 60);
     modes.add(frame.locomotion);
-    for (const { form, asset, getPositions, rest, measured } of assets) {
+    for (const { form, asset, getPositions, rest, measured, cal, soles } of assets) {
       const world = evaluatePoseWorldMatrices(asset.nodes, frame);
       assert.ok(world.every(matrix => matrix.every(Number.isFinite)), `${form} nonfinite bone matrix`);
       const posed = getPositions(world);
@@ -959,19 +978,26 @@ test('actual r18/r17 GLB rigs maintain finite retargeted geometry, articulated t
         measured.minTailSkinY = Math.min(measured.minTailSkinY, minimumTailSkinY(asset, world));
         assert.ok(measured.minTailSkinY > -.002, `${form} tail skin penetrated the floor`);
       }
-      // Transplant the controller's actual support coordinates into the
-      // measured model stance. During turns these need not retain the bind
-      // lateral offsets in the body frame.
+      // Map the controller's planted coordinates to the measured neutral
+      // ankle chart, including its calibrated fore-aft position; then
+      // independently check the actual indexed shoe surface at ground contact.
       const halfWidth = frame.footReferenceHalfWidth ?? .062;
-      const scale = Math.abs(rest[3][0] - rest[6][0]) / (2*halfWidth);
+      const scale = cal.scale * cal.half / halfWidth;
       const leftIndex = rest[3][0] < rest[6][0] ? 3 : 6;
       for (const [side, index] of [['L', leftIndex], ['R', leftIndex === 3 ? 6 : 3]]) {
         const foot = frame.footContacts[side];
         if (!foot.planted) continue;
         const neutral = side === 'L' ? -halfWidth : halfWidth;
         const root = frame.rootPosition;
-        const target = [rest[index][0]+(foot.x-root[0]-neutral)*scale, rest[index][1]+(foot.y-Math.max(0, root[1]))*scale, rest[index][2]+(foot.z-root[2])*scale];
+        const anchor = cal.legs[side].ankle;
+        const floor = (foot.y-Math.max(0, root[1]))*scale;
+        const target = [anchor[0]+(foot.x-root[0]-neutral)*scale, anchor[1]+floor, anchor[2]+(foot.z-root[2])*scale];
         measured.maxPlantedError = Math.max(measured.maxPlantedError, vecDistance(posed[index], target));
+        if (frame.locomotion === 'ground' && tick % 12 === 0) {
+          const sole = Math.min(...soles[side].map(terms => skinSoleWitness(terms, world)[1]));
+          measured.maxPlantedSoleError = Math.max(measured.maxPlantedSoleError, Math.abs(sole-floor));
+          assert.ok(measured.maxPlantedSoleError < .002, form+' planted shoe surface misses ground support');
+        }
       }
       const width = (a, b) => Math.hypot(a[0]-b[0], a[2]-b[2]);
       measured.maxKneeWidth = Math.max(measured.maxKneeWidth, width(posed[2], posed[5]));
