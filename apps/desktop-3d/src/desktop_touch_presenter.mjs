@@ -8,7 +8,7 @@ import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 export function createDesktopTouchPresenter({engine,invoke,read,surface,eligible,passive,gate,context,gaze,reflex,effects,flags,timing,contactCheck,gestureCheck}) {
   let lastSkin=null;
   const surfaceAt=(x,y)=>{
-    const {renderer,frame}=surface(),hit=renderer.contactAt(x,y);
+    const {renderer,frame,pickBall}=surface(),hit=renderer.contactAt(x,y,pickBall?.());
     lastSkin={x,y,owner:renderer,pose:frame,hit};return hit;
   };
   const ownedDetail=p=>{

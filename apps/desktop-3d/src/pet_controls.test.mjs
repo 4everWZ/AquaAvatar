@@ -32,9 +32,9 @@ function fixture(t,{passiveTest=false,dragStart=null}={}) {
   }
   let clock=0,allowed=true,detail=point=>({broadPart:point.part,region:point.part==='head'?'head-top':'torso',side:'center'});
   let locked = false, ink = (x,y) => x >= .35 && x <= .65 && y >= .2 && y <= .8 ? 'body' : null
-  const seen = {touch:[], drag:0, bubble:[], edit:[]}, points=[]
+  const seen = {touch:[], drag:0, bubble:[], edit:[]}, points=[];let ballKey="1";const nudges=[];
   const ui = {verifying:true, doubleClickMs:100, prefs:() => ({lock:locked}), ink:(x,y) => ink(x,y),
-    touch:async (kind,point) => {seen.touch.push(kind);points.push(point)},  drag:async () => {seen.drag++;return dragStart?.()},
+    ballToken:()=>ballKey,nudgeBall:key=>nudges.push(key), touch:async (kind,point) => {seen.touch.push(kind);points.push(point)},  drag:async () => {seen.drag++;return dragStart?.()},
     bubble:async action => {seen.bubble.push(action)}, edit:async enabled => {seen.edit.push(enabled)},
     editorInk:()=>({left:.35,right:.65,top:.2,bottom:.8,hit:point=>Boolean(ink(point[0],point[1]))}),
     visible:async () => {}, pointer:(p,busy)=>pointerSignals.push({p,busy}), error:error => {throw error}}
@@ -52,7 +52,7 @@ function fixture(t,{passiveTest=false,dragStart=null}={}) {
   }
   const tap=(x,y) => {pointer('pointerdown',x,y); pointer('pointerup',x,y)}
   const settleSingles=()=>new Promise(resolve=>setTimeout(resolve,180)); // 100ms native pairing window + 40ms delivery margin
-  return {seen,points,pointer,tap,settleSingles,controls,native,pointerSignals,passive,releases,capture(){captured=true;},
+  return {seen,points,pointer,tap,settleSingles,controls,native,pointerSignals,passive,releases,nudges,setBallKey:k=>ballKey=k,capture(){captured=true;},
     setTime(v){clock=v},setAllowed(v){allowed=v},setDetail(fn){detail=fn},
     async free(x,y,at,opts={}){clock=at;pointer('pointermove',x,y,{buttons:0,...opts});return controls.probe([x/640,y/520]);},
     async sample(x,y,at){clock=at;return controls.probe([x/640,y/520]);},
@@ -311,4 +311,16 @@ test('early owner drag cancellation while native begin is pending cannot move or
   start({move:async()=>calls.push('move'),end:async()=>calls.push('end')});
   await turn();await turn();f.pointer('pointerup',370,310);await turn();
   assert.deepEqual(calls,['end']);assert.deepEqual(f.seen.touch,[]);
+});
+
+test('direct ball ownership consumes only a matched press/release, no body or drag',async t=>{
+ const f=fixture(t);f.setInk((x,y)=>x<.2?'hand-ball':x>.4&&x<.6?'body':null);
+ assert.equal(await f.controls.probe([.1,.5]),false);assert.equal(await f.controls.probe([.3,.5]),true);
+ f.tap(64,260);assert.deepEqual(f.nudges,['1']);
+ f.pointer('pointerdown',64,260);f.pointer('pointermove',80,260);f.pointer('pointerup',64,260);
+ f.pointer('pointerdown',64,260);f.setBallKey('2');f.pointer('pointerup',64,260);
+ f.pointer('pointerdown',64,260);f.pointer('pointerup',320,260);
+ f.pointer('pointerdown',64,260);f.pointer('pointercancel',64,260);f.pointer('pointerup',64,260);
+ f.pointer('dblclick',64,260);f.pointer('contextmenu',64,260);
+ assert.deepEqual(f.nudges,['1']);assert.deepEqual(f.seen,{touch:[],drag:0,bubble:[],edit:[]});
 });

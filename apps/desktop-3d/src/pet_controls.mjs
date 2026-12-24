@@ -28,7 +28,7 @@ export function installControls(ui) {
   const toolbar = $('.pet-dock'), editor = $('.editor'), more = $('#controls');
   const contact = petGesture(gesture());
   let pressCanvas=null,pressPart=null,pressPoint=null,pressStart=null,headSpan=null,strokePoint=null,pressAt=0;
-  let dragPress=null;
+  let dragPress=null,lastBallPress=false,priorBallPress=false;
   // Pointer capture remains on the owned canvas. At most one native position
   // request is outstanding; subsequent physical move events coalesce, without
   // queuing stale positions or letting release become a tap.
@@ -152,6 +152,7 @@ export function installControls(ui) {
     try {
       const part=ui.ink(p.x,p.y);
       if(!part)return null;
+      if(part==='hand-ball'){const token=ui.ballToken?.();return token?{...p,part,token}:null;}
       const point={...p,part},detail=contactDetail(point);
       return detail?{...point,detail}:point;
     }
@@ -319,12 +320,13 @@ export function installControls(ui) {
   document.addEventListener('contextmenu', event => {
     if (!event.target.matches('canvas')) return;
     event.preventDefault();
-    if (editorPoint([event.clientX/innerWidth,event.clientY/innerHeight]) || inkAt(event)) edit(true);
+    const surface=inkAt(event);
+    if (editorPoint([event.clientX/innerWidth,event.clientY/innerHeight]) || (surface && surface.part!=='hand-ball')) edit(true);
   });
   document.addEventListener('dblclick',event=>{
     resetPassive('dblclick',event);if(editing()||pressed||event.target!==$('canvas'))return;
     const point=inkAt(event);
-    if(point)taps.double({canvas:event.target,part:point.part,point});
+    if(point&&point.part!=='hand-ball'&&!lastBallPress&&!priorBallPress)taps.double({canvas:event.target,part:point.part,point});
   });
   // Lazily bracket the actual horizontal head chord on the first meaningful
   // move, with at most ten one-pixel contact probes per gesture. A narrow fringe
@@ -346,9 +348,10 @@ export function installControls(ui) {
     const point=editing()?null:inkAt(e);
     if(!editing()&&!point){clearPress();return;}
     if(pressed)clearPress();
-    if(point)ui.onBodyPress?.(); // A real character hit; merely hovering a menu, a prop or a transparent pixel does not dismiss a rest.
+    priorBallPress=lastBallPress;lastBallPress=point?.part==='hand-ball';
+    if(point&&point.part!=='hand-ball')ui.onBodyPress?.(); // A real character hit; merely hovering a menu, a prop or a transparent pixel does not dismiss a rest.
     pressed=true;pressCanvas=e.target;pressPart=point?.part;pressPoint=point;pressStart=e;pressAt=reactionNow();headSpan=strokePoint=null;
-    const paired=point?taps.hold({canvas:pressCanvas,part:pressPart,point}):false;
+    const paired=point&&point.part!=='hand-ball'?taps.hold({canvas:pressCanvas,part:pressPart,point}):false;
     if(point)try{armLeafHold(e,point,paired);}catch(error){stopLeafHold();ui.error(error);}
     close();
     contact.begin(e,editing(),innerWidth,{part:pressPart,locked:ui.prefs().lock});
@@ -364,6 +367,7 @@ export function installControls(ui) {
     if(!contact.matches(e))return;
     if(!(e.buttons&1)){clearPress();return;}
     if(pressCanvas!==$('canvas')||e.target!==pressCanvas){resetInput('pressed-canvas-changed');return;}
+    if(pressPart==='hand-ball'){if(Math.hypot(e.screenX-pressStart.screenX,e.screenY-pressStart.screenY)>8)clearPress();return;}
     if(leafSeed&&Math.hypot(e.screenX-leafSeed.x,e.screenY-leafSeed.y)>6){leafConsumed=true;stopLeafHold();}
     let point=null,inside=true;
     if(pressPart==='head'){
@@ -390,6 +394,13 @@ export function installControls(ui) {
     if(finishDrag(e.pointerId)){resetPassive('drag-release',e);return;}
     if(!contact.matches(e))return;
     resetPassive('pointerup',e);
+    if(pressPart==='hand-ball'){
+      const initial=pressPoint,point=pressCanvas===e.target&&inkAt(e),start=pressStart;
+      clearPress();
+      if(point?.part==='hand-ball'&&point.token===initial.token&&reactionNow()-pressAt<=500&&Math.hypot(e.screenX-start.screenX,e.screenY-start.screenY)<=8)
+        Promise.resolve(ui.nudgeBall?.(initial.token)).catch(ui.error);
+      return;
+    }
     const consumed=leafConsumed;const result=contact.finish(e),canvas=pressCanvas,part=pressPart,stroke=strokePoint,initial=pressPoint;
     const point=result==='tap'&&canvas===e.target&&canvas===$('canvas')&&inkAt(e);
     const accepted=point&&point.part===part&&contactIdentity(point.detail)===contactIdentity(initial?.detail)?detailed(point,'tap'):null;
@@ -496,11 +507,11 @@ export function installControls(ui) {
       if(diag)diag({kind:'probeBeforePointer',at:performance.now(),mouse:!!mouse,mouseCanvasId:canvasId(mouse?.canvas),currentCanvasId:canvasId($('canvas')),focused:document.hasFocus(),hidden:document.hidden,ink:ink??null,controls:!!controls,point:!!point,delta:mouse&&point?Math.hypot(point[0]*innerWidth-mouse.client[0],point[1]*innerHeight-mouse.client[1]):null});
       ui.pointer(editing() || pressed || dock || element?.closest('#controls,.toy-bead') ? null : point,!!(editing()||controls||ink),idleSample(true));
       if(diag)diag({kind:'probeAfterPointer',at:performance.now(),mouse:!!mouse});
-      hover(!!(dock || bridge || ink));
+      hover(!!(dock || bridge || ink&&ink!=='hand-ball'));
       // While outside, keep the window passive until the next confirmed hit.
       const ignore = !controls && !ink;
       if (pass !== ignore) pass = await invoke('set_click_through', { enabled: ignore });
-      if(pass===false&&!controls&&!ignore){
+      if(pass===false&&!controls&&!ignore&&ink!=='hand-ball'){
         try{reactToPassive(point,ink,element);}catch(error){resetPassive('passive-exception');ui.error(error);}
       }else {if(diag)diag({kind:'routeRejected',pass,controls:!!controls,ignore,dock:!!dock,bridge:!!bridge,ink:ink??null});resetPassive('probe-route-rejected');}
       lost=false;return pass;

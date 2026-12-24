@@ -39,6 +39,13 @@ pub(crate) fn packaged_air_ball_check()->bool{packaged_preview_check("--with-air
 #[cfg(feature = "desktop-tauri")]
 pub(crate) fn packaged_body_check()->bool{packaged_preview_check("--with-reading-body-tap")}
 #[cfg(feature = "desktop-tauri")]
+pub(super) fn direct_ball_pointer_check()->bool{
+    let args=std::env::args().skip(1).collect::<Vec<_>>();
+    let exact=["--verify-actions","--require-isolated-preview","--with-air-ball","--with-direct-hand-ball"];
+    args.len()==exact.len() && exact.iter().all(|flag|args.iter().any(|arg|arg==flag))
+        && packaged_air_ball_check() && crate::bubble_edge::host::on_named_non_input_scratch_desktop() && scratch_review_profile().is_some()
+}
+#[cfg(feature = "desktop-tauri")]
 fn anatomical_touch_args(args:&[String])->bool {
     let flags=["--verify-actions","--require-isolated-preview","--with-reading-body-tap","--with-anatomical-touch"];
     args.len()==flags.len() && flags.iter().all(|flag|args.iter().any(|arg|arg==flag))
@@ -86,10 +93,15 @@ fn anatomical_touch_requires_exact_isolated_args() {
 pub(super) async fn anatomical_mouse(window:Window,state:State<'_,DesktopHostState>,action:String,point:[f64;2])->Result<serde_json::Value,String>{
     use windows_sys::Win32::{Foundation::{HWND,LPARAM,POINT,RECT,WPARAM},Graphics::Gdi::ScreenToClient,UI::WindowsAndMessaging::*};
     use std::sync::mpsc;
-    if window.label()!="main" || !state.preview_air_ball || !anatomical_touch_check()
+    if window.label()!="main" || !state.preview_air_ball || !(anatomical_touch_check() || direct_ball_pointer_check())
         || window.app_handle().config().identifier!=super::PREVIEW_ID
         || !point.iter().all(|v|v.is_finite()&&*v>=0.&&*v<1.)
         || !(matches!(action.as_str(),"move"|"down"|"up") || action=="browser-move"&&anatomical_passive_browser_path()) {return Err("private anatomical mouse fixture only".into());}
+    if direct_ball_pointer_check(){
+        use std::sync::atomic::{AtomicU32,Ordering};
+        static BALL_MESSAGES:AtomicU32=AtomicU32::new(0);
+        if !matches!(action.as_str(),"down"|"up") || BALL_MESSAGES.fetch_update(Ordering::AcqRel,Ordering::Acquire,|n|(n<6).then_some(n+1)).is_err(){return Err("bounded direct-ball fixture only".into());}
+    }
     if action=="browser-move"{return anatomical_browser_move(window,point).await;}
     if anatomical_passive_browser_path(){
         use std::sync::atomic::{AtomicU32,Ordering};
@@ -112,7 +124,7 @@ pub(super) async fn anatomical_mouse(window:Window,state:State<'_,DesktopHostSta
     let main=window.clone();let (tx,rx)=mpsc::sync_channel(1);
     window.run_on_main_thread(move||{
         let run=||->Result<serde_json::Value,String>{
-            if !anatomical_touch_check(){return Err("private desktop no longer owned".into());}
+            if !(anatomical_touch_check() || direct_ball_pointer_check()){return Err("private desktop no longer owned".into());}
             let root=main.hwnd().map_err(|e|e.to_string())?.0 as HWND;
             let origin=main.inner_position().map_err(|e|e.to_string())?;
             let size=main.inner_size().map_err(|e|e.to_string())?;

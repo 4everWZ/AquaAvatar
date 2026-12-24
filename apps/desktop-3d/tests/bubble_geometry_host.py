@@ -156,6 +156,7 @@ def main():
     parser.add_argument('--with-anatomical-passive-diagnostic',action='store_true',help='Short passive eligibility/origin/probe diagnostics; not semantic acceptance.')
     parser.add_argument('--with-anatomical-passive-browser-input',action='store_true',help='Local controller software browser move plus separate Win32 real-leave negative, no physical OS cursor claim.')
     parser.add_argument('--test-package-editor',action='store_true',help='Run the private native routing and scale-anchor fixture on the actual isolated preview executable.')
+    parser.add_argument('--with-direct-hand-ball',action='store_true',help='Short isolated mature direct pointer sphere receipt (owned child only).')
     parser.add_argument('--with-own-hand-journey',action='store_true',help='Observe the real offline walk, independently measured HWND arrival and one autonomous hand-toy contact after an owner demonstration. No clock advance or injected outcome.')
     parser.add_argument('--gesture-support-rig',action='store_true',help='Gestures only: use the two allowlisted private organic-Y rigs to exercise genuinely established tail support.')
     parser.add_argument('--surface-flow',action='store_true',help='Run the private staged, target-relative Q approach and independently measured visible support.')
@@ -213,6 +214,7 @@ def main():
     if opts.with_anatomical_passive_browser_input and not opts.with_anatomical_passive_path:parser.error('--with-anatomical-passive-browser-input requires the passive path')
     if opts.test_package_editor and (not opts.package or opts.test_package_air_ball or opts.test_package_body): parser.error('--test-package-editor requires its own --package replay')
     if opts.test_package_air_ball and not opts.package: parser.error('--test-package-air-ball requires --package')
+    if opts.with_direct_hand_ball and (not opts.test_package_air_ball or not opts.system_renderer or opts.with_own_hand_journey or opts.gesture_support_rig or opts.air_ball):parser.error('--with-direct-hand-ball requires separate packaged system-renderer hand-toy replay')
     if opts.with_own_hand_journey and not (opts.air_ball or opts.test_package_air_ball): parser.error('--with-own-hand-journey requires --air-ball or --test-package-air-ball')
     if opts.gesture_support_rig and not opts.gestures: parser.error('--gesture-support-rig requires --gestures')
     if opts.surface_preview_model and not (opts.ledge_cadence and opts.system_renderer and opts.surface_trace and opts.surface_pipe and opts.surface_flow):parser.error('--surface-preview-model requires --ledge-cadence --system-renderer --surface-trace --surface-pipe --surface-flow')
@@ -290,6 +292,7 @@ def main():
             flag+=' --with-editor-routing'
     if opts.gesture_support_rig: flag+=' --with-established-gesture-support'
     if opts.with_own_hand_journey: flag+=' --with-own-hand-journey'
+    if opts.with_direct_hand_ball: flag+=' --with-direct-hand-ball'
     if not exe.is_file():
         raise SystemExit('Build the desktop-tauri debug executable first.')
     name = f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'
@@ -918,6 +921,16 @@ def main():
                     if result.value or not receipt or receipt.get('passed') is not True:
                         raise RuntimeError('Packaged hand-toy interaction failed: '+str((receipt or {}).get('report','no verified receipt')))
                     witness=json.loads(receipt['report'])
+                    if opts.with_direct_hand_ball:
+                        direct=witness['direct'];neg=direct['negative']
+                        assert direct['form']=='mature' and direct['revision']==2 and direct['nudges']==1 and direct['chatTurnsAdded']==0 and not any(direct['body'].values())
+                        assert direct['route'] is False and neg['route'] is True and direct['receipt']['lease']==direct['lease'] and direct['receipt']['spent'] is True
+                        assert all(direct[k]['trusted'] and direct[k]['part']=='hand-ball' and direct[k]['posted'] for k in ('down','up'))
+                        assert all(neg[k]['trusted'] and neg[k]['part'] is None and neg[k]['posted'] for k in ('down','up'))
+                        dst=runtime/'hand-play-initiative'/'direct-pointer';dst.mkdir(parents=True,exist_ok=True)
+                        (dst/'actual-native.json').write_text(json.dumps(witness,ensure_ascii=False,indent=2),encoding='utf-8')
+                        print('Verified direct mature hand-ball nudge before hand contact and blank click-through; owned child messages only.',flush=True)
+                        return result.value
                     marker=exe.parent/'models'/'walking-profile.json' if opts.package else None
                     rounded_tail=bool(marker and marker.is_file() and json.loads(marker.read_text(encoding='utf-8-sig')).get('profile')=='r18-contact-phase-mature-rounded')
                     for form in ('chibi','mature'):

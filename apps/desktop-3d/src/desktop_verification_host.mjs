@@ -139,9 +139,9 @@ export async function runDesktopVerification(kind,status,h,p={}){
     case 'idle-resources':return runIdle(status,h,p);
     case 'desk':return runDesk(status,h,p);
     case 'air-ball':{
-      h.setStage('private native air ball');wire();await permit(true);await poll();
+      h.setStage('private native air ball');const direct=status.directBallPointerCheck===true?{attempts:0,receipts:0,accepted:0,bubbleRequests:0,bubbleReceipts:0,dragRequests:0,reflections:0}:null;if(direct)wire(posture,null,direct);else wire();await permit(true);await poll();
       const {checkAirBall}=await import('./check_air_ball.mjs');
-      const result=await checkAirBall({form:h.form,offerStatus:p.offerStatus,saveSheet:status.airBallLocalSheet===true,ownJourney:status.ownAirJourneyCheck===true,privatePointerOutside:p.privatePointerOutside,captureContact:p.captureContact,followTravel:p.followTravel,lookState:p.lookState,restProfile:status.anatomicalRestProfile,asset:h.asset,camera:()=>h.renderer().viewProjection(),drawn:q=>h.renderer().readDrawnSurface(q),invoke,posture,switchForm,nav,poll,step:h.step,render:h.draw,project:q=>h.renderer().projectPoint(q),trace:p.trace,view:p.view,active:p.active,frame:h.frame,controls:h.controls(),state:p.state,cancel:p.cancel,chat:()=>h.controls().command('chat'),close:()=>h.bubble('close')});
+      const result=await checkAirBall({direct,hit:(x,y)=>h.renderer().contactAt(x,y,p.pickBall?.()),doubleClickMs:h.doubleClickMs,form:h.form,offerStatus:p.offerStatus,saveSheet:status.airBallLocalSheet===true,ownJourney:status.ownAirJourneyCheck===true,privatePointerOutside:p.privatePointerOutside,captureContact:p.captureContact,followTravel:p.followTravel,lookState:p.lookState,restProfile:status.anatomicalRestProfile,asset:h.asset,camera:()=>h.renderer().viewProjection(),drawn:q=>h.renderer().readDrawnSurface(q),invoke,posture,switchForm,nav,poll,step:h.step,render:h.draw,project:q=>h.renderer().projectPoint(q),trace:p.trace,view:p.view,active:p.active,frame:h.frame,controls:h.controls(),state:p.state,cancel:p.cancel,chat:()=>h.controls().command('chat'),close:()=>h.bubble('close')});
       return h.report(result);
     }
     case 'stomach':{

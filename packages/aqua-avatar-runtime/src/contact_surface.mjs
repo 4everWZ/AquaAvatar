@@ -79,7 +79,7 @@ export function createContactReader(gl) {
   function dispose(){gl.deleteRenderbuffer(depth);gl.deleteRenderbuffer(color);gl.deleteFramebuffer(fb);}
   function decode(data,i=0){
     const r=data[i],g=data[i+1],b=data[i+2],alpha=data[i+3];
-    const part=alpha<=6?null:r>240&&g>240&&b>240?'prop':r>240?'head':b>240?'tail':g>240?'body':null;
+    const part=alpha<=6?null:r>=126&&r<=129&&g<=1&&b>=126&&b<=129?'hand-ball':r>240&&g>240&&b>240?'prop':r>240?'head':b>240?'tail':g>240?'body':null;
     const detail=regionForCode(part==='tail'?g:b,part);
     return detail?{part,alpha,detail}:{part,alpha};
   }

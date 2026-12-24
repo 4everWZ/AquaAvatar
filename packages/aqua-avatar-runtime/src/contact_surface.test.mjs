@@ -12,10 +12,12 @@ test('a horizontal strip keeps exact single-ray labels, source order, occlusion 
     checkFramebufferStatus:()=>3,clearColor(){},depthMask(){},clear(){},deleteRenderbuffer(){},deleteFramebuffer(){},
     viewport(x,y,w,h){origin=-x;viewports.push([x,y,w,h]);},
     readPixels(x,y,w,h,format,type,out){reads.push(w);for(let i=0;i<w;i++){
-      const color=[[0,0,0,0],[255,0,0,255],[0,255,0,224],[0,0,255,255],[255,255,255,255],[255,0,0,6]][(origin+i)%6];out.set(color,4*i);
+      const color=origin+i===2110?[128,0,127,255]:origin+i===2111?[128,0,127,6]:[[0,0,0,0],[255,0,0,255],[0,255,0,224],[0,0,255,255],[255,255,255,255],[255,0,0,6]][(origin+i)%6];out.set(color,4*i);
     }}};
   const probe=createContactReader(gl),W=2200,H=15,us=[.5/ W,1.5/W,2.5/W,3.5/W,4.5/W,5.5/W,1.5/W,2100.5/W,-.1,1,NaN];
   const draw=()=>{draws++;},expected=us.map(u=>probe.read(u,.4,W,H,draw));
+  assert.equal(probe.read(2110.5/W,.4,W,H,draw).part,'hand-ball');
+  assert.equal(probe.read(2111.5/W,.4,W,H,draw).part,null);
   reads.length=0;draws=0;
   assert.deepEqual(probe.row(us,.4,W,H,draw),expected);assert.deepEqual(reads,[6,1]);assert.equal(draws,2);
   assert.deepEqual(probe.row(us.slice(0,7),.4,W,H,draw).map(q=>q.part),[null,'head','body','tail','prop',null,'head']);

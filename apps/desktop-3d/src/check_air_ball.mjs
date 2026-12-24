@@ -1,5 +1,5 @@
 import {getAirBallArmBindings} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
-import {matureTailRestWitness} from './check_anatomical_touch.mjs';
+import {freshPointerEvent,matureTailRestWitness} from './check_anatomical_touch.mjs';
 import {ROUNDED_CONTACT_PHASE_PROFILE} from './walking_profile.mjs';
 import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 const subtract=(a,b)=>a.map((x,i)=>x-b[i]),dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
@@ -346,6 +346,69 @@ export async function checkAirBall(h){
   const look=await attention?.finish(spent,hit);
   rows.push({form,case:'spontaneous hand play after real walk',attention:look,input:'cursor leaves own isolated window after an explicit, visibly completed demonstration',source:'offline',durationSec:elapsed,ownerLease,ownLease:spent.lease,actualWindowTravel:delta,arrival:recorded,contact:hit,chatTurnsAdded:after.messages.length-counter,
    journeyPictures:{from:t0,walking:walkImage.anchor,duringLocomotion:'ground',legSwing:[walkImage.legSwingL,walkImage.legSwingR],speed:walkImage.speed,progress:walkImage.progress,offeredAt:at,receiptLease:contactImage.request.lease,receiptTriangle:contactImage.request.triangle,receiptProjected:contactImage.uv}});
+ }
+ // Separate short owned-child input replay; normal hand/initiative matrix is unchanged.
+ if(h.direct){
+  await ready('mature');h.trace();
+  const before=(await h.invoke('desktop_status')).chat,c=document.querySelector('canvas'),box=c.getBoundingClientRect(),events=[];
+  const viewport=p=>[(box.left+p[0]*box.width)/innerWidth,(box.top+p[1]*box.height)/innerHeight];
+  const onCanvas=p=>document.elementFromPoint(box.left+p[0]*box.width,box.top+p[1]*box.height)===c;
+  let seq=0,run=true,timer=null,last=performance.now(),fault=null;
+  const listen=e=>{
+   const p=[(e.clientX-box.left)/box.width,(e.clientY-box.top)/box.height];
+   events.push({seq:++seq,type:e.type,trusted:e.isTrusted,canvas:e.target===c,p,buttons:e.buttons,part:e.target===c?h.hit(...p).part:null,at:performance.now()});
+  };
+  async function send(type,p,buttons){
+   const n=seq,at=performance.now(),action=type==='pointerdown'?'down':'up';
+   const posted=await h.invoke('verify_anatomical_mouse',{action,point:viewport(p)});
+   assert(posted.posted&&posted.class==='Chrome_RenderWidgetHostHWND','not owned child input');
+   const find=()=>freshPointerEvent(events,n,type,p,[box.width,box.height],true,buttons);
+   while(!find()&&performance.now()-at<380)await sleep(5);
+   assert(find(),'no fresh trusted child '+type);
+   return {...find(),posted:posted.posted};
+  }
+  function tick(){
+   if(!run)return;
+   try{const now=performance.now();h.step(Math.max(0,(now-last)/1000));last=now;h.render();}
+   catch(e){fault=String(e);run=false;return;}
+   timer=setTimeout(tick,16);
+  }
+  for(const t of ['pointerdown','pointerup'])document.addEventListener(t,listen,true);
+  let downAttempt=null;
+  try{
+   // Same normal rendered offer, then continuously run elapsed-time fixture
+   // stepping while messages/acknowledgements cross the owned WebView.
+   const old=await offer('direct owner pointer');const started=performance.now(),center=h.project(old.center);
+   assert(center,'actual ball is not projected');last=performance.now();timer=setTimeout(tick,16);
+   const samples=[center,...[2,4].flatMap(r=>[[r,0],[-r,0],[0,r],[0,-r]].map(([x,y])=>[center[0]+x/box.width,center[1]+y/box.height]))];
+   const point=samples.find(p=>p.every(v=>v>=0&&v<1)&&onCanvas(p)&&h.hit(...p).part==='hand-ball');
+   assert(point,'no exposed actual sphere pixel before hand arrival');
+   assert(await h.controls.probe(viewport(point))===false,'native route did not accept visible ball pixel');
+   assert(h.state()?.revision===old.revision&&!h.state()?.spent,'hand beat the user before press');
+   downAttempt=point;const down=await send('pointerdown',point,1),up=await send('pointerup',point,0);downAttempt=null;
+   assert(down.part==='hand-ball'&&up.part==='hand-ball','not two actual current sphere hits');
+   await waitFor(()=>h.state()?.spent,'no native direct nudge');
+   const spent=h.state();assert(spent.lease===old.lease&&spent.revision===old.revision+1&&same(spent.from,old.center),'wrong direct nudge receipt');
+   const report={form:'mature',point,lease:old.lease,revision:spent.revision,elapsedMs:Math.round(performance.now()-started),down,up,route:false};
+   // Natural retirement, while the same actual simulation continues, never
+   // forcing a freeze or extending lease just to fit the client messages.
+   await waitFor(()=>!h.active(),'direct nudge did not naturally retire');
+   const blank=[point,[.02,.02],[.98,.02],[.02,.98],[.98,.98]].find(p=>onCanvas(p)&&h.hit(...p).part===null);
+   assert(blank,'no actual blank control');
+   assert(await h.controls.probe(viewport(blank))===true,'blank must remain click-through');
+   // Child message intentionally bypasses the ordinary OS hit route to test
+   // that an old/transparent pixel itself cannot restart a nudge.
+   downAttempt=blank;const badDown=await send('pointerdown',blank,1),badUp=await send('pointerup',blank,0);downAttempt=null;
+   assert(badDown.part===null&&badUp.part===null,'blank acquired a solid hit');
+   await sleep(Math.max(100,Math.min(5000,h.doubleClickMs??500))+100);
+   const after=(await h.invoke('desktop_status')).chat,trace=h.trace(),nudges=trace.filter(e=>e.stage==='direct nudge');
+   assert(!fault&&!h.active()&&nudges.length===1&&nudges[0].lease===old.lease&&!trace.some(e=>e.stage==='contact'),'contact won or duplicate nudge');
+   assert(Object.values(h.direct).every(n=>n===0)&&same(before.world_state.interactions,after.world_state.interactions)&&before.messages.length===after.messages.length,'unexpected body/drag/relationship/chat side effect');
+   return {scope:'owned child trusted pointer messages, elapsed actual fixture body/render clock; no global input or synthetic DOM pointer',direct:{...report,receipt:spent,nudges:nudges.length,nativeNudgeMs:nudges[0].ms,body:h.direct,chatTurnsAdded:after.messages.length-before.messages.length,negative:{point:blank,route:true,down:badDown,up:badUp,oldPoint:same(blank,point)}}};
+  }finally{
+   run=false;clearTimeout(timer);if(downAttempt)try{await h.invoke('verify_anatomical_mouse',{action:'up',point:viewport(downAttempt)});}catch{}
+   for(const t of ['pointerdown','pointerup'])document.removeEventListener(t,listen,true);
+  }
  }
  for(const form of ['chibi','mature']){
   await ready(form);const freeArmAtOffer=h.frame()?.emptyHandLayout===1;h.trace();const start=await offer('first hand'),before=(await h.invoke('desktop_status')).chat;picture(form,0,'Offered',start.center);

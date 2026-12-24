@@ -11,6 +11,10 @@ export function createAirBallInteraction({request,ready,notice=()=>{},now=()=>pe
  let ball=null,proposal=null,quiet=false,pendingOwn=null,serial=0,phase='idle',started=0,weight=0,shownWeight=0,releaseAt=0,releaseWeight=0,previous=null,outside=null,submitted=false,fadeAt=0;
  // The optional gaze owner is tied to this offer and a real, current draw.
  let lookView=null,lookAt=-Infinity,looking=false,lookBlocked=false;
+ let tapDraw=null,tapAt=-Infinity;
+ function markDraw(pictured){tapDraw=lookView?.value===pictured?pictured:null;tapAt=now();}
+ function pickable(){return ball&&!quiet&&!ball.spent&&!submitted&&ready()&&now()-started<=1800&&now()-tapAt<=200&&tapDraw===lookView?.value&&lookView?.serial===serial&&lookView?.revision===ball.revision?tapDraw:null;}
+ function tapToken(){return pickable()?serial+':'+ball.lease+':'+ball.revision:null;}
  function clearLook(){lookView=null;lookAt=-Infinity;if(looking){looking=false;onLook(null);}}
  function interruptLook(){lookBlocked=true;clearLook();}
  function lookEligible(){return !!ball&&!lookBlocked&&ready()&&(ball.spent?now()-fadeAt<=500:now()-started<=1800);}
@@ -87,11 +91,13 @@ export function createAirBallInteraction({request,ready,notice=()=>{},now=()=>pe
    update(result);if(result?.spent)observe({stage:'contact',side:proposal?.side,ms:now()-started,distance:verified.distance,radius:expected.radius,previous:verified.previous?dist(verified.previous,expected.center):prior.distance,visiblePixels:verified.visiblePixels??null,clearance:verified.clearance,mesh:verified.mesh,primitive:verified.primitive,triangle:verified.triangle,...(captureMaterial?{materialEvidence:receiptBound?{...m,receiptRevision:result.revision}:null}:{})});return !!result?.spent;
   }catch(error){observe({stage:'rejected',ms:now()-started,reason:String(error),distance:current.distance,old:prior.distance});if(showNotices&&token===serial)notice('浮泡已离开。');return false;}
  }
- async function nudge(){
-  if(!ball||ball.spent||!ready())return false;
+ async function nudge(expected=null){
+  if(!ball||ball.spent||!ready()||(expected!==null&&expected!==tapToken()))return false;
   const old=ball,token=serial;release();submitted=true;
   const result=await request({kind:'nudge',lease:old.lease,revision:old.revision});
-  if(token!==serial||!ball||!ready())return false;update(result);return !!result?.spent;
+  if(token!==serial||!ball||!ready())return false;
+  if(expected!==null&&result?.lease===old.lease&&result.revision===old.revision+1&&result.spent)observe({stage:'direct nudge',lease:result.lease,revision:result.revision,ms:now()-started});
+  update(result);return !!result?.spent;
  }
  function view(){
   if(!ball)return null;
@@ -99,5 +105,5 @@ export function createAirBallInteraction({request,ready,notice=()=>{},now=()=>pe
   const value={center:ball.spent&&finite3(ball.from)?mix(ball.from,ball.center,smooth((now()-fadeAt)/900)):ball.center,radius:ball.radius,handToy:true};
   lookView={value,serial,revision:ball.revision};return value;
  }
- return {offer,update,body,afterRender,afterDraw,beforeStep,interruptLook,nudge,cancel,cancelOwn:()=>{if((ball&&quiet)||pendingOwn===serial)cancel();},view,canOffer:()=>!ball&&!!ready(),active:()=>!!ball,state:()=>ball?structuredClone(ball):null};
+ return {offer,update,body,afterRender,afterDraw,markDraw,pickable,tapToken,beforeStep,interruptLook,nudge,cancel,cancelOwn:()=>{if((ball&&quiet)||pendingOwn===serial)cancel();},view,canOffer:()=>!ball&&!!ready(),active:()=>!!ball,state:()=>ball?structuredClone(ball):null};
 }

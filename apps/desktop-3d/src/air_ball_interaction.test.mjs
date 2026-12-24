@@ -105,3 +105,14 @@ test('the optional look consumes only the visibly drawn current offer and never 
  assert(c.afterDraw(c.view(),()=>look));ready=false;c.beforeStep();assert.equal(looks.at(-1),null);
  assert.equal(requests.filter(a=>a.kind==='contact').length,0);
 });
+
+test('direct nudge requires a recently presented manual lease and consumes it once',async()=>{
+ const f=rig();await f.c.offer(f.proposal,7);
+ const v=f.c.view();assert.equal(f.c.tapToken(),null);
+ f.c.markDraw(v);const key=f.c.tapToken();assert(key);
+ f.time(201);assert.equal(f.c.tapToken(),null);assert(!await f.c.nudge(key));
+ f.c.markDraw(f.c.view());assert(await f.c.nudge(key));assert(!await f.c.nudge(key));
+ assert.equal(f.requests.filter(a=>a.kind==='nudge').length,1);
+ f.c.cancel();await f.c.offer(f.proposal,7);f.c.markDraw(f.c.view());assert(!await f.c.nudge(key));
+ f.c.cancel();await f.c.offer(f.proposal,7,9);f.c.markDraw(f.c.view());assert.equal(f.c.tapToken(),null);
+});

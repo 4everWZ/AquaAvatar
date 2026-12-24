@@ -235,7 +235,7 @@ function render(view, canvas, seconds=null, displayPose=frame) {
   let drew;
   if(airBall?.active()){
     const ball=airBall.view();drew=view.render(displayPose,0,false,'#10244a',true,ball);
-    if(view===renderer&&canvas.isConnected)airBall.afterDraw(ball,p=>drew===true?view.handBallGazeTarget(p,[displayPose.rootPosition[0],displayPose.rootPosition[1]+EYE_HEIGHT,displayPose.rootPosition[2]]):null);
+    if(view===renderer&&canvas.isConnected){airBall.markDraw(drew===true?ball:null);airBall.afterDraw(ball,p=>drew===true?view.handBallGazeTarget(p,[displayPose.rootPosition[0],displayPose.rootPosition[1]+EYE_HEIGHT,displayPose.rootPosition[2]]):null);}
     airBall.afterRender((...args)=>view.airBallWitness(...args)).catch(()=>{});
   }
   else if(flukeBubble.phase()==='idle')drew=view.render(displayPose);
@@ -805,7 +805,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
   toyLayer??=createToyLayer({invoke,measured:()=>nav.measured(),request:playAction,report:e=>notice(String(e))});
   const touch=createDesktopTouchPresenter({
     engine,invoke,gate:bodyTouchGate,context:bodyTouchContext,
-    surface:()=>({renderer,frame}),eligible:()=>!!(active()&&!loading&&!manual&&!finishing&&!feedBlocked&&$('#lively').checked&&$('#controls').hidden&&!nav?.moving()&&currentLife===currentPosture&&['idle','sit','read'].includes(currentPosture)&&!toyLayer?.active()&&!airBall?.active()&&!deskController?.active&&!edgeSight&&!toySight&&!touchSight&&flukeBubble.phase()==='idle'),
+    surface:()=>({renderer,frame,pickBall:()=>airBall?.pickable()}),eligible:()=>!!(active()&&!loading&&!manual&&!finishing&&!feedBlocked&&$('#lively').checked&&$('#controls').hidden&&!nav?.moving()&&currentLife===currentPosture&&['idle','sit','read'].includes(currentPosture)&&!toyLayer?.active()&&!airBall?.active()&&!deskController?.active&&!edgeSight&&!toySight&&!touchSight&&flukeBubble.phase()==='idle'),
     read:()=>({renderer,frame,limiter:caudalLimiter,epoch:touchEpoch,sequence:touchSequence,grant,active:!!active(),loading,hidden,paused,editing,dragging,mood,edgeSight,toySight,form,currentPosture}),
     passive:()=>({active:!!active(),documentHidden:document.hidden,loading,manual,finishing,feedBlocked,lively:$('#lively').checked,controlsHidden:$('#controls').hidden,moving:!!nav?.moving(),currentLife,currentPosture,toy:!!toyLayer?.active(),air:!!airBall?.active(),desk:!!deskController?.active,edgeSight:!!edgeSight,toySight:!!toySight,touchSight:!!touchSight,bubble:flukeBubble.phase()}),
     gaze:{start:startTouchSight,clear:clearTouchSight,reflect:reflectTouch,leafToken:leafAttentionToken},
@@ -817,7 +817,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
     toys:()=>playAction({kind:toyLayer.active()?'put_away':'offer'}),flukeBubble:offerBubble,airBall:async()=>{if(!airBallAvailable)return;if(airBall.active()){if(airBall.state()?.spent)return airBall.cancel();return airBall.nudge();}if(!airBall.canOffer())return notice($('#lock').checked?'位置已锁定，浮泡暂时收起。':'等她闲下来、站稳了再放吧。');const result=await placeHandBall(shelfVersion);if(result!=='placed')notice(result==='unreachable'?'眼前没有可安全碰到的浮泡。':'她刚换了动作，等站稳再放吧。');},
     verifying, prefs, doubleClickMs, posture:action=>action==="own-desk"?Promise.resolve(deskToggle()):onPosture(action),
     bubble:async action=>{if(idleClock){idleAdmission.invalidate();wakeIdle('chat');}releaseDesk("chat");airBall?.cancel();if(gestureCheck&&action==='chat-open')gestureCheck.bubbleRequests++;await bubble(action);if(gestureCheck&&action==='chat-open')gestureCheck.bubbleReceipts++;},
-    ...touch,
+    ...touch,ballToken:()=>airBall?.tapToken(),nudgeBall:key=>airBall?.nudge(key),
     onBodyPress:()=>{wakeIdle('body-press');releaseDesk('body press');},
     pointer:trackPointer,idlePointerTicket:idleAdmission?()=>idleAdmission.ticket():undefined,
     editorInk:()=>{frame=attachActivity(frame);return readEditorInk({renderer,frame,canvas:$('canvas'),width:innerWidth,height:innerHeight,dpr:devicePixelRatio});},
@@ -957,7 +957,7 @@ try {
           navigationState:()=>({moving:nav.moving(),arrived:nav.arrived(),measured:nav.measured(),grant}),floorSitCheck:floorSitTrial,floorSitState:()=>floorSitOwner.state()};break;
       }
       case 'desk':p={begin:()=>{deskCheckTrace=[];},deskState,deskDiagnostics:()=>deskCheckTrace.slice(),deskTicketDiagnostics:()=>({id:deskBridge?.ticket,phase:deskBridge?.phase,registration:deskRegistration()}),controllerActive:()=>!!deskController?.active,matureDeskTrial,combinedQDeskTrial,combinedQDeskPackage,deskReloadEvidence:()=>deskRecoverProof,rearHairReceipt:rearHairStatus?rearHairReceipt:null};break;
-      case 'air-ball':p={lookState:status.ownAirJourneyCheck===true&&status.ownDeskCandidate===true?()=>({target:airSight?[...airSight]:null,modelEpoch:deskModelEpoch}):null,offerStatus:()=>({ready:airBall.canOffer(),next:nextAirSide,locked:$('#lock').checked,blocked:feedBlocked,posture:currentPosture,moving:nav.moving(),manual,grant,shelfVersion,life:currentLife,fluke:flukeBubble.phase(),toys:toyLayer?.active(),paused,hidden}),privatePointerOutside:()=>!privatePointerBusy,captureContact:fn=>{captureAirReceipt=fn;},
+      case 'air-ball':p={pickBall:()=>airBall?.pickable(),lookState:status.ownAirJourneyCheck===true&&status.ownDeskCandidate===true?()=>({target:airSight?[...airSight]:null,modelEpoch:deskModelEpoch}):null,offerStatus:()=>({ready:airBall.canOffer(),next:nextAirSide,locked:$('#lock').checked,blocked:feedBlocked,posture:currentPosture,moving:nav.moving(),manual,grant,shelfVersion,life:currentLife,fluke:flukeBubble.phase(),toys:toyLayer?.active(),paused,hidden}),privatePointerOutside:()=>!privatePointerBusy,captureContact:fn=>{captureAirReceipt=fn;},
         followTravel:async()=>{if(nav.moving())await nav.follow(frame);if(!nav.moving()&&stroll!=null&&!finishing)return finishMovement();return null;},trace:()=>airBallReview.splice(0),view:()=>airBall.view(),active:()=>airBall.active(),state:()=>airBall.state(),cancel:()=>airBall.cancel()};break;
       case 'stomach':p={unready:value=>{loading=value;}};break;
       case 'leaf-hold':p={body:bodyPort(),previewActive:()=>!!touchSightOwner};break;

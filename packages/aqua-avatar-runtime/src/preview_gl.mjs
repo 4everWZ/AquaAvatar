@@ -667,9 +667,11 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     let actualHandObject=null;
     const activityDraws=traceSurface?{seat:0,book:0}:null;
     const desk=showProps?ownDeskGeometry:null;
-    function drawScene(picking){
+    function drawScene(picking,pickBall=false){
       if(!spaceMode&&!picking)finish?.draw?.(world,pose,vp,h,canvas.height);
       gl.useProgram(prog);gl.uniform1i(L.contact,picking>=4?picking:picking?1:0);gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.depthMask(true);
+      // Use the actual sphere mesh; the normal body/prop IDs always win.
+      if(picking&&pickBall){gl.uniform1i(L.contact,3);(props??=createActivityProps(gl,L)).drawSphere(ball.center,ball.radius,true);gl.uniform1i(L.contact,1);}
       for(const p of opaque)drawP(p,false,picking);
       if(qRearHairPaint)gl.uniform1i(L.qRearPaint,0);
       gl.uniform1i(L.elEnabled,0);
@@ -690,7 +692,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
         gl.depthMask(true);gl.disable(gl.BLEND);
       }
       if(qRearHairPaint)gl.uniform1i(L.qRearPaint,0);
-      // The ephemeral bubble never steals mouse hits from the body or other windows.
+      // Visible film draws last; only the explicitly offered toy participates in the separate picking pass.
       gl.uniform1i(L.elEnabled,0);
       if(!picking&&ball?.center?.length===3&&ball.center.every(Number.isFinite)&&Number.isFinite(ball.radius)&&ball.radius>0){
         (props??=createActivityProps(gl,L)).drawSphere(ball.center,ball.radius,ball.handToy===true);
@@ -711,7 +713,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       const bodySurfaceLayers=1+(shape?2:0)+(extra?4:0);
       surfaceDraw={id:++surfaceOrdinal,stamp:captureStarted,meshEpoch:assetGen,surfaceLayers:desk?(bodySurfaceLayers|4):bodySurfaceLayers,bodySurfaceLayers,pose,world,activityDraws,deskAttached:!!desk,matureFloorRear:rearFloorSample?.receipt??null,args:[orbitYaw,spaceMode,bgHex,showProps,toySphere]};
     }
-    drawContact=()=>drawScene(true);
+    drawContact=(pickBall=false)=>drawScene(true,pickBall);
     if(airArms&&!spaceMode&&!elastic&&!anchors&&pose.locomotion==='ground'&&Math.hypot(...(pose.rootVelocity??[Infinity]))<.03){
       airFrame=pose;drawHands=(side,center,radius)=>{gl.useProgram(prog);gl.uniform4f(L.airSphere,...center,radius);drawScene(side==='L'?4:5);};drawnBall=ball;
     }
@@ -968,9 +970,9 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     }
     return null;
   }
-  function contactAt(x,y){
+  function contactAt(x,y,ball=null){
     if(!drawContact||disposed)return {part:null,alpha:0};
-    return (contactReader??=createContactReader(gl)).read(x,y,canvas.width,canvas.height,drawContact);
+    return (contactReader??=createContactReader(gl)).read(x,y,canvas.width,canvas.height,()=>drawContact(!!ball&&drawnBall===ball&&!!airFrame&&!gl.isContextLost()));
   }
   function contactsOnRow(xs,y){
     if(!drawContact||disposed)return xs.map(()=>({part:null,alpha:0}));

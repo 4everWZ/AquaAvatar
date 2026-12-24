@@ -96,6 +96,7 @@ void main(){
   else { a=1.0; }
   if(uContact>0){
     if(a<=6.0/255.0)discard;
+    if(uContact==3){fc=vec4(.5,0.,.5,1.);return;} // hand bubble ID only
     if(uContact==4||uContact==5){
       vec3 q=(vP-uAirSphere.xyz)/uAirSphere.w;
       // Other opaque skin/clothes still write depth and zero alpha, so a hidden
