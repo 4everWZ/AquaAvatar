@@ -187,6 +187,73 @@ def metric_contact(hit):
             and all(type(hit.get(k)) is int and hit[k] >= 0 for k in ("mesh", "primitive", "triangle")))
 
 
+
+def prospective_material(hit, event):
+    """A later opt-in capture may add two actual drawn material positions.
+
+    Reject only the new evidence on mismatch; the native event remains a
+    separately verified collision receipt. Older events remain unbound.
+    """
+    material = hit.get("materialEvidence")
+    if material is None:
+        return dict(materialEvidenceStatus="unknown", materialGeometry=None, handMaterialCrossing=None)
+
+    def reject():
+        return dict(materialEvidenceStatus="rejected", materialGeometry=None, handMaterialCrossing=None)
+
+    def projected(point, draw, value):
+        matrix, size = draw.get("viewProjection"), draw.get("canvasSize")
+        if not vector(matrix, 16) or not vector(size, 2) or min(size) <= 0:
+            return False
+        clip = [sum(matrix[k+4*i]*point[i] for i in range(3))+matrix[k+12] for k in range(4)]
+        if clip[3] <= 0:
+            return value is None
+        uv = [.5+.5*clip[0]/clip[3], .5-.5*clip[1]/clip[3]]
+        return isinstance(value, dict) and close(value.get("uv"), uv) and close(value.get("pixel"), [uv[i]*size[i] for i in range(2)])
+
+    def validate_draw(draw, center, weights):
+        if not isinstance(draw, dict):
+            return False
+        xyz, tri = draw.get("point"), draw.get("triangleVertices")
+        return (positive_id(draw.get("drawId")) and positive_id(draw.get("rendererMeshEpoch"))
+                and vector(xyz, 3) and isinstance(tri, list) and len(tri) == 3 and all(vector(v, 3) for v in tri)
+                and close(xyz, [sum(weights[j]*tri[j][i] for j in range(3)) for i in range(3)], 1e-7)
+                and number(draw.get("distanceM")) and abs(math.dist(xyz, center)-draw["distanceM"]) <= 1e-7
+                and draw.get("exactTriangleVisibility") is None and projected(xyz, draw, draw.get("projection")))
+
+    if not isinstance(material, dict):
+        return reject()
+    sha, weights, ids, center = (material.get(k) for k in ("modelSha256", "barycentric", "vertexIndices", "center"))
+    if not (material.get("schema") == "private-air-ball-material-v0" and material.get("form") == event["form"]
+            and material.get("lease") == event["lease"] and material.get("offerRevision") == 1 and material.get("receiptRevision") == 2
+            and material.get("side") == hit["side"] and all(material.get(k) == hit[k] for k in ("mesh", "primitive", "triangle"))
+            and material.get("radius") == hit["radius"] and vector(center, 3)
+            and ("centerBeforeM" not in event or close(center, event["centerBeforeM"], 1e-8))
+            and isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{64}", sha) and positive_id(material.get("modelOwnerEpoch"))
+            and vector(weights, 3) and all(-1e-7 <= x <= 1+1e-7 for x in weights) and abs(sum(weights)-1) <= 1e-6
+            and isinstance(ids, list) and len(ids) == 3 and all(type(i) is int and i >= 0 for i in ids) and len(set(ids)) == 3):
+        return reject()
+    current, prior = material.get("current"), material.get("previous")
+    if not validate_draw(current, center, weights):
+        return reject()
+    sample, residual = current.get("visibleFragmentPoint"), current.get("visibleFragmentResidualM")
+    if not (abs(current["distanceM"]-hit["distance"]) <= 1e-7 and current["distanceM"] <= hit["radius"]+1e-9
+            and vector(sample, 3) and number(residual) and abs(math.dist(sample, current["point"])-residual) <= 1e-7
+            and 0 <= residual <= hit["radius"]*.0090001 and current.get("visibleFragmentCount") == hit["visiblePixels"]
+            and projected(sample, current, current.get("visibleFragmentProjection"))):
+        return reject()
+    if prior is None:
+        if material.get("crossingObserved") is not False or material.get("previousStatus") not in ("outside-draw-not-bound", "same-material-witness-not-outside"):
+            return reject()
+    elif not (validate_draw(prior, center, weights) and prior["drawId"] < current["drawId"]
+              and prior["rendererMeshEpoch"] == current["rendererMeshEpoch"] and prior["distanceM"] > hit["radius"]
+              and material.get("crossingObserved") is True and material.get("previousStatus") == "actual-outside-draw"):
+        return reject()
+    return dict(materialEvidenceStatus="same-material-crossing" if prior else "current-only", materialGeometry=material,
+                handMaterialCrossing=True if prior else None, modelSha256=sha, modelOwnerEpoch=material["modelOwnerEpoch"],
+                drawId=current["drawId"], barycentric=weights, trackingEligible=False)
+
+
 def toy_event(row, index):
     case, form = row.get("case"), row.get("form")
     need(form in FORMS, "Unknown toy contact form")
@@ -234,6 +301,7 @@ def toy_event(row, index):
         return dict(base, eventSource="owner-action-or-revocation", rejectReason="not a verified hand collision")
     else:
         raise ValueError("Unrecognized toy event kind")
+    base.update(prospective_material(hit, base))
     return dict(base, acceptedHandContact=True, materialInside=True, previousOutside=True,
                 side=hit["side"], afterOfferMs=hit["ms"], distanceM=hit["distance"], previousDistanceM=hit["previous"],
                 radiusM=hit["radius"], clearanceM=hit["clearance"], visiblePixels=hit["visiblePixels"],

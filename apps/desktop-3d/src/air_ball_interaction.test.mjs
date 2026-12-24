@@ -60,3 +60,25 @@ test('occlusion, nudge, chat, stale or lost grants cannot submit a touch',async(
  assert(!await f.c.afterRender(()=>f.near));assert.equal(f.requests.filter(a=>a.kind==='contact').length,0);
  }
 });
+
+
+test('prospective capture binds the selected outside draw and the same spent receipt without changing authorization',async()=>{
+ const rows=[],requests=[],center=[0,0,0],radius=.02,controller=createAirBallInteraction({captureMaterial:true,ready:()=>true,observe:e=>rows.push(e),request:async a=>{
+  requests.push(a);return a.kind==='offer'?{lease:4,revision:1,center,radius,spent:false}:{lease:4,revision:2,spent:true,center:[.1,0,0],from:center,radius};}});
+ assert(await controller.offer({center,radius,target:[.1,0,0],side:'L'},7));const prior={tick:1},current={tick:2};
+ await controller.afterRender((c,r,s,v,frame,ctx)=>{assert.deepEqual(ctx,{lease:4,revision:1,side:'L'});return {point:[.023,0,0],distance:.023,frame:prior,materialDrawId:41};});
+ assert(await controller.afterRender((c,r,s,v,frame,ctx)=>{
+  if(!v)return {point:[.019,0,0],distance:.019,frame:current,materialDrawId:42};
+  assert.equal(frame,prior);assert.deepEqual(ctx,{lease:4,revision:1,side:'L',priorDrawId:41});
+  return {point:[.019,0,0],distance:.019,previous:[.023,0,0],mesh:2,primitive:3,triangle:4,clearance:.03,visiblePixels:5,
+   materialEvidence:{lease:4,offerRevision:1,side:'L',mesh:2,primitive:3,triangle:4,radius,center,current:{drawId:42,point:[.019,0,0]},previous:{drawId:41,point:[.025,0,0]}}};
+ }));
+ assert.deepEqual(requests.at(-1).previous,[.023,0,0]);const event=rows.find(e=>e.stage==='contact');assert.equal(event.materialEvidence?.receiptRevision,2);assert.deepEqual(event.materialEvidence.previous.point,[.025,0,0]);
+});
+
+test('mismatched prospective witness is unknown, not a reason to change accepted native contact',async()=>{
+ const rows=[],center=[0,0,0],radius=.02,controller=createAirBallInteraction({captureMaterial:true,ready:()=>true,observe:e=>rows.push(e),request:async a=>a.kind==='offer'?{lease:4,revision:1,center,radius,spent:false}:{lease:4,revision:2,spent:true,center:[.1,0,0],from:center,radius}});
+ await controller.offer({center,radius,target:[.1,0,0],side:'L'},7);await controller.afterRender(()=>({point:[.023,0,0],distance:.023,frame:{},materialDrawId:1}));
+ assert(await controller.afterRender((c,r,s,v)=>v?{point:[.019,0,0],distance:.019,previous:[.023,0,0],mesh:1,primitive:0,triangle:9,clearance:.03,visiblePixels:2,materialEvidence:{lease:7,offerRevision:1,current:{drawId:2},previous:{drawId:1}}}:{point:[.019,0,0],distance:.019,frame:{tick:2},materialDrawId:2}));
+ assert.equal(rows.find(e=>e.stage==='contact').materialEvidence,null);
+});

@@ -7,7 +7,7 @@ const finite3=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
  * afterRender() once per visible frame. Adapter's inspect only consumes native
  * desktop_life.air_ball. Never let this controller own a conversation or a toy.
  */
-export function createAirBallInteraction({request,ready,notice=()=>{},now=()=>performance.now(),observe=()=>{},onChange=()=>{}}){
+export function createAirBallInteraction({request,ready,notice=()=>{},now=()=>performance.now(),observe=()=>{},onChange=()=>{},captureMaterial=false}){
  let ball=null,proposal=null,quiet=false,pendingOwn=null,serial=0,phase='idle',started=0,weight=0,shownWeight=0,releaseAt=0,releaseWeight=0,previous=null,outside=null,submitted=false,fadeAt=0;
  function release(){if(phase==='reach'){releaseWeight=weight;releaseAt=now();phase='release';}previous=outside=null;}
  function cancel(){
@@ -47,7 +47,8 @@ export function createAirBallInteraction({request,ready,notice=()=>{},now=()=>pe
   if(!ball||!proposal||phase!=='reach'||submitted||!ready()||typeof probe!=='function')return false;
   // Renderer must return the exact mesh witness derived from its visible current
   // world, actual morph/skin arrays. Missing/unsupported geometry cannot authorize.
-  const current=probe(ball.center,ball.radius,proposal.side,false);
+  const context=captureMaterial?{lease:ball.lease,revision:ball.revision,side:proposal.side}:null;
+  const current=context?probe(ball.center,ball.radius,proposal.side,false,null,context):probe(ball.center,ball.radius,proposal.side,false);
   if(!current||!finite3(current.point)||!Number.isFinite(current.distance)){observe({stage:'no rendered witness',ms:now()-started});previous=null;return false;}
   if(current.frame&&current.frame===previous?.frame)return false;
   shownWeight=weight;
@@ -55,7 +56,7 @@ export function createAirBallInteraction({request,ready,notice=()=>{},now=()=>pe
   if(current.distance>ball.radius){outside=current;return false;}
   const prior=outside;if(!prior)return false;
   // Once at the first actual crossing, expensive clearance validation may run.
-  const verified=probe(ball.center,ball.radius,proposal.side,true,prior.frame);
+  const verified=context?probe(ball.center,ball.radius,proposal.side,true,prior.frame,{...context,priorDrawId:prior.materialDrawId}):probe(ball.center,ball.radius,proposal.side,true,prior.frame);
   // At first tangency the physical patch may be smaller than a visible pixel.
   // Keep the actual last outside pose, bounded travel and monotonic expiry.
   if(!verified){observe({stage:'no visible contact pixel',side:proposal.side,ms:now()-started});return false;}
@@ -65,7 +66,10 @@ export function createAirBallInteraction({request,ready,notice=()=>{},now=()=>pe
   try{
    const result=await request({kind:'contact',lease:expected.lease,revision:expected.revision,point:verified.point,previous:verified.previous??prior.point,mesh:verified.mesh,primitive:verified.primitive,triangle:verified.triangle,clearance:verified.clearance});
    if(token!==serial||!ball||!ready())return false;
-   update(result);if(result?.spent)observe({stage:'contact',side:proposal?.side,ms:now()-started,distance:verified.distance,radius:expected.radius,previous:verified.previous?dist(verified.previous,expected.center):prior.distance,visiblePixels:verified.visiblePixels??null,clearance:verified.clearance,mesh:verified.mesh,primitive:verified.primitive,triangle:verified.triangle});return !!result?.spent;
+   const m=verified.materialEvidence;
+   const receiptBound=captureMaterial&&m?.lease===expected.lease&&m?.offerRevision===expected.revision&&Number.isSafeInteger(current.materialDrawId)&&current.materialDrawId>0&&m?.current?.drawId===current.materialDrawId&&m.side===proposal?.side&&m.mesh===verified.mesh&&m.primitive===verified.primitive&&m.triangle===verified.triangle&&m.radius===expected.radius&&finite3(m.center)&&dist(m.center,expected.center)<1e-8&&finite3(m.current?.point)&&dist(m.current.point,verified.point)<1e-7&&
+      (!m.previous||m.previous.drawId===prior.materialDrawId)&&result?.lease===expected.lease&&result?.revision===expected.revision+1&&result.spent===true&&finite3(result.from)&&dist(result.from,expected.center)<1e-8;
+   update(result);if(result?.spent)observe({stage:'contact',side:proposal?.side,ms:now()-started,distance:verified.distance,radius:expected.radius,previous:verified.previous?dist(verified.previous,expected.center):prior.distance,visiblePixels:verified.visiblePixels??null,clearance:verified.clearance,mesh:verified.mesh,primitive:verified.primitive,triangle:verified.triangle,...(captureMaterial?{materialEvidence:receiptBound?{...m,receiptRevision:result.revision}:null}:{})});return !!result?.spent;
   }catch(error){observe({stage:'rejected',ms:now()-started,reason:String(error),distance:current.distance,old:prior.distance});if(showNotices&&token===serial)notice('浮泡已离开。');return false;}
  }
  async function nudge(){

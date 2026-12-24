@@ -80,5 +80,36 @@ class NativeContactObservations(unittest.TestCase):
         self.assertFalse(toy_event(nudge,0)["acceptedHandContact"])
         self.assertIsNone(toy_event(nudge,0)["materialInside"])
 
+    def test_prospective_material_uses_two_draws_but_old_events_remain_unknown(self):
+        row=toy()
+        original=toy_event(row,0)
+        self.assertIsNone(original["drawId"])
+        self.assertIsNone(original["handMaterialCrossing"])
+        I=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]
+        def draw(x,n):
+            p=[x,0,0];uv=[.5+x/2,.5];projection=dict(uv=uv,pixel=[100*uv[0],50])
+            return dict(drawId=n,rendererMeshEpoch=1,viewProjection=I,canvasSize=[100,100],point=p,
+                        triangleVertices=[[x,-1,0],[x,1,0],[x,0,1]],distanceM=x,projection=projection,exactTriangleVisibility=None)
+        current=draw(.025,2);current.update(visibleFragmentPoint=current["point"],visibleFragmentResidualM=0.,
+                                            visibleFragmentProjection=current["projection"],visibleFragmentCount=2)
+        proof=dict(schema="private-air-ball-material-v0",form="chibi",modelSha256="a"*64,modelOwnerEpoch=2,
+                   lease=3,offerRevision=1,receiptRevision=2,side="L",center=[0.,0.,0.],radius=.03,
+                   mesh=1,primitive=2,triangle=3,vertexIndices=[0,1,2],barycentric=[.5,.5,0.],current=current,
+                   previous=draw(.035,1),previousStatus="actual-outside-draw",crossingObserved=True)
+        row["evidence"]["materialEvidence"]=proof
+        good=toy_event(row,0)
+        self.assertTrue(good["handMaterialCrossing"])
+        self.assertEqual(good["drawId"],2)
+        self.assertFalse(good["trackingEligible"])
+        proof["previous"]["rendererMeshEpoch"]=9
+        bad=toy_event(row,0)
+        self.assertTrue(bad["acceptedHandContact"])
+        self.assertEqual(bad["materialEvidenceStatus"],"rejected")
+        self.assertIsNone(bad["drawId"])
+        proof["previous"]=None;proof["previousStatus"]="outside-draw-not-bound";proof["crossingObserved"]=False
+        current_only=toy_event(row,0)
+        self.assertEqual(current_only["materialEvidenceStatus"],"current-only")
+        self.assertIsNone(current_only["handMaterialCrossing"])
+
 if __name__ == "__main__":
     unittest.main()

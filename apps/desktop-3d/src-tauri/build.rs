@@ -117,6 +117,7 @@ fn stage_webview() {
         "apps/desktop-3d/src/check_native_rear_hair.mjs",
         "apps/desktop-3d/src/check_native_mature_skin.mjs",
         "packages/aqua-avatar-runtime/src/air_ball_probe.mjs",
+        "packages/aqua-avatar-runtime/src/air_ball_material_evidence.mjs",
         "packages/aqua-avatar-runtime/src/air_ball_bounds.mjs",
         "packages/aqua-avatar-runtime/src/seated_rear.mjs",
         "packages/aqua-avatar-runtime/src/activity_props.mjs",

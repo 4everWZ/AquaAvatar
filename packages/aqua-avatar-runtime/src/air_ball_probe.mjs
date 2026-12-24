@@ -26,11 +26,13 @@ export function createAirBallProbe(asset,prims,armBindings,evaluate){
   let sum=0;for(let k=i*4;k<i*4+4;k++){const w=p.src.weights[k];if(!(w>0))continue;sum+=w;const j=p.src.joints[k],m=skin.ibms[j],W=world[skin.joints[j]],u=m[0]*x+m[4]*y+m[8]*z+m[12],v=m[1]*x+m[5]*y+m[9]*z+m[13],q=m[2]*x+m[6]*y+m[10]*z+m[14];for(let axis=0;axis<3;axis++)out[axis]+=w*(W[axis]*u+W[axis+4]*v+W[axis+8]*q+W[axis+12]);}
   return sum>0?out.map(v=>v/sum):[x,y,z];
  }
- function hand(world,center,side,previousWorld=null){
+ function hand(world,center,side,previousWorld=null,materialCapture=null){
   const group=groups[side];if(!group)return null;
   let best=null;
+  const outsideCache=Number.isFinite(materialCapture?.outsideRadius)?new Map():null;
   for(const {p,tri}of group.faces){
    const cached=new Map(),get=i=>{if(!cached.has(i))cached.set(i,point(p,i,world));return cached.get(i);};
+   if(outsideCache&&materialCapture.drawnPrimitives?.has(p))outsideCache.set(p,cached);
    for(const [triangle,a,b,c] of tri){const hit=nearestTrianglePoint(center,get(a),get(b),get(c)),d=distance(center,hit);if(!best||best.distance>d)best={mesh:p.mi,primitive:p.pi,triangle,point:hit,distance:d,...(previousWorld?{p,ids:[a,b,c]}:{})};}
   }
   if(best&&previousWorld){
@@ -38,8 +40,16 @@ export function createAirBallProbe(asset,prims,armBindings,evaluate){
    if(!weights)return null;
    const v=ids.map(i=>point(p,i,previousWorld));
    best.previous=[0,1,2].map(k=>weights.reduce((s,w,i)=>s+w*v[i][k],0));
+   // Legacy authorization uses its existing previousWorld approximation.
+   // The private material observation instead uses immutable *drawn* vertices.
+   if(materialCapture?.witness&&materialCapture.drawnPrimitives?.has(p)){
+    const prior=materialCapture.outsideVertices?.get(p),previousVertices=prior&&ids.map(i=>prior.get(i));
+    best.material={vertexIndices:ids.slice(),barycentric:weights.slice(),currentVertices:ids.map(i=>point(p,i,world)),
+      previousVertices:previousVertices?.every(finite3)?previousVertices.map(v=>v.slice()):null};
+   }
    delete best.p;delete best.ids;
   }
+  if(best&&outsideCache&&best.distance>materialCapture.outsideRadius)best.outsideVertices=outsideCache;
   return best;
  }
  // Called solely when planning an explicit candidate or first actual contact.

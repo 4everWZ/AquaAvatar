@@ -16,6 +16,7 @@ import {footSkinSamples,projectSoles} from './sole_probe.mjs';
 import { createFlukeProbe } from './fluke_contact.mjs';
 import {createRegionBinding,detailedContactAttribute} from './contact_regions.mjs';
 import { skinContactLabels, createContactReader, createAirContactPatch } from './contact_surface.mjs';
+import {createAirMaterialRecorder} from './air_ball_material_evidence.mjs';
 
 // Intersect a normalized portrait point's camera ray with a model-space depth plane.
 function portraitPlane(point, vp, z) {
@@ -340,7 +341,7 @@ export function planTextureUploads(asset,policy='all') {
   return {slots,info:{policy,textureSlots:slots.length,sampledSlots,selectedSlots,uniqueUploads,completedUploads:0,failedUploads:0}};
 }
 
-export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallCheck=false,traceSurface=false,deskTracking=false,texturePolicy='all',figureFinish='painted',observeFigureFloor=null,swingSoleClearance=true,qRearHairPaint=null,matureFloorRear=null}={}) {
+export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallCheck=false,airMaterialIdentity=null,traceSurface=false,deskTracking=false,texturePolicy='all',figureFinish='painted',observeFigureFloor=null,swingSoleClearance=true,qRearHairPaint=null,matureFloorRear=null}={}) {
   const framing=Number.isFinite(desktopFramingScale)?Math.max(1,Math.min(1.2,desktopFramingScale)):1;
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
   if (!gl) return null;
@@ -365,6 +366,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
   // Opt in only on the explicitly measured local surface. No per-frame snapshots on the everyday path.
   let surfaceDraw=null,surfaceOrdinal=0,surfaceStage=null;
   let airArms,airProbe,drawHands,airFrame,drawnBall,airPatch;
+  const airMaterial=airMaterialIdentity?createAirMaterialRecorder(airMaterialIdentity):null;
   let editorSoles, rearTexture=null, rearPalette=null;
   const rearScratch=new Float32Array(16);
   let posedWorld, posedFrame, eyePivots=[], drawContact=null, contactReader=null, contactRowReader=null, flukes, leafRay;
@@ -401,7 +403,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if (disposed) return;
     const gen = ++assetGen;
     clearGpu();
-    asset = next;airProbe=null;drawHands=null;airFrame=null;drawnBall=null;airArms=airBallCheck&&getAirBallArmBindings(next.nodes);
+    asset = next;airProbe=null;drawHands=null;airFrame=null;drawnBall=null;airMaterial?.reset();airArms=airBallCheck&&getAirBallArmBindings(next.nodes);
     if(rearTexture){gl.deleteTexture(rearTexture);rearTexture=null;rearPalette=null;}
     if(next.seatedRear){
       rearTexture=gl.createTexture();rearPalette=new Float32Array(jm.length);
@@ -547,13 +549,14 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
   let matureRearUploads=0,maxMatureRearUploadVertices=0;
   const matureFloorRestInfo=()=>matureFloorRear?{...matureFloorRear.stats(),modelSha256:matureFloorRear.sourceSha256,chartSha256:matureFloorRear.chartSha256,uploads:matureRearUploads,maxUploadedVertexCount:maxMatureRearUploadVertices}:null;
   function render(pose, orbitYaw = 0, spaceMode = false, bgHex = '#10244a', showProps=true, toySphere=null, restoreMorphs=null) {
-    if (disposed || !asset || !prims.length) return false;
+    airMaterial?.startDraw();
+    if (disposed || !asset || !prims.length){airMaterial?.reset();return false;}
     const world = evaluatePoseWorldMatrices(asset.nodes, pose);
     const floorChart=matureFloorRear&&!spaceMode?getMatureFloorRestChart(asset.nodes,pose):null;
     const rearFloorSample=matureFloorRear?matureFloorRear.sample(world[matureFloorRear.owner],!!floorChart):null;
     // An unexpected unreviewed pressure cannot blank an accepted draw or
     // expose a stale P242 surface as a new pose.
-    if(rearFloorSample&&!rearFloorSample.receipt.valid)return false;
+    if(rearFloorSample&&!rearFloorSample.receipt.valid){airMaterial?.reset();return false;}
     if(traceSurface)surfaceDraw=null;if(deskTracking)deskDraw=null;
     const captureStarted=traceSurface?performance.now():0;
     gl.viewport(0, 0, canvas.width, canvas.height);
@@ -712,6 +715,11 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(airArms&&!spaceMode&&!elastic&&!anchors&&pose.locomotion==='ground'&&Math.hypot(...(pose.rootVelocity??[Infinity]))<.03){
       airFrame=pose;drawHands=(side,center,radius)=>{gl.useProgram(prog);gl.uniform4f(L.airSphere,...center,radius);drawScene(side==='L'?4:5);};drawnBall=ball;
     }
+    if(airMaterial){
+      if(airFrame&&drawnBall?.handToy===true&&!corrected&&!rearFloorSample?.receipt.active&&!restoreMorphs&&skin?.joints.length<=MAX_JOINTS&&canvas.isConnected&&!gl.isContextLost()&&gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING)===null)
+        airMaterial.commit({frame:airFrame,meshEpoch:assetGen,vp:Array.from(vp),width:canvas.width,height:canvas.height,ball:drawnBall,drawnPrimitives:new Set([...opaque,...blend])});
+      else airMaterial.reset();
+    }
     return true;
   }
 
@@ -780,7 +788,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
   function dispose() {
     if (disposed) return;
     if(surfaceStage){gl.deleteFramebuffer(surfaceStage.fb);gl.deleteRenderbuffer(surfaceStage.color);gl.deleteRenderbuffer(surfaceStage.depth);surfaceStage=null;}
-    disposed = true;
+    disposed = true;airMaterial?.reset();
     drawContact=null;contactReader?.dispose();contactRowReader?.dispose();airPatch?.dispose();props?.dispose();
     assetGen += 1;
     clearGpu();
@@ -923,10 +931,14 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     airProbe??=createAirBallProbe(asset,prims,airArms,p=>evaluatePoseWorldMatrices(asset.nodes,p));
     return airProbe?.proposal(posedWorld,airFrame,side)??null;
   }
-  function airBallWitness(center,radius,side,verify=false,outsideFrame=null){
+  function airBallWitness(center,radius,side,verify=false,outsideFrame=null,materialContext=null){
     if(!airFrame||!airProbe||!drawnBall||drawnBall.radius!==radius||drawnBall.center.some((v,i)=>Math.abs(v-center[i])>1e-8))return null;
-    const hit=airProbe.hand(posedWorld,center,side);if(!hit)return null;
-    if(!verify)return {...hit,frame:airFrame};
+    const binding=airMaterial&&!disposed&&!gl.isContextLost()&&gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING)===null?airMaterial.bind(airFrame,center,radius,side,materialContext):null;
+    const hit=airProbe.hand(posedWorld,center,side,null,binding&&!verify?{outsideRadius:radius,drawnPrimitives:binding.draw.drawnPrimitives}:null);if(!hit)return null;
+    if(!verify){
+      if(binding){const {outsideVertices,...nearest}=hit;airMaterial.remember(binding,outsideVertices);return {...nearest,frame:airFrame,materialDrawId:binding.draw.id};}
+      return {...hit,frame:airFrame};
+    }
     if(!outsideFrame||!drawHands)return null;
     const clearance=airProbe.clearance(posedWorld,center,radius,side);
     if(!(clearance>radius))return {...hit,frame:airFrame,clearance};
@@ -935,9 +947,14 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     samples.sort((a,b)=>near(a,hit.point)-near(b,hit.point));
     if(!samples.length)return null;
     const prior=evaluatePoseWorldMatrices(asset.nodes,outsideFrame);
+    const history=airMaterial?.prior(binding,outsideFrame,materialContext?.priorDrawId);
     for(const sample of samples.slice(0,12)){
-      const actual=airProbe.hand(posedWorld,sample,side,prior);
+      const actual=airProbe.hand(posedWorld,sample,side,prior,binding?{witness:true,outsideVertices:history?.vertices,drawnPrimitives:binding.draw.drawnPrimitives}:null);
       if(!actual||actual.distance>radius*.009||near(actual.point,center)>radius||near(actual.previous,center)<=radius)continue;
+      if(binding){
+        const materialEvidence=airMaterial.finish(binding,actual,history,sample,samples.length),{material,...ordinary}=actual;
+        return {...ordinary,distance:near(actual.point,center),clearance,frame:airFrame,visiblePixels:samples.length,materialEvidence};
+      }
       return {...actual,distance:near(actual.point,center),clearance,frame:airFrame,visiblePixels:samples.length};
     }
     return null;
