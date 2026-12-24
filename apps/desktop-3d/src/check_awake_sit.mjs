@@ -1,8 +1,9 @@
 import {footSkinSamples,skinSoleWitness} from '../../../packages/aqua-avatar-runtime/src/sole_probe.mjs';
+import {createFloorTailTransitionObserver} from './check_floor_tail_transition.mjs';
 import {getActivityAnchors} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 // Private named non-input actual desktop observer. Never advances pose itself.
 export async function checkAwakeSit(h,control){
- let shoeAsset=null,shoes=null;
+ let shoeAsset=null,shoes=null,tail=null,tailContinuity=null;
  const sleep=ms=>new Promise(r=>setTimeout(r,ms)), $=q=>document.querySelector(q), rows=[], witnesses=[];
  const sheet=document.createElement('canvas');sheet.width=480*8;sheet.height=410*2;const ctx=sheet.getContext('2d');ctx.fillStyle='#e9eff5';ctx.fillRect(0,0,sheet.width,sheet.height);ctx.font='17px Segoe UI';
  const stages=['sit open','sit blink','sit reopen','nap','wake sit','read','stand','touch return'];let form,phase='',hold=null,seen=new Set(),closed=false;
@@ -42,6 +43,10 @@ export async function checkAwakeSit(h,control){
    witnesses.push({form,label,floor,drawId:draw.id,stamp:draw.stamp,blink:p.blendShapes.blink,weights,pose:p,posture:epoch()});seen.add(label);
  }
  h.observeDraw((p,view,canvas)=>{
+   if(tail&&form==='mature'&&h.form()===form){
+     if(tail.active())tail.onDraw(p,view,canvas);
+     else if(!tail.hasPrior()&&((phase==='setup'&&epoch()==='idle'&&!p.matureFloorRest&&(p.activityPose?.seated??1)<.01)||(phase==='nap'&&epoch()==='nap'&&p.matureFloorRest&&(p.certifiedFloorNap??0)>.95)))tail.prime(p,view,canvas,phase==='setup'?'entry':'wake');
+   }
    const a=p.activityPose??{},b=p.blendShapes?.blink??0,awake=a.seated>.95&&a.read<.01&&a.nap<.01&&(p.certifiedFloorNap??0)<.02&&epoch()==='sit'&&(!h.floorSitCheck||(form==='chibi'?!!p.floorSquatReview:!h.matureFloorRestExpected||!!p.matureFloorRest&&h.floorSitState().held));
    if(phase==='sit'&&hold){hold.total++;if(awake){hold.actualSit++;if(b<.10)hold.open++;if(b>.90&&!closed){hold.peaks++;closed=true;}if(b<.10&&closed){hold.reopens++;closed=false;}}}
    if(phase==='sit'&&awake){if(b<.02&&!seen.has('sit open'))capture('sit open',p,view,canvas);if(b>.90&&seen.has('sit open'))capture('sit blink',p,view,canvas);if(b<.02&&seen.has('sit blink'))capture('sit reopen',p,view,canvas);}
@@ -56,8 +61,10 @@ export async function checkAwakeSit(h,control){
  window.addEventListener('error',onFault);
  try{
   for(const shape of ['chibi','mature']){
-   form=shape;seen=new Set();phase='setup';await h.permit(false);if(h.form()!==form)await h.switchForm(form);await h.rig().whenTexturesReady();await h.controls.probe(null);await h.menu('idle');await until(()=>epoch()==='idle'&&h.pose().activityPose?.seated<.01);
+   form=shape;seen=new Set();phase='setup';if(form==='mature'&&h.floorSitCheck&&h.matureFloorRestExpected)tail=createFloorTailTransitionObserver(h);await h.permit(false);if(h.form()!==form)await h.switchForm(form);await h.rig().whenTexturesReady();await h.controls.probe(null);await h.menu('idle');await until(()=>epoch()==='idle'&&h.pose().activityPose?.seated<.01);
+   if(tail){await until(()=>tail.hasPrior()||tail.result().error);tail.arm('entry');}
    phase='sit';const receipt=await h.menu('sit');needed(receipt.display_posture==='sit','actual sit receipt');await until(()=>epoch()==='sit'&&h.pose().activityPose.seated>.95&&(!h.matureFloorRestExpected||form!=='mature'||h.floorSitState().held));
+   if(tail)await until(()=>tail.done('entry'));
    hold={form,receiptRevision:receipt.revision,total:0,actualSit:0,open:0,peaks:0,reopens:0};closed=false;const name=form==='chibi'?'a':'a2',start=h.counts(),rearStart=h.rig().matureFloorRestInfo(),t=performance.now();await control('begin-'+name);
    await sleep(31000);await control('end-'+name);const end=h.counts(),rearEnd=h.rig().matureFloorRestInfo();rows.push({...hold,elapsedMs:performance.now()-t,draws:end.draws-start.draws,steps:end.bodySteps-start.bodySteps,paired:end.paired-start.paired});
    if(form==='mature'&&h.matureFloorRestExpected){
@@ -65,9 +72,12 @@ export async function checkAwakeSit(h,control){
      rows.at(-1).matureFloorRest={...rearEnd,heldSolves:rearEnd.solves-rearStart.solves,heldUploads:rearEnd.uploads-rearStart.uploads,heldCacheHits:rearEnd.cacheHits-rearStart.cacheHits};
    }
    needed(hold.actualSit===hold.total&&hold.total>250&&hold.open/hold.total>.85&&hold.peaks>=4&&hold.reopens>=4,'natural open→blink→reopen failed');hold=null;
+   if(tail)tail.resetPrime();
    phase='nap';sinceHandoff={at:performance.now(),counts:h.counts()};needed((await h.menu('nap')).display_posture==='nap','nap menu receipt');await until(()=>seen.has('nap'));
+   if(tail){await until(()=>tail.hasPrior()||tail.result().error);tail.arm('wake');}
    phase='wake by touch';const napWokeAt=performance.now();await acceptedBodyTap();
    await until(()=>epoch()==='idle'&&(h.pose().blendShapes.blink??1)<.07&&(h.pose().certifiedFloorNap??0)<.05);
+   if(tail)await until(()=>tail.done('wake'));
    rows.at(-1).wakeByBodyTap={posture:epoch(),blink:h.pose().blendShapes.blink,elapsedMs:performance.now()-napWokeAt,receipts:1};
    phase='wake sit';needed((await h.menu('sit')).display_posture==='sit','wake sit receipt');await until(()=>seen.has('wake sit'));
    phase='read';needed((await h.menu('read')).display_posture==='read','read menu receipt');await until(()=>seen.has('read'));
@@ -102,8 +112,9 @@ export async function checkAwakeSit(h,control){
    }
   }
  }catch(e){error=String(e);}finally{h.observeDraw(null);window.removeEventListener('error',onFault);}
+ if(tail){try{const sheet=await tail.save();tailContinuity={...tail.result(),sheet};if(!tailContinuity.passed||!sheet)error??='mature floor tail continuity gate';}catch(e){tailContinuity=tail.result();error??=String(e);}}
  // This is a single bounded native sheet of previously captured successful draws, not a new pose render.
  try{const blob=await new Promise(r=>sheet.toBlob(r));await h.invoke('desktop_pose_sheet',{kind:'awake_sit',png:Array.from(new Uint8Array(await blob.arrayBuffer()))});}catch(e){error??=String(e);}
  const handoff=error&&sinceHandoff?{form,phase,wallMs:performance.now()-sinceHandoff.at,countsBefore:sinceHandoff.counts,countsAfter:h.counts(),owner:h.floorSitState(),visible:h.visibleState().posture,rear:h.rig().matureFloorRestInfo()}:null;
- return {passed:!error&&!fault,awakeSit:true,error,fault,handoff,rows,witnesses,scope:'production RAF; true menu and native touch receipt on the named non-input desktop; selected actual submitted pixels and uploaded morphs; CPU counts include observer and background WebView, not screen FPS'};
+ return {passed:!error&&!fault,awakeSit:true,error,fault,handoff,rows,witnesses,tailContinuity,scope:'production RAF; true menu and native touch receipt on the named non-input desktop; selected actual submitted pixels and uploaded morphs; CPU counts include observer and background WebView, not screen FPS'};
 }

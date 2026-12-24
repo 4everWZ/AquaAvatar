@@ -542,6 +542,11 @@ pub(super) fn desktop_pose_sheet(window: Window, png: Vec<u8>, kind: Option<Stri
         let dir=scratch_review_profile().ok_or("专用采集目录无效。")?;
         return std::fs::write(dir.join("held-drag-response.png"),png).map_err(|e|e.to_string());
     }
+    if kind.as_deref()==Some("mature_floor_tail"){
+        if !awake_sit_trial()||!window.app_handle().state::<DesktopHostState>().preview_air_ball||window.app_handle().config().identifier!=super::PREVIEW_ID{return Err("仅隔离成女地坐尾部核验。".into());}
+        let dir=scratch_review_profile().ok_or("专用采集目录无效。")?;
+        return std::fs::write(dir.join("mature-floor-tail.png"),png).map_err(|e|e.to_string());
+    }
     if kind.as_deref()==Some("awake_sit"){
         if !awake_sit_trial(){return Err("仅隔离坐姿核验。".into());}
         let dir=scratch_review_profile().ok_or("专用采集目录无效。")?;

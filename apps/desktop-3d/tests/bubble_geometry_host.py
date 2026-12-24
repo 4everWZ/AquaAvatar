@@ -458,10 +458,18 @@ def main():
                         actual_floor=all(ws.get(k,{}).get('marked') is True and ws[k].get('anchors') is True and ws[k].get('submitted',{}).get('seat')==0 for k in occupied)
                         nap,read,stand=(ws.get(k,{}) for k in ('nap','read','stand'))
                         handoffs=nap.get('marked') is True and nap.get('held') is True and nap.get('anchors') is True and nap.get('submitted')=={'seat':0,'book':0} and read.get('marked') is False and read.get('submitted',{}).get('seat')==0 and read.get('submitted',{}).get('book',0)>0 and stand.get('marked') is False and stand.get('submitted')=={'seat':0,'book':0}
-                        good=good and binding.get('bound') is True and binding.get('modelSha256')=='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b' and binding.get('chartSha256')=='7314ba7c7230f072771826b111756691038aeb014ead2686739d603cd9700a59' and binding.get('maxUploadedVertexCount',0)>0 and actual_floor and handoffs
+                        try:
+                            from mature_floor_tail_report import review_tail_palettes
+                            report['tailContinuityOffline']=review_tail_palettes(exe.parent/'models'/'mature.glb',report.get('tailContinuity') or {})
+                        except (ValueError,KeyError,TypeError,ImportError,OSError) as error:
+                            report['tailContinuityOffline']={'passed':False,'error':str(error)}
+                        tail_sheet=Path(profile)/'mature-floor-tail.png'
+                        good=good and report['tailContinuityOffline'].get('passed') is True and tail_sheet.is_file() and tail_sheet.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
+                        good=good and binding.get('bound') is True and binding.get('modelSha256')=='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b'  and binding.get('chartSha256')=='7314ba7c7230f072771826b111756691038aeb014ead2686739d603cd9700a59' and binding.get('maxUploadedVertexCount',0)>0 and actual_floor and handoffs
                     report.update({'passed':good,'hostPid':int(child.pid),'exitCode':result.value,'resourceErrors':resource_errors,'physicalInput':False,'screenFPS':None})
                     out=runtime/f'awake-sit-{int(child.pid)}';out.mkdir(exist_ok=False)
                     if sheet.is_file():shutil.copyfile(sheet,out/sheet.name)
+                    if opts.expect_mature_floor_rest and tail_sheet.is_file():shutil.copyfile(tail_sheet,out/tail_sheet.name)
                     (out/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
                     if not good:raise RuntimeError('Incomplete awake sit witness; see '+str(out))
                 elif resource_job and opts.with_walk_read_handoff:

@@ -86,6 +86,7 @@ fn stage_webview() {
         "apps/desktop-3d/src/check_idle_activity.mjs",
         "apps/desktop-3d/src/check_idle_resources.mjs",
         "apps/desktop-3d/src/check_awake_sit.mjs",
+        "apps/desktop-3d/src/check_floor_tail_transition.mjs",
         "apps/desktop-3d/src/desk_ticket_bridge.mjs",
         "apps/desktop-3d/src/desktop_diagnostics.mjs",
         "apps/desktop-3d/src/window_encounter.mjs",
