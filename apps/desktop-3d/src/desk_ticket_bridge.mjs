@@ -67,3 +67,38 @@ export function createDeskTicketBridge({invoke,context,start,release,onRecovered
  async function sceneGone(){owner++;requested=false;draw=null;if(ticket){stopped=true;cleanup.add(ticket);}await flush();}
  return {toggle,stop,frame,sceneGone,refresh:()=>flush(),get ticket(){return ticket;},get pending(){return requested||offering||claiming!==null;},get phase(){return phase;}};
 }
+
+// Only the owner's explicit menu action may request a turn toward the fixed
+// desk. No prop/ticket is created until the measured final stance is ready.
+const plantedDeskStand=p=>p?.locomotion==='ground'&&Number.isFinite(p.rootYaw)
+  &&Math.hypot(...(p.rootVelocity??[Infinity]))<.03&&p.footContacts?.L?.planted===true
+  &&p.footContacts?.R?.planted===true&&!p.routeSupport?.active&&!p.routeSupport?.failed;
+export const deskFacingReady=p=>plantedDeskStand(p)&&Math.abs(Math.atan2(Math.sin(p.rootYaw),Math.cos(p.rootYaw)))<.075;
+export function createDeskApproach({snapshot,face,abort,offer,changed=()=>{},now=()=>performance.now()}){
+  let pending=null;
+  function cancel(){
+    if(!pending)return false;
+    const owner=pending.owner;pending=null;
+    if(snapshot().owner===owner)abort();
+    changed();return true;
+  }
+  function request(){
+    if(pending){cancel();return 'cancelled';}
+    const c=snapshot();
+    if(!c.owner||!c.eligible||!plantedDeskStand(c.pose))return 'unavailable';
+    if(deskFacingReady(c.pose)){offer();return 'offered';}
+    if(!face(0))return 'unavailable';
+    pending={owner:c.owner,model:c.model,gesture:c.gesture,at:now()};changed();return 'turning';
+  }
+  function advance(){
+    if(!pending)return;
+    const c=snapshot();
+    if(!c.eligible||c.owner!==pending.owner||c.model!==pending.model||c.gesture!==pending.gesture
+      ||c.pose?.routeSupport?.failed||now()-pending.at>6500){cancel();return;}
+    // Requiring the turn owner's successful handoff, not yaw alone, prevents
+    // summoning a desk while a shoe is still in flight or the skirt is blocked.
+    if(c.pose?.routeSupport?.handoffReady!==true||!deskFacingReady(c.pose))return;
+    pending=null;changed();offer();
+  }
+  return {request,advance,cancel,get pending(){return pending!==null;}};
+}

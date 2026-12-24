@@ -218,5 +218,5 @@ export function createRouteSupport(){
       failed:route.phase==='failed',failure:route.failure,handoffReady:route.phase==='settled'?true:handoffReady};
     return {...frame,routeSupport:meta};
   }
-  return {begin,finish,reset,face,interrupt,setFeet};
+  return {begin,finish,reset,face,interrupt,setFeet,ownsFacing:()=>route?.facingOnly===true&&!['failed','settled'].includes(route.phase)};
 }

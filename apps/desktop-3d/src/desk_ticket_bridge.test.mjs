@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {createDeskTicketBridge} from './desk_ticket_bridge.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {createDeskTicketBridge,createDeskApproach} from './desk_ticket_bridge.mjs';
 const wait=()=>new Promise(r=>setImmediate(r));
 function fake(){let v=null,id=0,starts=0,releases=0;const calls=[],c={epoch:1,model_epoch:1,repaired_q:true,visible:true,grounded_idle:true,conflict:false,enabled:true};const bridge=createDeskTicketBridge({context:()=>({...c}),start:()=>{starts++;return true;},release:()=>releases++,invoke:async(_,{req})=>{calls.push(req);switch(req.op){case'register':if(v&&(!c.enabled||c.conflict))v.phase='retreating';return v&&{...v};case'offer':v={id:++id,phase:'offered'};return {...v};case'cancel':if(v?.id!==req.ticket)return false;if(v.phase==='offered')v=null;else v.phase='retreating';return true;case'claim':if(v?.id!==req.ticket||v.phase!=='offered')return false;v.phase='starting';return true;case'receipt':if(req.ticket!==v?.id)return false;if(req.draw==='sampled_held')v.phase='held';if(req.draw==='retired')v=null;return true;case'scene_gone':if(v?.id===req.ticket)v=null;return true;}}});return{bridge,c,calls,get starts(){return starts;},get releases(){return releases;},offer(){v={id:++id,phase:'offered'};}};}
 test('manual and approved invitation use claim, visible frame and one held receipt, not click acknowledgement',async()=>{const f=fake();f.bridge.toggle();await wait();assert.equal(f.starts,1);assert.equal(f.calls.find(x=>x.op==='receipt'),undefined);f.bridge.frame({id:1,attached:true});await wait();f.bridge.frame({id:2,attached:true,held:true});await wait();f.bridge.frame({id:3,attached:true,held:true});await wait();assert.deepEqual(f.calls.filter(x=>x.op==='receipt').map(x=>x.draw),['started','sampled_held']);f.bridge.stop();await wait();f.bridge.frame({id:4,attached:false});await wait();assert.equal(f.bridge.ticket,null);f.offer();await f.bridge.refresh();assert.equal(f.starts,2);});
@@ -31,3 +31,31 @@ test('only a redrawn new renderer retires the previous document ticket after rel
  b.frame({id:5,attached:false});await b.refresh();await wait();await b.refresh();
  assert.deepEqual(calls,[{op:'scene_gone',ticket:18}]);assert.deepEqual(witness,[{oldTicket:18,oldModelEpoch:1,newModelEpoch:3,frameId:5,attached:false,accepted:true}]);
 });
+
+test('explicit desk request first faces the prop, and offers exactly once only after the shared floor handoff',()=>{
+  const f=facing();assert.equal(f.a.request(),'turning');assert.equal(f.faces,1);assert.equal(f.offers,0);
+  f.pose.rootYaw=.012;f.pose.routeSupport={phase:'settle',active:true,handoffReady:false};f.a.advance();assert.equal(f.offers,0);
+  f.pose.routeSupport={phase:'settled',active:false,handoffReady:true};f.pose.footContacts.L.planted=false;f.a.advance();assert.equal(f.offers,0);
+  f.pose.footContacts.L.planted=true;f.a.advance();f.a.advance();assert.equal(f.offers,1);assert.equal(f.a.pending,false);
+});
+test('cancel, expiry, a conflicting activity, a changed form and failed garment handoff cannot offer the table',()=>{
+  for(const which of ['click','time','activity','form','gesture','failed']){
+    const f=facing();assert.equal(f.a.request(),'turning');
+    if(which==='click')assert.equal(f.a.request(),'cancelled');
+    else if(which==='time')f.clock=6700;
+    else if(which==='activity')f.c.eligible=false;
+    else if(which==='form')f.c.owner={};
+    else if(which==='gesture')f.c.gesture++;
+    else f.pose.routeSupport={failed:true};
+    f.a.advance();assert.equal(f.offers,0,which);assert.equal(f.a.pending,false,which);
+    assert.equal(f.aborts,which==='form'?0:1,which);
+  }
+  const f=facing();f.pose.rootYaw=0;assert.equal(f.a.request(),'offered');assert.equal(f.offers,1);assert.equal(f.faces,0);
+});
+function facing(){
+  const pose={rootYaw:Math.PI/2,rootVelocity:[0,0,0],locomotion:'ground',footContacts:{L:{planted:true},R:{planted:true}}};
+  const c={owner:{},model:1,gesture:0,eligible:true,pose};
+  const f={c,pose,clock:0,offers:0,faces:0,aborts:0};
+  f.a=createDeskApproach({snapshot:()=>c,face:y=>{assert.equal(y,0);f.faces++;return true;},abort:()=>f.aborts++,offer:()=>f.offers++,now:()=>f.clock});
+  return f;
+}

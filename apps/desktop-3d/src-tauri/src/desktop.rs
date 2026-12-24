@@ -178,6 +178,7 @@ fn combined_q_package_request(id:&str,exe:&std::path::Path,args:&[String],privat
     if args.is_empty() || matches!(args,[only] if only == finish_flag){return true;}
     // The same normal package admission may be observed using the ORIGINAL guarded
     // desk verifier. It never accepts the separate combined trial flag or mixed modes.
+    if private_desk_check && walk_verification::desk_args(args){return true;}
     let ordinary=["--verify-actions","--require-isolated-preview","--with-editor-routing","--with-own-desk-check"];
     let count = ordinary.len() + usize::from(args.iter().any(|a|a==finish_flag));
     private_desk_check&&args.len()==count&&ordinary.iter().all(|flag|args.iter().any(|a|a==flag))
@@ -314,7 +315,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if host.preview_air_ball{
         let args=std::env::args().skip(1).collect::<Vec<_>>();
         host.combined_q_desk_package=std::env::current_exe().ok().is_some_and(|exe|
-            combined_q_packaged_marker(&app.config().identifier,&exe,&args,!args.is_empty()&&packaged_own_desk_check()));
+            combined_q_packaged_marker(&app.config().identifier,&exe,&args,!args.is_empty()&&(packaged_own_desk_check()||walk_verification::desk_admitted(&app.config().identifier))));
     }
     if std::env::args().any(|a| a=="--with-combined-q-desk-trial"){
         if !host.preview_air_ball || !combined_q_desk_trial_check(){
@@ -733,7 +734,7 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     // Ordinary consumer receives only its existing status capability. The native load/ticket
     // witness is still restricted to the non-input packaged desk verifier, as before.
     result["combinedQDeskPackage"]=state.combined_q_desk_package.into();
-    if state.combined_q_desk_trial||(state.combined_q_desk_package&&packaged_own_desk_check()){
+    if state.combined_q_desk_trial||(state.combined_q_desk_package&&(packaged_own_desk_check()||walk_verification::desk_admitted(&app.config().identifier))){
         result["combinedQDeskTrial"]=state.combined_q_desk_trial.into();
         let gate=state.desk_load.lock().map_err(|_|"无法读取整身Q装载状态。")?;
         result["combinedQDeskLoad"]=match gate.current{

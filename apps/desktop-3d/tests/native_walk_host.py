@@ -60,7 +60,7 @@ def read_png(path, dimensions):
         need(lo==0 and hi>0, 'Blank/opaque substitute image: '+path.name)
         return [lo,hi]
 
-def validate(profile, form, mode, mirrored=False):
+def validate(profile, form, mode, mirrored=False, desk=False):
     root=profile/'walk-check'
     need(root.is_dir() and not root.is_symlink() and root.resolve()==root,
          'Private walk receipt directory missing or substituted')
@@ -69,7 +69,7 @@ def validate(profile, form, mode, mirrored=False):
     r=json.loads(rp.read_text(encoding='utf-8-sig'))
     need(r.get('schema')=='private-native-walk-v1','Unexpected report schema')
     cfg=r['cfg']
-    need(cfg.get('form')==form and cfg.get('mode')==mode and cfg.get('seed')==(1 if mirrored else 0),
+    need(cfg.get('form')==form and cfg.get('mode')==mode and cfg.get('seed')==(1 if mirrored else 0) and cfg.get('deskHandoff') is desk,
          'Wrong real run preset')
     need(near(cfg['start'],[.6 if mirrored else .4,1],1e-8) and near(cfg['target'],[.4 if mirrored else .6,1],1e-8),
          'Not frozen ground route')
@@ -98,6 +98,12 @@ def validate(profile, form, mode, mirrored=False):
         size=f['rgba']; need(isinstance(size,list) and len(size)==2 and
             all(isinstance(v,int) and 40<=v<=1600 for v in size), 'Invalid output raster')
         read_png(p,size)
+    if desk:
+        w=r.get('deskHandoff',{})
+        need(w.get('cancelledWithoutOffer') is True and w.get('held') is True and w.get('retired') is True
+             and w.get('stableFeet') is True and isinstance(w.get('nativeTicket'),int) and w['nativeTicket']>0
+             and abs(w.get('initialYaw',0))>1 and abs(w.get('placementYaw',10))<.075,
+             'Missing actual cancelled turn / redrawn dual-forearm table / retirement')
     return r,[rp,*paths]
 
 def copy_partial(profile, out):
@@ -120,6 +126,7 @@ def copy_partial(profile, out):
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--exe',required=True,type=Path)
+    ap.add_argument('--desk-handoff',action='store_true',help='Click the actual signed Q table after a private support walk')
     ap.add_argument('--mirror',action='store_true',help='Use the fixed right-to-left floor route and its actual seeded Life request')
     ap.add_argument('--form',required=True,choices=['chibi','mature'])
     ap.add_argument('--figure-finish', choices=['painted','skin-contact'], default='painted', help='Select the isolated optional renderer finish')
@@ -163,6 +170,7 @@ def main():
     args=['--verify-actions','--require-isolated-preview','--with-ground-walk-check',
           '--with-walk-form='+a.form,'--with-walk-mode='+a.mode]
     if a.mirror: args.append('--with-walk-mirror')
+    if a.desk_handoff: args.append('--with-walk-desk-handoff')
     if a.figure_finish=='skin-contact': args.append('--figure-finish=skin-contact')
     if a.mode=='baseline':
         args.append('--with-walk-control')
@@ -207,7 +215,7 @@ def main():
               close(child.process)
           # Job teardown has happened before reading source profile outputs.
           need(code==0, 'Native host exited unsuccessfully; see stdout.log')
-          report, paths=validate(profile,a.form,a.mode,a.mirror)
+          report, paths=validate(profile,a.form,a.mode,a.mirror,a.desk_handoff)
           for p in paths:shutil.copyfile(p,out/p.name)
           need(report.get('swingSoleClearance') is (a.mode!='baseline'), 'Wrong shoe-clearance counterfactual')
           need(report.get('figureFinish')==a.figure_finish, 'Actual compiled renderer finish differs from request')

@@ -111,8 +111,55 @@ export async function checkNativeWalk(h){
  for(let i=0;i<images.length;i++){encode.clearRect(0,0,cw,ch);encode.drawImage(images[i],0,0);images[i].close();const png=await new Promise(r=>output.toBlob(r,'image/png'));if(!png)throw Error('image encode failed');await h.saveFrame(i,new Uint8Array(await png.arrayBuffer()))}
  const gl=canvas.getContext('webgl2'),debug=gl?.getExtension('WEBGL_debug_renderer_info');
  const rendererActual=gl?(debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER)):null;
- const report={schema:'private-native-walk-v1',cfg,rendererActual,figureFinish:view().figureFinish,swingSoleClearance:view().swingSoleClearance,requestAt,acceptedAt,actualReceipt:arrived,actualEnd:n,frames,steps,residues,scope:'true own RGBA canvas, uniformly display-scaled output + actual native physical client rect; fixed-background composition later, not OS screenshot',captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],metrics:'private witnessed clock only, not resource baseline'};
- await h.saveReport(report);return {form:cfg.form,mode:cfg.mode,frames:frames.length,elapsed:ended-start,actualReceipt:arrived};
+ const handoff=cfg.deskHandoff?await checkDeskAfterWalk(h):null;
+ const report={schema:'private-native-walk-v1',cfg,rendererActual,...(handoff?{deskHandoff:handoff}:{}),figureFinish:view().figureFinish,swingSoleClearance:view().swingSoleClearance,requestAt,acceptedAt,actualReceipt:arrived,actualEnd:n,frames,steps,residues,scope:'true own RGBA canvas, uniformly display-scaled output + actual native physical client rect; fixed-background composition later, not OS screenshot',captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],metrics:'private witnessed clock only, not resource baseline'};
+ await h.saveReport(report);return {form:cfg.form,mode:cfg.mode,frames:frames.length,elapsed:ended-start,actualReceipt:arrived,...(handoff?{deskHandoff:handoff}:{})};
+}
+
+
+// Drive the same visible desktop menu after the captured walk. The renderer's
+// issued draw receipt and the native desk ticket must both agree.
+async function checkDeskAfterWalk(h){
+ const state=h.deskLocal, clickDesk=()=>{
+   if(h.$('#actions').hidden)h.$('[data-action=actions]').click();
+   const b=h.$('[data-posture=own-desk]');
+   if(!b||b.hidden||b.getBoundingClientRect().width<=0)throw Error('actual Q desk entry unavailable');
+   b.click();
+ };
+ let last=performance.now();
+ async function until(test,seconds,label,each){
+   const end=performance.now()+seconds*1000;
+   while(performance.now()<end){
+     const time=performance.now();let dt=Math.min(.05,(time-last)/1000);last=time;
+     while(dt>1e-7){const d=Math.min(1/60,dt);h.step(d);dt-=d;}
+     h.drawCurrent();if(each)each();if(test())return;await wait(20);
+   }
+   const f=h.frame(),d=state();
+   throw Error(label+' '+JSON.stringify({yaw:f.rootYaw,phase:f.routeSupport?.phase,stance:f.routeSupport?.handoffReady,turn:d.turning,ticket:d.id,desk:d.phase}));
+ }
+ const status=()=>h.invoke('desktop_status'),initial=await status(),initialYaw=h.frame().rootYaw;
+ if(!initial.combinedQDeskPackage||initial.combinedQDeskLoad?.profile!=='q_combined_dual_arm'||initial.combinedQDeskTicket||Math.abs(initialYaw)<1)throw Error('not parked sideways in genuine signed Q package');
+ clickDesk();if(!state().turning)throw Error('actual menu did not request the turn');
+ await until(()=>['L','R'].some(k=>!h.frame().footContacts[k].planted),3,'no real preparation step',()=>{if(state().id||state().active)throw Error('attached before stance');});
+ clickDesk();if(state().turning)throw Error('second menu action did not cancel');
+ await until(()=>h.frame().routeSupport?.settled===true,5,'did not land after cancellation',()=>{if(state().id||state().active)throw Error('cancelled request attached a desk');});
+ if((await status()).combinedQDeskTicket)throw Error('cancelled turn minted a native ticket');
+ clickDesk();if(!state().turning)throw Error('could not request the table again');
+ let placementYaw=null,stableFeet=false;
+ await until(()=>state().phase==='held'&&state().contact,13,'table did not achieve sampled support',()=>{
+   const d=state(),f=h.frame();
+   if(d.turning&&(d.active||d.id))throw Error('table offered during preparation');
+   if(placementYaw==null&&(d.id||d.active)){
+     placementYaw=f.rootYaw;stableFeet=f.routeSupport?.handoffReady===true&&['L','R'].every(k=>f.footContacts[k].planted);
+     if(!stableFeet||Math.abs(placementYaw)>=.075)throw Error('table attached with invalid support');
+   }
+ });
+ const d=state(),s=await status(),ticket=s.combinedQDeskTicket;
+ if(!ticket||ticket.id!==d.id||ticket.phase!=='held'||ticket.model_epoch!==s.combinedQDeskLoad?.model_epoch||
+    !d.clear||!d.bands.L.valid||!d.bands.R.valid)throw Error('native held receipt or actual forearm witnesses missing');
+ clickDesk();await until(()=>!state().id&&!state().active,8,'table did not retire');
+ if((await status()).combinedQDeskTicket)throw Error('native ticket still exists after retirement');
+ return {initialYaw,placementYaw,stableFeet,cancelledWithoutOffer:true,held:true,nativeTicket:ticket.id,retired:true};
 }
 
 export function runNativeWalk(h){

@@ -19,6 +19,7 @@ pub(super) struct WalkConfig {
     mode: &'static str,
     finish: bool,
     mirrored: bool,
+    desk: bool,
 }
 
 impl WalkConfig {
@@ -26,7 +27,7 @@ impl WalkConfig {
     fn target(self)->[f64;2]{if self.mirrored{START}else{TARGET}}
     fn seed(self)->u64{if self.mirrored{1}else{SEED}}
     fn json(self) -> serde_json::Value {
-        serde_json::json!({"form":self.form,"mode":self.mode,"figureFinish":if self.finish {"skin-contact"} else {"painted"},"start":self.start(),"target":self.target(),"seed":self.seed()})
+        serde_json::json!({"form":self.form,"mode":self.mode,"figureFinish":if self.finish {"skin-contact"} else {"painted"},"start":self.start(),"target":self.target(),"seed":self.seed(),"deskHandoff":self.desk})
     }
 }
 
@@ -36,6 +37,7 @@ fn config(args: &[String]) -> Option<WalkConfig> {
     let mut control = false;
     let mut finish = false;
     let mut mirrored = false;
+    let mut desk = false;
     let mut required = [false; 3];
     for arg in args {
         match arg.as_str() {
@@ -52,6 +54,7 @@ fn config(args: &[String]) -> Option<WalkConfig> {
             "--with-walk-mode=baseline" | "--with-walk-mode=scale" | "--with-walk-mode=body" | "--with-walk-mode=support" | "--with-walk-mode=footfall" if mode.is_none() => {
                 mode = Some(if arg.ends_with("=baseline") {"baseline"} else if arg.ends_with("=scale") {"scale"} else if arg.ends_with("=support") {"support"} else if arg.ends_with("=footfall") {"footfall"} else {"body"});
             }
+            "--with-walk-desk-handoff" if !desk => desk = true,
             "--with-walk-mirror" if !mirrored => mirrored = true,
             "--figure-finish=skin-contact" if !finish => finish = true,
             "--with-walk-control" if !control => control = true,
@@ -59,8 +62,13 @@ fn config(args: &[String]) -> Option<WalkConfig> {
         }
     }
     let (form, mode) = (form?, mode?);
-    (required.into_iter().all(|x| x) && (mode!="footfall" || form=="mature") && control == (mode == "baseline")).then_some(WalkConfig{form,mode,finish,mirrored})
+    (required.into_iter().all(|x|x) && (mode!="footfall" || form=="mature")
+        && (!desk || form=="chibi" && mode=="support" && !finish && !mirrored)
+        && control==(mode=="baseline")).then_some(WalkConfig{form,mode,finish,mirrored,desk})
 }
+
+pub(super) fn desk_args(args:&[String])->bool{config(args).is_some_and(|c|c.desk)}
+pub(super) fn desk_admitted(identifier:&str)->bool{admission(identifier).is_some_and(|(c,_)|c.desk)}
 
 pub(super) fn requested() -> bool {
     std::env::args().skip(1).any(|a| a.starts_with("--with-ground-walk-check") || a.starts_with("--with-walk-"))
@@ -216,22 +224,28 @@ pub fn desktop_walk_frame(window:Window,state:State<'_,DesktopHostState>,index:u
     write_new(&dir,&name,&png)
 }
 
+// JavaScript and Rust may round one final normalized coordinate one ULP
+// differently (.6-.2, e.g.). This is far below a physical pixel. The actual
+// owned HWND, single native record, outcome and timestamp remain required.
+fn same_walk_record(a:&MotionRecord,b:&MotionRecord)->bool{
+    a.outcome==b.outcome && a.at==b.at && near(a.point,b.point,1e-12) && near(a.target,b.target,1e-12)
+}
+
 fn report_cfg_ok(cfg:WalkConfig,report:&serde_json::Value)->bool{
     let actual=&report["cfg"];
     report.is_object()&&report["schema"]=="private-native-walk-v1"&&actual["form"]==cfg.form
-        &&actual["mode"]==cfg.mode&&actual["seed"].as_u64()==Some(cfg.seed())
-        &&serde_json::from_value::<[f64;2]>(actual["start"].clone()).ok()==Some(cfg.start())
-        &&serde_json::from_value::<[f64;2]>(actual["target"].clone()).ok()==Some(cfg.target())
+        &&actual["mode"]==cfg.mode&&actual["seed"].as_u64()==Some(cfg.seed())&&actual["deskHandoff"].as_bool()==Some(cfg.desk)
+        &&serde_json::from_value::<[f64;2]>(actual["start"].clone()).is_ok_and(|p|near(p,cfg.start(),1e-12))
+        &&serde_json::from_value::<[f64;2]>(actual["target"].clone()).is_ok_and(|p|near(p,cfg.target(),1e-12))
 }
 
 #[tauri::command]
 pub fn desktop_walk_report(window:Window,state:State<'_,DesktopHostState>,report:serde_json::Value)->Result<(),String>{
     let (cfg,dir)=main_gate(&window,&state)?;
     let actual=arrived(&window,&state,cfg)?;
-    if !report_cfg_ok(cfg,&report)
-        || serde_json::from_value::<MotionRecord>(report["actualReceipt"].clone()).ok()!=Some(actual){
-        return Err("散步记录的场景或回执不符。".into());
-    }
+    if !report_cfg_ok(cfg,&report){return Err("散步记录未使用本次真实方向和步态预设。".into());}
+    let captured=serde_json::from_value::<MotionRecord>(report["actualReceipt"].clone()).map_err(|_|"缺失实际行走回执。")?;
+    if !same_walk_record(&captured,&actual){return Err("保存的回执与这一次真实到达不符。".into());}
     let frames=report["frames"].as_array().filter(|f|!f.is_empty()&&f.len()<=MAX_FRAMES).ok_or("散步记录帧数无效。")?;
     for index in 0..frames.len(){
         let path=dir.join(frame_name(index).unwrap());
@@ -270,6 +284,11 @@ mod tests{
                 let mut mixed=args.clone();mixed.push(s.into());assert!(config(&mixed).is_none());
             }
         }}
+        let mut desk=flags("chibi","support");desk.push("--with-walk-desk-handoff".into());assert!(desk_args(&desk));
+        for flag in ["--with-walk-mirror","--with-walk-desk-handoff","--figure-finish=skin-contact","--with-own-desk-check"]{
+            let mut mixed=desk.clone();mixed.push(flag.into());assert!(!desk_args(&mixed));
+        }
+        let mut other=flags("mature","support");other.push("--with-walk-desk-handoff".into());assert!(!desk_args(&other));
         let mut opposite=flags("mature","footfall");opposite.push("--with-walk-mirror".into());
         let reverse=config(&opposite).unwrap();assert_eq!((reverse.start(),reverse.target(),reverse.seed()),(TARGET,START,1));
         let standard=config(&flags("mature","footfall")).unwrap();
@@ -280,6 +299,12 @@ mod tests{
         assert!(config(&flags("chibi","footfall")).is_none());
         assert!(config(&flags("q","body")).is_none());
         assert!(config(&flags("chibi","candidate")).is_none());
+    }
+    #[test]
+    fn one_ulp_mirror_coordinate_roundtrip_preserves_only_the_same_receipt(){
+        let a=MotionRecord{point:[0.4,1.0],target:[0.6-0.2,1.0],outcome:MotionOutcome::Arrived,at:Some(29)};
+        let mut b=a.clone();b.target[0]=0.4;assert!(same_walk_record(&a,&b));
+        b.point[0]=0.401;assert!(!same_walk_record(&a,&b));b.point=a.point;b.at=Some(30);assert!(!same_walk_record(&a,&b));
     }
     #[test]
     fn walk_receipt_names_payload_and_report_bounds(){
