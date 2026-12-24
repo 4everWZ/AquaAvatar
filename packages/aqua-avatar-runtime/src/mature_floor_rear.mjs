@@ -65,25 +65,33 @@ export async function prepareMatureFloorRestSidecar(asset,rawChart,digest,receip
   for(const root of route.skirtRoots){if(asset.nodes[root.node]?.name!==root.name||Math.abs(root.angle)>.8)return null;const st=[root.node],desc=[];while(st.length){const i=st.pop();desc.push(i);st.push(...asset.nodes[i].children);}root.desc=desc;}
   const solver=createRearPressureSolver({vertexCount:N,sourceRestLocal:local,shapeLocal:shapes,pressureKnots:knots,sourceFaces:faces,segments});
   const positions=new Float32Array(src.pos),normals=new Float32Array(src.nrm),transport=normalTransport(src,positions,normals,src.idx);
-  let active=false,lastPressure=null,lastPlane=null,lastReceipt=null,solves=0,restores=0,cacheHits=0;
+  const resting=Object.freeze({valid:true,active:false,restored:true,pressureMm:0}),unchangedRest=Object.freeze({changed:false,receipt:resting});
+  let active=false,lastPlane=null,lastReceipt=null,solves=0,restores=0,cacheHits=0,sourceScans=0;
   const rear={source:src,owner:c.node,profile:c.profile,sourceSha256:digest,chartSha256:sha,positions,normals,
-   stats:()=>({bound:true,active,solves,restores,cacheHits}),
+   stats:()=>({bound:true,active,solves,restores,cacheHits,sourceScans}),
    sample(matrix,allowed){
     if(!finiteArray(matrix,16))return {changed:false,receipt:{valid:false,active:false,reason:'invalid source matrix'}};
+    // Walking, reading, sleeping and standing do not lease this garment.
+    // Restore once on exit, without scanning even one fabric vertex afterward.
+    if(!allowed){
+      if(!active)return unchangedRest;
+      positions.set(src.pos);normals.set(src.nrm);restores++;active=false;lastPlane=null;lastReceipt=resting;
+      return {changed:true,receipt:resting};
+    }
     const plane=[matrix[1],matrix[5],matrix[9],matrix[13]];
     // Only the actual gravity plane (not camera/head/face time) affects the
     // reviewed local constraint solve. At a held contact the same plane is exact.
-    if(allowed&&active&&lastPlane&&plane.every((x,i)=>x===lastPlane[i])){
+    if(active&&lastPlane&&plane.every((x,i)=>x===lastPlane[i])){
       cacheHits++;return{changed:false,receipt:lastReceipt};
     }
-    let min=Infinity;for(let i=0;i<src.pos.length;i+=3)min=Math.min(min,matrix[1]*src.pos[i]+matrix[5]*src.pos[i+1]+matrix[9]*src.pos[i+2]+matrix[13]);
-    const pressure=allowed?Math.max(0,.002-min):0;
-    if(pressure<=0){const changed=active;if(changed){positions.set(src.pos);normals.set(src.nrm);restores++;}active=false;lastPressure=lastPlane=null;
+    sourceScans++;let min=Infinity;for(let i=0;i<src.pos.length;i+=3)min=Math.min(min,matrix[1]*src.pos[i]+matrix[5]*src.pos[i+1]+matrix[9]*src.pos[i+2]+matrix[13]);
+    const pressure=Math.max(0,.002-min);
+    if(pressure<=0){const changed=active;if(changed){positions.set(src.pos);normals.set(src.nrm);restores++;}active=false;lastPlane=null;
      lastReceipt={valid:true,active:false,restored:true,pressureMm:0,minYmm:min*1000};return{changed,receipt:lastReceipt};}
     if(pressure>knots.at(-1)+.00001)return{changed:false,receipt:{valid:false,active:false,reason:'mature floor pressure outside reviewed source range'}};
     solves++;const sol=solver.solve(pressure,plane.slice(0,3),plane[3]);
     let low=Infinity;for(let i=0;i<map.length;i++){const a=3*map[i],b=3*i;positions[b]=sol.q[a];positions[b+1]=sol.q[a+1];positions[b+2]=sol.q[a+2];low=Math.min(low,plane[0]*positions[b]+plane[1]*positions[b+1]+plane[2]*positions[b+2]+plane[3]);}
-    transport();active=true;lastPressure=pressure;lastPlane=plane;lastReceipt={valid:low>=.0019,active:true,restored:false,pressureMm:pressure*1000,minYmm:low*1000,iterations:sol.iterations};
+    transport();active=true;lastPlane=plane;lastReceipt={valid:low>=.0019,active:true,restored:false,pressureMm:pressure*1000,minYmm:low*1000,iterations:sol.iterations};
     return{changed:true,receipt:lastReceipt};
    }};
   return{route,rear,sourceSha256:digest,chartSha256:sha};
