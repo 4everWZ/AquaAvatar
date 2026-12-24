@@ -661,7 +661,9 @@ pub(super) fn desktop_verify(app: tauri::AppHandle, passed: bool, stage: String)
         }
         if std::env::args().any(|a|a=="--with-editor-routing") && !toy_check(){
             let valid=app.state::<DesktopHostState>().preview_air_ball && packaged_editor_routing_check();
-            let receipt=valid.then(scratch_review_profile).flatten().filter(|_|stage.len()<=32768).and_then(|dir|{
+            // The exact private drag replay includes four actual base joint palettes. Ordinary editor stays small.
+            let limit=if valid&&held_drag_response_check(){192*1024}else{32768};
+            let receipt=valid.then(scratch_review_profile).flatten().filter(|_|stage.len()<=limit).and_then(|dir|{
                 std::fs::write(dir.join("editor-route-result.json"),serde_json::json!({"passed":passed,"report":stage}).to_string()).ok()
             });
             println!("desktop verification {} packaged editor routing",passed&&receipt.is_some());

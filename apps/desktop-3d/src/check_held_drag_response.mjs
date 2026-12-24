@@ -37,11 +37,33 @@ function image(c){
  need(ctx.getImageData(0,0,16,16).data.some((x,i)=>i%4===3&&x>0),'empty actual submitted canvas');
  return copy;
 }
+// Isolated after-draw evidence for authoring a carried object. Pixel travel is
+// measured in the real client canvas, not assumed from a fixed DPI or the model height.
+function dragCarrierSnapshot(h,pose,view,canvas,rect,host){
+ const draw=view.readDrawnSurface(pose),camera=view.viewProjection(),asset=h.asset(),binding=h.dragModel();
+ need(draw&&camera&&draw.id===camera.frameId&&draw.meshEpoch===camera.meshEpoch&&camera.width===canvas.width&&camera.height===canvas.height,'camera is not from the actual base draw');
+ need(binding?.form===h.form()&&/^[a-f0-9]{64}$/.test(binding.sourceSha256)&&Number.isSafeInteger(binding.modelEpoch)&&binding.modelEpoch>0,'unbound material source');
+ const names=asset.nodes.map(x=>x.name),hip=names.findIndex(n=>/^(J_Bip_C_Hips|hips)$/i.test(n));
+ need(hip>=0&&draw.matrices.length===16*names.length&&draw.activityDraws.book>0,'grounded, clothed reading base missing');
+ const waist=Array.from(draw.matrices.subarray(16*hip+12,16*hip+15));
+ const {vp}=camera,client=[rect.width*host.physical[0]/innerWidth,rect.height*host.physical[1]/innerHeight];
+ const r=i=>[vp[i],vp[4+i],vp[8+i]],cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],right=cross(r(1),r(3)),den=dot(right,r(0)),w=dot(waist,r(3))+vp[15];
+ need(client.every(x=>Number.isFinite(x)&&x>0)&&Math.abs(den)>1e-6&&w>0,'uncalibrated perspective plane');
+ const delta=right.map(x=>x*2*w/(client[0]*den));
+ const px=p=>{const W=dot(p,r(3))+vp[15];return [((dot(p,r(0))+vp[12])/W+1)*client[0]/2,(1-(dot(p,r(1))+vp[13])/W)*client[1]/2];};
+ const a=px(waist),b=px(waist.map((x,i)=>x+delta[i]));need(Math.abs(b[0]-a[0]-1)<1e-5&&Math.abs(b[1]-a[1])<1e-5,'world scale did not project to one horizontal client pixel');
+ const u=new Uint8Array(draw.matrices.buffer,draw.matrices.byteOffset,draw.matrices.byteLength);
+ return {binding,drawId:draw.id,meshEpoch:camera.meshEpoch,poseTimestampMs:draw.stamp,bodyTimestampMs:pose.timestampMs,canvasPixels:[camera.width,camera.height],
+  cssRect:[rect.x,rect.y,rect.width,rect.height],physicalCanvasPixels:client,viewProjection:vp,waistNode:hip,waistName:names[hip],waistWorld:waist,
+  worldMetresPerPhysicalRightPixel:delta,worldMatricesF32LE:btoa(String.fromCharCode(...u)),nodeCount:names.length,
+  morphs:draw.morphs.map(m=>({mesh:m.mi,primitive:m.pi,weights:Array.from(m.weights,(v,i)=>[i,v]).filter(a=>a[1]!==0)})),
+  locomotion:pose.locomotion,root:pose.rootPosition,contacts:pose.footContacts,activity:{read:pose.activityPose?.read,anchor:!!pose.readingAnchor,bookDraws:draw.activityDraws.book,seatDraws:draw.activityDraws.seat??0,planSupport:pose.activityPlan?.support??null}};
+}
 const compact=s=>({...s,head:s.head.map(rounded),headRad:rounded(s.headRad),neckRad:rounded(s.neckRad),hairMm:rounded(s.hairMm),
   feetMm:rounded(s.feetMm),tailMm:rounded(s.tailMm),handsMm:rounded(s.handsMm),bookMm:s.bookMm===null?null:rounded(s.bookMm),rootMm:rounded(s.rootMm)});
 export async function checkHeldDragResponse(h){
  const {invoke}=h;const forms=[],pictures=[];let stage='setup',session=null,observed=[],failure=null,images={},sample=null,lastNative=null;
- const needed=['openBodyDrag','observeDragDraw','dragResponse','asset'];
+ const needed=['openBodyDrag','observeDragDraw','dragResponse','asset','dragModel'];
  need(needed.every(k=>typeof h[k]==='function'),'missing production scoped observer/owner port');
  const route=()=>invoke('verify_editor_route',{point:[.01,.01]});
  const ready=async(form,posture)=>{
@@ -87,6 +109,7 @@ export async function checkHeldDragResponse(h){
     const anchor=[Math.round(origin.physicalOrigin[0]+(rect.left+hit[0]*rect.width)*origin.physical[0]/innerWidth),Math.round(origin.physicalOrigin[1]+(rect.top+hit[1]*rect.height)*origin.physical[1]/innerHeight)];
     const reads=[];let nativeBegins=0,nativeEnds=0,token=null,drag=null;
     if(body){need(!!h.frame()?.cranialKinematic,'the exact packaged cranial binding was not loaded');h.draw();images.before={frame:h.renderer().readDrawnSurface(h.frame())?.id,canvas:image(canvas)};}
+    const carrier=dragCarrierSnapshot(h,h.frame(),h.renderer(),canvas,rect,origin);
     sample=anchor;session={form,body,started:performance.now(),frozen:h.frame()};stage='hold';
     const privateInvoke=async(method,args)=>{
       need(method==='desktop_drag'&&['begin','move','end'].includes(args.action),'private sample only for owned drag');
@@ -97,8 +120,9 @@ export async function checkHeldDragResponse(h){
       if(args.action==='begin'){token=ack.token;need(Number.isSafeInteger(token),'native token');}
       if(args.action==='move'||args.action==='begin'){
        need(ack.token===token&&ack.position.every(Number.isFinite)&&ack.size.every(x=>x>0),'actual native owner readback');
-       lastNative=ack;reads.push({action:args.action,stage,at,returned:performance.now()-session.started,position:ack.position,size:ack.size});
+       lastNative=ack;reads.push({action:args.action,stage,at,returned:performance.now()-session.started,position:ack.position,beforePosition:ack.beforePosition??null,size:ack.size,scaleFactor:ack.scaleFactor,work:ack.work??null});
       }
+      if(args.action==='end')reads.push({action:'end',stage,at,returned:performance.now()-session.started,ended:ack.ended===true,released:ack.released===true});
       return ack;
     };
     try{
@@ -154,7 +178,7 @@ export async function checkHeldDragResponse(h){
      scenarios.push({body,final,pass,noSecondaryDamage,effect,bounded,restored,ledger,lifeStayed,
        life:{before:lifeBefore?.posture,after:lifeAfter?.posture,energy:[lifeBefore?.energy,lifeAfter?.energy]},
        native:{begins:nativeBegins,ends:nativeEnds,x:xs,y:reads[0].position[1],sizes:reads[0].size,range,sign,
-       confirmations:reads.filter(x=>x.action==='route')},draws:{hold:hold.length,forward:forward.length,reverse:reverse.length,recover:recover.length},
+       confirmations:reads.filter(x=>x.action==='route')},carrierTrace:{base:carrier,samples:reads,submitted:observed.map(({draw,stamp,at,stage,phase,load,exactBase})=>({draw,stamp,at,stage,phase,load,exactBase}))},draws:{hold:hold.length,forward:forward.length,reverse:reverse.length,recover:recover.length},
        witnesses:{hold:n,forward:f,reverse:r,recover:z},
        peak:actual.length?{headRad:Math.max(...actual.map(x=>x.headRad)),hairMm:Math.max(...actual.map(x=>x.hairMm)),feetMm:Math.max(...actual.map(x=>x.feetMm)),tailMm:Math.max(...actual.map(x=>x.tailMm)),handsMm:Math.max(...actual.map(x=>x.handsMm))}:null});
      if(body){
@@ -173,6 +197,6 @@ export async function checkHeldDragResponse(h){
   const png=await new Promise(resolve=>sheet.toBlob(resolve,'image/png'));need(png&&png.size<8_000_000,'sheet budget');
   await invoke('desktop_pose_sheet',{kind:'held_drag_response',png:Array.from(new Uint8Array(await png.arrayBuffer()))});
   const passed=forms.every(f=>f.scenarios.every(s=>s.pass));
-  return {scope:'actual private owner factory and HWND, injected bounded sample only (no physical OS input); same-draw conditional pose, no staged held/release pose; front actual submitted frames, no independent angled camera',forms,passed};
+  return {carrierTrace:true,scope:'actual private owner factory and HWND, injected bounded sample only (no physical OS input); same-draw conditional pose, no staged held/release pose; front actual submitted frames, no independent angled camera',forms,passed};
  }finally{h.observeDragDraw(null);}
 }

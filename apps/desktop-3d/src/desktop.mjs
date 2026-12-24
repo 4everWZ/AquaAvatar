@@ -370,7 +370,7 @@ async function switchForm(next) {
     const old = renderer;
     renderer = view;
     caudalLimiter=nextLimiter;frame=nextFrame;
-    captureRig?.(asset);
+    captureRig?.(asset,previewStatus?.heldDragResponseCheck===true?{form:next,sourceSha256:digest,modelEpoch:nextEpoch}:null);
     view = null;
     $('canvas').replaceWith(canvas);
     old?.dispose();if(deskBridge?.ticket)void deskBridge.sceneGone();
@@ -916,8 +916,8 @@ try {
     await invoke('desktop_scale', { percent: savedScale });
   await nav.sync();
   frame = engine.getState().frame;
-  let checkRig;
-  if(status.ownAirJourneyCheck||status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck||status.idleActivityCheck||status.walkReadHandoff||status.groundWalkCheck||status.awakeSitCheck||status.cranialCostCheck||status.heldDragResponseCheck)captureRig=asset=>{checkRig=asset;};
+  let checkRig,dragModel;
+  if(status.ownAirJourneyCheck||status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck||status.idleActivityCheck||status.walkReadHandoff||status.groundWalkCheck||status.awakeSitCheck||status.cranialCostCheck||status.heldDragResponseCheck)captureRig=(asset,binding)=>{checkRig=asset;dragModel=binding;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
   const mode=[
     [measureIdle,'idle-resources'],[status.ownDeskCheck,'desk'],[airBallCheck,'air-ball'],[status.stomachDropCheck,'stomach'],
@@ -928,7 +928,7 @@ try {
   if(mode){
     const {runDesktopVerification}=await import('./desktop_verification_host.mjs');
     const h={$,invoke,wire,posture,permit,switchForm,nav,poll,bubble,doubleClickMs,active,setStage:value=>{stage=value;},
-      openBodyDrag:(part,call)=>openBodyDrag(part,call),dragResponse:dragBody.state,observeDragDraw:dragBody.observe,
+      dragModel:()=>dragModel,openBodyDrag:(part,call)=>openBodyDrag(part,call),dragResponse:dragBody.state,observeDragDraw:dragBody.observe,
       controls:()=>controls,asset:()=>checkRig,renderer:()=>renderer,frame:()=>frame,form:()=>form,step:(dt=1/60)=>stepBody(dt),draw:(c=$('canvas'))=>render(renderer,c),
       report:(result,passed=true,replacer=undefined)=>invoke('desktop_verify',{passed,stage:JSON.stringify(result,replacer)})};
     const bodyPort=()=>({engine,loadEngine,clearTouchSight,resetLimiter:()=>caudalLimiter.reset(),setFrame:p=>{frame=p;},support:(p,w)=>caudalLimiter.support(p,w),

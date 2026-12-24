@@ -52,6 +52,10 @@ def verify_held_drag(report, profile, runtime):
     sheet = profile / 'held-drag-response.png'
     require(sheet.is_file() and sheet.read_bytes()[:8] == bytes.fromhex('89504e470d0a1a0a'), 'Missing actual held drags frame sheet.')
     dst = runtime / 'held-drag-response'
+    if report.get('carrierTrace'):
+        from held_drag_carrier import validate_carrier_traces
+        validate_carrier_traces(forms)
+        dst = dst / 'carrier'  # Preserve the last accepted program's original visual receipt.
     dst.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(sheet, dst / sheet.name)
     (dst / 'actual-native.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
