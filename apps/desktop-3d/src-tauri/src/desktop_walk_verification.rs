@@ -177,7 +177,7 @@ fn main_gate(window: &Window, state: &DesktopHostState) -> Result<(WalkConfig, P
 }
 
 fn form_committed(state: &DesktopHostState, cfg: WalkConfig) -> bool {
-    state.desk_load.lock().is_ok_and(|load| matches!(load.current, Some((_,form,LoadPhase::Committed(_))) if Some(form)==DeskForm::parse(cfg.form)))
+    state.desk_load.lock().is_ok_and(|load| load.committed_form(cfg.form))
 }
 
 fn near(a: [f64;2], b: [f64;2], eps: f64) -> bool {
