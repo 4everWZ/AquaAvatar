@@ -1,4 +1,4 @@
-//! Fixed, single-route native walk QA. Never enumerate windows or write user data.
+//! One of two mirrored fixed native floor routes per isolated run. Never enumerate windows or write user data.
 use super::*;
 use std::{fs, io::Write, path::{Path, PathBuf}};
 use tauri::{AppHandle, Manager, State, Window};
@@ -18,11 +18,15 @@ pub(super) struct WalkConfig {
     form: &'static str,
     mode: &'static str,
     finish: bool,
+    mirrored: bool,
 }
 
 impl WalkConfig {
+    fn start(self)->[f64;2]{if self.mirrored{TARGET}else{START}}
+    fn target(self)->[f64;2]{if self.mirrored{START}else{TARGET}}
+    fn seed(self)->u64{if self.mirrored{1}else{SEED}}
     fn json(self) -> serde_json::Value {
-        serde_json::json!({"form":self.form,"mode":self.mode,"figureFinish":if self.finish {"skin-contact"} else {"painted"},"start":START,"target":TARGET,"seed":SEED})
+        serde_json::json!({"form":self.form,"mode":self.mode,"figureFinish":if self.finish {"skin-contact"} else {"painted"},"start":self.start(),"target":self.target(),"seed":self.seed()})
     }
 }
 
@@ -31,6 +35,7 @@ fn config(args: &[String]) -> Option<WalkConfig> {
     let mut mode = None;
     let mut control = false;
     let mut finish = false;
+    let mut mirrored = false;
     let mut required = [false; 3];
     for arg in args {
         match arg.as_str() {
@@ -47,13 +52,14 @@ fn config(args: &[String]) -> Option<WalkConfig> {
             "--with-walk-mode=baseline" | "--with-walk-mode=scale" | "--with-walk-mode=body" | "--with-walk-mode=support" | "--with-walk-mode=footfall" if mode.is_none() => {
                 mode = Some(if arg.ends_with("=baseline") {"baseline"} else if arg.ends_with("=scale") {"scale"} else if arg.ends_with("=support") {"support"} else if arg.ends_with("=footfall") {"footfall"} else {"body"});
             }
+            "--with-walk-mirror" if !mirrored => mirrored = true,
             "--figure-finish=skin-contact" if !finish => finish = true,
             "--with-walk-control" if !control => control = true,
             _ => return None,
         }
     }
     let (form, mode) = (form?, mode?);
-    (required.into_iter().all(|x| x) && (mode!="footfall" || form=="mature") && control == (mode == "baseline")).then_some(WalkConfig{form,mode,finish})
+    (required.into_iter().all(|x| x) && (mode!="footfall" || form=="mature") && control == (mode == "baseline")).then_some(WalkConfig{form,mode,finish,mirrored})
 }
 
 pub(super) fn requested() -> bool {
@@ -109,9 +115,9 @@ pub(super) fn seed(window: &Window, state: &DesktopHostState, point: [f64;2]) ->
     let (cfg, _) = main_gate(window, state)?;
     let (world, _) = state.chat.world_context(1).ok_or("散步验收缺少生活状态。")?;
     if !form_committed(state,cfg) || world.autonomy_mode != "quiet" || world.life.motion.is_some()
-        || !world.life.recent_motion.is_empty() || world.life.posture != "idle" || !near(point,START,0.001)
+        || !world.life.recent_motion.is_empty() || world.life.posture != "idle" || !near(point,cfg.start(),0.001)
         || point[1] != 1.0 { return Err("散步验收尚未从同一真实地面位置安静出发。".into()); }
-    Ok(SEED)
+    Ok(cfg.seed())
 }
 
 #[tauri::command]
@@ -179,7 +185,7 @@ fn arrived(window: &Window,state:&DesktopHostState,cfg:WalkConfig)->Result<Motio
     let life=world.life;
     let receipt=life.recent_motion.last().ok_or("散步尚无回执。")?;
     if life.motion.is_some() || life.recent_motion.len()!=1 || receipt.outcome!=MotionOutcome::Arrived
-        || !near(receipt.point,actual.location,0.002)||!near(receipt.target,TARGET,0.001)||!near(actual.location,TARGET,0.002){
+        || !near(receipt.point,actual.location,0.002)||!near(receipt.target,cfg.target(),0.001)||!near(actual.location,cfg.target(),0.002){
         return Err("散步尚未得到同一真实终点的单次回执。".into());
     }
     Ok(receipt.clone())
@@ -213,9 +219,9 @@ pub fn desktop_walk_frame(window:Window,state:State<'_,DesktopHostState>,index:u
 fn report_cfg_ok(cfg:WalkConfig,report:&serde_json::Value)->bool{
     let actual=&report["cfg"];
     report.is_object()&&report["schema"]=="private-native-walk-v1"&&actual["form"]==cfg.form
-        &&actual["mode"]==cfg.mode&&actual["seed"].as_u64()==Some(SEED)
-        &&serde_json::from_value::<[f64;2]>(actual["start"].clone()).ok()==Some(START)
-        &&serde_json::from_value::<[f64;2]>(actual["target"].clone()).ok()==Some(TARGET)
+        &&actual["mode"]==cfg.mode&&actual["seed"].as_u64()==Some(cfg.seed())
+        &&serde_json::from_value::<[f64;2]>(actual["start"].clone()).ok()==Some(cfg.start())
+        &&serde_json::from_value::<[f64;2]>(actual["target"].clone()).ok()==Some(cfg.target())
 }
 
 #[tauri::command]
@@ -264,6 +270,12 @@ mod tests{
                 let mut mixed=args.clone();mixed.push(s.into());assert!(config(&mixed).is_none());
             }
         }}
+        let mut opposite=flags("mature","footfall");opposite.push("--with-walk-mirror".into());
+        let reverse=config(&opposite).unwrap();assert_eq!((reverse.start(),reverse.target(),reverse.seed()),(TARGET,START,1));
+        let standard=config(&flags("mature","footfall")).unwrap();
+        let report=serde_json::json!({"schema":"private-native-walk-v1","cfg":reverse.json()});
+        assert!(report_cfg_ok(reverse,&report));assert!(!report_cfg_ok(standard,&report));
+        opposite.push("--with-walk-mirror".into());assert!(config(&opposite).is_none());
         assert!(config(&flags("mature","footfall")).is_some());
         assert!(config(&flags("chibi","footfall")).is_none());
         assert!(config(&flags("q","body")).is_none());

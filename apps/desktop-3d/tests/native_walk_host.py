@@ -60,7 +60,7 @@ def read_png(path, dimensions):
         need(lo==0 and hi>0, 'Blank/opaque substitute image: '+path.name)
         return [lo,hi]
 
-def validate(profile, form, mode):
+def validate(profile, form, mode, mirrored=False):
     root=profile/'walk-check'
     need(root.is_dir() and not root.is_symlink() and root.resolve()==root,
          'Private walk receipt directory missing or substituted')
@@ -69,9 +69,9 @@ def validate(profile, form, mode):
     r=json.loads(rp.read_text(encoding='utf-8-sig'))
     need(r.get('schema')=='private-native-walk-v1','Unexpected report schema')
     cfg=r['cfg']
-    need(cfg.get('form')==form and cfg.get('mode')==mode and cfg.get('seed')==0,
+    need(cfg.get('form')==form and cfg.get('mode')==mode and cfg.get('seed')==(1 if mirrored else 0),
          'Wrong real run preset')
-    need(near(cfg['start'],[.4,1],1e-8) and near(cfg['target'],[.6,1],1e-8),
+    need(near(cfg['start'],[.6 if mirrored else .4,1],1e-8) and near(cfg['target'],[.4 if mirrored else .6,1],1e-8),
          'Not frozen ground route')
     n=r['actualEnd']; rec=r['actualReceipt']
     need(rec.get('outcome')=='arrived' and near(rec['point'],n['location'])
@@ -120,6 +120,7 @@ def copy_partial(profile, out):
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--exe',required=True,type=Path)
+    ap.add_argument('--mirror',action='store_true',help='Use the fixed right-to-left floor route and its actual seeded Life request')
     ap.add_argument('--form',required=True,choices=['chibi','mature'])
     ap.add_argument('--figure-finish', choices=['painted','skin-contact'], default='painted', help='Select the isolated optional renderer finish')
     ap.add_argument('--mode',required=True,choices=['baseline','scale','body','support','footfall'])
@@ -143,7 +144,7 @@ def main():
     root.mkdir(exist_ok=True)
     root=root.resolve(strict=True)
     tmp=Path(tempfile.gettempdir()).resolve(strict=True)
-    out=(a.output or root/(exe.parent.name+'-'+a.form+'-'+a.mode+'-'+str(time.time_ns()))).resolve()
+    out=(a.output or root/(exe.parent.name+'-'+a.form+'-'+a.mode+('-mirror' if a.mirror else '')+'-'+str(time.time_ns()))).resolve()
     need(not out.exists() and out.parent.is_dir() and
          (out.is_relative_to(root) or out.is_relative_to(tmp)) and out not in (root,tmp),
          'Use a new output under the known review root or actual TEMP')
@@ -161,6 +162,7 @@ def main():
 
     args=['--verify-actions','--require-isolated-preview','--with-ground-walk-check',
           '--with-walk-form='+a.form,'--with-walk-mode='+a.mode]
+    if a.mirror: args.append('--with-walk-mirror')
     if a.figure_finish=='skin-contact': args.append('--figure-finish=skin-contact')
     if a.mode=='baseline':
         args.append('--with-walk-control')
@@ -205,7 +207,7 @@ def main():
               close(child.process)
           # Job teardown has happened before reading source profile outputs.
           need(code==0, 'Native host exited unsuccessfully; see stdout.log')
-          report, paths=validate(profile,a.form,a.mode)
+          report, paths=validate(profile,a.form,a.mode,a.mirror)
           for p in paths:shutil.copyfile(p,out/p.name)
           need(report.get('swingSoleClearance') is (a.mode!='baseline'), 'Wrong shoe-clearance counterfactual')
           need(report.get('figureFinish')==a.figure_finish, 'Actual compiled renderer finish differs from request')
