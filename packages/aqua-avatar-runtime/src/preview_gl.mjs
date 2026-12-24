@@ -10,7 +10,7 @@ import {prepareSeatedRear,seatedRearPalette} from './seated_rear.mjs';
 // Supports up to 256 joints via RGBA32F DataTexture, glTF 2.0 sparse accessors, runtime BlendShapes + aliases,
 // COLOR_0, doubleSided, alphaMode (OPAQUE/MASK/BLEND) + alphaCutoff, non-skinned node transforms, and Chibi/Mature rigs.
 import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples, prepareSwingSoleClearance, getActivityAnchors, faceWeights, getAirBallArmBindings } from './pose_rotations.mjs';
-import { createActivityProps } from './activity_props.mjs';
+import { createActivityProps, activityBookFrame } from './activity_props.mjs';
 import {footSkinSamples,projectSoles} from './sole_probe.mjs';
 import { createFlukeProbe } from './fluke_contact.mjs';
 import {createRegionBinding,detailedContactAttribute} from './contact_regions.mjs';
@@ -53,6 +53,17 @@ export function projectFaceTarget(point, vp, eye, height, solverEye) {
       !Number.isFinite(height) || height<=0) return null;
   const hit=portraitPlane(point,vp,eye[2]+.36*height);
   return hit && hit.map((v,i)=>solverEye[i]+(v-eye[i])/height);
+}
+
+// Keep the touched side on the existing camera ray. The vertical acknowledgement
+// must be measured from the actual 3D book and eye, not from portrait pixels:
+// perspective at the foreground gaze plane can cancel a valid screen lift.
+export function bookLiftTarget(target,eye,bookSpine,height,solverEye){
+  const world3=p=>p?.length===3&&Array.from(p).every(Number.isFinite);
+  if(![target,eye,bookSpine,solverEye].every(world3)||!Number.isFinite(height)||height<=0)return null;
+  const rise=(eye[1]-bookSpine[1])/(2*height);
+  if(!(rise>0))return null;
+  return [target[0],solverEye[1]+rise,target[2]];
 }
 
 // The rear appendage uses a plane behind the avatar and the rig's actual reach.
@@ -787,8 +798,12 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(liftFromBook&&posedFrame?.activityPose?.read>.95){
       const anchors=getActivityAnchors(asset.nodes,posedWorld,posedFrame);
       const lifted=aboveBookPoint(point[0],eyes.map(q=>q.point),anchors?.hands?.map(projectPoint));
-      const target=lifted&&gazeTarget(lifted,solverEye);
-      if(target&&target[1]>solverEye[1])return {side,target,raisedFromBook:true};
+      if(lifted&&anchors){
+        const eye=[12,13,14].map(k=>(posedWorld[eyePivots[0]][k]+posedWorld[eyePivots[1]][k])*.5);
+        const book=activityBookFrame(anchors,posedFrame.activityPose.read);
+        const target=bookLiftTarget(gazeTarget(lifted,solverEye),eye,book.spine,asset.height,solverEye);
+        if(target)return {side,target,raisedFromBook:true};
+      }
     }
     const target=gazeTarget(point,solverEye);return target?{side,target}:null;
   }

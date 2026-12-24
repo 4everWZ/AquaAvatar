@@ -9,6 +9,12 @@ export async function checkAwakeSit(h,control){
  const needed=(v,m)=>{if(!v)throw Error(m+' '+JSON.stringify({form,phase,quiet:h.quietEvidence(),counts:h.counts()}))};
  const until=async(p,timeout=15000)=>{const end=performance.now()+timeout;do{if(await p())return;await sleep(40);}while(performance.now()<end);throw Error('wait timeout '+phase)};
  const epoch=()=>h.visibleState().posture;
+ async function acceptedBodyTap(){
+   const canvas=$('canvas'),r=canvas.getBoundingClientRect();let point=null;
+   for(let y=.20;y<.70&&!point;y+=.025)for(let x=.30;x<.70;x+=.025)if(h.rig().contactAt(x,y).part==='body'&&document.elementFromPoint(r.left+x*r.width,r.top+y*r.height)===canvas){point=[x,y];break;}
+   needed(point,'visible body point');const old={...h.idleTrace};needed(await h.controls.probe(point)===false,'native body probe');for(const type of ['pointerdown','pointerup'])canvas.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'mouse',isPrimary:true,pointerId:74,clientX:r.left+point[0]*r.width,clientY:r.top+point[1]*r.height,button:0,buttons:type==='pointerup'?0:1}));
+   await sleep(h.doubleClickMs+300);needed(h.idleTrace.accepted===old.accepted+1&&h.idleTrace.receipts===old.receipts+1,'one actual touch receipt');await h.controls.probe(null);return point;
+ }
  function capture(label,p,view,canvas){
    if(seen.has(label))return;const draw=view.readDrawnSurface(p);if(!draw)return;
    const asset=h.rigAsset();const weights=[];for(const m of draw.morphs){const targets=asset.meshes[m.mi].primitives[m.pi].targets;for(let i=0;i<targets.length;i++)if(/^(Fcl_EYE_Close|EA_blink|eyeBlinkLeft|eyeBlinkRight)$/.test(targets[i].name))weights.push({mesh:m.mi,primitive:m.pi,name:targets[i].name,value:m.weights[i]});}
@@ -42,7 +48,7 @@ export async function checkAwakeSit(h,control){
    if(phase==='nap'&&epoch()==='nap'&&(p.certifiedFloorNap??0)>.95&&b>.90)capture('nap',p,view,canvas);
    if(phase==='wake sit'&&awake&&b<.02)capture('wake sit',p,view,canvas);
    if(phase==='read'&&epoch()==='read'&&a.read>.95&&b<.02)capture('read',p,view,canvas);
-   if(phase==='stand'&&epoch()==='idle'&&a.seated<.01&&b<.02)capture('stand',p,view,canvas);
+   if(phase==='stand'&&epoch()==='idle'&&a.seated<.01&&a.read<.001&&b<.02&&view.readDrawnSurface(p)?.activityDraws.book===0)capture('stand',p,view,canvas);
    if(phase==='touch return'&&awake&&b<.02)capture('touch return',p,view,canvas);
  });
  let error=null,fault=null,sinceHandoff=null;
@@ -60,14 +66,14 @@ export async function checkAwakeSit(h,control){
    }
    needed(hold.actualSit===hold.total&&hold.total>250&&hold.open/hold.total>.85&&hold.peaks>=4&&hold.reopens>=4,'natural open→blink→reopen failed');hold=null;
    phase='nap';sinceHandoff={at:performance.now(),counts:h.counts()};needed((await h.menu('nap')).display_posture==='nap','nap menu receipt');await until(()=>seen.has('nap'));
+   phase='wake by touch';const napWokeAt=performance.now();await acceptedBodyTap();
+   await until(()=>epoch()==='idle'&&(h.pose().blendShapes.blink??1)<.07&&(h.pose().certifiedFloorNap??0)<.05);
+   rows.at(-1).wakeByBodyTap={posture:epoch(),blink:h.pose().blendShapes.blink,elapsedMs:performance.now()-napWokeAt,receipts:1};
    phase='wake sit';needed((await h.menu('sit')).display_posture==='sit','wake sit receipt');await until(()=>seen.has('wake sit'));
    phase='read';needed((await h.menu('read')).display_posture==='read','read menu receipt');await until(()=>seen.has('read'));
    phase='stand';needed((await h.menu('idle')).display_posture==='idle','stand receipt');await until(()=>seen.has('stand'));
    phase='setup';await h.menu('sit');await until(()=>epoch()==='sit'&&h.pose().activityPose.seated>.95&&(!h.matureFloorRestExpected||form!=='mature'||h.floorSitState().held));
-   const canvas=$('canvas'),r=canvas.getBoundingClientRect();let point=null;
-   for(let y=.20;y<.70&&!point;y+=.025)for(let x=.30;x<.70;x+=.025)if(h.rig().contactAt(x,y).part==='body'&&document.elementFromPoint(r.left+x*r.width,r.top+y*r.height)===canvas){point=[x,y];break;}
-   needed(point,'visible body point');const old={...h.idleTrace};needed(await h.controls.probe(point)===false,'native body probe');for(const type of ['pointerdown','pointerup'])canvas.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'mouse',isPrimary:true,pointerId:74,clientX:r.left+point[0]*r.width,clientY:r.top+point[1]*r.height,button:0,buttons:type==='pointerup'?0:1}));
-   await sleep(h.doubleClickMs+300);needed(h.idleTrace.accepted===old.accepted+1&&h.idleTrace.receipts===old.receipts+1,'one actual touch receipt');await h.controls.probe(null);phase='touch return';await until(()=>seen.has('touch return'));
+   const point=await acceptedBodyTap();phase='touch return';await until(()=>seen.has('touch return'));
    const local=witnesses.filter(w=>w.form===form),find=label=>local.find(w=>w.label===label),maxW=w=>Math.max(...w.weights.map(x=>x.value));
    needed(seen.size===stages.length&&local.every(w=>w.weights.length>0)&&maxW(find('sit open'))<.05&&maxW(find('sit blink'))>.85&&maxW(find('sit reopen'))<.05&&maxW(find('nap'))>.85&&maxW(find('wake sit'))<.05,'actual uploaded lid weights do not support blink/wake');
    if(h.floorSitCheck){

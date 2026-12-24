@@ -41,6 +41,20 @@ def main():
                 try:
                     job.adopt_suspended(child.process,child.thread);close(child.thread);child.thread=None
                     subprocess.run(['node',str(Path(__file__).with_name('ordinary_presence_view.mjs')),str(prof),str(out),str(a.observe_seconds)],check=True,timeout=55+a.observe_seconds)
+                    # Check the same ordinary composite the owner sees. Empty corners must
+                    # not paint a blue panel; routing through to an owned lower HWND is checked
+                    # separately by the native editor gate.
+                    from PIL import Image
+                    corners={}
+                    for stage in ('opened','switched','settled'):
+                        with Image.open(out/(stage+'.png')) as im:
+                            if im.mode!='RGBA':raise RuntimeError('Ordinary capture has no alpha channel')
+                            w,h=im.size
+                            corners[stage]=[im.getpixel((x,y))[3] for x,y in ((0,0),(24,16),(w-2,3),(2,h-3),(w-2,h-2))]
+                            if any(corners[stage]):raise RuntimeError('A supposedly empty corner painted over the desktop: '+stage)
+                    ordinary=json.loads((out/'ordinary.json').read_text(encoding='utf8'))
+                    ordinary['emptyCornerAlpha']=corners
+                    (out/'ordinary.json').write_text(json.dumps(ordinary,ensure_ascii=False,indent=2),encoding='utf8')
                     life=json.loads(state.read_text(encoding='utf8'))['life']
                     if life['revision']<=44 or life['activity']=='desktop_nap':raise RuntimeError('No real persisted awake handoff or returned to sleep')
                     print(json.dumps({'argv':[],'data':'private legacy desktop_nap','localHour':time.localtime().tm_hour,'revision':life['revision'],'activity':life['activity']},ensure_ascii=False))

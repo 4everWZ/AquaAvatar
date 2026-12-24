@@ -6,6 +6,17 @@ const offset = (p, axis, v) => p.map((x,i) => x + axis[i]*v);
 const times = (a,v) => a.map(x => x*v);
 const navy = [.15,.22,.47], gold = [1,.78,.4];
 
+// One shared actual book frame: draw, body attention and contact checks use
+// the same two posed palms, character scale, and open-book geometry.
+export function activityBookFrame({hands,forward:f,scale}, read) {
+  const middle = hands[0].map((x,i)=>(x+hands[1][i])/2);
+  const w = Math.max(scale*.158,Math.hypot(...hands[0].map((x,i)=>x-hands[1][i]))*.62)*read;
+  const vertical = offset(times(up,.8),f,.6);
+  const outward = offset(times(f,.8),up,-.6);
+  const spine = offset(middle,outward,w*.27);
+  return {w,vertical,outward,spine};
+}
+
 export function createActivityProps(gl, L) {
   const vao = gl.createVertexArray(), buffer = gl.createBuffer();
   gl.bindVertexArray(vao);
@@ -86,11 +97,7 @@ export function createActivityProps(gl, L) {
     const right = [f[2],0,-f[0]];
     // A generic activity never creates furniture. Only independently owned desk/ball and actual held props draw.
     if (task.read > .05) {
-      const middle = hands[0].map((x,i)=>(x+hands[1][i])/2);
-      const w = Math.max(scale*.158,Math.hypot(...hands[0].map((x,i)=>x-hands[1][i]))*.62)*task.read;
-      const vertical = offset(times(up,.8),f,.6);
-      const outward = offset(times(f,.8),up,-.6);
-      const spine = offset(middle,outward,w*.27);
+      const {w,vertical,outward,spine} = activityBookFrame({hands,forward:f,scale},task.read);
       for (const sign of [-1,1]) {
         const edge = offset(times(right,sign*.94),outward,-.34);
         const normal = offset(times(outward,.94),right,sign*.34);

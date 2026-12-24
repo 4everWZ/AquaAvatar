@@ -386,7 +386,10 @@ export async function checkEditorRouting(host,{controls,stepBody,drawCurrent,poi
   };
   for(const form of ['chibi','mature']){
     await switchForm(form);
-    for(const [action,fixture,position] of [['idle','upper',[.5,.25]],['idle','ground',[.5,1]],['sit','seat',[.5,.55]]]){
+    // The old half-air "seat" was a synthetic stool, not a genuine
+    // floor-rest owner. Keep its original native location as a regression:
+    // even a sit request airborne must retain the visible sole anchor.
+    for(const [action,fixture,position] of [['idle','upper',[.5,.25]],['idle','ground',[.5,1]],['sit','airborne-sit',[.5,.55]]]){
       await invoke('window_location',{target:position,stroll:null});await nav.sync();
       const life=await posture(action);
       if(life.display_posture!==action)throw Error(form+' '+action+' fixture posture did not settle');
@@ -394,7 +397,11 @@ export async function checkEditorRouting(host,{controls,stepBody,drawCurrent,poi
       drawCurrent($('canvas'));
       await controls.command('edit');if(!controls.editing())throw Error('scaling editor unavailable');
       const before=await measure();
-      const expected=fixture==='seat'?before.kind==='seat':fixture==='upper'?before.kind==='visible soles':before.kind==='both soles'||before.kind.startsWith('sole ');
+      const airborne=fixture!=='ground',actual=host.frame;
+      const expected=airborne
+        ?before.kind==='visible soles'&&['L','R'].every(side=>actual.footContacts?.[side]?.planted===false)
+        :before.kind==='both soles'||before.kind.startsWith('sole ');
+      if(fixture==='airborne-sit'&&((actual.activityPose?.seated??1)>.01||actual.floorSquatReview||actual.matureFloorRest))throw Error(form+' unsupported airborne seat remained');
       if(!expected)throw Error(form+' '+fixture+' wrong actual support '+JSON.stringify({before,locomotion:host.frame.locomotion,feet:host.frame.footContacts}));
       for(const percent of [85,100]){
         await controls.scale(percent);await wait(200);

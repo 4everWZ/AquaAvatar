@@ -71,7 +71,7 @@ def verify_packaged_editor_report(report):
                 or row.get('actualMouseDown')!=0 or (row.get('bottomNativeHitTests',0)<1 if ignore else row.get('bottomNativeHitTests')!=0)):
                 raise RuntimeError('Wrong packaged native route or input receipt.')
         cues=[r for r in anchors if r.get('form')==form]
-        expected={(f,v) for f in ('upper','ground','seat') for v in (85,100)}
+        expected={(f,v) for f in ('upper','ground','airborne-sit') for v in (85,100)}
         if len(cues)!=len(expected) or {(r['fixture'],r['percent']) for r in cues}!=expected or not all(0<=r['drift']<=2 and r['before']['kind']==r['after']['kind'] for r in cues):
             raise RuntimeError('Missing packaged support anchor or excessive drift.')
     if len(rows)!=len([r for r in rows if r.get('form') in ('chibi','mature')]) or len(anchors)!=12:
@@ -451,7 +451,7 @@ def main():
                         try:report['jobWindows'][name]=summarize_window(samples)
                         except (ValueError,IndexError) as error:report['jobWindows'][name]={'error':str(error)}
                     rows=report.get('rows',[]);sheet=Path(profile)/'awake-sit-sheet.png'
-                    good=result.value==0 and report.get('passed') is True and report.get('awakeSit') is True and [r['form'] for r in rows]==['chibi','mature'] and all(r['actualSit']==r['total'] and r['peaks']>=4 and r['open']/r['total']>.85 and r['touch']['accepted']==1 and r['paired']==0 for r in rows) and not resource_errors and resource_active[0] is None and set(report['jobWindows'])=={'a','a2'} and all('error' not in w for w in report['jobWindows'].values()) and sheet.is_file() and len(report.get('witnesses',[]))==16
+                    good=result.value==0 and report.get('passed') is True and report.get('awakeSit') is True and [r['form'] for r in rows]==['chibi','mature'] and all(r['actualSit']==r['total'] and r['peaks']>=4 and r['open']/r['total']>.85 and r['touch']['accepted']==1 and r['wakeByBodyTap']['receipts']==1 and r['wakeByBodyTap']['posture']=='idle' and r['wakeByBodyTap']['blink']<.07 and r['paired']==0 for r in rows) and not resource_errors and resource_active[0] is None and set(report['jobWindows'])=={'a','a2'} and all('error' not in w for w in report['jobWindows'].values()) and sheet.is_file() and len(report.get('witnesses',[]))==16
                     if opts.expect_mature_floor_rest:
                         # Python reads what the real application selected and drew. It grants no profile.
                         m=next((r for r in rows if r.get('form')=='mature'),{})
@@ -459,7 +459,8 @@ def main():
                         ws={w.get('label'):w.get('floor') or {} for w in report.get('witnesses',[]) if w.get('form')=='mature'}
                         occupied=('sit open','sit blink','sit reopen','wake sit','touch return')
                         actual_floor=all(ws.get(k,{}).get('marked') is True and ws[k].get('anchors') is True and ws[k].get('submitted',{}).get('seat')==0 for k in occupied)
-                        handoffs=all(not ws.get(k,{}).get('marked') and ws.get(k,{}).get('submitted',{}).get('seat')==4 for k in ('nap','read')) and ws.get('read',{}).get('submitted',{}).get('book',0)>0 and not ws.get('stand',{}).get('marked') and ws.get('stand',{}).get('submitted',{}).get('seat')==0
+                        nap,read,stand=(ws.get(k,{}) for k in ('nap','read','stand'))
+                        handoffs=nap.get('marked') is True and nap.get('held') is True and nap.get('anchors') is True and nap.get('submitted')=={'seat':0,'book':0} and read.get('marked') is False and read.get('submitted',{}).get('seat')==0 and read.get('submitted',{}).get('book',0)>0 and stand.get('marked') is False and stand.get('submitted')=={'seat':0,'book':0}
                         good=good and binding.get('bound') is True and binding.get('modelSha256')=='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b' and binding.get('chartSha256')=='7314ba7c7230f072771826b111756691038aeb014ead2686739d603cd9700a59' and binding.get('maxUploadedVertexCount',0)>0 and actual_floor and handoffs
                     report.update({'passed':good,'hostPid':int(child.pid),'exitCode':result.value,'resourceErrors':resource_errors,'physicalInput':False,'screenFPS':None})
                     out=runtime/f'awake-sit-{int(child.pid)}';out.mkdir(exist_ok=False)
@@ -728,7 +729,7 @@ def main():
                     slip=Path(profile)/'editor-route-result.json'
                     receipt=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else None
                     if result.value or not receipt or receipt.get('passed') is not True:
-                        raise RuntimeError('Packaged editor-route verification failed or did not run.')
+                        raise RuntimeError('Packaged editor-route verification failed: '+str((receipt or {}).get('report','no own-window receipt'))[:1200])
                     verify_packaged_editor_report(json.loads(receipt['report']))
                     print('Verified both packaged forms: native opaque/blank/failure/timeout/late/recovery routing and 12 scale anchors.',flush=True)
                 if opts.with_anatomical_passive_diagnostic:

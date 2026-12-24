@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createBodyTouchGate,confirmedHeadRegion,heldLeafRegion} from './body_touch_attention.mjs';
 import {tapArbiter} from './pet_gesture.mjs';
-import {touchSideFromEyes,aboveBookPoint} from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
+import {touchSideFromEyes,aboveBookPoint,bookLiftTarget} from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
+import {activityBookFrame} from '../../../packages/aqua-avatar-runtime/src/activity_props.mjs';
 test('a held leaf receives transient regional feedback only while both depth-winning skin rays agree',()=>{
   const old={broadPart:'tail',region:'leaf',side:'R'},now={...old,materialAt:.71};
   assert.equal(heldLeafRegion(old,now),now);
@@ -117,4 +118,23 @@ test('only an owned head surface previews its own gesture, never a generic curso
  }
  for(const detail of [{broadPart:'body',region:'face',side:'L'},{broadPart:'head',region:'torso',side:'R'},{broadPart:'head',region:'hair',side:'unknown'},null])
   assert.equal(g.capture({...head,detail},c,cue),null);
+});
+
+
+test('standing-read lift derives from the held 3D book, independent of perspective depth cancellation',()=>{
+  const anchors={hands:[[-.11,1.213,.35],[.11,1.213,.35]],forward:[0,0,1],scale:.75};
+  const read=1,book=activityBookFrame(anchors,read),eye=[0,1.441,-.006],solverEye=[0,.49,0],h=1.654;
+  assert.ok(book.spine[1]<anchors.hands[0][1]);
+  for(const x of [-.1066,.1066]){
+    const nearlyFlatRay=[x,.50004,.36];
+    const target=bookLiftTarget(nearlyFlatRay,eye,book.spine,h,solverEye);
+    assert.equal(target[0],x);assert.equal(target[2],.36);
+    assert.ok(Math.abs(target[1]-(solverEye[1]+(eye[1]-book.spine[1])/(2*h)))<1e-12);
+    assert.ok(target[1]>.55);
+    // Even if a tilted camera puts the projected point below the proxy eye,
+    // the physical lift must be unchanged. Horizontal side remains untouched.
+    assert.deepEqual(bookLiftTarget([x,.475,.36],eye,book.spine,h,solverEye),target);
+  }
+  assert.equal(bookLiftTarget([0,.50004,.36],eye,[0,1.5,.3],h,solverEye),null);
+  assert.equal(bookLiftTarget([0,.50004,.36],eye,book.spine,0,solverEye),null);
 });
