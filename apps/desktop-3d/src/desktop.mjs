@@ -783,7 +783,7 @@ function diagnosticHost() {
   return {$,invoke,notice,permit,posture,bubble,engine,wire,switchForm,finishMovement,tailSpan,
     get nav(){return nav;},get renderer(){return renderer;},get form(){return form;},
     get stroll(){return stroll;},get grant(){return grant;},get generation(){return generation;},
-    get frame(){return frame;},set frame(value){frame=value;},set stage(value){stage=value;}
+    get frame(){return frame;},set frame(value){frame=value;},get stage(){return stage;},set stage(value){stage=value;}
   };
 }
 
@@ -914,83 +914,9 @@ try {
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify({...result,body})});
   }else if(status.editorRoutingCheck){
     stage='real private Win32 editor routing';wire();await permit(false);
-    const rows=[];
-    const wait=ms=>new Promise(r=>setTimeout(r,ms));
-    const verifyRoute=async(form,name,p,ignore)=>{
-      await wait(100);
-      const trace=await invoke('verify_editor_route',{point:p});
-      rows.push({form,name,ignore,...trace});
-      if(trace.transparent!==ignore || trace.destination!==(ignore?'bottom':'aqua') ||
-          (ignore ? trace.bottomNativeHitTests<1 : trace.bottomNativeHitTests!==0) ||
-          trace.actualMouseDown!==0)throw Error(form+' '+name+' native routing '+JSON.stringify(trace));
-    };
-    const test=async(form,name,p,ignore)=>{if(await controls.probe(p)!==ignore)throw Error(form+' '+name+' JS policy wrong');await verifyRoute(form,name,p,ignore);};
-    const {checkCursorFailure}=await import('./desktop_diagnostics.mjs');
-    const failure=(form,mode,point)=>checkCursorFailure({form,mode,point,probe:p=>controls.probe(p),test,verifyRoute,busy:()=>privatePointerBusy});
-    const mid=e=>{const q=e.getBoundingClientRect();return [(q.left+q.width/2)/innerWidth,(q.top+q.height/2)/innerHeight];};
-    for(const form of ['chibi','mature']){
-      if(form==='mature')await switchForm(form);
-      await controls.command('edit');
-      if(!controls.editing())throw Error('editor missing');
-      const c=$('canvas'),g=c.getContext('webgl2'),rgba=new Uint8Array(c.width*c.height*4);
-      renderer.render(frame);g.readPixels(0,0,c.width,c.height,g.RGBA,g.UNSIGNED_BYTE,rgba);
-      const snapshot=editorInkSnapshot(rgba,c.width,c.height);
-      const box=$('.outline').getBoundingClientRect();
-      let blanks=[],ink=null;
-      for(let y=Math.ceil(box.top)+20;y<box.bottom-45;y+=5)for(let x=Math.ceil(box.left)+8;x<box.right-8;x+=5){
-        const q=[x/innerWidth,y/innerHeight];
-        if(document.elementFromPoint(x,y)!==c)continue;
-        if(snapshot?.hit(q)){if(!ink)ink=q;}else if(blanks.length<3&&blanks.every(a=>Math.hypot((a[0]-q[0])*innerWidth,(a[1]-q[1])*innerHeight)>24))blanks.push(q);
-      }
-      if(!ink||blanks.length<2)throw Error(form+' editor fixture lacks real ink/interior blanks');
-      await test(form,'opaque body',ink,false);
-      for(const [i,p] of blanks.entries())await test(form,'inside-gap-'+i,p,true);
-      for(const side of ['ne','nw','se','sw'])await test(form,'grip-'+side,mid($('.grip.'+side)),false);
-      await test(form,'top-drawn-line',[(box.left+box.width/2)/innerWidth,box.top/innerHeight],false);
-      await test(form,'outside-margin',[.01,.01],true);
-      await test(form,'done-button',mid($('.done')),false);
-      await failure(form,'edit',mid($('.grip.ne')));
-      $('.done').click();await wait(50);
-      if(controls.editing())throw Error('editor remained');
-      await test(form,'exit-transparent',[.01,.01],true);
-      renderer.render(frame);const body=[ink,...Array.from({length:12},(_,i)=>[.5,.25+i*.04])].find(p=>renderer.contactAt(...p).part&&document.elementFromPoint(p[0]*innerWidth,p[1]*innerHeight)===$('canvas'));
-      if(!body)throw Error(form+' ordinary fixture lacks visible body');await failure(form,'ordinary',body);
-      await test(form,'ordinary-transparent',[.01,.01],true);
-      const s=await invoke('desktop_status');
-      if(s.bubbleEdge?.session!=null)throw Error('unapproved window sensing session');
-    }
-    const anchors=[];
-    const measure=async()=>{
-      const c=$('canvas');render(renderer,c,null,frame);
-      const support=renderer.editorScaleAnchor();
-      if(!support?.point)throw Error('fixture support unavailable '+JSON.stringify({locomotion:frame.locomotion,feet:frame.footContacts,activity:frame.activityPose}));
-      const native=await invoke('verify_editor_route',{point:[.5,.48]});
-      if(!native.physicalOrigin)throw Error('private physical origin unavailable');
-      return {kind:support.kind,point:support.point,size:native.physical,
-        at:native.physicalOrigin.map((x,i)=>x+native.physical[i]*support.point[i])};
-    };
-    for(const form of ['chibi','mature']){
-      await switchForm(form);
-      for(const [action,fixture,position] of [['idle','upper',[.5,.25]],['idle','ground',[.5,1]],['sit','seat',[.5,.55]]]){
-        await invoke('window_location',{target:position,stroll:null});await nav.sync();
-        const life=await posture(action);
-        if(life.display_posture!==action)throw Error(form+' '+action+' fixture posture did not settle');
-        for(let i=0;i<180;i++)stepBody(1/60);
-        render(renderer,$('canvas'),null,frame);
-        await controls.command('edit');if(!controls.editing())throw Error('scaling editor unavailable');
-        const before=await measure();
-        const expected=fixture==='seat'?before.kind==='seat':fixture==='upper'?before.kind==='visible soles':before.kind==='both soles'||before.kind.startsWith('sole ');
-        if(!expected)throw Error(form+' '+fixture+' wrong actual support '+JSON.stringify({before,locomotion:frame.locomotion,feet:frame.footContacts}));
-        for(const percent of [85,100]){
-          await controls.scale(percent);await wait(200);
-          const after=await measure(),drift=Math.hypot(...after.at.map((v,i)=>v-before.at[i]));
-          anchors.push({form,action,fixture,percent,before,after,drift});
-          if(after.kind!==before.kind||drift>2)throw Error('native support drift '+JSON.stringify(anchors.at(-1)));
-        }
-        $('.done').click();await wait(50);
-      }
-    }
-    await invoke('desktop_verify',{passed:true,stage:JSON.stringify({scope:'own private main + bottom',input:'OS hit-test only, no physical click',rows,anchors})});
+    await (await diagnostics()).checkEditorRouting(diagnosticHost(),{
+      controls,stepBody,drawCurrent:c=>render(renderer,c,null,frame),pointerBusy:()=>privatePointerBusy,
+    });
   }else if(status.ledgeSupportCheck){
     stage='isolated native ledge and skinned soles';wire();await permit(true);
     const {checkLedgeSupport,checkLedgeCadence}=await import('./check_ledge_support.mjs');
@@ -998,29 +924,11 @@ try {
     const result=await run({invoke,doubleClickMs,posture,switchForm,certifiedSource:surfacePipeSource!==null,certifiedModel:status.ledgePipeModel??null,measureFlow:status.ledgeFlowCheck===true,ownBubbleFlow:status.bubbleLeanFlowCheck===true,deskState:()=>deskFrame&&{...deskFrame,active:!!deskController?.active},openBubble:()=>controls.command("settings"),stageSurface:(p,visible)=>renderer.stageSurface(p,visible),currentForm:()=>form,canvas:()=>$('canvas'),rig:()=>checkRig,draw:p=>renderer.render(p,0,false,'#10244a',false),drawNative:()=>render(renderer,$('canvas')),readDrawnSurface:traceSurface?p=>renderer.readDrawnSurface(p):null,viewProjection:traceSurface?()=>renderer.viewProjection():null,project:p=>renderer.projectPoint(p),step:()=>stepBody(1/60),pose:()=>frame,touches:()=>touchSequence});
     await invoke('desktop_verify',{passed:!status.ledgeFlowCheck||result.forearmFlow?.passed===true,stage:status.ledgeFlowCheck?JSON.stringify(result,(_,v)=>ArrayBuffer.isView(v)?Array.from(v):v):JSON.stringify(result)});
   }else if(status.contactSurfaceCheck){
-    stage='visible skinned contact';const check={current:null};wire(posture,check);await permit(true);
-    const {checkContactSurface}=await import('./check_contact_surface.mjs');
-    const result=await checkContactSurface({invoke,posture,switchForm,canvas:()=>$('canvas'),rig:()=>checkRig,step:()=>stepBody(1/60),readPose:()=>frame,
-      matchedReader:async()=>{
-        const twin=await loadEngine();
-        for(const e of [engine,twin]){e.reset();e.relocate([0,0,0]);e.setIntent({prompt:'read',mood:'calm',spatialTarget:[0,0,0]});}
-        for(let i=0;i<170;i++){frame=engine.step(1/60);twin.step(1/60);}
-        return ()=>[frame=stepBody(1/60),twin.step(1/60)];
-      },
-      lift:()=>{engine.setTailIntent({lift:1,extension:1});for(let i=0;i<155;i++)stepBody(1/60);const raised=frame;engine.setTailIntent(null);return raised;},
-      bubblePhase:()=>flukeBubble.phase(),bubbleView:()=>flukeBubble.view(),bubbleSide:()=>flukeBubble.side(),
-      // Isolated verification only: start a specified physical trajectory, using
-      // the normal toy state and collision path. No UI/programmatic user entry.
-      fixtureBubble:(landmark,side)=>{
-        if(flukeBubble.phase()!=='idle')throw Error('fixture requires an idle bubble');
-        if(flukeBubble.side()!==side){flukeBubble.release([0,0,0],checkRig.height);flukeBubble.clear();}
-        if(!flukeBubble.release(landmark,checkRig.height))throw Error('invalid fixture landmark');
-        bubbleLabel();
-      },
-      toyFrame:(p,yaw,dt)=>renderer.render(p,yaw,false,'#10244a',true,()=>bubbleInFrame(renderer,dt)),
-      project:p=>renderer.projectPoint(p),flukeHit:(p,r)=>renderer.flukeContact(p,r),flukeAt:(f,p,r)=>renderer.flukeContactAt(f,p,r),probe:p=>controls.probe(p),
-      draw:(p,yaw,ball=null)=>renderer.render(p,yaw,false,'#10244a',true,ball),capture:async fn=>{const e={alpha:[],kind:null,returned:false};check.current=e;try{fn();await new Promise(r=>setTimeout(r,doubleClickMs+100));for(let i=0;e.kind&&!e.returned&&i<60;i++)await new Promise(r=>setTimeout(r,15));}finally{check.current=null;}return e;}});
-    await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
+    stage='visible skinned contact';
+    await (await diagnostics()).checkNativeContact(diagnosticHost(),{
+      rig:()=>checkRig,stepBody,loadEngine,flukeBubble,bubbleLabel,doubleClickMs,
+      bubbleFrame:dt=>bubbleInFrame(renderer,dt),getControls:()=>controls,
+    });
   }else if(status.toyCheck){
     stage='virtual toy play';wire();await permit(true);
     const {checkPlayToys}=await import('./check_play_toys.mjs');
@@ -1043,216 +951,28 @@ try {
     await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
   }else if(status.edgeCheck){
     stage='hidden owned-window attention';
-    const {createScopedEdgeSession,createWindowEdgeReview}=await import('./window_encounter.mjs');
-    const {checkWindowHost,checkWindowChoices}=await import('./check_window_host.mjs');
-    let review;
-    edgeSource=createScopedEdgeSession({invoke:q=>invoke('verify_edge_fixture',q),
-      setTarget:p=>sight('edge',p),now:()=>performance.now(),eyeHeight:EYE_HEIGHT,onOffer:cue=>review?.offer(cue)});
-    if(status.edgeChoices)review=createWindowEdgeReview({source:edgeSource,revision:()=>shelfVersion,
-      decide:q=>invoke('review_window_encounter',q),now:()=>performance.now()});
-    const unsubscribe=await window.__TAURI__.event.listen('aqua:owned-edge-revoked',({payload})=>edgeSource.nativeRevoked(payload));
-    try{
-      const contactCheck=status.edgeContactPair?{current:null}:null;
-      wire(posture,contactCheck);await permit(false);await poll();
-      const host={doubleClickMs,captureTap:async fn=>{
-        const evidence={alpha:[],kind:null,returned:false};contactCheck.current=evidence;
-        try{fn();await new Promise(r=>setTimeout(r,doubleClickMs+100));for(let i=0;evidence.kind&&!evidence.returned&&i<60;i++)await new Promise(r=>setTimeout(r,15));}finally{contactCheck.current=null;}return evidence;
-      },source:edgeSource,rig:()=>checkRig,invoke,posture,switchForm,refreshLife:poll,authorizeMotion:()=>permit(true),
-        prepareContactFrame:()=>render(renderer,$('canvas')),readPose:()=>frame,step:()=>stepBody(1/60),canvas:()=>$('canvas'),draw:p=>renderer.render(p),
-        body:()=>({grant,generation,stroll,target:[...engine.getState().target],moving:nav.moving()}),
-        follow:()=>nav.follow(frame),adoptLife:life=>applyLife({life,mood,blocked:false},attention.observe())};
-      const result=review?await checkWindowChoices(host,review,status.edgeModel,status.edgeTiming,status.edgeContactPair):await checkWindowHost(host);
-      await invoke('desktop_verify',{passed:true,stage:JSON.stringify(result)});
-    }finally{unsubscribe();await edgeSource.close();}
+    await (await diagnostics()).checkOwnedEdge(diagnosticHost(),{
+      status,eyeHeight:EYE_HEIGHT,doubleClickMs,rig:()=>checkRig,refreshLife:poll,
+      installSource:s=>{edgeSource=s;},setTarget:p=>sight('edge',p),revision:()=>shelfVersion,
+      step:()=>stepBody(1/60),drawCurrent:()=>render(renderer,$('canvas')),
+      adoptLife:life=>applyLife({life,mood,blocked:false},attention.observe()),
+    });
   } else if (status.actionCheck) {
     await (await diagnostics()).checkActions(diagnosticHost());
   } else if (status.poseCheck) {
     await (await diagnostics()).capturePoses(diagnosticHost());
   } else if (status.roam) {
-    stage = 'live autonomous session';
-    wire();
-    showChat(status.chat);
-    await permit(true);
-    const start = performance.now();
-    let nextPoll = start, last = start, waiting = false, failure, modelRevision;
-    let previousPoint = await invoke('window_location', { target: null });
-    const observed = { jetsonGoals: 0, completed: 0, frames: 0, forms: [], states: [], distances: [], peakSpeed: 0 };
-    while (performance.now() - start < 125000 && observed.completed < 2) {
-      if (failure) throw failure;
-      const now = performance.now();
-      if (!waiting && now >= nextPoll) {
-        waiting = true;
-        const previous = stroll;
-        poll().then(life => {
-          if (life?.motion_source === 'jetson' && stroll != null && previous !== stroll) {
-            modelRevision = stroll;
-            observed.jetsonGoals++;
-          }
-          if (life) {
-            const state = [life.step, life.posture, life.last_decision?.source, life.last_decision?.action, life.reading?.phase].join('/');
-            if (observed.states.at(-1)?.[1] !== state) observed.states.push([Math.round((performance.now() - start) / 1000), state]);
-          }
-          nextPoll = performance.now() + 1000;
-        }).catch(error => { failure = error; }).finally(() => { waiting = false; });
-      }
-      if (stroll != null || observeMotion?.recording) {
-        // The hidden WebView does not receive foreground animation callbacks.
-        // Substep the same engine on actual elapsed time, without advancing the Life clock.
-        attention.tick(now);
-        let dt = Math.min((now - last) / 1000, 1);
-        while (dt > 0.001) {
-          frame = engine.step(Math.min(dt, 1 / 60));
-          if (frame.navigation?.source !== 'neural') throw Error('neural policy unavailable');
-          observed.peakSpeed = Math.max(observed.peakSpeed, Math.hypot(...frame.rootVelocity));
-          dt -= 1 / 60;
-        }
-        render(renderer, $('canvas'));
-        observeMotion?.frame(now);
-      }
-      if (stroll != null) {
-        observed.frames++;
-        await nav.follow(frame);
-        if (!nav.moving() && !waiting) {
-          const fromDevice = modelRevision === stroll;
-          const receipt = await finishMovement();
-          const record = receipt.recent_motion.at(-1);
-          const point = await invoke('window_location', { target: null });
-          if (record?.outcome !== 'arrived' || Math.hypot(point[0] - record.point[0], point[1] - record.point[1]) > .001)
-            throw Error('unconfirmed position');
-          if (fromDevice) {
-            const distance = Math.hypot(point[0] - previousPoint[0], point[1] - previousPoint[1]);
-            if (distance < .01) throw Error('no measured displacement');
-            observed.distances.push(Number(distance.toFixed(3)));
-            observed.completed++;
-            observed.forms.push(form);
-            if (observed.completed === 1) await switchForm('mature');
-          }
-          previousPoint = point;
-        }
-      }
-      last = now;
-      await new Promise(resolve => setTimeout(resolve, 16));
-    }
-    await interrupt();
-    await observeMotion?.saved();
-    await invoke('desktop_verify', { passed: observed.completed >= 2 && observed.jetsonGoals >= 2,
-      stage: JSON.stringify({ ...observed, elapsed: Math.round((performance.now() - start) / 1000) }) });
+    stage='live autonomous session';
+    wire();showChat(status.chat);await permit(true);
+    await (await diagnostics()).checkRoam(diagnosticHost(),{
+      poll,interrupt,tickAttention:now=>attention.tick(now),observer:()=>observeMotion,
+      drawCurrent:()=>render(renderer,$('canvas')),
+    });
   } else if (verifying) {
-    const checks = [stage];
-    stage = 'wire';
-    wire();
-    showChat(status.chat);
-    if (!$('.pet-dock').hidden || !$('.editor').hidden || !$('#controls').hidden || $('header')) throw Error('unexpected idle UI');
-    if (!await controls.probe([.01,.01])) throw Error('transparent margin blocked');
-    if (await controls.probe([.5,.48])) throw Error('avatar not interactive');
-    await new Promise(resolve => setTimeout(resolve, 280));
-    if ($('.pet-dock').hidden) throw Error('hover unavailable');
-    if (await controls.probe([.5,.88])) throw Error('toolbar unreachable');
-    $('[data-action=actions]').click();
-    if ($('#actions').hidden) throw Error('missing action menu');
-    $('[data-action=lock]').click();
-    if (!$('#lock').checked || !$('[data-posture=stroll]').disabled) throw Error('lock not shared');
-    $('#lock').click();
-    if ($('[data-action=lock]').textContent !== '移') throw Error('unlock not shared');
-    await controls.probe(null);
-    await new Promise(resolve => setTimeout(resolve, 420));
-    if (!$('.pet-dock').hidden) throw Error('toolbar failed to close');
-    await controls.probe([.5,.48]);
-    $('canvas').dispatchEvent(new MouseEvent('contextmenu', { bubbles:true, cancelable:true,
-      clientX:innerWidth*.5, clientY:innerHeight*.48, button:2 }));
-    if (!controls.editing()) throw Error('edit unavailable');
-    const editBox=$('.editor').getBoundingClientRect();
-    if(!(editBox.width>0&&editBox.width<innerWidth-20&&editBox.height>0&&editBox.height<=innerHeight))throw Error('editor includes the whole transparent canvas');
-    if(!await controls.probe([.01,.01]))throw Error('editor captured a blank margin');
-    if(await controls.probe([.5,.48]))throw Error('visible body not reachable in edit');
-    const interiorBlank=[(editBox.left+16)/innerWidth,(editBox.top+56)/innerHeight];
-    if(!await controls.probe(interiorBlank))throw Error('editor captured interior transparent point');
-    const outline=$('.outline').getBoundingClientRect();
-    if(await controls.probe([(outline.left+outline.width/2)/innerWidth,outline.top/innerHeight]))throw Error('drawn editor border unreachable');
-    const grip=$('.grip.ne').getBoundingClientRect();
-    if(await controls.probe([(grip.left+grip.width/2)/innerWidth,(grip.top+grip.height/2)/innerHeight]))throw Error('editor corner unreachable');
-    document.body.dispatchEvent(new KeyboardEvent('keydown', { key:'Escape', bubbles:true }));
-    if (controls.editing()) throw Error('edit remained');
-    if(!await controls.probe([.01,.01]))throw Error('blank margin did not pass after edit exit');
-    await controls.command('extras');
-    if ($('#controls').hidden || $('#jetson').disabled === status.liveCheck) throw Error('offline controls');
-    $('#panel').click();
-    checks.push('alpha hit, hover/leave, actions, lock, edit, escape');
-    if (!status.liveCheck) {
-      stage = 'bubble';
-      await (await diagnostics()).checkBubble(diagnosticHost());
-      checks.push('compact, expanded, memory, settings sync, bubble send kept the same stroll, explicit stop cancelled it');
-    }
-    const home = await invoke('window_location', { target: null });
-    const away = await invoke('window_location', { target: [home[0] < 0.5 ? 0.7 : 0.3, 0.5] });
-    if (Math.abs(away[0] - home[0]) < 0.1) throw Error('no displacement');
-    await nav.sync();
-    stage = 'follow movement';
-    nav.move([home[0], 1], { prompt: 'walk' });
-    for (let i = 0; i < 600 && nav.moving(); i++) {
-      frame = engine.step(1 / 60);
-      if (i % 12 === 0) await nav.follow(frame);
-    }
-    if (!nav.arrived()) throw Error('unconfirmed movement');
-    const landed = await invoke('window_location', { target: null });
-    if (Math.abs(landed[1] - 1) > 0.01 || Math.abs(landed[0] - home[0]) > 0.01) throw Error('missed ground');
-    await invoke('window_location', { target: home });
-    await nav.sync();
-    frame = engine.getState().frame;
-    await switchForm('mature');
-    checks.push(stage);
-    await switchForm('chibi');
-    checks.push(stage);
-    stage = 'shelf';
-    await permit(false);
-    const params = { generation: grant };
-    const { life } = await invoke('desktop_life', params);
-    const book = { key: { id: 'verify', edition: '1' }, title: '验收读物', units: ['甲', '乙'] };
-    await invoke('desktop_read', { revision: life.revision, action: { kind: 'gift_book', book } });
-    const { catalog } = await invoke('desktop_life', params);
-    showShelf({ catalog, life });
-    if (!catalog.some(entry => entry.key.id === 'verify' && entry.bookmark.through === 0)
-       || !$('#shelf').textContent.includes(book.title)) throw Error('shelf');
-    await invoke('stomach_items');
-    await permit(true);
-    stage = 'autonomous decision';
-    const start = await invoke('window_location', { target: null });
-    const attempts = [];
-    for (let i = 0; i < 6 && !nav.moving(); i++) {
-      const offered = await poll();
-      attempts.push((offered.last_decision?.source ?? 'none') + '/' + (offered.last_decision?.action ?? 'none'));
-      if (status.liveCheck && offered.last_decision?.source !== 'jetson') throw Error('no verified model decision');
-    }
-    if (!nav.moving() || stroll == null) throw Error(attempts.join(', '));
-    stage = 'autonomous movement ' + attempts.join(',');
-    let neuralSteps = 0, peakSpeed = 0, switched = false;
-    for (let i = 0; i < 900 && nav.moving(); i++) {
-      frame = engine.step(1 / 60);
-      if (frame.navigation?.source === 'neural') neuralSteps++;
-      peakSpeed = Math.max(peakSpeed, Math.hypot(...frame.rootVelocity));
-      if (i === 8 && nav.moving()) {
-        const revision = stroll;
-        const pose = engine.getState();
-        await switchForm('mature');
-        if (stroll == null || stroll <= revision || engine.getState().stepCount !== pose.stepCount
-            || engine.getState().target.some((n, j) => n !== pose.target[j])) throw Error('motion lost across form change');
-        switched = true;
-        stage = 'autonomous movement ' + attempts.join(',') + ' chibi→mature';
-      }
-      if (i % 4 === 0) {
-        render(renderer, $('canvas'));
-        await nav.follow(frame);
-      }
-    }
-    if (!switched || !nav.arrived() || (status.liveCheck && !neuralSteps)) throw Error('goal not reached with requested policy');
-    const receipt = await finishMovement();
-    const record = receipt.recent_motion.at(-1);
-    const end = await invoke('window_location', { target: null });
-    if (record?.outcome !== 'arrived' || Math.hypot(end[0] - start[0], end[1] - start[1]) < 0.01
-        || Math.hypot(end[0] - record.point[0], end[1] - record.point[1]) > 0.001) throw Error('receipt mismatch');
-    checks.push(stage, 'neural steps ' + neuralSteps, 'peak m/s ' + peakSpeed.toFixed(3), 'arrived');
-    await invoke('window_location', { target: home });
-    await invoke('desktop_verify', { passed: true, stage: checks.join(', ') });
+    await (await diagnostics()).checkDesktop(diagnosticHost(),{
+      status,showChat,showShelf,poll,getControls:()=>controls,
+      drawCurrent:()=>render(renderer,$('canvas')),
+    });
   } else {
     wire();
     showChat(status.chat);
