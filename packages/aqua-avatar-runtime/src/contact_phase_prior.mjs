@@ -12,18 +12,45 @@ export function phaseArc(u,coeff){
  u=clip(u,0,1);const t=2*u-1,p=c=>c[0]+c[1]*t+c[2]*t*t;
  return {advance:clip(smooth(u)+(u*(1-u))**2*p(coeff.horizontal),0,1),lift:Math.max(0,Math.sin(Math.PI*u)*p(coeff.vertical)),pitch:Math.sin(Math.PI*u)*p(coeff.pitch)};
 }
-export function createPhasePrior(asset,cal,profiles,prior,{freeArms=false,onStep}={}){
- const root=createPriorRoot(cal,{form:'chibi',soleLength:profiles.L.length,prior,onStep});
+export function createPhasePrior(asset,cal,profiles,prior,{form='chibi',freeArms=false,onStep}={}){
+ const mature=form==='mature';
+ const root=createPriorRoot(cal,{form,soleLength:profiles.L.length,prior,onStep});
  if(!root)throw Error('no physical stride calibration');
  const L=Math.min(cal.legs.L.length,cal.legs.R.length),scale=cal.scale;
  const restPose={rootPosition:[0,0,0],rootYaw:0,footContacts:{L:{planted:true,x:-cal.half,y:0,z:0},R:{planted:true,x:cal.half,y:0,z:0}},activityPose:{seated:0},locomotion:'ground'};
  const W0=fk(asset.nodes,restPose),byName=new Map(asset.nodes.map(n=>[n.name,n.i])),pos=n=>Array.from(W0[byName.get(n)].slice(12,15)),restQ=n=>bindRotation(W0[byName.get(n)]).q;
- const qs=Object.fromEntries([...prior.targetColumns.torsoRotvecs,...prior.targetColumns.armDirections,...sides.map(s=>'J_Bip_'+s+'_Hand')].map(n=>[n,restQ(n)]));
- const axes={};for(const s of sides)for(const [k,j]of [['Shoulder','UpperArm'],['UpperArm','LowerArm'],['LowerArm','Hand']]){
-  const n='J_Bip_'+s+'_'+k,o='J_Bip_'+s+'_'+j;axes[n]=unit(subtract(pos(o),pos(n)));
+ const cols=prior.targetColumns;
+ // M has a different source skeleton and printed .L/.R are reversed in
+ // model X. Determine logical side from actual authored shoulder positions;
+ // validate the entire arm chain. Do not use Q bone names as M node names.
+ const targetArm={};
+ for(const side of sides){
+   const sign=side==='L'?-1:1;
+   if(!mature){for(const k of ['Shoulder','UpperArm','LowerArm','Hand'])targetArm['J_Bip_'+side+'_'+k]='J_Bip_'+side+'_'+k;continue;}
+   const rootNode=asset.nodes.filter(n=>/^shoulder\.[LR]$/.test(n.name)).find(n=>sign*(pos(n.name)[0]-cal.pivot[0])>0);
+   if(!rootNode)throw Error('missing actual Mature shoulder side '+side);
+   const suffix=rootNode.name.at(-1),chain=['shoulder','upper_arm','lower_arm','hand'].map(k=>k+'.'+suffix);
+   for(let j=1;j<chain.length;j++)if(asset.nodes[byName.get(chain[j])]?.parent!==byName.get(chain[j-1]))throw Error('unexpected Mature arm chain '+chain[j]);
+   ['Shoulder','UpperArm','LowerArm','Hand'].forEach((k,j)=>targetArm['J_Bip_'+side+'_'+k]=chain[j]);
+ }
+ const torsoNames=mature?['hips','spine','chest','neck']:cols.torsoRotvecs;
+ if(mature){
+   if(cal.drapeRoots!==0||!cal.legs||!torsoNames.every(n=>byName.has(n)))throw Error('expected actual Mature torso and legs');
+   for(let j=1;j<torsoNames.length;j++)if(asset.nodes[byName.get(torsoNames[j])].parent!==byName.get(torsoNames[j-1]))throw Error('unexpected Mature torso chain');
+ }
+ const fractions=[0];for(let j=1;j<torsoNames.length;j++)fractions.push(fractions.at(-1)+Math.hypot(...subtract(pos(torsoNames[j]),pos(torsoNames[j-1]))));
+ const normalizedTrunk=fractions.map(x=>x/fractions.at(-1));
+ // Source subject 82_11 first real skeletal chart, measured normalized
+ // Hips→LowerBack→Spine→Spine1→Neck1 arc. Hips/LowerBack are collocated:
+ // hips keeps its own orientation; target spine/chest sample the torso.
+ const sourceFractions=[0,.36759706,.73575849,1];
+ const qs=Object.fromEntries([...torsoNames,...Object.values(targetArm)].map(n=>[n,restQ(n)]));
+ const axes={};
+ for(const s of sides)for(const [k,j]of [['Shoulder','UpperArm'],['UpperArm','LowerArm'],['LowerArm','Hand']]){
+  const n='J_Bip_'+s+'_'+k,o='J_Bip_'+s+'_'+j;
+  axes[n]=unit(subtract(pos(targetArm[o]),pos(targetArm[n])));
  }
  function floorUp(side,pitch){const r=profiles[side],x=clip(pitch/r.rad,r.from,r.to)-r.from,i=Math.floor(x),j=Math.min(r.table.length-1,i+1);return Math.max(0,mix(r.table[i][0],r.table[j][0],x-i));}
- const cols=prior.targetColumns;
  let signal=null,lastPhase=0,lastWeight=0,turn=null,releaseElapsed=0,releaseWeight=0,hadOwner=false,turnAllowed=false;
  function reset(){root.reset();signal=null;lastPhase=0;lastWeight=0;turn=null;releaseElapsed=0;releaseWeight=0;hadOwner=false;turnAllowed=false;}
  function before(f,d,nav,dt,g){
@@ -72,41 +99,63 @@ export function createPhasePrior(asset,cal,profiles,prior,{freeArms=false,onStep
      signal=signal?signal.map((x,i)=>mix(x,predicted[i],alpha)):predicted.slice();
      lastWeight=mix(lastWeight,wanted,alpha);releaseWeight=lastWeight;
    }else{
-     if(!hadOwner)return freeArms?{...f,emptyHandLayout:1}:f;
+     if(!hadOwner)return freeArms&&!mature?{...f,emptyHandLayout:1}:f;
      releaseElapsed+=dt;
      // Fixed finite release is derived from a true terminal capture.
      // Keep the last observed phase, taper its residual, never restart work.
      lastWeight=releaseWeight*(1-smooth(clip(releaseElapsed/(prior.stopTauSec*1.35),0,1)));
-     if(lastWeight<1e-5){hadOwner=false;signal=null;lastWeight=0;turn=null;return freeArms?{...f,emptyHandLayout:1}:f;}
+     if(lastWeight<1e-5){hadOwner=false;signal=null;lastWeight=0;turn=null;return freeArms&&!mature?{...f,emptyHandLayout:1}:f;}
    }
-   const w=lastWeight, qYaw=quatEuler(0,f.rootYaw,0),rs={},orientations={},kn={},foot={};
+   const w=lastWeight, qYaw=quatEuler(0,f.rootYaw,0),rs={},rotVec={},orientations={},kn={},foot={};
    let j=0;
    for(const n of cols.torsoRotvecs){
-     rs[n]=qvec(signal.slice(j,j+3));j+=3;orientations[n]=quatMul(quatMul(qYaw,rs[n]),qs[n]);
+     rotVec[n]=signal.slice(j,j+3);rs[n]=qvec(rotVec[n]);j+=3;
    }
+   if(mature){
+     orientations.hips=quatMul(quatMul(qYaw,rs.J_Bip_C_Hips),qs.hips);
+     // Interpolate real actor anatomical residuals at the *target* measured
+     // trunk arc; no fictitious upperChest bone or fixed Q chest ratio.
+     const sv=cols.torsoRotvecs.slice(1).map(n=>rotVec[n]);
+     for(let t=1;t<torsoNames.length;t++){
+       const u=normalizedTrunk[t],z=sourceFractions.findIndex(x=>x>=u);
+       const n=torsoNames[t];
+       const v=z<=0?sv[0]:sv[z-1].map((x,k)=>mix(x,sv[z][k],(u-sourceFractions[z-1])/(sourceFractions[z]-sourceFractions[z-1])));
+       orientations[n]=quatMul(quatMul(qYaw,qvec(v)),qs[n]);
+     }
+   }else for(const n of cols.torsoRotvecs)orientations[n]=quatMul(quatMul(qYaw,rs[n]),qs[n]);
    const torso=quatMul(qYaw,rs.J_Bip_C_UpperChest),armSignal={};
    for(const n of cols.armDirections){
      const d=rotationBetween(unit(prior.neutralArmDirections[n]),unit(signal.slice(j,j+3)));j+=3;
-     orientations[n]=quatMul(directInWorld(torso,d,axes[n]),quatMul(torso,qs[n]));
-     if(n.endsWith('LowerArm')){const hand=n.replace('LowerArm','Hand');orientations[hand]=quatMul(directInWorld(torso,d,axes[n]),quatMul(torso,qs[hand]));}
+     const actual=targetArm[n];
+     orientations[actual]=quatMul(directInWorld(torso,d,axes[n]),quatMul(torso,qs[actual]));
+     if(n.endsWith('LowerArm')){const hand=targetArm[n.replace('LowerArm','Hand')];orientations[hand]=quatMul(directInWorld(torso,d,axes[n]),quatMul(torso,qs[hand]));}
      if(n.endsWith('UpperArm')){
        const side=n.includes('_L_')?'L':'R';const a=axes[n],b=rotateVector(d,a);
        // Existing wrist IK gets source excursion if explicit optional
        // free-arm layout owns the hands. Shoulder remains actual source Q.
-       armSignal['armPitch'+side]=clip(Math.atan2(b[2],-b[1])-Math.atan2(a[2],-a[1]),-.34,.34)*w;
-       armSignal['shoulderYaw'+side]=clip(Math.atan2(b[0],-b[1])-Math.atan2(a[0],-a[1]),-.17,.17)*w;
+       // M retains folded/prop-aware actual wrist IK: measured arm
+       // direction is a residual input to that solver, not an override of
+       // the authored clasp or hand attachments. Existing solver owns limits.
+       const pitch=Math.atan2(b[2],-b[1])-Math.atan2(a[2],-a[1]),ya=Math.atan2(b[0],-b[1])-Math.atan2(a[0],-a[1]);
+       armSignal['armPitch'+side]=(mature?pitch:clip(pitch,-.34,.34))*w;
+       armSignal['shoulderYaw'+side]=(mature?ya:clip(ya,-.17,.17))*w;
      }
    }
    for(const s of sides){kn[s]=rotateVector(qYaw,unit(signal.slice(j,j+3)));j+=3;}
    for(const s of sides){
      const active=mode==='swing'&&s===swing&&!F[s].planted;
-     let pitch=active?clip(phaseArc(u,p.phaseArc).pitch,-.24,.27)*w:0;
+     let pitch=active?(mature?phaseArc(u,p.phaseArc).pitch:clip(phaseArc(u,p.phaseArc).pitch,-.24,.27))*w:0;
      // The source subject has a slender shoe. This authored Q has a broad
      // rounded toe box. Limit imported pitch by actual shoe displacement
      // and planned clearance, not by a fixed standing heel rocker.
      if(active){
        const h=Math.max(0,F[s].y*scale),clear=.45*h;
-       pitch*=clip(h/Math.max(.001,.35*p.phaseArc.lift*scale),0,1);
+       if(mature){
+         // Physical angular excursion limited by this shoe's actual
+         // measured length and clearance, including the lifting heel.
+         const r=profiles[s],limit=Math.asin(clip(.55*h/Math.max(.001,r.length),0,.98));
+         pitch=clip(pitch,Math.max(r.from*r.rad,-limit),Math.min(r.to*r.rad,limit));
+       }else pitch*=clip(h/Math.max(.001,.35*p.phaseArc.lift*scale),0,1);
        let lo=0,hi=1;
        if(floorUp(s,pitch)>clear){for(let k=0;k<12;k++){const z=(lo+hi)/2;if(floorUp(s,pitch*z)<=clear)lo=z;else hi=z;}pitch*=lo;}
      }
@@ -114,18 +163,20 @@ export function createPhasePrior(asset,cal,profiles,prior,{freeArms=false,onStep
    }
    // Captured lateral residual follows the actual support side, in meters;
    // never double-apply the support-root's local lateral or move the window.
-   const learnedLat=clip(signal[j+1]*L,-L*.10,L*.10);
-   const liveLat=clip((f.stanceTransfer??f.groundedGait?.lateral??0)*scale,-L*.12,L*.12);
+   const lateralLimit=mature?.85*cal.half*scale:L*.12;
+   const learnedLat=clip(signal[j+1]*L,mature?-lateralLimit:-L*.10,mature?lateralLimit:L*.10);
+   const liveLat=clip((f.stanceTransfer??f.groundedGait?.lateral??0)*scale,-lateralLimit,lateralLimit);
    // Use actual support transfer as center, add only a centered learned
    // oscillation. No replayed source root translation.
-   const lateral=clip(liveLat+.55*(learnedLat-prior.coef[0].at(-1)*L)*w,-L*.12,L*.12);
-   const payload={form:'chibi',weight:w,mode,phase:lastPhase,side:swing,u,orientations,hipResidual:rs.J_Bip_C_Hips,hipDelta:quatMul(qYaw,qvec(signal.slice(0,3).map(v=>v*w))),pelvisY:clip(signal[j]*L,-L*.16,L*.032),lateral,knees:kn,feet:foot};
-   if(freeArms){
-     for(const n of Object.keys(orientations))if(/_(UpperArm|LowerArm|Hand)$/.test(n))delete orientations[n];
-     return {...f,emptyHandLayout:1,...armSignal,phaseMotion:payload};
+   const lateral=clip(liveLat+.55*(learnedLat-prior.coef[0].at(-1)*L)*w,-lateralLimit,lateralLimit);
+   const payload={form,weight:w,mode,phase:lastPhase,side:swing,u,orientations,hipResidual:rs.J_Bip_C_Hips,hipDelta:quatMul(qYaw,qvec(signal.slice(0,3).map(v=>v*w))),pelvisY:clip(signal[j]*L,-L*.16,L*.032),lateral,knees:kn,feet:foot};
+   if(freeArms||mature){
+     for(const n of cols.armDirections)if(n.endsWith('UpperArm')||n.endsWith('LowerArm'))delete orientations[targetArm[n]];
+     for(const side of sides)delete orientations[targetArm['J_Bip_'+side+'_Hand']];
+     return {...f,...(mature?{}:{emptyHandLayout:1}),...armSignal,phaseMotion:payload};
    }
    return {...f,phaseMotion:payload};
  }
  function directInWorld(t,d,a){return rotationBetween(rotateVector(t,a),rotateVector(t,rotateVector(d,a)));}
- return {before,after,reset};
+ return {before,after,reset,binding:{form,torsoNames,normalizedTrunk,targetArm,calibratedLegs:cal.legs}};
 }

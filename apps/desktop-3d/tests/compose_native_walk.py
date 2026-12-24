@@ -3,7 +3,7 @@ No OS screenshot, no movement interpolation, no fake alpha/matte.
 """
 import argparse,pathlib as P,json,bisect,math,subprocess,shutil,statistics
 from PIL import Image,ImageDraw
-p=argparse.ArgumentParser();p.add_argument('a',type=P.Path);p.add_argument('b',type=P.Path);p.add_argument('out',type=P.Path);p.add_argument('--report',default='walk-report.json');p.add_argument('--pattern',default='walk-frame-%03d.png');p.add_argument('--fps',type=int,default=15);p.add_argument('--reverse',action='store_true');x=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('a',type=P.Path);p.add_argument('b',type=P.Path);p.add_argument('out',type=P.Path);p.add_argument('--report',default='walk-report.json');p.add_argument('--pattern',default='walk-frame-%03d.png');p.add_argument('--fps',type=int,default=15);p.add_argument('--reverse',action='store_true');p.add_argument('--axis',choices=('mode','sourceSteps'),default='mode');p.add_argument('--keep-frames',action='store_true',help='Keep redundant composite PNGs only if explicitly needed');x=p.parse_args()
 a,b=[x.b,x.a] if x.reverse else [x.a,x.b];o=x.out.resolve();assert not o.exists() or o.is_dir() and not any(o.iterdir());R=[json.loads((d/x.report).read_text(encoding='utf-8-sig'))for d in(a,b)]
 for r in R:
  assert r['schema']=='private-native-walk-v1' and r['frames'] and r['actualReceipt']['outcome']=='arrived'
@@ -11,8 +11,13 @@ for r in R:
  assert all(a['sourceDraw']<b['sourceDraw'] for a,b in zip(r['frames'],r['frames'][1:]))
 assert R[0]['cfg']['form']==R[1]['cfg']['form']
 assert R[0]['cfg']['start']==R[1]['cfg']['start'] and R[0]['cfg']['target']==R[1]['cfg']['target']
-modes={r['cfg']['mode']for r in R}
-assert len(modes)==2 and modes <= {'baseline','scale','body','support','footfall','qslow','qstride','package'}
+modes={r['cfg'][x.axis]for r in R}
+if x.axis=='sourceSteps':
+ assert all(r['cfg']['mode']=='package' for r in R)
+ assert all(type(r['cfg'][x.axis]) is bool for r in R) and modes=={True,False}
+ assert len({r['cfg']['rafMode'] for r in R})==1
+else:
+ assert len(modes)==2 and modes <= {'baseline','scale','body','support','footfall','qslow','qstride','package'}
 assert len({r['cfg'].get('seed',0) for r in R})==1
 assert len({r.get('figureFinish','painted') for r in R})==1
 assert len({r.get('rendererActual') for r in R})==1
@@ -56,13 +61,16 @@ def crop(i,index):
 # Align latest real sample at each regular display timestamp, no interpolation. End-hold is labeled.
 start=max(T[0][0],T[1][0]);end=max(T[0][-1],T[1][-1]);n=math.floor((end-start)*x.fps/1000)+1;assert 3<=n<=220
 mapping=[]
+ff=shutil.which('ffmpeg');probe=shutil.which('ffprobe');assert ff and probe
+video=o/'native-walk-blind.mp4'
+enc=subprocess.Popen([ff,'-hide_banner','-loglevel','error','-threads','1','-f','rawvideo','-pixel_format','rgb24','-video_size',f'{2*w}x{h}','-framerate',str(x.fps),'-i','-','-frames:v',str(n),'-an','-c:v','libx264','-threads','2','-preset','veryfast','-pix_fmt','yuv420p','-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-movflags','+faststart',str(video)],stdin=subprocess.PIPE)
 for j in range(n):
  t=start+j*1000/x.fps;paper=Image.new('RGB',(2*w,h),(246,247,250));ds=[]
  for i in range(2):
-  k=max(0,bisect.bisect_right(T[i],t)-1);p0=crop(i,k);dd=ImageDraw.Draw(p0);held=t>T[i][-1];dd.text((12,9),f'{"AB"[i]}  actual sample {T[i][k]/1000:+.2f}s'+('  [end held]'if held else ''),fill=(35,41,52));dd.text((12,25),'real client pixels + measured window placement',fill=(64,72,83));paper.paste(p0,(i*w,0));ds.append({'index':k,'actualMs':T[i][k],'held':held,'gapMs':t-T[i][k]})
- paper.save(o/f'frame-{j:03}.png',compress_level=1);mapping.append({'t':t,'tiles':ds})
-ff=shutil.which('ffmpeg');probe=shutil.which('ffprobe');assert ff and probe
-video=o/'native-walk-blind.mp4';subprocess.run([ff,'-hide_banner','-loglevel','error','-framerate',str(x.fps),'-i',str(o/'frame-%03d.png'),'-frames:v',str(n),'-an','-c:v','libx264','-pix_fmt','yuv420p','-vf','pad=ceil(iw/2)*2:ceil(ih/2)*2','-movflags','+faststart',str(video)],check=True)
+  k=max(0,bisect.bisect_right(T[i],t)-1);p0=crop(i,k);dd=ImageDraw.Draw(p0);held=t>T[i][-1];dd.text((12,9),f'{"AB"[i]}  actual sample {T[i][k]/1000:+.2f}s'+('  [end held]'if held else ''),fill=(35,41,52));dd.text((12,25),f'actual sample age {t-T[i][k]:.0f}ms'+(' [capture gap, not display]' if t-T[i][k]>110 else ''),fill=(170,43,35) if t-T[i][k]>110 else (64,72,83));paper.paste(p0,(i*w,0));ds.append({'index':k,'actualMs':T[i][k],'held':held,'gapMs':t-T[i][k]})
+ if x.keep_frames:paper.save(o/f'frame-{j:03}.png',compress_level=1)
+ enc.stdin.write(paper.tobytes());mapping.append({'t':t,'tiles':ds})
+enc.stdin.close();assert enc.wait()==0
 v=json.loads(subprocess.check_output([probe,'-v','error','-count_frames','-show_streams','-of','json',str(video)]));assert int(v['streams'][0]['nb_read_frames'])==n
-(o/'manifest.json').write_text(json.dumps({'schema':'private-native-walk-composition-v1','scope':'actual RGBA client and measured own HWND position; synthetic reference grid; no OS screen', 'modeMapping':{k:r['cfg']['mode']for k,r in zip('AB',R)},'fixedCrop':[left,top,right,bottom],'commonDisplayScale':scale, 'initialSoleY':sy,'sharedSoleReference':line,'fps':x.fps,'timeline':mapping,'videoProbe':v},indent=2))
+(o/'manifest.json').write_text(json.dumps({'schema':'private-native-walk-composition-v1','scope':'actual RGBA client and measured own HWND position; synthetic reference grid, sample age shown, no per-window presentation measurement', 'axis':x.axis,'modeMapping':{k:r['cfg'][x.axis]for k,r in zip('AB',R)},'fixedCrop':[left,top,right,bottom],'commonDisplayScale':scale, 'initialSoleY':sy,'sharedSoleReference':line,'fps':x.fps,'timeline':mapping,'videoProbe':v},indent=2))
 print(video, n, w*2,h)

@@ -129,10 +129,12 @@ export async function checkNativeWalk(h){
  if(!frames.some(x=>x.phase==='moving')||images.length>=140)throw Error('capture incomplete');
  if(cfg.mode==='package'){
   const travelled=frames.filter(f=>f.phase==='moving'&&f.rigPose.routeSupport?.phase==='travel');
-  if(!travelled.length||travelled.some(f=>f.rigPose.routeSupport?.qCruise)||
-     (cfg.form==='mature'?!travelled.some(f=>f.rigPose.routeSupport?.plannedSwing)
-       :!travelled.every(f=>f.rigPose.walkPelvisDrape?.mode==='owned'||false)||travelled.some(f=>f.rigPose.routeSupport?.plannedSwing)!==cfg.sourceSteps
-       ||(cfg.sourceSteps&&!travelled.some(f=>f.rigPose.phaseMotion?.mode==='swing'&&f.rigPose.routeSupport?.plannedSwing?.phaseArc))))
+  const hasPlanned=travelled.some(f=>f.rigPose.routeSupport?.plannedSwing);
+  const hasSource=travelled.some(f=>f.rigPose.phaseMotion?.form===cfg.form
+    &&f.rigPose.phaseMotion.mode==='swing'&&f.rigPose.routeSupport?.plannedSwing?.phaseArc);
+  if(!travelled.length||travelled.some(f=>f.rigPose.routeSupport?.qCruise)
+    ||hasPlanned!==(cfg.form==='mature'||cfg.sourceSteps)||hasSource!==cfg.sourceSteps
+    ||(cfg.form==='chibi'&&!travelled.every(f=>f.rigPose.walkPelvisDrape?.mode==='owned')))
     throw Error('ordinary package did not select the measured form-specific policy');
   if(!frames.some(f=>f.rigPose.routeSupport?.settled))throw Error('ordinary package did not genuinely settle');
  }
@@ -361,7 +363,7 @@ async function checkOrdinaryRafWalk(h,cfg){
    if(!moved.length||!acks.length||overflow)throw Error('ordinary native movement trace missing');
    const rendered=frames.filter(f=>f.phase==='moving'&&f.rigPose.routeSupport?.phase==='travel');
    if(!rendered.length||rendered.some(f=>f.rigPose.routeSupport?.qCruise)||!frames.some(f=>f.rigPose.routeSupport?.settled))throw Error('ordinary package route source not verified');
-   const phaseSwing=f=>f.rigPose.phaseMotion?.mode==='swing'&&f.rigPose.routeSupport?.plannedSwing?.phaseArc;
+   const phaseSwing=f=>f.rigPose.phaseMotion?.form===cfg.form&&f.rigPose.phaseMotion.mode==='swing'&&f.rigPose.routeSupport?.plannedSwing?.phaseArc;
    if(rendered.some(phaseSwing)!==cfg.sourceSteps)throw Error('Ordinary drawn rig did not use its admitted source step policy.');
    const hasRoll=f=>f.rigPose?.strideProgression?.feet;
    const peakRocker=side=>Math.max(0,...rendered.map(f=>Math.abs(hasRoll(f)?.[side]?.pitch??0)));

@@ -24,7 +24,8 @@ test('ordinary walking selection is exact, form-specific and independent of veri
   assert.equal(ordinary.contactPhase('chibi'),false);
   for(const groundWalkCheck of [undefined,{mode:'package',form:'chibi'}]){
     const next=selectWalking({walkingProfile:CONTACT_PHASE_PROFILE,groundWalkCheck});
-    assert.equal(next.contactPhase('chibi'),true);assert.equal(next.contactPhase('mature'),false);
+    for(const form of ['chibi','mature'])assert.equal(next.contactPhase(form),true);
+    assert.equal(next.contactPhase('unbound'),false);
     assert.equal(next.footfall('mature'),true);assert.equal(next.footfall('chibi'),false);
   }
   assert.equal(selectWalking({walkingProfile:CONTACT_PHASE_PROFILE,groundWalkCheck:{mode:'baseline',form:'chibi'}}).contactPhase('chibi'),false);

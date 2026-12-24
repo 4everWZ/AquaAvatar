@@ -84,6 +84,8 @@ pnpm run desktop:run -- --verify-desktop
 
 **双形态静息档（本机研发候选）。** 原有 Q 档继续只管 Q；同一 `models/idle-profile.json` 的 `qm-quiet-30hz` 约定需要两件实际模型和已验证 Q 后冠图均匹配。在常规版切换和装载成功后，它可以进入同一安静降频流程，不会获得 Q 小桌权限。普通已核对的两形态都启用现有发束骨链，Q 另用原鳍骨；`--full-rate` 只撤销降频，不换动作或材质。未把这一组合写入现有用户试用程序；普通静息、切换和快速唤醒的整包结果归[资源验收](../../evaluations/results/desktop-autonomy.md#发束与耳鳍同窗开关成本)。
 
+**接触步态的研发对照。** 原生宿主在同一程序读取当前模型与导航配置后选择普通步态：已有 `r18-flow-ground-walk` 是对照，`r18-contact-phase` 候选按照两种实际骨架的接触相位走。已有普通构建开关仍输出原对照。两次 `native_walk_host.py --mode package --raf-mode legacy --system-renderer` 取相同形态、同一路线（左行另加 `--mirror`）；用 `python -B apps/desktop-3d/tests/compose_native_walk.py <old-run> <candidate-run> <empty-output> --axis sourceSteps` 对齐自己的角色画面和窗口坐标，标注取样缺口。默认只写影片与时序清单。见[本机三路结果](../../evaluations/results/desktop-autonomy.md#中性全身动作给-q-的步态参照)。
+
 **固定本机入口，三个独立命令。** 构建：./apps/desktop-3d/package-local.ps1 -WithoutDeviceConfig -IsolatedPreview -ReviewedCombinedChibi -ReviewedWalkingProfile -ReviewedQuietIdle -ReviewedRearHair。验收：同脚本 -VerifyCandidate；当前候选的全部原生包、双形态散步、小桌/回滚、静息等原有门通过后记录同一份包的收据，仍不换入口。明确晋级：同脚本 -PromoteCandidate，仅可晋级内容未变且验收完整的非研究候选。成功后固定 .local/deliveries/current/Aqua.exe，保持相邻 models 文件夹，使用 Windows 现有 WebView2。停止生成新 ZIP，不需上传或解压。Aqua.exe --classic-paint 还原 Q 配色；--full-rate 恢复全速绘制。独立本地会话、无全局热键及私人设备连接不变。
 
 使用已验证模型和权重。非隔离原有构建仍按 Git 短号保留，不影响原日用。只体验本地动作可传 -WithoutDeviceConfig；含设备配置的包只供本人本机使用。候选的私有原生验收使用 --package .local/deliveries/candidate-preview/Aqua.exe，不拿运行中的 current 或 rollback 作试验输入。通知栏图标仍须在含系统托盘的桌面单独验收。

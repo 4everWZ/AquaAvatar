@@ -26,15 +26,16 @@ test('fitted turn and foot path share a continuous cycle with real landing bound
 });
 
 const folder=process.env.AQUA_REVIEW_MODELS;
-test('actual clothed Q uses one root and retires its airborne step on a right-angle retarget or interruption',
-  {skip:!folder&&'requires the ordinary Q and navigation policy'},()=>{
-  const asset=parseGlbBrowser(readFileSync(join(folder,'chibi.glb')));
+for(const form of ['chibi','mature'])test(form+' uses its own torso/legs, one root and retires its airborne step on a retarget or interruption',
+  {skip:!folder&&'requires the two ordinary rigs and navigation policy'},()=>{
+  const asset=parseGlbBrowser(readFileSync(join(folder,form+'.glb')));
   const {calibration:cal,profiles}=bindSoleRocker(asset,makeRockerProfile);
   const nav=JSON.parse(readFileSync(join(folder,'navigation-policy.json'),'utf8')),dt=1/60,sc=cal.scale;
-  const feet=['L','R'].map(side=>asset.nodes.find(n=>n.name==='J_Bip_'+side+'_Foot').i);
+  const footNames=form==='chibi'?['J_Bip_L_Foot','J_Bip_R_Foot']:['foot.L','foot.R'];
+  const feet=footNames.map(name=>asset.nodes.find(n=>n.name===name).i);
   for(const condition of ['retarget','interrupt']){
     const engine=createMotionEngine({navigationWeights:nav,routeSupportEnabled:true,requireRouteCalibration:true,restYaw:0,horizontalNavigationLimit:64});
-    assert(engine.setRouteSupportFeet(cal,undefined,false,()=>createPhasePrior(asset,cal,profiles,coefficients,{freeArms:true})));
+    assert(engine.setRouteSupportFeet(cal,undefined,form==='mature',()=>createPhasePrior(asset,cal,profiles,coefficients,{form,freeArms:form==='chibi'})));
     const start=[0,0,-.5/sc];let target=[0,0,.5/sc];engine.relocate(start);engine.setIntent({prompt:'idle',spatialTarget:start});
     for(let i=0;i<27;i++)engine.step(dt);
     const go=()=>engine.setIntent({prompt:'慢慢走去看看',urgency:.33,mood:'curious',spatialTarget:target,gazeTarget:[target[0],.49,target[2]]});go();
@@ -43,7 +44,12 @@ test('actual clothed Q uses one root and retires its airborne step on a right-an
       const f=engine.step(dt),r=f.rootPosition,c=f.footContacts,m=f.phaseMotion,o=f.routeSupport?.supportRoot;
       assert(c.L.planted||c.R.planted,'at least one contact throughout this ground route');
       if(o){owned++;maxRootMismatch=Math.max(maxRootMismatch,sc*Math.hypot(o.x-r[0],o.z-r[2]));}
-      if(m){assert.equal(m.form,'chibi');body++;assert(!Object.keys(m.orientations).some(n=>/_(UpperArm|LowerArm|Hand)$/.test(n)),'hands stay with their own solver');}
+      if(m){
+        assert.equal(m.form,form);body++;
+        assert(Object.hasOwn(m.orientations,form==='mature'?'chest':'J_Bip_C_Chest'));
+        assert(!Object.keys(m.orientations).some(n=>/_(UpperArm|LowerArm|Hand)$|^(upper_arm|lower_arm|hand)\./.test(n)),'hands stay with their own solver');
+        if(form==='mature')assert.notEqual(f.emptyHandLayout,1,'no Q wrist layout on Mature');
+      }
       const w=fk(asset.nodes,f),now=feet.map(k=>[w[k][12]+r[0]*sc,w[k][13],w[k][14]+r[2]*sc]);
       if(prevFeet)for(let s=0;s<2;s++)maxShoeDelta=Math.max(maxShoeDelta,Math.hypot(...now[s].map((x,j)=>x-prevFeet[s][j])));
       prevFeet=now;

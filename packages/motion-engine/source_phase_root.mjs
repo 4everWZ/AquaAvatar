@@ -5,7 +5,7 @@
 const clip=(x,a,b)=>Math.max(a,Math.min(b,x)), norm=p=>Math.hypot(...p),add=(a,b)=>[a[0]+b[0],a[1]+b[1]],sub=(a,b)=>[a[0]-b[0],a[1]-b[1]],mul=(a,s)=>[a[0]*s,a[1]*s],dot=(a,b)=>a[0]*b[0]+a[1]*b[1],unit=p=>mul(p,1/Math.max(.000001,norm(p))),other=s=>s==='L'?'R':'L',sides=['L','R'];
 const timeHermite=(x0,x1,v0,v1,t,T)=>(2*t*t*t-3*t*t+1)*x0+(t*t*t-2*t*t+t)*T*v0+(-2*t*t*t+3*t*t)*x1+(t*t*t-t*t)*T*v1;
 export function createPriorRoot(cal,{form,soleLength,prior,onStep}={}){
- if(form!=='chibi'||!cal?.legs||!Number.isFinite(soleLength)||soleLength<.03||!prior)return null;
+ if(!['chibi','mature'].includes(form)||!cal?.legs||!Number.isFinite(soleLength)||soleLength<.03||!prior)return null;
  const L=Math.min(cal.legs.L.length,cal.legs.R.length),scale=cal.scale,p=cal.pivot,half=cal.half;
  // A captured alternating landing spacing is measured in source leg lengths,
  // then constrained by the real target support envelope. At lower requested
@@ -121,7 +121,8 @@ export function createPriorRoot(cal,{form,soleLength,prior,onStep}={}){
    const footAxis=[F[support].x,F[support].z];
    const shifted=clip(lateral(footAxis)*.56,-half*.65,half*.65);
    const actualFootAdvance=norm(sub(desired,[F[side].x,F[side].z]));
-   const lift=prior.swingHeightMedianL*L/scale*Math.sqrt(clip(actualFootAdvance/Math.max(.001,2*stride),0,1));
+   const liftReference=form==='mature'?prior.stepStrideMedianL*L/scale:stride;
+   const lift=prior.swingHeightMedianL*L/scale*Math.sqrt(clip(actualFootAdvance/Math.max(.001,2*liftReference),0,1));
    const phaseArc={...arc,token:++serial,lift,stepLength:stride,stepDuration:duration};
    step={side,support,station,endS,load:lateral(r),shifted,duration,elapsed:0,progress:0,v0:clip(vIn,0,Math.max(0,2.5*advance/duration)),v1:vOut,air:!!air,preload:both&&!lastSide,launched:!!air,started:r,loadElapsed:0,pub:{side,target:desired,duration,footPathProgress:0,phaseArc}};
    onStep?.({side,support,station,endS,landS,planted,duration,shifted,final,alreadyAir:!!air});

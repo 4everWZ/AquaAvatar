@@ -348,9 +348,9 @@ async function switchForm(next) {
       if(source&&walkReview?.soleRocker===true)throw Error('The source step owns the shoe arc on this rig.');
       const roll=source||walkReview?.soleRocker===true?bindSoleRocker(asset,makeRockerProfile):null;
       if((source||walkReview?.soleRocker===true)&&!roll)throw Error('Missing actual outsole binding for the requested walk.');
-      // Only one path advances the native root; the declared Q's shoulders
-      // can turn while its existing wrist solver keeps ownership of props.
-      const makeStride=source?()=>createPhasePrior(asset,roll.calibration,roll.profiles,contactPhaseCoefficients,{freeArms:true})
+      // The source advances the common root once. Each rig keeps its own
+      // torso/leg calibration and its ordinary wrist/prop solver.
+      const makeStride=source?()=>createPhasePrior(asset,roll.calibration,roll.profiles,contactPhaseCoefficients,{form:next,freeArms:q})
         :roll?()=>createStrideProgression(roll.calibration,roll.profiles):null;
       if(!engine.setRouteSupportFeet(cal,q?raw=>getWalkingDrapeReadiness(asset.nodes,raw).ready:undefined,walking.footfall(next),makeStride))
         throw Error('Measured support binding rejected.');

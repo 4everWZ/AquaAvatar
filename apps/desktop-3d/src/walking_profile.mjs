@@ -14,7 +14,7 @@ export function selectWalking(status){
   const qCruiseMode=trial?.form==='chibi'&&['qslow','qstride'].includes(trial.mode)?trial.mode:undefined;
   const support=ordinary||trial?.mode==='support'||(trial?.mode==='footfall'&&trial.form==='mature')||qCruiseMode!==undefined;
   return Object.freeze({ordinary,support,qCruiseMode,body:trial?.mode==='body',
-    contactPhase:form=>ordinary&&profile===CONTACT_PHASE_PROFILE&&form==='chibi',
+    contactPhase:form=>ordinary&&profile===CONTACT_PHASE_PROFILE&&Object.hasOwn(WALKING_MODELS,form),
     footfall:form=>form==='mature'&&(ordinary||trial?.mode==='footfall'&&trial.form==='mature')});
 }
 

@@ -155,6 +155,12 @@ export function planLegs(bind, pose) {
     let pole=flexion;
     if(study?.knees?.[side]){const measured=unit(mix(flexion,study.knees[side],study.weight)),c=dot(measured,unit(flexion));
       pole=c>=.65?measured:unit(add(multiply(unit(flexion),.65),multiply(unit(rejectAlong(measured,flexion)),Math.sqrt(1-.65*.65))));}
+    if(study?.form==="mature"&&stance){
+      const axis=unit(subtract(target,hip)),outside=unit(rejectAlong(multiply(right,stance.sign),axis)),front=unit(rejectAlong(rejectAlong(forward,axis),outside));
+      const projected=unit(rejectAlong(pole,axis)),minOut=Math.sin(stance.stand),outward=dot(projected,outside);
+      if(outward<minOut||dot(projected,front)<=0){const c=Math.max(minOut,Math.min(1,outward));pole=unit(add(multiply(front,Math.sqrt(Math.max(0,1-c*c))),multiply(outside,c)));}
+      else pole=projected;
+    }
     const solved = solveLimb(binding, hip, target, reference, pole, !!stance);
     for (let i = 0; i < 2; i++) orientations.set(binding.indexes[i], solved.orientations[i]);
     const toeCorrection = stance ? quatAxisAngle([0,1,0],stance.sign*stance.shoe-stance.bindToeYaw) : [0,0,0,1];
