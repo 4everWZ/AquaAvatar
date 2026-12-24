@@ -224,6 +224,154 @@ function Set-PreviewAccepted($Context,[string]$BuildId,[string[]]$Gates,[string]
     finally{if([IO.File]::Exists($temp)){$f=Assert-PreviewRegularFile $temp;[IO.File]::Delete($f.FullName)}}
     $null=Read-PreviewBundle $Context 'candidate-preview'
 }
+
+# Resume only exact, already committed acceptance code for one sealed candidate.
+# This is not an acceptance receipt or cross-package impact inheritance.
+function Get-PreviewVerificationCode([string]$RepoRoot) {
+    $paths=@('apps/desktop-3d','packages','plugins','tools','assets','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.node-version')
+    try {
+        $dirty=@(& git -C $RepoRoot status --porcelain=v1 --untracked-files=all -- @paths 2>$null)
+        if($LASTEXITCODE -ne 0 -or $dirty.Count){return $null}
+        $tree=@(& git -C $RepoRoot ls-tree HEAD -- @paths 2>$null)
+        if($LASTEXITCODE -ne 0 -or !($tree | Where-Object {$_ -match '\tapps/desktop-3d$'})){return $null}
+        return [string]($tree -join "$([char]10)")
+    } catch {return $null}
+}
+function Get-PreviewVerificationFile([string]$Path) {
+    $parent=Assert-PreviewDirectory ([IO.Path]::GetDirectoryName($Path))
+    if([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path)) -ine $parent){throw '验收记录路径越界。'}
+    $item=Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if($null -eq $item){
+        if(@(Get-ChildItem -LiteralPath $parent -Force|Where-Object{$_.Name -ieq [IO.Path]::GetFileName($Path)}).Count){throw '不能安全读取验收记录。'}
+        return $null
+    }
+    if($item.PSIsContainer -or $item.FullName -ine $Path -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw '验收记录不是普通文件。'}
+    return $item
+}
+function Assert-PreviewVerificationGroup($Required,[string[]]$Gates) {
+    if(!$Gates.Count -or @($Gates | Sort-Object -Unique).Count -ne $Gates.Count -or @($Gates | Where-Object{$_ -cnotin $Required}).Count){throw '未知或重复验收门。'}
+    $idle=@('idle-active','idle-rollback','idle-pair')
+    if(@($Gates|Where-Object{$_ -cin $idle}).Count){
+        if(Compare-Object $idle $Gates -CaseSensitive){throw '不能拆分同窗静息对照。'}
+    }elseif($Gates.Count -ne 1){throw '普通验收门必须独立记账。'}
+}
+function New-PreviewVerification($Context,$Bundle,[string]$RepoRoot) {
+    $root=Assert-PreviewDirectory $Context.Root
+    $required=@(Get-PreviewRequiredGates $Bundle.Data.flags)
+    $manifest=(Assert-PreviewRegularFile (Join-Path $Bundle.Path $script:PreviewManifest) 65536).FullName
+    $hash=(Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerInvariant()
+    $code=Get-PreviewVerificationCode $RepoRoot
+    $path=Join-Path $root '.preview-verification.json'
+    $temp=Join-Path $root '.preview-verification.tmp'
+    $data=[ordered]@{schema=1;candidateId=$Bundle.Id;manifestSha256=$hash;code=$code;verificationId=[guid]::NewGuid().ToString('N');completed=@();lastFailure=$null}
+    $run=[pscustomobject]@{Context=$Context;Bundle=$Bundle;RepoRoot=$RepoRoot;Required=$required;Manifest=$manifest;Path=$path;Temp=$temp;Data=$data;Enabled=($null -ne $code);Gates=@()}
+    try{
+        $file=Get-PreviewVerificationFile $path
+        $null=Get-PreviewVerificationFile $temp
+    }catch{
+        Write-Warning '续验槽不安全；本轮执行完整常规验收，原记录保留。'
+        $run.Enabled=$false;return $run
+    }
+    if(!$run.Enabled){
+        Write-Host '相关验收代码未提交或不能确认；本轮不沿用旧门。'
+        # Do not later resurrect pre-dirty progress after a failed dirty run.
+        if($file){[IO.File]::Delete($file.FullName)}
+        return $run
+    }
+    if(!$file){return $run}
+    try{
+        if($file.Length -le 0 -or $file.Length -gt 65536){throw '不完整续验记录。'}
+        $d=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file.FullName))
+        if((Compare-Object @('schema','candidateId','manifestSha256','code','verificationId','completed','lastFailure') @($d.PSObject.Properties.Name) -CaseSensitive) -or
+            $d.schema -ne 1 -or $d.candidateId -cne $Bundle.Id -or $d.manifestSha256 -cne $hash -or $d.code -cne $code -or $d.verificationId -cnotmatch '^[a-f0-9]{32}$' -or
+            $d.completed -isnot [array]){throw '续验记录不属于当前候选及已提交测试。'}
+        $pass=@()
+        foreach($receipt in $d.completed){
+            if((Compare-Object @('gates','exitCode') @($receipt.PSObject.Properties.Name) -CaseSensitive) -or
+               $receipt.gates -isnot [array] -or @($receipt.gates|Where-Object{$_ -isnot [string]}).Count -or
+               ($receipt.exitCode -isnot [int] -and $receipt.exitCode -isnot [long]) -or $receipt.exitCode -ne 0){throw '非完整成功验收收据。'}
+            Assert-PreviewVerificationGroup $required @($receipt.gates)
+            if(@($receipt.gates|Where-Object{$_ -cin $pass}).Count){throw '续验收据重复。'}
+            $pass+=@($receipt.gates)
+        }
+        $data.verificationId=$d.verificationId;$data.completed=@($d.completed);$data.lastFailure=$d.lastFailure
+        $run.Gates=$pass
+        if($pass.Count){Write-Host "续验当前候选，已有 $($pass.Count) 项实际成功门。"}
+    }catch{Write-Warning '续验记录不匹配或无效；本轮从头验收。'}
+    return $run
+}
+function Assert-PreviewVerificationIdentity($Run) {
+    $m=Assert-PreviewRegularFile $Run.Manifest 65536
+    if((Get-FileHash -LiteralPath $m.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $Run.Data.manifestSha256){throw '候选清单在验收过程中改变，须重新验收。'}
+    if($Run.Enabled -and (Get-PreviewVerificationCode $Run.RepoRoot) -cne $Run.Data.code){throw '验收代码在本轮改变，须重新验收。'}
+}
+function Write-PreviewVerificationProgress($Run) {
+    if(!$Run.Enabled){return}
+    $file=Get-PreviewVerificationFile $Run.Path
+    $stale=Get-PreviewVerificationFile $Run.Temp
+    if($stale){[IO.File]::Delete($stale.FullName)}
+    try{
+        Write-PreviewJsonNew $Run.Temp $Run.Data
+        if($file){[IO.File]::Replace($Run.Temp,$Run.Path,[System.Management.Automation.Language.NullString]::Value)}
+        else{[IO.File]::Move($Run.Temp,$Run.Path)}
+    }finally{
+        $temp=Get-PreviewVerificationFile $Run.Temp
+        if($temp){[IO.File]::Delete($temp.FullName)}
+    }
+}
+function Invoke-PreviewVerificationGate($Run,[string[]]$Gates,[scriptblock]$Action) {
+    Assert-PreviewVerificationGroup $Run.Required $Gates
+    Assert-PreviewVerificationIdentity $Run
+    if(@($Gates|Where-Object{$_ -cin $Run.Gates}).Count){
+        if(@($Gates|Where-Object{$_ -cnotin $Run.Gates}).Count){throw '验收门组不完整，不能续验。'}
+        Write-Host ("已确认，跳过本轮同一候选的 "+($Gates -join ', '));return
+    }
+    try{
+        # Commands display stdout normally via Out-Host. Only the explicit
+        # native exit code, after the entire group, is admitted here.
+        $receipt=@(& $Action)
+        if($receipt.Count -ne 1 -or ($receipt[0] -isnot [int] -and $receipt[0] -isnot [long]) -or $receipt[0] -ne 0){throw '实际验收门没有返回成功退出码。'}
+        Assert-PreviewVerificationIdentity $Run
+    }catch{
+        $failure=$_
+        if($Run.Enabled){
+            $message=$failure.Exception.Message
+            $Run.Data.lastFailure=[ordered]@{gates=@($Gates);message=$message.Substring(0,[Math]::Min($message.Length,1024))}
+            try{Assert-PreviewVerificationIdentity $Run;Write-PreviewVerificationProgress $Run}catch{Write-Warning '候选或代码变化/续验记录不可写；原失败证据保留。'}
+        }
+        throw $failure
+    }
+    $Run.Data.completed+=@([ordered]@{gates=@($Gates);exitCode=0})
+    $Run.Gates+=@($Gates)
+    Write-PreviewVerificationProgress $Run
+}
+# One pair directory for this verification; keep the most recent partial
+# attempt's known files separately. Never combine them with a fresh pair.
+function Initialize-PreviewIdlePairDirectory([string]$Runtime,[string]$Version,[string]$VerificationId) {
+    $runtime=Assert-PreviewDirectory $Runtime
+    if($Version -cnotmatch '^[a-f0-9]{7,40}$' -or $VerificationId -cnotmatch '^[a-f0-9]{32}$'){throw '静息对照身份不合法。'}
+    $dir=Join-Path $runtime ("candidate-"+$Version+"-"+$VerificationId+"-painted-idle")
+    if(!(Test-Path -LiteralPath $dir)){[IO.Directory]::CreateDirectory($dir)|Out-Null}
+    $dir=Assert-PreviewDirectory $dir
+    foreach($name in @('active.log','rollback.log','active.json','rollback.json')){
+        $from=Get-PreviewVerificationFile (Join-Path $dir $name)
+        if(!$from){continue}
+        $to=Join-Path $dir ('previous-'+$name)
+        $older=Get-PreviewVerificationFile $to
+        if($older){[IO.File]::Delete($older.FullName)}
+        [IO.File]::Move($from.FullName,$to)
+    }
+    return $dir
+}
+function Complete-PreviewVerification($Run) {
+    Assert-PreviewVerificationIdentity $Run
+    Set-PreviewAccepted $Run.Context $Run.Bundle.Id @($Run.Gates) $Run.Data.verificationId
+    if($Run.Enabled){
+        $file=Get-PreviewVerificationFile $Run.Path
+        if($file){[IO.File]::Delete($file.FullName)}
+    }
+}
+
 function Get-PreviewId($Bundle) {if($null -ne $Bundle){return $Bundle.Id};return $null}
 function Assert-PreviewId($Bundle,$Id) {
     if((Get-PreviewId $Bundle) -cne $Id){throw '试用槽身份与事务不一致，保留现场。'}

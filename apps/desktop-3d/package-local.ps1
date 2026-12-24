@@ -33,11 +33,13 @@ function Test-ExistingPreviewCandidate($Context) {
     $paintedQuiet=$ReviewedRearHair -and $ReviewedQuietIdle
     $rounded=Test-PreviewRoundedContact $bundle.Data.flags
     $matureFloor=Test-PreviewMatureFloor $bundle.Data.flags
-    $verificationId=[guid]::NewGuid().ToString('N')
-    $gates=@()
-    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe')
-    if ($LASTEXITCODE -ne 0) { throw '隔离预览未通过实际可执行文件验收，现行入口保持不动。' }
-    $gates += 'native-package'
+    $verification=New-PreviewVerification $Context $bundle $repoRoot
+    $verificationId=$verification.Data.verificationId
+    Invoke-PreviewVerificationGate $verification @('native-package') {
+        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw '隔离预览未通过实际可执行文件验收，现行入口保持不动。' }
+        $LASTEXITCODE
+    }
     if ($ReviewedChibiExpression -or $ReviewedCombinedChibi) {
         # Packaging repeats the real menu, movie and release gates. A previously selected demonstration keeps its source file.
         $deskArguments = @((Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py'), '--package', (Join-Path $delivery 'Aqua.exe'), '--test-package-desk', '--system-renderer')
@@ -51,35 +53,51 @@ function Test-ExistingPreviewCandidate($Context) {
         }
         $selectedDeskMovie = Join-Path $repoRoot ".local/reviews/runtime/own-desk/$deskEvidence/Aqua-own-desk.mp4"
         if (Test-Path -LiteralPath $selectedDeskMovie -PathType Leaf) { $deskArguments += '--transient-desk-evidence' }
-        & python @deskArguments
-        if ($LASTEXITCODE -ne 0) { throw '隔离包中的小桌、实际接触或可中断性未通过，保留现行入口。' }
-        $gates += 'desk'
+        Invoke-PreviewVerificationGate $verification @('desk') {
+            & python @deskArguments | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw '隔离包中的小桌、实际接触或可中断性未通过，保留现行入口。' }
+            $LASTEXITCODE
+        }
     }
-    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-air-ball --with-own-hand-journey --system-renderer
-    if ($LASTEXITCODE -ne 0) { throw '两个形态的原包模型没有通过手拨浮泡与散步后主动玩耍验收，现行入口保持不动。' }
-    $gates += 'air-ball-journey'
-    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-body --system-renderer
-    if ($LASTEXITCODE -ne 0) { throw '隔离包轻触双侧、持书与单双击复验未通过，现行入口保持不动。' }
-    $gates += 'body-contact'
+    Invoke-PreviewVerificationGate $verification @('air-ball-journey') {
+        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-air-ball --with-own-hand-journey --system-renderer | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw '两个形态的原包模型没有通过手拨浮泡与散步后主动玩耍验收，现行入口保持不动。' }
+        $LASTEXITCODE
+    }
+    Invoke-PreviewVerificationGate $verification @('body-contact') {
+        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-body --system-renderer | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw '隔离包轻触双侧、持书与单双击复验未通过，现行入口保持不动。' }
+        $LASTEXITCODE
+    }
     if($rounded){
-        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-body --with-anatomical-touch --with-anatomical-live-path --expect-foot-anatomical --system-renderer
-        if($LASTEXITCODE -ne 0){throw '普通包中的脸、鳍耳、躯干、左右鞋或持书触碰场景未通过。'}
-        $gates+='anatomical-contact'
+        Invoke-PreviewVerificationGate $verification @('anatomical-contact') {
+            & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-body --with-anatomical-touch --with-anatomical-live-path --expect-foot-anatomical --system-renderer | Out-Host
+            if($LASTEXITCODE -ne 0){throw '普通包中的脸、鳍耳、躯干、左右鞋或持书触碰场景未通过。'}
+            $LASTEXITCODE
+        }
     }
     if ($matureFloor) {
-        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-resource --with-awake-sit --with-floor-sit --expect-mature-floor-rest --system-renderer
-        if ($LASTEXITCODE -ne 0) { throw '两形态普通地坐、起身、醒来及持书交接未通过。' }
-        $gates += 'mature-floor-sit'
-        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-body --with-anatomical-touch --with-anatomical-live-path --with-anatomical-passive-path --with-anatomical-passive-browser-input --system-renderer
-        if ($LASTEXITCODE -ne 0) { throw '两形态普通渲染下的停留、轻揉、阻断或持书未通过。' }
-        $gates += 'anatomical-passive'
+        Invoke-PreviewVerificationGate $verification @('mature-floor-sit') {
+            & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-resource --with-awake-sit --with-floor-sit --expect-mature-floor-rest --system-renderer | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw '两形态普通地坐、起身、醒来及持书交接未通过。' }
+            $LASTEXITCODE
+        }
+        Invoke-PreviewVerificationGate $verification @('anatomical-passive') {
+            & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-body --with-anatomical-touch --with-anatomical-live-path --with-anatomical-passive-path --with-anatomical-passive-browser-input --system-renderer | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw '两形态普通渲染下的停留、轻揉、阻断或持书未通过。' }
+            $LASTEXITCODE
+        }
     }
-    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-editor --system-renderer
-    if ($LASTEXITCODE -ne 0) { throw '隔离包鼠标穿透与失效恢复未通过，现行入口保持不动。' }
-    $gates += 'editor-routing'
-    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-memory-edit --system-renderer
-    if ($LASTEXITCODE -ne 0) { throw '隔离包未通过记忆卡保存、重开或满卡后的真实气泡对话验收，现行入口保持不动。' }
-    $gates += 'memory-edit'
+    Invoke-PreviewVerificationGate $verification @('editor-routing') {
+        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-editor --system-renderer | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw '隔离包鼠标穿透与失效恢复未通过，现行入口保持不动。' }
+        $LASTEXITCODE
+    }
+    Invoke-PreviewVerificationGate $verification @('memory-edit') {
+        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-memory-edit --system-renderer | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw '隔离包未通过记忆卡保存、重开或满卡后的真实气泡对话验收，现行入口保持不动。' }
+        $LASTEXITCODE
+    }
     if ($ReviewedWalkingProfile) {
         foreach ($form in @('chibi','mature')) {
             foreach ($mirror in @($false,$true)) {
@@ -92,9 +110,11 @@ function Test-ExistingPreviewCandidate($Context) {
                 }
                 if ($ReviewedRearHair -and !($rounded -and $mirror)) { $walkArguments += @('--expect-rear-hair', $(if ($form -eq 'chibi') {'painted'} else {'absent'})) }
                 if ($form -eq 'chibi' -and !$mirror) { $walkArguments += '--desk-handoff' }
-                & python @walkArguments
-                if ($LASTEXITCODE -ne 0) { throw '普通试用散步或小桌回归未通过，现行入口保持不动。' }
-                $gates += ('walk-'+$form+$(if($mirror){'-mirror'}else{''}))
+                Invoke-PreviewVerificationGate $verification @(('walk-'+$form+$(if($mirror){'-mirror'}else{''}))) {
+                    & python @walkArguments | Out-Host
+                    if ($LASTEXITCODE -ne 0) { throw '普通试用散步或小桌回归未通过，现行入口保持不动。' }
+                    $LASTEXITCODE
+                }
             }
         }
     }
@@ -102,35 +122,45 @@ function Test-ExistingPreviewCandidate($Context) {
         # Roll back color only while the very same original desk/walking profile remains admitted.
         $classicDesk=@((Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py'),'--package',(Join-Path $delivery 'Aqua.exe'),'--test-package-desk','--system-renderer','--expect-combined-q-desk-package','--transient-desk-evidence','--classic-paint','--expect-rear-hair','classic')
         if($rounded){$classicDesk+='--expect-rounded-desk-model'}
-        & python @classicDesk
-        if ($LASTEXITCODE -ne 0) { throw '原配色回滚未通过原小桌入口。' }
-        $gates += 'classic-desk'
+        Invoke-PreviewVerificationGate $verification @('classic-desk') {
+            & python @classicDesk | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw '原配色回滚未通过原小桌入口。' }
+            $LASTEXITCODE
+        }
         $classicWalk=@((Join-Path $PSScriptRoot 'tests/native_walk_host.py'),'--exe',(Join-Path $delivery 'Aqua.exe'),'--form','chibi','--mode','package','--system-renderer','--classic-paint','--expect-rear-hair','classic')
         if($rounded){$classicWalk+=@('--expect-contact-phase','rounded-mature')}
-        & python @classicWalk
-        if ($LASTEXITCODE -ne 0) { throw '原配色回滚未通过普通散步/源表面验收。' }
-        $gates += 'classic-walk'
+        Invoke-PreviewVerificationGate $verification @('classic-walk') {
+            & python @classicWalk | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw '原配色回滚未通过普通散步/源表面验收。' }
+            $LASTEXITCODE
+        }
     }
     if ($paintedQuiet) {
-        # Compare the one staged executable with its own --full-rate rollback, never an earlier build.
-        $runtime = Join-Path $repoRoot '.local/reviews/runtime'
-        $pairDir = Join-Path $runtime ("candidate-"+$bundle.Data.version+"-"+$verificationId+"-painted-idle")
-        [IO.Directory]::CreateDirectory($pairDir) | Out-Null
-        foreach ($mode in @('active','rollback')) {
-            $log = Join-Path $pairDir ($mode + '.log')
-            $idleArgs=@((Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py'),'--package',(Join-Path $delivery 'Aqua.exe'),'--system-renderer','--test-package-idle-profile',$mode,'--expect-rear-hair-idle-trial')
-            if($rounded){$idleArgs+='--expect-rounded-dual-idle-profile'}
-            & python @idleArgs *> $log
-            if ($LASTEXITCODE -ne 0) { throw "同一后发材质的静息/回滚验收未通过：$log。现行入口保持原样。" }
-            $gates += ('idle-'+$mode)
-            [IO.File]::Copy((Join-Path $runtime ("desktop-idle-package-$mode.json")), (Join-Path $pairDir ($mode + '.json')), $false)
+        Invoke-PreviewVerificationGate $verification @('idle-active','idle-rollback','idle-pair') {
+            # Never resume individual modes or compare against an earlier attempt.
+            $runtime = Join-Path $repoRoot '.local/reviews/runtime'
+            $pairDir = Initialize-PreviewIdlePairDirectory $runtime $bundle.Data.version $verificationId
+            foreach ($mode in @('active','rollback')) {
+                $log = Join-Path $pairDir ($mode + '.log')
+                $idleArgs=@((Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py'),'--package',(Join-Path $delivery 'Aqua.exe'),'--system-renderer','--test-package-idle-profile',$mode,'--expect-rear-hair-idle-trial')
+                if($rounded){$idleArgs+='--expect-rounded-dual-idle-profile'}
+                $sourceReport=Join-Path $runtime ("desktop-idle-package-$mode.json")
+                $oldReport=Get-PreviewVerificationFile $sourceReport
+                $oldTime=if($oldReport){$oldReport.LastWriteTimeUtc}else{[DateTime]::MinValue}
+                $started=[DateTime]::UtcNow
+                & python @idleArgs *> $log
+                if ($LASTEXITCODE -ne 0) { throw "同一后发材质的静息/回滚验收未通过：$log。现行入口保持原样。" }
+                $fresh=Assert-PreviewRegularFile $sourceReport
+                if($fresh.LastWriteTimeUtc -le $oldTime -or $fresh.LastWriteTimeUtc -lt $started.AddSeconds(-2)){throw '静息命令未写入本次真实证据。'}
+                [IO.File]::Copy($fresh.FullName, (Join-Path $pairDir ($mode + '.json')), $false)
+            }
+            & python -B (Join-Path $PSScriptRoot 'tests/rear_hair_review.py') (Join-Path $pairDir 'active.json') (Join-Path $pairDir 'rollback.json') | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw '同窗材质或静息 CPU / 绘制对照未通过，保留现行入口。' }
+            $LASTEXITCODE
         }
-        & python -B (Join-Path $PSScriptRoot 'tests/rear_hair_review.py') (Join-Path $pairDir 'active.json') (Join-Path $pairDir 'rollback.json')
-        if ($LASTEXITCODE -ne 0) { throw '同窗材质或静息 CPU / 绘制对照未通过，保留现行入口。' }
-        $gates += 'idle-pair'
     }
 
-    Set-PreviewAccepted $Context $bundle.Id $gates $verificationId
+    Complete-PreviewVerification $verification
     Write-Host "该候选通过完整原生验收：$delivery；请单独执行 -PromoteCandidate，现行入口未更改。"
 }
 $previewLock=$null
