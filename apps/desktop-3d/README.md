@@ -1,6 +1,6 @@
 # Aqua Desktop 3D 实验宿主
 
-本机当前试用入口是 `.local/deliveries/current/Aqua.exe`（程序源版本 `e711167`，上一个固定版 `82fe6c0` 保存在相邻的 `rollback/`）。默认启动时 Aqua 会醒来。抓住角色移到屏幕边上不会触发系统贴靠或放大；右键 Windows 托盘图标可退出、隐藏或恢复；保留相邻的 `models/`。这个独立试用版不带私人设备配置。需要原先已交付的对照，可直接用 `.local/deliveries/3886b02-preview/Aqua.exe`。
+本机当前试用入口是 `.local/deliveries/current/Aqua.exe`（程序源版本 `9eceeac`，上一个固定版 `e711167` 保存在相邻的 `rollback/`）。默认启动时 Aqua 会醒来。抓住角色移到屏幕边上不会触发系统贴靠或放大；右键 Windows 托盘图标可退出、隐藏或恢复；保留相邻的 `models/`。这个独立试用版不带私人设备配置。需要原先已交付的对照，可直接用 `.local/deliveries/3886b02-preview/Aqua.exe`。
 
 源码启动在仓库根目录运行。Windows 构建依赖项目锁文件、本机 WebView2、`src-tauri/icons/icon.ico` 和本地双形态 GLB。开发和打包共用 [模型里程碑](model-milestone.txt)。开发入口在缺少对应文件时依次回退到 `r17_current` 和 v1，也可用 `pnpm run desktop:run -- --legacy-model` 指定 v1。打包缺文件时报错。模型和图标不随代码分发。
 
