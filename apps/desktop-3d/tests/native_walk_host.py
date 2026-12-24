@@ -209,7 +209,7 @@ def main():
     runtime=(local/'reviews/runtime').resolve(strict=True)
     deliveries=(local/'deliveries').resolve(strict=True)
     exe=a.exe.resolve(strict=True)
-    package_preview=exe.parent.parent==deliveries and re.fullmatch(r'[a-f0-9]{7,40}-preview',exe.parent.name,re.I)
+    package_preview=exe.parent.parent==deliveries and (re.fullmatch(r'[a-f0-9]{7,40}-preview',exe.parent.name,re.I) or exe.parent.name=='candidate-preview')
     # Only this exact isolated, pre-authorized research executable and only
     # for ordinary-RAF comparison. Preserve all existing private desktop gates.
     private_raf=a.raf_mode is not None and exe.parent==runtime/'body-contact-preview'

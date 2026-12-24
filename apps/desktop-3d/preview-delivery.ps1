@@ -1,0 +1,321 @@
+﻿# Local isolated preview lifecycle. Dot-source from package-local.ps1.
+# The three usable slots have fixed names; internal transaction slots are never
+# executable entry points. Only sealed, intact managed packages can be retired.
+Set-StrictMode -Version Latest
+$script:PreviewManifest = '.aqua-preview.json'
+$script:PreviewJournal = '.preview-transaction.json'
+$script:PreviewFlags = @('ReviewedChibiExpression','ReviewedCombinedChibi','ReviewedWalkingProfile','ReviewedQuietIdle','ReviewedRearHair','RearHairQuietIdleTrial')
+
+function Assert-PreviewDirectory([string]$Path) {
+    $full=[IO.Path]::GetFullPath($Path)
+    $item=Get-Item -LiteralPath $full -Force -ErrorAction Stop
+    if (!$item.PSIsContainer -or $item.FullName -ine $full) { throw "不是明确的普通目录：$full" }
+    for($a=$item;$null -ne $a;$a=$a.Parent) {
+        if ($a.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "目录有重解析点，拒绝：$($a.FullName)" }
+    }
+    return $item.FullName
+}
+function New-PreviewLifecycle([string]$Root,[scriptblock]$MoveAction,[scriptblock]$RecycleAction,[scriptblock]$ProcessProbe) {
+    $Root=Assert-PreviewDirectory $Root
+    if (!$MoveAction) { $MoveAction={ param($From,$To) [IO.Directory]::Move($From,$To) } }
+    if (!$RecycleAction) { $RecycleAction={
+        param($Path)
+        Add-Type -AssemblyName Microsoft.VisualBasic
+        [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($Path,[Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,[Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin,[Microsoft.VisualBasic.FileIO.UICancelOption]::ThrowException)
+    } }
+    if (!$ProcessProbe) { $ProcessProbe={ @(Get-CimInstance Win32_Process -Filter "Name='Aqua.exe'" -ErrorAction Stop) } }
+    [pscustomobject]@{Root=$Root;Move=$MoveAction;Recycle=$RecycleAction;Processes=$ProcessProbe}
+}
+function Get-PreviewSlot($Context,[string]$Name) {
+    if ($Name -cnotmatch '^(?:current|rollback|candidate-preview|\.candidate-displaced|\.rollback-displaced|\.rollback-swap|\.stage-[a-f0-9]{32})$') { throw "不允许的试用槽：$Name" }
+    $root=Assert-PreviewDirectory $Context.Root
+    $path=[IO.Path]::GetFullPath([IO.Path]::Combine($root,$Name))
+    if ([IO.Path]::GetDirectoryName($path) -ine $root -or [IO.Path]::GetPathRoot($path) -ine [IO.Path]::GetPathRoot($root)) { throw '槽位不在同一交付根。' }
+    $path
+}
+function Assert-PreviewRegularFile([string]$Path,[long]$MaxBytes=[long]::MaxValue) {
+    $f=Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if ($f.PSIsContainer -or $f.FullName -ine $Path -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $f.Length -le 0 -or $f.Length -gt $MaxBytes) { throw "非法包文件：$Path" }
+    $f
+}
+function Enter-PreviewLock($Context) {
+    $root=Assert-PreviewDirectory $Context.Root
+    $path=Join-Path $root '.preview-delivery.lock'
+    if (Test-Path -LiteralPath $path) {
+        $f=Get-Item -LiteralPath $path -Force
+        if($f.PSIsContainer -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw '试用锁不是普通文件。'}
+    }
+    try { return [IO.File]::Open($path,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None) }
+    catch { throw '另一项试用构建、验收、晋级或回滚正在独占此目录。' }
+}
+function Get-PreviewExpectedFiles($Flags) {
+    $known=@($Flags.PSObject.Properties.Name | Sort-Object)
+    if (Compare-Object @($script:PreviewFlags | Sort-Object) $known -CaseSensitive) { throw '未知的构建选项。' }
+    foreach($k in $script:PreviewFlags){if($Flags.$k -isnot [bool]){throw "构建选项无效：$k"}}
+    if ($Flags.ReviewedChibiExpression -and $Flags.ReviewedCombinedChibi) {throw '整身 Q 与旧表情候选互斥。'}
+    if ($Flags.ReviewedWalkingProfile -and !$Flags.ReviewedCombinedChibi) {throw '散步配置须整身 Q。'}
+    if (($Flags.ReviewedQuietIdle -or $Flags.ReviewedRearHair) -and !$Flags.ReviewedWalkingProfile) {throw '静息及后发配置须散步资格。'}
+    if ($Flags.RearHairQuietIdleTrial -and !($Flags.ReviewedQuietIdle -and $Flags.ReviewedRearHair)) {throw '后发静息研究配置缺失。'}
+    $files=@('Aqua.exe','README.txt','models/chibi.glb','models/mature.glb','models/navigation-policy.json')
+    if($Flags.ReviewedCombinedChibi){$files+='models/desk-profile.json'}
+    if($Flags.ReviewedWalkingProfile){$files+='models/walking-profile.json'}
+    if($Flags.ReviewedQuietIdle){$files+='models/idle-profile.json'}
+    if($Flags.ReviewedRearHair){$files+='models/q-rear-34-35.png'}
+    @($files | Sort-Object)
+}
+function Get-PreviewRequiredGates($Flags) {
+    $null=Get-PreviewExpectedFiles $Flags
+    $gates=@('native-package','air-ball-journey','body-contact','editor-routing','memory-edit')
+    if($Flags.ReviewedChibiExpression -or $Flags.ReviewedCombinedChibi){$gates+='desk'}
+    if($Flags.ReviewedWalkingProfile){$gates+=@('walk-chibi','walk-chibi-mirror','walk-mature','walk-mature-mirror')}
+    if($Flags.ReviewedRearHair){$gates+=@('classic-desk','classic-walk')}
+    if($Flags.ReviewedRearHair -and $Flags.ReviewedQuietIdle){$gates+=@('idle-active','idle-rollback','idle-pair')}
+    @($gates | Sort-Object)
+}
+function Get-PreviewInventory([string]$Path,$Flags,[bool]$HasManifest) {
+    $dir=Assert-PreviewDirectory $Path
+    $expected=@(Get-PreviewExpectedFiles $Flags)
+    $top=@(Get-ChildItem -LiteralPath $dir -Force)
+    $models=Join-Path $dir 'models'
+    $null=Assert-PreviewDirectory $models
+    $all=@($top + @(Get-ChildItem -LiteralPath $models -Force))
+    foreach($f in $all){
+        if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) {throw '包内有重解析点。'}
+        if ($f.PSIsContainer -and $f.FullName -ine $models){throw '包中有非预期子目录。'}
+    }
+    $actual=@($all | ForEach-Object { $_.FullName.Substring($dir.Length+1).Replace('\','/') })
+    $members=@($expected+'models'); if($HasManifest){$members+=$script:PreviewManifest}
+    if(Compare-Object $members $actual -CaseSensitive){throw '包内有缺失、额外文件或证据，保留原件。'}
+    foreach($rel in $expected) {
+        $f=Assert-PreviewRegularFile (Join-Path $dir $rel)
+        [pscustomobject]@{path=$rel;bytes=$f.Length;sha256=(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+    }
+}
+function Write-PreviewJsonNew([string]$Path,$Value) {
+    $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($Value|ConvertTo-Json -Depth 8 -Compress))
+    $stream=[IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
+}
+function New-PreviewSeal($Context,[string]$Stage,[string]$Version,$Flags,[bool]$TrialOnly) {
+    if ($Stage -cnotmatch '^\.stage-[a-f0-9]{32}$' -or $Version -cnotmatch '^[a-f0-9]{7,40}$') {throw '非本次准备槽或版本无效。'}
+    $path=Get-PreviewSlot $Context $Stage
+    $inventory=@(Get-PreviewInventory $path $Flags $false)
+    if ($Flags.RearHairQuietIdleTrial -and !$TrialOnly){throw '研究配置不得晋级。'}
+    $manifest=[ordered]@{schema=1;buildId=[guid]::NewGuid().ToString('N');version=$Version;kind=$(if($TrialOnly){'trial'}else{'release'});flags=$Flags;state='prepared';inventory=$inventory;gates=@();verificationId=$null}
+    Write-PreviewJsonNew (Join-Path $path $script:PreviewManifest) $manifest
+    return $manifest.buildId
+}
+function Read-PreviewBundle($Context,[string]$Slot) {
+    $path=Get-PreviewSlot $Context $Slot
+    $null=Assert-PreviewDirectory $path
+    $m=Assert-PreviewRegularFile (Join-Path $path $script:PreviewManifest) 65536
+    $d=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($m.FullName))
+    if(Compare-Object @('schema','buildId','version','kind','flags','state','inventory','gates','verificationId') @($d.PSObject.Properties.Name) -CaseSensitive){throw '未知试用清单结构。'}
+    if($d.schema -ne 1 -or $d.buildId -cnotmatch '^[a-f0-9]{32}$' -or $d.version -cnotmatch '^[a-f0-9]{7,40}$' -or $d.kind -cnotmatch '^(trial|release)$' -or $d.state -cnotmatch '^(prepared|accepted)$'){throw '试用清单身份不合法。'}
+    if ($d.flags.RearHairQuietIdleTrial -and $d.kind -ne 'trial'){throw '研究配置不得晋级。'}
+    $actual=@(Get-PreviewInventory $path $d.flags $true)
+    $stored=@($d.inventory)
+    if($stored.Count -ne $actual.Count){throw '包清单项数不符。'}
+    foreach($x in $actual){
+        $rec=@($stored|Where-Object{$_.path -ceq $x.path})
+        if($rec.Count -ne 1 -or $rec[0].bytes -ne $x.bytes -or $rec[0].sha256 -cne $x.sha256){throw "包内容已变化：$($x.path)"}
+    }
+    $required=@(Get-PreviewRequiredGates $d.flags)
+    if($d.state -eq 'accepted'){
+        if($d.kind -ne 'release' -or $d.verificationId -cnotmatch '^[a-f0-9]{32}$' -or (Compare-Object $required @($d.gates) -CaseSensitive)){throw '包没有完整真实验收收据。'}
+    }elseif(@($d.gates).Count -ne 0 -or $null -ne $d.verificationId){throw '未验收包的收据无效。'}
+    if($Slot -in @('current','rollback','.rollback-displaced','.rollback-swap') -and $d.state -ne 'accepted'){throw '稳定槽意外包含未验收包。'}
+    return [pscustomobject]@{Name=$Slot;Path=$path;Data=$d;Id=$d.buildId}
+}
+function Read-PreviewOptional($Context,[string]$Slot) {
+    $path=Get-PreviewSlot $Context $Slot
+    # Get-Item even for an inaccessible/dangling junction: never interpret a
+    # reparse point as a vacant destination.
+    $item=Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if($null -eq $item){
+        # Parent enumeration catches an existing link even when dereferencing fails.
+        if(@(Get-ChildItem -LiteralPath $Context.Root -Force | Where-Object {$_.Name -ieq $Slot}).Count){throw "槽位不能安全读取：$Slot"}
+        return $null
+    }
+    Read-PreviewBundle $Context $Slot
+}
+function Assert-PreviewIdle($Context,$Bundles) {
+    $bundles=@($Bundles|Where-Object{$null -ne $_})
+    if($bundles.Count -eq 0){return}
+    $paths=@($bundles|ForEach-Object{Join-Path $_.Path 'Aqua.exe'})
+    $running=@(& $Context.Processes)
+    foreach($proc in $running) {
+        if(!$proc.ExecutablePath -or ($paths -icontains $proc.ExecutablePath)){throw '试用程序正在运行或进程来源不能核实；保留已有入口。'}
+    }
+    foreach($exe in $paths){
+        $f=Assert-PreviewRegularFile $exe
+        try{$stream=[IO.File]::Open($f.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None);$stream.Dispose()}
+        catch {throw "试用程序被占用：$exe"}
+    }
+}
+function Assert-NoPreviewTransaction($Context) {
+    $root=Assert-PreviewDirectory $Context.Root
+    foreach($name in @($script:PreviewJournal,'.candidate-displaced','.rollback-displaced','.rollback-swap')){
+        if(@(Get-ChildItem -LiteralPath $root -Force|Where-Object{$_.Name -ieq $name}).Count){throw '存在未完成试用事务。请先 -RecoverPreview，勿删除现行入口。'}
+    }
+}
+function Set-PreviewAccepted($Context,[string]$BuildId,[string[]]$Gates,[string]$VerificationId) {
+    $bundle=Read-PreviewBundle $Context 'candidate-preview'
+    if($bundle.Id -cne $BuildId -or $bundle.Data.kind -ne 'release' -or $bundle.Data.state -ne 'prepared' -or $VerificationId -cnotmatch '^[a-f0-9]{32}$'){throw '只能接受同一已准备的发布候选。'}
+    if(Compare-Object @(Get-PreviewRequiredGates $bundle.Data.flags) @($Gates) -CaseSensitive){throw '真实验收门不完整。'}
+    Assert-PreviewIdle $Context @($bundle)
+    $bundle.Data.state='accepted';$bundle.Data.gates=@($Gates|Sort-Object);$bundle.Data.verificationId=$VerificationId
+    $temp=Join-Path $Context.Root ('.preview-receipt-'+[guid]::NewGuid().ToString('N')+'.tmp')
+    try{Write-PreviewJsonNew $temp $bundle.Data;[IO.File]::Replace($temp,(Join-Path $bundle.Path $script:PreviewManifest),[System.Management.Automation.Language.NullString]::Value)}
+    finally{if([IO.File]::Exists($temp)){$f=Assert-PreviewRegularFile $temp;[IO.File]::Delete($f.FullName)}}
+    $null=Read-PreviewBundle $Context 'candidate-preview'
+}
+function Get-PreviewId($Bundle) {if($null -ne $Bundle){return $Bundle.Id};return $null}
+function Assert-PreviewId($Bundle,$Id) {
+    if((Get-PreviewId $Bundle) -cne $Id){throw '试用槽身份与事务不一致，保留现场。'}
+}
+function Move-PreviewSlot($Context,[string]$From,[string]$To,[string]$Id) {
+    $bundle=Read-PreviewBundle $Context $From
+    Assert-PreviewId $bundle $Id
+    $target=Get-PreviewSlot $Context $To
+    if($null -ne (Read-PreviewOptional $Context $To)){throw "目标槽已存在：$To"}
+    Assert-PreviewIdle $Context @($bundle)
+    & $Context.Move $bundle.Path $target
+    $null=Assert-PreviewDirectory $target
+}
+function Recycle-PreviewSlot($Context,[string]$Slot,[string]$Id) {
+    if($Slot -cnotmatch '^(?:\.candidate-displaced|\.rollback-displaced|\.stage-[a-f0-9]{32})$'){throw '禁止清理可运行入口或任意路径。'}
+    $bundle=Read-PreviewBundle $Context $Slot
+    Assert-PreviewId $bundle $Id
+    Assert-PreviewIdle $Context @($bundle)
+    & $Context.Recycle $bundle.Path
+    if($null -ne (Read-PreviewOptional $Context $Slot)){throw '回收未完成，保留已验证恢复槽。'}
+}
+function Read-PreviewJournal($Context) {
+    $path=Join-Path $Context.Root $script:PreviewJournal
+    $null=Assert-PreviewRegularFile $path 4096
+    $j=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path))
+    if(Compare-Object @('schema','kind','candidate','current','rollback','stage','incoming') @($j.PSObject.Properties.Name) -CaseSensitive){throw '未知事务记录，保留现场。'}
+    if($j.schema -ne 1 -or $j.kind -cnotmatch '^(candidate|promote|rollback)$'){throw '未知事务种类。'}
+    foreach($k in @('candidate','current','rollback','incoming')){if($null -ne $j.$k -and $j.$k -cnotmatch '^[a-f0-9]{32}$'){throw '事务身份无效。'}}
+    if($null -ne $j.stage -and $j.stage -cnotmatch '^\.stage-[a-f0-9]{32}$'){throw '事务准备槽无效。'}
+    return $j
+}
+function Start-PreviewJournal($Context,[string]$Kind,$Candidate,$Current,$Rollback,$Stage,$Incoming) {
+    Assert-NoPreviewTransaction $Context
+    $j=[ordered]@{schema=1;kind=$Kind;candidate=$Candidate;current=$Current;rollback=$Rollback;stage=$Stage;incoming=$Incoming}
+    Write-PreviewJsonNew (Join-Path $Context.Root $script:PreviewJournal) $j
+}
+function Finish-PreviewJournal($Context) {
+    $null=Read-PreviewJournal $Context
+    [IO.File]::Delete((Join-Path $Context.Root $script:PreviewJournal))
+}
+# An explicit recovery and an error handler share the same deterministic state
+# logic. The journal identifies both original bundles; arbitrary data is not
+# removed even if it happens to occupy a fixed slot.
+function Repair-PreviewTransaction($Context) {
+    $j=Read-PreviewJournal $Context
+    $c=Read-PreviewOptional $Context 'current';$r=Read-PreviewOptional $Context 'rollback';$p=Read-PreviewOptional $Context 'candidate-preview'
+    $cd=Read-PreviewOptional $Context '.candidate-displaced';$rd=Read-PreviewOptional $Context '.rollback-displaced';$rs=Read-PreviewOptional $Context '.rollback-swap'
+    if($j.kind -eq 'candidate'){
+        if($rd -or $rs){throw '不相关恢复槽存在。'}
+        Assert-PreviewId $c $j.current;Assert-PreviewId $r $j.rollback
+        $s=Read-PreviewOptional $Context $j.stage
+        if((Get-PreviewId $p) -ceq $j.incoming){
+            if($s){throw '重复准备包。'}
+            if($cd){Assert-PreviewId $cd $j.candidate;Recycle-PreviewSlot $Context '.candidate-displaced' $j.candidate}
+            Finish-PreviewJournal $Context;return 'candidate'
+        }
+        if(!$p -and $cd){Assert-PreviewId $cd $j.candidate;Move-PreviewSlot $Context '.candidate-displaced' 'candidate-preview' $j.candidate;$p=Read-PreviewOptional $Context 'candidate-preview';$cd=$null}
+        Assert-PreviewId $p $j.candidate;if($cd){throw '候选恢复槽不一致。'}
+        if($s){Assert-PreviewId $s $j.incoming;Recycle-PreviewSlot $Context $j.stage $j.incoming}
+        Finish-PreviewJournal $Context;return 'restored'
+    }
+    if($cd){throw '不相关候选恢复槽存在。'}
+    if($j.kind -eq 'promote'){
+        if($rs){throw '不相关回滚恢复槽存在。'}
+        if((Get-PreviewId $c) -ceq $j.candidate){
+            if($p){throw '晋级候选重复。'}
+            Assert-PreviewId $r $j.current
+            if($rd){Assert-PreviewId $rd $j.rollback;Recycle-PreviewSlot $Context '.rollback-displaced' $j.rollback}
+            Finish-PreviewJournal $Context;return 'promoted'
+        }
+        Assert-PreviewId $p $j.candidate
+        if(!$c -and $r -and $r.Id -ceq $j.current){
+            Move-PreviewSlot $Context 'rollback' 'current' $j.current;$c=Read-PreviewOptional $Context 'current';$r=$null
+        }
+        Assert-PreviewId $c $j.current
+        if(!$r -and $rd){Assert-PreviewId $rd $j.rollback;Move-PreviewSlot $Context '.rollback-displaced' 'rollback' $j.rollback;$r=Read-PreviewOptional $Context 'rollback';$rd=$null}
+        Assert-PreviewId $r $j.rollback;if($rd){throw '回滚恢复槽不一致。'}
+        Finish-PreviewJournal $Context;return 'restored'
+    }
+    if($rd){throw '不相关回滚恢复槽存在。'}
+    Assert-PreviewId $p $j.candidate
+    if($c -and $r -and $c.Id -ceq $j.rollback -and $r.Id -ceq $j.current -and !$rs){Finish-PreviewJournal $Context;return 'rolledback'}
+    if($rs){
+        Assert-PreviewId $rs $j.current
+        if($c -and !$r){Assert-PreviewId $c $j.rollback;Move-PreviewSlot $Context 'current' 'rollback' $j.rollback;$r=Read-PreviewOptional $Context 'rollback';$c=$null}
+        if(!$c){Assert-PreviewId $r $j.rollback;Move-PreviewSlot $Context '.rollback-swap' 'current' $j.current;$c=Read-PreviewOptional $Context 'current';$rs=$null}
+    }
+    Assert-PreviewId $c $j.current;Assert-PreviewId $r $j.rollback;if($rs){throw '回滚恢复槽不一致。'}
+    Finish-PreviewJournal $Context;return 'restored'
+}
+function Publish-PreviewCandidate($Context,[string]$Stage) {
+    Assert-NoPreviewTransaction $Context
+    $incoming=Read-PreviewBundle $Context $Stage
+    if($Stage -cnotmatch '^\.stage-[a-f0-9]{32}$' -or $incoming.Data.state -ne 'prepared'){throw '不是本次准备包。'}
+    $old=Read-PreviewOptional $Context 'candidate-preview';$c=Read-PreviewOptional $Context 'current';$r=Read-PreviewOptional $Context 'rollback'
+    Assert-PreviewIdle $Context @($old,$incoming)
+    Start-PreviewJournal $Context 'candidate' (Get-PreviewId $old) (Get-PreviewId $c) (Get-PreviewId $r) $Stage $incoming.Id
+    try {
+        if($old){Move-PreviewSlot $Context 'candidate-preview' '.candidate-displaced' $old.Id}
+        Move-PreviewSlot $Context $Stage 'candidate-preview' $incoming.Id
+    } catch {
+        $original=$_;try{$outcome=Repair-PreviewTransaction $Context}catch{throw "准备失败且恢复受阻，请 -RecoverPreview；$original / $_"};if($outcome -eq 'candidate'){Write-Warning '原生目录已实际换入候选。';return};throw $original
+    }
+    # No destructive cleanup until the new candidate occupies its fixed slot.
+    # Recycle failure is recoverable; keep the journal and the one displaced bundle.
+    try{$null=Repair-PreviewTransaction $Context}
+    catch{
+        Assert-PreviewId (Read-PreviewOptional $Context 'candidate-preview') $incoming.Id
+        Write-Warning "候选已换入；旧候选待安全回收。请先 -RecoverPreview：$_"
+    }
+}
+function Promote-PreviewCandidate($Context) {
+    Assert-NoPreviewTransaction $Context
+    $p=Read-PreviewBundle $Context 'candidate-preview'
+    if($p.Data.state -ne 'accepted' -or $p.Data.kind -ne 'release'){throw '候选尚未通过独立完整验收；不更换当前入口。'}
+    $c=Read-PreviewOptional $Context 'current';$r=Read-PreviewOptional $Context 'rollback'
+    if(!$c -and $r){throw '现行入口缺失而回滚存在，请人工恢复。'}
+    Assert-PreviewIdle $Context @($p,$c,$r)
+    Start-PreviewJournal $Context 'promote' $p.Id (Get-PreviewId $c) (Get-PreviewId $r) $null $null
+    try {
+        if($r){Move-PreviewSlot $Context 'rollback' '.rollback-displaced' $r.Id}
+        if($c){Move-PreviewSlot $Context 'current' 'rollback' $c.Id}
+        Move-PreviewSlot $Context 'candidate-preview' 'current' $p.Id
+    } catch {
+        $original=$_;try{$outcome=Repair-PreviewTransaction $Context}catch{throw "晋级失败且恢复受阻，请 -RecoverPreview；$original / $_"};if($outcome -eq 'promoted'){Write-Warning '原生目录已实际晋级。';return};throw $original
+    }
+    # The new current is already in place. A recycle failure retains a
+    # verified displaced rollback and journal; don't destroy either.
+    try{$null=Repair-PreviewTransaction $Context}
+    catch{
+        Assert-PreviewId (Read-PreviewOptional $Context 'current') $p.Id
+        Assert-PreviewId (Read-PreviewOptional $Context 'rollback') (Get-PreviewId $c)
+        Write-Warning "验收通过的现行入口已晋级；旧回滚待安全回收。请先 -RecoverPreview：$_"
+    }
+}
+function Invoke-PreviewRollback($Context) {
+    Assert-NoPreviewTransaction $Context
+    $c=Read-PreviewBundle $Context 'current';$r=Read-PreviewBundle $Context 'rollback';$p=Read-PreviewOptional $Context 'candidate-preview'
+    Assert-PreviewIdle $Context @($c,$r)
+    Start-PreviewJournal $Context 'rollback' (Get-PreviewId $p) $c.Id $r.Id $null $null
+    try {
+        Move-PreviewSlot $Context 'current' '.rollback-swap' $c.Id
+        Move-PreviewSlot $Context 'rollback' 'current' $r.Id
+        Move-PreviewSlot $Context '.rollback-swap' 'rollback' $c.Id
+    } catch {
+        $original=$_;try{$outcome=Repair-PreviewTransaction $Context}catch{throw "回滚失败且恢复受阻，请 -RecoverPreview；$original / $_"};if($outcome -eq 'rolledback'){Write-Warning '原生目录已实际完成回滚。';return};throw $original
+    }
+    $null=Repair-PreviewTransaction $Context
+}

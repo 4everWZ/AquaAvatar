@@ -212,7 +212,7 @@ def main():
         # One disposable research binary is reused for the actual WebView2 checks.
         # Never turn this harness into a launcher for an arbitrary program.
         private_exe=(ROOT/'.local/reviews/runtime/body-contact-preview/Aqua.exe').resolve()
-        if exe.name.lower()!='aqua.exe' or (exe.parent.parent!=deliveries and exe!=private_exe):
+        if exe.name.lower()!='aqua.exe' or (exe.parent.parent!=deliveries and exe!=private_exe) or (exe.parent.parent==deliveries and (exe.parent.name in ('current','rollback') or exe.parent.name.startswith('.'))):
             raise SystemExit('Choose the isolated research preview or a package of this checkout.')
         flag='--verify-actions'  # A non-input desktop has no Explorer notification tray.
         if exe.parent.name.endswith('-preview'): flag+=' --require-isolated-preview'

@@ -64,6 +64,8 @@
 !/apps/**/
 !/apps/**/*.md
 !/apps/desktop-3d/package-local.ps1
+!/apps/desktop-3d/preview-delivery.ps1
+!/apps/desktop-3d/tests/test-preview-delivery.ps1
 !/apps/desktop-3d/retire-preview.ps1
 !/apps/desktop-3d/model-milestone.txt
 !/apps/**/*.json

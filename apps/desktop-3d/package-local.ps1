@@ -1,5 +1,5 @@
 ﻿#requires -Version 5.1
-param([switch]$WithoutDeviceConfig, [switch]$IsolatedPreview, [switch]$ReviewedChibiExpression, [switch]$ReviewedCombinedChibi, [switch]$ReviewedWalkingProfile, [switch]$ReviewedQuietIdle, [switch]$ReviewedRearHair, [switch]$RearHairQuietIdleTrial, [switch]$TrialOnly)
+param([switch]$WithoutDeviceConfig, [switch]$IsolatedPreview, [switch]$ReviewedChibiExpression, [switch]$ReviewedCombinedChibi, [switch]$ReviewedWalkingProfile, [switch]$ReviewedQuietIdle, [switch]$ReviewedRearHair, [switch]$RearHairQuietIdleTrial, [switch]$TrialOnly, [switch]$VerifyCandidate, [switch]$PromoteCandidate, [switch]$Rollback, [switch]$RecoverPreview)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($ReviewedQuietIdle -and !($IsolatedPreview -and $ReviewedCombinedChibi -and $ReviewedWalkingProfile)) { throw 'Quiet idle requires the reviewed isolated Q walking package.' }
@@ -9,8 +9,116 @@ if ($RearHairQuietIdleTrial -and !($TrialOnly -and $ReviewedRearHair -and $Revie
 $paintedQuiet = $ReviewedRearHair -and $ReviewedQuietIdle -and (!$TrialOnly -or $RearHairQuietIdleTrial)
 if ($TrialOnly -and !$IsolatedPreview) { throw 'TrialOnly requires the isolated preview package.' }
 
+
+# Resolve the repository once; no user-supplied package paths.
+$repoRoot=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).ProviderPath
+. (Join-Path $PSScriptRoot 'preview-delivery.ps1')
+$actionCount=@(@($VerifyCandidate,$PromoteCandidate,$Rollback,$RecoverPreview)|Where-Object{$_}).Count
+if($actionCount -gt 1){throw '一次只允许一个独立验收、晋级、回滚或恢复动作。'}
+if($actionCount -and ($IsolatedPreview -or $TrialOnly -or $WithoutDeviceConfig -or $ReviewedChibiExpression -or $ReviewedCombinedChibi -or $ReviewedWalkingProfile -or $ReviewedQuietIdle -or $ReviewedRearHair -or $RearHairQuietIdleTrial)){throw '候选验收与晋级使用候选现有清单，不接受新的构建选项。'}
+function Test-ExistingPreviewCandidate($Context) {
+    Assert-NoPreviewTransaction $Context
+    $bundle=Read-PreviewBundle $Context 'candidate-preview'
+    if($bundle.Data.kind -ne 'release'){throw 'TrialOnly 样件只能作研究对照；须重新生成可发布候选。'}
+    if($bundle.Data.state -eq 'accepted'){Write-Host "此候选已通过完整验收：$($bundle.Path)。现行入口未更改。";return}
+    Assert-PreviewIdle $Context @($bundle)
+    $delivery=$bundle.Path
+    $ReviewedChibiExpression=$bundle.Data.flags.ReviewedChibiExpression
+    $ReviewedCombinedChibi=$bundle.Data.flags.ReviewedCombinedChibi
+    $ReviewedWalkingProfile=$bundle.Data.flags.ReviewedWalkingProfile
+    $ReviewedQuietIdle=$bundle.Data.flags.ReviewedQuietIdle
+    $ReviewedRearHair=$bundle.Data.flags.ReviewedRearHair
+    $paintedQuiet=$ReviewedRearHair -and $ReviewedQuietIdle
+    $verificationId=[guid]::NewGuid().ToString('N')
+    $gates=@()
+    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe')
+    if ($LASTEXITCODE -ne 0) { throw '隔离预览未通过实际可执行文件验收，现行入口保持不动。' }
+    $gates += 'native-package'
+    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-air-ball --with-own-hand-journey --system-renderer
+    if ($LASTEXITCODE -ne 0) { throw '两个形态的原包模型没有通过手拨浮泡与散步后主动玩耍验收，现行入口保持不动。' }
+    $gates += 'air-ball-journey'
+    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-body --system-renderer
+    if ($LASTEXITCODE -ne 0) { throw '隔离包轻触双侧、持书与单双击复验未通过，现行入口保持不动。' }
+    $gates += 'body-contact'
+    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-editor --system-renderer
+    if ($LASTEXITCODE -ne 0) { throw '隔离包鼠标穿透与失效恢复未通过，现行入口保持不动。' }
+    $gates += 'editor-routing'
+    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-memory-edit --system-renderer
+    if ($LASTEXITCODE -ne 0) { throw '隔离包未通过记忆卡保存、重开或满卡后的真实气泡对话验收，现行入口保持不动。' }
+    $gates += 'memory-edit'
+    if ($ReviewedChibiExpression -or $ReviewedCombinedChibi) {
+        # Packaging repeats the real menu, movie and release gates. A previously selected demonstration keeps its source file.
+        $deskArguments = @((Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py'), '--package', (Join-Path $delivery 'Aqua.exe'), '--test-package-desk', '--system-renderer')
+        $deskEvidence = 'packaged'
+        if ($ReviewedCombinedChibi) {
+            # Only the Python harness knows which evidence to expect; Aqua uses its ordinary package admission.
+            $deskArguments += '--expect-combined-q-desk-package'
+            $deskEvidence = 'packaged-combined-q'
+            if ($ReviewedRearHair) { $deskArguments += @('--expect-rear-hair','painted') }
+        }
+        $selectedDeskMovie = Join-Path $repoRoot ".local/reviews/runtime/own-desk/$deskEvidence/Aqua-own-desk.mp4"
+        if (Test-Path -LiteralPath $selectedDeskMovie -PathType Leaf) { $deskArguments += '--transient-desk-evidence' }
+        & python @deskArguments
+        if ($LASTEXITCODE -ne 0) { throw '隔离包中的小桌、实际接触或可中断性未通过，保留现行入口。' }
+        $gates += 'desk'
+    }
+    if ($ReviewedWalkingProfile) {
+        foreach ($form in @('chibi','mature')) {
+            foreach ($mirror in @($false,$true)) {
+                $walkArguments = @((Join-Path $PSScriptRoot 'tests/native_walk_host.py'), '--exe', (Join-Path $delivery 'Aqua.exe'), '--form', $form, '--mode', 'package', '--system-renderer')
+                if ($mirror) { $walkArguments += '--mirror' }
+                if ($ReviewedRearHair) { $walkArguments += @('--expect-rear-hair', $(if ($form -eq 'chibi') {'painted'} else {'absent'})) }
+                if ($form -eq 'chibi' -and !$mirror) { $walkArguments += '--desk-handoff' }
+                & python @walkArguments
+                if ($LASTEXITCODE -ne 0) { throw '普通试用散步或小桌回归未通过，现行入口保持不动。' }
+                $gates += ('walk-'+$form+$(if($mirror){'-mirror'}else{''}))
+            }
+        }
+    }
+    if ($ReviewedRearHair) {
+        # Roll back color only while the very same original desk/walking profile remains admitted.
+        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-desk --system-renderer --expect-combined-q-desk-package --transient-desk-evidence --classic-paint --expect-rear-hair classic
+        if ($LASTEXITCODE -ne 0) { throw '原配色回滚未通过原小桌入口。' }
+        $gates += 'classic-desk'
+        & python (Join-Path $PSScriptRoot 'tests/native_walk_host.py') --exe (Join-Path $delivery 'Aqua.exe') --form chibi --mode package --system-renderer --classic-paint --expect-rear-hair classic
+        if ($LASTEXITCODE -ne 0) { throw '原配色回滚未通过普通散步/源表面验收。' }
+        $gates += 'classic-walk'
+    }
+    if ($paintedQuiet) {
+        # Compare the one staged executable with its own --full-rate rollback, never an earlier build.
+        $runtime = Join-Path $repoRoot '.local/reviews/runtime'
+        $pairDir = Join-Path $runtime ("candidate-"+$bundle.Data.version+"-"+$verificationId+"-painted-idle")
+        [IO.Directory]::CreateDirectory($pairDir) | Out-Null
+        foreach ($mode in @('active','rollback')) {
+            $log = Join-Path $pairDir ($mode + '.log')
+            & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --system-renderer --test-package-idle-profile $mode --expect-rear-hair-idle-trial *> $log
+            if ($LASTEXITCODE -ne 0) { throw "同一后发材质的静息/回滚验收未通过：$log。现行入口保持原样。" }
+            $gates += ('idle-'+$mode)
+            [IO.File]::Copy((Join-Path $runtime ("desktop-idle-package-$mode.json")), (Join-Path $pairDir ($mode + '.json')), $false)
+        }
+        & python -B (Join-Path $PSScriptRoot 'tests/rear_hair_review.py') (Join-Path $pairDir 'active.json') (Join-Path $pairDir 'rollback.json')
+        if ($LASTEXITCODE -ne 0) { throw '同窗材质或静息 CPU / 绘制对照未通过，保留现行入口。' }
+        $gates += 'idle-pair'
+    }
+
+    Set-PreviewAccepted $Context $bundle.Id $gates $verificationId
+    Write-Host "该候选通过完整原生验收：$delivery；请单独执行 -PromoteCandidate，现行入口未更改。"
+}
+$previewLock=$null
+try{
+    if($IsolatedPreview -or $actionCount){
+        $local=Assert-PreviewDirectory (Join-Path $repoRoot '.local')
+        $root=Join-Path $local 'deliveries'
+        if(@(Get-ChildItem -LiteralPath $local -Force|Where-Object{$_.Name -ieq 'deliveries'}).Count -eq 0){[IO.Directory]::CreateDirectory($root)|Out-Null}
+        $previewContext=New-PreviewLifecycle $root
+        $previewLock=Enter-PreviewLock $previewContext
+        if($RecoverPreview){Write-Host (Repair-PreviewTransaction $previewContext);return}
+        if($VerifyCandidate){Test-ExistingPreviewCandidate $previewContext;return}
+        if($PromoteCandidate){Promote-PreviewCandidate $previewContext;Write-Host ("现行本地入口："+(Join-Path $root 'current/Aqua.exe'));return}
+        if($Rollback){Invoke-PreviewRollback $previewContext;Write-Host ("已回滚本地入口："+(Join-Path $root 'current/Aqua.exe'));return}
+        Assert-NoPreviewTransaction $previewContext
+    }
 # Resolve all paths from this script, independently of the caller's location.
-$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).ProviderPath
 $versionOutput = & git -C $repoRoot rev-parse --short HEAD
 if ($LASTEXITCODE -ne 0) {
     throw '无法读取仓库版本。'
@@ -105,17 +213,17 @@ if ($hasJetsonConfig -and -not (Test-Path -LiteralPath $jetsonConfig -PathType L
 $deliveriesRoot = Join-Path $repoRoot '.local/deliveries'
 [System.IO.Directory]::CreateDirectory($deliveriesRoot) | Out-Null
 $deliveriesRoot = (Resolve-Path -LiteralPath $deliveriesRoot).ProviderPath
-$folder = if ($IsolatedPreview) { "$version-preview" } else { $version }
+$folder = if ($IsolatedPreview) { 'candidate-preview' } else { $version }
 $delivery = Join-Path $deliveriesRoot $folder
-if (Test-Path -LiteralPath $delivery) {
-    throw "本地版本 $version 已存在，保留原包。"
-}
+if (!$IsolatedPreview -and (Test-Path -LiteralPath $delivery)) { throw "本地版本 $version 已存在，保留原包。" }
 
 # Prepare in a sibling directory. The final same-volume rename fails if
 # another invocation has already installed this commit's delivery.
 $stageName = '.stage-' + [guid]::NewGuid().ToString('N')
 $stage = Join-Path $deliveriesRoot $stageName
+if(@(Get-ChildItem -LiteralPath $deliveriesRoot -Force|Where-Object{$_.Name -ieq $stageName}).Count){throw '准备槽已存在。'}
 [System.IO.Directory]::CreateDirectory($stage) | Out-Null
+$null=Assert-PreviewDirectory $stage
 try {
     [System.IO.Directory]::CreateDirectory((Join-Path $stage 'models')) | Out-Null
     foreach ($file in $files) {
@@ -181,112 +289,40 @@ $trialHints
     $utf8Bom = New-Object System.Text.UTF8Encoding($true)
     [System.IO.File]::WriteAllText((Join-Path $stage 'README.txt'), $instructions, $utf8Bom)
 
-    [System.IO.Directory]::Move($stage, $delivery)
+    if ($IsolatedPreview) {
+        $buildFlags=[pscustomobject]@{ReviewedChibiExpression=[bool]$ReviewedChibiExpression;ReviewedCombinedChibi=[bool]$ReviewedCombinedChibi;ReviewedWalkingProfile=[bool]$ReviewedWalkingProfile;ReviewedQuietIdle=[bool]$ReviewedQuietIdle;ReviewedRearHair=[bool]$ReviewedRearHair;RearHairQuietIdleTrial=[bool]$RearHairQuietIdleTrial}
+        $null=New-PreviewSeal $previewContext $stageName $version.ToLowerInvariant() $buildFlags ([bool]$TrialOnly)
+        Publish-PreviewCandidate $previewContext $stageName
+    } else { [System.IO.Directory]::Move($stage, $delivery) }
 } finally {
-    if (Test-Path -LiteralPath $stage -PathType Container) {
+    if ((Test-Path -LiteralPath $stage -PathType Container) -and (!$IsolatedPreview -or !(Test-Path -LiteralPath (Join-Path $deliveriesRoot '.preview-transaction.json')))) {
         # Resolve and confirm the one staging directory before deleting it.
         $resolvedStage = (Resolve-Path -LiteralPath $stage).ProviderPath
         $parent = [System.IO.Path]::GetDirectoryName($resolvedStage)
         $name = [System.IO.Path]::GetFileName($resolvedStage)
         if ($parent -eq $deliveriesRoot -and $name -eq $stageName) {
-            Remove-Item -LiteralPath $resolvedStage -Recurse -Force
+            $null=Assert-PreviewDirectory $resolvedStage
+            $top=@(Get-ChildItem -LiteralPath $resolvedStage -Force)
+            $knownTop=@('Aqua.exe','README.txt','aqua-jetson.json','models','.aqua-preview.json')
+            $knownModels=@('chibi.glb','mature.glb','navigation-policy.json','desk-profile.json','walking-profile.json','idle-profile.json','q-rear-34-35.png')
+            $safe=$true
+            foreach($entry in $top){
+                if($entry.Name -cnotin $knownTop -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($entry.PSIsContainer -and $entry.Name -cne 'models')){$safe=$false;break}
+                if($entry.Name -ceq 'models'){
+                    if(!$entry.PSIsContainer){$safe=$false;break}
+                    foreach($m in Get-ChildItem -LiteralPath $entry.FullName -Force){
+                        if($m.Name -cnotin $knownModels -or $m.PSIsContainer -or ($m.Attributes -band [IO.FileAttributes]::ReparsePoint)){$safe=$false;break}
+                    }
+                }
+            }
+            if($safe){Remove-Item -LiteralPath $resolvedStage -Recurse -Force}
+            else{Write-Warning "准备目录有未知文件或链接，保留供人工恢复：$resolvedStage"}
         }
     }
 }
 
-if ($TrialOnly) {
-    # Research builds keep the owner-tested stable ZIP and the everyday installation untouched.
-    # The individual native verifier consumes this exact versioned package directly.
-    Write-Host "隔离研究样件：$delivery（已有试用 ZIP 未更改）。"
-    return
-}
-if ($IsolatedPreview) {
-    # The output ZIP is the one stable local distribution name; the commit directory stays available for rollback.
-    $zip = Join-Path $deliveriesRoot 'Aqua-Desktop-Preview.zip'
-    $tmpZip = Join-Path $deliveriesRoot ('.preview-' + [guid]::NewGuid().ToString('N') + '.zip')
-    # The versioned candidate remains available for diagnosis if verification fails; never replace the last working ZIP in that case.
-    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe')
-    if ($LASTEXITCODE -ne 0) { throw '隔离预览未通过实际可执行文件验收，已有压缩包保持不动。' }
-    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-air-ball --with-own-hand-journey --system-renderer
-    if ($LASTEXITCODE -ne 0) { throw '两个形态的原包模型没有通过手拨浮泡与散步后主动玩耍验收，已有压缩包保持不动。' }
-    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-body --system-renderer
-    if ($LASTEXITCODE -ne 0) { throw '隔离包轻触双侧、持书与单双击复验未通过，已有压缩包保持不动。' }
-    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-editor --system-renderer
-    if ($LASTEXITCODE -ne 0) { throw '隔离包鼠标穿透与失效恢复未通过，已有压缩包保持不动。' }
-    & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-memory-edit --system-renderer
-    if ($LASTEXITCODE -ne 0) { throw '隔离包未通过记忆卡保存、重开或满卡后的真实气泡对话验收，已有压缩包保持不动。' }
-    if ($ReviewedChibiExpression -or $ReviewedCombinedChibi) {
-        # Packaging repeats the real menu, movie and release gates. A previously selected demonstration keeps its source file.
-        $deskArguments = @((Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py'), '--package', (Join-Path $delivery 'Aqua.exe'), '--test-package-desk', '--system-renderer')
-        $deskEvidence = 'packaged'
-        if ($ReviewedCombinedChibi) {
-            # Only the Python harness knows which evidence to expect; Aqua uses its ordinary package admission.
-            $deskArguments += '--expect-combined-q-desk-package'
-            $deskEvidence = 'packaged-combined-q'
-            if ($ReviewedRearHair) { $deskArguments += @('--expect-rear-hair','painted') }
-        }
-        $selectedDeskMovie = Join-Path $repoRoot ".local/reviews/runtime/own-desk/$deskEvidence/Aqua-own-desk.mp4"
-        if (Test-Path -LiteralPath $selectedDeskMovie -PathType Leaf) { $deskArguments += '--transient-desk-evidence' }
-        & python @deskArguments
-        if ($LASTEXITCODE -ne 0) { throw '隔离包中的小桌、实际接触或可中断性未通过，保留已有压缩包。' }
-    }
-    if ($ReviewedWalkingProfile) {
-        foreach ($form in @('chibi','mature')) {
-            foreach ($mirror in @($false,$true)) {
-                $walkArguments = @((Join-Path $PSScriptRoot 'tests/native_walk_host.py'), '--exe', (Join-Path $delivery 'Aqua.exe'), '--form', $form, '--mode', 'package', '--system-renderer')
-                if ($mirror) { $walkArguments += '--mirror' }
-                if ($ReviewedRearHair) { $walkArguments += @('--expect-rear-hair', $(if ($form -eq 'chibi') {'painted'} else {'absent'})) }
-                if ($form -eq 'chibi' -and !$mirror) { $walkArguments += '--desk-handoff' }
-                & python @walkArguments
-                if ($LASTEXITCODE -ne 0) { throw '普通试用散步或小桌回归未通过，已有压缩包保持不动。' }
-            }
-        }
-    }
-    if ($ReviewedRearHair) {
-        # Roll back color only while the very same original desk/walking profile remains admitted.
-        & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-desk --system-renderer --expect-combined-q-desk-package --transient-desk-evidence --classic-paint --expect-rear-hair classic
-        if ($LASTEXITCODE -ne 0) { throw '原配色回滚未通过原小桌入口。' }
-        & python (Join-Path $PSScriptRoot 'tests/native_walk_host.py') --exe (Join-Path $delivery 'Aqua.exe') --form chibi --mode package --system-renderer --classic-paint --expect-rear-hair classic
-        if ($LASTEXITCODE -ne 0) { throw '原配色回滚未通过普通散步/源表面验收。' }
-    }
-    if ($paintedQuiet) {
-        # Compare the one staged executable with its own --full-rate rollback, never an earlier build.
-        $runtime = Join-Path $repoRoot '.local/reviews/runtime'
-        $pairDir = Join-Path $runtime ("$folder-painted-idle")
-        [IO.Directory]::CreateDirectory($pairDir) | Out-Null
-        foreach ($mode in @('active','rollback')) {
-            $log = Join-Path $pairDir ($mode + '.log')
-            & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --system-renderer --test-package-idle-profile $mode --expect-rear-hair-idle-trial *> $log
-            if ($LASTEXITCODE -ne 0) { throw "同一后发材质的静息/回滚验收未通过：$log。现有压缩包保持原样。" }
-            [IO.File]::Copy((Join-Path $runtime ("desktop-idle-package-$mode.json")), (Join-Path $pairDir ($mode + '.json')), $false)
-        }
-        & python -B (Join-Path $PSScriptRoot 'tests/rear_hair_review.py') (Join-Path $pairDir 'active.json') (Join-Path $pairDir 'rollback.json')
-        if ($LASTEXITCODE -ne 0) { throw '同窗材质或静息 CPU / 绘制对照未通过，保留已有压缩包。' }
-    }
-    $items = @('Aqua.exe','models','README.txt') | ForEach-Object { Join-Path $delivery $_ }
-    try {
-        Compress-Archive -LiteralPath $items -DestinationPath $tmpZip -CompressionLevel Optimal
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        $archive = [IO.Compression.ZipFile]::OpenRead($tmpZip)
-        try {
-            $entries = @($archive.Entries | Where-Object { $_.Name.Length -ne 0 })
-            $expected = @('Aqua.exe', 'README.txt', 'models/chibi.glb', 'models/mature.glb', 'models/navigation-policy.json')
-            if ($ReviewedCombinedChibi) { $expected += 'models/desk-profile.json' }
-            if ($ReviewedWalkingProfile) { $expected += 'models/walking-profile.json' }
-            if ($ReviewedQuietIdle) { $expected += 'models/idle-profile.json' }
-            if ($ReviewedRearHair) { $expected += 'models/q-rear-34-35.png' }
-            $actual = @($entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-            if ($entries.Count -ne $expected.Count -or (Compare-Object $expected $actual)) { throw '压缩包文件列表与离线预览清单不一致。' }
-            foreach ($entry in $entries) {
-                $localFile = Join-Path $delivery $entry.FullName
-                if ($entry.Length -ne (Get-Item -LiteralPath $localFile).Length) { throw '包内文件不完整。' }
-            }
-        } finally { $archive.Dispose() }
-        if ([IO.File]::Exists($zip)) { [IO.File]::Replace($tmpZip, $zip, [System.Management.Automation.Language.NullString]::Value) }
-        else { [IO.File]::Move($tmpZip, $zip) }
-    } finally {
-        if ([IO.File]::Exists($tmpZip)) { [IO.File]::Delete($tmpZip) }
-    }
-    Write-Host "本地试用压缩包：$zip"
-}
-Write-Host "本地运行包已生成：$delivery"
+    if($IsolatedPreview){
+        Write-Host "隔离候选：$delivery（现行入口及旧交付未更改）。"
+        if(!$TrialOnly){Write-Host '下一步独立 -VerifyCandidate，确认后才 -PromoteCandidate。'}
+    } else {Write-Host "本地运行包已生成：$delivery"}
+} finally {if($null -ne $previewLock){$previewLock.Dispose()}}

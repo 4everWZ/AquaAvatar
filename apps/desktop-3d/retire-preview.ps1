@@ -12,6 +12,9 @@ $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).ProviderPa
 $expectedRoot = [IO.Path]::Combine($repo, '.local', 'deliveries')
 $root = (Get-Item -LiteralPath $expectedRoot -Force)
 if ($root.FullName -ne $expectedRoot -or -not $root.PSIsContainer -or ($root.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($root.Parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '交付目录不是这个仓库的普通目录。' }
+# Legacy ZIP retirement is not the current-slot lifecycle. Do not use
+# the old ZIP as a claim about the current release after migration.
+if (@(Get-ChildItem -LiteralPath $root.FullName -Force|Where-Object{$_.Name -ieq 'current'}).Count) { throw '已迁移固定本地入口；旧版本须单独审查，不能用旧ZIP自动清理。' }
 $zipPath = Join-Path $root.FullName 'Aqua-Desktop-Preview.zip'
 $z = Get-Item -LiteralPath $zipPath -Force
 if ($z.PSIsContainer -or ($z.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '稳定交付包异常。' }
