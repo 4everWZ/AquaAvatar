@@ -235,6 +235,8 @@ Q 版同姿在真实配色下测试缩窄尾叶亮带，只动顶点色，亮色
 
 从仓库根目录运行 [`bake_flowing_marks.py`](../../tools/art-pipeline/direct3d/scripts/bake_flowing_marks.py) 时选 `--form chibi --method opposed-painted-surfaces --slots <ImageGen>/output/imagegen/aqua-turnaround/slots.json --input-glb <private-Q>/Aqua.glb --pose-file <private-Q-neutral>/guide-review-poses.json --output-glb <new-private-output>/Aqua.glb`。工具只接受同一真实 Q 骨架的中立姿态和已留用的 0°/180° 图，不读撤回的 90°。复建得到的模型与接受盲审的私有候选内容一致。
 
+同一已选 Q 配色增加一张纯白纹理，保留原顶点色、UV 和几何；同姿四个实机 WebView2 软件渲染角度的 RGB 和透明度逐像素一致，可作为纹理实验的中性底。沿两叶已有亮芯留白、只把两旁窄肩最多减暗 9.5%，实际改变 1,935 个表面纹素。独立审视四向静态和 2.2 秒转身，在 400 像素角色上仍看不出一条自叶根渐细到叶尖的连续丝光，与原配色无可辨优劣。保留原配色，停止用邻域压暗来制造流苏。下轮要在尾叶本身画出连续、两端渐隐的细芯，并与常规版背面及后斜原画比对。真实帧和盲审见私有 `preview-color-transfer.zip/white-shoulder/`。
+
 ### Mature 双叶末端：去掉硬凸点
 
 在同一站立承托姿态下，旧件在模型正侧的外缘下方突出一颗亮珠，后斜视读成倒钩。独立审查者在隐藏标签后，从着色和白模都选中了同一件；分别镜像查看左右翼尖，修型后末端与下缘连续，厚度仍可辨。只改色时珠仍突出，只改形时凸起退去，组合版把孤立亮点收回叶色。在整身桌宠大小下这是局部细修。135° 斜俯的远端下缘还像椭圆花瓣，近翼上缘入梢处也留有折肩；正/前斜的轮廓误差没有改善。
