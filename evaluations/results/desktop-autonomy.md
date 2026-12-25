@@ -620,6 +620,12 @@ Q 在地面站稳后，动作栏的「小桌边歇会儿」会摆出一张深蓝
 
 同一候选从 Q 和 Mature 的普通菜单发起散步，原生各移动 320 物理像素、实到所选位置；只计与当前画布、窗位同次匹配的画面（[Q 87 份](../../.local/reviews/native-walk/rounded-contact-chibi/)、[Mature 95 份](../../.local/reviews/native-walk/rounded-contact-mature/)）。Q 到位后仍可用自己的小桌，六次旧授权均被拒绝。圆梢变更没有重用旧 Mature 模型回执；这批完成的是资源和包内联动，衣料、地坐及最后交付另行判断。
 
+**同一可选柔肤和鞋底软影，真实静息／全速对照（84cc02a 隔离候选）。** 两形均沿已配准的真实Q/真鞋常规版和原后发图，实际普通用户参数 `--figure-finish=skin-contact` 及同参数追加 `--full-rate`，Q/M正常模型、接触步态、真实发束与Q礼节绑定保留，仅后一种无静息资格。真实零参数程序另外完成新深度遮罩下的Q/M/Q独立尺寸及侧边回归。
+
+同一 Windows RTX3060 Laptop / ANGLE D3D11、960×780 / 150% DPI，既有私有原生 ResourceJob 每窗31秒：实际提交（普通可选档／同画质全速）Q首次41.9／164.9、恢复48.3／164.9、M41.2／165.0；隐藏双方零。对应单逻辑核CPU Q 39.5／115.0%、44.9／115.2%，M 33.2／93.4%；私人驻留内存未作普遍下降结论（Q首次298.1／294.4、恢复265.3／291.5、M353.7／374.4 MiB）。安静完成一次真实角色表面合成触碰/原生回执，首绘制提交5.5／5.8ms；系统判决后已接受触碰提交约553／556ms，不能与视觉反应时间合并计。无物理系统鼠标、显示FPS、设备功耗或Orin共驻结论。原配对资源和实际画质对照按同finish验证，混入原画风的反事实拒绝。
+
+同两形同画质的样本真实鞋边软件软影（Q 985／M 1805 原像素），两组同姿正常RGBA在编辑语义mask载入前后未改；该软影处真实常规contact null、编辑mask不命中，透明底负例和身体正例有效。实际编辑使用一次性深度ID，普通道具遮挡仍在，不读取用户桌面、正常可见帧不增加逐帧采样。仅为已存在可选画质档的资源/几何命中资格，不解决旧尾造型、布料及真实步态自然度。[active与真实原图](../../.local/reviews/runtime/desktop-idle-package-active-skin-contact.json) · [同画质全速](../../.local/reviews/runtime/desktop-idle-package-rollback-skin-contact.json) · [真实旗标](../../.local/reviews/runtime/ordinary-skin-contact-active-q-wire/ordinary-skin-contact-binding.json)／[全速旗标](../../.local/reviews/runtime/ordinary-skin-contact-rollback/ordinary-skin-contact-binding.json) · [实际普通布局](../../.local/reviews/runtime/ordinary-window-layout-body-id/ordinary-window-layout.json)。
+
 #### 坐稳后的实际开销
 
 `9eceeac` 的真实隔离 WebView2 在同一台 RTX 3060 Laptop 上，以 960×780、150% DPI 对照普通程序和同一程序的 `--full-rate`。从普通动作菜单地坐，等骨盆、两脚和实际绘制都确认同一份地面支撑；每种形态各保持 31 秒。两次均使用相同的模型、材质和后发绑定。30 Hz 只适用于满足静息条件的时段，眨眼、表情等即时更新会使整段平均值高于它。

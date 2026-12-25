@@ -71,6 +71,13 @@ def compare_native_idle_pair(active,full):
         need(report.get('passed') is True and report.get('expectedProfile')==mode and report.get('rearHairQuietIdleTrial') is True,'Missing passed painted native profile')
         need(len(report['rearHairChecks'])==9 and report['idleTouch']['accepted']==report['idleTouch']['receipts']==1,'Missing actual material ownership or one click')
     need(all(active[k]==full[k] for k in ('adapter','raster','dpi','textureUploadInfo')),'Painted idle host, raster or texture changed between runs')
+    finish=active.get('figureFinish','painted')
+    need(finish in ('painted','skin-contact') and full.get('figureFinish','painted')==finish,'Different actual rendering finish')
+    if finish=='skin-contact':
+        for report in (active,full):
+            evidence=report.get('finishEvidence',[])
+            need([r.get('form') for r in evidence]==['chibi','mature'] and all(r.get('passed') is True and r.get('figureFinish')==finish and r.get('sameRaster') is True for r in evidence),'Missing actual same-finish visible body-mask receipts')
+            need(all((w.get('poseEvidence') or {}).get('figureFinish')==finish for w in report['windows'] if w['visible']),'Measured window changed actual finish')
     expected={'qm-quiet-30hz':M,'qm-quiet-30hz-mature-rounded':M_ROUNDED,HEEL_IDLE_PROFILE:M_HEEL}
     dual=active.get('idleProfile') in expected
     mature_sha=expected.get(active.get('idleProfile'),M)

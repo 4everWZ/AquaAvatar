@@ -115,4 +115,4 @@ cargo build --release --locked --manifest-path apps/desktop-3d/src-tauri/Cargo.t
 & ./apps/desktop-3d/package-local.ps1
 ```
 
-隔离试用包可显式选择 `Aqua.exe --figure-finish=skin-contact` 观察普通版的柔和肤色和两形态的足底接地软影。普通启动保留原画风，并对已站稳或清醒坐稳的身体按需绘制。当前这个可选画质档按全速绘制；关掉后直接重启即可恢复默认画风和静息节奏。软影只依赖程序内角色鞋底与虚拟地面的接触，不读取桌面内容，不代表角色踩在任务栏上。
+隔离试用包可显式选择 `Aqua.exe --figure-finish=skin-contact` 观察普通版的柔和肤色和两形态的足底接地软影。普通启动保留原画风，并对已站稳或清醒坐稳的身体按需绘制。当前研究分支在已经认可的圆梢/真鞋双形配对中，同画质可沿用原地静息调度；附加 `--full-rate` 仅回退节奏，保留相同画质与普通互动。旧资格未扩围。`Aqua.exe` 无画质参数仍为原画风。软影只依赖角色真实鞋底与虚拟地面，不读取桌面内容；编辑器同姿的深度ID遮罩保留衣发尾及道具遮挡，但明确不把普通道具本身、软影或被遮挡身体算作可拖动的角色像素。实际Windows[同画质静息对照](../../evaluations/results/desktop-autonomy.md#同一真实绘制下的-q-后发与安静开销)见结果。
