@@ -694,6 +694,8 @@ Q 在地面站稳后，动作栏的「小桌边歇会儿」会摆出一张深蓝
 
 **醒来时看向刚碰的袖子。** 在研发源 `9843ba4` 的同一可执行文件、两个独立零参数进程中，常规版坐稳闭眼后，点击可见的左袖（画面右）和右袖（画面左）各只确认一次。单击仲裁在松键后 553–556 ms 完成；自该回执算起，首次真正睁眼在 581／593 ms，已提交的世界头向分别朝画面右 7.91°、画面左 10.40°。独立观察者在同尺寸匿名原画面中两边都辨对；约 4.25 s 后自然站稳。小憩由程序已有控件的处理器设定，隔离测试桌面上的菜单当时未展开；唤醒本身使用 Chromium 向实际已绘制袖面发送的可信单击。程序没有使用系统全局鼠标。右侧实测还跟到同一次醒后站稳超过 6.3 s：尾叶六个固定实材质点离最低鞋底 11.61–12.83 mm，尾部仍有小幅调整；左侧只保留到已确认静立尾态，没有同样六点的末帧矩阵。同一包的两款持书触袖回归也通过：四侧头转 8.31–8.86°，手移 0.64–1.04 mm，双击只打开气泡。[原尺寸双侧辨向](../../.local/reviews/motion-acquisition/wake-side-ordinary/wake-open-blind.png) · [左袖及旧点击负对照](../../.local/reviews/motion-acquisition/wake-side-ordinary/native-accepted-wake-two-sided/wake-report.json) · [右袖及尾叶、双鞋原生回读](../../.local/reviews/motion-acquisition/wake-side-ordinary/native-accepted-wake-right-followup/wake-summary.json) · [同包持书和单／双击](../../.local/reviews/motion-acquisition/wake-side-ordinary/native-accepted-wake-right-followup/body-touch-regression/actual-native.json)。此段是研发候选，固定入口仍按页首版本。
 
+在上述右袖的同一次唤醒中，尾部降低后，两胫之间的浅蓝竖条仍清楚可见。原始屏幕中，中央从裙缘后露出的带状区由约 84 延长到 107 CSS 像素；两叶更接近脚后，但中央的下缘仍横平。已选正面原画同样露出珠紫色腹部，区别在于它在踝后收成两瓣，中央透出背景。这里仍是待修的尾腹造型。 [同次三个时刻的原图与表面归因](../../.local/reviews/reading-attention/column-visual-diagnosis/wake-ordinary/settled-followup/study.md)。
+
 ### 普通夜间启动、真实活动道具与 Windows 拖边
 
 旧试用程序 `c80e30d` 在夜间重开时能续上长达 15 分钟的小憩。阅读与小憩又根据坐姿权重绘制四块没有实际支撑者的几何，在腿间表现为蓝色柱凳。另一方面，Windows 将角色四边识别为调整大小边缘；向实际自有窗口发送系统最大化请求，窗口从 640×520 变成 1721×1033。之前强制白天、只选清醒坐姿的回放没覆盖上述组合。
