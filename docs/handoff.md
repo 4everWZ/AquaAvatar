@@ -2,7 +2,7 @@
 
 ## 本机试用入口
 
-本机试用版从 `.local/deliveries/current/Aqua.exe` 启动。程序源版本 `488b459`；上一固定版 `9eceeac` 在 `.local/deliveries/rollback/Aqua.exe`。夜里重新打开也会醒来；两种形态地坐、小憩、持书均不画占位凳。拖到屏幕边缘只移动角色，Windows 最大化请求不会放大宿主。更早的已交付对照仍在 `.local/deliveries/3886b02-preview/Aqua.exe`。日用安装和设备设置未改，不需下载 ZIP。两种形态在清醒地坐、双脚与身体都安定后也会减少重绘；眨眼保留，起身或触碰立即退出降频。[同窗实测](../evaluations/results/desktop-autonomy.md#坐稳后的实际开销)｜[启动、配置与回滚](../apps/desktop-3d/README.md)
+本机试用版从 `.local/deliveries/current/Aqua.exe` 启动。程序源版本 `735a924`；上一固定版 `488b459` 在 `.local/deliveries/rollback/Aqua.exe`。退出编辑马上选站立，常规版也能继续绘制；要小憩时会先踏实双脚，再坐下闭眼。将散步中的 Q 放回地面，她会原地调整脚距，恢复站稳后的来访回应。夜里重新打开也会醒来；两种形态地坐、小憩、持书均不画占位凳。拖到屏幕边缘只移动角色，Windows 最大化请求不会放大宿主。更早的已交付对照仍在 `.local/deliveries/3886b02-preview/Aqua.exe`。日用安装和设备设置未改，不需下载 ZIP。两种形态在清醒地坐、双脚与身体都安定后也会减少重绘；眨眼保留，起身或触碰立即退出降频。[同窗实测](../evaluations/results/desktop-autonomy.md#坐稳后的实际开销)｜[启动、配置与回滚](../apps/desktop-3d/README.md)
 
 ## 已验证的变化
 
