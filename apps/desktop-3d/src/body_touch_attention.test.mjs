@@ -182,3 +182,26 @@ test('the same touch sight output and timer carry an accepted wake through its o
  sight={...sight,form:'chibi',posture:'read'};assert.equal(gaze.leafToken({part:'tail'},{}).cue.side,'R');
  gaze.clear();assert.equal(pending.size,0);assert(looks>0);
 });
+
+test('Q uses the actual certified floor chart and its own projected anatomical side, never mature mirror assumptions or book ownership',()=>{
+ const plan={status:'selected',revision:8,modelEpoch:5,activity:'nap',support:'floor',object:null},frame={floorSquatReview:{version:'q-floor-squat-review-v1',time:1.42},certifiedFloorNap:.952,activityPose:{seated:1}};
+ const c={live:true,form:'chibi',owner:{},epoch:4,modelEpoch:5,serial:9,sequence:2,revision:8,held:true,posture:'nap',plan,receipt:{plan,floorHeld:true,object:null},frame};
+ // Real Q sleep-source eye basis labels anatomical L at the negative X
+ // screen side; the Mature source has the reverse anatomical registration.
+ for(const [x,side,X]of [[.43958,'L',-.094812],[.55833,'R',.091312]]){
+  const point={x,y:.6359,part:'body',detail:{broadPart:'body',region:'sleeve',side}},cue={side,target:[X,.29389,.36]};
+  const tok=captureWakeAttention(point,c,cue,true);
+  assert.equal(tok.form,'chibi');assert.deepEqual(tok.target,cue.target);
+  const opposite=side==='L'?'R':'L';
+  assert.equal(captureWakeAttention(point,c,{...cue,side:opposite},true),null);
+  for(const x of [{...c,frame:{...frame,floorSquatReview:null}},{...c,frame:{...frame,floorSquatReview:{version:'unknown'}}},{...c,frame:{...frame,certifiedFloorNap:.45}},{...c,frame:{...frame,activityPose:{seated:.1}}},{...c,held:false},{...c,receipt:{plan,floorHeld:false,object:null}},{...c,receipt:{plan,floorHeld:true,object:'book'}},{...c,posture:'read'},{...c,live:false}])assert.equal(captureWakeAttention(point,x,cue,true),null);
+  assert.equal(captureWakeAttention(point,c,cue,false),null);
+  for(const ctx of [{...c,sequence:4},{...c,sequence:3,form:'mature'},{...c,sequence:3,modelEpoch:6},{...c,sequence:3,revision:9}])assert.equal(claimWakeAttention(tok,ctx,{accepted:true,woke:true}),null);
+  assert.equal(claimWakeAttention(tok,{...c,sequence:3},{accepted:true,woke:false}),null);
+  const held=claimWakeAttention(tok,{...c,sequence:3},{accepted:true,woke:true});assert(held);
+  const next={...plan,revision:9,activity:'idle',support:'feet'};
+  const awake={...c,frame:{},held:false,posture:'idle',sequence:3,revision:9,plan:next};
+  assert(wakeAttentionCurrent(held,awake));
+  for(const ctx of [{...awake,form:'mature'},{...awake,plan:{...next,activity:'read',object:'book'}},{...awake,plan:{...next,revision:10}},{...awake,serial:10},{...awake,sequence:4},{...awake,epoch:5},{...awake,live:false}])assert(!wakeAttentionCurrent(held,ctx));
+ }
+});
