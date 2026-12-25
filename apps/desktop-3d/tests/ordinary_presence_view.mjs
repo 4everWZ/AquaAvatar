@@ -379,12 +379,81 @@ async function observeWindowLayout(start) {
  return result;
 }
 
+async function observeFormRecovery(start){
+ const K=JSON.stringify('__aquaOrdinaryFormRecovery'),points=[],rows=[],py=process.env.AQUA_OBSERVER_PYTHON;
+ const host=fileURLToPath(new URL('./ordinary_presence_host.py',import.meta.url));
+ const file=action=>JSON.parse(execFileSync(py,[host,`--${action}-own-mature`],{encoding:'utf8',timeout:5000}));
+ const shell=()=>JSON.parse(execFileSync(py,[host,'--read-owned-shell'],{encoding:'utf8',timeout:2500}));
+ const state=async()=>{const r=await call('Runtime.evaluate',{expression:"window.__TAURI__.core.invoke('desktop_status').then(s=>({verifying:s.verifying,ordinary:s.ordinaryBodyPackage,walking:s.walkingProfile,nativeForm:s.chat.world_state.form,life:s.chat.world_state.life,ledger:s.chat.world_state.interactions,turns:s.chat.messages.length}))",returnByValue:true,awaitPromise:true});assert.ok(!r.exceptionDetails);return r.result.value;};
+ const witness=()=>view(`(()=>{const o=window[${K}];return {stage:o.stage,attempts:o.attempts,commits:o.commits,bindings:o.bindings,permissions:o.permissions,draws:o.draws}})()`);
+ const phase=stage=>view(`window[${K}].stage=${JSON.stringify(stage)}`);
+ const report={argv:[],scope:'Actual ordinary TrialOnly model failure/recovery, normal UI keyboard on own non-input WebView; native command replies observed in-place, no product fixture or native desktop pointer',rows};
+ const measure=async(name)=>{const ui=await read(),native=shell(),status=await state();const r={name,ui,native,status};rows.push(r);return r;};
+ const ordinary=s=>s?.verifying===false&&s.ordinary===true&&s.walking===expectedProfile;
+ const freshDraw=async(stage,form,epoch=null)=>{
+  return until(async()=>{const w=await witness(),a=w.draws.filter(d=>d.stage===stage&&d.form===form&&(epoch===null||d.epoch===epoch));return a.slice(a.findLastIndex(d=>!d.active||d.editing||d.loading||d.moving)+1);},a=>a.length>=3&&a.at(-1).at-a[0].at>=160&&a.at(-1).timestamp>a[0].timestamp&&a.every(d=>d.active&&!d.editing&&!d.loading&&!d.moving),12000);
+ };
+ const settleEdit=async()=>{await key('F2','F2',113);await until(read,x=>x.editing&&x.ready);await until(async()=>{const w=await witness();return w.permissions.at(-1);},v=>v?.stage&&v.body.allowed===false&&v.body.visible===false,4000);};
+ async function watch(marker,body){
+  const source=await fs.readFile(new URL('../src/desktop.mjs',import.meta.url),'utf8'),lines=source.split(/\r?\n/),indices=lines.flatMap((l,i)=>l.includes(marker)?[i]:[]);assert.equal(indices.length,1,'missing/ambiguous ordinary recovery witness '+marker);
+  const r=await call('Debugger.setBreakpointByUrl',{urlRegex:'desktop[.]mjs$',lineNumber:indices[0],condition:`(()=>{const o=window[${K}];if(!o)return false;${body};return false})()`});points.push(r.breakpointId);
+  assert.equal(r.locations.length,1,'expected exactly one actual packaged observer line');const loc=r.locations[0],actual=await call('Debugger.getScriptSource',{scriptId:loc.scriptId});assert.ok(actual.scriptSource.split(/\r?\n/)[loc.lineNumber]?.includes(marker),'actual packaged source differs from observer '+marker);
+ }
+ let error=null,hidden=false;
+ try{
+  assert.equal(start.form,'chibi');const initial=await state();report.initial=initial;assert.ok(ordinary(initial)&&initial.nativeForm==='q');
+  await view(`window[${K}]={stage:'initial',attempts:[],commits:[],bindings:[],permissions:[],draws:[],ids:new WeakMap(),nextId:0,lastAt:0}`);await call('Debugger.enable');
+  await watch("const raw = await invoke('avatar_asset'",`if(o.attempts.length<12)o.attempts.push({stage:o.stage,next,epoch:nextEpoch,recovering,at:performance.now()})`);
+  // After the actual native avatar_form response; native epoch accepted as a
+  // successful command, not inferred from mutable DOM labels or old renderer.
+  await watch('if (stroll != null && life.motion)',`if(o.commits.length<12)o.commits.push({stage:o.stage,next,epoch:nextEpoch,recovering,digest,lifeRevision:life.revision,at:performance.now()})`);
+  await watch('engine.setQAffectionEnabled(qAffectionReady,',`if(o.bindings.length<12)o.bindings.push({stage:o.stage,next,epoch:deskModelEpoch,recovering,digest,ready:walkingRigReady,at:performance.now()})`);
+  // Read only the real desktop_control request body and returned native grant
+  // at existing acceptance. Ordinary status deliberately does not expose the
+  // verification-only walkOwnerControl and combinedQDeskLoad fields.
+  await watch('accept(value){grant=value;',`if(o.permissions.length<40)o.permissions.push({stage:o.stage,grant:value,body:{visible:body.visible,allowed:body.allowed},at:performance.now()})`);
+  await watch('if(drew===true&&view===renderer&&canvas.isConnected&&floorSitOwner.needsRestoredDraw())',`const at=performance.now();if(drew!==true||view!==renderer||!canvas.isConnected||!active()||at-o.lastAt<90||o.draws.length>=160)return false;o.lastAt=at;for(const x of [view,canvas])if(!o.ids.has(x))o.ids.set(x,++o.nextId);o.draws.push({stage:o.stage,form,epoch:deskModelEpoch,grant,allowed:lastPermitAllowed,view:o.ids.get(view),canvas:o.ids.get(canvas),at,timestamp:displayPose.timestampMs,active:!!active(),editing,loading,moving:nav.moving(),ready:walkingRigReady})`);
+  const initialDraws=await freshDraw('initial','chibi');const q0=initialDraws.at(-1);assert.ok(q0.ready&&Number.isSafeInteger(q0.epoch)&&q0.epoch>0);await capture('initial-Q');
+  await phase('edit-before');await settleEdit();const before=await measure('initial-Q-edit');
+  // Move only the exact already launched TrialOnly candidate's sealed M file.
+  // The Python parent independently restores it even when this observer fails.
+  report.hiddenFile=file('hide');hidden=true;assert.equal(report.hiddenFile.missing,true);
+  await phase('missing');await key('f','KeyF',70);
+  const recovery=await until(witness,w=>w.bindings.some(b=>b.stage==='missing'&&b.next==='chibi'&&b.recovering&&b.ready),15000);
+  await until(read,x=>x.ready&&x.editing&&x.form==='chibi'&&x.notice.includes('已恢复原形态'),4000);
+  const missing=recovery.attempts.filter(x=>x.stage==='missing'),committed=recovery.commits.filter(x=>x.stage==='missing');
+  assert.deepEqual(missing.map(x=>[x.next,x.recovering]),[['mature',false],['chibi',true]]);
+  assert.ok(q0.epoch<missing[0].epoch&&missing[0].epoch<missing[1].epoch);
+  assert.equal(committed.length,1);assert.equal(committed[0].next,'chibi');assert.equal(committed[0].epoch,missing[1].epoch);assert.equal(committed[0].digest,walkingModelDigest(expectedProfile,'chibi'));
+  assert.ok(recovery.permissions.filter(x=>x.stage==='missing').length>=2,'actual native revocation acknowledgements missing');assert.ok(recovery.permissions.filter(x=>x.stage==='missing').every(x=>!x.body.allowed&&!x.body.visible&&Number.isSafeInteger(x.grant)&&x.grant>q0.grant),'old permission survived failed form attempt');
+  const after=await measure('recovered-Q-edit');assert.ok(ordinary(after.status)&&after.status.nativeForm==='q');
+  assert.equal(after.native.dpi,before.native.dpi);assert.deepEqual(after.native.work,before.native.work);assert.ok(after.native.client.every((v,i)=>Math.abs(v-before.native.client[i])<=1),'failed switch moved/resized actual HWND');
+  assert.equal(after.ui.w,before.ui.w);assert.equal(after.ui.h,before.ui.h);
+  // Explicit editor release is a fresh user action, not automatic old-grant
+  // restoration. It allows the recovered ordinary renderer to submit frames.
+  await phase('release-recovery');await key('Escape','Escape',27);await until(read,x=>!x.editing);const q=await freshDraw('release-recovery','chibi',missing[1].epoch);const q1=q.at(-1);assert.notEqual(q1.view,q0.view);assert.notEqual(q1.canvas,q0.canvas);assert.ok(q1.ready&&q1.grant>q0.grant);await capture('recovered-Q');
+  await measure('recovered-Q-live');
+  report.restoredFile=file('restore');hidden=false;assert.equal(report.restoredFile.missing,false);assert.equal(report.restoredFile.sha256,report.hiddenFile.sha256);
+  await phase('edit-retry');await settleEdit();await phase('retry');await key('f','KeyF',70);await until(read,x=>x.ready&&x.form==='mature'&&x.editing,15000);
+  const retry=await until(witness,w=>w.bindings.some(b=>b.stage==='retry'&&b.next==='mature'&&!b.recovering&&b.ready),4000),attempt=retry.attempts.filter(a=>a.stage==='retry'),m=retry.commits.filter(a=>a.stage==='retry');
+  assert.equal(attempt.length,1);assert.equal(m.length,1);assert.equal(m[0].epoch,attempt[0].epoch);assert.ok(m[0].epoch>q1.epoch);assert.equal(m[0].digest,walkingModelDigest(expectedProfile,'mature'));
+  const mature=await measure('restored-M-edit');assert.ok(ordinary(mature.status)&&mature.status.nativeForm==='mature');
+  await phase('release-mature');await key('Escape','Escape',27);await until(read,x=>!x.editing);const mDraw=await freshDraw('release-mature','mature',m[0].epoch);assert.notEqual(mDraw.at(-1).view,q1.view);await capture('restored-M');const final=await measure('restored-M-live');assert.ok(ordinary(final.status)&&final.status.nativeForm==='mature');assert.deepEqual(final.status.ledger,initial.ledger);assert.equal(final.status.turns,initial.turns);report.passed=true;
+ }catch(e){error=String(e);throw e;}finally{
+  try{if(hidden)report.restoredFile=file('restore');}finally{
+   report.witness=await witness().catch(()=>null);report.failure=error;await fs.writeFile(path.join(out,'ordinary-form-recovery.json'),JSON.stringify(report,null,2));
+   for(const breakpointId of points)await call('Debugger.removeBreakpoint',{breakpointId}).catch(()=>{});await call('Debugger.disable').catch(()=>{});
+  }
+ }
+}
+
 let courtesyWitness=null;
 try{
  await call('Page.enable');const start=await until(read,x=>x?.ready&&x.life&&x.visible==='visible'&&x.w>100&&x.h>100,28000);
  assert.notEqual(start.life,'小憩','Opening the ordinary companion restored a legacy unattended nap');
  const rows=[{t:0,...start}];
  if(['--with-local-functions','--with-local-play'].includes(mode)){const {observeOrdinaryLocalFunctions}=await import('./ordinary_local_functions.mjs');await observeOrdinaryLocalFunctions({mainTransport:localTransport,mainTarget:target,port,out,playOnly:mode==='--with-local-play',matureReadingOnly:process.argv.includes('--mature-reading-only'),validTiming:()=>!unexpectedPrivatePause});}
+ else if(mode==='--with-form-recovery'){await observeFormRecovery(start);process.exitCode=0;}
  else if(mode==='--with-window-layout'){await observeWindowLayout(start);process.exitCode=0;}else{
  const qBinding=mode==='--with-q-binding'?await beginQBinding():null;
  if(mode==='--with-q-courtesy-binding')courtesyWitness=await beginQCourtesyBinding();

@@ -2,7 +2,7 @@
 Only the state folder is isolated. Use the actual wall clock, package and UI.
 No user window, storage, input desktop, global cursor or external service is read.
 """
-import argparse,ctypes as C,json,os,sys,subprocess,tempfile,time
+import argparse,ctypes as C,hashlib,json,os,sys,subprocess,tempfile,time
 from pathlib import Path
 from ctypes import wintypes as W
 sys.dont_write_bytecode=True
@@ -12,6 +12,49 @@ from job_scope import ResourceJob
 
 ROOT=Path(__file__).resolve().parents[3]
 runtime=(ROOT/'.local/reviews/runtime').resolve()
+def form_recovery_files(exe):
+    # Deliberately only the sole disposable TrialOnly candidate, NEVER current,
+    # rollback or another package. Resolve both directory and file identity.
+    candidate=(ROOT/'.local/deliveries/candidate-preview').resolve(strict=True)
+    if exe.resolve(strict=True)!=candidate/'Aqua.exe' or candidate.parent!=(ROOT/'.local/deliveries').resolve() or candidate.name!='candidate-preview':
+        raise RuntimeError('Missing-model test requires the exact disposable candidate')
+    seal=json.loads((candidate/'.aqua-preview.json').read_text(encoding='utf8'))
+    build=seal.get('buildId','')
+    if seal.get('kind')!='trial' or seal.get('state')!='prepared' or len(build)!=32 or any(c not in '0123456789abcdef' for c in build):
+        raise RuntimeError('Refuse non-TrialOnly package')
+    models=candidate/'models'
+    if models.resolve(strict=True)!=models:raise RuntimeError('Model directory redirect refused')
+    entries=[x for x in seal['inventory'] if x['path']=='models/mature.glb']
+    if len(entries)!=1:raise RuntimeError('No exact candidate Mature manifest entry')
+    return build,models/'mature.glb',models/('mature.glb.aqua-recovery-'+build),entries[0]
+
+def form_recovery_move(exe,action,expected_build):
+    build,original,held,entry=form_recovery_files(exe)
+    if build!=expected_build:raise RuntimeError('Candidate changed during test')
+    def verify(p):
+        if p.resolve(strict=True)!=p or p.stat().st_size!=entry['bytes'] or hashlib.sha256(p.read_bytes()).hexdigest()!=entry['sha256']:
+            raise RuntimeError('Unexpected Mature file identity')
+    if action=='hide':
+        if held.exists() or not original.is_file():raise RuntimeError('Missing-model fixture already active')
+        verify(original);original.rename(held)
+        if original.exists() or not held.is_file():raise RuntimeError('Missing-model rename not confirmed')
+    elif action=='restore':
+        if held.exists():
+            if original.exists():raise RuntimeError('Refuse overwrite of an unexpected model')
+            verify(held);held.rename(original)
+        verify(original)
+        if held.exists():raise RuntimeError('Missing-model fixture was not removed')
+    else:raise RuntimeError('Unknown missing-model action')
+    return dict(action=action,buildId=build,missing=not original.exists(),sha256=entry['sha256'],bytes=entry['bytes'])
+
+def validate_form_recovery_images(out):
+    from PIL import Image
+    for name in ('initial-Q','recovered-Q','restored-M'):
+        with Image.open(out/(name+'.png')) as image:
+            image.load()
+            if image.format!='PNG' or image.mode!='RGBA' or image.getchannel('A').getextrema()[1]==0:
+                raise RuntimeError('Blank actual recovery picture '+name)
+
 def read_owned_shell():
     # This subprocess belongs to the parent-created non-input desktop only.
     # No input-desktop join, external HWND or cursor query. The parent exports
@@ -133,6 +176,8 @@ def compose_local_stroll(out,form):
 
 
 def main():
+    if sys.argv[1:] in (['--hide-own-mature'],['--restore-own-mature']):
+        print(json.dumps(form_recovery_move(Path(os.environ['AQUA_FORM_RECOVERY_EXE']), 'hide' if sys.argv[1]=='--hide-own-mature' else 'restore',os.environ['AQUA_FORM_RECOVERY_BUILD'])));return
     if sys.argv[1:]==['--read-owned-shell']:
         print(json.dumps(read_owned_shell()));return
     if sys.argv[1:]==['--stream-owned-shell']:
@@ -154,17 +199,24 @@ def main():
     ap.add_argument('--mature-reading-only',action='store_true',help='Only Mature standing, gift, read/stop/same book resume in the ordinary local-play observer')
     ap.add_argument('--with-local-functions',action='store_true',help='Ordinary local UI, same private main and its own conversation; no external backend, device or browser')
     ap.add_argument('--with-local-stroll',action='store_true',help='In the same ordinary layout/form roundtrip, capture actual non-bottom ordinary stroll for each form')
+    ap.add_argument('--with-form-recovery',action='store_true',help='Disposable TrialOnly candidate: actual missing Mature model, one fresh Q recovery, restore file and explicit switch')
     ap.add_argument('--with-window-layout',action='store_true',help='Actual ordinary editor/content/native workspace roundtrip, no physical pointer injection')
     ap.add_argument('--expect-mature-heel-support',action='store_true',help='Python-only exact new pair expectation for ordinary Q/M/Q binding observation')
     a=ap.parse_args(); exe=a.package.resolve(strict=True);out=a.output.resolve()
     if a.mature_reading_only and not a.with_local_play:ap.error('Mature reading uses the ordinary local-play observer')
     if a.with_local_stroll and not a.with_window_layout:ap.error('Local stroll uses the existing ordinary layout/form roundtrip')
-    if a.expect_mature_heel_support and not (a.with_q_binding or a.with_q_courtesy_binding or a.with_window_layout):ap.error('Heel-support pair expectation belongs to an ordinary model-binding observation')
-    if sum((a.with_cheek_response,a.with_q_binding,a.with_q_courtesy_binding,a.with_window_layout,a.with_local_functions,a.with_local_play))>1:ap.error('Select one independent ordinary contact observation')
-    awake=a.with_cheek_response or a.with_q_binding or a.with_q_courtesy_binding or a.with_window_layout or a.with_local_functions or a.with_local_play
+    if a.expect_mature_heel_support and not (a.with_q_binding or a.with_q_courtesy_binding or a.with_window_layout or a.with_form_recovery):ap.error('Heel-support pair expectation belongs to an ordinary model-binding observation')
+    if sum((a.with_cheek_response,a.with_q_binding,a.with_q_courtesy_binding,a.with_window_layout,a.with_local_functions,a.with_local_play,a.with_form_recovery))>1:ap.error('Select one independent ordinary contact observation')
+    awake=a.with_cheek_response or a.with_q_binding or a.with_q_courtesy_binding or a.with_window_layout or a.with_local_functions or a.with_local_play or a.with_form_recovery
     if exe.name.lower()!='aqua.exe' or not exe.parent.name.endswith('-preview') or exe.parent.parent!=(ROOT/'.local/deliveries').resolve() or not 5<=a.observe_seconds<=125:raise SystemExit('Expected a local preview package and a bounded observation.')
     if not out.is_relative_to((ROOT/'.local/reviews').resolve()):raise SystemExit('Expected a private review output.')
-    if (a.with_local_functions or a.with_local_play) and out.exists() and any(out.iterdir()):raise SystemExit('Use fresh local function evidence directory')
+    recovery_build=None
+    if a.with_form_recovery:
+        recovery_build,original,held,_=form_recovery_files(exe)
+        if held.exists():raise SystemExit('Existing held model: inspect and restore first')
+        form_recovery_move(exe,'restore',recovery_build) # validate existing bytes, no rename
+        os.environ.update(AQUA_FORM_RECOVERY_EXE=str(exe),AQUA_FORM_RECOVERY_BUILD=recovery_build)
+    if (a.with_local_functions or a.with_local_play or a.with_form_recovery) and out.exists() and any(out.iterdir()):raise SystemExit('Use fresh local function evidence directory')
     out.mkdir(exist_ok=True,parents=True);runtime.mkdir(exist_ok=True)
     name=f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'
     desk=checked(create_desktop(name,None,None,0,0x83,None),'private desktop')
@@ -186,7 +238,7 @@ def main():
             previous='idle' if awake else 'desktop_nap'
             pet=prof/'ordinary-state/desktop-v2/pets/pet-1';pet.mkdir(parents=True)
             state=pet/'life.json'; state.write_text(json.dumps(dict(version=1,life=dict(revision=44,seed=17,activity=previous,outcome='idle',changed_at=old,settled_at=old,next_at=old+(64 if awake else 900),energy_ticks=70*600),affect=[0,0,0],mood='',saved_at=old)),encoding='utf8')
-            if a.with_q_binding or a.with_q_courtesy_binding or a.with_local_functions or a.with_local_play:
+            if a.with_q_binding or a.with_q_courtesy_binding or a.with_local_functions or a.with_local_play or a.with_form_recovery:
                 # This private process never selects the anatomical fixture.
                 for key in tuple(os.environ):
                     if key.startswith('AQUA_ANATOMICAL_') or key in ('AQUA_VERIFY_Q_AFFECTION','AQUA_VERIFY_Q_COURTESY'):os.environ.pop(key,None)
@@ -196,8 +248,8 @@ def main():
                 checked(launch(str(exe),C.create_unicode_buffer(subprocess.list2cmdline([str(exe)])),None,None,False,4|0x08000000|0x00004000,None,str(exe.parent),C.byref(si),C.byref(child)),'launch ordinary preview')
                 try:
                     job.adopt_suspended(child.process,child.thread);close(child.thread);child.thread=None
-                    if a.with_window_layout:os.environ['AQUA_ORDINARY_OWNER_PID']=str(child.pid)
-                    result=subprocess.run(['node',str(Path(__file__).with_name('ordinary_presence_view.mjs')),str(prof),str(out),str(a.observe_seconds)]+(['--with-cheek-response'] if a.with_cheek_response else ['--with-q-binding'] if a.with_q_binding else ['--with-q-courtesy-binding'] if a.with_q_courtesy_binding else ['--with-window-layout'] if a.with_window_layout else ['--with-local-functions'] if a.with_local_functions else ['--with-local-play'] if a.with_local_play else [])+(['--expect-mature-heel-support'] if a.expect_mature_heel_support else [])+(['--with-local-stroll'] if a.with_local_stroll else [])+(['--mature-reading-only'] if a.mature_reading_only else []),check=False,timeout=65+a.observe_seconds+(80 if a.with_local_stroll else 0)+(45 if a.with_local_play else 0))
+                    if a.with_window_layout or a.with_form_recovery:os.environ['AQUA_ORDINARY_OWNER_PID']=str(child.pid)
+                    result=subprocess.run(['node',str(Path(__file__).with_name('ordinary_presence_view.mjs')),str(prof),str(out),str(a.observe_seconds)]+(['--with-cheek-response'] if a.with_cheek_response else ['--with-q-binding'] if a.with_q_binding else ['--with-q-courtesy-binding'] if a.with_q_courtesy_binding else ['--with-form-recovery'] if a.with_form_recovery else ['--with-window-layout'] if a.with_window_layout else ['--with-local-functions'] if a.with_local_functions else ['--with-local-play'] if a.with_local_play else [])+(['--expect-mature-heel-support'] if a.expect_mature_heel_support else [])+(['--with-local-stroll'] if a.with_local_stroll else [])+(['--mature-reading-only'] if a.mature_reading_only else []),check=False,timeout=65+a.observe_seconds+(80 if a.with_local_stroll else 0)+(45 if a.with_local_play else 0))
                     if a.with_local_stroll:
                         for form in ('chibi','mature'):
                             grid=compose_local_stroll(out,form)
@@ -216,7 +268,11 @@ def main():
                             if record.get('argv')!=[] or record.get('form')!=f or record.get('passed') is not True:
                                 raise RuntimeError('Missing successful ordinary actual walk receipt '+f)
                     from PIL import Image
-                    if a.with_local_functions or a.with_local_play:
+                    if a.with_form_recovery:
+                        proof=json.loads((out/'ordinary-form-recovery.json').read_text(encoding='utf8'))
+                        if proof.get('argv')!=[] or not proof.get('passed') or proof.get('restoredFile',{}).get('missing') is not False:raise RuntimeError('Missing actual form recovery witness')
+                        validate_form_recovery_images(out)
+                    elif a.with_local_functions or a.with_local_play:
                         proof=json.loads((out/('ordinary-local-play.json' if a.with_local_play else 'ordinary-local-functions.json')).read_text(encoding='utf8'))
                         expected=['open','draft-tabs','local-send','cancel-clear','unavailable-media','settings-lock','settings-quiet','settings-pause','settings-restored','home-denied','draft-reopened','gift-book']
                         if a.with_local_play:
@@ -272,7 +328,10 @@ def main():
                             raise RuntimeError('Actual ordinary Q visit admission / silent ownership witness missing')
                     print(json.dumps({'argv':[],'data':'private '+previous,'localHour':time.localtime().tm_hour,'revision':life['revision'],'activity':life['activity']},ensure_ascii=False))
                 finally:
-                    if child.thread:close(child.thread)
-                    close(child.process)
+                    try:
+                        if recovery_build is not None:form_recovery_move(exe,'restore',recovery_build)
+                    finally:
+                        if child.thread:close(child.thread)
+                        close(child.process)
     finally:close_desktop(desk)
 if __name__=='__main__':main()
