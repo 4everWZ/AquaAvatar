@@ -124,3 +124,15 @@ export function projectSoles(samples,world,project){
   }
   return result;
 }
+
+// The samples must be registered by the same logical contact owner as IK.
+export function projectSupportAnchor(samples,world,project,contacts){
+  const projected=projectSoles(samples,world,project);
+  const planted=['L','R'].filter(side=>contacts?.[side]?.planted&&projected[side]);
+  const visible=['L','R'].filter(side=>projected[side]);
+  const chosen=planted.length?planted:visible;
+  if(!chosen.length)return null;
+  const point=[0,1].map(i=>chosen.reduce((sum,side)=>sum+projected[side][i],0)/chosen.length);
+  // In free space the visible soles are only a framing anchor, not contact.
+  return {kind:planted.length?(planted.length===2?'both soles':'sole '+planted[0]):'visible soles',point};
+}

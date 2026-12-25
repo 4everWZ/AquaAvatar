@@ -6,7 +6,8 @@ import {createMotionEngine} from '../../motion-engine/index.mjs';
 import {makeRockerProfile} from '../../motion-engine/stride_progression.mjs';
 import {bindSoleRocker} from './sole_rocker_binding.mjs';
 import {parseGlbBrowser} from './preview_gl.mjs';
-import {evaluatePoseWorldMatrices as fk} from './pose_rotations.mjs';
+import {evaluatePoseWorldMatrices as fk,getGroundSupportFootNodes} from './pose_rotations.mjs';
+import {footSkinSamples,projectSupportAnchor} from './sole_probe.mjs';
 import {contactPhaseCoefficients as coefficients} from './contact_phase_coefficients.mjs';
 import {phaseArc,sourceBasis,evalCoeff,createPhasePrior} from './contact_phase_prior.mjs';
 
@@ -33,6 +34,10 @@ for(const form of ['chibi','mature'])test(form+' uses its own torso/legs, one ro
   const nav=JSON.parse(readFileSync(join(folder,'navigation-policy.json'),'utf8')),dt=1/60,sc=cal.scale;
   const footNames=form==='chibi'?['J_Bip_L_Foot','J_Bip_R_Foot']:['foot.L','foot.R'];
   const feet=footNames.map(name=>asset.nodes.find(n=>n.name===name).i);
+  const supportFeet=getGroundSupportFootNodes(asset.nodes),rest=fk(asset.nodes,{});
+  for(const side of ['L','R'])assert.equal(rest[supportFeet[side]][12],cal.legs[side].ankle[0]);
+  const supportSamples=footSkinSamples(asset,supportFeet,m=>/Patent shoes|Shoes_01_CLOTH/i.test(m?.name??''));
+  const anchorChecks=new Set();
   for(const condition of ['retarget','interrupt']){
     const engine=createMotionEngine({navigationWeights:nav,routeSupportEnabled:true,requireRouteCalibration:true,restYaw:0,horizontalNavigationLimit:64});
     assert(engine.setRouteSupportFeet(cal,undefined,form==='mature',()=>createPhasePrior(asset,cal,profiles,coefficients,{form,freeArms:form==='chibi'})));
@@ -53,6 +58,17 @@ for(const form of ['chibi','mature'])test(form+' uses its own torso/legs, one ro
         if(form==='mature')assert.notEqual(f.emptyHandLayout,1,'no Q wrist layout on Mature');
       }
       const w=fk(asset.nodes,f),now=feet.map(k=>[w[k][12]+r[0]*sc,w[k][13],w[k][14]+r[2]*sc]);
+      if(m?.mode==='swing'&&m.u>.4&&m.u<.60){
+        const side=['L','R'].find(s=>c[s].planted),swing=['L','R'].find(s=>!c[s].planted);
+        if(side&&swing&&!anchorChecks.has(side)){
+          // Orthographic diagnostic in physical model units: a suspended shoe
+          // must not become the editor anchor when the other really supports.
+          const anchor=projectSupportAnchor(supportSamples,w,p=>[p[0],-p[1]],c);
+          assert.equal(anchor.kind,'sole '+side);
+          assert(Math.abs(anchor.point[1])<.0035,`actual ${form} ${side} ground anchor ${anchor.point[1]}`);
+          anchorChecks.add(side);
+        }
+      }
       if(form==='mature'&&m?.armLayout>.45){
         for(const side of ['L','R'])for(const dir of ['upper','lower'])assert(Math.abs(Math.hypot(...m.armReach[side][dir])-1)<1e-6);
         // Same pose, body root, contacts and phase. Removing only the arm
@@ -78,6 +94,7 @@ for(const form of ['chibi','mature'])test(form+' uses its own torso/legs, one ro
     assert(maxRootMismatch<.00001,'skin host and common root are not integrated twice');
     assert(maxShoeDelta<.045,'no one-frame shoe jump at the observed retarget / cancel: '+maxShoeDelta);
   }
+  assert.equal(anchorChecks.size,2,'both actual single-support sides reach the editor anchor');
 });
 
 

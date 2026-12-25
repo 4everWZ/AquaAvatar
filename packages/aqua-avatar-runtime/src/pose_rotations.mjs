@@ -572,6 +572,12 @@ export function prepareTailFloorSamples(asset) {
   bind.skinFloor = Math.min(0, minimum) + Math.min(.008, cell * .12);
 }
 
+/** Ground contacts are indexed by the actual IK binding, not the exporter suffix. */
+export function getGroundSupportFootNodes(nodes){
+  let bind=bindCache.get(nodes);if(!bind){bind=prepareBind(nodes);bindCache.set(nodes,bind);}
+  return bind.legs?Object.fromEntries(['L','R'].map(side=>[side,bind.legs[side].indexes[2]])):null;
+}
+
 /** Immutable form-specific data; calculate once when the actual asset loads. */
 export function getGroundNeutralFootCalibration(nodes,half=.062,qAsset){
   let bind=bindCache.get(nodes);if(!bind){bind=prepareBind(nodes);bindCache.set(nodes,bind);}

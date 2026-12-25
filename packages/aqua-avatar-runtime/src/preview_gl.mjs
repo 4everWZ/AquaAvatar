@@ -11,9 +11,9 @@ import {prepareSeatedRear,seatedRearPalette} from './seated_rear.mjs';
 // Browser-native ESM WebGL2 GLB 2.0 SkinnedMesh + MorphTarget + NPR helper for preview.html (zero bundler/TS/Tauri).
 // Supports up to 256 joints via RGBA32F DataTexture, glTF 2.0 sparse accessors, runtime BlendShapes + aliases,
 // COLOR_0, doubleSided, alphaMode (OPAQUE/MASK/BLEND) + alphaCutoff, non-skinned node transforms, and Chibi/Mature rigs.
-import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples, prepareSwingSoleClearance, getActivityAnchors, faceWeights, getAirBallArmBindings } from './pose_rotations.mjs';
+import { evaluatePoseWorldMatrices, getTailSpan, prepareTailFloorSamples, prepareSwingSoleClearance, getActivityAnchors, faceWeights, getAirBallArmBindings, getGroundSupportFootNodes } from './pose_rotations.mjs';
 import { createActivityProps, activityBookFrame, bookPageGazeTarget } from './activity_props.mjs';
-import {footSkinSamples,projectSoles} from './sole_probe.mjs';
+import {footSkinSamples,projectSupportAnchor} from './sole_probe.mjs';
 import { createFlukeProbe } from './fluke_contact.mjs';
 import {createRegionBinding,detailedContactAttribute} from './contact_regions.mjs';
 import { skinContactLabels, createContactReader, createAirContactPatch } from './contact_surface.mjs';
@@ -907,22 +907,12 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       }
     }
     if(editorSoles===undefined){
-      const feet=Object.fromEntries(['L','R'].map(side=>[side,asset.nodes.findIndex(n=>
-        n.name==='J_Bip_'+side+'_Foot'||n.name==='foot.'+side)]));
-      editorSoles=asset.skins.length===1&&Object.values(feet).every(i=>i>=0)?
+      const feet=getGroundSupportFootNodes(asset.nodes);
+      editorSoles=asset.skins.length===1&&feet?
         footSkinSamples(asset,feet,m=>Boolean(m&&/Patent shoes|Shoes_01_CLOTH/i.test(m.name))):null;
     }
     if(!editorSoles)return null;
-    const projected=projectSoles(editorSoles,posedWorld,projectPoint);
-    const planted=['L','R'].filter(side=>posedFrame.footContacts?.[side]?.planted&&projected[side]);
-    const visible=['L','R'].filter(side=>projected[side]);
-    const chosen=planted.length?planted:visible;
-    if(!chosen.length)return null;
-    const point=[0,1].map(i=>chosen.reduce((sum,side)=>sum+projected[side][i],0)/chosen.length);
-    // A desktop idle can still be in free-space navigation (unplanted at
-    // screen Y>0). Pin its actual visible soles for visual framing without
-    // claiming floor contact; physical ground support remains a separate state.
-    return {kind:planted.length?(planted.length===2?'both soles':'sole '+planted[0]):'visible soles',point};
+    return projectSupportAnchor(editorSoles,posedWorld,projectPoint,posedFrame.footContacts);
   }
   function pickElasticLeaf(x,y){
     const geo=elasticGeometry(asset);if(!geo?.indentation||!posedWorld||disposed)return null;
