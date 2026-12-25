@@ -779,3 +779,130 @@ fn desktop_engaged_wake_and_grace_leave_awake_activities_untouched() {
     assert!(life.desktop_awake_until>=113+DESKTOP_AWAKE_GRACE);
     assert!(!life.desktop_user_awake(Clock {now:113,..night}));
 }
+
+#[test]
+fn standing_reading_requires_desktop_preparation_and_current_unexpired_permission() {
+    use crate::autonomy::Attention;
+    let context = AutonomyContext { point: [0.5, 0.35], visible: true, allow_motion: true,
+        attention: Attention::Free, fullscreen: false, category: None, pointer: None };
+    let begin = ReadingAction::BeginReading { support: ReadingSupport::Standing };
+    let mut life = Life::new(100);
+    life.desktop_menu("read", None, context, at(101, 14)).unwrap();
+    let chosen = life.snapshot();
+    assert_eq!(chosen.reading.as_ref().unwrap().phase, ReadingPhase::AwaitingBook);
+    assert!(life.reading_action(&begin, chosen.revision, at(102, 14)).is_err());
+    life.reading_action(&ReadingAction::TakeBook, chosen.revision, at(102, 14)).unwrap();
+    let hand = life.snapshot();
+    assert_eq!(hand.reading.as_ref().unwrap().phase, ReadingPhase::AwaitingSeat);
+    assert!(life.turn_directive().contains("已取书，等待稳定阅读"));
+    assert!(!life.turn_directive().contains("坐下"));
+    assert!(life.reading_action(&begin, chosen.revision, at(103, 14)).is_err());
+    assert!(life.reading_action(&begin, hand.revision, at(101, 14)).is_err());
+    assert!(life.reading_action(&begin, hand.revision, Clock { can_read: false, ..at(103, 14) }).is_err());
+    assert!(life.reading_action(&begin, hand.revision, at(132, 14)).is_err());
+    assert_eq!(life.snapshot(), hand);
+    life.reading_action(&begin, hand.revision, at(103, 14)).unwrap();
+    let ready = life.snapshot();
+    assert_eq!(ready.posture, "read");
+    assert_eq!(ready.location, "room");
+    assert_eq!(life.activity, DesktopRead);
+    assert!(life.turn_directive().contains("在桌面站稳捧书阅读"));
+    assert!(!life.turn_directive().contains("沙发"));
+    assert_eq!(ready.reading.as_ref().unwrap().phase, ReadingPhase::Reading);
+    assert_eq!(ready.reading.as_ref().unwrap().book.bookmark, hand.reading.as_ref().unwrap().book.bookmark);
+    assert!(life.read_evidence().is_empty());
+    assert!(life.reading_action(&begin, ready.revision, at(104, 14)).is_err());
+    assert!(life.valid());
+    // A live DesktopRead requires its actual reading state.
+    let mut without_book = life.clone();
+    without_book.reading = None;
+    assert!(!without_book.valid());
+    // Durability retains history/selection/bookmark, never the support lease.
+    let durable = life.rollback_safe_desktop_read().unwrap().unwrap();
+    let saved = serde_json::to_value(&durable).unwrap();
+    assert_eq!(saved["activity"], "idle");
+    assert_eq!(saved["reading"]["phase"], "paused");
+    assert!(saved["reading"]["receipt_until"].is_null());
+    assert!(saved["events"].as_array().unwrap().iter().any(|e| e["activity"] == "idle" && e["desktop_standing_read"] == true));
+    let resumed: Life = serde_json::from_value(saved).unwrap();
+    assert_eq!(resumed.activity, Idle);
+    assert_eq!(resumed.snapshot().location, "room");
+    assert_eq!(resumed.snapshot().book, "unknown");
+    assert!(resumed.revision() > life.revision());
+    assert_eq!(resumed.snapshot().reading.unwrap().book.bookmark, ready.reading.unwrap().book.bookmark);
+    assert!(resumed.directive().contains("在桌面站稳捧书阅读"));
+    assert!(resumed.valid());
+    let mut reopened = life.clone(); // retain current live owner for further receipts
+    reopened.reading_action(&ReadingAction::Progress { unit: 0, offset: 1 }, reopened.revision(), at(104, 14)).unwrap();
+    let mark = reopened.snapshot().reading.unwrap().book.bookmark;
+    reopened.desktop_invite("nap", reopened.revision(), at(105, 14)).unwrap();
+    assert_eq!(reopened.activity, DesktopRead);
+    assert_eq!(reopened.outcome, Outcome::Deferred);
+    assert_eq!(reopened.snapshot().reading.unwrap().phase, ReadingPhase::Paused);
+    reopened.reading_action(&ReadingAction::Resume, reopened.revision(), at(106, 14)).unwrap();
+    assert_eq!(reopened.snapshot().reading.unwrap().phase, ReadingPhase::Reading);
+    assert!(reopened.valid());
+    reopened.reading_action(&ReadingAction::Stop, reopened.revision(), at(107, 14)).unwrap();
+    let stopped = reopened.snapshot();
+    assert_eq!(stopped.location, "room");
+    assert_eq!(stopped.posture, "idle");
+    assert_ne!(stopped.book, "sofa");
+    assert_eq!(stopped.reading.unwrap().book.bookmark, mark);
+    assert!(reopened.valid());
+}
+
+#[test]
+fn non_desktop_standing_is_rejected_and_seated_begin_matches_legacy_seat() {
+    use crate::autonomy::Attention;
+    let begin = ReadingAction::BeginReading { support: ReadingSupport::Standing };
+    let seat = ReadingAction::BeginReading { support: ReadingSupport::Seated };
+    let mut room = Life::new(100);
+    let book = room.reading_catalog()[0].key.clone();
+    room.reading_action(&ReadingAction::Select { book: book.clone() }, room.revision(), at(101, 14)).unwrap();
+    room.reading_action(&ReadingAction::TakeBook, room.revision(), at(102, 14)).unwrap();
+    let hand = room.snapshot();
+    assert!(room.turn_directive().contains("已经取书，等待落座"));
+    assert!(room.reading_action(&begin, hand.revision, at(103, 14)).is_err());
+    assert_eq!(room.snapshot(), hand);
+    let mut legacy = room.clone();
+    room.reading_action(&seat, hand.revision, at(103, 14)).unwrap();
+    legacy.reading_action(&ReadingAction::Seat, hand.revision, at(103, 14)).unwrap();
+    assert_eq!(room.snapshot(), legacy.snapshot());
+    assert!(room.read_evidence().is_empty());
+
+    // DesktopSit by itself is a normal sitting activity, not the accepted
+    // preparation created by the actual desktop read action.
+    let context = AutonomyContext { point: [0.5, 0.35], visible: true, allow_motion: true,
+        attention: Attention::Free, fullscreen: false, category: None, pointer: None };
+    let mut unrelated = Life::new(100);
+    unrelated.desktop_menu("sit", None, context, at(101, 14)).unwrap();
+    unrelated.reading_action(&ReadingAction::Select { book }, unrelated.revision(), at(102, 14)).unwrap();
+    unrelated.reading_action(&ReadingAction::TakeBook, unrelated.revision(), at(103, 14)).unwrap();
+    assert!(unrelated.reading_action(&begin, unrelated.revision(), at(104, 14)).is_err());
+}
+
+#[test]
+fn standing_reading_wire_variant_is_typed_and_persisted_phase_name_is_unchanged() {
+    assert_eq!(serde_json::from_str::<ReadingAction>(r#"{"kind":"begin_reading","support":"standing"}"#).unwrap(),
+        ReadingAction::BeginReading { support: ReadingSupport::Standing });
+    assert!(serde_json::from_str::<ReadingAction>(r#"{"kind":"begin_reading","support":"floating"}"#).is_err());
+    assert!(serde_json::from_str::<ReadingAction>(r#"{"kind":"begin_reading"}"#).is_err());
+    assert_eq!(serde_json::from_str::<ReadingAction>(r#"{"kind":"seat"}"#).unwrap(), ReadingAction::Seat);
+    assert_eq!(serde_json::to_string(&ReadingPhase::AwaitingSeat).unwrap(), r#""awaiting_seat""#);
+}
+
+#[test]
+fn autonomous_desktop_reading_uses_the_same_standing_preparation() {
+    let mut life = (1..=256).find_map(|seed| {
+        let mut life = Life::new(100);
+        life.stagger(seed);
+        life.reading_poll_desktop(true, at(200, 14));
+        life.snapshot().reading.is_some_and(|r| r.phase == ReadingPhase::AwaitingBook).then_some(life)
+    }).expect("an ordinary desktop reading selection");
+    assert_eq!(life.activity, DesktopSit);
+    assert_eq!(life.outcome, Outcome::Accepted);
+    life.reading_action(&ReadingAction::TakeBook, life.revision(), at(201, 14)).unwrap();
+    life.reading_action(&ReadingAction::BeginReading { support: ReadingSupport::Standing }, life.revision(), at(202, 14)).unwrap();
+    assert_eq!(life.activity, DesktopRead);
+    assert!(life.read_evidence().is_empty());
+}

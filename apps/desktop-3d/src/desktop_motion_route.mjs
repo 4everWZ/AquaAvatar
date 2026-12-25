@@ -4,6 +4,11 @@
 const valid=p=>Array.isArray(p)&&p.length===2&&p.every(n=>Number.isFinite(n)&&n>=0&&n<=1);
 const same=(a,b)=>Math.abs(a-b)<=1e-9;
 export const desktopLifeRoute=life=>life?.motion_source==='manual'?'walk':'travel';
+// A ground-requiring life request owns the current measured support line.
+// An ordinary flight may still idle in the air until an explicit stand or
+// an actual activity (read/eat/rest) asks for physical support.
+export const desktopGroundActivity=(activity,explicit=false)=>['read','eat','sit','nap'].includes(activity)||(explicit&&['idle','stroll'].includes(activity));
+
 export class DesktopSupportLineChanged extends Error {}
 
 // This object owns only the vertical coordinate mapping. It neither moves

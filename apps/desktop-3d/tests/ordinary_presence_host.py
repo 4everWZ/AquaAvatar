@@ -150,6 +150,7 @@ def main():
     ap.add_argument('--with-cheek-response',action='store_true',help='Use the ordinary renderer and three trusted local face clicks after the real form switch')
     ap.add_argument('--with-q-binding',action='store_true',help='Read the exact ordinary Q grooming admission during a genuine form round-trip; no cursor or actuator.')
     ap.add_argument('--with-q-courtesy-binding',action='store_true',help='Observe actual ordinary courtesy admission and Q/M/Q quiet draws, no physical or synthetic pointer input.')
+    ap.add_argument('--with-local-play',action='store_true',help='Private ordinary gift/read/bookmark, bead round and fluke bubble observation; no external services')
     ap.add_argument('--with-local-functions',action='store_true',help='Ordinary local UI, same private main and its own conversation; no external backend, device or browser')
     ap.add_argument('--with-local-stroll',action='store_true',help='In the same ordinary layout/form roundtrip, capture actual non-bottom ordinary stroll for each form')
     ap.add_argument('--with-window-layout',action='store_true',help='Actual ordinary editor/content/native workspace roundtrip, no physical pointer injection')
@@ -157,11 +158,11 @@ def main():
     a=ap.parse_args(); exe=a.package.resolve(strict=True);out=a.output.resolve()
     if a.with_local_stroll and not a.with_window_layout:ap.error('Local stroll uses the existing ordinary layout/form roundtrip')
     if a.expect_mature_heel_support and not (a.with_q_binding or a.with_q_courtesy_binding or a.with_window_layout):ap.error('Heel-support pair expectation belongs to an ordinary model-binding observation')
-    if sum((a.with_cheek_response,a.with_q_binding,a.with_q_courtesy_binding,a.with_window_layout,a.with_local_functions))>1:ap.error('Select one independent ordinary contact observation')
-    awake=a.with_cheek_response or a.with_q_binding or a.with_q_courtesy_binding or a.with_window_layout or a.with_local_functions
+    if sum((a.with_cheek_response,a.with_q_binding,a.with_q_courtesy_binding,a.with_window_layout,a.with_local_functions,a.with_local_play))>1:ap.error('Select one independent ordinary contact observation')
+    awake=a.with_cheek_response or a.with_q_binding or a.with_q_courtesy_binding or a.with_window_layout or a.with_local_functions or a.with_local_play
     if exe.name.lower()!='aqua.exe' or not exe.parent.name.endswith('-preview') or exe.parent.parent!=(ROOT/'.local/deliveries').resolve() or not 5<=a.observe_seconds<=125:raise SystemExit('Expected a local preview package and a bounded observation.')
     if not out.is_relative_to((ROOT/'.local/reviews').resolve()):raise SystemExit('Expected a private review output.')
-    if a.with_local_functions and out.exists() and any(out.iterdir()):raise SystemExit('Use fresh local function evidence directory')
+    if (a.with_local_functions or a.with_local_play) and out.exists() and any(out.iterdir()):raise SystemExit('Use fresh local function evidence directory')
     out.mkdir(exist_ok=True,parents=True);runtime.mkdir(exist_ok=True)
     name=f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'
     desk=checked(create_desktop(name,None,None,0,0x83,None),'private desktop')
@@ -183,7 +184,7 @@ def main():
             previous='idle' if awake else 'desktop_nap'
             pet=prof/'ordinary-state/desktop-v2/pets/pet-1';pet.mkdir(parents=True)
             state=pet/'life.json'; state.write_text(json.dumps(dict(version=1,life=dict(revision=44,seed=17,activity=previous,outcome='idle',changed_at=old,settled_at=old,next_at=old+(64 if awake else 900),energy_ticks=70*600),affect=[0,0,0],mood='',saved_at=old)),encoding='utf8')
-            if a.with_q_binding or a.with_q_courtesy_binding or a.with_local_functions:
+            if a.with_q_binding or a.with_q_courtesy_binding or a.with_local_functions or a.with_local_play:
                 # This private process never selects the anatomical fixture.
                 for key in tuple(os.environ):
                     if key.startswith('AQUA_ANATOMICAL_') or key in ('AQUA_VERIFY_Q_AFFECTION','AQUA_VERIFY_Q_COURTESY'):os.environ.pop(key,None)
@@ -194,7 +195,7 @@ def main():
                 try:
                     job.adopt_suspended(child.process,child.thread);close(child.thread);child.thread=None
                     if a.with_window_layout:os.environ['AQUA_ORDINARY_OWNER_PID']=str(child.pid)
-                    result=subprocess.run(['node',str(Path(__file__).with_name('ordinary_presence_view.mjs')),str(prof),str(out),str(a.observe_seconds)]+(['--with-cheek-response'] if a.with_cheek_response else ['--with-q-binding'] if a.with_q_binding else ['--with-q-courtesy-binding'] if a.with_q_courtesy_binding else ['--with-window-layout'] if a.with_window_layout else ['--with-local-functions'] if a.with_local_functions else [])+(['--expect-mature-heel-support'] if a.expect_mature_heel_support else [])+(['--with-local-stroll'] if a.with_local_stroll else []),check=False,timeout=65+a.observe_seconds+(80 if a.with_local_stroll else 0))
+                    result=subprocess.run(['node',str(Path(__file__).with_name('ordinary_presence_view.mjs')),str(prof),str(out),str(a.observe_seconds)]+(['--with-cheek-response'] if a.with_cheek_response else ['--with-q-binding'] if a.with_q_binding else ['--with-q-courtesy-binding'] if a.with_q_courtesy_binding else ['--with-window-layout'] if a.with_window_layout else ['--with-local-functions'] if a.with_local_functions else ['--with-local-play'] if a.with_local_play else [])+(['--expect-mature-heel-support'] if a.expect_mature_heel_support else [])+(['--with-local-stroll'] if a.with_local_stroll else []),check=False,timeout=65+a.observe_seconds+(80 if a.with_local_stroll else 0)+(45 if a.with_local_play else 0))
                     if a.with_local_stroll:
                         for form in ('chibi','mature'):
                             grid=compose_local_stroll(out,form)
@@ -213,9 +214,11 @@ def main():
                             if record.get('argv')!=[] or record.get('form')!=f or record.get('passed') is not True:
                                 raise RuntimeError('Missing successful ordinary actual walk receipt '+f)
                     from PIL import Image
-                    if a.with_local_functions:
-                        proof=json.loads((out/'ordinary-local-functions.json').read_text(encoding='utf8'))
+                    if a.with_local_functions or a.with_local_play:
+                        proof=json.loads((out/('ordinary-local-play.json' if a.with_local_play else 'ordinary-local-functions.json')).read_text(encoding='utf8'))
                         expected=['open','draft-tabs','local-send','cancel-clear','unavailable-media','settings-lock','settings-quiet','settings-pause','settings-restored','home-denied','draft-reopened','gift-book']
+                        if a.with_local_play:
+                            expected=['gift-book','read-book','stop-book','resume-book','stand','offer-beads','beads-arrived','beads-away','bubble-natural','bubble-cancel']
                         if proof.get('argv')!=[] or proof.get('complete') is not True or proof.get('failure') is not None or [r.get('name') for r in proof.get('rows',[])]!=expected:
                             raise RuntimeError('Ordinary local functions did not complete')
                         if [r.get('stage') for r in proof.get('screens',[])]!=expected:raise RuntimeError('Missing actual local function pictures')
@@ -225,6 +228,18 @@ def main():
                             with Image.open(file) as im:
                                 if im.format!='PNG' or im.size!=(r['width'],r['height']):raise RuntimeError('Wrong local UI raster '+r['stage'])
                                 im.verify()
+                        if a.with_local_play:
+                            for row in proof['rows']:
+                                for f in row.get('draw',{}).get('files',[]):
+                                    name=f.get('file','')
+                                    if not name.startswith(row['name']) or Path(name).name!=name or not name.endswith('.png'):raise RuntimeError('Unexpected private draw basename')
+                                    file=out/name
+                                    if file.stat().st_size!=f['bytes']:raise RuntimeError('Incomplete actual draw '+name)
+                                    with Image.open(file) as im:
+                                        if im.format!='PNG' or im.size!=(f['width'],f['height']):raise RuntimeError('Wrong actual draw raster')
+                                        im.verify()
+                            # Completion is the observation, not approval of read semantics or full features.
+                            print(json.dumps(dict(localPlay=proof.get('playResult'),functionalityComplete=proof.get('functionalityComplete'))))
                     else:
                         # Existing ordinary geometry modes: don't confuse client transparency with native input.
                         corners={}

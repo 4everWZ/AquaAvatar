@@ -86,6 +86,7 @@ fn stage_webview() {
         "apps/desktop-3d/src/desktop_panels.mjs",
         "apps/desktop-3d/src/desktop_verification_host.mjs",
         "apps/desktop-3d/src/desktop_model_presentation.mjs",
+        "apps/desktop-3d/src/reading_presentation.mjs",
         "apps/desktop-3d/src/check_texture_pixels.mjs",
         "apps/desktop-3d/src/idle_cadence.mjs",
         "apps/desktop-3d/src/check_idle_lifecycle.mjs",

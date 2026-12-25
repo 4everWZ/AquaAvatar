@@ -31,15 +31,15 @@ impl Life {
         result
     }
 
-    fn desktop_read_request(&mut self, clock: Clock) -> Result<(), String> {
+    pub(super) fn desktop_read_request(&mut self, clock: Clock) -> Result<(), String> {
         if !clock.can_read { return Err("当前形态不支持阅读。".into()); }
-        if self.activity == Read && self.reading.as_ref().is_some_and(|r| r.phase() == ReadingPhase::Reading) {
+        if self.activity.reading() && self.reading.as_ref().is_some_and(|r| r.phase() == ReadingPhase::Reading) {
             return Ok(());
         }
         let seed = self.draw(clock.now);
         let reading = self.reading.get_or_insert_with(ReadingState::default);
         let book = reading.choose(seed).ok_or("没有未读完的读物。")?;
-        // Preparatory posture is visible while actual book/seat receipts wait.
+        // Preparatory posture is visible while actual book/support receipts wait.
         // Changing the pose does not acknowledge either a prop or a bookmark.
         self.change(DesktopSit, Outcome::Accepted, clock, false);
         self.reading_action(&ReadingAction::Select { book }, self.revision, Clock { busy: false, ..clock })
@@ -58,7 +58,7 @@ impl Life {
                 self.reading = reading;
                 Ok(())
             }
-            "nap" if matches!(self.activity, Eat | DesktopEat) || self.activity == Read && !tired => {
+            "nap" if matches!(self.activity, Eat | DesktopEat) || self.activity.reading() && !tired => {
                 self.change(self.activity, Outcome::Deferred, clock, false);
                 Ok(())
             }

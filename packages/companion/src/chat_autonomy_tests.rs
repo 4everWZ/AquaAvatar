@@ -705,3 +705,100 @@ fn desktop_touch_wakes_confirmed_nap_but_not_rejected_or_awake_touch() {
         assert_eq!(chat.world_context(1).unwrap().0.life.posture,"sit");
     }
 }
+
+#[test]
+fn ordinary_desktop_read_standing_receipt_preserves_bookmark_without_progress() {
+    use crate::reading::{ReadingAction, ReadingPhase, ReadingSupport};
+    let chat = Chat::new(None, ChatStore::in_memory(), true, Arc::new(|_, _| {}));
+    chat.enable_desktop_actions(1).unwrap();
+    chat.verify_autonomy_daytime(1).unwrap();
+    chat.desktop_poll(1, true, true).unwrap();
+    let requested = chat.desktop_action(1, "read", context()).unwrap();
+    assert_eq!(requested.posture, "sit");
+    assert_eq!(requested.display_posture, "read");
+    let before = requested.reading.as_ref().unwrap().book.bookmark;
+    let begin = ReadingAction::BeginReading { support: ReadingSupport::Standing };
+    assert!(chat.reading_action(1, &begin, requested.revision).is_err());
+    let hand = chat.reading_action(1, &ReadingAction::TakeBook, requested.revision).unwrap();
+    assert_eq!(hand.reading.as_ref().unwrap().phase, ReadingPhase::AwaitingSeat);
+    assert!(chat.voice_context(1).unwrap().contains("已取书，等待稳定阅读"));
+    assert!(chat.reading_action(1, &begin, requested.revision).is_err());
+    let read = chat.reading_action(1, &begin, hand.revision).unwrap();
+    assert_eq!(read.posture, "read");
+    assert_eq!(read.location, "room");
+    assert_eq!(read.book, "hand");
+    assert!(chat.voice_context(1).unwrap().contains("在桌面站稳捧书阅读"));
+    assert!(!chat.voice_context(1).unwrap().contains("沙发"));
+    assert_eq!(read.reading.as_ref().unwrap().phase, ReadingPhase::Reading);
+    assert_eq!(read.reading.as_ref().unwrap().book.bookmark, before);
+    assert!(chat.read_evidence(1).unwrap().is_empty());
+    let paused = chat.desktop_poll(1, false, false).unwrap();
+    assert!(chat.reading_action(1, &begin, paused.revision).is_err());
+    assert_eq!(paused.reading.unwrap().book.bookmark, before);
+}
+
+#[test]
+fn desktop_standing_reading_persists_rollback_safe_bookmark_and_requires_new_take_after_restart() {
+    use crate::reading::{ReadingAction, ReadingPhase, ReadingSupport};
+    let dir = std::env::temp_dir().join(format!("aqua-standing-reading-{}-{}", std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    let store = ChatStore::at_root(dir.clone());
+    let open = || Chat::new(None, store.clone(), true, Arc::new(|_, _| {}));
+    let chat = open();
+    chat.enable_desktop_actions(1).unwrap();
+    chat.verify_autonomy_daytime(1).unwrap();
+    chat.desktop_poll(1, true, true).unwrap();
+    let request = chat.desktop_action(1, "read", context()).unwrap();
+    let hand = chat.reading_action(1, &ReadingAction::TakeBook, request.revision).unwrap();
+    let begin = ReadingAction::BeginReading { support: ReadingSupport::Standing };
+    let read = chat.reading_action(1, &begin, hand.revision).unwrap();
+    let finished = chat.reading_action(1, &ReadingAction::Progress { unit: 0, offset: 3 }, read.revision).unwrap();
+    let mark = finished.reading.as_ref().unwrap().book.bookmark;
+    assert_eq!(mark.offset, 3);
+
+    let saved = store.load_life(1).expect("actual standing book save");
+    assert!(saved.life.valid());
+    let stored = saved.life.snapshot();
+    assert_eq!(stored.posture, "idle");
+    assert_eq!(stored.book, "unknown");
+    assert_eq!(stored.reading.as_ref().unwrap().phase, ReadingPhase::Paused);
+    assert_eq!(stored.reading.as_ref().unwrap().book.bookmark, mark);
+    assert!(stored.revision > finished.revision);
+    let file = dir.join("pets/pet-1/life.json");
+    let wire: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(wire["life"]["activity"], "idle");
+    assert_eq!(wire["life"]["reading"]["phase"], "paused");
+    assert!(wire["life"]["reading"]["receipt_until"].is_null());
+    assert!(wire["life"]["events"].as_array().unwrap().iter().any(|e| e["activity"] == "idle" && e["desktop_standing_read"] == true));
+
+    let blocked = dir.join("pets/pet-1/life.json.tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    assert!(chat.reading_action(1, &ReadingAction::Progress { unit: 0, offset: 4 }, finished.revision).is_err());
+    let live = chat.action(1, "state", "").unwrap().world_state.life;
+    assert_eq!(live.revision, finished.revision);
+    assert_eq!(live.posture, "read");
+    assert_eq!(live.reading.unwrap().book.bookmark, mark);
+    std::fs::remove_dir(&blocked).unwrap();
+    assert_eq!(store.load_life(1).unwrap().life.snapshot().reading.unwrap().book.bookmark, mark);
+
+    // Optional, private synthetic cross-version fixture: copy this exact
+    // actual saved record for an independently compiled previous reader.
+    if let Some(root) = std::env::var_os("AQUA_READING_ROLLBACK_FIXTURE_DIR") {
+        let path = std::path::Path::new(&root).join("pets/pet-1");
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::copy(&file, path.join("life.json")).unwrap();
+    }
+    drop(chat);
+    let reopened = open();
+    reopened.enable_desktop_actions(1).unwrap();
+    let restored = reopened.desktop_poll(1, true, true).unwrap();
+    assert_eq!(restored.reading.as_ref().unwrap().book.bookmark, mark);
+    assert_ne!(restored.reading.as_ref().unwrap().phase, ReadingPhase::Reading);
+    assert!(reopened.reading_action(1, &begin, restored.revision).is_err());
+    let request = reopened.desktop_action(1, "read", context()).unwrap();
+    assert_eq!(request.reading.as_ref().unwrap().phase, ReadingPhase::AwaitingBook);
+    let hand = reopened.reading_action(1, &ReadingAction::TakeBook, request.revision).unwrap();
+    let current = reopened.reading_action(1, &begin, hand.revision).unwrap();
+    assert_eq!(current.reading.unwrap().book.bookmark, mark);
+    std::fs::remove_dir_all(dir).unwrap();
+}

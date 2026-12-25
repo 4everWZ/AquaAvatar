@@ -726,10 +726,22 @@ pub fn motion_receipt(
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
 pub fn desktop_read(
+    window: Window,
     state: State<'_, DesktopHostState>,
     action: aqua_companion::reading::ReadingAction,
     revision: u64,
+    model_epoch: Option<u64>,
 ) -> Result<aqua_companion::life::LifeSnapshot, String> {
+    use aqua_companion::reading::ReadingAction;
+    if window.label()!="main"{return Err("仅主窗口能确认阅读动作。".into());}
+    // Only a committed actual model can report ordinary preparation; a new
+    // form load may not interleave with this life revision acknowledgement.
+    let _binding=if state.preview_air_ball&&!verifying()&&matches!(&action,ReadingAction::TakeBook|ReadingAction::BeginReading{..}){
+        let gate=state.desk_load.lock().map_err(|_|"无法读取形态装载状态。")?;
+        if gate.committed(model_epoch.ok_or("缺少阅读形态代际。")?).is_none(){return Err("阅读形态已变化。".into());}
+        Some(gate)
+    }else{None};
+    if !verifying()&&matches!(&action,ReadingAction::Progress{..}){return Err("尚无实际内容阅读回执。".into());}
     state.chat.reading_action(1, &action, revision)
 }
 

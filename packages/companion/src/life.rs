@@ -1,7 +1,7 @@
 //! One local clock and one confirmed activity per pet. Both renderers acknowledge
 //! steps using (revision, step). They never advance time on their own.
 use serde::{Deserialize, Serialize};
-use crate::reading::{BookInfo, ReadingAction, ReadingPhase, ReadingSnapshot, ReadingState, ReadingUnit};
+use crate::reading::{BookInfo, ReadingAction, ReadingPhase, ReadingSnapshot, ReadingState, ReadingSupport, ReadingUnit};
 use crate::autonomy::{distance, valid_point, AutonomyContext, Decision, DecisionRecord, DecisionSource, MotionOutcome, MotionRecord, StrollGoal, MOTION_ARRIVAL_TOLERANCE};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -111,6 +111,7 @@ enum Activity {
     BedsideSit,
     BedSit,
     DesktopSit,
+    DesktopRead,
     DesktopEat,
     DesktopNap,
 }
@@ -163,6 +164,7 @@ impl Activity {
             BedsideSit => ("stable", "sit", "bedside"),
             BedSit => ("stable", "sit", "bed"),
             DesktopSit => ("stable", "sit", "room"),
+            DesktopRead => ("stable", "read", "room"),
             DesktopEat => ("stable", "eat", "room"),
             DesktopNap => ("stable", "nap", "room"),
         }
@@ -209,11 +211,13 @@ impl Activity {
             BedsideSit => "坐在床边",
             BedSit => "坐在床上",
             DesktopSit => "在桌面坐下休息",
+            DesktopRead => "在桌面站稳捧书阅读",
             DesktopEat => "在桌面吃点心",
             DesktopNap => "在桌面小憩",
         }
     }
 
+    fn reading(self) -> bool { matches!(self, Read | DesktopRead) }
     fn resting(self) -> bool { matches!(self, Nap | DesktopNap) }
 }
 
@@ -248,13 +252,21 @@ struct Event {
     activity: Activity,
     #[serde(default)]
     woke_up: bool,
+    // Older readers see the neutral Idle event. The compatible extension
+    // retains the actual desktop event without inventing a sofa visit.
+    #[serde(default, skip_serializing_if = "event_flag_off")]
+    desktop_standing_read: bool,
 }
+
+fn event_flag_off(flag: &bool) -> bool { !*flag }
 
 impl Event {
     fn label(&self) -> String {
         let source = if self.offline { "离线推演 · " } else { "" };
         let description = if self.woke_up {
             "睡醒了"
+        } else if self.desktop_standing_read {
+            DesktopRead.description()
         } else if self.activity == PutBook {
             "已把书放在沙发边"
         } else {
@@ -377,7 +389,8 @@ impl Life {
         self.energy_ticks <= 100 * ENERGY_UNIT
             && self.changed_at <= self.settled_at
             && self.events.len() <= KEEP_EVENTS
-            && self.events.iter().all(|e| e.at <= self.settled_at)
+            && self.events.iter().all(|e| e.at <= self.settled_at
+                && (!e.desktop_standing_read || e.activity == Idle))
             && !(self.book_on_sofa && self.posture() == "read")
             && (self.activity.next().is_some() == (self.next_at == 0))
             && (self.activity != Stroll
@@ -387,11 +400,12 @@ impl Life {
             && self.recent_motion.len() <= KEEP_MOTION_RESULTS
             && self.recent_motion.iter().all(|record| valid_point(record.point) && valid_point(record.target)
                 && record.at.is_none_or(|at| at <= self.settled_at))
-            && (self.outcome != Outcome::Deferred || matches!(self.activity, Read | Eat | DesktopEat))
+            && (self.outcome != Outcome::Deferred || matches!(self.activity, Read | DesktopRead | Eat | DesktopEat))
             && self.revision > 0
             && self.revision < (1 << 53)
+            && (self.activity != DesktopRead || self.reading.as_ref().is_some_and(ReadingState::active))
             && self.reading.as_ref().is_none_or(|reading| reading.valid()
-                && (reading.phase() != ReadingPhase::Reading || self.activity == Read))
+                && (reading.phase() != ReadingPhase::Reading || self.activity.reading()))
     }
 
     pub fn posture(&self) -> &'static str {
@@ -486,10 +500,10 @@ impl Life {
             Outcome::Cancelled => "，已取消原来的安排",
             _ => "",
         };
-        let mut text = format!(
-            "当前生活: {}，{energy}{decision}",
-            self.activity.description()
-        );
+        let preparing_desktop_read = self.activity == DesktopSit
+            && self.reading.as_ref().is_some_and(|r| matches!(r.phase(), ReadingPhase::AwaitingBook | ReadingPhase::AwaitingSeat));
+        let description = if preparing_desktop_read { "在桌面准备阅读" } else { self.activity.description() };
+        let mut text = format!("当前生活: {description}，{energy}{decision}");
         let reading = self.reading.as_ref().and_then(ReadingState::snapshot);
         let evidence = if include_events || reading.as_ref().is_some_and(|r| r.book.bookmark.through > 0) {
             self.reading_evidence_prompt()
@@ -504,6 +518,7 @@ impl Life {
         if let Some(reading) = reading.filter(|_| include_book) {
             let detail = match reading.phase {
                 ReadingPhase::AwaitingBook => "准备取书",
+                ReadingPhase::AwaitingSeat if self.activity == DesktopSit => "已取书，等待稳定阅读",
                 ReadingPhase::AwaitingSeat => "已经取书，等待落座",
                 ReadingPhase::Reading => "正在读书",
                 ReadingPhase::Paused => "阅读暂时停下，保留书签",
@@ -526,63 +541,10 @@ impl Life {
         text
     }
 
-    pub fn reading_catalog(&self) -> Vec<BookInfo> {
-        self.reading.as_ref().map_or_else(|| ReadingState::default().catalog(), ReadingState::catalog)
-    }
-
-    /// Only the active renderer receives the next unit. Dialogue and reasoning
-    /// callers should use read_evidence, which excludes unfinished units.
-    pub fn reading_unit(&self) -> Option<ReadingUnit> {
-        self.reading.as_ref()?.next_unit()
-    }
-
-    pub fn read_evidence(&self) -> Vec<ReadingUnit> {
-        self.reading.as_ref().map_or_else(Vec::new, ReadingState::evidence)
-    }
-
-    pub fn reading_evidence_prompt(&self) -> Option<String> {
-        self.reading.as_ref()?.evidence_prompt()
-    }
-
-    // A real interruption invalidates the old renderer revision even when
-    // the confirmed seated pose and the exact bookmark stay unchanged.
-    pub fn pause_reading(&mut self, now: u64) {
-        if let Some(reading) = &mut self.reading {
-            if reading.accepting() {
-                reading.set_phase(ReadingPhase::Paused, now);
-                self.revision += 1;
-            }
-        }
-    }
-
-    /// A new form owns a new renderer revision. The confirmed activity and
-    /// bookmark continue; old renderer receipts cannot enter the new form.
-    pub fn reading_renderer_changed(&mut self) {
-        if self.reading.as_ref().is_some_and(ReadingState::accepting) {
-            self.revision += 1;
-        }
-    }
-
     pub(crate) fn motion_renderer_changed(&mut self) {
         if self.motion.is_some() {
             self.revision += 1;
         }
-    }
-
-    fn prepare_reading_poll(&mut self, visible: bool, clock: &mut Clock) {
-        if visible && clock.can_read && self.reading.is_none() {
-            self.reading = Some(ReadingState::default());
-        }
-        if !visible {
-            self.pause_reading(clock.now);
-            clock.can_read = false;
-            clock.can_stroll = Some(false);
-        }
-    }
-
-    pub fn reading_poll(&mut self, visible: bool, mut clock: Clock) {
-        self.prepare_reading_poll(visible, &mut clock);
-        self.poll(clock);
     }
 
     pub(crate) fn autonomy_poll(&mut self, context: AutonomyContext, mut clock: Clock) {
@@ -749,67 +711,6 @@ impl Life {
         if self.motion.is_some() || self.toys.is_some() { self.change(Idle, Outcome::Cancelled, clock, false); }
     }
 
-    pub fn reading_action(&mut self, action: &ReadingAction, revision: u64, clock: Clock) -> Result<(), String> {
-        if revision != self.revision { return Err("生活状态已更新，请刷新后再试。".into()); }
-        if clock.now < self.settled_at { return Err("阅读回执时钟已失效。".into()); }
-        let mut reading = self.reading.clone().unwrap_or_default();
-        if let ReadingAction::GiftBook { book } = action {
-            reading.gift(book.clone())?;
-            self.reading = Some(reading);
-            return Ok(());
-        }
-        if *action == ReadingAction::Interrupt {
-            self.pause_reading(clock.now);
-            return Ok(());
-        }
-        if !clock.can_read || (clock.busy && matches!(action, ReadingAction::Select { .. })) {
-            return Err("当前不能确认阅读回执。".into());
-        }
-        let phase = reading.phase();
-        let mut new_activity = None;
-        match action {
-            ReadingAction::Select { book } if phase == ReadingPhase::Shelved
-                && matches!(self.activity, Idle | Sit | SofaIdle | DesktopSit) => {
-                reading.select(book, clock.now)?;
-            }
-            ReadingAction::TakeBook if phase == ReadingPhase::AwaitingBook && !reading.expired(clock.now) => {
-                reading.set_phase(ReadingPhase::AwaitingSeat, clock.now);
-                self.book_on_sofa = false;
-            }
-            ReadingAction::Seat if phase == ReadingPhase::AwaitingSeat && !reading.expired(clock.now) => {
-                reading.set_phase(ReadingPhase::Reading, clock.now);
-                new_activity = Some(Read);
-            }
-            ReadingAction::Progress { unit, offset } if self.activity == Read => {
-                reading.progress(*unit, *offset, clock.now)?;
-            }
-            ReadingAction::Resume if phase == ReadingPhase::Paused && reading.next_unit().is_some() => {
-                // Resume is itself a receipt that the renderer has restored the
-                // confirmed book and seated contact, and attention is back on the page.
-                reading.set_phase(if self.activity == Read { ReadingPhase::Reading } else { ReadingPhase::AwaitingBook }, clock.now);
-            }
-            ReadingAction::Stop if reading.active() => {
-                // The renderer confirms the book has been put down if seated.
-                reading.set_phase(ReadingPhase::Shelved, clock.now);
-                if self.activity == Read {
-                    self.book_on_sofa = true;
-                    new_activity = Some(Sit);
-                }
-            }
-            _ => return Err("该阅读回执不适用于当前状态。".into()),
-        }
-        self.reading = Some(reading);
-        if let Some(activity) = new_activity {
-            self.change(activity, Outcome::Completed, clock, false);
-        } else {
-            self.revision += 1;
-            if matches!(action, ReadingAction::Select { .. } | ReadingAction::Resume) {
-                self.next_at = clock.now.saturating_add(self.stable_duration(clock.lively));
-            }
-        }
-        Ok(())
-    }
-
     fn settle(&mut self, until: u64) {
         let elapsed = until.saturating_sub(self.settled_at).min(MAX_ABSENCE);
         self.energy_ticks = if self.activity.resting() {
@@ -844,20 +745,20 @@ impl Life {
         let placed = self.activity == PutBook && activity == Stand;
         let resumed = matches!(self.activity, CloseBook | PutBook) && activity == Read;
         if let Some(reading) = &mut self.reading {
-            if activity != Read && reading.active() {
+            if !activity.reading() && reading.active() {
                 reading.set_phase(ReadingPhase::Shelved, now);
-            } else if activity == Read && outcome == Outcome::Deferred {
+            } else if activity.reading() && outcome == Outcome::Deferred {
                 reading.set_phase(ReadingPhase::Paused, now);
             }
         }
-        if activity == Read {
+        if activity.reading() {
             self.book_on_sofa = false;
         } else if placed {
             self.book_on_sofa = true;
         }
         if activity != self.activity
             && !resumed
-            && (matches!(activity, Read | Nap | Eat | SitBed | DesktopNap)
+            && (matches!(activity, Read | DesktopRead | Nap | Eat | SitBed | DesktopNap)
                 || placed
                 || (offline && activity == Idle)
                 || woke_up)
@@ -868,8 +769,9 @@ impl Life {
             self.events.push(Event {
                 at: now,
                 offline,
-                activity: if placed { PutBook } else { activity },
+                activity: if placed { PutBook } else if activity == DesktopRead { Idle } else { activity },
                 woke_up,
+                desktop_standing_read: activity == DesktopRead,
             });
         }
         self.activity = activity;
@@ -913,7 +815,7 @@ impl Life {
             }
         } else if !tired && self.energy() >= 90 {
             self.change(on_decline, Outcome::Declined, clock, false);
-        } else if self.activity == Eat || (self.activity == Read && clock.can_read && !tired) {
+        } else if self.activity == Eat || (self.activity.reading() && clock.can_read && !tired) {
             self.change(self.activity, Outcome::Deferred, clock, false);
         } else {
             self.start_bedtime(clock);
@@ -1091,9 +993,12 @@ impl Life {
                 // the short fixed-pose timer. Fatigue and bedtime still win.
                 self.next_at = clock.now.saturating_add(self.stable_duration(clock.lively));
             } else if target == Read && self.reading.is_some() {
-                if self.reading.as_ref().is_some_and(ReadingState::active)
-                    || self.request_reading(clock).is_err() {
+                if self.reading.as_ref().is_some_and(ReadingState::active) {
                     self.change(Idle, Outcome::Idle, clock, false);
+                } else {
+                    let result = if night_bedtime { self.request_reading(clock) }
+                        else { self.desktop_read_request(clock) };
+                    if result.is_err() { self.change(Idle, Outcome::Idle, clock, false); }
                 }
             } else {
                 let target = if !night_bedtime { match target { Sit => DesktopSit, Eat => DesktopEat, other => other } } else { target };
@@ -1179,6 +1084,9 @@ pub mod toys;
 
 #[path = "life_desktop.rs"]
 mod desktop;
+
+#[path = "life_reading.rs"]
+mod reading_life;
 
 #[cfg(test)]
 #[path = "life_tests.rs"]

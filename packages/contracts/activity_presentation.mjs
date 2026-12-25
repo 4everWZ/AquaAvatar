@@ -2,7 +2,7 @@
 // the activity and inventory; the body and renderer separately observe contact/draw.
 const handObject = Object.freeze({read:'book',eat:'snack'});
 export const ACTIVITY_SURFACES=Object.freeze(['idle','sit','nap','read','eat','walk']);
-export const EMPTY_ACTIVITY=Object.freeze({revision:0,modelEpoch:0,activity:'idle',support:'feet',motor:'idle',object:null,provider:null,generation:0,status:'unavailable'});
+export const EMPTY_ACTIVITY=Object.freeze({revision:0,modelEpoch:0,activity:'idle',support:'feet',motor:'idle',object:null,readingPhase:null,provider:null,generation:0,status:'unavailable'});
 
 export function activityContext(life,host){
   const revision=life?.revision, modelEpoch=host?.modelEpoch;
@@ -14,7 +14,7 @@ export function activityContext(life,host){
 }
 
 export function safeActivity(ctx,status='unavailable'){
-  return Object.freeze({...EMPTY_ACTIVITY,revision:ctx.revision,modelEpoch:ctx.modelEpoch,activity:ctx.activity,status});
+  return Object.freeze({...EMPTY_ACTIVITY,revision:ctx.revision,modelEpoch:ctx.modelEpoch,activity:ctx.activity,readingPhase:ctx.readingPhase,status});
 }
 
 // A strategy may simplify its own performance, never grant a new floor, object,
@@ -27,7 +27,7 @@ export function admitActivityPlan(ctx,requested,provider,generation){
   if(motor!=='idle'&&motor!==ctx.activity)return null;
   if(support==='floor'&&(!ctx.floor||!['sit','nap'].includes(ctx.activity)||ctx.route||ctx.toy||motor!=='idle'))return null;
   if(object!==null&&(support!=='feet'||motor!==ctx.activity||ctx.route||ctx.toy))return null;
-  return Object.freeze({revision:ctx.revision,modelEpoch:ctx.modelEpoch,activity:ctx.activity,support,motor,object,
+  return Object.freeze({revision:ctx.revision,modelEpoch:ctx.modelEpoch,activity:ctx.activity,support,motor,object,readingPhase:ctx.readingPhase,
     provider,generation,status:'selected'});
 }
 

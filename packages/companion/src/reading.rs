@@ -85,13 +85,23 @@ pub struct ReadingSnapshot {
     pub receipt_until: Option<u64>,
 }
 
+/// Stable support actually reported by the current reading renderer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadingSupport {
+    Standing,
+    Seated,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReadingAction {
     GiftBook { book: Book },
     Select { book: BookKey },
     TakeBook,
+    // Legacy room/seat receipt.
     Seat,
+    BeginReading { support: ReadingSupport },
     Progress { unit: usize, offset: usize },
     Interrupt,
     Resume,

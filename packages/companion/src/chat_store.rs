@@ -119,7 +119,16 @@ impl ChatStore {
 
     pub fn save_life(&self, id: usize, record: &LifeRecord) -> Result<(), String> {
         let Some(dir) = self.pet_dir(id) else { return Ok(()); };
-        let bytes = serde_json::to_vec(record).map_err(|e| e.to_string())?;
+        // The current renderer owns standing support. On disk we must retain
+        // its bookmark and real history without making older readers parse a
+        // new enum variant or either reader revive this receipt after restart.
+        let bytes = if let Some(life) = record.life.rollback_safe_desktop_read()? {
+            let mut saved = record.clone();
+            saved.life = life;
+            serde_json::to_vec(&saved)
+        } else {
+            serde_json::to_vec(record)
+        }.map_err(|e| e.to_string())?;
         Self::atomic_write(&dir.join("life.json"), &bytes)
     }
 

@@ -1,6 +1,7 @@
 import {createDesktopWindowLifecycle,createExternalGroundRest} from './desktop_window_lifecycle.mjs';
 import {PluginHub} from '../../../packages/engine/plugin_hub.mjs';
 import {installDesktopActivityPresentation} from '../../../packages/engine/activity_presentation.mjs';
+import {createReadingPresentation} from './reading_presentation.mjs';
 import {createMatureFloorRestController} from '../../../packages/aqua-avatar-runtime/src/mature_floor_rest.mjs';
 import {prepareOptionalModelArt,prepareDeskModelBinding,prepareModelDynamics,createModelDeformer,drawFormCandidate} from './desktop_model_presentation.mjs';
 import {getMatureFloorRestReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
@@ -27,6 +28,7 @@ import {createToyLayer,createToyGlance} from './play_toys.mjs';
 import {advanceFlukeScene,createFlukeBubble,bodyStepElapsed,presentFlukePop} from './fluke_bubble.mjs';
 import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 import { createNavigation } from './navigation.mjs';
+import {desktopGroundActivity} from './desktop_motion_route.mjs';
 import {createGroundPresentation,groundPresentationDts} from './ground_presentation.mjs';
 import { createGroundCalibration,desktopGroundTravelReady } from './ground_scale.mjs';
 import {canResumeWalkingForm,selectWalking,selectRestProfile,standingTailBound,WALKING_PROFILE} from './walking_profile.mjs';
@@ -42,6 +44,7 @@ const previewStatus = await bootStatus.catch(()=>null);
 const walkReview = previewStatus?.groundWalkCheck;
 const desktopPlugins=new PluginHub();
 const activityDisplay=installDesktopActivityPresentation(desktopPlugins);
+const readingPresentation=createReadingPresentation({send:request=>invoke('desktop_read',request),accept:life=>applyLife({life,mood,blocked:feedBlocked},attention.observe()),report:()=>notice('阅读准备尚未确认。')});
 const attachActivity=p=>{const plan=activityDisplay.current();return p.activityPlan===plan?p:{...p,activityPlan:plan};};
 let lastActivityMotor='',neutralFootChart=null,courtesyChart=null;
 const placedGroundRest=createExternalGroundRest();
@@ -241,6 +244,11 @@ function render(view, canvas, seconds=null, displayPose=frame) {
   if(drew===true&&view===renderer&&canvas.isConnected){
     dragBody.normalDraw(displayPose,view,canvas,form);const plan=displayPose.activityPlan;
     const acknowledged=activityDisplay.observeDraw(plan,view.activityDrawReceipt(displayPose),{rendered:true,floorHeld:plan.support==='floor'&&floorSitOwner.held()});
+    // Explicit verification fixtures own their staged receipts; ordinary draws
+    // alone may acknowledge the actual source book preparation.
+    if(acknowledged&&!verifying&&walking.ordinary&&readingAnchorReady&&displayPose===frame){
+      const owner=generation,owns=()=>view===renderer&&canvas.isConnected&&activityDisplay.current()===plan&&owner===generation&&active()&&!manual&&!finishing&&!feedBlocked&&!nav.moving()&&travelReady();
+      readingPresentation.observe({plan,receipt:activityDisplay.receipt(),pose:displayPose,eligible:owns()},owns);}
     if(acknowledged&&displayPose===frame&&placedGroundRest.pending())placedGroundRest.observe({pose:frame,plan,receipt:activityDisplay.receipt(),
       eligible:freeStandingBody()&&!touchReflexOwner&&!airSight&&!pendingFloorAction&&$('.pet-dock').hidden});
   }
@@ -609,6 +617,9 @@ async function applyLife(result, observation) {
   if(blocked){clearTouch();toyGlance.cancel();toyLayer?.clear();}
   describeMotion(life, blocked);
   if (manual || (!active() && !verifying)) return;
+  if(walking.ordinary&&!life.motion&&!nav.moving()&&plan.status==='selected'&&desktopGroundActivity(plan.activity)&&(!nav.atSupportLine()||engine.getState().frame.locomotion!=='ground')){
+    await nav.sync({finishGroundSupport:true,anchorGround:true});if(plan!==activityDisplay.current())return;
+  }
   if (mood !== result.mood) {
     mood = result.mood;
     currentLife = null;
@@ -761,7 +772,7 @@ async function posture(action) {
   manual = false;
   currentLife = null;
   try {
-    if (walking.ordinary&&action==='stroll')await nav.sync({finishGroundSupport:true,anchorGround:true});
+    if (walking.ordinary&&desktopGroundActivity(action,true))await nav.sync({finishGroundSupport:true,anchorGround:true});
     else if (nav.moving() || finishing) await nav.sync({finishGroundSupport:true});
     if (token !== generation) return;
     const life = await invoke('desktop_posture', { action });

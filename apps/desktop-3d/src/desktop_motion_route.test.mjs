@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createMotionEngine} from '../../../packages/motion-engine/index.mjs';
 import {createNavigation} from './navigation.mjs';
-import {createDesktopSupportPlane,desktopLifeRoute} from './desktop_motion_route.mjs';
+import {createDesktopSupportPlane,desktopLifeRoute,desktopGroundActivity} from './desktop_motion_route.mjs';
 import {followLife} from './autonomous_motion.mjs';
 
 test('native desk line is measured, not the absolute desktop bottom',()=>{
@@ -85,4 +85,19 @@ test('physical ordinary ACK cannot accept the legacy dozens-of-pixels error',asy
   await nav.sync();nav.setGroundSpan(4,point,px);nav.move([.6,.35],{prompt:'walk'},'walk');
   const r=await nav.follow({rootPosition:[.1,0,0],locomotion:'ground',routeSupport:{settled:false}});
   assert.equal(r.accepted,false);assert.equal(nav.moving(),false);assert.equal(nav.arrived(),false);assert.equal(notices.length,1);
+});
+
+
+test('actual aerial travel can idle; a ground activity adopts the existing screen position without window motion',async()=>{
+ const engine=createMotionEngine();let at=[.4,.35],writes=[];
+ const nav=createNavigation(engine,async target=>target?(writes.push(target),at=target):at,assert.fail,.02,{localGround:true});
+ await nav.sync();nav.move([.5,.64],{prompt:'swim'},'travel');
+ for(let i=0;i<1000&&nav.moving();i++)await nav.follow(engine.step(1/60));
+ assert(nav.arrived());assert.equal(engine.getState().frame.locomotion,'swim');
+ assert.equal(desktopGroundActivity('idle'),false);assert.equal(desktopGroundActivity('invite',true),false);
+ const before=at.slice(),count=writes.length;assert.equal(desktopGroundActivity('read'),true);
+ await nav.sync({finishGroundSupport:true,anchorGround:true});
+ assert.equal(nav.supportLine(),before[1]);assert.deepEqual(at,before);assert.equal(writes.length,count);
+ assert.equal(engine.getState().frame.rootPosition[1],0);assert.equal(engine.getState().frame.locomotion,'ground');
+ for(const action of ['idle','stroll','nap','sit','eat','read'])assert.equal(desktopGroundActivity(action,true),true);
 });
