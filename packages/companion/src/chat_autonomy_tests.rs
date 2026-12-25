@@ -687,9 +687,11 @@ fn desktop_touch_wakes_confirmed_nap_but_not_rejected_or_awake_touch() {
         let chat=Chat::new(None,ChatStore::in_memory(),true,Arc::new(|_,_|{}));
         chat.enable_desktop_actions(1).unwrap();
         chat.set_form(1,form);
+        let before_sleep=chat.world_context(1).unwrap().0.life.revision;
         let sleeping=chat.desktop_action(1,"nap",context()).unwrap();
         assert_eq!(sleeping.posture,"nap");
-        let stale=chat.record_desktop_touch(1,"pet",Some(sleeping.revision+1)).unwrap();
+        assert!(sleeping.revision>before_sleep);
+        let stale=chat.record_desktop_touch(1,"pet",Some(before_sleep)).unwrap();
         assert!(!stale.0 && !stale.2);
         assert_eq!(chat.world_context(1).unwrap().0.life.posture,"nap");
         let woke=chat.record_desktop_touch(1,"pet",Some(sleeping.revision)).unwrap();

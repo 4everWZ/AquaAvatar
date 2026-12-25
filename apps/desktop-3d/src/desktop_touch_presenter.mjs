@@ -111,16 +111,20 @@ export function createDesktopTouchPresenter({engine,invoke,read,surface,eligible
       }
     },
     prepareTouch:(point,trustedRelease=false)=>{
+      // The platform settles singles after its double-click window. Even a
+      // sleeping or otherwise unpreviewable surface belongs to that life revision.
+      const c=context();
+      point={...point,releaseLife:{owner:c.owner,epoch:c.epoch,revision:c.revision}};
       if(confirmedHeadRegion(point)){
         // No cursor-directed glance here: a face flinch, a fin stroke and a
         // crown tilt have distinct directions and keep any current book grip.
         // The release preview is reversible and spends no mood or chat credit.
-        const token=gate.capture(point,context(),null);
+        const token=gate.capture(point,c,null);
         return token?{...point,bodyAttention:token,trustedRelease}:point;
       }
       const s=read();
       if(point.part==='body'){
-        const c=context(),p=s.frame.rootPosition;
+        const p=s.frame.rootPosition;
         const cue=c.eligible&&!s.edgeSight&&!s.toySight?s.renderer.bodyTouchSight([point.x,point.y],[p[0],p[1]+EYE_HEIGHT,p[2]],s.form==='mature'&&s.currentPosture==='read'):null;
         const token=gate.capture(point,c,cue);return token?{...point,bodyAttention:token,trustedRelease}:point;
       }
@@ -131,13 +135,14 @@ export function createDesktopTouchPresenter({engine,invoke,read,surface,eligible
       return {...point,localTouch:{epoch,owner,limiter,yaw,leaf},...(bodyAttention?{bodyAttention}:{})};
     },
     touch: async (kind,point) => {
+      const c=context(),release=point?.releaseLife??c,revision=release.revision;
+      if(!release.owner||!Number.isSafeInteger(revision)||revision<1||release.owner!==c.owner||release.epoch!==c.epoch||revision!==c.revision)return;
       effects.wake('native-touch');
       const saved=point?.localTouch,body=point?.bodyAttention,s=read();
       if(saved&&(saved.epoch!==s.epoch||saved.owner!==s.renderer||saved.limiter!==s.limiter))return;
       if(body&&!gate.claim(body,context())){reflex.cancel(body);gaze.clear(body);return;}
       if(gestureCheck)gestureCheck.attempts++;
       timing({kind:'attempt',at:performance.now()});
-      if(!body)effects.interruptPrivateTouch();
       const {sequence:beforeTouch,epoch,renderer:owner,limiter,frame}=read(),sample=contactCheck?.current;
       const yaw=saved?.yaw??frame?.rootYaw??0;
       // Use the hit tested at release, rather than raycasting the moved tail
@@ -145,7 +150,7 @@ export function createDesktopTouchPresenter({engine,invoke,read,surface,eligible
       const leaf=saved?saved.leaf:kind==='tail'&&point&&limiter?.supportsLeafPressure?owner?.pickElasticLeaf?.(point.x,point.y):null;
       if(sample)sample.kind=kind;
       let result;
-      try{result=await invoke('desktop_touch',body?{kind,revision:body.revision}:{kind});}
+      try{result=await invoke('desktop_touch',{kind,revision});}
       catch(error){if(body){gate.finish(body,context(),false);reflex.cancel(body);gaze.clear(body);}throw error;}
       if(gestureCheck){gestureCheck.receipts++;if(result.accepted)gestureCheck.accepted++;}
       timing({kind:'receipt',at:performance.now(),accepted:result.accepted===true});
@@ -153,14 +158,14 @@ export function createDesktopTouchPresenter({engine,invoke,read,surface,eligible
       const currentBody=!body||gate.finish(body,context(),result.accepted&&beforeTouch===read().sequence);
       if(body)gaze.clear(body);
       const now=read();
-      if(!currentBody||!result.accepted||epoch!==now.epoch||owner!==now.renderer||now.loading||now.hidden||now.paused||now.editing||now.dragging){reflex.cancel(body);return;}
+      if(!currentBody||!result.accepted||revision!==context().revision||epoch!==now.epoch||owner!==now.renderer||now.loading||now.hidden||now.paused||now.editing||now.dragging){reflex.cancel(body);return;}
       // Record the mood for the next deliberate action; keep the currently carried
       // book, supported stance, attention contract and current route intact.
+      effects.interruptPrivateTouch();
       if(leaf&&limiter===now.limiter)limiter.noteElasticHit(leaf,.65,yaw);
       effects.acceptMood(result.mood);
       const local=point?.detail?{...point.detail,gesture:point.gesture??'tap',dwellMs:point.dwellMs,mood:result.mood}:undefined;
       if(body){
-        effects.interruptPrivateTouch();
         const previewToken=reflex.owner()===body?body:undefined;
         const accepted=engine.noteTouch(kind,{...local,previewToken,attentionOnly:true,side:local?local.side??null:body.cue?.side??null});
         if(previewToken){if(!accepted)reflex.cancel(body);else reflex.set(null);}

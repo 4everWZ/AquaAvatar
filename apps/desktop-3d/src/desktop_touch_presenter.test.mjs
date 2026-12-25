@@ -3,16 +3,17 @@ import assert from 'node:assert/strict';
 import {PluginHub} from '../../../packages/engine/plugin_hub.mjs';
 import {installDesktopContactPolicy,createDesktopTouchPresenter,createOwnedDrag,readEditorInk,offerStableVisit} from './desktop_touch_presenter.mjs';
 import {createBodyTouchGate} from './body_touch_attention.mjs';
+import {tapArbiter} from './pet_gesture.mjs';
 import {prepareOptionalModelArt,prepareDeskModelBinding} from './desktop_model_presentation.mjs';
 import {runDesktopVerification} from './desktop_verification_host.mjs';
 
 const torso={broadPart:'body',region:'torso',side:null};
 const point={part:'body',x:.4,y:.5,detail:torso};
 function harness(invoke=async()=>({accepted:true,mood:'calm'})){
-  const events=[],ticks=[],gestures={attempts:0,receipts:0,accepted:0},sample={alpha:[]},state={active:true,epoch:3,sequence:0,grant:11,frame:{rootPosition:[0,0,0],rootYaw:0},limiter:{},form:'mature',currentPosture:'read',mood:'old'};
+  const events=[],ticks=[],gestures={attempts:0,receipts:0,accepted:0},sample={alpha:[]},state={active:true,epoch:3,revision:5,previewEligible:true,sequence:0,grant:11,frame:{rootPosition:[0,0,0],rootYaw:0},limiter:{},form:'mature',currentPosture:'read',mood:'old'};
   let hits=0,reflexOwner=null;
   state.renderer={contactAt(){hits++;return {part:'body',detail:torso,alpha:255};},contactsOnRow:()=>[{part:'prop'},{part:'body'}],bodyTouchSight:()=>({side:'L',target:[-.1,.6,.3],raisedFromBook:true})};
-  const g=createBodyTouchGate({now:()=>0}),context=()=>({eligible:true,owner:state.renderer,limiter:state.limiter,epoch:state.epoch,revision:5,posture:state.currentPosture});
+  const g=createBodyTouchGate({now:()=>0}),context=()=>({eligible:state.previewEligible,owner:state.renderer,limiter:state.limiter,epoch:state.epoch,revision:state.revision,posture:state.currentPosture});
   const presenter=createDesktopTouchPresenter({
     engine:{previewTouch:(token,d)=>{events.push(['preview-reflex',d]);return true;},noteTouch:(kind,opt)=>{events.push(['actuator',kind,opt]);return true;},passiveTouch:d=>{events.push(['passive',d]);return true;}},
     invoke,read:()=>({...state}),surface:()=>({renderer:state.renderer,frame:state.frame}),eligible:()=>state.active,
@@ -51,6 +52,40 @@ test('native receipt and passive permission cannot actuate a replaced render epo
   const start=harness(()=>new Promise(res=>done=res)),r=start.presenter;
   const passive=r.onPassiveGesture({detail:torso,kind:'rub',point,dwellMs:30});start.state.grant++;done(true);await passive;
   assert.equal(start.events.some(x=>x[0]==='passive'),false);assert.deepEqual(start.ticks,['passiveRecognized','passivePermission']);
+});
+test('an old fluke tap cannot wake a new nap; a current tap wakes once and leaves double-click arbitration alone',async()=>{
+  const calls=[];let domainRevision=6,asleep=true;
+  const h=harness(async(name,args)=>{
+    calls.push([name,args]);
+    const accepted=args.revision==null||args.revision===domainRevision;
+    const woke=accepted&&asleep;if(woke){asleep=false;domainRevision++;}
+    return {accepted,woke,mood:'calm'};
+  }),p=h.presenter;
+  const leaf={part:'tail',x:.27,y:.8,detail:{broadPart:'tail',region:'leaf',side:'L'}};
+  const old=p.prepareTouch(leaf,true);assert.ok(!old.bodyAttention); // Mature fluke has no Q book/leaf preview.
+  await p.touch('tail',old);
+  assert.deepEqual(calls,[['desktop_touch',{kind:'tail',revision:5}]]);assert.equal(asleep,true);
+  assert.equal(h.state.sequence,0);assert.equal(h.events.some(([k])=>['poll','actuator','mood'].includes(k)),false);
+  h.state.revision=6;h.state.currentPosture='nap';h.state.previewEligible=false;
+  const current=p.prepareTouch({...point,part:'head',detail:{broadPart:'head',region:'fin',side:'R'}},true);
+  assert.ok(p.validTouch(current));assert.ok(!current.bodyAttention);assert.equal(calls.length,1);
+  const canvas={},click=()=>({canvas,part:'head',point:p.prepareTouch(current,true)});let opens=0;
+  const arb=tapArbiter({doubleClickMs:500,now:()=>0,later:()=>1,clear:()=>{},valid:e=>p.validTouch(e.point),
+    reflect:e=>p.reflect('pet',e.point),settle:e=>p.touch('pet',e.point),discard:e=>p.discardTouch(e.point),open:()=>{opens++;}});
+  arb.tap(click());arb.hold(click());arb.tap(click());assert.ok(arb.double(click()));
+  assert.equal(opens,1);assert.equal(calls.length,1);assert.equal(asleep,true);
+  await p.touch('pet',current);
+  assert.deepEqual(calls.at(-1),['desktop_touch',{kind:'pet',revision:6}]);assert.equal(asleep,false);
+  assert.equal(h.events.filter(([k])=>k==='actuator').length,1);assert.equal(h.events.filter(([k])=>k==='poll').length,1);
+});
+test('delayed coarse touches cannot interrupt a replaced visible owner before dispatch or after its reply',async()=>{
+  let finish;const calls=[],h=harness((name,args)=>{calls.push(args);return new Promise(resolve=>finish=resolve);}),p=h.presenter;
+  h.state.previewEligible=false;h.state.currentPosture='nap';
+  const old=p.prepareTouch(point,true);h.state.revision++;h.state.currentPosture='read';
+  await p.touch('poke',old);assert.deepEqual(calls,[]);assert.equal(h.state.sequence,0);
+  const fresh=p.prepareTouch(point,true),pending=p.touch('poke',fresh);assert.equal(calls[0].revision,6);
+  h.state.revision++;finish({accepted:true,woke:true,mood:'calm'});await pending;
+  assert.equal(h.state.sequence,0);assert.equal(h.events.some(([k])=>['poll','actuator','mood'].includes(k)),false);
 });
 test('owned drag keeps interruption before native begin and resumes even on failure',async()=>{
   const order=[],request=async(name,p)=>{order.push(p.action);return {token:2};};

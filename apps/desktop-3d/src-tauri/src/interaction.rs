@@ -233,12 +233,12 @@ pub fn desktop_cursor(window: Window) -> Result<Option<[f64; 2]>, String> {
 
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
-pub fn desktop_touch(state: State<'_, DesktopHostState>, kind: String, revision: Option<u64>) -> Result<serde_json::Value, String> {
+pub fn desktop_touch(state: State<'_, DesktopHostState>, kind: String, revision: u64) -> Result<serde_json::Value, String> {
     if !matches!(kind.as_str(), "pet" | "poke" | "tail") {
         return Err("未知接触。".into());
     }
-    super::bubble_edge::host::cancel_lean(&state);
-    let (accepted,mood,woke)=state.chat.record_desktop_touch(1,&kind,revision).ok_or_else(|| "状态不可用。".to_owned())?;
+    let (accepted,mood,woke)=state.chat.record_desktop_touch(1,&kind,Some(revision)).ok_or_else(|| "状态不可用。".to_owned())?;
+    if accepted { super::bubble_edge::host::cancel_lean(&state); }
     Ok(serde_json::json!({"accepted":accepted,"mood":mood,"woke":woke}))
 }
 
