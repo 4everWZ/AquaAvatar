@@ -7,30 +7,31 @@ export {base,clampScale};
 
 // WebGL readPixels is bottom-up. This samples only the owned character canvas,
 // not the native window, other applications, room/stage layers or the toolbar.
-export function visibleInkBounds(rgba, width, height, threshold=6) {
-  if (!width || !height || rgba?.length !== width*height*4) return null;
+export function visibleInkBounds(rgba, width, height, threshold=6, origin="bottom-left") {
+  if (!width || !height || rgba?.length !== width*height*4 || !["top-left","bottom-left"].includes(origin)) return null;
   let left=width, right=-1, bottom=height, top=-1;
   for(let y=0, i=3;y<height;y++) for(let x=0;x<width;x++,i+=4){
     if(rgba[i]<=threshold) continue;
     left=Math.min(left,x);right=Math.max(right,x);bottom=Math.min(bottom,y);top=Math.max(top,y);
   }
   if(right<left || top<bottom) return null;
-  return { left:left/width, top:(height-1-top)/height, right:(right+1)/width, bottom:(height-bottom)/height };
+  return { left:left/width, top:origin==="top-left"?bottom/height:(height-1-top)/height, right:(right+1)/width, bottom:origin==="top-left"?(top+1)/height:(height-bottom)/height };
 }
 
 // One frozen pose gives a stable editor rect. Margin includes the old 11px
 // outline inset and corner grips. Minimum width leaves room for the existing controls.
 // A compact frozen own-canvas alpha mask, never a desktop screenshot. Sample
 // once on edit entry / resize / form switch, then lookup in O(1).
-export function editorInkSnapshot(rgba,width,height,threshold=6) {
-  const bounds=visibleInkBounds(rgba,width,height,threshold);
+export function editorInkSnapshot(rgba,width,height,threshold=6,origin="bottom-left") {
+  const bounds=visibleInkBounds(rgba,width,height,threshold,origin);
   if(!bounds)return null;
   const mask=new Uint8Array(width*height);
   for(let i=0;i<mask.length;i++)mask[i]=rgba[i*4+3]>threshold?1:0;
   return {...bounds, hit(point){
     if(!point || !Number.isFinite(point[0]) || !Number.isFinite(point[1]) ||
       point[0]<0 || point[0]>=1 || point[1]<0 || point[1]>=1)return false;
-    return mask[(height-1-Math.floor(point[1]*height))*width+Math.floor(point[0]*width)]===1;
+    const row=Math.floor(point[1]*height);
+    return mask[(origin==="top-left"?row:height-1-row)*width+Math.floor(point[0]*width)]===1;
   }};
 }
 

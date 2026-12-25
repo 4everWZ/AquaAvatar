@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {drawFormCandidate,createFormSwitch} from './desktop_model_presentation.mjs';
+import {readEditorInk} from './desktop_touch_presenter.mjs';
 import {certifyWebGLFrame} from '../../../packages/aqua-avatar-runtime/src/webgl_frame_receipt.mjs';
 
 test('detached candidate requires real backend receipt, no old prop and actual raster',()=>{
@@ -45,4 +46,16 @@ test('a late post-commit error does not resurrect the previous view',async()=>{
  const sw=createFormSwitch({available:()=>true,inspect:()=>current,isCurrent:v=>current===v,
    attempt:async(next)=>{calls.push(next);current={form:next};throw Error('after commit');},recovered:()=>assert.fail('must not restore after publication')});
  await assert.rejects(sw('mature'),/after commit/);assert.deepEqual(calls,['mature']);
+});
+
+test('editor reads the actual current backend pixels with explicit origin; no concrete context',()=>{
+ const frame={},canvas={width:0,height:0,getContext:()=>{throw Error('host must not read backend context');}};
+ const rgba=new Uint8Array(4*3*4);rgba[(1*4+2)*4+3]=255;rgba[(0*4+2)*4+3]=255;
+ let selected=null,reads=0;
+ const backend={render:pose=>{selected=pose;return true;},readFramePixels:pose=>{++reads;return {pose:selected,width:4,height:3,rgba,origin:'top-left'};},editorScaleAnchor:()=>({kind:'sole',point:[.625,.5]})};
+ const ink=readEditorInk({renderer:backend,frame,canvas,width:4,height:3,dpr:1});
+ assert.deepEqual([ink.left,ink.top,ink.right,ink.bottom],[.5,0,.75,2/3]);assert.equal(ink.hit([.625,.1]),true);assert.equal(ink.hit([.625,.9]),false);assert.equal(ink.anchor.kind,'sole');
+ assert.equal(reads,1);
+ backend.readFramePixels=()=>({pose:{},width:4,height:3,rgba,origin:'top-left'});
+ assert.equal(readEditorInk({renderer:backend,frame,canvas,width:4,height:3,dpr:1}),null);
 });

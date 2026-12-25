@@ -192,11 +192,10 @@ export function readEditorInk({renderer,frame,canvas,width,height,dpr}) {
   // The edit freeze avoids sampling a moving silhouette each frame.
   const w=Math.round(width*Math.min(dpr,2)),h=Math.round(height*Math.min(dpr,2));
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
-  renderer.render(frame);
-  const gl=canvas.getContext('webgl2'), rgba=new Uint8Array(canvas.width*canvas.height*4);
-  gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
-  if(gl.getError()!==gl.NO_ERROR)return null;
-  const ink=editorInkSnapshot(rgba,canvas.width,canvas.height);
+  if(renderer.render(frame)!==true)return null;
+  const pixels=renderer.readFramePixels?.(frame);
+  if(pixels?.pose!==frame||pixels.width!==w||pixels.height!==h||!["top-left","bottom-left"].includes(pixels.origin))return null;
+  const ink=editorInkSnapshot(pixels.rgba,w,h,undefined,pixels.origin);
   if(!ink)return null;
   const support=renderer.editorScaleAnchor();
   const candidate=support?.point;
