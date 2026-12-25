@@ -4,6 +4,7 @@ import {PluginHub,PluginRegistry} from './plugin_hub.mjs';
 import {installContactMotionPolicy} from './contact_motion_policy.mjs';
 import {regionalContact} from '../../plugins/motion/regional_contact.mjs';
 import {createCheekPhrase} from '../motion-engine/cheek_phrase.mjs';
+import {createQCourtesy} from '../motion-engine/q_courtesy.mjs';
 import {createMotionEngine} from '../motion-engine/index.mjs';
 
 const alternate=(id,choose)=>({meta:{id,name:id,domain:'motion_policy',capabilities:['contact:free_hand']},choose});
@@ -102,4 +103,43 @@ test('Q grooming uses the selected independent regional decision and loses a cur
  port.select('regional_contact');hub.setConfig('motion_policy','regional_contact',{groom:'gentle_lean'});assert(!tick(30).qAffection);
  reset();engine.passiveTouch(input);assert(tick(25).qAffection);
  engine.setQAffectionEnabled(false);assert(!tick(1).qAffection); // form hard retirement
+});
+
+test('optional confirmed social visit uses one revocable strategy without changing existing hover or contact',async()=>{
+ const hub=new PluginHub(),port=installContactMotionPolicy(hub,[regionalContact],regionalContact.meta.id),e=createMotionEngine({autoBlink:false,restYaw:0});
+ e.setIntent({prompt:'idle',spatialTarget:[0,0,0]});e.setQCourtesyEnabled(true,()=>port.acquire('social:acknowledge_visit'));for(let i=0;i<240;i++)e.step(1/60);
+ const visit={kind:'visit',source:'passive-visit',gesture:'hover',serial:1,region:'shoulder',side:'L',dwellMs:1200,mood:'calm'};
+ assert.equal(e.offerQCourtesy(visit,()=>true),false);assert.equal(e.qCourtesyActive(),false);
+ hub.setConfig('motion_policy','regional_contact',{visit:'courtesy'});
+ assert.equal(e.offerQCourtesy({...visit,serial:2,side:null},()=>true),false);assert.equal(e.offerQCourtesy({...visit,serial:2},()=>false),false);
+ assert.ok(e.offerQCourtesy({...visit,serial:3},()=>true));assert(e.qCourtesyActive());
+ for(let i=0;i<84;i++){const f=e.step(1/60);assert.equal(f.qCourtesy.side,'L');assert.equal(f.tactile,undefined);}
+ hub.setEnabled('motion_policy','regional_contact',false);assert.equal(e.step(1/60).qCourtesy.phase,'release');
+ const returned=e.releaseQCourtesy();e.setIntent({prompt:'read',spatialTarget:[0,0,0]});
+ for(let i=0;e.qCourtesyActive()&&i<35;i++)assert.equal(e.step(1/60).activityPose.read,0);
+ assert.equal(await returned,true);assert(!e.qCourtesyActive());
+ hub.setEnabled('motion_policy','regional_contact',true);for(let i=0;i<80;i++)e.step(1/60);assert(e.getState().frame.activityPose.read>.95);
+ assert.equal(e.offerQCourtesy({...visit,serial:4},()=>true),false);
+ e.setQCourtesyEnabled(false);assert.equal(e.getState().frame.qCourtesy,undefined);
+});
+
+test('new real no-button rub retains fast tactile response but cannot acquire a competing whole-body courtesy/groom phrase',()=>{
+ const hub=new PluginHub(),port=installContactMotionPolicy(hub,[regionalContact],regionalContact.meta.id),e=createMotionEngine({restYaw:0,autoBlink:false});
+ hub.setConfig('motion_policy','regional_contact',{visit:'courtesy'});
+ e.setIntent({prompt:'idle',spatialTarget:[0,0,0]});e.setQCourtesyEnabled(true,()=>port.acquire('social:acknowledge_visit'));e.setQAffectionEnabled(true,()=>port.acquire('contact:groom'));for(let i=0;i<240;i++)e.step(1/60);
+ assert(e.offerQCourtesy({kind:'visit',source:'passive-visit',gesture:'hover',serial:1,side:'L',region:'shoulder',dwellMs:1200,mood:'calm'},()=>true));
+ for(let i=0;i<84;i++)e.step(1/60);
+ assert(e.passiveTouch({region:'hair',side:'R',gesture:'rub',source:'passive-skin',posture:'idle',dwellMs:500,tempo:.25,mood:'calm'}));
+ let f=e.step(1/60);assert.equal(f.qCourtesy.phase,'release');assert.equal(f.tactile.region,'hair');
+ let amount=f.tactile.amount;for(let i=0;i<45;i++){f=e.step(1/60);assert.equal(f.qAffection,undefined);amount=Math.max(amount,f.tactile?.amount??0);}
+ assert(amount>.2);assert(!e.qCourtesyActive());
+});
+
+test('a planted flag without a measured foot height does not start a visit', () => {
+  const q = createQCourtesy();
+  q.enable(true, () => { throw Error('unconfirmed support must not request a policy'); });
+  const contact = {kind:'visit', source:'passive-visit', gesture:'hover', serial:1, region:'sleeve',
+    side:'L', dwellMs:1200, mood:'calm'};
+  assert.equal(q.offer(contact, quiet(), () => true), false);
+  assert.equal(q.active(), false);
 });

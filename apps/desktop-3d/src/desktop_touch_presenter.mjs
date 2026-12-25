@@ -70,6 +70,8 @@ export function createDesktopTouchPresenter({engine,invoke,read,surface,eligible
     },
     releaseLeafHold:entry=>{if(entry?.attention){gate.discard(entry.attention);gaze.clear(entry.attention);}const released=entry?.limiter.releaseElasticHold(entry.ticket);if(released&&gestureCheck&&"leafReleases" in gestureCheck)gestureCheck.leafReleases++;return released;},
     contactDetail:ownedDetail,
+    visitAcknowledgement:flags.qCourtesyCandidate===true,
+    cancelVisit:effects.cancelVisit,
     canPassiveGesture:eligible,
     passiveFixture:flags.anatomicalPassiveLivePath===true,
     passiveDiagnostic:flags.anatomicalPassiveDiagnostic===true?e=>timing(e):undefined,
@@ -89,7 +91,9 @@ export function createDesktopTouchPresenter({engine,invoke,read,surface,eligible
       if(hit?.region!==detail.region||hit?.side!==detail.side)return;
       // Only this accepted no-button surface route supplies the input fact;
       // model and generation admission belongs to the registered motor policy.
-      if(engine.passiveTouch({...detail,gesture:kind,dwellMs,continuation,tempo,mood:now.mood,source:'passive-skin',posture:now.currentPosture})){
+      const courtesy=kind==='hover'&&event.visit?.current?.()===true&&effects.offerVisit?.({kind:'visit',source:'passive-visit',gesture:'hover',serial:event.visit.serial,region:detail.region,side:detail.side,dwellMs,mood:now.mood})===true;
+      if(courtesy)witness?.({kind:'socialVisitActuator',at:performance.now(),side:detail.side,region:detail.region,serial:event.visit.serial});
+      if(courtesy||engine.passiveTouch({...detail,gesture:kind,dwellMs,continuation,tempo,mood:now.mood,source:'passive-skin',posture:now.currentPosture})){
         witness?.({kind:'passiveActuator',at:performance.now(),gesture:kind,region:detail.region,side:detail.side,continuation:continuation===true,dwellMs});
         effects.wake('skin-gesture');
         if(gestureCheck)gestureCheck.passive=(gestureCheck.passive??0)+1;
@@ -183,3 +187,13 @@ export function readEditorInk({renderer,frame,canvas,width,height,dpr}) {
   return {...ink,anchor:within?support:{kind:'body',point:[(ink.left+ink.right)/2,(ink.top+ink.bottom)/2]}};
 }
 export {createOwnedDrag} from './owned_drag_response.mjs';
+
+// Observe the same current plan and submitted no-prop receipt before offering
+// a side-directed visit. Recheck that lease, not the old screen point, once the
+// character itself starts moving.
+export function offerStableVisit(event,{snapshot,eligible,chart,offer}){
+ const token=snapshot(),{plan,receipt,frame,geometry}=token;
+ if(!eligible(token)||!receipt||receipt.plan!==plan||receipt.object!==null||!geometry)return false;
+ const calibrated=chart(frame);
+ return calibrated?.ready===true&&calibrated.rootCount===14&&offer(event,()=>eligible(token));
+}

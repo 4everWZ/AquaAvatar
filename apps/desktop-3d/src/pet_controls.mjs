@@ -60,7 +60,7 @@ export function installControls(ui) {
     },error=>{if(dragPress===d)finishDrag(d.id);ui.error(error);});
   }
   const passive=passivePetGesture();
-  let mouse=null,motionSerial=0,usedMotion=0,passiveSpan=null;
+  let mouse=null,motionSerial=0,usedMotion=0,passiveSpan=null,visitSerial=0,visitEpoch=0; const visitEnabled=ui.visitAcknowledgement===true;
   const reactionNow=()=>ui.verifying&&ui.passiveNow?ui.passiveNow():performance.now();
   const hasPassive=()=>typeof ui.contactDetail==='function'&&typeof ui.onPassiveGesture==='function';
   const diag=ui.passiveDiagnostic;
@@ -69,6 +69,7 @@ export function installControls(ui) {
   const resetPassive=(reason='unspecified',e=null)=>{
     if(diag)diag({kind:'passiveReset',at:performance.now(),reason:typeof reason==='string'?reason:reason?.type??'event',hadMouse:!!mouse,serial:motionSerial,used:usedMotion,mouseCanvasId:canvasId(mouse?.canvas),currentCanvasId:canvasId($('canvas')),
       ...(e?{eventType:e.type,trusted:e.isTrusted,mouseType:e.pointerType??null,buttons:e.buttons??null,canvas:e.target===$('canvas'),related:e.relatedTarget===null?'null':e.relatedTarget===$('canvas')?'canvas':e.relatedTarget?.tagName??'other'}:{})});
+    if(visitEnabled){visitEpoch++;if(['pointerdown','dblclick','drag-release','dragenter','blur','screen-origin-or-canvas','pointerout','pointerleave','pointercancel','cursor-busy','probe-hidden','host-clearTouch'].includes(typeof reason==='string'?reason:reason?.type)||String(reason).startsWith('command:'))ui.cancelVisit?.();}
     passive.reset();mouse=null;usedMotion=motionSerial;passiveSpan=null;
   };
   // A detail belongs to the same visible skin ray as its coarse part. Keep
@@ -462,7 +463,7 @@ export function installControls(ui) {
     const position=[point[0]*innerWidth,point[1]*innerHeight];
     const sampleDelta=Math.hypot(position[0]-mouse.client[0],position[1]-mouse.client[1]);
     if(sampleDelta>4){if(diag)diag({kind:'positionMismatch',sampleDelta});resetPassive('probe-position-mismatch');return;}
-    const moved=mouse.serial>usedMotion;usedMotion=mouse.serial;
+    const moved=mouse.serial>usedMotion;usedMotion=mouse.serial;if(visitEnabled&&moved)ui.cancelVisit?.();
     const p={x:point[0],y:point[1],part:ink},detail=contactDetail(p);
     if(!detail){if(diag)diag({kind:'detailRejected',ink});resetPassive('no-detail');return;}
     if(ink==='head'&&moved&&passiveSpan===null){
@@ -473,7 +474,8 @@ export function installControls(ui) {
     if(!event)return;
     // No synthetic button, tap, relationship receipt, raw screen coordinate,
     // drag, or model call. The runtime verifies the local owner before posing.
-    try { Promise.resolve(ui.onPassiveGesture({...event,gesture:event.kind,point:p,detail})).catch(ui.error); }
+    const visit=visitEnabled&&event.kind==='hover'?{serial:++visitSerial,current:(()=>{const epoch=visitEpoch,serial=motionSerial;return()=>epoch===visitEpoch&&serial===motionSerial&&mouse?.canvas===element;})()}:null;
+    try { Promise.resolve(ui.onPassiveGesture({...event,gesture:event.kind,point:p,detail,...(visit?{visit}:{})})).catch(ui.error); }
     catch(error){ui.error(error);}
   }
   async function probe(sample) {

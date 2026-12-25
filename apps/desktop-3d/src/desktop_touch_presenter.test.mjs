@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createDesktopTouchPresenter,createOwnedDrag,readEditorInk} from './desktop_touch_presenter.mjs';
+import {createDesktopTouchPresenter,createOwnedDrag,readEditorInk,offerStableVisit} from './desktop_touch_presenter.mjs';
 import {createBodyTouchGate} from './body_touch_attention.mjs';
 import {prepareOptionalModelArt,prepareDeskModelBinding} from './desktop_model_presentation.mjs';
 import {runDesktopVerification} from './desktop_verification_host.mjs';
@@ -74,4 +74,15 @@ test('unknown or unavailable source does not read a rear chart or admit a desk a
 });
 test('a non-admitted verification name does not invoke an executable path',async()=>{
   await assert.rejects(runDesktopVerification('ordinary',{}, {invoke:()=>assert.fail('must never invoke')},{}),/Unadmitted/);
+});
+
+test('visit admission requires current no-prop receipt, exact calibrated common drape and ongoing scene lease',()=>{
+ const plan={status:'selected',activity:'idle',object:null,support:'feet'},token={plan,receipt:{plan,object:null},frame:{},geometry:true};
+ let alive=true,seen=null,ready=true,rootCount=14;
+ const opts={snapshot:()=>token,eligible:t=>alive&&t===token,chart:()=>({ready,rootCount}),offer:(e,valid)=>{seen=valid;return true;}};
+ assert(offerStableVisit({side:'L'},opts));assert(seen());
+ alive=false;assert(!seen());assert(!offerStableVisit({},opts));alive=true;
+ token.receipt={plan:{...plan},object:null};assert(!offerStableVisit({},opts));
+ token.receipt={plan,object:'book'};assert(!offerStableVisit({},opts));
+ token.receipt={plan,object:null};rootCount=13;assert(!offerStableVisit({},opts));rootCount=14;ready=false;assert(!offerStableVisit({},opts));
 });

@@ -1,8 +1,8 @@
 import {PluginRegistry} from './plugin_hub.mjs';
 
-const domain = 'motion_policy', responses = Object.freeze({'contact:free_hand':'near_face','contact:groom':'lean_in'});
+const domain = 'motion_policy', responses = Object.freeze({'contact:free_hand':'near_face','contact:groom':'lean_in','social:acknowledge_visit':'courtesy'});
 
-// Acquire at a confirmed local contact, not at draw rate. The motor receives
+// Acquire at a confirmed local contact or social visit, not at draw rate. The motor receives
 // an opaque generation and a bounded decision, never a callable host/input API.
 // A new model independently discards its old contact history in the presenter.
 export function installContactMotionPolicy(hub, strategies, initial) {

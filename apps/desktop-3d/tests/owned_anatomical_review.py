@@ -148,3 +148,27 @@ def verify_reading_page(root, profile, exit_code):
     _keep(root, 'reading-attention', report, image, verified, 'Mature reading page native gate failed')
     print('Verified actual standing Mature book-page aim, one trusted sleeve cue, recovery, page retirement and the actual six authored-tail skin witnesses.', flush=True)
     print('Tail touch: '+('actual contact and authored-rest return verified' if exit_page['tailTouch']['tested'] else 'not exposed in normal idle camera'),flush=True)
+
+
+def verify_q_courtesy(root, profile, exit_code):
+    report = _receipt(profile, exit_code, 'No structured Q courtesy receipt')
+    image = Path(profile) / 'Aqua-anatomical-live-chibi.png'
+    rows=report.get('results',[]);row=rows[0] if len(rows)==1 else {};capture=report.get('capture') or {}
+    ids=capture.get('frameIds',[])
+    good=(exit_code==0 and report.get('nativePassed') is True and report.get('qCourtesy') is True and report.get('inputMode')=='native-webview2-local-move' and report.get('buttonEvents')==0 and not report.get('issues')
+        and row.get('passed') is True and row.get('form')=='chibi' and row.get('ledger') is True and row.get('unchanged') is True and row.get('dwell',{}).get('passed') is True and row.get('dwell',{}).get('dwellMs',0)>=1200
+        and row.get('body',{}).get('passed') is True and row.get('body',{}).get('starts')==1 and row.get('body',{}).get('footMm',999)<=2 and row.get('body',{}).get('readOwner') is True
+        and row.get('reading',{}).get('stable') is True and row.get('counts',{}).get('passive')==1 and all(row.get('counts',{}).get(k)==0 for k in ('attempts','receipts','accepted','bubbleRequests','dragRequests'))
+        and capture.get('cols')==capture.get('rows')==2 and len(ids)==4 and all(a<b for a,b in zip(ids,ids[1:])) and _png(image))
+    destination = root / '.local/reviews/motion-acquisition/q-courtesy/native'
+    if not good:
+        destination /= 'rejected'
+    destination.mkdir(parents=True, exist_ok=True)
+    report['passed'] = bool(good)
+    witness = destination / 'actual-live.json'
+    witness.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+    if _png(image):
+        shutil.copyfile(image, destination / 'native-courtesy-frames.png')
+    if not good:
+        raise RuntimeError(f'Actual Q courtesy / reading handoff witness incomplete: {witness}')
+    print('Verified one actual Q sided dwell, native courtesy and release before supported reading.', flush=True)

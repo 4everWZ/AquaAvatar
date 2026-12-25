@@ -101,8 +101,8 @@ export function planLegs(bind, pose) {
       })) return null;
   const referenceWidth = Number.isFinite(pose.footReferenceHalfWidth) && pose.footReferenceHalfWidth > 0
     ? pose.footReferenceHalfWidth : .062;
-  const study=pose.phaseMotion;
-  const reference = quatEuler(0, finite(pose.rootYaw), 0);
+  const study=pose.phaseMotion,courtesy=bind.pelvisDrape?.size===14?pose.qCourtesy:null;
+  const reference = quatEuler(0, finite(pose.rootYaw), 0),courtesyHip=courtesy?quatMul(reference,quatEuler(courtesy.pitch,courtesy.yaw,courtesy.roll)):null;
   const forward = rotateVector(reference, [0, 0, 1]);
   const right = rotateVector(reference, [1, 0, 0]);
   const pivot = bind.legPivot;
@@ -126,6 +126,7 @@ export function planLegs(bind, pose) {
   const footRocker=localTouch?sampleRockerProfile(bind.touchRocker[touchSide],-(.32+.03*Math.max(0,Math.min(1,finite(t.guard))))*Math.max(0,Math.min(1,finite(t.roll)))):null;
   const rocker=pose.strideProgression;
   const pelvisShift=study?multiply(right,study.lateral):(gait||lean||rocker||pose.stanceTransfer!=null?multiply(right,Math.max(-legLength*(pose.stanceTransfer!=null?.13:.08),Math.min(legLength*(pose.stanceTransfer!=null?.13:.08),(finite(pose.stanceTransfer??gait?.lateral)+lean)*scale+finite(pose.stanceTransfer!=null?0:rocker?.lateral)))):[0,0,0]);
+  if(courtesy){const shifted=rotateVector(reference,[courtesy.shiftX,0,courtesy.shiftZ]);for(let k=0;k<3;k++)pelvisShift[k]+=shifted[k];pelvisOffset+=courtesy.drop;}
   if(localTouch){const shift=Math.min(legLength*.075,Math.abs(bind.legs.R.positions[2][0]-bind.legs.L.positions[2][0])*.26)*touchAmount;for(let k=0;k<3;k++)pelvisShift[k]+=right[k]*(touchSide==='L'?shift:-shift);pelvisOffset-=legLength*.014*touchAmount;}
   if(gait)pelvisOffset+=Math.max(-legLength*.036,Math.min(0,finite(gait.compression)*legLength));
   if(rocker)pelvisOffset+=Math.max(-legLength*.05,Math.min(0,finite(rocker.pelvisY)));
@@ -153,7 +154,7 @@ export function planLegs(bind, pose) {
     let target = [ankle[0] + (foot.x-root[0]-restX)*scale, ankle[1]+footHeight, stanceZ+(foot.z-root[2])*scale];
     const roll=rocker?.feet?.[side]??(localTouch&&side===touchSide?footRocker:null);
     if(roll){const fw=rotateVector(reference,[roll.dir[0],0,roll.dir[1]]);target=add(target,[fw[0]*roll.ahead,roll.up,fw[2]*roll.ahead]);}
-    const hip = add(add(pivot, rotateVector(study?.hipDelta??reference, subtract(binding.positions[0], pivot))),pelvisShift);
+    const hip = add(add(pivot, rotateVector(study?.hipDelta??courtesyHip??reference, subtract(binding.positions[0], pivot))),pelvisShift);
     const step = side === 'L' ? progress(seated, .025, .46) : progress(seated, .46, .895);
     // Establish both feet in front of the seat by transferring one support
     // at a time. Reversing the continuous progression also reverses this
@@ -262,6 +263,7 @@ export function planArm(binding, upper, parentWorld, pose, side, folded, mouth, 
     const clear=rotateVector(reference,[sign*armLength*.020,armLength*.25,armLength*.29]);
     target=add(target,multiply(clear,freeArm));
   }
+  if(!folded&&pose.qCourtesy&&!pose.toyReach&&!pose.ownedForearmSupport&&!pose.ownedForearmEgress){const w=pose.qCourtesy.arm*(1-activityTakeover);target=add(target,rotateVector(reference,[sign*w,.18*w,-.32*w]));}
   if (task) {
     const centerX = -binding.positions[0][0];
     const lap = [centerX+sign*armLength*.22, -armLength*.58, armLength*.66];

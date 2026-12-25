@@ -1,13 +1,16 @@
-// This policy chooses a response to confirmed local contact. It does not read
+// This policy chooses a response to accepted local contact or a distinct social visit. It does not read
 // the pointer, own a joint, or change the life/permission record.
 export const regionalContact = Object.freeze({
   meta: Object.freeze({
-    id: 'regional_contact', name: 'Repeat-touch response', domain: 'motion_policy',
-    capabilities: ['contact:free_hand','contact:groom'], config_schema: {
-      type: 'object', properties: { on: { enum: ['repeated_touch', 'deliberate_rub'] }, groom:{enum:['gentle_lean','off']} }, additionalProperties: false,
+    id: 'regional_contact', name: 'Regional contact and visit responses', domain: 'motion_policy',
+    capabilities: ['contact:free_hand','contact:groom','social:acknowledge_visit'], config_schema: {
+      type: 'object', properties: { on: { enum: ['repeated_touch', 'deliberate_rub'] }, groom:{enum:['gentle_lean','off']}, visit:{enum:['off','courtesy']} }, additionalProperties: false,
     },
   }),
   choose(contact, config) {
+    if(contact.kind==='visit')return config.visit==='courtesy'&&contact.gesture==='hover'&&['L','R'].includes(contact.side)&&
+      ['shoulder','sleeve','torso'].includes(contact.region)&&Number.isFinite(contact.dwellMs)&&contact.dwellMs>=1200&&
+      ['calm','curious','cheerful','playful','happy','satisfied'].includes(contact.mood)?'courtesy':null;
     if(['hair','crown'].includes(contact.region)){
       if(config.groom!==undefined&&config.groom!=='gentle_lean')return null;
       const receptive=['calm','curious','cheerful','playful','happy','satisfied'].includes(contact.mood);

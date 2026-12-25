@@ -7,7 +7,7 @@ import { createMotionEngine } from '../../../packages/motion-engine/index.mjs';
 import {installContactMotionPolicy} from '../../../packages/engine/contact_motion_policy.mjs';
 import {regionalContact} from '../../../plugins/motion/regional_contact.mjs';
 import {createCaudalFrameLimiter,evaluatePoseWorldMatrices,getGroundStepReference,getGroundNeutralFootCalibration,getWalkingDrapeReadiness,getFloorSquatReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
-import {createFloorSitOwner,presentSupportedActivity} from './floor_sit_owner.mjs';
+import {createFloorSitOwner,presentSupportedActivity,releaseDesktopBodyAction} from './floor_sit_owner.mjs';
 import {bindSoleRocker} from '../../../packages/aqua-avatar-runtime/src/sole_rocker_binding.mjs';
 import {makeRockerProfile,createStrideProgression} from '../../../packages/motion-engine/stride_progression.mjs';
 import {createPhasePrior} from '../../../packages/aqua-avatar-runtime/src/contact_phase_prior.mjs';
@@ -18,7 +18,7 @@ import {createBodyTouchGate} from './body_touch_attention.mjs';
 import { parseGlbBrowser, createBrowserGlRenderer } from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
 import { followLife } from './autonomous_motion.mjs';
 import { installControls } from './pet_controls.mjs';
-import {createDesktopTouchPresenter,readEditorInk} from './desktop_touch_presenter.mjs';
+import {createDesktopTouchPresenter,readEditorInk,offerStableVisit} from './desktop_touch_presenter.mjs';
 import {createDesktopDragStage,createOwnedDrag} from './owned_drag_response.mjs';
 import {combinedDeskModelSha} from '../../../packages/aqua-avatar-runtime/src/desk_candidate.mjs';
 import {paintShelf,wireDesktopPanels,createDesktopNotice,paintMotionStatus,paintDeskLabel} from './desktop_panels.mjs';
@@ -41,8 +41,9 @@ const walkReview = previewStatus?.groundWalkCheck;
 const desktopPlugins=new PluginHub();
 const activityDisplay=installDesktopActivityPresentation(desktopPlugins);
 const contactPolicy=installContactMotionPolicy(desktopPlugins,[regionalContact],regionalContact.meta.id);
+const courtesyTrial=previewStatus?.qCourtesyCandidate===true;if(courtesyTrial)desktopPlugins.setConfig('motion_policy',regionalContact.meta.id,{visit:'courtesy'});
 const attachActivity=p=>{const plan=activityDisplay.current();return p.activityPlan===plan?p:{...p,activityPlan:plan};};
-let lastActivityMotor='';
+let lastActivityMotor='',courtesyChart=null;
 const floorSitOwner=createFloorSitOwner(),floorSitTrial=previewStatus?.floorSitCheck===true;
 let floorActionSerial=0,pendingFloorAction=0,readingAnchorReady=false,readingPageReady=false,emptyArmReady=false;
 const presentEmptyArms=(p,enabled)=>enabled?{...p,emptyHandLayout:1}:p;
@@ -82,7 +83,7 @@ function wakeIdle(reason){if(!idleClock)return;const at=performance.now(),wasRed
 function revokeOrdinaryIdle(reason){if(!ordinaryIdleProfile)return;idleAdmission?.invalidate();wakeIdle(reason);}
 function expressingNow(){const b=frame?.blendShapes;return Math.abs(b?.jawOpen??0)>=.02||Math.abs(b?.blink??0)>=.1;}
 function floorQuietPlan(){if(!ordinaryIdleProfile||!walking.ordinary||pendingFloorAction||currentPosture!=='sit'||currentLife!=='sit')return null;const plan=activityDisplay.current();return ordinaryFloorSitBody(frame,{form,floor:floorSitOwner.state(),plan,receipt:activityDisplay.receipt(),modelEpoch:deskModelEpoch,modelBound:idleModelBound,permitKnown:idlePermitKnown,geometryKnown:groundCalibration.verified()})?plan:null;}
-function quietIdle(){if(!idleClock)return false;if(ordinaryIdleProfile&&!ordinaryIdleBody(frame,{modelBound:idleModelBound,permitKnown:idlePermitKnown,geometryKnown:!walking.ordinary||groundCalibration.verified()}))return false;if(form==='chibi'&&rearHairQuietIdleTrial&&(!rearHairReceipt().ready||rearHairReceipt().stale))return false;const plan=floorQuietPlan();return !!(active()&&(form==='chibi'||ordinaryIdleProfile&&idleModelDigest(idlePolicyName,form)!==null)&&!loading&&!manual&&!finishing&&!feedBlocked&&!nav?.moving()&&stroll==null&&quietBodyTask(frame,currentPosture,currentLife,plan)&&!frame.tailSupport&&!frame.caudalElastic&&!frame.cheekPhrase&&!frame.qAffection&&!touchSight&&!edgeSight&&!toySight&&!attention.observe().cue&&!idleNear&&!idleAdmission?.busy(performance.now(),plan)&&$('.pet-dock').hidden&&$('#controls').hidden&&!deskBridge?.ticket&&!deskBridge?.pending&&!deskApproach?.pending&&!deskController?.active&&!airBall?.active()&&!toyLayer?.active()&&flukeBubble.phase()==='idle'&&!edgeSource);}
+function quietIdle(){if(!idleClock)return false;if(ordinaryIdleProfile&&!ordinaryIdleBody(frame,{modelBound:idleModelBound,permitKnown:idlePermitKnown,geometryKnown:!walking.ordinary||groundCalibration.verified()}))return false;if(form==='chibi'&&rearHairQuietIdleTrial&&(!rearHairReceipt().ready||rearHairReceipt().stale))return false;const plan=floorQuietPlan();return !!(active()&&(form==='chibi'||ordinaryIdleProfile&&idleModelDigest(idlePolicyName,form)!==null)&&!loading&&!manual&&!finishing&&!feedBlocked&&!nav?.moving()&&stroll==null&&quietBodyTask(frame,currentPosture,currentLife,plan)&&!frame.tailSupport&&!frame.caudalElastic&&!frame.cheekPhrase&&!frame.qAffection&&!engine.qCourtesyActive()&&!touchSight&&!edgeSight&&!toySight&&!attention.observe().cue&&!idleNear&&!idleAdmission?.busy(performance.now(),plan)&&$('.pet-dock').hidden&&$('#controls').hidden&&!deskBridge?.ticket&&!deskBridge?.pending&&!deskApproach?.pending&&!deskController?.active&&!airBall?.active()&&!toyLayer?.active()&&flukeBubble.phase()==='idle'&&!edgeSource);}
 const active = () => renderer && (!walking.ordinary||(!loading&&walkingRigReady)) && !paused && !dragging && !editing && !hidden && !document.hidden;
 let openBodyDrag;
 const dragBody=createDesktopDragStage(()=>({view:renderer,limiter:caudalLimiter,pose:frame,canvas:$('canvas'),form,epoch:deskModelEpoch,posture:currentPosture,life:currentLife,ready:!editing&&!loading&&!paused&&!hidden&&!document.hidden&&!feedBlocked&&!$('#lock').checked&&!nav?.moving()&&!deskController?.active&&!deskFrame?.desk&&!airBall?.active()&&!toyLayer?.active()&&flukeBubble.phase()==='idle'}));
@@ -132,7 +133,8 @@ function releaseDeskLocal(reason){if(deskController?.active)deskDiagnostic('rele
 function releaseDesk(reason){deskApproach?.cancel();releaseDeskLocal(reason);deskBridge?.stop();}
 function deskRegistration(){const p=frame;return {epoch:touchEpoch,model_epoch:deskModelEpoch,profile:deskController?.profile??null,repaired_q:deskController?.profile==='q_repaired_dual_arm',visible:!!(active()||verifying)&&!hidden&&!paused&&!document.hidden,grounded_idle:p?.locomotion==='ground'&&Math.hypot(...(p.rootVelocity??[Infinity]))<.03&&currentPosture==='idle'&&(!deskApproach||deskFacingReady(p)),conflict:!deskEligible()||deskApproach?.pending===true,enabled:deskEnabled};}
 function dismissHiddenDesk(){if(!deskController?.active)return;deskController.hide();deskFrame=null;renderer?.setOwnDesk(null);if(renderer){frame=caudalLimiter.apply(presentEmptyArms(engine.getState().frame,emptyArmReady),0);render(renderer,$('canvas'));}deskLabel();if(hidden||document.hidden)void deskBridge?.sceneGone();}
-function deskToggle(){
+async function deskToggle(){
+  if(engine.qCourtesyActive()){const serial=++floorActionSerial;if(!await releaseCourtesyForAction(serial))return;}
   if(!deskBridge)return notice('小桌暂时不可用。');
   if(!deskController?.active&&!deskBridge.ticket&&!deskBridge.pending&&!deskEligible())return notice('等她落地站稳，再摆小桌。');
   wakeIdle('desk-menu');
@@ -169,8 +171,9 @@ function leafAttentionToken(point,leaf){
 const flukeBubble=createFlukeBubble();
 function bubbleLabel(){const b=$('[data-action=fluke-bubble]');if(b)b.textContent=flukeBubble.phase()==='idle'?'吹个泡泡':'收起泡泡';}
 function clearBubble(){ownBubble=false;if(flukeBubble.phase()!=='idle'){flukeBubble.clear();bubbleLabel();}}
-function clearTouch(preserveDrag=false){releaseDesk("touch/input reset");airBall?.cancel();touchEpoch++;controls?.cancelInput('host-clearTouch',preserveDrag);cancelTouchReflex(touchReflexOwner);clearTouchSight();engine.clearTouch({hard:true});clearBubble();}
+function clearTouch(preserveDrag=false){if(!active()||loading||editing||dragging||hidden||paused||document.hidden)engine.resetQCourtesy();else engine.cancelQCourtesy();releaseDesk("touch/input reset");airBall?.cancel();touchEpoch++;controls?.cancelInput('host-clearTouch',preserveDrag);cancelTouchReflex(touchReflexOwner);clearTouchSight();engine.clearTouch({hard:true});clearBubble();}
 function launchBubble(quiet){
+  if(engine.qCourtesyActive())return; // automatic play cannot borrow a live greeting
   revokeOrdinaryIdle('bubble-action');
   if(deskController?.active)return;
   if(flukeBubble.phase()!=='idle')return;
@@ -183,6 +186,7 @@ function launchBubble(quiet){
   bubbleLabel();
 }
 async function placeHandBall(revision,ticket=null){
+  if(engine.qCourtesyActive()){if(ticket!=null)return 'unavailable';const serial=++floorActionSerial;if(!await releaseCourtesyForAction(serial)||revision!==shelfVersion)return 'changed';}
   revokeOrdinaryIdle('ball-action');
   if(deskController?.active){if(ticket==null)releaseDesk('another toy requested');return 'unavailable';}
   if(!airBall?.canOffer()||(ticket!=null&&privatePointerBusy))return 'unavailable';
@@ -192,7 +196,8 @@ async function placeHandBall(revision,ticket=null){
   catch(error){if(ticket==null)throw error;} // A revoked private play opportunity is silently skipped.
   return 'changed';
 }
-function offerBubble(){
+async function offerBubble(){
+  if(engine.qCourtesyActive()){const serial=++floorActionSerial;if(!await releaseCourtesyForAction(serial))return;}
   if(deskController?.active){releaseDesk('another toy requested');return;}
   if(flukeBubble.phase()!=='idle'){clearBubble();return;}
   launchBubble(false);
@@ -281,7 +286,7 @@ async function switchForm(next) {
   if (loading) return;
   groundPresentation.reset();
   loading = $('#form').disabled = true;
-  engine.setCheekPhraseEnabled(false);engine.setQAffectionEnabled(false);engine.setReadingPageTarget(null,next);readingPageReady=false;idleModelBound=false;idleAdmission?.reset();wakeIdle("form");
+  engine.setCheekPhraseEnabled(false);engine.setQAffectionEnabled(false);engine.setQCourtesyEnabled(false);courtesyChart=null;engine.setReadingPageTarget(null,next);readingPageReady=false;idleModelBound=false;idleAdmission?.reset();wakeIdle("form");
   let view;
   const rebind=walking.ordinary&&!!renderer,previous={granted:lastPermitAllowed,epoch:ownerControlEpoch};
   let committed=false,revoked=false;
@@ -387,6 +392,7 @@ async function switchForm(next) {
     // a recorder cannot grant a pose strategy or replace the measured skin.
     const qAffectionReady=next==='chibi'&&nextRest.emptyArms&&digest===combinedDeskModelSha;
     engine.setQAffectionEnabled(qAffectionReady,()=>contactPolicy.acquire('contact:groom'));
+    courtesyChart=courtesyTrial&&qAffectionReady?p=>getWalkingDrapeReadiness(asset.nodes,p):null;engine.setQCourtesyEnabled(!!courtesyChart,()=>contactPolicy.acquire('social:acknowledge_visit'));
     idleModelBound=nextIdleBound&&(next!=='chibi'||!rearHairQuietIdleTrial||rearHairReceipt().ready&&!rearHairReceipt().stale);
 
     nextAirSide='L';deskController=nextDesk;deskLabel();
@@ -430,7 +436,7 @@ function stepBody(dt) {
   edgeSource?.advance(frame.rootPosition);
   // Advance the caudal clock only at this body tick. Drawing, hit tests and
   // contact subframe queries consume these same immutable physical offsets.
-  const floorCanBegin=floorSitOwner.claimed()&&!engine.cheekPhraseBlocksActivity();
+  const floorCanBegin=floorSitOwner.claimed()&&!engine.cheekPhraseBlocksActivity()&&!engine.qCourtesyActive();
   const footHeld=floorCanBegin||!!airBall?.active()||!!toyLayer?.active();
   // Same last body submission, same current activity owner. Revoke on a
   // model/plan change or a missing page; never replace an explicit glance.
@@ -587,6 +593,7 @@ async function applyLife(result, observation) {
   if(pendingFloorAction&&!blocked)return;
   const plan=activityDisplay.accept(life,{modelEpoch:deskModelEpoch??0,floor:floorSitOwner.enabled(),blocked});
   if(!plan)return; // A stale or malformed life snapshot cannot restart a motor or expose a prop.
+  if(blocked)engine.resetQCourtesy();else if(engine.qCourtesyActive()&&(plan.activity!=='idle'||plan.support!=='feet'||life.motion||life.toys)){const owner=generation,serial=floorActionSerial;wakeIdle('courtesy-release');if(!await engine.releaseQCourtesy()||owner!==generation||serial!==floorActionSerial||plan!==activityDisplay.current())return;}
   feedBlocked=Boolean(blocked);
   if(floorSitOwner.claimed()&&plan.support!=='floor'){
     const owner=generation;
@@ -729,23 +736,13 @@ const bubble = action => invoke('desktop_bubble', { action });
 const prefs = () => ({ lock: $('#lock').checked, lively: $('#lively').checked, jetson: $('#jetson').checked,
   connected: !$('#jetson').disabled, paused, form });
 
-async function releaseFloorForAction(serial) {
-  const epoch=ownerControlEpoch;
-  pendingFloorAction=serial;++generation;clearTimeout(pollTimer);
-  let released=false;
-  try{released=await floorSitOwner.release();}finally{if(pendingFloorAction===serial)pendingFloorAction=0;}
-  const current=serial===floorActionSerial&&epoch===ownerControlEpoch;
-  if(!released||!current){
-    if(verifying)throw Error('floor-sit handoff: '+JSON.stringify({released,serial,current:floorActionSerial,epoch,now:ownerControlEpoch,owner:floorSitOwner.state()}));
-    if(current)notice('她正在重新站稳。');
-    return false;
-  }
-  return true;
-}
+const releaseBodyAction=(serial,kind)=>releaseDesktopBodyAction({serial,kind,read:()=>({epoch:ownerControlEpoch,serial:floorActionSerial,active:active(),blocked:feedBlocked,verifying}),begin:()=>{pendingFloorAction=serial;if(kind==='floor'){++generation;clearTimeout(pollTimer);}else wakeIdle('courtesy-release');},clear:()=>{if(pendingFloorAction===serial)pendingFloorAction=0;},release:()=>kind==='floor'?floorSitOwner.release():engine.releaseQCourtesy(),notice,ownerState:()=>floorSitOwner.state()});
+const releaseFloorForAction=serial=>releaseBodyAction(serial,'floor'),releaseCourtesyForAction=serial=>releaseBodyAction(serial,'courtesy');
 async function manualMove(point, prompt) {
   if (!active() || $('#lock').checked) return;
   wakeIdle('manual-navigation');
   const serial=++floorActionSerial;
+  if(engine.qCourtesyActive()&&!await releaseCourtesyForAction(serial))return;
   if(floorSitOwner.claimed()&&!await releaseFloorForAction(serial))return;
   await interrupt();
   if (!active() || $('#lock').checked) return;
@@ -757,6 +754,7 @@ async function manualMove(point, prompt) {
 async function posture(action) {
   wakeIdle('posture');
   const serial=++floorActionSerial;
+  if(engine.qCourtesyActive()&&!await releaseCourtesyForAction(serial))return;
   if((!['sit','nap'].includes(action)||floorSitOwner.state().leaving)&&floorSitOwner.claimed()&&!await releaseFloorForAction(serial))return;
   if(action==='nap'&&!floorSitOwner.enabled())return notice('她没有可确认的地面休息姿势，先保持清醒。');
   if(action==='own-desk')return deskToggle();
@@ -789,6 +787,7 @@ async function posture(action) {
   }
 }
 async function playAction(action,revision=shelfVersion){
+  if(engine.qCourtesyActive()){const serial=++floorActionSerial;if(!await releaseCourtesyForAction(serial)||revision!==shelfVersion)return;}
   revokeOrdinaryIdle('toy-action');
   deskApproach?.cancel();
   if(deskController?.active){releaseDesk('another toy requested');return;}
@@ -802,6 +801,7 @@ async function playAction(action,revision=shelfVersion){
   finally{if(token===generation)schedulePoll();}
 }
 
+const courtesyVisit=event=>offerStableVisit(event,{snapshot:()=>({plan:activityDisplay.current(),receipt:activityDisplay.receipt(),owner:renderer,epoch:touchEpoch,permit:grant,frame,geometry:groundCalibration.verified()}),eligible:({plan,owner,epoch,permit})=>!!(courtesyChart&&renderer===owner&&touchEpoch===epoch&&grant===permit&&lastPermitAllowed&&groundCalibration.verified()&&active()&&!loading&&!manual&&!finishing&&!feedBlocked&&$('#lively').checked&&$('#controls').hidden&&!$('#lock').checked&&!nav?.moving()&&stroll===null&&currentLife==='idle'&&currentPosture==='idle'&&plan===activityDisplay.current()&&plan.status==='selected'&&plan.support==='feet'&&plan.object===null&&!floorSitOwner.claimed()&&!deskController?.active&&!deskBridge?.ticket&&!deskBridge?.pending&&!deskApproach?.pending&&!airBall?.active()&&!toyLayer?.active()&&!edgeSource&&!edgeSight&&!toySight&&!touchSight&&flukeBubble.phase()==='idle'),chart:p=>courtesyChart(p),offer:(v,valid)=>engine.offerQCourtesy(v,valid)});
 function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
   if(deskEnabled&&!$('[data-posture=own-desk]')){
     const b=document.createElement('button');b.type='button';b.dataset.posture='own-desk';b.textContent='小桌边歇会儿';b.hidden=true;$('#actions').append(b);deskLabel();
@@ -815,7 +815,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
     passive:()=>({active:!!active(),documentHidden:document.hidden,loading,manual,finishing,feedBlocked,lively:$('#lively').checked,controlsHidden:$('#controls').hidden,moving:!!nav?.moving(),currentLife,currentPosture,toy:!!toyLayer?.active(),air:!!airBall?.active(),desk:!!deskController?.active,edgeSight:!!edgeSight,toySight:!!toySight,touchSight:!!touchSight,bubble:flukeBubble.phase()}),
     gaze:{start:startTouchSight,clear:clearTouchSight,reflect:reflectTouch,leafToken:leafAttentionToken},
     reflex:{owner:()=>touchReflexOwner,set:value=>{touchReflexOwner=value;},cancel:cancelTouchReflex},
-    effects:{wake:wakeIdle,interruptPrivateTouch:()=>{touchSequence++;airBall?.interruptLook();attention.interruptPrivate();if(ownBubble)clearBubble();},acceptMood:value=>{mood=value;toyGlance.cancel();},poll},
+    effects:{wake:wakeIdle,...(courtesyTrial?{offerVisit:courtesyVisit,cancelVisit:()=>engine.cancelQCourtesy()}:{}),interruptPrivateTouch:()=>{touchSequence++;airBall?.interruptLook();attention.interruptPrivate();if(ownBubble)clearBubble();},acceptMood:value=>{mood=value;toyGlance.cancel();},poll},
     flags:previewStatus??{},timing:e=>ordinaryAnatomicalTiming?.(e),contactCheck,gestureCheck,
   });
   openBodyDrag=createOwnedDrag({allowed:()=>!dragging&&(!$('#lock').checked||editing),before:()=>{releaseDesk('drag');if(deskController?.active)dismissHiddenDesk();},

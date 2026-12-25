@@ -8,6 +8,7 @@ import { encodeIntent, blendIntents, getSkillPrototypeVector, INTENT_DIM, SKILL_
 import { createNeuralPolicy, createNavigationPolicy, POSE_DIM, POSE_NAMES, BLENDSHAPE_START } from './neural_policy.mjs';
 import { createTouchResponse } from './touch_response.mjs';
 import {createEmbodiedTouch} from './embodied_touch.mjs';
+import {createQCourtesy} from './q_courtesy.mjs';
 import { validateMotionIntent } from '../contracts/motion.mjs';
 import {
   createConstraintsLayer,
@@ -172,7 +173,9 @@ export function createMotionEngine(options = {}) {
     return [g.sway * bump, g.lift * bump];
   }
   let urgency = 0.5;
-  let lastFrame = null,contactBase=null;
+  let lastFrame = null,contactBase=null,courtesyBase=null;
+  const qCourtesy=createQCourtesy();
+  function resetCourtesy(){qCourtesy.reset();if(courtesyBase){lastFrame=courtesyBase;courtesyBase=null;}}
   // Only a drawn contact overlay needs a retained base. A model change can
   // sample immediately between two physical ticks; it must never import the
   // previous rig's arm/face, nor advance navigation or breathing to clear it.
@@ -196,7 +199,7 @@ export function createMotionEngine(options = {}) {
     const supportReady=!routeSupport||!routeCalibrated||lastFrame.locomotion!=='ground'||
       (!lastFrame.routeSupport?.active&&['L','R'].every(side=>lastFrame.footContacts[side].planted)
         &&Math.hypot(v[0],v[1])<.025&&Math.abs(v[3])<.15);
-    const readiness = supportReady&&!embodiedTouch.cheekPhraseBlocksActivity()?1 - clamp(Math.max(motion/.35, remaining/.15), 0, 1):0;
+    const readiness = supportReady&&!embodiedTouch.cheekPhraseBlocksActivity()&&!qCourtesy.active()?1 - clamp(Math.max(motion/.35, remaining/.15), 0, 1):0;
     const target = [
       activity ? readiness : 0,
       activity === 'read' ? readiness : 0,
@@ -539,7 +542,9 @@ export function createMotionEngine(options = {}) {
     const caudalLoad=controlledHeight&&options.caudalRespiration!==false&&!tail ? expansion*expansion*(3-2*expansion)
       *(1-clamp(Math.hypot(rootVelX,rootVelZ)/.22,0,1))*(tailSupport ? .20 : 1)
       *(1-.35*activityValue[0]) : 0;
+    const courtesy=qCourtesy.active()?qCourtesy.step(lastFrame,dt,{held:footHeld,activity:!!activity,gaze:!!gazeTarget}):null;
     let frame = constraints.apply(q, v, phase, rootVelX, rootVelZ, dt, autoBlink, {
+      courtesy,
       caudalLoad,
       navHeight: controlledHeight ? (explicitNavigation ? targetY : 0) : undefined,
       navigation,
@@ -608,7 +613,9 @@ export function createMotionEngine(options = {}) {
     // pose inputs, anatomical charts, physical root and immutable soles stay shared.
     if(contactBase)frame={...frame};
     embodiedTouch.apply(frame,{hasGaze:!!gazeTarget,footHeld});
-    embodiedTouch.applyContactPhrases(frame,dt,footHeld,!!activity,!!gazeTarget);
+    embodiedTouch.applyContactPhrases(frame,dt,footHeld||qCourtesy.active(),!!activity,!!gazeTarget);
+    courtesyBase=courtesy?frame:null;
+    if(courtesy)frame=qCourtesy.apply(frame,courtesy);
     if(witness)witness({timestampMs:frame.timestampMs,before:beforeAnatomical,after:anatomicalChannels(frame)});
     lastFrame = frame;
     stepCount++;
@@ -630,7 +637,7 @@ export function createMotionEngine(options = {}) {
   }
 
   function reset() {
-    gait?.reset();routeSupport?.reset();resetStride();
+    resetCourtesy();gait?.reset();routeSupport?.reset();resetStride();
     initNeutralPose();
     return lastFrame;
   }
@@ -659,7 +666,7 @@ export function createMotionEngine(options = {}) {
   function interruptGroundRoute(position){
     if(!routeSupport||!routeCalibrated||!Array.isArray(position)||position.length!==3||!position.every(Number.isFinite)||position[1]!==0
         ||lastFrame.locomotion!=='ground'||!routeSupport.interrupt(position,lastFrame))return false;
-    discardContactFrame();const previous=lastFrame,old=[q[0],q[2],q[1]];
+    resetCourtesy();discardContactFrame();const previous=lastFrame,old=[q[0],q[2],q[1]];
     setTarget(position);q[0]=targetX;q[1]=targetZ;v[0]=v[1]=0;
     const rebased=constraints.rebaseGround(q,v,phase,old);
     lastFrame={...previous,...rebased,activityPose:previous.activityPose,
@@ -689,15 +696,20 @@ export function createMotionEngine(options = {}) {
     cancelRestFacing:()=>routeSupport?.ownsFacing()===true&&interruptGroundRoute([lastFrame.rootPosition[0],0,lastFrame.rootPosition[2]]),
     noteTouch:(kind,opts)=>{
       const accepted=tactile.accept(kind,opts);
+      if(accepted)qCourtesy.cancel();
       if(accepted&&opts?.region)embodiedTouch.offer(opts);
       if(accepted&&!opts?.region&&opts?.attentionOnly!==true){tailSupport=false;cancelTailGesture();}
       return accepted;
     },
     previewTouch:(token,opts)=>embodiedTouch.preview(token,opts),
     cancelPreviewTouch:token=>embodiedTouch.cancelPreview(token),
-    passiveTouch:opts=>embodiedTouch.offer(opts),
+    passiveTouch:opts=>{const accepted=embodiedTouch.offer(opts);if(accepted&&opts?.gesture!=="hover")qCourtesy.cancel();return accepted;},
     setCheekPhraseEnabled:embodiedTouch.enableCheekPhrase,
     setQAffectionEnabled:embodiedTouch.enableQAffection,
+    setQCourtesyEnabled:(enabled,acquire)=>{resetCourtesy();qCourtesy.enable(enabled,acquire);},
+    offerQCourtesy:(visit,valid)=>qCourtesy.offer(visit,lastFrame,valid),
+    cancelQCourtesy:()=>qCourtesy.cancel(),resetQCourtesy:resetCourtesy,
+    releaseQCourtesy:()=>qCourtesy.release(),qCourtesyActive:()=>qCourtesy.active(),
     cheekPhraseBlocksActivity:embodiedTouch.cheekPhraseBlocksActivity,
     releaseCheekPhrase:embodiedTouch.releaseContactPhrases,
     clearTouch:({hard=false}={})=>{tactile.clear();embodiedTouch.clear(!hard);if(hard)discardContactFrame();},

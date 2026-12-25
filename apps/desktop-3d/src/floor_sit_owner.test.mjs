@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createFloorSitOwner,presentSupportedActivity} from './floor_sit_owner.mjs';
+import {createFloorSitOwner,presentSupportedActivity,releaseDesktopBodyAction} from './floor_sit_owner.mjs';
 function stub(){
  let t=0;return {state:()=>({active:t>0,held:t>=2}),reset(){t=0;},step(p,d,{admitted,requested}){
   if(!admitted)return {failed:true};
@@ -67,4 +67,11 @@ test('revoking a floor plan releases the real held pose continuously on the next
  assert.equal(o.sample(p,.01,false).t,1);assert.equal(o.held(),false);assert.equal(o.state().wanted,false);
  assert.equal(o.sample(p,.01,false).t,0);assert.equal(o.needsRestoredDraw(),true);
  assert.equal(o.restoredDraw(true),true);assert.equal(o.claimed(),false);
+});
+
+test('body-owner release cannot replay a superseded courtesy or floor action',async()=>{
+ let serial=1,epoch=1,resolve,pending=false;
+ const opts={serial:1,kind:'courtesy',read:()=>({serial,epoch,active:true,blocked:false,verifying:false}),begin:()=>pending=true,clear:()=>pending=false,release:()=>new Promise(r=>resolve=r),notice:()=>assert.fail(),ownerState:()=>({})};
+ const p=releaseDesktopBodyAction(opts);assert(pending);serial++;resolve(true);assert.equal(await p,false);assert(!pending);
+ serial=1;const q=releaseDesktopBodyAction(opts);resolve(true);assert.equal(await q,true);
 });

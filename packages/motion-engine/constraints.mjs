@@ -826,10 +826,13 @@ export function createConstraintsLayer(options = {}) {
 
     // 5. 7-bone whale tail 2nd-order dynamics + floor contact + anti-flip hard constraint.
     swimBlend = approach(swimBlend, clamp(q[2] / 0.12, 0, 1) * (locomotion !== 'ground' ? 1 : 0), dt * 3);
-    updateTailDynamics(q, phase, dt, actualDx / dt, actualDz / dt, controls.tailActivity, controls.tail, controls.touchLift, controls.tailGesture, controls.caudalLoad);
+    const courtesy=controls.courtesy,oldTail=controls.tailGesture;
+    updateTailDynamics(q, phase, dt, actualDx / dt, actualDz / dt, controls.tailActivity, controls.tail, controls.touchLift, courtesy?[(oldTail?.[0]??0)+courtesy.tail[0],(oldTail?.[1]??0)+courtesy.tail[1]]:oldTail, controls.caudalLoad);
 
     // 6. Hair / FinEar / Skirt SpringBone secondary dynamics.
-    updateSecondarySprings(q, v, dt, actualDx / dt, actualDz / dt, controls.finEar);
+    const sq=courtesy?q.slice():q,sv=courtesy?v.slice():v;
+    if(courtesy){for(const [i,d]of Object.entries(courtesy.secondary.q))sq[i]+=d;for(const [i,d]of Object.entries(courtesy.secondary.v))sv[i]+=d;}
+    updateSecondarySprings(sq, sv, dt, actualDx / dt, actualDz / dt, controls.finEar);
 
     return exportPose(q, v, phase, dt, autoBlinkAmt);
   }

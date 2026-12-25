@@ -4,7 +4,7 @@ import { installControls } from './pet_controls.mjs'
 
 // Drive the very same delegated handlers as the 3D package. Only the native
 // cursor, WebGL coverage and OS commands are fixtures; no user's screen or pet.
-function fixture(t,{passiveTest=false,dragStart=null}={}) {
+function fixture(t,{passiveTest=false,visitTest=false,dragStart=null}={}) {
   const doc = new EventTarget(), win = new EventTarget(), elements = new Map()
   let captured=false;const releases=[];
   function element(name) {
@@ -38,9 +38,10 @@ function fixture(t,{passiveTest=false,dragStart=null}={}) {
     bubble:async action => {seen.bubble.push(action)}, edit:async enabled => {seen.edit.push(enabled)},
     editorInk:()=>({left:.35,right:.65,top:.2,bottom:.8,hit:point=>Boolean(ink(point[0],point[1]))}),
     visible:async () => {}, pointer:(p,busy)=>pointerSignals.push({p,busy}), error:error => {throw error}}
-  const passive=[];
+  const passive=[],visitCancels=[];
   if(passiveTest)Object.assign(ui,{passiveNow:()=>clock,canPassiveGesture:()=>allowed,
     contactDetail:point=>detail(point),onPassiveGesture:event=>passive.push(event)});
+  if(visitTest)Object.assign(ui,{visitAcknowledgement:true,cancelVisit:()=>visitCancels.push(clock)});
   const controls = installControls(ui)
   function pointer(type, x=320, y=310, opts={}) {
     const e = new Event(type, {bubbles:true,cancelable:true})
@@ -52,7 +53,7 @@ function fixture(t,{passiveTest=false,dragStart=null}={}) {
   }
   const tap=(x,y) => {pointer('pointerdown',x,y); pointer('pointerup',x,y)}
   const settleSingles=()=>new Promise(resolve=>setTimeout(resolve,180)); // 100ms native pairing window + 40ms delivery margin
-  return {seen,points,pointer,tap,settleSingles,controls,native,pointerSignals,passive,releases,nudges,setBallKey:k=>ballKey=k,capture(){captured=true;},
+  return {seen,points,pointer,tap,settleSingles,controls,native,pointerSignals,passive,visitCancels,releases,nudges,setBallKey:k=>ballKey=k,capture(){captured=true;},
     setTime(v){clock=v},setAllowed(v){allowed=v},setDetail(fn){detail=fn},
     async free(x,y,at,opts={}){clock=at;pointer('pointermove',x,y,{buttons:0,...opts});return controls.probe([x/640,y/520]);},
     async sample(x,y,at){clock=at;return controls.probe([x/640,y/520]);},
@@ -323,4 +324,14 @@ test('direct ball ownership consumes only a matched press/release, no body or dr
  f.pointer('pointerdown',64,260);f.pointer('pointercancel',64,260);f.pointer('pointerup',64,260);
  f.pointer('dblclick',64,260);f.pointer('contextmenu',64,260);
  assert.deepEqual(f.nudges,['1']);assert.deepEqual(f.seen,{touch:[],drag:0,bubble:[],edit:[]});
+});
+
+test('only optional real stable dwell issues a current visit token; physical displacement retires it and never fabricates a new tap',async t=>{
+ const f=fixture(t,{passiveTest:true,visitTest:true});f.setDetail(p=>({broadPart:p.part,region:'shoulder',side:'L'}));
+ await f.free(290,310,0);await f.free(310,310,50);
+ for(let at=150;at<=1250;at+=100)await f.sample(310,310,at);
+ assert.equal(f.passive.length,1);const visit=f.passive[0].visit;assert(visit.current());assert(Number.isSafeInteger(visit.serial));
+ const old=f.visitCancels.length;await f.free(321,310,1300);assert(!visit.current());assert(f.visitCancels.length>old);
+ for(let at=1400;at<5000;at+=100)await f.sample(321,310,at);
+ assert.equal(f.passive.length,1);assert.deepEqual(f.seen.touch,[]);assert.equal(f.seen.drag,0);
 });

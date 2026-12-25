@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 from owned_pointer_review import verify_packaged_editor_report, verify_held_drag, verify_ball_pointer
-from owned_anatomical_review import verify_cheek, verify_reading_page
+from owned_anatomical_review import verify_cheek, verify_reading_page, verify_q_courtesy
 from owned_surface_worker import own_surface_worker, PREVIEW_MODEL
 from owned_window_encounter import K, fn, checked, create_desktop, close_desktop
 
@@ -127,6 +127,7 @@ def main():
     parser.add_argument('--expect-foot-anatomical',action='store_true',help='Require actual ordinary RAF foot response on both anatomical sides and both models.')
     parser.add_argument('--with-anatomical-passive-path',action='store_true',help='Independent ordinary RAF no-button native mousemove and passive permission witness.')
     parser.add_argument('--with-q-affection',action='store_true',help='Short actual private Q head-rub phrase and held-book negative on existing passive browser input lane.')
+    parser.add_argument('--with-q-courtesy',action='store_true',help='One private Q visit dwell, actual grounded courtesy and read handoff in the existing native passive browser lane.')
     parser.add_argument('--with-anatomical-passive-diagnostic',action='store_true',help='Short passive eligibility/origin/probe diagnostics; not semantic acceptance.')
     parser.add_argument('--with-anatomical-passive-browser-input',action='store_true',help='Local controller software browser move plus separate Win32 real-leave negative, no physical OS cursor claim.')
     parser.add_argument('--with-held-drag-response',action='store_true',help='Short actual owned drag response, isolated private samples, no global input.')
@@ -189,6 +190,7 @@ def main():
     if opts.expect_foot_anatomical and not opts.with_anatomical_live_path:parser.error('--expect-foot-anatomical requires --with-anatomical-live-path')
     if opts.with_anatomical_passive_path and (not opts.with_anatomical_live_path or opts.expect_foot_anatomical):parser.error('--with-anatomical-passive-path requires live anatomy and is separate from the foot gate')
     if opts.with_q_affection and not (opts.with_anatomical_passive_path and opts.with_anatomical_passive_browser_input and not opts.with_anatomical_passive_diagnostic and opts.system_renderer):parser.error('--with-q-affection requires the exact native passive browser semantic lane, no diagnostic')
+    if opts.with_q_courtesy and not (opts.with_anatomical_passive_path and opts.with_anatomical_passive_browser_input and not opts.with_anatomical_passive_diagnostic and not opts.with_q_affection and opts.system_renderer):parser.error('--with-q-courtesy requires the exclusive native passive browser semantic lane')
     if opts.with_anatomical_passive_diagnostic and not opts.with_anatomical_passive_path:parser.error('--with-anatomical-passive-diagnostic requires the passive path')
     if opts.with_anatomical_passive_browser_input and not opts.with_anatomical_passive_path:parser.error('--with-anatomical-passive-browser-input requires the passive path')
     if opts.with_held_drag_response and (not opts.test_package_editor or not opts.system_renderer or opts.gesture_support_rig or opts.with_own_hand_journey):parser.error('--with-held-drag-response requires its own system-renderer packaged editor replay')
@@ -298,6 +300,8 @@ def main():
             else:os.environ.pop("AQUA_VERIFY_MATURE_READING_PAGE",None)
             if opts.with_anatomical_passive_path:os.environ["AQUA_ANATOMICAL_PASSIVE_PATH"]="1"
             else:os.environ.pop("AQUA_ANATOMICAL_PASSIVE_PATH",None)
+            if opts.with_q_courtesy:os.environ["AQUA_VERIFY_Q_COURTESY"]="1"
+            else:os.environ.pop("AQUA_VERIFY_Q_COURTESY",None)
             if opts.with_q_affection:os.environ["AQUA_VERIFY_Q_AFFECTION"]="1"
             else:os.environ.pop("AQUA_VERIFY_Q_AFFECTION",None)
             if opts.with_anatomical_passive_diagnostic:os.environ["AQUA_ANATOMICAL_PASSIVE_DIAGNOSTIC"]="1"
@@ -781,7 +785,9 @@ def main():
                         return result.value
                     verify_packaged_editor_report(json.loads(receipt['report']))
                     print('Verified both packaged forms: native opaque/blank/failure/timeout/late/recovery routing and 12 scale anchors.',flush=True)
-                if opts.with_q_affection:
+                if opts.with_q_courtesy:
+                    verify_q_courtesy(ROOT, profile, int(result.value))
+                elif opts.with_q_affection:
                     slip=Path(profile)/'anatomical-live-result.json'
                     saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else {}
                     try:report=json.loads(saved.get('report','null'))

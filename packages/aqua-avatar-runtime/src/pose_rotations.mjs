@@ -774,6 +774,8 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
         matrixTRS(local, entry.t, quatMul(entry.r, delta), entry.s);
         matrix = local;
       }
+      const courtesy=i===bind.hips&&bind.pelvisDrape?.size===14?pose.qCourtesy:null;
+      if(courtesy){const hipDelta=quatMul(quatEuler(0,finite(pose.rootYaw),0),quatEuler(courtesy.pitch,courtesy.yaw,courtesy.roll));const q=quatMul(hipDelta,entry.bind??bindRotation(entry.rest).q),localQ=parent>=0?quatMul(quatInverse(bindRotation(world[parent]).q),q):q;matrixTRS(local,entry.t,localQ,entry.s);matrix=local;}
       const study=pose.phaseMotion,sourceQ=study?.orientations?.[nodes[i].name];
       if(sourceQ){let q=sourceQ;
         if(i===bind.hips){q=quatMul(study.hipDelta,entry.bind??bindRotation(entry.rest).q);}
@@ -785,7 +787,7 @@ export function evaluatePoseWorldMatrices(nodes, pose) {
       const result = new Float32Array(16);
       if (parent >= 0) matrixMultiply(result, world[parent], matrix);
       else result.set(matrix);
-      if(((pose.walkPelvisDrape?.mode==='owned'&&pose.locomotion==='ground'&&Math.max(seated,finite(pose.activityPose?.read),finite(pose.activityPose?.nap),finite(pose.activityPose?.eat))<.001)||floorSquat)&&bind.pelvisDrape?.has(i)&&bind.hips>=0){
+      if(((pose.walkPelvisDrape?.mode==='owned'&&pose.locomotion==='ground'&&Math.max(seated,finite(pose.activityPose?.read),finite(pose.activityPose?.nap),finite(pose.activityPose?.eat))<.001)||floorSquat||(pose.qCourtesy&&pose.locomotion==='ground'&&Math.max(seated,finite(pose.activityPose?.read),finite(pose.activityPose?.nap),finite(pose.activityPose?.eat))<.001&&['L','R'].every(s=>pose.footContacts?.[s]?.planted)))&&bind.pelvisDrape?.has(i)&&bind.hips>=0){
         evalNode(bind.hips);restorePelvisDrape(result,world[bind.hips],bind.pelvisDrape.get(i));
       }
       if (i === bind.hips && legPlan) {result[13] += legPlan.pelvisOffset; if(legPlan.pelvisShift){result[12]+=legPlan.pelvisShift[0];result[14]+=legPlan.pelvisShift[2];}}

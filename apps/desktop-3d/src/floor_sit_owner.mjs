@@ -62,3 +62,19 @@ export function createFloorSitOwner({controller=createFloorSquatReviewController
     state:()=>({...ctl.state(),wanted,leaving,waitingDraw,bound:!!rig,failures,lastReason,lastFailure,activity,sleep}),
   };
 }
+
+// Both local support return plans use the same caller's action serial and
+// existing body clock. No additional schedule, owner or activity revision.
+export async function releaseDesktopBodyAction({serial,kind,read,begin,clear,release,notice,ownerState}){
+ const epoch=read().epoch;begin();
+ let released=false;
+ try{released=await release();}finally{clear();}
+ const currentState=read(),current=serial===currentState.serial&&epoch===currentState.epoch;
+ if(kind==='courtesy')return !!(released&&current&&currentState.active&&!currentState.blocked);
+ if(!released||!current){
+   if(currentState.verifying)throw Error('floor-sit handoff: '+JSON.stringify({released,serial,current:currentState.serial,epoch,now:currentState.epoch,owner:ownerState()}));
+   if(current)notice('她正在重新站稳。');
+   return false;
+ }
+ return true;
+}
