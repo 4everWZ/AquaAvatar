@@ -63,6 +63,8 @@ class NativeContactObservations(unittest.TestCase):
         report,runner=walk();good=walk_observations(report,runner)
         self.assertEqual((good["modelOwnerEpoch"],good["rendererMeshEpoch"]),(2,1))
         self.assertTrue(good["snapshots"][0]["regions"]["L/heel"]["materialNearFloor"])
+        self.assertIsNone(good["snapshots"][0]["regions"]["L/heel"]["anatomicalRegion"])
+        self.assertIn("anatomical regions unverified",good["registrationSemantics"])
         broken=copy.deepcopy(report);broken["ordinaryRaf"]["trace"][1]["sample"]["client"][0]+=1
         with self.assertRaisesRegex(ValueError,"Unmatched ordinary"):walk_observations(broken,runner)
         broken=copy.deepcopy(report);broken["rearHair"]["final"]["sourceSha256"]="b"*64

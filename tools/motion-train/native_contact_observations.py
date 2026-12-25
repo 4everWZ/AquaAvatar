@@ -2,6 +2,7 @@
 
 Only actual registered material witnesses and checked native receipts are admitted.
 Do not treat a foot owner's plant flag as a force or a projected sole as visible.
+The legacy heel/forefoot keys identify bind-foot rank patches, not certified anatomy.
 No rendering, timing reconstruction, media copies, downloads or model loading.
 """
 import argparse
@@ -155,7 +156,7 @@ def walk_observations(report, runner, receipt_identity=None):
             measured = [dict(index=j, **floor_point(by_id.get(j), native, calibrated)) for j in indices[region]]
             votes = [r["nearFloor"] for r in measured]
             region_near = True if any(v is True for v in votes) else False if all(v is False for v in votes) else None
-            regions[region] = dict(ownerPlanted=owner[region[0]], materialNearFloor=region_near,
+            regions[region] = dict(anatomicalRegion=None, ownerPlanted=owner[region[0]], materialNearFloor=region_near,
                                    witnesses=measured, force=None)
         clock = native.get("clock") or {}
         if clock.get("qpc") is not None:
@@ -172,7 +173,8 @@ def walk_observations(report, runner, receipt_identity=None):
     return dict(sourceKind="native-shoe-material", sourceReceiptIdentity=receipt_identity,
                 form=cfg["form"], direction="positive-x" if cfg["target"][0]>cfg["start"][0] else "negative-x",
                 modelSha256=source_sha, modelOwnerEpoch=owner_epoch, rendererMeshEpoch=mesh_epoch,
-                registration=indices, nativeArrival=arrival, captureKind="ordinary-matched-draw" if ordinary else "producer-checked-sparse-draw",
+                registration=indices, registrationSemantics="bind foot-owned longitudinal end patches; anatomical regions unverified",
+                nativeArrival=arrival, captureKind="ordinary-matched-draw" if ordinary else "producer-checked-sparse-draw",
                 timestamps="actual sparse capture, pose and optional native QPC clocks; not a continuous video or uniform fps",
                 coordinates="renderer mesh metres; engine root chart separate; normalized canvas UV projected into same native physical client pixels",
                 force=None, trackingEligible=False, snapshots=out)

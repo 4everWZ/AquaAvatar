@@ -54,9 +54,11 @@ export function skinSoleWitness(terms, world) {
 }
 
 /**
- * Register two *local* lowest patches once in bind pose. A raised heel still
- * gets witnesses; callers must check their heights against the actual floor in
- * each pose. +Y is up, forward is the ankle-to-toe vector, and band is in the
+ * Register two *local* lowest patches once in the supplied bind point set.
+ * The heel/forefoot keys denote longitudinal end patches, not anatomical
+ * certification: the foot-subtree weight filter can omit a real shoe heel.
+ * Check the same witnesses against the actual floor in each pose. +Y is up,
+ * forward is the ankle-to-toe vector, and band is in the
  * same model units as world. No contact intent, force or autonomous foot IK
  * is inferred here. Use actual sole materials, and account for any nonzero
  * position morph on those materials before using a skin-only trace.
