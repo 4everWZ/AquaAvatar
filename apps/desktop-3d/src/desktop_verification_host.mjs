@@ -195,7 +195,7 @@ export async function runDesktopVerification(kind,status,h,p={}){
     case 'walk':{
       h.setStage('private matched actual native walking');
       const {runNativeWalk}=await import('./check_native_walk.mjs');
-      const result=await runNativeWalk({$,invoke,wire,posture,permit,switchForm,nav,finishMovement:p.finishMovement,sourceSteps:p.sourceSteps,form:h.form,asset:h.asset,renderer:h.renderer,stroll:p.stroll,frame:h.frame,step:h.step,drawCurrent:h.draw,startOrdinaryRaf:p.startOrdinaryRaf,stopOrdinaryRaf:p.stopOrdinaryRaf,probe:q=>h.controls().probe(q),rearHairReceipt:p.rearHairReceipt,ownerState:p.ownerState,deskLocal:p.deskLocal});
+      const result=await runNativeWalk({$,invoke,wire,posture,permit,switchForm,nav,finishMovement:p.finishMovement,sourceSteps:p.sourceSteps,shoeModel:p.shoeModel,form:h.form,asset:h.asset,renderer:h.renderer,stroll:p.stroll,frame:h.frame,step:h.step,drawCurrent:h.draw,startOrdinaryRaf:p.startOrdinaryRaf,stopOrdinaryRaf:p.stopOrdinaryRaf,probe:q=>h.controls().probe(q),rearHairReceipt:p.rearHairReceipt,ownerState:p.ownerState,deskLocal:p.deskLocal});
       return h.report(result);
     }
     case 'actions':return (await diagnostics()).checkActions(p.legacy());

@@ -72,8 +72,9 @@ impl WalkConfig {
     fn target(self)->[f64;2]{if self.mirrored{START}else{TARGET}}
     fn seed(self)->u64{if self.mirrored{1}else{SEED}}
     fn figure_finish(self)->&'static str{if self.skin_only{"skin-only"}else if self.finish{"skin-contact"}else{"painted"}}
+    fn shoe_materials(self)->bool{self.form=="mature"&&self.mode=="package"&&self.raf.is_some()&&std::env::var("AQUA_VERIFY_SHOE_MATERIAL").as_deref()==Ok("1")}
     fn json(self) -> serde_json::Value {
-        serde_json::json!({"form":self.form,"mode":self.mode,"figureFinish":self.figure_finish(),"start":self.start(),"target":self.target(),"seed":self.seed(),"deskHandoff":self.desk,"classicPaint":self.classic,"softHem":self.soft_hem,"rafMode":self.raf,"soleRocker":self.mode=="package"&&self.raf==Some("legacy")&&std::env::var("AQUA_VERIFY_SOLE_ROCKER").as_deref()==Ok("1")})
+        serde_json::json!({"form":self.form,"mode":self.mode,"figureFinish":self.figure_finish(),"start":self.start(),"target":self.target(),"seed":self.seed(),"deskHandoff":self.desk,"classicPaint":self.classic,"softHem":self.soft_hem,"rafMode":self.raf,"shoeMaterials":self.shoe_materials(),"soleRocker":self.mode=="package"&&self.raf==Some("legacy")&&std::env::var("AQUA_VERIFY_SOLE_ROCKER").as_deref()==Ok("1")})
     }
 }
 
@@ -306,10 +307,29 @@ fn report_cfg_ok(cfg:WalkConfig,report:&serde_json::Value)->bool{
     report.is_object()&&report["schema"]=="private-native-walk-v1"&&actual["form"]==cfg.form
         &&actual["mode"]==cfg.mode&&actual["figureFinish"]==cfg.figure_finish()&&actual["seed"].as_u64()==Some(cfg.seed())&&actual["deskHandoff"].as_bool()==Some(cfg.desk)&&actual["classicPaint"].as_bool()==Some(cfg.classic)&&actual["softHem"].as_bool()==Some(cfg.soft_hem)
         && actual["rafMode"].as_str()==cfg.raf
+        && actual["shoeMaterials"].as_bool().unwrap_or(false)==cfg.shoe_materials()
         &&serde_json::from_value::<[f64;2]>(actual["start"].clone()).is_ok_and(|p|near(p,cfg.start(),1e-12))
         &&serde_json::from_value::<[f64;2]>(actual["target"].clone()).is_ok_and(|p|near(p,cfg.target(),1e-12))
 }
 
+fn shoe_report_ok(report:&serde_json::Value,frames:&[serde_json::Value])->bool{
+    let witness=&report["shoeMaterialRegistration"];
+    let Some(sha)=witness["sourceSha256"].as_str()else{return false};
+    let Some(epoch)=witness["modelEpoch"].as_u64()else{return false};
+    if witness["schema"]!="mature-full-shoe-material-v1"||sha.len()!=64||!sha.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase())||epoch==0||
+       witness["indexedSourceCount"].as_u64()!=Some(1118)||witness["node"].as_u64()!=Some(255)||witness["mesh"].as_u64()!=Some(15)||witness["primitive"].as_u64()!=Some(4){return false}
+    if let Some(actual)=report["rearHair"]["initial"]["sourceSha256"].as_str(){if actual!=sha||report["rearHair"]["initial"]["modelEpoch"].as_u64()!=Some(epoch){return false}}
+    let mut prior=0;
+    !frames.is_empty()&&frames.iter().all(|f|{
+        let m=&f["shoeMaterial"];
+        let Some(id)=m["surfaceDraw"].as_u64()else{return false};
+        let ok=id>prior&&m["sourceDraw"].as_u64().is_some_and(|n|n>0)&&m["sourceDraw"]==f["sourceDraw"]&&
+            m["meshEpoch"].as_u64().is_some_and(|n|n>0)&&m["meshEpoch"]==f["meshEpoch"]&&m["ordinaryId"].as_u64().is_some_and(|n|n>0)&&m["ordinaryId"]==f["ordinaryId"]&&
+            m["raster"].as_array().is_some_and(|a|a.len()==2&&a.iter().all(|n|n.as_u64().is_some_and(|v|v>0)))&&m["raster"]==f["sourceCanvas"]&&
+            m["sourceSha256"].as_str()==Some(sha)&&m["modelEpoch"].as_u64()==Some(epoch)&&m["rows"].as_array().is_some_and(|a|!a.is_empty()&&a.len()<=1118);
+        prior=id;ok
+    })
+}
 #[tauri::command]
 pub fn desktop_walk_report(window:Window,state:State<'_,DesktopHostState>,mut report:serde_json::Value)->Result<(),String>{
     let (cfg,dir)=main_gate(&window,&state)?;
@@ -323,6 +343,9 @@ pub fn desktop_walk_report(window:Window,state:State<'_,DesktopHostState>,mut re
         if !fs::symlink_metadata(path).is_ok_and(|m|m.file_type().is_file()&&m.len()>=33&&m.len()<=MAX_PNG as u64){
             return Err("散步记录缺少实际采集帧。".into());
         }
+    }
+    if cfg.shoe_materials()&&!shoe_report_ok(&report,frames){
+        return Err("散步鞋面真实材料见证缺失或错帧。".into());
     }
     if cfg.raf.is_some(){
         if report["ordinaryRaf"]["mode"].as_str()!=cfg.raf||
@@ -346,6 +369,19 @@ pub(super) fn complete(app:&AppHandle,window:&Window,state:&DesktopHostState,pas
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn actual_shoe_report_requires_source_and_same_native_sample(){
+        let sha="a".repeat(64);
+        let registration=serde_json::json!({"schema":"mature-full-shoe-material-v1","sourceSha256":sha,"modelEpoch":2,"indexedSourceCount":1118,"node":255,"mesh":15,"primitive":4});
+        let source=serde_json::json!({"shoeMaterialRegistration":registration,"rearHair":{"initial":{"sourceSha256":sha,"modelEpoch":2}}});
+        let f=serde_json::json!({"sourceDraw":7,"meshEpoch":1,"ordinaryId":19,"sourceCanvas":[960,780],"shoeMaterial":{"sourceSha256":sha,"modelEpoch":2,"sourceDraw":7,"surfaceDraw":41,"meshEpoch":1,"ordinaryId":19,"raster":[960,780],"rows":[[1,0,0,0]]}});
+        assert!(shoe_report_ok(&source,&[f.clone()]));
+        let mut wrong=f.clone();wrong["shoeMaterial"]["ordinaryId"]=20.into();
+        assert!(!shoe_report_ok(&source,&[wrong]));
+        assert!(!shoe_report_ok(&source,&[f.clone(),f.clone()]));
+        let mut no_source=source.clone();no_source["shoeMaterialRegistration"]["sourceSha256"]=serde_json::Value::Null;
+        assert!(!shoe_report_ok(&no_source,&[f.clone()]));
+    }
     fn flags(form:&str,mode:&str)->Vec<String>{
         let mut args=vec!["--verify-actions".into(),"--require-isolated-preview".into(),"--with-ground-walk-check".into(),format!("--with-walk-form={form}"),format!("--with-walk-mode={mode}")];
         if mode=="baseline"{args.push("--with-walk-control".into());}args

@@ -309,6 +309,7 @@ async function switchForm(next) {
       if(digest!==surfacePipeSource)throw Error('Displayed asset does not match the surface certificate.');
     }
     const asset = parseGlbBrowser(raw);
+    const shoeModelSha=previewStatus?.groundWalkCheck?.shoeMaterials===true&&next==='mature'?await modelDigest():null;
     const {matureRest,qRearHairPaint,paintSource,cheekSides}=await prepareOptionalModelArt({form:next,asset,raw,modelDigest,digestAvailable:!!crypto.subtle,deskEnabled,matureFloorStatus:previewStatus?.matureFloorRest,rearHairStatus,
       readMatureChart:()=>invoke('avatar_mature_floor_rest_chart',{modelEpoch:nextEpoch}),readRearHairChart:()=>invoke('avatar_q_rear_hair_chart',{modelEpoch:nextEpoch})});
     const cal=supportTrial?getGroundNeutralFootCalibration(asset.nodes,undefined,qCruiseMode!==undefined?asset:undefined):null;
@@ -363,7 +364,7 @@ async function switchForm(next) {
     const old = renderer;
     renderer = view;
     caudalLimiter=nextLimiter;frame=nextFrame;
-    captureRig?.(asset,previewStatus?.heldDragResponseCheck===true?{form:next,sourceSha256:digest,modelEpoch:nextEpoch}:null);
+    captureRig?.(asset,previewStatus?.heldDragResponseCheck===true?{form:next,sourceSha256:digest,modelEpoch:nextEpoch}:null,shoeModelSha?Object.freeze({asset,renderer:view,form:next,sourceSha256:shoeModelSha,modelEpoch:nextEpoch}):null);
     view = null;
     $('canvas').replaceWith(canvas);
     old?.dispose();if(deskBridge?.ticket)void deskBridge.sceneGone();
@@ -900,8 +901,8 @@ try {
     await invoke('desktop_scale', { percent: savedScale });
   await nav.sync();
   frame = engine.getState().frame;
-  let checkRig,dragModel;
-  if(status.ownAirJourneyCheck||status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck||status.idleActivityCheck||status.walkReadHandoff||status.groundWalkCheck||status.awakeSitCheck||status.cranialCostCheck||status.heldDragResponseCheck)captureRig=(asset,binding)=>{checkRig=asset;dragModel=binding;};
+  let checkRig,dragModel,walkShoeModel;
+  if(status.ownAirJourneyCheck||status.edgeCheck||status.toyCheck||status.gestureCheck||status.ownDeskCheck||status.idleActivityCheck||status.walkReadHandoff||status.groundWalkCheck||status.awakeSitCheck||status.cranialCostCheck||status.heldDragResponseCheck)captureRig=(asset,binding,shoe)=>{checkRig=asset;dragModel=binding;walkShoeModel=shoe;};
   await switchForm(!verifying && localStorage.getItem('aqua.form') === 'mature' ? 'mature' : 'chibi');
   const mode=[
     [measureIdle,'idle-resources'],[status.ownDeskCheck,'desk'],[airBallCheck,'air-ball'],[status.stomachDropCheck,'stomach'],
@@ -959,7 +960,7 @@ try {
       case 'toy':p={bubblePhase:()=>flukeBubble.phase(),bubbleFrame:dt=>render(renderer,$('canvas'),dt),paint:()=>toyLayer.paint(),finishMovement,glancing:()=>toyGlance.active(),
         refresh:async()=>{const s=await invoke('desktop_status');await applyLife({life:s.chat.world_state.life,mood:s.chat.world_state.mood,blocked:false},attention.observe());}};break;
       case 'edge':p={legacy:diagnosticHost,installSource:s=>{edgeSource=s;},setTarget:q=>sight('edge',q),revision:()=>shelfVersion,adoptLife:life=>applyLife({life,mood,blocked:false},attention.observe())};break;
-      case 'walk':p={finishMovement,sourceSteps:walking.contactPhase,stroll:()=>stroll,
+      case 'walk':p={finishMovement,sourceSteps:walking.contactPhase,stroll:()=>stroll,shoeModel:()=>walkShoeModel,
         startOrdinaryRaf:probe=>{if(!walkReview?.rafMode||!nav.physicalTravelPx())throw Error('ordinary RAF fixture or physical chart not admitted');ordinaryWalkProbe=probe;cancelAnimationFrame(animation);lastTime=null;groundPresentation.reset();animation=requestAnimationFrame(tick);},
         stopOrdinaryRaf:()=>{cancelAnimationFrame(animation);ordinaryWalkProbe=null;groundPresentation.reset();lastTime=null;clearTimeout(pollTimer);},rearHairReceipt:rearHairStatus?rearHairReceipt:null,
         ownerState:()=>({form,loading,paused,active:!!active(),grant,allowed:lastPermitAllowed,epoch:ownerControlEpoch,modelEpoch:deskModelEpoch,ready:walkingRigReady,moving:nav.moving()}),

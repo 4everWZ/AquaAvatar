@@ -582,6 +582,8 @@ Q 在地面站稳后，动作栏的「小桌边歇会儿」会摆出一张深蓝
 切换形态采用同一桌面程序的实际按钮与原生世代。`3735522` 普通 Q 行走到小桌、双臂轻搭并收桌后，通过真实 DOM 控件完成 Q→常规→Q；加载中锁定、暂停分别在新模型保持禁动，只有点解锁或恢复才重开。六次交接获原生新世代，旧世代后续请求全部被拒；暂停/锁定期间自身窗口位置不变。所有证据来自非输入的隔离桌面，未读取工作窗口。
 
 
+完整鞋材见证新加在现有隔离普通 RAF 验证，不改变日用步态和旧端区数据。两个独立绘制计数及实加载 SHA／模型所有者、实际上传矩阵、鞋对象无额外形变、同帧画布和原生匹配 ACK 须一起成立；新字段单独记录 1,118 个真实索引材料位置的全鞋最低点／近地／下穿及 65 后跟底圈源点和固定前掌。实际旧 J2 站立和站读矩阵 CPU 对照原 b90 与局部候选 04f11cc，真实后跟由 7.681／8.344 mm 到 0.187／0.701 mm，前掌不变；真实源及错帧、旧回执、换 owner、实际鞋 morph／替代上传的 CPU 条件均验证。该字段还没有新的真实原生候选记录，不把旧原姿重算写成新窗口或实测承重。 [实际鞋材见证](../../.local/reviews/ground-walk/ordinary-raf/mature-sole-diagnostic/native-shoe-material-witness.md)。
+
 ### 中性全身动作给 Q 的步态参照
 
 在固定屏幕定位的既有实机记录里，Q 30 个移动绘制的根位移 0.607 m，对应窗口 319 px；常规版 44 个绘制为 −0.789 m、−316 px。根到窗口拟合残差的第 95 百分位为 0.58／0.69 px，同一支撑鞋材质点的连续采样位移为 0.71／0.86 px。没有发现根位移重复加到窗口。纯侧视使横向换重大多投向深度，胸腰及衣尾仍显平移。这些是已有绘制的[匹配世界和屏幕坐标](../../.local/reviews/stride-progression/mocap-retarget/phase-conditioned/upper-body-diagnostic/rounded-visible-motion.json)，不代表每个显示帧或完整足底无滑。 本机也在专门的 128×128 色块测试窗上检查了 [Windows 单窗口捕获](https://learn.microsoft.com/en-us/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createforwindow)：在与验收相同的非输入桌面、144 DPI 下，自有窗口的客户区是 128×128，但系统返回的捕获项为 0×0，没有取得逐帧合成时间。保留应用绘制和位置回执的原口径，不用重复截图补帧，也不改为采集用户桌面。[私有探针与回执](../../.local/reviews/native-walk/compositor-boundary/receipt.txt)。

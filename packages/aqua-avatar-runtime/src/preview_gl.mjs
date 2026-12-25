@@ -713,7 +713,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       // Includes post-skin/outline and scene attachments if applicable; an LBS+morph consumer must decline these.
       const extra=!!(elastic||corrected||outline||anchors||ball||rearFloorSample?.receipt.active);
       const bodySurfaceLayers=1+(shape?2:0)+(extra?4:0);
-      surfaceDraw={id:++surfaceOrdinal,stamp:captureStarted,meshEpoch:assetGen,surfaceLayers:desk?(bodySurfaceLayers|4):bodySurfaceLayers,bodySurfaceLayers,pose,world,activityDraws,deskAttached:!!desk,matureFloorRear:rearFloorSample?.receipt??null,args:[orbitYaw,spaceMode,bgHex,showProps,toySphere]};
+      surfaceDraw={id:++surfaceOrdinal,stamp:captureStarted,meshEpoch:assetGen,surfaceLayers:desk?(bodySurfaceLayers|4):bodySurfaceLayers,bodySurfaceLayers,pose,world,activityDraws,deskAttached:!!desk,matureFloorRear:rearFloorSample?.receipt??null,alternatePalette:!!corrected,alternateElastic:!!elastic,args:[orbitYaw,spaceMode,bgHex,showProps,toySphere]};
     }
     drawContact=(pickBall=false)=>drawScene(true,pickBall);
     if(airArms&&!spaceMode&&!elastic&&!anchors&&pose.locomotion==='ground'&&Math.hypot(...(pose.rootVelocity??[Infinity]))<.03){
@@ -736,7 +736,9 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       morphs.push({mi:p.mi,pi:p.pi,upload:p.surfaceUpload,weights:p.surfaceWeights.slice()});}
     const matrices=new Float32Array(f.world.length*16);f.world.forEach((m,i)=>matrices.set(m,i*16));
     const matureRear=prims.find(p=>p.isMatureFloorRear);
-    return {id:f.id,stamp:f.stamp,meshEpoch:f.meshEpoch,surfaceLayers:f.surfaceLayers,bodySurfaceLayers:f.bodySurfaceLayers,deskAttached:f.deskAttached,activityDraws:f.activityDraws,matrices,morphs,
+    // Actual trace-only position/palette owners; the visual outline is not material geometry.
+    const positionOverrides=prims.flatMap(p=>[...(f.alternateElastic&&p.isElastic?['elastic']:[]),...(f.alternatePalette&&asset.seatedRear?.surfaces.has(p.src)?['seated-palette']:[]),...(p.isMatureFloorRear?['rear-position']:[])].map(kind=>({mi:p.mi,pi:p.pi,kind})));
+    return {id:f.id,stamp:f.stamp,meshEpoch:f.meshEpoch,surfaceLayers:f.surfaceLayers,bodySurfaceLayers:f.bodySurfaceLayers,deskAttached:f.deskAttached,activityDraws:f.activityDraws,matrices,morphs,positionOverrides,
       handBall:airFrame===expected&&drawnBall===f.args[4]&&drawnBall?.handToy===true?{center:[...drawnBall.center],radius:drawnBall.radius}:null,
       ...(f.matureFloorRear&&matureRear?{matureFloorRear:{...f.matureFloorRear,sourceSha256:matureFloorRear.sourceSha256,chartSha256:matureFloorRear.chartSha256,owner:matureRear.owner,mesh:matureRear.mi,primitive:matureRear.pi,positions:matureRear.blendedPos.slice()}}:{})};
 

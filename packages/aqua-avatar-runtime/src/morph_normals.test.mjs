@@ -78,7 +78,7 @@ test('desktop morph cache submits exact endpoints and traced weights, while reta
     view.setAsset(asset);const p=g.buffers()[0],n=g.buffers()[1];
     for(const w of [.996374,1,.003626,0]){
       const f=pose(w,w),before=p.writes;assert.equal(view.render(f,0,false,undefined,false),true);
-      assert.ok(p.writes>before);assert.equal(view.readDrawnSurface(f)?.morphs[0]?.weights[0],w);
+      const submitted=view.readDrawnSurface(f);assert.ok(p.writes>before);assert.equal(submitted?.morphs[0]?.weights[0],w);assert.deepEqual(submitted.positionOverrides,[]);assert.equal(view.readDrawnSurface({...f}),null);
       assert.equal(view.readDrawnSurface(f)?.morphs[0]?.weights[1],w);
       if(w===1){assert.equal(p.a[0],Math.fround(prim.pos[0]+.25));assert.deepEqual([...n.a],[0,0,1,1,0,0,0,0,1]);}
       if(w===0){assert.deepEqual([...p.a],[...prim.pos]);assert.deepEqual([...n.a],[...prim.nrm]);}

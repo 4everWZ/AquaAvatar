@@ -3,6 +3,7 @@
 import {evaluatePoseWorldMatrices,faceWeights} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import {resolveMorphWeightBrowser} from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
 import {footSkinSamples,skinSoleWitness,registerSolePatches} from '../../../packages/aqua-avatar-runtime/src/sole_probe.mjs';
+import {createMatureShoeMaterialWitness} from './mature_shoe_material_witness.mjs';
 const wait=ms=>new Promise(r=>setTimeout(r,ms)), near=(a,b,g=.002)=>a?.length===b?.length&&a.every((x,i)=>Math.abs(x-b[i])<=g);
 const shoe=m=>/patent shoes|Shoes_01_CLOTH/i.test(m?.name??'');
 const position=m=>Array.from(m.slice(12,15));
@@ -62,6 +63,7 @@ export function validNativeWalkPreset(cfg){
  if(!cfg||!['chibi','mature'].includes(cfg.form)||!['baseline','scale','body','support','footfall','qslow','qstride','package'].includes(cfg.mode)
    ||(cfg.mode==='footfall'&&cfg.form!=='mature')||(['qslow','qstride'].includes(cfg.mode)&&cfg.form!=='chibi')
    ||![0,1].includes(cfg.seed)||!['painted','skin-contact','skin-only'].includes(cfg.figureFinish)||typeof cfg.deskHandoff!=='boolean')return false;
+ if(cfg.shoeMaterials!==undefined&&typeof cfg.shoeMaterials!=='boolean'||cfg.shoeMaterials===true&&(cfg.form!=='mature'||cfg.mode!=='package'||!['legacy','commit'].includes(cfg.rafMode)))return false;
  if(cfg.softHem===true&&(cfg.form!=='chibi'||cfg.mode!=='package'||cfg.figureFinish!=='painted'||cfg.deskHandoff||cfg.classicPaint||cfg.rafMode==='legacy'))return false;
  if(cfg.figureFinish==='skin-only'&&(cfg.form!=='mature'||cfg.mode!=='package'||cfg.deskHandoff||cfg.classicPaint))return false;
  if(cfg.deskHandoff&&(cfg.form!=='chibi'||!['support','package'].includes(cfg.mode)||cfg.seed!==0||cfg.figureFinish!=='painted'))return false;
@@ -309,6 +311,7 @@ async function checkOrdinaryRafWalk(h,cfg){
  await h.placeStart();await h.posture('idle');
  const rearInitial=h.rearHairReceipt?.()??null;
  const asset=h.asset(),registered=register(asset),canvas=h.canvas(),drawScale=Math.min(1,520/canvas.height),cw=Math.round(canvas.width*drawScale),ch=Math.round(canvas.height*drawScale);
+ const shoeAudit=cfg.shoeMaterials===true?createMatureShoeMaterialWitness(asset,h.shoeModel?.()):null;
  const buffer=new OffscreenCanvas(cw,ch),ctx=buffer.getContext('2d'),gl=canvas.getContext('webgl2');
  const start=performance.now(),frames=[],images=[],trace=[],fences=[];
  let moveStarted=false,ended=null,drawSerial=0,lastCapture=-Infinity,capturePending=null,dropped=0,captureError=null,overflow=false,requestAt,acceptedAt,receipt=null;
@@ -329,6 +332,10 @@ async function checkOrdinaryRafWalk(h,cfg){
    if(at-lastCapture<72||capturePending||images.length>=120)return;
    lastCapture=at;
    const ve=d.view.viewProjection();if(!ve){captureError=Error('actual ordinary RAF view generation missing');return;}
+   // Read the actually submitted surface synchronously on this successful draw,
+   // before copying its image or awaiting the passive native geometry receipt.
+   let shoeMaterial=null;
+   if(shoeAudit)try{shoeMaterial=shoeAudit.capture({current:h.shoeModel(),state:h.ownerState(),view:d.view,pose,projection:ve});}catch(e){captureError=e;return;}
    if(fences.length<8){const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);if(sync)fences.push({id,sync});}
    ctx.clearRect(0,0,cw,ch);ctx.drawImage(d.canvas,0,0,cw,ch);
    const px=buffer.transferToImageBitmap(),f=snapshotWalkPose(pose),phase=moveStarted?(ended===null?'moving':'after'):'before';
@@ -340,7 +347,8 @@ async function checkOrdinaryRafWalk(h,cfg){
       const n=validateNative(raw),matched=near(n.location,d.measured,.75/d.physicalTravelPx);
       event({kind:'sample',id,at:performance.now(),sample:n,matched});
       if(!matched){px.close();dropped++;return;}
-      frames.push({t:at-start,sourceDraw:ve.frameId,meshEpoch:ve.meshEpoch,rgba:[cw,ch],sourceCanvas:[d.canvas.width,d.canvas.height],captureScale:drawScale,native:n,root:f.rootPosition,yaw:f.rootYaw,velocity:f.rootVelocity,locomotion:f.locomotion,foot:f.footContacts,rigPose:f,phase,ordinaryId:id,points:points(asset,registered,{...f,cranialKinematic:pose.cranialKinematic},{projectPoint:p=>project(ve.vp,p)},n)});
+      if(shoeAudit)shoeAudit.assertOwner(h.shoeModel(),h.ownerState(),h.renderer());
+      frames.push({...(shoeMaterial?{shoeMaterial:{...shoeMaterial,ordinaryId:id}}:{}),t:at-start,sourceDraw:ve.frameId,meshEpoch:ve.meshEpoch,rgba:[cw,ch],sourceCanvas:[d.canvas.width,d.canvas.height],captureScale:drawScale,native:n,root:f.rootPosition,yaw:f.rootYaw,velocity:f.rootVelocity,locomotion:f.locomotion,foot:f.footContacts,rigPose:f,phase,ordinaryId:id,points:points(asset,registered,{...f,cranialKinematic:pose.cranialKinematic},{projectPoint:p=>project(ve.vp,p)},n)});
       images.push(px);
    }).catch(e=>{px.close();captureError=e;}).finally(()=>{capturePending=null;});
  }
@@ -376,7 +384,7 @@ async function checkOrdinaryRafWalk(h,cfg){
    for(let i=0;i<images.length;i++){encode.clearRect(0,0,cw,ch);encode.drawImage(images[i],0,0,cw,ch);images[i].close();const png=await output.convertToBlob({type:'image/png'});await h.saveFrame(i,new Uint8Array(await png.arrayBuffer()));}
    const debug=gl.getExtension('WEBGL_debug_renderer_info'),rendererActual=debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);
    const rearFinal=h.rearHairReceipt?.()??null;
-   const result={schema:'private-native-walk-v1',cfg,rendererActual,rearHair:rearInitial?{initial:rearInitial,final:rearFinal}:null,soleRocker:{checked:cfg.soleRocker===true,peakPitchRad:{L:peakRocker('L'),R:peakRocker('R')}},figureFinish:h.renderer().figureFinish,swingSoleClearance:h.renderer().swingSoleClearance,requestAt,acceptedAt,actualReceipt:receipt,actualEnd,frames,steps:trace.filter(q=>q.kind==='draw').map(q=>({ms:q.at-start,sim:q.sim/1000,root:q.root,ground:q.locomotion==='ground'})),residues,captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],scope:'ordinary production requestAnimationFrame clock, real owned menu and HWND; passive own canvas snapshots matched to most recent native acknowledgment; no manual step/draw loop; capture rate separate from draw submission and GPU/DWM completion',metrics:'own actual WebGL draw submission, nonblocking sampled GPU fence; optional global DWM timing (not per-HWND display proof)',ordinaryRaf:{mode:cfg.rafMode,start,drawSerial,dropped,trace}};
+   const result={schema:'private-native-walk-v1',cfg,rendererActual,...(shoeAudit?{shoeMaterialRegistration:shoeAudit.registration}:{}),rearHair:rearInitial?{initial:rearInitial,final:rearFinal}:null,soleRocker:{checked:cfg.soleRocker===true,peakPitchRad:{L:peakRocker('L'),R:peakRocker('R')}},figureFinish:h.renderer().figureFinish,swingSoleClearance:h.renderer().swingSoleClearance,requestAt,acceptedAt,actualReceipt:receipt,actualEnd,frames,steps:trace.filter(q=>q.kind==='draw').map(q=>({ms:q.at-start,sim:q.sim/1000,root:q.root,ground:q.locomotion==='ground'})),residues,captureScale:drawScale,sourceCanvas:[canvas.width,canvas.height],captureCanvas:[cw,ch],scope:'ordinary production requestAnimationFrame clock, real owned menu and HWND; passive own canvas snapshots matched to most recent native acknowledgment; no manual step/draw loop; capture rate separate from draw submission and GPU/DWM completion',metrics:'own actual WebGL draw submission, nonblocking sampled GPU fence; optional global DWM timing (not per-HWND display proof)',ordinaryRaf:{mode:cfg.rafMode,start,drawSerial,dropped,trace}};
    await h.saveReport(result);return {form:cfg.form,mode:cfg.mode,rafMode:cfg.rafMode,frames:frames.length,actualDrawSubmissions:drawSerial,dropped,elapsed:ended-start,actualReceipt:receipt};
  }finally{h.stopOrdinaryRaf();for(const f of fences)gl.deleteSync(f.sync);}
 }

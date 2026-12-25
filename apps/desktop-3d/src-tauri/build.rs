@@ -44,6 +44,7 @@ fn stage_webview() {
         "apps/desktop-3d/src/check_ledge_support.mjs",
         "apps/desktop-3d/src/check_native_forearm_flow.mjs",
         "apps/desktop-3d/src/check_native_walk.mjs",
+        "apps/desktop-3d/src/mature_shoe_material_witness.mjs",
         "apps/desktop-3d/src/ground_presentation.mjs",
         "apps/desktop-3d/src/floor_sit_owner.mjs",
         "packages/contracts/activity_presentation.mjs",

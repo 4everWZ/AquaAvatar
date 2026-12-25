@@ -16,7 +16,7 @@ test('registers each end at its own height and keeps original skin identities du
   const ball = witness(.10,.001), ballSeam = witness(.10,.001), toeBone = witness(.10,.001,1);
   const bind = [matrix(),matrix()];
   const p = registerSolePatches([heel,heelHigh,ball,ballSeam,toeBone,witness(.03)],bind,[0,-.03,.15],.003);
-  assert.deepEqual(p.heel,[heel]); // A raised heel exists; these points do not assert floor contact.
+  assert.deepEqual(p.heel,[heel]); // A raised synthetic rear patch; these points do not assert floor contact.
   assert.deepEqual(p.forefoot,[ball,toeBone]); // Do not merge the coincident toe with a different trajectory.
   const stance = [matrix(0,0,0,Math.PI/2),matrix(.04,0,0)];
   const turned = skinSoleWitness(p.forefoot[0],stance);
@@ -35,7 +35,7 @@ test('unobservable longitudinal extent is missing evidence, not a fabricated foo
 const root = new URL('../../../',import.meta.url);
 for (const form of ['chibi','mature']) {
   const url = new URL('.local/models/'+form+'_milestones/r18_flow/aqua_'+form+'_r18_flow.glb',root);
-  test(form+' actual shoes distinguish local heel witnesses from points at floor level',
+  test(form+' actual shoe rank patches distinguish rear witnesses from floor points',
     {skip:!fs.existsSync(url)&&'Private reference shoe geometry is not present'},() => {
       const asset=parseGlbBrowser(fs.readFileSync(url)), rest=evaluatePoseWorldMatrices(asset.nodes,{});
       const feet=Object.fromEntries(['L','R'].map(side=>[side,asset.nodes.findIndex(n=>
@@ -52,7 +52,7 @@ for (const form of ['chibi','mature']) {
         assert.ok(patch.heel.length>=3 && patch.forefoot.length>=3);
         const ys=name=>patch[name].map(w=>skinSoleWitness(w,rest)[1]/unitsPerMetre);
         assert.ok(Math.min(...ys('forefoot'))<.003);
-        if (form==='mature') assert.ok(Math.min(...ys('heel'))>.003,'actual raised heel should not count as flat-foot support');
+        if (form==='mature') assert.ok(Math.min(...ys('heel'))>.003,'the raised registered rear patch cannot certify flat-foot support');
         else assert.ok(Math.min(...ys('heel'))<.003);
       }
   });
