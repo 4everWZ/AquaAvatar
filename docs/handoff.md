@@ -2,7 +2,7 @@
 
 ## 本机试用入口
 
-本机试用版从 `.local/deliveries/current/Aqua.exe` 启动。程序源版本 `9eceeac`；上一固定版 `e711167` 在 `.local/deliveries/rollback/Aqua.exe`。夜里重新打开也会醒来；两种形态地坐、小憩、持书均不画占位凳。拖到屏幕边缘只移动角色，Windows 最大化请求不会放大宿主。更早的已交付对照仍在 `.local/deliveries/3886b02-preview/Aqua.exe`。日用安装和设备设置未改，不需下载 ZIP。两种形态在清醒地坐、双脚与身体都安定后也会减少重绘；眨眼保留，起身或触碰立即退出降频。[同窗实测](../evaluations/results/desktop-autonomy.md#坐稳后的实际开销)｜[启动、配置与回滚](../apps/desktop-3d/README.md)
+本机试用版从 `.local/deliveries/current/Aqua.exe` 启动。程序源版本 `488b459`；上一固定版 `9eceeac` 在 `.local/deliveries/rollback/Aqua.exe`。夜里重新打开也会醒来；两种形态地坐、小憩、持书均不画占位凳。拖到屏幕边缘只移动角色，Windows 最大化请求不会放大宿主。更早的已交付对照仍在 `.local/deliveries/3886b02-preview/Aqua.exe`。日用安装和设备设置未改，不需下载 ZIP。两种形态在清醒地坐、双脚与身体都安定后也会减少重绘；眨眼保留，起身或触碰立即退出降频。[同窗实测](../evaluations/results/desktop-autonomy.md#坐稳后的实际开销)｜[启动、配置与回滚](../apps/desktop-3d/README.md)
 
 ## 已验证的变化
 
@@ -13,7 +13,7 @@
 
 ## 本轮交付条件
 
-分支候选已验 Q 的无按键来访动作：在一侧身体稍停，她会向那一侧躬身，途中选「读书」会先收势再拿书。同一程序普通启动切换两个形态，也没有在缺少光标时误触发。该动作尚未换入上面的固定入口。[实际窗口与范围](../evaluations/results/desktop-autonomy.md#q-站稳时向来访者行礼)
+Q 在「活泼」下站稳后，把鼠标移到她一侧露出的肩、袖或躯干上，不按键停约 1.2 秒，她会朝那边欠身行礼一次。此时点「读书」，她先站回，再用双手拿书。另修复「动 → 吹个泡泡」有时刚出现就消失的问题：球从尾叶旁沿自己的轨迹飘动，碰到实际叶面才破。[侧礼与拿书的实机画格](../evaluations/results/desktop-autonomy.md#q-站稳时向来访者行礼) · [泡泡的实机复现与修复](../evaluations/results/desktop-autonomy.md#三维泡泡与尾叶)
 
 程序已从同一个生活实例驱动动作和道具，撤销持书表现会一起撤掉书的绘制和命中。常规版站立读书时轻点露出的袖子，她会抬头朝触点看，再回向手中书页；双手和书继续保持。两种形态空闲时可从动作菜单选「放个浮泡」：她先转向球，用同侧手拨开，再跟一下移开的球。你也可以在她碰球前直接点可见球面把它拨走，球移走后原处恢复透传。抓住正在读书的身体横拖时，头和后发束轻微跟随，手不离书。常规版站稳时尾叶留在脚后，伸手不会让尾巴重新悬起来；从站姿坐下时，尾叶也不会抢先跳到小腿中段。正面仍可见与立绘一致的淡色尾腹，实际腹缘还偏直。[常规版坐下的真实前后画格](../evaluations/results/desktop-autonomy.md#常规版从站到坐的尾巴) · [双形态玩球实图与回执](../evaluations/results/desktop-autonomy.md#手拨浮泡与打断) · [真实触袖与回书](../evaluations/results/desktop-autonomy.md#真实鼠标命中的身体分区与恢复)。下一步优先可见的自由裙褶、厚尾形变与身体换重，不改原画色彩和已有日用入口。[研发路线](embodied-roadmap.md)
 

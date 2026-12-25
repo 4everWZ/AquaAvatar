@@ -1,6 +1,6 @@
 # Aqua Desktop 3D 实验宿主
 
-本机当前试用入口是 `.local/deliveries/current/Aqua.exe`（程序源版本 `9eceeac`，上一个固定版 `e711167` 保存在相邻的 `rollback/`）。默认启动时 Aqua 会醒来。抓住角色移到屏幕边上不会触发系统贴靠或放大；右键 Windows 托盘图标可退出、隐藏或恢复；保留相邻的 `models/`。这个独立试用版不带私人设备配置。需要原先已交付的对照，可直接用 `.local/deliveries/3886b02-preview/Aqua.exe`。
+本机当前试用入口是 `.local/deliveries/current/Aqua.exe`（程序源版本 `488b459`，上一个固定版 `9eceeac` 保存在相邻的 `rollback/`）。默认启动时 Aqua 会醒来。抓住角色移到屏幕边上不会触发系统贴靠或放大；右键 Windows 托盘图标可退出、隐藏或恢复；保留相邻的 `models/`。这个独立试用版不带私人设备配置。需要原先已交付的对照，可直接用 `.local/deliveries/3886b02-preview/Aqua.exe`。
 
 源码启动在仓库根目录运行。Windows 构建依赖项目锁文件、本机 WebView2、`src-tauri/icons/icon.ico` 和本地双形态 GLB。开发和打包共用 [模型里程碑](model-milestone.txt)。开发入口在缺少对应文件时依次回退到 `r17_current` 和 v1，也可用 `pnpm run desktop:run -- --legacy-model` 指定 v1。打包缺文件时报错。模型和图标不随代码分发。
 
@@ -84,7 +84,7 @@ pnpm run desktop:run -- --verify-desktop
 
 ## 从当前提交生成本机版本
 
-正式的圆梢配对包自普通 Q 来访策略接通后，新增 `courtesy-visit` 一项验收：在同一程序里，先用自有子窗无按键移动触发行礼和持书接管，再用零参数启动检验 Q → 常规 → Q 的动作归属与静默。旧版验收收据和已交付的固定版保持原样。
+正式的圆梢配对包自普通 Q 来访策略接通后，新增 `courtesy-visit` 一项验收：在同一程序里，先用自有子窗无按键移动触发行礼和持书接管，再用零参数启动检验 Q → 常规 → Q 的动作归属与静默。`488b459` 是首个通过这项检查的固定试用版，总计 19 项。旧版保留当时的验收收据。
 
 **研发验证先用唯一候选。** 在原实验分支运行 ./apps/desktop-3d/package-local.ps1 -IsolatedPreview -ReviewedCombinedChibi -TrialOnly，生成或安全替换 .local/deliveries/candidate-preview/Aqua.exe。TrialOnly 不可晋级；可用 python apps/desktop-3d/tests/native_walk_host.py --exe .local/deliveries/candidate-preview/Aqua.exe --form chibi --mode scale --system-renderer 在非输入桌面触发真实菜单散步（两形态与 baseline/scale/body 对照同前）。原生证据保留在 .local/reviews，不复制成每提交一份包。
 
