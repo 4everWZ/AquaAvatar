@@ -84,6 +84,26 @@ export function prepareModelDynamics({form,digest,walking,witnessedProfile=null,
 }
 export const createModelDeformer=(asset,dynamics)=>createCaudalFrameLimiter(asset,dynamics);
 
+// One owner coordinates visible form loading and a single recovery of the
+// previously published form. A recovery is a fresh attempt with its own
+// native generation; it never reuses a detached old model receipt.
+export function createFormSwitch({available,inspect,isCurrent,attempt,recovered}){
+  let pending=false;
+  return async next=>{
+    if(pending||!available())return;
+    pending=true;
+    try{
+      const old=inspect();
+      try{await attempt(next,{old,recovering:false});}
+      catch(error){
+        if(!old||old.form===next||!isCurrent(old))throw error;
+        await attempt(old.form,{old,recovering:true});
+        recovered(error);
+      }
+    }finally{pending=false;}
+  };
+}
+
 // The pending renderer has no life, desk/ball, input or native receipt owner.
 // A successful private paint certifies the new view before publication; no
 // detached draw can spend a gesture or acknowledge a visible activity.
@@ -96,11 +116,9 @@ export function drawFormCandidate(view,canvas,pose,{width,height,dpr,verify=fals
   if(canvas.height!==h)canvas.height=h;
   view.setOwnDesk(null);
   if(view.render(pose,0,false,'#10244a',false)!==true)throw Error('新形态未完成绘制。');
-  const gl=canvas.getContext('webgl2');
-  if(!gl||gl.getError()!==gl.NO_ERROR)throw Error('WebGL');
+  const receipt=view.certifyFrame(pose,{verify});
+  if(receipt?.pose!==pose||receipt.width!==w||receipt.height!==h)throw Error('新形态绘制回执无效。');
   if(!verify)return null;
-  const pixels=new Uint8Array(w*h*4);gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
-  let covered=0;for(let i=3;i<pixels.length;i+=4)if(pixels[i])covered++;
-  if(covered<100||covered===pixels.length/4)throw Error('empty canvas');
-  return covered;
+  if(!Number.isSafeInteger(receipt.covered)||receipt.covered<100||receipt.covered>=w*h)throw Error('empty canvas');
+  return receipt.covered;
 }

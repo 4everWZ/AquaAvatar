@@ -36,11 +36,12 @@ export async function waitContentViewport(receipt,{viewport=()=>({width:innerWid
 }
 export function createFormWindowLayout({storage,invoke,measure,viewport}){
   const preferences=formScalePreferences(storage);
-  let actual=null,busy=false;
+  let actual=null,busy=false,applied=0,nativeVisual=null;
   async function apply(form,value,visual,previousVisual,remember){
     if(!visual||busy)throw Error('真实角色布局暂不可用。');
     busy=true;try{
     const receipt=await invoke('desktop_scale',{percent:clampScale(value),visual,previousVisual,contentLayout:true});
+    ++applied;nativeVisual=visual;
     const scale=await waitContentViewport(receipt,viewport);
     actual={form,scale};
     if(remember)preferences.remember(form,scale);
@@ -53,5 +54,7 @@ export function createFormWindowLayout({storage,invoke,measure,viewport}){
     measure:(...args)=>editorVisual(measure(...args)),
     resize:(form,value,visual)=>apply(form,value,visual,null,true),
     switchTo:(form,visual,previousVisual)=>apply(form,preferences.desired(form),visual,previousVisual,false),
+    snapshot:(form,visual)=>({form,visual,scale:actual?.form===form?actual.scale:actualFormScale(),applied}),
+    restore:(snapshot,visual)=>apply(snapshot.form,snapshot.scale,visual,applied===snapshot.applied?snapshot.visual:nativeVisual,false),
   };
 }

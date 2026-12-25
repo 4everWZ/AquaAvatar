@@ -124,6 +124,7 @@ fn stage_webview() {
         "packages/aqua-avatar-runtime/src/figure_finish.mjs",
         "packages/aqua-avatar-runtime/src/figure_shaders.mjs",
         "packages/aqua-avatar-runtime/src/preview_gl.mjs",
+        "packages/aqua-avatar-runtime/src/webgl_frame_receipt.mjs",
         "packages/aqua-avatar-runtime/src/q_rear_hair_paint.mjs",
         "apps/desktop-3d/src/check_native_rear_hair.mjs",
         "apps/desktop-3d/src/check_native_mature_skin.mjs",

@@ -3,7 +3,7 @@ import {PluginHub} from '../../../packages/engine/plugin_hub.mjs';
 import {installDesktopActivityPresentation} from '../../../packages/engine/activity_presentation.mjs';
 import {createReadingPresentation} from './reading_presentation.mjs';
 import {createMatureFloorRestController} from '../../../packages/aqua-avatar-runtime/src/mature_floor_rest.mjs';
-import {prepareOptionalModelArt,prepareDeskModelBinding,prepareModelDynamics,createModelDeformer,drawFormCandidate} from './desktop_model_presentation.mjs';
+import {prepareOptionalModelArt,prepareDeskModelBinding,prepareModelDynamics,createModelDeformer,drawFormCandidate,createFormSwitch} from './desktop_model_presentation.mjs';
 import {getMatureFloorRestReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import { createMotionEngine } from '../../../packages/motion-engine/index.mjs';
 import {evaluatePoseWorldMatrices,getGroundStepReference,getGroundNeutralFootCalibration,getWalkingDrapeReadiness,getFloorSquatReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
@@ -281,9 +281,8 @@ function rearHairReceipt(){
     ready,stale,owner:ready&&same?{form,modelEpoch:deskModelEpoch}:null,texture};
 }
 
-async function switchForm(next) {
-  if (loading||formLayout?.busy()) return;
-  const previousVisual=formLayout&&renderer?formLayout.measure(renderer,frame,$('canvas')):null;
+const switchForm=createFormSwitch({available:()=>!loading&&!formLayout?.busy(),inspect:()=>renderer?{form,view:renderer,layout:formLayout?.snapshot(form,formLayout.measure(renderer,frame,$('canvas')))}:null,isCurrent:old=>renderer===old.view&&form===old.form,attempt:loadFormAttempt,recovered:()=>notice('切换未完成，已恢复原形态。')});
+async function loadFormAttempt(next,{old,recovering}) {
   groundPresentation.reset();
   loading = $('#form').disabled = true;
   engine.setCheekPhraseEnabled(false);engine.setQAffectionEnabled(false);engine.setQCourtesyEnabled(false);neutralFootChart=courtesyChart=null;engine.setReadingPageTarget(null,next);readingPageReady=false;idleModelBound=false;idleAdmission?.reset();wakeIdle("form");
@@ -358,7 +357,7 @@ async function switchForm(next) {
         throw Error('Measured support binding rejected.');
       drapeOwned=q;failedHandoff=false;
     }
-    if(formLayout){await formLayout.switchTo(next,formLayout.measure(view,nextFrame,canvas),previousVisual);paint(false);}
+    if(formLayout){const visual=formLayout.measure(view,nextFrame,canvas);if(recovering&&old?.layout)await formLayout.restore(old.layout,visual);else await formLayout.switchTo(next,visual,old?.layout?.visual??null);paint(false);}
     const life = await invoke('avatar_form', { form: next,modelEpoch:nextEpoch });
 
     if (stroll != null && life.motion) {
@@ -366,13 +365,13 @@ async function switchForm(next) {
       stroll = followLife(nav, life, stroll);
       schedulePoll();
     }
-    const old = renderer;
+    const previousView = renderer;
     renderer = view;
     modelDynamics=nextDynamics;caudalLimiter=nextLimiter;frame=nextFrame;
     captureRig?.(asset,previewStatus?.heldDragResponseCheck===true?{form:next,sourceSha256:digest,modelEpoch:nextEpoch}:null,shoeModelSha?Object.freeze({asset,renderer:view,form:next,sourceSha256:shoeModelSha,modelEpoch:nextEpoch}):null);
     view = null;
     $('canvas').replaceWith(canvas);
-    old?.dispose();if(deskBridge?.ticket)void deskBridge.sceneGone();
+    previousView?.dispose();if(deskBridge?.ticket)void deskBridge.sceneGone();
     form=next;deskModelEpoch=nextEpoch;
     const restSupport=walking.ordinary&&cal?{prepareGround:()=>engine.requestRestSupport(),cancelGround:()=>engine.cancelRestSupport()}:{};
     floorSitOwner.bind(nextRest.floor?(pose=>getFloorSquatReadiness(asset.nodes,pose)):matureRest?(pose=>getMatureFloorRestReadiness(asset.nodes,pose)):null,
@@ -405,8 +404,7 @@ async function switchForm(next) {
     loading = $('#form').disabled = false;
     if(rebind&&committed&&active()&&(!verifying||walkOwnerCheck)){
       if(!walkOwnerCheck){cancelAnimationFrame(animation);animation=requestAnimationFrame(tick);}
-      if(canResumeWalkingForm(previous,{epoch:ownerControlEpoch,revoked,committed,live:!!active(),locked:$('#lock').checked})
-        &&await permit(true))await poll();
+      if(recovering?await permit(false):canResumeWalkingForm(previous,{epoch:ownerControlEpoch,revoked,committed,live:!!active(),locked:$('#lock').checked})&&await permit(true))await poll();
     }else if(rebind&&committed&&active()&&idlePackageObserver){
       // Controlled observer never grants autonomous motion on reload.
       if(await permit(false)){cancelAnimationFrame(animation);animation=requestAnimationFrame(tick);await poll();}

@@ -67,18 +67,30 @@ pub fn desktop_scale(window: Window,state:State<'_,DesktopHostState>,percent: f6
     )?};
     // set_position addresses outer HWND, the measured renderer lives in client pixels.
     if visual.is_some(){xy[0]+=p.x-old_inner.x;xy[1]+=p.y-old_inner.y;}
-    window
-        .set_size(tauri::PhysicalSize::new(size[0], size[1]))
-        .map_err(message)?;
-    window
-        .set_position(tauri::PhysicalPosition::new(xy[0], xy[1]))
-        .map_err(message)?;
-    let mut owner=state.own_drag.lock().map_err(|_|"布局不可用。")?;
-    owner.layout=if owned_content{visual}else{None};
-    if !owned_content{return Ok(serde_json::json!(actual));}
-    let inner=window.inner_size().map_err(message)?;
-    let dpi=window.scale_factor().map_err(message)?;
-    Ok(serde_json::json!({"percent":super::window_content_layout::viewport_scale(inner.height,dpi),"size":[inner.width,inner.height],"scaleFactor":dpi}))
+    // A native size write and position write are one layout operation. If
+    // any later step fails, restore the previous measured HWND before
+    // claiming that a renderer's content geometry owns it.
+    let restore=||{
+        window.set_size(s).map_err(message)?;
+        window.set_position(p).map_err(message)?;
+        Ok::<_,String>(())
+    };
+    let result=(||{
+        window.set_size(tauri::PhysicalSize::new(size[0],size[1])).map_err(message)?;
+        window.set_position(tauri::PhysicalPosition::new(xy[0],xy[1])).map_err(message)?;
+        let receipt=if owned_content {
+            let inner=window.inner_size().map_err(message)?;
+            let dpi=window.scale_factor().map_err(message)?;
+            serde_json::json!({"percent":super::window_content_layout::viewport_scale(inner.height,dpi),"size":[inner.width,inner.height],"scaleFactor":dpi})
+        }else{serde_json::json!(actual)};
+        let mut owner=state.own_drag.lock().map_err(|_|"布局不可用。")?;
+        owner.layout=if owned_content{visual}else{None};
+        Ok::<_,String>(receipt)
+    })();
+    match result{
+        Ok(receipt)=>Ok(receipt),
+        Err(error)=>if restore().is_ok(){Err(error)}else{Err(format!("{error} 旧窗口布局也未恢复。"))}
+    }
 }
 
 // Tauri's decorations=false changes the client calculation, but Tao still
