@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
+import {boundedCdp} from './owned_capture_transport.mjs';
 import {ROUNDED_CONTACT_PHASE_PROFILE,HEEL_CONTACT_PHASE_PROFILE,walkingModelDigest} from '../src/walking_profile.mjs';
 const [profile,out,arg,mode]=process.argv.slice(2), observe=Number(arg);
 const expectedProfile=process.argv.includes('--expect-mature-heel-support')?HEEL_CONTACT_PHASE_PROFILE:ROUNDED_CONTACT_PHASE_PROFILE;
@@ -16,7 +17,9 @@ const target=await until(()=>fetch('http://127.0.0.1:'+port+'/json/list').then(r
 const addr=new URL(target.webSocketDebuggerUrl);assert.ok(['localhost','127.0.0.1'].includes(addr.hostname)&&Number(addr.port)===port);
 const ws=new WebSocket(addr);await new Promise((res,rej)=>{ws.addEventListener('open',res,{once:true});ws.addEventListener('error',rej,{once:true})});
 let id=0;const pending=new Map();ws.addEventListener('message',({data})=>{const e=JSON.parse(data);const ret=pending.get(e.id);if(!ret)return;pending.delete(e.id);e.error?ret.reject(Error(e.error.message)):ret.resolve(e.result);});
-const call=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,{resolve,reject});ws.send(JSON.stringify({id:n,method,params}));});
+const legacyCall=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,{resolve,reject});ws.send(JSON.stringify({id:n,method,params}));});
+const localTransport=mode==='--with-local-functions'?boundedCdp(ws):null;
+const call=localTransport?.call??legacyCall;
 const view=async expr=>{const e=await call('Runtime.evaluate',{expression:expr,returnByValue:true});if(e.exceptionDetails)throw Error('Cannot read private app');return e.result.value;};
 const read=()=>view("({visible:document.visibilityState, form:localStorage.getItem('aqua.form')||'chibi', editing:document.querySelector('.editor')?.hidden===false, life:document.querySelector('#activity')?.textContent||'', notice:document.querySelector('#notice')?.textContent||'',ready:document.querySelector('#form')?.disabled===false,w:document.querySelector('canvas')?.width,h:document.querySelector('canvas')?.height})");
 const key=async (key,code,n)=>{for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode:n});};
@@ -378,7 +381,8 @@ try{
  await call('Page.enable');const start=await until(read,x=>x?.ready&&x.life&&x.visible==='visible'&&x.w>100&&x.h>100,28000);
  assert.notEqual(start.life,'小憩','Opening the ordinary companion restored a legacy unattended nap');
  const rows=[{t:0,...start}];
- if(mode==='--with-window-layout'){await observeWindowLayout(start);process.exitCode=0;}else{
+ if(mode==='--with-local-functions'){const {observeOrdinaryLocalFunctions}=await import('./ordinary_local_functions.mjs');await observeOrdinaryLocalFunctions({mainTransport:localTransport,mainTarget:target,port,out});}
+ else if(mode==='--with-window-layout'){await observeWindowLayout(start);process.exitCode=0;}else{
  const qBinding=mode==='--with-q-binding'?await beginQBinding():null;
  if(mode==='--with-q-courtesy-binding')courtesyWitness=await beginQCourtesyBinding();
  if(qBinding||courtesyWitness)assert.equal(start.form,'chibi','fresh ordinary Q should be initial form');
