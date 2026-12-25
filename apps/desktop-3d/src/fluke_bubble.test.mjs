@@ -24,6 +24,25 @@ test('sleep, cancellation and invalid launch cannot replay in a later turn',()=>
   a.release([1,2,3],.5);a.clear();assert.equal(a.tick(.03,()=>true),false);
 });
 
+test('a cold ordinary menu release does not inherit the preceding RAF stall',()=>{
+  const b=createFlukeBubble();b.release([0,0,0],1,4834.2);
+  const initial=b.view().center.slice();let queries=0,bodyMs=0,bursts=0;
+  const advance=(dt,raf,hit=false)=>advanceFlukeScene(dt,s=>{bodyMs+=1000*s;return bodyMs;},b,
+    ()=>{queries++;return hit;},()=>bursts++,raf);
+  // First callback's RAF stamp still belongs to the old frame. Its draw may
+  // show the new toy, but cannot advance its position or test any contacts.
+  advance(.0122,4528);assert.equal(queries,0);assert.deepEqual(b.view().center,initial);
+  advance(.3393,4867.3);
+  assert.equal(b.phase(),'floating');assert.ok(queries>0&&queries<=18);
+  assert.ok(Math.abs(b.view().center[0]-(initial[0]-.064*.0331))<1e-10);
+  assert.ok(Math.abs(bodyMs-62.2)<1e-8); // no 339ms body catch-up
+  advance(.01,4877.3,true);advance(.01,4887.3,true);assert.equal(bursts,1);
+  b.clear();b.release([0,0,0],1,5100);const n=queries;
+  advance(.009,5099,true);assert.equal(queries,n);
+  advance(.016,5260,true); // a real 160ms post-release absence, even if body reset
+  assert.equal(b.phase(),'idle');assert.equal(queries,n);assert.equal(bursts,1);
+});
+
 test('idle and suspended views incur no joint contact work; free play uses at most 18 body samples',()=>{
   const b=createFlukeBubble();let steps=0,queries=0;
   const body=dt=>{steps++;return dt;},never=(_p,_c,_r)=>{queries++;return false;};

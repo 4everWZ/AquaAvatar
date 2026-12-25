@@ -180,7 +180,7 @@ function launchBubble(quiet){
   }
   const launch=renderer.flukeLaunch(flukeBubble.side());
   if(!launch){if(!quiet)notice('当前绑定没有可用的尾叶。');return;}
-  if(flukeBubble.release(launch.point,launch.height))ownBubble=quiet;
+  if(flukeBubble.release(launch.point,launch.height,performance.now()))ownBubble=quiet;
   bubbleLabel();
 }
 async function placeHandBall(revision,ticket=null){
@@ -522,7 +522,7 @@ function tick(time) {
     const before=flukeBubble.phase();
     if(elapsed>0){
       if(cadence==='paired'){const dts=pairedBodyDts(elapsed);for(const dt of dts)stepBody(dt);if(measureIdle){idlePaired++;idleSteps+=dts.length;}}
-      else advanceFlukeScene(elapsed,stepBody,flukeBubble,(pose,c,r)=>renderer.flukeContactAt(pose,c,r),()=>engine.noteTouch('tail'));
+      else advanceFlukeScene(elapsed,stepBody,flukeBubble,(pose,c,r)=>renderer.flukeContactAt(pose,c,r),()=>engine.noteTouch('tail'),time);
       lastTime=time;
     }else if(lastTime!==null&&time<lastTime)lastTime=time;
     if(flukeBubble.phase()!==before){if(flukeBubble.phase()==='idle')ownBubble=false;bubbleLabel();}

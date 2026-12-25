@@ -10,15 +10,23 @@ export function bodyStepElapsed(lastTime,time){
 // One bubble in Aqua's local 3-D scene. Its trajectory is set
 // once at release. Skin motion may catch it or miss it; screen overlap has no vote.
 export function createFlukeBubble(){
-  let phase='idle',ball=null,origin=null,travel=0,lived=0,burst=0,side=1;
-  function clear(){phase='idle';ball=origin=null;travel=lived=burst=0;}
-  function release(landmark,height){
+  let phase='idle',ball=null,origin=null,travel=0,lived=0,burst=0,side=1,lastSceneTime=null;
+  function clear(){phase='idle';ball=origin=null;lastSceneTime=null;travel=lived=burst=0;}
+  function release(landmark,height,releaseTime=null){
     clear();
     if(landmark?.length!==3||!landmark.every(Number.isFinite)||!(height>0&&Number.isFinite(height)))return false;
     const radius=height*.02, center=[landmark[0]+side*radius*3.5,landmark[1]+radius*.1,landmark[2]];
     // A gentle throw toward the waterline: it does not keep aiming if the fluke moves.
     origin={center,velocity:[-side*radius*3.2,radius*.18,0],radius};ball={center:[...center],radius};side*=-1;
-    phase='floating';return true;
+    lastSceneTime=Number.isFinite(releaseTime)?releaseTime:null;phase='floating';return true;
+  }
+  // RAF timestamps can precede a menu release (e.g. a cold skin probe blocked
+  // that rendering opportunity). Never charge that old interval to the new toy.
+  function ownedElapsed(bodySeconds,frameTime){
+    if(lastSceneTime===null||!Number.isFinite(frameTime))return bodySeconds;
+    if(frameTime<=lastSceneTime)return 0;
+    const dt=(frameTime-lastSceneTime)/1000;lastSceneTime=frameTime;
+    return dt>.15?dt:Math.min(bodySeconds,dt);
   }
   function tick(dt,contact){
     if(phase==='idle'||!(dt>0&&Number.isFinite(dt)))return false;
@@ -39,22 +47,28 @@ export function createFlukeBubble(){
     }
     return false;
   }
-  return {release,clear,tick,side:()=>side,view:()=>ball,phase:()=>phase};
+  return {release,clear,tick,ownedElapsed,side:()=>side,view:()=>ball,phase:()=>phase};
 }
 
 // Simulate free play on the body's clock. Slow display frames get intermediate
 // articulated poses, not a sphere sampled repeatedly against the final frozen mesh.
-export function advanceFlukeScene(seconds,stepBody,bubble,contact,onHit=()=>{}){
+export function advanceFlukeScene(seconds,stepBody,bubble,contact,onHit=()=>{},frameTime=null){
   if(!(seconds>0&&Number.isFinite(seconds)))return;
   const phase=bubble.phase();
   if(phase==='idle')return stepBody(Math.min(.05,seconds));
-  if(seconds>.15){bubble.clear();return stepBody(Math.min(.05,seconds));}
-  if(phase==='burst'){const frame=stepBody(Math.min(.05,seconds));bubble.tick(seconds,()=>false);return frame;}
-  const samples=Math.max(1,Math.min(18,Math.ceil(seconds*120-1e-9))),dt=seconds/samples;
+  const owned=bubble.ownedElapsed(seconds,frameTime);
+  if(owned>.15){bubble.clear();return stepBody(Math.min(.05,seconds));}
+  if(!owned)return stepBody(Math.min(.05,seconds));
+  if(phase==='burst'){const frame=stepBody(Math.min(.05,seconds));bubble.tick(owned,()=>false);return frame;}
+  // In the release interval the body may have existed longer than the sphere.
+  // Respect the usual 50ms body gap budget; sample contact only after release.
+  const span=seconds>.15?Math.max(.05,owned):owned+Math.min(.05,seconds-owned);
+  const before=span-owned,samples=Math.max(1,Math.min(18,Math.ceil(span*120-1e-9))),dt=span/samples;
   let frame;
   for(let i=0;i<samples;i++){
     frame=stepBody(dt);
-    if(bubble.tick(dt,(center,radius)=>contact(frame,center,radius)))onHit(frame);
+    const liveDt=Math.min(dt,(i+1)*dt-before);
+    if(liveDt>0&&bubble.tick(liveDt,(center,radius)=>contact(frame,center,radius)))onHit(frame);
   }
   return frame;
 }

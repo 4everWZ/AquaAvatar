@@ -253,6 +253,8 @@ Windows 144 DPI 原生 WebView2 在隔离桌面经过自有底窗验证：两形
 
 反向对照把半径 10 mm 的球固定住，由控制器带动真实尾叶抬起。直接从原始鲸尾材质取一个皮肤标记，独立计算它的世界位置。21 个时刻中 Chibi 有 15 个、Mature 有 14 个相交；初姿都没有接触。每款 42 次前后错深度对照均为零误报。复验：`node --test packages/aqua-avatar-runtime/src/fluke_contact.test.mjs`。自主选的两颗桌面珠保留原有位置和注视协议；三维泡泡可由 Aqua 自发或由主人发起，使用同一套物理反馈。
 
+在零参数候选 `b25f7de` 上还复现了一次首发即消失。Q 通过普通「站立」菜单在地面站稳，随后从动作菜单调用「吹个泡泡」。隔离的非输入桌面使用原按钮的程序化点击，不代表系统光标操作。球实际释放后只过 36.2 ms，绘出一帧，角色循环却把此前 339.3 ms 的间隔算进球龄，触发了 150 ms 的暂停清除。真实的两个物理子步均未碰到尾叶，不能把这次消失当作破裂。由发射后的单调时钟负责球龄，角色时钟和真正暂停后的清空规则保持原样；上述时序和真实停顿均已做定向回归。[原应用记录与两步逐点复算](../../.local/reviews/motion-acquisition/fluke-bubble-ordinary/settled-native/replay-check.json)。
+
 ### 手拨浮泡与打断
 
 **鼠标直接拨球。** 分支候选 `917b5c1` 在同一 Windows WebView2 进程切换两形态，分别在 Aqua 的手伸到前，用自有窗口的真实鼠标消息按下、松开主人刚放的球。Q 和常规版的球投影直径约 16.2、18.4 DIP；两次都命中可见球面，球心各移动 10 cm，每个球只接受一次。两次均没有角色触摸、拖动、开聊或新增对话。常规版收球后，同一屏幕点再次按下和松开均无命中，窗口恢复透传。此项以实际收到的子窗输入和物体回执验收，未移动全局鼠标。旧固定版 `82fe6c0` 只有菜单拨球。[两形态原生回执](../../.local/reviews/runtime/hand-play-initiative/direct-pointer/paired-917b5c1.json)。合并拖动后的 `35adbb5` 和本次固定版 `e711167` 均在两形态通过。[本次固定版的逐次命中回执](../../.local/reviews/runtime/hand-play-initiative/direct-pointer/actual-native.json)。
