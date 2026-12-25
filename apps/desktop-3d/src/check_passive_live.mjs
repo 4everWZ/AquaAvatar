@@ -422,7 +422,9 @@ export async function checkPassiveLive(h) {
   const peak=await realShot('idle','actual full-body bow',p=>p.qCourtesy?.bow>.86,true);
   const during=(await h.invoke('desktop_status')).chat;
   const ledger=same(a.before.world_state.interactions,during.world_state.interactions)&&same(a.before.messages,during.messages)&&a.before.world_state.mood===during.world_state.mood;
-  need(ledger&&seq===finalSeq&&during.world_state.form==='chibi','passive visit changed relationship/chat or gained another pointer move');
+  need(a.before.world_state.form==='q'&&during.world_state.form==='q'&&h.form()==='chibi','world or renderer changed Q form during the visit');
+  need(ledger,'passive visit changed relationship/chat');
+  need(seq===finalSeq,'additional pointer move during passive visit');
   // Same ordinary menu function, no second owner, and no pointer trick to
   // cancel. The live courtesy must explicitly release before book ownership.
   const requestedAt=performance.now(),readPromise=h.posture('read');
