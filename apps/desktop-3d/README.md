@@ -1,6 +1,6 @@
 # Aqua Desktop 3D 实验宿主
 
-本机当前试用入口是 `.local/deliveries/current/Aqua.exe`（程序源版本 `488b459`，上一个固定版 `9eceeac` 保存在相邻的 `rollback/`）。默认启动时 Aqua 会醒来。抓住角色移到屏幕边上不会触发系统贴靠或放大；右键 Windows 托盘图标可退出、隐藏或恢复；保留相邻的 `models/`。这个独立试用版不带私人设备配置。需要原先已交付的对照，可直接用 `.local/deliveries/3886b02-preview/Aqua.exe`。
+本机当前试用入口是 `.local/deliveries/current/Aqua.exe`（程序源版本 `a008fca`，上一个固定版 `735a924` 保存在相邻的 `rollback/`）。默认启动时 Aqua 会醒来；常规版地坐小憩时轻点露出的左／右袖，她会醒来朝触侧看一眼，再站稳。抓住角色移到屏幕边上不会触发系统贴靠或放大；右键 Windows 托盘图标可退出、隐藏或恢复；保留相邻的 `models/`。这个独立试用版不带私人设备配置。需要原先已交付的对照，可直接用 `.local/deliveries/3886b02-preview/Aqua.exe`。
 
 源码启动在仓库根目录运行。Windows 构建依赖项目锁文件、本机 WebView2、`src-tauri/icons/icon.ico` 和本地双形态 GLB。开发和打包共用 [模型里程碑](model-milestone.txt)。开发入口在缺少对应文件时依次回退到 `r17_current` 和 v1，也可用 `pnpm run desktop:run -- --legacy-model` 指定 v1。打包缺文件时报错。模型和图标不随代码分发。
 
@@ -95,6 +95,8 @@ pnpm run desktop:run -- --verify-desktop
 **接触步态的研发对照。** 原生宿主在同一程序读取当前模型与导航配置后选择普通步态：已有 `r18-flow-ground-walk` 是对照，`r18-contact-phase` 候选按照两种实际骨架的接触相位走。构建时不选 `-RoundedMatureContact` 仍可得到原对照；目前固定试用程序使用 `r18-contact-phase-mature-rounded`。两次 `native_walk_host.py --mode package --raf-mode legacy --system-renderer` 取相同形态、同一路线（左行另加 `--mirror`）；用 `python -B apps/desktop-3d/tests/compose_native_walk.py <old-run> <candidate-run> <empty-output> --axis sourceSteps` 对齐自己的角色画面和窗口坐标，标注取样缺口。默认只写影片与时序清单。见[本机三路结果](../../evaluations/results/desktop-autonomy.md#中性全身动作给-q-的步态参照)。
 
 **固定本机入口，三个独立命令。** 构建：./apps/desktop-3d/package-local.ps1 -WithoutDeviceConfig -IsolatedPreview -ReviewedCombinedChibi -ReviewedWalkingProfile -ReviewedQuietIdle -ReviewedRearHair。新一轮圆梢常规版加上 `-RoundedMatureContact`：原 Q 搭配圆梢常规模型、按脚底支撑换步和两形态的静息降频。另加 `-ReviewedMatureFloorRest` 可为同一常规模型装入独立后衬裁片，让两款普通醒坐都不显示凳子；构建缺少匹配裁片即失败，运行时未获准或模型不匹配则维持旧姿态。此组合的完整验收还会检查落座中途撤销、原位恢复衣面及普通鼠标停留与轻揉。旧组合仍用原模型与已有配置。验收：同脚本 `-VerifyCandidate`。执行中断后可用同一命令续验；只有候选清单、实际包内容和已提交的验收代码都未变时，才沿用已成功退出的项目。静息降频、全速回滚和比较须在同一次成对完成。全部原生项目通过后才记录完整收据，仍不换入口。明确晋级：同脚本 -PromoteCandidate，仅可晋级内容未变且验收完整的非研究候选。成功后固定 .local/deliveries/current/Aqua.exe，保持相邻 models 文件夹，使用 Windows 现有 WebView2。停止生成新 ZIP，不需上传或解压。Aqua.exe --classic-paint 还原 Q 配色；--full-rate 恢复全速绘制。独立本地会话、无全局热键及私人设备连接不变。
+
+对明确审查过的局部交互修订，可随实际新包的受影响原生收据保留上一完整验收的未改项目。它要求同一原模型配置与明确源码差异，晋级时重新核对本次日志和实际标记值（JSON 字段排列不改变能力）；不从范围验收再递推沿用，也不把沿用项记成新测试。普通 `-VerifyCandidate` 始终执行完整门。见[本次唤醒的范围验收](../../evaluations/results/desktop-autonomy.md#退出编辑后立即选动作站定后再睡)。
 
 使用已验证模型和权重。非隔离原有构建仍按 Git 短号保留，不影响原日用。只体验本地动作可传 -WithoutDeviceConfig；含设备配置的包只供本人本机使用。候选的私有原生验收使用 --package .local/deliveries/candidate-preview/Aqua.exe，不拿运行中的 current 或 rollback 作试验输入。通知栏图标仍须在含系统托盘的桌面单独验收。
 
