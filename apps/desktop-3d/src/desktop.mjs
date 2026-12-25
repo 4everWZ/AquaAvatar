@@ -149,7 +149,7 @@ const touchGaze=createDesktopTouchSight({gate:bodyTouchGate,context:bodyTouchCon
     reflectAvailable:!!renderer&&!loading&&!hidden&&!paused&&!editing&&!dragging&&!edgeSight&&!toySight&&currentPosture!=='read'}),
   wakeContext:()=>({owner:renderer,frame,epoch:touchEpoch,modelEpoch:deskModelEpoch,serial:floorActionSerial,revision:shelfVersion,sequence:touchSequence,form,posture:currentPosture,
     plan:activityDisplay.current(),receipt:activityDisplay.receipt(),held:floorSitOwner.held()&&(frame.certifiedFloorNap??0)>.90,
-    live:!!(walking.ordinary&&(form==='mature'||form==='chibi'&&walking.modelDigest(form)===combinedDeskModelSha)&&active()&&!loading&&!manual&&!finishing&&!feedBlocked&&!nav?.moving()&&!deskController?.active&&!deskBridge?.ticket&&!deskBridge?.pending&&!airBall?.active()&&!toyLayer?.active()&&!edgeSight&&!toySight&&!airSight&&flukeBubble.phase()==='idle'&&$('#controls').hidden)}),
+    live:!!(walking.ordinary&&form==='mature'&&active()&&!loading&&!manual&&!finishing&&!feedBlocked&&!nav?.moving()&&!deskController?.active&&!deskBridge?.ticket&&!deskBridge?.pending&&!airBall?.active()&&!toyLayer?.active()&&!edgeSight&&!toySight&&!airSight&&flukeBubble.phase()==='idle'&&$('#controls').hidden)}),
   apply:(target,owner)=>{touchSight=target;touchSightOwner=owner;updateSight();},interruptLook:()=>airBall?.interruptLook()});
 const clearTouchSight=touchGaze.clear;
 const flukeBubble=createFlukeBubble();

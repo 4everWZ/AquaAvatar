@@ -44,13 +44,11 @@ export function createBodyTouchGate({now=()=>performance.now(),cooldownMs=240}={
 // existing ~650ms lid opening. This is an attention lease, not another touch.
 export const WAKE_ATTENTION_MS=1000;
 const isWakeSide=p=>p?.part==='body'&&p.detail?.broadPart==='body'&&['sleeve','shoulder'].includes(p.detail.region)&&['L','R'].includes(p.detail.side);
-const sameWake=(t,c)=>t&&c?.live===true&&t.owner===c.owner&&t.epoch===c.epoch&&t.modelEpoch===c.modelEpoch&&t.serial===c.serial&&t.form===c.form;
-// Q uses its own actually held, drawn, certified floor chart; never a legacy chair or generic sleep.
-const wakeFloorForm=c=>c?.form==='mature'||c?.form==='chibi'&&c.frame?.floorSquatReview?.version==='q-floor-squat-review-v1'&&(c.frame.certifiedFloorNap??0)>.90&&(c.frame.activityPose?.seated??0)>.95;
-const boundNap=c=>c?.live===true&&!!c.owner&&[c.epoch,c.modelEpoch,c.serial,c.sequence,c.revision].every(Number.isSafeInteger)&&c.revision>0&&wakeFloorForm(c)&&c.held===true&&c.posture==='nap'&&c.plan?.activity==='nap'&&c.plan.support==='floor'&&c.plan.status==='selected'&&c.plan.revision===c.revision&&c.plan.modelEpoch===c.modelEpoch&&c.receipt?.plan===c.plan&&c.receipt.floorHeld===true&&c.receipt.object===null;
+const sameWake=(t,c)=>t&&c?.live===true&&t.owner===c.owner&&t.epoch===c.epoch&&t.modelEpoch===c.modelEpoch&&t.serial===c.serial;
+const boundNap=c=>c?.live===true&&!!c.owner&&[c.epoch,c.modelEpoch,c.serial,c.sequence,c.revision].every(Number.isSafeInteger)&&c.revision>0&&c.form==='mature'&&c.held===true&&c.posture==='nap'&&c.plan?.activity==='nap'&&c.plan.support==='floor'&&c.plan.status==='selected'&&c.plan.revision===c.revision&&c.plan.modelEpoch===c.modelEpoch&&c.receipt?.plan===c.plan&&c.receipt.floorHeld===true&&c.receipt.object===null;
 export function captureWakeAttention(point,c,cue,trustedRelease=false){
  if(trustedRelease!==true||!boundNap(c)||!isWakeSide(point)||cue?.side!==point.detail.side||!Array.isArray(cue.target)||cue.target.length!==3||!cue.target.every(Number.isFinite))return null;
- return Object.freeze({kind:'wake-candidate',owner:c.owner,epoch:c.epoch,modelEpoch:c.modelEpoch,serial:c.serial,sequence:c.sequence,revision:c.revision,form:c.form,plan:c.plan,side:cue.side,target:Object.freeze([...cue.target])});
+ return Object.freeze({kind:'wake-candidate',owner:c.owner,epoch:c.epoch,modelEpoch:c.modelEpoch,serial:c.serial,sequence:c.sequence,revision:c.revision,plan:c.plan,side:cue.side,target:Object.freeze([...cue.target])});
 }
 export function claimWakeAttention(t,c,result){
  if(result?.accepted!==true||result.woke!==true||t?.kind!=='wake-candidate'||!boundNap(c)||!sameWake(t,c)||t.plan!==c.plan||t.revision!==c.revision||t.sequence+1!==c.sequence)return null;
