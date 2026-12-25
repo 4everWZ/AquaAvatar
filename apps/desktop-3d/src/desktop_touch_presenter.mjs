@@ -199,8 +199,10 @@ export function readEditorInk({renderer,frame,canvas,width,height,dpr}) {
   if(!ink)return null;
   const support=renderer.editorScaleAnchor();
   const candidate=support?.point;
-  const within=candidate&&candidate[0]>=ink.left&&candidate[0]<=ink.right&&candidate[1]>=ink.top&&candidate[1]<=ink.bottom;
-  return {...ink,anchor:within?support:{kind:'body',point:[(ink.left+ink.right)/2,(ink.top+ink.bottom)/2]}};
+  // A projected support can be occluded or beyond the final picking pixel.
+  // Keep the physical anchor independent of the visible/contact envelope.
+  const normalized=Array.isArray(candidate)&&candidate.length===2&&candidate.every(v=>Number.isFinite(v)&&v>=0&&v<=1);
+  return {...ink,anchor:normalized?support:{kind:'body',point:[(ink.left+ink.right)/2,(ink.top+ink.bottom)/2]}};
 }
 export {createOwnedDrag} from './owned_drag_response.mjs';
 

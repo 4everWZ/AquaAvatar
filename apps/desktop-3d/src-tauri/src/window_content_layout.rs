@@ -44,7 +44,8 @@ pub struct EditorVisual {pub(crate) low:[f64;2],pub(crate) high:[f64;2],pub(crat
 impl EditorVisual {
     pub(crate) fn valid(self)->bool {(0..2).all(|i| self.low[i].is_finite()&&self.high[i].is_finite()&&self.anchor[i].is_finite()&&
         0.<=self.low[i]&&self.low[i]<self.high[i]&&self.high[i]<=1.&&
-        self.anchor[i]>=self.low[i]&&self.anchor[i]<=self.high[i])}
+        // Physical support and the visible body envelope need not overlap.
+        (0.0..=1.0).contains(&self.anchor[i]))}
     pub(crate) fn screen_anchor(self,origin:[i32;2],size:[u32;2])->[f64;2] {
         [0,1].map(|i|origin[i] as f64+size[i] as f64*self.anchor[i])
     }
@@ -109,6 +110,18 @@ mod content_tests{
         let pos=anchored_position(range,size,old,v).unwrap();
         for (a,b) in old.iter().zip(v.screen_anchor(pos,size)){assert!((a-b).abs()<=0.5);}
         assert!(anchored_position(range,size,old,EditorVisual{anchor:[f64::NAN,0.],..v}).is_err());
+    }
+    #[test]
+    fn projected_support_can_be_beyond_the_picking_boundary(){
+        let v=EditorVisual{low:[0.29,0.065],high:[0.88,0.80],anchor:[0.5,0.84]};
+        let old=v.screen_anchor([-1300,100],[960,780]);
+        let work=WorkArea{origin:[-1920,-50],size:[1920,1080]};
+        let size=[816,663];
+        assert!(v.valid());
+        let p=anchored_position(work,size,old,v).unwrap();
+        for (a,b) in old.iter().zip(v.screen_anchor(p,size)){assert!((a-b).abs()<=0.5);}
+        assert_eq!(content_margins(v,size,1.5),content_margins(EditorVisual{anchor:[0.5,0.7],..v},size,1.5));
+        assert!(anchored_position(work,size,old,EditorVisual{anchor:[0.5,1.01],..v}).is_err());
     }
     #[test]
     fn stable_visible_content_approaches_real_outer_sides_without_taskbar_or_y_bleed(){

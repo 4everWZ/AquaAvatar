@@ -52,10 +52,12 @@ test('editor reads the actual current backend pixels with explicit origin; no co
  const frame={},canvas={width:0,height:0,getContext:()=>{throw Error('host must not read backend context');}};
  const rgba=new Uint8Array(4*3*4);rgba[(1*4+2)*4+3]=255;rgba[(0*4+2)*4+3]=255;
  let selected=null,reads=0;
- const backend={render:pose=>{selected=pose;return true;},readBodyFrame:pose=>{++reads;return {pose:selected,width:4,height:3,rgba,origin:'top-left',scope:'body-layout'};},readFramePixels:()=>assert.fail('normal color must not define layout'),editorScaleAnchor:()=>({kind:'sole',point:[.625,.5]})};
+ const backend={render:pose=>{selected=pose;return true;},readBodyFrame:pose=>{++reads;return {pose:selected,width:4,height:3,rgba,origin:'top-left',scope:'body-layout'};},readFramePixels:()=>assert.fail('normal color must not define layout'),editorScaleAnchor:()=>({kind:'sole',point:[.625,.9]})};
  const ink=readEditorInk({renderer:backend,frame,canvas,width:4,height:3,dpr:1});
- assert.deepEqual([ink.left,ink.top,ink.right,ink.bottom],[.5,0,.75,2/3]);assert.equal(ink.hit([.625,.1]),true);assert.equal(ink.hit([.625,.9]),false);assert.equal(ink.anchor.kind,'sole');
+ assert.deepEqual([ink.left,ink.top,ink.right,ink.bottom],[.5,0,.75,2/3]);assert.equal(ink.hit([.625,.1]),true);assert.equal(ink.hit([.625,.9]),false);assert.deepEqual(ink.anchor,{kind:'sole',point:[.625,.9]});
  assert.equal(reads,1);
+ backend.editorScaleAnchor=()=>({kind:'sole',point:[.625,1.01]});
+ assert.deepEqual(readEditorInk({renderer:backend,frame,canvas,width:4,height:3,dpr:1}).anchor,{kind:'body',point:[.625,1/3]});
  backend.readBodyFrame=()=>({pose:{},width:4,height:3,rgba,origin:'top-left',scope:'body-layout'});
  assert.equal(readEditorInk({renderer:backend,frame,canvas,width:4,height:3,dpr:1}),null);
 });
