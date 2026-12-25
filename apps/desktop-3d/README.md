@@ -98,7 +98,7 @@ pnpm run desktop:run -- --verify-desktop
 
 对明确审查过的局部交互修订，可随实际新包的受影响原生收据保留上一完整验收的未改项目。它要求同一原模型配置与明确源码差异，晋级时重新核对本次日志和实际标记值（JSON 字段排列不改变能力）；不从范围验收再递推沿用，也不把沿用项记成新测试。普通 `-VerifyCandidate` 始终执行完整门。见[本次唤醒的范围验收](../../evaluations/results/desktop-autonomy.md#退出编辑后立即选动作站定后再睡)。
 
-普通零参数小憩触碰的研究采集可用现有[增量证据协议](../../.local/reviews/motion-acquisition/wake-side-ordinary/q-accepted-wake/durable-acquisition.md)。一场真实采集完成后，用 `python -B apps/desktop-3d/tests/review_ordinary_wake.py TAKE_A CASE_A TAKE_B CASE_B REVIEW_DIR` 生成安睡、初睁眼、起身（若实际取得）、站稳等原物理像素的匿名画板和单独的映射键；核对两场同形态真实完成记录与原图，不将半截日志、离线格式测试或稀疏采样当连续原生影像。本机启动观察器仍为私有研究，未替代完整原生交付门。修改通用分块传输与证据审片器时，分别运行 `node --test apps/desktop-3d/tests/owned_capture_transport.test.mjs` 和 `python -B -m unittest discover -s apps/desktop-3d/tests -p test_review_ordinary_wake.py`。
+普通零参数小憩触碰的研究采集可用现有[增量证据协议](../../.local/reviews/motion-acquisition/wake-side-ordinary/q-accepted-wake/durable-acquisition.md)。一场真实采集完成后，用 `python -B apps/desktop-3d/tests/review_ordinary_wake.py TAKE_A CASE_A TAKE_B CASE_B REVIEW_DIR` 生成安睡、初睁眼、起身（若实际取得）、站稳等原物理像素的匿名画板和单独的映射键；默认要求同一实际密封包、同形态及左右两侧均有真实接受回执；只有明确的版本对照才加 `--ablation`。核对真实完成记录与原图，不将半截日志、离线格式测试或稀疏采样当连续原生影像。本机启动观察器仍为私有研究，未替代完整原生交付门。修改通用分块传输与证据审片器时，分别运行 `node --test apps/desktop-3d/tests/owned_capture_transport.test.mjs` 和 `python -B -m unittest discover -s apps/desktop-3d/tests -p test_review_ordinary_wake.py`。
 
 使用已验证模型和权重。非隔离原有构建仍按 Git 短号保留，不影响原日用。只体验本地动作可传 -WithoutDeviceConfig；含设备配置的包只供本人本机使用。候选的私有原生验收使用 --package .local/deliveries/candidate-preview/Aqua.exe，不拿运行中的 current 或 rollback 作试验输入。通知栏图标仍须在含系统托盘的桌面单独验收。
 

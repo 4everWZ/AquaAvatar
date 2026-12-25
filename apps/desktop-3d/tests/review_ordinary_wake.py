@@ -152,8 +152,17 @@ def read_stage(root, stage, *, allow_offline_fixture=False):
             "receipt": receipt, "frames": selected, "images": images}
 
 
-def review(a, b, out):
+def review(a, b, out, *, same_package_sides=True):
     need(a["form"] == b["form"], "Compare each character form separately")
+    if same_package_sides:
+        # Separate opposite-side sessions must still exercise the same actual
+        # executable and model, not similarly named or rebuilt candidates.
+        def package(take):
+            run = take["run"]
+            return (run["source"], run["buildId"], run["exeSha256"],
+                    run["models"][take["form"]])
+        need(package(a) == package(b), "Different sealed package; explicit ablation required")
+        need({a["side"], b["side"]} == {"L", "R"}, "Opposite accepted sides required")
     need(not any(take["run"].get("offlineFixture") for take in (a,b)),
          "Offline fixture is not reviewable as a new paired trial")
     takes = [a, b]
@@ -173,6 +182,7 @@ def review(a, b, out):
     out = Path(out)
     out.mkdir(exist_ok=False)
     key = {"scope": "Actual submitted stills, one native common crop; neither interpolated video nor display FPS.",
+           "comparison": "same-package-opposite-sides" if same_package_sides else "explicit-ablation",
            "form": a["form"], "nativeRaster": [w,h], "crop": list(crop), "dpr": dpi[0], "order": {}}
     for name, take in zip("AB", takes):
         key["order"][name] = {
@@ -204,11 +214,13 @@ def main():
     parser.add_argument("b", type=Path)
     parser.add_argument("b_stage")
     parser.add_argument("out", type=Path)
+    parser.add_argument("--ablation", action="store_true", help="Explicit same-form variant/control comparison rather than two sides of the same sealed package.")
     p = parser.parse_args()
     reviews = (Path(__file__).resolve().parents[3]/".local/reviews").resolve(strict=True)
     need(all(x.resolve().is_relative_to(reviews) and x.resolve() != reviews
              for x in (p.a,p.b,p.out)), "Review files must stay in private review workspace")
-    review(read_stage(p.a,p.a_stage), read_stage(p.b,p.b_stage), p.out)
+    review(read_stage(p.a,p.a_stage), read_stage(p.b,p.b_stage), p.out,
+           same_package_sides=not p.ablation)
     print("Actual original-pixel review boards:", p.out)
     print("Keep blind-key.json separate until the reviewer records a choice.")
 

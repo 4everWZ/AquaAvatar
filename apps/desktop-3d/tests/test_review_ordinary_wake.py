@@ -64,6 +64,22 @@ class ReviewTests(unittest.TestCase):
                 self.assertEqual(im.size,(2*(c[2]-c[0])+12,c[3]-c[1]+52))
             self.assertEqual(len(list((r/"review").glob("*.png"))),5)
 
+    def test_same_package_pair_cannot_mix_rebuilds_or_repeat_a_side(self):
+        with tempfile.TemporaryDirectory() as td:
+            r = Path(td)
+            a, _ = fake_take(r/"a")
+            b, rows = fake_take(r/"b", "R")
+            rows[0]["buildId"] = "7"*32
+            write(r/"b", rows)
+            left, right = read_stage(r/"a",a), read_stage(r/"b",b)
+            with self.assertRaisesRegex(ValueError, "Different sealed package"):
+                review(left, right, r/"mixed")
+            self.assertFalse((r/"mixed").exists())
+            key = review(left, right, r/"ablation", same_package_sides=False)
+            self.assertEqual(key["comparison"], "explicit-ablation")
+            with self.assertRaisesRegex(ValueError, "Opposite accepted sides"):
+                review(left, left, r/"repeated")
+
     def test_incomplete_or_stale_receipt_is_not_reviewable(self):
         with tempfile.TemporaryDirectory() as td:
             r = Path(td)/"take"
