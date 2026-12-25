@@ -98,7 +98,10 @@ export function createRouteSupport({qCruiseMode}={}){
     // retarget first arrests actual velocity instead of walking backwards.
     if(changed&&distance>.012&&walking){
       const redirect=route&&Math.abs(angle(heading,route.heading))>REDIRECT;
-      if(!route||redirect||route.phase==='settled'||route.phase==='failed'){
+      if(!route||redirect||route.phase==='settled'||route.phase==='failed'||route.restSupport!==undefined){
+        // A new real walk supersedes a short rest replant, even when its
+        // requested heading happens to agree with the old stationary chart.
+        // load/turn lets the already airborne foot finish its contact.
         route={target:[...target],heading,phase:currentSpeed>.035?'brake':'load',selected:null};
       }else{route.target=[...target];route.heading=heading;}
       parkYaw=undefined;

@@ -71,3 +71,26 @@ test('same-heading rest has one real calibrated replant, not face no-op or plant
  }
  assert(settled&&moved.has('L')&&moved.has('R'));assert(Math.abs(f.footContacts.L.z)<1e-8&&Math.abs(f.footContacts.R.z)<1e-8);
 });
+
+test('a new aligned route supersedes a cancelled rest replant without releasing a second foot',()=>{
+ const c=createConstraintsLayer(),q=new Float32Array(createMotionEngine().getState().q),v=new Float32Array(q.length),r=createRouteSupport();
+ const w=.062,cal={half:w,scale:1.1986918266742461,pivot:[0,.005375847686],ankleL:[-.074318878353,-.011521552689],ankleR:[.074318908155,-.011521463282]};
+ assert(r.setFeet(cal));c.reset(0,0,.292433083);q[0]=q[1]=q[2]=q[3]=0;
+ const nav=()=>({source:'neural',rootVelX:0,rootVelZ:0,rootVelY:0,yawRate:0,flightOverlap:0,strideTrigger:.053,swingDuration:.24,footLift:.024});
+ let f=c.apply(q,v,0,0,0,dt,false,{navigation:nav(),navHeight:0,restYaw:0});
+ assert(r.prepareRest(f));
+ let n=nav(),d=r.begin({frame:f,target:[0,0,0],nav:n,eligible:true,walking:false,dt,yawRate:0});
+ f=r.finish(c.apply(q,v,0,n.rootVelX,n.rootVelZ,dt,false,{navigation:n,navHeight:0,restYaw:d?.parkYaw??0,routeSupport:d}),[0,0,0],v[3],d);
+ assert.equal(['L','R'].filter(k=>!f.footContacts[k].planted).length,1);
+ assert(r.cancelRest());
+ const target=[0,0,.31];let travelled=false;
+ for(let i=0;i<100;i++){
+    n=nav();n.rootVelZ=.35;
+    d=r.begin({frame:f,target,nav:n,eligible:true,walking:true,dt,yawRate:v[3]});
+    const prior=f;f=r.finish(c.apply(q,v,i*dt,n.rootVelX,n.rootVelZ,dt,false,{navigation:n,navHeight:0,restYaw:d?.parkYaw??0,routeSupport:d}),target,v[3],d);
+    assert(['L','R'].filter(k=>!f.footContacts[k].planted).length<=1);
+    for(const k of ['L','R'])if(prior.footContacts[k].planted&&f.footContacts[k].planted)assert.deepEqual(f.footContacts[k],prior.footContacts[k]);
+    if(d.phase==='travel'&&f.rootPosition[2]>.0001){travelled=true;break;}
+ }
+ assert(travelled);
+});

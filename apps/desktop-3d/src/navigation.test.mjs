@@ -43,6 +43,27 @@ test('one in-flight write, manual takeover uses the measured position', async ()
   assert.equal(nav.arrived(), false);
 });
 
+test('placing a window at the floor waits for the edit owner to drain the old route', async () => {
+  async function exercise(drainFirst) {
+    const engine=createMotionEngine();let actual=[.15,.30],finish;
+    const nav=createNavigation(engine,async next=>{
+      if(!next)return [...actual];
+      await new Promise(resolve=>{finish=resolve;});return actual=[...next];
+    },assert.fail);
+    await nav.sync();nav.move([.85,.08],{prompt:'move'});
+    const oldWrite=nav.follow(engine.step(1/60));assert.equal(typeof finish,'function');
+    const edit=nav.sync();
+    if(!drainFirst)actual=[.5,1];
+    finish();await oldWrite;await edit;
+    if(drainFirst)actual=[.5,1];
+    await nav.sync(); // Escape reads the real position, never invents a floor.
+    return {actual,owner:nav.measured(),y:engine.getState().frame.rootPosition[1]};
+  }
+  const raced=await exercise(false),settled=await exercise(true);
+  assert.ok(raced.actual[1]<.5&&raced.y>.5);assert.deepEqual(raced.actual,raced.owner);
+  assert.deepEqual(settled,{actual:[.5,1],owner:[.5,1],y:0});
+});
+
 test('denied native movement never acknowledges arrival', async () => {
   const engine = createMotionEngine();
   const notices = [];
