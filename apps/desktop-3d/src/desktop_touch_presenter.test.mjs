@@ -18,7 +18,7 @@ function harness(invoke=async()=>({accepted:true,mood:'calm'})){
     engine:{previewTouch:(token,d)=>{events.push(['preview-reflex',d]);return true;},noteTouch:(kind,opt)=>{events.push(['actuator',kind,opt]);return true;},passiveTouch:d=>{events.push(['passive',d]);return true;}},
     invoke,read:()=>({...state}),surface:()=>({renderer:state.renderer,frame:state.frame}),eligible:()=>state.active,
     passive:()=>({active:state.active,lively:true,controlsHidden:true,currentLife:'read',currentPosture:'read',bubble:'idle'}),
-    gate:g,context,gaze:{start:(target,raised,t)=>{events.push(['gaze',raised,t]);return true;},clear:t=>events.push(['gaze-clear',t]),reflect:()=>false,leafToken:()=>null},
+    gate:g,context,gaze:{start:(target,raised,t)=>{events.push(['gaze',raised,t]);return true;},clear:t=>events.push(['gaze-clear',t]),reflect:()=>false,leafToken:()=>null,captureWake:(p,trusted)=>{if(!trusted||p.detail?.region!=='sleeve')return null;return {side:p.detail.side};},claimWake:(t,r)=>events.push(['accepted-wake',t,r])},
     reflex:{owner:()=>reflexOwner,set:t=>{reflexOwner=t;},cancel:t=>{if(t&&t===reflexOwner)reflexOwner=null;}},
     effects:{wake:r=>events.push(['wake',r]),interruptPrivateTouch:()=>{state.sequence++;events.push(['interrupt']);},acceptMood:m=>{state.mood=m;events.push(['mood',m]);},poll:async()=>events.push(['poll'])},
     flags:{anatomicalPassiveLivePath:true},timing:e=>ticks.push(e.kind),contactCheck:{current:sample},gestureCheck:gestures
@@ -132,4 +132,15 @@ test('visit admission requires current no-prop receipt, exact calibrated common 
  token.receipt={plan:{...plan},object:null};assert(!offerStableVisit({},opts));
  token.receipt={plan,object:'book'};assert(!offerStableVisit({},opts));
  token.receipt={plan,object:null};rootCount=13;assert(!offerStableVisit({},opts));rootCount=14;ready=false;assert(!offerStableVisit({},opts));
+});
+
+
+test('only a same-release real sided nap wake offers existing attention after accepted native result and before poll',async()=>{
+ for(const [accepted,woke,trusted,stale] of [[true,true,true,false],[false,false,true,false],[true,false,true,false],[true,true,false,false],[true,true,true,true]]){
+  let invokes=0;const h=harness(async()=>{invokes++;return {accepted,woke,mood:'calm'};}),p=h.presenter;h.state.currentPosture='nap';h.state.previewEligible=false;
+  const q=p.prepareTouch({...point,detail:{broadPart:'body',region:'sleeve',side:'R'}},trusted);if(stale)h.state.revision++;
+  await p.touch('poke',q);const offered=h.events.filter(x=>x[0]==='accepted-wake');assert.equal(offered.length,accepted&&woke&&trusted&&!stale?1:0);
+  if(offered.length){assert.equal(invokes,1);assert.equal(offered[0][1].side,'R');assert(h.events.findIndex(x=>x[0]==='accepted-wake')<h.events.findIndex(x=>x[0]==='poll'));}
+  if(stale)assert.equal(invokes,0);
+ }
 });

@@ -13,7 +13,7 @@ import {createPhasePrior} from '../../../packages/aqua-avatar-runtime/src/contac
 import {contactPhaseCoefficients} from '../../../packages/aqua-avatar-runtime/src/contact_phase_coefficients.mjs';
 import { tailSpan } from '../../../packages/motion-engine/tail_control.mjs';
 import { createTailAttention } from './tail_attention.mjs';
-import {createBodyTouchGate} from './body_touch_attention.mjs';
+import {createBodyTouchGate,createDesktopTouchSight} from './body_touch_attention.mjs';
 import { parseGlbBrowser, createBrowserGlRenderer } from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
 import { followLife } from './autonomous_motion.mjs';
 import { installControls } from './pet_controls.mjs';
@@ -89,18 +89,9 @@ let openBodyDrag;
 const dragBody=createDesktopDragStage(()=>({view:renderer,limiter:caudalLimiter,pose:frame,canvas:$('canvas'),form,epoch:deskModelEpoch,posture:currentPosture,life:currentLife,ready:!editing&&!loading&&!paused&&!hidden&&!document.hidden&&!feedBlocked&&!$('#lock').checked&&!nav?.moving()&&!deskController?.active&&!deskFrame?.desk&&!airBall?.active()&&!toyLayer?.active()&&flukeBubble.phase()==='idle'}));
 const attention = createTailAttention(engine);
 // A granted window glance takes priority over an optional toy look.
-let toySight=null,edgeSight=null,airSight=null,touchSight=null,touchSightTimer=null,touchSightOwner=null,doubleClickMs=500;
+let toySight=null,edgeSight=null,airSight=null,touchSight=null,touchSightOwner=null,doubleClickMs=500;
 function updateSight(){engine.setGazeTarget(edgeSight??toySight??touchSight??airSight);}
 function sight(owner,p){if(p)airBall?.interruptLook();if(owner==='edge')edgeSight=p;else toySight=p;if(p&&touchSightOwner)clearTouchSight(touchSightOwner);else updateSight();}
-function clearTouchSight(expected){
-  if(arguments.length&&touchSightOwner!==expected)return false;
-  clearTimeout(touchSightTimer);touchSightTimer=null;touchSight=null;touchSightOwner=null;updateSight();return true;
-}
-function startTouchSight(target,raisedFromBook=false,owner=null){
-  airBall?.interruptLook();
-  clearTimeout(touchSightTimer);touchSight=target;touchSightOwner=owner;updateSight();
-  touchSightTimer=setTimeout(()=>clearTouchSight(owner),raisedFromBook?19*1000/60:230);return true;
-}
 let touchReflexOwner=null;
 function cancelTouchReflex(token){
   if(!token||touchReflexOwner!==token)return;
@@ -108,16 +99,7 @@ function cancelTouchReflex(token){
 }
 function refreshBodyPreview(){
   if(touchReflexOwner&&(!bodyTouchGate.reflexCurrent(touchReflexOwner,bodyTouchContext())||edgeSight||toySight))cancelTouchReflex(touchReflexOwner);
-  if(touchSightOwner&&(!bodyTouchGate.previewCurrent(touchSightOwner,bodyTouchContext())||edgeSight||toySight))clearTouchSight(touchSightOwner);
-}
-function reflectTouch(point){
-  airBall?.interruptLook();
-  // Only a fleeting gaze overlay: no tactile/mood/interaction/life receipts.
-  // Never steal the existing book, authorized edge or autonomous toy attention.
-  if(!renderer||loading||hidden||paused||editing||dragging||edgeSight||toySight||currentPosture==='read')return false;
-  const target=renderer.gazeTarget([point.x,point.y],[frame.rootPosition[0],frame.rootPosition[1]+EYE_HEIGHT,frame.rootPosition[2]]);
-  if(!target)return false;
-  return startTouchSight(target);
+  if(touchSightOwner&&(!touchGaze.current(touchSightOwner)||edgeSight||toySight))clearTouchSight(touchSightOwner);
 }
 const toyGlance=createToyGlance({set:p=>sight('toy',p),project:(uv,root)=>renderer?.gazeTarget(uv,[root[0],root[1]+EYE_HEIGHT,root[2]])});
 let touchEpoch=0, touchSequence=0, ownBubble=false;
@@ -162,12 +144,14 @@ function bodyTouchContext(){
   return {owner:renderer,limiter:caudalLimiter,epoch:touchEpoch,revision:shelfVersion,posture:currentPosture,
     eligible:Boolean((active()||verifying)&&renderer&&!loading&&!hidden&&!paused&&!editing&&!dragging&&!manual&&!finishing&&!nav?.moving()&&!feedBlocked&&currentLife===currentPosture&&['idle','sit','read'].includes(currentPosture)&&!toyLayer?.active()&&!airBall?.active()&&flukeBubble.phase()==='idle')};
 }
-function leafAttentionToken(point,leaf){
-  if(form!=='chibi')return null;
-  const context={...bodyTouchContext(),form};if(!context.eligible||edgeSight||toySight||!leaf)return null;
-  const cue=renderer.leafTouchSight(leaf,[frame.rootPosition[0],frame.rootPosition[1]+EYE_HEIGHT,frame.rootPosition[2]],currentPosture==='read');
-  return bodyTouchGate.capture(point,context,cue??{leaf:true});
-}
+const touchGaze=createDesktopTouchSight({gate:bodyTouchGate,context:bodyTouchContext,eyeHeight:EYE_HEIGHT,
+  read:()=>({renderer,frame,form,posture:currentPosture,competing:!!(edgeSight||toySight),
+    reflectAvailable:!!renderer&&!loading&&!hidden&&!paused&&!editing&&!dragging&&!edgeSight&&!toySight&&currentPosture!=='read'}),
+  wakeContext:()=>({owner:renderer,frame,epoch:touchEpoch,modelEpoch:deskModelEpoch,serial:floorActionSerial,revision:shelfVersion,sequence:touchSequence,form,posture:currentPosture,
+    plan:activityDisplay.current(),receipt:activityDisplay.receipt(),held:floorSitOwner.held()&&(frame.certifiedFloorNap??0)>.90,
+    live:!!(walking.ordinary&&form==='mature'&&active()&&!loading&&!manual&&!finishing&&!feedBlocked&&!nav?.moving()&&!deskController?.active&&!deskBridge?.ticket&&!deskBridge?.pending&&!airBall?.active()&&!toyLayer?.active()&&!edgeSight&&!toySight&&!airSight&&flukeBubble.phase()==='idle'&&$('#controls').hidden)}),
+  apply:(target,owner)=>{touchSight=target;touchSightOwner=owner;updateSight();},interruptLook:()=>airBall?.interruptLook()});
+const clearTouchSight=touchGaze.clear;
 const flukeBubble=createFlukeBubble();
 function bubbleLabel(){const b=$('[data-action=fluke-bubble]');if(b)b.textContent=flukeBubble.phase()==='idle'?'吹个泡泡':'收起泡泡';}
 function clearBubble(){ownBubble=false;if(flukeBubble.phase()!=='idle'){flukeBubble.clear();bubbleLabel();}}
@@ -812,7 +796,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
     surface:()=>({renderer,frame,pickBall:()=>airBall?.pickable()}),eligible:()=>!!(active()&&!loading&&!manual&&!finishing&&!feedBlocked&&$('#lively').checked&&$('#controls').hidden&&!nav?.moving()&&currentLife===currentPosture&&['idle','sit','read'].includes(currentPosture)&&!toyLayer?.active()&&!airBall?.active()&&!deskController?.active&&!edgeSight&&!toySight&&!touchSight&&flukeBubble.phase()==='idle'),
     read:()=>({renderer,frame,limiter:caudalLimiter,epoch:touchEpoch,sequence:touchSequence,grant,active:!!active(),loading,hidden,paused,editing,dragging,mood,edgeSight,toySight,form,currentPosture}),
     passive:()=>({active:!!active(),documentHidden:document.hidden,loading,manual,finishing,feedBlocked,lively:$('#lively').checked,controlsHidden:$('#controls').hidden,moving:!!nav?.moving(),currentLife,currentPosture,toy:!!toyLayer?.active(),air:!!airBall?.active(),desk:!!deskController?.active,edgeSight:!!edgeSight,toySight:!!toySight,touchSight:!!touchSight,bubble:flukeBubble.phase()}),
-    gaze:{start:startTouchSight,clear:clearTouchSight,reflect:reflectTouch,leafToken:leafAttentionToken},
+    gaze:touchGaze,
     reflex:{owner:()=>touchReflexOwner,set:value=>{touchReflexOwner=value;},cancel:cancelTouchReflex},
     effects:{wake:wakeIdle,...(courtesyVisits?{offerVisit:courtesyVisit,cancelVisit:()=>engine.cancelQCourtesy()}:{}),interruptPrivateTouch:()=>{touchSequence++;airBall?.interruptLook();attention.interruptPrivate();if(ownBubble)clearBubble();},acceptMood:value=>{mood=value;toyGlance.cancel();},poll},
     flags:previewStatus??{},timing:e=>ordinaryAnatomicalTiming?.(e),contactCheck,gestureCheck,
@@ -822,9 +806,9 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
   controls = installControls({
     toys:()=>playAction({kind:toyLayer.active()?'put_away':'offer'}),flukeBubble:offerBubble,airBall:async()=>{if(!airBallAvailable)return;if(airBall.active()){if(airBall.state()?.spent)return airBall.cancel();return airBall.nudge();}if(!airBall.canOffer())return notice($('#lock').checked?'位置已锁定，浮泡暂时收起。':'等她闲下来、站稳了再放吧。');const result=await placeHandBall(shelfVersion);if(result!=='placed')notice(result==='unreachable'?'眼前没有可安全碰到的浮泡。':'她刚换了动作，等站稳再放吧。');},
     verifying, prefs, doubleClickMs, posture:action=>action==="own-desk"?Promise.resolve(deskToggle()):onPosture(action),
-    bubble:async action=>{if(idleClock){idleAdmission.invalidate();wakeIdle('chat');}releaseDesk("chat");airBall?.cancel();if(gestureCheck&&action==='chat-open')gestureCheck.bubbleRequests++;await bubble(action);if(gestureCheck&&action==='chat-open')gestureCheck.bubbleReceipts++;},
+    bubble:async action=>{if(['chat-open','details','settings'].includes(action))touchGaze.cancelWake();if(idleClock){idleAdmission.invalidate();wakeIdle('chat');}releaseDesk("chat");airBall?.cancel();if(gestureCheck&&action==='chat-open')gestureCheck.bubbleRequests++;await bubble(action);if(gestureCheck&&action==='chat-open')gestureCheck.bubbleReceipts++;},
     ...touch,ballToken:()=>airBall?.tapToken(),nudgeBall:key=>airBall?.nudge(key),
-    onBodyPress:()=>{placedGroundRest.clear();wakeIdle('body-press');releaseDesk('body press');},
+    onBodyPress:()=>{placedGroundRest.clear();touchGaze.cancelWake();wakeIdle('body-press');releaseDesk('body press');},
     pointer:trackPointer,idlePointerTicket:idleAdmission?()=>idleAdmission.ticket():undefined,
     editorInk:()=>{frame=attachActivity(frame);return readEditorInk({renderer,frame,canvas:$('canvas'),width:innerWidth,height:innerHeight,dpr:devicePixelRatio});},
     error: () => notice('操作未确认，请重试。'),

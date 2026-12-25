@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createBodyTouchGate,confirmedHeadRegion,heldLeafRegion} from './body_touch_attention.mjs';
+import {createBodyTouchGate,confirmedHeadRegion,heldLeafRegion,captureWakeAttention,claimWakeAttention,wakeAttentionCurrent,createDesktopTouchSight} from './body_touch_attention.mjs';
 import {tapArbiter} from './pet_gesture.mjs';
 import {touchSideFromEyes,aboveBookPoint,bookLiftTarget} from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
 import {activityBookFrame} from '../../../packages/aqua-avatar-runtime/src/activity_props.mjs';
@@ -137,4 +137,48 @@ test('standing-read lift derives from the held 3D book, independent of perspecti
   }
   assert.equal(bookLiftTarget([0,.50004,.36],eye,[0,1.5,.3],h,solverEye),null);
   assert.equal(bookLiftTarget([0,.50004,.36],eye,book.spine,0,solverEye),null);
+});
+
+
+test('accepted mature nap-side cue survives only its single awake successor; same release side and no replacement activity',()=>{
+ const plan={status:'selected',revision:8,modelEpoch:5,activity:'nap',support:'floor',object:null},c={live:true,form:'mature',owner:{},epoch:4,modelEpoch:5,serial:9,sequence:2,revision:8,held:true,posture:'nap',plan,receipt:{plan,floorHeld:true,object:null}};
+ const p={part:'body',detail:{broadPart:'body',region:'sleeve',side:'R'}},cue={side:'R',target:[-.18,.45,.36]};
+ for(const context of [{...c,held:false},{...c,form:'chibi'},{...c,receipt:null},{...c,posture:'read'},{...c,live:false}])assert.equal(captureWakeAttention(p,context,cue,true),null);
+ assert.equal(captureWakeAttention(p,c,{...cue,side:'L'},true),null);assert.equal(captureWakeAttention(p,c,cue,false),null);
+ const token=captureWakeAttention(p,c,cue,true);assert(token);assert.equal(claimWakeAttention(token,{...c,sequence:3},{accepted:false,woke:true}),null);assert.equal(claimWakeAttention(token,{...c,sequence:3},{accepted:true,woke:false}),null);assert.equal(claimWakeAttention(token,{...c,sequence:4},{accepted:true,woke:true}),null);
+ const awake=claimWakeAttention(token,{...c,sequence:3},{accepted:true,woke:true});assert(awake&&wakeAttentionCurrent(awake,{...c,sequence:3}));
+ const next={...plan,revision:9,activity:'idle',support:'feet'};const carrying={...c,sequence:3,plan:next,held:false};assert(wakeAttentionCurrent(awake,carrying));assert(wakeAttentionCurrent(awake,{...carrying,revision:9}));
+ for(const x of [{...carrying,plan:{...next,activity:'read',object:'book'}},{...carrying,plan:{...next,revision:10}},{...carrying,sequence:4},{...carrying,serial:10},{...carrying,epoch:5},{...carrying,modelEpoch:6},{...carrying,live:false}])assert(!wakeAttentionCurrent(awake,x));
+ assert.equal(wakeAttentionCurrent(token,carrying),false);
+});
+
+test('the same touch sight output and timer carry an accepted wake through its one successor, with no replay or ordinary gaze regression',()=>{
+ const plan={status:'selected',revision:8,modelEpoch:5,activity:'nap',support:'floor',object:null};
+ const frame={rootPosition:[.1,.02,0]};
+ const renderer={gazeTarget:()=>[0,.4,.36],bodyTouchSight:([x,y],eye)=>({side:x<.5?'R':'L',target:[eye[0]+(x<.5?-.1:.1),eye[1],.36]}),leafTouchSight:()=>({side:'R',target:[-.1,.4,.36]})};
+ const c={live:true,form:'mature',owner:renderer,epoch:4,modelEpoch:5,serial:9,sequence:2,revision:8,held:true,posture:'nap',plan,receipt:{plan,floorHeld:true,object:null},frame};
+ const output=[],pending=new Map();let id=0,context=c,sight={renderer,frame,form:'mature',posture:'nap',reflectAvailable:true,competing:false},looks=0;
+ const gate={previewCurrent:owner=>owner==='ordinary',capture:(p,ctx,cue)=>({p,ctx,cue})};
+ const gaze=createDesktopTouchSight({gate,context:()=>({eligible:true}),read:()=>sight,wakeContext:()=>context,eyeHeight:.49,
+   apply:(target,owner)=>output.push({target,owner}),interruptLook:()=>looks++,schedule:(fn,ms)=>{pending.set(++id,{fn,ms});return id;},unschedule:key=>pending.delete(key)});
+ assert(gaze.reflect({x:.5,y:.6}));assert.equal(pending.get(id).ms,230);
+ gaze.cancelWake();assert.equal(pending.size,1);
+ gaze.start([0,.5,.36],true,'ordinary');assert(gaze.current('ordinary'));assert.equal(pending.get(id).ms,19*1000/60);
+ for(const [x,side] of [[.4,'R'],[.6,'L']]){
+   sight={...sight,form:'mature',posture:'nap'};context=c;
+   const p={x,y:.6,part:'body',detail:{broadPart:'body',region:'sleeve',side}};
+   const token=gaze.captureWake(p,true);assert.equal(token.side,side);
+   assert.equal(gaze.captureWake({...p,detail:{...p.detail,side:side==='R'?'L':'R'}},true),null);
+   assert.equal(gaze.captureWake(p,false),null);
+   assert.equal(gaze.claimWake(token,{accepted:true,woke:false}),false);
+   context={...c,sequence:3};
+   assert(gaze.claimWake(token,{accepted:true,woke:true}));const owner=output.at(-1).owner,expiry=pending.get(id);
+   assert.equal(owner.side,side);assert.equal(expiry.ms,1000);assert(gaze.current(owner));assert.equal(Math.sign(owner.target[0]-.1),side==='R'?-1:1);
+   const next={...plan,revision:9,activity:'idle',support:'feet'};context={...context,plan:next,revision:9,held:false};
+   assert(gaze.current(owner));context={...context,plan:{...next,activity:'read',object:'book'}};assert(!gaze.current(owner));
+   gaze.cancelWake();assert.deepEqual(output.at(-1),{target:null,owner:null});assert.equal(pending.size,0);
+   gaze.start([0,.5,.36],true,'ordinary');expiry.fn();assert.equal(output.at(-1).owner,'ordinary');assert.equal(pending.size,1);
+ }
+ sight={...sight,form:'chibi',posture:'read'};assert.equal(gaze.leafToken({part:'tail'},{}).cue.side,'R');
+ gaze.clear();assert.equal(pending.size,0);assert(looks>0);
 });

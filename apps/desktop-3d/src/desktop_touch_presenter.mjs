@@ -115,6 +115,7 @@ export function createDesktopTouchPresenter({engine,invoke,read,surface,eligible
       // sleeping or otherwise unpreviewable surface belongs to that life revision.
       const c=context();
       point={...point,releaseLife:{owner:c.owner,epoch:c.epoch,revision:c.revision}};
+      if(c.posture==='nap'&&trustedRelease===true&&point.detail){const cue=gaze.captureWake?.(point,trustedRelease);if(cue)point.wakeAttention=cue;}
       if(confirmedHeadRegion(point)){
         // No cursor-directed glance here: a face flinch, a fin stroke and a
         // crown tilt have distinct directions and keep any current book grip.
@@ -174,7 +175,7 @@ export function createDesktopTouchPresenter({engine,invoke,read,surface,eligible
           // The owned release-time cue is never re-launched on settlement.
         }
       }else if(engine.noteTouch(kind,local)){timing({kind:'actuator',at:performance.now()});effects.wake("native-feedback");}
-      if(result.woke) await effects.poll();
+      if(result.woke){if(point?.wakeAttention)gaze.claimWake?.(point.wakeAttention,result);await effects.poll();}
     },
     inkRow:(xs,y)=>surface().renderer.contactsOnRow(xs,y).map(hit=>hit.part==='prop'?null:hit.part),
     ink: (x,y) => {
