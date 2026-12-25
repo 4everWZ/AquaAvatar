@@ -55,6 +55,28 @@ def validate_form_recovery_images(out):
             if image.format!='PNG' or image.mode!='RGBA' or image.getchannel('A').getextrema()[1]==0:
                 raise RuntimeError('Blank actual recovery picture '+name)
 
+def validate_local_rest_capture(out):
+    from PIL import Image
+    proof=json.loads((out/'ordinary-local-rest.json').read_text(encoding='utf8'))
+    expected=[form+'-'+phase for form in ('chibi','mature') for phase in ('stand','sit','rise','nap','wake','eat','finish')]
+    if proof.get('argv')!=[] or proof.get('complete') is not True or proof.get('restResult',{}).get('passed') is not True or [r.get('name') for r in proof.get('rows',[])]!=expected:
+        raise RuntimeError('Ordinary two-form rest/action proof incomplete')
+    for row in proof['rows']:
+        files=row.get('draw',{}).get('files',[])
+        if len(files)!=(3 if row['name'].endswith('-sit') else 1):raise RuntimeError('Missing actual rest draw '+row['name'])
+        for f in files:
+            name=f.get('file','')
+            if not name.startswith(row['name']+'-') or Path(name).name!=name or not name.endswith('.png'):raise RuntimeError('Unexpected rest draw basename')
+            file=out/name
+            if file.stat().st_size!=f['bytes']:raise RuntimeError('Incomplete rest draw '+name)
+            with Image.open(file) as im:
+                if im.format!='PNG' or im.mode!='RGBA' or im.size!=(f['width'],f['height']):raise RuntimeError('Wrong actual rest raster '+name)
+                im.verify()
+            # Pillow verify must run before decoding; reopen to check actual alpha.
+            with Image.open(file) as im:
+                if im.getchannel('A').getextrema()[1]==0:raise RuntimeError('Blank actual rest raster '+name)
+    return proof
+
 def read_owned_shell():
     # This subprocess belongs to the parent-created non-input desktop only.
     # No input-desktop join, external HWND or cursor query. The parent exports
@@ -197,6 +219,7 @@ def main():
     ap.add_argument('--with-q-courtesy-binding',action='store_true',help='Observe actual ordinary courtesy admission and Q/M/Q quiet draws, no physical or synthetic pointer input.')
     ap.add_argument('--with-local-play',action='store_true',help='Private ordinary gift/read/bookmark, bead round and fluke bubble observation; no external services')
     ap.add_argument('--mature-reading-only',action='store_true',help='Only Mature standing, gift, read/stop/same book resume in the ordinary local-play observer')
+    ap.add_argument('--with-local-rest',action='store_true',help='Ordinary two-form local standing, awake floor sit, nap/menu wake and presented snack')
     ap.add_argument('--with-local-functions',action='store_true',help='Ordinary local UI, same private main and its own conversation; no external backend, device or browser')
     ap.add_argument('--with-local-stroll',action='store_true',help='In the same ordinary layout/form roundtrip, capture actual non-bottom ordinary stroll for each form')
     ap.add_argument('--with-skin-contact-binding',choices=('active','rollback'),help='Short actual ordinary user flags, Q/M model and policy binding; no resource replay')
@@ -207,8 +230,8 @@ def main():
     if a.mature_reading_only and not a.with_local_play:ap.error('Mature reading uses the ordinary local-play observer')
     if a.with_local_stroll and not a.with_window_layout:ap.error('Local stroll uses the existing ordinary layout/form roundtrip')
     if a.expect_mature_heel_support and not (a.with_q_binding or a.with_q_courtesy_binding or a.with_window_layout or a.with_form_recovery or a.with_skin_contact_binding):ap.error('Heel-support pair expectation belongs to an ordinary model-binding observation')
-    if sum((a.with_cheek_response,a.with_q_binding,a.with_q_courtesy_binding,a.with_window_layout,a.with_local_functions,a.with_local_play,a.with_form_recovery,bool(a.with_skin_contact_binding)))>1:ap.error('Select one independent ordinary contact observation')
-    awake=a.with_cheek_response or a.with_q_binding or a.with_q_courtesy_binding or a.with_window_layout or a.with_local_functions or a.with_local_play or a.with_form_recovery or a.with_skin_contact_binding
+    if sum((a.with_cheek_response,a.with_q_binding,a.with_q_courtesy_binding,a.with_window_layout,a.with_local_functions,a.with_local_play,a.with_local_rest,a.with_form_recovery,bool(a.with_skin_contact_binding)))>1:ap.error('Select one independent ordinary contact observation')
+    awake=a.with_cheek_response or a.with_q_binding or a.with_q_courtesy_binding or a.with_window_layout or a.with_local_functions or a.with_local_play or a.with_form_recovery or a.with_skin_contact_binding or a.with_local_rest
     app_args=['--figure-finish=skin-contact']+(['--full-rate'] if a.with_skin_contact_binding=='rollback' else []) if a.with_skin_contact_binding else []
     if exe.name.lower()!='aqua.exe' or not exe.parent.name.endswith('-preview') or exe.parent.parent!=(ROOT/'.local/deliveries').resolve() or not 5<=a.observe_seconds<=125:raise SystemExit('Expected a local preview package and a bounded observation.')
     if not out.is_relative_to((ROOT/'.local/reviews').resolve()):raise SystemExit('Expected a private review output.')
@@ -218,7 +241,7 @@ def main():
         if held.exists():raise SystemExit('Existing held model: inspect and restore first')
         form_recovery_move(exe,'restore',recovery_build) # validate existing bytes, no rename
         os.environ.update(AQUA_FORM_RECOVERY_EXE=str(exe),AQUA_FORM_RECOVERY_BUILD=recovery_build)
-    if (a.with_local_functions or a.with_local_play or a.with_form_recovery or a.with_skin_contact_binding) and out.exists() and any(out.iterdir()):raise SystemExit('Use fresh local function evidence directory')
+    if (a.with_local_functions or a.with_local_play or a.with_form_recovery or a.with_skin_contact_binding or a.with_local_rest) and out.exists() and any(out.iterdir()):raise SystemExit('Use fresh local function evidence directory')
     out.mkdir(exist_ok=True,parents=True);runtime.mkdir(exist_ok=True)
     name=f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'
     desk=checked(create_desktop(name,None,None,0,0x83,None),'private desktop')
@@ -240,7 +263,7 @@ def main():
             previous='idle' if awake else 'desktop_nap'
             pet=prof/'ordinary-state/desktop-v2/pets/pet-1';pet.mkdir(parents=True)
             state=pet/'life.json'; state.write_text(json.dumps(dict(version=1,life=dict(revision=44,seed=17,activity=previous,outcome='idle',changed_at=old,settled_at=old,next_at=old+(64 if awake else 900),energy_ticks=70*600),affect=[0,0,0],mood='',saved_at=old)),encoding='utf8')
-            if a.with_q_binding or a.with_q_courtesy_binding or a.with_local_functions or a.with_local_play or a.with_form_recovery or a.with_skin_contact_binding:
+            if a.with_q_binding or a.with_q_courtesy_binding or a.with_local_functions or a.with_local_play or a.with_form_recovery or a.with_skin_contact_binding or a.with_local_rest:
                 # This private process never selects the anatomical fixture.
                 for key in tuple(os.environ):
                     if key.startswith('AQUA_ANATOMICAL_') or key in ('AQUA_VERIFY_Q_AFFECTION','AQUA_VERIFY_Q_COURTESY'):os.environ.pop(key,None)
@@ -251,7 +274,7 @@ def main():
                 try:
                     job.adopt_suspended(child.process,child.thread);close(child.thread);child.thread=None
                     if a.with_window_layout or a.with_form_recovery:os.environ['AQUA_ORDINARY_OWNER_PID']=str(child.pid)
-                    result=subprocess.run(['node',str(Path(__file__).with_name('ordinary_presence_view.mjs')),str(prof),str(out),str(a.observe_seconds)]+(['--with-cheek-response'] if a.with_cheek_response else ['--with-q-binding'] if a.with_q_binding else ['--with-q-courtesy-binding'] if a.with_q_courtesy_binding else ['--with-skin-contact-binding'] if a.with_skin_contact_binding else ['--with-form-recovery'] if a.with_form_recovery else ['--with-window-layout'] if a.with_window_layout else ['--with-local-functions'] if a.with_local_functions else ['--with-local-play'] if a.with_local_play else [])+(['--expect-mature-heel-support'] if a.expect_mature_heel_support else [])+(['--with-local-stroll'] if a.with_local_stroll else [])+(['--mature-reading-only'] if a.mature_reading_only else [])+(['--skin-rollback'] if a.with_skin_contact_binding=='rollback' else []),check=False,timeout=65+a.observe_seconds+(80 if a.with_local_stroll else 0)+(45 if a.with_local_play else 0))
+                    result=subprocess.run(['node',str(Path(__file__).with_name('ordinary_presence_view.mjs')),str(prof),str(out),str(a.observe_seconds)]+(['--with-cheek-response'] if a.with_cheek_response else ['--with-q-binding'] if a.with_q_binding else ['--with-q-courtesy-binding'] if a.with_q_courtesy_binding else ['--with-skin-contact-binding'] if a.with_skin_contact_binding else ['--with-form-recovery'] if a.with_form_recovery else ['--with-window-layout'] if a.with_window_layout else ['--with-local-functions'] if a.with_local_functions else ['--with-local-rest'] if a.with_local_rest else ['--with-local-play'] if a.with_local_play else [])+(['--expect-mature-heel-support'] if a.expect_mature_heel_support else [])+(['--with-local-stroll'] if a.with_local_stroll else [])+(['--mature-reading-only'] if a.mature_reading_only else [])+(['--skin-rollback'] if a.with_skin_contact_binding=='rollback' else []),check=False,timeout=65+a.observe_seconds+(80 if a.with_local_stroll else 0)+(45 if a.with_local_play else 0)+(95 if a.with_local_rest else 0))
                     if a.with_local_stroll:
                         for form in ('chibi','mature'):
                             grid=compose_local_stroll(out,form)
@@ -280,6 +303,8 @@ def main():
                         proof=json.loads((out/'ordinary-form-recovery.json').read_text(encoding='utf8'))
                         if proof.get('argv')!=[] or not proof.get('passed') or proof.get('restoredFile',{}).get('missing') is not False:raise RuntimeError('Missing actual form recovery witness')
                         validate_form_recovery_images(out)
+                    elif a.with_local_rest:
+                        validate_local_rest_capture(out)
                     elif a.with_local_functions or a.with_local_play:
                         proof=json.loads((out/('ordinary-local-play.json' if a.with_local_play else 'ordinary-local-functions.json')).read_text(encoding='utf8'))
                         expected=['open','draft-tabs','local-send','cancel-clear','unavailable-media','settings-lock','settings-quiet','settings-pause','settings-restored','home-denied','draft-reopened','gift-book']

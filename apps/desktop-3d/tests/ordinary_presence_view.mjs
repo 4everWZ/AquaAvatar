@@ -19,8 +19,8 @@ const ws=new WebSocket(addr);await new Promise((res,rej)=>{ws.addEventListener('
 let id=0;const pending=new Map();ws.addEventListener('message',({data})=>{const e=JSON.parse(data);const ret=pending.get(e.id);if(!ret)return;pending.delete(e.id);e.error?ret.reject(Error(e.error.message)):ret.resolve(e.result);});
 const legacyCall=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,{resolve,reject});ws.send(JSON.stringify({id:n,method,params}));});
 let unexpectedPrivatePause=false;
-const localTransport=['--with-local-functions','--with-local-play'].includes(mode)?boundedCdp(ws,e=>{
- if(mode==='--with-local-play'&&e.method==='Debugger.paused'){unexpectedPrivatePause=true;localTransport.call('Debugger.resume').catch(()=>{});}
+const localTransport=['--with-local-functions','--with-local-play','--with-local-rest'].includes(mode)?boundedCdp(ws,e=>{
+ if(['--with-local-play','--with-local-rest'].includes(mode)&&e.method==='Debugger.paused'){unexpectedPrivatePause=true;localTransport.call('Debugger.resume').catch(()=>{});}
 }):null;
 const call=localTransport?.call??legacyCall;
 const view=async expr=>{const e=await call('Runtime.evaluate',{expression:expr,returnByValue:true});if(e.exceptionDetails)throw Error('Cannot read private app');return e.result.value;};
@@ -474,7 +474,7 @@ try{
  await call('Page.enable');const start=await until(read,x=>x?.ready&&x.life&&x.visible==='visible'&&x.w>100&&x.h>100,28000);
  assert.notEqual(start.life,'小憩','Opening the ordinary companion restored a legacy unattended nap');
  const rows=[{t:0,...start}];
- if(['--with-local-functions','--with-local-play'].includes(mode)){const {observeOrdinaryLocalFunctions}=await import('./ordinary_local_functions.mjs');await observeOrdinaryLocalFunctions({mainTransport:localTransport,mainTarget:target,port,out,playOnly:mode==='--with-local-play',matureReadingOnly:process.argv.includes('--mature-reading-only'),validTiming:()=>!unexpectedPrivatePause});}
+ if(['--with-local-functions','--with-local-play','--with-local-rest'].includes(mode)){const {observeOrdinaryLocalFunctions}=await import('./ordinary_local_functions.mjs');await observeOrdinaryLocalFunctions({mainTransport:localTransport,mainTarget:target,port,out,playOnly:mode==='--with-local-play',restOnly:mode==='--with-local-rest',matureReadingOnly:process.argv.includes('--mature-reading-only'),validTiming:()=>!unexpectedPrivatePause});}
  else if(mode==='--with-skin-contact-binding'){await observeSkinContactBinding(start);process.exitCode=0;}
  else if(mode==='--with-form-recovery'){await observeFormRecovery(start);process.exitCode=0;}
  else if(mode==='--with-window-layout'){await observeWindowLayout(start);process.exitCode=0;}else{

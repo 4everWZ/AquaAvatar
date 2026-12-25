@@ -131,15 +131,11 @@ export function readingFeetEvidence(draws) {
  return {passed:valid,anchor,draws:draws.map(d=>d.support)};
 }
 
-export async function observeLocalPlay({main,mainTransport,out,record,setStage,gift,until,matureReadingOnly=false}) {
- const sentBefore=await main.status();
- assert.equal(sentBefore.verifying,false);assert.equal(sentBefore.connection,'local');
- const state=()=>main.evaluate("window.__TAURI__.core.invoke('desktop_status').then(s=>({verifying:s.verifying,form:s.chat.world_state.form,life:s.chat.world_state.life,interactions:s.chat.world_state.interactions,turns:s.chat.messages.length,connection:s.chat.connection,ui:document.querySelector('#activity').textContent,label:document.querySelector('[data-action=fluke-bubble]').textContent,notice:document.querySelector('#notice').textContent}))");
- const life=async()=>{const s=await state();assert.equal(s.verifying,false);assert.equal(s.form,matureReadingOnly?'mature':'q');assert.equal(s.connection,'local');return s.life;};
+export function ordinaryMenu(main){
  // Hidden ancestor on non-input NT desktop is a known limitation; use only
  // the real handler if the normal hover-controlled dock cannot be exposed.
  // Visible route uses trusted Chromium click only. No CSS or native cursor changes.
- const menu=async(selector,label)=>{
+ return async(selector,label)=>{
    const eventKey='__aquaOrdinaryMenuEvent';
    const read=()=>main.evaluate('(()=>{const a=document.querySelector("[data-action=actions]"),b=document.querySelector('+JSON.stringify(selector)+');return {dockHidden:document.querySelector(".pet-dock").hidden,submenuHidden:document.querySelector("#actions").hidden,label:b?.textContent?.trim(),disabled:b?.disabled,triggerVisible:a.getBoundingClientRect().width>0}})()');
    const pre=await read();assert.equal(pre.label,label);assert.equal(pre.disabled,false);
@@ -149,6 +145,14 @@ export async function observeLocalPlay({main,mainTransport,out,record,setStage,g
    const e=await main.evaluate('window['+JSON.stringify(eventKey)+']');assert.equal(e?.label,label);
    assert.equal(e.submenuHidden,false);return {...e,input:e.trusted?'trusted-chromium-visible-control':'normal-DOM-handler-hidden-ancestor'};
  };
+}
+
+export async function observeLocalPlay({main,mainTransport,out,record,setStage,gift,until,matureReadingOnly=false}) {
+ const sentBefore=await main.status();
+ assert.equal(sentBefore.verifying,false);assert.equal(sentBefore.connection,'local');
+ const state=()=>main.evaluate("window.__TAURI__.core.invoke('desktop_status').then(s=>({verifying:s.verifying,form:s.chat.world_state.form,life:s.chat.world_state.life,interactions:s.chat.world_state.interactions,turns:s.chat.messages.length,connection:s.chat.connection,ui:document.querySelector('#activity').textContent,label:document.querySelector('[data-action=fluke-bubble]').textContent,notice:document.querySelector('#notice').textContent}))");
+ const life=async()=>{const s=await state();assert.equal(s.verifying,false);assert.equal(s.form,matureReadingOnly?'mature':'q');assert.equal(s.connection,'local');return s.life;};
+ const menu=ordinaryMenu(main);
  const witness=await createWitness(main,mainTransport,out,matureReadingOnly);
  let activeStage=null;
  const stage=async name=>{setStage(name);activeStage=name;await witness.arm(name);};
