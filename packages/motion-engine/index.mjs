@@ -701,6 +701,8 @@ export function createMotionEngine(options = {}) {
       if(accepted&&!opts?.region&&opts?.attentionOnly!==true){tailSupport=false;cancelTailGesture();}
       return accepted;
     },
+    // Self-play is not a user gesture. Do not revoke another real contact or support owner.
+    noteFlukePop:()=>!tailSupport&&!tail&&!tailGesture&&!qCourtesy.active()&&!embodiedTouch.hasFrameLayer()&&tactile.playPop(),
     previewTouch:(token,opts)=>embodiedTouch.preview(token,opts),
     cancelPreviewTouch:token=>embodiedTouch.cancelPreview(token),
     passiveTouch:opts=>{const accepted=embodiedTouch.offer(opts);if(accepted&&opts?.gesture!=="hover")qCourtesy.cancel();return accepted;},

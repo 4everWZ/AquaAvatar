@@ -21,7 +21,7 @@ import {createDesktopDragStage,createOwnedDrag} from './owned_drag_response.mjs'
 import {combinedDeskModelSha} from '../../../packages/aqua-avatar-runtime/src/desk_candidate.mjs';
 import {paintShelf,wireDesktopPanels,createDesktopNotice,paintMotionStatus,paintDeskLabel} from './desktop_panels.mjs';
 import {createToyLayer,createToyGlance} from './play_toys.mjs';
-import {advanceFlukeScene,createFlukeBubble,bodyStepElapsed} from './fluke_bubble.mjs';
+import {advanceFlukeScene,createFlukeBubble,bodyStepElapsed,presentFlukePop} from './fluke_bubble.mjs';
 import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 import { createNavigation } from './navigation.mjs';
 import {createGroundPresentation,groundPresentationDts} from './ground_presentation.mjs';
@@ -200,10 +200,11 @@ async function offerBubble(){
   if(flukeBubble.phase()!=='idle'){clearBubble();return;}
   launchBubble(false);
 }
+const onFlukePop=(view,event)=>presentFlukePop(event,{engine,current:view===renderer&&!!active()&&!loading&&!manual&&!finishing&&!feedBlocked&&!nav?.moving()});
 function bubbleInFrame(view,dt){
   if(flukeBubble.phase()==='idle')return null;
   if(manual||nav?.moving()){clearBubble();return null;}
-  if(dt!=null){const phase=flukeBubble.phase();if(flukeBubble.tick(dt,(p,r)=>view.flukeContact(p,r)))engine.noteTouch('tail');
+  if(dt!=null){const phase=flukeBubble.phase();flukeBubble.tick(dt,(p,r)=>view.flukeContact(p,r),event=>onFlukePop(view,event));
     if(flukeBubble.phase()!==phase){if(flukeBubble.phase()==='idle')ownBubble=false;bubbleLabel();}}
   return flukeBubble.view();
 }
@@ -522,7 +523,7 @@ function tick(time) {
     const before=flukeBubble.phase();
     if(elapsed>0){
       if(cadence==='paired'){const dts=pairedBodyDts(elapsed);for(const dt of dts)stepBody(dt);if(measureIdle){idlePaired++;idleSteps+=dts.length;}}
-      else advanceFlukeScene(elapsed,stepBody,flukeBubble,(pose,c,r)=>renderer.flukeContactAt(pose,c,r),()=>engine.noteTouch('tail'),time);
+      else advanceFlukeScene(elapsed,stepBody,flukeBubble,(pose,c,r)=>renderer.flukeContactAt(pose,c,r),(_pose,event)=>onFlukePop(renderer,event),time);
       lastTime=time;
     }else if(lastTime!==null&&time<lastTime)lastTime=time;
     if(flukeBubble.phase()!==before){if(flukeBubble.phase()==='idle')ownBubble=false;bubbleLabel();}

@@ -2,11 +2,12 @@
 // Attacks and releases smooth independently of the render rate. No body action,
 // animation clip, timer, speech turn or model request is scheduled here.
 export function createTouchResponse(){
-  const drive=[0,0],position=[0,0];let side=null;
-  function clear(){drive.fill(0);position.fill(0);side=null;}
+  const drive=[0,0],position=[0,0];let side=null,personOwned=false;
+  function clear(){drive.fill(0);position.fill(0);side=null;personOwned=false;}
   function accept(kind,options={}){
     if(!['pet','tail','poke'].includes(kind))return false;
     const attention=options?.attentionOnly===true;if(attention&&options.side!=null&&!['L','R'].includes(options.side))return false;side=attention||options?.region?(options.side??null):null;
+    personOwned=true;
     const region=options.region;
     const tail=!attention&&kind==='tail'?(region==='leaf'?.24:1):0;
     const ear=region==='fin'?-.96:region==='face'?-.38:region==='foot'||region==='leg'?-.08:
@@ -25,5 +26,11 @@ export function createTouchResponse(){
     }
     return position;
   }
-  return {clear,accept,step,side:()=>side};
+  // A toy may recruit the old physical pulse, but cannot replace a human stimulus.
+  function playPop(){
+    if(personOwned&&(drive.some(Boolean)||position.some(Boolean)))return false;
+    personOwned=false;side=null;drive[0]=1;drive[1]=-.45;
+    return true;
+  }
+  return {clear,accept,playPop,step,side:()=>side};
 }

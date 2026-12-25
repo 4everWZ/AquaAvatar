@@ -40,3 +40,21 @@ test('attention-only body touch cannot revoke an established support request or 
   assert.equal(a.noteTouch('poke',{attentionOnly:true,side:null}),true);assert.equal(a.step(1/60).tailSupport,true);
   a.noteTouch('poke');assert.equal(a.step(1/60).tailSupport,false);
 });
+
+test('self-play preserves the old local pulse but cannot steal active human stimulation',()=>{
+ const human=createTouchResponse(),toy=createTouchResponse();human.accept('tail');assert(toy.playPop());
+ for(let i=0;i<60;i++)assert.deepEqual([...human.step(1/60)],[...toy.step(1/60)]);
+ // A later actual toy impact retains its own pulse during the previous toy decay.
+ human.accept('tail');assert(toy.playPop());for(let i=0;i<45;i++)assert.deepEqual([...human.step(1/60)],[...toy.step(1/60)]);
+ for(const s of [human,toy])s.accept('pet',{region:'face',side:'R'});assert.equal(toy.playPop(),false);
+ for(let i=0;i<60;i++)assert.deepEqual([...human.step(1/60)],[...toy.step(1/60)]);
+ for(let i=0;i<150;i++)toy.step(1/60);assert(toy.playPop());toy.clear();assert.deepEqual(toy.step(.05),[0,0]);
+});
+test('self-play does not borrow support or explicit tail intent, nor alter read, gaze or feet',()=>{
+ const make=()=>createMotionEngine({autoBlink:false,restYaw:0});
+ for(const owner of ['feet','tailSupport','tailTarget','read']){
+  const toy=make(),prior=make();for(const e of [toy,prior]){e.relocate([0,0,0]);e.setIntent({prompt:owner==='read'?'read':'idle',spatialTarget:[0,0,0]});for(let i=0;i<180;i++)e.step(1/60);if(owner==='tailSupport')assert(e.setTailSupport(true));if(owner==='tailTarget')e.setTailIntent({target:[.12,.25,-.34],curl:.3});}
+  const local=['feet','read'].includes(owner);assert.equal(toy.noteFlukePop(),local);if(local)prior.noteTouch('tail');
+  for(let i=0;i<90;i++)assert.deepEqual(toy.step(1/60),prior.step(1/60));
+ }
+});

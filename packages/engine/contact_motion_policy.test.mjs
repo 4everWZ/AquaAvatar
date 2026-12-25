@@ -113,6 +113,7 @@ test('optional confirmed social visit uses one revocable strategy without changi
  hub.setConfig('motion_policy','regional_contact',{visit:'courtesy'});
  assert.equal(e.offerQCourtesy({...visit,serial:2,side:null},()=>true),false);assert.equal(e.offerQCourtesy({...visit,serial:2},()=>false),false);
  assert.ok(e.offerQCourtesy({...visit,serial:3},()=>true));assert(e.qCourtesyActive());
+ assert.equal(e.noteFlukePop(),false);assert(e.qCourtesyActive()); // A concurrent toy contact is not a person interrupting.
  for(let i=0;i<84;i++){const f=e.step(1/60);assert.equal(f.qCourtesy.side,'L');assert.equal(f.tactile,undefined);}
  hub.setEnabled('motion_policy','regional_contact',false);assert.equal(e.step(1/60).qCourtesy.phase,'release');
  const returned=e.releaseQCourtesy();e.setIntent({prompt:'read',spatialTarget:[0,0,0]});

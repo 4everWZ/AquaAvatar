@@ -28,7 +28,7 @@ export function createFlukeBubble(){
     const dt=(frameTime-lastSceneTime)/1000;lastSceneTime=frameTime;
     return dt>.15?dt:Math.min(bodySeconds,dt);
   }
-  function tick(dt,contact){
+  function tick(dt,contact,onPop){
     if(phase==='idle'||!(dt>0&&Number.isFinite(dt)))return false;
     // Do not replay a throw after the window slept or was stalled.
     if(dt>.15){clear();return false;}
@@ -43,7 +43,7 @@ export function createFlukeBubble(){
     const n=Math.max(1,Math.ceil(dt/.035));for(let i=0;i<n;i++){
       travel+=dt/n;const t=travel;
       const c=origin.center.map((v,k)=>v+origin.velocity[k]*t+(k===1?origin.radius*.08*t*t:0));ball={center:c,radius:origin.radius};
-      if(contact(c,origin.radius)){phase='burst';return true;}
+      const hit=contact(c,origin.radius);if(hit){phase='burst';onPop?.({kind:'fluke-pop',hit,center:c.slice(),radius:origin.radius,travel});return true;}
     }
     return false;
   }
@@ -68,7 +68,15 @@ export function advanceFlukeScene(seconds,stepBody,bubble,contact,onHit=()=>{},f
   for(let i=0;i<samples;i++){
     frame=stepBody(dt);
     const liveDt=Math.min(dt,(i+1)*dt-before);
-    if(liveDt>0&&bubble.tick(liveDt,(center,radius)=>contact(frame,center,radius)))onHit(frame);
+    if(liveDt>0)bubble.tick(liveDt,(center,radius)=>contact(frame,center,radius),event=>onHit(frame,event));
   }
   return frame;
+}
+
+// Retain the real material receipt and source, even when only a local pulse is available.
+export function presentFlukePop(event,{current,engine}){
+  const hit=event?.hit;
+  if(!current||event?.kind!=='fluke-pop'||!Number.isSafeInteger(hit?.triangle)||hit.triangle<0)return false;
+  if(!Array.isArray(hit.point)||hit.point.length!==3||!hit.point.every(Number.isFinite))return false;
+  return engine.noteFlukePop();
 }

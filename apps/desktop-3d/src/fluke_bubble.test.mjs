@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {advanceFlukeScene,createFlukeBubble,bodyStepElapsed} from './fluke_bubble.mjs';
+import {advanceFlukeScene,createFlukeBubble,bodyStepElapsed,presentFlukePop} from './fluke_bubble.mjs';
 import {createMotionEngine,MIN_DT} from '../../../packages/motion-engine/index.mjs';
 import {checkFastFluke} from './check_fast_fluke.mjs';
 import {createFlukeProbe} from '../../../packages/aqua-avatar-runtime/src/fluke_contact.mjs';
@@ -112,4 +112,18 @@ test('360Hz body touch gains a real response by the next admissible step without
     if(first===null&&Math.abs(a.secondary.finEarL-b.secondary.finEarL)>1e-6)first=now;
   }
   assert.equal(draws,4);assert.ok(first!==null&&first<=2*1000/360);
+});
+
+test('both bubble drivers preserve one exact material pop receipt, never a human gesture; stale and missing contact do not actuate',()=>{
+ const hit={triangle:8703,point:[.317,.045,-.48]},seen=[];let pulses=0;
+ const engine={noteFlukePop:()=>{pulses++;return true;},noteTouch:()=>assert.fail('toy called human input')};
+ const receive=e=>{seen.push(e);return presentFlukePop(e,{current:true,engine});};
+ const b=createFlukeBubble(),step=dt=>dt;
+ b.release([0,0,0],1,100);advanceFlukeScene(.30,step,b,()=>hit,(_,e)=>receive(e),90);assert.equal(seen.length,0);
+ advanceFlukeScene(.30,step,b,()=>hit,(_,e)=>receive(e),110);assert.equal(seen.length,1);assert.equal(seen[0].hit,hit);assert.equal(seen[0].kind,'fluke-pop');assert.equal(seen[0].radius,.02);
+ for(let i=0;i<25;i++)advanceFlukeScene(.02,step,b,()=>hit,(_,e)=>receive(e),130+i*20);assert.equal(seen.length,1);
+ b.release([0,0,0],1);assert(b.tick(.02,()=>hit,receive));assert.equal(seen.length,2);assert.equal(pulses,2);
+ assert.equal(presentFlukePop(seen[1],{current:false,engine}),false);assert.equal(presentFlukePop({kind:'fluke-pop',hit:true},{current:true,engine}),false);
+ b.clear();b.release([0,0,0],1);for(let i=0;i<200;i++)b.tick(.02,()=>null,receive);assert.equal(pulses,2);
+ b.release([0,0,0],1);b.tick(.17,()=>hit,receive);assert.equal(seen.length,2);
 });
