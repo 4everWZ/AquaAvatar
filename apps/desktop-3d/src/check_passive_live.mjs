@@ -64,8 +64,25 @@ export function courtesyBodyGate({base,turn,peak,returned,frames,read,readReques
 
 
 
+// Own-fixture only: distinguish a successful ordinary submission from a
+// callback with drew=false and from a loop that never called the observer.
+function idleSetupPose(p){
+ if(!p)return null;
+ const a=p.activityPose;
+ return {timestampMs:p.timestampMs,locomotion:p.locomotion,root:p.rootPosition,velocity:p.rootVelocity,rootYaw:p.rootYaw,
+   activity:a,feet:p.footContacts,route:p.routeSupport?.kind??null,routeActive:p.routeSupport?.active??false,phaseMotion:!!p.phaseMotion,
+   floor:!!(p.floorSquatReview||p.matureFloorRest),tactile:p.tactile?.amount??0,courtesy:!!p.qCourtesy,
+   checks:{ground:p.locomotion==='ground',slow:p.rootVelocity?.length===3&&Math.hypot(...p.rootVelocity)<.015,quietTouch:(p.tactile?.amount??0)<.005,
+     emptyActivity:!!a&&Math.max(...Object.values(a))<.01}};
+}
+function idleSetupLife(life){
+ return life?{revision:life.revision,posture:life.posture,displayPosture:life.display_posture??life.posture,outcome:life.outcome,step:life.step,
+   changedAt:life.changed_at,nextAt:life.next_at,motion:life.motion??null,motionSource:life.motion_source??null,lastDecision:life.last_decision??null,
+   toy:life.toys?.phase??null,book:life.book,reading:life.reading?.phase??null}:null;
+}
 export async function checkPassiveLive(h) {
  const live=h.live,results=[],issues=[],sheets=[],events=[],traceEvents=[],probes=[],diagnosticCases=[],win32Controls=[],affectionClips=[];let sample=null,pendingMove=null,lastRequest=null,captureRequest=null,seq=0,draw=null,active=null,probeBusy=false,probeTimer=null,buttonEvents=0,fault=null,lastHover=-Infinity,lastRub=-Infinity;
+ const setup=live.qCourtesy?{stages:[],callbacks:0,successes:0,lastCallback:null,firstSuccess:null,lastSuccess:null}:null;
  const box=()=>h.canvas().getBoundingClientRect(),viewport=p=>{const b=box();return [(b.left+p[0]*b.width)/innerWidth,(b.top+p[1]*b.height)/innerHeight];};
  function listener(e){if(e.type!=='pointermove'){buttonEvents++;return;}const b=box(),p=[(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height],q=e.target===h.canvas()&&p.every(v=>v>=0&&v<1)?h.hit(...p):null;const row={seq:++seq,t:performance.now(),trusted:e.isTrusted,buttons:e.buttons,primary:e.isPrimary,pointerType:e.pointerType,canvas:e.target===h.canvas(),p,client:[e.clientX,e.clientY],identity:identity(q),part:q?.part??null,alpha:q?.alpha??null};events.push(row);if(events.length>2500)events.shift();
   // Publish only the matching trusted event in its actual capture dispatch.
@@ -115,7 +132,12 @@ export async function checkPassiveLive(h) {
   }
   traceEvents.push({...e});if(active)active.native.push({...e});
  };
- function onDraw(d){if(!d.drew)return;try{
+ function onDraw(d){
+  if(setup){
+   setup.callbacks++;setup.lastCallback={drew:d.drew===true,time:d.time,at:performance.now(),pose:d.pose,view:d.view,canvas:d.canvas};
+   if(d.drew===true){setup.successes++;setup.lastSuccess=setup.lastCallback;setup.firstSuccess??=setup.lastCallback;}
+  }
+  if(!d.drew)return;try{
   draw={...d,id:d.view.viewProjection()?.frameId,t:performance.now()};
   if(captureRequest&&!captureRequest.result&&captureRequest.accept(d.pose)){
    const req=captureRequest,pic=snap(d.canvas),pixels=foreground(pic);need(pixels.opaque>=2500&&pixels.ink>=2500,'actual committed '+req.label+' foreground missing '+JSON.stringify(pixels));
@@ -373,8 +395,16 @@ export async function checkPassiveLive(h) {
   }
  }
  async function courtesyCase(){
-  need(live.passiveBrowser&&!live.passiveDiagnostic&&!live.qAffection&&live.verifiedReadProfile==='r18-contact-phase-mature-rounded'&&typeof live.permitVisit==='function','exact private native courtesy browser lane only');
-  live.stop();sample=null;draw=null;await h.switchForm('chibi');await live.placeGround();need(await live.permitVisit(),'existing movement owner permission not granted');await h.posture('idle');await live.refreshLife();live.start(onDraw,eventRecord);probeTimer=setInterval(probe,45);
+  need(live.passiveBrowser&&!live.passiveDiagnostic&&!live.qAffection&&live.verifiedReadProfile==='r18-contact-phase-mature-rounded','exact private native courtesy browser lane only');
+  // runGestures already revoked positional autonomy with permit(false).
+  // Passive permission is independent of movement, and enabling it on this
+  // QA lane would cause desktop_life's verify_autonomy_due scheduler branch.
+  live.stop();sample=null;draw=null;await h.switchForm('chibi');
+  setup.stages.push({name:'form',pose:idleSetupPose(h.pose()),nav:live.navState?.()});
+  await live.placeGround();setup.stages.push({name:'ground',pose:idleSetupPose(h.pose()),nav:live.navState?.()});
+  const menu=await h.posture('idle');setup.stages.push({name:'idle-menu',life:idleSetupLife(menu),pose:idleSetupPose(h.pose()),nav:live.navState?.()});
+  const polled=await live.refreshLife();setup.stages.push({name:'poll',life:idleSetupLife(polled),pose:idleSetupPose(h.pose()),nav:live.navState?.()});
+  live.start(onDraw,eventRecord);probeTimer=setInterval(probe,45);
   await quiet('idle');need(await permission(),'native passive visit permission blocked');
   // Clear the already-aligned fixture input; never manufacture a movement
   // sample. The two real native moves below alone establish the hover.
@@ -487,7 +517,29 @@ export async function checkPassiveLive(h) {
   await blockedCase(form);await readingCase(form);
   clearInterval(probeTimer);probeTimer=null;live.stop();
  }
- }catch(error){issues.push({reason:String(error),active:active?.name,form:active?.form,key:active?.key,lastMoves:active?.moves.slice(-10),native:active?.native,lastRequest,lastProbe:probes.at(-1),chord:active?.chord,reprojections:active?.reprojections,...(active?.visit?{visit:{seen:active.visit.seen,overlap:active.visit.overlap,frames:active.visit.frames.length,last:active.visit.frames.at(-1),returned:active.visit.returned?.visit??null}}:{})});}
+ }catch(error){
+  let diagnostic=null;
+  if(setup){
+   const summarize=(x,submitted=false)=>{
+    if(!x)return null;
+    const p=x.pose;let cam=null,r=null,q=null,readError=null;
+    // Only query actual surface once on failure. Exact pose identity is
+    // enforced by readDrawnSurface; a later successful draw cannot mint it.
+    try{cam=x.view.viewProjection?.();r=x.view.activityDrawReceipt?.(p);if(submitted)q=x.view.readDrawnSurface?.(p);}catch(e){readError=String(e);}
+    return {drew:x.drew,time:x.time,at:x.at,pose:idleSetupPose(p),connected:x.canvas.isConnected,
+      sameCanvas:x.canvas===h.canvas(),readError,camera:cam?{frameId:cam.frameId,meshEpoch:cam.meshEpoch,width:cam.width,height:cam.height}:null,
+      receipt:r?{samePlan:r.plan===p.activityPlan,activity:r.plan.activity,support:r.plan.support,status:r.plan.status,revision:r.plan.revision,modelEpoch:r.plan.modelEpoch,object:r.object}:null,
+      plan:p.activityPlan??null,submitted:submitted?(q?{id:q.id,meshEpoch:q.meshEpoch,stamp:q.stamp,bodyLayers:q.bodySurfaceLayers,activityDraws:q.activityDraws,deskAttached:q.deskAttached}:null):undefined};
+   };
+   diagnostic={stages:setup.stages,callbacks:setup.callbacks,successfulDraws:setup.successes,firstSuccessAt:setup.firstSuccess?.at??null,
+     page:{hidden:document.hidden,focused:document.hasFocus(),canvasConnected:h.canvas()?.isConnected},nav:live.navState?.(),engineFrame:idleSetupPose(h.pose()),
+     lastCallback:summarize(setup.lastCallback),lastSuccessful:summarize(setup.lastSuccess,true)};
+   // Read the own window/life only. Never run another desktop_life poll,
+   // set a target, change activity or modify the real scheduler on failure.
+   try{const x=await h.invoke('desktop_status');diagnostic.native={life:idleSetupLife(x.chat?.world_state?.life),form:x.chat?.world_state?.form,mood:x.chat?.world_state?.mood,profile:x.anatomicalRestProfile,admitted:x.qCourtesyCandidate===true,position:await h.invoke('window_location',{target:null,stroll:null})};}
+   catch(e){diagnostic.nativeError=String(e);}
+  }
+  issues.push({reason:String(error),diagnostic,active:active?.name,form:active?.form,key:active?.key,lastMoves:active?.moves.slice(-10),native:active?.native,lastRequest,lastProbe:probes.at(-1),chord:active?.chord,reprojections:active?.reprojections,...(active?.visit?{visit:{seen:active.visit.seen,overlap:active.visit.overlap,frames:active.visit.frames.length,last:active.visit.frames.at(-1),returned:active.visit.returned?.visit??null}}:{})});}
  finally{clearInterval(probeTimer);sample=null;captureRequest=null;active=null;h.controls.cancelInput();try{await care(false);await h.controls.probe(null);}catch{}live.stop();for(const t of ['pointermove','pointerdown','pointerup','click','dblclick'])document.removeEventListener(t,listener,true);if(live.passiveDiagnostic||live.passiveBrowser){for(const t of ['pointerout','pointerleave','pointerenter','visibilitychange'])document.removeEventListener(t,lifecycle,true);for(const t of ['blur','focus'])window.removeEventListener(t,lifecycle,true);}}
  if(live.qCourtesy)return {qCourtesy:true,inputMode:'native-webview2-local-move',buttonEvents,issues,results,passed:false};
  if(live.qAffection){

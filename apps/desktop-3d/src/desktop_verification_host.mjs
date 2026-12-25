@@ -110,7 +110,7 @@ async function runGestures(status,h,p){
   if(status.anatomicalTouchCheck){
     const {checkAnatomicalTouch}=await import('./check_anatomical_touch.mjs');
     const live=status.anatomicalTouchLivePath===true?{
-      cheekOnly:status.cheekPhraseCheck===true,readingPageOnly:status.anatomicalReadingPage===true,passiveOnly:status.anatomicalPassiveLivePath===true,passiveDiagnostic:status.anatomicalPassiveDiagnostic===true,qAffection:status.anatomicalQAffection===true,qCourtesy:status.qCourtesyCandidate===true,permitVisit:status.qCourtesyCandidate===true?()=>permit(true):null,passiveBrowser:status.anatomicalPassiveBrowser===true,refreshLife:h.poll,
+      cheekOnly:status.cheekPhraseCheck===true,readingPageOnly:status.anatomicalReadingPage===true,passiveOnly:status.anatomicalPassiveLivePath===true,passiveDiagnostic:status.anatomicalPassiveDiagnostic===true,qAffection:status.anatomicalQAffection===true,qCourtesy:status.qCourtesyCandidate===true,navState:status.qCourtesyCandidate===true?()=>({measured:nav.measured(),moving:nav.moving(),groundRoute:nav.groundRoute(),revision:nav.revision(),physicalTravelPx:nav.physicalTravelPx()}):null,passiveBrowser:status.anatomicalPassiveBrowser===true,refreshLife:h.poll,
       verifiedReadProfile:status.anatomicalRestProfile??null,placeGround:async()=>{await invoke('window_location',{target:[.5,1],stroll:null});await nav.sync();},start:p.startAnatomical,stop:p.stopAnatomical
     }:null;
     const anatomical=await checkAnatomicalTouch({live,invoke,trace,controls:h.controls(),doubleClickMs:h.doubleClickMs,switchForm,posture,canvas:()=>$('canvas'),rig:h.asset,pose:h.frame,draw:q=>h.renderer().render(q),
