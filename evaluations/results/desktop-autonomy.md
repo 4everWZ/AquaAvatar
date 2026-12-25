@@ -626,6 +626,8 @@ Q 在地面站稳后，动作栏的「小桌边歇会儿」会摆出一张深蓝
 
 ### 真实鼠标命中的身体分区与恢复
 
+**Q 站稳时向来访者行礼。** 隔离程序 `9b807e9` 的 WebView2 子窗口收到两次相隔 9 CSS px 的真实无按键鼠标移动，最后一次落在可见左侧躯干。持续 1.205 秒，经普通注意许可接纳一个来访事件。原画面能看出 Q 先朝左看，接着胸腰侧转、俯身、两腕随动作分开；两只鞋的位置保持。点「读书」时先收势，484 ms 后实际提交的第 580 帧已回到站姿，第 589 帧才开始画书。持稳前后双手最大变化 0.215 mm，书脊 0.185 mm，骨盆不动。没有按键、触摸账目、聊天或桌面移动。此处是自有窗口内的原生输入与实际绘制验证；固定日用版仍沿用原有悬停反应。[静止、转向、躬身与收回的四帧](../../.local/reviews/motion-acquisition/q-courtesy/native/native-courtesy-frames.png) · [许可、逐段姿态与书本接管](../../.local/reviews/motion-acquisition/q-courtesy/native/actual-live.json)。
+
 **Q 地坐时揉衣袖。** 真实参考片中，小只把双腕从膝前收向胸部。用已录原生地坐姿态离线比较两种手臂方案：直接移动膝前的手部目标，以及保持肩肘、仅屈前臂。后一种动作使受触手移动 37.2 mm、骨盆与脚保持原位，但两侧袖口分别与腰部不透明裙片产生 12.08／12.32 mm 的真实三角面交线。增加肘部参与，让手腕先向外、向前绕开裙腰，初段仅移 10.3 mm 时，两侧不透明袖腰仍产生 9.67–9.84 mm 的新交线。这些交线并非全都露在外面：同一原姿态的正面及 ±45° 视线中，较早的肘下袖身交线被外衣遮住，而腕边交线从 +45° 没有不透明遮挡。原模型中腕口和袖身是不同裁片，后者的交点离自己的开放边约 129–131 mm；只改腕口不能解决袖身与后续袖根问题。三条路径都未启用。[材质、裁边与遮挡核对](../../.local/reviews/body-region-touch/floor-shoulder/clearance/sleeve-corrective/study.md)。[外绕实测](../../.local/reviews/body-region-touch/floor-shoulder/clearance/study.md)。[源片的稀疏观察与边界](../../tools/motion-train/README.md) · [姿态、材质和复现记录](../../.local/reviews/body-region-touch/floor-shoulder/study.md)。
 
 **持书时抬头回应。** 隔离候选 `0540ed8` 的常规版在原生 Win32／WebView2 地面站立时用双手拿着敞开的书。一条指向本窗口可见袖面的真实点击使她抬头，随后把头转回书页。400 px 整身图能直接辨认这三个阶段。静读时的头部朝向与书页内实际目标相差 0.37°，触袖后相差 25.58°，恢复时为 0.22°；头部俯角依次为 26.25°／3.50°／26.11°。手、书脊相对静读采样的最大差为 0.131／0.069 mm，骨盆不动。切到站立空闲后书本消失，头部不再跟随失效目标。此处测量头部方向，不把它当作虹膜看准具体行。首张静读采样中眼裂很窄，抬头及回书时能看见蓝色眼睛。[实际画面](../../.local/reviews/reading-attention/native/page-0540ed8/Aqua-anatomical-live-mature.png) · [同包真实读回](../../.local/reviews/reading-attention/native/page-0540ed8/actual-live.json)。
