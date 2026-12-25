@@ -36,6 +36,11 @@ a=sys.argv[1:]
 n=Path(a[1] if a[0]=="-B" else a[0]).name
 if n=="rear_hair_review.py":g="idle-pair"
 elif n=="ordinary_presence_host.py" and "--with-q-courtesy-binding" in a:g="courtesy-ordinary"
+elif n=="ordinary_presence_host.py" and "--with-window-layout" in a:
+ g="native-ordinary-layout"
+ assert "--with-local-stroll" in a and "--expect-mature-heel-support" not in a
+ # A second native-package attempt must not overwrite its predecessor.
+ out=Path(a[a.index("--output")+1]);out.mkdir(exist_ok=False)
 elif "--with-q-courtesy" in a:g="courtesy-pointer"
 elif n=="native_walk_host.py":g="classic-walk" if "--classic-paint" in a else "walk-"+a[a.index("--form")+1]+("-mirror" if "--mirror" in a else "")
 elif "--test-package-idle-profile" in a:g="idle-"+a[a.index("--test-package-idle-profile")+1]
@@ -85,8 +90,10 @@ function Run([string]$Fail,[bool]$Success=$false,[string]$Stale=''){
 }
 function Record {ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($progress))}
 try{
- $id=Candidate;$a=@(Run 'body-contact')
- Check (($a -join ',') -eq 'native-package,desk,air-ball-journey,body-contact') 'actual prefix'
+ $id=Candidate;$a=@(Run 'native-ordinary-layout')
+ Check (($a -join ',') -eq 'native-package,native-ordinary-layout' -and @((Record).completed).Count -eq 0 -and (Record).lastFailure.gates[0] -eq 'native-package') 'ordinary failure cannot seal the partial native gate'
+ $a=@(Run 'body-contact')
+ Check (($a -join ',') -eq 'native-package,native-ordinary-layout,desk,air-ball-journey,body-contact') 'native group restarts both genuine command legs; actual prefix'
  $r=Record;Check ($r.candidateId -eq $id -and @($r.completed).Count -eq 3 -and $r.lastFailure.gates[0] -eq 'body-contact') 'only exit-zero gates stored'
  Check ((Read-PreviewBundle $ctx 'candidate-preview').Data.state -eq 'prepared') 'partial progress not acceptance'
  $docDir=Join-Path $repo 'docs';[IO.Directory]::CreateDirectory($docDir)|Out-Null;[IO.File]::WriteAllText((Join-Path $docDir 'research.md'),'untracked unrelated research')
@@ -94,7 +101,7 @@ try{
  $ab=@(Run 'courtesy-ordinary')
  Check ($ab[0] -eq 'body-contact' -and $ab[-2] -eq 'courtesy-pointer' -and $ab[-1] -eq 'courtesy-ordinary' -and ((Record).completed.gates -cnotcontains 'courtesy-visit')) 'no visit receipt from a positive gesture without the ordinary model round-trip'
  $b=@(Run 'idle-rollback')
- Check ($b[0] -eq 'courtesy-pointer' -and $b[1] -eq 'courtesy-ordinary' -and $b -cnotcontains 'native-package' -and $b[-2] -eq 'idle-active' -and $b[-1] -eq 'idle-rollback') 'new process resumes despite unrelated docs and interrupted temp, idle pair fails as one'
+ Check ($b[0] -eq 'courtesy-pointer' -and $b[1] -eq 'courtesy-ordinary' -and $b -cnotcontains 'native-package' -and $b -cnotcontains 'native-ordinary-layout' -and $b[-2] -eq 'idle-active' -and $b[-1] -eq 'idle-rollback') 'new process resumes despite unrelated docs and interrupted temp, idle pair fails as one'
  $r=Record;Check (@($r.completed|ForEach-Object{$_.gates}|Where-Object{$_ -like 'idle-*'}).Count -eq 0 -and !(Test-Path -LiteralPath (Join-Path $root '.preview-verification.tmp'))) 'no partial pair receipt; abandoned temp retired'
  $dir=Join-Path $runtime ("candidate-a111111-"+$r.verificationId+"-painted-idle")
  $c=@(Run '' $false 'idle-active');Check (($c -join ',') -eq 'idle-active') 'exit zero with stale report does not accept pair'

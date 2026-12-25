@@ -24,6 +24,7 @@ function Invoke-PreviewVerificationGate($v,[string[]]$names,[scriptblock]$action
   $script:modifier[$n]=@($heelExpectation)
   if($n -like 'walk-*'){$script:gates[$n]=@($walkArguments)}
   elseif($n -eq 'classic-walk'){$script:gates[$n]=@($classicWalk)}
+  elseif($n -eq 'native-package'){$script:gates[$n]=@($ordinaryLayoutArguments)}
   elseif($n -eq 'desk'){$script:gates[$n]=@($deskArguments)}
   elseif($n -eq 'classic-desk'){$script:gates[$n]=@($classicDesk)}
  }
@@ -32,6 +33,8 @@ function Complete-PreviewVerification($v){}
 function Write-Host {} # suppress the real runner success banner in this no-action fixture
 Test-ExistingPreviewCandidate ([pscustomobject]@{})
 if(Compare-Object @($body.Keys|Sort-Object) @(Get-PreviewRequiredGates $flags) -CaseSensitive){throw 'gates differ'}
+$layout=$gates['native-package']
+if($layout -cnotcontains '--with-window-layout' -or $layout -cnotcontains '--with-local-stroll' -or $layout -cnotcontains '--expect-mature-heel-support' -or $layout -cnotcontains '--package' -or $layout -cnotcontains '--output' -or $body['native-package'] -cnotmatch '@ordinaryLayoutArguments'){throw 'ordinary package layout/stroll not wired inside existing native gate'}
 foreach($n in @('walk-mature','walk-mature-mirror')){
  $a=$gates[$n]
  if($a -cnotcontains '--raf-mode' -or $a -cnotcontains 'legacy' -or $a -cnotcontains '--with-shoe-material' -or $a -cnotcontains 'heel-support-mature' -or $a -ccontains '--expect-rear-hair'){throw "bad new M gate $n"}
@@ -46,4 +49,8 @@ foreach($n in @('desk','classic-desk')){
 foreach($n in @('mature-floor-sit','courtesy-visit','idle-active','idle-rollback')){
  if($modifier[$n] -cnotcontains '--expect-mature-heel-support' -or $body[$n] -cnotmatch '(?:@heelExpectation|\$heelExpectation)'){throw "bad expectation wiring $n"}
 }
+$flags.ReviewedMatureHeelSupport=$false;$flags.RoundedMatureContact=$false;$flags.ReviewedMatureFloorRest=$false;$flags.CourtesyVisits=$false
+Test-ExistingPreviewCandidate ([pscustomobject]@{})
+$legacy=$gates['native-package']
+if($legacy -cnotcontains '--with-window-layout' -or $legacy -ccontains '--with-local-stroll' -or $legacy -ccontains '--expect-mature-heel-support'){throw 'legacy ordinary layout incorrectly claims exact contact-phase stroll'}
 Write-Output "Pure exact gate argument construction passed: $($body.Count) unchanged gate names, two M actual RAF shoe witnesses, no commands executed"

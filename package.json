@@ -15,7 +15,7 @@
     "art:review": "uv run --project tools/art-pipeline --locked --offline python -B tools/art-pipeline/blender/figure_review.py",
     "p0": "uv run --project tools/art-pipeline --locked python tools/art-pipeline/preflight.py",
     "test:architecture": "node --test packages/contracts/architecture.test.mjs packages/contracts/runtime.test.mjs packages/engine/plugin_hub.test.mjs packages/engine/activity_presentation.test.mjs packages/engine/contact_motion_policy.test.mjs plugins/im-gateway/im.test.mjs plugins/im-gateway/im_hub.test.mjs",
-    "test:desktop-observation": "uv run --project tools/art-pipeline --locked python -B -m unittest discover -s apps/desktop-3d/tests -p test_review_ordinary_wake.py && node --test apps/desktop-3d/tests/owned_capture_transport.test.mjs apps/desktop-3d/tests/mature_shoe_material_witness.test.mjs",
+    "test:desktop-observation": "uv run --project tools/art-pipeline --locked python -B -m unittest discover -s apps/desktop-3d/tests -p test_review_ordinary_wake.py && node --test apps/desktop-3d/tests/owned_capture_transport.test.mjs apps/desktop-3d/tests/mature_shoe_material_witness.test.mjs apps/desktop-3d/src/desktop_window_layout.test.mjs apps/desktop-3d/src/desktop_motion_route.test.mjs apps/desktop-3d/src/ground_scale.test.mjs apps/desktop-3d/src/navigation.test.mjs apps/desktop-3d/src/walking_profile.test.mjs apps/desktop-3d/src/idle_cadence.test.mjs",
     "test": "uv run --project tools/art-pipeline --locked python -m unittest discover -s tools/art-pipeline/tests && pnpm run motion:test-acquisition && pnpm run test:desktop-observation && pnpm run test:architecture"
   }
 }

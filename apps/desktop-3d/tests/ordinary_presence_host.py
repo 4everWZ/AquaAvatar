@@ -198,6 +198,18 @@ def main():
                             grid=compose_local_stroll(out,form)
                             if not grid and result.returncode==0:raise RuntimeError('Ordinary fixed-world recording missing '+form)
                     result.check_returncode()
+                    if a.with_window_layout:
+                        proof=json.loads((out/'ordinary-window-layout.json').read_text(encoding='utf8'))
+                        if proof.get('argv')!=[] or proof.get('complete') is not True:
+                            raise RuntimeError('No completed actual ordinary layout receipt')
+                        walks=proof.get('walks',[])
+                        if [w.get('form') for w in walks]!=(['chibi','mature'] if a.with_local_stroll else []):
+                            raise RuntimeError('Expected ordinary two-form walk receipt is incomplete')
+                        for w in walks:
+                            f=w['form']
+                            record=json.loads((out/('ordinary-stroll-'+f)/'report.json').read_text(encoding='utf8'))
+                            if record.get('argv')!=[] or record.get('form')!=f or record.get('passed') is not True:
+                                raise RuntimeError('Missing successful ordinary actual walk receipt '+f)
                     # Check the same ordinary composite the owner sees. Empty corners must
                     # not paint a blue panel; routing through to an owned lower HWND is checked
                     # separately by the native editor gate.
