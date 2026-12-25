@@ -683,6 +683,9 @@ export function createMotionEngine(options = {}) {
     setGazeTarget,
     setReadingPageTarget,
     requestRestFacing:(yaw=options.restYaw)=>routeCalibrated&&(routeSupport?.face(yaw,lastFrame)??false),
+    requestRestSupport:()=>routeCalibrated&&explicitNavigation&&targetY===0&&!activity&&!tail&&!tailSupport&&
+      Math.hypot(targetX-lastFrame.rootPosition[0],targetZ-lastFrame.rootPosition[2])<.012&&(routeSupport?.prepareRest(lastFrame)??false),
+    cancelRestSupport:()=>routeSupport?.cancelRest()??false,
     setRouteSupportFeet:(calibration,handoffWitness,measuredFootfalls=false,makeStride=null)=>{
       const ok=routeSupport?.setFeet(calibration,handoffWitness,measuredFootfalls)??false;
       // A profile owns exactly this rig: a model change or invalidation cannot carry a warmed ankle into another body.

@@ -1,3 +1,4 @@
+import {createDesktopWindowLifecycle} from './desktop_window_lifecycle.mjs';
 import {PluginHub} from '../../../packages/engine/plugin_hub.mjs';
 import {installDesktopActivityPresentation} from '../../../packages/engine/activity_presentation.mjs';
 import {createMatureFloorRestController} from '../../../packages/aqua-avatar-runtime/src/mature_floor_rest.mjs';
@@ -380,8 +381,9 @@ async function switchForm(next) {
     $('canvas').replaceWith(canvas);
     old?.dispose();if(deskBridge?.ticket)void deskBridge.sceneGone();
     form=next;deskModelEpoch=nextEpoch;
+    const restSupport=walking.ordinary&&cal?{prepareGround:()=>engine.requestRestSupport(),cancelGround:()=>engine.cancelRestSupport()}:{};
     floorSitOwner.bind(nextRest.floor?(pose=>getFloorSquatReadiness(asset.nodes,pose)):matureRest?(pose=>getMatureFloorRestReadiness(asset.nodes,pose)):null,
-      matureRest?{makeController:()=>createMatureFloorRestController(matureRest.route),releaseMs:6000,requireRestoredDraw:true}:undefined);
+      {...restSupport,...(matureRest?{makeController:()=>createMatureFloorRestController(matureRest.route),releaseMs:6000,requireRestoredDraw:true}:{})});
     readingAnchorReady=nextRest.reading;readingPageReady=next==='mature'&&nextRest.reading&&await modelDigest()===MATURE_ROUNDED_SHA;emptyArmReady=nextRest.emptyArms;
     currentRearHairOwner={view:renderer,form:next,epoch:nextEpoch,sourceSha256:paintSource,chartSha256:qRearHairPaint?rearHairStatus.chartSha256:null};
     if(walkReview?.mode!=='baseline')await groundCalibration.setRig(getGroundStepReference(asset.nodes));
@@ -462,12 +464,13 @@ function stepBody(dt) {
     currentLife===currentPosture&&['idle','read'].includes(currentPosture)&&
     plan.status==='selected'&&plan.modelEpoch===deskModelEpoch&&plan.activity===currentPosture&&plan.support==='feet';
   frame=attachActivity(caudalLimiter.apply(airBall?.body(bounded)??bounded,dt,{standingRest,dragLoad:dragBody.returnLoad()}));
-  if(supportTrial && stepSupport?.failed && !failedHandoff && !nav.moving() && currentPosture!=='idle'){
+  const restFailure=floorSitOwner.takePreparationFailure();
+  if((restFailure||supportTrial&&stepSupport?.failed)&&!failedHandoff&&!nav.moving()&&currentPosture!=='idle'){
     failedHandoff=true;
-    const token=generation;
-    queueMicrotask(async()=>{if(token!==generation||!active())return;try{await posture('idle');}finally{notice('这一步没站稳，先歇一下。');}});
-  }
-  if(!stepSupport?.failed)failedHandoff=false;
+    const token=generation,serial=floorActionSerial;
+    queueMicrotask(async()=>{if(!active()||generation!==token||floorActionSerial!==serial||activityDisplay.current()!==plan)return;
+      const result=await posture('idle');if(result&&floorActionSerial===serial+1)notice(restFailure?'还没站稳，先休息一下再坐。':'这一步没站稳，先歇一下。');});
+  }else if(!restFailure&&!stepSupport?.failed)failedHandoff=false;
   deskApproach?.advance();
   return frame;
 }
@@ -568,22 +571,27 @@ function schedulePoll() {
   if (!pendingFloorAction && active() && (!verifying||measureIdle||!!walkReview?.rafMode)) pollTimer = setTimeout(poll, 1000);
 }
 
-async function permit(allowed) {
-  if(ordinaryIdleProfile){idlePermitKnown=false;revokeOrdinaryIdle('permission');}
-  const token = ++generation;
-  clearTimeout(pollTimer);
-  const visible=!paused&&!hidden&&(verifying||!!active()),permitMovement=allowed&&!$('#lock').checked;
-  if(!visible||!permitMovement)lastPermitAllowed=false;
-  const value = await invoke('desktop_control', {
-    visible,allowed:permitMovement,
-    lively: $('#lively').checked,
-    jetson: $('#jetson').checked && !$('#jetson').disabled,
-  });
-  if (token !== generation) return false;
-  grant=value;lastPermitAllowed=!!(visible&&permitMovement);
-  if(ordinaryIdleProfile)idlePermitKnown=Number.isSafeInteger(value)&&value>0&&visible;
-  return true;
-}
+const {permit,visibility}=createDesktopWindowLifecycle({
+  prepare(allowed){
+    if(ordinaryIdleProfile){idlePermitKnown=false;revokeOrdinaryIdle('permission');}
+    const token=++generation,owner=ownerControlEpoch;clearTimeout(pollTimer);
+    const visible=()=>!paused&&!hidden&&(verifying||!!active()),move=()=>allowed&&!$('#lock').checked;
+    const body={visible:visible(),allowed:move(),lively:$('#lively').checked,jetson:$('#jetson').checked&&!$('#jetson').disabled};
+    if(!body.visible||!body.allowed)lastPermitAllowed=false;
+    return {body,owns:()=>owner===ownerControlEpoch&&body.visible===visible()&&body.allowed===move(),
+      accept(value){grant=value;lastPermitAllowed=!!(body.visible&&body.allowed);if(ordinaryIdleProfile)idlePermitKnown=body.visible;},
+      current:()=>token===generation};
+  },
+  send:body=>invoke('desktop_control',body),
+},{
+  suspend(keepDrag){if(!keepDrag)dragBody.clear();if(measureIdle)resourceVisibilityPending++;
+    idleClock?.reset();idleAdmission?.reset();idleWakePending=[];idleNear=false;cancelAnimationFrame(animation);lastTime=null;},
+  interrupt:()=>interrupt(),active,allowMovement:()=>!measureIdle,
+  clearHidden(){caudalLimiter?.reset();if(hidden||document.hidden)dismissHiddenDesk();},
+  owner(){const view=renderer,epoch=ownerControlEpoch;return()=>view===renderer&&epoch===ownerControlEpoch;},
+  resume(){cancelAnimationFrame(animation);if(!walkOwnerCheck)animation=requestAnimationFrame(tick);},
+  poll:()=>poll(),done(){if(measureIdle)resourceVisibilityPending--;},
+});
 
 async function applyLife(result, observation) {
   const { life, blocked } = result;
@@ -709,28 +717,6 @@ async function interrupt(rebinding=false,preserveDrag=false) {
   return revoked;
 }
 
-async function visibility(keepDragReturn=false) {
-  if(keepDragReturn!==true)dragBody.clear();
-  if(measureIdle)resourceVisibilityPending++;
-  try {
-  idleClock?.reset();idleAdmission?.reset();idleWakePending=[];idleNear=false;
-  cancelAnimationFrame(animation);
-  lastTime = null;
-  await interrupt();
-  if (!active()) {
-    caudalLimiter?.reset();
-    // Pause freezes the last visible pose; resume performs the pending local withdrawal.
-    // The hidden scene has no support or permissions to replay when the user returns.
-    if(hidden||document.hidden)dismissHiddenDesk();
-  }
-  if (active()) {
-    if (!await permit(!measureIdle)) return;
-    cancelAnimationFrame(animation);
-    if(!walkOwnerCheck)animation = requestAnimationFrame(tick);
-    await poll();
-  }
-  }finally{if(measureIdle)resourceVisibilityPending--;}
-}
 const bubble = action => invoke('desktop_bubble', { action });
 const prefs = () => ({ lock: $('#lock').checked, lively: $('#lively').checked, jetson: $('#jetson').checked,
   connected: !$('#jetson').disabled, paused, form });

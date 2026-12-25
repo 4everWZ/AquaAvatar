@@ -58,6 +58,17 @@ export function createRouteSupport({qCruiseMode}={}){
     route={target:[...frame.rootPosition],heading:yaw,phase:'load',selected:null,facingOnly:true};
     parkYaw=undefined;return true;
   }
+  // Ground rest may need a sub-stride replant even at exactly the current heading.
+  // It uses the same calibrated actual ankle chart and serial single-foot landing.
+  function prepareRest(frame){
+    if(!calibration||frame.locomotion!=='ground'||(route&&route.phase!=='settled')||
+       !Number.isFinite(frame.rootYaw)||!frame.rootPosition?.every(Number.isFinite)||speed(frame)>=SPEED_READY||
+       !sides.every(side=>frame.footContacts?.[side]?.planted&&Math.abs(frame.footContacts[side].y)<.001))return false;
+    route={target:[...frame.rootPosition],heading:frame.rootYaw,phase:'settle',selected:null,interrupted:true,restSupport:true};parkYaw=undefined;return true;
+  }
+  // Retire this activity's authority without teleporting an already swinging foot.
+  // A hard caller reset/rebind still uses the existing general route reset.
+  function cancelRest(){if(route?.restSupport!==true)return false;if(route.phase==='failed'){reset();return true;}route.restSupport=false;return true;}
   function interrupt(target,frame){
     if(!route||route.phase==='settled'||route.phase==='failed'||frame.locomotion!=='ground')return false;
     route={target:[...target],heading:frame.rootYaw,phase:'settle',selected:null,interrupted:true};
@@ -242,8 +253,8 @@ export function createRouteSupport({qCruiseMode}={}){
       if(route.phase==='settle'&&route.settleElapsed>=4){route.phase='failed';route.failure='support-settle-timeout';}
     }
     const meta={...decision,phase:route.phase,active:route.phase!=='settled',settled:route.phase==='settled',
-      failed:route.phase==='failed',failure:route.failure,handoffReady:route.phase==='settled'?true:handoffReady};
+      failed:route.phase==='failed',failure:route.failure,handoffReady:route.phase==='settled'?true:handoffReady,...(route.restSupport?{restSupport:true}:{})};
     return {...frame,routeSupport:meta};
   }
-  return {begin,finish,reset,face,interrupt,setFeet,ownsFacing:()=>route?.facingOnly===true&&!['failed','settled'].includes(route.phase)};
+  return {begin,finish,reset,face,prepareRest,cancelRest,interrupt,setFeet,ownsFacing:()=>route?.facingOnly===true&&!['failed','settled'].includes(route.phase)};
 }

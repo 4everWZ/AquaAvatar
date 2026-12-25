@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';import path from 'node:path';
 import {createMotionEngine} from './index.mjs';
+import {createRouteSupport} from './route_support.mjs';
+import {createConstraintsLayer} from './constraints.mjs';
 import {getGroundNeutralFootCalibration,getWalkingDrapeReadiness} from '../aqua-avatar-runtime/src/pose_rotations.mjs';
 import {parseGlbBrowser} from '../aqua-avatar-runtime/src/preview_gl.mjs';
 
@@ -46,4 +48,26 @@ test('a shoe rocker is re-bound to this real calibrated form and drops all phase
  e.reset();e.step(dt);assert.equal(seen,2);e.relocate([0,0,0]);e.step(dt);assert.equal(seen,3);
  assert.equal(e.setRouteSupportFeet(null),false);seen=0;e.step(dt);assert.equal(seen,0);
  assert.equal(e.setRouteSupportFeet(cal),true);e.step(dt);assert.equal(seen,0);
+});
+
+// Ordinary rest can be blocked by a sub-stride planted yaw residual after the
+// actual root returns to zero. Reconstruct the measured footprint with the
+// ordinary constraint initializer, not a substitute floor pose.
+test('same-heading rest has one real calibrated replant, not face no-op or planted slide',()=>{
+ const c=createConstraintsLayer(),q=new Float32Array(createMotionEngine().getState().q),v=new Float32Array(q.length),r=createRouteSupport();
+ const w=.062,cal={half:w,scale:(.0568156056+.0846570954)/(2*w),pivot:[.0031356192,-.0000014104],ankleL:[-.0846570954,.0020605323],ankleR:[.0568156056,.0020604066]};
+ assert(r.setFeet(cal));c.reset(0,0,.019215116277337078);q[0]=q[1]=q[2]=q[3]=0;
+ const nav=()=>({source:'neural',rootVelX:0,rootVelZ:0,rootVelY:0,yawRate:0,flightOverlap:0,strideTrigger:.053,swingDuration:.24,footLift:.024});
+ let f=c.apply(q,v,0,0,0,dt,false,{navigation:nav(),navHeight:0,restYaw:0});const orig=f.footContacts.L;assert(Math.abs(orig.z-.001191263899489846)<1e-10);
+ for(let i=0;i<20;i++)f=c.apply(q,v,i*dt,0,0,dt,false,{navigation:nav(),navHeight:0,restYaw:0});assert.equal(f.footContacts.L.z,orig.z);
+ assert(r.face(0,f));assert.equal(r.begin({frame:f,target:[0,0,0],nav:nav(),eligible:true,walking:false,dt,yawRate:0}),null);assert(r.prepareRest(f));assert(!r.prepareRest(f));
+ const moved=new Set();let settled=false;
+ for(let i=0;i<120;i++){
+  const prior=f,n=nav(),d=r.begin({frame:f,target:[0,0,0],nav:n,eligible:true,walking:false,dt,yawRate:v[3]});
+  const next=c.apply(q,v,i*dt,0,0,dt,false,{navigation:n,navHeight:0,restYaw:d?.parkYaw??0,routeSupport:d});f=r.finish(next,[0,0,0],v[3],d);
+  const swing=['L','R'].filter(k=>!f.footContacts[k].planted);assert(swing.length<=1);swing.forEach(k=>moved.add(k));assert(Math.hypot(f.rootPosition[0],f.rootPosition[2])<1e-10);assert(Math.abs(f.rootYaw)<1e-8);
+  for(const k of ['L','R'])if(f.footContacts[k].planted&&prior.footContacts[k].planted)assert.deepEqual(f.footContacts[k],prior.footContacts[k]);
+  if(f.routeSupport?.settled){settled=true;break;}
+ }
+ assert(settled&&moved.has('L')&&moved.has('R'));assert(Math.abs(f.footContacts.L.z)<1e-8&&Math.abs(f.footContacts.R.z)<1e-8);
 });

@@ -76,6 +76,7 @@ fn stage_webview() {
         "apps/desktop-3d/src/pet_gesture.mjs",
         "apps/desktop-3d/src/desktop.mjs",
         "apps/desktop-3d/src/desktop_touch_presenter.mjs",
+        "apps/desktop-3d/src/desktop_window_lifecycle.mjs",
         "apps/desktop-3d/src/owned_drag_response.mjs",
         "apps/desktop-3d/src/desktop_panels.mjs",
         "apps/desktop-3d/src/desktop_verification_host.mjs",

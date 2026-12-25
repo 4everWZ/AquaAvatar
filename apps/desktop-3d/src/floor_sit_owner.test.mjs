@@ -75,3 +75,26 @@ test('body-owner release cannot replay a superseded courtesy or floor action',as
  const p=releaseDesktopBodyAction(opts);assert(pending);serial++;resolve(true);assert.equal(await p,false);assert(!pending);
  serial=1;const q=releaseDesktopBodyAction(opts);resolve(true);assert.equal(await q,true);
 });
+
+
+test('not-yet-held floor asks for a real prepare once, then only material readiness opens nap',()=>{
+ const o=createFloorSitOwner({controller:stub});let issued=0,cancelled=0,valid=false;
+ o.bind(()=>valid,{prepareGround:()=>{issued++;return true;},cancelGround:()=>{cancelled++;}});assert(o.request('nap'));
+ assert.equal(o.sample(p,.016),p);assert.equal(issued,1);const moving={...p,routeSupport:{restSupport:true,active:true}};
+ for(let i=0;i<20;i++)assert.equal(o.sample(moving,.016),moving);assert.equal(issued,1);assert.equal(o.state().active,false);
+ valid=true;const landed={...p,routeSupport:{restSupport:true,settled:true,active:false}};assert.equal(o.sample(landed,.016).t,1);assert.equal(o.sample(landed,.016).t,2);assert(o.state().held);assert.equal(cancelled,0);
+});
+test('cancel before floor entry waits for an already-authorised replant and never lowers; a later request is independent',async()=>{
+ const o=createFloorSitOwner({controller:stub});let issued=0,valid=false;
+ o.bind(()=>valid,{prepareGround:()=>{issued++;return true;},requireRestoredDraw:true});o.request('sit');o.sample(p,.016);const moving={...p,routeSupport:{restSupport:true,active:true}};o.sample(moving,.016);
+ let done=false;const leave=o.release().then(v=>{done=v});assert.equal(o.request('nap'),false);valid=true;
+ assert.equal(o.sample(moving,.016),moving);await Promise.resolve();assert.equal(done,false);assert.equal(o.state().active,false);
+ const landed={...p,routeSupport:{restSupport:true,settled:true,active:false}};assert.equal(o.sample(landed,.016),landed);assert(o.needsRestoredDraw());assert(!o.request());assert(o.restoredDraw(true));await leave;assert(done);assert(!o.claimed());assert.equal(issued,1);
+ assert(o.request('nap'));assert(o.sample(landed,.016).t===1);
+});
+test('settled logical route without material floor admission is a finite reported refusal; no retry on old plan',()=>{
+ const o=createFloorSitOwner({controller:stub});let issued=0,cancelled=0;
+ o.bind(()=>false,{prepareGround:()=>{issued++;return true;},cancelGround:()=>{cancelled++;}});o.request();o.sample(p,.016);const landed={...p,routeSupport:{restSupport:true,settled:true,active:false}};assert.equal(o.sample(landed,.016),landed);
+ assert.equal(issued,1);assert.equal(cancelled,1);assert.equal(o.claimed(),false);assert.match(o.takePreparationFailure(),/geometry/);assert.equal(o.takePreparationFailure(),null);
+ for(let i=0;i<20;i++)assert.equal(o.sample(landed,.016),landed);assert.equal(issued,1);
+});
