@@ -27,7 +27,7 @@ import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 import { createNavigation } from './navigation.mjs';
 import {createGroundPresentation,groundPresentationDts} from './ground_presentation.mjs';
 import { createGroundCalibration } from './ground_scale.mjs';
-import {canResumeWalkingForm,selectWalking,selectRestProfile,standingTailBound,walkingModelDigest,MATURE_ROUNDED_SHA} from './walking_profile.mjs';
+import {canResumeWalkingForm,selectWalking,selectRestProfile,standingTailBound,walkingModelDigest} from './walking_profile.mjs';
 
 import {createDeskTicketBridge,createDeskApproach,deskFacingReady} from './desk_ticket_bridge.mjs';
 import {createIdleCadence,createIdleAdmission,pairedBodyDts,selectOrdinaryIdle,ordinaryIdleBody,ordinaryIdleObservation,ordinaryFloorSitBody,quietBodyTask,idleModelDigest} from './idle_cadence.mjs';
@@ -310,7 +310,7 @@ async function switchForm(next) {
     }
     const asset = parseGlbBrowser(raw);
     const shoeModelSha=previewStatus?.groundWalkCheck?.shoeMaterials===true&&next==='mature'?await modelDigest():null;
-    const {matureRest,qRearHairPaint,paintSource,cheekSides}=await prepareOptionalModelArt({form:next,asset,raw,modelDigest,digestAvailable:!!crypto.subtle,deskEnabled,matureFloorStatus:previewStatus?.matureFloorRest,rearHairStatus,
+    const {matureRest,qRearHairPaint,paintSource,cheekSides}=await prepareOptionalModelArt({form:next,asset,raw,modelDigest,digestAvailable:!!crypto.subtle,deskEnabled,matureFloorStatus:previewStatus?.matureFloorRest,rearHairStatus,ordinaryProfile:walking.profile,witnessedProfile:previewStatus?.anatomicalRestProfile,
       readMatureChart:()=>invoke('avatar_mature_floor_rest_chart',{modelEpoch:nextEpoch}),readRearHairChart:()=>invoke('avatar_q_rear_hair_chart',{modelEpoch:nextEpoch})});
     const cal=supportTrial?getGroundNeutralFootCalibration(asset.nodes,undefined,qCruiseMode!==undefined?asset:undefined):null;
     if(supportTrial&&(!cal||next==='chibi'&&cal.drapeRoots!==14))throw Error('Measured rig unavailable.');
@@ -372,7 +372,7 @@ async function switchForm(next) {
     const restSupport=walking.ordinary&&cal?{prepareGround:()=>engine.requestRestSupport(),cancelGround:()=>engine.cancelRestSupport()}:{};
     floorSitOwner.bind(nextRest.floor?(pose=>getFloorSquatReadiness(asset.nodes,pose)):matureRest?(pose=>getMatureFloorRestReadiness(asset.nodes,pose)):null,
       {...restSupport,...(matureRest?{makeController:()=>createMatureFloorRestController(matureRest.route),releaseMs:6000,requireRestoredDraw:true}:{})});
-    readingAnchorReady=nextRest.reading;readingPageReady=next==='mature'&&nextRest.reading&&await modelDigest()===MATURE_ROUNDED_SHA;emptyArmReady=nextRest.emptyArms;
+    readingAnchorReady=nextRest.reading;readingPageReady=next==='mature'&&nextRest.reading&&standingTailBound(next,await modelDigest(),walking.profile,previewStatus?.anatomicalRestProfile);emptyArmReady=nextRest.emptyArms;
     currentRearHairOwner={view:renderer,form:next,epoch:nextEpoch,sourceSha256:paintSource,chartSha256:qRearHairPaint?rearHairStatus.chartSha256:null};
     if(walkReview?.mode!=='baseline')await groundCalibration.setRig(getGroundStepReference(asset.nodes));
     if(walking.ordinary&&!groundCalibration.verified())throw Error('Actual workspace chart unavailable.');

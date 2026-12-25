@@ -68,14 +68,77 @@ def valid_preset(form, mode, mirrored=False, desk=False, finish='painted'):
 
 def verify_contact_phase(r, form, expected):
     if not expected:return
-    need(expected in ('source','rounded-mature') and r['cfg'].get('sourceSteps') is True,
+    need(expected in ('source','rounded-mature','heel-support-mature') and r['cfg'].get('sourceSteps') is True,
          'Requested contact-phase package silently fell back to the previous walk')
-    if expected=='rounded-mature':
-        from rear_hair_review import Q as chibi, M_ROUNDED as mature
+    if expected in ('rounded-mature','heel-support-mature'):
+        from rear_hair_review import Q as chibi, M_ROUNDED, M_HEEL
+        mature=M_HEEL if expected=='heel-support-mature' else M_ROUNDED
         pair=r.get('rearHair') or {}; start,end=pair.get('initial') or {},pair.get('final') or {}
         need(isinstance(start.get('modelEpoch'),int) and start['modelEpoch']>0 and
              all(x.get('stale') is False and x.get('form')==form and x.get('sourceSha256')=={'chibi':chibi,'mature':mature}[form]
                  and x.get('modelEpoch')==start['modelEpoch'] for x in (start,end)), 'Wrong actual rig or reloaded rig during the rounded contact walk')
+
+def verify_heel_material(report):
+    """Same submitted draw and actual native ACK; geometry, not inferred load."""
+    from rear_hair_review import M_HEEL
+    reg=report.get('shoeMaterialRegistration') or {}
+    need(report['cfg'].get('shoeMaterials') is True and reg.get('schema')=='mature-full-shoe-material-v1'
+         and reg.get('sourceSha256')==M_HEEL and reg.get('indexedSourceCount')==1118
+         and reg.get('positionCount')==1118 and reg.get('node')==255 and reg.get('mesh')==15 and reg.get('primitive')==4,
+         'No exact complete heel-support material registration')
+    sides=('foot.L','foot.R')
+    cap,front=reg['cap'],reg['forefoot']
+    need([len(cap[s]) for s in sides]==[41,24] and [len(front[s]) for s in sides]==[22,15]
+         and reg.get('capWeldedPositions')==dict.fromkeys(sides,24)
+         and reg.get('legacySorted')=={'foot.R':'L','foot.L':'R'},
+         'Missing true rear cap / fixed forefoot / anatomical owner')
+    actual=(report.get('rearHair') or {}).get('initial') or {}
+    need(reg.get('modelEpoch')==actual.get('modelEpoch') and actual.get('sourceSha256')==M_HEEL,
+         'Heel material is not bound to the same actual model owner')
+    trace=report['ordinaryRaf']['trace']
+    acknowledged={e['id']:e['sample'] for e in trace if e.get('kind')=='sample' and e.get('matched') is True}
+    prior=0;calibrated=0;settled=[]
+    for f in report['frames']:
+        m=f.get('shoeMaterial') or {}
+        need(m.get('sourceSha256')==M_HEEL and m.get('modelEpoch')==reg['modelEpoch']
+             and m.get('sourceDraw')==f['sourceDraw'] and m.get('meshEpoch')==f['meshEpoch']
+             and m.get('ordinaryId')==f['ordinaryId'] and m.get('raster')==f['sourceCanvas']
+             and acknowledged.get(f['ordinaryId'])==f['native']
+             and isinstance(m.get('surfaceDraw'),int) and m['surfaceDraw']>prior,
+             'Stale or unmatched actual shoe material draw')
+        prior=m['surfaceDraw']
+        rows=m.get('rows') or []
+        ids=[r[0] for r in rows]
+        need(len(ids)==len(set(ids)) and all(isinstance(i,int) and 0<=i<1118 for i in ids)
+             and all(len(row)==4 and all(isinstance(v,(int,float)) and math.isfinite(v) for v in row[1:]) for row in rows),
+             'Invalid compact actual source material rows')
+        by_id={r[0]:r[1:] for r in rows}
+        tracked=set().union(*(cap[s]+front[s] for s in sides))
+        for k in ('nearFloorIds','belowPlaneIds','below3mmIds'):
+            raw=m.get(k)
+            need(isinstance(raw,list) and len(raw)==len(set(raw)) and set(raw)<=set(ids),'Unbound actual full-shoe floor classification')
+            tracked.update(raw)
+        need(tracked<=set(ids),'Fixed contact material missing from submitted draw')
+        minima=m['minima']
+        need(math.isfinite(minima['all']['worldM'][1]),'Missing true full-shoe minimum')
+        for s in sides:
+            for patch,source in (('cap',cap),('forefoot',front)):
+                v=minima['byOwner'][s][patch]
+                need(v['sourceIndex'] in source[s] and v['sourceIndex'] in by_id
+                     and near(v['worldM'],by_id[v['sourceIndex']],2e-7),'Heel cap/front point does not belong to this actual submitted draw')
+            need(m['logicalPlanted'][s]==(f['foot'][reg['legacySorted'][s]]['planted'] if f['locomotion']=='ground' else None),
+                 'Source anatomy and logical support owner are mixed')
+        route=(f['rigPose'].get('routeSupport') or {})
+        if f['locomotion']=='ground' and route.get('geometryCalibrated') is True and route.get('failed') is False:
+            calibrated+=1
+            need(minima['all']['worldM'][1]>=-.003 and not m['below3mmIds'],
+                 'Actual calibrated complete shoe material crosses ground by more than 3mm')
+            if f['phase']=='after' and route.get('settled') is True and all(m['logicalPlanted'].values()):
+                need(all(abs(minima['byOwner'][s][patch]['worldM'][1])<=.003 for s in sides for patch in ('cap','forefoot')),
+                     'Actual settled heel cap and forefoot are not both near the same floor')
+                settled.append(f['sourceDraw'])
+    need(calibrated>2 and len(settled)>=2,'No repeated actual calibrated settled complete-shoe evidence')
+
 
 def validate(profile, form, mode, mirrored=False, desk=False, finish='painted', raf_mode=None, expected_phase=None):
     need(valid_preset(form,mode,mirrored,desk,finish),'Unsupported private walk preset')
@@ -196,8 +259,9 @@ def parse_args(argv=None):
     ap=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     ap.add_argument('--exe',required=True,type=Path)
     ap.add_argument('--classic-paint',action='store_true',help='Original color while retaining ordinary exact walking/desk package')
-    ap.add_argument('--expect-contact-phase',choices=['source','rounded-mature'],help='Python-only expectation for the existing source-step/signed model. Never selects policy in Aqua.')
+    ap.add_argument('--expect-contact-phase',choices=['source','rounded-mature','heel-support-mature'],help='Python-only expectation for the existing source-step/signed model. Never selects policy in Aqua.')
     ap.add_argument('--expect-rear-hair',choices=['painted','classic','absent'],help='Python-only actual color and owner expectation')
+    ap.add_argument('--with-shoe-material',action='store_true',help='Verify true complete shoe material on this one exact heel-support ordinary Mature route.')
     ap.add_argument('--sole-rocker',action='store_true',help='Same private ordinary RAF and pose, using this form’s measured heel-to-forefoot profile.')
     ap.add_argument('--soft-hem',action='store_true',help='Private same-model Q package cloth-only candidate; ordinary startup unchanged.')
     ap.add_argument('--desk-handoff',action='store_true',help='Click the actual signed Q table after a private support walk')
@@ -215,6 +279,7 @@ def parse_args(argv=None):
     a=ap.parse_args(given)
     if not valid_preset(a.form,a.mode,a.mirror,a.desk_handoff,a.figure_finish): ap.error('unsupported private walk preset')
     if a.expect_contact_phase and (a.mode!='package' or a.sole_rocker or a.soft_hem or a.figure_finish!='painted'):ap.error('contact phase needs the ordinary unmodified walking package')
+    if a.with_shoe_material and not (a.form=='mature' and a.mode=='package' and a.raf_mode in ('legacy','commit') and a.expect_contact_phase=='heel-support-mature' and a.system_renderer and not a.sole_rocker):ap.error('Heel material requires an exact heel-support Mature package ordinary RAF system-renderer route')
     if a.sole_rocker and (a.mode!='package' or a.raf_mode!='legacy' or a.desk_handoff or a.soft_hem):ap.error('sole rocker requires the ordinary legacy RAF package fixture alone')
     if a.raf_mode and (a.mode!='package' or a.desk_handoff or a.classic_paint or a.figure_finish!='painted'):ap.error('ordinary RAF requires the same painted package and no other fixture')
     if a.soft_hem and (a.form!='chibi' or a.mode!='package' or a.figure_finish!='painted' or a.desk_handoff or a.classic_paint or a.raf_mode=='legacy'):ap.error('soft hem requires isolated painted Q package, no competing fixture')
@@ -281,7 +346,7 @@ def main():
          'form':a.form,'mode':a.mode,'exe':str(exe),'args':args,
          'rendererRequested':'system WebView2' if a.system_renderer else 'SwiftShader',
          'scope':'fresh private non-input desktop; app-owned RGBA and physical own HWND receipts only'}
-    envnames=['AQUA_VERIFY_SOLE_ROCKER','AQUA_VERIFY_PRIVATE_DESKTOP','WEBVIEW2_USER_DATA_FOLDER','WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']
+    envnames=['AQUA_VERIFY_SOLE_ROCKER','AQUA_VERIFY_SHOE_MATERIAL','AQUA_VERIFY_PRIVATE_DESKTOP','WEBVIEW2_USER_DATA_FOLDER','WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']
     previous={k:os.environ.get(k) for k in envnames}
     try:
       receiving=W.BOOL(True);needed=D()
@@ -292,6 +357,7 @@ def main():
         # Match the real Rust gate: one newly-created child of reviews/runtime.
         need(profile.parent==runtime and profile.name.startswith('bubble-edge-check-'),'Wrong native profile root')
         os.environ['AQUA_VERIFY_SOLE_ROCKER']='1' if a.sole_rocker else '0'
+        os.environ['AQUA_VERIFY_SHOE_MATERIAL']='1' if a.with_shoe_material else '0'
         os.environ['AQUA_VERIFY_PRIVATE_DESKTOP']=name
         os.environ['WEBVIEW2_USER_DATA_FOLDER']=str(profile)
         os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']='--disable-background-networking --disable-sync --disable-crash-reporter'+('' if a.system_renderer else ' --use-angle=swiftshader --enable-unsafe-swiftshader --renderer-process-limit=1 --num-raster-threads=1')
@@ -318,6 +384,8 @@ def main():
           # Job teardown has happened before reading source profile outputs.
           need(code==0, 'Native host exited unsuccessfully; see stdout.log')
           report, paths=validate(profile,a.form,a.mode,a.mirror,a.desk_handoff,a.figure_finish,a.raf_mode,a.expect_contact_phase)
+          if a.with_shoe_material:verify_heel_material(report)
+          else:need(not report['cfg'].get('shoeMaterials',False),'Unexpected material observer in the control')
           if bool(report['cfg'].get('classicPaint'))!=a.classic_paint:raise RuntimeError('wrong classic paint lane')
           if bool(report['cfg'].get('softHem'))!=a.soft_hem:raise RuntimeError('wrong soft hem lane')
           profiles=[f['rigPose'].get('clothKinematic') for f in report['frames']]

@@ -1,6 +1,6 @@
 import {cheekReach} from './mature_cheek_contact.mjs';
 import {floorSquatChart,floorSquatRigReady} from './floor_squat.mjs';
-import {matureFloorRestChart,matureFloorRestRigReady,validateMatureFloorRoute,MATURE_FLOOR_MODEL_SHA} from './mature_floor_rest.mjs';
+import {matureFloorRestChart,matureFloorRestRigReady,validateMatureFloorRoute,matureFloorModelChart} from './mature_floor_rest.mjs';
 import {createCranialDynamics,ownedCranialProfile,cranialColliders,limitCranialDelta,cranialContactAmount} from './cranial_dynamics.mjs';
 import {finite,soften,quatMul,quatEuler,quatInverse,quatAxisAngle,rotateVector,add,subtract,multiply,positionOf,mix,progress,transformPoint,matrixMultiply,matrixTRS,unit,bindRotation} from './pose_math.mjs';
 import {bindPelvisDrape,restorePelvisDrape,measurePelvisDrape} from "./pelvis_drape.mjs";
@@ -459,7 +459,7 @@ export function getAirBallArmBindings(nodes){
 
 export function bindMatureFloorRest(nodes,route){
  let bind=bindCache.get(nodes);if(!bind){bind=prepareBind(nodes);bindCache.set(nodes,bind);}
- if(route?.deckDigest!==MATURE_FLOOR_MODEL_SHA||!validateMatureFloorRoute(bind,route)||bind.matureFloorRest&&bind.matureFloorRest!==route)return false;
+ if(!matureFloorModelChart(route?.deckDigest,route?.chartDigest)||!validateMatureFloorRoute(bind,route)||bind.matureFloorRest&&bind.matureFloorRest!==route)return false;
  const used=new Set();for(const root of route.skirtRoots){if(nodes[root.node]?.name!==root.name||!root.desc?.length)return false;for(const i of root.desc){if(used.has(i)||!nodes[i])return false;used.add(i);}}
  bind.matureFloorRest=route;return true;
 }

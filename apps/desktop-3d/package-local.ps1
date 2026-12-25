@@ -1,9 +1,10 @@
 ﻿#requires -Version 5.1
-param([switch]$WithoutDeviceConfig, [switch]$IsolatedPreview, [switch]$ReviewedChibiExpression, [switch]$ReviewedCombinedChibi, [switch]$ReviewedWalkingProfile, [switch]$ReviewedQuietIdle, [switch]$ReviewedRearHair, [switch]$RearHairQuietIdleTrial, [switch]$RoundedMatureContact, [switch]$ReviewedMatureFloorRest, [switch]$TrialOnly, [switch]$VerifyCandidate, [switch]$PromoteCandidate, [switch]$Rollback, [switch]$RecoverPreview)
+param([switch]$WithoutDeviceConfig, [switch]$IsolatedPreview, [switch]$ReviewedChibiExpression, [switch]$ReviewedCombinedChibi, [switch]$ReviewedWalkingProfile, [switch]$ReviewedQuietIdle, [switch]$ReviewedRearHair, [switch]$RearHairQuietIdleTrial, [switch]$RoundedMatureContact, [switch]$ReviewedMatureFloorRest, [switch]$ReviewedMatureHeelSupport, [switch]$TrialOnly, [switch]$VerifyCandidate, [switch]$PromoteCandidate, [switch]$Rollback, [switch]$RecoverPreview)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($ReviewedQuietIdle -and !($IsolatedPreview -and $ReviewedCombinedChibi -and $ReviewedWalkingProfile)) { throw 'Quiet idle requires the reviewed isolated Q walking package.' }
 if ($RearHairQuietIdleTrial -and !($TrialOnly -and $ReviewedRearHair -and $ReviewedQuietIdle -and $ReviewedCombinedChibi -and $ReviewedWalkingProfile -and $IsolatedPreview)) { throw 'Combined rear paint / quiet idle is an explicit isolated research package only.' }
+if ($ReviewedMatureHeelSupport -and !($IsolatedPreview -and $RoundedMatureContact -and $ReviewedMatureFloorRest)) { throw '新鞋跟组合须配套圆梢和地坐完整验收。' }
 if ($ReviewedMatureFloorRest -and !$RoundedMatureContact) { throw '常规版地坐裁片只可使用已复核的本机圆梢组合。' }
 if ($RoundedMatureContact -and !($IsolatedPreview -and $ReviewedCombinedChibi -and $ReviewedWalkingProfile -and $ReviewedQuietIdle -and $ReviewedRearHair -and !$RearHairQuietIdleTrial)) { throw '圆梢常规版只能配套其独立复验的整身、后发、散步与静息模型组合。' }
 # The two ordinary flags together select the measured same-model/texture variant.
@@ -17,7 +18,7 @@ $repoRoot=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Provider
 . (Join-Path $PSScriptRoot 'preview-delivery.ps1')
 $actionCount=@(@($VerifyCandidate,$PromoteCandidate,$Rollback,$RecoverPreview)|Where-Object{$_}).Count
 if($actionCount -gt 1){throw '一次只允许一个独立验收、晋级、回滚或恢复动作。'}
-if($actionCount -and ($IsolatedPreview -or $TrialOnly -or $WithoutDeviceConfig -or $ReviewedChibiExpression -or $ReviewedCombinedChibi -or $ReviewedWalkingProfile -or $ReviewedQuietIdle -or $ReviewedRearHair -or $RearHairQuietIdleTrial -or $RoundedMatureContact -or $ReviewedMatureFloorRest)){throw '候选验收与晋级使用候选现有清单，不接受新的构建选项。'}
+if($actionCount -and ($IsolatedPreview -or $TrialOnly -or $WithoutDeviceConfig -or $ReviewedChibiExpression -or $ReviewedCombinedChibi -or $ReviewedWalkingProfile -or $ReviewedQuietIdle -or $ReviewedRearHair -or $RearHairQuietIdleTrial -or $RoundedMatureContact -or $ReviewedMatureFloorRest -or $ReviewedMatureHeelSupport)){throw '候选验收与晋级使用候选现有清单，不接受新的构建选项。'}
 function Test-ExistingPreviewCandidate($Context) {
     Assert-NoPreviewTransaction $Context
     $bundle=Read-PreviewBundle $Context 'candidate-preview'
@@ -33,6 +34,8 @@ function Test-ExistingPreviewCandidate($Context) {
     $paintedQuiet=$ReviewedRearHair -and $ReviewedQuietIdle
     $rounded=Test-PreviewRoundedContact $bundle.Data.flags
     $matureFloor=Test-PreviewMatureFloor $bundle.Data.flags
+    $heel=Test-PreviewMatureHeelSupport $bundle.Data.flags
+    $heelExpectation=@(); if($heel){$heelExpectation+='--expect-mature-heel-support'}
     $verification=New-PreviewVerification $Context $bundle $repoRoot
     $verificationId=$verification.Data.verificationId
     Invoke-PreviewVerificationGate $verification @('native-package') {
@@ -50,6 +53,7 @@ function Test-ExistingPreviewCandidate($Context) {
             $deskEvidence = 'packaged-combined-q'
             if ($ReviewedRearHair) { $deskArguments += @('--expect-rear-hair','painted') }
             if ($rounded) { $deskArguments += '--expect-rounded-desk-model' }
+            $deskArguments += $heelExpectation
         }
         $selectedDeskMovie = Join-Path $repoRoot ".local/reviews/runtime/own-desk/$deskEvidence/Aqua-own-desk.mp4"
         if (Test-Path -LiteralPath $selectedDeskMovie -PathType Leaf) { $deskArguments += '--transient-desk-evidence' }
@@ -78,7 +82,7 @@ function Test-ExistingPreviewCandidate($Context) {
     }
     if ($matureFloor) {
         Invoke-PreviewVerificationGate $verification @('mature-floor-sit') {
-            & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-resource --with-awake-sit --with-floor-sit --expect-mature-floor-rest --system-renderer | Out-Host
+            & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-resource --with-awake-sit --with-floor-sit --expect-mature-floor-rest --system-renderer @heelExpectation | Out-Host
             if ($LASTEXITCODE -ne 0) { throw '两形态普通地坐、起身、醒来及持书交接未通过。' }
             $LASTEXITCODE
         }
@@ -96,7 +100,7 @@ function Test-ExistingPreviewCandidate($Context) {
             $evidence=Join-Path $repoRoot ('.local/reviews/motion-acquisition/q-courtesy/native/'+$bundle.Data.version+'/ordinary')
             & python -B (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package $exe --test-package-body --with-anatomical-touch --with-anatomical-live-path --with-anatomical-passive-path --with-anatomical-passive-browser-input --with-q-courtesy --system-renderer | Out-Host
             if($LASTEXITCODE -ne 0){throw '真实窗口来访、地面支撑或持书接管未通过。'}
-            & python -B (Join-Path $PSScriptRoot 'tests/ordinary_presence_host.py') --package $exe --output $evidence --with-q-courtesy-binding --observe-seconds 5 | Out-Host
+            & python -B (Join-Path $PSScriptRoot 'tests/ordinary_presence_host.py') --package $exe --output $evidence --with-q-courtesy-binding --observe-seconds 5 @heelExpectation | Out-Host
             if($LASTEXITCODE -ne 0){throw '普通零参数入口的模型切换、静息或输入缺失时的守门未通过。'}
             $LASTEXITCODE
         }
@@ -117,11 +121,12 @@ function Test-ExistingPreviewCandidate($Context) {
                 $walkArguments = @((Join-Path $PSScriptRoot 'tests/native_walk_host.py'), '--exe', (Join-Path $delivery 'Aqua.exe'), '--form', $form, '--mode', 'package', '--system-renderer')
                 if ($mirror) { $walkArguments += '--mirror' }
                 if ($rounded) {
-                    $walkArguments += @('--expect-contact-phase','rounded-mature')
+                    $walkArguments += @('--expect-contact-phase',$(if($heel){'heel-support-mature'}else{'rounded-mature'}))
                     # Right-to-left also exercises the actual production RAF and physical window placement, without a second replay.
-                    if ($mirror) { $walkArguments += @('--raf-mode','legacy') }
+                    if ($mirror -or ($heel -and $form -eq 'mature')) { $walkArguments += @('--raf-mode','legacy') }
+                    if ($heel -and $form -eq 'mature') { $walkArguments += '--with-shoe-material' }
                 }
-                if ($ReviewedRearHair -and !($rounded -and $mirror)) { $walkArguments += @('--expect-rear-hair', $(if ($form -eq 'chibi') {'painted'} else {'absent'})) }
+                if ($ReviewedRearHair -and !($rounded -and $mirror) -and !($heel -and $form -eq 'mature')) { $walkArguments += @('--expect-rear-hair', $(if ($form -eq 'chibi') {'painted'} else {'absent'})) }
                 if ($form -eq 'chibi' -and !$mirror) { $walkArguments += '--desk-handoff' }
                 Invoke-PreviewVerificationGate $verification @(('walk-'+$form+$(if($mirror){'-mirror'}else{''}))) {
                     & python @walkArguments | Out-Host
@@ -135,13 +140,14 @@ function Test-ExistingPreviewCandidate($Context) {
         # Roll back color only while the very same original desk/walking profile remains admitted.
         $classicDesk=@((Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py'),'--package',(Join-Path $delivery 'Aqua.exe'),'--test-package-desk','--system-renderer','--expect-combined-q-desk-package','--transient-desk-evidence','--classic-paint','--expect-rear-hair','classic')
         if($rounded){$classicDesk+='--expect-rounded-desk-model'}
+        $classicDesk += $heelExpectation
         Invoke-PreviewVerificationGate $verification @('classic-desk') {
             & python @classicDesk | Out-Host
             if ($LASTEXITCODE -ne 0) { throw '原配色回滚未通过原小桌入口。' }
             $LASTEXITCODE
         }
         $classicWalk=@((Join-Path $PSScriptRoot 'tests/native_walk_host.py'),'--exe',(Join-Path $delivery 'Aqua.exe'),'--form','chibi','--mode','package','--system-renderer','--classic-paint','--expect-rear-hair','classic')
-        if($rounded){$classicWalk+=@('--expect-contact-phase','rounded-mature')}
+        if($rounded){$classicWalk+=@('--expect-contact-phase',$(if($heel){'heel-support-mature'}else{'rounded-mature'}))}
         Invoke-PreviewVerificationGate $verification @('classic-walk') {
             & python @classicWalk | Out-Host
             if ($LASTEXITCODE -ne 0) { throw '原配色回滚未通过普通散步/源表面验收。' }
@@ -157,6 +163,7 @@ function Test-ExistingPreviewCandidate($Context) {
                 $log = Join-Path $pairDir ($mode + '.log')
                 $idleArgs=@((Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py'),'--package',(Join-Path $delivery 'Aqua.exe'),'--system-renderer','--test-package-idle-profile',$mode,'--expect-rear-hair-idle-trial')
                 if($rounded){$idleArgs+='--expect-rounded-dual-idle-profile'}
+                $idleArgs += $heelExpectation
                 $sourceReport=Join-Path $runtime ("desktop-idle-package-$mode.json")
                 $oldReport=Get-PreviewVerificationFile $sourceReport
                 $oldTime=if($oldReport){$oldReport.LastWriteTimeUtc}else{[DateTime]::MinValue}
@@ -211,8 +218,12 @@ $matureSource = ".local/models/mature_milestones/$milestone/aqua_mature_$milesto
 if($RoundedMatureContact){
     $matureSource = '.local/reviews/volume-graft/tail-tip-rounding/planform-pass/mature-rounded-candidate.glb'
     $matureWalkSha = 'b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b'
+    if($ReviewedMatureHeelSupport){
+        $matureSource='.local/reviews/ground-walk/ordinary-raf/mature-sole-diagnostic/mature-heel-post-candidate.glb'
+        $matureWalkSha='04f11ccaf8fe4854c0d49b5b66dd02ff32092c44c5aea5303d83ac9f335fb809'
+    }
     $matureInfo=Assert-PreviewRegularFile (Join-Path $repoRoot $matureSource)
-    if($matureInfo.Length -ne 13453620 -or (Get-FileHash -LiteralPath $matureInfo.FullName -Algorithm SHA256).Hash -ne $matureWalkSha){throw '常规尾部圆梢候选和已经复核的实际模型不符。'}
+    if($matureInfo.Length -ne 13453620 -or (Get-FileHash -LiteralPath $matureInfo.FullName -Algorithm SHA256).Hash -ne $matureWalkSha){throw '所选常规版候选与已复核的真实模型不符。'}
 }
 $navigationWalkSha = '13e70391626f8b1cceb94431b3f84a9905323c429a41a5a18527cdbbac9d340d'
 if ($ReviewedWalkingProfile -and (!$ReviewedCombinedChibi -or !$IsolatedPreview -or $milestone -ne 'r18_flow')) {
@@ -331,13 +342,15 @@ try {
                 throw '试用散步的真实模型或导航权重已变更。'
             }
         }
-        $walkVersion=if($RoundedMatureContact){3}else{1}
-        $walkName=if($RoundedMatureContact){'r18-contact-phase-mature-rounded'}else{'r18-flow-ground-walk'}
+        $walkVersion=if($ReviewedMatureHeelSupport){4}elseif($RoundedMatureContact){3}else{1}
+        $walkName=if($ReviewedMatureHeelSupport){'r18-contact-phase-mature-heel-support'}elseif($RoundedMatureContact){'r18-contact-phase-mature-rounded'}else{'r18-flow-ground-walk'}
         $walkingMarker = @{ version=$walkVersion; profile=$walkName; chibiSha256=$combinedSha; matureSha256=$matureWalkSha; navigationSha256=$navigationWalkSha } | ConvertTo-Json -Compress
         [IO.File]::WriteAllText((Join-Path $stage 'models/walking-profile.json'), $walkingMarker, [Text.UTF8Encoding]::new($false))
     }
     if ($ReviewedQuietIdle) {
-        $idleMarker=if($RoundedMatureContact){
+        $idleMarker=if($ReviewedMatureHeelSupport){
+            @{version=5;profile='qm-quiet-30hz-mature-heel-support';chibiSha256=$combinedSha;matureSha256=$matureWalkSha;chartSha256=$rearHairSha} | ConvertTo-Json -Compress
+        } elseif($RoundedMatureContact){
             @{version=4;profile='qm-quiet-30hz-mature-rounded';chibiSha256=$combinedSha;matureSha256=$matureWalkSha;chartSha256=$rearHairSha} | ConvertTo-Json -Compress
         } elseif ($paintedQuiet) {
             @{ version=2; profile='q-rear-paint-quiet-30hz-trial'; chibiSha256=$combinedSha; chartSha256=$rearHairSha } | ConvertTo-Json -Compress
@@ -360,6 +373,7 @@ try {
     $expressionNote = if ($ReviewedChibiExpression -or $ReviewedCombinedChibi) { 'Q 版眨眼和说话时手能继续托书、伸向玩具。她落地站稳后，打开角色身边的动作菜单，点「小桌边歇会儿」，会在一张独立蓝金小桌上搭手；点「收起小桌」、摸她或打开聊天可打断。常规版不显示这张小桌。' } else { '' }
     $modelNote = if ($ReviewedCombinedChibi) { 'Q 版采用整身试衣件，尾腹、双叶中央凹口和后裙已经合并。常规版保持原模型。' } else { "两种形态沿用 $milestone 工程模型。" }
     if ($RoundedMatureContact) { $modelNote=$modelNote.Replace('常规版保持原模型。','常规版保留原有衣身和骨架，两侧尾梢改为圆润的连续收边。') }
+    if ($ReviewedMatureHeelSupport) { $modelNote += '常规版的鞋跟支柱采用实鞋面分区复核的落地几何。' }
     if ($ReviewedMatureFloorRest) { $modelNote += '两种形态清醒休息和小憩都直接坐地；读书或吃点心时双脚落地，道具随手。只有主动叫出小桌时才会出现桌面。' }
     if ($ReviewedRearHair) { $modelNote += 'Q 后冠仅两束使用复核绘制；需要原配色时以 Aqua.exe --classic-paint 启动。' }
     $trialHints = @(
@@ -390,6 +404,7 @@ $trialHints
             $buildFlags|Add-Member -NotePropertyName CourtesyVisits -NotePropertyValue $true
         }
         if($ReviewedMatureFloorRest){$buildFlags|Add-Member -NotePropertyName ReviewedMatureFloorRest -NotePropertyValue $true}
+        if($ReviewedMatureHeelSupport){$buildFlags|Add-Member -NotePropertyName ReviewedMatureHeelSupport -NotePropertyValue $true}
         $null=New-PreviewSeal $previewContext $stageName $version.ToLowerInvariant() $buildFlags ([bool]$TrialOnly)
         Publish-PreviewCandidate $previewContext $stageName
     } else { [System.IO.Directory]::Move($stage, $delivery) }

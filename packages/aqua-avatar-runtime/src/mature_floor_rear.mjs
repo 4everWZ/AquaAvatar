@@ -1,5 +1,5 @@
 import {createRearPressureSolver} from './mature_floor_rear_solver.mjs';
-import {MATURE_FLOOR_MODEL_SHA,MATURE_FLOOR_REST_VERSION} from './mature_floor_rest.mjs';
+import {MATURE_FLOOR_MODEL_SHA,MATURE_FLOOR_REST_VERSION,matureFloorModelChart} from './mature_floor_rest.mjs';
 import {rotateVector} from './pose_math.mjs';
 function bytesOf(raw){return raw instanceof ArrayBuffer?new Uint8Array(raw):new Uint8Array(raw);}
 function decode(text,kind){
@@ -35,14 +35,14 @@ function normalTransport(src,positions,normal,idx){
  };
 }
 export async function prepareMatureFloorRestSidecar(asset,rawChart,digest,receipt){
- if(digest!==MATURE_FLOOR_MODEL_SHA||receipt?.enabled!==true||receipt.modelSha256!==digest||!/^[a-f0-9]{64}$/.test(receipt.chartSha256)||!globalThis.crypto?.subtle)return null;
+ if(!matureFloorModelChart(digest,receipt?.chartSha256)||receipt?.enabled!==true||receipt.modelSha256!==digest||!/^[a-f0-9]{64}$/.test(receipt.chartSha256)||!globalThis.crypto?.subtle)return null;
  const bytes=bytesOf(rawChart);
  if(bytes.length<1000||bytes.length>500000)return null;
  const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
  if(sha!==receipt.chartSha256)return null;
  try{
   const c=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-  if(c.format!==1||c.profile!==MATURE_FLOOR_REST_VERSION||c.modelSha256!==digest||c.node!==242||c.mesh!==5||c.primitive!==0||c.rawVertexCount!==7232||c.weldedVertexCount!==6601)return null;
+  if(c.format!==1||c.profile!==MATURE_FLOOR_REST_VERSION||c.modelSha256!==MATURE_FLOOR_MODEL_SHA||c.node!==242||c.mesh!==5||c.primitive!==0||c.rawVertexCount!==7232||c.weldedVertexCount!==6601)return null;
   const owner=asset.nodes[c.node],src=asset.meshes[c.mesh]?.primitives[c.primitive];if(owner?.name!=='06 | Pleated rear lining'||owner.mesh!==c.mesh||!src||src.joints||src.weights||src.targets?.length||!finiteArray(src.pos,7232*3)||!finiteArray(src.nrm,src.pos.length)||!src.idx?.length)return null;
   const map=decode(c.rear.rawToWeld,'u16'),delta=decode(c.rear.deltaLocal,'f32'),N=c.weldedVertexCount,N3=N*3;
   if(map.length!==7232||map.some(x=>x>=N)||delta.length!==3*N3)return null;
@@ -60,7 +60,7 @@ export async function prepareMatureFloorRestSidecar(asset,rawChart,digest,receip
    const rest=new Float64Array(edges.length/2);for(let i=0;i<rest.length;i++){const a=3*edges[2*i],b=3*edges[2*i+1];rest[i]=Math.hypot(local[b]-local[a],local[b+1]-local[a+1],local[b+2]-local[a+2]);if(rest[i]<1e-6)throw Error('degenerate material edge');}
    return{free,edges,rest,candidateFacePairs};
   });
-  const route={...c.route,deckDigest:digest,shoeLocal:c.route.shoeLocal.map(x=>{const a=decode(x,'f32'),v=[];if(a.length%3||a.length<900||a.length>2500)throw Error('shoe chart');for(let i=0;i<a.length;i+=3)v.push(Array.from(a.subarray(i,i+3)));return v;})};
+  const route={...c.route,deckDigest:digest,chartDigest:sha,shoeLocal:c.route.shoeLocal.map(x=>{const a=decode(x,'f32'),v=[];if(a.length%3||a.length<900||a.length>2500)throw Error('shoe chart');for(let i=0;i<a.length;i+=3)v.push(Array.from(a.subarray(i,i+3)));return v;})};
   route.toeReach=Math.max(...route.shoeLocal[1].map(x=>rotateVector(route.startFootQ[1],x)[2]));
   for(const root of route.skirtRoots){if(asset.nodes[root.node]?.name!==root.name||Math.abs(root.angle)>.8)return null;const st=[root.node],desc=[];while(st.length){const i=st.pop();desc.push(i);st.push(...asset.nodes[i].children);}root.desc=desc;}
   const solver=createRearPressureSolver({vertexCount:N,sourceRestLocal:local,shapeLocal:shapes,pressureKnots:knots,sourceFaces:faces,segments});

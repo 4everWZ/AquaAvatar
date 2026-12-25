@@ -486,7 +486,7 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     result["anatomicalTouchCheck"]=(state.preview_air_ball && verification::anatomical_touch_check()).into();
     result["anatomicalTouchLivePath"]=(state.preview_air_ball && verification::anatomical_touch_live_path()).into();
     let cheek_check=app.config().identifier==PREVIEW_ID&&state.preview_air_ball&&verification::anatomical_cheek_path()
-        &&state.anatomical_rest_profile==Some(walking_profile::CONTACT_PHASE_ROUNDED);
+        &&walking_profile::rounded_family(state.anatomical_rest_profile);
     result["cheekPhraseCheck"]=cheek_check.into();
     if cheek_check{
         let gate=state.desk_load.lock().map_err(|_|"Cannot read private cheek model generation")?;
@@ -495,14 +495,16 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
             _=>serde_json::Value::Null,
         };
     }
-    result["anatomicalReadingPage"]=(app.config().identifier==PREVIEW_ID && state.preview_air_ball && verification::anatomical_touch_live_path() && state.anatomical_rest_profile==Some(walking_profile::CONTACT_PHASE_ROUNDED) && std::env::var("AQUA_VERIFY_MATURE_READING_PAGE").as_deref()==Ok("1")).into();
+    result["anatomicalReadingPage"]=(app.config().identifier==PREVIEW_ID && state.preview_air_ball && verification::anatomical_touch_live_path() && walking_profile::rounded_family(state.anatomical_rest_profile) && std::env::var("AQUA_VERIFY_MATURE_READING_PAGE").as_deref()==Ok("1")).into();
     result["anatomicalPassiveLivePath"]=(state.preview_air_ball && verification::anatomical_touch_live_path() && std::env::var("AQUA_ANATOMICAL_PASSIVE_PATH").ok().as_deref()==Some("1")).into();
-    result["qCourtesyCandidate"]=(state.preview_air_ball && verification::anatomical_touch_live_path() && state.anatomical_rest_profile==Some(walking_profile::CONTACT_PHASE_ROUNDED) && std::env::var("AQUA_ANATOMICAL_PASSIVE_PATH").as_deref()==Ok("1") && std::env::var("AQUA_ANATOMICAL_PASSIVE_BROWSER").as_deref()==Ok("1") && std::env::var("AQUA_VERIFY_Q_COURTESY").as_deref()==Ok("1")).into();
-    result["anatomicalQAffection"]=(state.preview_air_ball && verification::anatomical_touch_live_path() && state.anatomical_rest_profile==Some(walking_profile::CONTACT_PHASE_ROUNDED) && std::env::var("AQUA_ANATOMICAL_PASSIVE_PATH").as_deref()==Ok("1") && std::env::var("AQUA_ANATOMICAL_PASSIVE_BROWSER").as_deref()==Ok("1") && std::env::var("AQUA_VERIFY_Q_AFFECTION").as_deref()==Ok("1")).into();
+    result["qCourtesyCandidate"]=(state.preview_air_ball && verification::anatomical_touch_live_path() && walking_profile::rounded_family(state.anatomical_rest_profile) && std::env::var("AQUA_ANATOMICAL_PASSIVE_PATH").as_deref()==Ok("1") && std::env::var("AQUA_ANATOMICAL_PASSIVE_BROWSER").as_deref()==Ok("1") && std::env::var("AQUA_VERIFY_Q_COURTESY").as_deref()==Ok("1")).into();
+    result["anatomicalQAffection"]=(state.preview_air_ball && verification::anatomical_touch_live_path() && walking_profile::rounded_family(state.anatomical_rest_profile) && std::env::var("AQUA_ANATOMICAL_PASSIVE_PATH").as_deref()==Ok("1") && std::env::var("AQUA_ANATOMICAL_PASSIVE_BROWSER").as_deref()==Ok("1") && std::env::var("AQUA_VERIFY_Q_AFFECTION").as_deref()==Ok("1")).into();
     result["anatomicalPassiveDiagnostic"]=(state.preview_air_ball && verification::anatomical_touch_live_path() && std::env::var("AQUA_ANATOMICAL_PASSIVE_PATH").ok().as_deref()==Some("1") && std::env::var("AQUA_ANATOMICAL_PASSIVE_DIAGNOSTIC").ok().as_deref()==Some("1")).into();
     result["anatomicalPassiveBrowser"]=(state.preview_air_ball && verification::anatomical_passive_browser_path()).into();
     if state.mature_floor_rest{
-        result["matureFloorRest"]=serde_json::json!({"enabled":true,"modelSha256":walking_profile::M_ROUNDED,"chartSha256":model_chart::FLOOR_REST_SHA});
+        if let Some(digest)=state.walking_profile.or(state.anatomical_rest_profile).filter(|p|walking_profile::rounded_family(Some(*p))).and_then(|p|walking_profile::model_digest(p,"mature")){
+            result["matureFloorRest"]=serde_json::json!({"enabled":true,"modelSha256":digest,"chartSha256":model_chart::FLOOR_REST_SHA});
+        }
     }
     if let Some(profile)=state.anatomical_rest_profile{result["anatomicalRestProfile"]=profile.into();}
     result["groundWalkCheck"]=walk_verification::status(&app.config().identifier,&state);
@@ -517,11 +519,11 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
         let ctl=state.control.lock().map_err(|_|"Cannot read private owner control")?;
         result["walkOwnerControl"]=serde_json::json!({"generation":ctl.generation,"visible":ctl.visible,"allowed":ctl.allowed});
     }
-    if state.ordinary_idle_profile{result["idleProfile"]=(if state.ordinary_idle_dual{
-        if state.walking_profile==Some(walking_profile::CONTACT_PHASE_ROUNDED){idle_profile::ROUNDED_DUAL_PROFILE}else{idle_profile::DUAL_PROFILE}
-    }else{idle_profile::PROFILE}).into();}
+    if state.ordinary_idle_profile{
+        if let Some(profile)=if state.ordinary_idle_dual{idle_profile::dual_for_walking(state.walking_profile)}else{Some(idle_profile::PROFILE)}{result["idleProfile"]=profile.into();}
+    }
     if state.idle_package_observer{result["idlePackageObserver"]=true.into();
-        result["walkReadHandoff"]=(state.ordinary_idle_profile&&state.walking_profile==Some(walking_profile::CONTACT_PHASE_ROUNDED)&&std::env::var("AQUA_VERIFY_WALK_READ_HANDOFF").as_deref()==Ok("1")).into();
+        result["walkReadHandoff"]=(state.ordinary_idle_profile&&walking_profile::rounded_family(state.walking_profile)&&std::env::var("AQUA_VERIFY_WALK_READ_HANDOFF").as_deref()==Ok("1")).into();
     }
     result["ownDeskCheck"]=(state.preview_air_ball&&packaged_own_desk_check()).into();
     result["resourceCheck"]=(state.preview_air_ball&&packaged_resource_check()).into();

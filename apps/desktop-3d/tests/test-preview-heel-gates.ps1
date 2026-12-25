@@ -1,0 +1,49 @@
+#requires -Version 5.1
+param([string]$SourceDirectory=(Join-Path $PSScriptRoot '..'))
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+. (Join-Path $SourceDirectory 'preview-delivery.ps1')
+$errors=$null;$tokens=$null
+$ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $SourceDirectory 'package-local.ps1'),[ref]$tokens,[ref]$errors)
+if($errors.Count){throw ($errors|Out-String)}
+$f=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-ExistingPreviewCandidate'},$true)
+if(!$f){throw 'missing actual gate runner'}
+. ([scriptblock]::Create($f.Extent.Text.Replace('$PSScriptRoot','$SourceDirectory')))
+# Pure construction witness: actual existing package gate function runs with a fake
+# already-validated manifest and a no-action receipt collector. No external commands.
+$repoRoot=$SourceDirectory
+$flags=[pscustomobject]@{ReviewedChibiExpression=$false;ReviewedCombinedChibi=$true;ReviewedWalkingProfile=$true;ReviewedQuietIdle=$true;ReviewedRearHair=$true;RearHairQuietIdleTrial=$false;RoundedMatureContact=$true;ReviewedMatureFloorRest=$true;CourtesyVisits=$true;ReviewedMatureHeelSupport=$true}
+$script:gates=@{};$script:modifier=@{};$script:body=@{}
+function Assert-NoPreviewTransaction($c){}
+function Read-PreviewBundle($c,$slot){[pscustomobject]@{Path=$SourceDirectory;Data=[pscustomobject]@{kind='release';state='prepared';version='abcdef1';flags=$flags}}}
+function Assert-PreviewIdle($c,$b){}
+function New-PreviewVerification($c,$b,$r){[pscustomobject]@{Data=[pscustomobject]@{verificationId='00000000000000000000000000000001'}}}
+function Invoke-PreviewVerificationGate($v,[string[]]$names,[scriptblock]$action){
+ foreach($n in $names){
+  $script:body[$n]=$action.ToString()
+  $script:modifier[$n]=@($heelExpectation)
+  if($n -like 'walk-*'){$script:gates[$n]=@($walkArguments)}
+  elseif($n -eq 'classic-walk'){$script:gates[$n]=@($classicWalk)}
+  elseif($n -eq 'desk'){$script:gates[$n]=@($deskArguments)}
+  elseif($n -eq 'classic-desk'){$script:gates[$n]=@($classicDesk)}
+ }
+}
+function Complete-PreviewVerification($v){}
+function Write-Host {} # suppress the real runner success banner in this no-action fixture
+Test-ExistingPreviewCandidate ([pscustomobject]@{})
+if(Compare-Object @($body.Keys|Sort-Object) @(Get-PreviewRequiredGates $flags) -CaseSensitive){throw 'gates differ'}
+foreach($n in @('walk-mature','walk-mature-mirror')){
+ $a=$gates[$n]
+ if($a -cnotcontains '--raf-mode' -or $a -cnotcontains 'legacy' -or $a -cnotcontains '--with-shoe-material' -or $a -cnotcontains 'heel-support-mature' -or $a -ccontains '--expect-rear-hair'){throw "bad new M gate $n"}
+}
+foreach($n in @('walk-chibi','walk-chibi-mirror','classic-walk')){
+ $a=$gates[$n]
+ if($a -cnotcontains 'heel-support-mature' -or $a -ccontains '--with-shoe-material'){throw "bad unchanged Q gate $n"}
+}
+foreach($n in @('desk','classic-desk')){
+ if($gates[$n] -cnotcontains '--expect-rounded-desk-model' -or $gates[$n] -cnotcontains '--expect-mature-heel-support'){throw "bad expected desk marker $n"}
+}
+foreach($n in @('mature-floor-sit','courtesy-visit','idle-active','idle-rollback')){
+ if($modifier[$n] -cnotcontains '--expect-mature-heel-support' -or $body[$n] -cnotmatch '(?:@heelExpectation|\$heelExpectation)'){throw "bad expectation wiring $n"}
+}
+Write-Output "Pure exact gate argument construction passed: $($body.Count) unchanged gate names, two M actual RAF shoe witnesses, no commands executed"

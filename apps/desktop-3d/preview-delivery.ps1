@@ -53,6 +53,10 @@ function Test-PreviewRoundedContact($Flags) {
     $flag=$Flags.PSObject.Properties['RoundedMatureContact']
     return ($null -ne $flag -and $flag.Value -is [bool] -and $flag.Value)
 }
+function Test-PreviewMatureHeelSupport($Flags) {
+    $flag=$Flags.PSObject.Properties['ReviewedMatureHeelSupport']
+    return ($null -ne $flag -and $flag.Value -is [bool] -and $flag.Value)
+}
 function Test-PreviewMatureFloor($Flags) {
     $flag=$Flags.PSObject.Properties['ReviewedMatureFloorRest']
     return ($null -ne $flag -and $flag.Value -is [bool] -and $flag.Value)
@@ -76,6 +80,10 @@ function Get-PreviewExpectedFiles($Flags) {
     if($floor){
         if(!$rounded){throw '常规地坐裁片没有配套圆梢常规版。'}
         $permitted+='ReviewedMatureFloorRest'
+    }
+    if(Test-PreviewMatureHeelSupport $Flags){
+        if(!$rounded -or !$floor -or !(Test-PreviewCourtesyVisits $Flags)){throw '新鞋跟组合必须包含既有圆梢、地坐和来访的完整验收。'}
+        $permitted+='ReviewedMatureHeelSupport'
     }
     if (Compare-Object @($permitted | Sort-Object) $known -CaseSensitive) { throw '未知的构建选项。' }
     if($rounded -and !($Flags.ReviewedCombinedChibi -and $Flags.ReviewedWalkingProfile -and $Flags.ReviewedRearHair -and $Flags.ReviewedQuietIdle -and !$Flags.RearHairQuietIdleTrial)){throw '圆梢常规版须使用同一套整身、步态、后发与双形态静息资格。'}
@@ -104,6 +112,25 @@ function Get-PreviewRequiredGates($Flags) {
     if($Flags.ReviewedRearHair -and $Flags.ReviewedQuietIdle){$gates+=@('idle-active','idle-rollback','idle-pair')}
     @($gates | Sort-Object)
 }
+# Only the heel variant has this new exact manifest check. Reuse the computed
+# inventory hashes; do not hash the same files twice or change old seals.
+function Assert-PreviewHeelInventory($Inventory,$Walking,$Idle) {
+    $expected=@{
+        'models/chibi.glb'='27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d'
+        'models/mature.glb'='04f11ccaf8fe4854c0d49b5b66dd02ff32092c44c5aea5303d83ac9f335fb809'
+        'models/navigation-policy.json'='13e70391626f8b1cceb94431b3f84a9905323c429a41a5a18527cdbbac9d340d'
+        'models/q-rear-34-35.png'='21e3eba9742807522bba3babb645596cafaf6d16d4d1122f8b61ae29a32c067d'
+        'models/mature-floor-rest.chart.json'='7314ba7c7230f072771826b111756691038aeb014ead2686739d603cd9700a59'
+    }
+    foreach($entry in $expected.GetEnumerator()){
+        $match=@($Inventory|Where-Object{$_.path -ceq $entry.Key})
+        if($match.Count -ne 1 -or $match[0].sha256 -cne $entry.Value -or ($entry.Key -ceq 'models/mature.glb' -and $match[0].bytes -ne 13453620)){throw '鞋跟组合实际资产身份不符。'}
+    }
+    if(($null -eq $Walking) -or (Compare-Object @('version','profile','chibiSha256','matureSha256','navigationSha256') @($Walking.PSObject.Properties.Name) -CaseSensitive)){throw '鞋跟散步标记结构不符。'}
+    if(($null -eq $Idle) -or (Compare-Object @('version','profile','chibiSha256','matureSha256','chartSha256') @($Idle.PSObject.Properties.Name) -CaseSensitive)){throw '鞋跟静息标记结构不符。'}
+    if(($Walking.version -isnot [int] -and $Walking.version -isnot [long]) -or $Walking.version -ne 4 -or $Walking.profile -cne 'r18-contact-phase-mature-heel-support' -or $Walking.chibiSha256 -cne $expected['models/chibi.glb'] -or $Walking.matureSha256 -cne $expected['models/mature.glb'] -or $Walking.navigationSha256 -cne $expected['models/navigation-policy.json']){throw '鞋跟散步标记必须对应实际成对模型。'}
+    if(($Idle.version -isnot [int] -and $Idle.version -isnot [long]) -or $Idle.version -ne 5 -or $Idle.profile -cne 'qm-quiet-30hz-mature-heel-support' -or $Idle.chibiSha256 -cne $expected['models/chibi.glb'] -or $Idle.matureSha256 -cne $expected['models/mature.glb'] -or $Idle.chartSha256 -cne $expected['models/q-rear-34-35.png']){throw '鞋跟静息标记必须对应实际成对模型。'}
+}
 function Get-PreviewInventory([string]$Path,$Flags,[bool]$HasManifest) {
     $dir=Assert-PreviewDirectory $Path
     $expected=@(Get-PreviewExpectedFiles $Flags)
@@ -118,10 +145,16 @@ function Get-PreviewInventory([string]$Path,$Flags,[bool]$HasManifest) {
     $actual=@($all | ForEach-Object { $_.FullName.Substring($dir.Length+1).Replace('\','/') })
     $members=@($expected+'models'); if($HasManifest){$members+=$script:PreviewManifest}
     if(Compare-Object $members $actual -CaseSensitive){throw '包内有缺失、额外文件或证据，保留原件。'}
-    foreach($rel in $expected) {
+    $inventory=@(foreach($rel in $expected) {
         $f=Assert-PreviewRegularFile (Join-Path $dir $rel)
         [pscustomobject]@{path=$rel;bytes=$f.Length;sha256=(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+    })
+    if(Test-PreviewMatureHeelSupport $Flags){
+        $walking=Assert-PreviewRegularFile (Join-Path $dir 'models/walking-profile.json') 512
+        $idle=Assert-PreviewRegularFile (Join-Path $dir 'models/idle-profile.json') 512
+        Assert-PreviewHeelInventory $inventory (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($walking.FullName))) (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($idle.FullName)))
     }
+    $inventory
 }
 function Write-PreviewJsonNew([string]$Path,$Value) {
     $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($Value|ConvertTo-Json -Depth 8 -Compress))
@@ -140,6 +173,7 @@ function New-PreviewSeal($Context,[string]$Stage,[string]$Version,$Flags,[bool]$
 # Optional impact provenance is an acceptance receipt, not a new verification command.
 # Historical schema-1 full receipts retain their exact existing format and gates.
 function Assert-PreviewImpactReceipt($Data) {
+    if(Test-PreviewMatureHeelSupport $Data.flags){throw '新鞋跟组合须完整真实验收，不继承范围收据。'}
     $i=$Data.impact
     if(!$i -or (Compare-Object @($i.PSObject.Properties.Name) @('mode','source','prior','exceptions','fresh','inherited','logDirectory') -CaseSensitive)){throw '未知范围验收收据。'}
     $p=$i.prior

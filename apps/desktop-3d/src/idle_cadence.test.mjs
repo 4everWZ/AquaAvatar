@@ -134,3 +134,16 @@ test('the RAF posture gate accepts the actual held seated weight, never a stale 
  for(const [body,posture,life,owner] of [[sit,'sit','idle',plan],[sit,'sit','sit',{}],[sit,'sit','sit',null],[sit,'idle','idle',null],[sit,'nap','nap',plan],[{...sit,rootVelocity:[NaN,0,0]},'sit','sit',plan],[{...sit,locomotion:'swim'},'sit','sit',plan]])assert.equal(quietBodyTask(body,posture,life,owner),false);
  assert.equal(quietBodyTask({...sit,activityPose:{seated:0,read:0}},'idle','idle',null),true);
 });
+
+test('heel quiet profile is exact to its paired walk marker and calibrated source',async()=>{
+ const {HEEL_DUAL_IDLE_PROFILE}=await import('./idle_cadence.mjs');
+ const {HEEL_CONTACT_PHASE_PROFILE,ROUNDED_CONTACT_PHASE_PROFILE,MATURE_HEEL_SUPPORT_SHA}=await import('./walking_profile.mjs');
+ const valid={idleProfile:HEEL_DUAL_IDLE_PROFILE,walkingProfile:HEEL_CONTACT_PHASE_PROFILE,rearHairPaint:{available:true,enabled:true,classic:false,quietIdleTrial:true},ownDeskCandidate:true,combinedQDeskPackage:true,verifying:false,figureFinish:'painted'};
+ assert.equal(selectOrdinaryIdle(valid).enabled,true);
+ assert.equal(selectOrdinaryIdle({...valid,walkingProfile:ROUNDED_CONTACT_PHASE_PROFILE}).enabled,false);
+ assert.equal(selectOrdinaryIdle({...valid,idleProfile:ROUNDED_DUAL_IDLE_PROFILE}).enabled,false);
+ assert.equal(selectOrdinaryIdle({...valid,idleProfile:null}).enabled,false);
+ assert.equal(idleModelDigest(HEEL_DUAL_IDLE_PROFILE,'mature'),MATURE_HEEL_SUPPORT_SHA);
+ assert.equal(idleModelDigest(HEEL_DUAL_IDLE_PROFILE,'chibi'),idleModelDigest(DUAL_IDLE_PROFILE,'chibi'));
+ assert.equal(idleModelDigest(HEEL_DUAL_IDLE_PROFILE,'unknown'),null);
+});

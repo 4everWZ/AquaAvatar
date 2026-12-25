@@ -19,7 +19,9 @@ def main():
     ap.add_argument('--with-cheek-response',action='store_true',help='Use the ordinary renderer and three trusted local face clicks after the real form switch')
     ap.add_argument('--with-q-binding',action='store_true',help='Read the exact ordinary Q grooming admission during a genuine form round-trip; no cursor or actuator.')
     ap.add_argument('--with-q-courtesy-binding',action='store_true',help='Observe actual ordinary courtesy admission and Q/M/Q quiet draws, no physical or synthetic pointer input.')
+    ap.add_argument('--expect-mature-heel-support',action='store_true',help='Python-only exact new pair expectation for ordinary Q/M/Q binding observation')
     a=ap.parse_args(); exe=a.package.resolve(strict=True);out=a.output.resolve()
+    if a.expect_mature_heel_support and not (a.with_q_binding or a.with_q_courtesy_binding):ap.error('Heel-support pair expectation belongs to an ordinary model-binding observation')
     if sum((a.with_cheek_response,a.with_q_binding,a.with_q_courtesy_binding))>1:ap.error('Select one independent ordinary contact observation')
     awake=a.with_cheek_response or a.with_q_binding or a.with_q_courtesy_binding
     if exe.name.lower()!='aqua.exe' or not exe.parent.name.endswith('-preview') or exe.parent.parent!=(ROOT/'.local/deliveries').resolve() or not 5<=a.observe_seconds<=125:raise SystemExit('Expected a local preview package and a bounded observation.')
@@ -55,7 +57,7 @@ def main():
                 checked(launch(str(exe),C.create_unicode_buffer(subprocess.list2cmdline([str(exe)])),None,None,False,4|0x08000000|0x00004000,None,str(exe.parent),C.byref(si),C.byref(child)),'launch ordinary preview')
                 try:
                     job.adopt_suspended(child.process,child.thread);close(child.thread);child.thread=None
-                    subprocess.run(['node',str(Path(__file__).with_name('ordinary_presence_view.mjs')),str(prof),str(out),str(a.observe_seconds)]+(['--with-cheek-response'] if a.with_cheek_response else ['--with-q-binding'] if a.with_q_binding else ['--with-q-courtesy-binding'] if a.with_q_courtesy_binding else []),check=True,timeout=65+a.observe_seconds)
+                    subprocess.run(['node',str(Path(__file__).with_name('ordinary_presence_view.mjs')),str(prof),str(out),str(a.observe_seconds)]+(['--with-cheek-response'] if a.with_cheek_response else ['--with-q-binding'] if a.with_q_binding else ['--with-q-courtesy-binding'] if a.with_q_courtesy_binding else [])+(['--expect-mature-heel-support'] if a.expect_mature_heel_support else []),check=True,timeout=65+a.observe_seconds)
                     # Check the same ordinary composite the owner sees. Empty corners must
                     # not paint a blue panel; routing through to an owned lower HWND is checked
                     # separately by the native editor gate.

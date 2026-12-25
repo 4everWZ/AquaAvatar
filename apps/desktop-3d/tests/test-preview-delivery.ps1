@@ -64,6 +64,30 @@ try{
  Check ((Get-PreviewRequiredGates $ff) -ccontains 'mature-floor-sit') 'floor package requires its actual menu and support witness'
  Check (((Get-PreviewRequiredGates $ff) -ccontains 'anatomical-passive') -and ((Get-PreviewRequiredGates $rf) -cnotcontains 'anatomical-passive')) 'new release requires both forms of real-canvas passive touch; old sealed versions keep their receipt'
  Check ((Get-PreviewExpectedFiles $rf) -cnotcontains 'models/mature-floor-rest.chart.json') 'unchanged rounded bundles do not acquire or require a floor chart'
+ $hf=$ff.PSObject.Copy();$hf|Add-Member -NotePropertyName CourtesyVisits -NotePropertyValue $true
+ $hf|Add-Member -NotePropertyName ReviewedMatureHeelSupport -NotePropertyValue $true
+ Check ((Get-PreviewRequiredGates $hf).Count -eq 19) 'new heel uses all nineteen full gates and no duplicate walk'
+ $badHeel=$hf.PSObject.Copy();$badHeel.PSObject.Properties.Remove('ReviewedMatureFloorRest')
+ Fails {Get-PreviewExpectedFiles $badHeel} 'new heel requires verified floor sidecar'
+ $badHeel=$hf.PSObject.Copy();$badHeel.PSObject.Properties.Remove('CourtesyVisits')
+ Fails {Get-PreviewExpectedFiles $badHeel} 'new heel requires full ordinary visit gate'
+ $badHeel=$hf.PSObject.Copy();$badHeel.PSObject.Properties.Remove('RoundedMatureContact')
+ Fails {Get-PreviewExpectedFiles $badHeel} 'new heel never replaces older rounded family feature qualification'
+ Fails {Assert-PreviewImpactReceipt ([pscustomobject]@{flags=$hf})} 'new heel never inherits scoped receipts'
+ $q='27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d';$m='04f11ccaf8fe4854c0d49b5b66dd02ff32092c44c5aea5303d83ac9f335fb809';$nav='13e70391626f8b1cceb94431b3f84a9905323c429a41a5a18527cdbbac9d340d';$rear='21e3eba9742807522bba3babb645596cafaf6d16d4d1122f8b61ae29a32c067d';$floor='7314ba7c7230f072771826b111756691038aeb014ead2686739d603cd9700a59'
+ $inv=@([pscustomobject]@{path='models/chibi.glb';sha256=$q;bytes=24437544},[pscustomobject]@{path='models/mature.glb';sha256=$m;bytes=13453620},[pscustomobject]@{path='models/navigation-policy.json';sha256=$nav;bytes=19791},[pscustomobject]@{path='models/q-rear-34-35.png';sha256=$rear;bytes=171977},[pscustomobject]@{path='models/mature-floor-rest.chart.json';sha256=$floor;bytes=394888})
+ $wm=[pscustomobject]@{version=4;profile='r18-contact-phase-mature-heel-support';chibiSha256=$q;matureSha256=$m;navigationSha256=$nav}
+ $im=[pscustomobject]@{version=5;profile='qm-quiet-30hz-mature-heel-support';chibiSha256=$q;matureSha256=$m;chartSha256=$rear}
+ Assert-PreviewHeelInventory $inv $wm $im;Check $true 'new exact synthetic metadata pair (not an asset or native gate)'
+ $wm.matureSha256='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b'
+ Fails {Assert-PreviewHeelInventory $inv $wm $im} 'heel marker never aliases old rounded digest'
+ $wm.matureSha256=$m;$im.version=4
+ Fails {Assert-PreviewHeelInventory $inv $wm $im} 'heel idle must use new exact version'
+ $im.version=5;$inv[1].bytes=13453619
+ Fails {Assert-PreviewHeelInventory $inv $wm $im} 'heel exact sized model inventory'
+ $inv[1].bytes=13453620;$inv[1].sha256='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b'
+ Fails {Assert-PreviewHeelInventory $inv $wm $im} 'heel manifest cannot seal old rounded bytes'
+
  $vf=$rf.PSObject.Copy();$vf|Add-Member -NotePropertyName CourtesyVisits -NotePropertyValue $true
  Check (((Get-PreviewRequiredGates $vf) -ccontains 'courtesy-visit') -and ((Get-PreviewRequiredGates $ff) -cnotcontains 'courtesy-visit')) 'new ordinary behavior requires the paired gesture/absence check; old sealed releases unchanged'
  $vf.PSObject.Properties.Remove('RoundedMatureContact')

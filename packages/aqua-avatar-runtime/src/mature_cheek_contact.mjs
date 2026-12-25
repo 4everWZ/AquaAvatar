@@ -1,14 +1,14 @@
 // A model-local calibration for one measured Mature surface. No asset or source
 // geometry is altered; callers must verify the displayed source digest first.
 import {add,subtract,multiply,unit,dot,cross,quatMul,quatInverse,quatAxisAngle,bindRotation,rotateVector,rotationBetween,transformPoint,progress,rejectAlong,finite} from './pose_math.mjs';
-import {MATURE_ROUNDED_RIG_SHA} from './rig_sources.mjs';
+import {MATURE_ROUNDED_RIG_SHA,isMatureRoundedRig} from './rig_sources.mjs';
 export const MATURE_CHEEK_SHA=MATURE_ROUNDED_RIG_SHA;
 const source=new WeakMap();
 const landmarks=Object.freeze({R:{cheek:[-.0545501490,.0273867475,-.0817857834],tip:[.00222138693,.164475735,-.0236964470]}});
 // Source head bind axes: glTF Y-up with this actual head's tilted local basis.
 const headBind=[-2.739387259625063e-7,.9951245302226164,.09862641299703541,-.0000029120904684890664];
 export function bindMatureCheek(asset,sha){
- if(sha!==MATURE_CHEEK_SHA||asset?.nodes?.[188]?.name!=='head'||asset.nodes[224]?.name!=='hand.R'||asset.nodes[205]?.name!=='hand.L'||asset.meshes?.[17]?.primitives?.[0]?.pos?.length!==9082*3||asset.meshes?.[15]?.primitives?.[3]?.pos?.length!==1496*3)return false;
+ if(!isMatureRoundedRig(sha)||asset?.nodes?.[188]?.name!=='head'||asset.nodes[224]?.name!=='hand.R'||asset.nodes[205]?.name!=='hand.L'||asset.meshes?.[17]?.primitives?.[0]?.pos?.length!==9082*3||asset.meshes?.[15]?.primitives?.[3]?.pos?.length!==1496*3)return false;
  source.set(asset.nodes,landmarks);return true;
 }
 export function cheekReach(nodes,headWorld,side,pose){

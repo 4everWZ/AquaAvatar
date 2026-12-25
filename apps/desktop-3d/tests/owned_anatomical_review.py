@@ -134,13 +134,13 @@ def _mature_tail_rest(row, exit_page):
         return False
 
 
-def verify_reading_page(root, profile, exit_code):
+def verify_reading_page(root, profile, exit_code, *, expected_profile="r18-contact-phase-mature-rounded"):
     report = _receipt(profile, exit_code, 'No structured private Mature read-page witness')
     rows=report.get('cases',[]);row=rows[0] if len(rows)==1 else {}
     page=row.get('pageAttention') or {};exit_page=report.get('pageExit') or {}
     image=Path(profile)/'Aqua-anatomical-live-mature.png'
     verified=(exit_code==0 and report['nativePassed'] is True and report.get('inputMode')=='native-owned-child'
-        and report.get('pageOnly') is True and report.get('verifiedReadProfile')=='r18-contact-phase-mature-rounded' and not report.get('issues')
+        and report.get('pageOnly') is True and report.get('verifiedReadProfile')==expected_profile and not report.get('issues')
         and row.get('form')=='mature' and row.get('posture')=='read' and row.get('detail',{}).get('region')=='sleeve'
         and row.get('raw',{}).get('trusted') is True and row.get('counts',{}).get('accepted')==1 and not row.get('fail')
         and all(row.get('readingGates',{}).get(k) is True for k in ('control','actual','samePhase'))

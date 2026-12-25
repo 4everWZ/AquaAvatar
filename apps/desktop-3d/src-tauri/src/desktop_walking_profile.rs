@@ -4,9 +4,11 @@ use std::{fs,io::Read,path::Path};
 pub(super) const PROFILE:&str="r18-flow-ground-walk";
 pub(super) const CONTACT_PHASE:&str="r18-contact-phase";
 pub(super) const CONTACT_PHASE_ROUNDED:&str="r18-contact-phase-mature-rounded";
+pub(super) const CONTACT_PHASE_HEEL:&str="r18-contact-phase-mature-heel-support";
 pub(super) const Q:&str="27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d";
 pub(super) const M:&str="95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe";
 pub(super) const M_ROUNDED:&str="b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b";
+pub(super) const M_HEEL:&str="04f11ccaf8fe4854c0d49b5b66dd02ff32092c44c5aea5303d83ac9f335fb809";
 pub(super) const NAV:&str="13e70391626f8b1cceb94431b3f84a9905323c429a41a5a18527cdbbac9d340d";
 
 #[derive(serde::Deserialize)]
@@ -19,17 +21,20 @@ fn marker_profile(bytes:&[u8])->Option<&'static str>{
     if m.chibi_sha256!=Q||m.navigation_sha256!=NAV{return None;}
     match (m.version,m.profile.as_str(),m.mature_sha256.as_str()){
         (1,PROFILE,M)=>Some(PROFILE),(2,CONTACT_PHASE,M)=>Some(CONTACT_PHASE),
-        (3,CONTACT_PHASE_ROUNDED,M_ROUNDED)=>Some(CONTACT_PHASE_ROUNDED),_=>None
+        (3,CONTACT_PHASE_ROUNDED,M_ROUNDED)=>Some(CONTACT_PHASE_ROUNDED),
+        (4,CONTACT_PHASE_HEEL,M_HEEL)=>Some(CONTACT_PHASE_HEEL),_=>None
     }
 }
 pub(super) fn sha_matches(bytes:&[u8],expected:&str)->bool{
     Sha256::digest(bytes).iter().map(|b|format!("{b:02x}")).collect::<String>()==expected
 }
+// Feature compatibility only; marker and actual model digest stay profile-exact.
+pub(super) fn rounded_family(profile:Option<&str>)->bool{matches!(profile,Some(CONTACT_PHASE_ROUNDED|CONTACT_PHASE_HEEL))}
 pub(super) fn model_digest(profile:&str,form:&str)->Option<&'static str>{
     match (profile,form){
-        (PROFILE|CONTACT_PHASE|CONTACT_PHASE_ROUNDED,"chibi")=>Some(Q),
+        (PROFILE|CONTACT_PHASE|CONTACT_PHASE_ROUNDED|CONTACT_PHASE_HEEL,"chibi")=>Some(Q),
         (PROFILE|CONTACT_PHASE,"mature")=>Some(M),
-        (CONTACT_PHASE_ROUNDED,"mature")=>Some(M_ROUNDED),_=>None
+        (CONTACT_PHASE_ROUNDED,"mature")=>Some(M_ROUNDED),(CONTACT_PHASE_HEEL,"mature")=>Some(M_HEEL),_=>None
     }
 }
 pub(super) fn verify_asset(profile:&str,form:&str,bytes:&[u8])->bool{
@@ -67,6 +72,29 @@ pub(super) fn admitted(exe:&Path)->Option<&'static str>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn heel_support_is_a_separate_exact_pair(){
+        let raw=|version,profile,mature|serde_json::to_vec(&serde_json::json!({
+            "version":version,"profile":profile,"chibiSha256":Q,
+            "matureSha256":mature,"navigationSha256":NAV})).unwrap();
+        assert_eq!(marker_profile(&raw(4,CONTACT_PHASE_HEEL,M_HEEL)),Some(CONTACT_PHASE_HEEL));
+        assert_eq!(marker_profile(&raw(3,CONTACT_PHASE_ROUNDED,M_ROUNDED)),Some(CONTACT_PHASE_ROUNDED));
+        for (v,p,m) in [(4,CONTACT_PHASE_HEEL,M_ROUNDED),(3,CONTACT_PHASE_ROUNDED,M_HEEL),(3,CONTACT_PHASE_HEEL,M_HEEL),
+            (4,CONTACT_PHASE_ROUNDED,M_ROUNDED),(4,CONTACT_PHASE,M_HEEL),(1,PROFILE,M_HEEL),(4,CONTACT_PHASE_HEEL,M)]{
+            assert_eq!(marker_profile(&raw(v,p,m)),None);
+        }
+        assert!(rounded_family(Some(CONTACT_PHASE_HEEL))&&rounded_family(Some(CONTACT_PHASE_ROUNDED)));
+        assert!(!rounded_family(None)&&!rounded_family(Some(CONTACT_PHASE))&&!rounded_family(Some(PROFILE)));
+        assert_eq!(model_digest(CONTACT_PHASE_HEEL,"chibi"),Some(Q));
+        assert_eq!(model_digest(CONTACT_PHASE_HEEL,"mature"),Some(M_HEEL));
+        assert_eq!(model_digest(CONTACT_PHASE_ROUNDED,"mature"),Some(M_ROUNDED));
+        if let (Ok(old),Ok(heel))=(std::env::var("AQUA_HEEL_PROFILE_OLD"),std::env::var("AQUA_HEEL_PROFILE_CANDIDATE")){
+            let b=fs::read(old).unwrap();let h=fs::read(heel).unwrap();
+            assert_eq!(h.len(),13_453_620);
+            assert!(verify_asset(CONTACT_PHASE_ROUNDED,"mature",&b)&&verify_asset(CONTACT_PHASE_HEEL,"mature",&h));
+            assert!(!verify_asset(CONTACT_PHASE_ROUNDED,"mature",&h)&&!verify_asset(CONTACT_PHASE_HEEL,"mature",&b));
+        }
+    }
     #[test]
     fn rounded_mature_is_a_separate_exact_pair(){
         let raw=|version,profile,mature|serde_json::to_vec(&serde_json::json!({

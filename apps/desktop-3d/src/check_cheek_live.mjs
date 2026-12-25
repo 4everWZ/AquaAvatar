@@ -2,6 +2,7 @@
 // mouse transport, picker, and tap arbiter; never steps or draws a pose itself.
 import {getAirBallArmBindings} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import {standingReadSoles} from './check_anatomical_touch.mjs';
+import {isMatureRoundedFamilyProfile} from './walking_profile.mjs';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)),need=(ok,msg)=>{if(!ok)throw Error(msg);};
 const faceR=q=>q?.detail?.broadPart==='head'&&q.detail.region==='face'&&q.detail.side==='R'&&(q.alpha??0)>=100;
 const mm=(a,b)=>1000*Math.hypot(...a.map((x,i)=>x-b[i]));
@@ -100,7 +101,7 @@ export async function checkCheekLive(h,tools){
  }
  async function switchGround(form,forbid=false){live.stop();last=null;watch=null;request=null;await h.switchForm(form);need(!forbid||!h.pose()?.cheekPhrase,'initial new-model draw inherited old marker');await live.placeGround();await h.posture('idle');const l=await load(form);if(forbid){watch=newWatch();watch.forbid=true;}start();await stable(form+' committed ground');adapter??=last.canvas.getContext('webgl2').getParameter(last.canvas.getContext('webgl2').getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL??last.canvas.getContext('webgl2').RENDERER);return l;}
  try{
-  need(live.cheekOnly===true&&live.verifiedReadProfile==='r18-contact-phase-mature-rounded','private exact rounded packaged pair only');
+  need(live.cheekOnly===true&&isMatureRoundedFamilyProfile(live.verifiedReadProfile),'private exact rounded packaged pair only');
   need(Number.isFinite(h.doubleClickMs)&&h.doubleClickMs<1200,'platform double-click interval too long for reviewed accepted/rejected click series; no system change');
   const M=await switchGround('mature');const quiet=await next('original un-touched stance');picture.push(['quiet current actual draw',quiet]);report.normal.start=M;points=scan().data;
   const normal=await series('normal',true);Object.assign(report.normal,normal);

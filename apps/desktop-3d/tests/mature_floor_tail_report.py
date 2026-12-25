@@ -7,15 +7,15 @@ import math
 import struct
 from pathlib import Path
 
-MODEL = 'b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b'
+from rear_hair_review import M_ROUNDED as MODEL, M_HEEL
 MAX_STEP_MM = 25.
 MIN_Y_MM = -1.
 
-def review_tail_palettes(model: Path, receipt: dict) -> dict:
+def review_tail_palettes(model: Path, receipt: dict, *, expected_model=MODEL) -> dict:
     import numpy as np
     raw = model.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != MODEL or receipt.get('model') != MODEL:
-        raise ValueError('not the exact b90 floor asset')
+    if expected_model not in (MODEL,M_HEEL) or hashlib.sha256(raw).hexdigest() != expected_model or receipt.get('model') != expected_model:
+        raise ValueError('not the exact requested floor asset')
     magic, version, size, jsize, jtype = struct.unpack_from('<5I', raw, 0)
     if magic != 0x46546c67 or version != 2 or size != len(raw) or jtype != 0x4e4f534a:
         raise ValueError('unsupported GLB')

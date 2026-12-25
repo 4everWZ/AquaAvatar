@@ -1,9 +1,10 @@
 // Native non-input QA only. The installed companion does not start this fixture.
+import {DUAL_IDLE_PROFILE,ROUNDED_DUAL_IDLE_PROFILE,HEEL_DUAL_IDLE_PROFILE} from './idle_cadence.mjs';
 export async function checkIdleResources(h){
     const {invoke,controls,idleTrace,resourceIdle30,resourceSampledTextures,idleClock,idleWakes,doubleClickMs,active,counts,quietEvidence,visibleState,switchForm,posture,permit,poll,visibility}=h;
     const $=q=>document.querySelector(q);
     const packageObserver=h.idlePackageObserver===true,policyEnabled=resourceIdle30||packageObserver&&h.ordinaryIdleProfile===true;
-    const dualPolicy=packageObserver&&policyEnabled&&['qm-quiet-30hz','qm-quiet-30hz-mature-rounded'].includes(h.idleProfile);
+    const dualPolicy=packageObserver&&policyEnabled&&[DUAL_IDLE_PROFILE,ROUNDED_DUAL_IDLE_PROFILE,HEEL_DUAL_IDLE_PROFILE].includes(h.idleProfile);
     let syntheticAway=false,syntheticProbe=null;
     const pauseAway=async()=>{syntheticAway=false;await syntheticProbe;};
     const resourceProbe=async point=>{

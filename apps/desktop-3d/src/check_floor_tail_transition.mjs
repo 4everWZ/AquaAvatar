@@ -5,7 +5,7 @@ const round=v=>Math.round(v*1000)/1000;
 const mm=v=>v.map(x=>round(x*1000));
 const need=(ok,msg)=>{if(!ok)throw Error('mature floor continuity: '+msg);};
 const distance=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
-const MODEL='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b';
+import {isMatureRoundedRig} from '../../../packages/aqua-avatar-runtime/src/rig_sources.mjs';
 
 // Bound to the actual indexed tail skin used by the signed b90 floor model.
 // No proxy shaft, morph reconstruction or arbitrary unrendered mesh.
@@ -80,12 +80,13 @@ function picture(canvas,existing=null){
 }
 
 export function createFloorTailTransitionObserver(h){
+ const MODEL=h.matureFloorSourceSha;need(isMatureRoundedRig(MODEL),'exact expected audited floor source unavailable');
  let binding=null,asset=null,prior=null,preImage=null,trial=null,error=null,jRest=null,jWindow=[],jStart=null,jAttempt=null;
  const reports=[],pictures=[];
  function read(p,view,canvas){
   const a=h.rigAsset(),draw=view.readDrawnSurface(p);need(draw&&Number.isFinite(draw.stamp)&&Number.isFinite(p.timestampMs)&&Number.isSafeInteger(draw.id),'actual draw receipt missing');
   if(a!==asset){
-   need(!trial&&view.matureFloorRestInfo()?.modelSha256===MODEL,'actual floor model not b90');
+   need(!trial&&view.matureFloorRestInfo()?.modelSha256===MODEL,'actual floor model not the exact requested source');
    binding=registerFloorTailSkin(a);asset=a;
   }
   const world=a.nodes.map((_,i)=>draw.matrices.subarray(i*16,i*16+16)),hip=readPelvis(a,world),soles=standingReadSoles(a,world),surface=binding.skinFrame(draw,p),owner=h.floorSitState();

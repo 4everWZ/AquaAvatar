@@ -207,6 +207,7 @@ fn actual_desk_load_generation_and_digest_gate(){
     assert_eq!(profile_for_digest(Mature,MH,true,false),Some(MatureSingleArm));
     for trial in [false,true]{for combined in [false,true]{
         assert_eq!(profile_for_digest(Mature,walking_profile::M_ROUNDED,trial,combined),None);
+        assert_eq!(profile_for_digest(Mature,walking_profile::M_HEEL,trial,combined),None);
     }}
     const CH:&str="27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d";
     assert_eq!(profile_for_digest(Q,CH,false,false),None);
@@ -275,8 +276,9 @@ pub(super) fn avatar_asset(window:Window,state:State<'_,DesktopHostState>,form: 
         // Ordinary paired models have already passed the byte check above. The isolated
         // floor observer can read only the same rounded M, without granting a desk or walk.
         if f==DeskForm::Mature{
-            let floor=state.mature_floor_rest&&(state.walking_profile==Some(walking_profile::CONTACT_PHASE_ROUNDED)
-                ||state.walking_profile.is_none()&&walking_profile::verify_asset(walking_profile::CONTACT_PHASE_ROUNDED,"mature",&bytes));
+            let pair=state.walking_profile.or(state.anatomical_rest_profile);
+            let floor=state.mature_floor_rest&&walking_profile::rounded_family(pair)
+                &&pair.is_some_and(|p|state.walking_profile.is_some()||walking_profile::verify_asset(p,"mature",&bytes));
             if (floor||state.ordinary_idle_dual&&state.walking_profile.is_some())&&!gate.certify_mature_model_read(g){
                 return Err("旧常规版形态绑定。".into());
             }

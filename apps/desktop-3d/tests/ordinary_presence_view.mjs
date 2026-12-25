@@ -5,7 +5,9 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {ROUNDED_CONTACT_PHASE_PROFILE,HEEL_CONTACT_PHASE_PROFILE,walkingModelDigest} from '../src/walking_profile.mjs';
 const [profile,out,arg,mode]=process.argv.slice(2), observe=Number(arg);
+const expectedProfile=process.argv.includes('--expect-mature-heel-support')?HEEL_CONTACT_PHASE_PROFILE:ROUNDED_CONTACT_PHASE_PROFILE;
 const delay=(ms)=>new Promise(r=>setTimeout(r,ms));
 const until=async (read,ok,timeout=16000)=>{const end=Date.now()+timeout;let value;while(Date.now()<end){try{value=await read();if(ok(value))return value;}catch{}await delay(120)}throw Error('Timed out: '+JSON.stringify(value));};
 const port=await until(async()=>{for(const sub of ['','EBWebView']){try{const s=await fs.readFile(path.join(profile,sub,'DevToolsActivePort'),'utf8');return Number(s.split(/\r?\n/)[0]);}catch{}}},v=>Number.isInteger(v)&&v>0&&v<65536);
@@ -83,7 +85,7 @@ async function observeCheek() {
 async function beginQBinding(){
  const diagnostic='__aquaPrivateQBindingWitness';
  const status=async()=>{const r=await call('Runtime.evaluate',{expression:"window.__TAURI__.core.invoke('desktop_status').then(s=>({verifying:s.verifying,fixture:s.anatomicalQAffection===true,walking:s.walkingProfile,form:localStorage.getItem('aqua.form')||'chibi'}))",returnByValue:true,awaitPromise:true});assert.ok(!r.exceptionDetails);return r.result.value;};
- const initial=await status();assert.equal(initial.verifying,false);assert.equal(initial.fixture,false);assert.equal(initial.walking,'r18-contact-phase-mature-rounded');
+ const initial=await status();assert.equal(initial.verifying,false);assert.equal(initial.fixture,false);assert.equal(initial.walking,expectedProfile);
  const source=await fs.readFile(new URL('../src/desktop.mjs',import.meta.url),'utf8'),line=source.split(/\r?\n/).findIndex(v=>v.includes('engine.setQAffectionEnabled(qAffectionReady,'));
  assert.ok(line>=0,'actual Q model-binding admission is not in this source');
  await view('window['+JSON.stringify(diagnostic)+']=[]');
@@ -108,7 +110,7 @@ async function beginQCourtesyBinding(){
  // Ordinary read-only allowance, not a recognized hover, policy acquire or
  // synthetic grant. Existing native polling is observed in-place below.
  const status=async()=>{const r=await call('Runtime.evaluate',{expression:"window.__TAURI__.core.invoke('desktop_status').then(async s=>({verifying:s.verifying,fixture:s.qCourtesyCandidate===true,anatomical:s.anatomicalTouchLivePath===true,preview:s.ownDeskCandidate===true,ordinaryBody:s.ordinaryBodyPackage===true,walking:s.walkingProfile,form:localStorage.getItem('aqua.form')||'chibi',life:s.chat.world_state.life.display_posture||s.chat.world_state.life.posture,interactions:s.chat.world_state.interactions.slice(),turns:s.chat.messages.length,passiveAvailable:await window.__TAURI__.core.invoke('desktop_passive_attention')}))",returnByValue:true,awaitPromise:true});assert.ok(!r.exceptionDetails);return r.result.value;};
- const initial=await status(),base=()=>initial.verifying===false&&!initial.fixture&&!initial.anatomical&&initial.preview&&initial.ordinaryBody&&initial.walking==='r18-contact-phase-mature-rounded'&&initial.form==='chibi';
+ const initial=await status(),base=()=>initial.verifying===false&&!initial.fixture&&!initial.anatomical&&initial.preview&&initial.ordinaryBody&&initial.walking===expectedProfile&&initial.form==='chibi';
  assert.ok(base(),'exact ordinary no-argument rounded-profile preview required');assert.deepEqual(initial.interactions,[],'private fixture must have no touch ledger');
  await view('window['+key+']={stage:"boot",stages:{},bindings:[],probes:{},activeDraws:0,unexpectedVisits:0}');
  await call('Debugger.enable');const breakpoints=[];
@@ -177,7 +179,7 @@ async function beginQCourtesyBinding(){
   let failure=error?String(error):null;
   if(!failure)try{
    const rows=witness.bindings,q=rows.find(x=>x.next==='chibi'),m=rows.find(x=>x.next==='mature');
-   const shaQ='27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d',shaM='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b';
+   const shaQ=walkingModelDigest(expectedProfile,'chibi'),shaM=walkingModelDigest(expectedProfile,'mature');
    assert.ok(q&&m&&rows.length===2&&q.digest===shaQ&&q.expected===shaQ&&m.digest===shaM&&m.expected===shaM&&q.enabled&&q.rest&&!m.enabled&&!m.rest);
    assert.ok(rows.every(x=>x.ordinary&&x.ordinaryVisits&&!x.verifying&&!x.fixture&&x.policyEnabled&&x.config==='courtesy'&&x.capabilities.includes('social:acknowledge_visit')&&Number.isSafeInteger(x.generation)&&!x.active));
    assert.equal(q.generation,m.generation,'read-only policy generation changed during form roundtrip');

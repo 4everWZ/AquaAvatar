@@ -198,3 +198,23 @@ test('rounded Mature is a separate contact-phase byte pair, never an old trial o
   const saved={granted:true,epoch:3},now={epoch:4,revoked:true,committed:true,live:true,locked:false};
   assert.equal(canResumeWalkingForm(saved,now),false);
 });
+
+test('heel-support profile binds exact new bytes without expanding old pair',async()=>{
+ const {HEEL_CONTACT_PHASE_PROFILE,MATURE_HEEL_SUPPORT_SHA,isMatureRoundedFamilyProfile,roundedMatureBound}=await import('./walking_profile.mjs');
+ const profile=HEEL_CONTACT_PHASE_PROFILE,sha=MATURE_HEEL_SUPPORT_SHA,old=ROUNDED_CONTACT_PHASE_PROFILE;
+ assert.equal(walkingModelDigest(profile,'mature'),sha);
+ assert.equal(walkingModelDigest(profile,'chibi'),WALKING_MODELS.chibi);
+ assert.equal(walkingModelDigest(old,'mature'),MATURE_ROUNDED_SHA);
+ assert.equal(isMatureRoundedFamilyProfile(old),true);assert.equal(isMatureRoundedFamilyProfile(profile),true);assert.equal(isMatureRoundedFamilyProfile('unknown'),false);
+ const status={walkingProfile:profile,ordinaryBodyPackage:true,ownDeskCandidate:true,verifying:false};
+ const w=selectWalking(status);assert.equal(w.ordinary,true);assert.equal(w.ordinaryVisits,true);assert.equal(w.contactPhase('mature'),true);assert.equal(w.footfall('mature'),true);
+ assert.equal(selectWalking({...status,verifying:true}).ordinaryVisits,false);assert.equal(selectWalking({anatomicalRestProfile:profile}).ordinary,false);
+ assert.equal(roundedMatureBound('mature',sha,profile),true);assert.equal(standingTailBound('mature',sha,null,profile),true);
+ for(const [digest,requested] of [[sha,old],[MATURE_ROUNDED_SHA,profile],[sha,'unknown'],['unknown',profile],[sha,null]]){
+   assert.equal(roundedMatureBound('mature',digest,requested),false);
+   assert.equal(selectRestProfile('mature',digest,{ordinary:true,profile:requested}).reading,false);
+ }
+ assert.equal(roundedMatureBound('mature',sha,old,profile),false);
+ assert.equal(selectRestProfile('mature',sha,{ordinary:false,verifyRead:true,verifyReadProfile:profile}).reading,true);
+ assert.equal(selectRestProfile('mature',sha,{ordinary:false,verifyRead:false,verifyReadProfile:profile}).reading,false);
+});

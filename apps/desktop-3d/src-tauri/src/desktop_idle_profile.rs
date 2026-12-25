@@ -7,6 +7,7 @@ use std::{fs,io::Read,path::Path};
 pub(super) const PROFILE:&str="q-quiet-30hz";
 pub(super) const DUAL_PROFILE:&str="qm-quiet-30hz";
 pub(super) const ROUNDED_DUAL_PROFILE:&str="qm-quiet-30hz-mature-rounded";
+pub(super) const HEEL_DUAL_PROFILE:&str="qm-quiet-30hz-mature-heel-support";
 pub(super) const OBSERVER:&str="--with-idle-package-observer";
 const Q:&str=super::COMBINED_Q_DESK_SHA;
 const FULL:&str="--full-rate";
@@ -34,7 +35,17 @@ fn dual_marker_profile(bytes:&[u8],walking:Option<&str>)->Option<&'static str>{
     match (m.version,m.profile.as_str(),m.mature_sha256.as_str(),walking){
         (3,DUAL_PROFILE,walk::M,Some(walk::PROFILE|walk::CONTACT_PHASE))=>Some(DUAL_PROFILE),
         (4,ROUNDED_DUAL_PROFILE,walk::M_ROUNDED,Some(walk::CONTACT_PHASE_ROUNDED))=>Some(ROUNDED_DUAL_PROFILE),
+        (5,HEEL_DUAL_PROFILE,walk::M_HEEL,Some(walk::CONTACT_PHASE_HEEL))=>Some(HEEL_DUAL_PROFILE),
         _=>None
+    }
+}
+// Status must report the exact admitted pair, not the previous rounded alias.
+pub(super) fn dual_for_walking(walking:Option<&str>)->Option<&'static str>{
+    use super::walking_profile as walk;
+    match walking{
+        Some(walk::PROFILE|walk::CONTACT_PHASE)=>Some(DUAL_PROFILE),
+        Some(walk::CONTACT_PHASE_ROUNDED)=>Some(ROUNDED_DUAL_PROFILE),
+        Some(walk::CONTACT_PHASE_HEEL)=>Some(HEEL_DUAL_PROFILE),_=>None
     }
 }
 pub(super) fn rear_trial_marker(exe:&Path,walking:Option<&str>)->bool{
@@ -151,6 +162,24 @@ mod tests{
         let rear=serde_json::to_vec(&serde_json::json!({"version":2,"profile":REAR_TRIAL,"chibiSha256":Q,"chartSha256":super::super::rear_hair::CHART_SHA})).unwrap();
         assert_eq!(marker_profile(&rear,Some(super::super::walking_profile::PROFILE),true),Some(PROFILE));assert_eq!(marker_profile(&rear,Some(super::super::walking_profile::PROFILE),false),None);
         assert!(admitted(Path::new("missing/Aqua.exe"),&args(&[FULL]),false,Some(super::super::walking_profile::PROFILE),true).is_none());
+    }
+    #[test] fn heel_dual_requires_its_own_walking_pair(){
+        use super::super::walking_profile as walk;
+        let mut m=serde_json::json!({"version":5,"profile":HEEL_DUAL_PROFILE,"chibiSha256":Q,
+            "matureSha256":walk::M_HEEL,"chartSha256":super::super::rear_hair::CHART_SHA});
+        let b=serde_json::to_vec(&m).unwrap();
+        assert_eq!(marker_profile(&b,Some(walk::CONTACT_PHASE_HEEL),true),Some(HEEL_DUAL_PROFILE));
+        assert_eq!(dual_for_walking(Some(walk::CONTACT_PHASE_HEEL)),Some(HEEL_DUAL_PROFILE));
+        assert_eq!(dual_for_walking(Some(walk::CONTACT_PHASE_ROUNDED)),Some(ROUNDED_DUAL_PROFILE));
+        for p in [None,Some(walk::PROFILE),Some(walk::CONTACT_PHASE),Some(walk::CONTACT_PHASE_ROUNDED)]{
+            assert_eq!(marker_profile(&b,p,true),None);
+        }
+        assert_eq!(marker_profile(&b,Some(walk::CONTACT_PHASE_HEEL),false),None);
+        m["matureSha256"]=walk::M_ROUNDED.into();
+        assert_eq!(marker_profile(&serde_json::to_vec(&m).unwrap(),Some(walk::CONTACT_PHASE_HEEL),true),None);
+        m["version"]=4.into();m["profile"]=ROUNDED_DUAL_PROFILE.into();
+        assert_eq!(marker_profile(&serde_json::to_vec(&m).unwrap(),Some(walk::CONTACT_PHASE_HEEL),true),None);
+        assert_eq!(marker_profile(&serde_json::to_vec(&m).unwrap(),Some(walk::CONTACT_PHASE_ROUNDED),true),Some(ROUNDED_DUAL_PROFILE));
     }
     #[test] fn rounded_dual_requires_its_own_walking_pair(){
         use super::super::walking_profile as walk;

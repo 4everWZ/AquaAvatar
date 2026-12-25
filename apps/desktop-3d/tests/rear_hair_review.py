@@ -4,6 +4,9 @@ from pathlib import Path
 Q='27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d'
 M='95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe'
 M_ROUNDED='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b'
+M_HEEL='04f11ccaf8fe4854c0d49b5b66dd02ff32092c44c5aea5303d83ac9f335fb809'
+HEEL_WALK_PROFILE='r18-contact-phase-mature-heel-support'
+HEEL_IDLE_PROFILE='qm-quiet-30hz-mature-heel-support'
 CHART='21e3eba9742807522bba3babb645596cafaf6d16d4d1122f8b61ae29a32c067d'
 def need(v,msg):
     if not v:raise RuntimeError(msg)
@@ -68,8 +71,9 @@ def compare_native_idle_pair(active,full):
         need(report.get('passed') is True and report.get('expectedProfile')==mode and report.get('rearHairQuietIdleTrial') is True,'Missing passed painted native profile')
         need(len(report['rearHairChecks'])==9 and report['idleTouch']['accepted']==report['idleTouch']['receipts']==1,'Missing actual material ownership or one click')
     need(all(active[k]==full[k] for k in ('adapter','raster','dpi','textureUploadInfo')),'Painted idle host, raster or texture changed between runs')
-    dual=active.get('idleProfile') in ('qm-quiet-30hz','qm-quiet-30hz-mature-rounded')
-    mature_sha=M_ROUNDED if active.get('idleProfile')=='qm-quiet-30hz-mature-rounded' else M
+    expected={'qm-quiet-30hz':M,'qm-quiet-30hz-mature-rounded':M_ROUNDED,HEEL_IDLE_PROFILE:M_HEEL}
+    dual=active.get('idleProfile') in expected
+    mature_sha=expected.get(active.get('idleProfile'),M)
     rows=[]
     for a,b in zip(active['windows'],full['windows'],strict=True):
         need(a['name']==b['name'] and min(a['elapsedMs'],b['elapsedMs'])>=30000,'Native windows do not match')
@@ -101,7 +105,9 @@ def compare_settled_floor_pair(active,full):
              and report.get('reductionExpected') is (mode=='active'),'Missing settled floor policy / full-rate control')
         need([r.get('form') for r in report['rows']]==['chibi','mature'],'Missing actual floor form')
     rows=[]
-    for a,b,name,source in zip(active['rows'],full['rows'],('a','a2'),(Q,M_ROUNDED),strict=True):
+    expected=active.get('expectedMatureSha',M_ROUNDED)
+    need(expected in (M_ROUNDED,M_HEEL) and full.get('expectedMatureSha',M_ROUNDED)==expected,'Different requested floor asset')
+    for a,b,name,source in zip(active['rows'],full['rows'],('a','a2'),(Q,expected),strict=True):
         x,y=a['cadence'],b['cadence']
         need(all(x.get(k)==y.get(k) and x.get(k) for k in ('source','raster','dpi','rendererAdapter')) and x['source']==source
              and a['textureUploadInfo']==b['textureUploadInfo'],'Different floor model, raster, adapter, or sampled material')

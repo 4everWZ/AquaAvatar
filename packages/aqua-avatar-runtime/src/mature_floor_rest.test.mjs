@@ -45,3 +45,49 @@ test('M floor chart inherits a continuous source tail at entry, cancellation and
    assert.equal(floor.state().active,false);assert.ok(last.frame.caudalKinematic.authoredRest);assert.ok(last.min>0);
  }
 });
+
+// The reviewed derivative has the same complete skeleton and original floor
+// sidecar geometry. The chart's source hash is intentionally not rewritten.
+const heelFile=new URL('../../../.local/reviews/ground-walk/ordinary-raf/mature-sole-diagnostic/mature-heel-post-candidate.glb',import.meta.url);
+test('actual heel derivative requires its own exact admission and the immutable original floor chart',{skip:!fs.existsSync(heelFile)||!fs.existsSync(chart)||!fs.existsSync(file)},async()=>{
+ const {createHash}=await import('node:crypto'),{MATURE_HEEL_SUPPORT_RIG_SHA}=await import('./rig_sources.mjs');
+ const {prepareOptionalModelArt}=await import('../../../apps/desktop-3d/src/desktop_model_presentation.mjs');
+ const {HEEL_CONTACT_PHASE_PROFILE,ROUNDED_CONTACT_PHASE_PROFILE}=await import('../../../apps/desktop-3d/src/walking_profile.mjs');
+ const source=fs.readFileSync(chart),raw=fs.readFileSync(heelFile),sha=createHash('sha256').update(raw).digest('hex');assert.equal(sha,MATURE_HEEL_SUPPORT_RIG_SHA);
+ const old=fs.readFileSync(file);assert.equal(createHash('sha256').update(old).digest('hex'),MATURE_FLOOR_MODEL_SHA);
+ const a=parseGlbBrowser(raw),newReceipt={...receipt,modelSha256:sha};
+ assert.equal(await prepareMatureFloorRestSidecar(a,source,sha,receipt),null);
+ assert.equal(await prepareMatureFloorRestSidecar(a,source,sha,{...newReceipt,chartSha256:'0'.repeat(64)}),null);
+ assert.equal(await prepareMatureFloorRestSidecar(a,source,'unknown',newReceipt),null);
+ const opts={form:'mature',asset:a,raw,modelDigest:async()=>sha,digestAvailable:true,deskEnabled:true,matureFloorStatus:newReceipt,readMatureChart:async()=>source};
+ for(const ordinaryProfile of [null,ROUNDED_CONTACT_PHASE_PROFILE,'unknown']){
+   const denied=await prepareOptionalModelArt({...opts,ordinaryProfile});assert.deepEqual(denied.cheekSides,[]);assert.equal(denied.matureRest,null);
+ }
+ const art=await prepareOptionalModelArt({...opts,ordinaryProfile:HEEL_CONTACT_PHASE_PROFILE});
+ assert.deepEqual(art.cheekSides,['R']);assert.ok(art.matureRest);
+ const route=art.matureRest.route;assert.equal(route.deckDigest,sha);assert.equal(route.chartDigest,receipt.chartSha256);
+ assert.equal(art.matureRest.rear.sourceSha256,sha);assert.equal(art.matureRest.rear.chartSha256,receipt.chartSha256);
+ const b=parseGlbBrowser(raw);assert.equal(bindMatureFloorRest(b.nodes,{...route,chartDigest:'0'.repeat(64)}),false);
+ const oldAsset=parseGlbBrowser(old),oldFixture=await prepareMatureFloorRestSidecar(oldAsset,source,MATURE_FLOOR_MODEL_SHA,receipt);assert.ok(oldFixture&&bindMatureFloorRest(oldAsset.nodes,oldFixture.route));
+ const wrongOld=await prepareOptionalModelArt({...opts,asset:parseGlbBrowser(old),modelDigest:async()=>MATURE_FLOOR_MODEL_SHA,matureFloorStatus:receipt,ordinaryProfile:HEEL_CONTACT_PHASE_PROFILE});assert.deepEqual(wrongOld.cheekSides,[]);assert.equal(wrongOld.matureRest,null);
+ // Exact source and old chart produce the same actual skeletal pose through the
+ // full controller. Test actual floor entry/hold/exit, not only bind result.
+ const e=createMotionEngine({autoBlink:false,restYaw:0});e.relocate([0,0,0]);e.setIntent({prompt:'idle',mood:'calm',urgency:.18,spatialTarget:[0,0,0]});const dt=1/60;
+ const ctrl=createMatureFloorRestController(route);let held=false,validSamples=0,restored=false;
+ const shoes=[oldAsset,a].map(asset=>{const p=asset.meshes[15].primitives[4],skin=asset.skins[0];return {p,skin}});
+ const changed=[...new Set(shoes[0].p.idx)].filter(i=>shoes[0].p.pos[3*i+1]!==shoes[1].p.pos[3*i+1]);
+ assert.equal(changed.length,65);
+ function yOf(shoe,index,W){const {p,skin}=shoe;let total=0,y=0;for(let c=0;c<4;c++){const k=index*4+c,w=p.weights[k];if(!w)continue;const j=p.joints[k],m=skin.ibms[j],b=W[skin.joints[j]],x=p.pos[index*3],yy=p.pos[index*3+1],z=p.pos[index*3+2];const u=m[0]*x+m[4]*yy+m[8]*z+m[12],v=m[1]*x+m[5]*yy+m[9]*z+m[13],s=m[2]*x+m[6]*yy+m[10]*z+m[14];y+=w*(b[1]*u+b[5]*v+b[9]*s+b[13]);total+=w;}return y/total;}
+ let newlyBelow=0,lowest=Infinity,worst=0;
+ for(let i=0;i<600;i++){
+  const requested=i>=30&&i<300,raw=e.step(dt,null,{footHeld:requested||ctrl.state().active});
+  const q=ctrl.step(raw,dt,{admitted:getMatureFloorRestReadiness(a.nodes,raw),requested});
+  assert.equal(q.failed,false);held||=q.held;const f=q.pose,wn=evaluatePoseWorldMatrices(a.nodes,f),wo=evaluatePoseWorldMatrices(oldAsset.nodes,f);
+  assert.ok(wn.every((m,k)=>m.every((v,j)=>v===wo[k][j])));
+  for(const j of changed){const yo=yOf(shoes[0],j,wo),yn=yOf(shoes[1],j,wn);lowest=Math.min(lowest,yn);if(yo>=0&&yn<0)newlyBelow++;if(yo>=-.003&&yn<-.003)worst=Math.min(worst,yn);}
+  if(q.held&&!validSamples){const rear=art.matureRest.rear.sample(wn[art.matureRest.rear.owner],true);assert.equal(rear.receipt.valid,true);validSamples++;}
+  if(i===599){const rear=art.matureRest.rear.sample(wn[art.matureRest.rear.owner],false);restored=rear.receipt.restored;}
+ }
+ assert.ok(held&&validSamples&&restored);assert.equal(ctrl.state().active,false);
+ assert.equal(newlyBelow,0,'new heel points below actual floor during chart '+lowest);assert.equal(worst,0,'new below -3mm');
+});

@@ -1,6 +1,7 @@
 import {evaluatePoseWorldMatrices,getActivityAnchors} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 
 import {standingReadSupported,standingReadSoles} from './check_anatomical_touch.mjs';
+import {ROUNDED_DUAL_IDLE_PROFILE,HEEL_DUAL_IDLE_PROFILE} from './idle_cadence.mjs';
 // A visible actual held-book point over two real supported shoes. No manufactured pixels.
 function bookWitness(h){
  const pose=h.pose(),asset=h.rigAsset(),view=h.rig();
@@ -134,7 +135,7 @@ export async function checkWalkReadHandoff(h){
  const distance=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]));
  let phase='setup',actualStart=null,target=null,request=null,held=null,restored=null,from=null,after=null,report;
  try{
-   need(h.idlePackageObserver&&h.ordinaryIdleProfile&&h.idleProfile==='qm-quiet-30hz-mature-rounded'&&!document.querySelector('#jetson')?.checked,'exact ordinary rounded profile required');
+   need(h.idlePackageObserver&&h.ordinaryIdleProfile&&[ROUNDED_DUAL_IDLE_PROFILE,HEEL_DUAL_IDLE_PROFILE].includes(h.idleProfile)&&!document.querySelector('#jetson')?.checked,'exact ordinary rounded profile required');
    // permit() cancels its previous scheduled poll; the actual idle menu
    // schedules the new one. This handoff witness needs physical support and
    // the current native grant, not an unrelated reduced-cadence admission.

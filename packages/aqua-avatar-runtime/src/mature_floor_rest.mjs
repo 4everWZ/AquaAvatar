@@ -2,8 +2,11 @@
 // after this chart is physically held. Books and toys do not acquire the floor.
 import {quatEuler,quatMul,rotateVector,subtract,add,progress} from './pose_math.mjs';
 export const MATURE_FLOOR_REST_VERSION='mature-floor-rest-b90-v1';
-import {MATURE_ROUNDED_RIG_SHA} from './rig_sources.mjs';
+import {MATURE_ROUNDED_RIG_SHA,MATURE_HEEL_SUPPORT_RIG_SHA} from './rig_sources.mjs';
 export const MATURE_FLOOR_MODEL_SHA=MATURE_ROUNDED_RIG_SHA;
+// The derivative changes only the shoe cap, not the original signed floor chart.
+export const MATURE_FLOOR_REUSED_CHART_SHA='7314ba7c7230f072771826b111756691038aeb014ead2686739d603cd9700a59';
+export const matureFloorModelChart=(model,chart)=>model===MATURE_FLOOR_MODEL_SHA||model===MATURE_HEEL_SUPPORT_RIG_SHA&&chart===MATURE_FLOOR_REUSED_CHART_SHA;
 export const MATURE_FLOOR_TIME=4.2;
 const LOAD_HIP_Y=.82; // existing first pelvis-load endpoint of the reviewed chart
 const finite=x=>typeof x==='number'&&Number.isFinite(x);

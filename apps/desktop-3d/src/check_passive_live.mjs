@@ -2,6 +2,7 @@
 // system cursor: each real trusted native move is read back as the fixture's
 // cursor sample at the same 45 ms period as ordinary controls.probe.
 import {bindRotation} from '../../../packages/aqua-avatar-runtime/src/pose_math.mjs';
+import {isMatureRoundedFamilyProfile} from './walking_profile.mjs';
 import {evaluatePoseWorldMatrices,getActivityAnchors} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import {withoutAnatomicalOverlay,readingBookFrame,readMeasurementDelta,standingReadSupported,standingReadSoles,readPelvis} from './check_anatomical_touch.mjs';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)),need=(ok,msg)=>{if(!ok)throw Error(msg);};
@@ -395,7 +396,7 @@ export async function checkPassiveLive(h) {
   }
  }
  async function courtesyCase(){
-  need(live.passiveBrowser&&!live.passiveDiagnostic&&!live.qAffection&&live.verifiedReadProfile==='r18-contact-phase-mature-rounded','exact private native courtesy browser lane only');
+  need(live.passiveBrowser&&!live.passiveDiagnostic&&!live.qAffection&&isMatureRoundedFamilyProfile(live.verifiedReadProfile),'exact private native courtesy browser lane only');
   // runGestures already revoked positional autonomy with permit(false).
   // Passive permission is independent of movement, and enabling it on this
   // QA lane would cause desktop_life's verify_autonomy_due scheduler branch.
@@ -488,7 +489,7 @@ export async function checkPassiveLive(h) {
  if(live.qCourtesy){
    return await courtesyCase();
  }else if(live.qAffection){
-   need(live.passiveBrowser&&live.verifiedReadProfile==='r18-contact-phase-mature-rounded','exact existing native passive Q lane');
+   need(live.passiveBrowser&&isMatureRoundedFamilyProfile(live.verifiedReadProfile),'exact existing native passive Q lane');
    live.stop();sample=null;draw=null;await h.switchForm('chibi');await live.placeGround();await h.posture('idle');await live.refreshLife();live.start(onDraw,eventRecord);probeTimer=setInterval(probe,45);
    await quiet('idle');need(await permission(),'native passive permission unexpectedly blocked');
    await affectionCase('L','idle');await affectionCase('R','idle');await affectionCase('L','read');

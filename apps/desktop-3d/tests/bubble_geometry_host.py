@@ -15,6 +15,7 @@ from pathlib import Path
 import tempfile
 import threading
 import time
+from owned_desk_video import verify_desk_video
 from owned_pointer_review import verify_packaged_editor_report, verify_held_drag, verify_ball_pointer
 from owned_anatomical_review import verify_cheek, verify_reading_page, verify_q_courtesy
 from owned_surface_worker import own_surface_worker, PREVIEW_MODEL
@@ -23,20 +24,6 @@ from owned_window_encounter import K, fn, checked, create_desktop, close_desktop
 ROOT = Path(__file__).resolve().parents[3]
 EXE = ROOT / 'apps/desktop-3d/src-tauri/target/debug/aqua-desktop-3d.exe'
 H, D, S, P = W.HANDLE, W.DWORD, W.LPWSTR, C.c_void_p
-
-def verify_desk_video(profile,report):
-    vf=report.get('videoFrames',[]);n=len(vf)
-    if report.get('videoFps')!=15 or report.get('simulationHz')!=60 or not 30<=n<=160 or any(f['tick']!=i*4 or f['foreground']<=0 or (i and f['frameId']<=vf[i-1]['frameId']) for i,f in enumerate(vf)) or not {'idle','approach','held','egress'}<={f['phase'] for f in vf} or vf[-1]['phase']!='idle':raise RuntimeError('Missing real actual-drawn simulation tick video frames')
-    if any(not (Path(profile)/f'own-desk-frame-{i:03}.png').is_file() for i in range(n)):raise RuntimeError('Missing bounded private video image frames')
-    import subprocess
-    ffmpeg,ffprobe=shutil.which('ffmpeg'),shutil.which('ffprobe')
-    if not ffmpeg or not ffprobe:raise RuntimeError('ffmpeg and ffprobe required for private actual-action playback')
-    movie=Path(profile)/'Aqua-own-desk.mp4'
-    subprocess.run([ffmpeg,'-hide_banner','-loglevel','error','-y','-framerate','15','-start_number','0','-i',str(Path(profile)/'own-desk-frame-%03d.png'),'-frames:v',str(n),'-an','-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',str(movie)],check=True,timeout=120)
-    info=json.loads(subprocess.check_output([ffprobe,'-v','error','-count_frames','-show_streams','-show_format','-of','json',str(movie)],timeout=30));stream=info['streams'][0]
-    if len(info['streams'])!=1 or stream['codec_type']!='video' or (stream['width'],stream['height'])!=(640,520) or stream['avg_frame_rate']!='15/1' or int(stream['nb_read_frames'])!=n or abs(float(info['format']['duration'])-n/15)>.12:raise RuntimeError('Encoded playback does not match actual simulation ticks')
-    report['videoProbe']={'frames':n,'fps':15,'width':640,'height':520,'durationSeconds':float(info['format']['duration'])}
-    return movie
 
 class Startup(C.Structure):
     _fields_ = [('cb',D),('reserved',S),('desktop',S),('title',S),
@@ -113,6 +100,7 @@ def main():
     parser.add_argument('--test-package-resource',action='store_true',help='Native visible/hidden/restored idle resource windows in isolated preview only.')
     parser.add_argument('--expect-dual-idle-profile',action='store_true',help='Python-only expectation for the explicit dual-shape marker; does not select policy.')
     parser.add_argument('--expect-rounded-dual-idle-profile',action='store_true',help='Python-only expectation for the exact rounded Mature dual marker; does not select policy.')
+    parser.add_argument('--expect-mature-heel-support',action='store_true',help='Python-only exact authored heel-support model modifier for the existing rounded ordinary desk/floor/idle checks.')
     parser.add_argument('--expect-rear-hair-idle-trial',action='store_true',help='Verify actual same Q chart in explicit active/rollback research package observer, Python only')
     parser.add_argument('--test-package-idle-profile',choices=('active','inactive','rollback'),help='Observe the ordinary packaged marker, without enabling it. inactive expects no eligible marker; rollback uses the ordinary --full-rate flag.')
     parser.add_argument('--classic-paint',action='store_true',help='Original color in ordinary reviewed Q desk package')
@@ -142,12 +130,15 @@ def main():
     parser.add_argument('--system-renderer',action='store_true',help='Use the WebView2 system graphics backend on the private desktop; report its observed adapter.')
     parser.add_argument('--touch-at',choices=('arrival','flight'),help='Touch Aqua once on arrival or during her spontaneous bubble; compare the rest of the same visit.')
     opts=parser.parse_args()
+    from rear_hair_review import M_HEEL, M_ROUNDED, HEEL_IDLE_PROFILE, HEEL_WALK_PROFILE
+    if opts.expect_mature_heel_support and not (opts.package and opts.system_renderer and (opts.expect_rounded_desk_model or opts.expect_mature_floor_rest or opts.expect_rounded_dual_idle_profile or opts.with_anatomical_reading_page)):parser.error('Heel-support expectation requires the existing rounded packaged desk, floor or idle gate')
+    expected_mature_sha=M_HEEL if opts.expect_mature_heel_support else M_ROUNDED
     floor_pair=bool(opts.with_awake_sit and opts.test_package_idle_profile)
     floor_modes={'with_awake_sit','with_floor_sit','expect_mature_floor_rest'} if floor_pair else set()
     if floor_pair and not (opts.test_package_idle_profile in ('active','rollback') and opts.with_floor_sit and opts.expect_mature_floor_rest and opts.expect_rounded_dual_idle_profile and opts.expect_rear_hair_idle_trial and not opts.with_walk_read_handoff):
         parser.error('Paired seated observation requires the ordinary rounded two-form package, reviewed rear and actual floor owner')
     if opts.test_package_idle_profile:
-        mixed=[k for k,v in vars(opts).items() if v and k not in {'package','system_renderer','test_package_idle_profile','expect_rear_hair_idle_trial','expect_dual_idle_profile','expect_rounded_dual_idle_profile','with_walk_read_handoff'}|floor_modes]
+        mixed=[k for k,v in vars(opts).items() if v and k not in {'package','system_renderer','test_package_idle_profile','expect_rear_hair_idle_trial','expect_dual_idle_profile','expect_rounded_dual_idle_profile','with_walk_read_handoff','expect_mature_heel_support'}|floor_modes]
         if not opts.package or not opts.system_renderer or mixed:parser.error('Ordinary idle profile observation requires only --package, --system-renderer and --test-package-idle-profile')
     if opts.with_walk_read_handoff and not (opts.test_package_idle_profile=='active' and opts.expect_rounded_dual_idle_profile and opts.expect_rear_hair_idle_trial):parser.error('--with-walk-read-handoff needs the exact rounded active ordinary observer')
     if opts.expect_rounded_dual_idle_profile and opts.expect_dual_idle_profile:parser.error('Select one exact dual marker expectation')
@@ -157,7 +148,7 @@ def main():
     if opts.expect_mature_floor_rest and not (opts.with_floor_sit and opts.with_awake_sit):parser.error('--expect-mature-floor-rest requires an ordinary awake ground-rest observation')
     if opts.with_floor_sit and not opts.with_awake_sit:parser.error('--with-floor-sit requires --with-awake-sit')
     if opts.with_awake_sit and not floor_pair:
-        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_resource','with_awake_sit','with_floor_sit','expect_mature_floor_rest')]
+        mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_resource','with_awake_sit','with_floor_sit','expect_mature_floor_rest','expect_mature_heel_support')]
         if not opts.package or not opts.system_renderer or not opts.test_package_resource or mixed:parser.error('Awake sit requires only isolated package system renderer and resource observer')
     if opts.with_cranial_cost:
         mixed=[k for k,v in vars(opts).items() if v and k not in ('package','system_renderer','test_package_resource','with_sampled_textures','with_cranial_cost')]
@@ -468,6 +459,7 @@ def main():
                         build=json.loads((exe.parent/'.aqua-preview.json').read_text(encoding='utf-8-sig'))
                         report['candidateBuild']={'version':build['version'],'id':build['buildId']}
                         report['rateSetting']=opts.test_package_idle_profile
+                        report['expectedMatureSha']=expected_mature_sha
                         good=good and report.get('floorCadence') is True and report.get('reductionExpected') is idle_expected
                         for row,marker in zip(rows,('a','a2')):
                             c=row.get('cadence') or {};j=report['jobWindows'].get(marker) or {};tap=row.get('touch') or {}
@@ -488,11 +480,11 @@ def main():
                         if not floor_pair:
                             try:
                                 from mature_floor_tail_report import review_tail_palettes
-                                report['tailContinuityOffline']=review_tail_palettes(exe.parent/'models'/'mature.glb',report.get('tailContinuity') or {})
+                                report['tailContinuityOffline']=review_tail_palettes(exe.parent/'models'/'mature.glb',report.get('tailContinuity') or {},expected_model=expected_mature_sha)
                             except (ValueError,KeyError,TypeError,ImportError,OSError) as error:
                                 report['tailContinuityOffline']={'passed':False,'error':str(error)}
                             good=good and report['tailContinuityOffline'].get('passed') is True and tail_sheet.is_file() and tail_sheet.read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
-                        good=good and binding.get('bound') is True and binding.get('modelSha256')=='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b' and binding.get('chartSha256')=='7314ba7c7230f072771826b111756691038aeb014ead2686739d603cd9700a59' and binding.get('maxUploadedVertexCount',0)>0 and actual_floor and handoffs
+                        good=good and binding.get('bound') is True and binding.get('modelSha256')==expected_mature_sha and binding.get('chartSha256')=='7314ba7c7230f072771826b111756691038aeb014ead2686739d603cd9700a59' and binding.get('maxUploadedVertexCount',0)>0 and actual_floor and handoffs
                     report.update({'passed':good,'hostPid':int(child.pid),'exitCode':result.value,'resourceErrors':resource_errors,'physicalInput':False,'screenFPS':None})
                     out=runtime/f'awake-sit-{int(child.pid)}';out.mkdir(exist_ok=False)
                     if sheet.is_file():shutil.copyfile(sheet,out/sheet.name)
@@ -583,7 +575,7 @@ def main():
                         touch=report.get('idleTouch') or {}
                         good=(report.get('idlePackageObserver') is True and report.get('ordinaryIdleProfile') is idle_expected
                             and ui.get('policyEnabled') is idle_expected and ui.get('modelBound') is idle_expected
-                            and report.get('idleProfile')==(('qm-quiet-30hz-mature-rounded' if opts.expect_rounded_dual_idle_profile else 'qm-quiet-30hz' if opts.expect_dual_idle_profile else 'q-quiet-30hz') if idle_expected else None)
+                            and report.get('idleProfile')==((HEEL_IDLE_PROFILE if opts.expect_mature_heel_support else 'qm-quiet-30hz-mature-rounded' if opts.expect_rounded_dual_idle_profile else 'qm-quiet-30hz' if opts.expect_dual_idle_profile else 'q-quiet-30hz') if idle_expected else None)
                             and u.get('policy')=='sampled' and u.get('failedUploads')==0 and u.get('completedUploads')==u.get('uniqueUploads')
                             and u.get('selectedSlots')==u.get('sampledSlots') and u.get('selectedSlots',0)>0
                             and touch.get('receipts')==1 and touch.get('accepted')==1 and touch.get('feedback',0)>0
@@ -633,7 +625,7 @@ def main():
                                 check=report['rearHairChecks']
                                 expected_labels=['initial','a-begin','a-end','b-begin','b-end','a2-begin','a2-end','mature','returnQ']
                                 if report.get('rearHairQuietIdleTrial') is not True or [x['label'] for x in check]!=expected_labels:raise RuntimeError('Incomplete combined paint windows')
-                                actual=[rear_receipt(x['receipt'],'mature' if x['label']=='mature' else 'chibi','painted',mature_sha=M_ROUNDED if opts.expect_rounded_dual_idle_profile else M) for x in check]
+                                actual=[rear_receipt(x['receipt'],'mature' if x['label']=='mature' else 'chibi','painted',mature_sha=expected_mature_sha if opts.expect_rounded_dual_idle_profile else M) for x in check]
                                 initial=actual[0]['modelEpoch']
                                 good=good and all(r['modelEpoch']==initial for r in actual[:7]) and initial<actual[-2]['modelEpoch']<actual[-1]['modelEpoch']
                             except (KeyError,TypeError,RuntimeError,IndexError) as err:
@@ -752,7 +744,7 @@ def main():
                             receipts=report.get('sampledSwitches') or []
                             if opts.expect_rear_hair:
                                 from rear_hair_review import verify_desk_switches, M, M_ROUNDED
-                                verify_desk_switches(receipts,opts.expect_rear_hair,mature_sha=M_ROUNDED if opts.expect_rounded_desk_model else M)
+                                verify_desk_switches(receipts,opts.expect_rear_hair,mature_sha=expected_mature_sha if opts.expect_rounded_desk_model else M)
                             expected={'chibi':((118,58) if opts.with_combined_q_desk_trial or opts.expect_combined_q_desk_package else (116,58)),'mature':(48,24)}
                             if {r.get('form') for r in receipts}!=set(expected) or any(r['policy']!='sampled' or r['failedUploads']!=0 or (r['textureSlots'],r['completedUploads'])!=expected[r['form']] or r['selectedSlots']!=r['uniqueUploads'] or r['uniqueUploads']!=r['completedUploads'] for r in receipts):raise RuntimeError('Desk form switch did not finish the sampled desktop material path for each actual model')
                         if opts.with_own_desk_chat:
@@ -849,7 +841,7 @@ def main():
                 elif opts.with_anatomical_cheek_path:
                     verify_cheek(ROOT, profile, int(result.value))
                 elif opts.with_anatomical_reading_page:
-                    verify_reading_page(ROOT, profile, int(result.value))
+                    verify_reading_page(ROOT, profile, int(result.value),expected_profile=HEEL_WALK_PROFILE if opts.expect_mature_heel_support else "r18-contact-phase-mature-rounded")
                 elif opts.with_anatomical_live_path:
                     slip=Path(profile)/'anatomical-live-result.json'
                     saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else {}
@@ -942,7 +934,8 @@ def main():
                         verify_ball_pointer(witness, runtime)
                         return result.value
                     marker=exe.parent/'models'/'walking-profile.json' if opts.package else None
-                    rounded_tail=bool(marker and marker.is_file() and json.loads(marker.read_text(encoding='utf-8-sig')).get('profile')=='r18-contact-phase-mature-rounded')
+                    marker_data=json.loads(marker.read_text(encoding='utf-8-sig')) if marker and marker.is_file() else {}
+                    rounded_tail=marker_data.get('matureSha256')=={'r18-contact-phase-mature-rounded':M_ROUNDED,HEEL_WALK_PROFILE:M_HEEL}.get(marker_data.get('profile')) and marker_data.get('profile') in ('r18-contact-phase-mature-rounded',HEEL_WALK_PROFILE)
                     for form in ('chibi','mature'):
                         entries={r['case']:r for r in witness['rows'] if r.get('form')==form}
                         expected={'actual rendered touch','opposite visible hand','owner nudge','chat cancellation','expired display frame'}

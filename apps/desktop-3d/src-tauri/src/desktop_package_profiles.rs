@@ -27,15 +27,15 @@ pub(super) fn configure(host:&mut DesktopHostState,app_id:&str,idle_observer:boo
                     .then(||walking_profile::admitted(&exe)).flatten()
             });
         }
-        if verification::anatomical_cheek_path()&&host.anatomical_rest_profile!=Some(walking_profile::CONTACT_PHASE_ROUNDED){
+        if verification::anatomical_cheek_path()&&!walking_profile::rounded_family(host.anatomical_rest_profile){
             return Err("Private cheek witness requires the exact reviewed rounded Mature/package pair.".into());
         }
         // Optional garment calibration, not a desk or walking grant. The existing floor witness
         // can read the same reviewed package. Every actual model load is checked again below.
-        if host.walking_profile==Some(walking_profile::CONTACT_PHASE_ROUNDED)||floor_witness{
+        if walking_profile::rounded_family(host.walking_profile)||floor_witness{
             host.mature_floor_rest=std::env::current_exe().ok().is_some_and(|exe|{
-                let pair=host.walking_profile.or_else(||(floor_witness&&combined_q_marker_in_package(&exe)).then(||walking_profile::admitted(&exe)).flatten());
-                pair==Some(walking_profile::CONTACT_PHASE_ROUNDED)&&model_chart::mature_floor_rest(&exe).is_some()
+                let pair=host.walking_profile.or_else(||if floor_witness{host.anatomical_rest_profile}else{None});
+                walking_profile::rounded_family(pair)&&model_chart::mature_floor_rest(&exe).is_some()
             });
         }
         if walk_verification::package_args(&args)&&host.walking_profile.is_none(){return Err("此包没有经过复核的普通散步配置。".into());}
@@ -55,7 +55,7 @@ pub(super) fn configure(host:&mut DesktopHostState,app_id:&str,idle_observer:boo
             std::env::current_exe().ok().and_then(|exe|idle_args.as_ref().and_then(|a|idle_profile::admitted(&exe,a,idle_observer,host.walking_profile,host.rear_hair_quiet_idle_trial)))
         }else{None};
         host.ordinary_idle_profile=idle.is_some();
-        host.ordinary_idle_dual=matches!(idle,Some(idle_profile::DUAL_PROFILE|idle_profile::ROUNDED_DUAL_PROFILE));
+        host.ordinary_idle_dual=matches!(idle,Some(idle_profile::DUAL_PROFILE|idle_profile::ROUNDED_DUAL_PROFILE|idle_profile::HEEL_DUAL_PROFILE));
     }
     if std::env::args().any(|a| a=="--with-combined-q-desk-trial"){
         if !host.preview_air_ball || !combined_q_desk_trial_check(){
