@@ -775,7 +775,8 @@ def main():
                     if opts.with_held_drag_response:
                         verify_held_drag(json.loads(receipt['report']), Path(profile), runtime)
                         return result.value
-                    verify_packaged_editor_report(json.loads(receipt['report']))
+                    report=json.loads(receipt['report']);verify_packaged_editor_report(report)
+                    (runtime/'desktop-editor-routing.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf8')
                     print('Verified both packaged forms: native opaque/blank/failure/timeout/late/recovery routing and 12 scale anchors.',flush=True)
                 if opts.with_q_courtesy:
                     verify_q_courtesy(ROOT, profile, int(result.value), exe)
