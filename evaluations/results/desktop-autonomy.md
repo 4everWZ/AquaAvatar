@@ -696,6 +696,10 @@ Q 在地面站稳后，动作栏的「小桌边歇会儿」会摆出一张深蓝
 
 Q 的同类回应在真实地坐小憩源姿已有两侧袖面及投影候选，但两次普通入口的采集未留下可复核的睁眼原图和完整回执。此试验已撤回启用，不计为日用行为。保留 M 已通过的两侧回复。[Q 试验及实际采集限制](../../.local/reviews/motion-acquisition/wake-side-ordinary/q-accepted-wake/study.md)。
 
+首个新增量方案的真实 Q 单场（`9579478`）在窗口启动时因尚不可访问 localStorage 退出，没有进入小憩或实际点击；留下了独立 run 和 failure 记录，未获得可辨新动作。修复采集器只在初始页面等待可用存储，实际提交仍严格校验；未重跑该场。独立审片器只接受已完整落盘的场景，以真正成功的绘制、精确模型和原像素关联各阶段，另可复核旧真实 M 的离线格式样本，但不会把它称作新原生试验。[本次实际拒绝及独立日志](../../.local/reviews/motion-acquisition/wake-side-ordinary/q-accepted-wake/native-durable-9579478-Q-L/observer-exit.txt) · [增量采集协议](../../.local/reviews/motion-acquisition/wake-side-ordinary/q-accepted-wake/durable-acquisition.md)。
+
+在独立合成浏览器场景中另实跑 Chromium：初始空文档的存储确不可用，映射到自有回环页后握手成功。两张实际 400×325 RGBA 画布逐块保存，第三张传输中关闭真实 CDP 连接，49.3 ms 后明确拒绝，前两张及各矩阵完整，第三张未被误记完成。此证据只针对传输和保存，审片器明确拒绝当成真实角色唤醒。[实际浏览器传输验证](../../.local/reviews/motion-acquisition/wake-side-ordinary/q-accepted-wake/synthetic-browser-transport/study.md)。
+
 在上述右袖的同一次唤醒中，尾部降低后，两胫之间的浅蓝竖条仍清楚可见。原始屏幕中，中央从裙缘后露出的带状区由约 84 延长到 107 CSS 像素；两叶更接近脚后，但中央的下缘仍横平。已选正面原画同样露出珠紫色腹部，区别在于它在踝后收成两瓣，中央透出背景。这里仍是待修的尾腹造型。 [同次三个时刻的原图与表面归因](../../.local/reviews/reading-attention/column-visual-diagnosis/wake-ordinary/settled-followup/study.md)。
 
 ### 普通夜间启动、真实活动道具与 Windows 拖边
