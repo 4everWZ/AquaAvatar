@@ -259,6 +259,8 @@ Windows 144 DPI 原生 WebView2 在隔离桌面经过自有底窗验证：两形
 
 修正后的同一零参数菜单在固定试用版 `488b459` 中完成一次真实发泡：第一帧的时间点还早于释放，新球不动；下一帧角色间隔 139.4 ms，球只走实际属于它的 4.7 ms。在 123 个真实物理子步内，球于 0.744 s 抵达画面右侧外叶的实际蒙皮面，约 0.194 s 后收起，总计约 0.94 s。破裂首个已提交姿态与相交子步时间戳完全相同。没有人物触摸或新增对话。[本次发射、命中与收起的原始回执](../../.local/reviews/motion-acquisition/fluke-bubble-ordinary/owned-time-native/actual-bubble.json)。
 
+首次玩尾叶气泡时才需要建立蒙皮查询表。分支源码跳过不含尾叶骨权重的网格，将每个用到的顶点最多四条骨权重连续存放；三角形顺序和遮挡规则不变。在 Windows Node 24 中用固定包的真实 Q 和圆钝常规版 GLB，各做三对独立进程冷启动，Q 的建表耗时由 48.8–58.7 ms 降至 23.1–28.5 ms，常规版由 25.4–26.6 ms 降至 14.4–14.8 ms。回收后由表持有的 V8 堆和数组缓冲增量分别由约 5.83 降至 3.58 MiB、由 2.34 降至 1.40–1.49 MiB。两形各三个姿态、两侧叶尖的球面和射线结果与原实现逐项一致；另回放上面的 Q 菜单，123 次查询仍只命中同一三角面一次。此处测的是首次建表，不是整窗延迟或帧率。[逐进程测量](../../.local/reviews/motion-acquisition/fluke-bubble-ordinary/probe-cost/cold-process.json) · [真实两形态接触对照](../../.local/reviews/motion-acquisition/fluke-bubble-ordinary/probe-cost/source-equivalence.json)。
+
 ### 手拨浮泡与打断
 
 **鼠标直接拨球。** 分支候选 `917b5c1` 在同一 Windows WebView2 进程切换两形态，分别在 Aqua 的手伸到前，用自有窗口的真实鼠标消息按下、松开主人刚放的球。Q 和常规版的球投影直径约 16.2、18.4 DIP；两次都命中可见球面，球心各移动 10 cm，每个球只接受一次。两次均没有角色触摸、拖动、开聊或新增对话。常规版收球后，同一屏幕点再次按下和松开均无命中，窗口恢复透传。此项以实际收到的子窗输入和物体回执验收，未移动全局鼠标。旧固定版 `82fe6c0` 只有菜单拨球。[两形态原生回执](../../.local/reviews/runtime/hand-play-initiative/direct-pointer/paired-917b5c1.json)。合并拖动后的 `35adbb5` 和本次固定版 `e711167` 均在两形态通过。[本次固定版的逐次命中回执](../../.local/reviews/runtime/hand-play-initiative/direct-pointer/actual-native.json)。

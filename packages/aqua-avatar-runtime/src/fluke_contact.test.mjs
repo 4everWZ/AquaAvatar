@@ -33,6 +33,28 @@ test('sphere hits a genuinely blended fluke, not the same XY behind it or an unr
   assert.equal(createFlukeProbe({...model,meshes:[{primitives:[{...base,targets:[{posDelta:[0,0,.2,0,0,0,0,0,0]}]}]}]}),null);
 });
 
+test('group-boundary faces share skin vertices while opaque non-leaf faces only occlude the full ray',()=>{
+  const points=[[0,0,0],[1,0,0],[0,1,0],[3,0,0],[3,1,0],[1.5,-1,.4],[4,-1,.4],[3,2,.4],[999,0,0]];
+  const skin={joints:[0,1],ibms:[I(),I()]};
+  const prim={pos:points.flat(),mat:0,joints:points.flatMap((_,i)=>[i>=5&&i<=7?1:0,0,0,0]),
+    weights:points.flatMap(()=>[1,0,0,0]),idx:[...Array.from({length:64},()=>[0,1,2]).flat(),1,3,4,5,6,7]};
+  const asset={nodes:[{name:'Q fluke.L',parent:-1},{name:'tail_shaft',parent:-1}],skins:[skin],
+    materials:[{doubleSided:false}],meshes:[{primitives:[prim]}]};
+  const leaf=createFlukeProbe(asset),full=createFlukeProbe(asset,{tailMesh:0,tailPrimitive:0});
+  const still=[I(),I()],uncovered=[I(),T(10,0,0)],eye=[2.4,.1,1],down=[0,0,-1];
+  for(const probe of [leaf,full]){
+    assert.equal(probe.triangles,65);
+    assert.deepEqual(probe.outside(still,1),[3,0,0]); // Neither the occluder nor the dangling x=999 is an outer leaf.
+    const hit=probe.query(still,[2.4,.1,.01],.02);
+    assert.equal(hit.triangle,64);assert.deepEqual(hit.indices,[1,3,4]);
+    assert.equal(probe.query(still,[2.4,.1,.4],.01),null);
+  }
+  const exposed=leaf.ray(still,eye,down);
+  assert.equal(exposed.triangle,64);
+  assert.equal(full.ray(still,eye,down),null);
+  assert.deepEqual(full.ray(uncovered,eye,down),exposed);
+});
+
 function transform(m,p){return [0,1,2].map(k=>m[k]*p[0]+m[k+4]*p[1]+m[k+8]*p[2]+m[k+12]);}
 // Independent material-based landmark. Apply inverse binds and posed matrices directly
 // to every witness vertex, separately from the probe's flags, group bounds and caches.

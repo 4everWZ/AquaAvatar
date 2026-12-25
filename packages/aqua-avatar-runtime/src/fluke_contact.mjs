@@ -74,39 +74,58 @@ export function createFlukeProbe(asset,{tailMesh=null,tailPrimitive=0}={}){
     const full=tailMesh!==null&&mi===tailMesh&&pi===tailPrimitive;if(tailMesh!==null&&!full)continue;
     if(!p.joints||!p.weights||!p.pos)continue;
     const nv=p.pos.length/3,indices=p.idx,ni=indices?.length??nv;
-    const eligible=new Uint8Array(nv);
+    // Most clothing, face and hair primitives contain no fluke joint. A cheap
+    // pass over joint indices can exclude them without scanning weights or allocating.
+    if(!full){
+      let hasFluke=false;for(let j=0;j<p.joints.length;j++)if(flags[p.joints[j]]){hasFluke=true;break;}
+      if(!hasFluke)continue;
+    }
+    const eligible=new Uint8Array(nv);let eligibleCount=0;
     for(let i=0;i<nv;i++){
       let fluke=0,all=0;
       for(let j=4*i;j<4*i+4;j++){const w=p.weights[j];if(w>0){all+=w;if(flags[p.joints[j]])fluke+=w;}}
-      eligible[i]=+(all>0&&fluke/all>=.5);
+      eligible[i]=+(all>0&&fluke/all>=.5);eligibleCount+=eligible[i];
     }
-    if(!full&&!eligible.some(Boolean))continue;
+    if(!full&&!eligibleCount)continue;
     // Reject unsupported deformers explicitly rather than emitting a false physical hit.
     if(p.targets?.some(t=>t.posDelta?.some((v,i)=>eligible[Math.floor(i/3)]&&v!==0)))return null;
-    const influences=new Array(nv), positions=new Float64Array(3*nv), stamps=new Uint32Array(nv);
-    const data={mi,pi,influences,positions,stamps,eligible};blocks.push(data);let group;
-    function vertex(i){
-      if(influences[i])return influences[i];const a=[],x=p.pos[3*i],y=p.pos[3*i+1],z=p.pos[3*i+2];
-      let total=0;
-      for(let j=4*i;j<4*i+4;j++)if(p.weights[j]>0)total+=p.weights[j];
-      for(let j=4*i;j<4*i+4;j++){
-        const w=p.weights[j]/total;if(!(w>0))continue;
-        const k=p.joints[j],m=skin.ibms[k];if(!m)throw Error('missing inverse bind for a whale fluke');
-        a.push([skin.joints[k],m[0]*x+m[4]*y+m[8]*z+m[12],m[1]*x+m[5]*y+m[9]*z+m[13],m[2]*x+m[6]*y+m[10]*z+m[14],w]);
+    // Keep only four packed influences per potentially referenced vertex. Source vertex
+    // order and arithmetic are unchanged; a zero slot is not part of any accepted face.
+    const cap=full?nv:eligibleCount,slots=new Uint32Array(nv),bones=new Uint32Array(4*cap),
+      values=new Float64Array(16*cap),positions=new Float64Array(3*nv),stamps=new Uint32Array(nv);
+    const data={mi,pi,slots,bones,values,positions,stamps,eligible};blocks.push(data);
+    // A vertex shared by adjacent triangles extends their group bounds only once.
+    // Bone ids and vertex slots are 1-based in the tables; zero means absent.
+    const seen=new Uint32Array(nv);let used=0,group,groupId=0;
+    function extendVertex(i){
+      if(seen[i]===groupId)return;seen[i]=groupId;
+      let slot=slots[i],b;
+      if(!slot){
+        slots[i]=slot=++used;b=4*(slot-1);
+        const x=p.pos[3*i],y=p.pos[3*i+1],z=p.pos[3*i+2],first=4*i;
+        let total=0;for(let j=first;j<first+4;j++)if(p.weights[j]>0)total+=p.weights[j];
+        for(let j=first;j<first+4;j++){
+          const w=p.weights[j]/total;if(!(w>0))continue;
+          const k=p.joints[j],m=skin.ibms[k];if(!m)throw Error('missing inverse bind for a whale fluke');
+          const off=4*b;bones[b++]=skin.joints[k]+1;
+          values[off]=m[0]*x+m[4]*y+m[8]*z+m[12];values[off+1]=m[1]*x+m[5]*y+m[9]*z+m[13];
+          values[off+2]=m[2]*x+m[6]*y+m[10]*z+m[14];values[off+3]=w;
+        }
       }
-      influences[i]=a;return a;
+      const first=4*(slot-1);for(b=first;b<first+4&&bones[b];b++){
+        const node=bones[b]-1;let bound=group.local.get(node);if(!bound){bound=box();group.local.set(node,bound);}
+        const j=4*b;extend(bound,values[j],values[j+1],values[j+2]);
+      }
     }
     for(let i=0;i+2<ni;i+=3){
       const a=indices?indices[i]:i,b=indices?indices[i+1]:i+1,c=indices?indices[i+2]:i+2;
       const leaf=Boolean(eligible[a]&&eligible[b]&&eligible[c]);
       if(!full&&!leaf)continue;
       if(!group||group.triangles.length===64){
-        group={data,triangles:[],local:new Map(),bounds:box(),stamp:0};groups.push(group);
+        group={data,triangles:[],local:new Map(),bounds:box(),stamp:0};groups.push(group);groupId++;
       }
       group.triangles.push([a,b,c,i/3,leaf]);if(leaf)ntri++;
-      for(const v of [a,b,c])for(const [node,x,y,z] of vertex(v)){
-        if(!group.local.has(node))group.local.set(node,box());extend(group.local.get(node),x,y,z);
-      }
+      extendVertex(a);extendVertex(b);extendVertex(c);
     }
   }
   if(!ntri)return null;
@@ -115,8 +134,9 @@ export function createFlukeProbe(asset,{tailMesh=null,tailPrimitive=0}={}){
     const offset=3*i, p=data.positions;
     if(data.stamps[i]!==stamp){
       let x=0,y=0,z=0;
-      for(const [n,a,b,c,w] of data.influences[i]){
-        const m=current[n];x+=w*(m[0]*a+m[4]*b+m[8]*c+m[12]);y+=w*(m[1]*a+m[5]*b+m[9]*c+m[13]);z+=w*(m[2]*a+m[6]*b+m[10]*c+m[14]);
+      const at=4*(data.slots[i]-1);for(let k=at;k<at+4&&data.bones[k];k++){
+        const j=4*k,a=data.values[j],b=data.values[j+1],c=data.values[j+2],w=data.values[j+3];
+        const m=current[data.bones[k]-1];x+=w*(m[0]*a+m[4]*b+m[8]*c+m[12]);y+=w*(m[1]*a+m[5]*b+m[9]*c+m[13]);z+=w*(m[2]*a+m[6]*b+m[10]*c+m[14]);
       }
       const v=elastic?elastic.warpVertex(data.mi,data.pi,i,[x,y,z]):[x,y,z];
       p[offset]=v[0];p[offset+1]=v[1];p[offset+2]=v[2];data.stamps[i]=stamp;
@@ -133,7 +153,7 @@ export function createFlukeProbe(asset,{tailMesh=null,tailPrimitive=0}={}){
   function outside(world,side,profile=null){
     if(!Array.isArray(world)||!(side===-1||side===1))return null;pose(world,profile);
     let extent=-Infinity,best=null;
-    for(const d of blocks)for(let i=0;i<d.influences.length;i++)if(d.influences[i]&&d.eligible[i]){
+    for(const d of blocks)for(let i=0;i<d.slots.length;i++)if(d.slots[i]&&d.eligible[i]){
       const p=skinVertex(d,i),value=p[0]*side;if(value>extent){extent=value;best=p;}
     }
     return best?Array.from(best):null;
