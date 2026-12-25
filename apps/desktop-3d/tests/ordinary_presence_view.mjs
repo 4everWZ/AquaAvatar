@@ -447,12 +447,35 @@ async function observeFormRecovery(start){
  }
 }
 
+async function observeSkinContactBinding(start){
+ const rollback=process.argv.includes('--skin-rollback'),argv=['--figure-finish=skin-contact',...(rollback?['--full-rate']:[])],K=JSON.stringify('__aquaOrdinarySkinContactBinding'),bp=[],forms=[];
+ const idleProfile=expectedProfile===HEEL_CONTACT_PHASE_PROFILE?'qm-quiet-30hz-mature-heel-support':'qm-quiet-30hz-mature-rounded';
+ const status=async()=>{const q=await call('Runtime.evaluate',{expression:"window.__TAURI__.core.invoke('desktop_status').then(s=>({verifying:s.verifying,observer:s.idlePackageObserver===true,ordinary:s.ordinaryBodyPackage,walking:s.walkingProfile,finish:s.figureFinish,idleProfile:s.idleProfile??null,nativeForm:s.chat.world_state.form}))",returnByValue:true,awaitPromise:true});assert.ok(!q.exceptionDetails);return q.result.value;};
+ const needStatus=(s,form)=>assert.ok(s.verifying===false&&!s.observer&&s.ordinary===true&&s.walking===expectedProfile&&s.finish==='skin-contact'&&s.idleProfile===(rollback?null:idleProfile)&&s.nativeForm===form,'ordinary exact user flag qualification '+JSON.stringify(s));
+ async function watch(marker,body){const source=await fs.readFile(new URL('../src/desktop.mjs',import.meta.url),'utf8'),lines=source.split(/\r?\n/),ids=lines.flatMap((l,i)=>l.includes(marker)?[i]:[]);assert.equal(ids.length,1);const r=await call('Debugger.setBreakpointByUrl',{urlRegex:'desktop[.]mjs$',lineNumber:ids[0],condition:`(()=>{const o=window[${K}];if(!o)return false;${body};return false})()`});bp.push(r.breakpointId);assert.equal(r.locations.length,1);const loc=r.locations[0],actual=await call('Debugger.getScriptSource',{scriptId:loc.scriptId});assert.ok(actual.scriptSource.split(/\r?\n/)[loc.lineNumber]?.includes(marker));}
+ const observe=async form=>{
+  const a=await until(()=>view(`window[${K}].draws.filter(d=>d.form===${JSON.stringify(form)})`),r=>r.length>=2&&r.at(-1).timestamp>r[0].timestamp,8000),d=a.at(-1),s=await status();needStatus(s,form);
+  assert.ok(d.ordinary&&d.visits&&d.contactPhase&&d.figureFinish==='skin-contact'&&d.modelBound===!rollback&&d.idleEnabled===!rollback&&d.courtesy===(form==='chibi')&&d.cranial&&d.source===walkingModelDigest(expectedProfile,form));
+  forms.push({form,native:s,draws:a.length,submitted:d});await capture(form==='chibi'?'skin-Q':'skin-M');return d;
+ };
+ let failure=null;
+ try{
+  assert.equal(start.form,'chibi');needStatus(await status(),'chibi');await view(`window[${K}]={draws:[],bindings:[],lastAt:0}`);await call('Debugger.enable');
+  await watch('engine.setQAffectionEnabled(qAffectionReady,',`if(o.bindings.length<4)o.bindings.push({next,digest,epoch:deskModelEpoch,qAffectionReady})`);
+  await watch('if(drew===true&&view===renderer&&canvas.isConnected&&floorSitOwner.needsRestoredDraw())',`const t=performance.now();if(drew!==true||view!==renderer||!canvas.isConnected||!active()||t-o.lastAt<120||o.draws.length>=80)return false;o.lastAt=t;o.draws.push({form,epoch:deskModelEpoch,timestamp:displayPose.timestampMs,figureFinish:view.figureFinish,ordinary:walking.ordinary,visits:walking.ordinaryVisits,contactPhase:walking.contactPhase(form),modelBound:idleModelBound,idleEnabled:ordinaryIdleProfile,courtesy:typeof courtesyChart==='function',cranial:modelDynamics.cranial,source:form==='chibi'?rearHairReceipt().sourceSha256:o.bindings.findLast(b=>b.next===form&&b.epoch===deskModelEpoch)?.digest})`);
+  const q=await observe('chibi');await key('F2','F2',113);await until(read,x=>x.editing);await key('f','KeyF',70);await until(read,x=>x.ready&&x.form==='mature'&&x.editing,15000);await key('Escape','Escape',27);await until(read,x=>!x.editing);const m=await observe('mature');assert.ok(m.epoch>q.epoch);
+ }catch(e){failure=String(e);throw e;}finally{
+  await fs.writeFile(path.join(out,'ordinary-skin-contact-binding.json'),JSON.stringify({argv,forms,passed:!failure,failure,scope:'Real ordinary user flags, own actual successful submitted form draws and native status; not 30Hz timing or physical input'},null,2));for(const breakpointId of bp)await call('Debugger.removeBreakpoint',{breakpointId}).catch(()=>{});await call('Debugger.disable').catch(()=>{});
+ }
+}
+
 let courtesyWitness=null;
 try{
  await call('Page.enable');const start=await until(read,x=>x?.ready&&x.life&&x.visible==='visible'&&x.w>100&&x.h>100,28000);
  assert.notEqual(start.life,'小憩','Opening the ordinary companion restored a legacy unattended nap');
  const rows=[{t:0,...start}];
  if(['--with-local-functions','--with-local-play'].includes(mode)){const {observeOrdinaryLocalFunctions}=await import('./ordinary_local_functions.mjs');await observeOrdinaryLocalFunctions({mainTransport:localTransport,mainTarget:target,port,out,playOnly:mode==='--with-local-play',matureReadingOnly:process.argv.includes('--mature-reading-only'),validTiming:()=>!unexpectedPrivatePause});}
+ else if(mode==='--with-skin-contact-binding'){await observeSkinContactBinding(start);process.exitCode=0;}
  else if(mode==='--with-form-recovery'){await observeFormRecovery(start);process.exitCode=0;}
  else if(mode==='--with-window-layout'){await observeWindowLayout(start);process.exitCode=0;}else{
  const qBinding=mode==='--with-q-binding'?await beginQBinding():null;

@@ -62,6 +62,11 @@ export function createAirContactPatch(gl){
   }};
 }
 
+// Same decoding for the native 1px/row hit and the one-shot visible layout mask.
+export function contactPart(data,i=0){
+  const r=data[i],g=data[i+1],b=data[i+2],alpha=data[i+3];
+  return alpha<=6?null:r>=126&&r<=129&&g<=1&&b>=126&&b<=129?'hand-ball':r>240&&g>240&&b>240?'prop':r>240?'head':b>240?'tail':g>240?'body':null;
+}
 export function createContactReader(gl) {
   const fb=gl.createFramebuffer(),color=gl.createRenderbuffer(),depth=gl.createRenderbuffer(),rgba=new Uint8Array(4);
   const previous=gl.getParameter(gl.FRAMEBUFFER_BINDING);
@@ -79,7 +84,7 @@ export function createContactReader(gl) {
   function dispose(){gl.deleteRenderbuffer(depth);gl.deleteRenderbuffer(color);gl.deleteFramebuffer(fb);}
   function decode(data,i=0){
     const r=data[i],g=data[i+1],b=data[i+2],alpha=data[i+3];
-    const part=alpha<=6?null:r>=126&&r<=129&&g<=1&&b>=126&&b<=129?'hand-ball':r>240&&g>240&&b>240?'prop':r>240?'head':b>240?'tail':g>240?'body':null;
+    const part=contactPart(data,i);
     const detail=regionForCode(part==='tail'?g:b,part);
     return detail?{part,alpha,detail}:{part,alpha};
   }

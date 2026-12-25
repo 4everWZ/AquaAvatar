@@ -18,7 +18,7 @@ export function selectWalking(status){
   const trial=review?.mode==='package'?null:review;
   const qCruiseMode=trial?.form==='chibi'&&['qslow','qstride'].includes(trial.mode)?trial.mode:undefined;
   const support=ordinary||trial?.mode==='support'||(trial?.mode==='footfall'&&trial.form==='mature')||qCruiseMode!==undefined;
-  // Native sets ordinaryBodyPackage only inside the admitted package/profile, with zero flags.
+  // Native sets ordinaryBodyPackage only inside the admitted package/profile and its exact normal quality/rate arguments.
   const ordinaryVisits=ordinary&&!review&&descriptor?.visits===true&&
     status?.ordinaryBodyPackage===true&&status?.ownDeskCandidate===true&&status?.verifying===false;
   return Object.freeze({ordinary,ordinaryVisits,support,qCruiseMode,body:trial?.mode==='body',profile:ordinary?profile:null,

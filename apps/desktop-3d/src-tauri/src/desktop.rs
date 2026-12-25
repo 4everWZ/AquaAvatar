@@ -514,7 +514,7 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     if let Some(profile)=state.walking_profile{
         result["walkingProfile"]=profile.into();
         let args=std::env::args().skip(1).collect::<Vec<_>>();
-        result["ordinaryBodyPackage"]=args.is_empty().into();
+        result["ordinaryBodyPackage"]=idle_profile::normal_args(&args).into();
         let classic=rear_hair::classic(&args);
         if state.reviewed_rear_hair||classic{result["rearHairPaint"]=serde_json::json!({"available":state.reviewed_rear_hair,"enabled":state.reviewed_rear_hair&&!classic,"classic":classic,"chartSha256":rear_hair::CHART_SHA,"quietIdleTrial":state.rear_hair_quiet_idle_trial});}
     }

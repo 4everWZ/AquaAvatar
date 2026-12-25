@@ -131,6 +131,25 @@ def compare_settled_floor_pair(active,full):
         rows.append((a['form'],*(round(v,1) for v in rates+cpu)))
     return rows
 
+def verify_skin_finish(report,windows,mature_sha,runtime,idle_file):
+    """Actual same-finish frame receipts and native pair image retention."""
+    import io
+    from PIL import Image
+    rows=report['finishEvidence']
+    need(report.get('figureFinish')=='skin-contact' and [r['form'] for r in rows]==['chibi','mature'],'Missing same-finish actual form receipts')
+    expected={'chibi':Q,'mature':mature_sha}
+    valid=True
+    for row in rows:
+        form=row['form'];normal=row.pop('normalPng',None)
+        if normal:
+            raw=base64.b64decode(normal,validate=True)
+            with Image.open(io.BytesIO(raw)) as im:
+                im.load()
+                need(im.format=='PNG' and im.size==tuple(row['raster']) and im.getchannel('A').getextrema()[1]>0,'Incorrect actual finish raster')
+            name=f'{idle_file}-{form}.png';(runtime/name).write_bytes(raw);row['png']=name
+        valid=valid and row.get('passed') is True and row.get('figureFinish')=='skin-contact' and row.get('sourceSha256')==expected[form] and row.get('scope')=='body-layout' and row.get('sameRaster') is True and row.get('shadowPixels',0)>0 and row.get('shadow',{}).get('part') is None and row.get('shadow',{}).get('editorHit') is False and row.get('background',{}).get('part') is None and row.get('background',{}).get('editorHit') is False and row.get('body',{}).get('part') in ('head','body','tail') and row.get('body',{}).get('editorHit') is True and bool(normal)
+    return valid and all((w.get('poseEvidence') or {}).get('figureFinish')=='skin-contact' for w in windows if w['visible'])
+
 if __name__=='__main__':
     import json,sys
     if len(sys.argv)!=3:raise SystemExit('usage: rear_hair_review.py active.json rollback.json')

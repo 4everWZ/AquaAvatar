@@ -44,6 +44,7 @@ test('ordinary package marker independent from observer, rollback and other QA',
 test('dual marker requires both original walking assets and the same paint path; old Q-only never admits M',()=>{
  const valid={idleProfile:DUAL_IDLE_PROFILE,walkingProfile:'r18-flow-ground-walk',rearHairPaint:{available:true,enabled:true,classic:false,quietIdleTrial:true},ownDeskCandidate:true,combinedQDeskPackage:true,verifying:false,figureFinish:'painted'};
  assert.deepEqual(selectOrdinaryIdle(valid),{observer:false,enabled:true});
+ assert.equal(selectOrdinaryIdle({...valid,figureFinish:'skin-contact'}).enabled,false);
  assert.deepEqual(selectOrdinaryIdle({...valid,verifying:true,idlePackageObserver:true}),{observer:true,enabled:true});
  for(const bad of [{walkingProfile:null},{rearHairPaint:null},{rearHairPaint:{...valid.rearHairPaint,enabled:false,classic:true}},{rearHairPaint:{...valid.rearHairPaint,quietIdleTrial:false}},{idleProfile:null},{groundWalkCheck:{mode:'package'}},{matureDeskTrial:true},{resourceCheck:true},{verifying:true}]){
   assert.equal(selectOrdinaryIdle({...valid,...bad}).enabled,false);
@@ -75,7 +76,7 @@ test('rounded dual quiet policy belongs to its own contact-phase pair only',()=>
  const valid={idleProfile:ROUNDED_DUAL_IDLE_PROFILE,walkingProfile:'r18-contact-phase-mature-rounded',rearHairPaint:{available:true,enabled:true,classic:false,quietIdleTrial:true},ownDeskCandidate:true,combinedQDeskPackage:true,verifying:false,figureFinish:'painted'};
  assert.equal(selectOrdinaryIdle(valid).enabled,true);
  assert.equal(selectOrdinaryIdle({...valid,verifying:true,idlePackageObserver:true}).enabled,true);
- for(const bad of [{walkingProfile:'r18-contact-phase'},{walkingProfile:'r18-flow-ground-walk'},{idleProfile:DUAL_IDLE_PROFILE},{rearHairPaint:null},{groundWalkCheck:{mode:'package'}},{matureDeskTrial:true},{verifying:true},{figureFinish:'skin-contact'}]) assert.equal(selectOrdinaryIdle({...valid,...bad}).enabled,false);
+ for(const bad of [{walkingProfile:'r18-contact-phase'},{walkingProfile:'r18-flow-ground-walk'},{idleProfile:DUAL_IDLE_PROFILE},{rearHairPaint:null},{groundWalkCheck:{mode:'package'}},{matureDeskTrial:true},{verifying:true},{figureFinish:'skin-only'},{figureFinish:'unknown'}]) assert.equal(selectOrdinaryIdle({...valid,...bad}).enabled,false);
  assert.equal(idleModelDigest(ROUNDED_DUAL_IDLE_PROFILE,'mature'),'b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b');
  assert.equal(idleModelDigest(ROUNDED_DUAL_IDLE_PROFILE,'chibi'),idleModelDigest(DUAL_IDLE_PROFILE,'chibi'));
  assert.equal(idleModelDigest(ROUNDED_DUAL_IDLE_PROFILE,'toString'),null);
@@ -146,4 +147,20 @@ test('heel quiet profile is exact to its paired walk marker and calibrated sourc
  assert.equal(idleModelDigest(HEEL_DUAL_IDLE_PROFILE,'mature'),MATURE_HEEL_SUPPORT_SHA);
  assert.equal(idleModelDigest(HEEL_DUAL_IDLE_PROFILE,'chibi'),idleModelDigest(DUAL_IDLE_PROFILE,'chibi'));
  assert.equal(idleModelDigest(HEEL_DUAL_IDLE_PROFILE,'unknown'),null);
+});
+
+test('explicit same rounded-pair skin-contact may quiet; full-rate/missing model marker and other QA remain independent',async()=>{
+ const {HEEL_DUAL_IDLE_PROFILE}=await import('./idle_cadence.mjs');
+ const {HEEL_CONTACT_PHASE_PROFILE,ROUNDED_CONTACT_PHASE_PROFILE}=await import('./walking_profile.mjs');
+ for(const [idleProfile,walkingProfile] of [[ROUNDED_DUAL_IDLE_PROFILE,ROUNDED_CONTACT_PHASE_PROFILE],[HEEL_DUAL_IDLE_PROFILE,HEEL_CONTACT_PHASE_PROFILE]]){
+  const valid={idleProfile,walkingProfile,ownDeskCandidate:true,combinedQDeskPackage:true,verifying:false,ordinaryBodyPackage:true,figureFinish:'skin-contact',rearHairPaint:{available:true,enabled:true,classic:false,quietIdleTrial:true}};
+  assert.deepEqual(selectOrdinaryIdle(valid),{observer:false,enabled:true});
+  assert.deepEqual(selectOrdinaryIdle({...valid,verifying:true,idlePackageObserver:true,ordinaryBodyPackage:false}),{observer:true,enabled:true});
+  for(const bad of [{idleProfile:null},{figureFinish:'skin-only'},{walkingProfile:'wrong'},{rearHairPaint:null},{resourceCheck:true},{matureDeskTrial:true},{combinedQDeskTrial:true},{groundWalkCheck:{mode:'package'}},{verifying:true}]){
+   assert.equal(selectOrdinaryIdle({...valid,...bad}).enabled,false);
+  }
+  const rollback={...valid,idleProfile:null};
+  assert.deepEqual(selectOrdinaryIdle(rollback),{observer:false,enabled:false});
+  assert.deepEqual(selectOrdinaryIdle({...rollback,verifying:true,idlePackageObserver:true}),{observer:true,enabled:false});
+ }
 });

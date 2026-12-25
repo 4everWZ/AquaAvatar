@@ -84,9 +84,12 @@ export function selectOrdinaryIdle(status){
    ||status?.idleProfile===ROUNDED_DUAL_IDLE_PROFILE&&status.walkingProfile===ROUNDED_CONTACT_PHASE_PROFILE
    ||status?.idleProfile===HEEL_DUAL_IDLE_PROFILE&&status.walkingProfile===HEEL_CONTACT_PHASE_PROFILE;
  const named=status?.idleProfile==='q-quiet-30hz'||paired&&p?.available===true&&p.enabled===true&&p.classic===false&&p.quietIdleTrial===true;
+ // Skin-contact is scoped to the already admitted current rounded pair, not
+ // a second scheduler, unverified legacy body or general quality bypass.
+ const finish=status?.figureFinish==='painted'||status?.figureFinish==='skin-contact'&&paired&&[ROUNDED_DUAL_IDLE_PROFILE,HEEL_DUAL_IDLE_PROFILE].includes(status.idleProfile);
  const enabled=named&&status.ownDeskCandidate===true&&status.combinedQDeskPackage===true&&
    status.matureDeskTrial!==true&&status.combinedQDeskTrial!==true&&status.resourceCheck!==true&&!status.groundWalkCheck&&
-   (status.verifying===false||observer)&&status.figureFinish==='painted';
+   (status.verifying===false||observer)&&finish;
  return {observer:!!observer,enabled:!!enabled};
 }
 export function ordinaryIdleBody(frame,{modelBound,permitKnown,geometryKnown}={}){

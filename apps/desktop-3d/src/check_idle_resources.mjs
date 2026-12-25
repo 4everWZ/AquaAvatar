@@ -1,4 +1,5 @@
 // Native non-input QA only. The installed companion does not start this fixture.
+import {editorInkSnapshot} from './pet_gesture.mjs';
 import {DUAL_IDLE_PROFILE,ROUNDED_DUAL_IDLE_PROFILE,HEEL_DUAL_IDLE_PROFILE} from './idle_cadence.mjs';
 export async function checkIdleResources(h){
     const {invoke,controls,idleTrace,resourceIdle30,resourceSampledTextures,idleClock,idleWakes,doubleClickMs,active,counts,quietEvidence,visibleState,switchForm,posture,permit,poll,visibility}=h;
@@ -28,6 +29,7 @@ export async function checkIdleResources(h){
       const actual=()=>{const gl=$('canvas').getContext('webgl2');return {adapter:gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL??gl.RENDERER),raster:[$('canvas').width,$('canvas').height],dpi:devicePixelRatio};};
       async function until(check,n=12000){const until=performance.now()+n;do{if(await check())return;await sleep(50);}while(performance.now()<until);throw Error('observer condition timed out '+JSON.stringify({quiet:quietEvidence(),visible:visibleState(),counts:counts()}));}
       const rearHairChecks=[],rearHairTrial=packageObserver&&h.rearHairQuietIdleTrial===true;
+      const figureFinish=h.rig().figureFinish,finishEvidence=[];
       function rearHairWitness(label,form){
         if(!rearHairTrial)return null;
         const r=h.rearHairReceipt?.();
@@ -58,8 +60,47 @@ export async function checkIdleResources(h){
         return ()=>{
           h.observeDraw(null);
           require(h.rig()===owner&&h.form()===form&&h.rearHairReceipt?.()?.modelEpoch===epoch,'quiet pose owner changed');
-          return {form,epoch,sourceSha256:h.rearHairReceipt?.()?.sourceSha256,raster:actual(),textures:owner.textureUploadInfo(),draws,breathRange:bmax-bmin,open,closed,jaw,mixed,profileDraws,bindingNodes,bindingCount:bindingNodes.length,minRecords:profileDraws?minRecords:0,maxRecords};
+          return {form,epoch,sourceSha256:h.rearHairReceipt?.()?.sourceSha256,figureFinish:owner.figureFinish,raster:actual(),textures:owner.textureUploadInfo(),draws,breathRange:bmax-bmin,open,closed,jaw,mixed,profileDraws,bindingNodes,bindingCount:bindingNodes.length,minRecords:profileDraws?minRecords:0,maxRecords};
         };
+      }
+      // Outside all 31s measurement windows: one exact current visible draw
+      // per form. The original-color default framebuffer is not the editor
+      // bitmap. The latter is a filtered depth-tested body ID pass, no props
+      // and no soft shadow. No second renderer or modified pose is used.
+      async function observeFinish(form){
+        if(figureFinish!=='skin-contact')return;
+        const r={form,figureFinish,sourceSha256:h.rearHairReceipt?.()?.sourceSha256,raster:null,passed:false};finishEvidence.push(r);
+        let done=false;
+        h.observeDraw((p,v,c)=>{
+          if(done||v!==h.rig()||h.form()!==form||visibleState().posture!=='idle'||p.locomotion!=='ground'||Math.hypot(...p.rootVelocity)>.01||!p.footContacts?.L?.planted||!p.footContacts?.R?.planted)return;
+          done=true;
+          try{
+            r.figureFinish=v.figureFinish;const a=v.readFramePixels(p);if(!a||a.pose!==p||a.origin!=='bottom-left')throw Error('missing actual normal submitted frame');
+            const {width:w,height:h0,rgba:normal}=a;r.raster=[w,h0];r.normalPng=c.toDataURL('image/png').split(',')[1];
+            const b=v.readBodyFrame(p),after=v.readFramePixels(p);r.scope=b?.scope??null;
+            if(!b||b.scope!=='body-layout'||b.pose!==p||b.origin!==a.origin||b.width!==w||b.height!==h0||!after||after.pose!==p||after.width!==w||after.height!==h0)throw Error('invalid actual editor body receipt');
+            r.sameRaster=normal.length===after.rgba.length&&normal.every((x,i)=>x===after.rgba[i]);
+            const ink=editorInkSnapshot(b.rgba,w,h0,undefined,b.origin);if(!ink)throw Error('body ID ink empty');
+            const point=i=>[(i%w+.5)/w,(h0-1-Math.floor(i/w)+.5)/h0];
+            const pixels=w*h0,shadow=new Uint8Array(pixels);let count=0,shadowIndex=-1,bodyIndex=-1,bgIndex=-1,bestAlpha=-1;
+            // On the actual lower footprint, test the premultiplied soft
+            // shadow shader's RGB ratio and a non-body alpha pixel. This
+            // excludes similarly colored opaque clothing and AA at the rim.
+            for(let i=0;i<pixels;i++){
+              const off=4*i,a0=normal[off+3],m=b.rgba[off+3],x=(i%w+.5)/w,y=(h0-1-Math.floor(i/w)+.5)/h0;
+              if(!m&&a0>=8&&a0<=61&&y>=ink.bottom-.08&&y<=ink.bottom+.06&&Math.abs(normal[off]-.12*a0)<=2&&Math.abs(normal[off+1]-.15*a0)<=2&&Math.abs(normal[off+2]-.23*a0)<=2){shadow[i]=1;count++;}
+              if(bodyIndex<0&&m>240&&x>.42&&x<.58&&y>.32&&y<.60)bodyIndex=i;
+              if(bgIndex<0&&!m&&!a0&&x<.05&&y<.05)bgIndex=i;
+            }
+            // Require a real multi-pixel patch rather than one coincidental
+            // low-alpha material/edge; then cross-check its actual pick ID.
+            for(let i=w;i<pixels-w;i++)if(shadow[i]&&i%w>0&&i%w<w-1){const local=shadow[i-1]+shadow[i+1]+shadow[i-w]+shadow[i+w];if(local>=2&&normal[4*i+3]>bestAlpha){shadowIndex=i;bestAlpha=normal[4*i+3];}}
+            const inspect=i=>{if(i<0)return null;const q=point(i),hit=v.contactAt(...q);return {point:q,rgba:Array.from(normal.subarray(4*i,4*i+4)),idRgba:Array.from(b.rgba.subarray(4*i,4*i+4)),part:hit.part,alpha:hit.alpha,editorHit:ink.hit(q)};};
+            r.shadowPixels=count;r.shadow=inspect(shadowIndex);r.background=inspect(bgIndex);r.body=inspect(bodyIndex);r.bounds={left:ink.left,top:ink.top,right:ink.right,bottom:ink.bottom};
+            r.passed=r.figureFinish==='skin-contact'&&r.sameRaster&&!!r.shadow&&r.shadow.part===null&&!r.shadow.editorHit&&!!r.background&&r.background.part===null&&!r.background.editorHit&&['head','body','tail'].includes(r.body?.part)&&r.body.editorHit;
+          }catch(error){r.error=String(error);}
+        });
+        try{await until(()=>done,5000);}catch(error){r.error=String(error);}finally{h.observeDraw(null);}
       }
       async function waitVisible(v){const until=performance.now()+10000;while(performance.now()<until){if(!!active()===v&&visibleState().hidden===!v&&(!v||!document.hidden))return;await sleep(100);}throw Error('private background visibility refused '+JSON.stringify(visibleState()));}
       // Use existing native tray show/hide and production RAF, explicit lock on autonomy (not rendering).
@@ -107,6 +148,7 @@ export async function checkIdleResources(h){
           require(visible?delta.raf>0&&delta.draws>0&&delta.polls>0:delta.raf===0&&delta.draws===0&&delta.polls===0,'production draw/poll visibility gate failed '+JSON.stringify({delta,stateBefore,stateAfter,completed:windows}));
           windows.push({name,visible,elapsedMs:t1-t0,bodyElapsedMs:h.bodyTimestamp()-bodyBefore,nativeBefore,nativeAfter,stateBefore,stateAfter,...delta,...(poseEvidence?{poseEvidence}:{})});
         }
+        await observeFinish('chibi');
         let idleTouch=null,uiObserver=null;
         if(policyEnabled){
           require(windows.filter(w=>w.visible).every(w=>w.paired>0&&w.skips>0&&w.steps>=w.paired&&w.steps<=2*w.paired),'no qualified paired cadence in actual visible windows');
@@ -201,6 +243,7 @@ export async function checkIdleResources(h){
               &&(dualPolicy?m.paired>0&&m.skips>0&&!quietEvidence().loading:m.paired===0&&m.skips===0),'Mature measured quiet pose/cadence failed '+JSON.stringify(m));
             windows.push({name:'mature',visible:true,elapsedMs:elapsed,bodyElapsedMs:bodyDelta,nativeBefore,nativeAfter,stateBefore,stateAfter,...delta,poseEvidence:witness});
           }else uiObserver.mature=await stableFull('Mature',2700);
+          await observeFinish('mature');
           if(dualPolicy){await posture('idle');await resourceProbe(null);await waitReduced();
             // Expired and fresh native evidence around a real M touch, then
             // the same actual chat and owner map navigation already used for Q.
@@ -224,7 +267,7 @@ export async function checkIdleResources(h){
           else uiObserver.returnQ=await stableFull('full-rate returned Q');
           rearHairWitness('returnQ','chibi');
         }
-        await invoke('desktop_verify',{passed:true,stage:JSON.stringify({scope:'private non-input native Q standing A/B/A; painted package also M standing, same owner rest command at each visible start, normal quiet life cadence, same 45ms synthetic own-window away refresh for both policies, suspended while hidden, no model or system pointer polling; DWM background',form:h.form(),windows,resourceIdle30,resourceSampledTextures,idlePackageObserver:packageObserver,ordinaryIdleProfile:packageObserver&&h.ordinaryIdleProfile===true,idleProfile:packageObserver?h.idleProfile:null,...(rearHairTrial?{rearHairQuietIdleTrial:true,rearHairChecks}:{}),uiObserver,textureUploadInfo:h.rig().textureUploadInfo(),idleTouch,...actual(),counts:'successful WebGL render submissions; not compositor FPS'})});
+        await invoke('desktop_verify',{passed:true,stage:JSON.stringify({scope:'private non-input native Q standing A/B/A; painted package also M standing, same owner rest command at each visible start, normal quiet life cadence, same 45ms synthetic own-window away refresh for both policies, suspended while hidden, no model or system pointer polling; DWM background',form:h.form(),windows,resourceIdle30,resourceSampledTextures,idlePackageObserver:packageObserver,ordinaryIdleProfile:packageObserver&&h.ordinaryIdleProfile===true,idleProfile:packageObserver?h.idleProfile:null,...(rearHairTrial?{rearHairQuietIdleTrial:true,rearHairChecks}:{}),uiObserver,textureUploadInfo:h.rig().textureUploadInfo(),idleTouch,figureFinish,...(figureFinish==='skin-contact'?{finishEvidence}:{}),...actual(),counts:'successful WebGL render submissions; not compositor FPS'})});
       }
     }finally{h.observeDraw?.(null);stopProbe();window.removeEventListener('pagehide',stopProbe);}
 }

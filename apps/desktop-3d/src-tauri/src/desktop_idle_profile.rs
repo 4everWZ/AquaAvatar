@@ -70,11 +70,13 @@ pub(super) fn normal_args(args:&[String])->bool{
 pub(super) fn observer_args(args:&[String])->bool{
     let required=["--verify-actions","--require-isolated-preview",OBSERVER];
     let rollback=args.iter().filter(|a|a.as_str()==FULL).count();
-    rollback<=1&&args.len()==required.len()+rollback&&required.iter().all(|flag|args.iter().any(|a|a==flag))
+    let finish=args.iter().filter(|a|a.as_str()==FINISH).count();
+    rollback<=1&&finish<=1&&args.len()==required.len()+rollback+finish&&required.iter().all(|flag|args.iter().any(|a|a==flag))
 }
 pub(super) fn ordinary_policy_args(args:&[String],observer:bool)->bool{
-    // Only the painted source was measured; alternate finish stays full rate.
-    !args.iter().any(|a|matches!(a.as_str(),FULL|FINISH))
+    // The exact, reviewed dual package below decides whether the optional
+    // finish is eligible. Full-rate always withdraws cadence only.
+    !args.iter().any(|a|a==FULL)
         &&(normal_args(args)||observer&&observer_args(args))
 }
 pub(super) fn requested_observer()->bool{std::env::args().any(|a|a==OBSERVER)}
@@ -111,7 +113,11 @@ pub(super) fn admitted(exe:&Path,args:&[String],observer:bool,walking:Option<&st
     // claimed desk profile for M. The original Q-only and rear-paint rules
     // keep their original scope and rollback. All actual loads are checked again.
     let profile=marker_profile(&bytes,walking,allow_rear_trial)?;
+    if !finish_profile_allowed(args,profile){return None;}
     ((walking.and_then(|p|super::walking_profile::model_digest(p,"chibi"))==Some(Q))||q_digest(&q)).then_some(profile)
+}
+fn finish_profile_allowed(args:&[String],profile:&str)->bool{
+    !args.iter().any(|a|a==FINISH)||matches!(profile,ROUNDED_DUAL_PROFILE|HEEL_DUAL_PROFILE)
 }
 fn marker_profile(bytes:&[u8],walking:Option<&str>,allow_rear_trial:bool)->Option<&'static str>{
     if marker(bytes)||allow_rear_trial&&rear_trial_marker_bytes(bytes){Some(PROFILE)}
@@ -126,14 +132,22 @@ mod tests{
         let normal=|x:&[&str]|normal_args(&args(x));let policy=|x:&[&str],o|ordinary_policy_args(&args(x),o);
         assert!(normal(&[])&&normal(&[FULL])&&normal(&[FINISH,FULL])&&normal(&[FULL,FINISH]));
         assert!(!normal(&[FULL,FULL])&&!normal(&["--with-idle-30hz"])&&!normal(&[OBSERVER]));
-        assert!(policy(&[],false));assert!(!policy(&[FULL],false));assert!(!policy(&[FINISH],false));
+        assert!(policy(&[],false));assert!(!policy(&[FULL],false));assert!(policy(&[FINISH],false));assert!(!policy(&[FINISH,FULL],false));assert!(!policy(&[FULL,FINISH],false));
         let test=["--verify-actions","--require-isolated-preview",OBSERVER];
         assert!(observer_args(&args(&test))&&policy(&test,true)&&!policy(&test,false));
-        for extra in ["--with-resource-check","--with-idle-30hz","--with-ground-walk-check","--verify-model=x","--verify-actions",FINISH,OBSERVER]{
+        for extra in ["--with-resource-check","--with-idle-30hz","--with-ground-walk-check","--verify-model=x","--verify-actions","--figure-finish=skin-only",OBSERVER]{
             let mut x=test.to_vec();x.push(extra);assert!(!observer_args(&args(&x))&&!policy(&x,true));
         }
         let rollback=["--verify-actions","--require-isolated-preview",OBSERVER,FULL];
         assert!(observer_args(&args(&rollback))&&!policy(&rollback,true));
+        let finish=[test[0],test[1],test[2],FINISH];
+        let full_finish=[test[0],test[1],test[2],FINISH,FULL];
+        assert!(observer_args(&args(&finish))&&policy(&finish,true)&&!policy(&finish,false));
+        assert!(observer_args(&args(&full_finish))&&!policy(&full_finish,true));
+        let duplicate=[test[0],test[1],test[2],FINISH,FINISH];
+        assert!(!observer_args(&args(&duplicate))&&!policy(&duplicate,true));
+        for p in [PROFILE,DUAL_PROFILE]{assert!(!finish_profile_allowed(&args(&[FINISH]),p));}
+        for p in [ROUNDED_DUAL_PROFILE,HEEL_DUAL_PROFILE]{assert!(finish_profile_allowed(&args(&[FINISH]),p));}
         assert!(!observer_args(&args(&test[1..])));
         assert!(!observer_admitted("local.aqua.desktop3d",&args(&test)));
     }

@@ -8,9 +8,10 @@ import {createMotionEngine} from '../../../packages/motion-engine/index.mjs';
 import {parseGlbBrowser} from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
 import {getGroundNeutralFootCalibration,getWalkingDrapeReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 
-test('passive visits require a certified zero-argument normal launch, independently of camera or observer flags',()=>{
+test('passive visits require the native certified normal launch; quality/rate selections do not revoke the same body',()=>{
  const normal={walkingProfile:ROUNDED_CONTACT_PHASE_PROFILE,ordinaryBodyPackage:true,ownDeskCandidate:true,verifying:false};
  assert.equal(selectWalking(normal).ordinaryVisits,true);
+ for(const status of [{figureFinish:'skin-contact'},{figureFinish:'skin-contact',idleProfile:null},{figureFinish:'painted',idleProfile:null}])assert.equal(selectWalking({...normal,...status}).ordinaryVisits,true);
  for(const change of [{ordinaryBodyPackage:false},{ordinaryBodyPackage:undefined},{ownDeskCandidate:false},{verifying:true},
    {groundWalkCheck:{mode:'package'}},{walkingProfile:CONTACT_PHASE_PROFILE},{walkingProfile:WALKING_PROFILE}]){
    assert.equal(selectWalking({...normal,...change}).ordinaryVisits,false);

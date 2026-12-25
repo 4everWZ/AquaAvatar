@@ -188,13 +188,13 @@ export function createDesktopTouchPresenter({engine,invoke,read,surface,eligible
 
 export function readEditorInk({renderer,frame,canvas,width,height,dpr}) {
   if(!renderer || !canvas) return null;
-  // Render only current character + its own carried activity prop, never scene/toy-stage or another window.
-  // The edit freeze avoids sampling a moving silhouette each frame.
-  const w=Math.round(width*Math.min(dpr,2)),h=Math.round(height*Math.min(dpr,2));
-  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
-  if(renderer.render(frame)!==true)return null;
-  const pixels=renderer.readFramePixels?.(frame);
-  if(pixels?.pose!==frame||pixels.width!==w||pixels.height!==h||!["top-left","bottom-left"].includes(pixels.origin))return null;
+  // Exact submitted scene: the backend's same-pose contact mask keeps body
+  // alpha and prop depth, but excludes non-body pixels from the editor bounds.
+  const w=Math.round(width*Math.min(dpr,2)),h=Math.round(height*Math.min(dpr,2)),resized=canvas.width!==w||canvas.height!==h;
+  if(resized){canvas.width=w;canvas.height=h;}
+  if((resized||renderer.certifyFrame?.(frame)?.pose!==frame)&&renderer.render(frame)!==true)return null;
+  const pixels=renderer.readBodyFrame?.(frame);
+  if(pixels?.scope!=='body-layout'||pixels.pose!==frame||pixels.width!==w||pixels.height!==h||!["top-left","bottom-left"].includes(pixels.origin))return null;
   const ink=editorInkSnapshot(pixels.rgba,w,h,undefined,pixels.origin);
   if(!ink)return null;
   const support=renderer.editorScaleAnchor();

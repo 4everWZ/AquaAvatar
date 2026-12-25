@@ -105,7 +105,7 @@ def main():
     parser.add_argument('--test-package-idle-profile',choices=('active','inactive','rollback'),help='Observe the ordinary packaged marker, without enabling it. inactive expects no eligible marker; rollback uses the ordinary --full-rate flag.')
     parser.add_argument('--classic-paint',action='store_true',help='Original color in ordinary reviewed Q desk package')
     parser.add_argument('--expect-rear-hair',choices=['painted','classic'],help='Python-only actual Q/M/Q color and owner expectation')
-    parser.add_argument('--figure-finish',choices=['skin-contact'],help='Optional existing skin-contact check in ordinary combined desk')
+    parser.add_argument('--figure-finish',choices=['skin-contact'],help='Existing skin-contact finish in ordinary exact combined desk or rounded dual idle comparison')
     parser.add_argument('--test-package-desk',action='store_true',help='Actual own blue/gold desk in isolated packaged Q, physical input not injected.')
     parser.add_argument('--test-package-body',action='store_true',help='Test two-sided, low-latency reading response on the actual preview models, on the private desktop only.')
     parser.add_argument('--with-anatomical-touch',action='store_true',help='Private packaged real anatomy detail and owned child mouse message/receipt verifier; no global input.')
@@ -130,7 +130,7 @@ def main():
     parser.add_argument('--system-renderer',action='store_true',help='Use the WebView2 system graphics backend on the private desktop; report its observed adapter.')
     parser.add_argument('--touch-at',choices=('arrival','flight'),help='Touch Aqua once on arrival or during her spontaneous bubble; compare the rest of the same visit.')
     opts=parser.parse_args()
-    from rear_hair_review import M_HEEL, M_ROUNDED, HEEL_IDLE_PROFILE, HEEL_WALK_PROFILE
+    from rear_hair_review import M_HEEL, M_ROUNDED, HEEL_IDLE_PROFILE, HEEL_WALK_PROFILE, verify_skin_finish
     if opts.expect_mature_heel_support and not (opts.package and opts.system_renderer and (opts.expect_rounded_desk_model or opts.expect_mature_floor_rest or opts.expect_rounded_dual_idle_profile or opts.with_anatomical_reading_page)):parser.error('Heel-support expectation requires the existing rounded packaged desk, floor or idle gate')
     expected_mature_sha=M_HEEL if opts.expect_mature_heel_support else M_ROUNDED
     floor_pair=bool(opts.with_awake_sit and opts.test_package_idle_profile)
@@ -138,8 +138,11 @@ def main():
     if floor_pair and not (opts.test_package_idle_profile in ('active','rollback') and opts.with_floor_sit and opts.expect_mature_floor_rest and opts.expect_rounded_dual_idle_profile and opts.expect_rear_hair_idle_trial and not opts.with_walk_read_handoff):
         parser.error('Paired seated observation requires the ordinary rounded two-form package, reviewed rear and actual floor owner')
     if opts.test_package_idle_profile:
-        mixed=[k for k,v in vars(opts).items() if v and k not in {'package','system_renderer','test_package_idle_profile','expect_rear_hair_idle_trial','expect_dual_idle_profile','expect_rounded_dual_idle_profile','with_walk_read_handoff','expect_mature_heel_support'}|floor_modes]
+        mixed=[k for k,v in vars(opts).items() if v and k not in {'package','system_renderer','test_package_idle_profile','expect_rear_hair_idle_trial','expect_dual_idle_profile','expect_rounded_dual_idle_profile','with_walk_read_handoff','expect_mature_heel_support','figure_finish'}|floor_modes]
         if not opts.package or not opts.system_renderer or mixed:parser.error('Ordinary idle profile observation requires only --package, --system-renderer and --test-package-idle-profile')
+    skin_idle=opts.figure_finish=='skin-contact' and opts.test_package_idle_profile is not None
+    if skin_idle and not (opts.test_package_idle_profile in ('active','rollback') and opts.expect_rounded_dual_idle_profile and opts.expect_rear_hair_idle_trial and not floor_pair and not opts.with_walk_read_handoff):parser.error('Skin-contact idle observation requires the exact rounded two-form active/rollback profile and existing same-paint system lane')
+    idle_file=f'desktop-idle-package-{opts.test_package_idle_profile}'+('-skin-contact' if skin_idle else '')
     if opts.with_walk_read_handoff and not (opts.test_package_idle_profile=='active' and opts.expect_rounded_dual_idle_profile and opts.expect_rear_hair_idle_trial):parser.error('--with-walk-read-handoff needs the exact rounded active ordinary observer')
     if opts.expect_rounded_dual_idle_profile and opts.expect_dual_idle_profile:parser.error('Select one exact dual marker expectation')
     if opts.expect_rounded_dual_idle_profile:opts.expect_dual_idle_profile=True
@@ -160,7 +163,7 @@ def main():
     if opts.expect_combined_q_desk_package and (not opts.package or not opts.test_package_desk or opts.with_combined_q_desk_trial or opts.with_mature_own_desk or opts.with_own_desk_chat or opts.with_own_desk_reload or opts.with_own_hand_journey or opts.gesture_support_rig or opts.touch_at or opts.surface_flow or opts.surface_pipe or opts.surface_trace or opts.surface_preview_model):parser.error('--expect-combined-q-desk-package is a Python-only expectation for ordinary packaged desk replay')
     if opts.expect_rounded_desk_model and not (opts.expect_combined_q_desk_package and opts.test_package_desk and opts.system_renderer and opts.expect_rear_hair in ('painted','classic')):parser.error('--expect-rounded-desk-model requires ordinary combined Q desk, system renderer and explicit paint/classic expectation')
     if opts.with_combined_q_desk_trial and (not opts.package or not opts.test_package_desk or opts.with_mature_own_desk or opts.with_own_desk_chat or opts.with_own_desk_reload or opts.transient_desk_evidence or opts.with_own_hand_journey or opts.gesture_support_rig or opts.touch_at or opts.surface_flow or opts.surface_pipe or opts.surface_trace or opts.surface_preview_model):parser.error('--with-combined-q-desk-trial requires its own isolated packaged desk replay')
-    if (opts.classic_paint or opts.expect_rear_hair or opts.figure_finish) and (not opts.expect_combined_q_desk_package or not opts.test_package_desk or opts.classic_paint!=(opts.expect_rear_hair=="classic") or (opts.classic_paint and opts.figure_finish)):parser.error("rear hair/finish requires ordinary exact packaged combined Q desk")
+    if (opts.classic_paint or opts.expect_rear_hair or opts.figure_finish and not skin_idle) and (not opts.expect_combined_q_desk_package or not opts.test_package_desk or opts.classic_paint!=(opts.expect_rear_hair=="classic") or (opts.classic_paint and opts.figure_finish)):parser.error("rear hair/finish requires ordinary exact packaged combined Q desk")
     if opts.transient_desk_evidence and (not opts.test_package_desk or opts.with_mature_own_desk or opts.with_own_desk_chat or opts.with_own_desk_reload):parser.error('--transient-desk-evidence is for ordinary --test-package-desk only')
     if opts.with_sampled_textures and (not opts.test_package_resource or opts.with_idle_30hz or not opts.system_renderer):parser.error('--with-sampled-textures requires its own system-renderer packaged resource replay')
     if opts.test_package_texture_pixels and (not opts.package or not opts.system_renderer or opts.test_package_resource or opts.test_package_desk or opts.test_package_editor or opts.test_package_air_ball or opts.test_package_body):parser.error('--test-package-texture-pixels requires its own system-renderer isolated package')
@@ -239,6 +242,7 @@ def main():
             if not exe.parent.name.endswith('-preview'):raise SystemExit('Ordinary idle profile observer requires isolated preview.')
             flag+=' --with-idle-package-observer'
             if opts.test_package_idle_profile=='rollback':flag+=' --full-rate'
+            if skin_idle:flag+=' --figure-finish=skin-contact'
         if opts.test_package_resource:
             if not exe.parent.name.endswith('-preview'):raise SystemExit('Resource check requires isolated preview.')
             flag+=' --with-resource-check'
@@ -552,7 +556,7 @@ def main():
                         for k,rows in resource_samples.items():
                             try:partial[k]=summarize_window(rows)
                             except (ValueError,IndexError) as err:partial[k]={'samples':len(rows),'reason':str(err)}
-                        rejected_name=(f'desktop-idle-package-{opts.test_package_idle_profile}-rejected.json' if opts.test_package_idle_profile else 'desktop-idle-sampled-textures-rejected.json' if opts.with_sampled_textures else 'desktop-idle-30hz-rejected.json' if opts.with_idle_30hz else 'desktop-idle-rejected.json')
+                        rejected_name=(f'{idle_file}-rejected.json' if opts.test_package_idle_profile else 'desktop-idle-sampled-textures-rejected.json' if opts.with_sampled_textures else 'desktop-idle-30hz-rejected.json' if opts.with_idle_30hz else 'desktop-idle-rejected.json')
                         (runtime/rejected_name).write_text(json.dumps({'passed':False,'exitCode':result.value,'phase':resource_active[0],'errors':resource_errors,'jobWindows':partial,'reported':resource_report if opts.test_package_idle_profile else []},indent=2),encoding='utf-8')
                         raise RuntimeError('Incomplete private idle resource proof: '+str(resource_errors))
                     report=resource_report[0];windows=report['windows']
@@ -631,15 +635,18 @@ def main():
                             except (KeyError,TypeError,RuntimeError,IndexError) as err:
                                 report['rearHairTrialError']=str(err);good=False
                         elif report.get('rearHairQuietIdleTrial'):good=False
+                        if skin_idle:
+                            try: finish_good=verify_skin_finish(report,windows,expected_mature_sha,runtime,idle_file);good=good and finish_good
+                            except (KeyError,TypeError,ValueError,RuntimeError,OSError) as err:report['finishWitnessError']=str(err);good=False
                         report['passed']=bool(good);report['expectedProfile']=opts.test_package_idle_profile
                         if not good:
-                            (runtime/f'desktop-idle-package-{opts.test_package_idle_profile}-rejected.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                            (runtime/f'{idle_file}-rejected.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
                             raise RuntimeError('ordinary idle profile/UI receipt mismatch')
                     elif u.get('policy')!=('sampled' if opts.with_sampled_textures else 'all') or u.get('failedUploads')!=0 or u.get('completedUploads')!=u.get('uniqueUploads') or u.get('textureSlots')!=116 or u.get('sampledSlots')!=58 or u.get('selectedSlots')!=(58 if opts.with_sampled_textures else 116) or u.get('uniqueUploads')!=(58 if opts.with_sampled_textures else 116):raise RuntimeError('invalid actual resource texture receipt')
                     if opts.with_idle_30hz or idle_expected:
                         touch=report.get('idleTouch') or {}
                         if touch.get('receipts')!=1 or touch.get('accepted')!=1 or touch.get('feedback',0)<1 or touch.get('first',{}).get('reason')!='pointer-near' or touch.get('first',{}).get('wasReduced') is not True or any(touch.get(k,{}).get('rafOffset',999)>1 for k in ('first','press','reflect','native')) or any(w['paired']<=0 or not w['paired']<=w['steps']<=2*w['paired'] for w in windows if w['visible'] and (w['name']!='mature' or opts.expect_dual_idle_profile and idle_expected)):raise RuntimeError('missing real paired cadence or immediate body feedback')
-                    (runtime/(f'desktop-idle-package-{opts.test_package_idle_profile}.json' if opts.test_package_idle_profile else 'desktop-idle-sampled-textures.json' if opts.with_sampled_textures else 'desktop-idle-30hz-resources.json' if opts.with_idle_30hz else 'desktop-idle-resources.json')).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                    (runtime/(f'{idle_file}.json' if opts.test_package_idle_profile else 'desktop-idle-sampled-textures.json' if opts.with_sampled_textures else 'desktop-idle-30hz-resources.json' if opts.with_idle_30hz else 'desktop-idle-resources.json')).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
                 if opts.test_package_texture_pixels:
                     if len(texture_report)!=1:raise RuntimeError('Missing actual texture pixel report')
                     report=texture_report[0];report['hostPid']=int(child.pid)

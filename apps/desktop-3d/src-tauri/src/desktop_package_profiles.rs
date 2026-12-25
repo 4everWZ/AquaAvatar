@@ -140,6 +140,10 @@ fn combined_q_desk_marker_is_exact_bounded_and_package_only(){
     assert!(combined_q_package_request(PREVIEW_ID,exe,&ordinary,true));
     let finish = "--figure-finish=skin-contact".to_owned();
     assert!(combined_q_package_request(PREVIEW_ID,exe,std::slice::from_ref(&finish),false));
+    let mut finishing_observer=observer.clone();finishing_observer.push(finish.clone());
+    assert!(combined_q_package_request(PREVIEW_ID,exe,&finishing_observer,true));assert!(!combined_q_package_request(PREVIEW_ID,exe,&finishing_observer,false));
+    finishing_observer.push("--full-rate".into());assert!(combined_q_package_request(PREVIEW_ID,exe,&finishing_observer,true));
+    finishing_observer.push(finish.clone());assert!(!combined_q_package_request(PREVIEW_ID,exe,&finishing_observer,true));
     let mut finishing_desk=ordinary.clone();finishing_desk.push(finish.clone());
     assert!(combined_q_package_request(PREVIEW_ID,exe,&finishing_desk,true));
     assert!(!combined_q_package_request(PREVIEW_ID,exe,&[finish.clone(),finish],false));

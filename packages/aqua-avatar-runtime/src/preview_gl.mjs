@@ -1,4 +1,4 @@
-import {certifyWebGLFrame,readWebGLFramePixels} from './webgl_frame_receipt.mjs';
+import {certifyWebGLFrame,readWebGLFramePixels,readWebGLBodyFrame} from './webgl_frame_receipt.mjs';
 import {presentedHandActivity} from '../../contracts/activity_presentation.mjs';
 import {getMatureFloorRestChart} from './pose_rotations.mjs';
 import {figureVertex,figureFragment} from './figure_shaders.mjs';
@@ -370,7 +370,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
   const airMaterial=airMaterialIdentity?createAirMaterialRecorder(airMaterialIdentity):null;
   let editorSoles, rearTexture=null, rearPalette=null;
   const rearScratch=new Float32Array(16);
-  let posedWorld, posedFrame, eyePivots=[], drawContact=null, contactReader=null, contactRowReader=null, flukes, leafRay;
+  let posedWorld, posedFrame, eyePivots=[], drawContact=null, drawWidth=0,drawHeight=0, contactReader=null, contactRowReader=null, flukes, leafRay;
   let readyPromise = Promise.resolve(),textureInfo=null;
   let rearPaintTex=null,rearPaintReady=false,privateClassicRearPaint=false;
   const jm = new Float32Array(MAX_JOINTS * 16), idM = mId(new Float32Array(16)), proj = new Float32Array(16), view = new Float32Array(16), vp = new Float32Array(16);
@@ -716,7 +716,7 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
       const bodySurfaceLayers=1+(shape?2:0)+(extra?4:0);
       surfaceDraw={id:++surfaceOrdinal,stamp:captureStarted,meshEpoch:assetGen,surfaceLayers:desk?(bodySurfaceLayers|4):bodySurfaceLayers,bodySurfaceLayers,pose,world,activityDraws,deskAttached:!!desk,matureFloorRear:rearFloorSample?.receipt??null,alternatePalette:!!corrected,alternateElastic:!!elastic,args:[orbitYaw,spaceMode,bgHex,showProps,toySphere]};
     }
-    drawContact=(pickBall=false)=>drawScene(true,pickBall);
+    drawWidth=canvas.width;drawHeight=canvas.height;drawContact=(pickBall=false)=>drawScene(true,pickBall==='layout'?!!(ball?.center?.length===3&&ball.center.every(Number.isFinite)&&Number.isFinite(ball.radius)&&ball.radius>0):pickBall);
     if(airArms&&!spaceMode&&!elastic&&!anchors&&pose.locomotion==='ground'&&Math.hypot(...(pose.rootVelocity??[Infinity]))<.03){
       airFrame=pose;drawHands=(side,center,radius)=>{gl.useProgram(prog);gl.uniform4f(L.airSphere,...center,radius);drawScene(side==='L'?4:5);};drawnBall=ball;
     }
@@ -993,5 +993,6 @@ export function createBrowserGlRenderer(canvas,{desktopFramingScale=1,airBallChe
     if(!traceSurface||!skinOnly||!asset||disposed||privateClassicSkin)return false;
     privateClassicSkin=true;try{return render(...args);}finally{privateClassicSkin=false;}
   }
-  return { readFramePixels:expected=>readWebGLFramePixels(gl,canvas,expected,lastActivityPose,{disposed}), certifyFrame:(expected,options)=>certifyWebGLFrame(gl,canvas,expected,lastActivityPose,{...options,disposed}), activityDrawReceipt:expected=>!disposed&&lastActivityPose===expected?lastActivityDraw:null, figureFinish, swingSoleClearance, diagnosticClassicMatureSkin, figureEffectInfo:()=>skinOnly?finish.info():null, diagnosticClassicRearPaint, deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,matureFloorRestInfo,replayDrawnSurface,viewProjection,bodyTouchSight,readingPageTarget,leafTouchSight,airBallProposal,airBallWitness,handBallGazeTarget,setAsset, whenTexturesReady: () => readyPromise, textureUploadInfo:()=>textureInfo&&{...textureInfo}, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
+  const drawMatches=()=>drawWidth===canvas.width&&drawHeight===canvas.height;
+  return { readBodyFrame:expected=>drawContact&&drawMatches()?readWebGLBodyFrame(gl,canvas,expected,lastActivityPose,()=>drawContact('layout'),{disposed}):null,readFramePixels:expected=>drawMatches()?readWebGLFramePixels(gl,canvas,expected,lastActivityPose,{disposed}):null, certifyFrame:(expected,options)=>drawMatches()?certifyWebGLFrame(gl,canvas,expected,lastActivityPose,{...options,disposed}):null, activityDrawReceipt:expected=>!disposed&&lastActivityPose===expected?lastActivityDraw:null, figureFinish, swingSoleClearance, diagnosticClassicMatureSkin, figureEffectInfo:()=>skinOnly?finish.info():null, diagnosticClassicRearPaint, deskDrawReceipt:expected=>deskTracking&&!disposed&&deskDraw?.pose===expected?{id:deskDraw.id,attached:deskDraw.attached}:null, setOwnDesk:geo=>{ownDeskGeometry=geo??null;},stageSurface,readDrawnSurface,matureFloorRestInfo,replayDrawnSurface,viewProjection,bodyTouchSight,readingPageTarget,leafTouchSight,airBallProposal,airBallWitness,handBallGazeTarget,setAsset, whenTexturesReady: () => readyPromise, textureUploadInfo:()=>textureInfo&&{...textureInfo}, render, contactAt, contactsOnRow, pickElasticLeaf, flukeContact, flukeContactAt, flukeLaunch, projectPoint, editorScaleAnchor, tailTarget, gazeTarget, dispose };
 }
