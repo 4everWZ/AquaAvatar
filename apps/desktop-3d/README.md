@@ -84,6 +84,8 @@ pnpm run desktop:run -- --verify-desktop
 
 ## 从当前提交生成本机版本
 
+正式的圆梢配对包自普通 Q 来访策略接通后，新增 `courtesy-visit` 一项验收：在同一程序里，先用自有子窗无按键移动触发行礼和持书接管，再用零参数启动检验 Q → 常规 → Q 的动作归属与静默。旧版验收收据和已交付的固定版保持原样。
+
 **研发验证先用唯一候选。** 在原实验分支运行 ./apps/desktop-3d/package-local.ps1 -IsolatedPreview -ReviewedCombinedChibi -TrialOnly，生成或安全替换 .local/deliveries/candidate-preview/Aqua.exe。TrialOnly 不可晋级；可用 python apps/desktop-3d/tests/native_walk_host.py --exe .local/deliveries/candidate-preview/Aqua.exe --form chibi --mode scale --system-renderer 在非输入桌面触发真实菜单散步（两形态与 baseline/scale/body 对照同前）。原生证据保留在 .local/reviews，不复制成每提交一份包。
 
 **双形态静息档。** 固定试用程序的圆梢常规模型使用 `qm-quiet-30hz-mature-rounded`；宿主核对两件实际模型和 Q 后冠图，才让各自的清醒安静状态降低绘制频率。两款都保留发束骨链与输入唤醒，Q 有原鳍骨；常规版不取得 Q 小桌权限。`--full-rate` 只撤销降频，不换动作、模型或材质。旧 Q 专档仍只适用于 Q。实际提交周期、整窗开销及全速回滚见[同窗资源验收](../../evaluations/results/desktop-autonomy.md#同一真实绘制下的-q-后发与安静开销)。

@@ -88,6 +88,19 @@ function Test-ExistingPreviewCandidate($Context) {
             $LASTEXITCODE
         }
     }
+    if(Test-PreviewCourtesyVisits $bundle.Data.flags){
+        # Same sealed EXE: real local pointer + read handoff, then zero flags and
+        # no cursor injection across Q/M/Q. An unavailable desktop pointer stays absent.
+        Invoke-PreviewVerificationGate $verification @('courtesy-visit') {
+            $exe=Join-Path $delivery 'Aqua.exe'
+            $evidence=Join-Path $repoRoot ('.local/reviews/motion-acquisition/q-courtesy/native/'+$bundle.Data.version+'/ordinary')
+            & python -B (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package $exe --test-package-body --with-anatomical-touch --with-anatomical-live-path --with-anatomical-passive-path --with-anatomical-passive-browser-input --with-q-courtesy --system-renderer | Out-Host
+            if($LASTEXITCODE -ne 0){throw '真实窗口来访、地面支撑或持书接管未通过。'}
+            & python -B (Join-Path $PSScriptRoot 'tests/ordinary_presence_host.py') --package $exe --output $evidence --with-q-courtesy-binding --observe-seconds 5 | Out-Host
+            if($LASTEXITCODE -ne 0){throw '普通零参数入口的模型切换、静息或输入缺失时的守门未通过。'}
+            $LASTEXITCODE
+        }
+    }
     Invoke-PreviewVerificationGate $verification @('editor-routing') {
         & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') --test-package-editor --system-renderer | Out-Host
         if ($LASTEXITCODE -ne 0) { throw '隔离包鼠标穿透与失效恢复未通过，现行入口保持不动。' }
@@ -372,7 +385,10 @@ $trialHints
 
     if ($IsolatedPreview) {
         $buildFlags=[pscustomobject]@{ReviewedChibiExpression=[bool]$ReviewedChibiExpression;ReviewedCombinedChibi=[bool]$ReviewedCombinedChibi;ReviewedWalkingProfile=[bool]$ReviewedWalkingProfile;ReviewedQuietIdle=[bool]$ReviewedQuietIdle;ReviewedRearHair=[bool]$ReviewedRearHair;RearHairQuietIdleTrial=[bool]$RearHairQuietIdleTrial}
-        if($RoundedMatureContact){$buildFlags|Add-Member -NotePropertyName RoundedMatureContact -NotePropertyValue $true}
+        if($RoundedMatureContact){
+            $buildFlags|Add-Member -NotePropertyName RoundedMatureContact -NotePropertyValue $true
+            $buildFlags|Add-Member -NotePropertyName CourtesyVisits -NotePropertyValue $true
+        }
         if($ReviewedMatureFloorRest){$buildFlags|Add-Member -NotePropertyName ReviewedMatureFloorRest -NotePropertyValue $true}
         $null=New-PreviewSeal $previewContext $stageName $version.ToLowerInvariant() $buildFlags ([bool]$TrialOnly)
         Publish-PreviewCandidate $previewContext $stageName

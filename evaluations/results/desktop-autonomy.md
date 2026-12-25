@@ -2,9 +2,9 @@
 
 ## 当前固定本机试用入口
 
-`e711167` 已通过 18 项 Windows WebView2 交付检查，固定入口为 `.local/deliveries/current/Aqua.exe`，`82fe6c0` 是相邻回滚版。常规版[从站姿坐下时，双叶不再先跳到小腿中段](#常规版从站到坐的尾巴)。两形态可[直接点浮泡抢先拨开](#手拨浮泡与打断)；[横拖持书身体](#拖动持书角色，保持手与书)时，头和后发束轻微跟随，双手和书保留。
+固定入口 `.local/deliveries/current/Aqua.exe` 的程序源版本为 `9eceeac`，已通过 18 项 Windows WebView2 交付检查；`e711167` 是相邻的回滚版。[站稳、地坐与全速回退的同包结果](#坐稳后的实际开销)。常规版[从站姿坐下时，双叶不再先跳到小腿中段](#常规版从站到坐的尾巴)。两形态可[直接点浮泡抢先拨开](#手拨浮泡与打断)；[横拖持书身体](#拖动持书角色，保持手与书)时，头和后发束轻微跟随，双手和书保留。
 
-同包同模型在 RTX 3060 Laptop／D3D11、960×780 自有窗口下，31 秒可见静息段的 Q 首次／恢复、常规版分别每秒提交 41.6／47.3／41.2 次，全速为 165.0／165.0／165.0 次；进程组 CPU（单逻辑核 = 100%）分别为 39.2%／44.3%／31.2%，全速为 110.8%／106.7%／92.3%。隐藏段没有提交绘制。三段进程组私有提交内存中位数为 598／566／755 MiB，私有驻留为 300／268／355 MiB；全速分别为 594／592／757 和 293／291／355 MiB。安静时两形态在自有窗口的输入后 6.0／3.1 ms 首次提交。没有测显示器呈现、功耗或 Orin。[正常调度](../../.local/reviews/runtime/candidate-e711167-43f5e1512ca84e12a1074ba466e6c12d-painted-idle/active.json) · [同包全速对照](../../.local/reviews/runtime/candidate-e711167-43f5e1512ca84e12a1074ba466e6c12d-painted-idle/rollback.json)。
+上一固定版 `e711167` 在 RTX 3060 Laptop／D3D11、960×780 自有窗口下，31 秒可见静息段的 Q 首次／恢复、常规版分别每秒提交 41.6／47.3／41.2 次，全速为 165.0／165.0／165.0 次；进程组 CPU（单逻辑核 = 100%）分别为 39.2%／44.3%／31.2%，全速为 110.8%／106.7%／92.3%。隐藏段没有提交绘制。三段进程组私有提交内存中位数为 598／566／755 MiB，私有驻留为 300／268／355 MiB；全速分别为 594／592／757 和 293／291／355 MiB。安静时两形态在自有窗口的输入后 6.0／3.1 ms 首次提交。没有测显示器呈现、功耗或 Orin。[正常调度](../../.local/reviews/runtime/candidate-e711167-43f5e1512ca84e12a1074ba466e6c12d-painted-idle/active.json) · [同包全速对照](../../.local/reviews/runtime/candidate-e711167-43f5e1512ca84e12a1074ba466e6c12d-painted-idle/rollback.json)。
 
 ## 初次固定本机试用入口
 
@@ -626,7 +626,11 @@ Q 在地面站稳后，动作栏的「小桌边歇会儿」会摆出一张深蓝
 
 ### 真实鼠标命中的身体分区与恢复
 
-**Q 站稳时向来访者行礼。** 隔离程序 `9b807e9` 的 WebView2 子窗口收到两次相隔 9 CSS px 的真实无按键鼠标移动，最后一次落在可见左侧躯干。持续 1.205 秒，经普通注意许可接纳一个来访事件。原画面能看出 Q 先朝左看，接着胸腰侧转、俯身、两腕随动作分开；两只鞋的位置保持。点「读书」时先收势，484 ms 后实际提交的第 580 帧已回到站姿，第 589 帧才开始画书。持稳前后双手最大变化 0.215 mm，书脊 0.185 mm，骨盆不动。没有按键、触摸账目、聊天或桌面移动。此处是自有窗口内的原生输入与实际绘制验证；固定日用版仍沿用原有悬停反应。[静止、转向、躬身与收回的四帧](../../.local/reviews/motion-acquisition/q-courtesy/native/native-courtesy-frames.png) · [许可、逐段姿态与书本接管](../../.local/reviews/motion-acquisition/q-courtesy/native/actual-live.json)。
+### Q 站稳时向来访者行礼
+
+隔离程序 `9b807e9` 的 WebView2 子窗口收到两次相隔 9 CSS px 的真实无按键鼠标移动，最后一次落在可见左侧躯干。持续 1.205 秒，经普通注意许可接纳一个来访事件。原画面能看出 Q 先朝左看，接着胸腰侧转、俯身、两腕随动作分开；两只鞋的位置保持。点「读书」时先收势，484 ms 后实际提交的第 580 帧已回到站姿，第 589 帧才开始画书。持稳前后双手最大变化 0.215 mm，书脊 0.185 mm，骨盆不动。没有按键、触摸账目、聊天或桌面移动。此处是自有窗口内的原生输入与实际绘制验证；固定日用版仍沿用原有悬停反应。[静止、转向、躬身与收回的四帧](../../.local/reviews/motion-acquisition/q-courtesy/native/native-courtesy-frames.png) · [许可、逐段姿态与书本接管](../../.local/reviews/motion-acquisition/q-courtesy/native/actual-live.json)。
+
+**同一候选的普通启动与受控输入。** `b25f7de` 不带任何应用参数启动，通过编辑模式的换肤快捷键切换 Q → 常规 → Q，三个模型世代分别实际提交 220、203、204 个安静站姿。两次 Q 具备来访动作，常规版沿用自己的表现；本次测试桌面不接收系统光标，三个阶段都没有冒出来访、触摸或聊天。同一可执行文件另以自有 WebView2 子窗的无按键移动触发一次：停 1.206 秒，Q 朝左转、躬身再起，改选读书后 481 ms 收势，先恢复站姿（提交 572），再出现书（581）。持书期间双腕最大变化 0.224 mm、书脊 0.194 mm，角色原点不动。前一段验证普通入口资格及缺少光标时的行为，后一段验证受控子窗输入到画面的完整反应；没有移动或测试用户桌面上的物理鼠标。[零参数三次切肤](../../.local/reviews/motion-acquisition/q-courtesy/ordinary-binding/ordinary-q-courtesy-binding.json) · [同包动作与书的回执](../../.local/reviews/motion-acquisition/q-courtesy/native/b25f7de/actual-live.json) · [四幅实际画面](../../.local/reviews/motion-acquisition/q-courtesy/native/b25f7de/native-courtesy-frames.png)。
 
 **Q 地坐时揉衣袖。** 真实参考片中，小只把双腕从膝前收向胸部。用已录原生地坐姿态离线比较两种手臂方案：直接移动膝前的手部目标，以及保持肩肘、仅屈前臂。后一种动作使受触手移动 37.2 mm、骨盆与脚保持原位，但两侧袖口分别与腰部不透明裙片产生 12.08／12.32 mm 的真实三角面交线。增加肘部参与，让手腕先向外、向前绕开裙腰，初段仅移 10.3 mm 时，两侧不透明袖腰仍产生 9.67–9.84 mm 的新交线。这些交线并非全都露在外面：同一原姿态的正面及 ±45° 视线中，较早的肘下袖身交线被外衣遮住，而腕边交线从 +45° 没有不透明遮挡。原模型中腕口和袖身是不同裁片，后者的交点离自己的开放边约 129–131 mm；只改腕口不能解决袖身与后续袖根问题。三条路径都未启用。[材质、裁边与遮挡核对](../../.local/reviews/body-region-touch/floor-shoulder/clearance/sleeve-corrective/study.md)。[外绕实测](../../.local/reviews/body-region-touch/floor-shoulder/clearance/study.md)。[源片的稀疏观察与边界](../../tools/motion-train/README.md) · [姿态、材质和复现记录](../../.local/reviews/body-region-touch/floor-shoulder/study.md)。
 

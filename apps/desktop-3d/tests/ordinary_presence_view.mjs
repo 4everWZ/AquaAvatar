@@ -103,34 +103,124 @@ async function beginQBinding(){
  };
 }
 
+async function beginQCourtesyBinding(){
+ const diagnostic='__aquaOrdinaryCourtesyBindingWitness',key=JSON.stringify(diagnostic);
+ // Ordinary read-only allowance, not a recognized hover, policy acquire or
+ // synthetic grant. Existing native polling is observed in-place below.
+ const status=async()=>{const r=await call('Runtime.evaluate',{expression:"window.__TAURI__.core.invoke('desktop_status').then(async s=>({verifying:s.verifying,fixture:s.qCourtesyCandidate===true,anatomical:s.anatomicalTouchLivePath===true,preview:s.ownDeskCandidate===true,ordinaryBody:s.ordinaryBodyPackage===true,walking:s.walkingProfile,form:localStorage.getItem('aqua.form')||'chibi',life:s.chat.world_state.life.display_posture||s.chat.world_state.life.posture,interactions:s.chat.world_state.interactions.slice(),turns:s.chat.messages.length,passiveAvailable:await window.__TAURI__.core.invoke('desktop_passive_attention')}))",returnByValue:true,awaitPromise:true});assert.ok(!r.exceptionDetails);return r.result.value;};
+ const initial=await status(),base=()=>initial.verifying===false&&!initial.fixture&&!initial.anatomical&&initial.preview&&initial.ordinaryBody&&initial.walking==='r18-contact-phase-mature-rounded'&&initial.form==='chibi';
+ assert.ok(base(),'exact ordinary no-argument rounded-profile preview required');assert.deepEqual(initial.interactions,[],'private fixture must have no touch ledger');
+ await view('window['+key+']={stage:"boot",stages:{},bindings:[],probes:{},activeDraws:0,unexpectedVisits:0}');
+ await call('Debugger.enable');const breakpoints=[];
+ async function watch(file,marker,condition){
+  const source=await fs.readFile(new URL('../src/'+file,import.meta.url),'utf8'),lines=source.split(/\r?\n/),ids=lines.flatMap((v,i)=>v.includes(marker)?[i]:[]);
+  assert.equal(ids.length,1,'ambiguous/missing actual observer boundary '+file+': '+marker);
+  const r=await call('Debugger.setBreakpointByUrl',{urlRegex:file.replace('.mjs','[.]mjs')+'$',lineNumber:ids[0],condition});
+  breakpoints.push(r.breakpointId);
+  assert.equal(r.locations.length,1,'require one resolved script on this own WebView '+file);
+  const loc=r.locations[0],actual=await call('Debugger.getScriptSource',{scriptId:loc.scriptId});
+  assert.ok(actual.scriptSource.split(/\r?\n/)[loc.lineNumber]?.includes(marker),'actual packaged source boundary differs from observer source '+file);
+ }
+ const probeHead='const o=window['+key+'];if(!o)return false;const p=o.probes[o.stage]??=( {started:0,outside:0,local:0,exception:0,fixture:0,visitRoute:0} );';
+ try{
+  // This executes immediately after enable/reset with the actual loaded rig.
+  await watch('desktop.mjs','idleModelBound=nextIdleBound&&',
+   '(()=>{const o=window['+key+'];if(!o||o.bindings.length>=8)return false;const r=desktopPlugins.getRegistry("motion_policy");o.bindings.push({next,digest,expected:walking.modelDigest(next),ordinary:walking.ordinary,ordinaryVisits:walking.ordinaryVisits,enabled:typeof courtesyChart==="function",epoch:deskModelEpoch,rest:nextRest.emptyArms,verifying,fixture:previewStatus?.qCourtesyCandidate===true,config:r.getConfig("regional_contact").visit??null,policyEnabled:r.isEnabled("regional_contact"),generation:r.generation("regional_contact"),capabilities:r.getMeta("regional_contact").capabilities.slice(),active:engine.qCourtesyActive()});return false})()');
+  // Only the ordinary, successful, owner-matching render of the actual pose:
+  // no trace flag, no new draw, no replay/matrix substitute. We sample the
+  // submitted pose and existing visual owner receipt, not DWM photon times.
+  await watch('desktop.mjs','if(drew===true&&view===renderer&&canvas.isConnected&&floorSitOwner.needsRestoredDraw())',
+   '(()=>{const o=window['+key+'];if(!o||drew!==true||view!==renderer||displayPose!==frame||!canvas.isConnected||editing||loading||!active())return false;const p=displayPose,plan=p.activityPlan,r=view.activityDrawReceipt(p),t=performance.now(),s=o.stages[o.stage]??={draws:0,visits:0,samples:[],firstStable:null,lastStable:null,maxStableMs:0,chartTests:0,chart:null,root0:null,rootTravelMm:0};'+
+   'o.activeDraws++;s.draws++;if(p.qCourtesy||engine.qCourtesyActive()){o.unexpectedVisits++;s.visits++;}'+
+   'const stable=p.locomotion==="ground"&&Math.hypot(...p.rootVelocity)<.015&&["L","R"].every(k=>p.footContacts?.[k]?.planted===true&&Math.abs(p.footContacts[k].y)<.001)&&!p.routeSupport?.active&&!p.tailSupport&&!p.floorSquatReview&&!p.matureFloorRest&&!p.tactile&&currentLife==="idle"&&currentPosture==="idle"&&plan?.status==="selected"&&plan.support==="feet"&&plan.activity==="idle"&&plan.modelEpoch===deskModelEpoch&&r?.plan===plan&&r.object===null;'+
+   'if(stable){if(s.firstStable===null){s.firstStable=t;s.root0=p.rootPosition.slice();s.rootTravelMm=0;}s.lastStable=t;s.maxStableMs=Math.max(s.maxStableMs,t-s.firstStable);s.rootTravelMm=Math.max(s.rootTravelMm,1000*Math.hypot(...p.rootPosition.map((v,i)=>v-s.root0[i])));}else s.firstStable=null;'+
+   'if(!s.samples.length||t-s.samples.at(-1).at>=180){if(s.samples.length>=26)s.samples.splice(4,1);s.samples.push({at:t,form,epoch:deskModelEpoch,verifying,ordinary:walking.ordinary,ordinaryVisits:walking.ordinaryVisits,enabled:typeof courtesyChart==="function",stable,root:p.rootPosition.slice(),velocity:p.rootVelocity.slice(),feet:p.footContacts,locomotion:p.locomotion,plan:plan?{status:plan.status,activity:plan.activity,support:plan.support,revision:plan.revision,modelEpoch:plan.modelEpoch}:null,receipt:r?{same:r.plan===plan,object:r.object}:null,fixture:previewStatus?.qCourtesyCandidate===true,visible:!document.hidden,active:engine.qCourtesyActive(),marker:!!p.qCourtesy});'+
+   'if(stable&&form==="chibi"&&courtesyChart&&s.chart?.ready!==true&&s.chartTests<3){s.chartTests++;s.chart=courtesyChart(p);}}return false})()');
+  // No native cursor API is invoked by the observer, and no position is
+  // recorded. Local means only that the existing own-window API returned
+  // an inside-window sample, never that its point was on the character.
+  await watch('pet_controls.mjs',"const point = await cursor.read(()=>ui.verifying ? sample : invoke('desktop_cursor'));",
+   '(()=>{'+probeHead+'p.started++;p.fixture+=ui.verifying?1:0;p.visitRoute+=visitEnabled?1:0;return false})()');
+  await watch('pet_controls.mjs','if(point!==null&&(!Array.isArray(point)',
+   '(()=>{'+probeHead+'if(point===null)p.outside++;else p.local++;return false})()');
+  await watch('pet_controls.mjs',"resetPassive('probe-exception');",
+   '(()=>{'+probeHead+'p.exception++;return false})()');
+ }catch(e){for(const breakpointId of breakpoints)await call('Debugger.removeBreakpoint',{breakpointId}).catch(()=>{});await call('Debugger.disable');throw e;}
+ const confirmations=[];
+ const readWitness=()=>view('window['+key+']');
+ async function observe(stage,form){
+  await view('window['+key+'].stage='+JSON.stringify(stage));
+  // No pointer into a held position. Pass only a continuous interval of
+  // ordinary genuine quiet submissions after each real form transition.
+  await until(()=>view('(()=>{const o=window['+key+'],s=o.stages['+JSON.stringify(stage)+'],p=s?.samples?.at(-1);return {quiet:s?.firstStable===null?0:s?.lastStable-s?.firstStable,stable:p?.stable,form:p?.form,probes:o.probes['+JSON.stringify(stage)+']?.started??0}})()'),x=>x?.quiet>=1200&&x.stable&&x.form===form&&x.probes>0,7000);
+  const seen=await readWitness();
+  const s=seen.stages[stage],p=s.samples.at(-1),native=await status();
+  const c={stage,form,native,epoch:p.epoch,quietMs:s.lastStable-s.firstStable,draws:s.draws,rootTravelMm:s.rootTravelMm,visits:s.visits,chart:s.chart,submitted:p,probe:seen.probes[stage]};
+  confirmations.push(c);
+  assert.ok(native.verifying===false&&!native.fixture&&!native.anatomical&&native.preview&&native.ordinaryBody&&native.walking===initial.walking&&native.form===form&&native.life==='idle'&&native.passiveAvailable===true,'ordinary native conditions not established');
+  assert.deepEqual(native.interactions,initial.interactions);assert.equal(native.turns,initial.turns);
+  assert.ok(p.ordinary&&p.ordinaryVisits&&p.enabled===(form==='chibi')&&!p.fixture&&!p.verifying&&p.visible&&p.receipt?.same&&p.receipt.object===null);
+  assert.ok(s.rootTravelMm<=2&&s.visits===0&&seen.unexpectedVisits===0&&c.probe.fixture===0&&c.probe.visitRoute>0&&c.probe.outside+c.probe.local+c.probe.exception>0,'ordinary no-input/probe/visit route mismatch');
+  if(form==='chibi')assert.ok(s.chart?.ready===true&&s.chart.rootCount===14,'actual submitted Q neutral chart not ready');
+  else assert.equal(s.chart,null,'Mature must not have a Q chart');
+  return c;
+ }
+ async function report(error=null){
+  const witness=await readWitness().catch(()=>null),final=await status().catch(()=>null);
+  let failure=error?String(error):null;
+  if(!failure)try{
+   const rows=witness.bindings,q=rows.find(x=>x.next==='chibi'),m=rows.find(x=>x.next==='mature');
+   const shaQ='27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d',shaM='b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b';
+   assert.ok(q&&m&&rows.length===2&&q.digest===shaQ&&q.expected===shaQ&&m.digest===shaM&&m.expected===shaM&&q.enabled&&q.rest&&!m.enabled&&!m.rest);
+   assert.ok(rows.every(x=>x.ordinary&&x.ordinaryVisits&&!x.verifying&&!x.fixture&&x.policyEnabled&&x.config==='courtesy'&&x.capabilities.includes('social:acknowledge_visit')&&Number.isSafeInteger(x.generation)&&!x.active));
+   assert.equal(q.generation,m.generation,'read-only policy generation changed during form roundtrip');
+   assert.deepEqual(confirmations.map(c=>c.form),['chibi','mature','chibi']);
+   assert.ok(confirmations[0].epoch<confirmations[1].epoch&&confirmations[1].epoch<confirmations[2].epoch&&m.epoch===confirmations[1].epoch&&q.epoch===confirmations[2].epoch,'actual model epochs did not retire across switches');
+   assert.ok(witness.unexpectedVisits===0&&final.form==='chibi'&&!final.verifying&&!final.fixture&&!final.anatomical&&final.ordinaryBody&&final.walking===initial.walking);
+   assert.deepEqual(final.interactions,initial.interactions);assert.equal(final.turns,initial.turns);
+  }catch(e){failure=String(e);}
+  const output={passed:!failure,argv:[],scope:'Actual ordinary exact Q/M/Q binding and successful owned draw receipt, native passive availability and unchanged registered ordinary probe; no mouse event submitted by observer, no cursor sample replaced, no positive hover or physical OS pointer claim',initial,confirmations,witness,final,...(failure?{failure}:{})};
+  await fs.writeFile(path.join(out,'ordinary-q-courtesy-binding.json'),JSON.stringify(output,null,2));
+  if(failure&&!error)throw Error(failure);
+ }
+ async function close(){for(const breakpointId of breakpoints)await call('Debugger.removeBreakpoint',{breakpointId}).catch(()=>{});await call('Debugger.disable').catch(()=>{});}
+ return {observe,report,close};
+}
+
+
+let courtesyWitness=null;
 try{
  await call('Page.enable');const start=await until(read,x=>x?.ready&&x.life&&x.visible==='visible'&&x.w>100&&x.h>100,28000);
  assert.notEqual(start.life,'小憩','Opening the ordinary companion restored a legacy unattended nap');
  const rows=[{t:0,...start}];
  const qBinding=mode==='--with-q-binding'?await beginQBinding():null;
- if(qBinding)assert.equal(start.form,'chibi','fresh ordinary Q should be initial form');
+ if(mode==='--with-q-courtesy-binding')courtesyWitness=await beginQCourtesyBinding();
+ if(qBinding||courtesyWitness)assert.equal(start.form,'chibi','fresh ordinary Q should be initial form');
  // The ordinary companion may legitimately start mid-air. The near-hand
  // response requires both feet: place this private window at its actual work
  // area floor, then let the normal edit/form transition measure that position.
- if(mode==='--with-cheek-response'){
+ if(mode==='--with-cheek-response'||courtesyWitness){
    const position=async target=>{const c=await call('Runtime.evaluate',{expression:"window.__TAURI__.core.invoke('window_location',"+JSON.stringify({target,stroll:null})+")",returnByValue:true,awaitPromise:true});assert.ok(!c.exceptionDetails);return c.result.value;};
    const original=await position(null);await position([.5,1]);const at=await position(null);assert.ok(at[1]>.985,'private companion could not reach the real screen floor');rows[0].workspace={original,at};
+   if(courtesyWitness){await key('F2','F2',113);await until(read,x=>x.editing);await key('Escape','Escape',27);await until(read,x=>!x.editing);await courtesyWitness.observe('initial-Q','chibi');}
  }
  await delay(950);await capture('opened');
  await key('F2','F2',113);await until(read,x=>x.editing);await key('f','KeyF',70);
  const switched=await until(read,x=>x.ready&&x.form!==start.form,15000);assert.ok(switched.editing);
  await key('Escape','Escape',27);await until(read,x=>!x.editing);await delay(900);await capture('switched');rows.push({t:1,...await read()});
  if(mode==='--with-cheek-response')await observeCheek();
- if(qBinding){
+ if(courtesyWitness)await courtesyWitness.observe('M-control','mature');
+ if(qBinding||courtesyWitness){
    await key('F2','F2',113);await until(read,x=>x.editing);await key('f','KeyF',70);
    await until(read,x=>x.ready&&x.form==='chibi'&&x.editing,15000);
    await key('Escape','Escape',27);await until(read,x=>!x.editing);await delay(450);
-   await qBinding();rows.push({t:2,...await read()});
+   if(qBinding)await qBinding();if(courtesyWitness)await courtesyWitness.observe('returned-Q','chibi');rows.push({t:2,...await read()});
  }
  const end=Date.now()+observe*1000, began=Date.now();let previous=rows.at(-1).life;
  while(Date.now()<end){await delay(520);const state=await read();if(state.life!==previous){rows.push({t:(Date.now()-began)/1000,...state});previous=state.life}};
  await capture('settled');rows.push({t:observe,...await read()});
  assert.ok(rows.every(r=>r.life!=='小憩'),'ordinary open/switch slipped back to sleep during owner presence');
- await fs.writeFile(path.join(out,'ordinary.json'),JSON.stringify({scope:'No application arguments; actual wall clock, ordinary owner menu and renderer; private '+(mode==='--with-cheek-response'||qBinding?'fresh awake rest':'legacy saved nap'),localTime:new Date().toString(),observations:rows},null,2));
+ if(courtesyWitness)await courtesyWitness.report();
+ await fs.writeFile(path.join(out,'ordinary.json'),JSON.stringify({scope:'No application arguments; actual wall clock, ordinary owner menu and renderer; private '+(mode==='--with-cheek-response'||qBinding||courtesyWitness?'fresh awake rest':'legacy saved nap'),localTime:new Date().toString(),observations:rows},null,2));
  console.log(JSON.stringify({initial:start.life,afterSwitch:switched.life,last:rows.at(-1).life,forms:[start.form,switched.form],observedSeconds:observe}));
-} finally{ws.close()}
+} catch(error){if(courtesyWitness)await courtesyWitness.report(error).catch(()=>{});throw error;}finally{if(courtesyWitness)await courtesyWitness.close();ws.close()}

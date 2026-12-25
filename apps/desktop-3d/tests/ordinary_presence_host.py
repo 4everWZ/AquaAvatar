@@ -18,10 +18,11 @@ def main():
     ap.add_argument('--observe-seconds',type=int,default=70)
     ap.add_argument('--with-cheek-response',action='store_true',help='Use the ordinary renderer and three trusted local face clicks after the real form switch')
     ap.add_argument('--with-q-binding',action='store_true',help='Read the exact ordinary Q grooming admission during a genuine form round-trip; no cursor or actuator.')
+    ap.add_argument('--with-q-courtesy-binding',action='store_true',help='Observe actual ordinary courtesy admission and Q/M/Q quiet draws, no physical or synthetic pointer input.')
     a=ap.parse_args(); exe=a.package.resolve(strict=True);out=a.output.resolve()
-    if a.with_cheek_response and a.with_q_binding:ap.error('Select one independent ordinary contact observation')
-    awake=a.with_cheek_response or a.with_q_binding
-    if exe.name.lower()!='aqua.exe' or exe.parent.parent!=(ROOT/'.local/deliveries').resolve() or not 5<=a.observe_seconds<=125:raise SystemExit('Expected a local preview package and a bounded observation.')
+    if sum((a.with_cheek_response,a.with_q_binding,a.with_q_courtesy_binding))>1:ap.error('Select one independent ordinary contact observation')
+    awake=a.with_cheek_response or a.with_q_binding or a.with_q_courtesy_binding
+    if exe.name.lower()!='aqua.exe' or not exe.parent.name.endswith('-preview') or exe.parent.parent!=(ROOT/'.local/deliveries').resolve() or not 5<=a.observe_seconds<=125:raise SystemExit('Expected a local preview package and a bounded observation.')
     if not out.is_relative_to((ROOT/'.local/reviews').resolve()):raise SystemExit('Expected a private review output.')
     out.mkdir(exist_ok=True,parents=True);runtime.mkdir(exist_ok=True)
     name=f'AquaConsent-{os.getpid()}-{time.monotonic_ns()}'
@@ -44,17 +45,17 @@ def main():
             previous='idle' if awake else 'desktop_nap'
             pet=prof/'ordinary-state/desktop-v2/pets/pet-1';pet.mkdir(parents=True)
             state=pet/'life.json'; state.write_text(json.dumps(dict(version=1,life=dict(revision=44,seed=17,activity=previous,outcome='idle',changed_at=old,settled_at=old,next_at=old+(64 if awake else 900),energy_ticks=70*600),affect=[0,0,0],mood='',saved_at=old)),encoding='utf8')
-            if a.with_q_binding:
+            if a.with_q_binding or a.with_q_courtesy_binding:
                 # This private process never selects the anatomical fixture.
                 for key in tuple(os.environ):
-                    if key.startswith('AQUA_ANATOMICAL_') or key=='AQUA_VERIFY_Q_AFFECTION':os.environ.pop(key,None)
+                    if key.startswith('AQUA_ANATOMICAL_') or key in ('AQUA_VERIFY_Q_AFFECTION','AQUA_VERIFY_Q_COURTESY'):os.environ.pop(key,None)
             os.environ.update(AQUA_OBSERVER_PYTHON=sys.executable,AQUA_VERIFY_PRIVATE_DESKTOP=name,WEBVIEW2_USER_DATA_FOLDER=str(prof),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=0 --remote-debugging-address=127.0.0.1 --disable-background-networking --disable-sync')
             with ResourceJob() as job:
                 child=Process();si=Startup(cb=C.sizeof(Startup),desktop=name,flags=0)
                 checked(launch(str(exe),C.create_unicode_buffer(subprocess.list2cmdline([str(exe)])),None,None,False,4|0x08000000|0x00004000,None,str(exe.parent),C.byref(si),C.byref(child)),'launch ordinary preview')
                 try:
                     job.adopt_suspended(child.process,child.thread);close(child.thread);child.thread=None
-                    subprocess.run(['node',str(Path(__file__).with_name('ordinary_presence_view.mjs')),str(prof),str(out),str(a.observe_seconds)]+(['--with-cheek-response'] if a.with_cheek_response else ['--with-q-binding'] if a.with_q_binding else []),check=True,timeout=65+a.observe_seconds)
+                    subprocess.run(['node',str(Path(__file__).with_name('ordinary_presence_view.mjs')),str(prof),str(out),str(a.observe_seconds)]+(['--with-cheek-response'] if a.with_cheek_response else ['--with-q-binding'] if a.with_q_binding else ['--with-q-courtesy-binding'] if a.with_q_courtesy_binding else []),check=True,timeout=65+a.observe_seconds)
                     # Check the same ordinary composite the owner sees. Empty corners must
                     # not paint a blue panel; routing through to an owned lower HWND is checked
                     # separately by the native editor gate.
@@ -76,6 +77,10 @@ def main():
                         bind=json.loads((out/'ordinary-q-binding.json').read_text(encoding='utf8'))
                         if bind.get('argv')!=[] or not bind.get('passed') or bind.get('final',{}).get('verifying') is not False:
                             raise RuntimeError('Actual ordinary source admission witness missing')
+                    if a.with_q_courtesy_binding:
+                        bind=json.loads((out/'ordinary-q-courtesy-binding.json').read_text(encoding='utf8'))
+                        if bind.get('argv')!=[] or not bind.get('passed') or bind.get('final',{}).get('verifying') is not False or [x.get('form') for x in bind.get('confirmations',[])]!=['chibi','mature','chibi']:
+                            raise RuntimeError('Actual ordinary Q visit admission / silent ownership witness missing')
                     print(json.dumps({'argv':[],'data':'private '+previous,'localHour':time.localtime().tm_hour,'revision':life['revision'],'activity':life['activity']},ensure_ascii=False))
                 finally:
                     if child.thread:close(child.thread)

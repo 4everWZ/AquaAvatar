@@ -54,6 +54,10 @@ try{
  Check ((Get-PreviewRequiredGates $ff) -ccontains 'mature-floor-sit') 'floor package requires its actual menu and support witness'
  Check (((Get-PreviewRequiredGates $ff) -ccontains 'anatomical-passive') -and ((Get-PreviewRequiredGates $rf) -cnotcontains 'anatomical-passive')) 'new release requires both forms of real-canvas passive touch; old sealed versions keep their receipt'
  Check ((Get-PreviewExpectedFiles $rf) -cnotcontains 'models/mature-floor-rest.chart.json') 'unchanged rounded bundles do not acquire or require a floor chart'
+ $vf=$rf.PSObject.Copy();$vf|Add-Member -NotePropertyName CourtesyVisits -NotePropertyValue $true
+ Check (((Get-PreviewRequiredGates $vf) -ccontains 'courtesy-visit') -and ((Get-PreviewRequiredGates $ff) -cnotcontains 'courtesy-visit')) 'new ordinary behavior requires the paired gesture/absence check; old sealed releases unchanged'
+ $vf.PSObject.Properties.Remove('RoundedMatureContact')
+ Fails {Get-PreviewExpectedFiles $vf} 'visitor policy outside its actual rounded model pair rejected'
  $ff.PSObject.Properties.Remove('RoundedMatureContact')
  Fails {Get-PreviewExpectedFiles $ff} 'floor admission needs the measured rounded M pair'
  $rf.ReviewedRearHair=$false

@@ -57,11 +57,21 @@ function Test-PreviewMatureFloor($Flags) {
     $flag=$Flags.PSObject.Properties['ReviewedMatureFloorRest']
     return ($null -ne $flag -and $flag.Value -is [bool] -and $flag.Value)
 }
+# New binaries with an ordinary registered visit policy must demonstrate both the
+# actual gesture and unmodified zero-argument model switching. Historical seals omit it.
+function Test-PreviewCourtesyVisits($Flags) {
+    $flag=$Flags.PSObject.Properties['CourtesyVisits']
+    return ($null -ne $flag -and $flag.Value -is [bool] -and $flag.Value)
+}
 function Get-PreviewExpectedFiles($Flags) {
     $known=@($Flags.PSObject.Properties.Name | Sort-Object)
     $permitted=@($script:PreviewFlags)
     $rounded=Test-PreviewRoundedContact $Flags
     if($rounded){$permitted+='RoundedMatureContact'}
+    if(Test-PreviewCourtesyVisits $Flags){
+        if(!$rounded){throw '来访动作只属于经过测量的成对模型。'}
+        $permitted+='CourtesyVisits'
+    }
     $floor=Test-PreviewMatureFloor $Flags
     if($floor){
         if(!$rounded){throw '常规地坐裁片没有配套圆梢常规版。'}
@@ -87,6 +97,7 @@ function Get-PreviewRequiredGates($Flags) {
     $gates=@('native-package','air-ball-journey','body-contact','editor-routing','memory-edit')
     if($Flags.ReviewedChibiExpression -or $Flags.ReviewedCombinedChibi){$gates+='desk'}
     if(Test-PreviewRoundedContact $Flags){$gates+='anatomical-contact'}
+    if(Test-PreviewCourtesyVisits $Flags){$gates+='courtesy-visit'}
     if(Test-PreviewMatureFloor $Flags){$gates+=@('mature-floor-sit','anatomical-passive')}
     if($Flags.ReviewedWalkingProfile){$gates+=@('walk-chibi','walk-chibi-mirror','walk-mature','walk-mature-mirror')}
     if($Flags.ReviewedRearHair){$gates+=@('classic-desk','classic-walk')}

@@ -35,6 +35,8 @@ from pathlib import Path
 a=sys.argv[1:]
 n=Path(a[1] if a[0]=="-B" else a[0]).name
 if n=="rear_hair_review.py":g="idle-pair"
+elif n=="ordinary_presence_host.py" and "--with-q-courtesy-binding" in a:g="courtesy-ordinary"
+elif "--with-q-courtesy" in a:g="courtesy-pointer"
 elif n=="native_walk_host.py":g="classic-walk" if "--classic-paint" in a else "walk-"+a[a.index("--form")+1]+("-mirror" if "--mirror" in a else "")
 elif "--test-package-idle-profile" in a:g="idle-"+a[a.index("--test-package-idle-profile")+1]
 elif "--test-package-desk" in a:g="classic-desk" if "--classic-paint" in a else "desk"
@@ -63,7 +65,7 @@ $pythonExe=(Get-Command python.exe -ErrorAction Stop).Source
 function Git-Local([string[]]$Arguments){& git -C $repo @Arguments|Out-Host;if($LASTEXITCODE -ne 0){throw 'fixture git failed'}}
 Git-Local @('init','--quiet');Git-Local @('add','.');Git-Local @('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','--quiet','-m','synthetic fixture')
 $ctx=New-PreviewLifecycle $root -RecycleAction {param($p)[IO.Directory]::Move($p,(Join-Path $trash ([guid]::NewGuid().ToString('N'))))} -ProcessProbe {@()}
-$flags=[pscustomobject]@{ReviewedChibiExpression=$false;ReviewedCombinedChibi=$true;ReviewedWalkingProfile=$true;ReviewedQuietIdle=$true;ReviewedRearHair=$true;RearHairQuietIdleTrial=$false;RoundedMatureContact=$true;ReviewedMatureFloorRest=$true}
+$flags=[pscustomobject]@{ReviewedChibiExpression=$false;ReviewedCombinedChibi=$true;ReviewedWalkingProfile=$true;ReviewedQuietIdle=$true;ReviewedRearHair=$true;RearHairQuietIdleTrial=$false;RoundedMatureContact=$true;ReviewedMatureFloorRest=$true;CourtesyVisits=$true}
 function Candidate {
  $lock=Enter-PreviewLock $ctx
  try{$stage='.stage-'+[guid]::NewGuid().ToString('N');$p=Get-PreviewSlot $ctx $stage;[IO.Directory]::CreateDirectory((Join-Path $p 'models'))|Out-Null
@@ -89,15 +91,17 @@ try{
  Check ((Read-PreviewBundle $ctx 'candidate-preview').Data.state -eq 'prepared') 'partial progress not acceptance'
  $docDir=Join-Path $repo 'docs';[IO.Directory]::CreateDirectory($docDir)|Out-Null;[IO.File]::WriteAllText((Join-Path $docDir 'research.md'),'untracked unrelated research')
  [IO.File]::WriteAllText((Join-Path $root '.preview-verification.tmp'),'interrupted partial write')
+ $ab=@(Run 'courtesy-ordinary')
+ Check ($ab[0] -eq 'body-contact' -and $ab[-2] -eq 'courtesy-pointer' -and $ab[-1] -eq 'courtesy-ordinary' -and ((Record).completed.gates -cnotcontains 'courtesy-visit')) 'no visit receipt from a positive gesture without the ordinary model round-trip'
  $b=@(Run 'idle-rollback')
- Check ($b[0] -eq 'body-contact' -and $b -cnotcontains 'native-package' -and $b[-2] -eq 'idle-active' -and $b[-1] -eq 'idle-rollback') 'new process resumes despite unrelated docs and interrupted temp, idle pair fails as one'
+ Check ($b[0] -eq 'courtesy-pointer' -and $b[1] -eq 'courtesy-ordinary' -and $b -cnotcontains 'native-package' -and $b[-2] -eq 'idle-active' -and $b[-1] -eq 'idle-rollback') 'new process resumes despite unrelated docs and interrupted temp, idle pair fails as one'
  $r=Record;Check (@($r.completed|ForEach-Object{$_.gates}|Where-Object{$_ -like 'idle-*'}).Count -eq 0 -and !(Test-Path -LiteralPath (Join-Path $root '.preview-verification.tmp'))) 'no partial pair receipt; abandoned temp retired'
  $dir=Join-Path $runtime ("candidate-a111111-"+$r.verificationId+"-painted-idle")
  $c=@(Run '' $false 'idle-active');Check (($c -join ',') -eq 'idle-active') 'exit zero with stale report does not accept pair'
  Check ([IO.File]::Exists((Join-Path $dir 'previous-active.log')) -and [IO.File]::Exists((Join-Path $dir 'previous-rollback.log'))) 'previous real failure logs kept'
  $d=@(Run '' $true);Check (($d -join ',') -eq 'idle-active,idle-rollback,idle-pair') 'restarts both modes and same-attempt comparison'
  $bundle=Read-PreviewBundle $ctx 'candidate-preview'
- Check ($bundle.Data.state -eq 'accepted' -and @($bundle.Data.gates).Count -eq 18 -and !(Compare-Object @(Get-PreviewRequiredGates $flags) @($bundle.Data.gates) -CaseSensitive)) 'original full acceptance'
+ Check ($bundle.Data.state -eq 'accepted' -and @($bundle.Data.gates).Count -eq 19 -and !(Compare-Object @(Get-PreviewRequiredGates $flags) @($bundle.Data.gates) -CaseSensitive)) 'includes ordinary visitor acceptance'
  Check (!(Test-Path -LiteralPath $progress) -and !(Test-Path -LiteralPath (Get-PreviewSlot $ctx 'current'))) 'progress cleaned; current unchanged'
  $one=Candidate;$null=Run 'desk';$two=Candidate;$n=@(Run 'native-package')
  Check ($one -ne $two -and ($n -join ',') -eq 'native-package') 'new build id/inventory invalidates'

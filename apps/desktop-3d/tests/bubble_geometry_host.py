@@ -786,7 +786,7 @@ def main():
                     verify_packaged_editor_report(json.loads(receipt['report']))
                     print('Verified both packaged forms: native opaque/blank/failure/timeout/late/recovery routing and 12 scale anchors.',flush=True)
                 if opts.with_q_courtesy:
-                    verify_q_courtesy(ROOT, profile, int(result.value))
+                    verify_q_courtesy(ROOT, profile, int(result.value), exe)
                 elif opts.with_q_affection:
                     slip=Path(profile)/'anatomical-live-result.json'
                     saved=json.loads(slip.read_text(encoding='utf-8')) if slip.is_file() else {}

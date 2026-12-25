@@ -1,6 +1,7 @@
 """Validate case-specific receipts from the existing native owned-window anatomy runner."""
 import json
 import math
+import re
 from pathlib import Path
 import shutil
 
@@ -150,7 +151,7 @@ def verify_reading_page(root, profile, exit_code):
     print('Tail touch: '+('actual contact and authored-rest return verified' if exit_page['tailTouch']['tested'] else 'not exposed in normal idle camera'),flush=True)
 
 
-def verify_q_courtesy(root, profile, exit_code):
+def verify_q_courtesy(root, profile, exit_code, package):
     report = _receipt(profile, exit_code, 'No structured Q courtesy receipt')
     image = Path(profile) / 'Aqua-anatomical-live-chibi.png'
     rows=report.get('results',[]);row=rows[0] if len(rows)==1 else {};capture=report.get('capture') or {}
@@ -160,7 +161,12 @@ def verify_q_courtesy(root, profile, exit_code):
         and row.get('body',{}).get('passed') is True and row.get('body',{}).get('starts')==1 and row.get('body',{}).get('footMm',999)<=2 and row.get('body',{}).get('readOwner') is True
         and row.get('reading',{}).get('stable') is True and row.get('counts',{}).get('passive')==1 and all(row.get('counts',{}).get(k)==0 for k in ('attempts','receipts','accepted','bubbleRequests','dragRequests'))
         and capture.get('cols')==capture.get('rows')==2 and len(ids)==4 and all(a<b for a,b in zip(ids,ids[1:])) and _png(image))
-    destination = root / '.local/reviews/motion-acquisition/q-courtesy/native'
+    seal=json.loads((Path(package).parent/'.aqua-preview.json').read_text(encoding='utf-8-sig'))
+    version, build=seal.get('version',''), seal.get('buildId','')
+    if not re.fullmatch(r'[0-9a-f]{7,40}',version) or not re.fullmatch(r'[0-9a-f]{32}',build):
+        raise ValueError('The Q visit evidence needs a sealed preview identity')
+    report['package']={'version':version,'buildId':build,'kind':seal['kind']}
+    destination = root / '.local/reviews/motion-acquisition/q-courtesy/native' / version
     if not good:
         destination /= 'rejected'
     destination.mkdir(parents=True, exist_ok=True)
