@@ -394,6 +394,8 @@ Q 中央凹口的几何另有一项已定位的故障：原壳与作者切口相
 
 2026-12-25 用户实机退回 Q 厚靴状侧影/大斑光与 M 硬长尾。直接就现行 Q 合并和 M 圆梢同一 400px 姿势做原着色、纯底色、去统一Fresnel、独立方向缎光四栏及原普通动作短片。原 Q/M 叶面宽蓝青/亮块在纯底色仍明显，证明主要来自烘焙本体；统一边光只加深轮廓。新缎光略改善尾柄明暗，却未把油亮近翼、周围大抹光变成原画自然连续水丝；两形均不晋级，停止此shader亮度路线。下一步随真实作者Y曲面重建底色与独立连续流光。 [原图与可重放因果](../../.local/reviews/volume-graft/tail-material-finish/study.md)。
 
+单独用 Q 自己的原始后视画（未经后期提案修改）重建原 Q 加权尾面的材质图，不再从常规版借叶面色。现行 40,066 顶点网格只改 RGB；同一普通站姿与实际走路的 12 个记录姿态、五机位 400px 实际 WebGL2 重放配对。第一次骨段坐标在尾柄画出硬色块并带进衣边色，已否决；改为连续横截面／高度映射后后柄中央水丝可见、硬块退去，后视较接近 Q 原画，但侧／后斜仍是旧靴状叶面、大片高光，未恢复原画连续淡蓝边或软组织。停在材质局部证据，不换模型、未晋级；此图可作为新作者曲面的独立材质参照。[原画坐标、两次真实配对及复现](../../.local/reviews/volume-graft/chibi/own-source-pigment/study.md)。
+
 两形再用原harness真实同源完整着衣3D作者四边形Y环笼与Subdivision，已可重开真实作者件，并以两列同真姿0/45/90诊断/135/180原尺白模、原harness G1/G2检验。Q新左栏中央凹更清、柄腹留体积，但90/135边变成独立薄丸片且腰后衣孔不自然；M新右栏削掉旧直角靴跟，却细长柄加薄小叶，原画厚肉和前后弦失去。两份独立目视均否整尾，实际左右wag仍翻面，严格停止，不继续给该网格调参、不做原色/动态晋级。[真实作者件、配方和独立判读](../../.local/models/chibi_milestones/author-y-cage/paired-study/study.md)。 [真实多层图及中性重连失败](../../.local/reviews/reading-attention/column-visual-diagnosis/wake-ordinary/settled-followup/multilayer-y/study.md)。
 
 常规版另用实际地坐姿态与支撑的交接，连续退出站姿修型；同一套 2,672 步输入中，最大附加单步位移为 7.94 mm，77 个所查姿态没有新增相交。原色 400 px 正面与 45° 的 14.6 秒对照，覆盖坐下、起身和另一段中途取消。两版仍都像厚尾横搭在地上，斜侧原版近翼略饱满，整体未能分出更自然的一版；固定包保留原形。[同源姿态及盲评片](../../.local/reviews/reading-attention/column-visual-diagnosis/geometric-return/pose-corrective/source-handoff-feasibility/study.md)。
