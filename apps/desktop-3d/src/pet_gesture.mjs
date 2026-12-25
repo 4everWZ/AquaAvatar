@@ -2,8 +2,8 @@
 // Only the reference canvas dimensions change for the WebGL host.
 export const corners = ['ne', 'nw', 'sw', 'se']
 
-export const base = { width: 640, height: 520 }
-export const clampScale = (percent) => Math.max(40, Math.min(220, percent))
+import {base,clampScale} from './desktop_layout_config.mjs';
+export {base,clampScale};
 
 // WebGL readPixels is bottom-up. This samples only the owned character canvas,
 // not the native window, other applications, room/stage layers or the toolbar.

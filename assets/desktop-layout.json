@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "base": {
+    "width": 640,
+    "height": 520
+  },
+  "scale": {
+    "min": 40,
+    "max": 220
+  },
+  "content": {
+    "marginDip": 44,
+    "centerReserveDip": 336
+  },
+  "forms": {
+    "chibi": {
+      "defaultScale": 100,
+      "framingScale": 1
+    },
+    "mature": {
+      "defaultScale": 118,
+      "framingScale": 1.12
+    }
+  }
+}

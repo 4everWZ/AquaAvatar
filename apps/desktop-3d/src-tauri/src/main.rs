@@ -368,6 +368,7 @@ impl DesktopHostState {
 mod desktop;
 #[cfg(feature = "desktop-tauri")]
 mod workspace;
+mod window_content_layout;
 #[cfg(feature = "desktop-tauri")]
 mod tray;
 #[cfg(feature = "desktop-tauri")]

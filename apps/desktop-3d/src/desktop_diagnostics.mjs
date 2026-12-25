@@ -360,20 +360,39 @@ export async function checkOwnDragGeometry(host,controls,drawCurrent){
  const origin=await invoke('desktop_drag',{action:'begin',token:null,probePoint:[0,0]});
  const end=token=>invoke('desktop_drag',{action:'end',token,probePoint:null});
  await end(origin.token);
- const anchor=[Math.round(origin.position[0]+origin.size[0]/2),Math.round(origin.position[1]+origin.size[1]/2)];
- const start=await invoke('desktop_drag',{action:'begin',token:null,probePoint:anchor}),token=start.token;
+ const center=s=>[Math.round(s.position[0]+s.size[0]/2),Math.round(s.position[1]+s.size[1]/2)];
+ const oldAnchor=center(origin),oldStart=await invoke('desktop_drag',{action:'begin',token:null,probePoint:oldAnchor});
+ let realWork;
+ try{realWork=(await invoke('desktop_drag',{action:'move',token:oldStart.token,probePoint:oldAnchor})).work;}finally{await end(oldStart.token);}
+ // The existing real renderer and one current alpha raster supply the ordinary
+ // content envelope. Only the established private native cursor sample differs.
+ const c=$('canvas');drawCurrent(c);const g=c.getContext('webgl2'),rgba=new Uint8Array(c.width*c.height*4);
+ g.readPixels(0,0,c.width,c.height,g.RGBA,g.UNSIGNED_BYTE,rgba);const ink=editorInkSnapshot(rgba,c.width,c.height);
+ need(ink&&g.getError()===g.NO_ERROR,'no actual content envelope');
+ const p=host.renderer.editorScaleAnchor()?.point,inside=p&&p[0]>=ink.left&&p[0]<=ink.right&&p[1]>=ink.top&&p[1]<=ink.bottom;
+ const visual={low:[ink.left,ink.top],high:[ink.right,ink.bottom],anchor:inside?p:[(ink.left+ink.right)/2,(ink.top+ink.bottom)/2]};
+ const percent=innerHeight*100/520;
+ const content=await invoke('desktop_scale',{percent,visual,contentLayout:true});
+ need(content&&Number.isFinite(content.percent),'content layout not applied');
+ const q=await invoke('desktop_drag',{action:'begin',token:null,probePoint:oldAnchor});await end(q.token);
+ const anchor=center(q),start=await invoke('desktop_drag',{action:'begin',token:null,probePoint:anchor}),token=start.token;
  need(start.resizable===false&&start.maximizable===false,'ordinary shell still resizable/maximizable');
  const rows=[];
  try{
    // First use the real center to read that monitor/continuous workspace.
    const first=await invoke('desktop_drag',{action:'move',token,probePoint:anchor}),w=first.work;
-   for(const point of [[w[0]+1,w[1]+1],[w[0]+w[2]-1,w[1]+1],[w[0]+w[2]-1,w[1]+w[3]-1],[w[0]+1,w[1]+w[3]-1]]){
+   need(w[1]===realWork[1]&&w[3]===realWork[3]&&w[2]>realWork[2],'actual content side range not available or changed vertical work area');
+   const real=realWork;
+   for(const point of [[real[0]+1,real[1]+1],[real[0]+real[2]-1,real[1]+1],[real[0]+real[2]-1,real[1]+real[3]-1],[real[0]+1,real[1]+real[3]-1]]){
      const r=await invoke('desktop_drag',{action:'move',token,probePoint:point});rows.push(r);
      need(r.size.every((x,i)=>x===start.size[i]),'native resized during move');
      need(r.position.every((x,i)=>x>=r.work[i]&&x+r.size[i]<=r.work[i]+r.work[i+2]),'native cropped at edge');
      await new Promise(ok=>setTimeout(ok,70));drawCurrent($('canvas'));
-     const empty=[.01,.01],body=Array.from({length:15},(_,i)=>[.5,.18+i*.04]).find(p=>host.renderer.contactAt(...p).part&&document.elementFromPoint(p[0]*innerWidth,p[1]*innerHeight)===$('canvas'));
-     need(!!body,'no visible body after native edge drag');
+     const within=p=>p.every((n,i)=>{const v=r.position[i]+n*r.size[i];return v>=real[i]+2&&v<real[i]+real[i+2]-2;});
+     const canvasAt=p=>document.elementFromPoint(p[0]*innerWidth,p[1]*innerHeight)===$('canvas');
+     const empty=Array.from({length:15},(_,i)=>[(i+1)/16,.025]).find(p=>within(p)&&canvasAt(p)&&!host.renderer.contactAt(...p).part);
+     const body=Array.from({length:15},(_,i)=>[.5,.18+i*.04]).find(p=>within(p)&&canvasAt(p)&&host.renderer.contactAt(...p).part);
+     need(!!body&&!!empty,'no actual onscreen blank/body after native edge drag');
      for(const [p,transparent]of [[empty,true],[body,false]]){
        need(await controls.probe(p)===transparent,'own drag native route not admitted');
        await new Promise(ok=>setTimeout(ok,75));
@@ -383,9 +402,11 @@ export async function checkOwnDragGeometry(host,controls,drawCurrent){
      }
    }
    await invoke('desktop_drag',{action:'move',token,probePoint:anchor});
- }finally{await end(token);}
+ }finally{await end(token);await invoke('desktop_scale',{percent,visual});}
  let stale=false;try{await invoke('desktop_drag',{action:'move',token,probePoint:anchor});}catch{stale=true;}
- need(stale,'released ticket still moved');return {passed:true,physicalInput:false,start,rows,stale};
+ need(stale,'released ticket still moved');
+ need(rows.some(r=>r.position[0]<realWork[0]||r.position[0]+r.size[0]>realWork[0]+realWork[2]),'no actual outer-side reposition');
+ return {passed:true,physicalInput:false,scope:'actual shared content range, existing own native private drag samples',realWork,content,start,rows,stale};
 }
 
 export async function checkEditorRouting(host,{controls,stepBody,drawCurrent,pointerBusy,ownDragProbe=false}) {

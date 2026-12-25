@@ -351,25 +351,17 @@ fn exploration_radius(world: &WorldStateSnapshot) -> f64 {
     if world.autonomy_mode == "lively" { 0.30 } else { 0.20 }
 }
 
-/// An explicit desktop stroll at the measured workspace floor is a lateral
-/// ground destination. This is a target choice, not proof of planted feet.
-/// The native navigation/body engine still owns motion, support and arrival.
-/// In the air keep the same exploration destination and describe swimming or
-/// returning to the floor; never snap the window/root down or invent an arrival.
+/// An explicit desktop stroll chooses a lateral destination on the current
+/// measured desk line, regardless of normalized screen height. This intent
+/// does not assert physical support; the host and body engine own that.
+/// Autonomous exploration retains independent cross-height destinations.
 pub(crate) fn manual_stroll_goal(
     world: &WorldStateSnapshot, context: AutonomyContext, seed: u64,
 ) -> Option<StrollGoal> {
     if !context.eligible() || !valid_point(context.point) { return None; }
-    if !workspace_floor(context.point) {
-        let mut goal = exploration_goal(world, context, seed)?;
-        goal.prompt = if goal.point[1] == 1.0 { "轻轻游回地面" } else { "轻轻游向空闲处" }.into();
-        return Some(goal);
-    }
-
-    // Same radius and seeded directions as local exploration, projected onto
-    // the real workspace bottom. A short and long choice in both directions
-    // ensure an inward destination even if clamping collapses all other
-    // candidates at a corner. Do not fall back to an airborne point.
+    // Same radius and seeded directions as local exploration, projected
+    // onto the actual current desk line. A short and long choice in both
+    // directions ensure an inward destination at an edge.
     let radius = exploration_radius(world);
     let start = exploration_angle(seed);
     let preferred = if start.cos() >= 0.0 { 1.0 } else { -1.0 };
@@ -377,7 +369,7 @@ pub(crate) fn manual_stroll_goal(
     let mut candidates: Vec<[f64; 2]> = Vec::with_capacity(11);
     for offset in [preferred * radius, -preferred * radius, preferred * radius * 0.5, -preferred * radius * 0.5]
         .into_iter().chain((0..7).map(|i| (start + i as f64 * EXPLORATION_STEP).cos() * radius)) {
-        let point = [(x + offset).clamp(0.02, 0.98), 1.0];
+        let point = [(x + offset).clamp(0.02, 0.98), context.point[1]];
         if (point[0] - x).abs() >= 0.07
             && candidates.iter().all(|p| distance(*p, point) > MOTION_ARRIVAL_TOLERANCE) {
             candidates.push(point);
@@ -585,12 +577,12 @@ mod tests {
     }
 
     #[test]
-    fn explicit_floor_stroll_has_a_lateral_goal_at_edges_and_near_points() {
+    fn explicit_stroll_has_a_lateral_goal_at_edges_and_near_points() {
         let mut world = crate::world_state::WorldState::new("q", true).snapshot();
         for mode in ["quiet", "lively"] {
             world.autonomy_mode = mode.into();
             let radius = exploration_radius(&world);
-            for point in [[0.,1.],[0.02,1.],[0.069,1.],[0.5,1.],[0.931,1.],[0.98,1.],[1.,1.],[0.5,0.998],[0.999,0.999]] {
+            for point in [[0.,1.],[0.02,1.],[0.069,1.],[0.5,1.],[0.931,1.],[0.98,1.],[1.,1.],[0.5,0.998],[0.999,0.999],[0.,0.4],[0.5,0.4],[1.,0.4],[0.5,0.0]] {
                 let context = AutonomyContext {
                     point, visible:true, allow_motion:true, attention:Attention::Free,
                     fullscreen:false, category:None, pointer:None,
@@ -602,7 +594,7 @@ mod tests {
                 for seed in (0..256).chain([u64::MAX]) {
                     let goal = manual_stroll_goal(&world, context, seed).unwrap();
                     assert!(goal.valid());
-                    assert_eq!(goal.point[1], 1.0);
+                    assert_eq!(goal.point[1], point[1]);
                     assert!((goal.point[0]-point[0]).abs() >= 0.07);
                     assert!((goal.point[0]-point[0]).abs() <= radius + 1e-12);
                     assert!((0.02..=0.98).contains(&goal.point[0]));
@@ -667,7 +659,7 @@ mod tests {
     }
 
     #[test]
-    fn airborne_manual_destination_and_autonomous_exploration_stay_independent() {
+    fn measured_stroll_line_and_autonomous_exploration_stay_independent() {
         let mut world = crate::world_state::WorldState::new("q", true).snapshot();
         world.autonomy_mode = "lively".into(); world.period = "下午".into(); world.life.energy = 80;
         let c = AutonomyContext {
@@ -682,13 +674,11 @@ mod tests {
             }
             for point in [[0.5,0.997],[0.5,0.4],[0.0,0.0],[1.0,0.0]] {
                 let air = AutonomyContext { point, ..c };
-                let original = exploration_goal(&world,air,seed).unwrap();
                 let explicit = manual_stroll_goal(&world,air,seed).unwrap();
-                assert_eq!(explicit.point,original.point);
-                assert_eq!(explicit.gaze,original.gaze);
-                assert_eq!(explicit.urgency,original.urgency);
-                assert_eq!(explicit.mood,original.mood);
-                assert!(explicit.prompt.contains("游"));
+                assert_eq!(explicit.point[1],point[1]);
+                assert!((explicit.point[0]-point[0]).abs()>=0.07);
+                assert_eq!(explicit.gaze,Some(explicit.point));
+                assert!(explicit.prompt.contains("走"));
             }
         }
         assert!(still_swims, "manual floor choice must not constrain autonomous exploration");

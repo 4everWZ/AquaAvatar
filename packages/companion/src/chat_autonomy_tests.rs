@@ -281,13 +281,13 @@ fn explicit_ground_stroll_retains_manual_permission_and_receipt_lifecycle() {
     chat.enable_desktop_actions(1).unwrap();
     chat.verify_autonomy_daytime(1).unwrap();
     let turns=chat.state.lock().unwrap().sessions[0].turns.len();
-    for (form,point) in [("q",[0.02,1.0]),("mature",[0.98,0.999])] {
+    for (form,point) in [("q",[0.02,1.0]),("mature",[0.98,0.43])] {
         chat.set_form(1,form);
         let observed=AutonomyContext{point,..context()};
         let first=chat.desktop_action(1,"stroll",observed).unwrap();
         let goal=first.motion.as_ref().unwrap();
         assert_eq!(first.motion_source,Some(DecisionSource::Manual));
-        assert_eq!(goal.point[1],1.0);
+        assert_eq!(goal.point[1],point[1]);
         assert!((goal.point[0]-point[0]).abs()>=0.07);
         assert!(chat.motion_receipt(1,first.revision,point,MotionOutcome::Arrived).is_err());
         for denied in [AutonomyContext{allow_motion:false,..observed},
@@ -299,7 +299,7 @@ fn explicit_ground_stroll_retains_manual_permission_and_receipt_lifecycle() {
         }
         let second=chat.desktop_action(1,"stroll",observed).unwrap();
         let next=second.motion.as_ref().unwrap().point;
-        assert_eq!(next[1],1.0);
+        assert_eq!(next[1],point[1]);
         assert!(autonomy::distance(goal.point,next)>0.035);
         assert_eq!(second.motion_source,Some(DecisionSource::Manual));
         assert!(chat.motion_receipt(1,first.revision,goal.point,MotionOutcome::Arrived).is_err());

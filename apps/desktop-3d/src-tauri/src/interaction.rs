@@ -4,70 +4,40 @@ use super::DesktopHostState;
 #[cfg(feature = "desktop-tauri")]
 use tauri::{State, Window};
 
-fn scale_bounds(
-    origin: [i32; 2],
-    area: [u32; 2],
-    foot: [i32; 2],
-    dpi: f64,
-    percent: f64,
-) -> Result<([i32; 2], [u32; 2], f64), String> {
-    if !(40.0..=220.0).contains(&percent) || !dpi.is_finite() || dpi <= 0. || area.contains(&0) {
-        return Err("缩放范围无效。".into());
-    }
-    let unit = (dpi * percent / 100.)
-        .min(area[0] as f64 / 640.)
-        .min(area[1] as f64 / 520.);
-    let size = [(640. * unit).round() as u32, (520. * unit).round() as u32];
-    let mut pos = [foot[0] - size[0] as i32 / 2, foot[1] - size[1] as i32];
-    for axis in 0..2 {
-        pos[axis] = pos[axis].clamp(
-            origin[axis],
-            origin[axis] + (area[axis] - size[axis]) as i32,
-        );
-    }
-    Ok((pos, size, unit * 100. / dpi))
+use super::window_content_layout::scale_bounds;
+#[cfg(feature = "desktop-tauri")]
+use super::window_content_layout::EditorVisual;
+#[cfg(feature = "desktop-tauri")]
+use super::window_content_layout::{anchored_position,content_margins,extend_horizontal};
+
+#[cfg(feature="desktop-tauri")]
+fn physical_displays(monitors:&[tauri::Monitor])->Vec<super::workspace::WorkArea> {
+    monitors.iter().map(|m|super::workspace::WorkArea{
+        origin:[m.position().x,m.position().y],size:[m.size().width,m.size().height]
+    }).collect()
 }
 
-#[derive(Clone,Copy,serde::Deserialize)]
-pub struct EditorVisual {low:[f64;2],high:[f64;2],anchor:[f64;2]}
-impl EditorVisual {
-    fn valid(self)->bool {(0..2).all(|i| self.low[i].is_finite()&&self.high[i].is_finite()&&self.anchor[i].is_finite()&&
-        0.<=self.low[i]&&self.low[i]<self.high[i]&&self.high[i]<=1.&&
-        self.anchor[i]>=self.low[i]&&self.anchor[i]<=self.high[i])}
-    fn screen_anchor(self,origin:[i32;2],size:[u32;2])->[f64;2] {
-        [0,1].map(|i|origin[i] as f64+size[i] as f64*self.anchor[i])
-    }
+#[cfg(feature="desktop-tauri")]
+pub(crate) fn content_workspace(window:&Window,work:super::workspace::WorkArea,size:[u32;2],visual:Option<EditorVisual>,monitors:&[tauri::Monitor])->super::workspace::WorkArea {
+    let Some(visual)=visual else{return work;};
+    // Insets use actual client pixels. Do not admit offscreen space for
+    // an unexpectedly decorated or otherwise mismatched window.
+    if window.inner_size().ok().map(|s|[s.width,s.height])!=Some(size) {return work;}
+    let Ok(dpi)=window.scale_factor() else {return work;};
+    extend_horizontal(work,&physical_displays(monitors),content_margins(visual,size,dpi))
 }
-fn visual_scale_bounds(origin:[i32;2],area:[u32;2],screen_anchor:[f64;2],dpi:f64,percent:f64,visual:EditorVisual)
- -> Result<([i32;2],[u32;2],f64),String> {
-    if !visual.valid()||!screen_anchor.iter().all(|x|x.is_finite()) {return Err("角色可见边界不可用。".into());}
-    // Retain the old maximum size; only position is based on the visible body/edit handles.
-    let (_,size,actual)=scale_bounds(origin,area,origin,dpi,percent)?;
-    let mut xy=[0;2];
-    for i in 0..2 {
-        let extent=size[i] as f64;
-        // Exactly the same fixed DIP margins/minimum control size as editorRectangle.
-        let cover=((visual.high[i]-visual.low[i])*extent+44.*dpi)
-            .max([170.,104.][i]*dpi).min(extent);
-        let start=(((visual.low[i]+visual.high[i])*0.5*extent)-cover*0.5).clamp(0.,extent-cover);
-        let low=(origin[i] as f64-start).ceil() as i32;
-        let high=(origin[i] as f64+area[i] as f64-start-cover).floor() as i32;
-        if low>high{return Err("可见编辑区域超出工作区。".into());}
-        xy[i]=((screen_anchor[i]-extent*visual.anchor[i]).round() as i32).clamp(low,high);
-    }
-    Ok((xy,size,actual))
-}
-
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
-pub fn desktop_scale(window: Window, percent: f64,visual:Option<EditorVisual>) -> Result<f64, String> {
+pub fn desktop_scale(window: Window,state:State<'_,DesktopHostState>,percent: f64,visual:Option<EditorVisual>,previous_visual:Option<EditorVisual>,content_layout:Option<bool>) -> Result<serde_json::Value, String> {
     if window.label() != "main" {
         return Err("仅能编辑角色。".into());
     }
     let message = |e: tauri::Error| e.to_string();
     let old_inner=window.inner_position().map_err(message)?;
     let old_size=window.inner_size().map_err(message)?;
-    let visible_anchor=match visual {
+    let owned_content=content_layout==Some(true);
+    if owned_content&&!visual.is_some_and(|v|v.valid()){return Err("缺少实际角色内容边界。".into());}
+    let visible_anchor=match previous_visual.or(visual) {
         Some(v) if v.valid()=>Some(v.screen_anchor([old_inner.x,old_inner.y],[old_size.width,old_size.height])),
         Some(_)=>return Err("角色可见边界不可用。".into()),
         None=>None,
@@ -80,8 +50,14 @@ pub fn desktop_scale(window: Window, percent: f64,visual:Option<EditorVisual>) -
     let p = window.outer_position().map_err(message)?;
     let s = window.outer_size().map_err(message)?;
     let (mut xy,size,actual)=if let (Some(v),Some(anchor))=(visual,visible_anchor){
-        visual_scale_bounds([area.position.x,area.position.y],[area.size.width,area.size.height],
-            anchor,monitor.scale_factor(),percent,v)?
+        let old=[s.width,s.height];
+        let (_,size,actual)=scale_bounds([area.position.x,area.position.y],[area.size.width,area.size.height],
+            [p.x,p.y],monitor.scale_factor(),percent)?;
+        let full=super::workspace::WorkArea{origin:[area.position.x,area.position.y],size:[area.size.width,area.size.height]};
+        let range=if owned_content&&old==[old_size.width,old_size.height]{
+            extend_horizontal(full,&physical_displays(&window.available_monitors().unwrap_or_default()),content_margins(v,size,monitor.scale_factor()))
+        }else{full};
+        (anchored_position(range,size,anchor,v)?,size,actual)
     }else{scale_bounds(
         [area.position.x, area.position.y],
         [area.size.width, area.size.height],
@@ -97,7 +73,12 @@ pub fn desktop_scale(window: Window, percent: f64,visual:Option<EditorVisual>) -
     window
         .set_position(tauri::PhysicalPosition::new(xy[0], xy[1]))
         .map_err(message)?;
-    Ok(actual)
+    let mut owner=state.own_drag.lock().map_err(|_|"布局不可用。")?;
+    owner.layout=if owned_content{visual}else{None};
+    if !owned_content{return Ok(serde_json::json!(actual));}
+    let inner=window.inner_size().map_err(message)?;
+    let dpi=window.scale_factor().map_err(message)?;
+    Ok(serde_json::json!({"percent":super::window_content_layout::viewport_scale(inner.height,dpi),"size":[inner.width,inner.height],"scaleFactor":dpi}))
 }
 
 // Win32 DefWindowProc still honors a directly delivered SC_MAXIMIZE even
@@ -107,6 +88,7 @@ pub fn desktop_scale(window: Window, percent: f64,visual:Option<EditorVisual>) -
 pub(crate) fn protect_pet_maximize(window:&tauri::WebviewWindow)->Result<(),String>{
     use windows_sys::Win32::{
         Foundation::{HWND,WPARAM,LPARAM,LRESULT},
+        Graphics::Dwm::{DwmSetWindowAttribute,DwmGetWindowAttribute,DWMWA_BORDER_COLOR,DWMWA_COLOR_NONE},
         UI::{Shell::{SetWindowSubclass,GetWindowSubclass,RemoveWindowSubclass,DefSubclassProc},
              WindowsAndMessaging::{WM_NCDESTROY,WM_SYSCOMMAND,SC_MAXIMIZE}},
     };
@@ -117,6 +99,17 @@ pub(crate) fn protect_pet_maximize(window:&tauri::WebviewWindow)->Result<(),Stri
     }
     if window.label()!="main"{return Err("宠物窗口最大化保护仅限主窗口。".into());}
     let hwnd=window.hwnd().map_err(|e|e.to_string())?.0 as HWND;
+    // Tao still carries the native caption/window-edge styles even on a
+    // decoration-less top-level; Win11 DWM can paint its one-pixel perimeter.
+    // Explicitly remove this compositor border only on the transparent main HWND.
+    // Older DWM versions can reject attribute 34 (no Win11 border to suppress).
+    let color=DWMWA_COLOR_NONE;
+    let hr=unsafe{DwmSetWindowAttribute(hwnd,DWMWA_BORDER_COLOR as u32,&color as *const u32 as *const _,4)};
+    if hr>=0 {
+        let mut actual=0u32;
+        let got=unsafe{DwmGetWindowAttribute(hwnd,DWMWA_BORDER_COLOR as u32,&mut actual as *mut u32 as *mut _,4)};
+        if got<0||actual!=color{eprintln!("Aqua main compositor border readback unavailable");}
+    }
     const MAIN_GUARD:usize=0xA51C;
     if unsafe {SetWindowSubclass(hwnd,Some(main_shell),MAIN_GUARD,0)}==0{return Err("宠物窗口最大化保护未安装。".into());}
     let mut reference=0usize;
@@ -133,7 +126,7 @@ pub(crate) fn protect_pet_maximize(window:&tauri::WebviewWindow)->Result<(),Stri
 // or screen coordinate is returned to life/model code.
 #[cfg(feature="desktop-tauri")]
 #[derive(Default)]
-pub(crate) struct OwnDragState { serial:u64, held:Option<OwnDrag> }
+pub(crate) struct OwnDragState { serial:u64, held:Option<OwnDrag>, pub(crate) layout:Option<EditorVisual> }
 #[cfg(feature="desktop-tauri")]
 struct OwnDrag { id:u64, epoch:u64, grip:[f64;2] }
 
@@ -203,8 +196,9 @@ pub fn desktop_drag(window:Window,state:State<'_,DesktopHostState>,action:String
     let monitor=window.monitor_from_point(cursor[0],cursor[1]).map_err(msg)?.or(window.current_monitor().map_err(msg)?).ok_or("显示器不可用。")?;
     let area_of=|m:&tauri::Monitor|{let a=m.work_area();WorkArea{origin:[a.position.x,a.position.y],size:[a.size.width,a.size.height]}};
     let current=area_of(&monitor);
-    let areas:Vec<_>=window.available_monitors().unwrap_or_default().iter().map(area_of).collect();
-    let work=navigation_workspace(&areas,current,at,size)?;
+    let monitors=window.available_monitors().unwrap_or_default();
+    let areas:Vec<_>=monitors.iter().map(area_of).collect();
+    let work=content_workspace(&window,navigation_workspace(&areas,current,at,size)?,size,owner.layout,&monitors);
     let xy=drag_in_work_area(work.origin,work.size,size,cursor,grip)?;
     if xy!=pos{window.set_position(tauri::PhysicalPosition::new(xy[0],xy[1])).map_err(msg)?;}
     let actual=window.outer_position().map_err(msg)?;let actual_size=window.outer_size().map_err(msg)?;
@@ -333,19 +327,6 @@ mod tests {
         assert_eq!(drag_in_work_area(o,a,[960,780],[-100.,250.],grip).unwrap(),[-580,55]);
         assert!(drag_in_work_area(o,a,[640,1200],[-100.,250.],grip).is_err());
     }
-    #[test]
-    fn visual_editor_scaling_preserves_anchor_across_negative_origin_and_target_dpi(){
-        let m=EditorVisual{low:[0.29,0.065],high:[0.88,0.91],anchor:[0.5,0.84]};
-        let old=m.screen_anchor([-1300,200],[640,520]);
-        let (pos,size,_)=visual_scale_bounds([-1920,-50],[1920,1080],old,1.5,100.,m).unwrap();
-        assert_eq!(size,[960,780]);
-        for (a,b) in old.iter().zip(m.screen_anchor(pos,size)){assert!((a-b).abs()<=0.5);}
-        let (left,size,_)=visual_scale_bounds([-1920,-50],[1920,1080],[-3000.,-200.],1.5,100.,m).unwrap();
-        assert!(left[0]< -1920); // only transparent client margins may protrude
-        for i in 0..2{assert!(left[i] as f64+size[i] as f64*m.low[i]>=([-1920,-50][i] as f64));}
-        assert!(visual_scale_bounds([0,0],[1000,800],old,1.5,100.,EditorVisual{anchor:[f64::NAN,0.],..m}).is_err());
-    }
-
     #[test]
     fn editing_keeps_the_foot_anchor_and_clamps_at_work_area_edges() {
         let at = |pct| scale_bounds([-1920, -50], [1920, 1000], [-900, 900], 1.25, pct);

@@ -202,11 +202,60 @@ async function beginQCourtesyBinding(){
 }
 
 
+// The ordinary no-argument entry cannot inject Win32's held-button state
+// on a non-input desktop. This uses the real shared native positioning chart
+// while editing, and Chromium's actual F2/scale/form keys. The existing
+// private editor probe separately exercises Win32 drag and pass-through.
+async function observeWindowLayout(start) {
+ const rows=[];
+ const shell=()=>JSON.parse(execFileSync(process.env.AQUA_OBSERVER_PYTHON,[fileURLToPath(new URL('./ordinary_presence_host.py',import.meta.url)),'--read-owned-shell'],{encoding:'utf8',timeout:2500}));
+ const layout=()=>view(`(()=>{const e=document.querySelector('.editor'),b=e.getBoundingClientRect();return {form:localStorage.getItem('aqua.form'),q:localStorage.getItem('aqua.scale.chibi'),m:localStorage.getItem('aqua.scale.mature'),label:document.querySelector('#form').textContent,percent:parseInt(document.querySelector('.percent').textContent),rect:[b.left,b.top,b.right,b.bottom],w:innerWidth,h:innerHeight,dpr:devicePixelRatio,editing:!e.hidden}})()`);
+ const position=async target=>{const x=await call('Runtime.evaluate',{expression:"window.__TAURI__.core.invoke('window_location',"+JSON.stringify({target,stroll:null})+")",returnByValue:true,awaitPromise:true});assert.ok(!x.exceptionDetails);return x.result.value;};
+ const snap=async(name,expected,edge=null)=>{
+   const v=await layout(),native=shell(),location=await position(null);
+   const screenRect=v.rect.map((n,i)=>native.client[i%2]+n*v.dpr);
+   await capture(name);const row={name,...v,native,location,screenRect};rows.push(row);
+   await fs.writeFile(path.join(out,'ordinary-window-layout.json'),JSON.stringify({argv:[],complete:false,rows},null,2));
+   assert.equal(v.form,expected);assert.equal(v.label,expected==='chibi'?'Q 版':'常规版');
+   assert.equal(native.maximized,false);assert.equal(native.dwmBorder,0xfffffffe,'actual main DWM border suppression unavailable');
+   assert.ok(Math.abs(v.w*v.dpr-native.client[2])<3&&Math.abs(v.h*v.dpr-native.client[3])<3,'native/WebView raster mismatch');
+   if(v.editing)assert.ok(screenRect.every((n,i)=>i<2?n>=native.work[i]-3:n<=native.work[i]+3),'visible edit controls clipped by workspace');
+   if(edge==='left')assert.ok(location[0]<.005&&(native.work[0]!==native.monitor[0]?native.outer[0]>=native.work[0]:native.outer[0]<native.work[0]),'left limit ignores content or taskbar');
+   if(edge==='right')assert.ok(location[0]>.995&&(native.work[2]!==native.monitor[2]?native.outer[2]<=native.work[2]:native.outer[2]>native.work[2]),'right limit ignores content or taskbar');
+   return row;
+ };
+ const edit=async()=>{await key('F2','F2',113);await until(read,x=>x.editing);};
+ const done=async()=>{await key('Escape','Escape',27);await until(read,x=>!x.editing);await delay(220);};
+ const toggle=async form=>{await key('f','KeyF',70);await until(read,x=>x.ready&&x.form===form&&x.editing,15000);};
+ const grow=async()=>{const n=(await layout()).percent;await key('=','Equal',187);await until(layout,x=>x.percent!==n,2500);};
+ await edit();const q0=await snap('Q-default-edit','chibi');
+ await grow();const q1=await snap('Q-custom-edit','chibi');assert.ok(q1.percent>q0.percent);
+ await position([0,.35]);await snap('Q-left-edit','chibi','left');await done();
+ await capture('opened');
+ await edit();await toggle('mature');const m0=await snap('M-default-edit','mature');
+ // The same physical scale policy is not a fixed host rectangle. Inspect the
+ // original normal-size PNGs too; the explicit visible rectangle is not a
+ // substitute for the actual artwork size.
+ assert.ok(m0.h>q1.h*1.12,'Mature did not acquire its own taller client');
+ assert.equal(Math.round(Number(m0.q)),q1.percent,'Q persisted preference changed on form switch');
+ await grow();const m1=await snap('M-custom-edit','mature');assert.ok(m1.percent>m0.percent);
+ await position([1,.35]);await snap('M-right-edit','mature','right');await done();
+ await capture('switched');
+ await edit();await toggle('chibi');const back=await snap('Q-returned-edit','chibi');
+ assert.equal(back.percent,q1.percent);assert.ok(Math.abs(back.h-q1.h)<=1);assert.equal(back.m,m1.m);await done();
+ await capture('settled');
+ const result={scope:'Real zero-argument ordinary model switch/size/visible edit, explicit private placement by shared native chart; no actual OS pointer injection, no DWM desktop screenshot claim',argv:[],complete:true,rows};
+ await fs.writeFile(path.join(out,'ordinary-window-layout.json'),JSON.stringify(result,null,2));
+ await fs.writeFile(path.join(out,'ordinary.json'),JSON.stringify({scope:result.scope,observations:[start,...rows]},null,2));
+ return result;
+}
+
 let courtesyWitness=null;
 try{
  await call('Page.enable');const start=await until(read,x=>x?.ready&&x.life&&x.visible==='visible'&&x.w>100&&x.h>100,28000);
  assert.notEqual(start.life,'小憩','Opening the ordinary companion restored a legacy unattended nap');
  const rows=[{t:0,...start}];
+ if(mode==='--with-window-layout'){await observeWindowLayout(start);process.exitCode=0;}else{
  const qBinding=mode==='--with-q-binding'?await beginQBinding():null;
  if(mode==='--with-q-courtesy-binding')courtesyWitness=await beginQCourtesyBinding();
  if(qBinding||courtesyWitness)assert.equal(start.form,'chibi','fresh ordinary Q should be initial form');
@@ -242,5 +291,5 @@ try{
  assert.ok(rows.every(r=>r.life!=='小憩'),'ordinary open/switch slipped back to sleep during owner presence');
  if(courtesyWitness)await courtesyWitness.report();
  await fs.writeFile(path.join(out,'ordinary.json'),JSON.stringify({scope:'No application arguments; actual wall clock, ordinary owner menu and renderer; private '+(mode==='--with-cheek-response'||qBinding||courtesyWitness?'fresh awake rest':'legacy saved nap'),localTime:new Date().toString(),observations:rows},null,2));
- console.log(JSON.stringify({initial:start.life,afterSwitch:switched.life,last:rows.at(-1).life,forms:[start.form,switched.form],observedSeconds:observe}));
+ console.log(JSON.stringify({initial:start.life,afterSwitch:switched.life,last:rows.at(-1).life,forms:[start.form,switched.form],observedSeconds:observe}));}
 } catch(error){if(courtesyWitness)await courtesyWitness.report(error).catch(()=>{});throw error;}finally{if(courtesyWitness)await courtesyWitness.close();ws.close()}

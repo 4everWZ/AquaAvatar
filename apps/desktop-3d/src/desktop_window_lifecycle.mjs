@@ -18,7 +18,7 @@ export function createDesktopWindowLifecycle(permission, presentation) {
     const serial=++viewSerial;
     presentation.suspend(keepDragReturn===true);
     try {
-      const revoked=await presentation.interrupt();
+      const revoked=await presentation.interrupt(externalPlacement===true);
       if(serial!==viewSerial)return;
       if(!presentation.active()){presentation.clearHidden();return;}
       const owns=presentation.owner();

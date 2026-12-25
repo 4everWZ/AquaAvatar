@@ -406,17 +406,14 @@ fn play_workspace(window: &Window) -> Result<(crate::workspace::WorkArea, [u32;2
         }
     };
     let current = area_of(&monitor);
-    let areas: Vec<_> = window
-        .available_monitors()
-        .unwrap_or_default()
-        .iter()
-        .map(area_of)
-        .collect();
+    let monitors=window.available_monitors().unwrap_or_default();
+    let areas: Vec<_> = monitors.iter().map(area_of).collect();
     let size = window.outer_size().map_err(|e| e.to_string())?;
     let pos = window.outer_position().map_err(|e| e.to_string())?;
     let workspace =
         navigation_workspace(&areas, current, [pos.x, pos.y], [size.width, size.height])?;
-    Ok((workspace,[size.width,size.height],[pos.x,pos.y]))
+    let layout=window.state::<DesktopHostState>().own_drag.lock().map_err(|_|"布局不可用。")?.layout;
+    Ok((super::interaction::content_workspace(window,workspace,[size.width,size.height],layout,&monitors),[size.width,size.height],[pos.x,pos.y]))
 }
 
 #[cfg(feature = "desktop-tauri")]

@@ -1,3 +1,4 @@
+import {desktopLifeRoute} from './desktop_motion_route.mjs';
 import { toRoot } from './navigation.mjs';
 import { EYE_HEIGHT } from '../../../packages/motion-engine/constraints.mjs';
 
@@ -18,6 +19,6 @@ export function followLife(nav, life, previousRevision) {
     urgency,
     ...(gaze != null ? { gazeTarget: toGaze(gaze) } : {}),
     ...(mood != null ? { mood } : {}),
-  });
+  },desktopLifeRoute(life));
   return life.revision;
 }

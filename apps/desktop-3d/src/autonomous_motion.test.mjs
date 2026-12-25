@@ -193,7 +193,7 @@ test('missing motion and a cancelled life activity produce no new navigation', (
     revision: 2, step: 'stroll',
     motion: { point: [.5, 1], prompt: 'walk', urgency: .2, gaze: null, mood: null },
   }, null), 2);
-  assert.deepEqual(calls, [[[.5, 1], { prompt: 'walk', urgency: .2 }]]);
+  assert.deepEqual(calls, [[[.5, 1], { prompt: 'walk', urgency: .2 }, 'travel']]);
 });
 
 test('60 seconds of genuine pass-through samples produces no settled affordance or tail motion',()=>{

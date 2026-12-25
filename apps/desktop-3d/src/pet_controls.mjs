@@ -1,6 +1,7 @@
 // desktop-v2 PetToolbar / Editor / interaction.ts, using the live 3D canvas.
 // The canvas is replaced on a form change, so input belongs to the document.
-import { base, gesture, petGesture, corners, handleScale, clampScale, relativePoint, editorRectangle, editorLine, tapArbiter, contactIdentity, passivePetGesture, passiveRubThreshold } from './pet_gesture.mjs';
+import {defaultFormScale,actualFormScale,editorVisual} from './desktop_window_layout.mjs';
+import { gesture, petGesture, corners, handleScale, clampScale, relativePoint, editorRectangle, editorLine, tapArbiter, contactIdentity, passivePetGesture, passiveRubThreshold } from './pet_gesture.mjs';
 
 const $ = selector => document.querySelector(selector);
 const CURSOR_PERIOD_MS = 45;
@@ -159,7 +160,7 @@ export function installControls(ui) {
     }
     catch (error) { ui.error(error); return null; }
   }
-  let openTimer, closeTimer, pressed = false, zoom = innerWidth * 100 / base.width, grip, nextZoom, resizing = false;
+  let openTimer, closeTimer, pressed = false, zoom = actualFormScale(), grip, nextZoom, resizing = false;
   $('.percent').textContent = Math.round(zoom) + '%';
   const editing = () => !editor.hidden;
   let editRect=null, editInk=null, editSize=null;
@@ -204,7 +205,8 @@ export function installControls(ui) {
     }
   }
   function sync() {
-    const { lock, lively, paused } = ui.prefs();
+    const { lock, lively, paused,form } = ui.prefs();
+    if(ui.formLayout&&!resizing){zoom=ui.formLayout.actual(form);$('.percent').textContent=Math.round(zoom)+'%';}
     for (const [action, checked, on, off, hint] of [
       ['lock', lock, '锁', '移', lock ? '解锁位置' : '锁定位置'],
       ['lively', lively, '活', '静', lively ? '当前活泼，切换到安静' : '当前安静，切换到活泼'],
@@ -221,6 +223,7 @@ export function installControls(ui) {
     window.__TAURI__.event.emit('aqua:prefs', ui.prefs()).catch(ui.error);
   }
   async function scale(value) {
+    if(ui.formLayout&&$('#form').disabled)return;
     nextZoom = clampScale(value);
     if (resizing) return;
     resizing = true;
@@ -228,11 +231,11 @@ export function installControls(ui) {
       while (nextZoom !== undefined) {
         const percent = nextZoom;
         nextZoom = undefined;
-        const visual=editing()&&editInk?{low:[editInk.left,editInk.top],high:[editInk.right,editInk.bottom],anchor:editInk.anchor?.point}:null;
+        const visual=editorVisual(editing()?editInk:ui.formLayout?ui.editorInk():null);
         if(editing()&&!visual?.anchor)throw Error('当前角色支点不可用');
-        zoom = await invoke('desktop_scale', { percent,visual });
+        zoom = ui.formLayout?await ui.formLayout.resize(ui.prefs().form,percent,visual):await invoke('desktop_scale', { percent,visual });
         $('.percent').textContent = Math.round(zoom) + '%';
-        if (!ui.verifying) localStorage.setItem('aqua.scale', String(zoom));
+
       }
       await ui.bubble('follow');
       if(editing()) requestAnimationFrame(()=>{if(editing())refreshEditorBounds();});
@@ -296,7 +299,7 @@ export function installControls(ui) {
   toolbar.onpointerleave = () => hover(false);
   $('#panel').onclick = () => { more.hidden = true; };
   $('.done').onclick = () => edit(false);
-  $('.percent').onclick = () => scale(100).catch(ui.error);
+  $('.percent').onclick = () => scale(ui.formLayout?defaultFormScale(ui.prefs().form):100).catch(ui.error);
   for (const corner of corners) {
     const button = document.createElement('button');
     button.className = 'grip ' + corner;
@@ -433,7 +436,7 @@ export function installControls(ui) {
     } else if (e.key === 'F2' || e.key === 'ContextMenu') edit(true);
     else if (editing() && e.key.toLowerCase() === 'f') $('#form').click();
     else if (editing() && ['0','+','=','-','_'].includes(e.key))
-      scale(e.key === '0' ? 100 : zoom + ('+='.includes(e.key) ? 1 : -1)).catch(ui.error);
+      scale(e.key === '0' ? (ui.formLayout?defaultFormScale(ui.prefs().form):100) : zoom + ('+='.includes(e.key) ? 1 : -1)).catch(ui.error);
     else if (e.key === 'Enter' && e.target.matches?.('canvas')) command('chat').catch(ui.error);
     else return;
     e.preventDefault();
