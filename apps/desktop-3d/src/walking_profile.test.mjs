@@ -218,3 +218,18 @@ test('heel-support profile binds exact new bytes without expanding old pair',asy
  assert.equal(selectRestProfile('mature',sha,{ordinary:false,verifyRead:true,verifyReadProfile:profile}).reading,true);
  assert.equal(selectRestProfile('mature',sha,{ordinary:false,verifyRead:false,verifyReadProfile:profile}).reading,false);
 });
+
+
+test('ordinary deformation capabilities are supplied by authored source metadata, not a QA flag or model id',async()=>{
+ const {modelDynamics,prepareModelDynamics}=await import('./desktop_model_presentation.mjs');
+ const walking=selectWalking({walkingProfile:ROUNDED_CONTACT_PHASE_PROFILE,ordinaryBodyPackage:true,ownDeskCandidate:true,verifying:false});
+ const a=prepareModelDynamics({form:'mature',digest:walking.modelDigest('mature'),walking});
+ assert.equal(a.cranial,true);assert.equal(a.matureAuthoredRest,true);assert.equal(a.elastic,false);assert.equal(a.cloth,false);
+ const s={features:['cranial','caudalElastic','shaftTissue','clothSecondary']};
+ const b=modelDynamics(s);
+ assert.equal(b.elastic,true);assert.equal(b.shaftTissue,true);assert.equal(b.cloth,true);
+ assert.equal(modelDynamics({features:['shaftTissue']}).shaftTissue,false);
+ assert.equal(prepareModelDynamics({form:'mature',digest:'wrong',walking}).cranial,false);
+ const privateOnly=modelDynamics(null,{privateElastic:true});
+ assert.equal(privateOnly.cloth,true);assert.equal(privateOnly.shaftTissue,true);
+});

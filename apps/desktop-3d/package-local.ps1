@@ -212,20 +212,27 @@ if ($milestone -notmatch '^[a-zA-Z0-9_-]{1,64}$') { throw '模型里程碑格式
 if ($ReviewedCombinedChibi -and (!$IsolatedPreview -or $ReviewedChibiExpression -or $milestone -ne 'r18_flow')) {
     throw '整身 Q 只用于单独选择的 r18_flow 隔离试用包。'
 }
-$combinedSha = '27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d'
-$matureWalkSha = '95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe'
+# The author-reviewed source catalog is the single package/host/render identity table.
+$rigCatalog = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'assets/rig-profiles.json') | ConvertFrom-Json
+if($rigCatalog.schema -ne 1){throw 'Unknown rig catalog schema.'}
+$walkName=if($ReviewedMatureHeelSupport){'r18-contact-phase-mature-heel-support'}elseif($RoundedMatureContact){'r18-contact-phase-mature-rounded'}else{'r18-flow-ground-walk'}
+$walkSpec=@($rigCatalog.profiles|Where-Object id -eq $walkName)
+if($walkSpec.Count -ne 1){throw 'Unknown walking profile in the rig catalog.'}
+$qSpec=$rigCatalog.sources.PSObject.Properties[$walkSpec[0].models.chibi].Value
+$mSpec=$rigCatalog.sources.PSObject.Properties[$walkSpec[0].models.mature].Value
+$walkVersion=$walkSpec[0].version
+$combinedSha=$qSpec.sha256
+$matureWalkSha=$mSpec.sha256
+$navigationWalkSha=$rigCatalog.navigation.sha256
 $matureSource = ".local/models/mature_milestones/$milestone/aqua_mature_$milestone.glb"
 if($RoundedMatureContact){
     $matureSource = '.local/reviews/volume-graft/tail-tip-rounding/planform-pass/mature-rounded-candidate.glb'
-    $matureWalkSha = 'b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b'
     if($ReviewedMatureHeelSupport){
         $matureSource='.local/reviews/ground-walk/ordinary-raf/mature-sole-diagnostic/mature-heel-post-candidate.glb'
-        $matureWalkSha='04f11ccaf8fe4854c0d49b5b66dd02ff32092c44c5aea5303d83ac9f335fb809'
     }
     $matureInfo=Assert-PreviewRegularFile (Join-Path $repoRoot $matureSource)
-    if($matureInfo.Length -ne 13453620 -or (Get-FileHash -LiteralPath $matureInfo.FullName -Algorithm SHA256).Hash -ne $matureWalkSha){throw '所选常规版候选与已复核的真实模型不符。'}
+    if($matureInfo.Length -ne $mSpec.bytes -or (Get-FileHash -LiteralPath $matureInfo.FullName -Algorithm SHA256).Hash -ne $matureWalkSha){throw 'Selected Mature source does not match the author-reviewed package.'}
 }
-$navigationWalkSha = '13e70391626f8b1cceb94431b3f84a9905323c429a41a5a18527cdbbac9d340d'
 if ($ReviewedWalkingProfile -and (!$ReviewedCombinedChibi -or !$IsolatedPreview -or $milestone -ne 'r18_flow')) {
     throw '普通实足散步仅用于已复验的整身 Q 与 r18_flow 常规独立试用包。'
 }
@@ -342,8 +349,6 @@ try {
                 throw '试用散步的真实模型或导航权重已变更。'
             }
         }
-        $walkVersion=if($ReviewedMatureHeelSupport){4}elseif($RoundedMatureContact){3}else{1}
-        $walkName=if($ReviewedMatureHeelSupport){'r18-contact-phase-mature-heel-support'}elseif($RoundedMatureContact){'r18-contact-phase-mature-rounded'}else{'r18-flow-ground-walk'}
         $walkingMarker = @{ version=$walkVersion; profile=$walkName; chibiSha256=$combinedSha; matureSha256=$matureWalkSha; navigationSha256=$navigationWalkSha } | ConvertTo-Json -Compress
         [IO.File]::WriteAllText((Join-Path $stage 'models/walking-profile.json'), $walkingMarker, [Text.UTF8Encoding]::new($false))
     }

@@ -1,0 +1,105 @@
+{
+  "schema": 1,
+  "navigation": {
+    "sha256": "13e70391626f8b1cceb94431b3f84a9905323c429a41a5a18527cdbbac9d340d",
+    "bytes": 19791
+  },
+  "sources": {
+    "q-combined": {
+      "form": "chibi",
+      "sha256": "27d450cebe5c0d399921c35d11c827c9ca99e7f0ab0eda021432a49102d2422d",
+      "bytes": 24437544,
+      "features": [
+        "cranial",
+        "ground",
+        "reading",
+        "floor",
+        "emptyArms",
+        "courtesy"
+      ]
+    },
+    "mature-r18": {
+      "form": "mature",
+      "sha256": "95eed157dba64980959f5e1b1e56ecf6ae7fa4384cf66d8d99a61cba2378c8fe",
+      "bytes": 13453620,
+      "features": [
+        "cranial",
+        "ground",
+        "reading",
+        "footfall"
+      ]
+    },
+    "mature-rounded": {
+      "form": "mature",
+      "sha256": "b90dc1ef9df760d7d6dc3fb7e25bb3bd0e3c02f4898e267ec44fdfdf8025339b",
+      "bytes": 13453620,
+      "features": [
+        "cranial",
+        "ground",
+        "reading",
+        "footfall",
+        "authoredTail",
+        "floorChart",
+        "pageReading",
+        "cheek"
+      ]
+    },
+    "mature-heel-support": {
+      "form": "mature",
+      "sha256": "04f11ccaf8fe4854c0d49b5b66dd02ff32092c44c5aea5303d83ac9f335fb809",
+      "bytes": 13453620,
+      "features": [
+        "cranial",
+        "ground",
+        "reading",
+        "footfall",
+        "authoredTail",
+        "floorChart",
+        "pageReading",
+        "cheek"
+      ]
+    }
+  },
+  "profiles": [
+    {
+      "version": 1,
+      "id": "r18-flow-ground-walk",
+      "models": {
+        "chibi": "q-combined",
+        "mature": "mature-r18"
+      },
+      "step": "legacy",
+      "visits": false
+    },
+    {
+      "version": 2,
+      "id": "r18-contact-phase",
+      "models": {
+        "chibi": "q-combined",
+        "mature": "mature-r18"
+      },
+      "step": "contact-phase",
+      "visits": false
+    },
+    {
+      "version": 3,
+      "id": "r18-contact-phase-mature-rounded",
+      "models": {
+        "chibi": "q-combined",
+        "mature": "mature-rounded"
+      },
+      "step": "contact-phase",
+      "visits": true
+    },
+    {
+      "version": 4,
+      "id": "r18-contact-phase-mature-heel-support",
+      "models": {
+        "chibi": "q-combined",
+        "mature": "mature-heel-support"
+      },
+      "step": "contact-phase",
+      "visits": true
+    }
+  ]
+}

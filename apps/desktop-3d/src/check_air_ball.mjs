@@ -1,6 +1,6 @@
 import {getAirBallArmBindings} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import {freshPointerEvent,matureTailRestWitness} from './check_anatomical_touch.mjs';
-import {ROUNDED_CONTACT_PHASE_PROFILE} from './walking_profile.mjs';
+import {isMatureRoundedFamilyProfile} from './walking_profile.mjs';
 import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 const subtract=(a,b)=>a.map((x,i)=>x-b[i]),dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
 const distance=(a,b)=>Math.hypot(...subtract(a,b)),unit=a=>{const l=Math.hypot(...a);return l>1e-8?a.map(x=>x/l):null;};
@@ -26,7 +26,7 @@ export function createHandBallLookObserver(h){
   const expected=ball&&ball.center.map((v,i)=>(v-eye[i])/asset.height+root[i]+(i===1?EYE_HEIGHT:0));
   const uv=ball&&h.project(ball.center);
   let tail=null;
-  if(h.form()==='mature'&&h.restProfile===ROUNDED_CONTACT_PHASE_PROFILE){
+  if(h.form()==='mature'&&isMatureRoundedFamilyProfile(h.restProfile)){
    const x=matureTailRestWitness(asset,draw,h.camera(),pose);
    if(x)tail={authored:x.authoredRest,ok:x.ok,vertices:['L','R'].map(k=>x.leaves[k].points.map(p=>p.vertex)),low:['L','R'].map(k=>x.leaves[k].minMm)};
   }
@@ -140,7 +140,7 @@ export function createHandBallLookObserver(h){
     movedBallMm:a.follow?Math.round(distance(a.follow.ball.center,receipt.from)*100000)/100:null,
     maxFootMm:samples.length?Math.round(Math.max(...samples.map(s=>s.footTravelMm))*1000)/1000:null,
     maxRootMm:samples.length?Math.round(Math.max(...samples.map(s=>s.rootTravel))*100000)/100:null};
-   if(h.form()==='mature'&&h.restProfile===ROUNDED_CONTACT_PHASE_PROFILE){
+   if(h.form()==='mature'&&isMatureRoundedFamilyProfile(h.restProfile)){
     // Keeping the established standing curve throughout a hand-only action is
     // distinct from recovering it naturally after the locomotion owner retires.
     const rows=[before,...phases].map(s=>s?.tail);

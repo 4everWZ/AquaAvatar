@@ -55,6 +55,7 @@ fn stage_webview() {
         "packages/aqua-avatar-runtime/src/floor_squat.mjs",
         "packages/aqua-avatar-runtime/src/mature_floor_rest.mjs",
         "packages/aqua-avatar-runtime/src/rig_sources.mjs",
+        "assets/rig-profiles.json",
         "packages/aqua-avatar-runtime/src/mature_floor_rear.mjs",
         "packages/aqua-avatar-runtime/src/mature_floor_rear_solver.mjs",
         "apps/desktop-3d/src/check_own_bubble_scene.mjs",

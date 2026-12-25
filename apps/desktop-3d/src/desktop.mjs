@@ -2,10 +2,10 @@ import {createDesktopWindowLifecycle,createExternalGroundRest} from './desktop_w
 import {PluginHub} from '../../../packages/engine/plugin_hub.mjs';
 import {installDesktopActivityPresentation} from '../../../packages/engine/activity_presentation.mjs';
 import {createMatureFloorRestController} from '../../../packages/aqua-avatar-runtime/src/mature_floor_rest.mjs';
-import {prepareOptionalModelArt,prepareDeskModelBinding} from './desktop_model_presentation.mjs';
+import {prepareOptionalModelArt,prepareDeskModelBinding,prepareModelDynamics,createModelDeformer} from './desktop_model_presentation.mjs';
 import {getMatureFloorRestReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import { createMotionEngine } from '../../../packages/motion-engine/index.mjs';
-import {createCaudalFrameLimiter,evaluatePoseWorldMatrices,getGroundStepReference,getGroundNeutralFootCalibration,getWalkingDrapeReadiness,getFloorSquatReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
+import {evaluatePoseWorldMatrices,getGroundStepReference,getGroundNeutralFootCalibration,getWalkingDrapeReadiness,getFloorSquatReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import {createFloorSitOwner,presentSupportedActivity,releaseDesktopBodyAction} from './floor_sit_owner.mjs';
 import {bindSoleRocker} from '../../../packages/aqua-avatar-runtime/src/sole_rocker_binding.mjs';
 import {makeRockerProfile,createStrideProgression} from '../../../packages/motion-engine/stride_progression.mjs';
@@ -27,7 +27,7 @@ import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 import { createNavigation } from './navigation.mjs';
 import {createGroundPresentation,groundPresentationDts} from './ground_presentation.mjs';
 import { createGroundCalibration } from './ground_scale.mjs';
-import {canResumeWalkingForm,selectWalking,selectRestProfile,standingTailBound,walkingModelDigest} from './walking_profile.mjs';
+import {canResumeWalkingForm,selectWalking,selectRestProfile,standingTailBound} from './walking_profile.mjs';
 
 import {createDeskTicketBridge,createDeskApproach,deskFacingReady} from './desk_ticket_bridge.mjs';
 import {createIdleCadence,createIdleAdmission,pairedBodyDts,selectOrdinaryIdle,ordinaryIdleBody,ordinaryIdleObservation,ordinaryFloorSitBody,quietBodyTask,idleModelDigest} from './idle_cadence.mjs';
@@ -69,7 +69,7 @@ async function loadEngine() {
   }
 }
 const engine = await loadEngine();
-let caudalLimiter;
+let caudalLimiter,modelDynamics;
 const groundCalibration=createGroundCalibration(()=>({view:renderer,nav,halfWidth:frame?.footReferenceHalfWidth,physicalWidth:innerWidth*devicePixelRatio}),
   ()=>Promise.all([invoke('toy_scale'),invoke('window_location',{target:null,stroll:null})]));
 let nav, controls, editing = false, hidden = false;
@@ -294,7 +294,7 @@ async function switchForm(next) {
     const modelDigest=async()=>digest??=(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw instanceof ArrayBuffer?raw:new Uint8Array(raw))),v=>v.toString(16).padStart(2,'0')).join(''));
     if(walking.ordinary&&(!crypto.subtle||await modelDigest()!==walking.modelDigest(next)))throw Error('Walking rig changed.');
     const verifyEmptyArms=previewStatus?.airBallCheck===true||previewStatus?.anatomicalTouchLivePath===true;
-    const wantsRestBinding=walking.ordinary||floorSitTrial||verifyEmptyArms;
+    const wantsRestBinding=walking.ordinary||floorSitTrial||verifyEmptyArms||previewStatus?.heldDragResponseCheck===true&&!!previewStatus?.anatomicalRestProfile;
     const nextRest=selectRestProfile(next,wantsRestBinding&&crypto.subtle?await modelDigest():null,{
       ordinary:walking.ordinary,profile:walking.profile,verifyFloor:floorSitTrial,verifyRead:previewStatus?.anatomicalTouchLivePath===true,verifyReadProfile:previewStatus?.anatomicalRestProfile,verifyEmptyArms
     });
@@ -315,12 +315,12 @@ async function switchForm(next) {
     const cal=supportTrial?getGroundNeutralFootCalibration(asset.nodes,undefined,qCruiseMode!==undefined?asset:undefined):null;
     if(supportTrial&&(!cal||next==='chibi'&&cal.drapeRoots!==14))throw Error('Measured rig unavailable.');
     const nextDesk=await prepareDeskModelBinding({form:next,asset,modelDigest,digestAvailable:!!crypto.subtle,deskEnabled,matureDeskTrial,combined:combinedQDeskTrial||combinedQDeskPackage});
-    // One rate history belongs to exactly this loaded rig; no state crosses forms.
-    const softHemTrial=walking.ordinary&&walkReview?.softHem===true&&next==='chibi';
-    // The exact ordinary package pair was verified from the loaded bytes above.
-    // The hair chains (and Q's existing fin bones) are independent of the idle
-    // scheduling policy, including --full-rate. Do not create new Mature ear weights.
-    const nextLimiter=createCaudalFrameLimiter(asset,{matureAuthoredRest:standingTailBound(next,digest,walking.profile,previewStatus?.anatomicalRestProfile),cranial:walking.ordinary||cranialNativeTrial||(previewStatus?.heldDragResponseCheck===true&&!!previewStatus.anatomicalRestProfile&&!!crypto.subtle&&await modelDigest()===walkingModelDigest(previewStatus.anatomicalRestProfile,next)),swingSoleClearance,...(softHemTrial?{cloth:true}:{}),...((leafHoldCheck||gestureSupportRig)?{elastic:true,cloth:true,shaftTissue:true}:{})});
+    // Model-owned feature binding is independent of life state, window placement
+    // and render admission. A new author's qualified asset declares its capabilities.
+    const nextDynamics=prepareModelDynamics({form:next,digest,walking,witnessedProfile:previewStatus?.anatomicalRestProfile,
+      cranialTrial:cranialNativeTrial,dragWitness:previewStatus?.heldDragResponseCheck===true,clothTrial:walking.ordinary&&walkReview?.softHem===true&&next==='chibi',
+      materialTrial:leafHoldCheck||gestureSupportRig,swingSoleClearance});
+    const nextLimiter=createModelDeformer(asset,nextDynamics);
     const nextFrame=nextLimiter.apply(presentEmptyArms(engine.getState().frame,nextRest.emptyArms),0);
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-label', 'Aqua');
@@ -363,7 +363,7 @@ async function switchForm(next) {
     }
     const old = renderer;
     renderer = view;
-    caudalLimiter=nextLimiter;frame=nextFrame;
+    modelDynamics=nextDynamics;caudalLimiter=nextLimiter;frame=nextFrame;
     captureRig?.(asset,previewStatus?.heldDragResponseCheck===true?{form:next,sourceSha256:digest,modelEpoch:nextEpoch}:null,shoeModelSha?Object.freeze({asset,renderer:view,form:next,sourceSha256:shoeModelSha,modelEpoch:nextEpoch}):null);
     view = null;
     $('canvas').replaceWith(canvas);
@@ -930,9 +930,9 @@ try {
       const cranialCost=status.cranialCostCheck===true?{
       select(on){
         if(!active()||loading||!checkRig||nav.moving()||currentPosture!=='idle')throw Error('private cranial selection refused');
-        const softHemTrial=walking.ordinary&&walkReview?.softHem===true&&form==='chibi';
+        if(!modelDynamics)throw Error('No current rig dynamics to observe');
         cranialNativeTrial=on===true;
-        caudalLimiter=createCaudalFrameLimiter(checkRig,{cranial:cranialNativeTrial,swingSoleClearance,...(softHemTrial?{cloth:true}:{})});
+        caudalLimiter=createModelDeformer(checkRig,{...modelDynamics,cranial:cranialNativeTrial});
         frame=caudalLimiter.apply(engine.getState().frame,0);
         lastTime=null;
         return deskModelEpoch;

@@ -357,13 +357,14 @@ test('contracts: context v1 constants, hard-budget compaction, lineage, and anti
 
 test('released desktop entry can load its real activity domain and every declared ESM dependency from the packaged manifest', () => {
   const build=fs.readFileSync(path.join(REPO_ROOT,'apps/desktop-3d/src-tauri/build.rs'),'utf8');
-  const shipped=new Set(Array.from(build.matchAll(/"([^"]+\.mjs)"/g),m=>m[1]));
+  const shipped=new Set(Array.from(build.matchAll(/"([^"]+\.(?:mjs|json))"/g),m=>m[1]));
   const seen=new Set(),missing=[];
   function walk(entry){
     if(seen.has(entry))return;seen.add(entry);
     if(!shipped.has(entry))missing.push(entry);
     const source=fs.readFileSync(path.join(REPO_ROOT,entry),'utf8');
-    for(const m of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)['"](\.{1,2}\/[^'"]+\.mjs)['"]/g)){
+    if(entry.endsWith('.json')){JSON.parse(source);return;}
+    for(const m of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)['"](\.{1,2}\/[^'"]+\.(?:mjs|json))['"]/g)){
       walk(path.posix.normalize(path.posix.join(path.posix.dirname(entry),m[1])));
     }
   }

@@ -32,12 +32,11 @@ fn dual_marker_profile(bytes:&[u8],walking:Option<&str>)->Option<&'static str>{
     if bytes.len()>512{return None;}
     let m=serde_json::from_slice::<DualMarker>(bytes).ok()?;
     if m.chibi_sha256!=Q||m.chart_sha256!=super::rear_hair::CHART_SHA{return None;}
-    match (m.version,m.profile.as_str(),m.mature_sha256.as_str(),walking){
-        (3,DUAL_PROFILE,walk::M,Some(walk::PROFILE|walk::CONTACT_PHASE))=>Some(DUAL_PROFILE),
-        (4,ROUNDED_DUAL_PROFILE,walk::M_ROUNDED,Some(walk::CONTACT_PHASE_ROUNDED))=>Some(ROUNDED_DUAL_PROFILE),
-        (5,HEEL_DUAL_PROFILE,walk::M_HEEL,Some(walk::CONTACT_PHASE_HEEL))=>Some(HEEL_DUAL_PROFILE),
-        _=>None
-    }
+    let walking=walking?;
+    if walk::model_digest(walking,"mature")!=Some(m.mature_sha256.as_str())||walk::model_digest(walking,"chibi")!=Some(m.chibi_sha256.as_str()){return None;}
+    let profile=dual_for_walking(Some(walking))?;
+    let version=match profile {DUAL_PROFILE=>3,ROUNDED_DUAL_PROFILE=>4,HEEL_DUAL_PROFILE=>5,_=>return None};
+    (m.version==version&&m.profile==profile).then_some(profile)
 }
 // Status must report the exact admitted pair, not the previous rounded alias.
 pub(super) fn dual_for_walking(walking:Option<&str>)->Option<&'static str>{

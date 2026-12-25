@@ -2,7 +2,8 @@ import {bindMatureCheek,MATURE_CHEEK_SHA} from '../../../packages/aqua-avatar-ru
 import {matureFloorModelChart} from '../../../packages/aqua-avatar-runtime/src/mature_floor_rest.mjs';
 import {prepareMatureFloorRestSidecar} from '../../../packages/aqua-avatar-runtime/src/mature_floor_rear.mjs';
 import {roundedMatureBound,isMatureRoundedFamilyProfile} from './walking_profile.mjs';
-import {bindMatureFloorRest} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
+import {hasRigFeature,matchedRig} from '../../../packages/aqua-avatar-runtime/src/rig_sources.mjs';
+import {bindMatureFloorRest,createCaudalFrameLimiter} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import {prepareQRearHairPaint} from '../../../packages/aqua-avatar-runtime/src/q_rear_hair_paint.mjs';
 import {prepareDeskCandidate,deskModelSha,matureDeskModelSha,combinedDeskModelSha} from '../../../packages/aqua-avatar-runtime/src/desk_candidate.mjs';
 
@@ -55,3 +56,30 @@ export async function prepareDeskModelBinding({form,asset,modelDigest,digestAvai
   }
   return null;
 }
+
+// Source geometry supplies authored capabilities, independent of UI, contact
+// permissions and verification launch flags. Unqualified physics stays absent.
+// Private experiments are explicit; a later qualified authored rig can carry
+// these channels into the ordinary path without modifying the desktop shell.
+export function modelDynamics(source,{swingSoleClearance=true,standingTail=false,privateCranial=false,privateCloth=false,privateElastic=false}={}){
+  const elastic=hasRigFeature(source,'caudalElastic')||privateElastic;
+  return Object.freeze({
+    matureAuthoredRest:standingTail,
+    cranial:hasRigFeature(source,'cranial')||privateCranial,
+    cloth:hasRigFeature(source,'clothSecondary')||privateCloth||privateElastic,
+    elastic,
+    shaftTissue:elastic&&(hasRigFeature(source,'shaftTissue')||privateElastic),
+    swingSoleClearance
+  });
+}
+export function prepareModelDynamics({form,digest,walking,witnessedProfile=null,cranialTrial=false,dragWitness=false,clothTrial=false,materialTrial=false,swingSoleClearance=true}){
+  const source=walking.binding(form,digest),witnessed=matchedRig(witnessedProfile,form,digest);
+  return modelDynamics(source,{
+    swingSoleClearance,
+    standingTail:roundedMatureBound(form,digest,walking.profile,witnessedProfile),
+    privateCranial:cranialTrial||(dragWitness&&hasRigFeature(witnessed,'cranial')),
+    privateCloth:clothTrial,
+    privateElastic:materialTrial
+  });
+}
+export const createModelDeformer=(asset,dynamics)=>createCaudalFrameLimiter(asset,dynamics);
