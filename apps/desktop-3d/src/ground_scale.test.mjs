@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {groundWorkspaceSpan,createGroundCalibration} from './ground_scale.mjs';
+import {groundWorkspaceSpan,createGroundCalibration,desktopGroundTravelReady} from './ground_scale.mjs';
 import {createNavigation} from './navigation.mjs';
 import {createMotionEngine} from '../../../packages/motion-engine/index.mjs';
 
@@ -64,4 +64,18 @@ test('ground calibration takes the actual native travel lattice, not rounded CSS
   assert.equal(cal.verified(),true);
   assert.equal(args[0][2],2056);
   assert.deepEqual(args[0][1],[615/2056,.35]);
+});
+
+
+test('committed presentation may live through missing physical geometry; only verified travel is admitted',async()=>{
+  let next=null;const applied=[],view={projectPoint:([x])=>[.5+x,0]};
+  const cal=createGroundCalibration(()=>({view,halfWidth:.062,nav:{setGroundSpan:(...args)=>applied.push(args)}}),async()=>next);
+  const committed=true;
+  await cal.setRig({ankleWidth:.124,floorZ:0});
+  assert.equal(desktopGroundTravelReady(true,committed,cal.verified()),false);
+  next=[[2,1],[.3,.4],1400];await cal.refresh();
+  assert.equal(desktopGroundTravelReady(true,committed,cal.verified()),true);
+  assert.equal(applied[0][2],1400);
+  assert.equal(desktopGroundTravelReady(true,false,cal.verified()),false);
+  assert.equal(desktopGroundTravelReady(false,false,false),true);
 });

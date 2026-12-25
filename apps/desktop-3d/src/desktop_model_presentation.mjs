@@ -83,3 +83,24 @@ export function prepareModelDynamics({form,digest,walking,witnessedProfile=null,
   });
 }
 export const createModelDeformer=(asset,dynamics)=>createCaudalFrameLimiter(asset,dynamics);
+
+// The pending renderer has no life, desk/ball, input or native receipt owner.
+// A successful private paint certifies the new view before publication; no
+// detached draw can spend a gesture or acknowledge a visible activity.
+export function drawFormCandidate(view,canvas,pose,{width,height,dpr,verify=false}){
+  const scale=Math.min(dpr,2);
+  const w=Math.round(width*scale),h=Math.round(height*scale);
+  if(!Number.isFinite(scale)||!(scale>0)||!Number.isSafeInteger(w)||!Number.isSafeInteger(h)||!(w>0&&h>0))
+    throw Error('角色画布尺寸不可用。');
+  if(canvas.width!==w)canvas.width=w;
+  if(canvas.height!==h)canvas.height=h;
+  view.setOwnDesk(null);
+  if(view.render(pose,0,false,'#10244a',false)!==true)throw Error('新形态未完成绘制。');
+  const gl=canvas.getContext('webgl2');
+  if(!gl||gl.getError()!==gl.NO_ERROR)throw Error('WebGL');
+  if(!verify)return null;
+  const pixels=new Uint8Array(w*h*4);gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+  let covered=0;for(let i=3;i<pixels.length;i+=4)if(pixels[i])covered++;
+  if(covered<100||covered===pixels.length/4)throw Error('empty canvas');
+  return covered;
+}

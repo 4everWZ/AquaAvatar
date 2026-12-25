@@ -158,10 +158,15 @@ export async function observeOrdinaryLocalFunctions({mainTransport,mainTarget,po
    current='local-send';
    await bubble.replace('#draft',MESSAGE);await sameDraft(MESSAGE);await until('send local enabled',ui,v=>!v.sendDisabled);
    const sendBefore=await bubble.status();assert.equal(sendBefore.connection,'local');assert.equal(sendBefore.messages.length,0);
-   await bubble.click(A+'send]');const sent=await until('actual local user+assistant turn',()=>bubble.status(),s=>!s.busy&&s.messages.length===2,8000);
-   assert.equal(sent.connection,'local');assert.deepEqual(sent.messages[0],{role:'user',text:MESSAGE});assert.ok(sent.messages[1].role==='assistant'&&sent.messages[1].text.trim());
+   // The actual backend-less desktop is a local writing surface, not a
+   // synthetic assistant. It must retain the user's message without replying.
+   const welcome=await bubble.evaluate("document.querySelector('#messages').textContent");
+   assert.ok(welcome.includes('仅保存在本地，Aqua 不会回复'),'Missing explicit local-only explanation');
+   await bubble.click(A+'send]');const sent=await until('actual locally stored user message',()=>bubble.status(),s=>!s.busy&&s.messages.length===1,8000);
+   assert.equal(sent.connection,'local');assert.deepEqual(sent.messages,[{role:'user',text:MESSAGE}]);
+   await until('local message visibly presented',()=>bubble.evaluate("Array.from(document.querySelectorAll('#messages [data-role]'),x=>({role:x.dataset.role,text:x.textContent}))"),v=>v.length===1&&v[0].role==='user'&&v[0].text===MESSAGE);
    await until('local send clears visible draft',ui,v=>v.draft==='');await sameDraft('');
-   await record('local-send',{messages:sent.messages,connection:sent.connection,draftCleared:true},bubble);
+   await record('local-send',{messages:sent.messages,connection:sent.connection,localOnlyExplanation:welcome,draftCleared:true,assistantReply:false},bubble);
    current='cancel-clear';
    await bubble.replace('#draft',DRAFT);await sameDraft(DRAFT);
    await bubble.click(A+'clear]');await until('real clear confirmation',ui,v=>!v.confirmHidden);await bubble.click(A+'cancel-clear]');await until('cancel closed confirmation',ui,v=>v.confirmHidden);

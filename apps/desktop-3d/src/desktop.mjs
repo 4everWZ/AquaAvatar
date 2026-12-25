@@ -2,7 +2,7 @@ import {createDesktopWindowLifecycle,createExternalGroundRest} from './desktop_w
 import {PluginHub} from '../../../packages/engine/plugin_hub.mjs';
 import {installDesktopActivityPresentation} from '../../../packages/engine/activity_presentation.mjs';
 import {createMatureFloorRestController} from '../../../packages/aqua-avatar-runtime/src/mature_floor_rest.mjs';
-import {prepareOptionalModelArt,prepareDeskModelBinding,prepareModelDynamics,createModelDeformer} from './desktop_model_presentation.mjs';
+import {prepareOptionalModelArt,prepareDeskModelBinding,prepareModelDynamics,createModelDeformer,drawFormCandidate} from './desktop_model_presentation.mjs';
 import {getMatureFloorRestReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import { createMotionEngine } from '../../../packages/motion-engine/index.mjs';
 import {evaluatePoseWorldMatrices,getGroundStepReference,getGroundNeutralFootCalibration,getWalkingDrapeReadiness,getFloorSquatReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
@@ -28,7 +28,7 @@ import {advanceFlukeScene,createFlukeBubble,bodyStepElapsed,presentFlukePop} fro
 import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 import { createNavigation } from './navigation.mjs';
 import {createGroundPresentation,groundPresentationDts} from './ground_presentation.mjs';
-import { createGroundCalibration } from './ground_scale.mjs';
+import { createGroundCalibration,desktopGroundTravelReady } from './ground_scale.mjs';
 import {canResumeWalkingForm,selectWalking,selectRestProfile,standingTailBound,WALKING_PROFILE} from './walking_profile.mjs';
 import {matchedRig,hasRigFeature} from '../../../packages/aqua-avatar-runtime/src/rig_sources.mjs';
 
@@ -60,6 +60,7 @@ const groundCommitTrial=walking.ordinary&&walkReview?.rafMode==='commit';
 const groundPresentation=createGroundPresentation();let ordinaryWalkProbe=null,ordinaryPlacementSeq=0,ordinaryAnatomicalDraw=null,ordinaryAnatomicalTiming=null,ordinaryEmbodiedWitness=null;
 const swingSoleClearance = walkReview?.mode !== 'baseline'; // isolate the owner-tested 3886b02 foot policy in this single control
 let drapeOwned = false, failedHandoff = false, walkingRigReady=false;
+const travelReady=()=>desktopGroundTravelReady(walking.ordinary,walkingRigReady,groundCalibration.verified());
 let ownerControlEpoch=0,lastPermitAllowed=false;
 const figureFinish = walkReview?.mode==='package'&&walkReview.form==='mature'&&walkReview.figureFinish==='skin-only'?'skin-only':previewStatus?.figureFinish === 'skin-contact' ? 'skin-contact' : 'painted';
 async function loadEngine() {
@@ -333,17 +334,8 @@ async function switchForm(next) {
     view = createBrowserGlRenderer(canvas,{figureFinish:figureFinish==='skin-only'&&next!=='mature'?'painted':figureFinish,swingSoleClearance,desktopFramingScale:displayForm(next).framingScale,airBallCheck:airBallAvailable,airMaterialIdentity:airBallCheck&&crypto.subtle&&deskEnabled?{form:next,modelSha256:await modelDigest(),modelOwnerEpoch:nextEpoch}:null,traceSurface:traceSurface||(previewStatus?.ownAirJourneyCheck===true&&previewStatus?.ownDeskCandidate===true),deskTracking:deskEnabled,texturePolicy:resourceCheck&&!resourceSampledTextures&&!awakeSitCheck?'all':'sampled',qRearHairPaint,matureFloorRear:matureRest?.rear??null});
     view.setAsset(asset);
     await view.whenTexturesReady();
-    render(view,canvas,null,nextFrame);
-    const gl = canvas.getContext('webgl2');
-    if (gl.getError() !== gl.NO_ERROR) throw Error('WebGL');
-    if (verifying) {
-      const pixels = new Uint8Array(canvas.width * canvas.height * 4);
-      gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-      let covered = 0;
-      for (let i = 3; i < pixels.length; i += 4) if (pixels[i]) covered++;
-      if (covered < 100 || covered === pixels.length / 4) throw Error('empty canvas');
-      stage += ' ' + covered;
-    }
+    const paint=verify=>drawFormCandidate(view,canvas,attachActivity(nextFrame),{width:innerWidth,height:innerHeight,dpr:devicePixelRatio,verify});
+    const covered=paint(verifying);if(covered!==null)stage+=' '+covered;
     if(supportTrial){
       const q=next==='chibi'&&cal?.drapeRoots===14;
       const source=walking.contactPhase(next);
@@ -358,7 +350,7 @@ async function switchForm(next) {
         throw Error('Measured support binding rejected.');
       drapeOwned=q;failedHandoff=false;
     }
-    if(formLayout){await formLayout.switchTo(next,formLayout.measure(view,nextFrame,canvas),previousVisual);render(view,canvas,null,nextFrame);}
+    if(formLayout){await formLayout.switchTo(next,formLayout.measure(view,nextFrame,canvas),previousVisual);paint(false);}
     const life = await invoke('avatar_form', { form: next,modelEpoch:nextEpoch });
 
     if (stroll != null && life.motion) {
@@ -380,7 +372,8 @@ async function switchForm(next) {
     readingAnchorReady=nextRest.reading;readingPageReady=next==='mature'&&nextRest.reading&&standingTailBound(next,await modelDigest(),walking.profile,previewStatus?.anatomicalRestProfile);emptyArmReady=nextRest.emptyArms;
     currentRearHairOwner={view:renderer,form:next,epoch:nextEpoch,sourceSha256:paintSource,chartSha256:qRearHairPaint?rearHairStatus.chartSha256:null};
     if(walkReview?.mode!=='baseline')await groundCalibration.setRig(getGroundStepReference(asset.nodes));
-    if(walking.ordinary&&!groundCalibration.verified())throw Error('Actual workspace chart unavailable.');
+    // Geometry may be temporarily unavailable after a real form swap. The
+    // committed view remains live; movement is separately fail-closed.
     walkingRigReady=committed=true;engine.setCheekPhraseEnabled(cheekSides,contactPolicy.acquire);
     // Verified source identity binds a declared anatomical capability; a
     // recorder cannot grant a pose strategy or replace the measured skin.
@@ -397,7 +390,7 @@ async function switchForm(next) {
     if (!verifying) localStorage.setItem('aqua.form', form);
     controls?.sync();
     controls?.refreshEditorBounds();if(formLayout)await bubble('follow').catch(()=>{});
-    notice('');
+    notice(travelReady()?'':'当前工作区量尺未确认，暂不能移动。');
   } finally {
     view?.dispose();
     if(walking.ordinary&&!committed){engine.setRouteSupportFeet(null);drapeOwned=false;failedHandoff=false;}
@@ -570,7 +563,7 @@ const {permit,visibility}=createDesktopWindowLifecycle({
   prepare(allowed){
     if(ordinaryIdleProfile){idlePermitKnown=false;revokeOrdinaryIdle('permission');}
     const token=++generation,owner=ownerControlEpoch;clearTimeout(pollTimer);
-    const visible=()=>!paused&&!hidden&&(verifying||!!active()),move=()=>allowed&&!$('#lock').checked;
+    const visible=()=>!paused&&!hidden&&(verifying||!!active()),move=()=>allowed&&!$('#lock').checked&&travelReady();
     const body={visible:visible(),allowed:move(),lively:$('#lively').checked,jetson:$('#jetson').checked&&!$('#jetson').disabled};
     if(!body.visible||!body.allowed)lastPermitAllowed=false;
     return {body,owns:()=>owner===ownerControlEpoch&&body.visible===visible()&&body.allowed===move(),
@@ -619,6 +612,11 @@ async function applyLife(result, observation) {
   if (mood !== result.mood) {
     mood = result.mood;
     currentLife = null;
+  }
+  if(life.motion&&!blocked&&!$('#lock').checked&&!travelReady()){
+    const stopped=await invoke('motion_receipt',{revision:life.revision,outcome:'blocked'});
+    if(plan!==activityDisplay.current()||stopped.motion)return;
+    await applyLife({life:stopped,mood:result.mood,blocked:false},observation);return;
   }
   if (life.motion && !blocked && !$('#lock').checked) {
     currentLife = null;
@@ -729,12 +727,13 @@ const releaseBodyAction=(serial,kind)=>releaseDesktopBodyAction({serial,kind,rea
 const releaseFloorForAction=serial=>releaseBodyAction(serial,'floor'),releaseCourtesyForAction=serial=>releaseBodyAction(serial,'courtesy');
 async function manualMove(point, prompt) {
   if (!active() || $('#lock').checked) return;
+  if(!travelReady())return notice('当前工作区量尺未确认，暂不能移动。');
   wakeIdle('manual-navigation');
   const serial=++floorActionSerial;
   if(engine.qCourtesyActive()&&!await releaseCourtesyForAction(serial))return;
   if(floorSitOwner.claimed()&&!await releaseFloorForAction(serial))return;
   await interrupt();
-  if (!active() || $('#lock').checked) return;
+  if (!active() || $('#lock').checked || !travelReady()) return;
   manual = true;
   nav.move(point, { prompt });
   currentLife = null;
@@ -753,7 +752,8 @@ async function posture(action) {
   }
   deskApproach?.cancel();
   if (!active() && !verifying) return notice('请先恢复活动。');
-  if (manual && !await permit(true)) return;
+  if(action==='stroll'&&!travelReady())return notice('当前工作区量尺未确认，暂不能移动。');
+  if ((manual||walking.ordinary&&action==='stroll'&&!lastPermitAllowed) && !await permit(true)) return;
   clearTimeout(pollTimer);
   const token = ++generation;
   attention.reset();

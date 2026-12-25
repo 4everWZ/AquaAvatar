@@ -34,3 +34,6 @@ export function createGroundCalibration(state,measure) {
   };
   return {refresh,verified:()=>verified,setRig:next=>{rig=next;return refresh();}};
 }
+
+// A missing physical scale denies new native travel, not the committed canvas.
+export const desktopGroundTravelReady=(ordinary,modelReady,chartReady)=>!ordinary||(modelReady===true&&chartReady===true);
