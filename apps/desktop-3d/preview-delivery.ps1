@@ -161,7 +161,7 @@ function Assert-PreviewImpactReceipt($Data) {
         $old=@($p.inventory|Where-Object{$_.path -ceq $rel});$new=@($Data.inventory|Where-Object{$_.path -ceq $rel})
         if($old.Count -ne 1 -or $new.Count -ne 1 -or $old[0].bytes -le 0 -or $old[0].sha256 -cnotmatch '^[a-f0-9]{64}$'){throw '原包文件身份无效。'}
         if($rel -ceq 'Aqua.exe' -or ($old[0].sha256 -ceq $new[0].sha256 -and $old[0].bytes -eq $new[0].bytes)){continue}
-        if($rel -cnotin @('models/idle-profile.json','models/walking-profile.json','README.txt')){throw '范围验收不可换用新模型/材质或其他资产。'}
+        if($rel -cnotin @('models/desk-profile.json','models/idle-profile.json','models/walking-profile.json','README.txt')){throw '范围验收不可换用新模型/材质或其他资产。'}
         $records=@($i.exceptions|Where-Object{$_.path -ceq $rel});$basis=if($rel -ceq 'README.txt'){'reviewed-activity-readme'}else{'exact-key-values'}
         if($records.Count -ne 1 -or $records[0].priorSha256 -cne $old[0].sha256 -or $records[0].currentSha256 -cne $new[0].sha256 -or $records[0].basis -cne $basis){throw '配置/说明变化缺少已核实的等价性收据。'}
         $changes+=$rel
@@ -494,6 +494,19 @@ function Publish-PreviewCandidate($Context,[string]$Stage) {
         Write-Warning "候选已换入；旧候选待安全回收。请先 -RecoverPreview：$_"
     }
 }
+# Profile serialization order is not a capability change. Re-read the actual
+# old/new marker values before inheriting a full receipt across a scoped release.
+function Assert-SamePreviewProfile([string]$Old,[string]$New) {
+    $a=ConvertFrom-Json ([IO.File]::ReadAllText((Assert-PreviewRegularFile $Old 4096).FullName))
+    $b=ConvertFrom-Json ([IO.File]::ReadAllText((Assert-PreviewRegularFile $New 4096).FullName))
+    if($a -isnot [pscustomobject] -or $b -isnot [pscustomobject] -or !$a.PSObject.Properties['profile'] -or (Compare-Object @($a.PSObject.Properties.Name) @($b.PSObject.Properties.Name) -CaseSensitive)){throw '试用配置字段发生变化。'}
+    foreach($k in $a.PSObject.Properties.Name) {
+        $x=$a.$k;$y=$b.$k
+        if($k -ceq 'version') {
+            if(($x -isnot [int] -and $x -isnot [long]) -or ($y -isnot [int] -and $y -isnot [long]) -or $x -ne $y){throw '试用配置版本变化。'}
+        } elseif($x -isnot [string] -or $y -isnot [string] -or $x -cne $y){throw "试用配置值发生变化：$k"}
+    }
+}
 function Promote-PreviewCandidate($Context) {
     Assert-NoPreviewTransaction $Context
     $p=Read-PreviewBundle $Context 'candidate-preview'
@@ -507,6 +520,7 @@ function Promote-PreviewCandidate($Context) {
             $old=@($i.prior.inventory|Where-Object{$_.path -ceq $file.path})
             if($old.Count -ne 1 -or $old[0].sha256 -cne $file.sha256 -or $old[0].bytes -ne $file.bytes){throw '范围验收的原资产身份发生变化。'}
         }
+        foreach($x in $i.exceptions){if($x.basis -ceq 'exact-key-values'){Assert-SamePreviewProfile (Join-Path $c.Path $x.path) (Join-Path $p.Path $x.path)}}
         $runtime=Assert-PreviewDirectory (Join-Path ([IO.Path]::GetDirectoryName($Context.Root)) 'reviews/runtime')
         $logRoot=Assert-PreviewDirectory (Join-Path $runtime $i.logDirectory)
         foreach($x in $i.fresh){

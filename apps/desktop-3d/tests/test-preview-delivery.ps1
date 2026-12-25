@@ -45,6 +45,16 @@ function Sid([string]$Slot){Get-PreviewId (Read-PreviewOptional $ctx $Slot)}
 $lock=Enter-PreviewLock $ctx
 try{
  Fails { $duplicate=Enter-PreviewLock $ctx;$duplicate.Dispose() } 'exclusive lock rejects concurrent acquisition'
+ $markerOld=Join-Path $base 'old-profile.json';$markerNew=Join-Path $base 'new-profile.json'
+ [IO.File]::WriteAllText($markerOld,'{"profile":"q_combined_dual_arm","modelSha256":"a"}')
+ [IO.File]::WriteAllText($markerNew,'{"modelSha256":"a","profile":"q_combined_dual_arm"}')
+ Assert-SamePreviewProfile $markerOld $markerNew;Check $true 'marker field order alone is semantically unchanged'
+ [IO.File]::WriteAllText($markerNew,'{"modelSha256":"b","profile":"q_combined_dual_arm"}')
+ Fails {Assert-SamePreviewProfile $markerOld $markerNew} 'impact cannot inherit a changed model digest'
+ [IO.File]::WriteAllText($markerNew,'{"modelSha256":"a","profile":"other"}')
+ Fails {Assert-SamePreviewProfile $markerOld $markerNew} 'impact cannot inherit a changed capability marker'
+ [IO.File]::WriteAllText($markerNew,'{"modelSha256":"a","profile":"q_combined_dual_arm","extra":true}')
+ Fails {Assert-SamePreviewProfile $markerOld $markerNew} 'impact cannot inherit an added configuration field'
  # Existing six-flag receipts keep their gate set; the new paired variant cannot pass without real anatomical input.
  $rf=$flags.PSObject.Copy();$rf|Add-Member -NotePropertyName RoundedMatureContact -NotePropertyValue $true
  Check ((Get-PreviewRequiredGates $rf) -ccontains 'anatomical-contact') 'rounded contact variant requires observed live regional response'
