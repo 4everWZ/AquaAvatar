@@ -24,7 +24,7 @@ function Invoke-PreviewVerificationGate($v,[string[]]$names,[scriptblock]$action
   $script:modifier[$n]=@($heelExpectation)
   if($n -like 'walk-*'){$script:gates[$n]=@($walkArguments)}
   elseif($n -eq 'classic-walk'){$script:gates[$n]=@($classicWalk)}
-  elseif($n -eq 'native-package'){$script:gates[$n]=@($ordinaryLayoutArguments);$script:localFunctions=@($ordinaryFunctionArguments)}
+  elseif($n -eq 'native-package'){$script:gates[$n]=@($ordinaryLayoutArguments);$script:localFunctions=@($ordinaryFunctionArguments);$script:playQ=@();$script:readingM=@();if($rounded){$script:playQ=@($ordinaryPlayArguments);$script:readingM=@($ordinaryReadingArguments)}}
   elseif($n -eq 'desk'){$script:gates[$n]=@($deskArguments)}
   elseif($n -eq 'classic-desk'){$script:gates[$n]=@($classicDesk)}
  }
@@ -36,6 +36,7 @@ if(Compare-Object @($body.Keys|Sort-Object) @(Get-PreviewRequiredGates $flags) -
 $layout=$gates['native-package']
 if($layout -cnotcontains '--with-window-layout' -or $layout -cnotcontains '--with-local-stroll' -or $layout -cnotcontains '--expect-mature-heel-support' -or $layout -cnotcontains '--package' -or $layout -cnotcontains '--output' -or $body['native-package'] -cnotmatch '@ordinaryLayoutArguments'){throw 'ordinary package layout/stroll not wired inside existing native gate'}
 if($localFunctions -cnotcontains '--with-local-functions' -or $localFunctions -cnotcontains '--package' -or $localFunctions -cnotcontains '--output' -or $body['native-package'] -cnotmatch '@ordinaryFunctionArguments'){throw 'ordinary local functions not inside existing native gate'}
+if($playQ -cnotcontains '--with-local-play' -or $playQ -ccontains '--mature-reading-only' -or $readingM -cnotcontains '--with-local-play' -or $readingM -cnotcontains '--mature-reading-only' -or (Split-Path -Leaf $playQ[[array]::IndexOf($playQ,'--output')+1]) -ne 'local-play-q' -or (Split-Path -Leaf $readingM[[array]::IndexOf($readingM,'--output')+1]) -ne 'local-reading-mature' -or $body['native-package'] -cnotmatch '(?s)if \(\$rounded\).*@ordinaryPlayArguments.*@ordinaryReadingArguments'){throw 'ordinary play/reading are not exact separate legs of the existing rounded native gate'}
 foreach($n in @('walk-mature','walk-mature-mirror')){
  $a=$gates[$n]
  if($a -cnotcontains '--raf-mode' -or $a -cnotcontains 'legacy' -or $a -cnotcontains '--with-shoe-material' -or $a -cnotcontains 'heel-support-mature' -or $a -ccontains '--expect-rear-hair'){throw "bad new M gate $n"}
@@ -50,8 +51,12 @@ foreach($n in @('desk','classic-desk')){
 foreach($n in @('mature-floor-sit','courtesy-visit','idle-active','idle-rollback')){
  if($modifier[$n] -cnotcontains '--expect-mature-heel-support' -or $body[$n] -cnotmatch '(?:@heelExpectation|\$heelExpectation)'){throw "bad expectation wiring $n"}
 }
-$flags.ReviewedMatureHeelSupport=$false;$flags.RoundedMatureContact=$false;$flags.ReviewedMatureFloorRest=$false;$flags.CourtesyVisits=$false
+$flags.ReviewedMatureHeelSupport=$false
+Test-ExistingPreviewCandidate ([pscustomobject]@{})
+if($playQ -cnotcontains '--with-local-play' -or $readingM -cnotcontains '--mature-reading-only'){throw 'older rounded family must use same play/reading legs'}
+$flags.RoundedMatureContact=$false;$flags.ReviewedMatureFloorRest=$false;$flags.CourtesyVisits=$false
 Test-ExistingPreviewCandidate ([pscustomobject]@{})
 $legacy=$gates['native-package']
 if($legacy -cnotcontains '--with-window-layout' -or $legacy -ccontains '--with-local-stroll' -or $legacy -ccontains '--expect-mature-heel-support'){throw 'legacy ordinary layout incorrectly claims exact contact-phase stroll'}
+if($playQ.Count -or $readingM.Count){throw 'legacy must not acquire rounded ordinary play/reading'}
 Write-Output "Pure exact gate argument construction passed: $($body.Count) unchanged gate names, two M actual RAF shoe witnesses, no commands executed"

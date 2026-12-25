@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {boundedCdp,createJournal,writeExclusive} from './owned_capture_transport.mjs';
-import {PLAY_STAGES,observeLocalPlay} from './ordinary_local_play.mjs';
+import {PLAY_STAGES,MATURE_READING_STAGES,observeLocalPlay,ordinaryLocalPlayGate} from './ordinary_local_play.mjs';
 
 const delay=ms=>new Promise(ok=>setTimeout(ok,ms));
 const IN_SCOPE='/apps/desktop-3d/src/bubble.html';
@@ -100,7 +100,7 @@ function page(transport){
  return {evaluate,click,key,focus,replace,status,screenshot,closed:transport.closed,close:transport.close};
 }
 
-export async function observeOrdinaryLocalFunctions({mainTransport,mainTarget,port,out,playOnly=false,validTiming=()=>true}){
+export async function observeOrdinaryLocalFunctions({mainTransport,mainTarget,port,out,playOnly=false,matureReadingOnly=false,validTiming=()=>true}){
  const journal=await createJournal(out,{argv:[],scope:'Native ordinary isolated local UI; actual Chromium input and native receipts; no OS pointer, mic, external backend, browser, or user data'},{schema:playOnly?'ordinary-local-play-v1':'ordinary-local-functions-v1'});
  const rows=[],screens=[],main=page(mainTransport);
  let bubble=null,bubbleId=null,current='startup',failure=null,playResult=null;
@@ -161,8 +161,14 @@ export async function observeOrdinaryLocalFunctions({mainTransport,mainTarget,po
  try{
    current='open';
    const pre=await main.status();assert.equal(pre.verifying,false);assert.equal(pre.connection,'local');assert.deepEqual(pre.messages,[]);
-   await open();
-   if(playOnly){playResult=await observeLocalPlay({main,mainTransport,out,record,setStage:s=>{current=s;},gift:giftBook,until});assert.ok(validTiming(),'Unexpected observer pause; actual wall-time sample invalid');}
+   if(matureReadingOnly){
+     current='switch-mature';assert.equal(playOnly,true);
+     const formState=()=>main.evaluate("({form:localStorage.getItem('aqua.form'),ready:!document.querySelector('#form').disabled,label:document.querySelector('#form').textContent,editing:!document.querySelector('.editor').hidden})");
+     await main.focus('canvas');await main.key('F2','F2',113);await until('ordinary editor open',formState,x=>x.editing);
+     await main.key('f','KeyF',70);await until('ordinary actual Mature layout',formState,x=>x.form==='mature'&&x.ready&&x.label==='常规版'&&x.editing,15000);
+     await main.key('Escape','Escape',27);await until('ordinary editor closed',formState,x=>!x.editing);
+   }else await open();
+   if(playOnly){playResult=await observeLocalPlay({main,mainTransport,out,record,setStage:s=>{current=s;},gift:async()=>{if(matureReadingOnly)await open();await giftBook();},until,matureReadingOnly});if(!matureReadingOnly){playResult.packageGate=ordinaryLocalPlayGate(rows);assert.ok(playResult.packageGate.passed,'Ordinary Q actual read/play gate: '+JSON.stringify(playResult.packageGate));}assert.ok(validTiming(),'Unexpected observer pause; actual wall-time sample invalid');}
    else {await record('open',{form:(await snapshotMain()).form,bubbleId,status:await bubble.status()},bubble);
    current='draft-tabs';
    await bubble.replace('#draft',DRAFT);await sameDraft(DRAFT);
@@ -228,9 +234,9 @@ export async function observeOrdinaryLocalFunctions({mainTransport,mainTarget,po
  }catch(e){failure={stage:current,error:String(e)};await journal.append([{kind:'failure',...failure}]).catch(()=>{});}
  finally{
    bubble?.close();main.close();
-   const result={argv:[],complete:!failure,...(playOnly?{playResult,functionalityComplete:playResult?.completeFunctionality===true}:{}),scope:'Private ordinary local function slice; actual Chromium UI and native readback, not physical OS input/all functions',rows,screens,failure,notExercised:['Explorer tray physical click','system pointer hover','microphone','live backend/image/voice/IM','actual home browser open','file drag and real filesystem',...(playOnly?[]:['fluke and bead geometry']),'composited desktop frame']};
+   const result={argv:[],complete:!failure,...(playOnly?{...(matureReadingOnly?{form:'mature',readingOnly:true}:{}),playResult,functionalityComplete:playResult?.completeFunctionality===true}:{}),scope:'Private ordinary local function slice; actual Chromium UI and native readback, not physical OS input/all functions',rows,screens,failure,notExercised:['Explorer tray physical click','system pointer hover','microphone','live backend/image/voice/IM','actual home browser open','file drag and real filesystem',...(playOnly&&!matureReadingOnly?[]:['fluke and bead geometry']),'composited desktop frame']};
    await writeExclusive(path.join(out,playOnly?'ordinary-local-play.json':'ordinary-local-functions.json'),JSON.stringify(result,null,2));await journal.close();
  }
  if(failure)throw Error(failure.stage+': '+failure.error);
- assert.deepEqual(rows.map(r=>r.name),playOnly?PLAY_STAGES:LOCAL_FUNCTION_STAGES);
+ assert.deepEqual(rows.map(r=>r.name),matureReadingOnly?MATURE_READING_STAGES:playOnly?PLAY_STAGES:LOCAL_FUNCTION_STAGES);
 }

@@ -384,7 +384,7 @@ try{
  await call('Page.enable');const start=await until(read,x=>x?.ready&&x.life&&x.visible==='visible'&&x.w>100&&x.h>100,28000);
  assert.notEqual(start.life,'小憩','Opening the ordinary companion restored a legacy unattended nap');
  const rows=[{t:0,...start}];
- if(['--with-local-functions','--with-local-play'].includes(mode)){const {observeOrdinaryLocalFunctions}=await import('./ordinary_local_functions.mjs');await observeOrdinaryLocalFunctions({mainTransport:localTransport,mainTarget:target,port,out,playOnly:mode==='--with-local-play',validTiming:()=>!unexpectedPrivatePause});}
+ if(['--with-local-functions','--with-local-play'].includes(mode)){const {observeOrdinaryLocalFunctions}=await import('./ordinary_local_functions.mjs');await observeOrdinaryLocalFunctions({mainTransport:localTransport,mainTarget:target,port,out,playOnly:mode==='--with-local-play',matureReadingOnly:process.argv.includes('--mature-reading-only'),validTiming:()=>!unexpectedPrivatePause});}
  else if(mode==='--with-window-layout'){await observeWindowLayout(start);process.exitCode=0;}else{
  const qBinding=mode==='--with-q-binding'?await beginQBinding():null;
  if(mode==='--with-q-courtesy-binding')courtesyWitness=await beginQCourtesyBinding();

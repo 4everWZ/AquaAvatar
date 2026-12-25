@@ -51,6 +51,10 @@ function Test-ExistingPreviewCandidate($Context) {
     $ordinaryLayoutArguments += $heelExpectation
     $ordinaryFunctionEvidence=Join-Path $ordinaryEvidence 'local-functions'
     $ordinaryFunctionArguments=@('-B',(Join-Path $PSScriptRoot 'tests/ordinary_presence_host.py'),'--package',(Join-Path $delivery 'Aqua.exe'),'--output',$ordinaryFunctionEvidence,'--with-local-functions','--observe-seconds','5')
+    $ordinaryPlayEvidence=Join-Path $ordinaryEvidence 'local-play-q'
+    $ordinaryReadingEvidence=Join-Path $ordinaryEvidence 'local-reading-mature'
+    $ordinaryPlayArguments=@('-B',(Join-Path $PSScriptRoot 'tests/ordinary_presence_host.py'),'--package',(Join-Path $delivery 'Aqua.exe'),'--output',$ordinaryPlayEvidence,'--with-local-play','--observe-seconds','5')
+    $ordinaryReadingArguments=@('-B',(Join-Path $PSScriptRoot 'tests/ordinary_presence_host.py'),'--package',(Join-Path $delivery 'Aqua.exe'),'--output',$ordinaryReadingEvidence,'--with-local-play','--mature-reading-only','--observe-seconds','5')
     Invoke-PreviewVerificationGate $verification @('native-package') {
         & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') | Out-Host
         if ($LASTEXITCODE -ne 0) { throw '隔离预览未通过实际可执行文件验收，现行入口保持不动。' }
@@ -58,6 +62,15 @@ function Test-ExistingPreviewCandidate($Context) {
         if ($LASTEXITCODE -ne 0) { throw "普通零参数实际窗口布局或适用的非底边走停未通过：$ordinaryEvidence。现行入口保持不动。" }
         & python @ordinaryFunctionArguments | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "普通本地气泡、生活设置与赠书纵切未通过：$ordinaryFunctionEvidence。现行入口保持不动。" }
+        # Same reviewed ordinary capability family; the observer checks actual
+        # read preparation/held book and play ownership. Content progress and
+        # a physical fluke hit remain distinct, unclaimed capabilities.
+        if ($rounded) {
+            & python @ordinaryPlayArguments | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "普通 Q 持书、珠与浮泡动作未通过：$ordinaryPlayEvidence。现行入口保持不动。" }
+            & python @ordinaryReadingArguments | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "普通常规版站读和同书恢复未通过：$ordinaryReadingEvidence。现行入口保持不动。" }
+        }
         $LASTEXITCODE
     }
     if ($ReviewedChibiExpression -or $ReviewedCombinedChibi) {
