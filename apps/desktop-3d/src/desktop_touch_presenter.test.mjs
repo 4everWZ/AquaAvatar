@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createDesktopTouchPresenter,createOwnedDrag,readEditorInk,offerStableVisit} from './desktop_touch_presenter.mjs';
+import {PluginHub} from '../../../packages/engine/plugin_hub.mjs';
+import {installDesktopContactPolicy,createDesktopTouchPresenter,createOwnedDrag,readEditorInk,offerStableVisit} from './desktop_touch_presenter.mjs';
 import {createBodyTouchGate} from './body_touch_attention.mjs';
 import {prepareOptionalModelArt,prepareDeskModelBinding} from './desktop_model_presentation.mjs';
 import {runDesktopVerification} from './desktop_verification_host.mjs';
@@ -74,6 +75,17 @@ test('unknown or unavailable source does not read a rear chart or admit a desk a
 });
 test('a non-admitted verification name does not invoke an executable path',async()=>{
   await assert.rejects(runDesktopVerification('ordinary',{}, {invoke:()=>assert.fail('must never invoke')},{}),/Unadmitted/);
+});
+
+test('only the admitted desktop policy selects a courtesy for the same real visit',()=>{
+ const visit={kind:'visit',source:'passive-visit',gesture:'hover',region:'torso',side:'L',dwellMs:1230,mood:'calm'};
+ for(const visits of [false,true]){
+   const hub=new PluginHub(), policy=installDesktopContactPolicy(hub,{visits});
+   const grant=policy.acquire('social:acknowledge_visit');
+   assert.equal(grant.decide(visit),visits?'courtesy':null);
+   hub.setEnabled('motion_policy','regional_contact',false);
+   assert.equal(grant.valid(),false);
+ }
 });
 
 test('visit admission requires current no-prop receipt, exact calibrated common drape and ongoing scene lease',()=>{

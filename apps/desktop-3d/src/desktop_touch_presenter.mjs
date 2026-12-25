@@ -2,6 +2,17 @@ import {confirmedHeadRegion,heldLeafRegion} from './body_touch_attention.mjs';
 import {editorInkSnapshot} from './pet_gesture.mjs';
 import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 
+import {installContactMotionPolicy} from '../../../packages/engine/contact_motion_policy.mjs';
+import {regionalContact} from '../../../plugins/motion/regional_contact.mjs';
+
+// Install this desktop's choice in the shared registry once; the motor still
+// acquires and revalidates each actual social or contact capability.
+export function installDesktopContactPolicy(hub,{visits=false}={}) {
+  const id=regionalContact.meta.id,policy=installContactMotionPolicy(hub,[regionalContact],id);
+  if(visits)hub.setConfig('motion_policy',id,{visit:'courtesy'});
+  return policy;
+}
+
 // This presenter owns the short-lived surface read and the gesture-to-native
 // receipt sequence. Model/scene epochs, activity, and permission remain with
 // their original owners. A fresh snapshot is required after every awaited IPC.
@@ -70,7 +81,7 @@ export function createDesktopTouchPresenter({engine,invoke,read,surface,eligible
     },
     releaseLeafHold:entry=>{if(entry?.attention){gate.discard(entry.attention);gaze.clear(entry.attention);}const released=entry?.limiter.releaseElasticHold(entry.ticket);if(released&&gestureCheck&&"leafReleases" in gestureCheck)gestureCheck.leafReleases++;return released;},
     contactDetail:ownedDetail,
-    visitAcknowledgement:flags.qCourtesyCandidate===true,
+    visitAcknowledgement:typeof effects.offerVisit==='function',
     cancelVisit:effects.cancelVisit,
     canPassiveGesture:eligible,
     passiveFixture:flags.anatomicalPassiveLivePath===true,

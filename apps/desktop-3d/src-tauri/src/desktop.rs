@@ -508,7 +508,9 @@ pub fn desktop_status(app:tauri::AppHandle,state: State<'_, DesktopHostState>) -
     result["groundWalkCheck"]=walk_verification::status(&app.config().identifier,&state);
     if let Some(profile)=state.walking_profile{
         result["walkingProfile"]=profile.into();
-        let classic=rear_hair::classic(&std::env::args().skip(1).collect::<Vec<_>>());
+        let args=std::env::args().skip(1).collect::<Vec<_>>();
+        result["ordinaryBodyPackage"]=args.is_empty().into();
+        let classic=rear_hair::classic(&args);
         if state.reviewed_rear_hair||classic{result["rearHairPaint"]=serde_json::json!({"available":state.reviewed_rear_hair,"enabled":state.reviewed_rear_hair&&!classic,"classic":classic,"chartSha256":rear_hair::CHART_SHA,"quietIdleTrial":state.rear_hair_quiet_idle_trial});}
     }
     if state.walking_profile.is_some()&&walk_verification::package_admitted(&app.config().identifier)&&walk_verification::desk_admitted(&app.config().identifier){

@@ -4,8 +4,6 @@ import {createMatureFloorRestController} from '../../../packages/aqua-avatar-run
 import {prepareOptionalModelArt,prepareDeskModelBinding} from './desktop_model_presentation.mjs';
 import {getMatureFloorRestReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import { createMotionEngine } from '../../../packages/motion-engine/index.mjs';
-import {installContactMotionPolicy} from '../../../packages/engine/contact_motion_policy.mjs';
-import {regionalContact} from '../../../plugins/motion/regional_contact.mjs';
 import {createCaudalFrameLimiter,evaluatePoseWorldMatrices,getGroundStepReference,getGroundNeutralFootCalibration,getWalkingDrapeReadiness,getFloorSquatReadiness} from '../../../packages/aqua-avatar-runtime/src/pose_rotations.mjs';
 import {createFloorSitOwner,presentSupportedActivity,releaseDesktopBodyAction} from './floor_sit_owner.mjs';
 import {bindSoleRocker} from '../../../packages/aqua-avatar-runtime/src/sole_rocker_binding.mjs';
@@ -18,7 +16,7 @@ import {createBodyTouchGate} from './body_touch_attention.mjs';
 import { parseGlbBrowser, createBrowserGlRenderer } from '../../../packages/aqua-avatar-runtime/src/preview_gl.mjs';
 import { followLife } from './autonomous_motion.mjs';
 import { installControls } from './pet_controls.mjs';
-import {createDesktopTouchPresenter,readEditorInk,offerStableVisit} from './desktop_touch_presenter.mjs';
+import {installDesktopContactPolicy,createDesktopTouchPresenter,readEditorInk,offerStableVisit} from './desktop_touch_presenter.mjs';
 import {createDesktopDragStage,createOwnedDrag} from './owned_drag_response.mjs';
 import {combinedDeskModelSha} from '../../../packages/aqua-avatar-runtime/src/desk_candidate.mjs';
 import {paintShelf,wireDesktopPanels,createDesktopNotice,paintMotionStatus,paintDeskLabel} from './desktop_panels.mjs';
@@ -40,8 +38,6 @@ const previewStatus = await bootStatus.catch(()=>null);
 const walkReview = previewStatus?.groundWalkCheck;
 const desktopPlugins=new PluginHub();
 const activityDisplay=installDesktopActivityPresentation(desktopPlugins);
-const contactPolicy=installContactMotionPolicy(desktopPlugins,[regionalContact],regionalContact.meta.id);
-const courtesyTrial=previewStatus?.qCourtesyCandidate===true;if(courtesyTrial)desktopPlugins.setConfig('motion_policy',regionalContact.meta.id,{visit:'courtesy'});
 const attachActivity=p=>{const plan=activityDisplay.current();return p.activityPlan===plan?p:{...p,activityPlan:plan};};
 let lastActivityMotor='',courtesyChart=null;
 const floorSitOwner=createFloorSitOwner(),floorSitTrial=previewStatus?.floorSitCheck===true;
@@ -51,6 +47,8 @@ const rearHairStatus=previewStatus?.rearHairPaint;
 const rearHairQuietIdleTrial=rearHairStatus?.quietIdleTrial===true;
 let currentRearHairOwner=null;
 const walking=selectWalking(previewStatus),qCruiseMode=walking.qCruiseMode,supportTrial=walking.support;
+const courtesyVisits=walking.ordinaryVisits||previewStatus?.qCourtesyCandidate===true;
+const contactPolicy=installDesktopContactPolicy(desktopPlugins,{visits:courtesyVisits});
 const walkOwnerCheck=walking.ordinary&&(walkReview?.deskHandoff===true||!!walkReview?.rafMode);
 // Preserve the ordinary default until the native matched gate admits this trial.
 const groundCommitTrial=walking.ordinary&&walkReview?.rafMode==='commit';
@@ -392,7 +390,7 @@ async function switchForm(next) {
     // a recorder cannot grant a pose strategy or replace the measured skin.
     const qAffectionReady=next==='chibi'&&nextRest.emptyArms&&digest===combinedDeskModelSha;
     engine.setQAffectionEnabled(qAffectionReady,()=>contactPolicy.acquire('contact:groom'));
-    courtesyChart=courtesyTrial&&qAffectionReady?p=>getWalkingDrapeReadiness(asset.nodes,p):null;engine.setQCourtesyEnabled(!!courtesyChart,()=>contactPolicy.acquire('social:acknowledge_visit'));
+    courtesyChart=courtesyVisits&&qAffectionReady?p=>getWalkingDrapeReadiness(asset.nodes,p):null;engine.setQCourtesyEnabled(!!courtesyChart,()=>contactPolicy.acquire('social:acknowledge_visit'));
     idleModelBound=nextIdleBound&&(next!=='chibi'||!rearHairQuietIdleTrial||rearHairReceipt().ready&&!rearHairReceipt().stale);
 
     nextAirSide='L';deskController=nextDesk;deskLabel();
@@ -815,7 +813,7 @@ function wire(onPosture = posture, contactCheck = null, gestureCheck=null) {
     passive:()=>({active:!!active(),documentHidden:document.hidden,loading,manual,finishing,feedBlocked,lively:$('#lively').checked,controlsHidden:$('#controls').hidden,moving:!!nav?.moving(),currentLife,currentPosture,toy:!!toyLayer?.active(),air:!!airBall?.active(),desk:!!deskController?.active,edgeSight:!!edgeSight,toySight:!!toySight,touchSight:!!touchSight,bubble:flukeBubble.phase()}),
     gaze:{start:startTouchSight,clear:clearTouchSight,reflect:reflectTouch,leafToken:leafAttentionToken},
     reflex:{owner:()=>touchReflexOwner,set:value=>{touchReflexOwner=value;},cancel:cancelTouchReflex},
-    effects:{wake:wakeIdle,...(courtesyTrial?{offerVisit:courtesyVisit,cancelVisit:()=>engine.cancelQCourtesy()}:{}),interruptPrivateTouch:()=>{touchSequence++;airBall?.interruptLook();attention.interruptPrivate();if(ownBubble)clearBubble();},acceptMood:value=>{mood=value;toyGlance.cancel();},poll},
+    effects:{wake:wakeIdle,...(courtesyVisits?{offerVisit:courtesyVisit,cancelVisit:()=>engine.cancelQCourtesy()}:{}),interruptPrivateTouch:()=>{touchSequence++;airBall?.interruptLook();attention.interruptPrivate();if(ownBubble)clearBubble();},acceptMood:value=>{mood=value;toyGlance.cancel();},poll},
     flags:previewStatus??{},timing:e=>ordinaryAnatomicalTiming?.(e),contactCheck,gestureCheck,
   });
   openBodyDrag=createOwnedDrag({allowed:()=>!dragging&&(!$('#lock').checked||editing),before:()=>{releaseDesk('drag');if(deskController?.active)dismissHiddenDesk();},

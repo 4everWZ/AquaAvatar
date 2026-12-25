@@ -20,7 +20,10 @@ export function selectWalking(status){
   const trial=review?.mode==='package'?null:review;
   const qCruiseMode=trial?.form==='chibi'&&['qslow','qstride'].includes(trial.mode)?trial.mode:undefined;
   const support=ordinary||trial?.mode==='support'||(trial?.mode==='footfall'&&trial.form==='mature')||qCruiseMode!==undefined;
-  return Object.freeze({ordinary,support,qCruiseMode,body:trial?.mode==='body',profile:ordinary?profile:null,
+  // Native sets ordinaryBodyPackage only inside the admitted package/profile, with zero flags.
+  const ordinaryVisits=ordinary&&!review&&profile===ROUNDED_CONTACT_PHASE_PROFILE&&
+    status?.ordinaryBodyPackage===true&&status?.ownDeskCandidate===true&&status?.verifying===false;
+  return Object.freeze({ordinary,ordinaryVisits,support,qCruiseMode,body:trial?.mode==='body',profile:ordinary?profile:null,
     modelDigest:form=>ordinary?walkingModelDigest(profile,form):null,
     contactPhase:form=>ordinary&&[CONTACT_PHASE_PROFILE,ROUNDED_CONTACT_PHASE_PROFILE].includes(profile)&&walkingModelDigest(profile,form)!==null,
     footfall:form=>form==='mature'&&(ordinary||trial?.mode==='footfall'&&trial.form==='mature')});
