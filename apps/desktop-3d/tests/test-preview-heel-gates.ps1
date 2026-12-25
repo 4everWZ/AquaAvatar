@@ -24,7 +24,7 @@ function Invoke-PreviewVerificationGate($v,[string[]]$names,[scriptblock]$action
   $script:modifier[$n]=@($heelExpectation)
   if($n -like 'walk-*'){$script:gates[$n]=@($walkArguments)}
   elseif($n -eq 'classic-walk'){$script:gates[$n]=@($classicWalk)}
-  elseif($n -eq 'native-package'){$script:gates[$n]=@($ordinaryLayoutArguments)}
+  elseif($n -eq 'native-package'){$script:gates[$n]=@($ordinaryLayoutArguments);$script:localFunctions=@($ordinaryFunctionArguments)}
   elseif($n -eq 'desk'){$script:gates[$n]=@($deskArguments)}
   elseif($n -eq 'classic-desk'){$script:gates[$n]=@($classicDesk)}
  }
@@ -35,6 +35,7 @@ Test-ExistingPreviewCandidate ([pscustomobject]@{})
 if(Compare-Object @($body.Keys|Sort-Object) @(Get-PreviewRequiredGates $flags) -CaseSensitive){throw 'gates differ'}
 $layout=$gates['native-package']
 if($layout -cnotcontains '--with-window-layout' -or $layout -cnotcontains '--with-local-stroll' -or $layout -cnotcontains '--expect-mature-heel-support' -or $layout -cnotcontains '--package' -or $layout -cnotcontains '--output' -or $body['native-package'] -cnotmatch '@ordinaryLayoutArguments'){throw 'ordinary package layout/stroll not wired inside existing native gate'}
+if($localFunctions -cnotcontains '--with-local-functions' -or $localFunctions -cnotcontains '--package' -or $localFunctions -cnotcontains '--output' -or $body['native-package'] -cnotmatch '@ordinaryFunctionArguments'){throw 'ordinary local functions not inside existing native gate'}
 foreach($n in @('walk-mature','walk-mature-mirror')){
  $a=$gates[$n]
  if($a -cnotcontains '--raf-mode' -or $a -cnotcontains 'legacy' -or $a -cnotcontains '--with-shoe-material' -or $a -cnotcontains 'heel-support-mature' -or $a -ccontains '--expect-rear-hair'){throw "bad new M gate $n"}

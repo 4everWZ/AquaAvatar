@@ -38,7 +38,7 @@ function Test-ExistingPreviewCandidate($Context) {
     $heelExpectation=@(); if($heel){$heelExpectation+='--expect-mature-heel-support'}
     $verification=New-PreviewVerification $Context $bundle $repoRoot
     $verificationId=$verification.Data.verificationId
-    # One existing gate, two real paths on the same sealed candidate. The older
+    # One existing gate, true ordinary paths on the same sealed candidate. The older
     # fixed-action verifier does not prove ordinary startup, layout, or
     # non-bottom walking. Give every actual attempt its own evidence leaf so a
     # failed retry cannot reuse or overwrite the preceding capture.
@@ -49,11 +49,15 @@ function Test-ExistingPreviewCandidate($Context) {
     # still test ordinary independent sizes and actual side reach.
     if($rounded){$ordinaryLayoutArguments+='--with-local-stroll'}
     $ordinaryLayoutArguments += $heelExpectation
+    $ordinaryFunctionEvidence=Join-Path $ordinaryEvidence 'local-functions'
+    $ordinaryFunctionArguments=@('-B',(Join-Path $PSScriptRoot 'tests/ordinary_presence_host.py'),'--package',(Join-Path $delivery 'Aqua.exe'),'--output',$ordinaryFunctionEvidence,'--with-local-functions','--observe-seconds','5')
     Invoke-PreviewVerificationGate $verification @('native-package') {
         & python (Join-Path $PSScriptRoot 'tests/bubble_geometry_host.py') --package (Join-Path $delivery 'Aqua.exe') | Out-Host
         if ($LASTEXITCODE -ne 0) { throw '隔离预览未通过实际可执行文件验收，现行入口保持不动。' }
         & python @ordinaryLayoutArguments | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "普通零参数实际窗口布局或适用的非底边走停未通过：$ordinaryEvidence。现行入口保持不动。" }
+        & python @ordinaryFunctionArguments | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "普通本地气泡、生活设置与赠书纵切未通过：$ordinaryFunctionEvidence。现行入口保持不动。" }
         $LASTEXITCODE
     }
     if ($ReviewedChibiExpression -or $ReviewedCombinedChibi) {
