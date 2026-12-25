@@ -558,6 +558,8 @@ Q 另在同一本 97 mm 的书上改变开页角度，双手改握书边下三�
 
 另在 Q 前侧两处原可见褶谷试装蓝裙和两层白衬的横向藏褶。两处蓝布实际多出约 75、72 mm 横向布长，腰缝不动；统一所有厚壳的网格朝向后，白衬自身不再穿插，但一处蓝褶仍有 40 对自身交面、15 对与原裙邻片交面，两白层在非缝合区也有 52 对交面，未进入动态。中面无交和内部空间够宽，并不能保证叠放后的成衣可动。随后重裁两个完整侧片并单独布置两层白衬的缝线。身体、原袖、南瓜裤和尾未新增交面，但蓝外裙和第一层白衬新增 606 对交面（最长交线 6.76 mm），两枚金色花瓣的布面附着距离第 95 百分位分别增大 9.28、9.98 mm。原接边不再作为下一件服装的固定边界。[整片回接试验](../../.local/reviews/volume-graft/chibi/walking-hem-constraint/material-bend/author-paper-side-panel/broad-side-author/broad-side-author-static.json) · [原纸样、成衣厚度与限位对照](../../.local/reviews/volume-graft/chibi/walking-hem-constraint/material-bend/author-paper-side-panel/transverse-pocket-admission/transverse-fold-rest-oriented.json)。
 
+另用完整一圈蓝裙和两层独立裁剪的白衬取代侧片回接。77 个原装饰按真实布面三角重心及法向偏置重新附着，两层白衬有了额外的布长，原腰结、围裙、裤和尾均保留。统一叠放方向后，蓝裙自身及其与两层白衬的新增交线都清零；下白层自身仍有 515 条新交线（最长 9.91 mm），腰口的蓝裙也与躯干皮肤新增 59 条交线。这件完整作者样连中立姿态都没有通过，未解算或渲染动作，日用仍保留原衣。重心绑定金饰的方法可复用；不能拿层间法向间隙替代实际衣厚和贴身处的裁型。[整裙真实交面及装饰附着](../../.local/reviews/volume-graft/chibi/walking-hem-constraint/material-bend/author-paper-side-panel/whole-independent-author/author-full-normal-corrected.json)。
+
 在 Q 低坐的实际蒙皮中，裙内腹一处受腿表面穿入；对正面及左右 65° 的 13 个真实接触候选逐一检查，它们被围裙、袖饰或更外层的裙面遮住。所测自由金白边离地仍约 7 cm 或更高，不能以隐藏的压点驱动外缘假装接地。这项诊断没有换装。[实际布区与腿面距离](../../.local/reviews/volume-graft/ground-sit/q-squat-material-support.json) · [同姿态可见性](../../.local/reviews/volume-graft/ground-sit/q-squat-material-visible-contact.json)。
 
 ## Mature 后发的编股与覆盖
