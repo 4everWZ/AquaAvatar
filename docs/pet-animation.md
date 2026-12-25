@@ -99,6 +99,8 @@
 
 先读现成的运动系统再动骨架。GDC 的 [RDR2 玩家角色移动演讲预告](https://gdconf.com/article/learn-the-secrets-of-red-dead-redemption-2-s-player-locomotion-at-gdc/)指出了 Arthur 的移动设计；游戏中起步、制动和转身是本项目的观感参照。[Holden 的可运行控制器](https://github.com/orangeduck/Motion-Matching/blob/main/controller.cpp)先预测未来轨迹，将脚、髋与轨迹的局部特征和当前姿态一起匹配，切换后保留惯性；支撑足有独立的接触点、解锁条件和 IK。其[位移对照](https://theorangeduck.com/page/code-vs-data-driven-displacement)解释了游戏根位移和角色步幅使用不同标尺时脚为什么会滑。借这些机制验证 Aqua 自己的素材；[Kovar 的接触清理研究](https://research.cs.wisc.edu/graphics/Gallery/kovar.vol/Cleanup/)分别约束脚跟与前掌，并检查换相时的膝跳；Aqua 用真实鞋网格的同一材料点和固定地标测滑移。
 
+[实际作者工作流 Howl](https://github.com/vvvvvvvvvashhh/howls-moving-castle) 的 [locomotion.js](https://github.com/vvvvvvvvvashhh/howls-moving-castle/blob/main/src/locomotion.js) 让支撑脚抵消根位移、Hermite摆腿并在释放前向剩余支点移重；[companions.js](https://github.com/vvvvvvvvvashhh/howls-moving-castle/blob/main/src/companions.js) 分开蓄势、伸展、落地和回弹。[turnip.js](https://github.com/vvvvvvvvvashhh/howls-moving-castle/blob/main/src/turnip.js) 使用截面与自由边次动。借实际机制与原作者工作流对照本角色；不直接复用第三方造型或动作素材。
+
 Rockstar 另有[《Making the Believable Horses of Red Dead Redemption II》原讲义](https://media.gdcvault.com/GDC%2B2021/making_horses_gdc2021.pdf)。其起停示例把实际加减速与换姿时刻分开：同一步相的加速姿和制动姿具有不同的伸展和收拢轮廓。Aqua 可以用自己的走姿和触地相位验证这一点；四足动作的数据不移植给双足角色。
 
 使用原作动作的骨盆换边、胸肩反旋和摆足离地作可中断的先验。用户实际看见的地面是角色窗外的桌面：把足跟／前掌皮肤点经过真实相机与角色窗口位置重新投到同一固定地标，区别「身体前进、支撑脚留下」与「整窗带着两只鞋平移」。先核一段沿地散步与停步，再核另一起点、反转、点击打断和到点回稳。主看原速整身 400 px，侧机位看重心与脚踝；转向时允许一脚绕前掌转，分别检查接地段和摆动段。两形态与随身物件独立验收。

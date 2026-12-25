@@ -29,7 +29,8 @@ import {EYE_HEIGHT} from '../../../packages/motion-engine/constraints.mjs';
 import { createNavigation } from './navigation.mjs';
 import {createGroundPresentation,groundPresentationDts} from './ground_presentation.mjs';
 import { createGroundCalibration } from './ground_scale.mjs';
-import {canResumeWalkingForm,selectWalking,selectRestProfile,standingTailBound} from './walking_profile.mjs';
+import {canResumeWalkingForm,selectWalking,selectRestProfile,standingTailBound,WALKING_PROFILE} from './walking_profile.mjs';
+import {matchedRig,hasRigFeature} from '../../../packages/aqua-avatar-runtime/src/rig_sources.mjs';
 
 import {createDeskTicketBridge,createDeskApproach,deskFacingReady} from './desk_ticket_bridge.mjs';
 import {createIdleCadence,createIdleAdmission,pairedBodyDts,selectOrdinaryIdle,ordinaryIdleBody,ordinaryIdleObservation,ordinaryFloorSitBody,quietBodyTask,idleModelDigest} from './idle_cadence.mjs';
@@ -73,7 +74,7 @@ async function loadEngine() {
 const engine = await loadEngine();
 let caudalLimiter,modelDynamics;
 const groundCalibration=createGroundCalibration(()=>({view:renderer,nav,halfWidth:frame?.footReferenceHalfWidth,physicalWidth:innerWidth*devicePixelRatio}),
-  ()=>Promise.all([invoke('toy_scale'),invoke('window_location',{target:null,stroll:null})]));
+  async()=>{const chart=await invoke('toy_scale',{physical:true});return [chart.ratios,chart.point,chart.travelPx];});
 let nav, controls, formLayout, editing = false, hidden = false;
 let currentPosture = 'idle', mood;
 let renderer, form, verifying, loading = false, paused = false, dragging = false, cranialNativeTrial=false,leafHoldCheck=false,gestureSupportRig=false,traceSurface=false,surfacePipeSource=null,airBallAvailable=false,airBallCheck=false,airBall,airBallReview,nextAirSide='L',privatePointerBusy=true,privatePointerEpoch=0;
@@ -381,11 +382,12 @@ async function switchForm(next) {
     if(walkReview?.mode!=='baseline')await groundCalibration.setRig(getGroundStepReference(asset.nodes));
     if(walking.ordinary&&!groundCalibration.verified())throw Error('Actual workspace chart unavailable.');
     walkingRigReady=committed=true;engine.setCheekPhraseEnabled(cheekSides,contactPolicy.acquire);
-    // The skin acknowledgement is enabled only on the admitted exact Q rig;
-    // a recorder cannot grant a pose strategy or replace the measured skin.
-    const qAffectionReady=next==='chibi'&&nextRest.emptyArms&&digest===combinedDeskModelSha;
+    // Verified source identity binds a declared anatomical capability; a
+    // recorder cannot grant a pose strategy or replace the measured skin.
+    const authored=walking.binding(next,digest)??(verifyEmptyArms?matchedRig(WALKING_PROFILE,next,digest):null);
+    const qAffectionReady=nextRest.emptyArms&&hasRigFeature(authored,'groom');
     engine.setQAffectionEnabled(qAffectionReady,()=>contactPolicy.acquire('contact:groom'));
-    neutralFootChart=next==='chibi'&&digest===combinedDeskModelSha?p=>getWalkingDrapeReadiness(asset.nodes,p):null;
+    neutralFootChart=hasRigFeature(authored,'groundDrape')?p=>getWalkingDrapeReadiness(asset.nodes,p):null;
     courtesyChart=courtesyVisits&&qAffectionReady?neutralFootChart:null;engine.setQCourtesyEnabled(!!courtesyChart,()=>contactPolicy.acquire('social:acknowledge_visit'));
     idleModelBound=nextIdleBound&&(next!=='chibi'||!rearHairQuietIdleTrial||rearHairReceipt().ready&&!rearHairReceipt().stale);
 

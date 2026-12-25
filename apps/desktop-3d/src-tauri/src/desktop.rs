@@ -286,7 +286,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os="windows")]
     {
         let main=app.get_webview_window("main").ok_or("缺少主窗口")?;
-        crate::interaction::protect_pet_maximize(&main)?;
+        crate::interaction::protect_pet_shell(&main)?;
     }
     let home_fixture=super::bubble_edge::host::check() && std::env::args().any(|a|a=="--with-home-entry") && super::bubble_edge::host::private_test_desktop();
     let home_path=scratch_data.or_else(||app.path().app_local_data_dir().ok()).map(|p|p.join("home-workbench.json"));
@@ -418,10 +418,16 @@ fn play_workspace(window: &Window) -> Result<(crate::workspace::WorkArea, [u32;2
 
 #[cfg(feature = "desktop-tauri")]
 #[tauri::command]
-pub fn toy_scale(window:Window)->Result<[f64;2],String>{
+pub fn toy_scale(window:Window,physical:Option<bool>)->Result<serde_json::Value,String>{
     if window.label()!="main" { return Err("仅主窗口能显示玩具。".into()); }
-    let (work,size,_)=play_workspace(&window)?;
-    toy_view(work.size,size)
+    let (work,size,pos)=play_workspace(&window)?;
+    let ratios=toy_view(work.size,size)?;
+    if physical==Some(true){
+        let (_,point)=placement(work.origin,work.size,size,pos,None)?;
+        let travel_px=work.size[0].saturating_sub(size[0]);
+        return Ok(serde_json::json!({"ratios":ratios,"point":point,"travelPx":travel_px}));
+    }
+    Ok(serde_json::json!(ratios))
 }
 
 #[cfg(feature = "desktop-tauri")]

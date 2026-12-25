@@ -3,7 +3,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawn} from 'node:child_process';
+import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {ROUNDED_CONTACT_PHASE_PROFILE,HEEL_CONTACT_PHASE_PROFILE,walkingModelDigest} from '../src/walking_profile.mjs';
 const [profile,out,arg,mode]=process.argv.slice(2), observe=Number(arg);
@@ -206,7 +207,123 @@ async function beginQCourtesyBinding(){
 // on a non-input desktop. This uses the real shared native positioning chart
 // while editing, and Chromium's actual F2/scale/form keys. The existing
 // private editor probe separately exercises Win32 drag and pass-through.
+
+async function observeLocalStroll(form, position) {
+ const folder=path.join(out,'ordinary-stroll-'+form);await fs.mkdir(folder);
+ const report=path.join(folder,'report.json'),K=JSON.stringify('__aquaOrdinaryStrollWitness');
+ const source=await fs.readFile(new URL('../src/desktop.mjs',import.meta.url),'utf8');
+ const anchor='dragBody.normalDraw(displayPose,view,canvas,form);const plan=displayPose.activityPlan;';
+ const line=source.split(/\r?\n/).findIndex(v=>v.includes(anchor));
+ assert.ok(line>=0&&source.split(anchor).length===2,'one actual ordinary draw point');
+ const status=async()=>{
+   const x=await call('Runtime.evaluate',{expression:"window.__TAURI__.core.invoke('desktop_status').then(s=>({walking:s.walkingProfile,verifying:s.verifying,form:localStorage.getItem('aqua.form'),life:s.chat.world_state.life}))",returnByValue:true,awaitPromise:true});
+   assert.ok(!x.exceptionDetails);return x.result.value;
+ };
+ const sampler=spawn(process.env.AQUA_OBSERVER_PYTHON,['-u',fileURLToPath(new URL('./ordinary_presence_host.py',import.meta.url)),'--stream-owned-shell'],{stdio:['pipe','pipe','pipe'],windowsHide:true});
+ const rl=createInterface({input:sampler.stdout});let pendingSample=null,samplerError='',samplerDone=false;
+ sampler.stderr.on('data',d=>{samplerError=(samplerError+d).slice(-3000)});
+ const samplerExit=new Promise(resolve=>sampler.once('close',resolve));
+ sampler.on('error',e=>{samplerDone=true;pendingSample?.reject(e);pendingSample=null;});
+ sampler.on('close',()=>{samplerDone=true;pendingSample?.reject(Error('Own HWND sampler exited: '+samplerError));pendingSample=null;});
+ sampler.stdin.on('error',e=>{pendingSample?.reject(e);pendingSample=null;});
+ rl.on('line',s=>{const p=pendingSample;if(!p)return;pendingSample=null;try{p.resolve(JSON.parse(s))}catch(e){p.reject(e)}});
+ const native=()=>new Promise((resolve,reject)=>{
+   if(samplerDone||pendingSample)return reject(Error('Own HWND sampler unavailable or busy'));
+   const timer=setTimeout(()=>{pendingSample=null;reject(Error('Own HWND sample timed out'));},2500);
+   pendingSample={resolve:v=>{clearTimeout(timer);resolve(v)},reject:e=>{clearTimeout(timer);reject(e)}};
+   sampler.stdin.write('sample\n');
+ });
+ const getLatest=()=>view('window['+K+'].draws.at(-1)||null'),records=()=>view('window['+K+'].draws');
+ const wall=()=>performance.timeOrigin+performance.now(),frames=[],buttons=[];
+ let breakpoint,initial,accepted,finished,positionStart,positionEnd,clickMs,error=null;
+ const save=async()=>{
+   let draws=[];try{draws=await records();}catch{}
+   await fs.writeFile(report,JSON.stringify({argv:[],scope:'Ordinary zero-argument own WebView and real HWND. Original public buttons activated without changing hidden state, invoking posture directly or injecting solver state. Client captures bracketed by actual own HWND reads, not per-frame DWM presentation identity.',form,initial,accepted,finished,positionStart,positionEnd,clickMs,buttons,frames,draws,error,passed:!error&&!!finished},null,2));
+   return draws;
+ };
+ const activate=async selector=>{
+   const target=JSON.stringify(selector);
+   const info=await view('(()=>{const e=document.querySelector('+target+');if(!e||e.tagName!=="BUTTON"||e.disabled)return null;const r=e.getBoundingClientRect();return {visible:r.width>0&&r.height>0&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e,x:r.x+r.width/2,y:r.y+r.height/2,text:e.textContent};})()');
+   assert.ok(info,'ordinary action button unavailable '+selector);
+   if(info.visible){
+     await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:info.x,y:info.y,buttons:0});
+     await call('Input.dispatchMouseEvent',{type:'mousePressed',x:info.x,y:info.y,button:'left',buttons:1,clickCount:1});
+     await call('Input.dispatchMouseEvent',{type:'mouseReleased',x:info.x,y:info.y,button:'left',buttons:0,clickCount:1});
+     buttons.push({selector,mode:'Chromium trusted ordinary visible button',at:wall()});
+   }else{
+     // Native hover opens the toolbar only on a native pointer sample.
+     // On this non-input desk do not move/read the owner's physical
+     // cursor or unhide the DOM. Activate the original button/listener.
+     await view('(()=>{document.querySelector('+target+').click();return true})()');
+     buttons.push({selector,mode:'ordinary DOM button activation (native hover not exercised)',at:wall()});
+   }
+ };
+ const sample=async()=>{
+   const a=await native(),start=wall();
+   const shot=await call('Page.captureScreenshot',{format:'png',fromSurface:true});
+   const end=wall(),b=await native(),raw=Buffer.from(shot.data,'base64');
+   assert.ok(raw.length>15000&&raw.readUInt32BE(0)===0x89504e47,'blank/non-PNG ordinary capture');
+   const file='frame-'+String(frames.length).padStart(3,'0')+'.png';
+   await fs.writeFile(path.join(folder,file),raw);
+   frames.push({file,captureStartMs:start,captureEndMs:end,captureMidMs:(start+end)/2,nativeBefore:a,nativeAfter:b,pngSize:[raw.readUInt32BE(16),raw.readUInt32BE(20)]});
+ };
+ try{
+   initial=await status();assert.equal(initial.verifying,false);assert.equal(initial.walking,expectedProfile);assert.equal(initial.form,form);
+   await view('window['+K+']={draws:[]}');await call('Debugger.enable');
+   const cond="(()=>{const o=window["+K+"];if(!o||o.draws.length>=3000)return false;const p=displayPose,rs=p.routeSupport,stamp=performance.timeOrigin+performance.now(),edge=[stroll,nav.moving(),nav.arrived(),rs?.phase,rs?.failed].join('|');if(stamp-(o.lastAt??0)<1000/30&&edge===o.lastEdge)return false;o.lastAt=stamp;o.lastEdge=edge;const feet=p.footContacts;o.draws.push({serial:o.draws.length,at:stamp,form,active:!!active(),verifying,admitted:walking.contactPhase(form),permit:lastPermitAllowed,stroll,moving:nav.moving(),arrived:nav.arrived(),revision:nav.revision(),ownerEpoch:deskModelEpoch,posture:currentPosture,life:currentLife,root:p.rootPosition,yaw:p.rootYaw,locomotion:p.locomotion,feet:{L:feet?.L,R:feet?.R},phase:p.phaseMotion?.mode??null,sourceSwing:!!rs?.plannedSwing?.phaseArc,routeActive:!!rs?.active,routePhase:rs?.phase??null,handoffReady:rs?.handoffReady??null,failed:!!rs?.failed,pixelSpan:nav.physicalTravelPx(),settled:rs?.settled===true,supportLine:nav.supportLine(),measured:nav.measured(),desired:nav.presentedWindowPoint(p)});return false})()";
+   const bp=await call('Debugger.setBreakpointByUrl',{urlRegex:'desktop[.]mjs$',lineNumber:line,condition:cond});breakpoint=bp.breakpointId;
+   assert.equal(bp.locations.length,1,'ordinary packaged draw source mismatch');
+   const loc=bp.locations[0],src=await call('Debugger.getScriptSource',{scriptId:loc.scriptId});assert.ok(src.scriptSource.split(/\r?\n/)[loc.lineNumber]?.includes(anchor));
+   positionStart=await position(null);assert.ok(positionStart[1]>.10&&positionStart[1]<.9,'must exercise actual non-bottom y');
+   const ready=d=>d?.active&&d.verifying===false&&d.admitted&&d.permit&&!d.moving&&d.form===form&&d.posture==='idle'&&d.life==='idle'&&d.locomotion==='ground'&&Math.abs(d.supportLine-positionStart[1])<.002&&d.feet.L?.planted&&d.feet.R?.planted;
+   const startDraw=await until(getLatest,ready,5000);const span=startDraw.pixelSpan;assert.ok(Number.isInteger(span)&&span>0,'native physical travel unavailable');
+   await sample();clickMs=wall();await activate('[data-action=actions]');
+   assert.ok(await view("document.querySelector('[data-action=actions]').getAttribute('aria-expanded')==='true'&&!document.querySelector('#actions').hidden"),'ordinary action submenu did not open');
+   await activate('[data-posture=stroll]');
+   let stoppedAt=null,started=false;
+   // Native ACKs and client screenshots consume wall time, not solver dt.
+   // Budget from the exact requested physical route, not an assumed 12s
+   // room for every scale; still require actual contact-owner settlement.
+   let ends=wall()+12000;
+   const accept=until(status,s=>s.life.motion_source==='manual'&&s.life.motion,3500).then(s=>{
+     accepted=s;const pixels=Math.abs(s.life.motion.point[0]-positionStart[0])*span;
+     ends=clickMs+Math.min(35000,Math.max(12000,5000+pixels*25));
+   }).catch(e=>{error=String(e);});
+   while(wall()<ends&&frames.length<540){
+     const t=wall();await sample();const d=await getLatest();
+     if(d?.stroll!=null&&d.moving)started=true;
+     if(started&&d?.stroll==null&&!d?.moving&&d?.locomotion==='ground'&&d?.feet.L?.planted&&d?.feet.R?.planted)stoppedAt??=wall();
+     else stoppedAt=null;
+     if(stoppedAt!=null&&wall()-stoppedAt>=650)break;
+     await delay(Math.max(0,1000/15-(wall()-t)));
+   }
+   await accept;assert.ok(accepted&&started&&stoppedAt!==null,'Ordinary menu route did not start and settle '+String(error||''));
+   positionEnd=await position(null);finished=await status();
+   const goal=accepted.life.motion.point,receipt=finished.life.recent_motion?.at(-1);
+   assert.ok(receipt&&receipt.outcome==='arrived'&&Math.hypot(receipt.target[0]-goal[0],receipt.target[1]-goal[1])<1e-7,'Actual ordinary motion receipt not arrived');
+   assert.ok(Math.abs(positionEnd[0]-goal[0])*span<=1+1e-8,'Native final target farther than one actual pixel');
+   assert.ok(Math.abs(goal[1]-positionStart[1])<1e-7,'Ordinary stroll chose another height');
+   assert.ok(Math.abs(positionEnd[1]-positionStart[1])<1e-7&&Math.abs(positionEnd[0]-positionStart[0])>=.065,'Actual HWND did not complete a lateral stroll at its own height');
+   const nativeY=frames[0].nativeBefore.client[1],ys=frames.flatMap(f=>[f.nativeBefore.client[1],f.nativeAfter.client[1]]);
+   assert.ok(ys.every(y=>Math.abs(y-nativeY)<=1),'Actual native client wandered vertically during a ground stroll');
+   const draws=await records(),moving=draws.filter(d=>d.moving&&d.stroll!=null);
+   assert.ok(draws.some(d=>d.stroll===accepted.life.revision&&d.settled&&d.feet.L?.planted&&d.feet.R?.planted),'The actual submitted contact owner did not settle');
+   assert.ok(moving.length>12&&moving.every(d=>d.locomotion==='ground'),'Actual ordinary submitted walk became airborne');
+   const swings=moving.filter(d=>d.phase==='swing'&&d.sourceSwing);
+   assert.ok(swings.some(d=>!d.feet.L?.planted&&d.feet.R?.planted)&&swings.some(d=>d.feet.L?.planted&&!d.feet.R?.planted),'Actual source did not submit alternating support feet');
+ }catch(e){error=String(e);throw e;}finally{
+   try{await save();}finally{
+     if(breakpoint)await call('Debugger.removeBreakpoint',{breakpointId:breakpoint}).catch(()=>{});
+     await call('Debugger.disable').catch(()=>{});
+     rl.close();sampler.stdin.end();
+     await Promise.race([samplerExit,delay(2000)]);if(!samplerDone)sampler.kill();
+   }
+ }
+ return {form,positionStart,positionEnd,frames:frames.length,report:'ordinary-stroll-'+form+'/report.json'};
+}
+
 async function observeWindowLayout(start) {
+ const localStroll=process.argv.includes('--with-local-stroll'),walks=[];
  const rows=[];
  const shell=()=>JSON.parse(execFileSync(process.env.AQUA_OBSERVER_PYTHON,[fileURLToPath(new URL('./ordinary_presence_host.py',import.meta.url)),'--read-owned-shell'],{encoding:'utf8',timeout:2500}));
  const layout=()=>view(`(()=>{const e=document.querySelector('.editor'),b=e.getBoundingClientRect();return {form:localStorage.getItem('aqua.form'),q:localStorage.getItem('aqua.scale.chibi'),m:localStorage.getItem('aqua.scale.mature'),label:document.querySelector('#form').textContent,percent:parseInt(document.querySelector('.percent').textContent),rect:[b.left,b.top,b.right,b.bottom],w:innerWidth,h:innerHeight,dpr:devicePixelRatio,editing:!e.hidden}})()`);
@@ -214,10 +331,14 @@ async function observeWindowLayout(start) {
  const snap=async(name,expected,edge=null)=>{
    const v=await layout(),native=shell(),location=await position(null);
    const screenRect=v.rect.map((n,i)=>native.client[i%2]+n*v.dpr);
-   await capture(name);const row={name,...v,native,location,screenRect};rows.push(row);
+   await capture(name);const borderAttribute=native.dwmBorder===0xfffffffe?'suppressed':native.dwmBorder===null?'unavailable':'not-suppressed';const row={name,...v,native,location,screenRect,borderAttribute};rows.push(row);
    await fs.writeFile(path.join(out,'ordinary-window-layout.json'),JSON.stringify({argv:[],complete:false,rows},null,2));
    assert.equal(v.form,expected);assert.equal(v.label,expected==='chibi'?'Q 版':'常规版');
-   assert.equal(native.maximized,false);assert.equal(native.dwmBorder,0xfffffffe,'actual main DWM border suppression unavailable');
+   assert.equal(native.maximized,false);
+   assert.ok(native.nonClientFrameless===true&&native.nonClientMask===0&&native.nonClientExMask===0,'actual main HWND restored a forbidden caption/edge style');
+   assert.equal(native.topmost,true,'main topmost style was lost');
+   if(native.dwmBorder!==null)assert.equal(native.dwmBorder,0xfffffffe,'supported DWM border attribute was not suppressed');
+   // This private desktop is not an active-compositor screen capture, even on supported DWM.
    assert.ok(Math.abs(v.w*v.dpr-native.client[2])<3&&Math.abs(v.h*v.dpr-native.client[3])<3,'native/WebView raster mismatch');
    if(v.editing)assert.ok(screenRect.every((n,i)=>i<2?n>=native.work[i]-3:n<=native.work[i]+3),'visible edit controls clipped by workspace');
    if(edge==='left')assert.ok(location[0]<.005&&(native.work[0]!==native.monitor[0]?native.outer[0]>=native.work[0]:native.outer[0]<native.work[0]),'left limit ignores content or taskbar');
@@ -232,6 +353,7 @@ async function observeWindowLayout(start) {
  await grow();const q1=await snap('Q-custom-edit','chibi');assert.ok(q1.percent>q0.percent);
  await position([0,.35]);await snap('Q-left-edit','chibi','left');await done();
  await capture('opened');
+ if(localStroll)walks.push(await observeLocalStroll('chibi',position));
  await edit();await toggle('mature');const m0=await snap('M-default-edit','mature');
  // The same physical scale policy is not a fixed host rectangle. Inspect the
  // original normal-size PNGs too; the explicit visible rectangle is not a
@@ -239,12 +361,13 @@ async function observeWindowLayout(start) {
  assert.ok(m0.h>q1.h*1.12,'Mature did not acquire its own taller client');
  assert.equal(Math.round(Number(m0.q)),q1.percent,'Q persisted preference changed on form switch');
  await grow();const m1=await snap('M-custom-edit','mature');assert.ok(m1.percent>m0.percent);
- await position([1,.35]);await snap('M-right-edit','mature','right');await done();
+ await position([1,localStroll?.57:.35]);await snap('M-right-edit','mature','right');await done();
  await capture('switched');
+ if(localStroll)walks.push(await observeLocalStroll('mature',position));
  await edit();await toggle('chibi');const back=await snap('Q-returned-edit','chibi');
  assert.equal(back.percent,q1.percent);assert.ok(Math.abs(back.h-q1.h)<=1);assert.equal(back.m,m1.m);await done();
  await capture('settled');
- const result={scope:'Real zero-argument ordinary model switch/size/visible edit, explicit private placement by shared native chart; no actual OS pointer injection, no DWM desktop screenshot claim',argv:[],complete:true,rows};
+ const result={scope:'Real zero-argument ordinary model switch/size/visible edit, explicit private placement by shared native chart; no actual OS pointer injection, no DWM desktop screenshot claim',argv:[],complete:true,rows,walks,borderAttribute:rows.every(r=>r.borderAttribute==='suppressed')?'suppressed':'unverified',compositedDesktopBlackBorder:'unverified'};
  await fs.writeFile(path.join(out,'ordinary-window-layout.json'),JSON.stringify(result,null,2));
  await fs.writeFile(path.join(out,'ordinary.json'),JSON.stringify({scope:result.scope,observations:[start,...rows]},null,2));
  return result;

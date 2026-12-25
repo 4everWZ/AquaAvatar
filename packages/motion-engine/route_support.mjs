@@ -16,6 +16,13 @@ const REDIRECT=.62; // brake before a meaningful change of travel direction
 const approaches=(x,t,dt,tau)=>x+(t-x)*-Math.expm1(-dt/tau);
 export function createRouteSupport({qCruiseMode}={}){
   let route=null,parkYaw,shift=0,compression=0,priorSwing='R',last=null,calibration=null,witness=null,footfall=null,qFootfall=null,qCruise=null;
+  let arrival=ARRIVAL;
+  // A host may request a smaller geometric arrival radius for its measured
+  // physical output lattice. Never relax the contact/FK/witness thresholds.
+  function setArrivalRadius(value=ARRIVAL){
+    if(!(Number.isFinite(value)&&value>0&&value<=ARRIVAL))return false;
+    arrival=value;return true;
+  }
   function reset(){footfall?.reset();qFootfall?.reset();route=null;parkYaw=undefined;shift=compression=0;last=null;}
   // Static actual model calibration, minted once by the asset binding owner.
   // No per-tick mesh/pixel query and no name/shape guesses.
@@ -91,7 +98,7 @@ export function createRouteSupport({qCruiseMode}={}){
     const root=frame.rootPosition,dx=target[0]-root[0],dz=target[2]-root[2],distance=Math.hypot(dx,dz);
     const yaw=frame.rootYaw,currentSpeed=speed(frame),both=sides.every(s=>frame.footContacts[s].planted);
     const support=sides.find(s=>frame.footContacts[s].planted&&!frame.footContacts[opposite(s)].planted);
-    const heading=distance>ARRIVAL?Math.atan2(dx,dz):route?.heading??parkYaw??yaw;
+    const heading=distance>arrival?Math.atan2(dx,dz):route?.heading??parkYaw??yaw;
     const changed=!route||Math.hypot(target[0]-route.target[0],target[2]-route.target[2])>.004;
     if(!walking&&changed&&distance>.012&&(!route||route.phase==='settled')){reset();return null;}
     // A small same-direction retarget keeps its current gait; an opposed
@@ -161,9 +168,9 @@ export function createRouteSupport({qCruiseMode}={}){
       // then bound remaining command speed by alignment and braking distance.
       cap=clamp((Math.cos(err)-.35)/.65,0,1);
       if(err>REDIRECT&&distance>.045){r.phase='brake';cap=0;yawGoal=yaw;}
-      if(distance<=ARRIVAL&&currentSpeed<.025){r.phase='settle';cap=0;yawGoal=r.heading;}
+      if(distance<=arrival&&currentSpeed<.025){r.phase='settle';cap=0;yawGoal=r.heading;}
     }
-    if(r.phase==='settle'&&!r.replant&&!r.interrupted&&distance>ARRIVAL+.0008&&currentSpeed<SPEED_READY){r.phase='travel';cap=1;}
+    if(r.phase==='settle'&&!r.replant&&!r.interrupted&&distance>arrival+.0008&&currentSpeed<SPEED_READY){r.phase='travel';cap=1;}
     let finalTrigger,finalFeet;
     if(r.phase==='settle'){
       cap=0;yawGoal=r.heading;
@@ -185,7 +192,7 @@ export function createRouteSupport({qCruiseMode}={}){
         nav.footLift=r.finalLift??.0015;
       }
     }
-    const maxSpeed=Math.sqrt(2*2.6*Math.max(0,distance-ARRIVAL*.25));
+    const maxSpeed=Math.sqrt(2*2.6*Math.max(0,distance-arrival*.25));
     const requested=Math.hypot(nav.rootVelX,nav.rootVelZ);
     let gain=Math.min(cap,requested>1e-9?maxSpeed/requested:0);
     // Contact state gates the original command; no velocity invented.
@@ -236,7 +243,7 @@ export function createRouteSupport({qCruiseMode}={}){
         const f=frame.footContacts[side];
         return f.planted&&Math.hypot(f.x-t[side][0],f.z-t[side][1])<=w*.00025;
       });
-      if(route.replant&&(route.interrupted||Math.hypot(target[0]-root[0],target[2]-root[2])<=ARRIVAL)&&speed(frame)<SPEED_READY
+      if(route.replant&&(route.interrupted||Math.hypot(target[0]-root[0],target[2]-root[2])<=arrival)&&speed(frame)<SPEED_READY
         &&supportReady&&Math.abs(root[1])<.00010&&Math.abs(shift)<.00003&&Math.abs(compression)<.00003
         &&Math.abs(yawRate)<.025&&Math.abs(angle(route.heading,frame.rootYaw))<.015){
         // Only the current form's owner-supplied synchronous actual FK witness
@@ -259,5 +266,5 @@ export function createRouteSupport({qCruiseMode}={}){
       failed:route.phase==='failed',failure:route.failure,handoffReady:route.phase==='settled'?true:handoffReady,...(route.restSupport?{restSupport:true}:{})};
     return {...frame,routeSupport:meta};
   }
-  return {begin,finish,reset,face,prepareRest,cancelRest,interrupt,setFeet,ownsFacing:()=>route?.facingOnly===true&&!['failed','settled'].includes(route.phase)};
+  return {begin,finish,reset,setArrivalRadius,face,prepareRest,cancelRest,interrupt,setFeet,ownsFacing:()=>route?.facingOnly===true&&!['failed','settled'].includes(route.phase)};
 }

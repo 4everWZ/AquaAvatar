@@ -81,41 +81,93 @@ pub fn desktop_scale(window: Window,state:State<'_,DesktopHostState>,percent: f6
     Ok(serde_json::json!({"percent":super::window_content_layout::viewport_scale(inner.height,dpi),"size":[inner.width,inner.height],"scaleFactor":dpi}))
 }
 
-// Win32 DefWindowProc still honors a directly delivered SC_MAXIMIZE even
-// with WS_MAXIMIZEBOX/WS_THICKFRAME absent. Tested on the packaged main HWND;
-// no other window or system-level Snap/keyboard policy is changed.
+// Tauri's decorations=false changes the client calculation, but Tao still
+// writes caption/edge bits for ordinary top-level windows. Eliminate those
+// actual Win32 decoration bits, including subsequent framework style updates.
 #[cfg(all(feature="desktop-tauri",target_os="windows"))]
-pub(crate) fn protect_pet_maximize(window:&tauri::WebviewWindow)->Result<(),String>{
+fn pet_shell_style(index:i32,flags:u32)->u32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let remove=match index {
+        GWL_STYLE=>WS_CAPTION|WS_THICKFRAME|WS_BORDER|WS_DLGFRAME,
+        GWL_EXSTYLE=>WS_EX_WINDOWEDGE|WS_EX_CLIENTEDGE|WS_EX_DLGMODALFRAME,
+        _=>0,
+    };
+    flags & !remove
+}
+
+// A single main-HWND subclass preserves the shell contract. No caption
+// dragging, maximize, or dressing the transparent client as a normal window.
+// All other window messages, including DPI, focus, normal sizing and cursor
+// passthrough, continue through the unchanged Tao/WebView2 chain.
+#[cfg(all(feature="desktop-tauri",target_os="windows"))]
+pub(crate) fn protect_pet_shell(window:&tauri::WebviewWindow)->Result<(),String>{
     use windows_sys::Win32::{
-        Foundation::{HWND,WPARAM,LPARAM,LRESULT},
+        Foundation::{HWND,WPARAM,LPARAM,LRESULT,GetLastError,SetLastError},
         Graphics::Dwm::{DwmSetWindowAttribute,DwmGetWindowAttribute,DWMWA_BORDER_COLOR,DWMWA_COLOR_NONE},
         UI::{Shell::{SetWindowSubclass,GetWindowSubclass,RemoveWindowSubclass,DefSubclassProc},
-             WindowsAndMessaging::{WM_NCDESTROY,WM_SYSCOMMAND,SC_MAXIMIZE}},
+             WindowsAndMessaging::*},
     };
     unsafe extern "system" fn main_shell(hwnd:HWND,msg:u32,wp:WPARAM,lp:LPARAM,id:usize,_ref:usize)->LRESULT{
         if msg==WM_SYSCOMMAND&&(wp&0xfff0)==SC_MAXIMIZE as usize{return 0;}
+        if msg==WM_STYLECHANGING && lp!=0 && matches!(wp as i32,GWL_STYLE|GWL_EXSTYLE) {
+            // STYLESTRUCT belongs to Windows for the duration of this message.
+            // Mask before and after the framework handlers so its normal
+            // visibility/transparency/resizing state cannot restore edge bits.
+            let change=lp as *mut STYLESTRUCT;
+            unsafe{(*change).styleNew=pet_shell_style(wp as i32,(*change).styleNew);}
+            let result=unsafe{DefSubclassProc(hwnd,msg,wp,lp)};
+            unsafe{(*change).styleNew=pet_shell_style(wp as i32,(*change).styleNew);}
+            return result;
+        }
         if msg==WM_NCDESTROY{unsafe {RemoveWindowSubclass(hwnd,Some(main_shell),id);}}
         unsafe {DefSubclassProc(hwnd,msg,wp,lp)}
     }
-    if window.label()!="main"{return Err("宠物窗口最大化保护仅限主窗口。".into());}
+    if window.label()!="main"{return Err("宠物壳保护仅限主窗口。".into());}
     let hwnd=window.hwnd().map_err(|e|e.to_string())?.0 as HWND;
-    // Tao still carries the native caption/window-edge styles even on a
-    // decoration-less top-level; Win11 DWM can paint its one-pixel perimeter.
-    // Explicitly remove this compositor border only on the transparent main HWND.
-    // Older DWM versions can reject attribute 34 (no Win11 border to suppress).
+    const MAIN_GUARD:usize=0xA51C;
+    if unsafe {SetWindowSubclass(hwnd,Some(main_shell),MAIN_GUARD,0)}==0{return Err("宠物窗口保护未安装。".into());}
+    let mut reference=0usize;
+    if unsafe {GetWindowSubclass(hwnd,Some(main_shell),MAIN_GUARD,&mut reference)}==0||reference!=0{
+        unsafe {RemoveWindowSubclass(hwnd,Some(main_shell),MAIN_GUARD);}
+        return Err("宠物窗口保护未确认。".into());
+    }
+
+    let read=|index:i32|->Result<u32,String>{
+        unsafe{SetLastError(0);}
+        let value=unsafe{GetWindowLongPtrW(hwnd,index)};
+        let error=unsafe{GetLastError()};
+        if value==0&&error!=0{return Err(format!("宠物窗口样式读取失败：{error}"));}
+        Ok(value as u32)
+    };
+    let mut changed=false;
+    for index in [GWL_STYLE,GWL_EXSTYLE]{
+        let current=read(index)?;
+        let wanted=pet_shell_style(index,current);
+        if current!=wanted{
+            unsafe{SetLastError(0);}
+            let previous=unsafe{SetWindowLongPtrW(hwnd,index,wanted as i32 as isize)};
+            let error=unsafe{GetLastError()};
+            if previous==0&&error!=0{return Err(format!("宠物窗口样式设置失败：{error}"));}
+            changed=true;
+        }
+    }
+    if changed&&unsafe{SetWindowPos(hwnd,std::ptr::null_mut(),0,0,0,0,
+        SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED)}==0{
+        return Err("宠物窗口非客户区刷新失败。".into());
+    }
+    for index in [GWL_STYLE,GWL_EXSTYLE]{
+        let actual=read(index)?;
+        if pet_shell_style(index,actual)!=actual{return Err("宠物窗口实际非客户区样式未清除。".into());}
+    }
+    // On an active supported DWM also request no compositor-drawn perimeter.
+    // A private non-input/older compositor may reject this attribute; we
+    // already confirmed the platform decoration bits independently above.
     let color=DWMWA_COLOR_NONE;
     let hr=unsafe{DwmSetWindowAttribute(hwnd,DWMWA_BORDER_COLOR as u32,&color as *const u32 as *const _,4)};
     if hr>=0 {
         let mut actual=0u32;
         let got=unsafe{DwmGetWindowAttribute(hwnd,DWMWA_BORDER_COLOR as u32,&mut actual as *mut u32 as *mut _,4)};
         if got<0||actual!=color{eprintln!("Aqua main compositor border readback unavailable");}
-    }
-    const MAIN_GUARD:usize=0xA51C;
-    if unsafe {SetWindowSubclass(hwnd,Some(main_shell),MAIN_GUARD,0)}==0{return Err("宠物窗口最大化保护未安装。".into());}
-    let mut reference=0usize;
-    if unsafe {GetWindowSubclass(hwnd,Some(main_shell),MAIN_GUARD,&mut reference)}==0||reference!=0{
-        unsafe {RemoveWindowSubclass(hwnd,Some(main_shell),MAIN_GUARD);}
-        return Err("宠物窗口最大化保护未确认。".into());
     }
     Ok(())
 }
@@ -318,6 +370,21 @@ pub async fn verify_editor_route(window: Window,state:State<'_,DesktopHostState>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(all(feature="desktop-tauri",target_os="windows"))]
+    #[test]
+    fn pet_shell_removes_only_nonclient_decorations_across_framework_style_changes(){
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let base=WS_POPUP|WS_CLIPSIBLINGS|WS_SYSMENU|WS_MINIMIZEBOX|WS_VISIBLE;
+        let decorated=base|WS_CAPTION|WS_THICKFRAME|WS_BORDER|WS_DLGFRAME;
+        assert_eq!(pet_shell_style(GWL_STYLE,decorated),base);
+        let ex=WS_EX_TOPMOST|WS_EX_ACCEPTFILES|WS_EX_NOREDIRECTIONBITMAP;
+        let edges=WS_EX_WINDOWEDGE|WS_EX_CLIENTEDGE|WS_EX_DLGMODALFRAME;
+        assert_eq!(pet_shell_style(GWL_EXSTYLE,ex|edges),ex);
+        let ignore=WS_EX_LAYERED|WS_EX_TRANSPARENT;
+        assert_eq!(pet_shell_style(GWL_EXSTYLE,ex|ignore|edges),ex|ignore);
+        assert_eq!(pet_shell_style(GWL_EXSTYLE,ex|edges),ex);
+        assert_eq!(pet_shell_style(GWLP_USERDATA,decorated),decorated);
+    }
     #[test]
     fn owner_drag_clamps_physical_coordinates_without_resize(){
         let o=[-1920,-40];let a=[4480,1040];let size=[640,520];let grip=[0.5,0.25];

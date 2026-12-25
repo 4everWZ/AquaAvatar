@@ -53,3 +53,36 @@ test('actual position changes revoke the selected support, stale native writes d
   nav.move([.7,.37],{prompt:'walk'},'walk');nav.setGroundSpan(3,[.25,.42],1600);
   assert(!nav.moving());assert(!nav.arrived());
 });
+
+test('physical ordinary target uses the nearest native cell but keeps the exact domain receipt and actual support gate',async()=>{
+  const px=2056,span=3.88066981229448,line=.35,point=[.3,line],writes=[],notices=[];
+  let xy=[0,line],root=[0,0,0],goal,tolerance;
+  const engine={getState:()=>({frame:{rootPosition:root,locomotion:'ground'}}),relocate:p=>root=p,
+    setGroundRouteArrivalTolerance:v=>tolerance=v,setIntent:v=>goal=v.spatialTarget};
+  const nav=createNavigation(engine,async p=>{if(p){writes.push(p);xy=[Math.round(p[0]*px)/px,p[1]];}return [...xy];},s=>notices.push(s),.02,{localGround:true});
+  await nav.sync();nav.setGroundSpan(span,xy,px);await nav.sync({anchorGround:true});
+  nav.move(point,{prompt:'walk'},'walk');
+  assert.ok(tolerance<.5*span/px&&tolerance<=.002);
+  assert.ok(Math.abs(nav.windowPoint(goal)[0]-617/px)<1e-10);
+  assert.deepEqual(point,[.3,line]);
+  // Crossing a real native pixel is significant even below the old
+  // normalized 0.0005 cutoff. Body bob does not move the screen Y.
+  let f={rootPosition:[root[0]+.6*span/px,-.001,0],locomotion:'ground',routeSupport:{settled:false}};
+  await nav.follow(f);assert.equal(Math.round(xy[0]*px),1);assert.equal(xy[1],line);
+  const before=writes.length;await nav.follow(f);assert.equal(writes.length,before);
+  f={rootPosition:[...goal],locomotion:'ground',routeSupport:{settled:false}};
+  await nav.follow(f);assert.equal(nav.arrived(),false);assert.equal(nav.moving(),true);
+  f.routeSupport.settled=true;await nav.follow(f);assert.equal(nav.arrived(),true);
+  assert.ok(Math.abs(xy[0]-point[0])*px<=1);
+  assert.equal(notices.length,0);
+  await nav.sync();assert.equal(tolerance,undefined);
+});
+
+test('physical ordinary ACK cannot accept the legacy dozens-of-pixels error',async()=>{
+  const engine={getState:()=>({frame:{rootPosition:[0,0,0],locomotion:'ground'}}),relocate:()=>{},setIntent:()=>{}};
+  let point=[.4,.35];const notices=[],px=2000;
+  const nav=createNavigation(engine,async p=>p?(point=[p[0]+2/px,p[1]]):point,s=>notices.push(s),.02,{localGround:true});
+  await nav.sync();nav.setGroundSpan(4,point,px);nav.move([.6,.35],{prompt:'walk'},'walk');
+  const r=await nav.follow({rootPosition:[.1,0,0],locomotion:'ground',routeSupport:{settled:false}});
+  assert.equal(r.accepted,false);assert.equal(nav.moving(),false);assert.equal(nav.arrived(),false);assert.equal(notices.length,1);
+});

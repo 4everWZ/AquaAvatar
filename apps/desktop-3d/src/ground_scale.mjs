@@ -21,10 +21,12 @@ export function createGroundCalibration(state,measure) {
     const token=++epoch,{view,nav,halfWidth,physicalWidth}=state(),selected=rig;verified=false;
     if(!view||!selected||!nav)return false;
     try{
-      const [ratios,point]=await measure();
+      const [ratios,point,travelPx]=await measure();
       if(token!==epoch||view!==state().view||selected!==rig)return false;
       const span=groundWorkspaceSpan(ratios?.[0],halfWidth,selected,p=>view.projectPoint(p));
-      const measuredTravelPx=Number.isFinite(physicalWidth)&&physicalWidth>0?physicalWidth*ratios?.[0]:null;
+      // Native physical travel is authoritative; the old CSS-width estimate
+      // is not an exact output lattice (a fractional DPI can shift it).
+      const measuredTravelPx=Number.isInteger(travelPx)&&travelPx>0?travelPx:null;
       const changed=nav.setGroundSpan(span,point,measuredTravelPx);
       verified=span!==null&&Array.isArray(point)&&point.length===2&&point.every(n=>Number.isFinite(n)&&n>=0&&n<=1);
       return changed;

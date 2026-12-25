@@ -60,25 +60,101 @@ def read_owned_shell():
             dwm=C.WinDLL('dwmapi'); color=W.DWORD()
             hr=fn(dwm,'DwmGetWindowAttribute',C.c_long,W.HANDLE,W.DWORD,C.c_void_p,W.DWORD)(h,34,C.byref(color),4)
             maximized=bool(fn(U,'IsZoomed',W.BOOL,W.HANDLE)(h))
+            read_style=fn(U,'GetWindowLongPtrW',C.c_ssize_t,W.HANDLE,C.c_int)
+            def style_at(index):
+                C.set_last_error(0);value=read_style(h,index);error=C.get_last_error()
+                if value==0 and error:raise OSError(error,'own style readback')
+                return value & 0xffffffff
+            style,ex_style=style_at(-16),style_at(-20)
+            forbidden=style & 0x00c40000 # WS_CAPTION (BORDER|DLGFRAME), WS_THICKFRAME
+            forbidden_ex=ex_style & 0x00000301 # WINDOWEDGE, CLIENTEDGE, DLGMODALFRAME
             return dict(pid=pid,outer=outer,client=[xy.x,xy.y,client.right,client.bottom],dpi=get_dpi(h),
                         monitor=rect_values(mi.monitor),work=rect_values(mi.work),dwmBorder=None if hr<0 else color.value,
-                        dwmHresult=hr,maximized=maximized)
+                        dwmHresult=hr,maximized=maximized,styleHex=hex(style),exStyleHex=hex(ex_style),
+                        nonClientMask=forbidden,nonClientExMask=forbidden_ex,
+                        nonClientFrameless=not (forbidden or forbidden_ex),
+                        topmost=bool(ex_style & 8),borderComposition='unverified')
         finally:
             if old:set_dpi(old)
     finally:close_desktop(desk)
 
+
+def compose_local_stroll(out,form):
+    """Actual owned client PNGs on a fixed coordinate grid. Choose
+    an observed real HWND bracket (no interpolated motion)."""
+    import math,shutil,statistics
+    from PIL import Image,ImageDraw
+    folder=out/('ordinary-stroll-'+form);report=folder/'report.json'
+    if not report.is_file():return None
+    data=json.loads(report.read_text(encoding='utf8'));frames=data['frames']
+    if len(frames)<2:return None
+    assert all(a['captureMidMs']<b['captureMidMs'] for a,b in zip(frames,frames[1:]))
+    loc=[min((f['nativeBefore'],f['nativeAfter']),key=lambda q:abs(q['clockMs']-f['captureMidMs']))for f in frames]
+    dpi=loc[0]['dpi'];client=loc[0]['client'][2:]
+    if not all(x['dpi']==dpi and x['client'][2:]==client and x['work']==loc[0]['work']for x in loc):
+        raise RuntimeError('Actual client/monitor geometry changed during recorded route')
+    sc=96/dpi
+    x0=math.floor(min(q['client'][0]for q in loc)/50)*50;y0=math.floor(min(q['client'][1]for q in loc)/50)*50
+    x1=math.ceil(max(q['client'][0]+q['client'][2]for q in loc)/50)*50;y1=math.ceil(max(q['client'][1]+q['client'][3]for q in loc)/50)*50
+    w=round((x1-x0)*sc);h=round((y1-y0)*sc)+48;w+=w%2;h+=h%2
+    tile=Image.new('RGB',(w,h),(242,245,249));draw=ImageDraw.Draw(tile)
+    for x in range(x0,x1+1,50):
+        a=round((x-x0)*sc);draw.line((a,48,a,h),fill=(215,222,231));draw.text((a+2,50),str(x),fill=(120,130,140))
+    for y in range(y0,y1+1,50):
+        b=round((y-y0)*sc)+48;draw.line((0,b,w,b),fill=(215,222,231));draw.text((3,b+2),str(y),fill=(120,130,140))
+    ffmpeg=shutil.which('ffmpeg')
+    if not ffmpeg:raise RuntimeError('Actual source PNGs retained; ffmpeg unavailable for review clip')
+    gaps=[b['captureMidMs']-a['captureMidMs']for a,b in zip(frames,frames[1:])]
+    if not all(0<g<2000 for g in gaps):raise RuntimeError('Ordinary source capture stopped or restarted')
+    bracket=[math.hypot(f['nativeAfter']['client'][0]-f['nativeBefore']['client'][0],f['nativeAfter']['client'][1]-f['nativeBefore']['client'][1])for f in frames]
+    with tempfile.TemporaryDirectory(prefix='ordinary-grid-',dir=folder)as tmp:
+        td=Path(tmp);playlist=[]
+        for i,(f,q) in enumerate(zip(frames,loc)):
+            with Image.open(folder/f['file']) as im:
+                if im.mode!='RGBA':raise RuntimeError('Ordinary source transparency missing')
+                img=im.copy()
+            if tuple(img.size)!=tuple(f['pngSize'])or img.getchannel('A').getextrema()[1]==0:raise RuntimeError('Blank/wrong actual capture')
+            if any(abs(img.size[k]-client[k])>3 for k in (0,1)) and any(abs(img.size[k]-client[k]*sc)>3 for k in (0,1)):
+                raise RuntimeError('Actual PNG does not describe its own client')
+            target=tuple(round(v*sc)for v in client)
+            if img.size!=target:img=img.resize(target,Image.Resampling.LANCZOS)
+            frame=tile.copy();frame.paste(img,(round((q['client'][0]-x0)*sc),round((q['client'][1]-y0)*sc)+48),img)
+            d=ImageDraw.Draw(frame);elapsed=(f['captureMidMs']-frames[0]['captureMidMs'])/1000
+            d.text((8,6),f'{form} | ordinary zero argv | {elapsed:.2f}s | nearest real HWND bracket {bracket[i]:.1f}px',fill=(24,42,64))
+            d.text((8,22),'Actual client samples on fixed grid; not per-frame DWM present.',fill=(60,82,104))
+            name=f'f-{i:03}.png';frame.save(td/name)
+            hold=(gaps[i]if i<len(gaps)else statistics.median(gaps))/1000
+            playlist.extend([f"file '{name}'",f'duration {hold:.6f}'])
+        playlist.append(f"file 'f-{len(frames)-1:03}.png'");(td/'frames.txt').write_text('\n'.join(playlist)+'\n',encoding='ascii')
+        subprocess.run([ffmpeg,'-y','-v','error','-f','concat','-safe','0','-i',str(td/'frames.txt'),'-vf','fps=30','-c:v','libx264','-threads','2','-preset','veryfast','-crf','20','-pix_fmt','yuv420p',str(folder/'ordinary-fixed-grid.mp4')],check=True,timeout=60)
+    info={'rawFrames':len(frames),'observedDurationSeconds':(frames[-1]['captureMidMs']-frames[0]['captureMidMs'])/1000,'actualSamplingGapMsMedianMax':[statistics.median(gaps),max(gaps)],'nativeBracketDisplacementPxMedianMax':[statistics.median(bracket),max(bracket)],'actualDpi':dpi,'gridOriginPhysicalPx':[x0,y0],'normalUiScale':sc,'video':'ordinary-fixed-grid.mp4','scope':'Actual held client frames at observed wall times, closest measured native rect around capture; not per-frame DWM presentation.'}
+    data['fixedGrid']=info;report.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf8')
+    return info
+
+
 def main():
     if sys.argv[1:]==['--read-owned-shell']:
         print(json.dumps(read_owned_shell()));return
+    if sys.argv[1:]==['--stream-owned-shell']:
+        # Same exact owner PID and non-input desktop gate. One process
+        # for the short capture; each answer is a fresh Win32 reading.
+        for line in sys.stdin:
+            if line.strip()!='sample':raise RuntimeError('Unknown own shell request')
+            a=time.time_ns();v=read_owned_shell();b=time.time_ns()
+            v.update(clockMs=(a+b)/2e6,readDurationMs=(b-a)/1e6)
+            print(json.dumps(v),flush=True)
+        return
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--package',type=Path,required=True);ap.add_argument('--output',type=Path,required=True)
     ap.add_argument('--observe-seconds',type=int,default=70)
     ap.add_argument('--with-cheek-response',action='store_true',help='Use the ordinary renderer and three trusted local face clicks after the real form switch')
     ap.add_argument('--with-q-binding',action='store_true',help='Read the exact ordinary Q grooming admission during a genuine form round-trip; no cursor or actuator.')
     ap.add_argument('--with-q-courtesy-binding',action='store_true',help='Observe actual ordinary courtesy admission and Q/M/Q quiet draws, no physical or synthetic pointer input.')
+    ap.add_argument('--with-local-stroll',action='store_true',help='In the same ordinary layout/form roundtrip, capture actual non-bottom ordinary stroll for each form')
     ap.add_argument('--with-window-layout',action='store_true',help='Actual ordinary editor/content/native workspace roundtrip, no physical pointer injection')
     ap.add_argument('--expect-mature-heel-support',action='store_true',help='Python-only exact new pair expectation for ordinary Q/M/Q binding observation')
     a=ap.parse_args(); exe=a.package.resolve(strict=True);out=a.output.resolve()
+    if a.with_local_stroll and not a.with_window_layout:ap.error('Local stroll uses the existing ordinary layout/form roundtrip')
     if a.expect_mature_heel_support and not (a.with_q_binding or a.with_q_courtesy_binding or a.with_window_layout):ap.error('Heel-support pair expectation belongs to an ordinary model-binding observation')
     if sum((a.with_cheek_response,a.with_q_binding,a.with_q_courtesy_binding,a.with_window_layout))>1:ap.error('Select one independent ordinary contact observation')
     awake=a.with_cheek_response or a.with_q_binding or a.with_q_courtesy_binding or a.with_window_layout
@@ -116,7 +192,12 @@ def main():
                 try:
                     job.adopt_suspended(child.process,child.thread);close(child.thread);child.thread=None
                     if a.with_window_layout:os.environ['AQUA_ORDINARY_OWNER_PID']=str(child.pid)
-                    subprocess.run(['node',str(Path(__file__).with_name('ordinary_presence_view.mjs')),str(prof),str(out),str(a.observe_seconds)]+(['--with-cheek-response'] if a.with_cheek_response else ['--with-q-binding'] if a.with_q_binding else ['--with-q-courtesy-binding'] if a.with_q_courtesy_binding else ['--with-window-layout'] if a.with_window_layout else [])+(['--expect-mature-heel-support'] if a.expect_mature_heel_support else []),check=True,timeout=65+a.observe_seconds)
+                    result=subprocess.run(['node',str(Path(__file__).with_name('ordinary_presence_view.mjs')),str(prof),str(out),str(a.observe_seconds)]+(['--with-cheek-response'] if a.with_cheek_response else ['--with-q-binding'] if a.with_q_binding else ['--with-q-courtesy-binding'] if a.with_q_courtesy_binding else ['--with-window-layout'] if a.with_window_layout else [])+(['--expect-mature-heel-support'] if a.expect_mature_heel_support else [])+(['--with-local-stroll'] if a.with_local_stroll else []),check=False,timeout=65+a.observe_seconds+(80 if a.with_local_stroll else 0))
+                    if a.with_local_stroll:
+                        for form in ('chibi','mature'):
+                            grid=compose_local_stroll(out,form)
+                            if not grid and result.returncode==0:raise RuntimeError('Ordinary fixed-world recording missing '+form)
+                    result.check_returncode()
                     # Check the same ordinary composite the owner sees. Empty corners must
                     # not paint a blue panel; routing through to an owned lower HWND is checked
                     # separately by the native editor gate.

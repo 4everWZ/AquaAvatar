@@ -55,3 +55,13 @@ test('one outstanding ground placement blocks a new visible step; replacing it b
   nav.move([.1,.35],{prompt:'swim'});assert.equal(nav.waitForGroundPlacement(engine.getState().frame),false);
   done();await pending;assert.ok(nav.moving());assert.ok(!nav.arrived());
 });
+
+test('ground calibration takes the actual native travel lattice, not rounded CSS width',async()=>{
+  const args=[],view={projectPoint:([x])=>[.5+x,0]};
+  const cal=createGroundCalibration(()=>({view,halfWidth:.062,physicalWidth:970.5,nav:{setGroundSpan:(...a)=>{args.push(a);return true;}}}),
+    async()=>[[2056/970,1],[615/2056,.35],2056]);
+  assert.equal(await cal.setRig({ankleWidth:.124,floorZ:0}),true);
+  assert.equal(cal.verified(),true);
+  assert.equal(args[0][2],2056);
+  assert.deepEqual(args[0][1],[615/2056,.35]);
+});
